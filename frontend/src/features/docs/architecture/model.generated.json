@@ -47,7 +47,7 @@
     "externalWallet": "external.wallet",
     "keycloak": "external.keycloak",
     "database": "external.postgres",
-    "dvo": "external.dvo",
+    "dvv": "external.dvv",
     "tokenStandard": "external.token-standard"
   },
   "C": {
@@ -119,7 +119,7 @@
       ],
       "source": "frontend/src/features/settlement/PoolSettlement.tsx:1",
       "purpose": "Shows and runs settlement for one pool.",
-      "note": "OperatorSettlement selects the pool. The operator workspace also includes OperatorOnboardingDetail for access reviews and OperatorPools for pool proposals. App.tsx composes these screens. Real DVO decisions use the separate CLI.",
+      "note": "OperatorSettlement selects the pool. The operator workspace also includes OperatorOnboardingDetail for access reviews and OperatorPools for pool proposals. App.tsx composes these screens. Real DVV decisions use the separate CLI.",
       "documentation": {
         "format": "TSDoc",
         "path": "frontend/src/features/settlement/PoolSettlement.tsx",
@@ -275,7 +275,7 @@
       ],
       "source": "backend/src/main.ts:1",
       "purpose": "Composes the Fastify API, module dependencies and background workers.",
-      "note": "Registers authentication and domain routes. Workers run in this API process; Bootstrap and the DVO CLI are separate processes. Automatic settlement does not pass through HTTP routing.",
+      "note": "Registers authentication and domain routes. Workers run in this API process; Bootstrap and the DVV CLI are separate processes. Automatic settlement does not pass through HTTP routing.",
       "documentation": {
         "format": "TSDoc",
         "path": "backend/src/main.ts",
@@ -614,7 +614,7 @@
       "chips": [],
       "source": "contracts/daml/PoolFactory.daml:29",
       "exact": "PoolFactory",
-      "signs": "DVO",
+      "signs": "DVV",
       "sees": "Operator",
       "choices": [
         "PoolFactory_ProposePool",
@@ -626,28 +626,28 @@
       "id": "contracts.proposal",
       "layer": "contracts",
       "title": "Pool proposal",
-      "purpose": "Settings awaiting the DVO decision.",
+      "purpose": "Settings awaiting the DVV decision.",
       "chips": [],
       "source": "contracts/daml/PoolFactory.daml:97",
       "exact": "PoolProposal",
-      "signs": "Operator · + DVO when accepted",
-      "sees": "DVO",
+      "signs": "Operator · + DVV when accepted",
+      "sees": "DVV",
       "choices": [
         "PoolProposal_Accept",
         "PoolProposal_Reject",
         "PoolProposal_Withdraw"
       ],
-      "note": "Conditional signatories: venueOperator always; settings.dvo only for an accepted proposal. Acceptance creates a successor then invokes the factory in the same transaction."
+      "note": "Conditional signatories: venueOperator always; settings.dvv only for an accepted proposal. Acceptance creates a successor then invokes the factory in the same transaction."
     },
     "contracts.delegation": {
       "id": "contracts.delegation",
       "layer": "contracts",
       "title": "Venue permission",
-      "purpose": "DVO grants settlement and rejection-cancellation authority for one pool.",
+      "purpose": "DVV grants settlement and rejection-cancellation authority for one pool.",
       "chips": [],
       "source": "contracts/daml/VenueDelegation.daml:53",
       "exact": "VenueDelegation",
-      "signs": "DVO",
+      "signs": "DVV",
       "sees": "Operator",
       "choices": [
         "VenueDelegation_SettleBatch",
@@ -656,7 +656,7 @@
         "VenueDelegation_CancelRequest",
         "VenueDelegation_Revoke"
       ],
-      "note": "Settlement combines trader-authorized allocations, this DVO grant and the operator controller. Cancellation releases a rejected request even after its access or KYC was revoked. Revoking this grant moves no funds and does not erase trader allocations."
+      "note": "Settlement combines trader-authorized allocations, this DVV grant and the operator controller. Cancellation releases a rejected request even after its access or KYC was revoked. Revoking this grant moves no funds and does not erase trader allocations."
     },
     "contracts.pool": {
       "id": "contracts.pool",
@@ -666,7 +666,7 @@
       "chips": [],
       "source": "contracts/daml/Pool.daml:38",
       "exact": "Pool",
-      "signs": "DVO",
+      "signs": "DVV",
       "sees": "Operator",
       "choices": [
         "Pool_Swap",
@@ -683,7 +683,7 @@
       "chips": [],
       "source": "contracts/daml/Pool.daml:117",
       "exact": "PoolConfig",
-      "signs": "DVO",
+      "signs": "DVV",
       "sees": "Operator",
       "choices": [
         "PoolConfig_Update"
@@ -697,7 +697,7 @@
       "chips": [],
       "source": "contracts/daml/Pool.daml:138",
       "exact": "PoolState",
-      "signs": "DVO",
+      "signs": "DVV",
       "sees": "Operator",
       "choices": []
     },
@@ -709,7 +709,7 @@
       "chips": [],
       "source": "contracts/daml/Pool.daml:21",
       "exact": "SwapReceipt",
-      "signs": "DVO + Operator",
+      "signs": "DVV + Operator",
       "sees": "Trader",
       "choices": []
     },
@@ -721,7 +721,7 @@
       "chips": [],
       "source": "contracts/daml/Pool.daml:227",
       "exact": "LiquidityReceipt",
-      "signs": "DVO + Operator",
+      "signs": "DVV + Operator",
       "sees": "Trader",
       "choices": []
     },
@@ -810,7 +810,7 @@
       "source": "frontend/src/auth/keycloak.ts:1",
       "external": true,
       "purpose": "Keycloak is the identity provider for login. It issues the tokens that the configured participant accepts.",
-      "note": "Bootstrap configures this issuer on the participant. Trader operations and operator access reviews relay login tokens. Daml commands acting as the operator party and the DVO CLI use service credentials.",
+      "note": "Bootstrap configures this issuer on the participant. Trader operations and operator access reviews relay login tokens. Daml commands acting as the operator party and the DVV CLI use service credentials.",
       "documentation": {
         "format": "TSDoc",
         "path": "frontend/src/auth/keycloak.ts",
@@ -828,15 +828,15 @@
       "source": "docker/compose.dev.yaml:24",
       "external": true
     },
-    "external.dvo": {
-      "id": "external.dvo",
+    "external.dvv": {
+      "id": "external.dvv",
       "layer": "external",
-      "title": "DVO",
+      "title": "DVV",
       "chips": [
         "Pool-authority party"
       ],
       "source": "backend/src/cli/decide-pool.ts:30",
-      "purpose": "The DVO is the pool-authority party on Canton.",
+      "purpose": "The DVV is the pool-authority party on Canton.",
       "note": "Approves or rejects pool proposals and grants the operator per-pool settlement authority. In LocalNet this alias resolves to a party hosted by the participant. The development CLI acts as that party; the CLI's PostgreSQL access is tooling, not a connection owned by a party.",
       "documentation": {
         "format": "TSDoc",
@@ -959,9 +959,9 @@
     "external.keycloak": {
       "path": "frontend/src/auth/keycloak.ts"
     },
-    "external.dvo": {
+    "external.dvv": {
       "path": "backend/src/cli/decide-pool.ts",
-      "symbol": "DVO"
+      "symbol": "DVV"
     }
   },
   "choices": {
@@ -1009,7 +1009,7 @@
       "owner": "contracts.factory",
       "id": "PoolFactory_CreatePool",
       "label": "Create pool",
-      "controller": "DVO + Operator",
+      "controller": "DVV + Operator",
       "source": "contracts/daml/PoolFactory.daml:52",
       "consuming": false
     },
@@ -1017,7 +1017,7 @@
       "owner": "contracts.proposal",
       "id": "PoolProposal_Accept",
       "label": "Accept",
-      "controller": "DVO",
+      "controller": "DVV",
       "source": "contracts/daml/PoolFactory.daml:111",
       "consuming": true
     },
@@ -1025,7 +1025,7 @@
       "owner": "contracts.proposal",
       "id": "PoolProposal_Reject",
       "label": "Reject",
-      "controller": "DVO",
+      "controller": "DVV",
       "source": "contracts/daml/PoolFactory.daml:122",
       "consuming": true
     },
@@ -1073,7 +1073,7 @@
       "owner": "contracts.delegation",
       "id": "VenueDelegation_Revoke",
       "label": "Revoke permission",
-      "controller": "DVO",
+      "controller": "DVV",
       "source": "contracts/daml/VenueDelegation.daml:129",
       "consuming": true
     },
@@ -1081,7 +1081,7 @@
       "owner": "contracts.pool",
       "id": "Pool_Swap",
       "label": "Swap batch",
-      "controller": "DVO + Operator",
+      "controller": "DVV + Operator",
       "source": "contracts/daml/Pool.daml:63",
       "consuming": false
     },
@@ -1089,7 +1089,7 @@
       "owner": "contracts.pool",
       "id": "Pool_AddLiquidity",
       "label": "Deposit batch",
-      "controller": "DVO + Operator",
+      "controller": "DVV + Operator",
       "source": "contracts/daml/Pool.daml:85",
       "consuming": false
     },
@@ -1097,7 +1097,7 @@
       "owner": "contracts.pool",
       "id": "Pool_WithdrawLiquidity",
       "label": "Redemption batch",
-      "controller": "DVO + Operator",
+      "controller": "DVV + Operator",
       "source": "contracts/daml/Pool.daml:101",
       "consuming": false
     },
@@ -1105,7 +1105,7 @@
       "owner": "contracts.config",
       "id": "PoolConfig_Update",
       "label": "Change fee",
-      "controller": "DVO",
+      "controller": "DVV",
       "source": "contracts/daml/Pool.daml:130",
       "consuming": true
     }
@@ -1203,7 +1203,7 @@
         "external.token-standard"
       ],
       "boundary": "DEX templates — executed by the Canton participant",
-      "note": "DVO = pool authority. Operator = venueOperator. Trader = trader. Signatory, observer and controller are different roles."
+      "note": "DVV = pool authority. Operator = venueOperator. Trader = trader. Signatory, observer and controller are different roles."
     },
     "canton": {
       "name": "Canton",

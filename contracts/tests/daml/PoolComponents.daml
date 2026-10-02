@@ -12,24 +12,24 @@ import Pool
 import Lib.Swap
 import VenueDelegation
 
-feeUpdatesRequireDvo : Script ()
-feeUpdatesRequireDvo = script do
+feeUpdatesRequireDvv : Script ()
+feeUpdatesRequireDvv = script do
   f <- setup ()
   trader <- allocateParty "FeeTrader"
-  Some config <- queryContractId f.parties.dvo f.pool.configCid
+  Some config <- queryContractId f.parties.dvv f.pool.configCid
   -- Reject unauthorized updates and invalid fees without replacing the configuration.
   forA_ [f.parties.venueOperator, trader] $ \actor ->
-    submitMustFail (actAs actor <> readAs f.parties.dvo) $
+    submitMustFail (actAs actor <> readAs f.parties.dvv) $
       exerciseCmd f.pool.configCid PoolConfig_Update with newFeeBps = 50.0
   forA_ [-1.0, 30.5, 10000.0] $ \fee ->
-    submitFailsWith eInvalidFee (actAs f.parties.dvo) $
+    submitFailsWith eInvalidFee (actAs f.parties.dvv) $
       exerciseCmd f.pool.configCid PoolConfig_Update with newFeeBps = fee
-  queryContractId f.parties.dvo f.pool.configCid >>= (=== Some config)
-  -- Apply a valid dvo update and check the old configuration is archived.
-  next <- submit f.parties.dvo $
+  queryContractId f.parties.dvv f.pool.configCid >>= (=== Some config)
+  -- Apply a valid dvv update and check the old configuration is archived.
+  next <- submit f.parties.dvv $
     exerciseCmd f.pool.configCid PoolConfig_Update with newFeeBps = 50.0
   queryContractId f.parties.venueOperator next >>= (=== Some (config with feeBps = 50.0))
-  queryContractId f.parties.dvo f.pool.configCid >>= (=== None)
+  queryContractId f.parties.dvv f.pool.configCid >>= (=== None)
 
 settlementRejectsMismatchedComponents : Script ()
 settlementRejectsMismatchedComponents = script do
@@ -37,15 +37,15 @@ settlementRejectsMismatchedComponents = script do
   f <- setup ()
   trader <- allocateParty "ComponentTrader"
   request <- prepare f trader "component-swap" BaseToQuote 10.0 0.0
-  Some state <- queryContractId f.parties.dvo f.pool.stateCid
-  Some config <- queryContractId f.parties.dvo f.pool.configCid
+  Some state <- queryContractId f.parties.dvv f.pool.stateCid
+  Some config <- queryContractId f.parties.dvv f.pool.configCid
   (_, otherPool) <- poolFixture f.parties
-  otherDvo <- allocateParty "OtherComponentDvo"
+  otherDvv <- allocateParty "OtherComponentDvv"
   otherOperator <- allocateParty "OtherComponentOperator"
-  wrongAuthorityConfig <- submit otherDvo $ createCmd (config with dvo = otherDvo)
-  wrongAuthorityState <- submit otherDvo $ createCmd (state with dvo = otherDvo)
-  wrongOperatorConfig <- submit f.parties.dvo $ createCmd (config with venueOperator = otherOperator)
-  wrongOperatorState <- submit f.parties.dvo $ createCmd (state with venueOperator = otherOperator)
+  wrongAuthorityConfig <- submit otherDvv $ createCmd (config with dvv = otherDvv)
+  wrongAuthorityState <- submit otherDvv $ createCmd (state with dvv = otherDvv)
+  wrongOperatorConfig <- submit f.parties.dvv $ createCmd (config with venueOperator = otherOperator)
+  wrongOperatorState <- submit f.parties.dvv $ createCmd (state with venueOperator = otherOperator)
   disclosures <- settlementDisclosures f f.pool.stateCid
   -- Reject each mismatch without changing reserves, configuration or the trader's balance.
   forA_
@@ -56,12 +56,12 @@ settlementRejectsMismatchedComponents = script do
     , (wrongOperatorConfig, f.pool.stateCid, eConfigurationAuthorityMismatch)
     , (f.pool.configCid, wrongOperatorState, eStateAuthorityMismatch)
     ] $ \(configCid, stateCid, expectedError) -> do
-      submitFailsWith expectedError (actAs f.parties.venueOperator <> readAs f.parties.dvo <> readAs otherDvo <> discloseMany disclosures) $
+      submitFailsWith expectedError (actAs f.parties.venueOperator <> readAs f.parties.dvv <> readAs otherDvv <> discloseMany disclosures) $
         exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
           configCid; stateCid; batchId = "component-batch"
           requests = [settlementRequest request]
-      queryContractId f.parties.dvo f.pool.stateCid >>= (=== Some state)
-      queryContractId f.parties.dvo f.pool.configCid >>= (=== Some config)
+      queryContractId f.parties.dvv f.pool.stateCid >>= (=== Some state)
+      queryContractId f.parties.dvv f.pool.configCid >>= (=== Some config)
       availableBalance trader f.route.quoteToken.instrument >>= (=== 0.0)
   -- Settle the same request with the original components.
   _ <- settle f f.pool.stateCid "valid-components" [request]

@@ -96,7 +96,7 @@ export function backendGraph(): Graph {
   at(N.database!);
   at(N.ledgerApi!, { kind: 'context', layerId: 'canton' });
   at(N.synchronizer!, { kind: 'context', icon: CANTON_ICON });
-  at(N.dvo!, { kind: 'context', icon: 'identity' });
+  at(N.dvv!, { kind: 'context', icon: 'identity' });
 
   edge('backend-client', context.client, N.api!, 'HTTP');
   edge('backend-authenticate', N.api!, N.iam!, 'onRequest');

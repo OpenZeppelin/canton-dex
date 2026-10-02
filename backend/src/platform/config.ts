@@ -81,7 +81,7 @@ function identity(env: Environment, prefix: string): ServiceIdentity {
   };
 }
 
-/** The database and ledger endpoints that the DVO decision command uses with its own identity. */
+/** The database and ledger endpoints that the DVV decision command uses with its own identity. */
 export type DecisionConfig = Pick<Config, 'database' | 'ledgerApiUrl' | 'ledgerTokenUrl'>;
 
 export function loadDecisionConfig(env: Environment): DecisionConfig {

@@ -44,8 +44,8 @@ export function systemGraph(): Graph {
     layerId: 'canton', label: 'Ledger runtime', chips: ['API', 'Execution', 'State'],
   });
   node(N.synchronizer!, 890, 742, { kind: 'context', icon: CANTON_ICON });
-  // The DVO is the pool-authority party; its hosting is deployment-specific.
-  node(N.dvo!, 890, 855, { kind: 'context', icon: 'identity' });
+  // The DVV is the pool-authority party; its hosting is deployment-specific.
+  node(N.dvv!, 890, 855, { kind: 'context', icon: 'identity' });
 
   // Login covers both roles; only the trader signs with the external wallet.
   edge('e-keycloak', N.keycloak!, 'layer-frontend', 'login', {

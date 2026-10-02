@@ -1,4 +1,4 @@
--- | Creates pools from operator proposals accepted by the pool authority (dvo).
+-- | Creates pools from operator proposals accepted by the pool authority (dvv).
 module PoolFactory where
 
 import Errors
@@ -10,7 +10,7 @@ import Splice.Api.Token.AllocationInstructionV2 qualified as AI
 import Lib.Math (validFee)
 
 data PoolSettings = PoolSettings with
-    dvo : Party
+    dvv : Party
     poolId : Text
     baseToken : Token
     quoteToken : Token
@@ -28,19 +28,19 @@ data PoolContracts = PoolContracts with
 -- | Checks settings and creates the pool, fee configuration and initial state together.
 template PoolFactory
   with
-    dvo : Party
+    dvv : Party
     venueOperator : Party
   where
-    signatory dvo
+    signatory dvv
     observer venueOperator
-    ensure dvo /= venueOperator
+    ensure dvv /= venueOperator
 
-    -- | Validate the operator's pool settings and submit them for dvo approval.
+    -- | Validate the operator's pool settings and submit them for dvv approval.
     nonconsuming choice PoolFactory_ProposePool : ContractId PoolProposal
       with settings : PoolSettings
       controller venueOperator
       do
-        requirePoolSettings dvo settings
+        requirePoolSettings dvv settings
         create PoolProposal with
           factoryCid = self
           venueOperator
@@ -51,40 +51,40 @@ template PoolFactory
     -- | Consume an accepted proposal and create the pool, configuration and empty reserve state.
     nonconsuming choice PoolFactory_CreatePool : PoolContracts
       with proposalCid : ContractId PoolProposal
-      controller dvo, venueOperator
+      controller dvv, venueOperator
       do
         proposal <- fetch proposalCid
         assertMsg ePoolProposalNotAccepted proposal.accepted
         assertMsg eFactoryProposalMismatch (proposal.factoryCid == self)
         assertMsg eFactoryOperatorMismatch (proposal.venueOperator == venueOperator)
         let settings = proposal.settings
-        requirePoolSettings dvo settings
+        requirePoolSettings dvv settings
         archive proposalCid
         let lpToken = Token with
-              instrument = InstrumentId with admin = dvo; id = "lp:" <> settings.poolId
+              instrument = InstrumentId with admin = dvv; id = "lp:" <> settings.poolId
               allocationFactory = settings.lpAllocationFactory
               settlementFactory = settings.lpSettlementFactory
               decimals = 10
-        validateToken dvo settings.baseToken
-        validateToken dvo settings.quoteToken
-        validateToken dvo lpToken
+        validateToken dvv settings.baseToken
+        validateToken dvv settings.quoteToken
+        validateToken dvv lpToken
         initialRatio <- case proposal.initialRatio of
           Some ratio -> pure ratio
           None -> abort "accepted proposal requires an initial ratio"
         poolCid <- create Pool with
-          dvo; venueOperator
+          dvv; venueOperator
           baseToken = settings.baseToken; quoteToken = settings.quoteToken; lpToken
-          baseAccount = Account with owner = Some dvo; provider = Some venueOperator; id = "base:" <> settings.poolId
-          quoteAccount = Account with owner = Some dvo; provider = Some venueOperator; id = "quote:" <> settings.poolId
+          baseAccount = Account with owner = Some dvv; provider = Some venueOperator; id = "base:" <> settings.poolId
+          quoteAccount = Account with owner = Some dvv; provider = Some venueOperator; id = "quote:" <> settings.poolId
         configCid <- create PoolConfig with
           poolCid
-          dvo
+          dvv
           venueOperator
           feeBps = settings.feeBps
           initialRatio
         stateCid <- create PoolState with
           poolCid
-          dvo
+          dvv
           venueOperator
           baseReserve = 0.0
           quoteReserve = 0.0
@@ -93,7 +93,7 @@ template PoolFactory
           quoteHoldingCids = []
         pure PoolContracts with poolCid; configCid; stateCid
 
--- | Holds the operator's proposed pool settings for dvo to accept or reject.
+-- | Holds the operator's proposed pool settings for dvv to accept or reject.
 template PoolProposal
   with
     factoryCid : ContractId PoolFactory
@@ -102,15 +102,15 @@ template PoolProposal
     accepted : Bool
     initialRatio : Optional Decimal
   where
-    signatory venueOperator :: (if accepted then [settings.dvo] else [])
-    observer settings.dvo
-    ensure validSettings settings && settings.dvo /= venueOperator
+    signatory venueOperator :: (if accepted then [settings.dvv] else [])
+    observer settings.dvv
+    ensure validSettings settings && settings.dvv /= venueOperator
       && (if accepted then optional False (> 0.0) initialRatio else initialRatio == None)
 
-    -- | Accept the proposal at dvo's chosen ratio and create the pool.
+    -- | Accept the proposal at dvv's chosen ratio and create the pool.
     choice PoolProposal_Accept : PoolContracts
       with initialRatio : Decimal
-      controller settings.dvo
+      controller settings.dvv
       do
         assertMsg ePoolProposalAlreadyAccepted (not accepted)
         validateProposalFactory this
@@ -118,9 +118,9 @@ template PoolProposal
         proposalCid <- create this with accepted = True; initialRatio = Some initialRatio
         exercise factoryCid PoolFactory_CreatePool with proposalCid
 
-    -- | Let dvo discard a pending proposal.
+    -- | Let dvv discard a pending proposal.
     choice PoolProposal_Reject : ()
-      controller settings.dvo
+      controller settings.dvv
       do assertMsg ePoolProposalAlreadyAccepted (not accepted)
 
     -- | Let the operator cancel a pending proposal.
@@ -128,23 +128,23 @@ template PoolProposal
       controller venueOperator
       do assertMsg ePoolProposalAlreadyAccepted (not accepted)
 
--- | Reject a proposal whose dvo differs from the factory's pool authority.
+-- | Reject a proposal whose dvv differs from the factory's pool authority.
 requireFactoryAuthority : Party -> Party -> Update ()
 requireFactoryAuthority expected actual =
   assertMsg eFactoryAuthorityMismatch (actual == expected)
 
--- | Require the factory's dvo and valid pool settings before proposing or creating a pool.
+-- | Require the factory's dvv and valid pool settings before proposing or creating a pool.
 requirePoolSettings : Party -> PoolSettings -> Update ()
-requirePoolSettings dvo settings = do
-  requireFactoryAuthority dvo settings.dvo
+requirePoolSettings dvv settings = do
+  requireFactoryAuthority dvv settings.dvv
   assertMsg eInvalidPoolSettings (validSettings settings)
 
--- | Acceptance must use the factory approved by both the operator and DVO.
+-- | Acceptance must use the factory approved by both the operator and DVV.
 validateProposalFactory : PoolProposal -> Update ()
 validateProposalFactory proposal = do
   factory <- fetch proposal.factoryCid
   assertMsg eFactoryOperatorMismatch (factory.venueOperator == proposal.venueOperator)
-  requireFactoryAuthority factory.dvo proposal.settings.dvo
+  requireFactoryAuthority factory.dvv proposal.settings.dvv
 
 -- | Check that the pool has a nonempty ID, distinct instruments, an allowed fee and supported token precision.
 validSettings : PoolSettings -> Bool

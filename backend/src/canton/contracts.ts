@@ -21,7 +21,7 @@ export interface Token {
 }
 
 export interface PoolContract {
-  readonly dvo: string;
+  readonly dvv: string;
   readonly venueOperator: string;
   readonly baseToken: Token;
   readonly quoteToken: Token;
@@ -32,7 +32,7 @@ export interface PoolContract {
 
 export interface PoolConfigContract {
   readonly poolCid: string;
-  readonly dvo: string;
+  readonly dvv: string;
   readonly venueOperator: string;
   readonly feeBps: string;
   readonly initialRatio: string;
@@ -40,7 +40,7 @@ export interface PoolConfigContract {
 
 export interface PoolStateContract {
   readonly poolCid: string;
-  readonly dvo: string;
+  readonly dvv: string;
   readonly venueOperator: string;
   readonly baseReserve: string;
   readonly quoteReserve: string;
@@ -50,7 +50,7 @@ export interface PoolStateContract {
 }
 
 export interface PoolSettings {
-  readonly dvo: string;
+  readonly dvv: string;
   readonly poolId: string;
   readonly baseToken: Token;
   readonly quoteToken: Token;
@@ -67,12 +67,12 @@ export interface PoolProposalContract {
 }
 
 export interface PoolFactoryContract {
-  readonly dvo: string;
+  readonly dvv: string;
   readonly venueOperator: string;
 }
 
 export interface VenueDelegationContract {
-  readonly dvo: string;
+  readonly dvv: string;
   readonly venueOperator: string;
   readonly poolCid: string;
 }
@@ -158,7 +158,7 @@ export function encodeToken(value: Token): Record<string, unknown> {
 export function pool(value: unknown): PoolContract {
   const fields = record(value, 'Pool');
   return {
-    dvo: string(fields.dvo, 'Pool.dvo'),
+    dvv: string(fields.dvv, 'Pool.dvv'),
     venueOperator: string(fields.venueOperator, 'Pool.venueOperator'),
     baseToken: token(fields.baseToken, 'Pool.baseToken'),
     quoteToken: token(fields.quoteToken, 'Pool.quoteToken'),
@@ -172,7 +172,7 @@ export function poolConfig(value: unknown): PoolConfigContract {
   const fields = record(value, 'PoolConfig');
   return {
     poolCid: string(fields.poolCid, 'PoolConfig.poolCid'),
-    dvo: string(fields.dvo, 'PoolConfig.dvo'),
+    dvv: string(fields.dvv, 'PoolConfig.dvv'),
     venueOperator: string(fields.venueOperator, 'PoolConfig.venueOperator'),
     feeBps: numeric(fields.feeBps, 'PoolConfig.feeBps'),
     initialRatio: numeric(fields.initialRatio, 'PoolConfig.initialRatio'),
@@ -183,7 +183,7 @@ export function poolState(value: unknown): PoolStateContract {
   const fields = record(value, 'PoolState');
   return {
     poolCid: string(fields.poolCid, 'PoolState.poolCid'),
-    dvo: string(fields.dvo, 'PoolState.dvo'),
+    dvv: string(fields.dvv, 'PoolState.dvv'),
     venueOperator: string(fields.venueOperator, 'PoolState.venueOperator'),
     baseReserve: numeric(fields.baseReserve, 'PoolState.baseReserve'),
     quoteReserve: numeric(fields.quoteReserve, 'PoolState.quoteReserve'),
@@ -196,7 +196,7 @@ export function poolState(value: unknown): PoolStateContract {
 export function poolSettings(value: unknown): PoolSettings {
   const fields = record(value, 'PoolSettings');
   return {
-    dvo: string(fields.dvo, 'PoolSettings.dvo'),
+    dvv: string(fields.dvv, 'PoolSettings.dvv'),
     poolId: string(fields.poolId, 'PoolSettings.poolId'),
     baseToken: token(fields.baseToken, 'PoolSettings.baseToken'),
     quoteToken: token(fields.quoteToken, 'PoolSettings.quoteToken'),
@@ -223,7 +223,7 @@ export function poolProposal(value: unknown): PoolProposalContract {
 export function poolFactory(value: unknown): PoolFactoryContract {
   const fields = record(value, 'PoolFactory');
   return {
-    dvo: string(fields.dvo, 'PoolFactory.dvo'),
+    dvv: string(fields.dvv, 'PoolFactory.dvv'),
     venueOperator: string(fields.venueOperator, 'PoolFactory.venueOperator'),
   };
 }
@@ -231,7 +231,7 @@ export function poolFactory(value: unknown): PoolFactoryContract {
 export function venueDelegation(value: unknown): VenueDelegationContract {
   const fields = record(value, 'VenueDelegation');
   return {
-    dvo: string(fields.dvo, 'VenueDelegation.dvo'),
+    dvv: string(fields.dvv, 'VenueDelegation.dvv'),
     venueOperator: string(fields.venueOperator, 'VenueDelegation.venueOperator'),
     poolCid: string(fields.poolCid, 'VenueDelegation.poolCid'),
   };

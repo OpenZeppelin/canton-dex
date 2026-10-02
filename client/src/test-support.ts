@@ -157,14 +157,14 @@ export const NEW_ONBOARDING: Onboarding = {
   suggestedPartyHint: 'acme_trading',
 };
 
-/** A pool the dvo configured and nobody has deposited into yet. */
+/** A pool the dvv configured and nobody has deposited into yet. */
 export const POOL_TERMS: PoolTerms = {
-  dvo: 'dvo::1220dvo',
+  dvv: 'dvv::1220dvv',
   baseInstrumentId: { admin: 'issuer-usdc::1220usdc', id: 'USDC' },
   quoteInstrumentId: { admin: 'issuer-eurc::1220eurc', id: 'EURC' },
-  baseAccount: { owner: 'dvo::1220dvo', provider: 'venue-operator::1220beef', id: 'pool-usdc-eurc-base' },
-  quoteAccount: { owner: 'dvo::1220dvo', provider: 'venue-operator::1220beef', id: 'pool-usdc-eurc-quote' },
-  lpTokenInstrumentId: { admin: 'dvo::1220dvo', id: 'LP-USDC-EURC' },
+  baseAccount: { owner: 'dvv::1220dvv', provider: 'venue-operator::1220beef', id: 'pool-usdc-eurc-base' },
+  quoteAccount: { owner: 'dvv::1220dvv', provider: 'venue-operator::1220beef', id: 'pool-usdc-eurc-quote' },
+  lpTokenInstrumentId: { admin: 'dvv::1220dvv', id: 'LP-USDC-EURC' },
   feeBps: '30',
   baseReserve: '0.0000000000',
   quoteReserve: '0.0000000000',
@@ -172,12 +172,12 @@ export const POOL_TERMS: PoolTerms = {
   initialRatio: '0.9200000000',
 };
 
-/** A proposal the venue is still holding, waiting for the dvo to act. */
+/** A proposal the venue is still holding, waiting for the dvv to act. */
 export const PENDING_PROPOSAL: PoolProposal = {
   proposalId: 'a7c9e1f3-0000-4000-8000-00000000000b',
   name: 'USDC / EURC',
   settings: {
-    dvo: POOL_TERMS.dvo,
+    dvv: POOL_TERMS.dvv,
     baseInstrumentId: POOL_TERMS.baseInstrumentId,
     quoteInstrumentId: POOL_TERMS.quoteInstrumentId,
     feeBps: POOL_TERMS.feeBps,
@@ -193,7 +193,7 @@ export const PENDING_PROPOSAL: PoolProposal = {
   error: null,
 };
 
-/** The same proposal once the dvo accepted it and the pool exists. */
+/** The same proposal once the dvv accepted it and the pool exists. */
 export const CREATED_PROPOSAL: PoolProposal = {
   ...PENDING_PROPOSAL,
   status: 'CREATED',
@@ -290,9 +290,9 @@ export const QUEUED_SWAP: Swap = {
   canWithdraw: false,
 };
 
-const LP = { admin: 'dvo::1220dvo', id: 'LP-BTC-USDC' };
+const LP = { admin: 'dvv::1220dvv', id: 'LP-BTC-USDC' };
 
-/** The first deposit into an empty pool, at the ratio its dvo configured. */
+/** The first deposit into an empty pool, at the ratio its dvv configured. */
 export const DEPOSIT_QUOTE: DepositQuote = {
   quoteId: 'aa666666-0000-4000-8000-000000000011',
   poolId: '00pool0001',

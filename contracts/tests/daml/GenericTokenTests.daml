@@ -102,15 +102,15 @@ strictFactoriesSupportSwapLiquidityAndContext = script do
     admin = f.parties.baseRegistrar; delegate = f.route.baseToken.allocationFactory; expectedArgs = baseAllocationArgs
   quoteAllocationFactory <- submit f.parties.quoteRegistrar $ createCmd ContextAllocationFactory with
     admin = f.parties.quoteRegistrar; delegate = f.route.quoteToken.allocationFactory; expectedArgs = quoteAllocationArgs
-  lpAllocationFactory <- submit f.parties.dvo $ createCmd ContextAllocationFactory with
-    admin = f.parties.dvo; delegate = originalSettings.lpAllocationFactory; expectedArgs = emptyArgs
+  lpAllocationFactory <- submit f.parties.dvv $ createCmd ContextAllocationFactory with
+    admin = f.parties.dvv; delegate = originalSettings.lpAllocationFactory; expectedArgs = emptyArgs
   baseSettlementFactory <- submit f.parties.baseRegistrar $ createCmd ContextSettlementFactory with
     admin = f.parties.baseRegistrar; delegate = f.route.baseToken.settlementFactory; expectedArgs = baseSettlementArgs
   quoteSettlementFactory <- submit f.parties.quoteRegistrar $ createCmd ContextSettlementFactory with
     admin = f.parties.quoteRegistrar; delegate = f.route.quoteToken.settlementFactory; expectedArgs = quoteSettlementArgs
   Some baseAllocationDisclosure <- queryDisclosure @ContextAllocationFactory f.parties.baseRegistrar baseAllocationFactory
   Some quoteAllocationDisclosure <- queryDisclosure @ContextAllocationFactory f.parties.quoteRegistrar quoteAllocationFactory
-  Some lpAllocationDisclosure <- queryDisclosure @ContextAllocationFactory f.parties.dvo lpAllocationFactory
+  Some lpAllocationDisclosure <- queryDisclosure @ContextAllocationFactory f.parties.dvv lpAllocationFactory
   Some baseSettlementDisclosure <- queryDisclosure @ContextSettlementFactory f.parties.baseRegistrar baseSettlementFactory
   Some quoteSettlementDisclosure <- queryDisclosure @ContextSettlementFactory f.parties.quoteRegistrar quoteSettlementFactory
   let adapterDisclosures =
@@ -166,12 +166,12 @@ strictFactoriesSupportSwapLiquidityAndContext = script do
         request; poolInputAllocationArgs = baseAllocationArgs; poolOutputAllocationArgs = quoteAllocationArgs
         inputSettlementArgs = baseSettlementArgs; outputSettlementArgs = quoteSettlementArgs
       operatorOptions = actAs f.parties.venueOperator <> discloseMany (adapterDisclosures <> disclosures)
-  Some before <- queryContractId f.parties.dvo stateCid
+  Some before <- queryContractId f.parties.dvv stateCid
   -- Reject missing settlement context without consuming the request or changing reserves.
   submitFailsWith eSettlementContextMismatch operatorOptions $ exerciseCmd delegationCid VenueDelegation_SettleBatch with
     configCid = pool.configCid; stateCid; batchId = "missing-context"
     requests = [SettlementRequest with accessCid; request = (batch with outputSettlementArgs = emptyArgs)]
-  queryContractId f.parties.dvo stateCid >>= (=== Some before)
+  queryContractId f.parties.dvv stateCid >>= (=== Some before)
   Some _ <- queryInterfaceContractId @A.Allocation trader request.inputAllocation
   availableBalance trader quoteToken.instrument >>= (=== 0.0)
   -- Forward all issuer context and verify the swap payout and backing.
@@ -205,7 +205,7 @@ strictFactoriesSupportSwapLiquidityAndContext = script do
   addedState <- assertBacking candidate added.stateCid
   (length addedState.baseHoldingCids, length addedState.quoteHoldingCids) === (1, 1)
   -- Withdraw liquidity through the same adapters and check both assets and LP burn.
-  Some poolValue <- queryContractId f.parties.dvo pool.poolCid
+  Some poolValue <- queryContractId f.parties.dvv pool.poolCid
   lpBefore <- availableBalance seeder poolValue.lpToken.instrument
   lpHoldings <- query @TokenHolding seeder
   let lpHoldingCids = [toInterfaceContractId @H.Holding cid | (cid, holding) <- lpHoldings,
@@ -301,14 +301,14 @@ settlementRejectsAnotherTraderAllocation = script do
   Some firstView <- queryInterfaceContractId @A.Allocation alice firstRequest.inputAllocation
   Some secondView <- queryInterfaceContractId @A.Allocation bob secondRequest.inputAllocation
   firstView.settlement === secondView.settlement
-  Some stateBefore <- queryContractId f.parties.dvo f.pool.stateCid
+  Some stateBefore <- queryContractId f.parties.dvv f.pool.stateCid
   disclosures <- settlementDisclosures f f.pool.stateCid
   -- The issuer, amount, deadlines, and settlement match; the input belongs to Bob.
   submitFailsWith eAllocationTermsMismatch (actAs f.parties.venueOperator <> discloseMany disclosures) $
     exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
       configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "wrong-authorizer"
       requests = [SettlementRequest with accessCid = first.accessCid; request = batchRequest substituted]
-  queryContractId f.parties.dvo f.pool.stateCid >>= (=== Some stateBefore)
+  queryContractId f.parties.dvv f.pool.stateCid >>= (=== Some stateBefore)
   queryInterfaceContractId @A.Allocation bob secondRequest.inputAllocation >>= (=== Some secondView)
   availableBalance alice f.route.quoteToken.instrument >>= (=== 0.0)
   availableBalance bob f.route.quoteToken.instrument >>= (=== 0.0)

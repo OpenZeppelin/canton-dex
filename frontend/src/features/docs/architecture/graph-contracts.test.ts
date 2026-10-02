@@ -33,8 +33,8 @@ const relations: [string, string, string, string, string?, string?][] = [
   ['grant-access', N.ledgerApi!, N.access!, 'create'],
   ['factory-proposal', N.factory!, N.proposal!, 'propose', choice(C.propose!, 'out')],
   ['proposal-accept', N.proposal!, N.factory!, 'accept', choice(C.accept!, 'out'), choice(C.create!, 'in')],
-  ['dvo-accept', N.dvo!, N.proposal!, 'accept', undefined, choice(C.accept!, 'in')],
-  ['dvo-grant', N.dvo!, N.delegation!, 'grant'],
+  ['dvv-accept', N.dvv!, N.proposal!, 'accept', undefined, choice(C.accept!, 'in')],
+  ['dvv-grant', N.dvv!, N.delegation!, 'grant'],
   ['factory-pool', N.factory!, N.pool!, 'create', choice(C.create!, 'out')],
   ['factory-token-standard', N.factory!, N.tokenStandard!, 'check factories', choice(C.create!, 'out')],
   ['access-kyc', N.access!, N.kyc!, 'check KYC'],
@@ -73,7 +73,7 @@ describe('contracts structure', () => {
   it('draws the ten templates, three context boxes, every choice row and the five groups', () => {
     const templates = cards.filter((n) => n.data.kind === 'template');
     expect(templates).toHaveLength(10);
-    expect(cards.filter((n) => n.data.kind === 'context').map((n) => n.id).sort()).toEqual([N.dvo!, N.ledgerApi!, N.tokenStandard!].sort());
+    expect(cards.filter((n) => n.data.kind === 'context').map((n) => n.id).sort()).toEqual([N.dvv!, N.ledgerApi!, N.tokenStandard!].sort());
     expect(templates.flatMap((n) => n.data.choices!.map((c) => c.id)).sort()).toEqual(Object.keys(model.choices).sort());
     expect(boundaries.map((n) => n.data.label).sort()).toEqual(['Access', 'Outcomes', 'Pool creation', 'Pool engine', 'Venue authority']);
     const members: Record<string, string[]> = {

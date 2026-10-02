@@ -152,7 +152,7 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('settlement store', () => {
     const instruments = {
       baseInstrument: { admin: 'issuer', id: 'A' },
       quoteInstrument: { admin: 'issuer', id: 'B' },
-      lpInstrument: { admin: 'dvo', id: 'LP' },
+      lpInstrument: { admin: 'dvv', id: 'LP' },
     };
     const deadline = instantText(after(600));
     const terms: LiquidityTerms =

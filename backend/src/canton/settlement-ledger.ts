@@ -536,7 +536,7 @@ export class CantonSettlementLedger implements SettlementLedger {
       return this.ledger.storedCommands(
         pending.commandId,
         pool.pool.venueOperator,
-        [pool.pool.dvo],
+        [pool.pool.dvv],
         [exercise(VenueDelegation, delegation, choice, { ...cids, requests })],
         pending.beginOffset,
         await this.pools.settlementDisclosures(pool, operations.disclosures),
@@ -570,7 +570,7 @@ export class CantonSettlementLedger implements SettlementLedger {
     return this.ledger.storedCommands(
       pending.commandId,
       pool.pool.venueOperator,
-      [pool.pool.dvo],
+      [pool.pool.dvv],
       [
         exercise(VenueDelegation, delegation, 'VenueDelegation_SettleBatch', {
           ...cids,

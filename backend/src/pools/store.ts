@@ -20,7 +20,7 @@ import type { PoolProgress } from './ports.js';
 type Executor = Kysely<Database>;
 type ProposalRow = Selectable<PoolProposalsTable> & { display_name: string };
 
-/** A proposal whose command outcome or DVO decision is not yet recorded. */
+/** A proposal whose command outcome or DVV decision is not yet recorded. */
 const UNDECIDED: readonly ProposalStatus[] = ['SUBMITTING', 'PENDING', 'UNRESOLVED'];
 const FINAL: readonly ProposalStatus[] = ['CREATED', 'REJECTED', 'WITHDRAWN', 'FAILED'];
 const REFRESH_FAILED = 'Status could not be refreshed. Retrying.';
@@ -71,11 +71,11 @@ function toDetail(row: Selectable<PoolsTable>): PoolDetail {
 export class PoolStore implements PoolProgress {
   constructor(private readonly db: Executor) {}
 
-  async dvo(): Promise<string> {
+  async dvv(): Promise<string> {
     const row = await this.db
       .selectFrom('fixture_parties')
       .select('party_id')
-      .where('name', '=', 'dvo')
+      .where('name', '=', 'dvv')
       .executeTakeFirstOrThrow();
     return row.party_id;
   }

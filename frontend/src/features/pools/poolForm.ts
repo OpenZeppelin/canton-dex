@@ -6,7 +6,7 @@ import type { CreatePoolProposal, InstrumentId, RegisteredInstrument } from '../
  * What the operator fills in, before it becomes a proposal.
  *
  * `base` and `quote` are keys into the venue's registered instruments, not text
- * the operator writes. The dvo configures everything the pool holds.
+ * the operator writes. The dvv configures everything the pool holds.
  */
 export interface ProposalDraft {
   name: string;

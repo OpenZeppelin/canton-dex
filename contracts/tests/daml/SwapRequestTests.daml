@@ -117,7 +117,7 @@ requestRequiresTraderAndUsesOneExerciseRoot = script do
   map (.output) results === [A.AllocationResult_Withdrawn, A.AllocationResult_Withdrawn]
   availableBalance trader f.route.baseToken.instrument >>= (=== 10.0)
   Some _ <- queryContractId trader accessCid
-  Some _ <- queryContractId f.parties.dvo f.pool.poolCid
+  Some _ <- queryContractId f.parties.dvv f.pool.poolCid
   pure ()
 
 requestRejectsAnotherOperatorRoute : Script ()
@@ -252,7 +252,7 @@ signedAllocationsRejectAlteredTerms = script do
   output.allocation === allocationSpec f.route.quoteToken (basicAccount trader) terms.settlementDeadline
     [] (iterationFunding f.route.quoteToken 0.0) emptyMetadata
   disclosures <- settlementDisclosures f f.pool.stateCid
-  before <- queryContractId f.parties.dvo f.pool.stateCid
+  before <- queryContractId f.parties.dvv f.pool.stateCid
   -- Alter each signed term and require rejection without consuming either allocation.
   forA_
     [ (terms with requestId = "changed-label")
@@ -265,7 +265,7 @@ signedAllocationsRejectAlteredTerms = script do
         exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
           configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "tampered"
           requests = [settlementRequest (prepared with request = (request with terms = changed))]
-      queryContractId f.parties.dvo f.pool.stateCid >>= (=== before)
+      queryContractId f.parties.dvv f.pool.stateCid >>= (=== before)
       assertPending prepared
   -- Reject a different pool or trader even when the original token allocations are supplied.
   (_, otherPool) <- poolFixture f.parties
@@ -292,7 +292,7 @@ swapRequiresSignedMinimumMetadata = script do
   prepared <- prepare f trader "minimum-metadata" BaseToQuote 10.0 1.0
   let request = prepared.request
   disclosures <- settlementDisclosures f f.pool.stateCid
-  before <- queryContractId f.parties.dvo f.pool.stateCid
+  before <- queryContractId f.parties.dvv f.pool.stateCid
   -- Reject replacement inputs with missing or lower minimum metadata.
   forA_ [emptyMetadata, minimumMetadata minOutKey 0.0] $ \meta -> do
     input <- mint f.baseRulesCid f.parties.baseRegistrar (basicAccount trader) "BASE" 10.0
@@ -301,7 +301,7 @@ swapRequiresSignedMinimumMetadata = script do
       exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
         configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "invalid-minimum-metadata"
         requests = [settlementRequest (prepared with request = request with inputAllocation = replacement)]
-    queryContractId f.parties.dvo f.pool.stateCid >>= (=== before)
+    queryContractId f.parties.dvv f.pool.stateCid >>= (=== before)
     assertPending prepared
   -- Settle with the original allocation and signed minimum.
   result <- settle f f.pool.stateCid "valid-minimum-metadata" [prepared]
@@ -313,7 +313,7 @@ settlementUsesStablePoolAndOneStateSuccessor = script do
   f <- setup ()
   trader <- allocateParty "StablePoolTrader"
   prepared <- prepare f trader "stable-pool" BaseToQuote 1000.0 500.0
-  Some poolBefore <- queryContractId f.parties.dvo f.pool.poolCid
+  Some poolBefore <- queryContractId f.parties.dvv f.pool.poolCid
   disclosures <- settlementDisclosures f f.pool.stateCid
   (result, tree) <- submitResultAndTree (actAs f.parties.venueOperator <> discloseMany disclosures) $
     exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
@@ -327,9 +327,9 @@ settlementUsesStablePoolAndOneStateSuccessor = script do
   let creates = createdContracts tree.rootEvents
   mapOptional (\event -> fromAnyContractId @PoolState event.contractId) creates === [result.stateCid]
   mapOptional (\event -> fromAnyContractId @Pool event.contractId) creates === []
-  queryContractId f.parties.dvo f.pool.poolCid >>= (=== Some poolBefore)
-  queryContractId f.parties.dvo f.pool.stateCid >>= (=== None)
-  states <- query @PoolState f.parties.dvo
+  queryContractId f.parties.dvv f.pool.poolCid >>= (=== Some poolBefore)
+  queryContractId f.parties.dvv f.pool.stateCid >>= (=== None)
+  states <- query @PoolState f.parties.dvv
   map fst (filter (\(_, state) -> state.poolCid == f.pool.poolCid) states) === [result.stateCid]
   nextDisclosures <- settlementDisclosures f result.stateCid
   -- A new batch ID cannot reuse the consumed native allocation pair.
@@ -389,14 +389,14 @@ allocationPairCannotMixDifferentSignedTerms = script do
       forged = original with
         outputAllocation = cheap.request.outputAllocation
         terms = (original.terms with minOut = 0.0)
-  before <- queryContractId f.parties.dvo f.pool.stateCid
+  before <- queryContractId f.parties.dvv f.pool.stateCid
   disclosures <- settlementDisclosures f f.pool.stateCid
   -- Each leg is genuine and belongs to this trader, but the user never signed this pair.
   submitFailsWith eAllocationSettlementMismatch (actAs f.parties.venueOperator <> discloseMany disclosures) $
     exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
       configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "mixed-pair"
       requests = [settlementRequest (expensive with request = forged)]
-  queryContractId f.parties.dvo f.pool.stateCid >>= (=== before)
+  queryContractId f.parties.dvv f.pool.stateCid >>= (=== before)
   assertPending expensive
   assertPending cheap
   availableBalance trader f.route.baseToken.instrument >>= (=== 0.0)

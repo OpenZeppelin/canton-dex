@@ -4,7 +4,7 @@
  */
 const SQL_MODULES = '^src/(iam|onboarding|pools|swaps|liquidity|settlements|operations|tokens|bootstrap)/';
 const COMPOSITION_ROOT = '^src/main\\.ts$';
-/** The DVO decision command composes its own stores and ledger identity. */
+/** The DVV decision command composes its own stores and ledger identity. */
 const CLI = '^src/cli/';
 
 export default {

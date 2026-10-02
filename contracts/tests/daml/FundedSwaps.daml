@@ -64,13 +64,13 @@ setupWithReserves baseReserve quoteReserve = do
 
 emptyFixture : Parties -> PoolContracts -> PoolFactory.PoolSettings -> Script FundedFixture
 emptyFixture parties pool settings = do
-  Some poolValue <- queryContractId parties.dvo pool.poolCid
+  Some poolValue <- queryContractId parties.dvv pool.poolCid
   let route = SwapRoute with
-        poolCid = pool.poolCid; dvo = parties.dvo; venueOperator = parties.venueOperator
+        poolCid = pool.poolCid; dvv = parties.dvv; venueOperator = parties.venueOperator
         baseToken = poolValue.baseToken; quoteToken = poolValue.quoteToken
         baseAccount = poolValue.baseAccount; quoteAccount = poolValue.quoteAccount
-  delegationCid <- submit parties.dvo $ createCmd VenueDelegation with
-    dvo = parties.dvo; venueOperator = parties.venueOperator; poolCid = pool.poolCid
+  delegationCid <- submit parties.dvv $ createCmd VenueDelegation with
+    dvv = parties.dvv; venueOperator = parties.venueOperator; poolCid = pool.poolCid
   pure FundedFixture with
     parties; pool; route; delegationCid
     baseRulesCid = fromInterfaceContractId settings.baseToken.allocationFactory
@@ -168,17 +168,17 @@ rulesDisclosures : FundedFixture -> Script [Disclosure]
 rulesDisclosures f = do
   Some base <- queryDisclosure @TokenRules f.parties.baseRegistrar f.baseRulesCid
   Some quote <- queryDisclosure @TokenRules f.parties.quoteRegistrar f.quoteRulesCid
-  Some pool <- queryDisclosure @Pool f.parties.dvo f.pool.poolCid
-  Some lp <- queryDisclosure @TokenRules f.parties.dvo f.lpRulesCid
+  Some pool <- queryDisclosure @Pool f.parties.dvv f.pool.poolCid
+  Some lp <- queryDisclosure @TokenRules f.parties.dvv f.lpRulesCid
   pure [base, quote, lp, pool]
 
--- Bootstrap owns these blobs; settlement never receives DVO actAs or readAs rights.
+-- Bootstrap owns these blobs; settlement never receives DVV actAs or readAs rights.
 settlementDisclosures : FundedFixture -> ContractId PoolState -> Script [Disclosure]
 settlementDisclosures f stateCid = do
   rules <- rulesDisclosures f
-  Some state <- queryContractId f.parties.dvo stateCid
+  Some state <- queryContractId f.parties.dvv stateCid
   holdings <- forA (state.baseHoldingCids <> state.quoteHoldingCids) $ \cid -> do
-    Some disclosure <- queryDisclosure @TokenHolding f.parties.dvo (fromInterfaceContractId cid)
+    Some disclosure <- queryDisclosure @TokenHolding f.parties.dvv (fromInterfaceContractId cid)
     pure disclosure
   pure (rules <> holdings)
 
@@ -241,10 +241,10 @@ availableBalance owner instrument = do
 
 assertBacking : FundedFixture -> ContractId PoolState -> Script PoolState
 assertBacking f stateCid = do
-  Some state <- queryContractId f.parties.dvo stateCid
+  Some state <- queryContractId f.parties.dvv stateCid
   let total cids = do
         views <- forA cids $ \cid -> do
-          Some holding <- queryInterfaceContractId @H.Holding f.parties.dvo cid
+          Some holding <- queryInterfaceContractId @H.Holding f.parties.dvv cid
           pure holding
         forA_ views $ \holding -> holding.lock === None
         pure (sum (map (.amount) views))
@@ -286,7 +286,7 @@ sequentialFundedBatch = script do
   map (\(_, receipt) -> receipt.trader) bobReceipts === [bob]
   stranger <- allocateParty "ReceiptStranger"
   query @SwapReceipt stranger >>= (=== [])
-  queryContractId f.parties.dvo f.pool.stateCid >>= (=== None)
+  queryContractId f.parties.dvv f.pool.stateCid >>= (=== None)
 
 reverseDirectionMovesTokens : Script ()
 reverseDirectionMovesTokens = script do
@@ -303,20 +303,20 @@ reverseDirectionMovesTokens = script do
   availableBalance trader f.route.baseToken.instrument >>= (=== 331.668001)
   availableBalance trader f.route.quoteToken.instrument >>= (=== 0.0)
 
-operatorRequiresDvoDelegation : Script ()
-operatorRequiresDvoDelegation = script do
+operatorRequiresDvvDelegation : Script ()
+operatorRequiresDvvDelegation = script do
   f <- setup ()
   trader <- allocateParty "DelegatedTrader"
   request <- prepare f trader "delegation-required" BaseToQuote 1000.0 500.0
-  Some state <- queryContractId f.parties.dvo f.pool.stateCid
+  Some state <- queryContractId f.parties.dvv f.pool.stateCid
   disclosures <- settlementDisclosures f f.pool.stateCid
-  -- Valid inputs and visibility do not replace the DVO settlement authority.
+  -- Valid inputs and visibility do not replace the DVV settlement authority.
   submitMustFail (actAs f.parties.venueOperator <> discloseMany disclosures) $
     exerciseCmd f.pool.poolCid Pool_Swap with
       configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "no-delegation"
       requests = [batchRequest request.request]
-  queryContractId f.parties.dvo f.pool.stateCid >>= (=== Some state)
-  -- Retry through the dvo delegation and receive the expected output.
+  queryContractId f.parties.dvv f.pool.stateCid >>= (=== Some state)
+  -- Retry through the dvv delegation and receive the expected output.
   result <- settle f f.pool.stateCid "delegated" [request]
   result.amountsOut === [500.0]
 
@@ -328,7 +328,7 @@ duplicateAllocationLeavesBackingUnchanged = script do
   request <- prepare f trader "once-only" BaseToQuote 1000.0 500.0
   beforeBase <- query @TokenHolding f.parties.baseRegistrar
   beforeQuote <- query @TokenHolding f.parties.quoteRegistrar
-  beforeState <- queryContractId f.parties.dvo f.pool.stateCid
+  beforeState <- queryContractId f.parties.dvv f.pool.stateCid
   disclosures <- settlementDisclosures f f.pool.stateCid
   -- Reject duplicate allocations and check the transaction leaves no changes.
   submitFailsWith eDuplicateAllocation (actAs f.parties.venueOperator <> discloseMany disclosures) $
@@ -337,7 +337,7 @@ duplicateAllocationLeavesBackingUnchanged = script do
       requests = map settlementRequest [request, request]
   query @TokenHolding f.parties.baseRegistrar >>= (=== beforeBase)
   query @TokenHolding f.parties.quoteRegistrar >>= (=== beforeQuote)
-  queryContractId f.parties.dvo f.pool.stateCid >>= (=== beforeState)
+  queryContractId f.parties.dvv f.pool.stateCid >>= (=== beforeState)
   query @SwapReceipt trader >>= (=== [])
   -- Settle the request once to confirm it remains usable.
   result <- settle f f.pool.stateCid "single" [request]
@@ -353,7 +353,7 @@ secondSlippageRollsBack = script do
   second <- prepare f bob "bob-swap" BaseToQuote 1000.0 500.0
   beforeBase <- query @TokenHolding f.parties.baseRegistrar
   beforeQuote <- query @TokenHolding f.parties.quoteRegistrar
-  beforeState <- queryContractId f.parties.dvo f.pool.stateCid
+  beforeState <- queryContractId f.parties.dvv f.pool.stateCid
   disclosures <- settlementDisclosures f f.pool.stateCid
   -- Reject the second swap and roll back the whole batch.
   submitFailsWith eSwapBelowMinimumOutput (actAs f.parties.venueOperator <> discloseMany disclosures) $
@@ -363,7 +363,7 @@ secondSlippageRollsBack = script do
   -- Check backing, pending allocations and receipts remain unchanged.
   query @TokenHolding f.parties.baseRegistrar >>= (=== beforeBase)
   query @TokenHolding f.parties.quoteRegistrar >>= (=== beforeQuote)
-  queryContractId f.parties.dvo f.pool.stateCid >>= (=== beforeState)
+  queryContractId f.parties.dvv f.pool.stateCid >>= (=== beforeState)
   query @SwapReceipt f.parties.venueOperator >>= (=== [])
   forA_ [first, second] $ \prepared -> do
     assertPending prepared
@@ -393,7 +393,7 @@ expiryReturnsFundsWithoutVenue = script do
   submitMustFail (actAs stranger <> readAs alice <> discloseMany disclosures) $
     exerciseCmd wrapped.accessCid withdrawWrapped
   -- Revoke delegation and direct-request access, then expire both requests.
-  submit f.parties.dvo $ exerciseCmd f.delegationCid VenueDelegation_Revoke
+  submit f.parties.dvv $ exerciseCmd f.delegationCid VenueDelegation_Revoke
   submit f.parties.venueOperator $ archiveCmd direct.accessCid
   setTime (addRelTime wrapped.request.terms.settlementDeadline (seconds 1))
   -- Recover through each path without venue authority and keep pool reserves intact.
@@ -438,7 +438,7 @@ unfundedPoolsCannotSettleRequests = script do
   candidate <- emptyFixture f.parties pool settings
   trader <- allocateParty "UnfundedPoolTrader"
   request <- prepare candidate trader "await-funding" BaseToQuote 1000.0 500.0
-  Some before <- queryContractId f.parties.dvo pool.stateCid
+  Some before <- queryContractId f.parties.dvv pool.stateCid
   before.baseReserve === 0.0
   disclosures <- rulesDisclosures candidate
   -- Reject settlement without consuming the request or changing the empty pool.
@@ -446,7 +446,7 @@ unfundedPoolsCannotSettleRequests = script do
     exerciseCmd candidate.delegationCid VenueDelegation_SettleBatch with
       configCid = pool.configCid; stateCid = pool.stateCid
       requests = [settlementRequest request]; batchId = "unfunded"
-  queryContractId f.parties.dvo pool.stateCid >>= (=== Some before)
+  queryContractId f.parties.dvv pool.stateCid >>= (=== Some before)
   assertPending request
   -- Add initial liquidity and settle the original request successfully.
   seeder <- allocateParty "DeferredInitialLP"

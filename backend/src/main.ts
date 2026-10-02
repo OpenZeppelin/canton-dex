@@ -3,7 +3,7 @@
  *
  * @remarks
  * Registers authentication and domain routes. Workers run in this API process; Bootstrap and the
- * DVO CLI are separate processes. Automatic settlement does not pass through HTTP routing.
+ * DVV CLI are separate processes. Automatic settlement does not pass through HTTP routing.
  *
  * @packageDocumentation
  */

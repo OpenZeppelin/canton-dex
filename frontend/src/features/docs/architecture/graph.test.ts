@@ -52,7 +52,7 @@ describe('architecture structure', () => {
     const graph = render();
     const destinations = new Set(graph.nodes.filter((n) => n.data.kind === 'layer').map((n) => n.data.layerId));
     expect([...destinations].sort()).toEqual([...layerIds].sort());
-    expect(graph.nodes.some((n) => n.data.entityId === 'external.dvo')).toBe(true);
+    expect(graph.nodes.some((n) => n.data.entityId === 'external.dvv')).toBe(true);
     const runtime = nodeOf(graph, 'canton-runtime');
     expect(runtime.data.kind, 'no drill-down').not.toBe('layer');
     expect(runtime.data.layerId, 'hover explains the Canton layer').toBe('canton');
@@ -90,16 +90,16 @@ describe('architecture structure', () => {
     const graph = render('backend');
     const boundary = nodeOf(graph, 'backend-boundary');
     for (const id of model.layers.backend!.nodes) expect(inside(nodeOf(graph, id), boundary), id).toBe(true);
-    for (const id of [N.ledgerApi!, N.synchronizer!, N.dvo!, N.database!]) expect(inside(nodeOf(graph, id), boundary), id).toBe(false);
+    for (const id of [N.ledgerApi!, N.synchronizer!, N.dvv!, N.database!]) expect(inside(nodeOf(graph, id), boundary), id).toBe(false);
   });
 
-  it('draws the DVO as party context without assuming its host participant or process connections', () => {
+  it('draws the DVV as party context without assuming its host participant or process connections', () => {
     for (const graph of [backendGraph(), render()]) {
-      const wires = graph.edges.filter((e) => e.source === N.dvo || e.target === N.dvo);
+      const wires = graph.edges.filter((e) => e.source === N.dvv || e.target === N.dvv);
       expect(wires).toEqual([]);
     }
-    expect(nodeOf(render(), N.dvo!).data.kind).toBe('context');
-    expect(model.nodes[N.dvo!]!.external, 'a party, not an external service').toBeFalsy();
+    expect(nodeOf(render(), N.dvv!).data.kind).toBe('context');
+    expect(model.nodes[N.dvv!]!.external, 'a party, not an external service').toBeFalsy();
     for (const view of views) expect(render(view).nodes.some((n) => n.id === 'backend.bootstrap'), view).toBe(false);
   });
 

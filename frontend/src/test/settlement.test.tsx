@@ -2214,7 +2214,7 @@ describe('a queued request in full', () => {
     expect(copied(dialog, 'Allocation 3')).toBe('00alloc0013');
     // The LP amounts say "LP"; its full identity and administrator are here.
     expect(within(dialog).getByText('LP-BTC-USDC')).toBeInTheDocument();
-    expect(within(dialog).getAllByText('dvo::1220dvo').length).toBeGreaterThan(0);
+    expect(within(dialog).getAllByText('dvv::1220dvv').length).toBeGreaterThan(0);
   });
 
   it('marks a deferred request as held, apart from its status', async () => {

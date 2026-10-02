@@ -6,12 +6,12 @@ import { scratchDatabase, type ScratchDatabase } from './support/scratch-databas
 
 const DATABASE_URL = process.env.DEX_SETTLEMENT_TEST_DATABASE_URL;
 const TERMS: Terms = {
-  dvo: 'dvo',
+  dvv: 'dvv',
   baseInstrumentId: { admin: 'issuer', id: 'BTC' },
   quoteInstrumentId: { admin: 'issuer', id: 'USDC' },
-  baseAccount: { owner: 'dvo', provider: 'provider', id: 'base' },
-  quoteAccount: { owner: 'dvo', provider: 'provider', id: 'quote' },
-  lpTokenInstrumentId: { admin: 'dvo', id: 'LP' },
+  baseAccount: { owner: 'dvv', provider: 'provider', id: 'base' },
+  quoteAccount: { owner: 'dvv', provider: 'provider', id: 'quote' },
+  lpTokenInstrumentId: { admin: 'dvv', id: 'LP' },
   feeBps: '30',
   baseReserve: '100',
   quoteReserve: '200',

@@ -15,7 +15,7 @@ data SwapDirection = BaseToQuote | QuoteToBase
 
 data SwapRoute pool = SwapRoute with
     poolCid : ContractId pool
-    dvo : Party
+    dvv : Party
     venueOperator : Party
     baseToken : Token
     quoteToken : Token
@@ -82,7 +82,7 @@ settlementId terms =
 -- | Bind both allocations to this pool, complete swap terms and executor pair.
 swapSettlement : SwapRoute pool -> SwapTerms -> A.SettlementInfo
 swapSettlement route terms = A.SettlementInfo with
-  executors = [route.dvo, route.venueOperator]
+  executors = [route.dvv, route.venueOperator]
   id = settlementId terms; cid = Some (toAnyContractId route.poolCid); meta = emptyMetadata
 
 -- | Fix the trader's exact input amount and the pool account that receives it.
@@ -154,4 +154,4 @@ validateReserveDeltas terms amountOut (reserveIn, reserveOut) (inputTotal, outpu
 -- | Reject a trader whose party is the pool authority or venue operator.
 requireTraderDistinct : SwapRoute pool -> Party -> Update ()
 requireTraderDistinct route trader =
-  assertMsg eTraderIsPoolExecutor (trader /= route.dvo && trader /= route.venueOperator)
+  assertMsg eTraderIsPoolExecutor (trader /= route.dvv && trader /= route.venueOperator)

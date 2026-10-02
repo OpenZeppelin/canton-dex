@@ -93,9 +93,9 @@ export const proposalStatusTones: Record<ProposalStatus, Tone> = {
 /** Where a venue pool proposal stands, in the operator's words. */
 export const poolProposalStatusLabels: Record<PoolProposalStatus, string> = {
   SUBMITTING: 'Submitting',
-  PENDING: 'Awaiting dvo',
+  PENDING: 'Awaiting dvv',
   CREATED: 'Created',
-  REJECTED: 'Rejected by dvo',
+  REJECTED: 'Rejected by dvv',
   WITHDRAWN: 'Withdrawn',
   UNRESOLVED: 'Confirming',
   FAILED: 'Failed',

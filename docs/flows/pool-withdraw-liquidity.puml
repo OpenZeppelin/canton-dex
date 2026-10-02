@@ -82,11 +82,11 @@ if (Confirmed unsettled before deadline\nScreening failed?) then (yes)
   group Early cancellation\nRejected withdrawal — separate transaction {
     :Store cancellation intent\nSet **CANCELLING**;
     |venueOperator\nParty|
-    :Exercise **VenueDelegation_CancelRequest**\non **VenueDelegation**\n(using dvo's existing grant);
+    :Exercise **VenueDelegation_CancelRequest**\non **VenueDelegation**\n(using dvv's existing grant);
     |DEX\nContracts · on-ledger|
     :Validate all three allocation IDs\nSame pool, settlement and authorizer\n(no access or KYC recheck);
     |CIP-0112\nToken contracts · on-ledger|
-    :Exercise **Allocation_Cancel** atomically\non all three **Allocation** contracts\n(dvo + venueOperator);
+    :Exercise **Allocation_Cancel** atomically\non all three **Allocation** contracts\n(dvv + venueOperator);
     :Return LP to original owner\nClose base + quote receipt authorizations\nRecord **SCREENING_FAILED**;
     |DEX backend\nApp · off-ledger|
     if (All three native cancellations confirmed?) then (yes)
@@ -109,7 +109,7 @@ endif
 :Exercise **VenueDelegation_WithdrawLiquidity**\non **VenueDelegation**;
 |DEX\nContracts · on-ledger|
 :Recheck each trader's **PoolAccess**\nand **KycAttestation**;
-:Exercise **Pool_WithdrawLiquidity**\non **Pool**\n(dvo + venueOperator);
+:Exercise **Pool_WithdrawLiquidity**\non **Pool**\n(dvv + venueOperator);
 while (Next withdrawal in batch?) is (yes)
 :Calculate proportional base + quote\nfrom **PoolState**;
 :Check output minimums\nand deadline;

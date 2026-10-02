@@ -41,8 +41,8 @@ const MAX_INPUT_HOLDINGS = 16;
 function validateComponents(value: PoolContract, config: PoolConfigContract, state: PoolStateContract): void {
   if (
     config.poolCid !== state.poolCid ||
-    value.dvo !== config.dvo ||
-    value.dvo !== state.dvo ||
+    value.dvv !== config.dvv ||
+    value.dvv !== state.dvv ||
     value.venueOperator !== config.venueOperator ||
     value.venueOperator !== state.venueOperator
   ) {
@@ -58,7 +58,7 @@ export function poolTerms(value: PoolContract, config: PoolConfigContract, state
     return { owner: reserve.owner, provider: reserve.provider, id: reserve.id };
   };
   return {
-    dvo: value.dvo,
+    dvv: value.dvv,
     baseInstrumentId: value.baseToken.instrument,
     quoteInstrumentId: value.quoteToken.instrument,
     baseAccount: reserveAccount(value.baseAccount),
@@ -92,7 +92,7 @@ export interface PoolSnapshot {
 /** The pool catalog and venue authority that a ledger read is checked against. */
 export interface PoolCatalog {
   pool(id: string, packageId: string): Promise<PoolDetail>;
-  dvo(): Promise<string>;
+  dvv(): Promise<string>;
 }
 
 /** The pool state's reserves, spot price (quote per base, half up at scale 10) and invariant. */
@@ -132,7 +132,7 @@ export function swapRoute(snapshot: PoolSnapshot): Record<string, unknown> {
   const value = snapshot.pool;
   return {
     poolCid: snapshot.poolId,
-    dvo: value.dvo,
+    dvv: value.dvv,
     venueOperator: value.venueOperator,
     baseToken: encodeToken(value.baseToken),
     quoteToken: encodeToken(value.quoteToken),
@@ -244,7 +244,7 @@ export class CantonPools {
       'Pool',
     );
     const value = pool(poolEvent.createArgument);
-    if (value.venueOperator !== operator || value.dvo !== (await this.catalog.dvo())) {
+    if (value.venueOperator !== operator || value.dvv !== (await this.catalog.dvv())) {
       throw new Error('Pool authority differs from the configured venue');
     }
     const configEvent = single(
@@ -264,7 +264,7 @@ export class CantonPools {
     validateComponents(value, config, state);
     const delegations = (await this.contracts(operator, VenueDelegation, at)).filter((event) => {
       const delegation = venueDelegation(event.createArgument);
-      return delegation.poolCid === poolId && delegation.dvo === value.dvo && delegation.venueOperator === operator;
+      return delegation.poolCid === poolId && delegation.dvv === value.dvv && delegation.venueOperator === operator;
     });
     if (delegations.length > 1) throw new Error('Multiple settlement delegations for pool');
     const { health, reason } = await this.health(value, state, delegations.length > 0, at);
@@ -295,7 +295,7 @@ export class CantonPools {
     delegated: boolean,
     offset: bigint,
   ): Promise<{ readonly health: string; readonly reason: string | null }> {
-    const holdings = await this.ledger.activeInterfaceContracts(value.dvo, HoldingInterface, offset);
+    const holdings = await this.ledger.activeInterfaceContracts(value.dvv, HoldingInterface, offset);
     const isBacked =
       backed(holdings, state.baseHoldingCids, value.baseAccount, value.baseToken.instrument, state.baseReserve) &&
       backed(holdings, state.quoteHoldingCids, value.quoteAccount, value.quoteToken.instrument, state.quoteReserve);
@@ -370,7 +370,7 @@ export class CantonPools {
   ): Promise<DisclosedContract[]> {
     const synchronizer = await this.ledger.singleSynchronizer();
     const reserves = new Set([...snapshot.state.baseHoldingCids, ...snapshot.state.quoteHoldingCids]);
-    const holdings = await this.ledger.activeInterfaceContracts(snapshot.pool.dvo, HoldingInterface, snapshot.offset);
+    const holdings = await this.ledger.activeInterfaceContracts(snapshot.pool.dvv, HoldingInterface, snapshot.offset);
     return mergeDisclosures([
       ...tokenDisclosures,
       ...holdings.filter((event) => reserves.has(event.contractId)).map((event) => disclosure(event, synchronizer)),

@@ -83,11 +83,11 @@ if (Confirmed unsettled before deadline\nScreening or slippage failed?) then (ye
   group Early cancellation\nRejected request — separate transaction {
     :Store cancellation intent\nSet **CANCELLING**;
     |venueOperator\nParty|
-    :Exercise **VenueDelegation_CancelRequest**\non **VenueDelegation**\n(using dvo's existing grant);
+    :Exercise **VenueDelegation_CancelRequest**\non **VenueDelegation**\n(using dvv's existing grant);
     |DEX\nContracts · on-ledger|
     :Validate both allocation IDs\nSame pool, settlement and authorizer\n(no access or KYC recheck);
     |CIP-0112\nToken contracts · on-ledger|
-    :Exercise **Allocation_Cancel** atomically\non both **Allocation** contracts\n(dvo + venueOperator);
+    :Exercise **Allocation_Cancel** atomically\non both **Allocation** contracts\n(dvv + venueOperator);
     :Return input to original owner\nClose receipt authorization\nRecord coarse cancellation reason;
     |DEX backend\nApp · off-ledger|
     if (Both native cancellations confirmed?) then (yes)
@@ -110,7 +110,7 @@ endif
 :Exercise **VenueDelegation_SettleBatch**\non **VenueDelegation**;
 |DEX\nContracts · on-ledger|
 :Recheck **PoolAccess**\nand **KycAttestation**;
-:Exercise **Pool_Swap**\non **Pool**\n(dvo + venueOperator);
+:Exercise **Pool_Swap**\non **Pool**\n(dvv + venueOperator);
 while (Next swap in batch?) is (yes)
   :Price against current reserves\nCheck **minOut** and deadline;
   |CIP-0112\nToken contracts · on-ledger|

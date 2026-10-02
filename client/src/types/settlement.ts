@@ -257,7 +257,7 @@ export interface PoolSnapshot {
   version: string;
   reserves: PoolReserves;
   lpTokenSupply: string;
-  /** The quote per base the dvo configured, which prices the first deposit. */
+  /** The quote per base the dvv configured, which prices the first deposit. */
   initialRatio: string;
   feeBps: string;
   health: PoolHealth;

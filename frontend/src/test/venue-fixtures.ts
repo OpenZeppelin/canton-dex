@@ -53,12 +53,12 @@ export const POOL: PoolDetail = {
   poolId: POOL_ID,
   name: 'BTC / USDC',
   settings: {
-    dvo: 'dvo::1220dvo',
+    dvv: 'dvv::1220dvv',
     baseInstrumentId: BTC,
     quoteInstrumentId: USDC,
-    baseAccount: { owner: 'dvo::1220dvo', provider: 'venue-operator::1220beef', id: 'btc-usdc-base' },
-    quoteAccount: { owner: 'dvo::1220dvo', provider: 'venue-operator::1220beef', id: 'btc-usdc-quote' },
-    lpTokenInstrumentId: { admin: 'dvo::1220dvo', id: 'LP-BTC-USDC' },
+    baseAccount: { owner: 'dvv::1220dvv', provider: 'venue-operator::1220beef', id: 'btc-usdc-base' },
+    quoteAccount: { owner: 'dvv::1220dvv', provider: 'venue-operator::1220beef', id: 'btc-usdc-quote' },
+    lpTokenInstrumentId: { admin: 'dvv::1220dvv', id: 'LP-BTC-USDC' },
     feeBps: '30',
     baseReserve: '5.0000000000',
     quoteReserve: '300000.0000000000',
@@ -234,9 +234,9 @@ export function swap(overrides: Partial<Swap> = {}): Swap {
   };
 }
 
-export const LP = { admin: 'dvo::1220dvo', id: 'LP-BTC-USDC' };
+export const LP = { admin: 'dvv::1220dvv', id: 'LP-BTC-USDC' };
 
-/** The same pool before anyone deposits, at the ratio its dvo configured. */
+/** The same pool before anyone deposits, at the ratio its dvv configured. */
 export const EMPTY_POOL: PoolDetail = {
   ...POOL,
   settings: {

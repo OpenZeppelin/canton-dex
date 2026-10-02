@@ -98,8 +98,8 @@ class Progress implements PoolProgress {
     this.proposal = { ...this.current(), status, proposalCid, poolId: null, updateId: null, error };
   }
 
-  dvo(): Promise<string> {
-    return Promise.resolve('dvo');
+  dvv(): Promise<string> {
+    return Promise.resolve('dvv');
   }
 
   names(): Promise<ReadonlyMap<string, string>> {

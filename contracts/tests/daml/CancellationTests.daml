@@ -28,7 +28,7 @@ cancel f trader allocations reason = do
   length calls === length (cancellationCids allocations)
   forA_ calls $ \event -> do
     Some args <- pure (fromAnyChoice @A.Allocation @A.Allocation_Cancel event.argument)
-    args.actors === [f.parties.dvo, f.parties.venueOperator]
+    args.actors === [f.parties.dvv, f.parties.venueOperator]
     args.extraArgs.meta.values === TextMap.singleton cancelReasonKey (cancellationReasonText reason)
   forA_ (cancellationCids allocations) $ \cid ->
     queryInterfaceContractId @A.Allocation trader cid >>= (=== None)
@@ -85,6 +85,6 @@ liquidityCancellationReturnsFundsAfterRevocation = script do
   cancel fundedFixture trader (CancelLiquidityAllocations LiquidityCancellation with
     baseAllocation = withdrawal.baseAllocation; quoteAllocation = withdrawal.quoteAllocation; lpAllocation = withdrawal.lpAllocation)
     ScreeningFailed
-  Some pool <- queryContractId f.parties.dvo f.pool.poolCid
+  Some pool <- queryContractId f.parties.dvv f.pool.poolCid
   availableBalance trader pool.lpToken.instrument >>= (=== added.lpAmount)
   assertBacking fundedFixture added.stateCid >>= (=== afterDeposit)

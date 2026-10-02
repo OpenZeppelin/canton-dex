@@ -19,7 +19,7 @@ const positions: Record<string, Pair> = {
   [N.settlements!]: [470, 830], [N.settlementDecision!]: [750, 830], [N.settlementQueues!]: [1030, 830],
   [N.settlementAutomation!]: [750, 960],
   [N.cancellations!]: [1030, 960],
-  [N.ledgerApi!]: [1500, 200], [N.dvo!]: [1460, 340], [N.synchronizer!]: [1540, 470], [N.database!]: [1500, 620],
+  [N.ledgerApi!]: [1500, 200], [N.dvv!]: [1460, 340], [N.synchronizer!]: [1540, 470], [N.database!]: [1500, 620],
 };
 /** Boundaries as x, y, width and height. The Backend and the participant are semantic; the rest only group. */
 const boundaries: Record<string, [number, number, number, number]> = {

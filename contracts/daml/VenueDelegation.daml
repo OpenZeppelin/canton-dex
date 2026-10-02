@@ -1,4 +1,4 @@
--- | Lets the operator settle requests and return rejected funds with permission from dvo.
+-- | Lets the operator settle requests and return rejected funds with permission from dvv.
 module VenueDelegation where
 
 import Errors
@@ -52,13 +52,13 @@ data WithdrawalSettlementRequest = WithdrawalSettlementRequest with
 -- | Delegates one pool's settlement and cancellation authority; only settlement requires active access and KYC.
 template VenueDelegation
   with
-    dvo : Party
+    dvv : Party
     venueOperator : Party
     poolCid : ContractId Pool
   where
-    signatory dvo
+    signatory dvv
     observer venueOperator
-    ensure dvo /= venueOperator
+    ensure dvv /= venueOperator
 
     -- | Recheck access and KYC, then authorize the pool's atomic settlement choice.
     nonconsuming choice VenueDelegation_SettleBatch : SwapBatchResult
@@ -121,13 +121,13 @@ template VenueDelegation
         let extraArgs = emptyArgs with
               meta = Metadata with values = TextMap.singleton cancelReasonKey (cancellationReasonText reason)
         forA cids $ \cid -> do
-          result <- exercise cid A.Allocation_Cancel with actors = [dvo, venueOperator]; extraArgs
+          result <- exercise cid A.Allocation_Cancel with actors = [dvv, venueOperator]; extraArgs
           assertMsg eTokenCancellationIncomplete (result.output == A.AllocationResult_Cancelled)
           pure result
 
     -- | Remove this operator grant without changing the pool or its allocations.
     choice VenueDelegation_Revoke : ()
-      controller dvo
+      controller dvv
       do pure ()
 
 cancellationCids : CancellationAllocations -> [ContractId A.Allocation]
@@ -156,8 +156,8 @@ validateRequestAccess delegation trader accessCid = do
       && access.venueOperator == delegation.venueOperator)
   validateAttestation access
 
--- | Check that the delegation names the pool's actual dvo and operator before using their authority.
+-- | Check that the delegation names the pool's actual dvv and operator before using their authority.
 validatePoolAuthority : VenueDelegation -> Update ()
 validatePoolAuthority delegation = do
   pool <- fetch delegation.poolCid
-  assertMsg eDelegationAuthorityMismatch (pool.dvo == delegation.dvo && pool.venueOperator == delegation.venueOperator)
+  assertMsg eDelegationAuthorityMismatch (pool.dvv == delegation.dvv && pool.venueOperator == delegation.venueOperator)

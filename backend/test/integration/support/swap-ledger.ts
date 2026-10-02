@@ -132,7 +132,7 @@ export async function allocations(
     expect(allocation.numIterations).toBe(0n);
     expect(allocation.settlementId).toBe(settlementId);
     expect(allocation.settlementCid).toBe(poolId);
-    expect(allocation.executors).toEqual([value.dvo, value.venueOperator]);
+    expect(allocation.executors).toEqual([value.dvv, value.venueOperator]);
     expect(allocation.executors).not.toContain(party);
     const funding = spec.nextIterationFunding;
     if (funding === null) throw new Error('The allocation has no next iteration funding');

@@ -71,7 +71,7 @@ export interface SwapRequestValue {
 }
 
 /** The tokens and executors of a pool that its allocations must name. */
-export type SwapRoute = Pick<PoolContract, 'dvo' | 'venueOperator' | 'baseToken' | 'quoteToken'>;
+export type SwapRoute = Pick<PoolContract, 'dvv' | 'venueOperator' | 'baseToken' | 'quoteToken'>;
 
 export interface SwapReceiptValue {
   readonly trader: string;
@@ -197,7 +197,7 @@ export function validateAllocation(
   const metadata = input ? { [MIN_OUT_KEY]: trimmedText(request.terms.minOut) } : {};
   if (
     view.executors.length !== 2 ||
-    view.executors[0] !== route.dvo ||
+    view.executors[0] !== route.dvv ||
     view.executors[1] !== route.venueOperator ||
     view.settlementId !== settlementId(request.terms) ||
     view.settlementCid !== request.poolCid ||
@@ -263,7 +263,7 @@ function routeOf(value: unknown): SwapRoute & { readonly poolCid: string } {
   const fields = record(value, 'SwapRoute');
   return {
     poolCid: string(fields.poolCid, 'SwapRoute.poolCid'),
-    dvo: string(fields.dvo, 'SwapRoute.dvo'),
+    dvv: string(fields.dvv, 'SwapRoute.dvv'),
     venueOperator: string(fields.venueOperator, 'SwapRoute.venueOperator'),
     baseToken: decodeToken(fields.baseToken, 'SwapRoute.baseToken'),
     quoteToken: decodeToken(fields.quoteToken, 'SwapRoute.quoteToken'),

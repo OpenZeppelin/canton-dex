@@ -1,4 +1,4 @@
--- | Tests swaps backed by reserve accounts owned by dvo and provided by the operator.
+-- | Tests swaps backed by reserve accounts owned by dvv and provided by the operator.
 module PoolAccountTests where
 
 import DA.Assert ((===))
@@ -15,8 +15,8 @@ providerAccountsSupportFundedSwap : Script ()
 providerAccountsSupportFundedSwap = script do
   -- Settle a swap and check each base reserve holding belongs to the pool's base account.
   f <- setup ()
-  Some pool <- queryContractId f.parties.dvo f.pool.poolCid
-  pool.baseAccount.owner === Some f.parties.dvo
+  Some pool <- queryContractId f.parties.dvv f.pool.poolCid
+  pool.baseAccount.owner === Some f.parties.dvv
   pool.baseAccount.provider === Some f.parties.venueOperator
   trader <- allocateParty "ProviderAccountTrader"
   request <- prepare f trader "provider-account-swap" BaseToQuote 1000.0 500.0
@@ -28,9 +28,9 @@ providerAccountsSupportFundedSwap = script do
     holding.account === pool.baseAccount
   -- Reject backing that has the right owner but omits the account provider.
   wrongBase <- mint f.baseRulesCid f.parties.baseRegistrar (pool.baseAccount with provider = None) "BASE" state.baseReserve
-  wrongState <- submit f.parties.dvo $ createCmd (state with baseHoldingCids = [wrongBase])
+  wrongState <- submit f.parties.dvv $ createCmd (state with baseHoldingCids = [wrongBase])
   nextRequest <- prepare f trader "wrong-provider" BaseToQuote 1.0 0.0
-  submitFailsWith eHoldingAccountMismatch (actAs [f.parties.dvo, f.parties.venueOperator]) $
+  submitFailsWith eHoldingAccountMismatch (actAs [f.parties.dvv, f.parties.venueOperator]) $
     exerciseCmd f.pool.poolCid Pool_Swap with
       configCid = f.pool.configCid; stateCid = wrongState; batchId = "wrong-provider"
       requests = [batchRequest nextRequest.request]

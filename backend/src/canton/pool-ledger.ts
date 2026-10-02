@@ -93,7 +93,7 @@ function exact(events: readonly CreatedEvent[], template: DamlName): CreatedEven
 
 function proposalTermsOf(settings: PoolSettings): ProposalTerms {
   return {
-    dvo: settings.dvo,
+    dvv: settings.dvv,
     baseInstrumentId: settings.baseToken.instrument,
     quoteInstrumentId: settings.quoteToken.instrument,
     feeBps: settings.feeBps,
@@ -129,7 +129,7 @@ function createPoolArgument(argument: unknown): string {
 
 /**
  * The pool an acceptance created. The transaction must create the accepted approval for these
- * settings, the pool with its config and state under DVO authority, the factory call that used
+ * settings, the pool with its config and state under DVV authority, the factory call that used
  * the approval, and the approval's consumption.
  */
 export function acceptedPool(
@@ -149,7 +149,7 @@ export function acceptedPool(
     approval.factoryCid !== factoryId ||
     approval.venueOperator !== operator ||
     !sameProposalTerms(proposalTermsOf(approval.settings), settings) ||
-    !sameSet(approvalEvent.signatories, [operator, settings.dvo])
+    !sameSet(approvalEvent.signatories, [operator, settings.dvv])
   ) {
     throw new Error('Approved pool proposal differs from submitted settings');
   }
@@ -157,7 +157,7 @@ export function acceptedPool(
   const configEvent = exact(events, PoolConfig);
   const stateEvent = exact(events, PoolState);
   for (const event of [poolEvent, configEvent, stateEvent]) {
-    if (!sameList(event.signatories, [settings.dvo]) || !event.observers.includes(operator)) {
+    if (!sameList(event.signatories, [settings.dvv]) || !event.observers.includes(operator)) {
       throw new Error('Pool authority differs');
     }
   }
@@ -170,7 +170,7 @@ export function acceptedPool(
       isExactly(event.templateId, PoolFactory) &&
       event.choice === CREATE_POOL &&
       !event.consuming &&
-      sameSet(event.actingParties, [settings.dvo, operator]) &&
+      sameSet(event.actingParties, [settings.dvv, operator]) &&
       createPoolArgument(event.choiceArgument) === approvalEvent.contractId,
   );
   if (!factoryCall) throw new Error('Matching factory call is missing');
@@ -180,7 +180,7 @@ export function acceptedPool(
       isExactly(event.templateId, PoolProposal) &&
       event.choice === ARCHIVE &&
       event.consuming &&
-      sameSet(event.actingParties, [settings.dvo, operator]),
+      sameSet(event.actingParties, [settings.dvv, operator]),
   );
   if (!approvalConsumed) throw new Error('Pool approval was not consumed');
   return result;
@@ -189,54 +189,54 @@ export function acceptedPool(
 /** The disclosures of every issuer factory that a proposal's acceptance validates. */
 async function proposalDisclosures(terms: ProposalTerms, registry: CantonTokenRegistry): Promise<DisclosedContract[]> {
   const disclosures: DisclosedContract[] = [];
-  for (const issuer of new Set([terms.baseInstrumentId.admin, terms.quoteInstrumentId.admin, terms.dvo])) {
+  for (const issuer of new Set([terms.baseInstrumentId.admin, terms.quoteInstrumentId.admin, terms.dvv])) {
     disclosures.push(...(await registry.inlineAllocation(issuer)).disclosures);
     disclosures.push(...(await registry.inlineSettlement(issuer)).disclosures);
   }
   return mergeDisclosures(disclosures);
 }
 
-/** The DVO's pool delegation to the operator, created once when an acceptance left none. */
+/** The DVV's pool delegation to the operator, created once when an acceptance left none. */
 async function ensureDelegation(
   ledger: Ledger,
   poolId: string,
-  dvo: string,
+  dvv: string,
   operator: string,
   proposalId: string,
 ): Promise<void> {
-  const poolEvent = (await ledger.activeContracts(dvo, Pool)).find(
+  const poolEvent = (await ledger.activeContracts(dvv, Pool)).find(
     (event) => event.contractId === poolId && isExactly(event.templateId, Pool),
   );
   if (!poolEvent) throw new Error('Approved pool is not active');
   const value = pool(poolEvent.createArgument);
-  if (value.dvo !== dvo || value.venueOperator !== operator) {
+  if (value.dvv !== dvv || value.venueOperator !== operator) {
     throw new Error('Pool authority differs from its approval');
   }
-  const delegations = (await ledger.activeContracts(dvo, VenueDelegation))
+  const delegations = (await ledger.activeContracts(dvv, VenueDelegation))
     .filter((event) => isExactly(event.templateId, VenueDelegation))
     .map((event) => venueDelegation(event.createArgument))
     .filter((delegation) => delegation.poolCid === poolId);
   if (
     delegations.length > 1 ||
-    delegations.some((delegation) => delegation.dvo !== dvo || delegation.venueOperator !== operator)
+    delegations.some((delegation) => delegation.dvv !== dvv || delegation.venueOperator !== operator)
   ) {
     throw new Error('Approved pool has conflicting settlement delegations');
   }
   if (delegations.length === 0) {
     await ledger.submit(
       `pool-delegation-${proposalId}`,
-      dvo,
+      dvv,
       [],
-      [create(VenueDelegation, { dvo, venueOperator: operator, poolCid: poolId })],
+      [create(VenueDelegation, { dvv, venueOperator: operator, poolCid: poolId })],
     );
   }
 }
 
-/** The DVO's answer to a pending proposal. */
+/** The DVV's answer to a pending proposal. */
 export type Decision = { readonly accept: true; readonly initialRatio: string } | { readonly accept: false };
 
 /**
- * The DVO's decision on a stored proposal, with the DVO's own ledger identity. An acceptance
+ * The DVV's decision on a stored proposal, with the DVV's own ledger identity. An acceptance
  * that already happened is found in history and only repairs a missing delegation; it never
  * creates a second pool. Returns the decision's update id.
  */
@@ -248,7 +248,7 @@ export async function decideProposal(
 ): Promise<string> {
   const { proposalCid, factoryId, settings: expected, proposalId } = stored;
   const party = await ledger.primaryParty();
-  if (expected.dvo !== party) throw new Error('Pool authority differs from the approver');
+  if (expected.dvv !== party) throw new Error('Pool authority differs from the approver');
   const active = (await ledger.activeContracts(party, PoolProposal)).find((event) => event.contractId === proposalCid);
   let tx: Transaction;
   if (active) {
@@ -257,7 +257,7 @@ export async function decideProposal(
     if (
       proposal.accepted ||
       proposal.settings.poolId !== proposalId ||
-      proposal.settings.dvo !== party ||
+      proposal.settings.dvv !== party ||
       proposal.factoryCid !== factoryId ||
       !sameProposalTerms(proposalTermsOf(proposal.settings), expected)
     ) {
@@ -298,7 +298,7 @@ export async function decideProposal(
     );
     if (!factoryEvent) throw new Error('Pool factory is unavailable');
     const factory = poolFactory(factoryEvent.createArgument);
-    if (factory.dvo !== party) throw new Error('Pool factory authority differs');
+    if (factory.dvv !== party) throw new Error('Pool factory authority differs');
     const created = acceptedPool(tx, proposalId, expected, factoryId, 'Pool', factory.venueOperator);
     await ensureDelegation(ledger, created.poolId, party, factory.venueOperator, proposalId);
   }
@@ -323,14 +323,14 @@ export class CantonPoolLedger implements PoolLedger {
     return this.ledger.ledgerEnd();
   }
 
-  /** The lowest contract id of the DVO's factories for this operator. */
-  async factory(dvo: string): Promise<string> {
+  /** The lowest contract id of the DVV's factories for this operator. */
+  async factory(dvv: string): Promise<string> {
     const operator = await this.operator();
     const [first] = (await this.ledger.activeContracts(operator, PoolFactory))
       .filter((event) => isExactly(event.templateId, PoolFactory))
       .filter((event) => {
         const factory = poolFactory(event.createArgument);
-        return factory.dvo === dvo && factory.venueOperator === operator;
+        return factory.dvv === dvv && factory.venueOperator === operator;
       })
       .map((event) => event.contractId)
       .sort();
@@ -394,8 +394,8 @@ export class CantonPoolLedger implements PoolLedger {
     return result;
   }
 
-  /** The DVO's current pools, read at one ledger offset, and their LP instrument registrations. */
-  async pools(names: ReadonlyMap<string, string>, dvo: string): Promise<LedgerPool[]> {
+  /** The DVV's current pools, read at one ledger offset, and their LP instrument registrations. */
+  async pools(names: ReadonlyMap<string, string>, dvv: string): Promise<LedgerPool[]> {
     const operator = await this.operator();
     const offset = await this.ledger.ledgerEnd();
     const current = async (template: DamlName) =>
@@ -413,7 +413,7 @@ export class CantonPoolLedger implements PoolLedger {
     const result: LedgerPool[] = [];
     for (const event of await current(Pool)) {
       const value = pool(event.createArgument);
-      if (value.dvo !== dvo || value.venueOperator !== operator) continue;
+      if (value.dvv !== dvv || value.venueOperator !== operator) continue;
       const [config, ...otherConfigs] = configs.filter((candidate) => candidate.poolCid === event.contractId);
       const [state, ...otherStates] = states.filter((candidate) => candidate.poolCid === event.contractId);
       if (!config || !state || otherConfigs.length > 0 || otherStates.length > 0) {
@@ -434,10 +434,10 @@ export class CantonPoolLedger implements PoolLedger {
 
   /** The ledger settings of a proposal, with each issuer's configured factories. */
   private async encode(terms: ProposalTerms, proposalId: string): Promise<PoolSettings> {
-    const lp = await this.registry.source(terms.dvo);
+    const lp = await this.registry.source(terms.dvv);
     if (!lp) throw new Error('LP issuer registry is unavailable');
     return {
-      dvo: terms.dvo,
+      dvv: terms.dvv,
       poolId: proposalId,
       baseToken: await this.token(terms.baseInstrumentId),
       quoteToken: await this.token(terms.quoteInstrumentId),
@@ -478,7 +478,7 @@ export class CantonPoolLedger implements PoolLedger {
       value.venueOperator !== operator ||
       !sameProposalTerms(proposalTermsOf(value.settings), expected.settings) ||
       !sameList(event.signatories, [operator]) ||
-      !event.observers.includes(value.settings.dvo)
+      !event.observers.includes(value.settings.dvv)
     ) {
       throw new Error('Proposal confirmation differs from submitted settings');
     }
@@ -499,7 +499,7 @@ export class CantonPoolLedger implements PoolLedger {
     const event = this.decision(tx, proposal);
     if (!event) return undefined;
     const operator = await this.operator();
-    const actor = event.choice === WITHDRAW ? operator : proposal.settings.dvo;
+    const actor = event.choice === WITHDRAW ? operator : proposal.settings.dvv;
     if (!sameList(event.actingParties, [actor])) throw new Error('Unexpected pool decision actor');
     const proposalCid = event.contractId;
     switch (event.choice) {

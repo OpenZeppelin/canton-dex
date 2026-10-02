@@ -233,7 +233,7 @@ export function validateAllocation(event: CreatedEvent, request: Request, pool: 
       (deposit && index < 2 ? funding.size === 1 && funding.get(token.instrument.id) === amount : funding.size === 0);
   if (
     view.executors.length !== 2 ||
-    view.executors[0] !== pool.dvo ||
+    view.executors[0] !== pool.dvv ||
     view.executors[1] !== pool.venueOperator ||
     view.settlementId !== liquiditySettlementId(request) ||
     view.settlementCid !== terms.poolId ||

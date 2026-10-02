@@ -5,7 +5,7 @@ const run = promisify(execFile);
 const DECISION_TIMEOUT_MS = 120_000;
 
 /**
- * Runs the DVO decision command with the arguments of `scripts/decide-pool.sh`, in this
+ * Runs the DVV decision command with the arguments of `scripts/decide-pool.sh`, in this
  * environment. A non-zero exit fails the calling test with the command's output.
  */
 export async function decidePool(...args: string[]): Promise<string> {

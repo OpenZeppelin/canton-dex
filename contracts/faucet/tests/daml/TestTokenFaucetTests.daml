@@ -142,19 +142,19 @@ isolatesNamedPoolAccounts = script do
   -- Create two named accounts owned by the same pool authority.
   issuer <- allocateParty "PoolIssuer"
   operator <- allocateParty "PoolOperator"
-  dvo <- allocateParty "PoolOwner"
+  dvv <- allocateParty "PoolOwner"
   rulesCid <- submit issuer $ createCmd TokenRules with
     admin = issuer; maxTTL = days 1; lockGrace = minutes 1
-  let accountA = HoldingV2.Account (Some dvo) None "pool-a"
-      accountB = HoldingV2.Account (Some dvo) None "pool-b"
+  let accountA = HoldingV2.Account (Some dvv) None "pool-a"
+      accountB = HoldingV2.Account (Some dvv) None "pool-b"
   -- Claim each grant and check its tokens stay in the named account at the exact amount.
   forA_ [("pool-a-bootstrap", accountA, 100.0), ("pool-b-bootstrap", accountB, 200.0)] $
     \(grantId, account, amount) -> do
       grantCid <- submit issuer $ createCmd TestTokenGrant with
-        issuer; operator; rulesCid; grantId; account; recipient = dvo
+        issuer; operator; rulesCid; grantId; account; recipient = dvv
         amounts = [TestTokenAmount "USDC" amount]
-      result <- submit (actAs dvo <> readAs issuer) $ exerciseCmd grantCid TestTokenGrant_Claim
+      result <- submit (actAs dvv <> readAs issuer) $ exerciseCmd grantCid TestTokenGrant_Claim
       [holdingCid] <- pure result.holdingCids
-      Some actual <- queryContractId dvo (fromInterfaceContractId @TokenHolding holdingCid)
+      Some actual <- queryContractId dvv (fromInterfaceContractId @TokenHolding holdingCid)
       assertMsg ePoolFundingAccountMismatch (actual.holding.account == account)
       assertMsg ePoolFundingReserveMismatch (actual.holding.amount == amount)

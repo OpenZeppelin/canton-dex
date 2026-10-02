@@ -44,7 +44,7 @@ function stateConsumption(overrides: Partial<ExercisedEvent> = {}): ExercisedEve
     templateId: byPackageId(PoolState),
     choice: 'Archive',
     consuming: true,
-    actingParties: ['dvo'],
+    actingParties: ['dvv'],
     choiceArgument: {},
     exerciseResult: {},
     ...overrides,

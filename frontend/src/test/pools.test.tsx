@@ -25,20 +25,20 @@ const OPERATOR: Profile = {
   partyId: null,
 };
 
-/** What a proposal asks the dvo for: a pair and a fee, nothing the dvo configures. */
+/** What a proposal asks the dvv for: a pair and a fee, nothing the dvv configures. */
 const PROPOSAL_TERMS: PoolProposalTerms = {
-  dvo: 'dvo::1220dvo',
+  dvv: 'dvv::1220dvv',
   baseInstrumentId: { admin: 'issuer-usdc::1220usdc', id: 'USDC' },
   quoteInstrumentId: { admin: 'issuer-eurc::1220eurc', id: 'EURC' },
   feeBps: '30',
 };
 
-/** What the dvo configured on acceptance: an empty pool at its initial ratio. */
+/** What the dvv configured on acceptance: an empty pool at its initial ratio. */
 const TERMS: PoolTerms = {
   ...PROPOSAL_TERMS,
-  baseAccount: { owner: 'dvo::1220dvo', provider: 'venue-operator::1220beef', id: 'usdc-eurc-base' },
-  quoteAccount: { owner: 'dvo::1220dvo', provider: 'venue-operator::1220beef', id: 'usdc-eurc-quote' },
-  lpTokenInstrumentId: { admin: 'dvo::1220dvo', id: 'LP-USDC-EURC' },
+  baseAccount: { owner: 'dvv::1220dvv', provider: 'venue-operator::1220beef', id: 'usdc-eurc-base' },
+  quoteAccount: { owner: 'dvv::1220dvv', provider: 'venue-operator::1220beef', id: 'usdc-eurc-quote' },
+  lpTokenInstrumentId: { admin: 'dvv::1220dvv', id: 'LP-USDC-EURC' },
   baseReserve: '0.0000000000',
   quoteReserve: '0.0000000000',
   lpTokenSupply: '0.0000000000',
@@ -47,7 +47,7 @@ const TERMS: PoolTerms = {
 
 const OPTIONS: PoolCreationOptions = {
   factoryId: '00factory0001',
-  dvo: 'dvo::1220dvo',
+  dvv: 'dvv::1220dvv',
   venueOperator: 'venue-operator::1220beef',
   instruments: [
     { admin: 'issuer-usdc::1220usdc', id: 'USDC', symbol: 'USDC', decimals: 6 },
@@ -139,17 +139,17 @@ describe('the venue pools console', () => {
     await openPools(user);
 
     expect(await screen.findByText('In progress')).toBeInTheDocument();
-    expect(await screen.findByText('Awaiting dvo')).toBeInTheDocument();
+    expect(await screen.findByText('Awaiting dvv')).toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: 'USDC / EURC' })).toBeInTheDocument();
-    // No control here acts for the dvo: a script accepts the proposal.
+    // No control here acts for the dvv: a script accepts the proposal.
     expect(screen.queryByRole('button', { name: /Accept|Approve/ })).not.toBeInTheDocument();
   });
 
   it.each([
     ['SUBMITTING' as const, 'Submitting'],
-    ['PENDING' as const, 'Awaiting dvo'],
+    ['PENDING' as const, 'Awaiting dvv'],
     ['CREATED' as const, 'Created'],
-    ['REJECTED' as const, 'Rejected by dvo'],
+    ['REJECTED' as const, 'Rejected by dvv'],
     ['WITHDRAWN' as const, 'Withdrawn'],
     ['UNRESOLVED' as const, 'Confirming'],
     ['FAILED' as const, 'Failed'],
@@ -201,7 +201,7 @@ describe('the venue pools console', () => {
     await openPools(user);
 
     const pending = await row();
-    expect(within(pending).getByText('Awaiting dvo')).toBeInTheDocument();
+    expect(within(pending).getByText('Awaiting dvv')).toBeInTheDocument();
     expect(within(pending).getByText('Withdrawal refused: already accepted')).toBeInTheDocument();
   });
 
@@ -238,15 +238,15 @@ describe('the venue pools console', () => {
         listPoolProposals: () => Promise.resolve([proposal()]),
         listPools: () => Promise.resolve([]),
         withdrawPoolProposal: () =>
-          Promise.reject(new DomainError('The dvo already accepted it', 'CONFLICT')),
+          Promise.reject(new DomainError('The dvv already accepted it', 'CONFLICT')),
       },
     });
 
     await openPools(user);
     await user.click(await screen.findByRole('button', { name: 'Withdraw' }));
 
-    expect(await screen.findByText('The dvo already accepted it')).toBeInTheDocument();
-    expect(screen.getByText('Awaiting dvo')).toBeInTheDocument();
+    expect(await screen.findByText('The dvv already accepted it')).toBeInTheDocument();
+    expect(screen.getByText('Awaiting dvv')).toBeInTheDocument();
   });
 
   it('keeps the list a failed refresh already read', async () => {
@@ -268,7 +268,7 @@ describe('the venue pools console', () => {
     await screen.findByText('The venue is unreachable', {}, { timeout: 10_000 });
 
     // The proposal it already read is still there, and no count claims zero.
-    expect(within(await row()).getByText('Awaiting dvo')).toBeInTheDocument();
+    expect(within(await row()).getByText('Awaiting dvv')).toBeInTheDocument();
     expect(screen.getByText('In progress').closest<HTMLElement>('[data-slot="stat"]')!.textContent).toContain('1');
   });
 
@@ -360,14 +360,14 @@ describe('the venue pools console', () => {
     await openPools(user);
     const proposals = (await screen.findByText('Proposals')).closest<HTMLElement>('[data-slot="card"]')!;
 
-    expect(within(proposals).getAllByText(/Awaiting dvo|Failed|Rejected by dvo/)).toHaveLength(1);
-    expect(within(proposals).getByText('Awaiting dvo')).toBeInTheDocument();
+    expect(within(proposals).getAllByText(/Awaiting dvv|Failed|Rejected by dvv/)).toHaveLength(1);
+    expect(within(proposals).getByText('Awaiting dvv')).toBeInTheDocument();
     // The count still says one needs attention, whichever filter is on.
     const stats = screen.getByText('Needs attention').closest<HTMLElement>('[data-slot="stat"]')!;
     expect(stats.textContent).toContain('1');
 
     await user.click(within(proposals).getByRole('button', { name: 'All' }));
-    expect(within(proposals).getAllByText(/Awaiting dvo|Failed|Rejected by dvo/)).toHaveLength(3);
+    expect(within(proposals).getAllByText(/Awaiting dvv|Failed|Rejected by dvv/)).toHaveLength(3);
   });
 
   it('reports a failed refresh once, with one way back', async () => {
@@ -386,7 +386,7 @@ describe('the venue pools console', () => {
     });
 
     await openPools(user);
-    await screen.findByText('Awaiting dvo');
+    await screen.findByText('Awaiting dvv');
 
     await screen.findByText('The venue is unreachable', {}, { timeout: 10_000 });
     expect(screen.getAllByText('The venue is unreachable')).toHaveLength(1);
@@ -411,8 +411,8 @@ describe('the venue pools console', () => {
     expect(within(details).getByText('00pool0001')).toBeInTheDocument();
     expect(within(details).getByText('00config0001')).toBeInTheDocument();
     expect(within(details).getByText('00state0001')).toBeInTheDocument();
-    expect(within(details).getByText('dvo::1220dvo')).toBeInTheDocument();
-    // The ratio the dvo configured, read from the confirmed pool.
+    expect(within(details).getByText('dvv::1220dvv')).toBeInTheDocument();
+    // The ratio the dvv configured, read from the confirmed pool.
     expect(within(details).getByText('0.92 EURC per USDC')).toBeInTheDocument();
     // Nothing here invents a price, a volume or a value.
     expect(card.textContent).not.toMatch(/TVL|APR|APY|\$|volume|NaN|Infinity/i);
@@ -425,7 +425,7 @@ describe('proposing a pool', () => {
     await pick(user, 'Quote instrument', 'EURC');
   }
 
-  it('sends the pair, the name and the fee, and nothing the dvo configures', async () => {
+  it('sends the pair, the name and the fee, and nothing the dvv configures', async () => {
     const createPoolProposal = vi.fn(() => Promise.resolve(proposal({ status: 'SUBMITTING' })));
     const user = renderPools({ admin: { createPoolProposal } });
 
@@ -533,7 +533,7 @@ describe('proposing a pool', () => {
 });
 
 describe('what the operator is told, and when', () => {
-  it('announces a pool the dvo accepted while they watched, once', () => {
+  it('announces a pool the dvv accepted while they watched, once', () => {
     const before = [proposal()];
     const after = [proposal({ status: 'CREATED', poolId: '00pool0001' })];
 
@@ -553,9 +553,9 @@ describe('what the operator is told, and when', () => {
   it('announces a rejection and a failure with the reason the venue gave', () => {
     const rejected = poolNoticesBetween(
       [proposal()],
-      [proposal({ status: 'REJECTED', error: 'The dvo declined' })],
+      [proposal({ status: 'REJECTED', error: 'The dvv declined' })],
     );
-    expect(rejected[0]?.detail).toBe('The dvo declined');
+    expect(rejected[0]?.detail).toBe('The dvv declined');
 
     const failed = poolNoticesBetween(
       [proposal()],
@@ -580,7 +580,7 @@ describe('what the operator is told, and when', () => {
     });
 
     await openPools(user);
-    expect(await screen.findByText('Awaiting dvo')).toBeInTheDocument();
+    expect(await screen.findByText('Awaiting dvv')).toBeInTheDocument();
     const reads = listPools.mock.calls.length;
 
     queue = [proposal({ status: 'CREATED', poolId: '00pool0001' })];
@@ -628,7 +628,7 @@ describe('keeping the catalogue in step with the queue', () => {
     });
 
     await openPools(user);
-    await screen.findAllByText('Awaiting dvo');
+    await screen.findAllByText('Awaiting dvv');
 
     queue = [
       proposal({ status: 'CREATED', poolId: '00pool0001' }),
@@ -671,7 +671,7 @@ describe('polling the queue', () => {
     queue = [proposal()];
 
     expect(
-      await screen.findByText('Awaiting dvo', {}, { timeout: 10_000 }),
+      await screen.findByText('Awaiting dvv', {}, { timeout: 10_000 }),
     ).toBeInTheDocument();
   });
 
@@ -708,7 +708,7 @@ describe('polling the queue', () => {
     });
 
     await openPools(user);
-    await screen.findByText('Awaiting dvo');
+    await screen.findByText('Awaiting dvv');
     const reads = listPoolProposals.mock.calls.length;
 
     cleanup();
@@ -728,7 +728,7 @@ describe('polling the queue', () => {
     });
 
     await openPools(user);
-    await screen.findByText('Awaiting dvo');
+    await screen.findByText('Awaiting dvv');
     const reads = listPoolProposals.mock.calls.length;
 
     const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');

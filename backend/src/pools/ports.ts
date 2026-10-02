@@ -28,18 +28,18 @@ export interface PoolLedger {
   readonly packageId: string;
   operator(): Promise<string>;
   offset(): Promise<bigint>;
-  factory(dvo: string): Promise<string>;
+  factory(dvv: string): Promise<string>;
   propose(proposal: Proposal, commandId: string): Promise<PoolConfirmation>;
   withdraw(proposal: Proposal, commandId: string): Promise<PoolConfirmation>;
   /** The proposal's confirmed states since its begin offset, in ledger order. */
   recover(pending: PendingProposal): Promise<PoolConfirmation[]>;
-  /** The DVO's current pools, named from `names` where the venue stored a name. */
-  pools(names: ReadonlyMap<string, string>, dvo: string): Promise<LedgerPool[]>;
+  /** The DVV's current pools, named from `names` where the venue stored a name. */
+  pools(names: ReadonlyMap<string, string>, dvv: string): Promise<LedgerPool[]>;
 }
 
 /** The durable proposals and pool catalog that the workflow reads and advances. */
 export interface PoolProgress {
-  dvo(): Promise<string>;
+  dvv(): Promise<string>;
   get(id: string): Promise<Proposal>;
   pending(): Promise<readonly PendingProposal[]>;
   reserve(

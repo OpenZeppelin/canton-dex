@@ -47,7 +47,7 @@ A pool lets traders exchange two tokens. Skip this section to try the funded BTC
 1. **Operator:** Open **Pools** → **New pool**, choose the **Base instrument** and **Quote instrument** from the registered tokens, and enter a name and fee in whole basis points. Each choice carries its own admin.
 2. Click **Review** → **Submit proposal**, then wait for pending approval.
 3. Open the proposal's **Details** and copy its **Proposal ID**.
-4. From the repository root, run `./scripts/decide-pool.sh accept PROPOSAL_UUID INITIAL_RATIO`, replacing the ID and ratio (quote units per base unit). This accepts as `dvo` and grants settlement delegation.
+4. From the repository root, run `./scripts/decide-pool.sh accept PROPOSAL_UUID INITIAL_RATIO`, replacing the ID and ratio (quote units per base unit). This accepts as `dvv` and grants settlement delegation.
 5. Return to **Pools** and wait for **Created**.
 
 New pools start with zero reserves and LP supply. The first liquidity deposit funds them at the accepted ratio.

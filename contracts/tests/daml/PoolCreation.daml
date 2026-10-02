@@ -12,37 +12,37 @@ import PoolFactory
 
 main : Script ()
 main = script do
-  -- Submit an operator proposal and check that it starts without dvo approval.
+  -- Submit an operator proposal and check that it starts without dvv approval.
   parties <- allocateParties ()
   settings <- settingsFor parties
   trader <- allocateParty "Trader"
-  factoryCid <- submit parties.dvo $ createCmd PoolFactory with dvo = parties.dvo; venueOperator = parties.venueOperator
+  factoryCid <- submit parties.dvv $ createCmd PoolFactory with dvv = parties.dvv; venueOperator = parties.venueOperator
   proposal <- submit parties.venueOperator $ exerciseCmd factoryCid PoolFactory_ProposePool with settings
-  Some pending <- queryContractId parties.dvo proposal
+  Some pending <- queryContractId parties.dvv proposal
   pending.accepted === False
   pending.initialRatio === None
   signatory pending === [parties.venueOperator]
   -- Reject other approvers and a zero initial ratio.
-  let dvoOptions = actAs parties.dvo <> readAs [parties.baseRegistrar, parties.quoteRegistrar]
+  let dvvOptions = actAs parties.dvv <> readAs [parties.baseRegistrar, parties.quoteRegistrar]
   forA_ [parties.venueOperator, trader] $ \actor ->
-    submitMustFail (actAs actor <> readAs parties.dvo) $
+    submitMustFail (actAs actor <> readAs parties.dvv) $
       exerciseCmd proposal PoolProposal_Accept with initialRatio = 2.0
-  submitMustFail dvoOptions $ exerciseCmd proposal PoolProposal_Accept with initialRatio = 0.0
+  submitMustFail dvvOptions $ exerciseCmd proposal PoolProposal_Accept with initialRatio = 0.0
   -- Accept once and check the pool starts with empty reserves and LP supply.
-  (contracts, tx) <- submitResultAndTree dvoOptions $
+  (contracts, tx) <- submitResultAndTree dvvOptions $
     exerciseCmd proposal PoolProposal_Accept with initialRatio = 2.0
   length tx.rootEvents === 1
   length (createdContracts tx.rootEvents) === 4
-  queryContractId parties.dvo proposal >>= (=== None)
-  query @PoolProposal parties.dvo >>= (=== [])
-  Some pool <- queryContractId parties.dvo contracts.poolCid
-  Some state <- queryContractId parties.dvo contracts.stateCid
-  Some config <- queryContractId parties.dvo contracts.configCid
+  queryContractId parties.dvv proposal >>= (=== None)
+  query @PoolProposal parties.dvv >>= (=== [])
+  Some pool <- queryContractId parties.dvv contracts.poolCid
+  Some state <- queryContractId parties.dvv contracts.stateCid
+  Some config <- queryContractId parties.dvv contracts.configCid
   pool.baseToken === settings.baseToken
   pool.quoteToken === settings.quoteToken
-  pool.lpToken.instrument.admin === parties.dvo
+  pool.lpToken.instrument.admin === parties.dvv
   pool.lpToken.decimals === 10
-  pool.baseAccount.owner === Some parties.dvo
+  pool.baseAccount.owner === Some parties.dvv
   pool.baseAccount.provider === Some parties.venueOperator
   assertMsg "pool reserve accounts must differ" (pool.baseAccount /= pool.quoteAccount)
   config.initialRatio === 2.0
@@ -51,17 +51,17 @@ main = script do
   state.quoteHoldingCids === []
   -- Check separate pools get distinct LP tokens and reserve accounts.
   (_, second) <- poolFixtureWithSettings parties (settings with poolId = settings.poolId <> "-second")
-  Some secondPool <- queryContractId parties.dvo second.poolCid
+  Some secondPool <- queryContractId parties.dvv second.poolCid
   assertMsg "LP identity must be unique per pool" (pool.lpToken.instrument /= secondPool.lpToken.instrument)
   assertMsg "reserve accounts must be unique per pool" (pool.baseAccount /= secondPool.baseAccount)
   -- Check both pool parties can see all three components.
-  forA_ [parties.dvo, parties.venueOperator] $ \reader -> do
+  forA_ [parties.dvv, parties.venueOperator] $ \reader -> do
     queryContractId reader contracts.poolCid >>= (=== Some pool)
     queryContractId reader contracts.stateCid >>= (=== Some state)
     queryContractId reader contracts.configCid >>= (=== Some config)
   -- Reject one proposal, withdraw another and check that both are archived.
   rejected <- submit parties.venueOperator $ exerciseCmd factoryCid PoolFactory_ProposePool with settings
-  submit parties.dvo $ exerciseCmd rejected PoolProposal_Reject
+  submit parties.dvv $ exerciseCmd rejected PoolProposal_Reject
   withdrawn <- submit parties.venueOperator $ exerciseCmd factoryCid PoolFactory_ProposePool with settings
   submit parties.venueOperator $ exerciseCmd withdrawn PoolProposal_Withdraw
   forA_ [rejected, withdrawn] $ \cid -> queryContractId parties.venueOperator cid >>= (=== None)
@@ -69,33 +69,33 @@ main = script do
   forA_ [(settings with feeBps = -1.0), (settings with quoteToken = settings.baseToken)] $ \invalid ->
     submitFailsWith eInvalidPoolSettings (actAs parties.venueOperator) $
       exerciseCmd factoryCid PoolFactory_ProposePool with settings = invalid
-  submitMustFail parties.dvo $ createCmd (pool with baseAccount = pool.baseAccount with provider = None)
+  submitMustFail parties.dvv $ createCmd (pool with baseAccount = pool.baseAccount with provider = None)
 
 factoryRequiresApproval : Script ()
 factoryRequiresApproval = script do
   -- Prepare two factories and an approval tied to the first one.
   parties <- allocateParties ()
   settings <- settingsFor parties
-  let factory = PoolFactory parties.dvo parties.venueOperator
-  factoryCid <- submit parties.dvo $ createCmd factory
-  otherFactory <- submit parties.dvo $ createCmd factory
+  let factory = PoolFactory parties.dvv parties.venueOperator
+  factoryCid <- submit parties.dvv $ createCmd factory
+  otherFactory <- submit parties.dvv $ createCmd factory
   pending <- submit parties.venueOperator $ exerciseCmd factoryCid PoolFactory_ProposePool with settings
   let approval = PoolProposal with
         factoryCid; venueOperator = parties.venueOperator; settings
         accepted = True; initialRatio = Some 1.0
-      joint = actAs [parties.dvo, parties.venueOperator] <> readAs [parties.baseRegistrar, parties.quoteRegistrar]
+      joint = actAs [parties.dvv, parties.venueOperator] <> readAs [parties.baseRegistrar, parties.quoteRegistrar]
   -- Reject pending proposals, single-party approvals and the wrong factory.
   submitFailsWith ePoolProposalNotAccepted joint $
     exerciseCmd factoryCid PoolFactory_CreatePool with proposalCid = pending
-  forA_ [parties.dvo, parties.venueOperator] $ \actor -> submitMustFail actor $ createCmd approval
+  forA_ [parties.dvv, parties.venueOperator] $ \actor -> submitMustFail actor $ createCmd approval
   approvedCid <- submit joint $ createCmd approval
   submitFailsWith eFactoryProposalMismatch joint $
     exerciseCmd otherFactory PoolFactory_CreatePool with proposalCid = approvedCid
-  queryContractId parties.dvo approvedCid >>= (=== Some approval)
+  queryContractId parties.dvv approvedCid >>= (=== Some approval)
   -- Create through the approved factory and reject reuse of the consumed approval.
   result <- submit joint $ exerciseCmd factoryCid PoolFactory_CreatePool with proposalCid = approvedCid
-  queryContractId parties.dvo result.poolCid >>= \pool -> assertMsg "pool created" (isSome pool)
-  queryContractId parties.dvo approvedCid >>= (=== None)
+  queryContractId parties.dvv result.poolCid >>= \pool -> assertMsg "pool created" (isSome pool)
+  queryContractId parties.dvv approvedCid >>= (=== None)
   submitMustFail joint $ exerciseCmd factoryCid PoolFactory_CreatePool with proposalCid = approvedCid
 
 factoryChecksApprovedParties : Script ()
@@ -104,10 +104,10 @@ factoryChecksApprovedParties = script do
   parties <- allocateParties ()
   settings <- settingsFor parties
   stranger <- allocateParty "WrongOperator"
-  factoryCid <- submit parties.dvo $ createCmd PoolFactory with dvo = parties.dvo; venueOperator = parties.venueOperator
+  factoryCid <- submit parties.dvv $ createCmd PoolFactory with dvv = parties.dvv; venueOperator = parties.venueOperator
   let proposal = PoolProposal with factoryCid; venueOperator = stranger; settings; accepted = False; initialRatio = None
   cid <- submit stranger $ createCmd proposal
   -- Reject the operator mismatch and preserve the pending proposal.
-  submitFailsWith eFactoryOperatorMismatch (actAs parties.dvo <> readAs parties.venueOperator) $
+  submitFailsWith eFactoryOperatorMismatch (actAs parties.dvv <> readAs parties.venueOperator) $
     exerciseCmd cid PoolProposal_Accept with initialRatio = 1.0
   queryContractId stranger cid >>= (=== Some proposal)

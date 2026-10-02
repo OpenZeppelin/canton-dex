@@ -223,7 +223,7 @@ export function PoolProposalForm({
           kit's `readOnly` would have the submission receive an empty draft.
           `contents` keeps the grids below laying themselves out.
 
-          The dvo configures the accounts, the LP token and the initial ratio
+          The dvv configures the accounts, the LP token and the initial ratio
           when they accept, so the form asks for none of them.
         */}
         <fieldset disabled={reviewing} className="contents">
@@ -239,12 +239,12 @@ export function PoolProposalForm({
         </fieldset>
 
         {options.data ? (
-          <Disclosure summary="dvo and factory">
+          <Disclosure summary="dvv and factory">
             <DataList
               items={[
                 {
-                  label: 'dvo',
-                  value: <Mono>{options.data.dvo}</Mono>,
+                  label: 'dvv',
+                  value: <Mono>{options.data.dvv}</Mono>,
                 },
                 {
                   label: 'Factory',

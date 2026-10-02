@@ -47,7 +47,7 @@ activityDiagram {
 </style>
 
 |#F5F3FF|venueOperator\nParty|
-|#F8FAFC|dvo\nParty|
+|#F8FAFC|dvv\nParty|
 |#EFF6FF|DEX\nContracts · on-ledger|
 
 |venueOperator\nParty|
@@ -56,29 +56,29 @@ start
 |DEX\nContracts · on-ledger|
 :Create pending **PoolProposal**; <<created>>
 if (Awaiting approval\nFirst confirmed action?) then (withdraw)
-  group Optional withdrawal\nWhile pending — before dvo accepts or rejects {
+  group Optional withdrawal\nWhile pending — before dvv accepts or rejects {
     |venueOperator\nParty|
     :Exercise **PoolProposal_Withdraw**\non pending **PoolProposal**;
     |DEX\nContracts · on-ledger|
     :Archive pending **PoolProposal**;
     stop
   }
-else (dvo decision)
+else (dvv decision)
 endif
-|dvo\nParty|
+|dvv\nParty|
 if (Accept proposal?) then (yes)
   :Exercise **PoolProposal_Accept**\non **PoolProposal**\nwith initial ratio (quote / base);
   |DEX\nContracts · on-ledger|
   :Archive pending **PoolProposal**;
   :Create accepted **PoolProposal**; <<created>>
-  :Exercise **PoolFactory_CreatePool**\non **PoolFactory**\n(dvo + venueOperator);
+  :Exercise **PoolFactory_CreatePool**\non **PoolFactory**\n(dvv + venueOperator);
   :Archive accepted **PoolProposal**;
   :Create **Pool**\nwith token factories + reserve accounts; <<created>>
   :Create **PoolConfig**\nwith fee + initial ratio; <<created>>
   :Create **PoolState**\nwith reserves + LP supply = 0; <<created>>
   stop
 else (no)
-  |dvo\nParty|
+  |dvv\nParty|
   :Exercise **PoolProposal_Reject**\non **PoolProposal**;
   |DEX\nContracts · on-ledger|
   :Archive **PoolProposal**;

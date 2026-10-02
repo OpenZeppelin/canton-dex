@@ -50,7 +50,7 @@ function created(contractId: string, createArgument: unknown): CreatedEvent {
     offset: 42n,
     createdEventBlob: '',
     interfaceViews: [],
-    signatories: ['dvo'],
+    signatories: ['dvv'],
     observers: ['operator'],
     createdAt: AT,
   };
@@ -72,9 +72,9 @@ function released(pending: PendingCancellation): Transaction {
         interfaceId: byPackageId(AllocationInterface),
         choice: 'Allocation_Cancel',
         consuming: false,
-        actingParties: ['dvo', 'operator'],
+        actingParties: ['dvv', 'operator'],
         choiceArgument: {
-          actors: ['dvo', 'operator'],
+          actors: ['dvv', 'operator'],
           extraArgs: { context: {}, meta: { values: { [CANCEL_REASON_KEY]: pending.intent.reason } } },
         },
         exerciseResult: { output: { tag: 'AllocationResult_Cancelled', value: {} }, meta: { values: {} } },
@@ -162,7 +162,7 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('delegated request cancellatio
       activeContracts: (_party, template) =>
         Promise.resolve(
           template === VenueDelegation
-            ? [created('delegation', { poolCid: 'pool', dvo: 'dvo', venueOperator: 'operator' })]
+            ? [created('delegation', { poolCid: 'pool', dvv: 'dvv', venueOperator: 'operator' })]
             : [],
         ),
       storedCommands: encoder.storedCommands.bind(encoder),
@@ -170,7 +170,7 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('delegated request cancellatio
     };
     return new CantonCancellationLedger(
       ledger,
-      { dvo: () => Promise.resolve('dvo') },
+      { dvv: () => Promise.resolve('dvv') },
       new OperatorCommands({ submitStored }, new OperatorCommandStore(scratch.db), SILENT_LOG),
     );
   }

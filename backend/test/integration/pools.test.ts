@@ -95,20 +95,20 @@ describe.runIf(scenario('pools'))('pool creation', () => {
     );
   }
 
-  /** The DVO accepts the proposal directly, so no settlement delegation is created. */
+  /** The DVV accepts the proposal directly, so no settlement delegation is created. */
   async function acceptWithoutDelegation(test: BackendFixture, proposalCid: string, data: CreateProposal) {
     const { fixtures } = test;
     const actor = await fixtures.db
       .selectFrom('fixture_parties')
       .selectAll()
-      .where('name', '=', 'dvo')
+      .where('name', '=', 'dvv')
       .executeTakeFirstOrThrow();
-    const dvo = Ledger.service(
+    const dvv = Ledger.service(
       fixtures.http,
       new ServiceCredentials(fixtures.config.ledgerTokenUrl, {
         userId: actor.ledger_user_id,
         clientId: actor.ledger_client_id,
-        clientSecret: process.env.DEX_DVO_CLIENT_SECRET ?? fixtureClientSecret('dvo'),
+        clientSecret: process.env.DEX_DVV_CLIENT_SECRET ?? fixtureClientSecret('dvv'),
       }),
     );
     const registry = new CantonTokenRegistry(new TokenRegistryStore(fixtures.db));
@@ -118,9 +118,9 @@ describe.runIf(scenario('pools'))('pool creation', () => {
         for (const disclosure of operation.disclosures) disclosures.set(disclosure.contractId, disclosure);
       }
     }
-    await dvo.submit(
+    await dvv.submit(
       `accept-without-delegation-${randomUUID()}`,
-      await dvo.primaryParty(),
+      await dvv.primaryParty(),
       [],
       [exercise(PoolProposal, proposalCid, 'PoolProposal_Accept', { initialRatio: '2' })],
       [...disclosures.values()],
@@ -217,8 +217,8 @@ describe.runIf(scenario('pools'))('pool creation', () => {
         packageId: delegate.packageId,
         operator: () => delegate.operator(),
         offset: () => delegate.offset(),
-        factory: (dvo) => delegate.factory(dvo),
-        pools: (names, dvo) => delegate.pools(names, dvo),
+        factory: (dvv) => delegate.factory(dvv),
+        pools: (names, dvv) => delegate.pools(names, dvv),
         propose: (proposal, commandId) => (rejected ? injected() : delegate.propose(proposal, commandId)),
         withdraw: (proposal, commandId) => (rejected ? injected() : delegate.withdraw(proposal, commandId)),
         recover: (pending) => delegate.recover(pending),

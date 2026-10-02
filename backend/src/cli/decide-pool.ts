@@ -1,5 +1,5 @@
 /**
- * The pool authority (DVO) submits decisions and delegation directly to the Ledger API.
+ * The pool authority (DVV) submits decisions and delegation directly to the Ledger API.
  *
  * @remarks
  * Runs outside the backend API process. Reads the stored proposal, fixture identity and token
@@ -9,8 +9,8 @@
  * @packageDocumentation
  */
 /**
- * The local development DVO approver: `decide-pool.sh accept PROPOSAL_UUID INITIAL_RATIO` or
- * `reject PROPOSAL_UUID`. It acts with the fixture DVO identity, never the web operator's.
+ * The local development DVV approver: `decide-pool.sh accept PROPOSAL_UUID INITIAL_RATIO` or
+ * `reject PROPOSAL_UUID`. It acts with the fixture DVV identity, never the web operator's.
  */
 import { fixtureParty } from '../bootstrap/fixtures.js';
 import { fixtureClientSecret } from '../bootstrap/keycloak.js';
@@ -28,14 +28,14 @@ import { TokenRegistryStore } from '../tokens/registry-store.js';
 
 const USAGE = 'Usage: decide-pool.sh accept PROPOSAL_UUID INITIAL_RATIO | reject PROPOSAL_UUID';
 /**
- * The DVO is the pool-authority party on Canton.
+ * The DVV is the pool-authority party on Canton.
  *
  * @remarks
  * Approves or rejects pool proposals and grants the operator per-pool settlement authority.
  * In LocalNet this alias resolves to a party hosted by the participant. The development CLI
  * acts as that party; the CLI's PostgreSQL access is tooling, not a connection owned by a party.
  */
-const DVO = 'dvo';
+const DVV = 'dvv';
 
 /** The command's arguments; the ratio stays text until the decision. */
 function command(args: readonly string[]): { readonly proposalId: string; readonly ratio: string | undefined } {
@@ -66,17 +66,17 @@ async function decide(db: Db, config: DecisionConfig, args: readonly string[]): 
   if (proposal.status !== 'PENDING' && !(accept && proposal.status === 'CREATED')) {
     throw new Error(`Proposal must be confirmed pending; current status: ${proposal.status}`);
   }
-  const actor = await fixtureParty(db, DVO);
+  const actor = await fixtureParty(db, DVV);
   const identity = {
     userId: actor.userId,
     clientId: actor.clientId,
-    clientSecret: process.env.DEX_DVO_CLIENT_SECRET ?? fixtureClientSecret(DVO),
+    clientSecret: process.env.DEX_DVV_CLIENT_SECRET ?? fixtureClientSecret(DVV),
   };
   const ledger = Ledger.service(
     new LedgerHttp(config.ledgerApiUrl),
     new ServiceCredentials(config.ledgerTokenUrl, identity),
   );
-  if ((await ledger.primaryParty()) !== actor.party) throw new Error('dvo identity mismatch');
+  if ((await ledger.primaryParty()) !== actor.party) throw new Error('dvv identity mismatch');
   const registry = new CantonTokenRegistry(new TokenRegistryStore(db));
   const update = await decideProposal(ledger, registry, proposal, decision(ratio));
   const action = accept ? 'accept' : 'reject';

@@ -15,7 +15,7 @@ import { proposalOf, sameProposalTerms, type ProposalTerms } from '../../../src/
 
 const PROPOSAL_ID = randomUUID();
 const TERMS: ProposalTerms = {
-  dvo: 'dvo',
+  dvv: 'dvv',
   baseInstrumentId: { admin: 'base-admin', id: 'BASE' },
   quoteInstrumentId: { admin: 'quote-admin', id: 'QUOTE' },
   feeBps: '30',
@@ -32,7 +32,7 @@ function token(issuer: string, id: string) {
 
 function settings(feeBps = '30.0000000000') {
   return {
-    dvo: 'dvo',
+    dvv: 'dvv',
     poolId: PROPOSAL_ID,
     baseToken: token('base-admin', 'BASE'),
     quoteToken: token('quote-admin', 'QUOTE'),
@@ -98,27 +98,27 @@ function exercised(
 
 function events(): LedgerEvent[] {
   return [
-    created('approval', PoolProposal, approval(), ['operator', 'dvo'], []),
+    created('approval', PoolProposal, approval(), ['operator', 'dvv'], []),
     created(
       'pool',
       Pool,
       {
-        dvo: 'dvo',
+        dvv: 'dvv',
         venueOperator: 'operator',
         baseToken: token('base-admin', 'BASE'),
         quoteToken: token('quote-admin', 'QUOTE'),
-        lpToken: token('dvo', `lp:${PROPOSAL_ID}`),
-        baseAccount: { owner: 'dvo', provider: 'operator', id: `base:${PROPOSAL_ID}` },
-        quoteAccount: { owner: 'dvo', provider: 'operator', id: `quote:${PROPOSAL_ID}` },
+        lpToken: token('dvv', `lp:${PROPOSAL_ID}`),
+        baseAccount: { owner: 'dvv', provider: 'operator', id: `base:${PROPOSAL_ID}` },
+        quoteAccount: { owner: 'dvv', provider: 'operator', id: `quote:${PROPOSAL_ID}` },
       },
-      ['dvo'],
+      ['dvv'],
       ['operator'],
     ),
     created(
       'config',
       PoolConfig,
-      { poolCid: 'pool', dvo: 'dvo', venueOperator: 'operator', feeBps: '30.0000000000', initialRatio: '1.0000000000' },
-      ['dvo'],
+      { poolCid: 'pool', dvv: 'dvv', venueOperator: 'operator', feeBps: '30.0000000000', initialRatio: '1.0000000000' },
+      ['dvv'],
       ['operator'],
     ),
     created(
@@ -126,7 +126,7 @@ function events(): LedgerEvent[] {
       PoolState,
       {
         poolCid: 'pool',
-        dvo: 'dvo',
+        dvv: 'dvv',
         venueOperator: 'operator',
         baseReserve: '0.0000000000',
         quoteReserve: '0.0000000000',
@@ -134,13 +134,13 @@ function events(): LedgerEvent[] {
         baseHoldingCids: [],
         quoteHoldingCids: [],
       },
-      ['dvo'],
+      ['dvv'],
       ['operator'],
     ),
-    exercised('factory', PoolFactory, 'PoolFactory_CreatePool', false, ['dvo', 'operator'], {
+    exercised('factory', PoolFactory, 'PoolFactory_CreatePool', false, ['dvv', 'operator'], {
       proposalCid: 'approval',
     }),
-    exercised('approval', PoolProposal, 'Archive', true, ['dvo', 'operator']),
+    exercised('approval', PoolProposal, 'Archive', true, ['dvv', 'operator']),
   ];
 }
 
@@ -188,7 +188,7 @@ describe('pool approval', () => {
       expect(() => accept(items)).toThrow();
     }
     for (const index of [4, 5]) {
-      for (const actor of ['dvo', 'operator']) {
+      for (const actor of ['dvv', 'operator']) {
         expect(() => accept(replaced(index, { exercised: { ...exercise(index), actingParties: [actor] } }))).toThrow();
       }
     }
@@ -210,13 +210,13 @@ describe('pool approval', () => {
       { accepted: false, initialRatio: null },
     ]) {
       expect(() =>
-        accept(replaced(0, created('approval', PoolProposal, approval(changes), ['operator', 'dvo'], []))),
+        accept(replaced(0, created('approval', PoolProposal, approval(changes), ['operator', 'dvv'], []))),
       ).toThrow();
     }
-    for (const signatories of [['dvo'], ['operator']]) {
+    for (const signatories of [['dvv'], ['operator']]) {
       expect(() => accept(replaced(0, created('approval', PoolProposal, approval(), signatories, [])))).toThrow();
     }
     const different = approval({ settings: settings('100.0000000000') });
-    expect(() => accept(replaced(0, created('approval', PoolProposal, different, ['operator', 'dvo'], [])))).toThrow();
+    expect(() => accept(replaced(0, created('approval', PoolProposal, different, ['operator', 'dvv'], [])))).toThrow();
   });
 });

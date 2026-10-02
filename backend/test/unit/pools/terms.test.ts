@@ -6,7 +6,7 @@ import type { Instrument } from '../../../src/tokens/model.js';
 
 const OPTIONS: Options = {
   factoryId: 'factory',
-  dvo: 'dvo',
+  dvv: 'dvv',
   venueOperator: 'operator',
   instruments: [
     { admin: 'a', id: 'A', symbol: 'A', decimals: 6 },
@@ -32,7 +32,7 @@ describe('pool terms', () => {
     const b = { admin: 'b', id: 'BTC' };
     expect(key(a, b)).toBe(key(b, a));
     expect(key(a, b)).not.toBe(key({ admin: 'b', id: 'USD' }, b));
-    expect(proposalTerms(input(a, b, '30'), OPTIONS).dvo).toBe('dvo');
+    expect(proposalTerms(input(a, b, '30'), OPTIONS).dvv).toBe('dvv');
   });
 
   it('enforces decimal limits and fees without floating point', () => {

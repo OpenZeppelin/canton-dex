@@ -23,7 +23,7 @@ import { PoolRejected, type PoolConfirmation, type PoolLedger, type PoolProgress
 const REFRESH_INTERVAL_MS = 10_000;
 
 /**
- * Pool proposals from the operator to the DVO, and the ledger-backed pool catalog. A lost command
+ * Pool proposals from the operator to the DVV, and the ledger-backed pool catalog. A lost command
  * response becomes UNRESOLVED and is reconciled from ledger history, never submitted again.
  */
 export class PoolWorkflow {
@@ -38,13 +38,13 @@ export class PoolWorkflow {
     private readonly log: Pick<FastifyBaseLogger, 'info' | 'warn'>,
   ) {}
 
-  /** What a proposal may be built from: the venue's factory, DVO and registered instruments. */
+  /** What a proposal may be built from: the venue's factory, DVV and registered instruments. */
   async options(): Promise<Options> {
     try {
-      const dvo = await this.store.dvo();
+      const dvv = await this.store.dvv();
       return {
-        factoryId: await this.ledger.factory(dvo),
-        dvo,
+        factoryId: await this.ledger.factory(dvv),
+        dvv,
         venueOperator: await this.ledger.operator(),
         instruments: await this.catalog.instruments(),
       };
@@ -136,7 +136,7 @@ export class PoolWorkflow {
 
   private async refreshPools(): Promise<void> {
     try {
-      for (const pool of await this.ledger.pools(await this.store.names(), await this.store.dvo())) {
+      for (const pool of await this.ledger.pools(await this.store.names(), await this.store.dvv())) {
         await this.store.save(pool);
       }
       this.refreshedAt = Date.now();

@@ -35,7 +35,7 @@ import { TokenPair } from '../../ui/TokenLogo';
 import { PoolProposalForm } from './PoolProposalForm';
 import { usePoolNotices } from './poolNotices';
 
-/** Statuses the venue or the dvo is still moving, which is what keeps polling. */
+/** Statuses the venue or the dvv is still moving, which is what keeps polling. */
 const SETTLING: ReadonlySet<PoolProposalStatus> = new Set([
   'SUBMITTING',
   'PENDING',
@@ -77,7 +77,7 @@ export function VenuePools() {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<Filter>('open');
 
-  // A proposal the dvo accepted names a pool. Where the catalogue does not have
+  // A proposal the dvv accepted names a pool. Where the catalogue does not have
   // it yet, read it again: one read per set of accepted pools, so a catalogue
   // that stays behind is not asked over and over.
   const acceptedKey = (proposals.data ?? [])
@@ -231,11 +231,11 @@ function parties(terms: PoolProposalTerms) {
   return [
     { label: 'Base admin', value: <Mono>{terms.baseInstrumentId.admin}</Mono> },
     { label: 'Quote admin', value: <Mono>{terms.quoteInstrumentId.admin}</Mono> },
-    { label: 'dvo', value: <Mono>{terms.dvo}</Mono> },
+    { label: 'dvv', value: <Mono>{terms.dvv}</Mono> },
   ];
 }
 
-/** What the dvo configured on acceptance. The reserves are on the card itself. */
+/** What the dvv configured on acceptance. The reserves are on the card itself. */
 function PoolTermsList({ terms }: { terms: PoolTerms }) {
   return (
     <DataList

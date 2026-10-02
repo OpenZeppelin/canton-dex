@@ -23,7 +23,7 @@ function token(id: string): Token {
   };
 }
 
-const ROUTE: SwapRoute = { dvo: 'dvo', venueOperator: 'operator', baseToken: token('BTC'), quoteToken: token('USDC') };
+const ROUTE: SwapRoute = { dvv: 'dvv', venueOperator: 'operator', baseToken: token('BTC'), quoteToken: token('USDC') };
 
 function request(direction: string, minimum: string): SwapRequestValue {
   return {
@@ -52,7 +52,7 @@ function allocation(
   const base = input === (swap.terms.direction === 'BaseToQuote');
   const view = {
     originalAllocationCid: null,
-    settlement: { executors: ['dvo', 'operator'], id: settlementId(swap.terms), cid: pool, meta: { values: {} } },
+    settlement: { executors: ['dvv', 'operator'], id: settlementId(swap.terms), cid: pool, meta: { values: {} } },
     allocation: {
       admin: 'issuer',
       authorizer: { owner: trader, provider: null, id: '' },

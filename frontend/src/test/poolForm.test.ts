@@ -132,7 +132,7 @@ describe('what goes on the wire', () => {
     expect(body.feeBps).toBe('30');
   });
 
-  it('carries nothing the venue or the dvo assigns', () => {
+  it('carries nothing the venue or the dvv assigns', () => {
     expect(Object.keys(toProposal(proposed(draft()))).sort()).toEqual([
       'baseInstrumentId',
       'feeBps',

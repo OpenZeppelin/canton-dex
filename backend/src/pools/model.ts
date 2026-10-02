@@ -9,7 +9,7 @@ import { Instrument, sameInstrument, type RegisteredInstrument } from '../tokens
 export const ReserveAccount = storedObject({ owner: storedText, provider: storedNullableText, id: storedText });
 export type ReserveAccount = StaticDecode<typeof ReserveAccount>;
 
-const PAIR = { dvo: storedText, baseInstrumentId: Instrument, quoteInstrumentId: Instrument };
+const PAIR = { dvv: storedText, baseInstrumentId: Instrument, quoteInstrumentId: Instrument };
 
 /** A pair and a whole-bps fee, as a proposal states them. */
 export const ProposalTerms = storedObject({ ...PAIR, feeBps: storedText });
@@ -40,7 +40,7 @@ export interface CreateProposal {
 /** What a proposal is built against. The caller chooses none of the parties. */
 export interface Options {
   readonly factoryId: string;
-  readonly dvo: string;
+  readonly dvv: string;
   readonly venueOperator: string;
   readonly instruments: readonly RegisteredInstrument[];
 }
@@ -86,7 +86,7 @@ export interface PoolDetail {
 /** A pool as the ledger shows it; the store sets `updatedAt` when it saves the pool. */
 export type LedgerPool = Omit<PoolDetail, 'updatedAt'>;
 
-/** A proposal whose command outcome or DVO decision the reconciliation still reads. */
+/** A proposal whose command outcome or DVV decision the reconciliation still reads. */
 export interface PendingProposal {
   readonly proposal: Proposal;
   readonly commandId: string;
@@ -101,7 +101,7 @@ export function pairKey(base: Instrument, quote: Instrument): string {
 
 export function proposalOf(terms: Terms): ProposalTerms {
   return {
-    dvo: terms.dvo,
+    dvv: terms.dvv,
     baseInstrumentId: terms.baseInstrumentId,
     quoteInstrumentId: terms.quoteInstrumentId,
     feeBps: terms.feeBps,
@@ -111,7 +111,7 @@ export function proposalOf(terms: Terms): ProposalTerms {
 /** The same authority, pair and fee value, whatever the scale of the two fee texts. */
 export function sameProposalTerms(left: ProposalTerms, right: ProposalTerms): boolean {
   return (
-    left.dvo === right.dvo &&
+    left.dvv === right.dvv &&
     sameInstrument(left.baseInstrumentId, right.baseInstrumentId) &&
     sameInstrument(left.quoteInstrumentId, right.quoteInstrumentId) &&
     sameNumeric(left.feeBps, right.feeBps)
@@ -148,7 +148,7 @@ export function decimal(value: string): bigint {
 
 /**
  * The terms of a new proposal. Identifiers are exact; both instruments must be registered and
- * differ; the fee is whole basis points below 10000. The venue's DVO is the authority.
+ * differ; the fee is whole basis points below 10000. The venue's DVV is the authority.
  */
 export function proposalTerms(input: CreateProposal, options: Options): ProposalTerms {
   const { baseInstrumentId: base, quoteInstrumentId: quote } = input;
@@ -160,5 +160,5 @@ export function proposalTerms(input: CreateProposal, options: Options): Proposal
   if (sameInstrument(base, quote)) invalid('Instruments must differ');
   const fee = decimal(input.feeBps);
   if (fee < 0n || fee >= MAX_FEE_BPS || fee % UNIT !== 0n) invalid('Fee must be whole basis points below 10000');
-  return { dvo: options.dvo, baseInstrumentId: base, quoteInstrumentId: quote, feeBps: input.feeBps };
+  return { dvv: options.dvv, baseInstrumentId: base, quoteInstrumentId: quote, feeBps: input.feeBps };
 }

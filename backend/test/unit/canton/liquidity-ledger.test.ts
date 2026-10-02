@@ -37,13 +37,13 @@ function token(admin: string, id: string): Token {
 }
 
 const POOL: PoolContract = {
-  dvo: 'dvo',
+  dvv: 'dvv',
   venueOperator: 'operator',
   baseToken: token('issuer', 'BASE'),
   quoteToken: token('issuer', 'QUOTE'),
-  lpToken: token('dvo', 'LP'),
-  baseAccount: { owner: 'dvo', provider: 'operator', id: 'base' },
-  quoteAccount: { owner: 'dvo', provider: 'operator', id: 'quote' },
+  lpToken: token('dvv', 'LP'),
+  baseAccount: { owner: 'dvv', provider: 'operator', id: 'base' },
+  quoteAccount: { owner: 'dvv', provider: 'operator', id: 'quote' },
 };
 
 function decimal(value: string): string {
@@ -57,7 +57,7 @@ function request(kind: Kind, zeroMinimum = false): Request {
     trader: 'trader',
     baseInstrument: { admin: 'issuer', id: 'BASE' },
     quoteInstrument: { admin: 'issuer', id: 'QUOTE' },
-    lpInstrument: { admin: 'dvo', id: 'LP' },
+    lpInstrument: { admin: 'dvv', id: 'LP' },
   };
   const terms: Terms =
     kind === 'DEPOSIT'
@@ -142,7 +142,7 @@ function specification(liquidity: Request, index: number): Specification {
     ];
   }
   return {
-    admin: index === 2 ? 'dvo' : 'issuer',
+    admin: index === 2 ? 'dvv' : 'issuer',
     authorizer: { owner: 'trader', provider: null, id: '' },
     transferLegSides: legs,
     settlementDeadline: DEADLINE,
@@ -156,7 +156,7 @@ function allocation(liquidity: Request, index: number, spec: Specification): Cre
   const view = {
     originalAllocationCid: null,
     settlement: {
-      executors: ['dvo', 'operator'],
+      executors: ['dvv', 'operator'],
       id: liquiditySettlementId(liquidity),
       cid: 'pool',
       meta: { values: {} },
@@ -233,7 +233,7 @@ function poolBatch(
     templateId: byPackageId(Pool),
     choice: kind === 'DEPOSIT' ? 'Pool_AddLiquidity' : 'Pool_WithdrawLiquidity',
     consuming: false,
-    actingParties: ['dvo', 'operator'],
+    actingParties: ['dvv', 'operator'],
     choiceArgument: {
       configCid: 'config',
       stateCid: 'before-state',
@@ -275,7 +275,7 @@ function receipt(liquidity: Request, id: string): LedgerEvent {
       contractId: id,
       templateId: byPackageId(LiquidityReceipt),
       createArgument: {
-        dvo: 'dvo',
+        dvv: 'dvv',
         venueOperator: 'operator',
         trader: 'trader',
         poolCid: 'pool',

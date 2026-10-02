@@ -10,7 +10,7 @@ import { labelWidth, type Point } from './routing';
 const N = model.N;
 const business = [N.onboarding!, N.pools!, N.swaps!, N.liquidity!, N.tokens!];
 const settlement = [N.settlementQueues!, N.settlementDecision!, N.settlements!, N.settlementAutomation!, N.cancellations!];
-const canton = [N.ledgerApi!, N.synchronizer!, N.dvo!];
+const canton = [N.ledgerApi!, N.synchronizer!, N.dvv!];
 const semantic = backendGraph();
 const display = backendDisplayGraph();
 type Built = typeof display;

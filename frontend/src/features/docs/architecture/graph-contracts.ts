@@ -35,9 +35,9 @@ const wires: [string, string, string, string, string, string, number[], Pair][] 
     [1300, 124, 1320, 124, 1320, 20, 840, 20, 840, 50], [1010, 20]],
   ['proposal-accept', N.proposal!, N.factory!, 'accept', port(C.accept!, 'out'), port(C.create!, 'in'),
     [960, 124, 1010, 124, 1010, 156, 1060, 156], [1010, 140]],
-  // The DVO accepts on its Accept row; Reject keeps its own controller in the row's tip.
-  ['dvo-accept', N.dvo!, N.proposal!, 'accept', 'out', port(C.accept!, 'in'), [280, 124, 720, 124], [500, 124]],
-  ['dvo-grant', N.dvo!, N.delegation!, 'grant', 'bottom-out', 'top-in', [240, 142, 240, 270, 1020, 270, 1020, 470], [790, 270]],
+  // The DVV accepts on its Accept row; Reject keeps its own controller in the row's tip.
+  ['dvv-accept', N.dvv!, N.proposal!, 'accept', 'out', port(C.accept!, 'in'), [280, 124, 720, 124], [500, 124]],
+  ['dvv-grant', N.dvv!, N.delegation!, 'grant', 'bottom-out', 'top-in', [240, 142, 240, 270, 1020, 270, 1020, 470], [790, 270]],
   ['factory-pool', N.factory!, N.pool!, 'create', port(C.create!, 'out'), 'top-in', [1300, 156, 1380, 156, 1380, 470], [1380, 320]],
   // Token validation takes the outer lane, clear of the pool engine.
   ['factory-token-standard', N.factory!, N.tokenStandard!, 'check factories', port(C.create!, 'out'), 'right-in',
@@ -70,7 +70,7 @@ export function contractsGraph(): Graph {
   for (const [id, label, x, y, width, height] of groups) node(id, x, y, { kind: 'boundary', label, width, height });
   for (const [id, x, y] of templates) node(id, x, y, { kind: 'template', label: model.nodes[id]!.exact });
   // Context outside the DEX templates takes the leftmost column and the amber palette here.
-  node(N.dvo!, 60, 60, { kind: 'context', icon: 'identity', amber: true });
+  node(N.dvv!, 60, 60, { kind: 'context', icon: 'identity', amber: true });
   node(N.ledgerApi!, 60, 470, { kind: 'context', layerId: 'canton', amber: true });
   node(N.tokenStandard!, 920, 880, { kind: 'context', width: 240, chips: ['Holdings', 'Allocations'] });
 

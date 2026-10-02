@@ -108,7 +108,7 @@ describe('the client surface', () => {
     for (const absent of ['sign', 'execute', 'settle', 'cancel']) {
       expect(swaps[absent]).toBeUndefined();
     }
-    // Pools are created through a proposal the dvo accepts, so no route here
+    // Pools are created through a proposal the dvv accepts, so no route here
     // creates one, approves one, or acts as anybody.
     const admin = client['admin'] as Record<string, unknown>;
     for (const absent of ['createPool', 'acceptPoolProposal', 'approvePoolProposal']) {

@@ -46,7 +46,7 @@ describe.runIf(scenario('environment'))('environment', () => {
     const { party_id: authority } = await fixtures.db
       .selectFrom('fixture_parties')
       .select('party_id')
-      .where('name', '=', 'dvo')
+      .where('name', '=', 'dvv')
       .executeTakeFirstOrThrow();
     const operator = await ledger.primaryParty();
     const actAs = runtimeRights.flatMap((right) => {
@@ -78,7 +78,7 @@ describe.runIf(scenario('environment'))('environment', () => {
       expect(sourcePackage).toBe(DEX_PACKAGE_ID);
       expect(row.package_id).toBe(sourcePackage);
       const value = pool(event.createArgument);
-      expect(value.dvo).toBe(authority);
+      expect(value.dvv).toBe(authority);
       expect(value.venueOperator).toBe(operator);
       expect(event.signatories).toEqual([authority]);
       expect(event.observers).toContain(operator);
@@ -95,7 +95,7 @@ describe.runIf(scenario('environment'))('environment', () => {
       const detail = catalog.find((candidate) => candidate.poolId === row.pool_id);
       if (!detail) throw new Error(`Pool ${row.pool_id} is missing from the catalog`);
       expect(detail.packageId).toBe(sourcePackage);
-      expect(detail.settings.dvo).toBe(authority);
+      expect(detail.settings.dvv).toBe(authority);
       expect(numericUnits(detail.settings.baseReserve)).toBeGreaterThan(0n);
       expect(numericUnits(detail.settings.quoteReserve)).toBeGreaterThan(0n);
       expect(numericUnits(detail.settings.lpTokenSupply)).toBeGreaterThan(0n);

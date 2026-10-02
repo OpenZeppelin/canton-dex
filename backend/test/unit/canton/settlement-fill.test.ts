@@ -99,7 +99,7 @@ function created(id: string, templateId: string, createArgument: unknown): Ledge
 function receipt(batch: Pending, item: Swap, amount: string, direction: Direction): LedgerEvent {
   const [inputAllocation, outputAllocation] = item.allocationCids;
   return created(`receipt-${item.swapId}`, byPackageId(SwapReceipt), {
-    dvo: 'dvo',
+    dvv: 'dvv',
     venueOperator: 'operator',
     trader: item.trader,
     poolCid: item.poolId,
@@ -121,7 +121,7 @@ function receipt(batch: Pending, item: Swap, amount: string, direction: Directio
 function transaction(...receipts: LedgerEvent[]): Transaction {
   const state = {
     poolCid: 'pool',
-    dvo: 'dvo',
+    dvv: 'dvv',
     venueOperator: 'operator',
     baseReserve: '100.0000000000',
     quoteReserve: '201.0000000000',

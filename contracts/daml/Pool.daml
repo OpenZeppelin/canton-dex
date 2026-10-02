@@ -20,7 +20,7 @@ data SwapBatchResult = SwapBatchResult with
 -- | Records a completed swap and the allocations used to settle it.
 template SwapReceipt
   with
-    dvo : Party
+    dvv : Party
     venueOperator : Party
     trader : Party
     poolCid : ContractId Pool
@@ -31,13 +31,13 @@ template SwapReceipt
     amountOut : Decimal
     settledAt : Time
   where
-    signatory dvo, venueOperator
+    signatory dvv, venueOperator
     observer trader
 
 -- | Keeps the token pair and accounts, and settles swaps and liquidity.
 template Pool
   with
-    dvo : Party
+    dvv : Party
     venueOperator : Party
     baseToken : Token
     quoteToken : Token
@@ -45,16 +45,16 @@ template Pool
     baseAccount : Account
     quoteAccount : Account
   where
-    signatory dvo
+    signatory dvv
     observer venueOperator
-    ensure dvo /= venueOperator
+    ensure dvv /= venueOperator
       && baseToken.instrument /= quoteToken.instrument
-      && lpToken.instrument.admin == dvo
+      && lpToken.instrument.admin == dvv
       && lpToken.decimals == 10
       && lpToken.instrument /= baseToken.instrument
       && lpToken.instrument /= quoteToken.instrument
-      && baseAccount.owner == Some dvo
-      && quoteAccount.owner == Some dvo
+      && baseAccount.owner == Some dvv
+      && quoteAccount.owner == Some dvv
       && baseAccount.provider == Some venueOperator
       && quoteAccount.provider == Some venueOperator
       && baseAccount /= quoteAccount
@@ -66,13 +66,13 @@ template Pool
         stateCid : ContractId PoolState
         requests : [BatchRequest Pool]
         batchId : Text
-      controller dvo, venueOperator
+      controller dvv, venueOperator
       do
         (config, state) <- loadComponents this self configCid stateCid
         assertMsg ePoolNotFunded (state.lpTokenSupply > 0.0)
         validateBatch batchId requests
         let route = SwapRoute with
-              poolCid = self; dvo; venueOperator
+              poolCid = self; dvv; venueOperator
               baseToken; quoteToken; baseAccount; quoteAccount
         validateBacking this state
         (next, receipts, amountsOut) <- settleRequests route config.feeBps batchId state requests
@@ -87,7 +87,7 @@ template Pool
         configCid : ContractId PoolConfig
         stateCid : ContractId PoolState
         requests : [DepositBatchRequest Pool]
-      controller dvo, venueOperator
+      controller dvv, venueOperator
       do
         (config, state) <- loadComponents this self configCid stateCid
         validateDepositBatch requests
@@ -103,7 +103,7 @@ template Pool
         configCid : ContractId PoolConfig
         stateCid : ContractId PoolState
         requests : [WithdrawalBatchRequest Pool]
-      controller dvo, venueOperator
+      controller dvv, venueOperator
       do
         (_, state) <- loadComponents this self configCid stateCid
         validateWithdrawalBatch requests
@@ -113,23 +113,23 @@ template Pool
         nextCid <- create next
         pure WithdrawLiquidityBatchResult with stateCid = nextCid; receiptCids = receipts; outcomes
 
--- | Stores the swap fee, which the pool authority (dvo) can update.
+-- | Stores the swap fee, which the pool authority (dvv) can update.
 template PoolConfig
   with
     poolCid : ContractId Pool
-    dvo : Party
+    dvv : Party
     venueOperator : Party
     feeBps : Decimal
     initialRatio : Decimal
   where
-    signatory dvo
+    signatory dvv
     observer venueOperator
-    ensure dvo /= venueOperator && validFee feeBps && initialRatio > 0.0
+    ensure dvv /= venueOperator && validFee feeBps && initialRatio > 0.0
 
-    -- | Replace the configuration with a valid swap fee chosen by dvo.
+    -- | Replace the configuration with a valid swap fee chosen by dvv.
     choice PoolConfig_Update : ContractId PoolConfig
       with newFeeBps : Decimal
-      controller dvo
+      controller dvv
       do
         requireValidFee newFeeBps
         create this with feeBps = newFeeBps
@@ -138,7 +138,7 @@ template PoolConfig
 template PoolState
   with
     poolCid : ContractId Pool
-    dvo : Party
+    dvv : Party
     venueOperator : Party
     baseReserve : Decimal
     quoteReserve : Decimal
@@ -146,9 +146,9 @@ template PoolState
     baseHoldingCids : [ContractId H.Holding]
     quoteHoldingCids : [ContractId H.Holding]
   where
-    signatory dvo
+    signatory dvv
     observer venueOperator
-    ensure dvo /= venueOperator
+    ensure dvv /= venueOperator
       && ((baseReserve == 0.0 && quoteReserve == 0.0 && lpTokenSupply == 0.0
           && null baseHoldingCids && null quoteHoldingCids)
         || (baseReserve > 0.0 && quoteReserve > 0.0 && lpTokenSupply >= minimumLiquidity))
@@ -196,9 +196,9 @@ loadComponents pool poolCid configCid stateCid = do
   assertMsg eConfigurationPoolMismatch (config.poolCid == poolCid)
   assertMsg eStatePoolMismatch (state.poolCid == poolCid)
   assertMsg eConfigurationAuthorityMismatch
-    (config.dvo == pool.dvo && config.venueOperator == pool.venueOperator)
+    (config.dvv == pool.dvv && config.venueOperator == pool.venueOperator)
   assertMsg eStateAuthorityMismatch
-    (state.dvo == pool.dvo && state.venueOperator == pool.venueOperator)
+    (state.dvv == pool.dvv && state.venueOperator == pool.venueOperator)
   pure (config, state)
 
 -- | Verify that the actual holdings exactly match both recorded reserves.
@@ -218,7 +218,7 @@ settleRequests route feeBps batchId state (item :: rest) = do
   settledAt <- getTime
   let request = item.request
   receipt <- create SwapReceipt with
-    dvo = route.dvo; venueOperator = route.venueOperator; trader = request.trader; poolCid = route.poolCid
+    dvv = route.dvv; venueOperator = route.venueOperator; trader = request.trader; poolCid = route.poolCid
     inputAllocation = request.inputAllocation; outputAllocation = request.outputAllocation
     batchId; terms = request.terms; amountOut = result.amountOut; settledAt
   let nextState = state with
@@ -230,7 +230,7 @@ settleRequests route feeBps batchId state (item :: rest) = do
 -- | Both liquidity paths expose the same durable settlement evidence.
 template LiquidityReceipt
   with
-    dvo : Party
+    dvv : Party
     venueOperator : Party
     trader : Party
     poolCid : ContractId Pool
@@ -238,7 +238,7 @@ template LiquidityReceipt
     outcome : LiquidityOutcome
     settledAt : Time
   where
-    signatory dvo, venueOperator
+    signatory dvv, venueOperator
     observer trader
 
 data WithdrawLiquidityBatchResult = WithdrawLiquidityBatchResult with
@@ -286,7 +286,7 @@ settleDeposits pool poolCid initialRatio state (item :: rest) = do
   validateBacking pool next
   settledAt <- getTime
   receipt <- create LiquidityReceipt with
-    dvo = pool.dvo; venueOperator = pool.venueOperator; trader = request.trader; poolCid
+    dvv = pool.dvv; venueOperator = pool.venueOperator; trader = request.trader; poolCid
     requestId = terms.requestId; outcome = LiquidityDeposited outcome; settledAt
   (finalState, receipts, outcomes) <- settleDeposits pool poolCid initialRatio next rest
   pure (finalState, receipt :: receipts, outcome :: outcomes)
@@ -294,7 +294,7 @@ settleDeposits pool poolCid initialRatio state (item :: rest) = do
 -- | Pass the pool identity, settlement parties and three token configurations to liquidity helpers.
 liquidityRoute : Pool -> ContractId Pool -> LiquidityRoute Pool
 liquidityRoute pool poolCid = LiquidityRoute with
-  poolCid; dvo = pool.dvo; venueOperator = pool.venueOperator
+  poolCid; dvv = pool.dvv; venueOperator = pool.venueOperator
   baseToken = pool.baseToken; quoteToken = pool.quoteToken; lpToken = pool.lpToken
 
 -- | Settle withdrawals in order, pay out reserves, burn LP tokens and record receipts.
@@ -330,7 +330,7 @@ settleWithdrawals pool poolCid state (item :: rest) = do
   validateBacking pool next
   settledAt <- getTime
   receipt <- create LiquidityReceipt with
-    dvo = pool.dvo; venueOperator = pool.venueOperator; trader = request.trader; poolCid
+    dvv = pool.dvv; venueOperator = pool.venueOperator; trader = request.trader; poolCid
     requestId = terms.requestId; outcome = LiquidityWithdrawn outcome; settledAt
   (finalState, receipts, outcomes) <- settleWithdrawals pool poolCid next rest
   pure (finalState, receipt :: receipts, outcome :: outcomes)

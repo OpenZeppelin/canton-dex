@@ -20,13 +20,13 @@ const CANCEL_REQUEST = 'VenueDelegation_CancelRequest';
 export class CantonCancellationLedger implements CancellationLedger {
   constructor(
     private readonly ledger: Pick<Ledger, 'primaryParty' | 'activeContracts' | 'storedCommands' | 'transactions'>,
-    private readonly venue: { dvo(): Promise<string> },
+    private readonly venue: { dvv(): Promise<string> },
     private readonly commands: Pick<OperatorCommands, 'submit'>,
   ) {}
 
   private async confirmation(tx: Transaction, pending: PendingCancellation): Promise<CancellationConfirmation> {
     const ids = pending.request.request.allocationCids;
-    const executors = [await this.venue.dvo(), await this.ledger.primaryParty()];
+    const executors = [await this.venue.dvv(), await this.ledger.primaryParty()];
     if (cancelledAllocations(tx, ids, executors) !== pending.intent.reason) {
       throw new Error('Cancellation lacks complete matching allocation release evidence');
     }
@@ -62,11 +62,11 @@ export class CantonCancellationLedger implements CancellationLedger {
 
   private async buildCommands(pending: PendingCancellation): Promise<StoredCommands> {
     const operator = await this.ledger.primaryParty();
-    const dvo = await this.venue.dvo();
+    const dvv = await this.venue.dvv();
     const poolId = poolIdOf(pending.request);
     const grants = (await this.ledger.activeContracts(operator, VenueDelegation)).filter((event) => {
       const grant = venueDelegation(event.createArgument);
-      return grant.poolCid === poolId && grant.dvo === dvo && grant.venueOperator === operator;
+      return grant.poolCid === poolId && grant.dvv === dvv && grant.venueOperator === operator;
     });
     const [grant] = grants;
     if (grants.length !== 1 || !grant) throw new Error('Cancellation authority is missing or ambiguous');
@@ -83,7 +83,7 @@ export class CantonCancellationLedger implements CancellationLedger {
     return this.ledger.storedCommands(
       pending.intent.commandId,
       operator,
-      [dvo],
+      [dvv],
       [
         exercise(VenueDelegation, grant.contractId, CANCEL_REQUEST, {
           allocations,

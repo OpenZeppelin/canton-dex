@@ -14,7 +14,7 @@ import Splice.Api.Token.AllocationInstructionV2 qualified as AI
 import Splice.Api.Token.AllocationV2 qualified as A
 
 data Parties = Parties with
-    dvo : Party
+    dvv : Party
     venueOperator : Party
     baseRegistrar : Party
     quoteRegistrar : Party
@@ -22,7 +22,7 @@ data Parties = Parties with
 
 allocateParties : () -> Script Parties
 allocateParties () = do
-  dvo <- allocateParty "DVO"
+  dvv <- allocateParty "DVV"
   venueOperator <- allocateParty "VENUE_OPERATOR"
   baseRegistrar <- allocateParty "BASE_REGISTRAR"
   quoteRegistrar <- allocateParty "QUOTE_REGISTRAR"
@@ -35,14 +35,14 @@ settingsFor parties = do
   let rules admin = TokenRules with admin; maxTTL = days 1; lockGrace = hours 1
   baseRules <- submit parties.baseRegistrar $ createCmd (rules parties.baseRegistrar)
   quoteRules <- submit parties.quoteRegistrar $ createCmd (rules parties.quoteRegistrar)
-  lpRules <- submit parties.dvo $ createCmd (rules parties.dvo)
+  lpRules <- submit parties.dvv $ createCmd (rules parties.dvv)
   let token admin id cid = Token with
         instrument = InstrumentId with admin; id
         allocationFactory = toInterfaceContractId @AI.AllocationFactory cid
         settlementFactory = toInterfaceContractId @A.SettlementFactory cid
         decimals = 6
   pure PoolSettings with
-    dvo = parties.dvo
+    dvv = parties.dvv
     poolId = show identity
     baseToken = token parties.baseRegistrar "BASE" baseRules
     quoteToken = token parties.quoteRegistrar "QUOTE" quoteRules
@@ -60,13 +60,13 @@ poolFixtureWithSettings parties settings = poolFixtureAtRatio parties settings 1
 
 poolFixtureAtRatio : Parties -> PoolSettings -> Decimal -> Script (ContractId PoolFactory, PoolContracts)
 poolFixtureAtRatio parties settings initialRatio = do
-  -- Let the operator propose a pool through a dvo-owned factory.
-  factoryCid <- submit parties.dvo $ createCmd PoolFactory with
-    dvo = parties.dvo; venueOperator = parties.venueOperator
+  -- Let the operator propose a pool through a dvv-owned factory.
+  factoryCid <- submit parties.dvv $ createCmd PoolFactory with
+    dvv = parties.dvv; venueOperator = parties.venueOperator
   proposalCid <- submit parties.venueOperator $
     exerciseCmd factoryCid PoolFactory_ProposePool with settings
-  -- Accept as dvo with visibility of both token registries.
-  contracts <- submit (actAs parties.dvo <> readAs [parties.baseRegistrar, parties.quoteRegistrar]) $
+  -- Accept as dvv with visibility of both token registries.
+  contracts <- submit (actAs parties.dvv <> readAs [parties.baseRegistrar, parties.quoteRegistrar]) $
     exerciseCmd proposalCid PoolProposal_Accept with initialRatio
   pure (factoryCid, contracts)
 

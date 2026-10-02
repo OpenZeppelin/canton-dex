@@ -142,7 +142,7 @@ function allocation(event: CreatedEvent): AllocationSummary {
 
 /**
  * Local test instruments and one-time pool funding: the issuer's token registry and faucet, the
- * DVO's LP registry, and the funded BTC/USDC and ETH/USDC pools. A repeated run reuses every
+ * DVV's LP registry, and the funded BTC/USDC and ETH/USDC pools. A repeated run reuses every
  * contract and never replenishes reserves.
  */
 export class TestTokenFixture {
@@ -155,7 +155,7 @@ export class TestTokenFixture {
     private readonly authority: Ledger,
     private readonly operatorLedger: Ledger,
     private readonly issuer: string,
-    private readonly dvo: string,
+    private readonly dvv: string,
     private readonly operator: string,
   ) {}
 
@@ -309,10 +309,10 @@ export class TestTokenFixture {
   }
 
   private async lpRegistry(): Promise<void> {
-    let matches = await this.rulesOf(this.authority, this.dvo);
-    if (matches.length === 0) matches = await this.createRules(this.authority, 'lp-rules', this.dvo);
+    let matches = await this.rulesOf(this.authority, this.dvv);
+    if (matches.length === 0) matches = await this.createRules(this.authority, 'lp-rules', this.dvv);
     this.lpRules = await this.disclosure(this.authority, single(matches, 'LP token rules'));
-    await this.store.saveRegistry(this.dvo, this.lpRulesDisclosure);
+    await this.store.saveRegistry(this.dvv, this.lpRulesDisclosure);
   }
 
   private token(id: string, decimals: number): Token {
@@ -325,10 +325,10 @@ export class TestTokenFixture {
   }
 
   private async poolsWithLpToken(fixtureId: string, strict: boolean): Promise<CreatedEvent[]> {
-    return this.find(this.authority, this.dvo, Pool, (payload) => {
+    return this.find(this.authority, this.dvv, Pool, (payload) => {
       const value = pool(payload);
       const sameLp = value.lpToken.instrument.id === `lp:${fixtureId}`;
-      return strict ? sameLp && value.dvo === this.dvo && value.venueOperator === this.operator : sameLp;
+      return strict ? sameLp && value.dvv === this.dvv && value.venueOperator === this.operator : sameLp;
     });
   }
 
@@ -343,7 +343,7 @@ export class TestTokenFixture {
     const poolId = poolEvent.contractId;
     const value = pool(poolEvent.createArgument);
     const configEvent = single(
-      await this.find(this.authority, this.dvo, PoolConfig, (payload) => poolConfig(payload).poolCid === poolId),
+      await this.find(this.authority, this.dvv, PoolConfig, (payload) => poolConfig(payload).poolCid === poolId),
       'pool configuration',
     );
     let stateEvent = await this.state(poolId);
@@ -356,7 +356,7 @@ export class TestTokenFixture {
     }
     const terms = await this.storePool(poolEvent, configEvent, stateEvent, pair);
     await this.store.savePairClaim(pairKey(terms.baseInstrumentId, terms.quoteInstrumentId), poolId);
-    await this.store.saveInstrument(this.dvo, value.lpToken.instrument.id, `LP-${base}-${QUOTE}`, LP_DECIMALS);
+    await this.store.saveInstrument(this.dvv, value.lpToken.instrument.id, `LP-${base}-${QUOTE}`, LP_DECIMALS);
   }
 
   private async createPool(
@@ -367,7 +367,7 @@ export class TestTokenFixture {
     quoteReserve: string,
   ): Promise<CreatedEvent> {
     const factory = await this.factory();
-    let proposals = await this.find(this.authority, this.dvo, PoolProposal, (payload) => {
+    let proposals = await this.find(this.authority, this.dvv, PoolProposal, (payload) => {
       const fields = record(payload, 'PoolProposal');
       return (
         !boolean(fields.accepted, 'PoolProposal.accepted') &&
@@ -377,7 +377,7 @@ export class TestTokenFixture {
     });
     if (proposals.length === 0) {
       const settings = {
-        dvo: this.dvo,
+        dvv: this.dvv,
         poolId: fixtureId,
         baseToken: this.token(base, decimals),
         quoteToken: this.token(QUOTE, DECIMALS[QUOTE] ?? DEFAULT_DECIMALS),
@@ -400,7 +400,7 @@ export class TestTokenFixture {
     const initialRatio = numericText(divideFloor(numericUnits(quoteReserve), numericUnits(baseReserve)));
     const accepted = await this.authority.submit(
       command('accept', fixtureId),
-      this.dvo,
+      this.dvv,
       [],
       [
         exercise(PoolProposal, single(proposals, 'fixture proposal').contractId, 'PoolProposal_Accept', {
@@ -499,7 +499,7 @@ export class TestTokenFixture {
       baseAllocation: this.seedAllocation(allocations, value.baseToken.instrument),
       quoteAllocation: this.seedAllocation(allocations, value.quoteToken.instrument),
       lpAllocation: single(
-        allocations.filter((event) => allocation(event).admin === this.dvo),
+        allocations.filter((event) => allocation(event).admin === this.dvv),
         'LP receipt allocation',
       ).contractId,
     };
@@ -612,17 +612,17 @@ export class TestTokenFixture {
   }
 
   private async factory(): Promise<CreatedEvent> {
-    const factories = await this.find(this.authority, this.dvo, PoolFactory, (payload) => {
+    const factories = await this.find(this.authority, this.dvv, PoolFactory, (payload) => {
       const fields = record(payload, 'PoolFactory');
-      return fields.dvo === this.dvo && fields.venueOperator === this.operator;
+      return fields.dvv === this.dvv && fields.venueOperator === this.operator;
     });
     const [first, ...others] = factories;
     if (first === undefined) {
       const tx = await this.authority.submit(
-        command('factory', this.dvo),
-        this.dvo,
+        command('factory', this.dvv),
+        this.dvv,
         [],
-        [create(PoolFactory, { dvo: this.dvo, venueOperator: this.operator })],
+        [create(PoolFactory, { dvv: this.dvv, venueOperator: this.operator })],
       );
       return created(tx, PoolFactory);
     }
@@ -631,7 +631,7 @@ export class TestTokenFixture {
 
   private async state(poolId: string): Promise<CreatedEvent> {
     return single(
-      await this.find(this.authority, this.dvo, PoolState, (payload) => poolState(payload).poolCid === poolId),
+      await this.find(this.authority, this.dvv, PoolState, (payload) => poolState(payload).poolCid === poolId),
       'pool state',
     );
   }
@@ -699,16 +699,16 @@ export class TestTokenFixture {
   private async delegation(poolId: string): Promise<string> {
     const stored = await this.store.delegationId(poolId);
     if (stored !== null) return stored;
-    let delegates = await this.find(this.authority, this.dvo, VenueDelegation, (payload) => {
+    let delegates = await this.find(this.authority, this.dvv, VenueDelegation, (payload) => {
       const fields = record(payload, 'VenueDelegation');
-      return fields.poolCid === poolId && fields.dvo === this.dvo && fields.venueOperator === this.operator;
+      return fields.poolCid === poolId && fields.dvv === this.dvv && fields.venueOperator === this.operator;
     });
     if (delegates.length === 0) {
       const tx = await this.authority.submit(
         command('delegate', poolId),
-        this.dvo,
+        this.dvv,
         [],
-        [create(VenueDelegation, { dvo: this.dvo, venueOperator: this.operator, poolCid: poolId })],
+        [create(VenueDelegation, { dvv: this.dvv, venueOperator: this.operator, poolCid: poolId })],
       );
       delegates = [created(tx, VenueDelegation)];
     }

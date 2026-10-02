@@ -12,9 +12,9 @@ Roles define what a user can do in the app. These backend roles are assigned to 
 
 ### Canton Parties
 
-- **`dvo`**: the decentralized Canton party, independent of `venueOperator`, that governs the pools, owns their reserves, and administers their LP tokens.
+- **`dvv`**: the decentralized Canton party, independent of `venueOperator`, that governs the pools, owns their reserves, and administers their LP tokens.
 - **`venueOperator`**: the venue operator that proposes pools, grants trader
-  access, settles requests, and returns rejected funds with permission from `dvo`.
+  access, settles requests, and returns rejected funds with permission from `dvv`.
 - **`trader`**: the user's party that owns the tokens used to trade and
   authorizes swap requests.
 
@@ -72,7 +72,7 @@ Example:
 ### Pool Creation
 
 - **Request pool creation.** Can submit a pair, fee, and initial pool settings
-  for `dvo` acceptance and track the proposal's status.
+  for `dvv` acceptance and track the proposal's status.
   **(Required role: `venue_operator`)**
 
   - **Frontend:** Collects pool settings and shows pending, created, rejected,
@@ -81,19 +81,19 @@ Example:
   - **Backend:** Checks settings, submits proposals through the authorized participant,
     and tracks their ledger status.
   - **DAML:** Records the operator's proposal with fixed settings and a factory
-    reference; allows `dvo` to reject it or the operator to withdraw it.
+    reference; allows `dvv` to reject it or the operator to withdraw it.
 
-- **Track pool creation.** Can follow `dvo`'s decision and see when an accepted
+- **Track pool creation.** Can follow `dvv`'s decision and see when an accepted
   proposal becomes a pool.
   **(Required role: `venue_operator`)**
 
-  - **Frontend:** Shows proposals awaiting `dvo` approval and their outcomes.
+  - **Frontend:** Shows proposals awaiting `dvv` approval and their outcomes.
   - **Client:** Fetches proposal status and created pool details.
-  - **Backend:** Detects `dvo` decisions on the ledger and records confirmed
+  - **Backend:** Detects `dvv` decisions on the ledger and records confirmed
     pools.
   - **DAML:** Consumes the proposal and creates Pool, PoolConfig, and PoolState
-    atomically through the matching factory, with `dvo` as sole signatory and
-    the operator as observer. `dvo` can also create directly through its factory.
+    atomically through the matching factory, with `dvv` as sole signatory and
+    the operator as observer. `dvv` can also create directly through its factory.
 
   Pool funding and settlement authorization are separate from creation.
 
@@ -151,7 +151,7 @@ Example:
   - **Backend:** Selects an eligible queue in turn, preserves its arrival order for batches,
     and submits one settlement per pool at a time. A blocked family does not
     stop the others. Automatic mode, batch size and policy version are independent per queue.
-  - **DAML:** Atomically settles through `dvo` delegation, updating reserves and
+  - **DAML:** Atomically settles through `dvv` delegation, updating reserves and
     LP supply while enforcing signed limits and deadlines.
 
 - **Review a batch before dispatch.** Can inspect projected reserves, payouts and signed limits,
@@ -171,7 +171,7 @@ Example:
   - **Backend:** Stores the cancellation before releasing the rejected batch,
     returns funds independently of automatic settlement settings, and confirms
     completion from ledger evidence. An uncertain settlement must reconcile first.
-  - **DAML:** `VenueDelegation_CancelRequest` uses `dvo`'s operator delegation to
+  - **DAML:** `VenueDelegation_CancelRequest` uses `dvv`'s operator delegation to
     cancel all of the request's allocations atomically, returning reserved funds
     and releasing receipt permissions without changing reserves or LP supply.
 
@@ -191,7 +191,7 @@ Example:
   - **Client:** Requests quotes, obtains wallet signatures for the deposit and
     LP receipt allocations, and sends signed transactions to the backend.
   - **Backend:** Quotes deposits within available balances and amount limits using
-    the DVO's initial ratio for an empty pool or the current reserve ratio otherwise;
+    the DVV's initial ratio for an empty pool or the current reserve ratio otherwise;
     prepares allocations, submits signed transactions,
     and stores deposit requests in the internal database for later settlement.
   - **DAML:** Creates two allocations at the token registries to lock the base
@@ -263,10 +263,10 @@ Example:
 ### Authority Management
 
 - **Manage settlement permissions.** Can coordinate granting and revoking the
-  operator's settlement permissions with `dvo` approval.
+  operator's settlement permissions with `dvv` approval.
   **(Required role: `venue_operator`)**
 
   - **Frontend:** Shows settlement permissions and available actions.
   - **Client:** Fetches permissions and submits change requests.
-  - **Backend:** Coordinates changes with `dvo` authorization.
-  - **DAML:** Requires `dvo` authorization to grant or revoke settlement permissions.
+  - **Backend:** Coordinates changes with `dvv` authorization.
+  - **DAML:** Requires `dvv` authorization to grant or revoke settlement permissions.

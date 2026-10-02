@@ -54,7 +54,7 @@ describe('the pool proposal queue', () => {
   it('asks for what a proposal is built against, from the static route', async () => {
     const options = {
       factoryId: '00factory0001',
-      dvo: 'dvo::1220dvo',
+      dvv: 'dvv::1220dvv',
       venueOperator: 'venue-operator::1220beef',
       instruments: [
         { admin: 'issuer-usdc::1220usdc', id: 'USDC', symbol: 'USDC', decimals: 6 },
@@ -75,10 +75,10 @@ describe('the pool proposal queue', () => {
     expect(calls[0]?.method).toBe('POST');
     expect(calls[0]?.url).toBe(`${BASE}/v1/admin/pool-proposals`);
     expect(JSON.parse(calls[0]!.body!)).toEqual(PROPOSED);
-    // The fee stays a string on the wire, and the dvo configures what the pool holds.
+    // The fee stays a string on the wire, and the dvv configures what the pool holds.
     expect(JSON.parse(calls[0]!.body!).feeBps).toBe('30');
     expect(calls[0]!.body).not.toMatch(
-      /"(dvo|factoryId|proposedBy|actAs|baseReserve|lpTokenSupply|lpTokenId|initialRatio)"/,
+      /"(dvv|factoryId|proposedBy|actAs|baseReserve|lpTokenSupply|lpTokenId|initialRatio)"/,
     );
     expect(created).toEqual(PENDING_PROPOSAL);
   });

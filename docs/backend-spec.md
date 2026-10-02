@@ -1,9 +1,9 @@
 # DEX backend spec
 
 Backend roles authorize API access. Ledger operations also require the indicated
-Canton party's authorization. `dvo` signs pools, owns their reserve accounts,
+Canton party's authorization. `dvv` signs pools, owns their reserve accounts,
 and administers their LP-token instruments; `venueOperator` represents `vo`.
-The `venue_operator` role does not grant authority to act as `dvo`.
+The `venue_operator` role does not grant authority to act as `dvv`.
 
 ## Onboarding
 
@@ -22,15 +22,15 @@ The `venue_operator` role does not grant authority to act as `dvo`.
 
 | Endpoint | Required role | Backend process | Ledger action |
 | --- | --- | --- | --- |
-| `POST /v1/admin/pool-proposals` | `venue_operator` | Validate pair, registries, settings, and duplicates -> submit as the operator through participant -> track proposal status. | Record fixed pool settings and the factory reference for `dvo` acceptance. |
+| `POST /v1/admin/pool-proposals` | `venue_operator` | Validate pair, registries, settings, and duplicates -> submit as the operator through participant -> track proposal status. | Record fixed pool settings and the factory reference for `dvv` acceptance. |
 | `GET /v1/admin/pool-proposals` | `venue_operator` | List proposals by pending, created, rejected, or withdrawn status. | - |
-| `GET /v1/admin/pool-proposals/{proposalId}` | `venue_operator` | Return fixed settings, required `dvo` authority, proposal status, and confirmed pool ID after acceptance. | - |
-| `POST /v1/admin/pools` | `venue_operator` | Validate `dvo` authorization for the selected proposal -> relay acceptance through participant -> record confirmed pool. | Consume the proposal and create Pool, PoolConfig, and PoolState atomically through the matching factory; `dvo` is the sole signatory and the operator is an observer. |
+| `GET /v1/admin/pool-proposals/{proposalId}` | `venue_operator` | Return fixed settings, required `dvv` authority, proposal status, and confirmed pool ID after acceptance. | - |
+| `POST /v1/admin/pools` | `venue_operator` | Validate `dvv` authorization for the selected proposal -> relay acceptance through participant -> record confirmed pool. | Consume the proposal and create Pool, PoolConfig, and PoolState atomically through the matching factory; `dvv` is the sole signatory and the operator is an observer. |
 
 Acceptance and creation are one transaction; there is no approved proposal
-awaiting finalization. Rejection by `dvo` or withdrawal by the operator consumes
+awaiting finalization. Rejection by `dvv` or withdrawal by the operator consumes
 the proposal without creating a pool. Direct creation through the factory also
-requires `dvo` authorization.
+requires `dvv` authorization.
 
 ## Pool Discovery
 
@@ -60,7 +60,7 @@ Uncertain submissions are reconciled from ledger evidence without resubmitting.
 | --- | --- | --- | --- |
 | `GET /v1/admin/settlement-requests` | `OPERATOR` | Require `poolId`; default `status=READY` lists non-deferred ready requests. `status=active` includes other queue states and deferred requests. | - |
 | `GET /v1/admin/settlements` | `OPERATOR` | List the latest 100 settlement attempts and results, optionally filtered by `poolId`. | - |
-| `POST /v1/admin/pools/{poolId}/settlements` | `OPERATOR` | Dispatch the previewed batch or individual request; without a selection, choose an eligible FIFO batch. Record outcomes. | Atomically settle transfers and LP minting or burning through `dvo` delegation; update reserves and LP supply and enforce limits and deadlines. |
+| `POST /v1/admin/pools/{poolId}/settlements` | `OPERATOR` | Dispatch the previewed batch or individual request; without a selection, choose an eligible FIFO batch. Record outcomes. | Atomically settle transfers and LP minting or burning through `dvv` delegation; update reserves and LP supply and enforce limits and deadlines. |
 | `GET /v1/admin/pools/{poolId}/settlement-policy/{type}` | `OPERATOR` | Read one queue's automatic mode, batch size and policy version (`swap`, `deposit`, `withdraw`). | - |
 | `PUT /v1/admin/pools/{poolId}/settlement-policy/{type}` | `OPERATOR` | Save `automaticEnabled` and `batchSize` using `expectedVersion`. Other queue policies remain unchanged. | - |
 | `GET /v1/admin/settlements/{settlementId}` | `OPERATOR` | Return settlement status, request references, fills, and any batch error. | - |
@@ -112,7 +112,7 @@ trigger early cancellation. Cancelling a settlement attempt does not itself
 release its requests' allocations.
 
 An independent worker exercises `VenueDelegation_CancelRequest` even when
-automatic settlement is disabled. The operator uses `dvo`'s existing delegation
+automatic settlement is disabled. The operator uses `dvv`'s existing delegation
 to cancel the request's two swap or three liquidity allocations atomically. This
 returns reserved funds to the original authorizer and releases receipt
 permissions without another trader signature, waiting for expiry, or requiring
@@ -135,7 +135,7 @@ KYC and pool access.
 
 | Endpoint | Required role | Backend process | Ledger action |
 | --- | --- | --- | --- |
-| `POST /v1/lp/deposit/quote` | `TRADER` | Check pool readiness, current KYC and pool access, balances, and amount limits -> quote base and quote amounts, refunds, expected LP tokens, `minLpOut`, ratio bounds from slippage tolerance, and expiry. Use the DVO's initial ratio for an empty pool or the current reserve ratio otherwise. | - |
+| `POST /v1/lp/deposit/quote` | `TRADER` | Check pool readiness, current KYC and pool access, balances, and amount limits -> quote base and quote amounts, refunds, expected LP tokens, `minLpOut`, ratio bounds from slippage tolerance, and expiry. Use the DVV's initial ratio for an empty pool or the current reserve ratio otherwise. | - |
 | `POST /v1/lp/deposit/prepare` | `TRADER` | Validate quote, deposits, `minLpOut`, `minRatio`, `maxRatio`, and deadline -> prepare base and quote deposit allocations and an LP receipt allocation -> persist the request and signing payload. | - |
 | `POST /v1/lp/deposit/submit` | `TRADER` | Validate the wallet signature and current access -> execute the stored prepared transaction -> mark `READY` from confirmed allocations. | Lock base and quote deposits through two registry allocations; create an unfunded LP receipt allocation. |
 | `GET /v1/lp/deposit/{requestId}` | `TRADER` | Return the caller's request status, expected and minted LP tokens, deadline, and `canRecover`. | - |

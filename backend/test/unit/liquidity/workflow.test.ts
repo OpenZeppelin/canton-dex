@@ -38,7 +38,7 @@ const TRADER: Account = {
 };
 const BASE = { admin: 'issuer', id: 'BASE' };
 const QUOTE = { admin: 'issuer', id: 'QUOTE' };
-const LP = { admin: 'dvo', id: 'LP' };
+const LP = { admin: 'dvv', id: 'LP' };
 const SIGNATURE = Buffer.alloc(64).toString('base64');
 const SILENT_LOG = { warn: () => undefined };
 const KINDS: readonly Kind[] = ['DEPOSIT', 'WITHDRAW'];

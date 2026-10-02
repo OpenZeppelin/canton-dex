@@ -16,16 +16,16 @@ export interface InstrumentId {
   id: string;
 }
 
-/** An account the pool holds an instrument in: the dvo owns it, the venue operator provides it. */
+/** An account the pool holds an instrument in: the dvv owns it, the venue operator provides it. */
 export interface PoolAccount {
   owner: string;
   provider: string;
   id: string;
 }
 
-/** A pair and a whole-bps fee. The dvo configures the rest on acceptance. */
+/** A pair and a whole-bps fee. The dvv configures the rest on acceptance. */
 export interface PoolProposalTerms {
-  dvo: string;
+  dvv: string;
   baseInstrumentId: InstrumentId;
   quoteInstrumentId: InstrumentId;
   feeBps: string;
@@ -126,7 +126,7 @@ export interface RegisteredInstrument {
  */
 export interface PoolCreationOptions {
   factoryId: string;
-  dvo: string;
+  dvv: string;
   venueOperator: string;
   instruments: readonly RegisteredInstrument[];
 }

@@ -24,15 +24,15 @@ export interface PoolDetail {
 
 const current = (event: CreatedEvent) => packageOf(event.templateId) === DEX_PACKAGE_ID;
 
-/** The operator's catalog of current-package pools of this DVO, with one config and state each. */
-export async function poolCatalog(ledger: Ledger, dvo: string): Promise<PoolDetail[]> {
+/** The operator's catalog of current-package pools of this DVV, with one config and state each. */
+export async function poolCatalog(ledger: Ledger, dvv: string): Promise<PoolDetail[]> {
   const operator = await ledger.primaryParty();
   const configs = (await ledger.activeContracts(operator, PoolConfig)).filter(current);
   const states = (await ledger.activeContracts(operator, PoolState)).filter(current);
   const details: PoolDetail[] = [];
   for (const event of (await ledger.activeContracts(operator, Pool)).filter(current)) {
     const value = pool(event.createArgument);
-    if (value.dvo !== dvo || value.venueOperator !== operator) continue;
+    if (value.dvv !== dvv || value.venueOperator !== operator) continue;
     const config = configs.filter((candidate) => poolConfig(candidate.createArgument).poolCid === event.contractId);
     const state = states.filter((candidate) => poolState(candidate.createArgument).poolCid === event.contractId);
     const [configEvent] = config;
@@ -70,7 +70,7 @@ function total(
   return sum;
 }
 
-/** The pool state's reserves equal the DVO's unlocked holdings in the pool accounts. */
+/** The pool state's reserves equal the DVV's unlocked holdings in the pool accounts. */
 export async function backing(ledger: Ledger, poolId: string): Promise<void> {
   const offset = await ledger.ledgerEnd();
   const poolEvent = (await ledger.activeContracts(await ledger.primaryParty(), Pool, offset)).find(
@@ -78,14 +78,14 @@ export async function backing(ledger: Ledger, poolId: string): Promise<void> {
   );
   if (!poolEvent) throw new Error(`Pool ${poolId} is not active`);
   const value = pool(poolEvent.createArgument);
-  const states = (await ledger.activeContracts(value.dvo, PoolState, offset))
+  const states = (await ledger.activeContracts(value.dvv, PoolState, offset))
     .filter(current)
     .map((event) => poolState(event.createArgument))
     .filter((state) => state.poolCid === poolId);
   expect(states).toHaveLength(1);
   const [state] = states;
   if (!state) throw new Error('No pool state');
-  const holdings = await ledger.activeContracts(value.dvo, TokenHolding, offset);
+  const holdings = await ledger.activeContracts(value.dvv, TokenHolding, offset);
   expect(total(holdings, state.baseHoldingCids, value.baseAccount, value.baseToken.instrument)).toBe(
     numericUnits(state.baseReserve),
   );
