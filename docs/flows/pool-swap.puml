@@ -48,6 +48,7 @@ activityDiagram {
 
 |#F5F3FF|trader\nParty|
 |#F8FAFC|venueOperator\nParty|
+|#F8FAFC|DEX backend\nApp · off-ledger|
 |#EFF6FF|DEX\nContracts · on-ledger|
 |#FFF7ED|CIP-0112\nToken contracts · on-ledger|
 
@@ -74,6 +75,35 @@ if (Allocations pending\nNext action?) then (recover after deadline)
     stop
   }
 else (settle before deadline)
+endif
+
+|DEX backend\nApp · off-ledger|
+:Check access, KYC and signed **minOut**\nagainst the ordered batch;
+if (Confirmed unsettled before deadline\nScreening or slippage failed?) then (yes)
+  group Early cancellation\nRejected request — separate transaction {
+    :Store cancellation intent\nSet **CANCELLING**;
+    |venueOperator\nParty|
+    :Exercise **VenueDelegation_CancelRequest**\non **VenueDelegation**\n(using dvo's existing grant);
+    |DEX\nContracts · on-ledger|
+    :Validate both allocation IDs\nSame pool, settlement and authorizer\n(no access or KYC recheck);
+    |CIP-0112\nToken contracts · on-ledger|
+    :Exercise **Allocation_Cancel** atomically\non both **Allocation** contracts\n(dvo + venueOperator);
+    :Return input to original owner\nClose receipt authorization\nRecord coarse cancellation reason;
+    |DEX backend\nApp · off-ledger|
+    if (Both native cancellations confirmed?) then (yes)
+      :Set **CANCELLED**;
+      stop
+    else (not confirmed)
+      if (First submission definitely rejected\nor command not prepared?) then (yes)
+        :Clear cancellation intent\nSet **BLOCKED** or **EXPIRED**\n(no funds returned);
+        stop
+      else (unknown)
+        :Keep **CANCELLING**\nRecover the same stored command ID;
+        stop
+      endif
+    endif
+  }
+else (no early cancellation)
 endif
 
 |venueOperator\nParty|

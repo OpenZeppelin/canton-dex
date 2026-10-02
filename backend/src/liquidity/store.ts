@@ -37,12 +37,12 @@ type PreparationColumns = Pick<
   'command_id' | 'action' | 'signing' | 'signature' | 'begin_offset'
 > & { readonly preparation_id: string };
 
-const CONFIRMATIONS = new Set(['READY', 'SETTLED', 'RECOVERED', 'EXPIRED']);
-const TERMINAL = new Set(['SETTLED', 'RECOVERED']);
+const CONFIRMATIONS = new Set(['READY', 'SETTLED', 'RECOVERED', 'EXPIRED', 'CANCELLED']);
+const TERMINAL = new Set(['SETTLED', 'RECOVERED', 'CANCELLED']);
 /** Statuses in which confirmed allocations may still be locked. */
-const RECOVERABLE = new Set(['READY', 'BLOCKED', 'SETTLING', 'EXPIRED']);
+const RECOVERABLE = new Set(['READY', 'BLOCKED', 'SETTLING', 'EXPIRED', 'CANCELLING']);
 const IN_FLIGHT = ['SUBMITTING', 'UNRESOLVED'] as const;
-const TRACKED = ['READY', 'BLOCKED', 'EXPIRED', 'SETTLING', 'RECOVERING', 'RECOVERY_UNRESOLVED'] as const;
+const TRACKED = ['READY', 'BLOCKED', 'EXPIRED', 'SETTLING', 'RECOVERING', 'RECOVERY_UNRESOLVED', 'CANCELLING'] as const;
 
 /** A stored liquidity request; locked allocations become recoverable after the deadline. */
 export function readRequest(row: RequestRow): Request {
@@ -357,7 +357,8 @@ export class LiquidityStore implements LiquidityProgress, LiquidityHistory {
       await sql`UPDATE liquidity_requests SET status=${confirmation.status},
           allocation_cids=${jsonText(confirmation.allocationCids)}::jsonb,result=COALESCE(${result}::jsonb,result),
           update_id=${confirmation.updateId},updated_at=${confirmation.confirmedAt}::timestamptz,
-          error_code=NULL,error=NULL
+          error_code=${confirmation.cancellationReason ?? null},error=NULL,
+          cancellation=CASE WHEN ${TERMINAL.has(confirmation.status)} THEN NULL ELSE cancellation END
         WHERE id=${request.requestId}`.execute(trx);
       await this.finishPreparation(trx, preparationId);
       if (TERMINAL.has(confirmation.status)) {

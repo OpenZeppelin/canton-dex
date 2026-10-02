@@ -74,6 +74,10 @@ minBaseOutKey = metadataPrefix <> "min-base-out-amount"
 minQuoteOutKey : Text
 minQuoteOutKey = metadataPrefix <> "min-quote-out-amount"
 
+-- | Coarse venue rejection reason recorded on each native allocation cancellation.
+cancelReasonKey : Text
+cancelReasonKey = metadataPrefix <> "cancel-reason"
+
 -- | Encode an amount as integer units of 10^-10 for settlement IDs independent of decimal formatting.
 amountText : Decimal -> Text
 amountText amount = Text.takeWhile (/= ".") (show (Numeric.shift @0 amount))

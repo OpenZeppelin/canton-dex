@@ -128,6 +128,8 @@ export const swapStatusLabels: Record<SwapStatus, string> = {
   WITHDRAWAL_UNRESOLVED: 'Confirming reclaim',
   WITHDRAWN: 'Reclaimed',
   FAILED: 'Failed',
+  CANCELLING: 'Releasing funds',
+  CANCELLED: 'Cancelled, funds returned',
 };
 
 export const swapStatusTones: Record<SwapStatus, Tone> = {
@@ -143,6 +145,8 @@ export const swapStatusTones: Record<SwapStatus, Tone> = {
   WITHDRAWAL_UNRESOLVED: 'warning',
   WITHDRAWN: 'neutral',
   FAILED: 'danger',
+  CANCELLING: 'progress',
+  CANCELLED: 'neutral',
 };
 
 /** An elapsed deadline is not a recovery: funds stay allocated until one is confirmed. */
@@ -159,6 +163,8 @@ export const liquidityStatusLabels: Record<LiquidityStatus, string> = {
   RECOVERY_UNRESOLVED: 'Confirming recovery',
   RECOVERED: 'Funds recovered',
   FAILED: 'Failed',
+  CANCELLING: 'Releasing funds',
+  CANCELLED: 'Cancelled, funds returned',
 };
 
 export const liquidityStatusTones: Record<LiquidityStatus, Tone> = {
@@ -174,6 +180,8 @@ export const liquidityStatusTones: Record<LiquidityStatus, Tone> = {
   RECOVERY_UNRESOLVED: 'warning',
   RECOVERED: 'neutral',
   FAILED: 'danger',
+  CANCELLING: 'progress',
+  CANCELLED: 'neutral',
 };
 
 export const requestTypeLabels: Record<SettlementRequestRef['type'], string> = {

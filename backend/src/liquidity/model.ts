@@ -21,6 +21,8 @@ export const LIQUIDITY_STATUSES = [
   'RECOVERY_UNRESOLVED',
   'RECOVERED',
   'FAILED',
+  'CANCELLING',
+  'CANCELLED',
 ] as const;
 export type LiquidityStatus = (typeof LIQUIDITY_STATUSES)[number];
 /** `RELEASE_PERMISSION` withdraws a receipt authorization and returns no funds. */
@@ -192,6 +194,7 @@ export interface Confirmation {
   readonly updateId: string;
   readonly offset: bigint;
   readonly confirmedAt: string;
+  readonly cancellationReason?: string;
 }
 
 export interface Position {

@@ -8,6 +8,8 @@ assembly. HTTP requests enter at the router; background workers call workflows w
 Fastify dispatches to module handlers. IAM is its shared `onRequest` authentication hook.
 Activity reads persisted history through the domain stores; its read-only workflow
 wrappers are explained in the source hover, without arrows suggesting trade execution.
+Request cancellation shares the durable request store and Canton adapters with settlement;
+its worker returns rejected funds independently of automatic dispatch settings.
 
 The DEX app shows the map under Dev -> Docs -> Architecture Atlas.
 The normal frontend commands generate its content:

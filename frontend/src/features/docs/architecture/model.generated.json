@@ -17,6 +17,7 @@
     "swaps": "backend.swaps",
     "liquidity": "backend.liquidity",
     "settlements": "backend.settlements",
+    "cancellations": "backend.cancellations",
     "settlementQueues": "backend.settlement-queues",
     "settlementDecision": "backend.settlement-decision",
     "settlementAutomation": "backend.settlement-automation",
@@ -62,6 +63,7 @@
     "settleSwap": "VenueDelegation_SettleBatch",
     "settleDeposit": "VenueDelegation_AddLiquidity",
     "settleWithdrawal": "VenueDelegation_WithdrawLiquidity",
+    "cancelRequest": "VenueDelegation_CancelRequest",
     "revoke": "VenueDelegation_Revoke",
     "swap": "Pool_Swap",
     "deposit": "Pool_AddLiquidity",
@@ -437,6 +439,23 @@
         "line": 1
       }
     },
+    "backend.cancellations": {
+      "id": "backend.cancellations",
+      "layer": "backend",
+      "title": "Request cancellation",
+      "chips": [
+        "Durable intent",
+        "Native confirmation"
+      ],
+      "source": "backend/src/settlements/cancellation.ts:5",
+      "worker": true,
+      "purpose": "Releases durable rejection intents even when automatic settlement is disabled.",
+      "documentation": {
+        "format": "TSDoc",
+        "path": "backend/src/settlements/cancellation.ts",
+        "line": 5
+      }
+    },
     "backend.settlement-queues": {
       "id": "backend.settlement-queues",
       "layer": "backend",
@@ -446,13 +465,13 @@
         "Deposit",
         "Withdrawal"
       ],
-      "source": "backend/src/settlements/store.ts:166",
+      "source": "backend/src/settlements/store.ts:173",
       "purpose": "Reads and updates shared request rows, settlement policies and batch progress.",
       "note": "Swap, deposit and withdrawal queues are per pool and backed by PostgreSQL, not a message broker. Swaps and Liquidity assign queue order when submission begins; ledger confirmation makes requests eligible for settlement. SettlementStore reads and updates those same rows. Pool locks serialize admission, policy changes, claims and dispatch. Batch progress is persisted through the shared database client.",
       "documentation": {
         "format": "TSDoc",
         "path": "backend/src/settlements/store.ts",
-        "line": 166
+        "line": 173
       }
     },
     "backend.settlement-decision": {
@@ -478,16 +497,17 @@
       "title": "Background loops",
       "chips": [
         "Automatic",
-        "Recovery"
+        "Recovery",
+        "Cancellation"
       ],
-      "source": "backend/src/main.ts:123",
+      "source": "backend/src/main.ts:131",
       "worker": true,
-      "purpose": "Runs automatic settlement and recovery in independent background loops.",
-      "note": "Started by main.ts, both loops run inside the backend process and bypass HTTP routing. Automatic dispatch follows each pool family's policy; recovery continues even when automatic dispatch is disabled. Each loop starts immediately and waits three seconds after its previous pass before repeating. The same worker utility also drives domain request reconciliation.",
+      "purpose": "Runs automatic settlement, recovery and rejection cancellation in independent background loops.",
+      "note": "Started by main.ts, the loops run inside the backend process and bypass HTTP routing. Automatic dispatch follows each pool family's policy; recovery and cancellation continue even when automatic dispatch is disabled. Each loop starts immediately and waits three seconds after its previous pass before repeating. The same worker utility also drives domain request reconciliation.",
       "documentation": {
         "format": "TSDoc",
         "path": "backend/src/main.ts",
-        "line": 123
+        "line": 131
       }
     },
     "backend.tokens": {
@@ -531,13 +551,13 @@
       "chips": [
         "Logical grouping"
       ],
-      "source": "backend/src/swaps/store.ts:91",
+      "source": "backend/src/swaps/store.ts:99",
       "purpose": "Persists business records and request progress through the shared database client.",
       "note": "Onboarding, Pools, Swaps, Liquidity and Tokens each own their business records. Only SwapStore and LiquidityStore own settlement request rows and use admission helpers; SettlementStore reads and updates those same rows for settlement. A transaction that locks the pool queue row locks it before any request row.",
       "documentation": {
         "format": "TSDoc",
         "path": "backend/src/swaps/store.ts",
-        "line": 91
+        "line": 99
       }
     },
     "backend.database-client": {
@@ -622,10 +642,10 @@
     "contracts.delegation": {
       "id": "contracts.delegation",
       "layer": "contracts",
-      "title": "Settlement permission",
-      "purpose": "DVO grants settlement authority for one pool.",
+      "title": "Venue permission",
+      "purpose": "DVO grants settlement and rejection-cancellation authority for one pool.",
       "chips": [],
-      "source": "contracts/daml/VenueDelegation.daml:28",
+      "source": "contracts/daml/VenueDelegation.daml:53",
       "exact": "VenueDelegation",
       "signs": "DVO",
       "sees": "Operator",
@@ -633,9 +653,10 @@
         "VenueDelegation_SettleBatch",
         "VenueDelegation_AddLiquidity",
         "VenueDelegation_WithdrawLiquidity",
+        "VenueDelegation_CancelRequest",
         "VenueDelegation_Revoke"
       ],
-      "note": "Settlement combines trader-authorized allocations, this DVO grant and the operator controller. Revoking this grant moves no funds and does not erase trader allocations."
+      "note": "Settlement combines trader-authorized allocations, this DVO grant and the operator controller. Cancellation releases a rejected request even after its access or KYC was revoked. Revoking this grant moves no funds and does not erase trader allocations."
     },
     "contracts.pool": {
       "id": "contracts.pool",
@@ -904,6 +925,10 @@
     "backend.settlements": {
       "path": "backend/src/settlements/workflow.ts"
     },
+    "backend.cancellations": {
+      "path": "backend/src/settlements/cancellation.ts",
+      "symbol": "CancellationWorkflow"
+    },
     "backend.settlement-queues": {
       "path": "backend/src/settlements/store.ts",
       "symbol": "SettlementStore"
@@ -1017,7 +1042,7 @@
       "id": "VenueDelegation_SettleBatch",
       "label": "Settle swaps",
       "controller": "Operator",
-      "source": "contracts/daml/VenueDelegation.daml:39",
+      "source": "contracts/daml/VenueDelegation.daml:64",
       "consuming": false
     },
     "VenueDelegation_AddLiquidity": {
@@ -1025,7 +1050,7 @@
       "id": "VenueDelegation_AddLiquidity",
       "label": "Settle deposits",
       "controller": "Operator",
-      "source": "contracts/daml/VenueDelegation.daml:51",
+      "source": "contracts/daml/VenueDelegation.daml:76",
       "consuming": false
     },
     "VenueDelegation_WithdrawLiquidity": {
@@ -1033,7 +1058,15 @@
       "id": "VenueDelegation_WithdrawLiquidity",
       "label": "Settle redemptions",
       "controller": "Operator",
-      "source": "contracts/daml/VenueDelegation.daml:64",
+      "source": "contracts/daml/VenueDelegation.daml:89",
+      "consuming": false
+    },
+    "VenueDelegation_CancelRequest": {
+      "owner": "contracts.delegation",
+      "id": "VenueDelegation_CancelRequest",
+      "label": "Release rejected funds",
+      "controller": "Operator",
+      "source": "contracts/daml/VenueDelegation.daml:102",
       "consuming": false
     },
     "VenueDelegation_Revoke": {
@@ -1041,7 +1074,7 @@
       "id": "VenueDelegation_Revoke",
       "label": "Revoke permission",
       "controller": "DVO",
-      "source": "contracts/daml/VenueDelegation.daml:77",
+      "source": "contracts/daml/VenueDelegation.daml:129",
       "consuming": true
     },
     "Pool_Swap": {
@@ -1131,6 +1164,7 @@
         "backend.swaps",
         "backend.liquidity",
         "backend.settlements",
+        "backend.cancellations",
         "backend.settlement-queues",
         "backend.settlement-decision",
         "backend.settlement-automation",
@@ -1145,7 +1179,7 @@
         "external.postgres"
       ],
       "boundary": "Backend process, with a separate Canton network boundary",
-      "note": "Automatic settlement and recovery run as independent loops in the API process. Settlement boxes show logical responsibilities; request queues are backed by shared PostgreSQL tables. Canton client library is the internal canton/ integration package. Development setup tooling is omitted."
+      "note": "Automatic settlement, recovery and rejection cancellation run as independent loops in the API process. Recovery and cancellation continue when automatic dispatch is disabled. Settlement boxes show logical responsibilities; request queues and cancellation intents are backed by PostgreSQL. Canton client library is the internal canton/ integration package. Development setup tooling is omitted."
     },
     "contracts": {
       "name": "Contracts",

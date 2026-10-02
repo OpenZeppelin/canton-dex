@@ -1,6 +1,8 @@
 import type { Family } from '../platform/families.js';
 import type {
   Confirmation,
+  CancellationConfirmation,
+  PendingCancellation,
   Fill,
   History,
   Monitoring,
@@ -103,6 +105,7 @@ export interface SettlementProgress {
     reason: string,
     stateVersion: string,
     now: bigint,
+    snapshot?: Snapshot,
   ): Promise<boolean>;
   rejectPreparation(
     id: string,
@@ -111,14 +114,46 @@ export interface SettlementProgress {
     reason: string,
     stateVersion: string,
     now: bigint,
+    snapshot?: Snapshot,
   ): Promise<void>;
   cancelPreparation(id: string, code: string, reason: string | null, now: bigint): Promise<void>;
   authorizeDispatch(id: string, fills: readonly Fill[], snapshot: Snapshot, now: bigint): Promise<Pending | undefined>;
   unresolved(id: string, now: bigint): Promise<void>;
   beginRecovery(id: string, now: bigint): Promise<boolean>;
-  rejectSubmission(id: string, code: string, reason: string, now: bigint): Promise<void>;
+  rejectSubmission(
+    id: string,
+    code: string,
+    reason: string,
+    now: bigint,
+    blocked?: RequestRef,
+    snapshot?: Snapshot,
+  ): Promise<void>;
   excludeSubmission(id: string, code: string, reason: string, now: bigint): Promise<void>;
   confirm(id: string, confirmation: Confirmation): Promise<void>;
   monitoring(poolId: string, snapshot: Snapshot, now: bigint): Promise<Monitoring>;
   queue(poolId: string): Promise<QueueRequest[]>;
+}
+
+/** A cancellation shares the request's durable queue reservation, but consumes no pool state. */
+export interface CancellationProgress {
+  pendingCancellations(): Promise<PendingCancellation[]>;
+  beginCancellation(pending: PendingCancellation): Promise<PendingCancellation | undefined>;
+  confirmCancellation(pending: PendingCancellation, confirmation: CancellationConfirmation): Promise<void>;
+  failCancellation(pending: PendingCancellation, code: string, message: string, now: bigint): Promise<void>;
+}
+
+export interface CancellationLedger {
+  cancel(pending: PendingCancellation): Promise<CancellationConfirmation>;
+  recoverCancellation(pending: PendingCancellation): Promise<CancellationConfirmation | undefined>;
+}
+
+/** This first submission was definitely rejected, or its command could never be prepared. */
+export class CancellationRejected extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+    readonly notPrepared = false,
+  ) {
+    super(message);
+  }
 }

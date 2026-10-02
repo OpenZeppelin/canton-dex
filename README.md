@@ -72,7 +72,7 @@ After onboarding, exchange local test tokens: the trader signs a request and the
 
 To settle just one swap, deposit or withdrawal, open its **Details** and click **Run request**.
 
-Withdrawals and recovery require current pool access and KYC. The initial `0.0000001 LP` stays permanently in the supply without a redeemable holding.
+Withdrawals and trader recovery require current pool access and KYC. During dispatch, failed access/KYC screening returns the rejected request's funds automatically, even after access is revoked; a swap that fails its minimum output also receives an early return. Liquidity output and ratio failures do not trigger that return. The initial `0.0000001 LP` stays permanently in the supply without a redeemable holding.
 
 ## Development
 

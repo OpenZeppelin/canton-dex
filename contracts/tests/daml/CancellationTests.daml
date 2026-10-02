@@ -1,0 +1,90 @@
+-- | Functional coverage of the delegated, early return of rejected request funds.
+module CancellationTests where
+
+import DA.Assert ((===))
+import DA.Foldable (forA_)
+import DA.TextMap qualified as TextMap
+import Daml.Script
+import Errors
+import FundedSwaps
+import Test.Assertions
+import Lib.Liquidity
+import Lib.Swap
+import Lib.Tokens (cancelReasonKey)
+import LiquidityTests (prepareRedemption)
+import Pool
+import Splice.Api.Token.AllocationV2 qualified as A
+import VenueDelegation
+
+-- The transaction argument carries only the coarse reason on each native cancellation.
+cancel : FundedFixture -> Party -> CancellationAllocations -> CancellationReason -> Script ()
+cancel f trader allocations reason = do
+  (results, tree) <- submitResultAndTree f.parties.venueOperator $
+    exerciseCmd f.delegationCid VenueDelegation_CancelRequest with allocations; reason
+  map (.output) results === replicate (length (cancellationCids allocations)) A.AllocationResult_Cancelled
+  [ExercisedEvent root] <- pure tree.rootEvents
+  root.choice === "VenueDelegation_CancelRequest"
+  let calls = [event | ExercisedEvent event <- root.childEvents, event.choice == "Allocation_Cancel"]
+  length calls === length (cancellationCids allocations)
+  forA_ calls $ \event -> do
+    Some args <- pure (fromAnyChoice @A.Allocation @A.Allocation_Cancel event.argument)
+    args.actors === [f.parties.dvo, f.parties.venueOperator]
+    args.extraArgs.meta.values === TextMap.singleton cancelReasonKey (cancellationReasonText reason)
+  forA_ (cancellationCids allocations) $ \cid ->
+    queryInterfaceContractId @A.Allocation trader cid >>= (=== None)
+
+swapCancellationReturnsInput : Script ()
+swapCancellationReturnsInput = script do
+  f <- setup ()
+  trader <- allocateParty "RejectedSwapTrader"
+  prepared <- prepare f trader "slippage-rejection" BaseToQuote 1000.0 600.0
+  before <- assertBacking f f.pool.stateCid
+  disclosures <- settlementDisclosures f f.pool.stateCid
+  submitFailsWith eSwapBelowMinimumOutput (actAs f.parties.venueOperator <> discloseMany disclosures) $
+    exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
+      configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "rejected-batch"
+      requests = [settlementRequest prepared]
+  let allocations = CancelSwapAllocations SwapCancellation with
+        inputAllocation = prepared.request.inputAllocation; outputAllocation = prepared.request.outputAllocation
+  submitMustFail trader $ exerciseCmd f.delegationCid VenueDelegation_CancelRequest with
+    allocations; reason = SlippageExceeded
+  cancel f trader allocations SlippageExceeded
+  availableBalance trader f.route.baseToken.instrument >>= (=== 1000.0)
+  availableBalance trader f.route.quoteToken.instrument >>= (=== 0.0)
+  assertBacking f f.pool.stateCid >>= (=== before)
+  query @SwapReceipt trader >>= (=== [])
+
+  screened <- prepare f trader "screening-rejection" BaseToQuote 10.0 0.0
+  submit f.parties.venueOperator $ archiveCmd screened.accessCid
+  cancel f trader (CancelSwapAllocations SwapCancellation with
+    inputAllocation = screened.request.inputAllocation; outputAllocation = screened.request.outputAllocation)
+    ScreeningFailed
+  availableBalance trader f.route.baseToken.instrument >>= (=== 1010.0)
+  assertBacking f f.pool.stateCid >>= (=== before)
+
+liquidityCancellationReturnsFundsAfterRevocation : Script ()
+liquidityCancellationReturnsFundsAfterRevocation = script do
+  f <- setup ()
+  trader <- allocateParty "RejectedLiquidityTrader"
+  before <- assertBacking f f.pool.stateCid
+  (accessCid, deposit) <- prepareDeposit f trader "screened-deposit" Proportional 10.0 11.0
+  submit f.parties.venueOperator $ archiveCmd accessCid
+  cancel f trader (CancelLiquidityAllocations LiquidityCancellation with
+    baseAllocation = deposit.baseAllocation; quoteAllocation = deposit.quoteAllocation; lpAllocation = deposit.lpAllocation)
+    ScreeningFailed
+  availableBalance trader f.route.baseToken.instrument >>= (=== 10.0)
+  availableBalance trader f.route.quoteToken.instrument >>= (=== 11.0)
+  assertBacking f f.pool.stateCid >>= (=== before)
+
+  (activeAccess, funded) <- prepareDeposit f trader "mint-lp" Proportional 10.0 11.0
+  added <- settleDeposit f f.pool.stateCid activeAccess funded
+  let fundedFixture = f with pool = f.pool with stateCid = added.stateCid
+  withdrawal <- prepareRedemption fundedFixture trader "screened-withdrawal" added.lpAmount
+  afterDeposit <- assertBacking fundedFixture added.stateCid
+  submit f.parties.venueOperator $ archiveCmd activeAccess
+  cancel fundedFixture trader (CancelLiquidityAllocations LiquidityCancellation with
+    baseAllocation = withdrawal.baseAllocation; quoteAllocation = withdrawal.quoteAllocation; lpAllocation = withdrawal.lpAllocation)
+    ScreeningFailed
+  Some pool <- queryContractId f.parties.dvo f.pool.poolCid
+  availableBalance trader pool.lpToken.instrument >>= (=== added.lpAmount)
+  assertBacking fundedFixture added.stateCid >>= (=== afterDeposit)

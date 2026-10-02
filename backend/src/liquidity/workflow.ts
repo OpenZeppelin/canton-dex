@@ -325,7 +325,7 @@ export class LiquidityWorkflow {
     return this.store.owned(pending.request.requestId, caller);
   }
 
-  /** Recovers unknown submissions, then observes settlement or recovery of confirmed requests. */
+  /** Recovers unknown submissions, then observes settlement, recovery or cancellation. */
   async reconcile(): Promise<void> {
     for (const pending of await this.store.unresolved()) {
       try {
@@ -340,7 +340,11 @@ export class LiquidityWorkflow {
       try {
         const confirmation = await this.ledger.observe(pending);
         if (!confirmation) continue;
-        if (confirmation.status !== 'SETTLED' && confirmation.status !== 'RECOVERED') {
+        if (
+          confirmation.status !== 'SETTLED' &&
+          confirmation.status !== 'RECOVERED' &&
+          confirmation.status !== 'CANCELLED'
+        ) {
           throw new Error('Non-terminal liquidity completion evidence');
         }
         await this.store.confirm(pending.preparationId, confirmation);

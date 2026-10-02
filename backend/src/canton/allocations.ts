@@ -3,9 +3,10 @@
  * the issuer's implementing template.
  */
 import { numericUnits } from '../platform/decimal.js';
+import { CANCELLATION_REASONS, type CancellationReason } from '../settlements/model.js';
 import { account, int64, numeric, type DamlAccount } from './contracts.js';
 import { array, boolean, optionalString, record, string, strings, type JsonRecord } from './decode.js';
-import { interfaceView, type CreatedEvent, type ExercisedEvent } from './ledger.js';
+import { exercisedEvents, interfaceView, type CreatedEvent, type ExercisedEvent, type Transaction } from './ledger.js';
 import { AllocationInterface, byPackageId } from './packages.js';
 
 const METADATA_PREFIX = 'dex.reference.openzeppelin.com/';
@@ -13,9 +14,12 @@ export const MIN_OUT_KEY = `${METADATA_PREFIX}min-out-amount`;
 export const MIN_LP_OUT_KEY = `${METADATA_PREFIX}min-lp-out-amount`;
 export const MIN_BASE_OUT_KEY = `${METADATA_PREFIX}min-base-out-amount`;
 export const MIN_QUOTE_OUT_KEY = `${METADATA_PREFIX}min-quote-out-amount`;
+export const CANCEL_REASON_KEY = `${METADATA_PREFIX}cancel-reason`;
 
 const WITHDRAW_CHOICE = 'Allocation_Withdraw';
 const WITHDRAWN_OUTPUT = 'AllocationResult_Withdrawn';
+const CANCEL_CHOICE = 'Allocation_Cancel';
+const CANCELLED_OUTPUT = 'AllocationResult_Cancelled';
 
 export type Metadata = Readonly<Record<string, string>>;
 
@@ -113,4 +117,50 @@ export function withdrawn(event: ExercisedEvent): boolean {
   }
   const output = record(record(event.exerciseResult, 'AllocationResult').output, 'AllocationResult.output');
   return output.tag === WITHDRAWN_OUTPUT;
+}
+
+/** A completed executor cancellation, with the venue's only coarse metadata key. */
+export function cancelled(event: ExercisedEvent, executors?: readonly string[]): CancellationReason | undefined {
+  if (
+    event.interfaceId !== byPackageId(AllocationInterface) ||
+    event.consuming ||
+    event.choice !== CANCEL_CHOICE ||
+    event.exerciseResult === undefined ||
+    event.exerciseResult === null
+  )
+    return undefined;
+  const output = record(record(event.exerciseResult, 'AllocationResult').output, 'AllocationResult.output');
+  if (output.tag !== CANCELLED_OUTPUT) return undefined;
+  const args = record(event.choiceArgument, CANCEL_CHOICE);
+  const actors = strings(args.actors, 'cancellation actors');
+  if (
+    actors.length !== 2 ||
+    new Set(actors).size !== 2 ||
+    event.actingParties.length !== 2 ||
+    !actors.every((party) => event.actingParties.includes(party)) ||
+    (executors !== undefined && (executors.length !== 2 || !executors.every((party) => actors.includes(party))))
+  )
+    return undefined;
+  const meta = metadata(record(args.extraArgs, 'cancellation extraArgs').meta, 'cancellation metadata');
+  if (Object.keys(meta).length !== 1) return undefined;
+  return CANCELLATION_REASONS.find((reason) => reason === meta[CANCEL_REASON_KEY]);
+}
+
+/** Complete native release of one request in one transaction; never infer it from ACS absence. */
+export function cancelledAllocations(
+  tx: Transaction,
+  ids: readonly string[],
+  executors?: readonly string[],
+): CancellationReason | undefined {
+  if ((ids.length !== 2 && ids.length !== 3) || new Set(ids).size !== ids.length) return undefined;
+  const events = exercisedEvents(tx);
+  const reasons = ids.map((id) => {
+    const matches = events
+      .filter((event) => event.contractId === id)
+      .map((event) => cancelled(event, executors))
+      .filter((reason) => reason !== undefined);
+    return matches.length === 1 ? matches[0] : undefined;
+  });
+  const [reason] = reasons;
+  return reason !== undefined && reasons.every((value) => value === reason) ? reason : undefined;
 }

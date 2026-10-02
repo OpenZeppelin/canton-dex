@@ -123,7 +123,7 @@ export function recoveryLine(
     : `Releases ${unit} receipt permission (no funds returned)`;
 }
 
-const FINAL = new Set<LiquidityRequest['status']>(['SETTLED', 'RECOVERED', 'FAILED']);
+const FINAL = new Set<LiquidityRequest['status']>(['SETTLED', 'RECOVERED', 'FAILED', 'CANCELLED']);
 
 /** Statuses that say nothing yet about whether a sent submission took effect. */
 const UNCONFIRMED = new Set<LiquidityRequest['status']>(['PREPARED', 'SUBMITTING', 'UNRESOLVED']);

@@ -9,7 +9,7 @@ export interface DamlName {
   readonly entity: string;
 }
 
-export const DEX_PACKAGE_ID = '8137892ce5b5617c1c9266766edb7952b2d20561b7693c0394f4b31f7e9e0b1f';
+export const DEX_PACKAGE_ID = '063020ec89149495a4c3eaf37c167d293853a93baf526d1b703cfc2f934da34b';
 export const TOKEN_PACKAGE_ID = 'dbb1f220559dd1d2e505a56449ded609f5f49708678316cf74fc37760da27f6a';
 export const FAUCET_PACKAGE_ID = 'b40c1ffe8f706b42f2792ce8d5be93acb9c9fde58ad0f4f7e7907b2758b5251e';
 const HOLDING_PACKAGE_ID = 'dcf74571dd11e678637924e9f10a61a15727801c83c0f21d3218656b7e6039f8';

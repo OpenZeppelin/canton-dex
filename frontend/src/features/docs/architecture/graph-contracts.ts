@@ -11,7 +11,7 @@ const port = (id: string, end: 'in' | 'out') => `choice-${id}-${end}`;
 const groups: [string, string, number, number, number, number][] = [
   ['contracts-creation-region', 'Pool creation', 690, 0, 660, 250],
   ['contracts-access-region', 'Access', 390, 420, 280, 410],
-  ['contracts-authority-region', 'Settlement authority', 800, 420, 300, 280],
+  ['contracts-authority-region', 'Venue authority', 800, 420, 300, 312],
   ['contracts-engine-region', 'Pool engine', 1180, 370, 620, 320],
   ['contracts-outcomes-region', 'Outcomes', 1500, 710, 300, 220],
 ];
@@ -54,8 +54,10 @@ const wires: [string, string, string, string, string, string, number[], Pair][] 
   ['pool-swap-result', N.pool!, N.swapReceipt!, 'create', 'bottom-out', 'in', [1400, 634, 1400, 784, 1530, 784], [1465, 784]],
   ['pool-liquidity-result', N.pool!, N.liquidityReceipt!, 'create', 'bottom-out', 'in', [1360, 634, 1360, 874, 1530, 874], [1445, 874]],
   ['delegation-access', N.delegation!, N.access!, 'check access', 'bottom-out', 'bottom-in',
-    [880, 666, 880, 806, 600, 806, 600, 786], [760, 806]],
+    [880, 698, 880, 806, 600, 806, 600, 786], [760, 806]],
   ['delegation-kyc', N.delegation!, N.kyc!, 'check KYC', 'left-out', 'right-in', [830, 500, 650, 500], [740, 500]],
+  ['delegation-cancel', N.delegation!, N.tokenStandard!, 'cancel allocations', port(C.cancelRequest!, 'out'), 'top-in',
+    [1070, 640, 1140, 640, 1140, 850, 1040, 850, 1040, 880], [1140, 750]],
   ['pool-tokens', N.pool!, N.tokenStandard!, 'settle allocations', 'bottom-out', 'right-in', [1260, 634, 1260, 921, 1160, 921], [1260, 780]],
 ];
 

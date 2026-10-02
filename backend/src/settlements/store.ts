@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { sql, type Kysely, type Selectable } from 'kysely';
 import { Value } from 'typebox/value';
 import { readRequest } from '../liquidity/store.js';
@@ -28,6 +29,11 @@ import { epochNanos, instantText, isoInstant } from '../platform/time.js';
 import { readSwap } from '../swaps/store.js';
 import {
   BATCH_IN_FLIGHT,
+  CancellationIntent,
+  CANCELLATION_NOT_PREPARED,
+  cancellationReason,
+  type CancellationConfirmation,
+  type PendingCancellation,
   FAMILIES,
   fillRef,
   IDEMPOTENCY_CONFLICT,
@@ -63,7 +69,7 @@ import {
   type Trigger,
   type UpdatePolicy,
 } from './model.js';
-import type { SettlementProgress } from './ports.js';
+import type { CancellationProgress, SettlementProgress } from './ports.js';
 import { prefix, queueOrder, select, SELECTABLE_STATUSES } from './selection.js';
 
 type Executor = Kysely<Database>;
@@ -81,6 +87,7 @@ const PENDING_STATUSES = new Set([
   'WITHDRAWAL_UNRESOLVED',
   'RECOVERING',
   'RECOVERY_UNRESOLVED',
+  'CANCELLING',
 ]);
 const ACTIVE_BATCH_STATUSES = ['PREPARING', 'SUBMITTING', 'UNRESOLVED'] as const;
 const EXPIRY_REASON = 'Settlement deadline passed. Recover the locked allocations.';
@@ -173,7 +180,7 @@ function historyCursor(last: Settlement): string {
  * serialize admission, policy changes, claims and dispatch. Batch progress is persisted through
  * the shared database client.
  */
-export class SettlementStore implements SettlementProgress {
+export class SettlementStore implements SettlementProgress, CancellationProgress {
   constructor(
     private readonly db: Executor,
     private readonly maxBatchSize: number,
@@ -512,12 +519,12 @@ export class SettlementStore implements SettlementProgress {
   async queue(poolId: string, db: Executor = this.db): Promise<QueueRequest[]> {
     const swaps = await sql<Selectable<SwapRequestsTable>>`
       SELECT * FROM swap_requests WHERE terms->>'poolId'=${poolId} AND arrival_sequence IS NOT NULL
-        AND status IN ('SUBMITTING','UNRESOLVED','READY','BLOCKED','SETTLING','WITHDRAWING','WITHDRAWAL_UNRESOLVED')
+        AND status IN ('SUBMITTING','UNRESOLVED','READY','BLOCKED','SETTLING','WITHDRAWING','WITHDRAWAL_UNRESOLVED','CANCELLING')
         OR terms->>'poolId'=${poolId} AND status='EXPIRED' AND id IN
           (SELECT request_id FROM settlement_deferred_requests WHERE pool_id=${poolId} AND family='swap')`.execute(db);
     const liquidity = await sql<Selectable<LiquidityRequestsTable>>`
       SELECT * FROM liquidity_requests WHERE terms->>'poolId'=${poolId} AND arrival_sequence IS NOT NULL
-        AND status IN ('SUBMITTING','UNRESOLVED','READY','BLOCKED','SETTLING','RECOVERING','RECOVERY_UNRESOLVED')
+        AND status IN ('SUBMITTING','UNRESOLVED','READY','BLOCKED','SETTLING','RECOVERING','RECOVERY_UNRESOLVED','CANCELLING')
         OR terms->>'poolId'=${poolId} AND status='EXPIRED' AND id IN
           (SELECT request_id FROM settlement_deferred_requests
            WHERE pool_id=${poolId} AND family IN ('deposit','withdraw'))`.execute(db);
@@ -550,12 +557,14 @@ export class SettlementStore implements SettlementProgress {
     reason: string,
     stateVersion: string,
     now: bigint,
+    snapshot?: Snapshot,
   ): Promise<boolean> {
     return this.db.transaction().execute(async (trx) => {
       const { batch } = await this.lockBatch(trx, id);
       if (batch.status !== 'PREPARING') return false;
       const blockedIndex = batch.requests.findIndex((ref) => sameRef(ref, blocked));
       if (blockedIndex < 0 || !sameRefs(batch.requests.slice(0, blockedIndex), kept)) return false;
+      await this.reserveCancellation(trx, id, blocked, code, now, snapshot);
       await this.release(trx, batch, batch.requests.slice(blockedIndex), blocked, code, reason, now);
       await this.blockFamily(trx, batch, stateVersion, now);
       if (kept.length === 0) {
@@ -578,10 +587,12 @@ export class SettlementStore implements SettlementProgress {
     reason: string,
     stateVersion: string,
     now: bigint,
+    snapshot?: Snapshot,
   ): Promise<void> {
     await this.db.transaction().execute(async (trx) => {
       const { batch } = await this.lockBatch(trx, id);
       if (batch.status !== 'PREPARING') return;
+      await this.reserveCancellation(trx, id, blocked, code, now, snapshot);
       await this.release(trx, batch, batch.requests, blocked, code, reason, now);
       await this.blockFamily(trx, batch, stateVersion, now);
       await this.finishAttempt(trx, batch, 'REJECTED', code, reason, now);
@@ -657,14 +668,22 @@ export class SettlementStore implements SettlementProgress {
     return (await markUnresolved(this.db, id, now, ['SUBMITTING', 'UNRESOLVED'])) === 1n;
   }
 
-  async rejectSubmission(id: string, code: string, reason: string, now: bigint): Promise<void> {
+  async rejectSubmission(
+    id: string,
+    code: string,
+    reason: string,
+    now: bigint,
+    blocked?: RequestRef,
+    snapshot?: Snapshot,
+  ): Promise<void> {
     await this.db.transaction().execute(async (trx) => {
       const { batch } = await this.lockBatch(trx, id);
       // Recovery may already have replayed the immutable command. A late first-attempt rejection
       // cannot prove that the replay did not commit.
       const [first] = batch.requests;
       if (batch.status !== 'SUBMITTING' || !first) return;
-      await this.release(trx, batch, batch.requests, first, code, reason, now);
+      if (blocked) await this.reserveCancellation(trx, id, blocked, code, now, snapshot);
+      await this.release(trx, batch, batch.requests, blocked ?? first, code, reason, now);
       const { state_version: version } = await trx
         .selectFrom('settlement_batches')
         .select('state_version')
@@ -672,6 +691,138 @@ export class SettlementStore implements SettlementProgress {
         .executeTakeFirstOrThrow();
       await this.blockFamily(trx, batch, version, now);
       await this.finishAttempt(trx, batch, 'REJECTED', code, reason, now);
+    });
+  }
+
+  /** Reserve before release, under lockBatch's pool lock; no network call occurs in this transaction. */
+  private async reserveCancellation(
+    trx: Executor,
+    batchId: string,
+    blocked: RequestRef,
+    code: string,
+    now: bigint,
+    snapshot?: Snapshot,
+  ): Promise<void> {
+    const reason = cancellationReason(code, blocked.type);
+    if (!reason) return;
+    const pending = await this.pendingOf(trx, batchId);
+    const queued = pending.requests.find((queued) => sameRef(reference(queued), blocked));
+    if (!queued) throw new Error('Cancellation request is outside the rejected batch');
+    if (epochNanos(settlementDeadlineOf(queued)) <= now) return;
+    const ids = queued.request.allocationCids;
+    const expected = queued.type === 'swap' ? 2 : 3;
+    if (ids.length !== expected || new Set(ids).size !== expected)
+      throw new Error('Incomplete cancellation allocations');
+    const intent: CancellationIntent = {
+      commandId: randomUUID(),
+      beginOffset: snapshot?.ledgerOffset ?? pending.beginOffset,
+      reason,
+      status: 'PREPARING',
+    };
+    await trx
+      .updateTable(requestTable(blocked.type))
+      .set({ status: 'CANCELLING', settlement_id: null, cancellation: jsonText(intent), updated_at: instantText(now) })
+      .where('id', '=', blocked.requestId)
+      .where('status', '=', 'SETTLING')
+      .where('settlement_id', '=', batchId)
+      .execute();
+  }
+
+  async pendingCancellations(): Promise<PendingCancellation[]> {
+    const pending: PendingCancellation[] = [];
+    const swaps = await this.db.selectFrom('swap_requests').selectAll().where('status', '=', 'CANCELLING').execute();
+    const liquidity = await this.db
+      .selectFrom('liquidity_requests')
+      .selectAll()
+      .where('status', '=', 'CANCELLING')
+      .execute();
+    for (const row of swaps)
+      pending.push({ request: swapRequest(readSwap(row)), intent: this.readCancellation(row.cancellation) });
+    for (const row of liquidity)
+      pending.push({ request: liquidityRequest(readRequest(row)), intent: this.readCancellation(row.cancellation) });
+    return pending;
+  }
+
+  private readCancellation(value: string | null): CancellationIntent {
+    return stored('cancellation intent', present(value, 'cancellation intent'), (fields) =>
+      Value.Decode(CancellationIntent, fields),
+    );
+  }
+
+  /** Recovery changes SUBMITTING to UNRESOLVED before replay, fencing a late first-attempt refusal. */
+  async beginCancellation(pending: PendingCancellation): Promise<PendingCancellation | undefined> {
+    return this.db.transaction().execute(async (trx) => {
+      await this.lockQueue(trx, poolIdOf(pending.request));
+      const row = await trx
+        .selectFrom(requestTable(pending.request.type))
+        .select(['status', 'cancellation'])
+        .where('id', '=', reference(pending.request).requestId)
+        .forUpdate()
+        .executeTakeFirstOrThrow();
+      if (row.status !== 'CANCELLING') return undefined;
+      const intent = this.readCancellation(row.cancellation);
+      if (intent.commandId !== pending.intent.commandId) return undefined;
+      const next: CancellationIntent = {
+        ...intent,
+        status: intent.status === 'PREPARING' ? 'SUBMITTING' : 'UNRESOLVED',
+      };
+      await trx
+        .updateTable(requestTable(pending.request.type))
+        .set({ cancellation: jsonText(next) })
+        .where('id', '=', reference(pending.request).requestId)
+        .execute();
+      return { ...pending, intent: next };
+    });
+  }
+
+  async confirmCancellation(pending: PendingCancellation, confirmation: CancellationConfirmation): Promise<void> {
+    await this.db.transaction().execute(async (trx) => {
+      const poolId = poolIdOf(pending.request);
+      await this.lockQueue(trx, poolId);
+      const result = await trx
+        .updateTable(requestTable(pending.request.type))
+        .set({
+          status: 'CANCELLED',
+          cancellation: null,
+          update_id: confirmation.updateId,
+          updated_at: confirmation.confirmedAt,
+          error_code: pending.intent.reason,
+          error: 'Venue rejected this request and released its allocations.',
+        })
+        .where('id', '=', reference(pending.request).requestId)
+        .where('status', 'in', [
+          'CANCELLING',
+          'WITHDRAWING',
+          'WITHDRAWAL_UNRESOLVED',
+          'RECOVERING',
+          'RECOVERY_UNRESOLVED',
+          'EXPIRED',
+        ])
+        .where(sql<string>`cancellation->>'commandId'`, '=', pending.intent.commandId)
+        .executeTakeFirst();
+      if (result.numUpdatedRows !== 1n) return;
+      await this.clearFamily(trx, poolId, pending.request.type, confirmation.confirmedAt);
+    });
+  }
+
+  async failCancellation(pending: PendingCancellation, code: string, message: string, now: bigint): Promise<void> {
+    await this.db.transaction().execute(async (trx) => {
+      await this.lockQueue(trx, poolIdOf(pending.request));
+      let update = trx
+        .updateTable(requestTable(pending.request.type))
+        .set({
+          status: epochNanos(settlementDeadlineOf(pending.request)) <= now ? 'EXPIRED' : 'BLOCKED',
+          cancellation: null,
+          error_code: code,
+          error: message,
+          updated_at: instantText(now),
+        })
+        .where('id', '=', reference(pending.request).requestId)
+        .where('status', '=', 'CANCELLING')
+        .where(sql<string>`cancellation->>'commandId'`, '=', pending.intent.commandId);
+      if (code !== CANCELLATION_NOT_PREPARED)
+        update = update.where(sql<string>`cancellation->>'status'`, '=', 'SUBMITTING');
+      await update.execute();
     });
   }
 

@@ -20,6 +20,8 @@ export const SWAP_STATUSES = [
   'WITHDRAWAL_UNRESOLVED',
   'WITHDRAWN',
   'FAILED',
+  'CANCELLING',
+  'CANCELLED',
 ] as const;
 export type SwapStatus = (typeof SWAP_STATUSES)[number];
 
@@ -124,6 +126,7 @@ export interface Confirmation {
   readonly updateId: string;
   readonly offset: bigint;
   readonly confirmedAt: string;
+  readonly cancellationReason?: string;
 }
 
 /** A page boundary of the caller's history: the creation time and id of the last item read. */

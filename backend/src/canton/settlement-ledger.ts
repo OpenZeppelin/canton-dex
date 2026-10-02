@@ -30,6 +30,7 @@ import { RequestBlocked, SettlementExcluded, SettlementRejected, type Settlement
 import { BPS, swapOutput, tokenAmount } from '../swaps/math.js';
 import type { Swap } from '../swaps/model.js';
 import type { Instrument } from '../tokens/model.js';
+import { cancelled } from './allocations.js';
 import { poolState } from './contracts.js';
 import { definitelyRejected, LedgerRejected } from './http.js';
 import {
@@ -283,8 +284,10 @@ export function inputsConsumed(history: readonly Transaction[], pending: Pending
     exercisedEvents(tx).some(
       (event) =>
         (event.consuming && event.contractId === stateId && isExactly(event.templateId, PoolState)) ||
-        pending.requests.some((queued) =>
-          queued.type === 'swap' ? isWithdrawal(event, queued.request) : isRecovery(event, queued.request),
+        pending.requests.some(
+          (queued) =>
+            (queued.request.allocationCids.includes(event.contractId) && cancelled(event) !== undefined) ||
+            (queued.type === 'swap' ? isWithdrawal(event, queued.request) : isRecovery(event, queued.request)),
         ),
     ),
   );

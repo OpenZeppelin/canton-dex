@@ -50,7 +50,7 @@ requires `dvo` authorization.
 | `POST /v1/swaps/{swapId}/cancel/prepare` | `TRADER` | Check ownership, current KYC and pool access, ledger status, and elapsed settlement deadline -> prepare withdrawals for remaining allocations. | - |
 | `POST /v1/swaps/{swapId}/cancel/submit` | `TRADER` | Validate the wallet signature and current access -> execute the stored withdrawal transaction -> mark `WITHDRAWN` once all remaining allocations are confirmed withdrawn. | Withdraw unsettled allocations after their deadlines and unlock funds. |
 
-Swap and liquidity submission endpoints, including cancellation, accept
+Swap and liquidity submission endpoints, including trader recovery, accept
 `preparationId` and `signature`; the prepared transaction stays in the backend.
 Uncertain submissions are reconciled from ledger evidence without resubmitting.
 
@@ -100,6 +100,36 @@ their deadlines; expired requests need the trader's recovery flow.
 One executor per pool protects the shared reserves and
 reconciles any uncertain settlement before submitting another. The existing
 scheduler considers only queues with automation enabled, using each queue's policy.
+
+During dispatch, an identified swap `MIN_OUT` failure triggers early cancellation
+with reason `SLIPPAGE_EXCEEDED`. A `POOL_ACCESS_REQUIRED` failure triggers
+`SCREENING_FAILED` for swaps, deposits and withdrawals. The backend reserves the
+cancellation durably before releasing the rejected batch and marks the failing
+request `CANCELLING`. Only that request is cancelled; the existing full-batch or
+valid-prefix policy still governs the other requests. Previewing a batch does not
+release funds. Other failures, including liquidity output or ratio limits, do not
+trigger early cancellation. Cancelling a settlement attempt does not itself
+release its requests' allocations.
+
+An independent worker exercises `VenueDelegation_CancelRequest` even when
+automatic settlement is disabled. The operator uses `dvo`'s existing delegation
+to cancel the request's two swap or three liquidity allocations atomically. This
+returns reserved funds to the original authorizer and releases receipt
+permissions without another trader signature, waiting for expiry, or requiring
+current KYC and pool access. It does not change reserves or LP supply. Native
+cancellation metadata contains only `SCREENING_FAILED` or `SLIPPAGE_EXCEEDED`
+under `dex.reference.openzeppelin.com/cancel-reason`.
+
+`CANCELLED` requires complete matching native cancellation evidence for all of
+the request's allocations. An uncertain cancellation keeps its original command
+ID and ledger offset while recovery finds the committed transaction or replays
+the stored command. A failed preparation or definitive rejection of the first
+cancellation submission clears the intent and returns the request to `BLOCKED`,
+or `EXPIRED` after its deadline, without returning funds. A replay rejection alone
+does not establish that the original submission failed. An unresolved settlement
+must reconcile before its requests can be cancelled. After expiry, requests with
+reserved funds use the trader recovery endpoints, which still require current
+KYC and pool access.
 
 ## Provide Liquidity
 

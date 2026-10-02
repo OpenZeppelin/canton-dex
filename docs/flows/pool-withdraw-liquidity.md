@@ -26,6 +26,14 @@ Each withdrawal uses the updated reserves, supply and holding IDs from the previ
 - **Receipt signatories:** `dvo` and `venueOperator`.
 - **Receipt observer:** `trader`.
 
+## Early cancellation
+
+Before `settlementDeadline`, an identified access/KYC screening failure can return the locked LP early. The backend records a durable cancellation intent and marks the request `CANCELLING`, then submits **`VenueDelegation_CancelRequest`** as `venueOperator` using `dvo`'s existing authorization. It requires no new trader signature or current access/KYC, so revoked access does not prevent the return of funds.
+
+The choice checks that the three distinct allocations share the pool, settlement and authorizer, then completes **`Allocation_Cancel`** for all three atomically with `dvo` and `venueOperator` as actors. The LP tokens return to their original owner and the base and quote receipt authorizations close. No LP is burned, no receipt is created, and reserves and `PoolState` remain unchanged. Native metadata records only `SCREENING_FAILED`.
+
+The backend confirms all three native cancellations before marking the request `CANCELLED`; an unknown cancellation result is recovered using the same stored command ID. If command preparation fails or the first cancellation submission is definitively rejected, it clears the intent and returns the request to `BLOCKED`, or `EXPIRED` after its deadline. A replay rejection alone does not prove that the original submission failed. An unresolved settlement must be recovered before deciding to cancel. Withdrawal minimum-output failures do not trigger this early-return path.
+
 ## Optional recovery
 
 After `settlementDeadline`, a trader with current access and KYC can exercise **`PoolAccess_RecoverAllocations`** on `PoolAccess`. **`Allocation_Withdraw`** returns any still-allocated LP tokens and closes the remaining receipt authorizations. Allocations already withdrawn directly are omitted.

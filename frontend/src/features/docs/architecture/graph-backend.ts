@@ -18,6 +18,7 @@ const positions: Record<string, Pair> = {
   [N.adapters!]: [880, 200], [N.operations!]: [880, 420], [N.stores!]: [880, 620], [N.dbClient!]: [1140, 620],
   [N.settlements!]: [470, 830], [N.settlementDecision!]: [750, 830], [N.settlementQueues!]: [1030, 830],
   [N.settlementAutomation!]: [750, 960],
+  [N.cancellations!]: [1030, 960],
   [N.ledgerApi!]: [1500, 200], [N.dvo!]: [1460, 340], [N.synchronizer!]: [1540, 470], [N.database!]: [1500, 620],
 };
 /** Boundaries as x, y, width and height. The Backend and the participant are semantic; the rest only group. */
@@ -49,7 +50,11 @@ const routes: Record<string, [string, string, number[], Pair]> = {
   'backend-settlement-queue': ['left-out', 'right-in', [1030, 862, 930, 862], [980, 862]],
   'backend-settlement-automatic': ['top-out', 'bottom-in', [840, 960, 840, 894], [840, 927]],
   'backend-settlement-recovery': ['left-out', 'bottom-in', [750, 992, 560, 992, 560, 894], [655, 992]],
-  'backend-settlement-progress': ['bottom-out', 'bottom-in', [500, 894, 500, 1040, 1150, 1040, 1150, 894], [1000, 1040]],
+  'backend-cancellation-worker': ['out', 'in', [930, 1008, 1030, 1008], [980, 1008]],
+  'backend-cancellation-progress': ['top-out', 'bottom-in', [1120, 960, 1120, 894], [1120, 927]],
+  [`backend-ledger-${N.cancellations}`]: ['out', 'bottom-in',
+    [1210, 1008, 1375, 1008, 1375, 290, 1040, 290, 1040, 264], [1225, 290]],
+  'backend-settlement-progress': ['bottom-out', 'bottom-in', [500, 894, 500, 1040, 1240, 1040, 1240, 894, 1180, 894], [1000, 1040]],
   [`backend-ledger-${N.settlements}`]: ['bottom-out', 'right-in',
     [480, 894, 480, 1078, 1350, 1078, 1350, 248, 1060, 248], [900, 1078]],
   'backend-shared-requests': ['bottom-out', 'top-in', [1045, 684, 1045, 830], [1045, 757]],

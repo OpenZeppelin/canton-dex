@@ -26,7 +26,7 @@ const boundaries = graph.nodes.filter((n) => n.data.kind === 'boundary');
 const wires = graph.edges.map((e) => ({ id: e.id, text: String(e.label ?? ''), points: e.data!.route!.points, at: e.data!.route!.label }));
 const labelRect = (at: Point, text: string): Rect => ({ x1: at.x - labelWidth(text) / 2, x2: at.x + labelWidth(text) / 2, y1: at.y - 9.5, y2: at.y + 9.5 });
 
-// The 18 source-reviewed relations, with the choice rows a relation must start or end on.
+// The source-reviewed relations, with the choice rows a relation must start or end on.
 const choice = (id: string, end: 'in' | 'out') => `choice-${id}-${end}`;
 const relations: [string, string, string, string, string?, string?][] = [
   ['grant-kyc', N.ledgerApi!, N.kyc!, 'create'],
@@ -46,6 +46,7 @@ const relations: [string, string, string, string, string?, string?][] = [
   ['pool-liquidity-result', N.pool!, N.liquidityReceipt!, 'create'],
   ['delegation-access', N.delegation!, N.access!, 'check access'],
   ['delegation-kyc', N.delegation!, N.kyc!, 'check KYC'],
+  ['delegation-cancel', N.delegation!, N.tokenStandard!, 'cancel allocations', choice(C.cancelRequest!, 'out')],
   ['pool-tokens', N.pool!, N.tokenStandard!, 'settle allocations'],
 ];
 
@@ -74,9 +75,9 @@ describe('contracts structure', () => {
     expect(templates).toHaveLength(10);
     expect(cards.filter((n) => n.data.kind === 'context').map((n) => n.id).sort()).toEqual([N.dvo!, N.ledgerApi!, N.tokenStandard!].sort());
     expect(templates.flatMap((n) => n.data.choices!.map((c) => c.id)).sort()).toEqual(Object.keys(model.choices).sort());
-    expect(boundaries.map((n) => n.data.label).sort()).toEqual(['Access', 'Outcomes', 'Pool creation', 'Pool engine', 'Settlement authority']);
+    expect(boundaries.map((n) => n.data.label).sort()).toEqual(['Access', 'Outcomes', 'Pool creation', 'Pool engine', 'Venue authority']);
     const members: Record<string, string[]> = {
-      'Pool creation': [N.proposal!, N.factory!], Access: [N.kyc!, N.access!], 'Settlement authority': [N.delegation!],
+      'Pool creation': [N.proposal!, N.factory!], Access: [N.kyc!, N.access!], 'Venue authority': [N.delegation!],
       'Pool engine': [N.pool!, N.config!, N.state!], Outcomes: [N.swapReceipt!, N.liquidityReceipt!],
     };
     for (const group of boundaries) {

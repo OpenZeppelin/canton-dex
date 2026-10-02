@@ -249,7 +249,7 @@ export class SwapWorkflow {
     return this.store.owned(pending.swap.swapId, caller);
   }
 
-  /** Recovers unknown submissions, then observes settlement or withdrawal of confirmed requests. */
+  /** Recovers unknown submissions, then observes settlement, withdrawal or cancellation. */
   async reconcile(): Promise<void> {
     for (const pending of await this.store.unresolved()) {
       try {
@@ -264,7 +264,11 @@ export class SwapWorkflow {
       try {
         const confirmation = await this.ledger.observe(pending);
         if (!confirmation) continue;
-        if (confirmation.status !== 'SETTLED' && confirmation.status !== 'WITHDRAWN') {
+        if (
+          confirmation.status !== 'SETTLED' &&
+          confirmation.status !== 'WITHDRAWN' &&
+          confirmation.status !== 'CANCELLED'
+        ) {
           throw new Error('Non-terminal completion observation');
         }
         await this.store.confirm(pending.preparationId, confirmation);

@@ -5,7 +5,7 @@ import DA.Assert (assertWithinDeadline)
 import DA.List (dedup)
 import DA.Numeric qualified as Numeric
 import DA.Text qualified as Text
-import Errors (eDepositBelowMinimumOutput)
+import Errors (eDepositBelowMinimumOutput, liquiditySettlementDeadlineLabel)
 import Lib.Math
 import Lib.Tokens
 import Splice.Api.Token.AllocationV2 qualified as A
@@ -128,7 +128,7 @@ validateDepositTerms route t = do
     && t.minLpOut >= 0.0 && t.minRatio > 0.0 && t.maxRatio >= t.minRatio)
   assertMsg "invalid deposit precision" (quantized route.baseToken t.maxBaseAmount
     && quantized route.quoteToken t.maxQuoteAmount && quantized route.lpToken t.minLpOut)
-  assertWithinDeadline "liquidity settlement deadline" t.settlementDeadline
+  assertWithinDeadline liquiditySettlementDeadlineLabel t.settlementDeadline
 
 -- | Require positive LP input, nonnegative minimum payouts, correct token precision and a live deadline.
 validateWithdrawalTerms : LiquidityRoute pool -> WithdrawalTerms -> Update ()
@@ -136,7 +136,7 @@ validateWithdrawalTerms route t = do
   assertMsg "invalid withdrawal terms" (t.requestId /= "" && t.lpAmount > 0.0 && t.minBaseOut >= 0.0 && t.minQuoteOut >= 0.0)
   assertMsg "invalid withdrawal precision" (quantized route.lpToken t.lpAmount
     && quantized route.baseToken t.minBaseOut && quantized route.quoteToken t.minQuoteOut)
-  assertWithinDeadline "liquidity settlement deadline" t.settlementDeadline
+  assertWithinDeadline liquiditySettlementDeadlineLabel t.settlementDeadline
 
 -- | Require a nonempty, bounded list of distinct holdings before reserving liquidity inputs.
 validateLiquidityInputs : [ContractId H.Holding] -> Update ()

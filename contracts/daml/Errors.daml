@@ -54,6 +54,12 @@ eDelegationAuthorityMismatch = "Delegation pool authority mismatch"
 eAccessRequestMismatch : Text
 eAccessRequestMismatch = "Access does not match request"
 
+eCancellationRequestMismatch : Text
+eCancellationRequestMismatch = "Cancellation allocations do not belong to one request in this pool"
+
+eTokenCancellationIncomplete : Text
+eTokenCancellationIncomplete = "Cancellation result does not confirm that the allocation was cancelled"
+
 -- Pool state, funding and batches
 
 eBatchIdRequired : Text
@@ -186,6 +192,9 @@ settlementDeadlineLabel = "settlement deadline"
 
 allocationSettlementDeadlineLabel : Text
 allocationSettlementDeadlineLabel = "allocation settlement deadline"
+
+liquiditySettlementDeadlineLabel : Text
+liquiditySettlementDeadlineLabel = "liquidity settlement deadline"
 
 eWithdrawalBelowMinimumOutput : Text
 eWithdrawalBelowMinimumOutput = "withdrawal below signed minimum"

@@ -284,3 +284,34 @@ export interface Confirmation {
   readonly updateId: string;
   readonly confirmedAt: string;
 }
+
+export const CANCELLATION_REASONS = ['SCREENING_FAILED', 'SLIPPAGE_EXCEEDED'] as const;
+export type CancellationReason = (typeof CANCELLATION_REASONS)[number];
+export const CANCELLATION_NOT_PREPARED = 'COMMAND_NOT_PREPARED';
+const CANCELLATION_STATUSES = ['PREPARING', 'SUBMITTING', 'UNRESOLVED'] as const;
+
+/** The request row reserves this immutable cancellation before leaving the rejected batch. */
+export const CancellationIntent = storedObject({
+  commandId: storedText,
+  beginOffset: storedLong,
+  reason: storedEnum(CANCELLATION_REASONS),
+  status: storedEnum(CANCELLATION_STATUSES),
+});
+export type CancellationIntent = StaticDecode<typeof CancellationIntent>;
+
+export interface PendingCancellation {
+  readonly request: QueueRequest;
+  readonly intent: CancellationIntent;
+}
+
+export interface CancellationConfirmation {
+  readonly updateId: string;
+  readonly confirmedAt: string;
+}
+
+/** Only these identified venue decisions release funded requests early. */
+export function cancellationReason(code: string, family: Family): CancellationReason | undefined {
+  if (code === 'POOL_ACCESS_REQUIRED') return 'SCREENING_FAILED';
+  if (code === 'MIN_OUT' && family === 'swap') return 'SLIPPAGE_EXCEEDED';
+  return undefined;
+}

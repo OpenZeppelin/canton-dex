@@ -10,6 +10,7 @@
 import { createRemoteJWKSet } from 'jose';
 import { registerActivityRoutes } from './activity/routes.js';
 import { CantonExternalParties } from './canton/external-parties.js';
+import { CantonCancellationLedger } from './canton/cancellation-ledger.js';
 import { ServiceCredentials } from './canton/credentials.js';
 import { LedgerHttp } from './canton/http.js';
 import { InteractiveTransactions } from './canton/interactive.js';
@@ -44,6 +45,7 @@ import { PoolWorkflow } from './pools/workflow.js';
 import { registerSettlementRoutes } from './settlements/routes.js';
 import { SettlementStore } from './settlements/store.js';
 import { SettlementWorkflow } from './settlements/workflow.js';
+import { CancellationWorkflow } from './settlements/cancellation.js';
 import { registerSwapRoutes } from './swaps/routes.js';
 import { SwapStore } from './swaps/store.js';
 import { SwapWorkflow } from './swaps/workflow.js';
@@ -98,9 +100,15 @@ const liquidityLedger = new CantonLiquidityLedger(
   tokenRegistry,
 );
 const liquidity = new LiquidityWorkflow(liquidityStore, liquidityLedger, app.log);
+const settlementStore = new SettlementStore(db, config.settlementMaxBatchSize);
 const settlements = new SettlementWorkflow(
-  new SettlementStore(db, config.settlementMaxBatchSize),
+  settlementStore,
   new CantonSettlementLedger(operator, cantonPools, commands, tokenRegistry, liquidityLedger),
+  app.log,
+);
+const cancellations = new CancellationWorkflow(
+  settlementStore,
+  new CantonCancellationLedger(operator, poolStore, commands),
   app.log,
 );
 
@@ -121,12 +129,12 @@ registerSettlementRoutes(app, settlements);
 
 await app.listen({ host: '0.0.0.0', port: HTTP_PORT });
 /**
- * Runs automatic settlement and recovery in independent background loops.
+ * Runs automatic settlement, recovery and rejection cancellation in independent background loops.
  *
  * @remarks
- * Started by main.ts, both loops run inside the backend process and bypass HTTP routing.
- * Automatic dispatch follows each pool family's policy; recovery continues even when automatic
- * dispatch is disabled.
+ * Started by main.ts, the loops run inside the backend process and bypass HTTP routing.
+ * Automatic dispatch follows each pool family's policy; recovery and cancellation continue
+ * even when automatic dispatch is disabled.
  * Each loop starts immediately and waits three seconds after its previous pass before repeating.
  * The same worker utility also drives domain request reconciliation.
  */
@@ -136,6 +144,7 @@ const workers = [
   startWorker('swaps', RECONCILE_DELAY_MS, () => swaps.reconcile(), app.log),
   startWorker('liquidity', RECONCILE_DELAY_MS, () => liquidity.reconcile(), app.log),
   startWorker('settlement-recovery', RECONCILE_DELAY_MS, () => settlements.reconcile(), app.log),
+  startWorker('request-cancellation', RECONCILE_DELAY_MS, () => cancellations.reconcile(), app.log),
   startWorker('settlement-automatic', RECONCILE_DELAY_MS, () => settlements.automatic(), app.log),
 ];
 

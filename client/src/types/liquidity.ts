@@ -8,8 +8,10 @@ export type DepositMode = 'INITIAL' | 'PROPORTIONAL';
 export type LiquidityAction = 'SUBMIT' | 'RECOVER';
 
 /**
- * `EXPIRED` means the deadline passed and nothing is recovered yet; only
- * `RECOVERED` releases the allocations. `FAILED` requests created none.
+ * `EXPIRED` means the deadline passed and nothing is recovered yet.
+ * `CANCELLING` awaits the venue release; `CANCELLED` confirms all allocations
+ * were released, with the coarse rejection reason in `errorCode`.
+ * `RECOVERED` confirms trader recovery. `FAILED` requests created none.
  */
 export type LiquidityStatus =
   | 'PREPARED'
@@ -23,7 +25,9 @@ export type LiquidityStatus =
   | 'RECOVERING'
   | 'RECOVERY_UNRESOLVED'
   | 'RECOVERED'
-  | 'FAILED';
+  | 'FAILED'
+  | 'CANCELLING'
+  | 'CANCELLED';
 
 /** Every amount in this module is a decimal string. */
 export interface DepositQuoteInput {

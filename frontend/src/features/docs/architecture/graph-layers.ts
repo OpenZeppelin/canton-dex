@@ -87,6 +87,7 @@ export function backendGraph(): Graph {
   at(N.settlementQueues!, { icon: 'database' });
   at(N.settlementDecision!);
   at(N.settlements!, { label: 'Execution & recovery' });
+  at(N.cancellations!);
   at(N.settlementAutomation!);
   at(N.adapters!);
   at(N.operations!);
@@ -118,6 +119,9 @@ export function backendGraph(): Graph {
   edge('backend-route-settlement', N.api!, N.settlementDecision!, 'manual');
   edge('backend-settlement-automatic', N.settlementAutomation!, N.settlementDecision!, 'automatic');
   edge('backend-settlement-recovery', N.settlementAutomation!, N.settlements!, 'recovery');
+  edge('backend-cancellation-worker', N.settlementAutomation!, N.cancellations!, 'cancel');
+  edge('backend-cancellation-progress', N.cancellations!, N.settlementQueues!, 'intent / confirm');
+  edge(`backend-ledger-${N.cancellations}`, N.cancellations!, N.adapters!, 'ledger operations');
   edge('backend-settlement-queue', N.settlementQueues!, N.settlementDecision!, 'FIFO order');
   edge('backend-settlement-plan', N.settlementDecision!, N.settlements!, 'batch');
   edge('backend-settlement-progress', N.settlements!, N.settlementQueues!, 'claim / confirm');

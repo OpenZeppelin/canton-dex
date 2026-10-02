@@ -1,12 +1,37 @@
--- | Lets the operator settle swaps and liquidity with permission from dvo.
+-- | Lets the operator settle requests and return rejected funds with permission from dvo.
 module VenueDelegation where
 
 import Errors
 import DA.Foldable (forA_)
+import DA.List (dedup)
+import DA.TextMap qualified as TextMap
 import Pool
 import PoolAccess
 import Lib.Liquidity
 import Lib.Swap
+import Lib.Tokens (cancelReasonKey, emptyArgs)
+import Splice.Api.Token.AllocationV2 qualified as A
+import Splice.Api.Token.MetadataV1 (Metadata(..))
+import Splice.TokenStandard.Utils (toAnyContractId)
+
+data CancellationReason = ScreeningFailed | SlippageExceeded
+  deriving (Eq, Show)
+
+data SwapCancellation = SwapCancellation with
+    inputAllocation : ContractId A.Allocation
+    outputAllocation : ContractId A.Allocation
+  deriving (Eq, Show)
+
+data LiquidityCancellation = LiquidityCancellation with
+    baseAllocation : ContractId A.Allocation
+    quoteAllocation : ContractId A.Allocation
+    lpAllocation : ContractId A.Allocation
+  deriving (Eq, Show)
+
+data CancellationAllocations
+  = CancelSwapAllocations SwapCancellation
+  | CancelLiquidityAllocations LiquidityCancellation
+  deriving (Eq, Show)
 
 -- | Access evidence accompanies each locked request on the operator's delegated path.
 data SettlementRequest = SettlementRequest with
@@ -24,7 +49,7 @@ data WithdrawalSettlementRequest = WithdrawalSettlementRequest with
     request : WithdrawalBatchRequest Pool
   deriving (Eq, Show)
 
--- | Grants the operator dvo's settlement authority for one pool, subject to access and KYC checks.
+-- | Delegates one pool's settlement and cancellation authority; only settlement requires active access and KYC.
 template VenueDelegation
   with
     dvo : Party
@@ -73,10 +98,47 @@ template VenueDelegation
           validateRequestAccess this item.request.request.trader item.accessCid
         exercise poolCid Pool_WithdrawLiquidity with configCid; stateCid; requests = map (.request) requests
 
+    -- | Release a rejected request atomically, including when its access or KYC was revoked.
+    nonconsuming choice VenueDelegation_CancelRequest : [A.AllocationResult]
+      with
+        allocations : CancellationAllocations
+        reason : CancellationReason
+      controller venueOperator
+      do
+        let cids = cancellationCids allocations
+        assertMsg eDuplicateAllocation (length cids == length (dedup cids))
+        case cids of
+          [] -> abort eCancellationRequestMismatch
+          firstCid :: rest -> do
+            first <- view <$> fetch firstCid
+            assertMsg eCancellationRequestMismatch
+              (first.settlement.cid == Some (toAnyContractId poolCid))
+            forA_ rest $ \cid -> do
+              allocation <- view <$> fetch cid
+              assertMsg eCancellationRequestMismatch
+                (allocation.settlement == first.settlement
+                  && allocation.allocation.authorizer == first.allocation.authorizer)
+        let extraArgs = emptyArgs with
+              meta = Metadata with values = TextMap.singleton cancelReasonKey (cancellationReasonText reason)
+        forA cids $ \cid -> do
+          result <- exercise cid A.Allocation_Cancel with actors = [dvo, venueOperator]; extraArgs
+          assertMsg eTokenCancellationIncomplete (result.output == A.AllocationResult_Cancelled)
+          pure result
+
     -- | Remove this operator grant without changing the pool or its allocations.
     choice VenueDelegation_Revoke : ()
       controller dvo
       do pure ()
+
+cancellationCids : CancellationAllocations -> [ContractId A.Allocation]
+cancellationCids allocations = case allocations of
+  CancelSwapAllocations request -> [request.inputAllocation, request.outputAllocation]
+  CancelLiquidityAllocations request -> [request.baseAllocation, request.quoteAllocation, request.lpAllocation]
+
+cancellationReasonText : CancellationReason -> Text
+cancellationReasonText reason = case reason of
+  ScreeningFailed -> "SCREENING_FAILED"
+  SlippageExceeded -> "SLIPPAGE_EXCEEDED"
 
 -- | Match the pool authority and every trader's active access before delegation.
 validateDelegatedRequests : VenueDelegation -> [SettlementRequest] -> Update ()

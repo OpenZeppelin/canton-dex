@@ -42,6 +42,7 @@ import { BPS, floorTo, minimumOut, tokenAmount } from '../swaps/math.js';
 import { sameInstrument, type Instrument } from '../tokens/model.js';
 import {
   allocationView,
+  cancelledAllocations,
   MIN_BASE_OUT_KEY,
   MIN_LP_OUT_KEY,
   MIN_QUOTE_OUT_KEY,
@@ -291,6 +292,10 @@ function recoveryConfirmation(history: readonly Transaction[], request: Request)
   if (request.allocationCids.length !== 3 || new Set(request.allocationCids).size !== 3) return undefined;
   const released = new Set<string>();
   for (const tx of history) {
+    const cancellationReason = cancelledAllocations(tx, request.allocationCids);
+    if (cancellationReason !== undefined) {
+      return { ...confirmed(tx, 'CANCELLED', request.allocationCids, null), cancellationReason };
+    }
     for (const event of exercisedEvents(tx)) if (isRecovery(event, request)) released.add(event.contractId);
     if (request.allocationCids.every((id) => released.has(id))) {
       return confirmed(tx, 'RECOVERED', request.allocationCids, null);

@@ -29,12 +29,20 @@ type PreparationColumns = Pick<
   'command_id' | 'action' | 'signing' | 'signature' | 'begin_offset'
 > & { readonly preparation_id: string };
 
-const CONFIRMATIONS = new Set(['READY', 'SETTLED', 'WITHDRAWN', 'EXPIRED']);
-const TERMINAL = new Set(['SETTLED', 'WITHDRAWN']);
+const CONFIRMATIONS = new Set(['READY', 'SETTLED', 'WITHDRAWN', 'EXPIRED', 'CANCELLED']);
+const TERMINAL = new Set(['SETTLED', 'WITHDRAWN', 'CANCELLED']);
 /** Statuses in which the allocations are released or already being reclaimed. */
-const NOT_WITHDRAWABLE = new Set(['SETTLED', 'WITHDRAWN', 'WITHDRAWING', 'WITHDRAWAL_UNRESOLVED']);
+const NOT_WITHDRAWABLE = new Set(['SETTLED', 'WITHDRAWN', 'WITHDRAWING', 'WITHDRAWAL_UNRESOLVED', 'CANCELLED']);
 const IN_FLIGHT = ['SUBMITTING', 'UNRESOLVED'] as const;
-const TRACKED = ['READY', 'BLOCKED', 'EXPIRED', 'SETTLING', 'WITHDRAWING', 'WITHDRAWAL_UNRESOLVED'] as const;
+const TRACKED = [
+  'READY',
+  'BLOCKED',
+  'EXPIRED',
+  'SETTLING',
+  'WITHDRAWING',
+  'WITHDRAWAL_UNRESOLVED',
+  'CANCELLING',
+] as const;
 
 function readAllocations(json: string): string[] {
   return stored('allocation ids', json, (value) => list(value, (item) => present(text(item), 'allocation id')));
@@ -313,7 +321,8 @@ export class SwapStore implements SwapProgress, SwapHistory {
       await sql`UPDATE swap_requests SET status=${confirmation.status},
           allocation_cids=${jsonText(confirmation.allocationCids)}::jsonb,
           amount_out=COALESCE(${confirmation.amountOut}::text,amount_out),update_id=${confirmation.updateId},
-          updated_at=${confirmation.confirmedAt}::timestamptz,error_code=NULL,error=NULL
+          updated_at=${confirmation.confirmedAt}::timestamptz,error_code=${confirmation.cancellationReason ?? null},error=NULL,
+          cancellation=CASE WHEN ${TERMINAL.has(confirmation.status)} THEN NULL ELSE cancellation END
         WHERE id=${pending.swap.swapId}`.execute(trx);
       await this.finishPreparation(trx, preparationId);
       if (TERMINAL.has(confirmation.status)) await unblockFamily(trx, pending.swap.poolId, 'swap');

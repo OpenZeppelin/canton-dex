@@ -26,7 +26,7 @@ import { lacksPoolAccess } from '../onboarding/progress';
 import { balanceOf, instrumentLabel } from './terms';
 
 /** Statuses nothing will move on its own. Everything else is still in flight. */
-const SETTLED_FOR_GOOD = new Set<Swap['status']>(['SETTLED', 'WITHDRAWN', 'FAILED']);
+const SETTLED_FOR_GOOD = new Set<Swap['status']>(['SETTLED', 'WITHDRAWN', 'FAILED', 'CANCELLED']);
 
 /** True while any request on the page can still change, which is when to keep reading. */
 export function hasOutstanding(page: SwapActivityPage): boolean {

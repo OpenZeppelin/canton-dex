@@ -103,12 +103,14 @@ describe('architecture structure', () => {
     for (const view of views) expect(render(view).nodes.some((n) => n.id === 'backend.bootstrap'), view).toBe(false);
   });
 
-  it('splits settlement into queues, planning, execution and two independent loops', () => {
+  it('splits settlement into queues, planning, execution and independent background loops', () => {
     const graph = backendGraph();
     const pairs = graph.edges.map((e) => [e.source, e.target, e.label] as const);
     for (const expected of [
       [N.settlementQueues, N.settlementDecision, 'FIFO order'], [N.settlementDecision, N.settlements, 'batch'],
       [N.settlementAutomation, N.settlementDecision, 'automatic'], [N.settlementAutomation, N.settlements, 'recovery'],
+      [N.settlementAutomation, N.cancellations, 'cancel'], [N.cancellations, N.adapters, 'ledger operations'],
+      [N.cancellations, N.settlementQueues, 'intent / confirm'],
       [N.api, N.settlementDecision, 'manual'], [N.settlements, N.adapters, 'ledger operations'],
       [N.settlements, N.settlementQueues, 'claim / confirm'],
     ]) expect(pairs, expected.join(' → ')).toContainEqual(expected);
@@ -118,7 +120,7 @@ describe('architecture structure', () => {
     expect(graph.edges.filter((e) => e.target === N.settlements).map((e) => e.source).sort(), 'no trigger bypasses planning except recovery')
       .toEqual([N.settlementAutomation!, N.settlementDecision!].sort());
     const intoQueues = graph.edges.filter((e) => e.target === N.settlementQueues).map((e) => e.source).sort();
-    expect(intoQueues).toEqual([N.settlements!, N.stores!].sort());
+    expect(intoQueues).toEqual([N.cancellations!, N.settlements!, N.stores!].sort());
   });
 
   it('connects token validation to CreatePool rather than the proposal choice', () => {

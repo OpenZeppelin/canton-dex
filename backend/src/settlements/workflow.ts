@@ -274,6 +274,7 @@ export class SettlementWorkflow {
               error.message,
               snapshot.version,
               this.clock(),
+              snapshot,
             );
             return;
           }
@@ -286,6 +287,7 @@ export class SettlementWorkflow {
             error.message,
             snapshot.version,
             this.clock(),
+            snapshot,
           );
           if (!kept) return;
         }
@@ -310,7 +312,29 @@ export class SettlementWorkflow {
       if (error instanceof SettlementExcluded) {
         await this.store.excludeSubmission(id, error.code, error.message, this.clock());
       } else if (error instanceof SettlementRejected) {
-        await this.store.rejectSubmission(id, error.code, error.message, this.clock());
+        let blocked: RequestBlocked | undefined;
+        let snapshot: Snapshot | undefined;
+        if (error.code === 'LEDGER_REJECTED') {
+          try {
+            snapshot = await this.ledger.snapshot(pending.settlement.poolId);
+            await this.ledger.preflight(snapshot, pending.requests);
+          } catch (cause) {
+            if (
+              cause instanceof RequestBlocked &&
+              pending.requests.some((queued) => sameRef(reference(queued), cause.request))
+            ) {
+              blocked = cause;
+            }
+          }
+        }
+        await this.store.rejectSubmission(
+          id,
+          blocked?.code ?? error.code,
+          blocked?.message ?? error.message,
+          this.clock(),
+          blocked?.request,
+          snapshot,
+        );
       } else {
         await this.store.unresolved(id, this.clock());
         this.log.warn({ err: error, settlement: id }, 'Settlement awaits confirmation');

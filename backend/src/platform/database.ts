@@ -188,6 +188,7 @@ export interface SwapRequestsTable {
   settlement_id: Nullable<string>;
   amount_out: Nullable<string>;
   allocation_cids: Defaulted<string>;
+  cancellation: Nullable<string>;
   update_id: Nullable<string>;
   error_code: Nullable<string>;
   error: Nullable<string>;
@@ -227,6 +228,7 @@ export interface LiquidityRequestsTable {
   settlement_id: Nullable<string>;
   result: Nullable<string>;
   allocation_cids: Defaulted<string>;
+  cancellation: Nullable<string>;
   update_id: Nullable<string>;
   error_code: Nullable<string>;
   error: Nullable<string>;

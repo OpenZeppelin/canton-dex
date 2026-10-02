@@ -9,7 +9,7 @@ import { labelWidth, type Point } from './routing';
 
 const N = model.N;
 const business = [N.onboarding!, N.pools!, N.swaps!, N.liquidity!, N.tokens!];
-const settlement = [N.settlementQueues!, N.settlementDecision!, N.settlements!, N.settlementAutomation!];
+const settlement = [N.settlementQueues!, N.settlementDecision!, N.settlements!, N.settlementAutomation!, N.cancellations!];
 const canton = [N.ledgerApi!, N.synchronizer!, N.dvo!];
 const semantic = backendGraph();
 const display = backendDisplayGraph();
@@ -164,7 +164,7 @@ describe('backend authored wires', () => {
     expect(found).toEqual([]);
   });
 
-  it('cross only at the four planned places, well clear of every end and bend', () => {
+  it('cross only at the planned places, well clear of every end and bend', () => {
     const crossings: string[] = [];
     for (const [index, a] of wires.entries()) {
       for (const b of wires.slice(index + 1)) {
@@ -183,8 +183,13 @@ describe('backend authored wires', () => {
     }
     expect(crossings.sort()).toEqual([
       'backend-accounts-sql x backend-compose-router at 95,362',
+      `backend-accounts-sql x backend-ledger-${N.cancellations} at 1290,1008`,
       `backend-accounts-sql x backend-ledger-${N.settlements} at 1290,1078`,
       'backend-activity-history x backend-route-settlement at 840,764',
+      `backend-ledger-${N.cancellations} x backend-ledger-${N.settlements} at 1350,1008`,
+      `backend-ledger-${N.cancellations} x backend-ledger-${N.settlements} at 1350,290`,
+      `backend-ledger-${N.cancellations} x backend-settlement-progress at 1240,1008`,
+      `backend-ledger-${N.cancellations} x backend-sql at 1375,652`,
       `backend-ledger-${N.settlements} x backend-sql at 1350,652`,
     ]);
   });

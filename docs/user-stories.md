@@ -14,7 +14,7 @@ Roles define what a user can do in the app. These backend roles are assigned to 
 
 - **`dvo`**: the decentralized Canton party, independent of `venueOperator`, that governs the pools, owns their reserves, and administers their LP tokens.
 - **`venueOperator`**: the venue operator that proposes pools, grants trader
-  access, and settles swaps with permission from `dvo`.
+  access, settles requests, and returns rejected funds with permission from `dvo`.
 - **`trader`**: the user's party that owns the tokens used to trade and
   authorizes swap requests.
 
@@ -134,7 +134,8 @@ Example:
   - **Client:** Requests withdrawal preparation and sends the wallet signature
     to the backend.
   - **Backend:** Checks ownership, deadlines, and ledger status; prepares withdrawals
-    and records cancellation after confirmed withdrawals.
+    and records withdrawal after confirmed ledger results. Current KYC and pool
+    access are required.
   - **DAML:** Allows withdrawal of unsettled allocations after the deadline.
 
 ### Settlement
@@ -155,8 +156,27 @@ Example:
 
 - **Review a batch before dispatch.** Can inspect projected reserves, payouts and signed limits,
   identify the first blocking request, and defer it while the remaining requests proceed.
-  Can return deferred requests to their queue and retry rejected or cancelled attempts from current state.
+  Can return deferred requests to their queue and retry rejected or cancelled settlement attempts from current state.
   Deferral preserves locked funds and deadlines. **(Required role: `venue_operator`)**
+
+- **Receive funds back after rejection.** Can see funds returned automatically
+  when a swap fails its minimum output during dispatch, or a swap, deposit or
+  withdrawal fails the current KYC or pool access check. No new wallet signature
+  or wait for expiry is needed, including after access is revoked.
+  **(Required role: `venue_user`)**
+
+  - **Frontend:** Shows **Releasing funds**, then **Cancelled, funds returned**
+    after confirmation.
+  - **Client:** Fetches the request's cancellation status and reason.
+  - **Backend:** Stores the cancellation before releasing the rejected batch,
+    returns funds independently of automatic settlement settings, and confirms
+    completion from ledger evidence. An uncertain settlement must reconcile first.
+  - **DAML:** `VenueDelegation_CancelRequest` uses `dvo`'s operator delegation to
+    cancel all of the request's allocations atomically, returning reserved funds
+    and releasing receipt permissions without changing reserves or LP supply.
+
+  Other failures, including liquidity output and ratio limits, do not trigger
+  this early return. Previewing or deferring a request does not release funds.
 
 ### Provide Liquidity
 

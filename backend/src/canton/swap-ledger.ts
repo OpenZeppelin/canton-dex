@@ -22,7 +22,7 @@ import type {
 } from '../swaps/model.js';
 import { SwapRejected, type SwapLedger } from '../swaps/ports.js';
 import type { Signer } from '../tokens/model.js';
-import { allocationView, MIN_OUT_KEY, sameMetadata, withdrawn } from './allocations.js';
+import { allocationView, cancelledAllocations, MIN_OUT_KEY, sameMetadata, withdrawn } from './allocations.js';
 import { token as decodeToken, type PoolContract, type Token } from './contracts.js';
 import { record, string } from './decode.js';
 import { definitelyRejected, GRPC, LedgerRejected } from './http.js';
@@ -549,6 +549,14 @@ export class CantonSwapLedger implements SwapLedger {
 
   async recover(pending: Pending): Promise<Confirmation | undefined> {
     const history = await this.ledger.history(pending.beginOffset, await this.ledger.primaryParty());
+    if (pending.action === 'WITHDRAW') {
+      for (const tx of history.transactions) {
+        const cancellationReason = cancelledAllocations(tx, pending.swap.allocationCids);
+        if (cancellationReason !== undefined) {
+          return { ...result(tx, 'CANCELLED', pending.swap.allocationCids, null), cancellationReason };
+        }
+      }
+    }
     const confirmation =
       pending.action === 'WITHDRAW'
         ? withdrawalConfirmation(history.transactions, pending.swap, history.endOffset)
@@ -568,6 +576,10 @@ export class CantonSwapLedger implements SwapLedger {
     const released = new Set<string>();
     let lastWithdrawal: Transaction | undefined;
     for (const tx of await this.ledger.transactions(pending.beginOffset, await this.ledger.primaryParty())) {
+      const cancellationReason = cancelledAllocations(tx, swap.allocationCids);
+      if (cancellationReason !== undefined) {
+        return { ...result(tx, 'CANCELLED', swap.allocationCids, null), cancellationReason };
+      }
       for (const event of tx.events) {
         if ('created' in event && isExactly(event.created.templateId, SwapReceipt)) {
           const receipt = swapReceipt(event.created.createArgument);
