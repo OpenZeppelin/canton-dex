@@ -8,7 +8,7 @@
 
 ## Prerequisites
 
-- **Docker** with Compose 2.27+.
+- **Docker Engine 25+** with Compose 2.27+.
 - **CLI tools:** Make and tar.
 - **DPM and Java** installed locally to run Daml tests with `make test`; DPM needs a JDK.
 - **[MetaMask Flask](https://docs.metamask.io/snaps/get-started/install-flask/)** for signing in this local development setup.

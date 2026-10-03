@@ -10,13 +10,13 @@ Start with `README.md` for setup; `docs/user-stories.md` and `docs/flows/` descr
 - `client/`: typed HTTP API client (`@canton-dex/client`), consumed by the frontend.
 - `frontend/`: React / Vite app and trader wallet signing through MetaMask Flask; operator commands run through the backend.
 - Each buildable layer owns its `Dockerfile` and `.dockerignore`: `backend/`, `frontend/`, and `contracts/`. The client is a library consumed by the frontend.
-- `docker/compose.dev.yaml`: the sole Compose entry point, for local development. It mounts the current sources; backend, bootstrap and tests install dependencies and compile on every start. Restart the affected service for source/package changes; recreate it for Compose/environment changes. `docker/env/`, `docker/localnet/`, and `docker/keycloak/` hold environment configuration; `scripts/` holds bootstrap and test tooling. See `docker/README.md` for contract refresh and path rules.
+- `docker/compose.dev.yaml`: the sole Compose entry point, for local development. It mounts the current sources; backend, bootstrap and tests validate cached dependencies and compilation on every start, rebuilding on changed inputs. Preparation services run alongside infrastructure and publish immutable seeds; consumers keep writable outputs private. Contract startup builds and caches only runtime DARs; the test command still builds the full suite. Restart the affected service for source/package changes; recreate it for Compose/environment changes. `docker/env/`, `docker/localnet/`, and `docker/keycloak/` hold environment configuration; `scripts/` holds bootstrap and test tooling. See `docker/README.md` for contract refresh and path rules.
 
 ## Tests
 
 Run commands from the repo root. Local prerequisites: Node 24; DPM/SDK 3.5.7 and Java 21 on `PATH` for contracts (DPM needs a JDK).
 Install JS dependencies in order: `npm ci --prefix client && npm ci --prefix frontend && npm ci --prefix backend`.
-For the Docker commands below, first run `make docker-run` (Docker Compose 2.27+, Make and tar).
+For the Docker commands below, first run `make docker-run` (Docker Engine 25+, Compose 2.27+, Make and tar).
 
 | Layer | Local | Docker services |
 | --- | --- | --- |

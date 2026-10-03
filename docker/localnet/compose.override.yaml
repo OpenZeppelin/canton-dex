@@ -1,5 +1,13 @@
 services:
+  # Keep readiness probes, but recognize a ready dependency promptly during startup.
+  postgres:
+    healthcheck: {start_period: 30s, start_interval: 1s}
+  canton:
+    healthcheck: {start_period: 120s, start_interval: 1s}
+  splice:
+    healthcheck: {start_period: 120s, start_interval: 1s}
   application-participant:
+    healthcheck: {start_period: 120s, start_interval: 1s}
     volumes:
       # Include overrides resolve paths from .deps/cn-localnet/infra/compose.yaml.
       - ../../../docker/localnet/participant-bootstrap.sc:/app/bootstrap.sc:ro
@@ -14,6 +22,7 @@ services:
           public-api { address = canton, port = 5008 }
         }
   keycloak:
+    healthcheck: {start_period: 60s, start_interval: 1s}
     ports: ['127.0.0.1:18082:8082']
     volumes:
       - ../../../docker/keycloak/Dex-realm.json:/opt/keycloak/data/import/Dex-realm.json:ro

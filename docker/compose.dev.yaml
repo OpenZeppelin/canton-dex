@@ -12,6 +12,9 @@ x-backend-development: &backend-development
     - &backend-dependencies /app/node_modules
     - &backend-dist /app/dist
     - &backend-generated /app/src/canton/generated
+    - &development-tools ../scripts/development:/tools:ro
+    - &npm-cache npm-cache:/home/node/.npm
+    - &backend-seeds backend-seeds:/prepared:ro
 
 include:
   - path:
@@ -29,6 +32,8 @@ services:
       - application-postgres:/var/lib/postgresql/data
     healthcheck:
       test: [CMD-SHELL, 'pg_isready -U dex -d dex']
+      start_period: 30s
+      start_interval: 1s
       interval: 3s
       timeout: 3s
       retries: 30
@@ -39,6 +44,18 @@ services:
     volumes:
       - ../contracts:/contracts:ro
       - contract-dars:/dars
+  backend-prepare:
+    <<: *backend-development
+    entrypoint: [node, /tools/prepare.mjs]
+    command: [backend-seed, --project, /app, --seed-cache, /prepared/backend]
+    volumes:
+      - *backend-source
+      - *backend-dependencies
+      - *backend-dist
+      - *backend-generated
+      - *development-tools
+      - *npm-cache
+      - backend-seeds:/prepared
   # The sole schema initializer. It also uploads the built DARs and creates the development
   # identities and fixtures, then exits; the API starts after it succeeds.
   contract-bootstrap:
@@ -46,17 +63,21 @@ services:
     command: [node, dist/bootstrap/main.js]
     env_file: [./env/backend.env, ./env/bootstrap.env]
     environment:
-      DEX_DAR_DIRECTORY: /dars
+      DEX_DAR_DIRECTORY: /dars/current
     volumes:
       - *backend-source
       - *backend-dependencies
       - *backend-dist
       - *backend-generated
+      - *development-tools
+      - *npm-cache
+      - *backend-seeds
       - contract-dars:/dars:ro
     depends_on:
       app-db: {condition: service_healthy}
       application-participant: {condition: service_healthy}
       contract-builder: {condition: service_completed_successfully}
+      backend-prepare: {condition: service_completed_successfully}
   backend:
     <<: *backend-development
     command: [node, dist/main.js]
@@ -71,6 +92,8 @@ services:
         - -e
         - "fetch('http://127.0.0.1:8080/actuator/health/readiness').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
       interval: 5s
+      start_period: 60s
+      start_interval: 1s
       timeout: 3s
       retries: 90
     depends_on:
@@ -85,6 +108,9 @@ services:
       - ../client:/app/client
       - frontend-node-modules:/app/frontend/node_modules
       - client-node-modules:/app/client/node_modules
+      - *development-tools
+      - *npm-cache
+      - frontend-seeds:/prepared:ro
       # Read-only sources for the architecture docs generator.
       - ../backend/src:/app/backend/src:ro
       - ../contracts/daml:/app/contracts/daml:ro
@@ -108,9 +134,25 @@ services:
       interval: 10s
       timeout: 5s
       start_period: 120s
+      start_interval: 1s
       retries: 6
     depends_on:
       backend: {condition: service_healthy}
+      frontend-prepare: {condition: service_completed_successfully}
+  frontend-prepare:
+    image: canton-dex-frontend:local
+    build:
+      context: ../frontend
+    init: true
+    command: [sh, scripts/dev-start.sh, --seed]
+    volumes:
+      - ../frontend:/app/frontend
+      - ../client:/app/client
+      - /app/frontend/node_modules
+      - /app/client/node_modules
+      - *development-tools
+      - *npm-cache
+      - frontend-seeds:/prepared
   backend-tests:
     <<: *backend-development
     # The restart harness reads host-owned mode-0600 recovery files in /app/build.
@@ -128,9 +170,15 @@ services:
       - *backend-dependencies
       - *backend-dist
       - *backend-generated
+      - *development-tools
+      - *npm-cache
+      - *backend-seeds
       - ../backend/build:/app/build
 volumes:
   contract-dars:
   application-postgres:
   frontend-node-modules:
   client-node-modules:
+  npm-cache:
+  backend-seeds:
+  frontend-seeds:

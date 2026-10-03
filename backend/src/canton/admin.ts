@@ -1,7 +1,6 @@
-import { readFile } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 import type { components } from './generated/ledger-api.js';
-import { array, optionalString, record, repeated, string, type JsonRecord } from './decode.js';
+import { array, optionalString, record, repeated, string, strings, type JsonRecord } from './decode.js';
 import { alreadyExists } from './http.js';
 import type { Ledger } from './ledger.js';
 
@@ -15,6 +14,13 @@ const DAR_TIMEOUT_MS = 120_000;
 const PARTY_PAGE_SIZE = 100;
 const API_AUDIENCE = 'backend';
 const IDENTITY_PROVIDER_ADMIN: Right = { kind: { IdentityProviderAdmin: { value: {} } } };
+
+/** A DAR validated by the bootstrap artifact reader, with every package it contains. */
+export interface DarUpload {
+  readonly file: string;
+  readonly bytes: Uint8Array;
+  readonly packageIds: readonly string[];
+}
 
 /** Development administration with the participant administrator. Never used by the API. */
 export class CantonAdmin {
@@ -119,11 +125,83 @@ export class CantonAdmin {
     }
   }
 
-  async uploadAndVet(darPath: string): Promise<void> {
-    await this.admin.call('POST', '/v2/dars', DAR_TIMEOUT_MS, {
-      query: { vetAllPackages: true },
-      body: new Uint8Array(await readFile(darPath)),
-    });
+  private async uploadedPackages(): Promise<Set<string>> {
+    const response = record(await this.admin.call('GET', '/v2/packages', QUICK_TIMEOUT_MS), 'packages');
+    return new Set(strings(response.packageIds, 'packageIds'));
+  }
+
+  /** Matches upload's unbounded vetting, rather than accepting a package that will expire. */
+  private async unboundedVetting(
+    packageIds: readonly string[],
+    participant: string,
+    synchronizer: string,
+  ): Promise<Set<string>> {
+    const packages = new Set<string>();
+    const pages = new Set<string>();
+    let pageToken = '';
+    do {
+      if (pages.has(pageToken)) throw new Error('Participant repeated a package-vetting page token');
+      pages.add(pageToken);
+      const request: Schemas['ListVettedPackagesRequest'] = {
+        packageMetadataFilter: { packageIds: [...packageIds] },
+        topologyStateFilter: { participantIds: [participant], synchronizerIds: [synchronizer] },
+        pageToken,
+      };
+      const response = record(
+        await this.admin.call('POST', '/v2/package-vetting/list', QUICK_TIMEOUT_MS, { body: request }),
+        'vetted packages',
+      );
+      for (const entry of repeated(response.vettedPackages, 'vettedPackages', record)) {
+        if (entry.participantId !== participant || entry.synchronizerId !== synchronizer) continue;
+        for (const pkg of repeated(entry.packages, 'packages', record)) {
+          const from = optionalString(pkg.validFromInclusive, 'validFromInclusive');
+          const until = optionalString(pkg.validUntilExclusive, 'validUntilExclusive');
+          if ((from === undefined || from === '') && (until === undefined || until === '')) {
+            packages.add(string(pkg.packageId, 'packageId'));
+          }
+        }
+      }
+      pageToken = optionalString(response.nextPageToken, 'nextPageToken') ?? '';
+    } while (pageToken !== '');
+    return packages;
+  }
+
+  /** Skips only fully uploaded, indefinitely vetted DARs; verifies authoritative state after uploads. */
+  async ensureDars(dars: readonly DarUpload[]): Promise<number> {
+    if (dars.length === 0) return 0;
+    const ids = [...new Set(dars.flatMap((dar) => [...dar.packageIds]))];
+    const [participant, synchronizer, uploaded] = await Promise.all([
+      this.participantId(),
+      this.admin.singleSynchronizer(),
+      this.uploadedPackages(),
+    ]);
+    const candidates = dars.filter((dar) => dar.packageIds.every((id) => uploaded.has(id)));
+    const candidateIds = [...new Set(candidates.flatMap((dar) => [...dar.packageIds]))];
+    const vetted =
+      candidates.length === 0
+        ? new Set<string>()
+        : await this.unboundedVetting(candidateIds, participant, synchronizer);
+    let uploads = 0;
+    for (const dar of dars) {
+      if (dar.packageIds.every((id) => uploaded.has(id) && vetted.has(id))) continue;
+      await this.admin.call('POST', '/v2/dars', DAR_TIMEOUT_MS, {
+        query: { vetAllPackages: true, synchronizerId: synchronizer },
+        body: dar.bytes,
+      });
+      uploads++;
+    }
+    if (uploads > 0) {
+      const [registered, authorized] = await Promise.all([
+        this.uploadedPackages(),
+        this.unboundedVetting(ids, participant, synchronizer),
+      ]);
+      if (!ids.every((id) => registered.has(id) && authorized.has(id))) {
+        throw new Error(
+          'DAR upload did not register and indefinitely vet every package on the development synchronizer',
+        );
+      }
+    }
+    return uploads;
   }
 
   async rights(userId: string): Promise<JsonRecord[]> {

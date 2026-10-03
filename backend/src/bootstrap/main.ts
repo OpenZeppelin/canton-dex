@@ -7,23 +7,20 @@
  *
  * @packageDocumentation
  */
-import { join } from 'node:path';
 import { sql } from 'kysely';
 import { CantonAdmin } from '../canton/admin.js';
 import { ServiceCredentials } from '../canton/credentials.js';
 import { LedgerHttp } from '../canton/http.js';
 import { Ledger } from '../canton/ledger.js';
-import { DEX_PACKAGE_ID } from '../canton/packages.js';
 import { TestTokenFixture } from '../canton/test-tokens.js';
 import { loadBootstrapConfig } from '../platform/config.js';
 import { createDatabase } from '../platform/database.js';
+import { loadDars } from './dars.js';
 import { SqlFixtureStore } from './fixture-store.js';
 import { DevelopmentFixtures } from './fixtures.js';
 import { KeycloakFixtures } from './keycloak.js';
 import { initializeSchema, requireCurrentGeneration } from './schema.js';
 
-/** The DARs that contract-builder writes; both packages are uploaded and vetted. */
-const DARS = ['canton-dex-ri-0.1.0.dar', 'canton-dex-test-faucet-0.1.0.dar'];
 /** The Keycloak subject of the development operator in the Dex realm. */
 const OPERATOR_SUBJECT = '00000000-0000-0000-0000-000000000003';
 const OPERATOR_USERNAME = 'operator';
@@ -36,15 +33,15 @@ const db = createDatabase(config.database, (error) => {
 });
 
 async function bootstrap(): Promise<void> {
+  // Resolve and validate the complete generation before any remote package mutation.
+  const dars = await loadDars(config.darDirectory);
   await initializeSchema(db);
   await requireCurrentGeneration(db);
   const http = new LedgerHttp(config.ledgerApiUrl);
   const administrator = Ledger.service(http, new ServiceCredentials(config.ledgerTokenUrl, config.administrator));
   const admin = new CantonAdmin(administrator);
-  for (const dar of DARS) await admin.uploadAndVet(join(config.darDirectory, dar));
-  if (!(await administrator.hasPackage(DEX_PACKAGE_ID))) {
-    throw new Error(`The built DAR does not contain the DEX package ${DEX_PACKAGE_ID} that this backend encodes`);
-  }
+  const uploads = await admin.ensureDars(dars);
+  console.log(`DAR packages ready: ${String(uploads)} uploaded, ${String(dars.length - uploads)} reused.`);
   const keycloak = new KeycloakFixtures(config.keycloakUrl, config.keycloakUsername, config.keycloakPassword);
   await keycloak.enableRegistration();
   await admin.ensureBrowserOperator(

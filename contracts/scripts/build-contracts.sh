@@ -1,13 +1,96 @@
 #!/usr/bin/env bash
-# Build the Daml packages from a copy of the read-only /contracts sources into /dars.
-# The source tree is never written, so its vendored DARs and package pins stay byte-identical.
+# Compile runtime packages only when their inputs change. Publish complete,
+# immutable generations so bootstrap can read one DAR pair while another builds.
 set -euo pipefail
+
+source_directory=${DEX_CONTRACT_SOURCE_DIRECTORY:-/contracts}
+dar_directory=${DEX_CONTRACT_DAR_DIRECTORY:-/dars}
+dpm_bin=${DPM_BIN:-dpm}
+toolchain_version=${DEX_DAML_TOOLCHAIN_VERSION:?The tools image must identify its Daml toolchain}
+source "$source_directory/scripts/dar-manifest.sh"
+
+mkdir -p "$dar_directory/generations" "$dar_directory/cache"
+dar_directory=$(cd "$dar_directory" && pwd -P)
+# One writer across normal startup and manual contract refresh containers.
+exec 9>"$dar_directory/.build.lock"
+flock -x 9
+
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+staging_directory=
+pointer=
+cleanup() {
+  rm -rf "$work"
+  [[ -z "$staging_directory" ]] || rm -rf "$staging_directory"
+  [[ -z "$pointer" ]] || rm -f "$pointer"
+}
+trap cleanup EXIT
+
 mkdir "$work/contracts"
-tar -C /contracts --exclude=.daml -cf - . | tar -C "$work/contracts" -xf -
+# Fingerprint the same copy that gets compiled, including filenames so removals
+# and renames invalidate the cache. Source tests and all compiler outputs are
+# deliberately absent from the runtime key; the full test helper is unchanged.
+tar -C "$source_directory" --exclude=.daml -cf - . | tar -C "$work/contracts" -xf -
 cd "$work/contracts"
 unset DAML_PACKAGE
-dpm build --all
-install -m 0644 .daml/dist/canton-dex-ri-0.1.0.dar faucet/.daml/dist/canton-dex-test-faucet-0.1.0.dar /dars/
-sha256sum /dars/*.dar
+runtime_inputs=(
+  daml.yaml multi-package.yaml Dockerfile daml api/daml.yaml api/daml
+  faucet/daml.yaml faucet/daml scripts/build-contracts.sh scripts/dar-manifest.sh
+)
+fingerprint=$(
+  {
+    printf '%s\0' 'runtime-dars-v1' "$toolchain_version" "${DPM_SDK_VERSION:-}"
+    {
+      find "${runtime_inputs[@]}" -type f -print0 || exit 1
+      find dars -type f -name '*.dar' -print0 || exit 1
+    } | LC_ALL=C sort -z | xargs -0 sha256sum --zero
+  } | sha256sum | cut -d' ' -f1
+)
+
+replace_pointer() {
+  local target=$1 destination=$2
+  pointer="$dar_directory/.pointer-$(basename "$work")"
+  ln -s "$target" "$pointer"
+  mv -Tf "$pointer" "$destination"
+  pointer=
+}
+
+cache_pointer="$dar_directory/cache/$fingerprint"
+cached_directory=$(readlink -f "$cache_pointer" 2>/dev/null || true)
+if [[ "$cached_directory" == "$dar_directory/generations/$fingerprint-"* && -d "$cached_directory" ]] &&
+  write_dar_manifest "$fingerprint" "$cached_directory" > "$work/expected-manifest.json" &&
+  cmp -s "$work/expected-manifest.json" "$cached_directory/manifest.json"; then
+  replace_pointer "generations/$(basename "$cached_directory")" "$dar_directory/current"
+  printf 'Runtime DAR cache hit: %s\n' "$fingerprint"
+  exit 0
+fi
+
+printf 'Compiling runtime DARs: %s\n' "$fingerprint"
+# DEX's multi-package dependency graph also builds api. Test packages are built
+# only by scripts/test-contracts.sh, never as a dependency of application startup.
+DAML_PACKAGE=. "$dpm_bin" build
+DAML_PACKAGE=faucet "$dpm_bin" build
+
+api_main=$(dar_main_dalf "api/.daml/dist/$API_DAR_FILE")
+[[ "$api_main" =~ -([0-9a-f]{64})\.dalf$ ]] || { printf 'Invalid API Main-Dalf\n' >&2; exit 1; }
+api_package_id=${BASH_REMATCH[1]}
+if ! dar_package_ids ".daml/dist/$DEX_DAR_FILE" | grep -Fx -- "$api_package_id" >/dev/null; then
+  printf 'The DEX DAR is missing its compiled API dependency\n' >&2
+  exit 1
+fi
+
+staging_directory=$(mktemp -d "$dar_directory/generations/.staging-$fingerprint-XXXXXXXX")
+install -m 0644 ".daml/dist/$DEX_DAR_FILE" "faucet/.daml/dist/$FAUCET_DAR_FILE" "$staging_directory/"
+write_dar_manifest "$fingerprint" "$staging_directory" > "$staging_directory/manifest.json"
+# mktemp creates mode 0700 directories. Bootstrap runs as node and reads this
+# shared volume, so published artifacts need traversal/read access for it.
+chmod 0755 "$staging_directory"
+chmod 0644 "$staging_directory/manifest.json"
+generation_name=${staging_directory##*/}
+generation_name=${generation_name#.staging-}
+generation_directory="$dar_directory/generations/$generation_name"
+mv -T "$staging_directory" "$generation_directory"
+staging_directory=
+# Publication happens only after both files and the inventory are complete.
+replace_pointer "../generations/$generation_name" "$cache_pointer"
+replace_pointer "generations/$generation_name" "$dar_directory/current"
+printf 'Published runtime DAR generation: %s\n' "$generation_name"

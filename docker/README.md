@@ -5,17 +5,29 @@ repository root. `compose.dev.yaml` is the sole Compose entry point, explicitly
 for local development, and fixes the project name to `canton-dex`.
 
 - `backend/Dockerfile`: Compose uses the `development` target for API, bootstrap,
-  tests and CLI commands. Each start installs dependencies and compiles the mounted
-  `backend/`. Per-container volumes isolate `node_modules`, `dist` and generated
-  types. The `runtime` and `test` targets remain available for standalone builds
-  and CI.
+  tests and CLI commands. Each start checks the mounted sources and reuses matching
+  dependencies, generated types and compiled output. Changed inputs trigger a
+  dependency install or a clean compile. Per-container volumes isolate
+  `node_modules`, `dist` and generated types. `backend-prepare` starts alongside
+  the infrastructure and publishes immutable seeds for those private volumes.
+  The `runtime` and `test` targets remain available for standalone builds and CI.
 - `frontend/Dockerfile`: development tools; Compose mounts `frontend/` and
-  `client/`. Each start installs their dependencies, and Vite reads both sources.
+  `client/`. `frontend-prepare` installs their dependencies while the infrastructure
+  starts. Each frontend start validates its dependency cache; Vite reads both
+  sources directly. Client development dependencies remain available for tests;
+  only the client's redundant Docker install-time build is skipped.
 - `contracts/Dockerfile`: Daml tools; Compose mounts `contracts/` and runs its
-  current build helper, compiling a temporary copy into the DAR volume. The
-  multi-package build compiles the shared delegation interface in `contracts/api/`
-  before the DEX implementation; the DEX DAR includes that dependency.
+  current build helper. Runtime source or toolchain changes compile a temporary
+  copy into an immutable DAR generation; matching inputs reuse a verified
+  generation. Startup builds the delegation API, DEX and faucet, while `make test`
+  still builds and runs the complete test projects. Bootstrap validates the DAR
+  checksums and package IDs, then uploads only when packages or vetting are missing.
 - `client/`: library used by the frontend; no separate image.
+
+Healthchecks retain their readiness probes and poll once per second during initial
+startup, so each ready infrastructure dependency can unblock the next service
+promptly. Their ordinary polling intervals remain unchanged.
+The startup interval requires [Docker Engine 25+](https://docs.docker.com/reference/dockerfile/#healthcheck).
 
 ## Apply changes
 
@@ -27,7 +39,11 @@ docker compose -f docker/compose.dev.yaml restart backend frontend
 ```
 
 Vite also reloads frontend/client source changes while running. Bootstrap, tests
-and CLI commands prepare the current backend sources each time they run.
+and CLI commands validate the current backend sources each time they run. They
+use matching seeds when available and prepare their private outputs otherwise.
+Preparation failure stops the command; it never falls back to stale compiled
+sources. The npm download cache and immutable seeds live in named volumes, separate
+from the API's writable outputs.
 
 For contract changes, rebuild the mounted sources, publish the DARs, then restart
 the API in that order (with the stack running):
