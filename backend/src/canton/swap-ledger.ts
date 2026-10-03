@@ -23,7 +23,7 @@ import type {
 import { SwapRejected, type SwapLedger } from '../swaps/ports.js';
 import type { Signer } from '../tokens/model.js';
 import { allocationView, cancelledAllocations, MIN_OUT_KEY, sameMetadata, withdrawn } from './allocations.js';
-import { token as decodeToken, type PoolContract, type Token } from './contracts.js';
+import { pool as decodePool, token as decodeToken, type PoolContract, type Token } from './contracts.js';
 import { record, string } from './decode.js';
 import { definitelyRejected, GRPC, LedgerRejected } from './http.js';
 import { verify, type InteractiveTransactions, type Prepared } from './interactive.js';
@@ -70,8 +70,8 @@ export interface SwapRequestValue {
   readonly outputAllocation: string;
 }
 
-/** The tokens and executors of a pool that its allocations must name. */
-export type SwapRoute = Pick<PoolContract, 'dvv' | 'venueOperator' | 'baseToken' | 'quoteToken'>;
+/** The tokens and DVV executor that the pool's allocations must name. */
+export type SwapRoute = Pick<PoolContract, 'dvv' | 'baseToken' | 'quoteToken'>;
 
 export interface SwapReceiptValue {
   readonly trader: string;
@@ -196,9 +196,8 @@ export function validateAllocation(
     (input ? funding.size === 1 && funding.get(tokenOf.instrument.id) === request.terms.amountIn : funding.size === 0);
   const metadata = input ? { [MIN_OUT_KEY]: trimmedText(request.terms.minOut) } : {};
   if (
-    view.executors.length !== 2 ||
+    view.executors.length !== 1 ||
     view.executors[0] !== route.dvv ||
-    view.executors[1] !== route.venueOperator ||
     view.settlementId !== settlementId(request.terms) ||
     view.settlementCid !== request.poolCid ||
     view.numIterations !== 0n ||
@@ -264,7 +263,6 @@ function routeOf(value: unknown): SwapRoute & { readonly poolCid: string } {
   return {
     poolCid: string(fields.poolCid, 'SwapRoute.poolCid'),
     dvv: string(fields.dvv, 'SwapRoute.dvv'),
-    venueOperator: string(fields.venueOperator, 'SwapRoute.venueOperator'),
     baseToken: decodeToken(fields.baseToken, 'SwapRoute.baseToken'),
     quoteToken: decodeToken(fields.quoteToken, 'SwapRoute.quoteToken'),
   };
@@ -364,7 +362,7 @@ export interface Signers {
 /**
  * Swap requests over the trader's pool access: each request locks the input and output
  * allocations in one signed transaction. Recovery and settlement observation read the operator's
- * complete history; absence is never proof of rejection.
+ * and DVV's complete history; absence is never proof of rejection.
  */
 export class CantonSwapLedger implements SwapLedger {
   constructor(
@@ -499,7 +497,7 @@ export class CantonSwapLedger implements SwapLedger {
     const poolEvent = await this.pools.poolEvent(swap.poolId, offset);
     const access = await this.pools.access(party, poolEvent, offset);
     const remaining = (
-      await this.ledger.activeInterfaceContracts(await this.ledger.primaryParty(), AllocationInterface, offset)
+      await this.ledger.activeInterfaceContracts(decodePool(poolEvent.createArgument).dvv, AllocationInterface, offset)
     ).filter((event) => swap.allocationCids.includes(event.contractId));
     if (remaining.length === 0) {
       throw new Conflict('No active allocations remain; refresh the swap status', 'WITHDRAWAL_NOT_AVAILABLE');
@@ -538,7 +536,9 @@ export class CantonSwapLedger implements SwapLedger {
     const confirmed =
       pending.action === 'WITHDRAW'
         ? withdrawalConfirmation(
-            await this.ledger.transactions(pending.beginOffset, await this.ledger.primaryParty()),
+            await this.ledger.transactions(pending.beginOffset, await this.ledger.primaryParty(), [
+              await this.pools.dvv(),
+            ]),
             pending.swap,
             tx.offset,
           )
@@ -548,10 +548,11 @@ export class CantonSwapLedger implements SwapLedger {
   }
 
   async recover(pending: Pending): Promise<Confirmation | undefined> {
-    const history = await this.ledger.history(pending.beginOffset, await this.ledger.primaryParty());
+    const dvv = await this.pools.dvv();
+    const history = await this.ledger.history(pending.beginOffset, await this.ledger.primaryParty(), [dvv]);
     if (pending.action === 'WITHDRAW') {
       for (const tx of history.transactions) {
-        const cancellationReason = cancelledAllocations(tx, pending.swap.allocationCids);
+        const cancellationReason = cancelledAllocations(tx, pending.swap.allocationCids, [dvv]);
         if (cancellationReason !== undefined) {
           return { ...result(tx, 'CANCELLED', pending.swap.allocationCids, null), cancellationReason };
         }
@@ -575,8 +576,9 @@ export class CantonSwapLedger implements SwapLedger {
     const [input, output] = swap.allocationCids;
     const released = new Set<string>();
     let lastWithdrawal: Transaction | undefined;
-    for (const tx of await this.ledger.transactions(pending.beginOffset, await this.ledger.primaryParty())) {
-      const cancellationReason = cancelledAllocations(tx, swap.allocationCids);
+    const dvv = await this.pools.dvv();
+    for (const tx of await this.ledger.transactions(pending.beginOffset, await this.ledger.primaryParty(), [dvv])) {
+      const cancellationReason = cancelledAllocations(tx, swap.allocationCids, [dvv]);
       if (cancellationReason !== undefined) {
         return { ...result(tx, 'CANCELLED', swap.allocationCids, null), cancellationReason };
       }

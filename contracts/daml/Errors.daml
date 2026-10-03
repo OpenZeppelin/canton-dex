@@ -27,8 +27,8 @@ eSwapRouteMismatch = "Swap route does not match access"
 eInvalidSwapTerms : Text
 eInvalidSwapTerms = "Invalid swap terms"
 
-eTraderIsPoolExecutor : Text
-eTraderIsPoolExecutor = "Trader must differ from pool executors"
+eTraderIsPoolParty : Text
+eTraderIsPoolParty = "Trader must differ from the pool authority and venue operator"
 
 eSwapInputHoldingLimit : Text
 eSwapInputHoldingLimit = "Swap input exceeds the holding limit"

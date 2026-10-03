@@ -19,7 +19,7 @@ import VenueDelegation
 -- The transaction argument carries only the coarse reason on each native cancellation.
 cancel : FundedFixture -> Party -> CancellationAllocations -> CancellationReason -> Script ()
 cancel f trader allocations reason = do
-  (results, tree) <- submitResultAndTree f.parties.venueOperator $
+  (results, tree) <- submitResultAndTree (actAs f.parties.venueOperator <> readAs f.parties.dvv) $
     exerciseCmd f.delegationCid VenueDelegation_CancelRequest with allocations; reason
   map (.output) results === replicate (length (cancellationCids allocations)) A.AllocationResult_Cancelled
   [ExercisedEvent root] <- pure tree.rootEvents
@@ -28,7 +28,7 @@ cancel f trader allocations reason = do
   length calls === length (cancellationCids allocations)
   forA_ calls $ \event -> do
     Some args <- pure (fromAnyChoice @A.Allocation @A.Allocation_Cancel event.argument)
-    args.actors === [f.parties.dvv, f.parties.venueOperator]
+    args.actors === [f.parties.dvv]
     args.extraArgs.meta.values === TextMap.singleton cancelReasonKey (cancellationReasonText reason)
   forA_ (cancellationCids allocations) $ \cid ->
     queryInterfaceContractId @A.Allocation trader cid >>= (=== None)
@@ -40,7 +40,7 @@ swapCancellationReturnsInput = script do
   prepared <- prepare f trader "slippage-rejection" BaseToQuote 1000.0 600.0
   before <- assertBacking f f.pool.stateCid
   disclosures <- settlementDisclosures f f.pool.stateCid
-  submitFailsWith eSwapBelowMinimumOutput (actAs f.parties.venueOperator <> discloseMany disclosures) $
+  submitFailsWith eSwapBelowMinimumOutput (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
     exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
       configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "rejected-batch"
       requests = [settlementRequest prepared]

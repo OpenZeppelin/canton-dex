@@ -1,4 +1,4 @@
--- | Tests swaps backed by reserve accounts owned by dvv and provided by the operator.
+-- | Tests swaps backed by distinct reserve accounts owned solely by DVV.
 module PoolAccountTests where
 
 import DA.Assert ((===))
@@ -8,29 +8,32 @@ import Errors
 import Test.Assertions
 import FundedSwaps
 import Pool
+import Lib.PoolDelegation
 import Lib.Swap
 import Splice.Api.Token.HoldingV2 qualified as H
 
-providerAccountsSupportFundedSwap : Script ()
-providerAccountsSupportFundedSwap = script do
+reserveAccountsSupportFundedSwap : Script ()
+reserveAccountsSupportFundedSwap = script do
   -- Settle a swap and check each base reserve holding belongs to the pool's base account.
   f <- setup ()
   Some pool <- queryContractId f.parties.dvv f.pool.poolCid
   pool.baseAccount.owner === Some f.parties.dvv
-  pool.baseAccount.provider === Some f.parties.venueOperator
-  trader <- allocateParty "ProviderAccountTrader"
-  request <- prepare f trader "provider-account-swap" BaseToQuote 1000.0 500.0
-  result <- settle f f.pool.stateCid "provider-account-batch" [request]
+  pool.baseAccount.provider === None
+  trader <- allocateParty "ReserveAccountTrader"
+  request <- prepare f trader "reserve-account-swap" BaseToQuote 1000.0 500.0
+  result <- settle f f.pool.stateCid "reserve-account-batch" [request]
   result.amountsOut === [500.0]
   state <- assertBacking f result.stateCid
   forA_ state.baseHoldingCids $ \cid -> do
-    Some holding <- queryInterfaceContractId @H.Holding f.parties.venueOperator cid
+    Some holding <- queryInterfaceContractId @H.Holding f.parties.dvv cid
     holding.account === pool.baseAccount
-  -- Reject backing that has the right owner but omits the account provider.
-  wrongBase <- mint f.baseRulesCid f.parties.baseRegistrar (pool.baseAccount with provider = None) "BASE" state.baseReserve
+  -- Reject backing owned by DVV in a different reserve account.
+  wrongBase <- mint f.baseRulesCid f.parties.baseRegistrar (pool.baseAccount with id = "other-pool") "BASE" state.baseReserve
   wrongState <- submit f.parties.dvv $ createCmd (state with baseHoldingCids = [wrongBase])
-  nextRequest <- prepare f trader "wrong-provider" BaseToQuote 1.0 0.0
-  submitFailsWith eHoldingAccountMismatch (actAs [f.parties.dvv, f.parties.venueOperator]) $
+  nextRequest <- prepare f trader "wrong-account" BaseToQuote 1.0 0.0
+  submitFailsWith eHoldingAccountMismatch (actAs f.parties.venueOperator <> readAs f.parties.dvv) $
     exerciseCmd f.pool.poolCid Pool_Swap with
-      configCid = f.pool.configCid; stateCid = wrongState; batchId = "wrong-provider"
+      delegationCid = toInterfaceContractId @PoolDelegation f.delegationCid
+      accessCids = [coerceContractId nextRequest.accessCid]
+      configCid = f.pool.configCid; stateCid = wrongState; batchId = "wrong-account"
       requests = [batchRequest nextRequest.request]

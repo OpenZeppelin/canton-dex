@@ -16,8 +16,8 @@ The allocations start without transfer legs: base and quote reserve the maximum 
 
 | Choice | Controller | Action |
 | --- | --- | --- |
-| **`VenueDelegation_AddLiquidity`** on `VenueDelegation` (nonconsuming) | `venueOperator`. | Rechecks each provider's `PoolAccess` and `KycAttestation`, then calls `Pool_AddLiquidity` with `dvv`'s authorization. |
-| **`Pool_AddLiquidity`** on `Pool` (nonconsuming) | `dvv` and `venueOperator`. | Settles an ordered batch of deposits, refunds and LP mints atomically, checking each request's signed limits against the preceding result. |
+| **`VenueDelegation_AddLiquidity`** on `VenueDelegation` (nonconsuming) | `venueOperator`. | Calls `Pool_AddLiquidity` with this delegation and each provider's access evidence. |
+| **`Pool_AddLiquidity`** on `Pool` (nonconsuming) | `venueOperator`. | Verifies the active DVV-signed delegation for this pool and operator, rechecks each provider's access and KYC, then settles deposits, refunds and LP mints atomically against each request's signed limits. |
 
 - **`InitializeOnly`:** Settles individually using the initial ratio set by `dvv`. Total LP supply is `sqrt(accepted base × accepted quote)`, rounded down to 10 decimals. The trader receives this supply minus `0.0000001` LP, which remains permanently unredeemable and has no holding.
 - **`Proportional`:** Uses the current reserves and LP supply. LP issuance rounds down; accepted token amounts round up to their precision. Unused amounts return to the trader.
@@ -28,14 +28,14 @@ Each deposit uses the updated reserves, supply and holding IDs from the previous
 
 Shared with [LP withdrawal](pool-withdraw-liquidity.md). Records the request ID, pool, trader, settlement time and a `LiquidityDeposited` outcome containing accepted amounts, refunds and LP tokens delivered.
 
-- **Signatories:** `dvv` and `venueOperator`.
-- **Observer:** `trader`.
+- **Signatory:** `dvv`.
+- **Observers:** `venueOperator` and `trader`.
 
 ## Early cancellation
 
 Before `settlementDeadline`, an identified access/KYC screening failure can release a funded deposit early. The backend records a durable cancellation intent and marks the request `CANCELLING`, then submits **`VenueDelegation_CancelRequest`** as `venueOperator` using `dvv`'s existing authorization. It requires no new trader signature or current access/KYC, so revoked access does not prevent the return of funds.
 
-The choice checks that the three distinct allocations share the pool, settlement and authorizer, then completes **`Allocation_Cancel`** for all three atomically with `dvv` and `venueOperator` as actors. Base and quote funding return to their original owner and the LP receipt authorization closes. No LP is minted, no receipt is created, and reserves and `PoolState` remain unchanged. Native metadata records only `SCREENING_FAILED`.
+The choice checks that the three distinct allocations share the pool, settlement and authorizer, then completes **`Allocation_Cancel`** for all three atomically with `dvv` as actor. Base and quote funding return to their original owner and the LP receipt authorization closes. No LP is minted, no receipt is created, and reserves and `PoolState` remain unchanged. Native metadata records only `SCREENING_FAILED`.
 
 The backend confirms all three native cancellations before marking the request `CANCELLED`; an unknown cancellation result is recovered using the same stored command ID. If command preparation fails or the first cancellation submission is definitively rejected, it clears the intent and returns the request to `BLOCKED`, or `EXPIRED` after its deadline. A replay rejection alone does not prove that the original submission failed. An unresolved settlement must be recovered before deciding to cancel. Deposit minimum-output or ratio failures do not trigger this early-return path.
 

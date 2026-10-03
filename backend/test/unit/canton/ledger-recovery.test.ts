@@ -44,11 +44,13 @@ describe('ledger recovery', () => {
   let participant: FakeParticipant | undefined;
   let ledger: Ledger;
   let updates: unknown[];
+  let partyUpdates: Map<string, unknown[]>;
   let updatesFailure: Answer | undefined;
   let submitFailure: Answer | undefined;
 
   beforeEach(async () => {
     updates = [];
+    partyUpdates = new Map();
     updatesFailure = undefined;
     submitFailure = undefined;
     participant = await fakeParticipant({
@@ -57,7 +59,25 @@ describe('ledger recovery', () => {
       'GET /v2/state/connected-synchronizers': () => ({
         body: { connectedSynchronizers: [{ synchronizerAlias: 'global', synchronizerId: 'synchronizer' }] },
       }),
-      'POST /v2/updates': () => updatesFailure ?? { body: updates },
+      'POST /v2/updates': (exchange) =>
+        updatesFailure ?? {
+          body:
+            partyUpdates.size === 0
+              ? updates
+              : [...partyUpdates]
+                  .filter(
+                    ([party]) =>
+                      at(
+                        exchange.body,
+                        'updateFormat',
+                        'includeTransactions',
+                        'eventFormat',
+                        'filtersByParty',
+                        party,
+                      ) !== undefined,
+                  )
+                  .flatMap(([, visible]) => visible),
+        },
       'POST /v2/commands/submit-and-wait-for-transaction': () =>
         submitFailure ?? {
           body: {
@@ -103,6 +123,50 @@ describe('ledger recovery', () => {
   it('never uses another synchronizer or a checkpoint beyond the snapshot', async () => {
     updates.push(checkpoint(40, 'other-synchronizer', at_(5)), checkpoint(41, 'synchronizer', at_(5)));
     expect((await ledger.history(10n, 'operator')).recordTime).toBeUndefined();
+  });
+
+  it('unions operator request events and native withdrawals visible only to DVV', async () => {
+    for (const [party, offset, choice] of [
+      ['operator', 20, 'PoolAccess_RequestSwap'],
+      ['dvv', 30, 'Allocation_Withdraw'],
+    ] as const) {
+      const update = transactionUpdate(offset, 'synchronizer', at_(-1));
+      partyUpdates.set(party, [
+        {
+          update: {
+            Transaction: {
+              value: {
+                ...update.update.Transaction.value,
+                events: [
+                  {
+                    ExercisedEvent: {
+                      contractId: 'contract',
+                      templateId: 'package:Module:Template',
+                      choice,
+                      consuming: false,
+                      actingParties: ['trader'],
+                      choiceArgument: {},
+                      exerciseResult: {},
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      ]);
+    }
+    expect((await ledger.transactions(10n, 'operator')).map((tx) => tx.updateId)).toEqual(['update-20']);
+    expect((await ledger.transactions(10n, 'operator', ['dvv'])).map((tx) => tx.updateId)).toEqual([
+      'update-20',
+      'update-30',
+    ]);
+    expect(
+      at(requests('/v2/updates')[1]?.body, 'updateFormat', 'includeTransactions', 'eventFormat', 'filtersByParty'),
+    ).toEqual({
+      operator: transactionFilter(),
+      dvv: transactionFilter(),
+    });
   });
 
   it('falls back to the same synchronizer record time, not the ledger effective time', async () => {

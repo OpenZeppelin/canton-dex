@@ -22,6 +22,7 @@ import Splice.Api.Token.AllocationV2 qualified as A
 import Splice.Api.Token.MetadataV1 (emptyMetadata)
 import Splice.TokenStandard.Utils (basicAccount, senderSide, toAnyContractId)
 import Lib.Swap
+import Lib.PoolDelegation
 
 -- | Detects whether a callback can create a contract requiring operator authority.
 template OperatorMarker
@@ -98,7 +99,7 @@ requestRequiresTraderAndUsesOneExerciseRoot = script do
   trader <- allocateParty "RequestTrader"
   (accessCid, args) <- prepareArgs f trader "request-roundtrip"
   disclosures <- rulesDisclosures f
-  submitMustFail (actAs f.parties.venueOperator <> discloseMany disclosures) $ exerciseCmd accessCid args
+  submitMustFail (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $ exerciseCmd accessCid args
   (request, prepareTree) <- submitResultAndTree (actAs trader <> discloseMany disclosures) $ exerciseCmd accessCid args
   [ExercisedEvent prepareRoot] <- pure prepareTree.rootEvents
   prepareRoot.choice === "PoolAccess_RequestSwap"
@@ -109,7 +110,7 @@ requestRequiresTraderAndUsesOneExerciseRoot = script do
   setTime (addRelTime request.terms.settlementDeadline (seconds 1))
   let withdrawArgs = PoolAccess_RecoverAllocations with
         withdrawals = map withdrawal [request.inputAllocation, request.outputAllocation]
-  submitMustFail (actAs f.parties.venueOperator <> discloseMany disclosures) $ exerciseCmd accessCid withdrawArgs
+  submitMustFail (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $ exerciseCmd accessCid withdrawArgs
   (results, withdrawTree) <- submitResultAndTree (actAs trader <> discloseMany disclosures) $
     exerciseCmd accessCid withdrawArgs
   [ExercisedEvent withdrawRoot] <- pure withdrawTree.rootEvents
@@ -261,7 +262,7 @@ signedAllocationsRejectAlteredTerms = script do
     , (terms with minOut = 480.0)
     , (terms with settlementDeadline = addRelTime terms.settlementDeadline (seconds 1))
     ] $ \changed -> do
-      submitFailsWith eAllocationSettlementMismatch (actAs f.parties.venueOperator <> discloseMany disclosures) $
+      submitFailsWith eAllocationSettlementMismatch (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
         exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
           configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "tampered"
           requests = [settlementRequest (prepared with request = (request with terms = changed))]
@@ -274,7 +275,7 @@ signedAllocationsRejectAlteredTerms = script do
     [ ((request with poolCid = otherPool.poolCid), eSwapPoolMismatch)
     , ((request with trader = stranger), eAccessRequestMismatch)
     ] $ \(changed, expectedError) -> do
-      submitFailsWith expectedError (actAs f.parties.venueOperator <> discloseMany disclosures) $
+      submitFailsWith expectedError (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
         exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
           configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "changed-route"
           requests = [settlementRequest (prepared with request = changed)]
@@ -297,7 +298,7 @@ swapRequiresSignedMinimumMetadata = script do
   forA_ [emptyMetadata, minimumMetadata minOutKey 0.0] $ \meta -> do
     input <- mint f.baseRulesCid f.parties.baseRegistrar (basicAccount trader) "BASE" 10.0
     replacement <- allocationWithMetadata f trader f.route.baseToken request.inputAllocation meta [input]
-    submitFailsWith eAllocationTermsMismatch (actAs f.parties.venueOperator <> discloseMany disclosures) $
+    submitFailsWith eAllocationTermsMismatch (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
       exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
         configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "invalid-minimum-metadata"
         requests = [settlementRequest (prepared with request = request with inputAllocation = replacement)]
@@ -315,7 +316,7 @@ settlementUsesStablePoolAndOneStateSuccessor = script do
   prepared <- prepare f trader "stable-pool" BaseToQuote 1000.0 500.0
   Some poolBefore <- queryContractId f.parties.dvv f.pool.poolCid
   disclosures <- settlementDisclosures f f.pool.stateCid
-  (result, tree) <- submitResultAndTree (actAs f.parties.venueOperator <> discloseMany disclosures) $
+  (result, tree) <- submitResultAndTree (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
     exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
       configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "one-successor"
       requests = [settlementRequest prepared]
@@ -333,7 +334,7 @@ settlementUsesStablePoolAndOneStateSuccessor = script do
   map fst (filter (\(_, state) -> state.poolCid == f.pool.poolCid) states) === [result.stateCid]
   nextDisclosures <- settlementDisclosures f result.stateCid
   -- A new batch ID cannot reuse the consumed native allocation pair.
-  submitMustFail (actAs f.parties.venueOperator <> discloseMany nextDisclosures) $
+  submitMustFail (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany nextDisclosures) $
     exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
       configCid = f.pool.configCid; stateCid = result.stateCid; batchId = "replay"
       requests = [settlementRequest prepared]
@@ -349,10 +350,16 @@ revokedAccessPreventsSettlementAndDexRecovery = script do
   submit f.parties.venueOperator $ archiveCmd prepared.accessCid
   disclosures <- settlementDisclosures f f.pool.stateCid
   -- Reject both delegated settlement and expired recovery through revoked access.
-  submitMustFail (actAs f.parties.venueOperator <> discloseMany disclosures) $
+  submitMustFail (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
     exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
       configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "revoked-access"
       requests = [settlementRequest prepared]
+  submitMustFail (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
+    exerciseCmd f.pool.poolCid Pool_Swap with
+      configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "revoked-access-direct"
+      requests = [batchRequest prepared.request]
+      delegationCid = toInterfaceContractId @PoolDelegation f.delegationCid
+      accessCids = [coerceContractId prepared.accessCid]
   assertPending prepared
   setTime (addRelTime prepared.request.terms.settlementDeadline (seconds 1))
   submitMustFail (actAs trader <> discloseMany disclosures) $
@@ -392,7 +399,7 @@ allocationPairCannotMixDifferentSignedTerms = script do
   before <- queryContractId f.parties.dvv f.pool.stateCid
   disclosures <- settlementDisclosures f f.pool.stateCid
   -- Each leg is genuine and belongs to this trader, but the user never signed this pair.
-  submitFailsWith eAllocationSettlementMismatch (actAs f.parties.venueOperator <> discloseMany disclosures) $
+  submitFailsWith eAllocationSettlementMismatch (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
     exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
       configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "mixed-pair"
       requests = [settlementRequest (expensive with request = forged)]
@@ -416,10 +423,16 @@ revokedAttestationPreventsRequestsAndSettlement = script do
   Some access <- queryContractId trader prepared.accessCid
   submit f.parties.venueOperator $ archiveCmd access.attestationCid
   disclosures <- settlementDisclosures f f.pool.stateCid
-  submitMustFail (actAs f.parties.venueOperator <> discloseMany disclosures) $
+  submitMustFail (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
     exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
       configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "revoked-kyc"
       requests = [settlementRequest prepared]
+  submitMustFail (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
+    exerciseCmd f.pool.poolCid Pool_Swap with
+      configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "revoked-kyc-direct"
+      requests = [batchRequest prepared.request]
+      delegationCid = toInterfaceContractId @PoolDelegation f.delegationCid
+      accessCids = [coerceContractId prepared.accessCid]
   assertPending prepared
   -- Revoke a fresh grant's KYC and reject its new request before locking funds.
   (accessCid, args) <- prepareArgs f trader "after-kyc-revocation"

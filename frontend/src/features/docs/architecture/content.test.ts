@@ -22,7 +22,7 @@ describe('architecture routes', () => {
 
   it('links a choice to its exact Daml source line', () => {
     expect(sourceUrl(model.choices['Pool_AddLiquidity']!.source)).toBe(
-      'https://github.com/OpenZeppelin/canton-dex/blob/c36dd63249cd36e6665e6fd41bb2f43800a37c4f/contracts/daml/Pool.daml#L85',
+      'https://github.com/OpenZeppelin/canton-dex/blob/c36dd63249cd36e6665e6fd41bb2f43800a37c4f/contracts/daml/Pool.daml#L89',
     );
   });
 });

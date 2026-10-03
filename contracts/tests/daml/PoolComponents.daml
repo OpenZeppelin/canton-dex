@@ -51,10 +51,10 @@ settlementRejectsMismatchedComponents = script do
   forA_
     [ (otherPool.configCid, f.pool.stateCid, eConfigurationPoolMismatch)
     , (f.pool.configCid, otherPool.stateCid, eStatePoolMismatch)
-    , (wrongAuthorityConfig, f.pool.stateCid, eConfigurationAuthorityMismatch)
-    , (f.pool.configCid, wrongAuthorityState, eStateAuthorityMismatch)
     , (wrongOperatorConfig, f.pool.stateCid, eConfigurationAuthorityMismatch)
     , (f.pool.configCid, wrongOperatorState, eStateAuthorityMismatch)
+    , (wrongAuthorityConfig, f.pool.stateCid, eConfigurationAuthorityMismatch)
+    , (f.pool.configCid, wrongAuthorityState, eStateAuthorityMismatch)
     ] $ \(configCid, stateCid, expectedError) -> do
       submitFailsWith expectedError (actAs f.parties.venueOperator <> readAs f.parties.dvv <> readAs otherDvv <> discloseMany disclosures) $
         exerciseCmd f.delegationCid VenueDelegation_SettleBatch with

@@ -145,7 +145,7 @@ strictFactoriesSupportSwapLiquidityAndContext = script do
     exerciseCmd seederAccess PoolAccess_RequestLiquidityDeposit with
       terms; requestedAt = now; baseHoldingCids = [base]; quoteHoldingCids = [quote]
       baseAllocationArgs; quoteAllocationArgs; lpAllocationArgs = emptyArgs
-  initialized <- submit (actAs f.parties.venueOperator <> discloseMany (adapterDisclosures <> rules)) $
+  initialized <- submit (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany (adapterDisclosures <> rules)) $
     exerciseCmd empty.delegationCid VenueDelegation_AddLiquidity with
       configCid = pool.configCid; stateCid = pool.stateCid
       requests = [DepositSettlementRequest seederAccess (DepositBatchRequest deposit tokenArgs)]
@@ -165,7 +165,7 @@ strictFactoriesSupportSwapLiquidityAndContext = script do
   let batch = BatchRequest with
         request; poolInputAllocationArgs = baseAllocationArgs; poolOutputAllocationArgs = quoteAllocationArgs
         inputSettlementArgs = baseSettlementArgs; outputSettlementArgs = quoteSettlementArgs
-      operatorOptions = actAs f.parties.venueOperator <> discloseMany (adapterDisclosures <> disclosures)
+      operatorOptions = actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany (adapterDisclosures <> disclosures)
   Some before <- queryContractId f.parties.dvv stateCid
   -- Reject missing settlement context without consuming the request or changing reserves.
   submitFailsWith eSettlementContextMismatch operatorOptions $ exerciseCmd delegationCid VenueDelegation_SettleBatch with
@@ -194,7 +194,7 @@ strictFactoriesSupportSwapLiquidityAndContext = script do
       requestedAt = now; baseHoldingCids = [moreBase]; quoteHoldingCids = [moreQuote]
       baseAllocationArgs; quoteAllocationArgs; lpAllocationArgs = emptyArgs
   nextDisclosures <- settlementDisclosures candidate result.stateCid
-  added <- submit (actAs f.parties.venueOperator <> discloseMany (adapterDisclosures <> nextDisclosures)) $
+  added <- submit (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany (adapterDisclosures <> nextDisclosures)) $
     exerciseCmd delegationCid VenueDelegation_AddLiquidity with
       configCid = pool.configCid; stateCid = result.stateCid
       requests = [DepositSettlementRequest seederAccess (DepositBatchRequest nextDeposit tokenArgs)]
@@ -218,7 +218,7 @@ strictFactoriesSupportSwapLiquidityAndContext = script do
       requestedAt = now; lpHoldingCids
       baseAllocationArgs; quoteAllocationArgs; lpAllocationArgs = emptyArgs
   redemptionDisclosures <- settlementDisclosures candidate added.stateCid
-  removed <- submit (actAs f.parties.venueOperator <> discloseMany (adapterDisclosures <> redemptionDisclosures)) $
+  removed <- submit (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany (adapterDisclosures <> redemptionDisclosures)) $
     exerciseCmd delegationCid VenueDelegation_WithdrawLiquidity with
       configCid = pool.configCid; stateCid = added.stateCid
       requests = [WithdrawalSettlementRequest seederAccess (WithdrawalBatchRequest redemption tokenArgs)]
@@ -304,7 +304,7 @@ settlementRejectsAnotherTraderAllocation = script do
   Some stateBefore <- queryContractId f.parties.dvv f.pool.stateCid
   disclosures <- settlementDisclosures f f.pool.stateCid
   -- The issuer, amount, deadlines, and settlement match; the input belongs to Bob.
-  submitFailsWith eAllocationTermsMismatch (actAs f.parties.venueOperator <> discloseMany disclosures) $
+  submitFailsWith eAllocationTermsMismatch (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
     exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
       configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "wrong-authorizer"
       requests = [SettlementRequest with accessCid = first.accessCid; request = batchRequest substituted]

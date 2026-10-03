@@ -30,7 +30,7 @@ import { RequestBlocked, SettlementExcluded, SettlementRejected, type Settlement
 import { BPS, swapOutput, tokenAmount } from '../swaps/math.js';
 import type { Swap } from '../swaps/model.js';
 import type { Instrument } from '../tokens/model.js';
-import { cancelled } from './allocations.js';
+import { cancellationCompleted } from './allocations.js';
 import { poolState } from './contracts.js';
 import { definitelyRejected, LedgerRejected } from './http.js';
 import {
@@ -277,7 +277,7 @@ export function confirm(tx: Transaction, pending: Pending): Confirmation {
   };
 }
 
-/** Another transaction consumed the frozen pool state or withdrew one of the batch's allocations. */
+/** Another transaction consumed the frozen pool state or released one of the batch's allocations. */
 export function inputsConsumed(history: readonly Transaction[], pending: Pending): boolean {
   const stateId = pending.settlement.before?.stateId;
   return history.some((tx) =>
@@ -286,7 +286,7 @@ export function inputsConsumed(history: readonly Transaction[], pending: Pending
         (event.consuming && event.contractId === stateId && isExactly(event.templateId, PoolState)) ||
         pending.requests.some(
           (queued) =>
-            (queued.request.allocationCids.includes(event.contractId) && cancelled(event) !== undefined) ||
+            (queued.request.allocationCids.includes(event.contractId) && cancellationCompleted(event)) ||
             (queued.type === 'swap' ? isWithdrawal(event, queued.request) : isRecovery(event, queued.request)),
         ),
     ),
@@ -309,7 +309,7 @@ export class CantonSettlementLedger implements SettlementLedger {
       Ledger,
       'activeInterfaceContracts' | 'primaryParty' | 'storedCommands' | 'transactions'
     >,
-    private readonly pools: Pick<CantonPools, 'access' | 'read' | 'settlementDisclosures'>,
+    private readonly pools: Pick<CantonPools, 'access' | 'dvv' | 'read' | 'settlementDisclosures'>,
     private readonly commands: Pick<OperatorCommands, 'submit'>,
     private readonly registry: Pick<CantonTokenRegistry, 'inlineAllocation' | 'inlineSettlement'>,
     private readonly liquidity: LiquidityOperationsSource,
@@ -344,11 +344,7 @@ export class CantonSettlementLedger implements SettlementLedger {
     const pool = await this.pools.read(snapshot.poolId);
     requireLiquidityReady(pool);
     if (snapshotVersion(pool) !== snapshot.version) throw new Conflict('Pool changed during preflight', POOL_CHANGED);
-    const allocations = await this.ledger.activeInterfaceContracts(
-      pool.pool.venueOperator,
-      AllocationInterface,
-      pool.offset,
-    );
+    const allocations = await this.ledger.activeInterfaceContracts(pool.pool.dvv, AllocationInterface, pool.offset);
     const [first] = requests;
     if (!first) throw new InvalidRequest('Settlement has no requests');
     if (requests.some((queued) => queued.type !== first.type)) {
@@ -589,7 +585,9 @@ export class CantonSettlementLedger implements SettlementLedger {
    * deduplication offset, and a refusal of that replay leaves the outcome unknown.
    */
   async recover(pending: Pending): Promise<Confirmation | undefined> {
-    const history = await this.ledger.transactions(pending.beginOffset, await this.ledger.primaryParty());
+    const history = await this.ledger.transactions(pending.beginOffset, await this.ledger.primaryParty(), [
+      await this.pools.dvv(),
+    ]);
     const committed = history.find((tx) => tx.commandId === pending.commandId);
     if (committed) return confirm(committed, pending);
     if (inputsConsumed(history, pending)) {

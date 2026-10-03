@@ -413,16 +413,20 @@ export class Ledger {
     }
   }
 
-  async transactions(beginOffset: bigint, party: string): Promise<readonly Transaction[]> {
-    return (await this.history(beginOffset, party)).transactions;
+  async transactions(
+    beginOffset: bigint,
+    party: string,
+    readers: readonly string[] = [],
+  ): Promise<readonly Transaction[]> {
+    return (await this.history(beginOffset, party, readers)).transactions;
   }
 
-  async history(beginOffset: bigint, party: string): Promise<History> {
+  async history(beginOffset: bigint, party: string, readers: readonly string[] = []): Promise<History> {
     const end = await this.ledgerEnd();
     if (beginOffset < 0n || end < beginOffset) throw new Error('History begins outside the current ledger range');
     if (end === 0n) return { transactions: [], recordTime: undefined, endOffset: end };
     const synchronizer = await this.singleSynchronizer();
-    const updateFormat = { includeTransactions: transactionFormat([party]) };
+    const updateFormat = { includeTransactions: transactionFormat([party, ...readers]) };
     const transactions: Transaction[] = [];
     let recordTime: string | undefined;
     // A one-offset overlap permits an end checkpoint even when the ledger offset has not

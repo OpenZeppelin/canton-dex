@@ -1,5 +1,6 @@
 sdk-version: 3.5.7
 packages:
+  - api
   - .
   - faucet
   - faucet/tests

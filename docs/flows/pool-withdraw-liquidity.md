@@ -14,8 +14,8 @@ Returns a **`WithdrawalRequest` record** with the trader, pool, allocation IDs a
 
 | Choice | Controller | Action |
 | --- | --- | --- |
-| **`VenueDelegation_WithdrawLiquidity`** on `VenueDelegation` (nonconsuming) | `venueOperator`. | Rechecks each trader's access and KYC, then calls `Pool_WithdrawLiquidity` with `dvv`'s authorization. |
-| **`Pool_WithdrawLiquidity`** on `Pool` (nonconsuming) | `dvv` and `venueOperator`. | Settles an ordered batch of LP burns and base/quote payouts atomically, checking each request's signed limits and deadline. |
+| **`VenueDelegation_WithdrawLiquidity`** on `VenueDelegation` (nonconsuming) | `venueOperator`. | Calls `Pool_WithdrawLiquidity` with this delegation and each trader's access evidence. |
+| **`Pool_WithdrawLiquidity`** on `Pool` (nonconsuming) | `venueOperator`. | Verifies the active DVV-signed delegation for this pool and operator, rechecks each trader's access and KYC, then settles LP burns and base/quote payouts atomically against each request's signed limits and deadline. |
 
 The base and quote receipt allocations carry their minimum outputs in metadata and start without transfer legs. Settlement checks these limits and supplies both full payouts; the LP burn amount is fixed at request time.
 
@@ -23,14 +23,14 @@ Each payout is `LP amount × reserve / total LP supply`, rounded down to the ass
 
 Each withdrawal uses the updated reserves, supply and holding IDs from the previous withdrawal. Settlement consolidates the remaining reserves, creates one **`LiquidityReceipt`** per request with its `LiquidityWithdrawn` outcome, and replaces `PoolState` once. If any request fails, the whole batch rolls back.
 
-- **Receipt signatories:** `dvv` and `venueOperator`.
-- **Receipt observer:** `trader`.
+- **Receipt signatory:** `dvv`.
+- **Receipt observers:** `venueOperator` and `trader`.
 
 ## Early cancellation
 
 Before `settlementDeadline`, an identified access/KYC screening failure can return the locked LP early. The backend records a durable cancellation intent and marks the request `CANCELLING`, then submits **`VenueDelegation_CancelRequest`** as `venueOperator` using `dvv`'s existing authorization. It requires no new trader signature or current access/KYC, so revoked access does not prevent the return of funds.
 
-The choice checks that the three distinct allocations share the pool, settlement and authorizer, then completes **`Allocation_Cancel`** for all three atomically with `dvv` and `venueOperator` as actors. The LP tokens return to their original owner and the base and quote receipt authorizations close. No LP is burned, no receipt is created, and reserves and `PoolState` remain unchanged. Native metadata records only `SCREENING_FAILED`.
+The choice checks that the three distinct allocations share the pool, settlement and authorizer, then completes **`Allocation_Cancel`** for all three atomically with `dvv` as actor. The LP tokens return to their original owner and the base and quote receipt authorizations close. No LP is burned, no receipt is created, and reserves and `PoolState` remain unchanged. Native metadata records only `SCREENING_FAILED`.
 
 The backend confirms all three native cancellations before marking the request `CANCELLED`; an unknown cancellation result is recovered using the same stored command ID. If command preparation fails or the first cancellation submission is definitively rejected, it clears the intent and returns the request to `BLOCKED`, or `EXPIRED` after its deadline. A replay rejection alone does not prove that the original submission failed. An unresolved settlement must be recovered before deciding to cancel. Withdrawal minimum-output failures do not trigger this early-return path.
 

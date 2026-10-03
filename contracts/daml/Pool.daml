@@ -10,6 +10,7 @@ import Splice.Api.Token.HoldingV2 qualified as H
 import Splice.Api.Token.AllocationV2 qualified as A
 import DA.List (dedup)
 import Lib.Swap
+import Lib.PoolDelegation
 
 data SwapBatchResult = SwapBatchResult with
     stateCid : ContractId PoolState
@@ -31,8 +32,8 @@ template SwapReceipt
     amountOut : Decimal
     settledAt : Time
   where
-    signatory dvv, venueOperator
-    observer trader
+    signatory dvv
+    observer venueOperator, trader
 
 -- | Keeps the token pair and accounts, and settles swaps and liquidity.
 template Pool
@@ -55,19 +56,22 @@ template Pool
       && lpToken.instrument /= quoteToken.instrument
       && baseAccount.owner == Some dvv
       && quoteAccount.owner == Some dvv
-      && baseAccount.provider == Some venueOperator
-      && quoteAccount.provider == Some venueOperator
+      && baseAccount.provider == None
+      && quoteAccount.provider == None
       && baseAccount /= quoteAccount
 
     -- | Settle an ordered batch atomically and replace the state once with its final backing.
     nonconsuming choice Pool_Swap : SwapBatchResult
       with
+        delegationCid : ContractId PoolDelegation
+        accessCids : [ContractId ()]
         configCid : ContractId PoolConfig
         stateCid : ContractId PoolState
         requests : [BatchRequest Pool]
         batchId : Text
-      controller dvv, venueOperator
+      controller venueOperator
       do
+        validateSettlementAccess this self delegationCid accessCids (map (.request.trader) requests)
         (config, state) <- loadComponents this self configCid stateCid
         assertMsg ePoolNotFunded (state.lpTokenSupply > 0.0)
         validateBatch batchId requests
@@ -84,11 +88,14 @@ template Pool
     -- | Settle deposits atomically, mint LP tokens and replace the reserve state.
     nonconsuming choice Pool_AddLiquidity : AddLiquidityBatchResult
       with
+        delegationCid : ContractId PoolDelegation
+        accessCids : [ContractId ()]
         configCid : ContractId PoolConfig
         stateCid : ContractId PoolState
         requests : [DepositBatchRequest Pool]
-      controller dvv, venueOperator
+      controller venueOperator
       do
+        validateSettlementAccess this self delegationCid accessCids (map (.request.trader) requests)
         (config, state) <- loadComponents this self configCid stateCid
         validateDepositBatch requests
         validateBacking this state
@@ -100,11 +107,14 @@ template Pool
     -- | Settle withdrawals atomically, burn LP tokens and return the underlying assets.
     nonconsuming choice Pool_WithdrawLiquidity : WithdrawLiquidityBatchResult
       with
+        delegationCid : ContractId PoolDelegation
+        accessCids : [ContractId ()]
         configCid : ContractId PoolConfig
         stateCid : ContractId PoolState
         requests : [WithdrawalBatchRequest Pool]
-      controller dvv, venueOperator
+      controller venueOperator
       do
+        validateSettlementAccess this self delegationCid accessCids (map (.request.trader) requests)
         (_, state) <- loadComponents this self configCid stateCid
         validateWithdrawalBatch requests
         validateBacking this state
@@ -152,6 +162,17 @@ template PoolState
       && ((baseReserve == 0.0 && quoteReserve == 0.0 && lpTokenSupply == 0.0
           && null baseHoldingCids && null quoteHoldingCids)
         || (baseReserve > 0.0 && quoteReserve > 0.0 && lpTokenSupply >= minimumLiquidity))
+
+-- | Authenticate the active grant before checking access for every submitted trader.
+validateSettlementAccess : Pool -> ContractId Pool -> ContractId PoolDelegation -> [ContractId ()] -> [Party] -> Update ()
+validateSettlementAccess pool poolCid delegationCid accessCids traders = do
+  delegation <- fetch delegationCid
+  let authority = view delegation
+  assertMsg eDelegationAuthorityMismatch
+    (signatory delegation == [pool.dvv] && authority.dvv == pool.dvv
+      && authority.venueOperator == pool.venueOperator && authority.poolCid == coerceContractId poolCid)
+  assertMsg eAccessRequestMismatch (length accessCids == length traders)
+  validateAccess delegation (zip traders accessCids)
 
 -- | Cap the number of requests settled atomically in one pool transaction.
 maxSettlementBatchSize : Int
@@ -238,8 +259,8 @@ template LiquidityReceipt
     outcome : LiquidityOutcome
     settledAt : Time
   where
-    signatory dvv, venueOperator
-    observer trader
+    signatory dvv
+    observer venueOperator, trader
 
 data WithdrawLiquidityBatchResult = WithdrawLiquidityBatchResult with
     stateCid : ContractId PoolState

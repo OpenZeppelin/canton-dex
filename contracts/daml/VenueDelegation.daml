@@ -9,6 +9,7 @@ import Pool
 import PoolAccess
 import Lib.Liquidity
 import Lib.Swap
+import Lib.PoolDelegation
 import Lib.Tokens (cancelReasonKey, emptyArgs)
 import Splice.Api.Token.AllocationV2 qualified as A
 import Splice.Api.Token.MetadataV1 (Metadata(..))
@@ -60,7 +61,13 @@ template VenueDelegation
     observer venueOperator
     ensure dvv /= venueOperator
 
-    -- | Recheck access and KYC, then authorize the pool's atomic settlement choice.
+    interface instance PoolDelegation for VenueDelegation where
+      view = PoolDelegationView with dvv; venueOperator; poolCid = coerceContractId poolCid
+      validateAccess accesses =
+        forA_ accesses $ \(trader, accessCid) ->
+          validateRequestAccess this trader (coerceContractId accessCid)
+
+    -- | Forward the active delegation and access evidence to the pool.
     nonconsuming choice VenueDelegation_SettleBatch : SwapBatchResult
       with
         configCid : ContractId PoolConfig
@@ -69,10 +76,12 @@ template VenueDelegation
         batchId : Text
       controller venueOperator
       do
-        validateDelegatedRequests this requests
-        exercise poolCid Pool_Swap with configCid; stateCid; requests = map (.request) requests; batchId
+        exercise poolCid Pool_Swap with
+          configCid; stateCid; requests = map (.request) requests; batchId
+          delegationCid = toInterfaceContractId @PoolDelegation self
+          accessCids = map (coerceContractId . (.accessCid)) requests
 
-    -- | Recheck each trader's access and KYC, then settle their deposits through the pool.
+    -- | Forward deposits and their access evidence to the pool.
     nonconsuming choice VenueDelegation_AddLiquidity : AddLiquidityBatchResult
       with
         configCid : ContractId PoolConfig
@@ -80,12 +89,12 @@ template VenueDelegation
         requests : [DepositSettlementRequest]
       controller venueOperator
       do
-        validatePoolAuthority this
-        forA_ requests $ \item ->
-          validateRequestAccess this item.request.request.trader item.accessCid
-        exercise poolCid Pool_AddLiquidity with configCid; stateCid; requests = map (.request) requests
+        exercise poolCid Pool_AddLiquidity with
+          configCid; stateCid; requests = map (.request) requests
+          delegationCid = toInterfaceContractId @PoolDelegation self
+          accessCids = map (coerceContractId . (.accessCid)) requests
 
-    -- | Recheck each trader's access and KYC, then settle their withdrawals through the pool.
+    -- | Forward withdrawals and their access evidence to the pool.
     nonconsuming choice VenueDelegation_WithdrawLiquidity : WithdrawLiquidityBatchResult
       with
         configCid : ContractId PoolConfig
@@ -93,10 +102,10 @@ template VenueDelegation
         requests : [WithdrawalSettlementRequest]
       controller venueOperator
       do
-        validatePoolAuthority this
-        forA_ requests $ \item ->
-          validateRequestAccess this item.request.request.trader item.accessCid
-        exercise poolCid Pool_WithdrawLiquidity with configCid; stateCid; requests = map (.request) requests
+        exercise poolCid Pool_WithdrawLiquidity with
+          configCid; stateCid; requests = map (.request) requests
+          delegationCid = toInterfaceContractId @PoolDelegation self
+          accessCids = map (coerceContractId . (.accessCid)) requests
 
     -- | Release a rejected request atomically, including when its access or KYC was revoked.
     nonconsuming choice VenueDelegation_CancelRequest : [A.AllocationResult]
@@ -112,7 +121,8 @@ template VenueDelegation
           firstCid :: rest -> do
             first <- view <$> fetch firstCid
             assertMsg eCancellationRequestMismatch
-              (first.settlement.cid == Some (toAnyContractId poolCid))
+              (first.settlement.cid == Some (toAnyContractId poolCid)
+                && first.settlement.executors == [dvv])
             forA_ rest $ \cid -> do
               allocation <- view <$> fetch cid
               assertMsg eCancellationRequestMismatch
@@ -121,7 +131,7 @@ template VenueDelegation
         let extraArgs = emptyArgs with
               meta = Metadata with values = TextMap.singleton cancelReasonKey (cancellationReasonText reason)
         forA cids $ \cid -> do
-          result <- exercise cid A.Allocation_Cancel with actors = [dvv, venueOperator]; extraArgs
+          result <- exercise cid A.Allocation_Cancel with actors = [dvv]; extraArgs
           assertMsg eTokenCancellationIncomplete (result.output == A.AllocationResult_Cancelled)
           pure result
 
@@ -140,13 +150,6 @@ cancellationReasonText reason = case reason of
   ScreeningFailed -> "SCREENING_FAILED"
   SlippageExceeded -> "SLIPPAGE_EXCEEDED"
 
--- | Match the pool authority and every trader's active access before delegation.
-validateDelegatedRequests : VenueDelegation -> [SettlementRequest] -> Update ()
-validateDelegatedRequests delegation requests = do
-  validatePoolAuthority delegation
-  forA_ requests $ \item ->
-    validateRequestAccess delegation item.request.request.trader item.accessCid
-
 -- | Require active access and KYC for this trader, delegated pool and operator before settlement.
 validateRequestAccess : VenueDelegation -> Party -> ContractId PoolAccess -> Update ()
 validateRequestAccess delegation trader accessCid = do
@@ -155,9 +158,3 @@ validateRequestAccess delegation trader accessCid = do
     (access.trader == trader && access.poolCid == delegation.poolCid
       && access.venueOperator == delegation.venueOperator)
   validateAttestation access
-
--- | Check that the delegation names the pool's actual dvv and operator before using their authority.
-validatePoolAuthority : VenueDelegation -> Update ()
-validatePoolAuthority delegation = do
-  pool <- fetch delegation.poolCid
-  assertMsg eDelegationAuthorityMismatch (pool.dvv == delegation.dvv && pool.venueOperator == delegation.venueOperator)

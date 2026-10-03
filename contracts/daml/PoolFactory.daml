@@ -74,8 +74,8 @@ template PoolFactory
         poolCid <- create Pool with
           dvv; venueOperator
           baseToken = settings.baseToken; quoteToken = settings.quoteToken; lpToken
-          baseAccount = Account with owner = Some dvv; provider = Some venueOperator; id = "base:" <> settings.poolId
-          quoteAccount = Account with owner = Some dvv; provider = Some venueOperator; id = "quote:" <> settings.poolId
+          baseAccount = Account with owner = Some dvv; provider = None; id = "base:" <> settings.poolId
+          quoteAccount = Account with owner = Some dvv; provider = None; id = "quote:" <> settings.poolId
         configCid <- create PoolConfig with
           poolCid
           dvv

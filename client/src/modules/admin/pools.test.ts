@@ -115,7 +115,7 @@ describe('the pools an operator sees', () => {
     expect(calls[0]?.url).toBe(`${BASE}/v1/admin/pools`);
     expect(pools[0]?.configId).toBe('00config0001');
     expect(pools[0]?.stateId).toBe('00state0001');
-    expect(pools[0]?.settings.baseAccount.provider).toBe('venue-operator::1220beef');
+    expect(pools[0]?.settings.baseAccount.provider).toBeNull();
   });
 
   it('reads one pool from the route any caller may use', async () => {

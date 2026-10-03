@@ -1,4 +1,4 @@
--- | Match the exact contract error instead of accepting an unrelated rejection.
+-- | Match contract and authorization errors instead of accepting an unrelated rejection.
 module Test.Assertions where
 
 import DA.Assert ((===))
@@ -12,3 +12,10 @@ submitFailsWith expected options commands = do
   case failure of
     FailureStatusError status -> status.message === expected
     _ -> abort (eExpectedContractError <> show failure)
+
+submitFailsAuthorization : HasCallStack => SubmitOptions -> Commands a -> Script ()
+submitFailsAuthorization options commands = do
+  failure <- submitWithError options commands
+  case failure of
+    AuthorizationError {} -> pure ()
+    _ -> abort ("Expected an authorization failure, received: " <> show failure)

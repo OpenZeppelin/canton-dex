@@ -85,8 +85,8 @@ describe.runIf(scenario('environment'))('environment', () => {
       expect(value.lpToken.instrument.admin).toBe(authority);
       expect(value.baseAccount.owner).toBe(authority);
       expect(value.quoteAccount.owner).toBe(authority);
-      expect(value.baseAccount.provider).toBe(operator);
-      expect(value.quoteAccount.provider).toBe(operator);
+      expect(value.baseAccount.provider).toBeNull();
+      expect(value.quoteAccount.provider).toBeNull();
       expect(value.baseAccount.id.trim()).not.toBe('');
       expect(value.baseAccount.id).not.toBe(value.quoteAccount.id);
       expect(value.baseToken.instrument.admin).toBe(issuer);

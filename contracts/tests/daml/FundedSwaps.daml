@@ -27,6 +27,7 @@ import Splice.Api.Token.MetadataV1 (Metadata)
 import Splice.Api.Token.HoldingV2 qualified as H
 import Splice.TokenStandard.Utils (accountParties, basicAccount)
 import Lib.Swap
+import Lib.PoolDelegation
 import VenueDelegation
 
 data FundedFixture = FundedFixture with
@@ -141,7 +142,7 @@ depositItem accessCid request = DepositSettlementRequest with
 settleDepositBatch : FundedFixture -> ContractId PoolState -> [DepositSettlementRequest] -> Script AddLiquidityBatchResult
 settleDepositBatch f stateCid requests = do
   disclosures <- settlementDisclosures f stateCid
-  submit (actAs f.parties.venueOperator <> discloseMany disclosures) $
+  submit (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
     exerciseCmd f.delegationCid VenueDelegation_AddLiquidity with
       configCid = f.pool.configCid; stateCid; requests
 
@@ -152,7 +153,7 @@ withdrawalItem accessCid request = WithdrawalSettlementRequest with
 settleWithdrawalBatch : FundedFixture -> ContractId PoolState -> [WithdrawalSettlementRequest] -> Script WithdrawLiquidityBatchResult
 settleWithdrawalBatch f stateCid requests = do
   disclosures <- settlementDisclosures f stateCid
-  submit (actAs f.parties.venueOperator <> discloseMany disclosures) $
+  submit (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
     exerciseCmd f.delegationCid VenueDelegation_WithdrawLiquidity with
       configCid = f.pool.configCid; stateCid; requests
 
@@ -172,7 +173,7 @@ rulesDisclosures f = do
   Some lp <- queryDisclosure @TokenRules f.parties.dvv f.lpRulesCid
   pure [base, quote, lp, pool]
 
--- Bootstrap owns these blobs; settlement never receives DVV actAs or readAs rights.
+-- Disclose token rules and reserve holdings; operator submissions use DVV readAs, never DVV actAs.
 settlementDisclosures : FundedFixture -> ContractId PoolState -> Script [Disclosure]
 settlementDisclosures f stateCid = do
   rules <- rulesDisclosures f
@@ -211,7 +212,7 @@ prepare f trader requestId direction amountIn minOut = do
 settle : FundedFixture -> ContractId PoolState -> Text -> [PreparedRequest] -> Script SwapBatchResult
 settle f stateCid batchId prepared = do
   disclosures <- settlementDisclosures f stateCid
-  submit (actAs f.parties.venueOperator <> discloseMany disclosures) $
+  submit (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
       exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
         configCid = f.pool.configCid; stateCid; batchId; requests = map settlementRequest prepared
 
@@ -308,17 +309,53 @@ operatorRequiresDvvDelegation = script do
   f <- setup ()
   trader <- allocateParty "DelegatedTrader"
   request <- prepare f trader "delegation-required" BaseToQuote 1000.0 500.0
+  Some allocation <- queryInterfaceContractId @A.Allocation trader request.request.inputAllocation
+  allocation.settlement.executors === [f.parties.dvv]
   Some state <- queryContractId f.parties.dvv f.pool.stateCid
   disclosures <- settlementDisclosures f f.pool.stateCid
-  -- Valid inputs and visibility do not replace the DVV settlement authority.
-  submitMustFail (actAs f.parties.venueOperator <> discloseMany disclosures) $
-    exerciseCmd f.pool.poolCid Pool_Swap with
-      configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "no-delegation"
-      requests = [batchRequest request.request]
+  let args = Pool_Swap with
+        configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "delegation-required"
+        requests = [batchRequest request.request]
+        delegationCid = toInterfaceContractId @PoolDelegation f.delegationCid
+        accessCids = [coerceContractId request.accessCid]
+      operator = actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures
+  -- A valid grant does not make DVV a controller of the pool's settlement choice.
+  submitFailsAuthorization (actAs f.parties.dvv <> readAs f.parties.venueOperator <> discloseMany disclosures) $
+    exerciseCmd f.pool.poolCid args
+  -- Direct operator calls still require a matching grant and access for every request.
+  foreignGrant <- submit trader $ createCmd VenueDelegation with
+    dvv = trader; venueOperator = f.parties.venueOperator; poolCid = f.pool.poolCid
+  submitFailsWith eDelegationAuthorityMismatch operator $
+    exerciseCmd f.pool.poolCid (args with delegationCid = toInterfaceContractId @PoolDelegation foreignGrant)
+  submitFailsWith eAccessRequestMismatch operator $
+    exerciseCmd f.pool.poolCid (args with accessCids = [])
   queryContractId f.parties.dvv f.pool.stateCid >>= (=== Some state)
-  -- Retry through the dvv delegation and receive the expected output.
   result <- settle f f.pool.stateCid "delegated" [request]
   result.amountsOut === [500.0]
+  -- The same checks allow direct operator settlement with an active grant.
+  next <- prepare f trader "direct-operator" BaseToQuote 10.0 0.0
+  nextDisclosures <- settlementDisclosures f result.stateCid
+  let nextArgs = args with
+        stateCid = result.stateCid; batchId = "direct-operator"
+        requests = [batchRequest next.request]; accessCids = [coerceContractId next.accessCid]
+  direct <- submit (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany nextDisclosures) $
+    exerciseCmd f.pool.poolCid nextArgs
+  let [receiptCid] = direct.receiptCids
+  Some receipt <- queryContractId f.parties.venueOperator receiptCid
+  signatory receipt === [f.parties.dvv]
+  -- Revoking the grant blocks both the wrapper and direct Pool entry points.
+  pending <- prepare f trader "revoked-grant" BaseToQuote 10.0 0.0
+  submit f.parties.dvv $ exerciseCmd f.delegationCid VenueDelegation_Revoke
+  revokedDisclosures <- settlementDisclosures f direct.stateCid
+  let revokedOperator = actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany revokedDisclosures
+  submitMustFail revokedOperator $
+    exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
+      configCid = f.pool.configCid; stateCid = direct.stateCid; batchId = "revoked"
+      requests = [settlementRequest pending]
+  submitMustFail revokedOperator $ exerciseCmd f.pool.poolCid (args with
+    stateCid = direct.stateCid; requests = [batchRequest pending.request]
+    accessCids = [coerceContractId pending.accessCid])
+  assertPending pending
 
 duplicateAllocationLeavesBackingUnchanged : Script ()
 duplicateAllocationLeavesBackingUnchanged = script do
@@ -331,7 +368,7 @@ duplicateAllocationLeavesBackingUnchanged = script do
   beforeState <- queryContractId f.parties.dvv f.pool.stateCid
   disclosures <- settlementDisclosures f f.pool.stateCid
   -- Reject duplicate allocations and check the transaction leaves no changes.
-  submitFailsWith eDuplicateAllocation (actAs f.parties.venueOperator <> discloseMany disclosures) $
+  submitFailsWith eDuplicateAllocation (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
     exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
       configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "duplicate"
       requests = map settlementRequest [request, request]
@@ -356,7 +393,7 @@ secondSlippageRollsBack = script do
   beforeState <- queryContractId f.parties.dvv f.pool.stateCid
   disclosures <- settlementDisclosures f f.pool.stateCid
   -- Reject the second swap and roll back the whole batch.
-  submitFailsWith eSwapBelowMinimumOutput (actAs f.parties.venueOperator <> discloseMany disclosures) $
+  submitFailsWith eSwapBelowMinimumOutput (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
       exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
         configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "atomic-failure"
         requests = map settlementRequest [first, second]
@@ -418,7 +455,7 @@ expiredRequestCannotSettle = script do
   setTime (addRelTime request.request.terms.settlementDeadline (seconds 1))
   disclosures <- settlementDisclosures f f.pool.stateCid
   -- Reject settlement, keep the allocations pending and allow the trader to recover.
-  submitMustFail (actAs f.parties.venueOperator <> discloseMany disclosures) $
+  submitMustFail (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
     exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
       configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "expired"
       requests = [settlementRequest request]
@@ -442,7 +479,7 @@ unfundedPoolsCannotSettleRequests = script do
   before.baseReserve === 0.0
   disclosures <- rulesDisclosures candidate
   -- Reject settlement without consuming the request or changing the empty pool.
-  submitFailsWith ePoolNotFunded (actAs f.parties.venueOperator <> discloseMany disclosures) $
+  submitFailsWith ePoolNotFunded (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
     exerciseCmd candidate.delegationCid VenueDelegation_SettleBatch with
       configCid = pool.configCid; stateCid = pool.stateCid
       requests = [settlementRequest request]; batchId = "unfunded"

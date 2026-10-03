@@ -60,7 +60,7 @@ Uncertain submissions are reconciled from ledger evidence without resubmitting.
 | --- | --- | --- | --- |
 | `GET /v1/admin/settlement-requests` | `OPERATOR` | Require `poolId`; default `status=READY` lists non-deferred ready requests. `status=active` includes other queue states and deferred requests. | - |
 | `GET /v1/admin/settlements` | `OPERATOR` | List the latest 100 settlement attempts and results, optionally filtered by `poolId`. | - |
-| `POST /v1/admin/pools/{poolId}/settlements` | `OPERATOR` | Dispatch the previewed batch or individual request; without a selection, choose an eligible FIFO batch. Record outcomes. | Atomically settle transfers and LP minting or burning through `dvv` delegation; update reserves and LP supply and enforce limits and deadlines. |
+| `POST /v1/admin/pools/{poolId}/settlements` | `OPERATOR` | Dispatch the previewed batch or individual request; without a selection, choose an eligible FIFO batch. Record outcomes. | Operator-controlled pool choices verify an active `dvv` delegation and current access and KYC, then atomically settle transfers and LP minting or burning; update reserves and LP supply and enforce limits and deadlines. |
 | `GET /v1/admin/pools/{poolId}/settlement-policy/{type}` | `OPERATOR` | Read one queue's automatic mode, batch size and policy version (`swap`, `deposit`, `withdraw`). | - |
 | `PUT /v1/admin/pools/{poolId}/settlement-policy/{type}` | `OPERATOR` | Save `automaticEnabled` and `batchSize` using `expectedVersion`. Other queue policies remain unchanged. | - |
 | `GET /v1/admin/settlements/{settlementId}` | `OPERATOR` | Return settlement status, request references, fills, and any batch error. | - |

@@ -85,7 +85,7 @@ withdrawalRejectsOtherOwnerWithDisclosure = script do
   setTime (addRelTime request.terms.settlementDeadline (seconds 1))
   disclosures <- rulesDisclosures f
   -- Visibility is explicit: this rejection must enforce the trader boundary.
-  submitFailsWith eWithdrawalAccountMismatch (actAs stranger <> discloseMany (allocationDisclosure :: holdingDisclosures <> disclosures)) $
+  submitFailsAuthorization (actAs stranger <> discloseMany (allocationDisclosure :: holdingDisclosures <> disclosures)) $
     exerciseCmd strangerAccess PoolAccess_RecoverAllocations with
       withdrawals = [withdrawal request.inputAllocation]
   queryInterfaceContractId @A.Allocation owner request.inputAllocation >>= (=== Some inputView)

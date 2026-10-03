@@ -151,8 +151,9 @@ Example:
   - **Backend:** Selects an eligible queue in turn, preserves its arrival order for batches,
     and submits one settlement per pool at a time. A blocked family does not
     stop the others. Automatic mode, batch size and policy version are independent per queue.
-  - **DAML:** Atomically settles through `dvv` delegation, updating reserves and
-    LP supply while enforcing signed limits and deadlines.
+  - **DAML:** Only the operator settles swaps and liquidity. The pool checks an active
+    `dvv` delegation and current access and KYC, then atomically updates reserves
+    and LP supply while enforcing signed limits and deadlines.
 
 - **Review a batch before dispatch.** Can inspect projected reserves, payouts and signed limits,
   identify the first blocking request, and defer it while the remaining requests proceed.

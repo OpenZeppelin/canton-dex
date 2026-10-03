@@ -16,10 +16,10 @@ export interface InstrumentId {
   id: string;
 }
 
-/** An account the pool holds an instrument in: the dvv owns it, the venue operator provides it. */
+/** A pool reserve account owned by the dvv, without a provider. */
 export interface PoolAccount {
   owner: string;
-  provider: string;
+  provider: string | null;
   id: string;
 }
 

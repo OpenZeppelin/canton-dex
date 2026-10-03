@@ -72,9 +72,9 @@ function released(pending: PendingCancellation): Transaction {
         interfaceId: byPackageId(AllocationInterface),
         choice: 'Allocation_Cancel',
         consuming: false,
-        actingParties: ['dvv', 'operator'],
+        actingParties: ['dvv'],
         choiceArgument: {
-          actors: ['dvv', 'operator'],
+          actors: ['dvv'],
           extraArgs: { context: {}, meta: { values: { [CANCEL_REASON_KEY]: pending.intent.reason } } },
         },
         exerciseResult: { output: { tag: 'AllocationResult_Cancelled', value: {} }, meta: { values: {} } },

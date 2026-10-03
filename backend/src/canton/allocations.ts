@@ -119,8 +119,8 @@ export function withdrawn(event: ExercisedEvent): boolean {
   return output.tag === WITHDRAWN_OUTPUT;
 }
 
-/** A completed executor cancellation, with the venue's only coarse metadata key. */
-export function cancelled(event: ExercisedEvent, executors?: readonly string[]): CancellationReason | undefined {
+/** A completed native cancellation, regardless of its issuer or venue reason. */
+export function cancellationCompleted(event: ExercisedEvent): boolean {
   if (
     event.interfaceId !== byPackageId(AllocationInterface) ||
     event.consuming ||
@@ -128,17 +128,22 @@ export function cancelled(event: ExercisedEvent, executors?: readonly string[]):
     event.exerciseResult === undefined ||
     event.exerciseResult === null
   )
-    return undefined;
+    return false;
   const output = record(record(event.exerciseResult, 'AllocationResult').output, 'AllocationResult.output');
-  if (output.tag !== CANCELLED_OUTPUT) return undefined;
+  return output.tag === CANCELLED_OUTPUT;
+}
+
+/** A completed executor cancellation, with the venue's only coarse metadata key. */
+export function cancelled(event: ExercisedEvent, executors: readonly string[]): CancellationReason | undefined {
+  if (!cancellationCompleted(event)) return undefined;
   const args = record(event.choiceArgument, CANCEL_CHOICE);
   const actors = strings(args.actors, 'cancellation actors');
   if (
-    actors.length !== 2 ||
-    new Set(actors).size !== 2 ||
-    event.actingParties.length !== 2 ||
-    !actors.every((party) => event.actingParties.includes(party)) ||
-    (executors !== undefined && (executors.length !== 2 || !executors.every((party) => actors.includes(party))))
+    actors.length !== 1 ||
+    event.actingParties.length !== 1 ||
+    actors[0] !== event.actingParties[0] ||
+    executors.length !== 1 ||
+    executors[0] !== actors[0]
   )
     return undefined;
   const meta = metadata(record(args.extraArgs, 'cancellation extraArgs').meta, 'cancellation metadata');
@@ -150,7 +155,7 @@ export function cancelled(event: ExercisedEvent, executors?: readonly string[]):
 export function cancelledAllocations(
   tx: Transaction,
   ids: readonly string[],
-  executors?: readonly string[],
+  executors: readonly string[],
 ): CancellationReason | undefined {
   if ((ids.length !== 2 && ids.length !== 3) || new Set(ids).size !== ids.length) return undefined;
   const events = exercisedEvents(tx);

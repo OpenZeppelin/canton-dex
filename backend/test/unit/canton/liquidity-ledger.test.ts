@@ -42,8 +42,8 @@ const POOL: PoolContract = {
   baseToken: token('issuer', 'BASE'),
   quoteToken: token('issuer', 'QUOTE'),
   lpToken: token('dvv', 'LP'),
-  baseAccount: { owner: 'dvv', provider: 'operator', id: 'base' },
-  quoteAccount: { owner: 'dvv', provider: 'operator', id: 'quote' },
+  baseAccount: { owner: 'dvv', provider: null, id: 'base' },
+  quoteAccount: { owner: 'dvv', provider: null, id: 'quote' },
 };
 
 function decimal(value: string): string {
@@ -156,7 +156,7 @@ function allocation(liquidity: Request, index: number, spec: Specification): Cre
   const view = {
     originalAllocationCid: null,
     settlement: {
-      executors: ['dvv', 'operator'],
+      executors: ['dvv'],
       id: liquiditySettlementId(liquidity),
       cid: 'pool',
       meta: { values: {} },
@@ -233,8 +233,10 @@ function poolBatch(
     templateId: byPackageId(Pool),
     choice: kind === 'DEPOSIT' ? 'Pool_AddLiquidity' : 'Pool_WithdrawLiquidity',
     consuming: false,
-    actingParties: ['dvv', 'operator'],
+    actingParties: ['operator'],
     choiceArgument: {
+      delegationCid: 'delegation',
+      accessCids: entries.map(() => 'access'),
       configCid: 'config',
       stateCid: 'before-state',
       requests: entries.map((entry) => entry.request),

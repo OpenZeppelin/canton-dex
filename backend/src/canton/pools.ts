@@ -234,6 +234,10 @@ export class CantonPools {
     private readonly registry: CantonTokenRegistry,
   ) {}
 
+  dvv(): Promise<string> {
+    return this.catalog.dvv();
+  }
+
   /** The pool, its one current config and state, its delegation and its health, all at one offset. */
   async read(poolId: string, offset?: bigint): Promise<PoolSnapshot> {
     const at = offset ?? (await this.ledger.ledgerEnd());

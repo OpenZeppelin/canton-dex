@@ -79,10 +79,10 @@ settlementId terms =
   "swap:" <> terms.requestId <> ":" <> show terms.direction <> ":" <> amountText terms.amountIn
     <> ":" <> amountText terms.minOut <> ":" <> deadlineText terms.settlementDeadline
 
--- | Bind both allocations to this pool, complete swap terms and executor pair.
+-- | Bind both allocations to this pool, complete swap terms and DVV executor.
 swapSettlement : SwapRoute pool -> SwapTerms -> A.SettlementInfo
 swapSettlement route terms = A.SettlementInfo with
-  executors = [route.dvv, route.venueOperator]
+  executors = [route.dvv]
   id = settlementId terms; cid = Some (toAnyContractId route.poolCid); meta = emptyMetadata
 
 -- | Fix the trader's exact input amount and the pool account that receives it.
@@ -154,4 +154,4 @@ validateReserveDeltas terms amountOut (reserveIn, reserveOut) (inputTotal, outpu
 -- | Reject a trader whose party is the pool authority or venue operator.
 requireTraderDistinct : SwapRoute pool -> Party -> Update ()
 requireTraderDistinct route trader =
-  assertMsg eTraderIsPoolExecutor (trader /= route.dvv && trader /= route.venueOperator)
+  assertMsg eTraderIsPoolParty (trader /= route.dvv && trader /= route.venueOperator)

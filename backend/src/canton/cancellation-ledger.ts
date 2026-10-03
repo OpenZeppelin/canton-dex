@@ -26,7 +26,7 @@ export class CantonCancellationLedger implements CancellationLedger {
 
   private async confirmation(tx: Transaction, pending: PendingCancellation): Promise<CancellationConfirmation> {
     const ids = pending.request.request.allocationCids;
-    const executors = [await this.venue.dvv(), await this.ledger.primaryParty()];
+    const executors = [await this.venue.dvv()];
     if (cancelledAllocations(tx, ids, executors) !== pending.intent.reason) {
       throw new Error('Cancellation lacks complete matching allocation release evidence');
     }

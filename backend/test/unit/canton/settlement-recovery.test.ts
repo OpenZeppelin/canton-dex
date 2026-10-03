@@ -148,7 +148,7 @@ function settlementLedger(commands: OperatorCommands): CantonSettlementLedger {
       },
       transactions: unavailable,
     },
-    { access: unavailable, read: unavailable, settlementDisclosures: unavailable },
+    { access: unavailable, dvv: unavailable, read: unavailable, settlementDisclosures: unavailable },
     commands,
     { inlineAllocation: unavailable, inlineSettlement: unavailable },
     { operations: unavailable },
@@ -211,6 +211,14 @@ describe('settlement recovery', () => {
       const trader = allocation.startsWith('first') ? 'first-trader' : 'second-trader';
       expect(inputsConsumed([transaction(withdrawal(allocation, trader))], pending()), allocation).toBe(true);
     }
+  });
+
+  it('native issuer cancellation also proves a required allocation was released', () => {
+    const event = withdrawal('first-input', 'issuer', {
+      choice: 'Allocation_Cancel',
+      exerciseResult: { output: { tag: 'AllocationResult_Cancelled', value: {} } },
+    });
+    expect(inputsConsumed([transaction(event)], pending())).toBe(true);
   });
 
   it('allocation evidence must match its own trader, interface, choice and result', () => {

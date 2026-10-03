@@ -132,7 +132,7 @@ export async function allocations(
     expect(allocation.numIterations).toBe(0n);
     expect(allocation.settlementId).toBe(settlementId);
     expect(allocation.settlementCid).toBe(poolId);
-    expect(allocation.executors).toEqual([value.dvv, value.venueOperator]);
+    expect(allocation.executors).toEqual([value.dvv]);
     expect(allocation.executors).not.toContain(party);
     const funding = spec.nextIterationFunding;
     if (funding === null) throw new Error('The allocation has no next iteration funding');
@@ -189,6 +189,7 @@ export async function atomicBatch(ledger: Ledger, beginOffset: bigint, batch: un
   expect(packageOf(consumedStates[0]?.templateId ?? '')).toBe(DEX_PACKAGE_ID);
   const poolSwaps = exercised.filter((event) => event.choice === 'Pool_Swap');
   expect(poolSwaps).toHaveLength(1);
+  expect(poolSwaps[0]?.actingParties).toEqual([await ledger.primaryParty()]);
   expect(poolSwaps[0]?.consuming).toBe(false);
   expect(poolSwaps[0]?.contractId).toBe(text(batch, 'poolId'));
 }

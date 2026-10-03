@@ -232,9 +232,8 @@ export function validateAllocation(event: CreatedEvent, request: Request, pool: 
     : funding !== null &&
       (deposit && index < 2 ? funding.size === 1 && funding.get(token.instrument.id) === amount : funding.size === 0);
   if (
-    view.executors.length !== 2 ||
+    view.executors.length !== 1 ||
     view.executors[0] !== pool.dvv ||
-    view.executors[1] !== pool.venueOperator ||
     view.settlementId !== liquiditySettlementId(request) ||
     view.settlementCid !== terms.poolId ||
     view.numIterations !== 0n ||
@@ -288,11 +287,15 @@ export function isRecovery(event: ExercisedEvent, request: Request): boolean {
 }
 
 /** The transaction in which the last of the three allocations was withdrawn. */
-function recoveryConfirmation(history: readonly Transaction[], request: Request): Confirmation | undefined {
+function recoveryConfirmation(
+  history: readonly Transaction[],
+  request: Request,
+  dvv: string,
+): Confirmation | undefined {
   if (request.allocationCids.length !== 3 || new Set(request.allocationCids).size !== 3) return undefined;
   const released = new Set<string>();
   for (const tx of history) {
-    const cancellationReason = cancelledAllocations(tx, request.allocationCids);
+    const cancellationReason = cancelledAllocations(tx, request.allocationCids, [dvv]);
     if (cancellationReason !== undefined) {
       return { ...confirmed(tx, 'CANCELLED', request.allocationCids, null), cancellationReason };
     }
@@ -526,7 +529,7 @@ export interface PoolList {
 
 /**
  * LP deposits and withdrawals over the trader's pool access: each request locks three allocations
- * in one signed transaction. Recovery and settlement observation read the operator's complete
+ * in one signed transaction. Recovery and settlement observation read the operator's and DVV's complete
  * history; absence is never proof of rejection.
  */
 export class CantonLiquidityLedger implements LiquidityLedger {
@@ -765,22 +768,25 @@ export class CantonLiquidityLedger implements LiquidityLedger {
       }
       throw error;
     }
+    const dvv = await this.pools.dvv();
     const found =
       pending.action === 'SUBMIT'
         ? await this.confirmation(tx, pending.request)
         : recoveryConfirmation(
-            await this.ledger.transactions(pending.beginOffset, await this.ledger.primaryParty()),
+            await this.ledger.transactions(pending.beginOffset, await this.ledger.primaryParty(), [dvv]),
             pending.request,
+            dvv,
           );
     if (!found) throw new Error('Submitted transaction lacks expected liquidity evidence');
     return found;
   }
 
   async recover(pending: Pending): Promise<Confirmation | undefined> {
-    const history = await this.ledger.history(pending.beginOffset, await this.ledger.primaryParty());
+    const dvv = await this.pools.dvv();
+    const history = await this.ledger.history(pending.beginOffset, await this.ledger.primaryParty(), [dvv]);
     let found: Confirmation | undefined;
     if (pending.action === 'RECOVER') {
-      found = recoveryConfirmation(history.transactions, pending.request);
+      found = recoveryConfirmation(history.transactions, pending.request, dvv);
     } else {
       for (const tx of history.transactions) {
         found = await this.confirmation(tx, pending.request);
@@ -795,12 +801,13 @@ export class CantonLiquidityLedger implements LiquidityLedger {
   }
 
   async observe(pending: Pending): Promise<Confirmation | undefined> {
-    const history = await this.ledger.transactions(pending.beginOffset, await this.ledger.primaryParty());
+    const dvv = await this.pools.dvv();
+    const history = await this.ledger.transactions(pending.beginOffset, await this.ledger.primaryParty(), [dvv]);
     for (const tx of history) {
       const result = settlementResult(tx, pending.request);
       if (result) return confirmed(tx, 'SETTLED', pending.request.allocationCids, result);
     }
-    return recoveryConfirmation(history, pending.request);
+    return recoveryConfirmation(history, pending.request, dvv);
   }
 
   async prepareRecovery(
@@ -818,13 +825,13 @@ export class CantonLiquidityLedger implements LiquidityLedger {
     const offset = await this.ledger.ledgerEnd();
     const poolEvent = await this.pools.poolEvent(request.terms.poolId, offset);
     const access = await this.pools.access(party, poolEvent, offset);
-    const remaining = (
-      await this.ledger.activeInterfaceContracts(await this.ledger.primaryParty(), AllocationInterface, offset)
-    ).filter((event) => request.allocationCids.includes(event.contractId));
+    const pool = decodePool(poolEvent.createArgument);
+    const remaining = (await this.ledger.activeInterfaceContracts(pool.dvv, AllocationInterface, offset)).filter(
+      (event) => request.allocationCids.includes(event.contractId),
+    );
     if (remaining.length === 0) {
       throw new Conflict('No active allocations remain; refresh the request', 'RECOVERY_NOT_AVAILABLE');
     }
-    const pool = decodePool(poolEvent.createArgument);
     const withdrawals: Record<string, unknown>[] = [];
     const tokenDisclosures: DisclosedContract[] = [];
     const effects: RecoveryEffect[] = [];

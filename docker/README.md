@@ -12,7 +12,9 @@ for local development, and fixes the project name to `canton-dex`.
 - `frontend/Dockerfile`: development tools; Compose mounts `frontend/` and
   `client/`. Each start installs their dependencies, and Vite reads both sources.
 - `contracts/Dockerfile`: Daml tools; Compose mounts `contracts/` and runs its
-  current build helper, compiling a temporary copy into the DAR volume.
+  current build helper, compiling a temporary copy into the DAR volume. The
+  multi-package build compiles the shared delegation interface in `contracts/api/`
+  before the DEX implementation; the DEX DAR includes that dependency.
 - `client/`: library used by the frontend; no separate image.
 
 ## Apply changes

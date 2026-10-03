@@ -36,8 +36,8 @@ const PROPOSAL_TERMS: PoolProposalTerms = {
 /** What the dvv configured on acceptance: an empty pool at its initial ratio. */
 const TERMS: PoolTerms = {
   ...PROPOSAL_TERMS,
-  baseAccount: { owner: 'dvv::1220dvv', provider: 'venue-operator::1220beef', id: 'usdc-eurc-base' },
-  quoteAccount: { owner: 'dvv::1220dvv', provider: 'venue-operator::1220beef', id: 'usdc-eurc-quote' },
+  baseAccount: { owner: 'dvv::1220dvv', provider: null, id: 'usdc-eurc-base' },
+  quoteAccount: { owner: 'dvv::1220dvv', provider: null, id: 'usdc-eurc-quote' },
   lpTokenInstrumentId: { admin: 'dvv::1220dvv', id: 'LP-USDC-EURC' },
   baseReserve: '0.0000000000',
   quoteReserve: '0.0000000000',

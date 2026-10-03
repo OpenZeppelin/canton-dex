@@ -12,6 +12,7 @@ import Fixtures
 import FundedSwaps
 import Lib.Liquidity
 import Lib.Math
+import Lib.PoolDelegation
 import Lib.Swap
 import Lib.Tokens (emptyArgs, minimumMetadata, minLpOutKey, minBaseOutKey, minQuoteOutKey)
 import OpenZeppelin.TokenCIP112V1.Holding (TokenHolding(..))
@@ -115,7 +116,7 @@ depositBatchesSettleSequentiallyAndAtomically = script do
       secondItem = depositItem bobAccess second
       args = VenueDelegation_AddLiquidity with
         configCid = f.pool.configCid; stateCid = f.pool.stateCid; requests = [firstItem, secondItem]
-      options = actAs f.parties.venueOperator <> discloseMany disclosures
+      options = actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures
   before <- queryContractId f.parties.dvv f.pool.stateCid
   receiptsBefore <- query @LiquidityReceipt f.parties.venueOperator
   -- Reject invalid batches, access mismatches and an unmet minimum output.
@@ -173,7 +174,7 @@ withdrawalBatchesSettleSequentiallyAndAtomically = script do
       secondItem = withdrawalItem bobAccess second
       args = VenueDelegation_WithdrawLiquidity with
         configCid = f.pool.configCid; stateCid = added.stateCid; requests = [firstItem, secondItem]
-      options = actAs f.parties.venueOperator <> discloseMany disclosures
+      options = actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures
   before <- queryContractId f.parties.dvv added.stateCid
   receiptsBefore <- query @LiquidityReceipt f.parties.venueOperator
   -- Reject invalid batches, access mismatches and an unmet withdrawal minimum.
@@ -235,24 +236,56 @@ settlementChecksSignedTermsAndAuthorization = script do
   alice <- allocateParty "LiquiditySigner"
   (accessCid, request) <- prepareDeposit f alice "signed-deposit" InitializeOnly 100.0 400.0
   disclosures <- settlementDisclosures f f.pool.stateCid
+  foreignGrant <- submit alice $ createCmd VenueDelegation with
+    dvv = alice; venueOperator = f.parties.venueOperator; poolCid = f.pool.poolCid
+  revokedGrant <- submit f.parties.dvv $ createCmd VenueDelegation with
+    dvv = f.parties.dvv; venueOperator = f.parties.venueOperator; poolCid = f.pool.poolCid
+  submit f.parties.dvv $ exerciseCmd revokedGrant VenueDelegation_Revoke
   let item = DepositBatchRequest with request; tokenArgs = liquidityArgs
       args = Pool_AddLiquidity with
+        delegationCid = toInterfaceContractId @PoolDelegation f.delegationCid
+        accessCids = [coerceContractId accessCid]
         configCid = f.pool.configCid; stateCid = f.pool.stateCid; requests = [item]
-      joint = actAs [f.parties.dvv, f.parties.venueOperator] <> discloseMany disclosures
-  -- Reject missing dvv authority, altered terms and substituted allocations.
-  submitMustFail (actAs f.parties.venueOperator <> discloseMany disclosures) $ exerciseCmd f.pool.poolCid args
-  submitMustFail joint $ exerciseCmd f.pool.poolCid (args with requests = [item with request = request with terms = request.terms with minLpOut = 100.0])
-  submitMustFail joint $ exerciseCmd f.pool.poolCid (args with requests = [item with request = request with terms = request.terms with mode = Proportional])
-  submitMustFail joint $ exerciseCmd f.pool.poolCid (args with requests = [item with request = request with lpAllocation = request.baseAllocation])
+      operatorOptions = actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures
+      dvvOptions = actAs f.parties.dvv <> readAs f.parties.venueOperator <> discloseMany disclosures
+  -- Direct calls require the operator and an active grant from the pool's DVV.
+  submitFailsAuthorization dvvOptions $ exerciseCmd f.pool.poolCid args
+  submitFailsWith eDelegationAuthorityMismatch operatorOptions $ exerciseCmd f.pool.poolCid
+    (args with delegationCid = toInterfaceContractId @PoolDelegation foreignGrant)
+  submitMustFail operatorOptions $ exerciseCmd f.pool.poolCid
+    (args with delegationCid = toInterfaceContractId @PoolDelegation revokedGrant)
+  submitFailsWith eAccessRequestMismatch operatorOptions $ exerciseCmd f.pool.poolCid (args with accessCids = [])
+  -- Reject altered terms and substituted allocations.
+  submitMustFail operatorOptions $ exerciseCmd f.pool.poolCid (args with requests = [item with request = request with terms = request.terms with minLpOut = 100.0])
+  submitMustFail operatorOptions $ exerciseCmd f.pool.poolCid (args with requests = [item with request = request with terms = request.terms with mode = Proportional])
+  submitMustFail operatorOptions $ exerciseCmd f.pool.poolCid (args with requests = [item with request = request with lpAllocation = request.baseAllocation])
   -- Check the request survives rejection, settles once and cannot be replayed.
   Some before <- queryContractId f.parties.dvv f.pool.stateCid
   before.lpTokenSupply === 0.0
   forA_ [request.baseAllocation, request.quoteAllocation, request.lpAllocation] $ \cid -> do
     Some _ <- queryInterfaceContractId @A.Allocation alice cid
     pure ()
-  result <- settleDeposit f f.pool.stateCid accessCid request
-  result.lpAmount === 200.0 - minimumLiquidity
-  submitMustFail joint $ exerciseCmd f.pool.poolCid args
+  result <- submit operatorOptions $ exerciseCmd f.pool.poolCid args
+  let [outcome] = result.outcomes
+  outcome.lpAmount === 200.0 - minimumLiquidity
+  submitMustFail operatorOptions $ exerciseCmd f.pool.poolCid args
+  -- Withdrawal has the same authorization boundary as deposit.
+  redemption <- prepareRedemption f alice "signed-withdrawal" 10.0
+  withdrawalDisclosures <- settlementDisclosures f result.stateCid
+  let withdrawalArgs = Pool_WithdrawLiquidity with
+        delegationCid = toInterfaceContractId @PoolDelegation f.delegationCid
+        accessCids = [coerceContractId accessCid]
+        configCid = f.pool.configCid; stateCid = result.stateCid
+        requests = [WithdrawalBatchRequest with request = redemption; tokenArgs = liquidityArgs]
+      withdrawalOptions = actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany withdrawalDisclosures
+  submitFailsAuthorization (actAs f.parties.dvv <> readAs f.parties.venueOperator <> discloseMany withdrawalDisclosures) $
+    exerciseCmd f.pool.poolCid withdrawalArgs
+  submitFailsWith eDelegationAuthorityMismatch withdrawalOptions $ exerciseCmd f.pool.poolCid
+    (withdrawalArgs with delegationCid = toInterfaceContractId @PoolDelegation foreignGrant)
+  submitMustFail withdrawalOptions $ exerciseCmd f.pool.poolCid
+    (withdrawalArgs with delegationCid = toInterfaceContractId @PoolDelegation revokedGrant)
+  withdrawn <- submit withdrawalOptions $ exerciseCmd f.pool.poolCid withdrawalArgs
+  withdrawn.outcomes === [WithdrawalOutcome 5.0 20.0 10.0]
 
 liquidityRequiresSignedMinimumMetadata : Script ()
 liquidityRequiresSignedMinimumMetadata = script do
@@ -265,7 +298,7 @@ liquidityRequiresSignedMinimumMetadata = script do
   before <- queryContractId f.parties.dvv f.pool.stateCid
   forA_ [emptyMetadata, minimumMetadata minLpOutKey 1.0] $ \meta -> do
     replacement <- allocationWithMetadata f trader pool.lpToken deposit.lpAllocation meta []
-    submitFailsWith eAllocationTermsMismatch (actAs f.parties.venueOperator <> discloseMany disclosures) $
+    submitFailsWith eAllocationTermsMismatch (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
       exerciseCmd f.delegationCid VenueDelegation_AddLiquidity with
         configCid = f.pool.configCid; stateCid = f.pool.stateCid
         requests = [depositItem accessCid (deposit with lpAllocation = replacement)]
@@ -284,7 +317,7 @@ liquidityRequiresSignedMinimumMetadata = script do
       replacement <- allocationWithMetadata f trader token originalCid meta []
       let altered = if base then withdrawal with baseAllocation = replacement
             else withdrawal with quoteAllocation = replacement
-      submitFailsWith eAllocationTermsMismatch (actAs f.parties.venueOperator <> discloseMany withdrawalDisclosures) $
+      submitFailsWith eAllocationTermsMismatch (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany withdrawalDisclosures) $
         exerciseCmd f.delegationCid VenueDelegation_WithdrawLiquidity with
           configCid = f.pool.configCid; stateCid = seeded.stateCid
           requests = [withdrawalItem accessCid altered]
@@ -305,14 +338,14 @@ initialRequestsDoNotBecomeProportional = script do
   (bobAccess, second) <- prepareDeposit f bob "second-init" InitializeOnly 10.0 10.0
   initialDisclosures <- settlementDisclosures f f.pool.stateCid
   -- Reject batched initialization, then initialize with the first request alone.
-  submitFailsWith eInitialLiquidityBatch (actAs f.parties.venueOperator <> discloseMany initialDisclosures) $
+  submitFailsWith eInitialLiquidityBatch (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany initialDisclosures) $
     exerciseCmd f.delegationCid VenueDelegation_AddLiquidity with
       configCid = f.pool.configCid; stateCid = f.pool.stateCid
       requests = [depositItem aliceAccess first, depositItem bobAccess second]
   initialized <- settleDeposit f f.pool.stateCid aliceAccess first
   -- Reject the second initialization without converting it into a proportional deposit.
   disclosures <- settlementDisclosures f initialized.stateCid
-  submitMustFail (actAs f.parties.venueOperator <> discloseMany disclosures) $
+  submitMustFail (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
     exerciseCmd f.delegationCid VenueDelegation_AddLiquidity with
       configCid = f.pool.configCid; stateCid = initialized.stateCid
       requests = [depositItem bobAccess second]
@@ -378,7 +411,7 @@ oversizedInitializationRollsBack = script do
   (accessCid, request) <- prepareDeposit f trader "oversized" InitializeOnly 1000000000.0 1000000000.0
   disclosures <- settlementDisclosures f f.pool.stateCid
   -- Reject settlement while keeping zero LP supply and the input allocation.
-  submitMustFail (actAs f.parties.venueOperator <> discloseMany disclosures) $
+  submitMustFail (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
     exerciseCmd f.delegationCid VenueDelegation_AddLiquidity with
       configCid = f.pool.configCid; stateCid = f.pool.stateCid; requests = [depositItem accessCid request]
   Some state <- queryContractId f.parties.dvv f.pool.stateCid
@@ -395,6 +428,9 @@ withdrawalRequiresAccessAtRequestAndSettlement = script do
     (accessCid, deposit) <- prepareDeposit f trader "seed-revocation" InitializeOnly 10.0 10.0
     seeded <- settleDeposit f f.pool.stateCid accessCid deposit
     request <- prepareRedemption f trader "pending-redemption" 1.0
+    depositor <- allocateParty "RevokedPendingDepositor"
+    (depositAccessCid, pendingDeposit) <- prepareDeposit f depositor "pending-deposit" Proportional 1.0 1.0
+    Some depositAccess <- queryContractId f.parties.venueOperator depositAccessCid
     Some access <- queryContractId f.parties.venueOperator accessCid
     Some pool <- queryContractId f.parties.dvv f.pool.poolCid
     holdings <- query @TokenHolding trader
@@ -406,16 +442,28 @@ withdrawalRequiresAccessAtRequestAndSettlement = script do
           lpHoldingCids = [toInterfaceContractId @H.Holding cid | (cid, holding) <- holdings,
             holding.holding.instrumentId == pool.lpToken.instrument, isNone holding.holding.lock]
           baseAllocationArgs = emptyArgs; quoteAllocationArgs = emptyArgs; lpAllocationArgs = emptyArgs
-        settleArgs = VenueDelegation_WithdrawLiquidity with
+        settleArgs = Pool_WithdrawLiquidity with
+          delegationCid = toInterfaceContractId @PoolDelegation f.delegationCid
+          accessCids = [coerceContractId accessCid]
           configCid = f.pool.configCid; stateCid = seeded.stateCid
-          requests = [withdrawalItem accessCid request]
+          requests = [WithdrawalBatchRequest with request; tokenArgs = liquidityArgs]
+        depositArgs = Pool_AddLiquidity with
+          delegationCid = toInterfaceContractId @PoolDelegation f.delegationCid
+          accessCids = [coerceContractId depositAccessCid]
+          configCid = f.pool.configCid; stateCid = seeded.stateCid
+          requests = [DepositBatchRequest with request = pendingDeposit; tokenArgs = liquidityArgs]
         traderOptions = actAs trader <> discloseMany disclosures
-        operatorOptions = actAs f.parties.venueOperator <> discloseMany disclosures
+        operatorOptions = actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures
     -- Revoke approval and reject both new requests and the pending settlement.
-    if revokeAccess then submit f.parties.venueOperator $ archiveCmd accessCid
-    else submit f.parties.venueOperator $ archiveCmd access.attestationCid
+    if revokeAccess then do
+      submit f.parties.venueOperator $ archiveCmd accessCid
+      submit f.parties.venueOperator $ archiveCmd depositAccessCid
+    else do
+      submit f.parties.venueOperator $ archiveCmd access.attestationCid
+      submit f.parties.venueOperator $ archiveCmd depositAccess.attestationCid
     submitMustFail traderOptions $ exerciseCmd accessCid requestArgs
-    submitMustFail operatorOptions $ exerciseCmd f.delegationCid settleArgs
+    submitMustFail operatorOptions $ exerciseCmd f.pool.poolCid settleArgs
+    submitMustFail operatorOptions $ exerciseCmd f.pool.poolCid depositArgs
     -- Expiry must not allow DEX recovery after approval is revoked.
     setTime (addRelTime request.terms.settlementDeadline (seconds 1))
     submitMustFail traderOptions $ exerciseCmd accessCid PoolAccess_RecoverAllocations with

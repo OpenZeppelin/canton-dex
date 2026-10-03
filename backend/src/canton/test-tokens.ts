@@ -506,7 +506,7 @@ export class TestTokenFixture {
     await this.operatorLedger.submit(
       command('settle-initial-liquidity', requestId),
       this.operator,
-      [],
+      [this.dvv],
       [
         exercise(VenueDelegation, delegationId, 'VenueDelegation_AddLiquidity', {
           configCid: configEvent.contractId,
