@@ -3,10 +3,19 @@ services:
   postgres:
     healthcheck: {start_period: 30s, start_interval: 1s}
   canton:
+    environment:
+      ADDITIONAL_CONFIG_DEX_IDENTITIES: 'include file("/app/early-identities.conf")'
+    volumes:
+      - ../../../docker/localnet/early-identities.conf:/app/early-identities.conf:ro
     healthcheck: {start_period: 120s, start_interval: 1s}
   splice:
     healthcheck: {start_period: 120s, start_interval: 1s}
   application-participant:
+    # Start the JVM while Splice initializes the synchronizer. The mounted
+    # bootstrap waits for that actual state before connecting this participant.
+    depends_on:
+      canton: {condition: service_healthy}
+      splice: {condition: service_started}
     healthcheck: {start_period: 120s, start_interval: 1s}
     volumes:
       # Include overrides resolve paths from .deps/cn-localnet/infra/compose.yaml.

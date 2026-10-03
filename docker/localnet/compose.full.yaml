@@ -1,0 +1,25 @@
+# Include last to restore the pinned AppProvider and AppUser components.
+# Bind paths resolve from .deps/cn-localnet/infra, the first included file.
+services:
+  canton:
+    environment:
+      APP_PROVIDER_PROFILE: "on"
+      APP_USER_PROFILE: "on"
+      SV_PROFILE: "on"
+    volumes:
+      - ./canton.conf:/app/app.conf:ro
+      - ../quickstart/docker/modules/localnet/conf/canton/app-provider/app.conf:/app/app-provider/on/app.conf:ro
+      - ../quickstart/docker/modules/keycloak/conf/canton/app-provider.conf:/app/app-provider/on/app-auth.conf:ro
+      - ../quickstart/docker/modules/localnet/conf/canton/app-user/app.conf:/app/app-user/on/app.conf:ro
+      - ../quickstart/docker/modules/keycloak/conf/canton/app-user.conf:/app/app-user/on/app-auth.conf:ro
+  splice:
+    environment:
+      APP_PROVIDER_PROFILE: "on"
+      APP_USER_PROFILE: "on"
+      SV_PROFILE: "on"
+    volumes:
+      - ../quickstart/docker/modules/localnet/conf/splice/app.conf:/app/app.conf:ro
+      - ../quickstart/docker/modules/localnet/conf/splice/app-provider/app.conf:/app/app-provider/on/app.conf:ro
+      - ../quickstart/docker/modules/keycloak/conf/splice/app-provider.conf:/app/app-provider/on/app-auth.conf:ro
+      - ../quickstart/docker/modules/localnet/conf/splice/app-user/app.conf:/app/app-user/on/app.conf:ro
+      - ../quickstart/docker/modules/keycloak/conf/splice/app-user.conf:/app/app-user/on/app-auth.conf:ro

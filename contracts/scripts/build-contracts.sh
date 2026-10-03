@@ -7,6 +7,16 @@ source_directory=${DEX_CONTRACT_SOURCE_DIRECTORY:-/contracts}
 dar_directory=${DEX_CONTRACT_DAR_DIRECTORY:-/dars}
 dpm_bin=${DPM_BIN:-dpm}
 toolchain_version=${DEX_DAML_TOOLCHAIN_VERSION:?The tools image must identify its Daml toolchain}
+compiler_version=${DEX_DAML_COMPILER_VERSION:-}
+if [[ -n "$compiler_version" ]]; then
+  sdk_version=${DEX_DAML_SDK_VERSION:?The compiler image must identify its original SDK bundle}
+  [[ "$compiler_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+    printf 'Invalid compiler component version\n' >&2; exit 1;
+  }
+  [[ -z ${DPM_SDK_VERSION:-} ]] || {
+    printf 'DPM_SDK_VERSION cannot override a component-only runtime build\n' >&2; exit 1;
+  }
+fi
 source "$source_directory/scripts/dar-manifest.sh"
 
 mkdir -p "$dar_directory/generations" "$dar_directory/cache"
@@ -38,7 +48,7 @@ runtime_inputs=(
 )
 fingerprint=$(
   {
-    printf '%s\0' 'runtime-dars-v1' "$toolchain_version" "${DPM_SDK_VERSION:-}"
+    printf '%s\0' 'runtime-dars-v1' "$toolchain_version" "${DPM_SDK_VERSION:-}" "$compiler_version" "${DEX_DAML_SDK_VERSION:-}"
     {
       find "${runtime_inputs[@]}" -type f -print0 || exit 1
       find dars -type f -name '*.dar' -print0 || exit 1
@@ -65,6 +75,27 @@ if [[ "$cached_directory" == "$dar_directory/generations/$fingerprint-"* && -d "
 fi
 
 printf 'Compiling runtime DARs: %s\n' "$fingerprint"
+# The minimal image selects components rather than a complete SDK. Change only
+# this disposable copy: preserve every package/build option and let DPM resolve
+# the same runtime dependency graph with the SDK's exact compiler version.
+if [[ -n "$compiler_version" ]]; then
+  # Refuse an SDK bump until the image's component pins are updated as well.
+  for config in daml.yaml api/daml.yaml faucet/daml.yaml multi-package.yaml; do
+    if ! awk -v expected="$sdk_version" '
+      /^sdk-version:/ { found++; if ($2 != expected) exit 1 }
+      END { if (found != 1) exit 1 }
+    ' "$config"; then
+      printf 'Config %s must use SDK %s with this compiler image\n' "$config" "$sdk_version" >&2
+      exit 1
+    fi
+  done
+  for package in . api faucet; do
+    awk '!/^sdk-version:/' "$package/daml.yaml" > "$work/package.yaml"
+    mv "$work/package.yaml" "$package/daml.yaml"
+  done
+  printf 'packages:\n  - api\n  - .\n  - faucet\ncomponents:\n  - damlc:%s\n' \
+    "$compiler_version" > multi-package.yaml
+fi
 # DEX's multi-package dependency graph also builds api. Test packages are built
 # only by scripts/test-contracts.sh, never as a dependency of application startup.
 DAML_PACKAGE=. "$dpm_bin" build

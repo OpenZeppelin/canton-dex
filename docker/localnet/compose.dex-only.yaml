@@ -1,0 +1,26 @@
+# Include after the pinned LocalNet Compose file and the DEX participant override.
+# Bind paths resolve from .deps/cn-localnet/infra, the first included file.
+services:
+  canton:
+    environment:
+      APP_PROVIDER_PROFILE: "off"
+      APP_USER_PROFILE: "off"
+      SV_PROFILE: "on"
+    volumes:
+      - ../../../docker/localnet/canton.dex-only.conf:/app/app.conf:ro
+      - ../../../docker/localnet/disabled.conf:/app/app-provider/on/app.conf:ro
+      - ../../../docker/localnet/disabled.conf:/app/app-provider/on/app-auth.conf:ro
+      - ../../../docker/localnet/disabled.conf:/app/app-user/on/app.conf:ro
+      - ../../../docker/localnet/disabled.conf:/app/app-user/on/app-auth.conf:ro
+  splice:
+    environment:
+      APP_PROVIDER_PROFILE: "off"
+      APP_USER_PROFILE: "off"
+      SV_PROFILE: "on"
+    volumes:
+      - ../../../docker/localnet/splice.dex-only.conf:/app/app.conf:ro
+      - ../quickstart/docker/modules/localnet/conf/splice/app.conf:/app/upstream.conf:ro
+      - ../../../docker/localnet/disabled.conf:/app/app-provider/on/app.conf:ro
+      - ../../../docker/localnet/disabled.conf:/app/app-provider/on/app-auth.conf:ro
+      - ../../../docker/localnet/disabled.conf:/app/app-user/on/app.conf:ro
+      - ../../../docker/localnet/disabled.conf:/app/app-user/on/app-auth.conf:ro

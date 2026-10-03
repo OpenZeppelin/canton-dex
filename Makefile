@@ -6,13 +6,7 @@ test:
 	@./scripts/test-contracts.sh
 
 docker-run:
-	@$(COMPOSE) build contract-builder backend frontend
-	@$(COMPOSE) up -d --wait --wait-timeout 1200 frontend
-	@$(COMPOSE) run --rm --no-deps \
-		-v "$(CURDIR)/docker/env/bootstrap.env":/app/keycloak.env:ro \
-		-e DEX_KEYCLOAK_URL=http://keycloak:8082 \
-		frontend node --env-file=/app/keycloak.env scripts/provision-keycloak.mjs
-	@printf '\nFrontend: http://localhost:5180\nBackend: http://localhost:18080\nKeycloak: http://localhost:18082\n'
+	@bash ./scripts/docker-run.sh
 
 docker-stop:
 	@$(COMPOSE) down
@@ -24,7 +18,7 @@ status:
 	@$(COMPOSE) ps
 
 logs:
-	@$(COMPOSE) logs --tail=100 -f frontend backend contract-builder
+	@$(COMPOSE) logs --tail=100 -f frontend backend contract-runtime-builder
 
 test-backend:
 	@./scripts/test-backend.sh all

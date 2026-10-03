@@ -2,7 +2,14 @@
 
 Run `make docker-run` or `docker compose -f docker/compose.dev.yaml` from the
 repository root. `compose.dev.yaml` is the sole Compose entry point, explicitly
-for local development, and fixes the project name to `canton-dex`.
+for local development, and defaults to the project name `canton-dex`. Set
+`COMPOSE_PROJECT_NAME` and `COMPOSE_FILE` to use an isolated stack and ports.
+
+`make docker-run` builds the development images while the existing infrastructure
+starts. It then waits for the application and provisions the wallet client.
+Concurrent invocations for the same Docker context and Compose project are rejected.
+A failed invocation stops only containers it started; containers already
+running before that invocation are preserved.
 
 - `backend/Dockerfile`: Compose uses the `development` target for API, bootstrap,
   tests and CLI commands. Each start checks the mounted sources and reuses matching
@@ -16,11 +23,13 @@ for local development, and fixes the project name to `canton-dex`.
   starts. Each frontend start validates its dependency cache; Vite reads both
   sources directly. Client development dependencies remain available for tests;
   only the client's redundant Docker install-time build is skipped.
-- `contracts/Dockerfile`: Daml tools; Compose mounts `contracts/` and runs its
+- `contracts/Dockerfile`: the `runtime` target contains the exact native Daml
+  compiler bundled with SDK 3.5.7. `contract-runtime-builder` mounts `contracts/` and runs its
   current build helper. Runtime source or toolchain changes compile a temporary
   copy into an immutable DAR generation; matching inputs reuse a verified
   generation. Startup builds the delegation API, DEX and faucet, while `make test`
-  still builds and runs the complete test projects. Bootstrap validates the DAR
+  still builds and runs the complete test projects using `contract-builder`, the
+  separate `full` SDK target in the `test` profile. Bootstrap validates the DAR
   checksums and package IDs, then uploads only when packages or vetting are missing.
 - `client/`: library used by the frontend; no separate image.
 
@@ -28,6 +37,20 @@ Healthchecks retain their readiness probes and poll once per second during initi
 startup, so each ready infrastructure dependency can unblock the next service
 promptly. Their ordinary polling intervals remain unchanged.
 The startup interval requires [Docker Engine 25+](https://docs.docker.com/reference/dockerfile/#healthcheck).
+The application participant starts alongside Splice and waits for an initialized,
+active sequencer before connecting. Its readiness marker still requires an active
+synchronizer connection and the traffic grant.
+
+LocalNet defaults to the `full` profile, retaining its upstream participants and
+validators. For DEX-only development, run `DEX_LOCALNET_PROFILE=dex-only make docker-run`:
+the synchronizer, mediator, SV, Scan and SV validator remain available, while the
+upstream AppProvider and AppUser participants and validators are disabled in both
+configuration and healthchecks. The DEX uses its own application participant and
+token registries.
+Profile changes require container recreation and preserve existing databases.
+The SV participant, sequencer and mediator initialize fresh identities directly
+in Canton with Splice's expected identifier, avoiding its empty-identity grace
+waits. Existing persisted IDs, keys and topology are resumed unchanged.
 
 ## Apply changes
 
@@ -49,7 +72,7 @@ For contract changes, rebuild the mounted sources, publish the DARs, then restar
 the API in that order (with the stack running):
 
 ```sh
-docker compose -f docker/compose.dev.yaml run --rm --no-deps contract-builder && \
+docker compose -f docker/compose.dev.yaml run --rm --no-deps contract-runtime-builder && \
 docker compose -f docker/compose.dev.yaml run --rm --no-deps contract-bootstrap && \
 docker compose -f docker/compose.dev.yaml restart backend
 ```

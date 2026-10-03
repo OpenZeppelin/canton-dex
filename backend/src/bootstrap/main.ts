@@ -52,9 +52,7 @@ async function bootstrap(): Promise<void> {
     await keycloak.userToken(OPERATOR_USERNAME, config.operatorPassword),
   );
   const fixtures = new DevelopmentFixtures(db, admin, keycloak, http, config.ledgerTokenUrl);
-  const dvv = await fixtures.actor('dvv');
-  const issuer = await fixtures.actor('test-token-issuer-cip112');
-  const operator = await fixtures.actor('operator', config.operator, [dvv.party]);
+  const { dvv, issuer, operator } = await fixtures.actors(config.operator);
   await fixtures.account('operator', config.issuer, OPERATOR_SUBJECT, 'OPERATOR');
   await fixtures.venueConfiguration(await operator.ledger.singleSynchronizer(), await admin.participantId());
   const tokens = await TestTokenFixture.create(new SqlFixtureStore(db), issuer.ledger, dvv.ledger, operator.ledger);

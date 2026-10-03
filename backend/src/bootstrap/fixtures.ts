@@ -6,6 +6,7 @@ import { Ledger } from '../canton/ledger.js';
 import type { Role } from '../iam/accounts.js';
 import type { ServiceIdentity } from '../platform/config.js';
 import type { Db } from '../platform/database.js';
+import { completeTogether } from '../platform/parallel.js';
 import type { KeycloakFixtures } from './keycloak.js';
 
 export interface Actor {
@@ -36,10 +37,25 @@ export class DevelopmentFixtures {
     private readonly tokenUrl: URL,
   ) {}
 
+  /** Independent development identities; the operator also reads the DVV's contracts. */
+  async actors(operatorIdentity: ServiceIdentity): Promise<{
+    readonly dvv: Actor;
+    readonly issuer: Actor;
+    readonly operator: Actor;
+  }> {
+    const dvvTask = this.actor('dvv');
+    const issuerTask = this.actor('test-token-issuer-cip112');
+    const operatorTask = dvvTask.then((dvv) => this.actor('operator', operatorIdentity, [dvv.party]));
+    const [dvv, issuer, operator] = await completeTogether([dvvTask, issuerTask, operatorTask]);
+    return { dvv, issuer, operator };
+  }
+
   /** A local party `dex-<name>` whose user acts only as that party, with optional read rights. */
   async actor(name: string, identity?: ServiceIdentity, readers: readonly string[] = []): Promise<Actor> {
-    const resolved = identity ?? (await this.keycloak.ledgerIdentity(name));
-    const party = await this.admin.ensureParty(`dex-${name}`);
+    const [resolved, party] = await completeTogether([
+      identity === undefined ? this.keycloak.ledgerIdentity(name) : Promise.resolve(identity),
+      this.admin.ensureParty(`dex-${name}`),
+    ]);
     await this.admin.ensureUser(resolved.userId, party, readers);
     await this.db
       .insertInto('fixture_parties')

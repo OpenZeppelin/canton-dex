@@ -20,6 +20,7 @@ include:
   - path:
       - ../.deps/cn-localnet/infra/compose.yaml
       - ./localnet/compose.override.yaml
+      - ./localnet/compose.${DEX_LOCALNET_PROFILE:-full}.yaml
 
 services:
   app-db:
@@ -37,9 +38,21 @@ services:
       interval: 3s
       timeout: 3s
       retries: 30
+  contract-runtime-builder:
+    image: canton-dex-daml-compiler:3.5.7
+    build:
+      context: ../contracts
+      target: runtime
+    command: [bash, /contracts/scripts/build-contracts.sh]
+    volumes:
+      - ../contracts:/contracts:ro
+      - contract-dars:/dars
   contract-builder:
     image: canton-dex-daml-tools:3.5.7
-    build: ../contracts
+    build:
+      context: ../contracts
+      target: full
+    profiles: [test]
     command: [bash, /contracts/scripts/build-contracts.sh]
     volumes:
       - ../contracts:/contracts:ro
@@ -76,7 +89,7 @@ services:
     depends_on:
       app-db: {condition: service_healthy}
       application-participant: {condition: service_healthy}
-      contract-builder: {condition: service_completed_successfully}
+      contract-runtime-builder: {condition: service_completed_successfully}
       backend-prepare: {condition: service_completed_successfully}
   backend:
     <<: *backend-development

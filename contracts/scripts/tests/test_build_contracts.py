@@ -29,7 +29,12 @@ package = os.environ.get("DAML_PACKAGE")
 if sys.argv[1:] != ["build"] or package not in (".", "faucet"):
     raise SystemExit("Unexpected DPM invocation")
 with open(os.environ["DEX_TEST_DPM_LOG"], "a") as log:
-    log.write(json.dumps({"package": package, "args": sys.argv[1:]}) + "\n")
+    log.write(json.dumps({
+        "package": package, "args": sys.argv[1:],
+        "configs": {path: Path(path).read_text() for path in (
+            "daml.yaml", "api/daml.yaml", "faucet/daml.yaml", "multi-package.yaml"
+        )},
+    }) + "\n")
 time.sleep(float(os.environ.get("DEX_TEST_DPM_DELAY", "0")))
 if os.environ.get("DEX_TEST_DPM_FAIL_PACKAGE") == package:
     raise SystemExit(17)
@@ -81,10 +86,12 @@ class RuntimeBuildTests(unittest.TestCase):
             "DEX_CONTRACT_SOURCE_DIRECTORY": str(self.source),
             "DEX_CONTRACT_DAR_DIRECTORY": str(self.output),
             "DEX_DAML_TOOLCHAIN_VERSION": "fixture-sdk",
+            "DEX_DAML_SDK_VERSION": "3.5.7",
             "DEX_TEST_DPM_LOG": str(self.log),
             "DPM_BIN": str(self.bin / "dpm-fixture"),
         }
         self.env.pop("DPM_SDK_VERSION", None)
+        self.env.pop("DEX_DAML_COMPILER_VERSION", None)
         self.command = ["bash", str(self.source / "scripts/build-contracts.sh")]
 
     def executable(self, name, source):
@@ -163,6 +170,49 @@ class RuntimeBuildTests(unittest.TestCase):
         self.successful_build()
         self.assertEqual(self.current(), first)
         self.assertEqual(len(self.calls()), 2)
+
+    def test_minimal_image_uses_components_in_copy_only(self):
+        original = {path: (self.source / path).read_text() for path in (
+            "daml.yaml", "api/daml.yaml", "faucet/daml.yaml", "multi-package.yaml"
+        )}
+        self.successful_build(DEX_DAML_COMPILER_VERSION="3.5.2")
+        for call in self.calls():
+            for path in ("daml.yaml", "api/daml.yaml", "faucet/daml.yaml"):
+                expected = "".join(line for line in original[path].splitlines(keepends=True)
+                                   if not line.startswith("sdk-version:"))
+                self.assertEqual(call["configs"][path], expected)
+            self.assertEqual(call["configs"]["multi-package.yaml"],
+                             "packages:\n  - api\n  - .\n  - faucet\ncomponents:\n  - damlc:3.5.2\n")
+        for path, text in original.items():
+            self.assertEqual((self.source / path).read_text(), text)
+        self.assert_valid_generation()
+
+    def test_invalid_compiler_component_fails_before_build(self):
+        result = self.run_builder(DEX_DAML_COMPILER_VERSION="3.5.2\ncomponents: []")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.calls(), [])
+        self.assertFalse((self.output / "current").exists())
+
+    def test_compiler_component_identity_invalidates_cache(self):
+        self.successful_build(DEX_DAML_COMPILER_VERSION="3.5.2")
+        first = self.current()
+        self.successful_build(DEX_DAML_COMPILER_VERSION="3.5.3")
+        self.assertNotEqual(self.current(), first)
+        self.assertEqual(len(self.calls()), 4)
+
+    def test_minimal_image_rejects_sdk_override(self):
+        result = self.run_builder(DEX_DAML_COMPILER_VERSION="3.5.2", DPM_SDK_VERSION="3.5.7")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("cannot override", result.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_minimal_image_rejects_uncoordinated_sdk_bump(self):
+        path = self.source / "api/daml.yaml"
+        path.write_text(path.read_text().replace("sdk-version: 3.5.7", "sdk-version: 3.5.8"))
+        result = self.run_builder(DEX_DAML_COMPILER_VERSION="3.5.2")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("must use SDK", result.stderr)
+        self.assertEqual(self.calls(), [])
 
     def test_corrupt_artifact_rebuilds_without_mutating_prior_generation(self):
         self.successful_build()
