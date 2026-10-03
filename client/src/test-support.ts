@@ -211,6 +211,8 @@ export const POOL_DETAIL: PoolDetail = {
   packageId: '1220package01',
   createdAt: '2026-09-18T10:04:00Z',
   updatedAt: '2026-09-18T10:04:00Z',
+  paused: false,
+  pausedAt: null,
 };
 
 const BTC = { admin: 'issuer::1220iss', id: 'BTC' };
@@ -545,6 +547,8 @@ export const MONITORING: SettlementMonitoring = {
     feeBps: '30',
     health: 'READY',
     reason: null,
+    paused: false,
+    pausedAt: null,
     observedAt: '2026-09-19T12:00:20Z',
     ledgerOffset: 4821,
   },

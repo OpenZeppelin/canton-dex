@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Account } from '../../../src/iam/accounts.js';
 import { numericUnits, plainText } from '../../../src/platform/decimal.js';
-import { AccessDenied, Conflict, InvalidRequest, NotFound } from '../../../src/platform/errors.js';
+import { AccessDenied, Conflict, InvalidRequest, NotFound, PoolPaused } from '../../../src/platform/errors.js';
 import { epochNanos, instantText } from '../../../src/platform/time.js';
 import type {
   Activity,
@@ -159,6 +159,10 @@ class Ledger implements SwapLedger {
 
 /** An in-memory double of the swap store and its state transitions. */
 class Progress implements SwapProgress {
+  paused = false;
+  requireTrading(): Promise<void> {
+    return this.paused ? Promise.reject(new PoolPaused()) : Promise.resolve();
+  }
   readonly quotes = new Map<string, Quote>();
   readonly quoteOwners = new Map<string, string>();
   readonly preparations = new Map<string, Pending>();
@@ -260,6 +264,7 @@ class Progress implements SwapProgress {
       throw new Conflict('Different signature', 'IDEMPOTENCY_CONFLICT');
     }
     if (this.attempted.has(id)) return false;
+    if (pending.action === 'SUBMIT' && this.paused) throw new PoolPaused();
     this.attempted.add(id);
     this.preparations.set(id, { ...pending, signature, beginOffset: offset });
     this.awaitingEvidence.add(id);
@@ -390,7 +395,7 @@ describe('swap workflow', () => {
     clock = new MutableClock();
     store = new Progress(clock);
     ledger = new Ledger(clock);
-    workflow = new SwapWorkflow(store, ledger, SILENT_LOG, clock.read);
+    workflow = new SwapWorkflow(store, ledger, store, SILENT_LOG, clock.read);
   });
 
   function input(amount: string): QuoteInput {
@@ -414,7 +419,7 @@ describe('swap workflow', () => {
   }
 
   function restarted(): SwapWorkflow {
-    return new SwapWorkflow(store, ledger, SILENT_LOG, clock.read);
+    return new SwapWorkflow(store, ledger, store, SILENT_LOG, clock.read);
   }
 
   it('a signed submission uses the stored identity, terms and command', async () => {
@@ -571,9 +576,16 @@ describe('swap workflow', () => {
     expect(ledger.preparations).toBe(1);
   });
 
-  it('revocation blocks cached preparations and dispatch without hiding progress', async () => {
+  it('pause and revocation block new operations without hiding progress or recovery', async () => {
     const value = await quote('10');
     const preparation = await prepare(value);
+    const unsigned = await store.pendingOwned(preparation.preparationId, trader);
+    store.paused = true;
+    expect(await code(quote('10'))).toBe('POOL_PAUSED');
+    expect(await code(prepare(value))).toBe('POOL_PAUSED');
+    expect(await code(workflow.submit(trader, TOKEN, signed(preparation)))).toBe('POOL_PAUSED');
+    expect(ledger.submissions).toBe(0);
+    store.paused = false;
     ledger.accessRevoked = true;
     expect(await code(prepare(value))).toBe('POOL_ACCESS_REQUIRED');
     expect(await code(workflow.submit(trader, TOKEN, signed(preparation)))).toBe('POOL_ACCESS_REQUIRED');
@@ -592,6 +604,13 @@ describe('swap workflow', () => {
     expect([...store.attempted]).toEqual([preparation.preparationId]);
     expect(ledger.withdrawals).toBe(0);
     expect((await workflow.submit(trader, TOKEN, signed(preparation))).status).toBe('READY');
+    ledger.accessRevoked = false;
+    store.paused = true;
+    vi.spyOn(store, 'pendingOwned').mockResolvedValueOnce(unsigned);
+    expect((await workflow.submit(trader, TOKEN, signed(preparation))).status).toBe('READY');
+    expect(ledger.submissions).toBe(1);
+    const recover = await workflow.prepareWithdrawal(preparation.swapId, trader, TOKEN);
+    expect((await workflow.withdraw(preparation.swapId, trader, TOKEN, signed(recover))).status).toBe('WITHDRAWN');
   });
 
   it('a quote accepts native decimal amounts above one million', async () => {

@@ -94,6 +94,8 @@ export interface Onboarding {
 export interface PoolSummary {
   readonly poolId: string;
   readonly name: string;
+  readonly paused: boolean;
+  readonly pausedAt: string | null;
 }
 
 /** The ledger evidence of a confirmed onboarding command. */

@@ -88,6 +88,7 @@ export interface SettlementProgress {
   ): Promise<History>;
   list(poolId: string | null): Promise<Settlement[]>;
   automaticPools(): Promise<string[]>;
+  isPaused(poolId: string): Promise<boolean>;
   pending(): Promise<Pending[]>;
   claim(
     poolId: string,

@@ -25,6 +25,7 @@ export interface AdminApi {
   getPoolProposal(proposalId: string, options?: RequestOptions): Promise<PoolProposal>;
   withdrawPoolProposal(proposalId: string, options?: RequestOptions): Promise<PoolProposal>;
   listPools(options?: RequestOptions): Promise<PoolDetail[]>;
+  setPoolPaused(poolId: string, paused: boolean, options?: RequestOptions): Promise<PoolDetail>;
   /** Everything that is scoped to one pool's queue rather than to the venue. */
   readonly settlements: SettlementsApi;
 }

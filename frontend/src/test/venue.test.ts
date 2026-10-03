@@ -125,6 +125,7 @@ describe('what the adapter forwards', () => {
       admin: {
         listOnboardings: record('listOnboardings'),
         reviewOnboarding: record('reviewOnboarding'),
+        setPoolPaused: record('setPoolPaused'),
       },
     } as unknown as ApiClient;
     const signal = new AbortController().signal;
@@ -142,6 +143,7 @@ describe('what the adapter forwards', () => {
       { decision: 'REJECTED', approvedPoolIds: [], partyHint: null },
       { signal },
     );
+    await client.admin.setPoolPaused(ID, true, { signal });
 
     expect(calls).toEqual([
       ['me', { signal }],
@@ -157,6 +159,7 @@ describe('what the adapter forwards', () => {
         { decision: 'REJECTED', approvedPoolIds: [], partyHint: null },
         { signal },
       ],
+      ['setPoolPaused', ID, true, { signal }],
     ]);
   });
 

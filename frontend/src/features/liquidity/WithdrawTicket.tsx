@@ -7,6 +7,7 @@ import {
   MAX_SLIPPAGE_BPS,
   venueErrorCode,
   type LpPosition,
+  type PoolPause,
   type TokenBalance,
   type WithdrawalQuote,
   type WithdrawalRequest,
@@ -16,14 +17,19 @@ import { formatExact } from '../../lib/decimal';
 import { Card, CardHeader, DataList } from '../../ui/Card';
 import { TextControl } from '../../ui/Field';
 import { lacksPoolAccess } from '../onboarding/progress';
+import { PoolStatus } from '../pools/PoolStatus';
 import { amountProblem, instrumentLabel, slippageProblem } from '../swap/terms';
 import type { WalletSigner } from '../wallet/signing';
 import { lpBalance } from './terms';
 import { quoteExpiry, refusedBeforeDispatch, TicketNotices } from './TicketNotices';
 
-/** Redeeming LP from one position. It needs a confirmed wallet and current access to the pool. */
+/**
+ * Redeeming LP from one position. It needs a confirmed wallet, current access
+ * to the pool, and a pool the venue has not paused.
+ */
 export function WithdrawTicket({
   position,
+  pause,
   balances,
   signer,
   unresolvedRequestId,
@@ -32,6 +38,8 @@ export function WithdrawTicket({
   onClose,
 }: {
   position: LpPosition;
+  /** The position's own pool's pause, where the catalogue lists that pool. */
+  pause: PoolPause | undefined;
   balances: readonly TokenBalance[];
   signer: WalletSigner;
   unresolvedRequestId: string | undefined;
@@ -108,6 +116,7 @@ export function WithdrawTicket({
   const amountError = amountProblem(lpAmount, lp, lp.symbol);
   const slippageError = slippageProblem(slippageBps, MAX_SLIPPAGE_BPS);
   const busy = requestQuote.pending || requestWithdrawal.pending;
+  const paused = pause?.paused ?? false;
 
   return (
     <Card>
@@ -120,6 +129,8 @@ export function WithdrawTicket({
         }
       />
       <CardContent className="p-5 flex flex-col gap-4">
+        {pause ? <PoolStatus pause={pause} noun="withdrawals" /> : null}
+
         <TextControl
           label="LP to redeem"
           value={lpAmount}
@@ -154,7 +165,7 @@ export function WithdrawTicket({
         <Button
           className="w-full"
           loading={requestQuote.pending}
-          disabled={busy}
+          disabled={busy || paused}
           variant={quote ? 'secondary' : 'default'}
           onClick={async () => {
             setTouched(true);
@@ -197,6 +208,7 @@ export function WithdrawTicket({
                 expiry.expired ||
                 stale ||
                 unresolvedRequestId !== undefined ||
+                paused ||
                 (lacksPoolAccess(requestQuote.error) || lacksPoolAccess(requestWithdrawal.error))
               }
               onClick={async () => {

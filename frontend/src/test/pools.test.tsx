@@ -15,6 +15,7 @@ import type {
   Profile,
 } from '../lib/api/types';
 import { DomainError } from '../lib/api/types';
+import { formatZonedDateTime } from '../lib/labels';
 import { testClient } from './clients';
 import { pick } from './listbox';
 
@@ -82,6 +83,8 @@ const POOL: PoolDetail = {
   packageId: '1220package01',
   createdAt: '2026-09-18T10:04:00Z',
   updatedAt: '2026-09-18T10:04:00Z',
+  paused: false,
+  pausedAt: null,
 };
 
 function renderPools(parts: Parameters<typeof testClient>[0] = {}) {
@@ -393,12 +396,13 @@ describe('the venue pools console', () => {
     expect(screen.getAllByRole('button', { name: 'Try again' })).toHaveLength(1);
   });
 
-  it('carries the contracts a pool is made of, under its own disclosure', async () => {
+  it('carries the contracts a pool is made of, under its own disclosure, beside its pause', async () => {
+    const pausedAt = '2026-10-03T14:05:00Z';
     const user = renderPools({
       admin: {
         listOnboardings: () => Promise.resolve([]),
         listPoolProposals: () => Promise.resolve([]),
-        listPools: () => Promise.resolve([POOL]),
+        listPools: () => Promise.resolve([{ ...POOL, paused: true, pausedAt }]),
       },
     });
 
@@ -406,6 +410,8 @@ describe('the venue pools console', () => {
     const card = (await screen.findByRole('heading', { name: 'USDC / EURC' })).closest('article')!;
 
     expect(within(card).getByText('30 bps')).toBeInTheDocument();
+    expect(within(card).getByText('Paused')).toBeInTheDocument();
+    expect(within(card).getByText(formatZonedDateTime(pausedAt))).toHaveAttribute('datetime', pausedAt);
     await user.click(within(card).getByRole('button', { name: 'Contracts' }));
     const details = await screen.findByRole('region', { name: 'Contracts' });
     expect(within(details).getByText('00pool0001')).toBeInTheDocument();

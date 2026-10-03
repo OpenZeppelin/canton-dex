@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Account } from '../../../src/iam/accounts.js';
 import { KINDS } from '../../../src/liquidity/model.js';
 import type { Family } from '../../../src/platform/families.js';
+import { PoolPaused } from '../../../src/platform/errors.js';
 import { instantText } from '../../../src/platform/time.js';
 import {
   FAMILIES,
@@ -63,6 +64,8 @@ const WAIT_MS = 2_000;
 function snapshot(version: string, ledgerOffset: bigint): Snapshot {
   return {
     poolId: 'pool',
+    paused: false,
+    pausedAt: null,
     version,
     reserves: RESERVES,
     feeBps: '30',
@@ -147,6 +150,7 @@ function fillOf(queued: QueueRequest): Fill {
 
 class Ledger implements SettlementLedger {
   snapshotValue = SNAPSHOT;
+  snapshotFailure: Error | undefined;
   blockedId: RequestRef | undefined;
   preflights = 0;
   submissions = 0;
@@ -160,6 +164,7 @@ class Ledger implements SettlementLedger {
   evidence: Confirmation | undefined;
 
   snapshot(): Promise<Snapshot> {
+    if (this.snapshotFailure) return Promise.reject(this.snapshotFailure);
     return Promise.resolve(this.snapshotValue);
   }
 
@@ -198,6 +203,7 @@ const RECOVERABLE: ReadonlySet<SettlementStatus> = new Set(['SUBMITTING', 'UNRES
 
 /** An in-memory double of the settlement store and its state transitions. */
 class Progress implements SettlementProgress {
+  paused = false;
   queued: QueueRequest[] = [];
   claimed: readonly QueueRequest[] = [];
   batch: Settlement | undefined;
@@ -243,6 +249,8 @@ class Progress implements SettlementProgress {
   }
 
   claim(poolId: string, id: string, trigger: Trigger, value: Snapshot, now: bigint): Promise<Pending | undefined> {
+    if (this.batch?.settlementId === id) return Promise.resolve(undefined);
+    if (this.paused) return trigger === 'MANUAL' ? Promise.reject(new PoolPaused()) : Promise.resolve(undefined);
     const automatic = trigger === 'AUTOMATIC';
     if (automatic && !this.automaticEnabled) return Promise.resolve(undefined);
     const blockedFamilies = new Set<Family>(automatic && this.blockedVersion === value.version ? ['swap'] : []);
@@ -275,6 +283,10 @@ class Progress implements SettlementProgress {
 
   pending(): Promise<Pending[]> {
     return Promise.resolve(this.batch && ACTIVE.has(this.batch.status) ? [this.current()] : []);
+  }
+
+  isPaused(): Promise<boolean> {
+    return Promise.resolve(this.paused);
   }
 
   keepPrefix(
@@ -447,6 +459,12 @@ describe('settlement workflow', () => {
     expect(result.status).toBe('CONFIRMED');
     expect(ledger.submitted?.requests.map(reference)).toEqual(store.queued.map(reference));
     expect(await run(workflow, 'pool', key)).toEqual(result);
+    store.paused = true;
+    ledger.snapshotValue = { ...SNAPSHOT, paused: true, pausedAt: OBSERVED };
+    // Another handler committed the batch after this retry's first lookup.
+    vi.spyOn(store, 'findIntent').mockResolvedValueOnce(undefined);
+    expect(await run(workflow, 'pool', key)).toEqual(result);
+    await expect(run(workflow, 'pool', randomUUID())).rejects.toBeInstanceOf(PoolPaused);
     expect(ledger.submissions).toBe(1);
     await expect(run(workflow, 'another-pool', key)).rejects.toThrow('another pool');
   });
@@ -557,6 +575,12 @@ describe('settlement workflow', () => {
     ledger.failure = undefined;
     ledger.recoveryFailure = undefined;
     expect((await run(workflow)).status).toBe('CONFIRMED');
+    await store.claim('pool', 'paused-preparation', 'MANUAL', SNAPSHOT, CLOCK());
+    store.paused = true;
+    ledger.snapshotFailure = new Error('Canton unavailable');
+    await restarted().reconcile();
+    expect(store.required().status).toBe('CANCELLED');
+    expect(await store.pending()).toEqual([]);
   });
 
   it('a rejected recovery attempt does not prove that the original unknown batch had no effect', async () => {

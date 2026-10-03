@@ -27,3 +27,8 @@ export function createProposal(body: JsonObject): CreateProposal {
   if (baseInstrumentId === null || quoteInstrumentId === null || feeBps === null) throw invalidBody();
   return { name: bounded(name, MAX_NAME), baseInstrumentId, quoteInstrumentId, feeBps };
 }
+
+export function poolPaused(body: JsonObject): boolean {
+  if (typeof body.paused !== 'boolean') throw invalidBody();
+  return body.paused;
+}

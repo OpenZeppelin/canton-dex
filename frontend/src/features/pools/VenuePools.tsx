@@ -33,6 +33,7 @@ import { AsyncSection, EmptyState, ErrorState } from '../../ui/States';
 import { PageHeader } from '../../ui/PageHeader';
 import { TokenPair } from '../../ui/TokenLogo';
 import { PoolProposalForm } from './PoolProposalForm';
+import { PoolPauseStatus } from './PoolStatus';
 import { usePoolNotices } from './poolNotices';
 
 /** Statuses the venue or the dvv is still moving, which is what keeps polling. */
@@ -71,15 +72,17 @@ export function VenuePools() {
   const proposals = useAsync((signal) => client.admin.listPoolProposals({ signal }), [client], {
     pollWhile: () => true,
   });
-  const pools = useAsync((signal) => client.admin.listPools({ signal }), [client]);
+  const pools = useAsync((signal) => client.admin.listPools({ signal }), [client], {
+    pollWhile: () => true,
+  });
   const updates = usePoolNotices(proposals.data);
   const [creating, setCreating] = useState(false);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<Filter>('open');
 
   // A proposal the dvv accepted names a pool. Where the catalogue does not have
-  // it yet, read it again: one read per set of accepted pools, so a catalogue
-  // that stays behind is not asked over and over.
+  // it yet, read it again at once rather than at the next poll: one extra read
+  // per set of accepted pools.
   const acceptedKey = (proposals.data ?? [])
     .filter((proposal) => proposal.status === 'CREATED' && proposal.poolId !== null)
     .map((proposal) => proposal.poolId)
@@ -273,7 +276,11 @@ function PoolGrid({ pools }: { pools: PoolDetail[] }) {
                 <Pair terms={pool.settings} name={pool.name} />
               </div>
             </div>
-            <StatusBadge tone="success" label={formatFeeBps(pool.settings.feeBps)} />
+            <StatusBadge tone="neutral" label={formatFeeBps(pool.settings.feeBps)} />
+          </div>
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            <span className="text-muted-foreground text-xs">Trading</span>
+            <PoolPauseStatus pause={pool} />
           </div>
           {/* One figure per row: exact amounts run long and must never meet. */}
           <DataList

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { sql, type Kysely, type Selectable } from 'kysely';
 import { Value } from 'typebox/value';
 import { readRequest } from '../liquidity/store.js';
-import { initialBatchSize, nextArrival } from '../operations/queues.js';
+import { initialBatchSize, lockPool, nextArrival } from '../operations/queues.js';
 import {
   isUniqueViolation,
   type Database,
@@ -12,7 +12,7 @@ import {
   type SwapRequestsTable,
 } from '../platform/database.js';
 import type { Family } from '../platform/families.js';
-import { CodedFailure, Conflict, InvalidRequest, NotFound } from '../platform/errors.js';
+import { CodedFailure, Conflict, InvalidRequest, NotFound, PoolPaused } from '../platform/errors.js';
 import { jsonText } from '../platform/json.js';
 import {
   enumeration,
@@ -95,6 +95,7 @@ const RELEASE_EXPIRY_REASON = 'Settlement deadline passed. Withdraw the locked a
 const CURSOR_DECODER = new TextDecoder('utf-8');
 
 interface QueueState {
+  readonly pausedAt: string | null;
   readonly policies: readonly Policy[];
   readonly activeId: string | null;
   readonly lastProcessedFamily: Family | null;
@@ -271,6 +272,7 @@ export class SettlementStore implements SettlementProgress, CancellationProgress
           : await this.individual(trx, poolId, { type: family, requestId });
       return {
         selection: selection(family, retryOf, snapshot.version, policy.version, requests.map(reference)),
+        pausedAt: state.pausedAt,
         requests,
         activeSettlementId: state.activeId,
       };
@@ -411,12 +413,23 @@ export class SettlementStore implements SettlementProgress, CancellationProgress
   async automaticPools(): Promise<string[]> {
     const rows = await this.db
       .selectFrom('pool_request_queues')
-      .select('pool_id')
+      .innerJoin('pools', 'pools.pool_id', 'pool_request_queues.pool_id')
+      .select('pool_request_queues.pool_id')
       .distinct()
       .where('automatic_enabled', '=', true)
-      .orderBy('pool_id')
+      .where('pools.paused_at', 'is', null)
+      .orderBy('pool_request_queues.pool_id')
       .execute();
     return rows.map((row) => row.pool_id);
+  }
+
+  async isPaused(poolId: string): Promise<boolean> {
+    const row = await this.db
+      .selectFrom('pools')
+      .select('paused_at')
+      .where('pool_id', '=', poolId)
+      .executeTakeFirstOrThrow();
+    return row.paused_at !== null;
   }
 
   async pending(): Promise<Pending[]> {
@@ -444,6 +457,10 @@ export class SettlementStore implements SettlementProgress, CancellationProgress
       return await this.db.transaction().execute(async (trx) => {
         const state = await this.lockQueue(trx, poolId);
         if (await this.findIntent(poolId, id, intent, trx)) return undefined;
+        if (state.pausedAt !== null) {
+          if (trigger === 'MANUAL') throw new PoolPaused();
+          return undefined;
+        }
         if (state.activeId !== null) {
           if (trigger === 'MANUAL') throw new Conflict('This pool already has a settlement in flight', BATCH_IN_FLIGHT);
           return undefined;
@@ -625,6 +642,10 @@ export class SettlementStore implements SettlementProgress, CancellationProgress
         await this.finishAttempt(trx, batch, 'CANCELLED', code, reason, now);
         return undefined;
       };
+      if (state.pausedAt !== null) {
+        const error = new PoolPaused();
+        return cancel(error.code, error.message);
+      }
       const limit = this.policyLimit(policy);
       if (limit !== null) return cancel('POLICY_LIMIT_EXCEEDED', limit);
       if (batch.trigger === 'AUTOMATIC' && (!policy.automaticEnabled || policy.version !== batch.policyVersion)) {
@@ -890,7 +911,7 @@ export class SettlementStore implements SettlementProgress, CancellationProgress
         oldestSubmittedAt: earliest(requests.flatMap((queued) => queued.request.submittedAt ?? [])),
         nearestDeadline: earliest(requests.map(settlementDeadlineOf)),
         activeSettlement: state.activeId === null ? null : await this.get(state.activeId, trx),
-        pool: snapshot,
+        pool: { ...snapshot, paused: state.pausedAt !== null, pausedAt: state.pausedAt },
       };
     });
   }
@@ -904,6 +925,7 @@ export class SettlementStore implements SettlementProgress, CancellationProgress
 
   /** Locks the pool's queue, creating it and its family policies on first use. */
   private async lockQueue(trx: Executor, poolId: string): Promise<QueueState> {
+    const pausedAt = await lockPool(trx, poolId);
     await sql`INSERT INTO pool_queues(pool_id) SELECT pool_id FROM pools WHERE pool_id=${poolId}
       ON CONFLICT DO NOTHING`.execute(trx);
     // Request admission takes this same pool lock before it creates a family queue.
@@ -929,6 +951,7 @@ export class SettlementStore implements SettlementProgress, CancellationProgress
       .execute();
     return {
       policies: policies.map((row) => this.toPolicy(row)),
+      pausedAt,
       activeId: queue.active_settlement_id,
       lastProcessedFamily: queue.last_processed_family,
     };

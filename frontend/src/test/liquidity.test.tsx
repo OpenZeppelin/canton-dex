@@ -6,6 +6,7 @@ import { DexProvider, KeycloakRuntime, type Session } from '../app/runtime';
 import type { AuthAdapter, AuthState } from '../auth/types';
 import { LiquidityDesk } from '../features/liquidity/LiquidityDesk';
 import { LiquidityHistory } from '../features/liquidity/LiquidityHistory';
+import { accessStep } from '../lib/api/ledger-steps';
 import type { DexClient } from '../lib/api/port';
 import {
   DomainError,
@@ -27,9 +28,12 @@ import {
   FINGERPRINT,
   LP,
   onboarded,
+  PAUSE_REFUSED,
+  PAUSED_AT,
   position,
   POOL,
   POOL_ID,
+  POOL_SUMMARY,
   PREPARED_HASH,
   TRADER,
   USDC,
@@ -51,7 +55,7 @@ function liquidityClient(parts: Parts = {}): DexClient {
     ...parts,
     onboarding: { mine: () => Promise.resolve(onboarded()), ...parts.onboarding },
     pools: {
-      list: () => Promise.resolve([{ poolId: POOL_ID, name: POOL.name }]),
+      list: () => Promise.resolve([POOL_SUMMARY]),
       get: () => Promise.resolve(EMPTY_POOL),
       ...parts.pools,
     },
@@ -404,8 +408,8 @@ describe('a first deposit', () => {
     expect(submitDeposit).not.toHaveBeenCalled();
   });
 
-  it('treats an access refusal at submit as final, not as an unknown outcome', async () => {
-    const submitDeposit = vi.fn(() => Promise.reject(ACCESS_REFUSED));
+  it('treats an access or pause refusal at submit as final, not as an unknown outcome', async () => {
+    const submitDeposit = vi.fn().mockRejectedValueOnce(ACCESS_REFUSED).mockRejectedValue(PAUSE_REFUSED);
     const user = desk({
       lp: {
         quoteDeposit: () => Promise.resolve(DEPOSIT_QUOTE),
@@ -420,7 +424,14 @@ describe('a first deposit', () => {
     expect(await screen.findByText(ACCESS_REFUSED.message)).toBeInTheDocument();
     expect(screen.queryByText('Sent, outcome unknown')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Request deposit' })).not.toBeInTheDocument();
-    expect(submitDeposit).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: 'Get a quote' }));
+    await user.click(await screen.findByRole('button', { name: 'Request deposit' }));
+
+    expect(await screen.findByText('Pool paused')).toBeInTheDocument();
+    expect(screen.queryByText('Sent, outcome unknown')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Request deposit' })).not.toBeInTheDocument();
+    expect(submitDeposit).toHaveBeenCalledTimes(2);
   });
 
   it('asks for no deposit into a pool the trader’s current access does not open', async () => {
@@ -447,13 +458,29 @@ describe('positions and redemption', () => {
   const HELD: LpPositions = { items: [position()], asOfOffset: 4821 };
   const REDEEM = `Remove liquidity · ${POOL.name}`;
 
-  it('lists what the trader owns and redeems it with current pool access', async () => {
+  it('lists what the trader owns and redeems it with current pool access, pool by pool', async () => {
     const quoteWithdrawal = vi.fn(() => Promise.resolve(WITHDRAWAL_QUOTE));
     const prepareWithdrawal = vi.fn(() => Promise.resolve(WITHDRAWAL_PREPARATION));
     const submitWithdrawal = vi.fn(() => Promise.resolve(withdrawal({ status: 'SUBMITTING' })));
+    // A second pool the trader may trade, which an operator has paused.
+    const paused = position({ poolId: '00pool00ethusdc', poolName: 'ETH / USDC' });
+    const [attestation, access] = onboarded().ledgerSteps;
     const user = desk({
+      onboarding: {
+        mine: () =>
+          Promise.resolve(
+            onboarded({ ledgerSteps: [attestation!, access!, { ...access!, key: accessStep(paused.poolId) }] }),
+          ),
+      },
+      pools: {
+        list: () =>
+          Promise.resolve([
+            { poolId: paused.poolId, name: paused.poolName, paused: true, pausedAt: PAUSED_AT },
+            POOL_SUMMARY,
+          ]),
+      },
       lp: {
-        positions: () => Promise.resolve(HELD),
+        positions: () => Promise.resolve({ items: [position(), paused], asOfOffset: 4821 }),
         quoteWithdrawal,
         prepareWithdrawal,
         submitWithdrawal,
@@ -461,10 +488,19 @@ describe('positions and redemption', () => {
     });
 
     const table = await card('Your positions');
-    expect(await within(table).findByText('91.835%')).toBeInTheDocument();
+    expect(await within(table).findAllByText('91.835%')).toHaveLength(2);
+    const pausedRow = within(table).getByRole('row', { name: /ETH \/ USDC/ });
+    expect(within(pausedRow).getByText('Paused')).toBeInTheDocument();
+    expect(within(pausedRow).getByRole('button', { name: 'Withdraw' })).toBeDisabled();
 
-    await user.click(within(table).getByRole('button', { name: 'Withdraw' }));
+    // The deposit ticket opens on the paused pool; the withdrawal follows its own position's pool.
+    const depositing = await card('Add liquidity');
+    expect(within(depositing).getByText('Pool status').closest('[role="status"]')).toHaveTextContent('Paused since');
+    expect(within(depositing).getByRole('button', { name: 'Get a quote' })).toBeDisabled();
+    const openRow = within(table).getByRole('row', { name: new RegExp(POOL.name) });
+    await user.click(within(openRow).getByRole('button', { name: 'Withdraw' }));
     const ticket = await card(REDEEM);
+    expect(within(ticket).getByText('Pool status').closest('[role="status"]')).toHaveTextContent('Active');
     await user.type(within(ticket).getByLabelText('LP to redeem'), '100');
     await user.click(within(ticket).getByRole('button', { name: 'Get a quote' }));
 

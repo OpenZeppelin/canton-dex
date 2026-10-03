@@ -1,7 +1,7 @@
 import { sql, type Kysely, type Selectable } from 'kysely';
 import { Value } from 'typebox/value';
 import { isUniqueViolation, type Database, type PoolProposalsTable, type PoolsTable } from '../platform/database.js';
-import { Conflict, NotFound } from '../platform/errors.js';
+import { Conflict, NotFound, PoolPaused } from '../platform/errors.js';
 import { stored } from '../platform/stored.js';
 import { isoInstant } from '../platform/time.js';
 import {
@@ -53,6 +53,8 @@ function toDetail(row: Selectable<PoolsTable>): PoolDetail {
   return {
     poolId: row.pool_id,
     name: row.name,
+    paused: row.paused_at !== null,
+    pausedAt: row.paused_at === null ? null : isoInstant(row.paused_at),
     settings: stored('pool settings', required(row.settings, 'settings'), (value) =>
       value === null ? null : Value.Decode(Terms, value),
     ),
@@ -305,5 +307,25 @@ export class PoolStore implements PoolProgress {
       .executeTakeFirst();
     if (!row) throw new NotFound();
     return toDetail(row);
+  }
+
+  async setPaused(id: string, paused: boolean, packageId: string): Promise<PoolDetail> {
+    const row = await this.db
+      .updateTable('pools')
+      .set({ paused_at: paused ? sql`COALESCE(paused_at, clock_timestamp())` : null })
+      .where('pool_id', '=', id)
+      .where('package_id', '=', packageId)
+      .where('active', '=', true)
+      .where('settings', 'is not', null)
+      .returningAll()
+      .executeTakeFirst();
+    if (!row) throw new NotFound();
+    return toDetail(row);
+  }
+
+  async requireTrading(poolId: string): Promise<void> {
+    const row = await this.db.selectFrom('pools').select('paused_at').where('pool_id', '=', poolId).executeTakeFirst();
+    if (!row) throw new NotFound();
+    if (row.paused_at !== null) throw new PoolPaused();
   }
 }

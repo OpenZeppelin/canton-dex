@@ -179,6 +179,10 @@ class Progress implements PoolProgress {
   pool(): Promise<PoolDetail> {
     return Promise.reject(new Error('Unexpected pool'));
   }
+
+  setPaused(): Promise<PoolDetail> {
+    return Promise.reject(new Error('Unexpected pause'));
+  }
 }
 
 function fixture() {

@@ -173,6 +173,8 @@ describe('settlement fills', () => {
     ];
     const snapshot: Snapshot = {
       poolId: 'pool',
+      paused: false,
+      pausedAt: null,
       version: 'state:config',
       reserves: { stateId: 'state', baseReserve: '100', quoteReserve: '200', spotPrice: '2', invariant: '20000' },
       feeBps: '30',

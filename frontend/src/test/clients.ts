@@ -84,6 +84,7 @@ export function testClient(parts: {
       getPoolProposal: unused('admin.getPoolProposal'),
       withdrawPoolProposal: unused('admin.withdrawPoolProposal'),
       listPools: unused('admin.listPools'),
+      setPoolPaused: unused('admin.setPoolPaused'),
       ...parts.admin,
       settlements: {
         requests: unused('admin.settlements.requests'),

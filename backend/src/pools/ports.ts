@@ -60,4 +60,10 @@ export interface PoolProgress {
   names(): Promise<ReadonlyMap<string, string>>;
   pools(packageId: string): Promise<readonly PoolDetail[]>;
   pool(id: string, packageId: string): Promise<PoolDetail>;
+  setPaused(id: string, paused: boolean, packageId: string): Promise<PoolDetail>;
+}
+
+/** The venue's offchain gate for new trading requests. Recovery does not use this gate. */
+export interface PoolTrading {
+  requireTrading(poolId: string): Promise<void>;
 }

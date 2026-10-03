@@ -375,7 +375,7 @@
       ],
       "source": "backend/src/pools/workflow.ts:1",
       "worker": true,
-      "purpose": "Proposes pools and maintains their catalogue.",
+      "purpose": "Proposes pools, maintains their catalogue and controls their offchain pause.",
       "documentation": {
         "format": "TSDoc",
         "path": "backend/src/pools/workflow.ts",
@@ -465,13 +465,13 @@
         "Deposit",
         "Withdrawal"
       ],
-      "source": "backend/src/settlements/store.ts:173",
+      "source": "backend/src/settlements/store.ts:174",
       "purpose": "Reads and updates shared request rows, settlement policies and batch progress.",
       "note": "Swap, deposit and withdrawal queues are per pool and backed by PostgreSQL, not a message broker. Swaps and Liquidity assign queue order when submission begins; ledger confirmation makes requests eligible for settlement. SettlementStore reads and updates those same rows. Pool locks serialize admission, policy changes, claims and dispatch. Batch progress is persisted through the shared database client.",
       "documentation": {
         "format": "TSDoc",
         "path": "backend/src/settlements/store.ts",
-        "line": 173
+        "line": 174
       }
     },
     "backend.settlement-decision": {
@@ -500,14 +500,14 @@
         "Recovery",
         "Cancellation"
       ],
-      "source": "backend/src/main.ts:131",
+      "source": "backend/src/main.ts:132",
       "worker": true,
       "purpose": "Runs automatic settlement, recovery and rejection cancellation in independent background loops.",
       "note": "Started by main.ts, the loops run inside the backend process and bypass HTTP routing. Automatic dispatch follows each pool family's policy; recovery and cancellation continue even when automatic dispatch is disabled. Each loop starts immediately and waits three seconds after its previous pass before repeating. The same worker utility also drives domain request reconciliation.",
       "documentation": {
         "format": "TSDoc",
         "path": "backend/src/main.ts",
-        "line": 131
+        "line": 132
       }
     },
     "backend.tokens": {

@@ -155,9 +155,13 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('swap store', () => {
     expect(await count('swap_preparations')).toBe(1n);
   });
 
-  it('concurrent submission claims allocate exactly one queue sequence', async () => {
+  it('paused submissions allocate no sequence, then resumed concurrent claims allocate exactly one', async () => {
     const preparation = await save(await quote(now + 300n * SECOND));
     const begin = () => store.begin(preparation.preparationId, trader, 'signature', 42n, now);
+    await sql`UPDATE pools SET paused_at=clock_timestamp() WHERE pool_id='pool'`.execute(scratch.db);
+    await expect(begin()).rejects.toMatchObject({ code: 'POOL_PAUSED' });
+    expect((await store.pendingOwned(preparation.preparationId, trader)).signature).toBeNull();
+    await sql`UPDATE pools SET paused_at=NULL WHERE pool_id='pool'`.execute(scratch.db);
     expect((await concurrent(begin, begin)).toSorted()).toEqual([false, true]);
     const submitted = await store.pendingOwned(preparation.preparationId, trader);
     expect(submitted.signature).toBe('signature');

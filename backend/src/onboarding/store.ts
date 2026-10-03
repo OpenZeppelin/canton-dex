@@ -161,14 +161,20 @@ export class OnboardingStore implements OnboardingProgress {
 
   /** The active pools of the current DEX package, ordered by the database collation. */
   async pools(db: Executor = this.db): Promise<PoolSummary[]> {
-    return db
+    const rows = await db
       .selectFrom('pools')
-      .select(['pool_id as poolId', 'name'])
+      .select(['pool_id as poolId', 'name', 'paused_at'])
       .where('package_id', '=', this.packageId)
       .where('active', '=', true)
       .orderBy('name')
       .orderBy('pool_id')
       .execute();
+    return rows.map((row) => ({
+      poolId: row.poolId,
+      name: row.name,
+      paused: row.paused_at !== null,
+      pausedAt: row.paused_at === null ? null : isoInstant(row.paused_at),
+    }));
   }
 
   async review(id: string, caller: Account, decision: ReviewDecision, accessToken: string): Promise<void> {

@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { requireCaller } from '../iam/authentication.js';
 import { sendJson } from '../platform/problems.js';
 import { pathUuid, readJsonObject } from '../platform/request.js';
-import { createProposal } from './requests.js';
+import { createProposal, poolPaused } from './requests.js';
 import type { PoolStore } from './store.js';
 import type { PoolWorkflow } from './workflow.js';
 
@@ -37,6 +37,18 @@ export function registerPoolRoutes(app: FastifyInstance, store: PoolStore, workf
   });
 
   app.get('/v1/admin/pools', async (_request, reply) => sendJson(reply, 200, await workflow.pools()));
+
+  app.put<{ Params: PoolParams }>('/v1/admin/pools/:poolId/pause', async (request, reply) =>
+    sendJson(
+      reply,
+      200,
+      await workflow.setPaused(
+        request.params.poolId,
+        poolPaused(readJsonObject(request)),
+        requireCaller(request).account,
+      ),
+    ),
+  );
 
   app.get<{ Params: PoolParams }>('/v1/pools/:poolId', async (request, reply) =>
     sendJson(reply, 200, await workflow.pool(request.params.poolId)),

@@ -299,10 +299,18 @@ export function confirmParty(
   return refresh(state, onboarding);
 }
 
-/** The venue's catalogue: every pool that exists, by name. */
+/**
+ * The venue's catalogue: every pool that exists, by name. The demo has no
+ * operator pause, so every pool in it is active.
+ */
 export function poolCatalogue(state: DemoState, accountId: string): PoolSummary[] {
   requireIdentity(state, accountId);
-  return state.pools.map((pool) => ({ poolId: pool.poolId, name: pool.name }));
+  return state.pools.map((pool) => ({
+    poolId: pool.poolId,
+    name: pool.name,
+    paused: false,
+    pausedAt: null,
+  }));
 }
 
 /** Repeating the identical decision succeeds; a conflicting one does not. */

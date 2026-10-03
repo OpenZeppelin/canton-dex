@@ -10,6 +10,7 @@ import { trimmedText } from '../platform/decimal.js';
 import { Conflict, InvalidRequest, NotFound } from '../platform/errors.js';
 import { jsonText } from '../platform/json.js';
 import { clockNanos, epochNanos, instantText, NANOS_PER_MICRO } from '../platform/time.js';
+import type { PoolTrading } from '../pools/ports.js';
 import { plainAmount } from '../swaps/math.js';
 import { MAX_SLIPPAGE_BPS, type Submission } from '../swaps/model.js';
 import { HASH_ENCODING, requireSignable, requireSignatureEncoding } from '../tokens/model.js';
@@ -91,6 +92,7 @@ export class LiquidityWorkflow {
   constructor(
     private readonly store: LiquidityProgress,
     private readonly ledger: LiquidityLedger,
+    private readonly pools: PoolTrading,
     private readonly log: Pick<FastifyBaseLogger, 'warn'>,
     private readonly clock: () => bigint = clockNanos,
   ) {}
@@ -100,6 +102,7 @@ export class LiquidityWorkflow {
     plainAmount(input.maxBaseAmount, false);
     plainAmount(input.maxQuoteAmount, false);
     requireSlippage(input.slippageBps);
+    await this.pools.requireTrading(input.poolId);
     const id = randomUUID();
     const quote = await this.ledger.quoteDeposit(id, caller, accessToken, input);
     if (
@@ -118,6 +121,7 @@ export class LiquidityWorkflow {
     requireRole(caller, 'TRADER');
     plainAmount(input.lpAmount, false);
     requireSlippage(input.slippageBps);
+    await this.pools.requireTrading(input.poolId);
     const id = randomUUID();
     const quote = await this.ledger.quoteWithdrawal(id, caller, accessToken, input);
     if (
@@ -193,6 +197,7 @@ export class LiquidityWorkflow {
     quoteExpiresAt: string,
     terms: Terms,
   ): Promise<Preparation> {
+    await this.pools.requireTrading(terms.poolId);
     const previous = await this.store.preparedQuote(quoteId, caller);
     if (previous) {
       requireSameTerms(previous.request.terms, terms);

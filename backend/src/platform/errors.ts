@@ -33,6 +33,14 @@ export class Conflict extends Error {
   }
 }
 
+/** The operator has suspended new requests and settlement for this pool. */
+export class PoolPaused extends Conflict {
+  override readonly code = 'POOL_PAUSED';
+  constructor() {
+    super('Pool is paused');
+  }
+}
+
 /** A workflow failure with its own public status and code. */
 export class CodedFailure extends Error {
   constructor(

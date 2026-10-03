@@ -22,6 +22,7 @@ import {
   type UpdateSettlementPolicy,
   type WithdrawalRequest,
 } from '../lib/api/types';
+import { formatZonedDateTime } from '../lib/labels';
 import { testClient } from './clients';
 import { pick } from './listbox';
 import {
@@ -29,6 +30,7 @@ import {
   deposit,
   monitoring,
   OPERATOR,
+  PAUSED_AT,
   POLICIES,
   POOL,
   POOL_ID,
@@ -930,7 +932,7 @@ describe('the next batch, before it runs', () => {
     await runButton();
   });
 
-  it('holds every queue’s run while the pool has a batch in flight, and a run past a deadline', async () => {
+  it('holds every queue’s run while the pool has a batch in flight or is paused, and a run past a deadline', async () => {
     const user = dashboard({
       settlements: {
         ...RUNNABLE,
@@ -961,6 +963,109 @@ describe('the next batch, before it runs', () => {
     const expired = await screen.findByRole('button', { name: RUN_BATCH });
     await waitFor(() => expect(expired).toHaveAccessibleDescription('A deadline has elapsed'));
     expect(expired).toBeDisabled();
+    cleanup();
+
+    // The pause is the venue's own record, so it changes while monitoring cannot
+    // read the ledger. A catalogue read that started before an answer, here one
+    // held across three changes, never brings an older pause back.
+    const pauses = ['2026-10-03T14:05:00Z', '2026-10-03T14:07:00Z'];
+    let record: PoolDetail = POOL;
+    let late: ((pools: PoolDetail[]) => void) | undefined;
+    let holding = false;
+    const listPools = vi.fn(() =>
+      holding
+        ? new Promise<PoolDetail[]>((resolve) => {
+            late = resolve;
+          })
+        : Promise.resolve([record]),
+    );
+    const setPoolPaused = vi.fn((_poolId: string, paused: boolean) => {
+      record = { ...POOL, paused, pausedAt: paused ? pauses.shift()! : null };
+      return Promise.resolve(record);
+    });
+    const operator = dashboard({
+      admin: { listPools, setPoolPaused },
+      settlements: {
+        ...RUNNABLE,
+        monitoring: () => Promise.reject(new DomainError('The ledger is unavailable', 'UNAVAILABLE')),
+      },
+    });
+
+    const trading = cardOf(await screen.findByRole('button', { name: 'Pause pool' }));
+    expect(within(trading).getByText('Active')).toBeInTheDocument();
+    holding = true;
+    const before = listPools.mock.calls.length;
+    await waitFor(() => expect(listPools.mock.calls.length).toBeGreaterThan(before), { timeout: 5_000 });
+
+    await operator.click(within(trading).getByRole('button', { name: 'Pause pool' }));
+    const first = record;
+    await operator.click(await within(trading).findByRole('button', { name: 'Resume pool' }));
+    await operator.click(await within(trading).findByRole('button', { name: 'Pause pool' }));
+    expect(setPoolPaused.mock.calls).toEqual([[POOL_ID, true], [POOL_ID, false], [POOL_ID, true]]);
+
+    holding = false;
+    await act(async () => late?.([first]));
+    expect(within(trading).getByRole('button', { name: 'Resume pool' })).toBeEnabled();
+    expect(within(trading).getByText(formatZonedDateTime(record.pausedAt!))).toHaveAttribute('datetime', record.pausedAt);
+    expect(within(trading).queryByText(formatZonedDateTime(first.pausedAt!))).not.toBeInTheDocument();
+    const held = screen.getByRole('button', { name: RUN_BATCH });
+    await waitFor(() => expect(held).toHaveAccessibleDescription('The pool is paused'));
+    expect(held).toBeDisabled();
+    cleanup();
+
+    // One change at a time: while one pool's change waits, another pool's control
+    // starts nothing, and the first pool's refusal stays with that pool.
+    let refuse!: (cause: Error) => void;
+    const slow = vi.fn(
+      (_poolId: string, _paused: boolean) =>
+        new Promise<PoolDetail>((_resolve, reject) => {
+          refuse = reject;
+        }),
+    );
+    const switching = dashboard({ admin: { setPoolPaused: slow } }, [POOL, OTHER]);
+    // Each pool's control is read once that pool's observation is on screen.
+    const control = async () => {
+      await screen.findByText('Ready to settle');
+      return screen.getByRole('button', { name: 'Pause pool' });
+    };
+    await switching.click(await control());
+    await pick(switching, 'Pool', OTHER.name);
+    const other = await control();
+    expect(other).toBeDisabled();
+    await switching.click(other);
+    await act(async () => refuse(new DomainError('The venue is unreachable', 'UNAVAILABLE')));
+    await waitFor(() => expect(other).toBeEnabled());
+    expect(screen.queryByText('The venue is unreachable')).not.toBeInTheDocument();
+    expect(slow.mock.calls).toEqual([[POOL_ID, true]]);
+    await pick(switching, 'Pool', POOL.name);
+    expect(await screen.findByText('The venue is unreachable')).toBeInTheDocument();
+    cleanup();
+
+    // Another operator paused the pool. A failed refresh keeps that pause, and a
+    // resume is previewed again before the batch can run.
+    let observed: PoolDetail | null = { ...POOL, paused: true, pausedAt: PAUSED_AT };
+    const previewed = vi.fn(() =>
+      Promise.resolve(preview({ pool: { ...monitoring().pool, paused: observed?.paused ?? true } })),
+    );
+    const watcher = dashboard({
+      admin: {
+        listPools: () =>
+          observed ? Promise.resolve([observed]) : Promise.reject(new DomainError('The venue is unreachable', 'UNAVAILABLE')),
+      },
+      settlements: { ...RUNNABLE, preview: previewed },
+    });
+
+    const waiting = await screen.findByRole('button', { name: RUN_BATCH });
+    await waitFor(() => expect(waiting).toHaveAccessibleDescription('The pool is paused'));
+    observed = null;
+    const failure = (await screen.findByText('Could not refresh', {}, { timeout: 5_000 })).closest<HTMLElement>('[role="alert"]')!;
+    expect(screen.getByRole('button', { name: 'Resume pool' })).toBeEnabled();
+    const reads = previewed.mock.calls.length;
+    observed = POOL;
+    await watcher.click(within(failure).getByRole('button', { name: 'Try again' }));
+    await screen.findByRole('button', { name: 'Pause pool' });
+    await runButton();
+    expect(previewed.mock.calls.length).toBeGreaterThan(reads);
   });
 });
 

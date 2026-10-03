@@ -143,6 +143,7 @@ export function createFixtureBackend(options: FixtureBackendOptions = {}): DexBa
           getPoolProposal: absent('the venue pool proposals'),
           withdrawPoolProposal: absent('venue pool proposals'),
           listPools: absent('the venue pool records'),
+          setPoolPaused: absent('pool pauses'),
           settlements: {
             requests: absent(VENUE_SETTLEMENT_QUEUE),
             setDeferred: absent(VENUE_SETTLEMENT_QUEUE),

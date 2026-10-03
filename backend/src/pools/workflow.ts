@@ -1,5 +1,5 @@
 /**
- * Proposes pools and maintains their catalogue.
+ * Proposes pools, maintains their catalogue and controls their offchain pause.
  *
  * @packageDocumentation
  */
@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { Mutex } from 'async-mutex';
 import type { FastifyBaseLogger } from 'fastify';
 import { requireRole, type Account } from '../iam/accounts.js';
-import { Conflict, Unavailable } from '../platform/errors.js';
+import { Conflict, LedgerUnavailable, Unavailable } from '../platform/errors.js';
 import type { InstrumentCatalog } from '../tokens/model.js';
 import {
   proposalTerms,
@@ -92,7 +92,15 @@ export class PoolWorkflow {
 
   async pools(): Promise<readonly PoolDetail[]> {
     return this.lock.runExclusive(async () => {
-      await this.refreshIfStale();
+      try {
+        await this.refreshIfStale();
+      } catch (error) {
+        if (!(error instanceof Unavailable && error.cause instanceof LedgerUnavailable)) throw error;
+        // Offchain pause controls remain available for known pools during a ledger outage.
+        const pools = await this.store.pools(this.ledger.packageId);
+        if (pools.length === 0) throw error;
+        return pools;
+      }
       return this.store.pools(this.ledger.packageId);
     });
   }
@@ -102,6 +110,11 @@ export class PoolWorkflow {
       await this.refreshIfStale();
       return this.store.pool(id, this.ledger.packageId);
     });
+  }
+
+  async setPaused(id: string, paused: boolean, caller: Account): Promise<PoolDetail> {
+    requireRole(caller, 'OPERATOR');
+    return this.store.setPaused(id, paused, this.ledger.packageId);
   }
 
   /** One reconciliation pass over the proposals whose outcome is not final. */
@@ -142,7 +155,7 @@ export class PoolWorkflow {
       this.refreshedAt = Date.now();
     } catch (error) {
       this.log.warn({ err: error }, 'Pool refresh failed');
-      throw new Unavailable('Pools could not be refreshed. Try again.');
+      throw new Unavailable('Pools could not be refreshed. Try again.', { cause: error });
     }
   }
 

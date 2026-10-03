@@ -7,6 +7,7 @@ import type {
   LpPosition,
   Onboarding,
   PoolDetail,
+  PoolSummary,
   Profile,
   ProjectedPoolState,
   RequestType,
@@ -70,7 +71,20 @@ export const POOL: PoolDetail = {
   packageId: '1220package01',
   createdAt: '2026-09-19T08:00:00Z',
   updatedAt: '2026-09-19T08:00:00Z',
+  paused: false,
+  pausedAt: null,
 };
+
+/** The pool as the catalogue names it. */
+export const POOL_SUMMARY: PoolSummary = {
+  poolId: POOL_ID,
+  name: POOL.name,
+  paused: false,
+  pausedAt: null,
+};
+
+/** When an operator paused the pool, in the tests that pause it. */
+export const PAUSED_AT = '2026-10-03T14:05:00Z';
 
 /** An onboarded trader whose party is registered and whose pool access is confirmed. */
 export function onboarded(overrides: Partial<Onboarding> = {}): Onboarding {
@@ -141,6 +155,9 @@ export const ACCESS_REFUSED = new DomainError(
   'CONFLICT',
   'POOL_ACCESS_REQUIRED',
 );
+
+/** What the venue answers once an operator has paused the pool. */
+export const PAUSE_REFUSED = new DomainError('This pool is paused', 'CONFLICT', 'POOL_PAUSED');
 
 export const BALANCES: TokenBalances = {
   balances: [
@@ -460,6 +477,8 @@ export function monitoring(overrides: Partial<SettlementMonitoring> = {}): Settl
       feeBps: '30',
       health: 'READY',
       reason: null,
+      paused: false,
+      pausedAt: null,
       observedAt: new Date().toISOString(),
       ledgerOffset: 4821,
     },

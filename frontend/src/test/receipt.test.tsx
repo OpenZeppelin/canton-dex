@@ -9,7 +9,8 @@ import type { CantonWallet } from '../wallet/types';
 import { testClient } from './clients';
 import { testWallet } from './wallets';
 import { TraderOnboarding } from '../features/onboarding/TraderOnboarding';
-import type { LedgerStep, Onboarding, Profile } from '../lib/api/types';
+import type { LedgerStep, Onboarding, PoolSummary, Profile } from '../lib/api/types';
+import { formatZonedDateTime } from '../lib/labels';
 
 const DAVID: Profile = {
   accountId: 'b2e4f6a8-0000-4000-8000-000000000002',
@@ -76,11 +77,16 @@ const CONFIRMED_ATTESTATION = step({
   issuer: 'venue-operator::1220beef',
 });
 
-function renderDashboard(mine: () => Promise<Onboarding | null>) {
+const USDC_EURC: PoolSummary = { poolId: 'pool-usdc-eurc', name: 'USDC / EURC', paused: false, pausedAt: null };
+
+function renderDashboard(
+  mine: () => Promise<Onboarding | null>,
+  list: () => Promise<PoolSummary[]> = () => Promise.resolve([USDC_EURC]),
+) {
   const client = testClient({
     me: () => Promise.resolve(DAVID),
     onboarding: { mine },
-    pools: { list: () => Promise.resolve([{ poolId: 'pool-usdc-eurc', name: 'USDC / EURC' }]) },
+    pools: { list },
   });
   const session: Session = { mode: 'keycloak', current: DAVID, loading: false };
   render(
@@ -203,21 +209,33 @@ describe('what the dashboard treats as tradable', () => {
     expect(within(pools).queryByText('USDC / EURC')).not.toBeInTheDocument();
   });
 
-  it('opens a pool the moment its access contract confirms', async () => {
-    renderDashboard(() =>
-      Promise.resolve(
-        onboardingWith(
-          [
-            CONFIRMED_ATTESTATION,
-            step({ key: 'access:pool-usdc-eurc', status: 'CONFIRMED', contractId: '00access' }),
-          ],
-          'COMPLETED',
+  it('opens a pool the moment its access contract confirms, and follows the venue pausing it', async () => {
+    const pausedAt = '2026-10-03T14:05:00Z';
+    let catalogue = [USDC_EURC];
+    renderDashboard(
+      () =>
+        Promise.resolve(
+          onboardingWith(
+            [
+              CONFIRMED_ATTESTATION,
+              step({ key: 'access:pool-usdc-eurc', status: 'CONFIRMED', contractId: '00access' }),
+            ],
+            'COMPLETED',
+          ),
         ),
-      ),
+      () => Promise.resolve(catalogue),
     );
 
     const pools = (await screen.findByText('Pools open to you')).closest<HTMLElement>('[data-slot="card"]')!;
     expect(within(pools).getByText('USDC / EURC')).toBeInTheDocument();
+    const trade = within(pools).getByRole('button', { name: 'Trade USDC / EURC' });
+    expect(trade).toHaveAccessibleDescription('Active');
+
+    // The catalogue is read again while the dashboard is on screen.
+    catalogue = [{ ...USDC_EURC, paused: true, pausedAt }];
+    await waitFor(() => expect(within(pools).getByText('Paused')).toBeInTheDocument(), { timeout: 5_000 });
+    expect(within(trade).getByText(formatZonedDateTime(pausedAt))).toHaveAttribute('datetime', pausedAt);
+    expect(trade).toHaveAccessibleDescription(`Paused since ${formatZonedDateTime(pausedAt)}`);
   });
 });
 
@@ -273,7 +291,7 @@ describe('the onboarding screen a trader waits on', () => {
     const client = testClient({
       me: () => Promise.resolve(DAVID),
       onboarding: { mine: () => Promise.resolve(current()), ...overrides },
-      pools: { list: () => Promise.resolve([{ poolId: 'pool-usdc-eurc', name: 'USDC / EURC' }]) },
+      pools: { list: () => Promise.resolve([{ poolId: 'pool-usdc-eurc', name: 'USDC / EURC', paused: false, pausedAt: null }]) },
     });
     const session: Session = { mode: 'keycloak', current: DAVID, loading: false };
     render(

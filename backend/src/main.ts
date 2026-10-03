@@ -88,6 +88,7 @@ const swapStore = new SwapStore(db, config.settlementMaxBatchSize);
 const swaps = new SwapWorkflow(
   swapStore,
   new CantonSwapLedger(operator, cantonPools, tokenStore, interactive, tokenRegistry),
+  poolStore,
   app.log,
 );
 const liquidityStore = new LiquidityStore(db, config.settlementMaxBatchSize);
@@ -99,7 +100,7 @@ const liquidityLedger = new CantonLiquidityLedger(
   interactive,
   tokenRegistry,
 );
-const liquidity = new LiquidityWorkflow(liquidityStore, liquidityLedger, app.log);
+const liquidity = new LiquidityWorkflow(liquidityStore, liquidityLedger, poolStore, app.log);
 const settlementStore = new SettlementStore(db, config.settlementMaxBatchSize);
 const settlements = new SettlementWorkflow(
   settlementStore,

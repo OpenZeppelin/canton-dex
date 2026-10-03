@@ -86,6 +86,8 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('settlement store', () => {
   function poolSnapshot(version: string, ledgerOffset: bigint): Snapshot {
     return {
       poolId: 'pool',
+      paused: false,
+      pausedAt: null,
       version,
       reserves,
       feeBps: '30',
@@ -476,7 +478,7 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('settlement store', () => {
     expect(rows).toEqual([{ count: 2n }]);
   });
 
-  it('disabling before dispatch cancels an automatic claim and releases the queue', async () => {
+  it('disabling or pausing before dispatch releases the queue and resume preserves policy', async () => {
     await store.updatePolicy('pool', 'swap', { automaticEnabled: true, batchSize: 1, expectedVersion: 0n }, now);
     const swap = await insert(1n, 'READY', after(60));
     const pending = await claimed('AUTOMATIC');
@@ -487,6 +489,25 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('settlement store', () => {
     expect((await store.get(pending.settlement.settlementId)).status).toBe('CANCELLED');
     expect(await status(swap)).toBe('READY');
     expect(await store.pending()).toEqual([]);
+    await store.updatePolicy('pool', 'swap', { automaticEnabled: true, batchSize: 1, expectedVersion: 2n }, now);
+    const manual = await claimed('MANUAL');
+    await sql`UPDATE pools SET paused_at=clock_timestamp() WHERE pool_id='pool'`.execute(scratch.db);
+    expect(await store.automaticPools()).toEqual([]);
+    expect(await code(store.claim('pool', randomUUID(), 'MANUAL', snapshot, now))).toBe('POOL_PAUSED');
+    expect(await store.claim('pool', randomUUID(), 'AUTOMATIC', snapshot, now)).toBeUndefined();
+    const monitoring = await store.monitoring('pool', snapshot, now);
+    expect(monitoring.pool.paused).toBe(true);
+    expect(typeof monitoring.pool.pausedAt).toBe('string');
+    expect(await store.authorizeDispatch(manual.settlement.settlementId, fills(manual), snapshot, now)).toBeUndefined();
+    expect(await store.get(manual.settlement.settlementId)).toMatchObject({
+      status: 'CANCELLED',
+      errorCode: 'POOL_PAUSED',
+    });
+    expect(await status(swap)).toBe('READY');
+    await sql`UPDATE pools SET paused_at=NULL WHERE pool_id='pool'`.execute(scratch.db);
+    expect(await store.automaticPools()).toEqual(['pool']);
+    expect((await store.policy('pool', 'swap')).automaticEnabled).toBe(true);
+    expect(await store.claim('pool', randomUUID(), 'AUTOMATIC', snapshot, now)).toBeDefined();
   });
 
   it('concurrent dispatch authorization can only send once', async () => {
@@ -509,8 +530,8 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('settlement store', () => {
         id,
         [{ type: 'swap', requestId: first }],
         { type: 'swap', requestId: blocked },
-        'MIN_OUT',
-        'Minimum output',
+        'REQUEST_BLOCKED',
+        'Request cannot settle',
         snapshot.version,
         now,
       ),
@@ -524,12 +545,13 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('settlement store', () => {
     expect(await store.authorizeDispatch(id, fills(reduced), snapshot, now)).toBeDefined();
   });
 
-  it('disabling after dispatch does not prevent confirmation', async () => {
+  it('disabling and pausing after dispatch do not prevent confirmation', async () => {
     await store.updatePolicy('pool', 'swap', { automaticEnabled: true, batchSize: 1, expectedVersion: 0n }, now);
     const swap = await insert(1n, 'READY', after(60));
     const pending = await claimed('AUTOMATIC');
     present(await store.authorizeDispatch(pending.settlement.settlementId, fills(pending), snapshot, now));
     await store.updatePolicy('pool', 'swap', { automaticEnabled: false, batchSize: 1, expectedVersion: 1n }, now);
+    await sql`UPDATE pools SET paused_at=clock_timestamp() WHERE pool_id='pool'`.execute(scratch.db);
     await store.confirm(pending.settlement.settlementId, confirmation(pending));
     expect(await status(swap)).toBe('SETTLED');
     expect(await store.pending()).toEqual([]);
@@ -875,9 +897,9 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('settlement store', () => {
       const batch = present(await store.claim('pool', id, 'MANUAL', snapshot, now, plan.selection));
       if (submitted) {
         present(await store.authorizeDispatch(id, fills(batch), snapshot, now));
-        await store.rejectSubmission(id, 'MIN_OUT', 'Minimum not met', now);
+        await store.rejectSubmission(id, 'REQUEST_BLOCKED', 'Request cannot settle', now);
       } else {
-        await store.rejectPreparation(id, chosen, 'MIN_OUT', 'Minimum not met', snapshot.version, now);
+        await store.rejectPreparation(id, chosen, 'REQUEST_BLOCKED', 'Request cannot settle', snapshot.version, now);
       }
       const automatic = await claimed('AUTOMATIC');
       expect(automatic.settlement.requests).toEqual([head]);
@@ -949,7 +971,7 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('settlement store', () => {
     present(await store.claim('pool', oldId, 'MANUAL', snapshot, now, original.selection));
     await workflowFailure(store.setDeferred('pool', blocked, true, now));
     await workflowFailure(store.plan('pool', 'swap', oldId, null, snapshot, now));
-    await store.rejectPreparation(oldId, blocked, 'MIN_OUT', 'Minimum not met', snapshot.version, now);
+    await store.rejectPreparation(oldId, blocked, 'REQUEST_BLOCKED', 'Request cannot settle', snapshot.version, now);
     const rejected = await store.get(oldId);
     await store.setDeferred('pool', blocked, true, now);
     const retry = await store.plan('pool', 'swap', oldId, null, snapshot, now);

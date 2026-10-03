@@ -3,7 +3,7 @@ import { Value } from 'typebox/value';
 import type { Account } from '../iam/accounts.js';
 import { lockForAdmission, lockPoolQueue, nextArrival, unblockFamily } from '../operations/queues.js';
 import type { Database, SwapPreparationsTable, SwapRequestsTable } from '../platform/database.js';
-import { Conflict, InvalidRequest, NotFound } from '../platform/errors.js';
+import { Conflict, InvalidRequest, NotFound, PoolPaused } from '../platform/errors.js';
 import { jsonText } from '../platform/json.js';
 import { enumeration, list, pathUuid, present, requirePageSize, text } from '../platform/request.js';
 import { stored } from '../platform/stored.js';
@@ -224,7 +224,7 @@ export class SwapStore implements SwapProgress, SwapHistory {
     const at = instantText(now);
     return this.db.transaction().execute(async (trx) => {
       const poolId = pending.swap.poolId;
-      await lockForAdmission(trx, poolId, 'swap', this.maxBatchSize);
+      const pausedAt = await lockForAdmission(trx, poolId, 'swap', this.maxBatchSize);
       await this.ownedLocked(trx, pending.swap.swapId, caller);
       const previous = await trx
         .selectFrom('swap_preparations')
@@ -241,6 +241,7 @@ export class SwapStore implements SwapProgress, SwapHistory {
         throw new Conflict('Request a new quote and sign a new transaction', 'PREPARATION_EXPIRED');
       }
       if (pending.action === 'SUBMIT') {
+        if (pausedAt !== null) throw new PoolPaused();
         if (current.swap.status !== 'PREPARED') {
           throw new Conflict('The swap is no longer awaiting submission', 'INVALID_SWAP_STATE');
         }

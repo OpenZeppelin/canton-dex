@@ -107,15 +107,30 @@ describe('the pool proposal queue', () => {
 });
 
 describe('the pools an operator sees', () => {
-  it('reads the venue’s own pools with the contracts behind them', async () => {
-    const { client, calls } = clientWith([POOL_DETAIL]);
+  it('reads the venue’s own pools with the contracts behind them, and pauses one by its id', async () => {
+    const pausedAt = '2026-10-03T12:00:00Z';
+    const recorder = recordFetch((call) =>
+      jsonResponse(200, call.method === 'PUT' ? { ...POOL_DETAIL, paused: true, pausedAt } : [POOL_DETAIL]),
+    );
+    const client = createDexClient({ baseUrl: BASE, getAccessToken: () => 'token', fetchImpl: recorder.fetchImpl });
 
     const pools = await client.admin.listPools();
+    const paused = await client.admin.setPoolPaused('a b/c', true);
+    await client.admin.setPoolPaused('a b/c', false);
 
-    expect(calls[0]?.url).toBe(`${BASE}/v1/admin/pools`);
+    const [read, pause, resume] = recorder.calls;
+    expect(read?.url).toBe(`${BASE}/v1/admin/pools`);
     expect(pools[0]?.configId).toBe('00config0001');
     expect(pools[0]?.stateId).toBe('00state0001');
     expect(pools[0]?.settings.baseAccount.provider).toBeNull();
+    expect(pools[0]).toMatchObject({ paused: false, pausedAt: null });
+    // The flag alone goes on the wire; the venue records when the pause began.
+    for (const [call, flag] of [[pause, true], [resume, false]] as const) {
+      expect(call?.method).toBe('PUT');
+      expect(call?.url).toBe(`${BASE}/v1/admin/pools/a%20b%2Fc/pause`);
+      expect(JSON.parse(call!.body!)).toEqual({ paused: flag });
+    }
+    expect(paused).toMatchObject({ paused: true, pausedAt });
   });
 
   it('reads one pool from the route any caller may use', async () => {
@@ -126,11 +141,16 @@ describe('the pools an operator sees', () => {
     expect(calls[0]?.url).toBe(`${BASE}/v1/pools/00pool0001`);
   });
 
-  it('leaves the catalogue route alone', async () => {
-    const { client, calls } = clientWith([{ poolId: '00pool0001', name: 'USDC / EURC' }]);
+  it('leaves the catalogue route alone, and carries each pool’s pause', async () => {
+    const summary = {
+      poolId: '00pool0001',
+      name: 'USDC / EURC',
+      paused: true,
+      pausedAt: '2026-10-03T12:00:00Z',
+    };
+    const { client, calls } = clientWith([summary]);
 
-    await client.pools.list();
-
+    await expect(client.pools.list()).resolves.toEqual([summary]);
     expect(calls[0]?.url).toBe(`${BASE}/v1/pools`);
   });
 });

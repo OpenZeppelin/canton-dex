@@ -92,6 +92,8 @@ describe('one pool’s queue', () => {
         reserves: { ...MONITORING.pool.reserves, baseReserve: '0', quoteReserve: '0', spotPrice: null, invariant: '0' },
         lpTokenSupply: '0',
         health: 'EMPTY',
+        paused: true,
+        pausedAt: '2026-10-03T12:00:00Z',
       },
     });
 
@@ -100,6 +102,8 @@ describe('one pool’s queue', () => {
     expect(pool.health).toBe('EMPTY');
     expect(pool.reserves.spotPrice).toBeNull();
     expect(pool.initialRatio).toBe('60000');
+    // The pause sits beside the health and changes none of it.
+    expect(pool).toMatchObject({ paused: true, pausedAt: '2026-10-03T12:00:00Z' });
   });
 
   it('carries each request’s hold apart from its status', async () => {

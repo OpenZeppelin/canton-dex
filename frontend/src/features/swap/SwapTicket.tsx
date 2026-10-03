@@ -10,6 +10,7 @@ import { useNow } from '../../app/useNow';
 import { MAX_SLIPPAGE_BPS, venueErrorCode } from '../../lib/api/types';
 import type {
   PoolDetail,
+  PoolPause,
   PoolSummary,
   Swap,
   SwapDirection,
@@ -23,7 +24,9 @@ import { Card, CardHeader, DataList } from '../../ui/Card';
 import { SelectControl, TextControl } from '../../ui/Field';
 import { ErrorState, Loading } from '../../ui/States';
 import { TokenLogo } from '../../ui/TokenLogo';
+import { refusalTitle } from '../liquidity/TicketNotices';
 import { lacksPoolAccess } from '../onboarding/progress';
+import { PoolStatus, refusedAsPaused } from '../pools/PoolStatus';
 import { walletMessage, type WalletSigner } from '../wallet/signing';
 import { amountProblem, balanceOf, instrumentLabel, sidesOf, slippageProblem } from './terms';
 
@@ -38,6 +41,7 @@ import { amountProblem, balanceOf, instrumentLabel, sidesOf, slippageProblem } f
 export function SwapTicket({
   pools,
   pool,
+  pause,
   poolId,
   onPoolId,
   balances,
@@ -49,6 +53,8 @@ export function SwapTicket({
   pools: readonly PoolSummary[];
   /** The selected pool's own terms. Absent while they are being read. */
   pool: AsyncResult<PoolDetail>;
+  /** The selected pool's pause, from the catalogue the desk keeps reading. */
+  pause: PoolPause;
   poolId: string;
   onPoolId: (poolId: string) => void;
   balances: AsyncResult<TokenBalances>;
@@ -133,8 +139,8 @@ export function SwapTicket({
     try {
       return await client.swaps.submit({ preparationId: prepared.preparationId, signature });
     } catch (cause) {
-      // An access refusal is the venue's own answer that nothing was sent.
-      if (!lacksPoolAccess(cause)) onDispatched(prepared.swapId);
+      // An access or pause refusal is the venue's own answer that nothing was sent.
+      if (!lacksPoolAccess(cause) && !refusedAsPaused(cause)) onDispatched(prepared.swapId);
       throw cause;
     }
   });
@@ -184,6 +190,8 @@ export function SwapTicket({
         {pool.error && !pool.data ? (
           <ErrorState error={pool.error} onRetry={pool.reload} />
         ) : null}
+
+        <PoolStatus pause={pause} noun="swaps" />
 
         <div>
           <div className="bg-surface focus-within:border-primary-border flex flex-col gap-2 rounded-lg border px-4 pt-3.5 pb-4 transition-colors">
@@ -287,7 +295,7 @@ export function SwapTicket({
         <Button
           className="w-full"
           loading={requestQuote.pending}
-          disabled={busy || pools.length === 0}
+          disabled={busy || pools.length === 0 || pause.paused}
           variant={quote ? 'secondary' : 'default'}
           onClick={async () => {
             setTouched(true);
@@ -313,7 +321,7 @@ export function SwapTicket({
             outSymbol={outSymbol}
             expired={expired}
             now={now}
-            blocked={stale || unresolved !== undefined || (lacksPoolAccess(requestQuote.error) || lacksPoolAccess(requestSwap.error))}
+            blocked={stale || unresolved !== undefined || pause.paused || (lacksPoolAccess(requestQuote.error) || lacksPoolAccess(requestSwap.error))}
             pending={requestSwap.pending}
             // A request that is already with the venue explains itself below;
             // repeating the transport failure beside a Request swap button
@@ -365,14 +373,12 @@ function QuotedTerms({
   outSymbol: string;
   expired: boolean;
   now: number;
-  /** True while an earlier request from this quote is unresolved, or the venue refused its pool access. */
+  /** True while an earlier request from this quote is unresolved, the pool is paused, or the venue refused its pool access. */
   blocked: boolean;
   pending: boolean;
   error: Error | undefined;
   onRequest: () => void;
 }) {
-  const quoteExpired = error !== undefined && venueErrorCode(error) === 'QUOTE_EXPIRED';
-
   return (
     <div className="flex flex-col gap-2">
       {/* The terms of the quote, written out. The panels above carry the two
@@ -425,7 +431,7 @@ function QuotedTerms({
       </div>
 
       {error ? (
-        <Banner variant="error" title={quoteExpired ? 'Quote expired' : undefined} size="compact" dismissible={false}>
+        <Banner variant="error" title={refusalTitle(error)} size="compact" dismissible={false}>
           {walletMessage(error)}
         </Banner>
       ) : null}

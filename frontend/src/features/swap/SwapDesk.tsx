@@ -16,6 +16,7 @@ import { Card } from '../../ui/Card';
 import { EmptyState, ErrorState, Loading, RefreshFailure } from '../../ui/States';
 import { PageHeader } from '../../ui/PageHeader';
 import { confirmedPoolIds } from '../onboarding/progress';
+import { usePoolCatalogue } from '../pools/PoolStatus';
 import { Balances } from '../tokens/Balances';
 import { useWalletSigner } from '../wallet/signing';
 import { SigningKey } from '../wallet/SigningKey';
@@ -82,7 +83,7 @@ export function SwapDesk({
   recoveringRef.current = recovering;
 
   const onboarding = useAsync((signal) => client.onboarding.mine({ signal }), [client]);
-  const catalogue = useAsync((signal) => client.pools.list({ signal }), [client]);
+  const catalogue = usePoolCatalogue();
   const balances = useAsync((signal) => client.tokens.balances({ signal }), [client]);
   const cursor = trail.at(-1);
   const activity = useAsync(
@@ -141,6 +142,7 @@ export function SwapDesk({
             key={selected.poolId}
             pools={open}
             pool={pool}
+            pause={selected}
             poolId={selected.poolId}
             onPoolId={setPoolId}
             balances={balances}

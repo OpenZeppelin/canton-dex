@@ -75,6 +75,8 @@ export function poolTerms(value: PoolContract, config: PoolConfigContract, state
 /** A coherent ledger read of one pool, with its settlement health. */
 export interface PoolSnapshot {
   readonly poolId: string;
+  readonly paused: boolean;
+  readonly pausedAt: string | null;
   readonly name: string;
   readonly offset: bigint;
   readonly observedAt: string;
@@ -275,6 +277,8 @@ export class CantonPools {
     return {
       poolId,
       name: entry.name,
+      paused: entry.paused,
+      pausedAt: entry.pausedAt,
       offset: at,
       observedAt: instantText(clockNanos()),
       poolEvent,

@@ -1,11 +1,10 @@
 import { useState } from 'react';
-import { useDexClient } from '../../app/runtime';
-import { useAsync } from '../../app/useAsync';
 import { Card } from '../../ui/Card';
 import { SelectControl } from '../../ui/Field';
 import { EmptyState, ErrorState, Loading, RefreshFailure } from '../../ui/States';
 import { PageHeader } from '../../ui/PageHeader';
 import { PoolSettlement } from './PoolSettlement';
+import { usePoolPause } from './usePoolPause';
 
 /**
  * One pool's settlement, and nothing else.
@@ -15,10 +14,9 @@ import { PoolSettlement } from './PoolSettlement';
  * pools, and nothing is remembered outside the venue's own database.
  */
 export function OperatorSettlement() {
-  const client = useDexClient();
   const [chosen, setChosen] = useState('');
 
-  const pools = useAsync((signal) => client.admin.listPools({ signal }), [client]);
+  const { pools, pausing } = usePoolPause();
   const available = pools.data ?? [];
   // A catalogue that no longer holds the chosen pool must not leave the
   // selection, or the reads under it, pointing at nothing.
@@ -43,7 +41,7 @@ export function OperatorSettlement() {
                 onValueChange={setChosen}
                 options={available.map((candidate) => ({
                   value: candidate.poolId,
-                  label: candidate.name,
+                  label: candidate.paused ? `${candidate.name} · Paused` : candidate.name,
                 }))}
               />
             </div>
@@ -56,7 +54,7 @@ export function OperatorSettlement() {
       {pool ? (
         // Keyed on the pool, so one pool's settings and queue can never be on
         // screen under another pool's name.
-        <PoolSettlement key={pool.poolId} pool={pool} />
+        <PoolSettlement key={pool.poolId} pool={pool} pausing={pausing(pool.poolId)} />
       ) : (
         <Card>
           <EmptyState title="No pools yet" />

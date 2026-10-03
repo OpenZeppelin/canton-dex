@@ -42,6 +42,7 @@ import { RequestDetail, requestEvidence } from './RequestDetail';
 import { RunBatch } from './RunBatch';
 import { RunRequest } from './RunRequest';
 import { IN_FLIGHT_STATUSES, useBatchHistory } from './useBatchHistory';
+import type { PoolPauseControl } from './usePoolPause';
 import { usePreview } from './usePreview';
 import { useQueuePolicy } from './useQueuePolicy';
 import { useRunIntent } from './useRunIntent';
@@ -60,7 +61,14 @@ const WATCH = () => true;
  * so one pool's answer, preview, filters and open request can never land
  * under another's name, and nothing chosen for one pool can run on another.
  */
-export function PoolSettlement({ pool }: { pool: PoolDetail }) {
+export function PoolSettlement({
+  pool,
+  pausing,
+}: {
+  /** The pool with the newest pause the venue committed or reported. */
+  pool: PoolDetail;
+  pausing: PoolPauseControl;
+}) {
   const client = useDexClient();
   const poolId = pool.poolId;
   const [family, setFamily] = useState<Family>('swap');
@@ -97,6 +105,7 @@ export function PoolSettlement({ pool }: { pool: PoolDetail }) {
     { pollWhile: WATCH },
   );
   const history = useBatchHistory(poolId);
+  const { paused } = pool;
 
   const now = useNow(true);
 
@@ -129,6 +138,7 @@ export function PoolSettlement({ pool }: { pool: PoolDetail }) {
     poolVersion: monitoring.data?.pool.version,
     policyVersion: settings.current.data?.version,
     queue: familyRows && queueToken(familyRows),
+    paused,
     now,
   });
 
@@ -160,6 +170,7 @@ export function PoolSettlement({ pool }: { pool: PoolDetail }) {
     poolVersion: monitoring.data?.pool.version,
     policyVersion: single && policyOf(settings.policies, single.family)?.version,
     queue: single && queueToken([single]),
+    paused,
     now,
   });
 
@@ -176,7 +187,7 @@ export function PoolSettlement({ pool }: { pool: PoolDetail }) {
     client.admin.settlements.setDeferred(poolId, request, deferred),
   );
   const inFlight = monitoring.data?.activeSettlement ?? null;
-  const busy = hold.pending || settings.saving || run.pending;
+  const busy = hold.pending || settings.saving || run.pending || pausing.pending;
   // One batch at a time per pool: a run in flight or unanswered on any queue
   // holds every queue's run.
   const blocker = runBlocker({
@@ -185,6 +196,7 @@ export function PoolSettlement({ pool }: { pool: PoolDetail }) {
     now,
     inFlight: inFlight !== null,
     unresolved: run.intent !== undefined,
+    paused,
     busy,
   });
   const aloneBlocker = waiting?.deferred
@@ -195,6 +207,7 @@ export function PoolSettlement({ pool }: { pool: PoolDetail }) {
         now,
         inFlight: inFlight !== null,
         unresolved: run.intent !== undefined,
+        paused,
         busy,
       });
 
@@ -255,7 +268,7 @@ export function PoolSettlement({ pool }: { pool: PoolDetail }) {
 
   return (
     <>
-      <PoolState pool={pool} monitoring={monitoring.data} now={now} />
+      <PoolState pool={pool} monitoring={monitoring.data} pausing={pausing} now={now} />
 
       {monitoring.error && monitoring.data !== undefined ? (
         <RefreshFailure error={monitoring.error} onRetry={monitoring.reload} />

@@ -5,6 +5,7 @@ import { DexProvider, type Session } from '../app/runtime';
 import { SwapDesk } from '../features/swap/SwapDesk';
 import type { DexClient } from '../lib/api/port';
 import { DomainError, type FaucetResult, type SubmitSignatureInput, type Swap } from '../lib/api/types';
+import { formatZonedDateTime } from '../lib/labels';
 import { WalletError, type CantonWallet } from '../wallet/types';
 import { testClient } from './clients';
 import { testWallet } from './wallets';
@@ -13,8 +14,11 @@ import {
   BALANCES,
   BTC,
   onboarded,
+  PAUSE_REFUSED,
+  PAUSED_AT,
   POOL,
   POOL_ID,
+  POOL_SUMMARY,
   PREPARATION,
   PREPARED_HASH,
   QUOTE,
@@ -40,7 +44,7 @@ function desk(parts: Parts = {}, wallet: CantonWallet = signingWallet()) {
     ...parts,
     onboarding: { mine: () => Promise.resolve(onboarded()), ...parts.onboarding },
     pools: {
-      list: () => Promise.resolve([{ poolId: POOL_ID, name: POOL.name }]),
+      list: () => Promise.resolve([POOL_SUMMARY]),
       get: () => Promise.resolve(POOL),
       ...parts.pools,
     },
@@ -120,8 +124,10 @@ describe('requesting a swap', () => {
     });
   });
 
-  it('says the request is queued, not that an exchange happened', async () => {
+  it('says the request is queued, not that an exchange happened, and keeps it once the pool pauses', async () => {
+    let catalogue = [POOL_SUMMARY];
     const user = desk({
+      pools: { list: () => Promise.resolve(catalogue) },
       swaps: {
         quote: () => Promise.resolve(QUOTE),
         prepare: () => Promise.resolve(PREPARATION),
@@ -129,12 +135,23 @@ describe('requesting a swap', () => {
       },
     });
 
+    const status = (await screen.findByText('Pool status')).closest<HTMLElement>('[role="status"]')!;
+    expect(status).toHaveTextContent('Active');
     await quoteFor(user, '0.05');
     await user.click(await screen.findByRole('button', { name: 'Request swap' }));
 
     const notice = (await screen.findByText('Request sent')).closest<HTMLElement>('[role="alert"]')!;
     expect(notice.textContent).toContain(swap().swapId);
     expect(notice.textContent).not.toMatch(/settled|exchanged|credited|received/i);
+
+    // An operator pauses the pool: the request already sent stays, and no new one can start.
+    catalogue = [{ ...POOL_SUMMARY, paused: true, pausedAt: PAUSED_AT }];
+    await waitFor(() => expect(status).toHaveTextContent(`Paused since ${formatZonedDateTime(PAUSED_AT)}`), {
+      timeout: 5_000,
+    });
+    expect(status).toHaveTextContent('New swaps are on hold.');
+    expect(screen.getByRole('button', { name: 'Get a quote' })).toBeDisabled();
+    expect(screen.getByText('Request sent')).toBeInTheDocument();
   });
 
   it('retires a quote as soon as the terms behind it change', async () => {
@@ -449,14 +466,17 @@ describe('which pools are open', () => {
 });
 
 describe('a submission whose reply never arrives', () => {
-  it('recovers the request from the venue rather than asking for another signature', async () => {
+  it('recovers the request from the venue rather than asking for another signature, unlike a pause refusal', async () => {
     // The venue took the submission and only the answer was lost, so the
     // request appears a read or two later rather than at once.
     let history: Swap[] = [];
     const signTransaction = vi.fn<CantonWallet['signTransaction']>(() =>
       Promise.resolve({ signature: SIGNATURE, fingerprint: PREPARATION.publicKeyFingerprint }),
     );
-    const submit = vi.fn(() => Promise.reject(new Error('The venue could not be reached.')));
+    const submit = vi
+      .fn()
+      .mockRejectedValueOnce(PAUSE_REFUSED)
+      .mockRejectedValue(new Error('The venue could not be reached.'));
 
     const user = desk(
       {
@@ -473,6 +493,11 @@ describe('a submission whose reply never arrives', () => {
     await quoteFor(user, '0.05');
     await user.click(await screen.findByRole('button', { name: 'Request swap' }));
 
+    // A pause refusal is the venue's answer that nothing was sent.
+    expect(await screen.findByText('Pool paused')).toBeInTheDocument();
+    expect(screen.queryByText('Sent, outcome unknown')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Request swap' }));
+
     expect(await screen.findByText('Sent, outcome unknown')).toBeInTheDocument();
     // Nothing here may be signed again: that would be a second request.
     expect(screen.getByRole('button', { name: 'Request swap' })).toBeDisabled();
@@ -487,8 +512,8 @@ describe('a submission whose reply never arrives', () => {
     await waitFor(() =>
       expect(screen.queryByText('Sent, outcome unknown')).not.toBeInTheDocument(),
     );
-    expect(signTransaction).toHaveBeenCalledTimes(1);
-    expect(submit).toHaveBeenCalledTimes(1);
+    expect(signTransaction).toHaveBeenCalledTimes(2);
+    expect(submit).toHaveBeenCalledTimes(2);
   });
 
   it('reconciles the original request when the venue refuses to prepare the quote again', async () => {

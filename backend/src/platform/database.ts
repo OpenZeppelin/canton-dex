@@ -64,6 +64,7 @@ export interface PoolsTable {
   package_id: string;
   name: string;
   active: Defaulted<boolean>;
+  paused_at: ColumnType<string | null, string | null | undefined, string | null>;
   settings: ColumnType<string | null, string | null | undefined, string | null>;
   created_at: ColumnType<string | null, string | null | undefined, string | null>;
   updated_at: Generated<string>;

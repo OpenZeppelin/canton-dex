@@ -9,6 +9,7 @@ import {
   type DepositQuote,
   type DepositRequest,
   type PoolDetail,
+  type PoolPause,
   type PoolSummary,
   type TokenBalances,
 } from '../../lib/api/types';
@@ -18,6 +19,7 @@ import { Card, CardHeader, DataList } from '../../ui/Card';
 import { SelectControl, TextControl } from '../../ui/Field';
 import { ErrorState, Loading } from '../../ui/States';
 import { lacksPoolAccess } from '../onboarding/progress';
+import { PoolStatus } from '../pools/PoolStatus';
 import { amountProblem, balanceOf, instrumentLabel, slippageProblem } from '../swap/terms';
 import type { WalletSigner } from '../wallet/signing';
 import { quoteExpiry, refusedBeforeDispatch, TicketNotices } from './TicketNotices';
@@ -26,6 +28,7 @@ import { quoteExpiry, refusedBeforeDispatch, TicketNotices } from './TicketNotic
 export function DepositTicket({
   pools,
   pool,
+  pause,
   poolId,
   onPoolId,
   balances,
@@ -37,6 +40,8 @@ export function DepositTicket({
   /** Only the pools the trader's current access opens. */
   pools: readonly PoolSummary[];
   pool: AsyncResult<PoolDetail>;
+  /** The selected pool's pause, from the catalogue the desk keeps reading. */
+  pause: PoolPause;
   poolId: string;
   onPoolId: (poolId: string) => void;
   balances: AsyncResult<TokenBalances>;
@@ -157,6 +162,8 @@ export function DepositTicket({
       <CardContent className="p-5 flex flex-col gap-4">
         {pool.error && !pool.data ? <ErrorState error={pool.error} onRetry={pool.reload} /> : null}
 
+        <PoolStatus pause={pause} noun="deposits" />
+
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <TextControl
             label={`Maximum ${baseSymbol || 'base'}`}
@@ -207,7 +214,7 @@ export function DepositTicket({
         <Button
           className="w-full"
           loading={requestQuote.pending}
-          disabled={busy || pools.length === 0}
+          disabled={busy || pools.length === 0 || pause.paused}
           variant={quote ? 'secondary' : 'default'}
           onClick={async () => {
             setTouched(true);
@@ -269,6 +276,7 @@ export function DepositTicket({
                 expiry.expired ||
                 stale ||
                 unresolvedRequestId !== undefined ||
+                pause.paused ||
                 (lacksPoolAccess(requestQuote.error) || lacksPoolAccess(requestDeposit.error))
               }
               onClick={async () => {

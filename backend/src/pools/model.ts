@@ -75,6 +75,8 @@ export interface Proposal {
 export interface PoolDetail {
   readonly poolId: string;
   readonly name: string;
+  readonly paused: boolean;
+  readonly pausedAt: string | null;
   readonly settings: Terms;
   readonly configId: string;
   readonly stateId: string;
@@ -84,7 +86,7 @@ export interface PoolDetail {
 }
 
 /** A pool as the ledger shows it; the store sets `updatedAt` when it saves the pool. */
-export type LedgerPool = Omit<PoolDetail, 'updatedAt'>;
+export type LedgerPool = Omit<PoolDetail, 'updatedAt' | 'paused' | 'pausedAt'>;
 
 /** A proposal whose command outcome or DVV decision the reconciliation still reads. */
 export interface PendingProposal {

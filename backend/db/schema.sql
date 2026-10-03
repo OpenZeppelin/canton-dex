@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS pools (
     package_id TEXT NOT NULL,
     name TEXT NOT NULL,
     active BOOLEAN NOT NULL DEFAULT false,
+    paused_at TIMESTAMPTZ,
     settings JSONB,
     created_at TIMESTAMPTZ,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()

@@ -15,7 +15,7 @@ import { requireRole, type Account } from '../iam/accounts.js';
 import { isDepositTerms } from '../liquidity/model.js';
 import type { Family } from '../platform/families.js';
 import { numericUnits } from '../platform/decimal.js';
-import { Conflict } from '../platform/errors.js';
+import { Conflict, PoolPaused } from '../platform/errors.js';
 import { clockNanos } from '../platform/time.js';
 import {
   IDEMPOTENCY_CONFLICT,
@@ -169,6 +169,7 @@ export class SettlementWorkflow {
     const snapshot = await this.ledger.snapshot(poolId);
     requireReady(snapshot);
     const plan = await this.store.plan(poolId, type, retryOf, requestId, snapshot, this.clock());
+    const pool = { ...snapshot, paused: plan.pausedAt !== null, pausedAt: plan.pausedAt };
     const steps = plan.requests.length === 0 ? [] : await this.ledger.preview(snapshot, plan.requests);
     if (
       !sameRefs(
@@ -179,10 +180,13 @@ export class SettlementWorkflow {
       throw new Error('Preview differs from selected requests');
     }
     const executable =
-      plan.activeSettlementId === null && steps.length > 0 && steps.every((step) => step.status === 'VALID');
+      !pool.paused &&
+      plan.activeSettlementId === null &&
+      steps.length > 0 &&
+      steps.every((step) => step.status === 'VALID');
     return {
       selection: plan.selection,
-      pool: snapshot,
+      pool,
       steps,
       activeSettlementId: plan.activeSettlementId,
       executable,
@@ -206,12 +210,17 @@ export class SettlementWorkflow {
     return this.store.history(poolId, type, status, before, limit);
   }
 
-  /** Recovery runs whether or not automatic dispatch is enabled. */
+  /** Recovery continues while automatic dispatch is disabled or the pool is paused. */
   async reconcile(): Promise<void> {
     for (const pending of await this.store.pending()) {
       const id = pending.settlement.settlementId;
       try {
         if (pending.settlement.status === 'PREPARING') {
+          if (await this.store.isPaused(pending.settlement.poolId)) {
+            const error = new PoolPaused();
+            await this.store.cancelPreparation(id, error.code, error.message, this.clock());
+            continue;
+          }
           await this.prepare(pending, await this.ledger.snapshot(pending.settlement.poolId));
         } else if (await this.store.beginRecovery(id, this.clock())) {
           const confirmation = await this.ledger.recover(pending);
@@ -231,7 +240,7 @@ export class SettlementWorkflow {
     for (const poolId of await this.store.automaticPools()) {
       try {
         const snapshot = await this.ledger.snapshot(poolId);
-        if (!SETTLEABLE_HEALTH.has(snapshot.health)) continue;
+        if (snapshot.paused || !SETTLEABLE_HEALTH.has(snapshot.health)) continue;
         const pending = await this.store.claim(poolId, randomUUID(), 'AUTOMATIC', snapshot, this.clock());
         if (pending) await this.prepare(pending, snapshot);
       } catch (error) {
@@ -247,6 +256,11 @@ export class SettlementWorkflow {
    */
   private async prepare(pending: Pending, snapshot: Snapshot): Promise<void> {
     const id = pending.settlement.settlementId;
+    if (snapshot.paused) {
+      const error = new PoolPaused();
+      await this.store.cancelPreparation(id, error.code, error.message, this.clock());
+      return;
+    }
     if (!SETTLEABLE_HEALTH.has(snapshot.health)) {
       await this.store.cancelPreparation(id, 'POOL_NOT_READY', snapshot.reason, this.clock());
       return;

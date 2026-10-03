@@ -11,6 +11,7 @@ import { AsyncSection, EmptyState, ErrorState, RefreshFailure } from '../../ui/S
 import { NoticeBoard } from '../../ui/NoticeBoard';
 import { useOnboardingNotices } from '../onboarding/notices';
 import { confirmedPoolIds, isSettling, isWorking } from '../onboarding/progress';
+import { usePoolCatalogue } from '../pools/PoolStatus';
 import { AttestationReceipt } from './AttestationReceipt';
 import { Holdings } from './Holdings';
 import { nextStep, type NextStepTarget } from './nextStep';
@@ -35,7 +36,7 @@ export function TraderDashboard({
   const onboarding = useAsync((signal) => client.onboarding.mine({ signal }), [client], {
     pollWhile: isSettling,
   });
-  const catalogue = useAsync((signal) => client.pools.list({ signal }), [client]);
+  const catalogue = usePoolCatalogue();
 
   const open = confirmedPoolIds(onboarding.data);
   const updates = useOnboardingNotices(onboarding.data);

@@ -1,6 +1,8 @@
 import { sql, type Kysely } from 'kysely';
 import type { Database } from '../platform/database.js';
+import { NotFound } from '../platform/errors.js';
 import type { Family } from '../platform/families.js';
+import { isoInstant } from '../platform/time.js';
 
 /** A connection or an open transaction. */
 type Executor = Kysely<Database>;
@@ -12,8 +14,25 @@ export function initialBatchSize(maxBatchSize: number): number {
   return Math.min(DEFAULT_BATCH_SIZE, maxBatchSize);
 }
 
+/** Pause and dispatch lock the pool before its queue, so their decisions have a definite order. */
+export async function lockPool(trx: Executor, poolId: string): Promise<string | null> {
+  const row = await trx
+    .selectFrom('pools')
+    .select('paused_at')
+    .where('pool_id', '=', poolId)
+    .forUpdate()
+    .executeTakeFirst();
+  if (!row) throw new NotFound();
+  return row.paused_at === null ? null : isoInstant(row.paused_at);
+}
+
 /** Locks the pool's queue row, which serializes admission, policy changes and settlement. */
 export async function lockPoolQueue(trx: Executor, poolId: string): Promise<void> {
+  await lockPool(trx, poolId);
+  await lockQueueRow(trx, poolId);
+}
+
+async function lockQueueRow(trx: Executor, poolId: string): Promise<void> {
   const row = await trx
     .selectFrom('pool_queues')
     .select('pool_id')
@@ -32,14 +51,16 @@ export async function lockForAdmission(
   poolId: string,
   family: Family,
   maxBatchSize: number,
-): Promise<void> {
+): Promise<string | null> {
+  const pausedAt = await lockPool(trx, poolId);
   await sql`INSERT INTO pool_queues(pool_id) VALUES(${poolId}) ON CONFLICT DO NOTHING`.execute(trx);
-  await lockPoolQueue(trx, poolId);
+  await lockQueueRow(trx, poolId);
   await trx
     .insertInto('pool_request_queues')
     .values({ pool_id: poolId, family, batch_size: initialBatchSize(maxBatchSize) })
     .onConflict((conflict) => conflict.doNothing())
     .execute();
+  return pausedAt;
 }
 
 /** The family's next arrival sequence. */

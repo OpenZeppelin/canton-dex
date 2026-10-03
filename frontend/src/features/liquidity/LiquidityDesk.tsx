@@ -6,6 +6,7 @@ import { Card } from '../../ui/Card';
 import { PageHeader } from '../../ui/PageHeader';
 import { EmptyState, ErrorState, Loading, RefreshFailure } from '../../ui/States';
 import { confirmedPoolIds } from '../onboarding/progress';
+import { usePoolCatalogue } from '../pools/PoolStatus';
 import { eligiblePools } from '../swap/terms';
 import { Balances } from '../tokens/Balances';
 import { useWalletSigner } from '../wallet/signing';
@@ -25,7 +26,7 @@ export function LiquidityDesk({ onGoToOnboarding }: { onGoToOnboarding: () => vo
   const [redeemingPoolId, setRedeemingPoolId] = useState<string>();
 
   const onboarding = useAsync((signal) => client.onboarding.mine({ signal }), [client]);
-  const catalogue = useAsync((signal) => client.pools.list({ signal }), [client]);
+  const catalogue = usePoolCatalogue();
   const balances = useAsync((signal) => client.tokens.balances({ signal }), [client]);
   const positions = useAsync((signal) => client.lp.positions({ signal }), [client]);
   const deposits = useRequestHistory(
@@ -63,6 +64,8 @@ export function LiquidityDesk({ onGoToOnboarding }: { onGoToOnboarding: () => vo
   const redeeming = positions.data?.items.find(
     (position) => position.poolId === redeemingPoolId && openPoolIds.includes(position.poolId),
   );
+  // A withdrawal acts on its position's pool, whichever pool the deposit ticket shows.
+  const redeemingPause = catalogue.data?.find((entry) => entry.poolId === redeeming?.poolId);
 
   if (onboarding.loading && onboarding.data === undefined) {
     return <Loading label="Loading your account" />;
@@ -92,6 +95,7 @@ export function LiquidityDesk({ onGoToOnboarding }: { onGoToOnboarding: () => vo
             key={selected.poolId}
             pools={open}
             pool={pool}
+            pause={selected}
             poolId={selected.poolId}
             onPoolId={setPoolId}
             balances={balances}
@@ -122,6 +126,7 @@ export function LiquidityDesk({ onGoToOnboarding }: { onGoToOnboarding: () => vo
         positions={positions}
         balances={held}
         openPoolIds={openPoolIds}
+        catalogue={catalogue.data ?? []}
         disabled={redeeming !== undefined}
         onWithdraw={(position) => setRedeemingPoolId(position.poolId)}
       />
@@ -130,6 +135,7 @@ export function LiquidityDesk({ onGoToOnboarding }: { onGoToOnboarding: () => vo
         <WithdrawTicket
           key={redeeming.poolId}
           position={redeeming}
+          pause={redeemingPause}
           balances={held}
           signer={signer}
           unresolvedRequestId={withdrawals.recovering}

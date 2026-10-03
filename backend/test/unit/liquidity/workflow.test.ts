@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Account } from '../../../src/iam/accounts.js';
 import {
   kindOf,
@@ -22,7 +22,7 @@ import {
 } from '../../../src/liquidity/model.js';
 import type { LiquidityLedger, LiquidityProgress } from '../../../src/liquidity/ports.js';
 import { LiquidityWorkflow } from '../../../src/liquidity/workflow.js';
-import { AccessDenied, Conflict, InvalidRequest, NotFound } from '../../../src/platform/errors.js';
+import { AccessDenied, Conflict, InvalidRequest, NotFound, PoolPaused } from '../../../src/platform/errors.js';
 import { jsonText } from '../../../src/platform/json.js';
 import { epochNanos, instantText } from '../../../src/platform/time.js';
 import type { Submission } from '../../../src/swaps/model.js';
@@ -190,6 +190,10 @@ class Ledger implements LiquidityLedger {
 
 /** An in-memory double of the liquidity store and its state transitions. */
 class Progress implements LiquidityProgress {
+  paused = false;
+  requireTrading(): Promise<void> {
+    return this.paused ? Promise.reject(new PoolPaused()) : Promise.resolve();
+  }
   readonly quotes = new Map<string, DepositQuote | WithdrawalQuote>();
   readonly requests = new Map<string, Request>();
   readonly pending = new Map<string, Pending>();
@@ -291,6 +295,7 @@ class Progress implements LiquidityProgress {
   async begin(id: string, caller: Account, signature: string, offset: bigint): Promise<boolean> {
     const found = await this.pendingOwned(id, caller);
     if (found.signature !== null) return false;
+    if (found.action === 'SUBMIT' && this.paused) throw new PoolPaused();
     this.pending.set(id, { ...found, signature, beginOffset: offset });
     const status = found.action === 'SUBMIT' ? 'SUBMITTING' : 'RECOVERING';
     this.phase(found.request.requestId, status, null, found.request.allocationCids);
@@ -406,7 +411,7 @@ describe('liquidity workflow', () => {
     clock = new TestClock();
     store = new Progress(clock);
     ledger = new Ledger(clock);
-    workflow = new LiquidityWorkflow(store, ledger, SILENT_LOG, clock.read);
+    workflow = new LiquidityWorkflow(store, ledger, store, SILENT_LOG, clock.read);
   });
 
   async function prepare(kind: Kind): Promise<Preparation> {
@@ -500,13 +505,13 @@ describe('liquidity workflow', () => {
     expect(ledger.preparations).toBe(1);
   });
 
-  it('revocation blocks cached preparations and dispatch without hiding progress', async () => {
+  it('pause and revocation block new operations without hiding progress or recovery', async () => {
     for (const kind of KINDS) {
       const prepared = await prepare(kind);
+      const unsigned = await store.pendingOwned(prepared.preparationId, TRADER);
       const request = store.get(prepared.requestId);
       const terms = prepared.terms;
-      ledger.accessRevoked = true;
-      const again =
+      const again = () =>
         'mode' in terms
           ? workflow.prepareDeposit(TRADER, 'token', {
               quoteId: request.quoteId,
@@ -521,7 +526,13 @@ describe('liquidity workflow', () => {
               minQuoteOut: terms.minQuoteOut,
               settlementDeadline: epochNanos(terms.settlementDeadline),
             });
-      expect(await code(again)).toBe('POOL_ACCESS_REQUIRED');
+      store.paused = true;
+      expect(await code(prepare(kind))).toBe('POOL_PAUSED');
+      expect(await code(again())).toBe('POOL_PAUSED');
+      expect(await code(workflow.submit(kind, TRADER, 'token', signed(prepared)))).toBe('POOL_PAUSED');
+      store.paused = false;
+      ledger.accessRevoked = true;
+      expect(await code(again())).toBe('POOL_ACCESS_REQUIRED');
       expect(await code(workflow.submit(kind, TRADER, 'token', signed(prepared)))).toBe('POOL_ACCESS_REQUIRED');
       expect((await store.pendingOwned(prepared.preparationId, TRADER)).signature).toBeNull();
       expect((await workflow.get(prepared.requestId, kind, TRADER)).status).toBe('PREPARED');
@@ -539,9 +550,16 @@ describe('liquidity workflow', () => {
       expect((await store.pendingOwned(recovery.preparationId, TRADER)).signature).toBeNull();
       expect((await workflow.submit(kind, TRADER, 'token', signed(prepared))).status).toBe('READY');
       ledger.accessRevoked = false;
+      store.paused = true;
+      vi.spyOn(store, 'pendingOwned').mockResolvedValueOnce(unsigned);
+      expect((await workflow.submit(kind, TRADER, 'token', signed(prepared))).status).toBe('READY');
+      expect((await workflow.recover(prepared.requestId, kind, TRADER, 'token', signed(recovery))).status).toBe(
+        'RECOVERED',
+      );
+      store.paused = false;
     }
     expect(ledger.submissions).toBe(2);
-    expect(ledger.recoveries).toBe(0);
+    expect(ledger.recoveries).toBe(2);
   });
 
   it('an unknown submission recovers its evidence after a restart without replay', async () => {
@@ -552,7 +570,7 @@ describe('liquidity workflow', () => {
     await workflow.reconcile();
     expect(store.get(prepared.requestId).status).toBe('UNRESOLVED');
     ledger.evidence = ledger.confirmation('READY');
-    await new LiquidityWorkflow(store, ledger, SILENT_LOG, clock.read).reconcile();
+    await new LiquidityWorkflow(store, ledger, store, SILENT_LOG, clock.read).reconcile();
     expect(store.get(prepared.requestId).status).toBe('READY');
     expect(ledger.submissions).toBe(1);
   });
@@ -575,7 +593,7 @@ describe('liquidity workflow', () => {
     );
     await workflow.recover(prepared.requestId, 'WITHDRAW', TRADER, 'token', signed(recover));
     ledger.evidence = ledger.confirmation('RECOVERED');
-    await new LiquidityWorkflow(store, ledger, SILENT_LOG, clock.read).reconcile();
+    await new LiquidityWorkflow(store, ledger, store, SILENT_LOG, clock.read).reconcile();
     expect(store.get(prepared.requestId).status).toBe('RECOVERED');
     expect(store.get(prepared.requestId).canRecover).toBe(false);
     expect(ledger.recoveries).toBe(1);

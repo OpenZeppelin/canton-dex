@@ -140,6 +140,19 @@ Example:
 
 ### Settlement
 
+- **Pause and resume a pool.** Can stop new trading without changing its automatic
+  settlement settings. **(Required role: `venue_operator`)**
+
+  - **Frontend:** Offers Pause/Resume and shows traders **Active** or **Paused since**
+    the pause date and time. History and fund recovery remain available.
+  - **Client:** Changes the pause through the admin API and reads it in the pool
+    catalogue, detail, monitoring and preview.
+  - **Backend:** Persists the pause time and rejects new quotes, request preparation,
+    first submissions and settlement dispatch. Already authorized batches may finish;
+    confirmation, cancellation and recovery continue. Repeating a pause keeps its date.
+  - **DAML:** No change for this offchain pause. Revoking the delegation remains the
+    separate onchain emergency brake.
+
 - **Run settlements.** Can settle swaps, proportional deposits and withdrawals in batches; initial
   funding settles individually,
   following arrival order within each pool's swap, deposit or withdrawal queue,

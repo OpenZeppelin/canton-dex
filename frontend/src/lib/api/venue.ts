@@ -131,6 +131,8 @@ export function venueClient(api: DexClient): DexClient {
       withdrawPoolProposal: (proposalId, options) =>
         translate(api.admin.withdrawPoolProposal(proposalId, options)),
       listPools: (options) => translate(api.admin.listPools(options)),
+      setPoolPaused: (poolId, paused, options) =>
+        translate(api.admin.setPoolPaused(poolId, paused, options)),
       settlements: {
         requests: (poolId, status, options) =>
           translate(api.admin.settlements.requests(poolId, status, options)),

@@ -161,6 +161,8 @@ export type Reserves = StaticDecode<typeof Reserves>;
 /** The pool as one ledger read shows it, with its health for settlement. */
 export interface Snapshot {
   readonly poolId: string;
+  readonly paused: boolean;
+  readonly pausedAt: string | null;
   readonly version: string;
   readonly reserves: Reserves;
   readonly feeBps: string;
@@ -262,6 +264,7 @@ export interface Preview {
 }
 
 export interface Plan {
+  readonly pausedAt: string | null;
   readonly selection: Selection;
   readonly requests: readonly QueueRequest[];
   readonly activeSettlementId: string | null;

@@ -9,6 +9,7 @@ import { requireRole, type Account } from '../iam/accounts.js';
 import { compareDecimal, trimmedText } from '../platform/decimal.js';
 import { Conflict, InvalidRequest } from '../platform/errors.js';
 import { clockNanos, epochNanos, instantText, NANOS_PER_MICRO } from '../platform/time.js';
+import type { PoolTrading } from '../pools/ports.js';
 import { HASH_ENCODING, requireSignable, requireSignatureEncoding } from '../tokens/model.js';
 import { plainAmount } from './math.js';
 import {
@@ -103,6 +104,7 @@ export class SwapWorkflow {
   constructor(
     private readonly store: SwapProgress,
     private readonly ledger: SwapLedger,
+    private readonly pools: PoolTrading,
     private readonly log: Pick<FastifyBaseLogger, 'warn'>,
     private readonly clock: () => bigint = clockNanos,
   ) {}
@@ -111,6 +113,7 @@ export class SwapWorkflow {
     requireRole(caller, 'TRADER');
     plainAmount(input.amountIn, false);
     if (input.slippageBps < 0 || input.slippageBps > MAX_SLIPPAGE_BPS) throw new InvalidRequest('Invalid slippage');
+    await this.pools.requireTrading(input.poolId);
     const id = randomUUID();
     const quote = await this.ledger.quote(id, caller, accessToken, input);
     if (
@@ -131,6 +134,7 @@ export class SwapWorkflow {
   async prepare(caller: Account, accessToken: string, input: PrepareInput): Promise<Preparation> {
     requireRole(caller, 'TRADER');
     const quote = await this.store.quote(input.quoteId, caller);
+    await this.pools.requireTrading(quote.poolId);
     const terms = approvedTerms(quote, input);
     const existing = await this.store.preparedQuote(input.quoteId, caller);
     if (existing) {

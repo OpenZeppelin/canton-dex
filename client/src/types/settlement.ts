@@ -1,5 +1,5 @@
 import type { RequestType, TaggedRequest } from './activity.js';
-import type { InstrumentId } from './pool.js';
+import type { InstrumentId, PoolPause } from './pool.js';
 
 /** Names one request in a batch or at the head of its queue. */
 export interface SettlementRequestRef {
@@ -249,9 +249,11 @@ export type PoolHealth = 'READY' | 'EMPTY' | 'BACKING_MISMATCH' | 'DELEGATION_MI
 
 /**
  * One observation of a pool, taken at `ledgerOffset` and timed at `observedAt`.
- * Both are what tell a reader whether they are looking at current facts.
+ * Both are what tell a reader whether they are looking at current facts. The
+ * pause comes from the venue's database at the same read, and `health` does
+ * not include it.
  */
-export interface PoolSnapshot {
+export interface PoolSnapshot extends PoolPause {
   poolId: string;
   /** The observed lineage: the state and config contracts, as `state:config`. */
   version: string;

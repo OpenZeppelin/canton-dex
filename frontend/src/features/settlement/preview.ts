@@ -107,6 +107,8 @@ export interface RunConditions {
   inFlight: boolean;
   /** A run whose outcome the venue has not answered yet. */
   unresolved: boolean;
+  /** An operator paused the pool, so the venue starts no batch. */
+  paused: boolean;
   /** A change this screen sent is still waiting for its answer. */
   busy: boolean;
 }
@@ -117,11 +119,12 @@ export interface RunConditions {
  * This only decides what the button offers. The venue checks the selection
  * again when it is sent, and refuses one that has gone stale.
  */
-export function runBlocker({ preview: read, rows, now, inFlight, unresolved, busy }: RunConditions): string | null {
+export function runBlocker({ preview: read, rows, now, inFlight, unresolved, paused, busy }: RunConditions): string | null {
   const preview = read.data;
   const queued = (preview?.steps ?? []).map((step) => rowOfStep(step, rows));
   if (busy) return 'Waiting for the last change';
   if (unresolved) return 'The last run is unresolved';
+  if (paused) return 'The pool is paused';
   if (inFlight || preview?.activeSettlementId) return 'A batch is in flight';
   if (!preview) return read.loading ? 'Loading the preview' : 'Projection unavailable';
   if (read.error !== undefined && !read.loading) return 'Could not refresh the preview';

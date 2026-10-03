@@ -82,6 +82,8 @@ export interface LiquidityOperationsSource {
 function toSnapshot(pool: PoolSnapshot): Snapshot {
   return {
     poolId: pool.poolId,
+    paused: pool.paused,
+    pausedAt: pool.pausedAt,
     version: snapshotVersion(pool),
     reserves: poolReserves(pool.stateEvent.contractId, pool.state),
     feeBps: trimmedText(numericUnits(pool.config.feeBps)),

@@ -9,13 +9,20 @@ const REFUSED_BEFORE_DISPATCH = new Set([
   'PREPARATION_EXPIRED',
   'DEADLINE_ELAPSED',
   'POOL_ACCESS_REQUIRED',
+  'POOL_PAUSED',
 ]);
 
 const TITLES = new Map([
   ['QUOTE_EXPIRED', 'Quote expired'],
   ['PREPARATION_EXPIRED', 'Signing window closed'],
   ['DEADLINE_ELAPSED', 'Deadline elapsed'],
+  ['POOL_PAUSED', 'Pool paused'],
 ]);
+
+/** The heading of a refusal the venue named, where a ticket gives it one. */
+export function refusalTitle(error: unknown): string | undefined {
+  return TITLES.get(venueErrorCode(error) ?? '');
+}
 
 /** True when a failed submit certainly sent nothing, so a new quote is the way on. */
 export function refusedBeforeDispatch(error: unknown): boolean {
@@ -38,7 +45,7 @@ export function TicketNotices({
   unresolved: string | undefined;
   submitted: string | undefined;
 }) {
-  const title = TITLES.get(venueErrorCode(error) ?? '');
+  const title = refusalTitle(error);
   return (
     <>
       {error && !stale && !unresolved ? (

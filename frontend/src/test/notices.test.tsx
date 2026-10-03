@@ -143,7 +143,7 @@ function renderTrader(answers: Onboarding[]) {
   const client = testClient({
     me: () => Promise.resolve(DAVID),
     onboarding: { mine: () => Promise.resolve(answers[Math.min(call++, answers.length - 1)]!) },
-    pools: { list: () => Promise.resolve([{ poolId: 'pool-usdc-eurc', name: 'USDC / EURC' }]) },
+    pools: { list: () => Promise.resolve([{ poolId: 'pool-usdc-eurc', name: 'USDC / EURC', paused: false, pausedAt: null }]) },
   });
   const session: Session = { mode: 'keycloak', current: DAVID, loading: false };
   render(

@@ -353,14 +353,26 @@ export function formatAmount(value: string): string {
   return formatDecimal(value, { minFractionDigits: 2, maxFractionDigits: 6 });
 }
 
-export function formatDateTime(value: string): string {
+/** A timestamp in the reader's own time zone, or as sent where it does not parse. */
+function formatMoment(value: string, options: Intl.DateTimeFormatOptions): string {
   const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime())
-    ? value
-    : parsed.toLocaleString('en-US', {
-        dateStyle: 'medium',
-        timeStyle: 'short',
-      });
+  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString('en-US', options);
+}
+
+export function formatDateTime(value: string): string {
+  return formatMoment(value, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+/** The same moment with its zone named, for a time a reader may have to report. */
+export function formatZonedDateTime(value: string): string {
+  return formatMoment(value, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZoneName: 'short',
+  });
 }
 
 /** How long ago something happened, in the same words as a countdown. */

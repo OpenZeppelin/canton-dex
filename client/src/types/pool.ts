@@ -1,11 +1,25 @@
 /**
+ * Whether an operator has paused the pool at the venue.
+ *
+ * A paused pool takes no new quotes, preparations or submissions, and the
+ * venue starts no batch for it. History, positions, recovery and confirmation
+ * stay available. The pause belongs to the venue's database, not to the
+ * ledger, and it is separate from the pool's health. `pausedAt` is null while
+ * the pool is active, and keeps the first pause time when a pause repeats.
+ */
+export interface PoolPause {
+  paused: boolean;
+  pausedAt: string | null;
+}
+
+/**
  * A pool in the venue's current catalogue.
  *
  * Presence here means the pool exists and an operator may approve access to
  * it. It says nothing about whether a given trader may trade it: that follows
  * from their own confirmed access on the ledger.
  */
-export interface PoolSummary {
+export interface PoolSummary extends PoolPause {
   poolId: string;
   name: string;
 }
@@ -93,7 +107,7 @@ export interface PoolProposal {
 }
 
 /** A pool as it exists on the ledger, with the contracts that hold it. */
-export interface PoolDetail {
+export interface PoolDetail extends PoolPause {
   poolId: string;
   name: string;
   settings: PoolTerms;
