@@ -20,7 +20,9 @@ include:
   - path:
       - ../.deps/cn-localnet/infra/compose.yaml
       - ./localnet/compose.override.yaml
-      - ./localnet/compose.${DEX_LOCALNET_PROFILE:-full}.yaml
+    env_file:
+      - ./localnet/application.env
+      - ./localnet/profile.${DEX_LOCALNET_PROFILE:-full}.env
 
 services:
   app-db:
@@ -129,7 +131,6 @@ services:
       - ../contracts/daml:/app/contracts/daml:ro
       - ../docs:/app/docs:ro
       - ./compose.dev.yaml:/app/docker/compose.dev.yaml:ro
-      - ./localnet/participant-bootstrap.sc:/app/docker/localnet/participant-bootstrap.sc:ro
     environment:
       DEX_API_ORIGIN: http://backend:8080
       DEX_SNAP_BIND_HOST: 0.0.0.0

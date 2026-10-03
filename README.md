@@ -27,6 +27,8 @@ make docker-run
 
 - **Operator login:** `operator` / `operator`
 - **Stop, keeping data:** `make docker-stop`
+- **Use the smaller LocalNet profile:** `DEX_LOCALNET_PROFILE=dex-only make docker-run`
+  (the default retains the full Quickstart environment).
 
 ## Onboarding and creating users
 

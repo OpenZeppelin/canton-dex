@@ -110,10 +110,10 @@ const ATLAS = (() => {
   node(N.hosting,'Parties & hosting','Registers parties and verifies local confirmation hosting.',['Party identity','Public key','Hosting'],'backend/src/canton/external-parties.ts:168');
   node(N.execution,'Contract execution','Evaluates Daml rules and authorization.',['DEX packages','Authorization','Atomic effects'],'backend/src/canton/interactive.ts:197');
   node(N.ledger,'Ledger state & history','Exposes contracts and confirmed transaction effects.',['Active contracts','Transactions'],'backend/src/canton/ledger.ts:322',{note:'Separate from the DEX PostgreSQL database. This is a participant capability, not a new DEX storage service.'});
-  node(N.synchronizer,'Global Synchronizer','Coordinates the connected participant.',['LocalNet: global'],'docker/localnet/participant-bootstrap.sc:6',{note:'LocalNet uses its own synchronizer under the alias global. It does not connect to the public Global Synchronizer.'});
+  node(N.synchronizer,'Global Synchronizer','Coordinates the connected participant.',['LocalNet: global'],'docker/compose.dev.yaml:21',{note:'LocalNet uses its own synchronizer under the alias global. It does not connect to the public Global Synchronizer.'});
   documentedNode(N.externalWallet,"MetaMask + Canton Snap",["External wallet"],{"external": true});
   documentedNode(N.keycloak,"Keycloak",["Identity provider"],{"external": true});
-  node(N.database,'DEX PostgreSQL','Stores application progress and projections.',['Application database'],'docker/compose.dev.yaml:24',{external:true});
+  node(N.database,'DEX PostgreSQL','Stores application progress and projections.',['Application database'],'docker/compose.dev.yaml:28',{external:true});
   documentedNode(N.dvv,"DVV",["Pool-authority party"]);
   node(N.tokenStandard,'Token Standard','Holdings, allocations and token settlement interfaces.',['Holdings','Allocation factory','Allocations','Settlement factory'],'contracts/daml/Lib/Tokens.daml:97',{external:true,note:'Ledger interfaces implemented by issuers. They are not local DEX templates or an HTTP token service.'});
   const layers={

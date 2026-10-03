@@ -781,7 +781,7 @@
       "chips": [
         "LocalNet: global"
       ],
-      "source": "docker/localnet/participant-bootstrap.sc:6",
+      "source": "docker/compose.dev.yaml:21",
       "note": "LocalNet uses its own synchronizer under the alias global. It does not connect to the public Global Synchronizer."
     },
     "external.wallet": {
@@ -825,7 +825,7 @@
       "chips": [
         "Application database"
       ],
-      "source": "docker/compose.dev.yaml:24",
+      "source": "docker/compose.dev.yaml:28",
       "external": true
     },
     "external.dvv": {

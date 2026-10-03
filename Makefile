@@ -23,8 +23,8 @@ logs:
 test-backend:
 	@./scripts/test-backend.sh all
 
-LOCALNET_VERSION := v0.3.0
-LOCALNET_SHA256 := 5fcc0f5f55aaa298fa29d6571abe5038a1ad0c84d771c5d0274621d5e91897cf
+LOCALNET_VERSION := v0.4.0
+LOCALNET_SHA256 := a75f3022fa154e5cc455a9fdde7089e15903a8f013b5ac5c4a50dc273f1a65ce
 LOCALNET_ARCHIVE := docker/artifacts/cn-localnet-$(LOCALNET_VERSION).tar.gz
 LOCALNET_DIR := .deps/cn-localnet
 

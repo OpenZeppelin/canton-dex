@@ -1,39 +1,8 @@
 services:
-  # Keep readiness probes, but recognize a ready dependency promptly during startup.
-  postgres:
-    healthcheck: {start_period: 30s, start_interval: 1s}
-  canton:
-    environment:
-      ADDITIONAL_CONFIG_DEX_IDENTITIES: 'include file("/app/early-identities.conf")'
-    volumes:
-      - ../../../docker/localnet/early-identities.conf:/app/early-identities.conf:ro
-    healthcheck: {start_period: 120s, start_interval: 1s}
-  splice:
-    healthcheck: {start_period: 120s, start_interval: 1s}
-  application-participant:
-    # Start the JVM while Splice initializes the synchronizer. The mounted
-    # bootstrap waits for that actual state before connecting this participant.
-    depends_on:
-      canton: {condition: service_healthy}
-      splice: {condition: service_started}
-    healthcheck: {start_period: 120s, start_interval: 1s}
-    volumes:
-      # Include overrides resolve paths from .deps/cn-localnet/infra/compose.yaml.
-      - ../../../docker/localnet/participant-bootstrap.sc:/app/bootstrap.sc:ro
-    environment:
-      # Canton defaults to zero. This limit applies to ordinary users of this PN,
-      # across identity providers; the DEX also enforces one onboarding per account.
-      ADDITIONAL_CONFIG_DEX_ONBOARDING: >-
-        canton.participants.application.ledger-api.party-management-service.max-self-allocated-parties = 1
-      ADDITIONAL_CONFIG_DEX_TRAFFIC: >-
-        canton.remote-sequencers.dexSequencer {
-          admin-api { address = canton, port = 5009 }
-          public-api { address = canton, port = 5008 }
-        }
   keycloak:
-    healthcheck: {start_period: 60s, start_interval: 1s}
     ports: ['127.0.0.1:18082:8082']
     volumes:
+      # Include overrides resolve paths from .deps/cn-localnet/infra/compose.yaml.
       - ../../../docker/keycloak/Dex-realm.json:/opt/keycloak/data/import/Dex-realm.json:ro
       - ../../../docker/keycloak/canton-dex:/opt/keycloak/themes/canton-dex:ro
       # Both of these mount a directory, never a single file. An editor or a
