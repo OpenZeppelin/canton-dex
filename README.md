@@ -10,7 +10,7 @@
 
 - **Docker** with Compose 2.27+.
 - **CLI tools:** Make and tar.
-- **DPM and Java** installed locally to run Daml tests with `make test`; DPM needs a JDK.
+- **DPM/SDK 3.5.7, Java 21 and Node 24** installed locally for contract and backend builds/tests; DPM needs a JDK. Docker commands provide these tools in containers.
 - **[MetaMask Flask](https://docs.metamask.io/snaps/get-started/install-flask/)** for signing in this local development setup.
 
 ## Quickstart
@@ -81,5 +81,9 @@ Each buildable layer owns its Dockerfile. `docker/compose.dev.yaml` is the local
 | Task | Command |
 | --- | --- |
 | Apply backend, frontend and client changes | `docker compose -f docker/compose.dev.yaml restart backend frontend` |
+| Build contracts and regenerate backend package IDs (local tools required) | `make build-contracts` |
+| Build the backend runtime image, including contracts (Docker only) | `make build-backend-image` |
 | Backend integration tests (Docker stack running) | `make test-backend` |
-| Daml tests (local DPM and Java required) | `make test` |
+| Daml tests and backend package-ID regeneration (local tools required) | `make test` |
+
+Local backend build, typecheck, dev and unit-test commands generate package IDs automatically when contracts change or the generated file is missing. Generated IDs are ignored by Git.

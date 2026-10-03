@@ -1,9 +1,27 @@
-.PHONY: test docker-run docker-stop docker-reset status logs test-backend prepare-localnet
+.PHONY: build-contracts package-ids build-backend-image test docker-run docker-stop docker-reset status logs test-backend prepare-localnet
 
 COMPOSE := docker compose -f docker/compose.dev.yaml
 
 test:
-	@./scripts/test-contracts.sh
+	@./contracts/scripts/build-contracts.sh --test
+
+build-contracts:
+	@./contracts/scripts/build-contracts.sh
+
+# Include directories so removing a contract source also invalidates the build.
+CONTRACT_INPUTS := $(shell find contracts -name .daml -prune -o -print)
+
+build/dars/.built: $(CONTRACT_INPUTS)
+	@./contracts/scripts/build-contracts.sh
+
+package-ids: build/dars/.built
+	@test -f backend/src/canton/package-ids.generated.ts || ./contracts/scripts/build-contracts.sh
+
+build-backend-image:
+	@docker build -t canton-dex-daml-tools:3.5.7 contracts
+	@mkdir -p build/dars
+	@docker run --rm -v "$(CURDIR)":/workspace -w /workspace canton-dex-daml-tools:3.5.7 make build-contracts
+	@docker build --target runtime -t canton-dex-backend:local backend
 
 docker-run:
 	@$(COMPOSE) build contract-builder backend frontend

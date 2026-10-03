@@ -1,3 +1,4 @@
 node_modules/
 dist/
 src/canton/generated/
+src/canton/package-ids.generated.ts

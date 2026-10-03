@@ -35,10 +35,11 @@ services:
   contract-builder:
     image: canton-dex-daml-tools:3.5.7
     build: ../contracts
-    command: [bash, /contracts/scripts/build-contracts.sh]
+    command: [bash, /contracts/scripts/build-contracts.sh, /dars, /backend-canton/package-ids.generated.ts]
     volumes:
       - ../contracts:/contracts:ro
       - contract-dars:/dars
+      - ../backend/src/canton:/backend-canton
   # The sole schema initializer. It also uploads the built DARs and creates the development
   # identities and fixtures, then exits; the API starts after it succeeds.
   contract-bootstrap:

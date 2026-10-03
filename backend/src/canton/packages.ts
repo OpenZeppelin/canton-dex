@@ -1,19 +1,20 @@
-/**
- * Daml names of the unchanged DARs. Package ids are the deterministic hashes of those DARs; the
- * bootstrap checks the DEX package against the built DAR before uploading it.
- */
+/** Daml names and the package identities generated from the compiled DARs. */
+import {
+  ALLOCATION_PACKAGE_ID,
+  DEX_PACKAGE_ID,
+  FAUCET_PACKAGE_ID,
+  HOLDING_PACKAGE_ID,
+  TOKEN_PACKAGE_ID,
+} from './package-ids.generated.js';
+
+export { DEX_PACKAGE_ID, FAUCET_PACKAGE_ID, TOKEN_PACKAGE_ID };
+
 export interface DamlName {
   readonly packageName: string;
   readonly packageId: string;
   readonly module: string;
   readonly entity: string;
 }
-
-export const DEX_PACKAGE_ID = '60ad791dcddff9a65917dcdd59ec69ba3d86093627f4d7b7c60f035d469a945f';
-export const TOKEN_PACKAGE_ID = 'dbb1f220559dd1d2e505a56449ded609f5f49708678316cf74fc37760da27f6a';
-export const FAUCET_PACKAGE_ID = 'b40c1ffe8f706b42f2792ce8d5be93acb9c9fde58ad0f4f7e7907b2758b5251e';
-const HOLDING_PACKAGE_ID = 'dcf74571dd11e678637924e9f10a61a15727801c83c0f21d3218656b7e6039f8';
-const ALLOCATION_PACKAGE_ID = 'e5b7ba48c44c972ea670a983647c544516841e0d9d893d86bdf17a025f4c8b4e';
 
 const dex = (module: string, entity: string): DamlName => ({
   packageName: 'canton-dex-ri',
@@ -90,7 +91,7 @@ export function sameEntity(identifier: string, name: DamlName): boolean {
   return module === name.module && entity === name.entity;
 }
 
-/** The exact template of the unchanged DAR. */
+/** The exact template identity from the built DAR. */
 export function isExactly(identifier: string, name: DamlName): boolean {
   return identifier === byPackageId(name);
 }

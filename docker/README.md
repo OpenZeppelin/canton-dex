@@ -12,8 +12,10 @@ for local development, and fixes the project name to `canton-dex`.
 - `frontend/Dockerfile`: development tools; Compose mounts `frontend/` and
   `client/`. Each start installs their dependencies, and Vite reads both sources.
 - `contracts/Dockerfile`: Daml tools; Compose mounts `contracts/` and runs its
-  current build helper, compiling a temporary copy into the DAR volume. The
-  multi-package build compiles the shared delegation interface in `contracts/api/`
+  current build helper, compiling a temporary copy into the DAR volume and
+  regenerating `backend/src/canton/package-ids.generated.ts` through a writable
+  mount of its parent directory, including when the file does not exist yet.
+  The multi-package build compiles the shared delegation interface in `contracts/api/`
   before the DEX implementation; the DEX DAR includes that dependency.
 - `client/`: library used by the frontend; no separate image.
 
@@ -38,9 +40,15 @@ docker compose -f docker/compose.dev.yaml run --rm --no-deps contract-bootstrap 
 docker compose -f docker/compose.dev.yaml restart backend
 ```
 
-Contract package IDs must match `backend/src/canton/packages.ts`. Incompatible
-contract generations or database schemas still require an intentional local state
-reset with `make docker-reset`; restarts never reset state automatically.
+Package IDs are generated from DPM's JSON metadata for the built DARs and ignored
+by Git. Local backend commands rebuild contracts when their sources change or
+the IDs are missing. `make build-contracts` and `make test` also regenerate them;
+never edit or commit `backend/src/canton/package-ids.generated.ts`.
+Compose generates the file before starting the backend. For a standalone runtime
+image, use `make build-backend-image`; it generates the IDs before building the
+backend image. Backend CI follows the same order for runtime and test images.
+Incompatible contract generations or database schemas still require an intentional
+local state reset with `make docker-reset`; restarts never reset state automatically.
 
 Dockerfile/toolchain changes require an image rebuild. Compose or environment
 changes require container recreation, for example:

@@ -14,20 +14,20 @@ Start with `README.md` for setup; `docs/user-stories.md` and `docs/flows/` descr
 
 ## Tests
 
-Run commands from the repo root. Local prerequisites: Node 24; DPM/SDK 3.5.7 and Java 21 on `PATH` for contracts (DPM needs a JDK).
+Run commands from the repo root. Local prerequisites: Make, Node 24, DPM/SDK 3.5.7 and Java 21 on `PATH` for contracts and backend builds (DPM needs a JDK).
 Install JS dependencies in order: `npm ci --prefix client && npm ci --prefix frontend && npm ci --prefix backend`.
 For the Docker commands below, first run `make docker-run` (Docker Compose 2.27+, Make and tar).
 
 | Layer | Local | Docker services |
 | --- | --- | --- |
-| Contracts | `make test` | `docker compose -f docker/compose.dev.yaml run --rm --no-deps -v "$PWD":/workspace:ro -w /workspace contract-builder make test` |
+| Contracts | `make test` | `docker compose -f docker/compose.dev.yaml run --rm --no-deps -v "$PWD":/workspace -w /workspace contract-builder make test` |
 | Backend unit | `npm run typecheck --prefix backend && npm run lint --prefix backend && npm test --prefix backend` | `docker compose -f docker/compose.dev.yaml run --rm --no-deps backend-tests npm test` |
 | Client | `npm test --prefix client` | `docker compose -f docker/compose.dev.yaml exec -w /app/client frontend npm test` |
 | Frontend | `npm test --prefix frontend` | `docker compose -f docker/compose.dev.yaml exec frontend npm test` |
 
 - Integration against the running Docker stack: `make test-backend`; one scenario: `./scripts/test-backend.sh onboarding` (see the script for others). The full suite stops/starts the backend to check recovery.
 - Run checks for changed layers; for TypeScript also use `npm run typecheck --prefix client` and `npm run build --prefix frontend`. CI commands live in `.github/workflows/`.
-- Contract builds and tests use a copy of `contracts/`, so the source tree stays unchanged; `contract-builder` writes the DARs to a volume.
-- When contract changes alter a package ID, rebuild the affected DAR, read its `Main-Dalf` entry in `META-INF/MANIFEST.MF`, and update the corresponding constant in `backend/src/canton/packages.ts` in the same commit as the Daml changes. This required backend update is included even when the requested commit scope is Daml only; never commit the contracts and their package ID separately.
+- Contract builds and tests use a temporary copy of `contracts/`, so Daml sources stay unchanged; `contract-builder` writes the DARs to a volume.
+- Backend build, typecheck, dev and unit-test commands automatically build contracts when their sources change or `backend/src/canton/package-ids.generated.ts` is missing. The file is derived from DPM's JSON package metadata and ignored by Git; never edit or commit it. `make build-contracts` and `make test` also regenerate it. Docker's `contract-builder` and backend CI generate it before compiling the backend; use `make build-backend-image` for a standalone runtime image.
 - `npm run generate --prefix backend` creates the Ledger API types in `backend/src/canton/generated/` from the participant's captured OpenAPI, `backend/src/canton/ledger-api/openapi.yaml`; edit sources, not generated files.
 - Stop with `make docker-stop`. For an intentional state reset use `make docker-reset`; it preserves caches and volumes. Do not use `docker compose -f docker/compose.dev.yaml down --volumes` for a local reset.

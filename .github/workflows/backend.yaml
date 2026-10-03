@@ -8,7 +8,7 @@ permissions:
 jobs:
   node:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: backend
@@ -18,6 +18,12 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+      - name: Build contracts and generate package IDs
+        working-directory: .
+        run: |
+          docker build -t canton-dex-daml-tools:3.5.7 contracts
+          mkdir -p build/dars
+          docker run --rm -v "$PWD:/workspace" -w /workspace canton-dex-daml-tools:3.5.7 make build-contracts
       - run: npm ci
       - run: npm run typecheck
       - name: Lint TypeScript and check module dependencies
