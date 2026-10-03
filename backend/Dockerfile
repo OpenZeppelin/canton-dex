@@ -3,9 +3,11 @@ WORKDIR /app
 
 FROM base AS development
 ENV NODE_ENV=development
+ENV DEX_TOOLCHAIN_ID=node-24-bookworm-slim-2fe369e969550cde8e867afc3fe370b260140cab4a23d467074295b42163d553
 # The source and startup script come from the development Compose bind mount.
 # Writable outputs are private volumes for each container.
-RUN mkdir -p node_modules dist src/canton/generated && chown -R node:node /app
+RUN mkdir -p node_modules dist src/canton/generated /home/node/.npm /prepared/backend \
+    && chown -R node:node /app /home/node/.npm /prepared
 USER node
 EXPOSE 8080
 ENTRYPOINT ["sh", "/app/scripts/dev-entrypoint.sh"]

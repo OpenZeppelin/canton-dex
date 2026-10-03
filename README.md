@@ -8,7 +8,7 @@
 
 ## Prerequisites
 
-- **Docker** with Compose 2.27+.
+- **Docker Engine 25+** with Compose 2.27+.
 - **CLI tools:** Make and tar.
 - **DPM/SDK 3.5.7, Java 21 and Node 24** installed locally for contract and backend builds/tests; DPM needs a JDK. Docker commands provide these tools in containers.
 - **[MetaMask Flask](https://docs.metamask.io/snaps/get-started/install-flask/)** for signing in this local development setup.
@@ -27,6 +27,8 @@ make docker-run
 
 - **Operator login:** `operator` / `operator`
 - **Stop, keeping data:** `make docker-stop`
+- **Use the smaller LocalNet profile:** `DEX_LOCALNET_PROFILE=dex-only make docker-run`
+  (the default retains the full Quickstart environment).
 
 ## Onboarding and creating users
 

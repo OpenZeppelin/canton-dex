@@ -1,6 +1,7 @@
 import type { ServiceIdentity } from '../platform/config.js';
 
 const REQUEST_TIMEOUT_MS = 10_000;
+const TOKEN_REFRESH_MARGIN_SECONDS = 20;
 const LEDGER_REALM = 'AppProvider';
 const USER_REALM = 'Dex';
 /** The user realm's public direct-grant client, with the API audience. */
@@ -26,6 +27,9 @@ export function fixtureClientSecret(name: string): string {
 
 /** Service identities and realm settings in the isolated development Keycloak. */
 export class KeycloakFixtures {
+  private cachedToken: { readonly token: string; readonly refreshAt: number } | undefined;
+  private refreshingToken: Promise<string> | undefined;
+
   constructor(
     private readonly baseUrl: URL,
     private readonly username: string,
@@ -33,6 +37,15 @@ export class KeycloakFixtures {
   ) {}
 
   private async adminToken(): Promise<string> {
+    if (this.cachedToken && Date.now() < this.cachedToken.refreshAt) return this.cachedToken.token;
+    this.refreshingToken ??= this.refreshAdminToken().finally(() => {
+      this.refreshingToken = undefined;
+    });
+    return this.refreshingToken;
+  }
+
+  private async refreshAdminToken(): Promise<string> {
+    const requestedAt = Date.now();
     const response = await fetch(new URL('/realms/master/protocol/openid-connect/token', this.baseUrl), {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
@@ -46,16 +59,28 @@ export class KeycloakFixtures {
     });
     if (response.status !== 200)
       throw new Error(`Keycloak admin token request returned HTTP ${String(response.status)}`);
-    return text(field(await response.json(), 'access_token'), 'access token');
+    const payload: unknown = await response.json();
+    const token = text(field(payload, 'access_token'), 'access token');
+    const expiresIn = field(payload, 'expires_in');
+    if (!token.trim() || typeof expiresIn !== 'number' || !Number.isSafeInteger(expiresIn) || expiresIn <= 0) {
+      throw new Error('Keycloak admin token response has no valid access token lifetime');
+    }
+    this.cachedToken = {
+      token,
+      refreshAt: requestedAt + Math.max(0, expiresIn - TOKEN_REFRESH_MARGIN_SECONDS) * 1_000,
+    };
+    return token;
   }
 
   private async request(method: string, path: string, body: unknown, expected: number): Promise<unknown> {
+    const token = await this.adminToken();
     const response = await fetch(new URL(path, this.baseUrl), {
       method,
-      headers: { authorization: `Bearer ${await this.adminToken()}`, 'content-type': 'application/json' },
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
       body: body === undefined ? null : JSON.stringify(body),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
+    if (response.status === 401 && this.cachedToken?.token === token) this.cachedToken = undefined;
     if (response.status !== expected) {
       throw new Error(
         `Keycloak fixture request ${method} ${new URL(path, this.baseUrl).pathname} returned HTTP ${String(response.status)}`,
@@ -116,6 +141,7 @@ export class KeycloakFixtures {
   async enableRegistration(): Promise<void> {
     const realm = await this.request('GET', `/admin/realms/${USER_REALM}`, undefined, 200);
     if (!isRecord(realm)) throw new Error('Keycloak realm response is not an object');
+    if (realm.registrationAllowed === true) return;
     await this.request('PUT', `/admin/realms/${USER_REALM}`, { ...realm, registrationAllowed: true }, 204);
   }
 }

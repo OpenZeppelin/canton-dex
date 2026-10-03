@@ -195,6 +195,16 @@ export function create(template: DamlName, createArguments: unknown): Command {
   return { CreateCommand: { templateId: byName(template), createArguments } };
 }
 
+/** Creates a contract and exercises its choice in one ledger transaction. */
+export function createAndExercise(
+  template: DamlName,
+  createArguments: unknown,
+  choice: string,
+  choiceArgument: unknown,
+): Command {
+  return { CreateAndExerciseCommand: { templateId: byName(template), createArguments, choice, choiceArgument } };
+}
+
 export function exercise(template: DamlName, contractId: string, choice: string, choiceArgument: unknown): Command {
   return { ExerciseCommand: { templateId: byName(template), contractId, choice, choiceArgument } };
 }

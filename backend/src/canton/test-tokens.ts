@@ -3,6 +3,7 @@ import type { Instrument } from '../tokens/model.js';
 import { poolTerms, selectInputs } from './pools.js';
 import { divideFloor, numericText, numericUnits, sameNumeric } from '../platform/decimal.js';
 import { ledgerTime } from '../platform/time.js';
+import { completeTogether } from '../platform/parallel.js';
 import { nameUuid } from '../platform/uuid.js';
 import {
   account,
@@ -21,10 +22,12 @@ import {
 import { boolean, optionalString, record, string, strings } from './decode.js';
 import {
   create,
+  createAndExercise,
   created,
   EMPTY_EXTRA_ARGS,
   exercise,
   interfaceView,
+  type Command,
   type CreatedEvent,
   type DisclosedContract,
   type Ledger,
@@ -62,6 +65,7 @@ const DECIMALS: Readonly<Record<string, number>> = { USDC: 6, BTC: 8 };
 const DEFAULT_DECIMALS = 10;
 const LP_DECIMALS = 10;
 const QUOTE = 'USDC';
+const CLAIM_GRANT = 'TestTokenGrant_Claim';
 const FEE_BPS = '30';
 const RULES_MAX_TTL_MICROS = '3600000000';
 const RULES_LOCK_GRACE_MICROS = '300000000';
@@ -165,20 +169,16 @@ export class TestTokenFixture {
     authority: Ledger,
     operatorLedger: Ledger,
   ): Promise<TestTokenFixture> {
-    return new TestTokenFixture(
-      store,
-      issuerLedger,
-      authority,
-      operatorLedger,
-      await issuerLedger.primaryParty(),
-      await authority.primaryParty(),
-      await operatorLedger.primaryParty(),
-    );
+    const [issuer, dvv, operator] = await completeTogether([
+      issuerLedger.primaryParty(),
+      authority.primaryParty(),
+      operatorLedger.primaryParty(),
+    ]);
+    return new TestTokenFixture(store, issuerLedger, authority, operatorLedger, issuer, dvv, operator);
   }
 
   async initialize(): Promise<void> {
-    await this.registry();
-    await this.lpRegistry();
+    await completeTogether([this.registry(), this.lpRegistry()]);
     await this.pool('BTC', 8, '5', '300000');
     await this.pool('ETH', 10, '100', '300000');
   }
@@ -448,23 +448,28 @@ export class TestTokenFixture {
     const poolId = poolEvent.contractId;
     const value = pool(poolEvent.createArgument);
     const config = poolConfig(configEvent.createArgument);
-    const access = await this.seedAccess(poolId);
     const requestId = command('initial-liquidity', poolId);
     const deposits = async () =>
       (await this.issuerLedger.activeInterfaceContracts(this.issuer, AllocationInterface)).filter((event) =>
         allocation(event).settlementId.startsWith(`deposit:${requestId}:`),
       );
     let allocations = await deposits();
+    let access: CreatedEvent;
     let deadline: string;
     if (allocations.length === 0) {
       const funding = { owner: this.issuer, provider: null, id: '' };
-      await this.claim(`pool:${poolId}:base`, funding, [
-        { instrumentId: value.baseToken.instrument.id, amount: baseAmount },
-      ]);
-      await this.claim(`pool:${poolId}:quote`, funding, [
-        { instrumentId: value.quoteToken.instrument.id, amount: quoteAmount },
+      [access] = await completeTogether([
+        this.seedAccess(poolId),
+        this.claim(`pool:${poolId}:base`, funding, [
+          { instrumentId: value.baseToken.instrument.id, amount: baseAmount },
+        ]),
+        this.claim(`pool:${poolId}:quote`, funding, [
+          { instrumentId: value.quoteToken.instrument.id, amount: quoteAmount },
+        ]),
       ]);
       deadline = ledgerTime(Date.now() + DEPOSIT_DEADLINE_SECONDS * 1_000);
+      // Both instruments are selected before this submission mutates any holdings.
+      const holdings = await this.seedHoldings();
       await this.issuerLedger.submit(
         command('deposit', requestId),
         this.issuer,
@@ -473,8 +478,13 @@ export class TestTokenFixture {
           exercise(PoolAccess, access.contractId, 'PoolAccess_RequestLiquidityDeposit', {
             terms: this.seedTerms(requestId, baseAmount, quoteAmount, config.initialRatio, deadline),
             requestedAt: ledgerTime(Date.now() - 1_000),
-            baseHoldingCids: await this.seedHoldings(value.baseToken.instrument, baseAmount),
-            quoteHoldingCids: await this.seedHoldings(value.quoteToken.instrument, quoteAmount),
+            baseHoldingCids: selectInputs(holdings, this.issuer, value.baseToken.instrument, numericUnits(baseAmount)),
+            quoteHoldingCids: selectInputs(
+              holdings,
+              this.issuer,
+              value.quoteToken.instrument,
+              numericUnits(quoteAmount),
+            ),
             baseAllocationArgs: EMPTY_EXTRA_ARGS,
             quoteAllocationArgs: EMPTY_EXTRA_ARGS,
             lpAllocationArgs: EMPTY_EXTRA_ARGS,
@@ -484,6 +494,7 @@ export class TestTokenFixture {
       );
       allocations = await deposits();
     } else {
+      access = await this.seedAccess(poolId);
       const first = allocations[0];
       const stored = first === undefined ? undefined : allocation(first).settlementDeadline;
       if (stored === undefined) throw new Error('Initial liquidity allocation has no deadline');
@@ -603,12 +614,11 @@ export class TestTokenFixture {
     return created(tx, PoolAccess);
   }
 
-  private async seedHoldings(token: Instrument, amount: string): Promise<string[]> {
-    const holdings = (await this.issuerLedger.activeInterfaceContracts(this.issuer, HoldingInterface)).filter(
+  private async seedHoldings(): Promise<CreatedEvent[]> {
+    return (await this.issuerLedger.activeInterfaceContracts(this.issuer, HoldingInterface)).filter(
       (event) =>
         isExactly(event.templateId, TokenHolding) && !holdingView(interfaceView(event, HoldingInterface)).locked,
     );
-    return selectInputs(holdings, this.issuer, token, numericUnits(amount));
   }
 
   private async factory(): Promise<CreatedEvent> {
@@ -652,48 +662,58 @@ export class TestTokenFixture {
     );
   }
 
+  private requireReceipt(
+    event: CreatedEvent,
+    grantId: string,
+    funding: DamlAccount,
+    amounts: readonly TestTokenAmount[],
+  ): void {
+    if (
+      record(event.createArgument, 'TestTokenReceipt').grantId !== grantId ||
+      !this.matchesGrant(event.createArgument, 'TestTokenReceipt', funding, amounts)
+    ) {
+      throw new Error('Pool funding receipt differs');
+    }
+  }
+
   private async claim(grantId: string, funding: DamlAccount, amounts: readonly TestTokenAmount[]): Promise<void> {
     const byGrant = (template: string) => (payload: unknown) => record(payload, template).grantId === grantId;
     const receipts = await this.find(this.issuerLedger, this.issuer, TestTokenReceipt, byGrant('TestTokenReceipt'));
     if (receipts.length > 0) {
-      if (
-        !this.matchesGrant(single(receipts, 'funding receipt').createArgument, 'TestTokenReceipt', funding, amounts)
-      ) {
-        throw new Error('Pool funding receipt differs');
-      }
+      this.requireReceipt(single(receipts, 'funding receipt'), grantId, funding, amounts);
       return;
     }
-    let grants = await this.find(this.issuerLedger, this.issuer, TestTokenGrant, byGrant('TestTokenGrant'));
+    const grants = await this.find(this.issuerLedger, this.issuer, TestTokenGrant, byGrant('TestTokenGrant'));
+    let operation: Command;
     if (grants.length === 0) {
-      const tx = await this.issuerLedger.submit(
-        command('grant', grantId),
-        this.issuer,
-        [],
-        [
-          create(TestTokenGrant, {
-            issuer: this.issuer,
-            operator: this.operator,
-            grantId,
-            rulesCid: this.rulesDisclosure.contractId,
-            recipient: this.issuer,
-            account: funding,
-            amounts,
-          }),
-        ],
+      operation = createAndExercise(
+        TestTokenGrant,
+        {
+          issuer: this.issuer,
+          operator: this.operator,
+          grantId,
+          rulesCid: this.rulesDisclosure.contractId,
+          recipient: this.issuer,
+          account: funding,
+          amounts,
+        },
+        CLAIM_GRANT,
+        {},
       );
-      grants = [created(tx, TestTokenGrant)];
+    } else {
+      const grant = single(grants, 'pool funding grant');
+      if (!this.matchesGrant(grant.createArgument, 'TestTokenGrant', funding, amounts))
+        throw new Error('Pool funding grant differs');
+      operation = exercise(TestTokenGrant, grant.contractId, CLAIM_GRANT, {});
     }
-    const grant = single(grants, 'pool funding grant');
-    if (!this.matchesGrant(grant.createArgument, 'TestTokenGrant', funding, amounts))
-      throw new Error('Pool funding grant differs');
     const claimed = await this.issuerLedger.submit(
       command('claim', grantId),
       this.issuer,
       [],
-      [exercise(TestTokenGrant, grant.contractId, 'TestTokenGrant_Claim', {})],
+      [operation],
       [this.rulesDisclosure],
     );
-    created(claimed, TestTokenReceipt);
+    this.requireReceipt(created(claimed, TestTokenReceipt), grantId, funding, amounts);
   }
 
   private async delegation(poolId: string): Promise<string> {

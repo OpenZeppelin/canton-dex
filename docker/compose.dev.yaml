@@ -7,16 +7,25 @@ x-backend-development: &backend-development
     context: ../backend
     target: development
   init: true
+  environment: &backend-environment
+    DEX_PACKAGE_IDS_FILE: /dars/current/package-ids.generated.ts
   volumes:
     - &backend-source ../backend:/app
     - &backend-dependencies /app/node_modules
     - &backend-dist /app/dist
     - &backend-generated /app/src/canton/generated
+    - &development-tools ../scripts/development:/tools:ro
+    - &npm-cache npm-cache:/home/node/.npm
+    - &backend-seeds backend-seeds:/prepared:ro
+    - &backend-dars contract-dars:/dars:ro
 
 include:
   - path:
       - ../.deps/cn-localnet/infra/compose.yaml
       - ./localnet/compose.override.yaml
+    env_file:
+      - ./localnet/application.env
+      - ./localnet/profile.${DEX_LOCALNET_PROFILE:-full}.env
 
 services:
   app-db:
@@ -29,17 +38,58 @@ services:
       - application-postgres:/var/lib/postgresql/data
     healthcheck:
       test: [CMD-SHELL, 'pg_isready -U dex -d dex']
+      start_period: 30s
+      start_interval: 1s
       interval: 3s
       timeout: 3s
       retries: 30
-  contract-builder:
-    image: canton-dex-daml-tools:3.5.7
-    build: ../contracts
-    command: [bash, /contracts/scripts/build-contracts.sh, /dars, /backend-canton/package-ids.generated.ts]
+  contract-runtime-builder:
+    image: canton-dex-daml-compiler:3.5.7
+    build:
+      context: ../contracts
+      target: runtime
+    command: [bash, /contracts/scripts/build-runtime-contracts.sh]
     volumes:
       - ../contracts:/contracts:ro
       - contract-dars:/dars
-      - ../backend/src/canton:/backend-canton
+  contract-builder:
+    image: canton-dex-daml-tools:3.5.7
+    build:
+      context: ../contracts
+      target: full
+    profiles: [test]
+    command: [bash, /contracts/scripts/build-runtime-contracts.sh]
+    volumes:
+      - ../contracts:/contracts:ro
+      - contract-dars:/dars
+  backend-dependencies:
+    <<: *backend-development
+    entrypoint: [node, /tools/prepare.mjs]
+    command: [dependencies-seed, --project, /app, --label, backend-dependencies, --probe, node_modules/typescript/bin/tsc, --seed-cache, /prepared/backend]
+    volumes:
+      - *backend-source
+      - *backend-dependencies
+      - *backend-dist
+      - *backend-generated
+      - *development-tools
+      - *npm-cache
+      - backend-seeds:/prepared
+  backend-prepare:
+    <<: *backend-development
+    entrypoint: [node, /tools/prepare.mjs]
+    command: [backend-seed, --project, /app, --seed-cache, /prepared/backend]
+    volumes:
+      - *backend-source
+      - *backend-dependencies
+      - *backend-dist
+      - *backend-generated
+      - *development-tools
+      - *npm-cache
+      - backend-seeds:/prepared
+      - *backend-dars
+    depends_on:
+      contract-runtime-builder: {condition: service_completed_successfully}
+      backend-dependencies: {condition: service_completed_successfully}
   # The sole schema initializer. It also uploads the built DARs and creates the development
   # identities and fixtures, then exits; the API starts after it succeeds.
   contract-bootstrap:
@@ -47,22 +97,28 @@ services:
     command: [node, dist/bootstrap/main.js]
     env_file: [./env/backend.env, ./env/bootstrap.env]
     environment:
-      DEX_DAR_DIRECTORY: /dars
+      <<: *backend-environment
+      DEX_DAR_DIRECTORY: /dars/current
     volumes:
       - *backend-source
       - *backend-dependencies
       - *backend-dist
       - *backend-generated
-      - contract-dars:/dars:ro
+      - *development-tools
+      - *npm-cache
+      - *backend-seeds
+      - *backend-dars
     depends_on:
       app-db: {condition: service_healthy}
       application-participant: {condition: service_healthy}
-      contract-builder: {condition: service_completed_successfully}
+      contract-runtime-builder: {condition: service_completed_successfully}
+      backend-prepare: {condition: service_completed_successfully}
   backend:
     <<: *backend-development
     command: [node, dist/main.js]
     env_file: ./env/backend.env
     environment:
+      <<: *backend-environment
       DEX_DEVELOPMENT_TOKENS_ENABLED: "true"
     ports: ['127.0.0.1:18080:8080']
     healthcheck:
@@ -72,6 +128,8 @@ services:
         - -e
         - "fetch('http://127.0.0.1:8080/actuator/health/readiness').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
       interval: 5s
+      start_period: 60s
+      start_interval: 1s
       timeout: 3s
       retries: 90
     depends_on:
@@ -86,12 +144,14 @@ services:
       - ../client:/app/client
       - frontend-node-modules:/app/frontend/node_modules
       - client-node-modules:/app/client/node_modules
+      - *development-tools
+      - *npm-cache
+      - frontend-seeds:/prepared:ro
       # Read-only sources for the architecture docs generator.
       - ../backend/src:/app/backend/src:ro
       - ../contracts/daml:/app/contracts/daml:ro
       - ../docs:/app/docs:ro
       - ./compose.dev.yaml:/app/docker/compose.dev.yaml:ro
-      - ./localnet/participant-bootstrap.sc:/app/docker/localnet/participant-bootstrap.sc:ro
     environment:
       DEX_API_ORIGIN: http://backend:8080
       DEX_SNAP_BIND_HOST: 0.0.0.0
@@ -109,9 +169,25 @@ services:
       interval: 10s
       timeout: 5s
       start_period: 120s
+      start_interval: 1s
       retries: 6
     depends_on:
       backend: {condition: service_healthy}
+      frontend-prepare: {condition: service_completed_successfully}
+  frontend-prepare:
+    image: canton-dex-frontend:local
+    build:
+      context: ../frontend
+    init: true
+    command: [sh, scripts/dev-start.sh, --seed]
+    volumes:
+      - ../frontend:/app/frontend
+      - ../client:/app/client
+      - /app/frontend/node_modules
+      - /app/client/node_modules
+      - *development-tools
+      - *npm-cache
+      - frontend-seeds:/prepared
   backend-tests:
     <<: *backend-development
     # The restart harness reads host-owned mode-0600 recovery files in /app/build.
@@ -120,6 +196,7 @@ services:
     profiles: [test]
     env_file: [./env/backend.env, ./env/bootstrap.env]
     environment:
+      <<: *backend-environment
       DEX_TEST_BASE_URL: http://backend:8080
       DEX_SETTLEMENT_TEST_DATABASE_URL: postgres://dex:dex-local@app-db:5432/dex
       DEX_TOKEN_TEST_DATABASE_URL: postgres://dex:dex-local@app-db:5432/dex
@@ -129,9 +206,16 @@ services:
       - *backend-dependencies
       - *backend-dist
       - *backend-generated
+      - *development-tools
+      - *npm-cache
+      - *backend-seeds
+      - *backend-dars
       - ../backend/build:/app/build
 volumes:
   contract-dars:
   application-postgres:
   frontend-node-modules:
   client-node-modules:
+  npm-cache:
+  backend-seeds:
+  frontend-seeds:
