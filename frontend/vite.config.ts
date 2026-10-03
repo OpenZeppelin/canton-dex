@@ -48,7 +48,6 @@ export default defineConfig({
     },
   },
   test: {
-    // `scripts/` holds node:test suites with their own command, test:architecture-docs.
     include: ['src/**/*.test.{ts,tsx}'],
     environment: 'jsdom',
     // An origin is what gives jsdom a working localStorage.

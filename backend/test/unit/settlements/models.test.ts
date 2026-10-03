@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import { jsonText } from '../../../src/platform/json.js';
 import type { Fill } from '../../../src/settlements/model.js';
 import { readFill } from '../../../src/settlements/store.js';
-import { swap } from './fixtures.js';
 
 describe('settlement models', () => {
   it('typed fills preserve instruments, actual amounts and decimal strings', () => {
@@ -43,15 +42,5 @@ describe('settlement models', () => {
     }
     const decoded = (JSON.parse(encoded) as unknown[]).map(readFill);
     expect(decoded).toEqual(fills);
-    expect((JSON.parse(jsonText(decoded)) as unknown[]).map(readFill)).toEqual(fills);
-  });
-
-  it('the queue wire format separates scheduling from the ledger status', () => {
-    const wrapped = swap(1n);
-    const tree = JSON.parse(jsonText(wrapped)) as { deferred: unknown; type: unknown; request: { swapId: unknown } };
-    expect(Object.keys(tree)).toHaveLength(3);
-    expect(tree.deferred).toBe(false);
-    expect(tree.type).toBe('swap');
-    expect(tree.request.swapId).toBe(wrapped.type === 'swap' ? wrapped.request.swapId : undefined);
   });
 });

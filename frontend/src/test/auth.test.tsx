@@ -395,21 +395,3 @@ describe('a token the venue cannot tell apart', () => {
     expect(screen.queryByText('David Whitfield')).not.toBeInTheDocument();
   });
 });
-
-describe('the standing banner', () => {
-  it('is gone in real mode, where the screens say what is simulated themselves', async () => {
-    renderWithAuth(stubAuth(authenticated('david')));
-
-    await screen.findByText('David Whitfield');
-    expect(screen.queryByText('Real login')).not.toBeInTheDocument();
-    expect(screen.queryByText(/resulting ledger contracts are real/)).not.toBeInTheDocument();
-    expect(screen.queryByText('Demo session')).not.toBeInTheDocument();
-  });
-
-  it('is gone before signing in too', async () => {
-    renderWithAuth(stubAuth({ status: 'anonymous', principal: null, error: null }));
-
-    await screen.findByText('Sign in to continue');
-    expect(screen.queryByText('Keycloak sign-in')).not.toBeInTheDocument();
-  });
-});

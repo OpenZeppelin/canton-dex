@@ -1724,6 +1724,7 @@ describe('a batch that has not been confirmed', () => {
     const dialog = await openBatch(user);
 
     expect(within(dialog).getByText('Projected, not paid')).toBeInTheDocument();
+    expect(within(dialog).getByText(/2,941.17647 USDC/)).toBeInTheDocument();
     // A reserve change is a confirmed fact, so an unconfirmed batch claims none.
     expect(within(dialog).queryByText(/change/)).not.toBeInTheDocument();
   });
@@ -1948,28 +1949,6 @@ describe('what a payout is denominated in', () => {
     // is what says which.
     expect(within(dialog).getByText(/2,941.17647 USDC/)).toBeInTheDocument();
     expect(within(dialog).getByText(/0.048 BTC/)).toBeInTheDocument();
-  });
-
-  it('keeps naming an unconfirmed batch’s amounts a projection', async () => {
-    const user = dashboard({
-      settlements: {
-        history: () =>
-          page(
-            settlement({
-              status: 'SUBMITTING',
-              after: null,
-              fills: [
-                { type: 'swap', requestId: 'swap-0001', amountOut: '2941.176470', outputInstrument: USDC },
-              ],
-            }),
-          ),
-      },
-    });
-
-    const dialog = await openBatch(user);
-
-    expect(within(dialog).getByText('Projected, not paid')).toBeInTheDocument();
-    expect(within(dialog).getByText(/2,941.17647 USDC/)).toBeInTheDocument();
   });
 });
 

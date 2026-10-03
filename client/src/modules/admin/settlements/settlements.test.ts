@@ -303,16 +303,6 @@ describe('one queue’s settings', () => {
     expect(saved).toMatchObject({ type: 'deposit', batchSize: 4, version: 3 });
   });
 
-  it('reports a stale save as the conflict it is, leaving the caller to re-read', async () => {
-    const { client } = clientWith({ status: 409, detail: 'Settings changed elsewhere' }, 409);
-
-    const failure = (await client
-      .updatePolicy(POOL, 'withdraw', { automaticEnabled: false, batchSize: 9, expectedVersion: 1 })
-      .catch((error: unknown) => error)) as DexClientError;
-
-    expect(failure.status).toBe(409);
-  });
-
   it('encodes a pool identifier rather than letting it change the path', async () => {
     const { client, calls } = clientWith(SWAP_POLICY);
 

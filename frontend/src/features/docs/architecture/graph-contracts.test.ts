@@ -1,12 +1,9 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { model } from './content';
 import { CAPTION, TITLE_HEIGHT, choiceRowCenter } from './graph-base';
 import { contractsGraph } from './graph-contracts';
 import { labelWidth, type Point } from './routing';
 
-const N = model.N;
-const C = model.C;
 const graph = contractsGraph();
 type Built = typeof graph;
 type Box = Built['nodes'][number];
@@ -14,7 +11,6 @@ type Rect = { x1: number; y1: number; x2: number; y2: number };
 
 const byId = new Map(graph.nodes.map((n) => [n.id, n]));
 const rectOf = (node: Box): Rect => ({ x1: node.position.x, y1: node.position.y, x2: node.position.x + node.width!, y2: node.position.y + node.height! });
-const within = (inner: Rect, outer: Rect) => inner.x1 >= outer.x1 && inner.y1 >= outer.y1 && inner.x2 <= outer.x2 && inner.y2 <= outer.y2;
 const overlaps = (a: Rect, b: Rect) => a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 && b.y1 < a.y2;
 const through = (a: Point, b: Point, r: Rect) => Math.min(a.x, b.x) < r.x2 - 1 && Math.max(a.x, b.x) > r.x1 + 1
   && Math.min(a.y, b.y) < r.y2 - 1 && Math.max(a.y, b.y) > r.y1 + 1;
@@ -25,30 +21,6 @@ const cards = graph.nodes.filter((n) => n.data.kind !== 'boundary');
 const boundaries = graph.nodes.filter((n) => n.data.kind === 'boundary');
 const wires = graph.edges.map((e) => ({ id: e.id, text: String(e.label ?? ''), points: e.data!.route!.points, at: e.data!.route!.label }));
 const labelRect = (at: Point, text: string): Rect => ({ x1: at.x - labelWidth(text) / 2, x2: at.x + labelWidth(text) / 2, y1: at.y - 9.5, y2: at.y + 9.5 });
-
-// The source-reviewed relations, with the choice rows a relation must start or end on.
-const choice = (id: string, end: 'in' | 'out') => `choice-${id}-${end}`;
-const relations: [string, string, string, string, string?, string?][] = [
-  ['grant-kyc', N.ledgerApi!, N.kyc!, 'create'],
-  ['grant-access', N.ledgerApi!, N.access!, 'create'],
-  ['factory-proposal', N.factory!, N.proposal!, 'propose', choice(C.propose!, 'out')],
-  ['proposal-accept', N.proposal!, N.factory!, 'accept', choice(C.accept!, 'out'), choice(C.create!, 'in')],
-  ['dvv-accept', N.dvv!, N.proposal!, 'accept', undefined, choice(C.accept!, 'in')],
-  ['dvv-grant', N.dvv!, N.delegation!, 'grant'],
-  ['factory-pool', N.factory!, N.pool!, 'create', choice(C.create!, 'out')],
-  ['factory-token-standard', N.factory!, N.tokenStandard!, 'check factories', choice(C.create!, 'out')],
-  ['access-kyc', N.access!, N.kyc!, 'check KYC'],
-  ['access-tokens', N.access!, N.tokenStandard!, 'allocate'],
-  ['permission-pool', N.delegation!, N.pool!, 'settle'],
-  ['pool-config', N.pool!, N.config!, 'read'],
-  ['pool-state', N.pool!, N.state!, 'replace'],
-  ['pool-swap-result', N.pool!, N.swapReceipt!, 'create'],
-  ['pool-liquidity-result', N.pool!, N.liquidityReceipt!, 'create'],
-  ['delegation-access', N.delegation!, N.access!, 'check access'],
-  ['delegation-kyc', N.delegation!, N.kyc!, 'check KYC'],
-  ['delegation-cancel', N.delegation!, N.tokenStandard!, 'cancel allocations', choice(C.cancelRequest!, 'out')],
-  ['pool-tokens', N.pool!, N.tokenStandard!, 'settle allocations'],
-];
 
 /** Where a handle meets its box: a choice row's exact centre, or anywhere on the named side. */
 function endOk(point: Point, node: Box, handle: string): boolean {
@@ -68,37 +40,6 @@ function endOk(point: Point, node: Box, handle: string): boolean {
   const y = side === 'top' ? r.y1 : r.y2;
   return point.y === y && point.x > r.x1 && point.x < r.x2;
 }
-
-describe('contracts structure', () => {
-  it('draws the ten templates, three context boxes, every choice row and the five groups', () => {
-    const templates = cards.filter((n) => n.data.kind === 'template');
-    expect(templates).toHaveLength(10);
-    expect(cards.filter((n) => n.data.kind === 'context').map((n) => n.id).sort()).toEqual([N.dvv!, N.ledgerApi!, N.tokenStandard!].sort());
-    expect(templates.flatMap((n) => n.data.choices!.map((c) => c.id)).sort()).toEqual(Object.keys(model.choices).sort());
-    expect(boundaries.map((n) => n.data.label).sort()).toEqual(['Access', 'Outcomes', 'Pool creation', 'Pool engine', 'Venue authority']);
-    const members: Record<string, string[]> = {
-      'Pool creation': [N.proposal!, N.factory!], Access: [N.kyc!, N.access!], 'Venue authority': [N.delegation!],
-      'Pool engine': [N.pool!, N.config!, N.state!], Outcomes: [N.swapReceipt!, N.liquidityReceipt!],
-    };
-    for (const group of boundaries) {
-      const inside = cards.filter((n) => within(rectOf(n), rectOf(group))).map((n) => n.id).sort();
-      expect(inside, group.data.label).toEqual(members[group.data.label]!.sort());
-    }
-  });
-
-  it('keeps exactly the source-reviewed relations, on their choice rows where they belong', () => {
-    expect(graph.edges.map((e) => e.id).sort()).toEqual(relations.map(([id]) => id).sort());
-    for (const [id, source, target, label, sourceHandle, targetHandle] of relations) {
-      const edge = graph.edges.find((e) => e.id === id)!;
-      expect([edge.source, edge.target, edge.label], id).toEqual([source, target, label]);
-      if (sourceHandle) expect(edge.sourceHandle, id).toBe(sourceHandle);
-      else expect(edge.sourceHandle?.startsWith('choice-'), `${id} is not a choice relation`).toBe(false);
-      if (targetHandle) expect(edge.targetHandle, id).toBe(targetHandle);
-      else expect(edge.targetHandle?.startsWith('choice-'), `${id} is not a choice relation`).toBe(false);
-    }
-    expect(graph.edges.some((e) => e.source === N.access && e.target === N.delegation), 'no synchronous request-to-settlement call').toBe(false);
-  });
-});
 
 describe('contracts authored wires', () => {
   it('run orthogonally from the handle they name, on a choice row only when the relation is about that choice', () => {

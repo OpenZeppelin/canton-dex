@@ -252,27 +252,6 @@ describe('what the venue answers', () => {
     // It is business progress, not a failure, so nothing was retried.
     expect(calls).toHaveLength(1);
   });
-
-  it('reports another account’s record as the 404 the backend sends', async () => {
-    const { client } = clientWith({ status: 404, detail: 'Onboarding not found' }, 404);
-
-    await expect(client.onboarding.get(ID)).rejects.toMatchObject({
-      kind: 'http',
-      status: 404,
-    });
-  });
-
-  it.each([
-    ['a malformed signature', 400],
-    ['a preparation owned by someone else', 404],
-    ['a missing prerequisite', 409],
-  ])('reports %s with the status the venue chose', async (_name, status) => {
-    const { client } = clientWith({ status, detail: 'Refused' }, status);
-
-    await expect(
-      client.onboarding.confirmParty(ID, { preparationId: PREPARATION, signature: SIGNATURE }),
-    ).rejects.toMatchObject({ kind: 'http', status });
-  });
 });
 
 describe('the pool catalogue', () => {

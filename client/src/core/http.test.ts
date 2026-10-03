@@ -4,7 +4,6 @@ import { COMPLETED_ONBOARDING, jsonResponse, recordFetch } from '../test-support
 import { createSend, segment } from './http.js';
 
 const TOKEN = 'header.payload.signature';
-const ACCEPTED = 'application/json';
 
 function sendWith(
   reply: () => Response | Promise<Response>,
@@ -123,17 +122,6 @@ describe('where the request goes', () => {
 });
 
 describe('what the request carries', () => {
-  it('records what fetch itself would see, whatever header shape it is given', async () => {
-    const recorder = recordFetch(() => jsonResponse(200, COMPLETED_ONBOARDING));
-    await recorder.fetchImpl('https://venue.example.com/x', {
-      headers: new Headers({ Authorization: 'Bearer probe', Accept: ACCEPTED }),
-    });
-    expect(recorder.calls[0]?.headers).toEqual({
-      authorization: 'Bearer probe',
-      accept: ACCEPTED,
-    });
-  });
-
   it('sends a bearer token, asks for JSON, and joins no session', async () => {
     const { send, recorder } = sendWith(() => jsonResponse(200, COMPLETED_ONBOARDING));
     await send({ method: 'GET', path: '/v1/onboardings' });

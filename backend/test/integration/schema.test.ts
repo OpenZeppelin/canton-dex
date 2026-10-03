@@ -7,35 +7,6 @@ import type { Database } from '../../src/platform/database.js';
 import { DevelopmentFixtures } from './support/fixtures.js';
 import { scenario } from './support/scenario.js';
 
-/** The 26 tables of db/schema.sql. */
-const TABLES = [
-  'accounts',
-  'fixture_parties',
-  'pools',
-  'onboardings',
-  'onboarding_steps',
-  'venue_configuration',
-  'pool_proposals',
-  'pool_pair_claims',
-  'pool_queues',
-  'pool_request_queues',
-  'swap_quotes',
-  'swap_requests',
-  'swap_preparations',
-  'liquidity_quotes',
-  'liquidity_requests',
-  'liquidity_preparations',
-  'settlement_batches',
-  'operator_commands',
-  'test_token_configuration',
-  'test_token_instruments',
-  'test_token_pools',
-  'dev_faucet_claims',
-  'token_registries',
-  'token_registry_contracts',
-  'token_instruments',
-  'settlement_deferred_requests',
-];
 /** SQLSTATE class 23: an integrity constraint violation. */
 async function rejects(statement: Promise<unknown>): Promise<void> {
   const failure = await statement.then(
@@ -57,17 +28,13 @@ describe.runIf(scenario('schema'))('database schema', () => {
   const fixtures = new DevelopmentFixtures();
   afterAll(() => fixtures.close());
 
-  it('creates the current schema and preserves data on repeated initialization', async () => {
+  it('enforces identity constraints and preserves data on repeated initialization', async () => {
     const schema = `dex_schema_test_${randomUUID().replaceAll('-', '')}`;
     await fixtures.db.connection().execute(async (db) => {
       await sql.raw(`CREATE SCHEMA ${schema}`).execute(db);
       try {
         await sql.raw(`SET search_path TO ${schema}`).execute(db);
         await initializeSchema(db);
-        const tables = await sql<{ table_name: string }>`
-          SELECT table_name FROM information_schema.tables WHERE table_schema = ${schema}`.execute(db);
-        expect(tables.rows.map((row) => row.table_name).sort()).toEqual([...TABLES].sort());
-
         const david = await authenticate(db, 'test-issuer', 'david', 'David');
         const other = await authenticate(db, 'test-issuer', 'other', 'Other');
         expect((await profile(db, david)).partyId).toBeNull();

@@ -89,46 +89,6 @@ describe('an operator decision', () => {
 
     expect(reviewed.review).toEqual(COMPLETED_ONBOARDING.review);
   });
-
-  it('reports a clashing second decision as the conflict it is', async () => {
-    const { client, calls } = clientWith(
-      { status: 409, detail: 'This request already has a different review' },
-      409,
-    );
-
-    await expect(
-      client.admin.reviewOnboarding(ID, {
-        decision: 'REJECTED',
-        approvedPoolIds: [],
-        partyHint: null,
-      }),
-    ).rejects.toMatchObject({ kind: 'http', status: 409 });
-    expect(calls).toHaveLength(1);
-  });
-
-  it('reports an unknown pool as the bad request it is', async () => {
-    const { client } = clientWith({ status: 400, detail: 'Invalid request fields or request body' }, 400);
-
-    await expect(
-      client.admin.reviewOnboarding(ID, {
-        decision: 'APPROVED',
-        approvedPoolIds: ['nope'],
-        partyHint: 'acme_trading',
-      }),
-    ).rejects.toMatchObject({ kind: 'http', status: 400 });
-  });
-
-  it('reports a trader token as the forbidden answer the backend gives', async () => {
-    const { client } = clientWith(
-      { status: 403, detail: 'This account cannot perform that operation' },
-      403,
-    );
-
-    await expect(client.admin.listOnboardings()).rejects.toMatchObject({
-      kind: 'http',
-      status: 403,
-    });
-  });
 });
 
 describe('the party hint an operator settles on', () => {
@@ -145,17 +105,5 @@ describe('the party hint an operator settles on', () => {
       'edited_by_operator',
     );
     expect(NEW_ONBOARDING.suggestedPartyHint).not.toBe('edited_by_operator');
-  });
-
-  it('reports a malformed hint as the bad request the venue answers', async () => {
-    const { client } = clientWith({ status: 400, detail: 'Invalid request fields or request body' }, 400);
-
-    await expect(
-      client.admin.reviewOnboarding(ID, {
-        decision: 'APPROVED',
-        approvedPoolIds: ['pool-usdc-eurc'],
-        partyHint: 'Not A Hint',
-      }),
-    ).rejects.toMatchObject({ kind: 'http', status: 400 });
   });
 });

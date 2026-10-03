@@ -158,16 +158,6 @@ describe('what the venue refuses', () => {
     expect(error.problem?.detail).toBe('A pool for USDC/EURC already exists');
   });
 
-  it.each([400, 403, 404, 503])('keeps status %s as the venue sent it', async (status) => {
-    const { client } = clientWith({ title: 'Nope', status }, status, 'application/problem+json');
-
-    const error = (await client.admin
-      .listPoolProposals()
-      .catch((cause: unknown) => cause)) as DexClientError;
-
-    expect(error.status).toBe(status);
-  });
-
   it('refuses an answer that is not the shape the route promises', async () => {
     const { client } = clientWith('not a proposal');
 

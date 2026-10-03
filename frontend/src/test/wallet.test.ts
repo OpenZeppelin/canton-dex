@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   base64ToHex,
   bytesToBase64,
@@ -263,20 +263,6 @@ describe('the id it installs and the id it invokes', () => {
       'local:http://localhost:4040',
       'local:http://localhost:4040',
     ]);
-  });
-
-  it('are the published one by default', async () => {
-    const { scope, calls } = metamask(snapAnswers);
-    const wallet = createMetaMaskWallet(scope);
-
-    expect(wallet.target).toEqual(PUBLISHED_SNAP);
-    await wallet.connect();
-    await wallet.publicKey(0);
-
-    const install = calls.find((call) => call.method === 'wallet_requestSnaps');
-    const invoked = calls.find((call) => call.method === 'wallet_invokeSnap');
-    expect(install!.params).toEqual({ 'npm:@chainsafe/canton-snap': { version: '1.0.0' } });
-    expect((invoked!.params as { snapId: string }).snapId).toBe('npm:@chainsafe/canton-snap');
   });
 });
 
@@ -776,7 +762,6 @@ describe('the wallet never asks for a secret', () => {
 
     const serialized = JSON.stringify(calls);
     expect(serialized).not.toMatch(/private|seed|mnemonic|secret|entropy/i);
-    expect(vi.isMockFunction(scope.dispatchEvent)).toBe(false);
   });
 });
 

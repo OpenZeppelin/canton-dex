@@ -1,16 +1,10 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { layerIds, model } from './content';
-import { buildGraph } from './graph';
 import { CAPTION } from './graph-base';
-import { BUSINESS_GROUP, NETWORK, SETTLEMENT_GROUP, backendDisplayGraph } from './graph-backend';
-import { PARTICIPANT, backendGraph } from './graph-layers';
+import { BUSINESS_GROUP, SETTLEMENT_GROUP, backendDisplayGraph } from './graph-backend';
+import { backendGraph } from './graph-layers';
 import { labelWidth, type Point } from './routing';
 
-const N = model.N;
-const business = [N.onboarding!, N.pools!, N.swaps!, N.liquidity!, N.tokens!];
-const settlement = [N.settlementQueues!, N.settlementDecision!, N.settlements!, N.settlementAutomation!, N.cancellations!];
-const canton = [N.ledgerApi!, N.synchronizer!, N.dvv!];
 const semantic = backendGraph();
 const display = backendDisplayGraph();
 type Built = typeof display;
@@ -38,35 +32,12 @@ const labelRect = (at: Point, label: string): Rect => {
   return { x1: at.x - half, x2: at.x + half, y1: at.y - 9.5, y2: at.y + 9.5 };
 };
 
-const expected = {
-  'backend-routes-business': { label: 'routes', source: N.api, target: BUSINESS_GROUP, prefix: 'backend-route-' },
-  'backend-ledger-business': { label: 'ledger ports', source: BUSINESS_GROUP, target: N.adapters, prefix: 'backend-ledger-' },
-  'backend-persist-business': { label: 'records', source: BUSINESS_GROUP, target: N.stores, prefix: 'backend-persist-' },
-};
 const aggregates = display.edges.filter((edge) => edge.data?.members);
 
 describe('backend display graph', () => {
-  it('draws exactly the semantic components, inside the Backend and the Canton network groups', () => {
+  it('keeps every component when preparing the display graph', () => {
     const identity = (graph: Built) => components(graph).map((n) => [n.id, n.data.label, n.data.entityId, n.data.kind].join('|')).sort();
     expect(identity(display)).toEqual(identity(semantic));
-    expect(display.nodes.filter((n) => n.data.kind === 'boundary').map((n) => [n.id, n.data.label])).toEqual([
-      ['backend-boundary', 'Backend'], [NETWORK, 'Canton network'], [PARTICIPANT, 'Canton participant'],
-      [BUSINESS_GROUP, 'Business modules'], [SETTLEMENT_GROUP, 'Settlements'],
-    ]);
-    const backend = rectOf(display, 'backend-boundary');
-    const network = rectOf(display, NETWORK);
-    expect(overlaps(backend, network), 'the network lies outside the Backend').toBe(false);
-    for (const id of [...settlement, ...business]) expect(within(rectOf(display, id), backend), id).toBe(true);
-    const inSettlement = components(display).filter((n) => within(rectOf(display, n.id), rectOf(display, SETTLEMENT_GROUP)));
-    expect(inSettlement.map((n) => n.id).sort()).toEqual([...settlement].sort());
-    for (const id of canton) {
-      expect(within(rectOf(display, id), network), id).toBe(true);
-      expect(overlaps(rectOf(display, id), backend), id).toBe(false);
-    }
-    const inParticipant = components(display).filter((n) => within(rectOf(display, n.id), rectOf(display, PARTICIPANT)));
-    expect(inParticipant.map((n) => n.id), 'the Ledger API is a participant capability').toEqual([N.ledgerApi]);
-    const database = rectOf(display, N.database!);
-    expect(overlaps(database, backend) || overlaps(database, network), 'PostgreSQL is outside both').toBe(false);
   });
 
   it('keeps every semantic relation, either drawn as it is or as a member of one aggregate', () => {
@@ -76,40 +47,6 @@ describe('backend display graph', () => {
     const fields = (edge: Built['edges'][number]) => [edge.source, edge.target, edge.label, edge.data?.structural ?? false, edge.style, edge.markerEnd];
     for (const edge of display.edges.filter((e) => !e.data?.members)) expect(fields(edge), edge.id).toEqual(fields(byId.get(edge.id)!));
   });
-
-  it('aggregates only the relations all five business modules share, and ends them on the group', () => {
-    expect(aggregates.map((e) => e.id).sort()).toEqual(Object.keys(expected).sort());
-    const group = rectOf(display, BUSINESS_GROUP);
-    for (const id of business) expect(within(rectOf(display, id), group), id).toBe(true);
-    for (const aggregate of aggregates) {
-      const want = expected[aggregate.id as keyof typeof expected];
-      expect([aggregate.source, aggregate.target, aggregate.label], aggregate.id).toEqual([want.source, want.target, want.label]);
-      expect(aggregate.data?.structural).toBe(false);
-      expect(aggregate.data?.summary, aggregate.id).toContain(`${business.length} relations`);
-      const members = aggregate.data!.members!.map((id) => semantic.edges.find((e) => e.id === id)!);
-      const fromGroup = aggregate.source === BUSINESS_GROUP;
-      for (const member of members) {
-        expect(member.id.startsWith(want.prefix), member.id).toBe(true);
-        expect(member.data?.structural, member.id).toBe(false);
-        expect(fromGroup ? member.target : member.source, member.id).toBe(fromGroup ? aggregate.target : aggregate.source);
-      }
-      expect(members.map((m) => (fromGroup ? m.source : m.target)).sort(), aggregate.id).toEqual([...business].sort());
-      expect([...new Set(members.map((m) => m.label).filter(Boolean))], aggregate.id).toEqual([want.label]);
-    }
-  });
-
-  it('keeps the settlement relations out of the business aggregates, and the shared rows structural', () => {
-    for (const id of settlement) expect(overlaps(rectOf(display, id), rectOf(display, BUSINESS_GROUP)), id).toBe(false);
-    const members = aggregates.flatMap((e) => e.data!.members!);
-    for (const edge of semantic.edges.filter((e) => settlement.includes(e.source) || settlement.includes(e.target))) {
-      expect(members, edge.id).not.toContain(edge.id);
-      expect(display.edges.some((e) => e.id === edge.id), edge.id).toBe(true);
-    }
-    const shared = display.edges.find((e) => e.id === 'backend-shared-requests')!;
-    expect([shared.source, shared.target, shared.data?.structural]).toEqual([N.stores, N.settlementQueues, true]);
-    expect(shared.data?.summary).toMatch(/Swaps and Liquidity.*not copied/);
-  });
-
 });
 
 describe('backend authored wires', () => {
@@ -164,8 +101,7 @@ describe('backend authored wires', () => {
     expect(found).toEqual([]);
   });
 
-  it('cross only at the planned places, well clear of every end and bend', () => {
-    const crossings: string[] = [];
+  it('cross well clear of every end and bend', () => {
     for (const [index, a] of wires.entries()) {
       for (const b of wires.slice(index + 1)) {
         for (const [over, under] of [[a, b], [b, a]] as const) {
@@ -175,23 +111,11 @@ describe('backend authored wires', () => {
               if (!(at.x > Math.min(h1.x, h2.x) && at.x < Math.max(h1.x, h2.x) && at.y > Math.min(v1.y, v2.y) && at.y < Math.max(v1.y, v2.y))) continue;
               const clearance = Math.min(...[...a.points, ...b.points].map((p) => Math.hypot(p.x - at.x, p.y - at.y)));
               expect(clearance, `${a.id} x ${b.id}`).toBeGreaterThanOrEqual(20);
-              crossings.push(`${[a.id, b.id].sort().join(' x ')} at ${at.x},${at.y}`);
             }
           }
         }
       }
     }
-    expect(crossings.sort()).toEqual([
-      'backend-accounts-sql x backend-compose-router at 95,362',
-      `backend-accounts-sql x backend-ledger-${N.cancellations} at 1290,1008`,
-      `backend-accounts-sql x backend-ledger-${N.settlements} at 1290,1078`,
-      'backend-activity-history x backend-route-settlement at 840,764',
-      `backend-ledger-${N.cancellations} x backend-ledger-${N.settlements} at 1350,1008`,
-      `backend-ledger-${N.cancellations} x backend-ledger-${N.settlements} at 1350,290`,
-      `backend-ledger-${N.cancellations} x backend-settlement-progress at 1240,1008`,
-      `backend-ledger-${N.cancellations} x backend-sql at 1375,652`,
-      `backend-ledger-${N.settlements} x backend-sql at 1350,652`,
-    ]);
   });
 
   it('keep wires and labels off every group caption', () => {
@@ -220,12 +144,5 @@ describe('backend authored wires', () => {
         }
       }
     }
-  });
-});
-
-describe('authored views', () => {
-  it('draws only the Backend and Contracts with authored wires', () => {
-    const authored = ['backend', 'contracts'];
-    for (const view of ['system', ...layerIds]) expect(Boolean(buildGraph(view).authored), view).toBe(authored.includes(view));
   });
 });

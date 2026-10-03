@@ -104,12 +104,6 @@ export class DevelopmentFixtures {
     });
   }
 
-  keycloakDiscovery(): Promise<Response> {
-    return fetch(`${this.keycloakUrl}/realms/${DEX_REALM}/.well-known/openid-configuration`, {
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-  }
-
   async close(): Promise<void> {
     await this.db.destroy();
   }

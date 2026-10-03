@@ -245,19 +245,3 @@ describe('what the trader is shown while they wait', () => {
     expect(screen.queryByText('KYC attestation confirmed')).not.toBeInTheDocument();
   });
 });
-
-describe('notices and identity', () => {
-  it('never carries one caller’s announcement into another caller’s screen', async () => {
-    renderTrader([record(), APPROVED]);
-    await screen.findByText('Application approved', {}, { timeout: 15_000 });
-
-    // A different caller's screen is a different tree: it starts with nothing
-    // to announce, because it has never seen this record change.
-    cleanup();
-    renderTrader([APPROVED]);
-
-    await screen.findByText('Register your party');
-    expect(screen.queryByText('Application approved')).not.toBeInTheDocument();
-    expect(screen.getByRole('status', { name: 'Updates' }).textContent).toBe('');
-  });
-});

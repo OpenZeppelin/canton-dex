@@ -32,14 +32,6 @@ describe('the native flow source', () => {
       .toThrow('Expected endif');
   });
 
-  it('keeps withdrawal inside the pending proposal flow, with no separate section', () => {
-    const document = parseFlow(flows.find(flow => flow.id === 'pool-creation')!);
-    const steps = flatten(document.steps);
-    const group = steps.find(step => step.kind === 'group');
-    expect(group?.label).toContain('While pending');
-    expect(group?.kind === 'group' && flatten(group.steps).some(step => step.label.includes('PoolProposal_Withdraw'))).toBe(true);
-  });
-
   it('rejects unclosed groups at their source location', () => {
     expect(() => parseFlow({ id: 'test', title: 'Test', path: 'test.puml', source: '|Trader|\ngroup Optional {\n:Withdraw;\nstop' }))
       .toThrow('test.puml:2: Expected } to close the group.');

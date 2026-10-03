@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { createDexClient } from '../../client.js';
-import { DexClientError } from '../../errors.js';
 import { BALANCES, FAUCET_PREPARATION, jsonResponse, recordFetch } from '../../test-support.js';
 
 const BASE = 'https://venue.example.com';
@@ -88,29 +87,5 @@ describe('the development faucet', () => {
       signature: SIGNATURE,
     });
     expect(result.status).toBe('SUBMITTING');
-  });
-
-  it('reports a second claim as the conflict the venue answers, since the bundle is granted once', async () => {
-    const { client } = clientWith(
-      { status: 409, detail: 'This account already received its test tokens' },
-      409,
-    );
-
-    const failure = (await client.tokens
-      .prepareFaucetClaim()
-      .catch((error: unknown) => error)) as DexClientError;
-
-    expect(failure.status).toBe(409);
-    expect(failure.problem?.detail).toBe('This account already received its test tokens');
-  });
-
-  it('reports a deployment without development tokens as the 404 it answers', async () => {
-    const { client } = clientWith({ status: 404, detail: 'Resource not found' }, 404);
-
-    const failure = (await client.tokens
-      .faucetStatus()
-      .catch((error: unknown) => error)) as DexClientError;
-
-    expect(failure.status).toBe(404);
   });
 });

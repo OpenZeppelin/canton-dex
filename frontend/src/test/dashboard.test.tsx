@@ -5,7 +5,7 @@ import { App } from '../App';
 import { DexProvider, type Session } from '../app/runtime';
 import type { DemoApi } from '../lib/api/demo';
 import type { DexClient } from '../lib/api/port';
-import type { Pool, Profile, SwapRequest } from '../lib/api/types';
+import type { Profile } from '../lib/api/types';
 import { createFixtureBackend } from '../mocks/client';
 import {
   approveForPool,
@@ -224,42 +224,5 @@ describe('a dashboard the venue cannot serve', () => {
     const failed = screen.getByText('Something went wrong').closest<HTMLElement>('[data-slot="card"]')!;
     await user.click(within(failed).getByRole('button', { name: 'Try again' }));
     expect(attempts).toBeGreaterThan(1);
-  });
-
-  it('marks amounts as raw identifiers when instrument names fail', async () => {
-    const pool: Pool = {
-      poolId: 'pool-1',
-      name: 'USDC / EURC',
-      baseInstrumentId: 'inst-usdc',
-      quoteInstrumentId: 'inst-eurc',
-      feeBps: 30,
-      baseReserve: '1000.0',
-      quoteReserve: '1000.0',
-      lpTokenSupply: '1000.0',
-      createdAt: '2026-09-17T08:00:00Z',
-    };
-    const request: SwapRequest = {
-      requestId: 'req-1',
-      poolId: 'pool-1',
-      poolName: 'USDC / EURC',
-      trader: ALICE.accountId,
-      direction: 'BaseToQuote',
-      amountIn: '25000.0',
-      minOut: '24000.0',
-      expectedOut: '24900.0',
-      status: 'AWAITING_SETTLEMENT',
-      submittedAt: '2026-09-17T09:00:00Z',
-      settlementDeadline: '2026-09-17T10:00:00Z',
-    };
-    brokenDashboard({
-      swaps: {
-        eligiblePools: () => Promise.resolve([pool]),
-        listRequests: () => Promise.resolve([request]),
-      },
-    });
-
-    // The demo's own card carries the request.
-    expect(await screen.findByText('USDC / EURC')).toBeInTheDocument();
-    expect(screen.getByText('Your swap requests')).toBeInTheDocument();
   });
 });

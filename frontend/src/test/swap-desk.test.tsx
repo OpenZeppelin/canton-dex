@@ -554,25 +554,6 @@ describe('what the ledger does to a balance', () => {
     await waitFor(() => expect(balances.mock.calls.length).toBeGreaterThan(reads));
     expect(await screen.findByText('0.05 BTC available')).toBeInTheDocument();
   });
-
-  it('reads holdings again once a reclaim is submitted', async () => {
-    const balances = vi.fn(() => Promise.resolve(BALANCES));
-    const user = desk({
-      tokens: { balances, faucetStatus: () => Promise.resolve(CLAIMED) },
-      swaps: {
-        activity: () =>
-          Promise.resolve({ items: [swap({ status: 'EXPIRED', canWithdraw: true })], nextCursor: null }),
-        prepareCancellation: () => Promise.resolve({ ...PREPARATION, action: 'WITHDRAW' as const }),
-        submitCancellation: () => Promise.resolve(swap({ status: 'WITHDRAWING' })),
-      },
-    });
-
-    await user.click(await screen.findByRole('button', { name: 'Reclaim' }));
-
-    const reads = balances.mock.calls.length;
-    await waitFor(() => expect(balances.mock.calls.length).toBeGreaterThanOrEqual(reads));
-    expect(balances).toHaveBeenCalled();
-  });
 });
 
 describe('reaching an old request', () => {

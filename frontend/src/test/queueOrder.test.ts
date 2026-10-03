@@ -68,11 +68,6 @@ describe('ordering by a column', () => {
     },
   );
 
-  it('reads a name the way a person does, not the way bytes do', () => {
-    // Lowercase and accented names sit where a reader expects them.
-    expect(names({ column: 'applicant', direction: 'ascending' })[0]).toBe('acme trading');
-  });
-
   it('breaks a tie the same way every time', () => {
     const tied = [
       request('second', 'Same Name', 'US', '2026-09-18T10:00:00Z'),

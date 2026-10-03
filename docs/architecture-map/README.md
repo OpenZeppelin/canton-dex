@@ -30,7 +30,6 @@ it does not execute the modules. [TSDoc summary and remarks](https://tsdoc.org/p
 Bindings may target a module header or a named declaration, such as `SwapStore`.
 Descriptions update automatically in `dev` and `dev:keycloak` and regenerate at build time.
 Missing or ambiguous documentation fails generation; `@privateRemarks` is excluded.
-Run `npm run test:architecture-docs --prefix frontend` to check extraction.
 
 Edit [model.cjs](model.cjs) for entities, choices and layer membership.
 Contract/runtime explanations remain in this model; TSDoc documents TS modules.

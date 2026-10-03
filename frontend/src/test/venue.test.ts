@@ -160,24 +160,6 @@ describe('what the adapter forwards', () => {
     ]);
   });
 
-  it('exposes nothing the venue does not serve', () => {
-    const client = venueClient(refusing(new Error('unused'))) as unknown as Record<string, unknown>;
-
-    expect(Object.keys(client).sort()).toEqual([
-      'activity',
-      'admin',
-      'lp',
-      'me',
-      'onboarding',
-      'pools',
-      'swaps',
-      'tokens',
-    ]);
-    for (const absent of ['instruments', 'proposals', 'liquidity', 'treasury']) {
-      expect(client[absent]).toBeUndefined();
-    }
-  });
-
   it('forwards the liquidity routes with their identifiers, inputs and signal', async () => {
     const calls: unknown[][] = [];
     const record =

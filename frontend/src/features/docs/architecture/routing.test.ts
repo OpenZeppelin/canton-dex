@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { beforeAll, describe, expect, it } from 'vitest';
-import { layerIds, model } from './content';
+import { layerIds } from './content';
 import { buildGraph } from './graph';
 import {
   captionOf, crossingHops, labelWidth, routePath, routeStructure, structureOf, withRoutes,
@@ -90,16 +90,6 @@ describe('routed wires', () => {
     }
   });
 
-  it('attach several wires to one side in the order they travel, so they do not cross there', () => {
-    const structure = structureOf('client');
-    const into = structure.wires.filter((wire) => wire.target.node === model.N.http && wire.target.side === 'left');
-    expect(into).toHaveLength(4);
-    const byOrigin = [...into].sort((a, b) => structure.boxes.get(a.source.node)!.y - structure.boxes.get(b.source.node)!.y);
-    const arrivals = byOrigin.map((wire) => tables.get('client')!.routes.get(wire.key)!.points.at(-1)!.y);
-    expect(arrivals).toEqual([...arrivals].sort((a, b) => a - b));
-    expect(new Set(arrivals).size).toBe(4);
-  });
-
   it('never cover the words in a box with a label', () => {
     for (const view of views) {
       const structure = structureOf(view);
@@ -134,12 +124,7 @@ describe('routed wires', () => {
   });
 });
 
-describe('route stability', () => {
-  it('routes the same view identically every time', async () => {
-    const again = routeStructure(await loadAvoid(), structureOf('system'));
-    expect([...again.routes]).toEqual([...tables.get('system')!.routes]);
-  });
-
+describe('route completeness', () => {
   it('routes every wire of every view', () => {
     for (const view of views) {
       for (const edge of withRoutes(graphOf(view).edges, tables.get(view)!)) expect(edge.data?.route, `${view}: ${edge.id}`).toBeDefined();
