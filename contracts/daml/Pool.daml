@@ -93,18 +93,18 @@ template Pool
             assertMsg ePoolNotFunded (state.lpTokenSupply > 0.0)
             validateBatch batchId requests
             validateBacking this state
-            (next, receipts, amountsOut) <- settleRequests (swapRoute this self venueOperator) config.feeBps batchId state requests
+            (next, receipts, amountsOut) <- settleRequests (poolRoute this self venueOperator) config.feeBps batchId state requests
             validateBacking this next
             pure (next, \stateCid -> SettlementResult_Swap (SwapBatchResult with stateCid; receiptCids = receipts; amountsOut))
           SettlementBatch_Deposit requests -> do
             validateDepositBatch requests
             validateBacking this state
-            (next, receipts, outcomes) <- settleDeposits this (liquidityRoute this self venueOperator) config.initialRatio state requests
+            (next, receipts, outcomes) <- settleDeposits this (poolRoute this self venueOperator) config.initialRatio state requests
             pure (next, \stateCid -> SettlementResult_Deposit (LiquidityBatchResult with stateCid; receiptCids = receipts; outcomes))
           SettlementBatch_Withdrawal requests -> do
             validateWithdrawalBatch requests
             validateBacking this state
-            (next, receipts, outcomes) <- settleWithdrawals this (liquidityRoute this self venueOperator) state requests
+            (next, receipts, outcomes) <- settleWithdrawals this (poolRoute this self venueOperator) state requests
             pure (next, \stateCid -> SettlementResult_Withdrawal (LiquidityBatchResult with stateCid; receiptCids = receipts; outcomes))
         archive stateCid
         nextCid <- create next
@@ -225,13 +225,13 @@ validateBacking pool state = do
   assertMsg eQuoteReserveNotBacked (quoteTotal == state.quoteReserve)
 
 -- | Price each request against the previous result and collect receipts; leave state replacement to Pool_Settle.
-settleRequests : SwapRoute Pool -> Decimal -> Text -> PoolState -> [BatchRequest Pool]
+settleRequests : PoolRoute Pool -> Decimal -> Text -> PoolState -> [BatchRequest Pool]
   -> Update (PoolState, [ContractId SwapReceipt], [Decimal])
 settleRequests _ _ _ state [] = pure (state, [], [])
 settleRequests route feeBps batchId state (item :: rest) = do
   SwapResult{..} <- settleRequest route feeBps state.baseReserve state.quoteReserve state.baseHoldingCids state.quoteHoldingCids item
   settledAt <- getTime
-  let SwapRoute{..} = route
+  let PoolRoute{..} = route
       SwapRequest{poolCid = _, ..} = item.request
   receipt <- create SwapReceipt with ..
   let nextState = state with
@@ -264,7 +264,7 @@ type AddLiquidityBatchResult = LiquidityBatchResult DepositOutcome
 
 -- | Settle deposits in order, mint LP tokens and record receipts against the updated reserves.
 -- The caller persists the final state; the first deposit also locks the minimum LP supply.
-settleDeposits : Pool -> LiquidityRoute Pool -> Decimal -> PoolState -> [DepositBatchRequest Pool]
+settleDeposits : Pool -> PoolRoute Pool -> Decimal -> PoolState -> [DepositBatchRequest Pool]
   -> Update (PoolState, [ContractId LiquidityReceipt], [DepositOutcome])
 settleDeposits _ _ _ state [] = pure (state, [], [])
 settleDeposits pool route initialRatio state (item :: rest) = do
@@ -278,7 +278,7 @@ settleDeposits pool route initialRatio state (item :: rest) = do
   validateDepositTerms route terms
   assertMsg "deposit mode does not match pool state" ((terms.mode == InitializeOnly) == initial)
   let outcome = depositAmounts route initialRatio state.baseReserve state.quoteReserve state.lpTokenSupply terms
-      settlement = liquiditySettlement route (depositId terms)
+      settlement = poolSettlement route (depositId terms)
   validateDepositAmounts initialRatio state.baseReserve state.quoteReserve terms outcome
   baseHoldingCids <- settleLiquidityAsset pool.baseToken pool.baseAccount request.trader settlement terms.settlementDeadline "base"
     (DepositAsset terms.maxBaseAmount) outcome.baseAmount state.baseReserve state.baseHoldingCids request.baseAllocation
@@ -300,17 +300,14 @@ settleDeposits pool route initialRatio state (item :: rest) = do
   (finalState, receipts, outcomes) <- settleDeposits pool route initialRatio next rest
   pure (finalState, receipt :: receipts, outcome :: outcomes)
 
--- | Derive the swap tokens, accounts and authority from the authenticated pool.
-swapRoute : Pool -> ContractId Pool -> Party -> SwapRoute Pool
-swapRoute Pool{..} poolCid venueOperator = SwapRoute with ..
-
--- | Pass the pool identity, settlement parties and three token configurations to liquidity helpers.
-liquidityRoute : Pool -> ContractId Pool -> Party -> LiquidityRoute Pool
-liquidityRoute Pool{..} poolCid venueOperator = LiquidityRoute with ..
+-- | Derive the tokens, accounts and authority from the authenticated pool.
+-- Pass the pool identity, settlement parties and three token configurations to liquidity helpers.
+poolRoute : Pool -> ContractId Pool -> Party -> PoolRoute Pool
+poolRoute Pool{..} poolCid venueOperator = PoolRoute with ..
 
 -- | Settle withdrawals in order, pay out reserves, burn LP tokens and record receipts.
 -- Keep the minimum LP supply locked and return the final state for the caller to persist.
-settleWithdrawals : Pool -> LiquidityRoute Pool -> PoolState -> [WithdrawalBatchRequest Pool]
+settleWithdrawals : Pool -> PoolRoute Pool -> PoolState -> [WithdrawalBatchRequest Pool]
   -> Update (PoolState, [ContractId LiquidityReceipt], [WithdrawalOutcome])
 settleWithdrawals _ _ state [] = pure (state, [], [])
 settleWithdrawals pool route state (item :: rest) = do
@@ -323,7 +320,7 @@ settleWithdrawals pool route state (item :: rest) = do
   validateWithdrawalTerms route terms
   assertMsg "withdrawal exceeds circulating LP supply" (terms.lpAmount <= state.lpTokenSupply - minimumLiquidity)
   let outcome = withdrawalAmounts route state.baseReserve state.quoteReserve state.lpTokenSupply terms
-      settlement = liquiditySettlement route (withdrawalId terms)
+      settlement = poolSettlement route (withdrawalId terms)
   assertMsg eWithdrawalBelowMinimumOutput (outcome.baseAmount > 0.0 && outcome.quoteAmount > 0.0
     && outcome.baseAmount >= terms.minBaseOut && outcome.quoteAmount >= terms.minQuoteOut)
   baseHoldingCids <- settleLiquidityAsset pool.baseToken pool.baseAccount request.trader settlement terms.settlementDeadline "base"

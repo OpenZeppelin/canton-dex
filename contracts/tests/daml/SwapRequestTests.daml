@@ -13,7 +13,7 @@ import Errors
 import Test.Assertions
 import Fixtures (accessFixture, createdContracts, poolFixture)
 import FundedSwaps
-import Lib.Tokens (allocationSpec, emptyArgs, iterationFunding, minimumMetadata, minOutKey)
+import Lib.Tokens (allocationSpec, emptyArgs, iterationFunding, minimumMetadata, minOutKey, poolSettlement)
 import Pool
 import PoolAccess
 import Splice.Api.Token.AllocationInstructionV2 qualified as AI
@@ -80,8 +80,7 @@ prepareArgs f trader requestId = prepareSwapArgs f trader requestId BaseToQuote 
 requestRequiresTraderAndUsesOneExerciseRoot : Script ()
 requestRequiresTraderAndUsesOneExerciseRoot = script do
   -- Reject operator submission and create both allocations through one trader exercise.
-  f <- setup ()
-  trader <- allocateParty "RequestTrader"
+  (f, trader) <- traderFixture (setup ()) "RequestTrader"
   (accessCid, args) <- prepareArgs f trader "request-roundtrip"
   disclosures <- rulesDisclosures f
   submitMustFail (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $ exerciseCmd accessCid args
@@ -108,8 +107,7 @@ requestRequiresTraderAndUsesOneExerciseRoot = script do
 requestRejectsAnotherOperatorConfig : Script ()
 requestRejectsAnotherOperatorConfig = script do
   -- Another operator's configuration cannot authenticate the original access grant.
-  f <- setup ()
-  trader <- allocateParty "WrongRouteTrader"
+  (f, trader) <- traderFixture (setup ()) "WrongRouteTrader"
   otherOperator <- allocateParty "OtherOperator"
   (accessCid, args) <- prepareArgs f trader "wrong-route"
   Some config <- queryContractId f.parties.dvv f.pool.configCid
@@ -133,8 +131,7 @@ requestDropsOperatorBeforeAllocate = hostileCallbackNeedsOperator False
 hostileCallbackNeedsOperator : Bool -> Script ()
 hostileCallbackNeedsOperator attackOnFetch = do
   -- Substitute a factory that tries to create an operator-signed marker.
-  f <- setup ()
-  trader <- allocateParty "CallbackTrader"
+  (f, trader) <- traderFixture (setup ()) "CallbackTrader"
   (_, args) <- prepareArgs f trader "callback-authority"
   let operator = f.parties.venueOperator
       token = f.route.baseToken
@@ -169,7 +166,7 @@ hostileCallbackNeedsOperator attackOnFetch = do
   else do
     result <- submit (actAs trader <> actAs operator <> discloseMany rules) $
       exerciseCmd factory AI.AllocationFactory_Allocate with
-        settlement = swapSettlement f.route args.terms
+        settlement = poolSettlement f.route (settlementId args.terms)
         requestedAt = args.requestedAt; inputHoldingCids = args.inputHoldingCids
         allocation = allocationSpec token (basicAccount trader) args.terms.settlementDeadline
           [senderSide (inputLeg f.route trader args.terms)] None emptyMetadata

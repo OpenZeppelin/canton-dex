@@ -15,8 +15,7 @@ import Splice.Api.Token.AllocationV2 qualified as A
 sameDirectionBatchesPreserveBacking : Script ()
 sameDirectionBatchesPreserveBacking = script do
   -- Run three batches of five swaps in the same direction.
-  f <- setup ()
-  trader <- allocateParty "RepeatedTrader"
+  (f, trader) <- traderFixture (setup ()) "RepeatedTrader"
   stateCid <- repeatBatches f trader f.pool.stateCid [1, 2, 3]
   -- Check reserves stay backed, holdings stay bounded and token totals are conserved.
   state <- assertBacking f stateCid
@@ -40,8 +39,7 @@ repeatBatches f trader stateCid (batch :: remaining) = do
 traderInputLimitUsesDistinctRealHoldings : Script ()
 traderInputLimitUsesDistinctRealHoldings = script do
   -- Fund the trader with seventeen separate input holdings.
-  f <- setup ()
-  trader <- allocateParty "ManyHoldingsTrader"
+  (f, trader) <- traderFixture (setup ()) "ManyHoldingsTrader"
   (_, accessCid) <- accessFixture f.parties.venueOperator trader f.pool.poolCid
   inputs <- forA [1..17] $ \_ ->
     mint f.baseRulesCid f.parties.baseRegistrar (basicAccount trader) "BASE" 1.0

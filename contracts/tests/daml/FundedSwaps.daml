@@ -10,7 +10,7 @@ import Daml.Script
 import Errors
 import Test.Assertions
 import Fixtures
-import Lib.Tokens (Token, emptyArgs)
+import Lib.Tokens (Token, PoolRoute, emptyArgs)
 import Lib.Liquidity
 import Lib.Math (liquidityRatio)
 import DA.Numeric qualified as Numeric
@@ -41,51 +41,54 @@ type WithdrawalSettlementRequest = SettlementFixture (WithdrawalBatchRequest Poo
 data FundedFixture = FundedFixture with
     parties : Parties
     pool : PoolContracts
-    route : SwapRoute Pool
+    route : PoolRoute Pool
     delegationCid : ContractId VenueDelegation
     baseRulesCid : ContractId TokenRules
     quoteRulesCid : ContractId TokenRules
     lpRulesCid : ContractId TokenRules
   deriving (Eq, Show)
 
-data PreparedRequest = PreparedRequest with
-    request : SwapRequest Pool
-    accessCid : ContractId PoolAccess
-  deriving (Eq, Show)
+type PreparedRequest = SettlementFixture (SwapRequest Pool)
 
 setup : () -> Script FundedFixture
 setup () = setupWithReserves 997.0 1000.0
 
+traderFixture : Script a -> Text -> Script (a, Party)
+traderFixture setupFixture label = do
+  fixture <- setupFixture
+  party <- allocateParty label
+  pure (fixture, party)
+
 preparedScenario : Text -> Text -> SwapDirection -> Decimal -> Decimal
   -> Script (FundedFixture, Party, PreparedRequest)
 preparedScenario label requestId direction amountIn minOut = do
-  f <- setup ()
-  trader <- allocateParty label
+  (f, trader) <- traderFixture (setup ()) label
   prepared <- prepare f trader requestId direction amountIn minOut
   pure (f, trader, prepared)
+
+emptyPool : Decimal -> Script FundedFixture
+emptyPool ratio = do
+  parties <- allocateParties ()
+  settings <- settingsFor parties
+  (_, pool) <- poolFixtureAtRatio parties settings ratio
+  emptyFixture parties pool settings
 
 setupWithReserves : Decimal -> Decimal -> Script FundedFixture
 setupWithReserves baseReserve quoteReserve = do
   -- Create an empty pool at a fixed test time and the requested reserve ratio.
   setTime (time (date 2026 Jan 1) 0 0 0)
-  parties <- allocateParties ()
-  settings <- settingsFor parties
   let ratio = liquidityRatio 10 Numeric.RoundingFloor quoteReserve 1.0 baseReserve
-  (_, pool) <- poolFixtureAtRatio parties settings ratio
-  f <- emptyFixture parties pool settings
+  f <- emptyPool ratio
   -- Fund it through the same deposit flow used by traders.
   seeder <- allocateParty "InitialLP"
   (accessCid, request) <- prepareDeposit f seeder "initial-liquidity" InitializeOnly baseReserve quoteReserve
-  result <- settleDeposit f pool.stateCid accessCid request
-  pure f with pool = pool with stateCid = result.stateCid
+  result <- settleDeposit f f.pool.stateCid accessCid request
+  pure f with pool = f.pool with stateCid = result.stateCid
 
 emptyFixture : Parties -> PoolContracts -> PoolFactory.PoolSettings -> Script FundedFixture
 emptyFixture parties pool settings = do
   Some poolValue <- queryContractId parties.dvv pool.poolCid
-  let route = SwapRoute with
-        poolCid = pool.poolCid; dvv = parties.dvv; venueOperator = parties.venueOperator
-        baseToken = poolValue.baseToken; quoteToken = poolValue.quoteToken
-        baseAccount = poolValue.baseAccount; quoteAccount = poolValue.quoteAccount
+  let route = poolRoute poolValue pool.poolCid parties.venueOperator
   delegationCid <- submit parties.dvv $ createCmd VenueDelegation with
     dvv = parties.dvv; venueOperator = parties.venueOperator; poolCid = pool.poolCid
   pure FundedFixture with
@@ -144,15 +147,16 @@ data LiquidityFixtureResult = LiquidityFixtureResult with
 
 settleDeposit : FundedFixture -> ContractId PoolState -> ContractId PoolAccess -> DepositRequest Pool -> Script LiquidityFixtureResult
 settleDeposit f stateCid accessCid request = do
-  batch <- settleDepositBatch f stateCid [depositItem accessCid request]
+  batch <- settleDepositBatch f stateCid [liquidityItem accessCid request]
   let [outcome] = batch.outcomes
       [receiptCid] = batch.receiptCids
   pure LiquidityFixtureResult with
     stateCid = batch.stateCid; receiptCid
     baseAmount = outcome.baseAmount; quoteAmount = outcome.quoteAmount; lpAmount = outcome.lpAmount
 
-depositItem : ContractId PoolAccess -> DepositRequest Pool -> DepositSettlementRequest
-depositItem accessCid request = SettlementFixture with
+liquidityItem : ContractId PoolAccess -> LiquidityRequest Pool terms
+  -> SettlementFixture (LiquidityBatchRequest Pool terms)
+liquidityItem accessCid request = SettlementFixture with
   accessCid; request = LiquidityBatchRequest with request; tokenArgs = liquidityArgs
 
 settleDepositBatch : FundedFixture -> ContractId PoolState -> [DepositSettlementRequest] -> Script AddLiquidityBatchResult
@@ -160,10 +164,6 @@ settleDepositBatch f stateCid requests = do
   disclosures <- settlementDisclosures f stateCid
   depositResult <$> submit (operatorOptions f disclosures) (
     exerciseCmd f.delegationCid (depositBatchArgs f stateCid requests))
-
-withdrawalItem : ContractId PoolAccess -> WithdrawalRequest Pool -> WithdrawalSettlementRequest
-withdrawalItem accessCid request = SettlementFixture with
-  accessCid; request = LiquidityBatchRequest with request; tokenArgs = liquidityArgs
 
 settleWithdrawalBatch : FundedFixture -> ContractId PoolState -> [WithdrawalSettlementRequest] -> Script WithdrawLiquidityBatchResult
 settleWithdrawalBatch f stateCid requests = do
@@ -210,7 +210,7 @@ prepare f trader requestId direction amountIn minOut = do
   disclosures <- rulesDisclosures f
   -- Lock the input and create the paired output allocation as the trader.
   request <- submit (traderOptions trader disclosures) $ exerciseCmd accessCid args
-  pure PreparedRequest with request; accessCid
+  pure SettlementFixture with request; accessCid
 
 prepareSwapArgs : FundedFixture -> Party -> Text -> SwapDirection -> Decimal -> Decimal
   -> Script (ContractId PoolAccess, PoolAccess_RequestSwap)
@@ -316,11 +316,8 @@ assertPending prepared = assertAllocationsPending prepared.request.trader (swapA
 swapAllocationCids : SwapRequest Pool -> [ContractId A.Allocation]
 swapAllocationCids request = [request.inputAllocation, request.outputAllocation]
 
-depositAllocationCids : DepositRequest Pool -> [ContractId A.Allocation]
-depositAllocationCids request = [request.baseAllocation, request.quoteAllocation, request.lpAllocation]
-
-withdrawalAllocationCids : WithdrawalRequest Pool -> [ContractId A.Allocation]
-withdrawalAllocationCids request = [request.baseAllocation, request.quoteAllocation, request.lpAllocation]
+liquidityAllocationCids : LiquidityRequest Pool terms -> [ContractId A.Allocation]
+liquidityAllocationCids request = [request.baseAllocation, request.quoteAllocation, request.lpAllocation]
 
 assertAllocationsPending : Party -> [ContractId A.Allocation] -> Script ()
 assertAllocationsPending owner cids = forA_ cids $ \cid -> do
@@ -358,8 +355,7 @@ assertBacking f stateCid = do
 sequentialFundedBatch : Script ()
 sequentialFundedBatch = script do
   -- Lock two swaps against the same initial reserves.
-  f <- setup ()
-  alice <- allocateParty "Alice"
+  (f, alice) <- traderFixture (setup ()) "Alice"
   bob <- allocateParty "Bob"
   first <- prepare f alice "alice-swap" BaseToQuote 1000.0 500.0
   second <- prepare f bob "bob-swap" BaseToQuote 1000.0 160.0
@@ -510,8 +506,7 @@ duplicateAllocationLeavesBackingUnchanged = script do
 secondSlippageRollsBack : Script ()
 secondSlippageRollsBack = script do
   -- Lock two swaps whose minimums cannot both be met in one batch.
-  f <- setup ()
-  alice <- allocateParty "Alice"
+  (f, alice) <- traderFixture (setup ()) "Alice"
   bob <- allocateParty "Bob"
   first <- prepare f alice "alice-swap" BaseToQuote 1000.0 500.0
   second <- prepare f bob "bob-swap" BaseToQuote 1000.0 500.0
@@ -539,8 +534,7 @@ secondSlippageRollsBack = script do
 expiryReturnsFundsWithoutVenue : Script ()
 expiryReturnsFundsWithoutVenue = script do
   -- Prepare requests for recovery through pool access and directly through the token.
-  f <- setup ()
-  alice <- allocateParty "Alice"
+  (f, alice) <- traderFixture (setup ()) "Alice"
   stranger <- allocateParty "Stranger"
   wrapped <- prepare f alice "wrapped-reclaim" BaseToQuote 10.0 0.0
   direct <- prepare f alice "direct-reclaim" QuoteToBase 11.0 0.0

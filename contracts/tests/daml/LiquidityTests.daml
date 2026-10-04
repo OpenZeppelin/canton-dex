@@ -24,13 +24,6 @@ import Splice.Api.Token.MetadataV1 (emptyMetadata)
 import Splice.TokenStandard.Utils (basicAccount)
 import VenueDelegation
 
-emptyPool : Decimal -> Script FundedFixture
-emptyPool ratio = do
-  parties <- allocateParties ()
-  settings <- settingsFor parties
-  (_, pool) <- poolFixtureAtRatio parties settings ratio
-  emptyFixture parties pool settings
-
 prepareRedemption : FundedFixture -> Party -> Text -> Decimal -> Script (WithdrawalRequest Pool)
 prepareRedemption f trader requestId lpAmount = do
   -- Gather the trader's spendable LP holdings and current pool access.
@@ -54,7 +47,7 @@ prepareRedemption f trader requestId lpAmount = do
 redeem : FundedFixture -> ContractId PoolState -> WithdrawalRequest Pool -> Script LiquidityFixtureResult
 redeem f stateCid request = do
   accessCid <- currentAccess f request.trader
-  batch <- settleWithdrawalBatch f stateCid [withdrawalItem accessCid request]
+  batch <- settleWithdrawalBatch f stateCid [liquidityItem accessCid request]
   let [outcome] = batch.outcomes
       [receiptCid] = batch.receiptCids
   pure LiquidityFixtureResult with
@@ -64,8 +57,7 @@ redeem f stateCid request = do
 lifecycleMintsRefundsAndBurns : Script ()
 lifecycleMintsRefundsAndBurns = script do
   -- Initialize the pool and keep the minimum LP supply permanently unredeemable.
-  f <- emptyPool 1.0
-  alice <- allocateParty "InitialProvider"
+  (f, alice) <- traderFixture (emptyPool 1.0) "InitialProvider"
   bob <- allocateParty "SecondProvider"
   Some pool <- queryContractId f.parties.dvv f.pool.poolCid
   (aliceAccess, first) <- prepareDeposit f alice "initial" InitializeOnly 100.0 100.0
@@ -105,15 +97,14 @@ lifecycleMintsRefundsAndBurns = script do
 depositBatchesSettleSequentiallyAndAtomically : Script ()
 depositBatchesSettleSequentiallyAndAtomically = script do
   -- Lock two proportional deposits against a funded pool.
-  f <- setupWithReserves 3.0 7.0
-  alice <- allocateParty "BatchProviderAlice"
+  (f, alice) <- traderFixture (setupWithReserves 3.0 7.0) "BatchProviderAlice"
   bob <- allocateParty "BatchProviderBob"
   (aliceAccess, first) <- prepareDeposit f alice "batch-first" Proportional 1.0 3.0
   (bobAccess, second) <- prepareDeposit f bob "batch-second" Proportional 1.0 1.0
   disclosures <- settlementDisclosures f f.pool.stateCid
   Some pool <- queryContractId f.parties.dvv f.pool.poolCid
-  let firstItem = depositItem aliceAccess first
-      secondItem = depositItem bobAccess second
+  let firstItem = liquidityItem aliceAccess first
+      secondItem = liquidityItem bobAccess second
       args = depositBatchArgs f f.pool.stateCid [firstItem, secondItem]
       options = operatorOptions f disclosures
   before <- queryContractId f.parties.dvv f.pool.stateCid
@@ -122,8 +113,8 @@ depositBatchesSettleSequentiallyAndAtomically = script do
   forA_ [ (eInvalidBatchSize, [])
         , (eInvalidBatchSize, replicate 21 firstItem)
         , (eDuplicateAllocation, [firstItem, firstItem])
-        , (eAccessRequestMismatch, [firstItem, depositItem aliceAccess second])
-        , (eDepositBelowMinimumOutput, [firstItem, depositItem bobAccess (second with terms = second.terms with minLpOut = 1.0)])
+        , (eAccessRequestMismatch, [firstItem, liquidityItem aliceAccess second])
+        , (eDepositBelowMinimumOutput, [firstItem, liquidityItem bobAccess (second with terms = second.terms with minLpOut = 1.0)])
         ] $ \(expected, requests) ->
     submitFailsWith expected options $ exerciseCmd f.delegationCid (depositBatchArgs f f.pool.stateCid requests)
   -- Check failed batches preserve state, receipts and all three allocations per request.
@@ -131,7 +122,7 @@ depositBatchesSettleSequentiallyAndAtomically = script do
   query @LiquidityReceipt f.parties.venueOperator >>= (=== receiptsBefore)
   forA_ [first, second] $ \request -> do
     availableBalance request.trader pool.lpToken.instrument >>= (=== 0.0)
-    assertAllocationsPending request.trader (depositAllocationCids request)
+    assertAllocationsPending request.trader (liquidityAllocationCids request)
   -- Settle both deposits in order and check exact LP amounts, refunds and backing.
   result <- settleDepositBatch f f.pool.stateCid [firstItem, secondItem]
   result.outcomes ===
@@ -156,8 +147,7 @@ depositBatchesSettleSequentiallyAndAtomically = script do
 withdrawalBatchesSettleSequentiallyAndAtomically : Script ()
 withdrawalBatchesSettleSequentiallyAndAtomically = script do
   -- Fund two providers and reserve LP tokens for two withdrawals.
-  f <- emptyPool 7.0
-  alice <- allocateParty "BatchWithdrawalAlice"
+  (f, alice) <- traderFixture (emptyPool 7.0) "BatchWithdrawalAlice"
   bob <- allocateParty "BatchWithdrawalBob"
   (aliceAccess, seed) <- prepareDeposit f alice "withdraw-batch-seed" InitializeOnly 1.0 7.0
   seeded <- settleDeposit f f.pool.stateCid aliceAccess seed
@@ -167,8 +157,8 @@ withdrawalBatchesSettleSequentiallyAndAtomically = script do
   second <- prepareRedemption f bob "withdraw-batch-second" 1.5
   Some pool <- queryContractId f.parties.dvv f.pool.poolCid
   disclosures <- settlementDisclosures f added.stateCid
-  let firstItem = withdrawalItem aliceAccess first
-      secondItem = withdrawalItem bobAccess second
+  let firstItem = liquidityItem aliceAccess first
+      secondItem = liquidityItem bobAccess second
       args = withdrawalBatchArgs f added.stateCid [firstItem, secondItem]
       options = operatorOptions f disclosures
   before <- queryContractId f.parties.dvv added.stateCid
@@ -177,8 +167,8 @@ withdrawalBatchesSettleSequentiallyAndAtomically = script do
   forA_ [ (eInvalidBatchSize, [])
         , (eInvalidBatchSize, replicate (maxSettlementBatchSize + 1) firstItem)
         , (eDuplicateAllocation, [firstItem, firstItem])
-        , (eAccessRequestMismatch, [firstItem, withdrawalItem aliceAccess second])
-        , (eWithdrawalBelowMinimumOutput, [firstItem, withdrawalItem bobAccess (second with terms = second.terms with minQuoteOut = 7.0)])
+        , (eAccessRequestMismatch, [firstItem, liquidityItem aliceAccess second])
+        , (eWithdrawalBelowMinimumOutput, [firstItem, liquidityItem bobAccess (second with terms = second.terms with minQuoteOut = 7.0)])
         ] $ \(expected, requests) ->
     submitFailsWith expected options $ exerciseCmd f.delegationCid (withdrawalBatchArgs f added.stateCid requests)
   -- Check failed batches preserve state, receipts and every pending allocation.
@@ -187,7 +177,7 @@ withdrawalBatchesSettleSequentiallyAndAtomically = script do
   forA_ [first, second] $ \request -> do
     availableBalance request.trader pool.baseToken.instrument >>= (=== 0.0)
     availableBalance request.trader pool.quoteToken.instrument >>= (=== 0.0)
-    assertAllocationsPending request.trader (withdrawalAllocationCids request)
+    assertAllocationsPending request.trader (liquidityAllocationCids request)
   -- Settle in order and check payouts, burned LP, receipts and consumed allocations.
   result <- settleWithdrawalBatch f added.stateCid [firstItem, secondItem]
   result.outcomes ===
@@ -203,7 +193,7 @@ withdrawalBatchesSettleSequentiallyAndAtomically = script do
     Some receipt <- queryContractId request.trader receiptCid
     receipt.requestId === request.terms.requestId
     receipt.outcome === LiquidityWithdrawn outcome
-    assertAllocationsConsumed request.trader (withdrawalAllocationCids request)
+    assertAllocationsConsumed request.trader (liquidityAllocationCids request)
   length result.receiptCids === 2
   availableBalance alice pool.lpToken.instrument >>= (=== seeded.lpAmount - 0.1)
   availableBalance bob pool.lpToken.instrument >>= (=== added.lpAmount - 1.5)
@@ -213,7 +203,7 @@ withdrawalBatchesSettleSequentiallyAndAtomically = script do
   lastAlice <- prepareRedemption f alice "withdraw-batch-last-alice" (seeded.lpAmount - 0.1)
   lastBob <- prepareRedemption f bob "withdraw-batch-last-bob" (added.lpAmount - 1.5)
   drained <- settleWithdrawalBatch f result.stateCid
-    [withdrawalItem aliceAccess lastAlice, withdrawalItem bobAccess lastBob]
+    [liquidityItem aliceAccess lastAlice, liquidityItem bobAccess lastBob]
   final <- assertBacking f drained.stateCid
   final.lpTokenSupply === minimumLiquidity
   (final.baseReserve, final.quoteReserve) === (0.000001, 0.000001)
@@ -223,8 +213,7 @@ withdrawalBatchesSettleSequentiallyAndAtomically = script do
 settlementChecksSignedTermsAndAuthorization : Script ()
 settlementChecksSignedTermsAndAuthorization = script do
   -- Prepare an initial deposit signed by the liquidity provider.
-  f <- emptyPool 4.0
-  alice <- allocateParty "LiquiditySigner"
+  (f, alice) <- traderFixture (emptyPool 4.0) "LiquiditySigner"
   (accessCid, request) <- prepareDeposit f alice "signed-deposit" InitializeOnly 100.0 400.0
   disclosures <- settlementDisclosures f f.pool.stateCid
   foreignGrant <- submit alice $ createCmd VenueDelegation with
@@ -232,8 +221,8 @@ settlementChecksSignedTermsAndAuthorization = script do
   revokedGrant <- submit f.parties.dvv $ createCmd VenueDelegation with
     dvv = f.parties.dvv; venueOperator = f.parties.venueOperator; poolCid = f.pool.poolCid
   submit f.parties.dvv $ exerciseCmd revokedGrant VenueDelegation_Revoke
-  let item = (depositItem accessCid request).request
-      args = poolDepositArgs f f.pool.stateCid [depositItem accessCid request]
+  let item = (liquidityItem accessCid request).request
+      args = poolDepositArgs f f.pool.stateCid [liquidityItem accessCid request]
       options = operatorOptions f disclosures
       dvvOptions = actAs f.parties.dvv <> readAs f.parties.venueOperator <> discloseMany disclosures
   -- Direct calls require the operator and an active grant from the pool's DVV.
@@ -250,7 +239,7 @@ settlementChecksSignedTermsAndAuthorization = script do
   -- Check the request survives rejection, settles once and cannot be replayed.
   Some before <- queryContractId f.parties.dvv f.pool.stateCid
   before.lpTokenSupply === 0.0
-  assertAllocationsPending alice (depositAllocationCids request)
+  assertAllocationsPending alice (liquidityAllocationCids request)
   SettlementResult_Deposit result <- submit options $ exerciseCmd f.pool.poolCid args
   let [outcome] = result.outcomes
   outcome.lpAmount === 200.0 - minimumLiquidity
@@ -258,7 +247,7 @@ settlementChecksSignedTermsAndAuthorization = script do
   -- Withdrawal has the same authorization boundary as deposit.
   redemption <- prepareRedemption f alice "signed-withdrawal" 10.0
   withdrawalDisclosures <- settlementDisclosures f result.stateCid
-  let withdrawalArgs = poolWithdrawalArgs f result.stateCid [withdrawalItem accessCid redemption]
+  let withdrawalArgs = poolWithdrawalArgs f result.stateCid [liquidityItem accessCid redemption]
       withdrawalOptions = operatorOptions f withdrawalDisclosures
   submitFailsAuthorization (actAs f.parties.dvv <> readAs f.parties.venueOperator <> discloseMany withdrawalDisclosures) $
     exerciseCmd f.pool.poolCid withdrawalArgs
@@ -272,8 +261,7 @@ settlementChecksSignedTermsAndAuthorization = script do
 liquidityRequiresSignedMinimumMetadata : Script ()
 liquidityRequiresSignedMinimumMetadata = script do
   -- Reject an LP receipt allocation with missing or altered minimum metadata.
-  f <- emptyPool 1.0
-  trader <- allocateParty "LiquidityMinimumMetadataTrader"
+  (f, trader) <- traderFixture (emptyPool 1.0) "LiquidityMinimumMetadataTrader"
   (accessCid, deposit) <- prepareDeposit f trader "deposit-minimum-metadata" InitializeOnly 100.0 100.0
   Some pool <- queryContractId f.parties.dvv f.pool.poolCid
   disclosures <- settlementDisclosures f f.pool.stateCid
@@ -282,7 +270,7 @@ liquidityRequiresSignedMinimumMetadata = script do
     replacement <- allocationWithMetadata f trader pool.lpToken deposit.lpAllocation meta []
     submitFailsWith eAllocationTermsMismatch (operatorOptions f disclosures) $
       exerciseCmd f.delegationCid (depositBatchArgs f f.pool.stateCid
-        [depositItem accessCid (deposit with lpAllocation = replacement)])
+        [liquidityItem accessCid (deposit with lpAllocation = replacement)])
     queryContractId f.parties.dvv f.pool.stateCid >>= (=== before)
     assertAllocationsPending trader [deposit.baseAllocation]
   seeded <- settleDeposit f f.pool.stateCid accessCid deposit
@@ -298,7 +286,7 @@ liquidityRequiresSignedMinimumMetadata = script do
       let altered = if base then withdrawal with baseAllocation = replacement
             else withdrawal with quoteAllocation = replacement
       submitFailsWith eAllocationTermsMismatch (operatorOptions f withdrawalDisclosures) $
-        exerciseCmd f.delegationCid (withdrawalBatchArgs f seeded.stateCid [withdrawalItem accessCid altered])
+        exerciseCmd f.delegationCid (withdrawalBatchArgs f seeded.stateCid [liquidityItem accessCid altered])
       queryContractId f.parties.dvv seeded.stateCid >>= (=== seededState)
       assertAllocationsPending trader [withdrawal.lpAllocation]
   -- Settle the original withdrawal with its unchanged signed minimums.
@@ -308,8 +296,7 @@ liquidityRequiresSignedMinimumMetadata = script do
 initialRequestsDoNotBecomeProportional : Script ()
 initialRequestsDoNotBecomeProportional = script do
   -- Prepare two initialization requests while the pool is empty.
-  f <- emptyPool 1.0
-  alice <- allocateParty "FirstInitializer"
+  (f, alice) <- traderFixture (emptyPool 1.0) "FirstInitializer"
   bob <- allocateParty "SecondInitializer"
   (aliceAccess, first) <- prepareDeposit f alice "first-init" InitializeOnly 10.0 10.0
   (bobAccess, second) <- prepareDeposit f bob "second-init" InitializeOnly 10.0 10.0
@@ -317,23 +304,22 @@ initialRequestsDoNotBecomeProportional = script do
   -- Reject batched initialization, then initialize with the first request alone.
   submitFailsWith eInitialLiquidityBatch (operatorOptions f initialDisclosures) $
     exerciseCmd f.delegationCid (depositBatchArgs f f.pool.stateCid
-      [depositItem aliceAccess first, depositItem bobAccess second])
+      [liquidityItem aliceAccess first, liquidityItem bobAccess second])
   initialized <- settleDeposit f f.pool.stateCid aliceAccess first
   -- Reject the second initialization without converting it into a proportional deposit.
   disclosures <- settlementDisclosures f initialized.stateCid
   submitMustFail (operatorOptions f disclosures) $
-    exerciseCmd f.delegationCid (depositBatchArgs f initialized.stateCid [depositItem bobAccess second])
+    exerciseCmd f.delegationCid (depositBatchArgs f initialized.stateCid [liquidityItem bobAccess second])
   assertAllocationsPending bob [second.baseAllocation]
 
 expiredLiquidityRecoveryRequiresAccess : Script ()
 expiredLiquidityRecoveryRequiresAccess = script do
   -- Lock a deposit and reject recovery before its deadline.
-  f <- emptyPool 1.0
-  trader <- allocateParty "ExpiredProvider"
+  (f, trader) <- traderFixture (emptyPool 1.0) "ExpiredProvider"
   stranger <- allocateParty "RecoveryStranger"
   (accessCid, request) <- prepareDeposit f trader "expires" InitializeOnly 10.0 10.0
   disclosures <- rulesDisclosures f
-  let recover = recoverArgs f (depositAllocationCids request)
+  let recover = recoverArgs f (liquidityAllocationCids request)
       options = traderOptions trader disclosures
   submitMustFail options $ exerciseCmd accessCid recover
   -- Revoke access and delegation; expiry alone must not restore DEX recovery.
@@ -358,8 +344,7 @@ expiredLiquidityRecoveryRequiresAccess = script do
 swapsPreserveLPBacking : Script ()
 swapsPreserveLPBacking = script do
   -- Seed the pool, then execute a swap without changing LP supply.
-  f <- emptyPool 1.0
-  lp <- allocateParty "FeeProvider"
+  (f, lp) <- traderFixture (emptyPool 1.0) "FeeProvider"
   trader <- allocateParty "FeeTrader"
   (accessCid, request) <- prepareDeposit f lp "seed-fees" InitializeOnly 100.0 100.0
   initial <- settleDeposit f f.pool.stateCid accessCid request
@@ -378,13 +363,12 @@ swapsPreserveLPBacking = script do
 oversizedInitializationRollsBack : Script ()
 oversizedInitializationRollsBack = script do
   -- Lock a deposit large enough to overflow the initial LP supply calculation.
-  f <- emptyPool 1.0
-  trader <- allocateParty "OversizedProvider"
+  (f, trader) <- traderFixture (emptyPool 1.0) "OversizedProvider"
   (accessCid, request) <- prepareDeposit f trader "oversized" InitializeOnly 1000000000.0 1000000000.0
   disclosures <- settlementDisclosures f f.pool.stateCid
   -- Reject settlement while keeping zero LP supply and the input allocation.
   submitMustFail (operatorOptions f disclosures) $
-    exerciseCmd f.delegationCid (depositBatchArgs f f.pool.stateCid [depositItem accessCid request])
+    exerciseCmd f.delegationCid (depositBatchArgs f f.pool.stateCid [liquidityItem accessCid request])
   Some state <- queryContractId f.parties.dvv f.pool.stateCid
   state.lpTokenSupply === 0.0
   assertAllocationsPending trader [request.baseAllocation]
@@ -393,8 +377,7 @@ withdrawalRequiresAccessAtRequestAndSettlement : Script ()
 withdrawalRequiresAccessAtRequestAndSettlement = script do
   -- Repeat the withdrawal flow with revoked access and with revoked KYC.
   forA_ [True, False] $ \revokeAccess -> do
-    f <- emptyPool 1.0
-    trader <- allocateParty "RevokedLiquidityProvider"
+    (f, trader) <- traderFixture (emptyPool 1.0) "RevokedLiquidityProvider"
     (accessCid, deposit) <- prepareDeposit f trader "seed-revocation" InitializeOnly 10.0 10.0
     seeded <- settleDeposit f f.pool.stateCid accessCid deposit
     request <- prepareRedemption f trader "pending-redemption" 1.0
@@ -412,8 +395,8 @@ withdrawalRequiresAccessAtRequestAndSettlement = script do
           lpHoldingCids = [toInterfaceContractId @H.Holding cid | (cid, holding) <- holdings,
             holding.holding.instrumentId == pool.lpToken.instrument, isNone holding.holding.lock]
           baseAllocationArgs = emptyArgs; quoteAllocationArgs = emptyArgs; lpAllocationArgs = emptyArgs
-        settleArgs = poolWithdrawalArgs f seeded.stateCid [withdrawalItem accessCid request]
-        depositArgs = poolDepositArgs f seeded.stateCid [depositItem depositAccessCid pendingDeposit]
+        settleArgs = poolWithdrawalArgs f seeded.stateCid [liquidityItem accessCid request]
+        depositArgs = poolDepositArgs f seeded.stateCid [liquidityItem depositAccessCid pendingDeposit]
         requesterOptions = traderOptions trader disclosures
         options = operatorOptions f disclosures
     -- Revoke approval and reject both new requests and the pending settlement.
@@ -428,5 +411,5 @@ withdrawalRequiresAccessAtRequestAndSettlement = script do
     submitMustFail options $ exerciseCmd f.pool.poolCid depositArgs
     -- Expiry must not allow DEX recovery after approval is revoked.
     setTime (addRelTime request.terms.settlementDeadline (seconds 1))
-    submitMustFail requesterOptions $ exerciseCmd accessCid (recoverArgs f (withdrawalAllocationCids request))
+    submitMustFail requesterOptions $ exerciseCmd accessCid (recoverArgs f (liquidityAllocationCids request))
     assertAllocationsPending trader [request.lpAllocation]

@@ -287,8 +287,7 @@ pendingWithdrawalPreservesAllocation = script do
 settlementRejectsAnotherTraderAllocation : Script ()
 settlementRejectsAnotherTraderAllocation = script do
   -- Prepare matching swap terms for two traders and substitute the second trader's input.
-  f <- setup ()
-  alice <- allocateParty "AllocationOwnerAlice"
+  (f, alice) <- traderFixture (setup ()) "AllocationOwnerAlice"
   bob <- allocateParty "AllocationOwnerBob"
   first <- prepare f alice "shared-settlement-id" BaseToQuote 10.0 0.0
   second <- prepare f bob "shared-settlement-id" BaseToQuote 10.0 0.0

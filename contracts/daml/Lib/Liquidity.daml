@@ -11,16 +11,7 @@ import Lib.Tokens
 import Splice.Api.Token.AllocationV2 qualified as A
 import Splice.Api.Token.HoldingV2 qualified as H
 import Splice.Api.Token.MetadataV1 (ExtraArgs, emptyMetadata)
-import Splice.TokenStandard.Utils (basicAccount, mintAccount, burnAccount, senderSide, receiverSide, toAnyContractId)
-
-data LiquidityRoute pool = LiquidityRoute with
-    poolCid : ContractId pool
-    dvv : Party
-    venueOperator : Party
-    baseToken : Token
-    quoteToken : Token
-    lpToken : Token
-  deriving (Eq, Show)
+import Splice.TokenStandard.Utils (basicAccount, mintAccount, burnAccount, senderSide, receiverSide)
 
 data DepositMode = InitializeOnly | Proportional
   deriving (Eq, Show)
@@ -102,14 +93,8 @@ withdrawalId t = "withdrawal:" <> t.requestId <> ":"
   <> Text.intercalate ":" (map amountText [t.lpAmount, t.minBaseOut, t.minQuoteOut])
   <> ":" <> deadlineText t.settlementDeadline
 
--- | Build settlement details linking the pool, encoded request terms and DVV executor.
-liquiditySettlement : LiquidityRoute pool -> Text -> A.SettlementInfo
-liquiditySettlement route id = A.SettlementInfo with
-  executors = [route.dvv]; id
-  cid = Some (toAnyContractId route.poolCid); meta = emptyMetadata
-
 -- | Reject invalid deposit limits, ratio bounds, token precision or expired deadlines.
-validateDepositTerms : LiquidityRoute pool -> DepositTerms -> Update ()
+validateDepositTerms : PoolRoute pool -> DepositTerms -> Update ()
 validateDepositTerms route t = do
   assertMsg "invalid deposit terms" (t.requestId /= "" && t.maxBaseAmount > 0.0 && t.maxQuoteAmount > 0.0
     && t.minLpOut >= 0.0 && t.minRatio > 0.0 && t.maxRatio >= t.minRatio)
@@ -118,7 +103,7 @@ validateDepositTerms route t = do
   assertWithinDeadline liquiditySettlementDeadlineLabel t.settlementDeadline
 
 -- | Require positive LP input, nonnegative minimum payouts, correct token precision and a live deadline.
-validateWithdrawalTerms : LiquidityRoute pool -> WithdrawalTerms -> Update ()
+validateWithdrawalTerms : PoolRoute pool -> WithdrawalTerms -> Update ()
 validateWithdrawalTerms route t = do
   assertMsg "invalid withdrawal terms" (t.requestId /= "" && t.lpAmount > 0.0 && t.minBaseOut >= 0.0 && t.minQuoteOut >= 0.0)
   assertMsg "invalid withdrawal precision" (quantized route.lpToken t.lpAmount
@@ -131,7 +116,7 @@ validateLiquidityInputs cids = assertMsg "invalid liquidity input holdings"
   (not (null cids) && length cids <= maxInputHoldings && length cids == length (dedup cids))
 
 -- | Lock the trader's maximum base and quote deposits and authorize LP receipt under the same terms.
-requestDeposit : LiquidityRoute pool -> Party -> DepositTerms -> Time
+requestDeposit : PoolRoute pool -> Party -> DepositTerms -> Time
   -> [ContractId H.Holding] -> [ContractId H.Holding] -> ExtraArgs -> ExtraArgs -> ExtraArgs
   -> Update (DepositRequest pool)
 requestDeposit route trader terms requestedAt baseInputs quoteInputs baseArgs quoteArgs lpArgs = do
@@ -140,7 +125,7 @@ requestDeposit route trader terms requestedAt baseInputs quoteInputs baseArgs qu
   validateLiquidityInputs baseInputs
   validateLiquidityInputs quoteInputs
   assertMsg "deposit request time must precede deadline" (requestedAt < terms.settlementDeadline)
-  let settlement = liquiditySettlement route (depositId terms)
+  let settlement = poolSettlement route (depositId terms)
       account = basicAccount trader
       deadline = terms.settlementDeadline
   (baseAllocation, _) <- allocate route.baseToken settlement account requestedAt deadline
@@ -152,14 +137,14 @@ requestDeposit route trader terms requestedAt baseInputs quoteInputs baseArgs qu
   pure LiquidityRequest with poolCid = route.poolCid; trader; terms; baseAllocation; quoteAllocation; lpAllocation
 
 -- | Lock LP tokens for burning and authorize base/quote receipts with the trader's signed minimums.
-requestWithdrawal : LiquidityRoute pool -> Party -> WithdrawalTerms -> Time
+requestWithdrawal : PoolRoute pool -> Party -> WithdrawalTerms -> Time
   -> [ContractId H.Holding] -> ExtraArgs -> ExtraArgs -> ExtraArgs -> Update (WithdrawalRequest pool)
 requestWithdrawal route trader terms requestedAt lpInputs baseArgs quoteArgs lpArgs = do
   requireTraderDistinct route.dvv route.venueOperator trader
   validateWithdrawalTerms route terms
   validateLiquidityInputs lpInputs
   assertMsg "withdrawal request time must precede deadline" (requestedAt < terms.settlementDeadline)
-  let settlement = liquiditySettlement route (withdrawalId terms)
+  let settlement = poolSettlement route (withdrawalId terms)
       account = basicAccount trader
       deadline = terms.settlementDeadline
       lpLeg = transferLeg "lp-burn" account burnAccount route.lpToken terms.lpAmount
@@ -172,7 +157,7 @@ requestWithdrawal route trader terms requestedAt lpInputs baseArgs quoteArgs lpA
 
 -- | Calculate accepted deposits, refunds and LP output for an initial or proportional deposit.
 -- Round proportional deposits up; exclude permanently locked LP shares from initial issuance.
-depositAmounts : LiquidityRoute pool -> Decimal -> Decimal -> Decimal -> Decimal -> DepositTerms -> DepositOutcome
+depositAmounts : PoolRoute pool -> Decimal -> Decimal -> Decimal -> Decimal -> DepositTerms -> DepositOutcome
 depositAmounts route initialRatio baseReserve quoteReserve supply t =
   let (base, quote, shares) =
         if supply == 0.0 then
@@ -192,7 +177,7 @@ depositAmounts route initialRatio baseReserve quoteReserve supply t =
        baseRefund = t.maxBaseAmount - base; quoteRefund = t.maxQuoteAmount - quote; lpAmount = shares
 
 -- | Compute pro-rata reserve payouts for the LP burn, rounding down to each token's precision.
-withdrawalAmounts : LiquidityRoute pool -> Decimal -> Decimal -> Decimal -> WithdrawalTerms -> WithdrawalOutcome
+withdrawalAmounts : PoolRoute pool -> Decimal -> Decimal -> Decimal -> WithdrawalTerms -> WithdrawalOutcome
 withdrawalAmounts route baseReserve quoteReserve supply t = WithdrawalOutcome with
   baseAmount = liquidityRatio route.baseToken.decimals Numeric.RoundingFloor t.lpAmount baseReserve supply
   quoteAmount = liquidityRatio route.quoteToken.decimals Numeric.RoundingFloor t.lpAmount quoteReserve supply
@@ -238,11 +223,11 @@ settleLiquidityAsset token poolAccount trader settlement deadline label flow amo
   pure (change <> retained)
 
 -- | Mint the quoted LP amount to the trader and verify the resulting holdings match it exactly.
-settleMint : LiquidityRoute pool -> DepositRequest pool -> Decimal -> ExtraArgs -> ExtraArgs -> Update ()
+settleMint : PoolRoute pool -> DepositRequest pool -> Decimal -> ExtraArgs -> ExtraArgs -> Update ()
 settleMint route request amount allocationArgs settlementArgs = do
   let terms = request.terms
       account = basicAccount request.trader
-      settlement = liquiditySettlement route (depositId terms)
+      settlement = poolSettlement route (depositId terms)
       leg = transferLeg "lp-mint" mintAccount account route.lpToken amount
   checkAllocation route.lpToken settlement account terms.settlementDeadline
     [] (iterationFunding route.lpToken 0.0) (minimumMetadata minLpOutKey terms.minLpOut) request.lpAllocation
@@ -254,10 +239,10 @@ settleMint route request amount allocationArgs settlementArgs = do
   assertMsg "LP mint delivery mismatch" (total == amount)
 
 -- | Burn the LP amount locked by the withdrawal request; reject any holdings returned by the burn.
-settleBurn : LiquidityRoute pool -> WithdrawalRequest pool -> ExtraArgs -> ExtraArgs -> Update ()
+settleBurn : PoolRoute pool -> WithdrawalRequest pool -> ExtraArgs -> ExtraArgs -> Update ()
 settleBurn route request allocationArgs settlementArgs = do
   let terms = request.terms
-      settlement = liquiditySettlement route (withdrawalId terms)
+      settlement = poolSettlement route (withdrawalId terms)
       account = basicAccount request.trader
       leg = transferLeg "lp-burn" account burnAccount route.lpToken terms.lpAmount
   checkAllocation route.lpToken settlement account terms.settlementDeadline [senderSide leg] None emptyMetadata request.lpAllocation

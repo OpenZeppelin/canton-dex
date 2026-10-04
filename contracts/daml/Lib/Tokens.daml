@@ -12,7 +12,7 @@ import Splice.Api.Token.AllocationV2 qualified as A
 import Splice.Api.Token.AllocationInstructionV2 qualified as AI
 import Splice.Api.Token.HoldingV2 qualified as H
 import Splice.Api.Token.MetadataV1
-import Splice.TokenStandard.Utils (accountParties)
+import Splice.TokenStandard.Utils (accountParties, toAnyContractId)
 
 -- | Instrument, factory references and precision fixed when the pool is created.
 data Token = Token with
@@ -20,6 +20,18 @@ data Token = Token with
     allocationFactory : ContractId AI.AllocationFactory
     settlementFactory : ContractId A.SettlementFactory
     decimals : Int
+  deriving (Eq, Show)
+
+-- | Authenticated pool identity, token configuration and custody accounts shared by swaps and liquidity.
+data PoolRoute pool = PoolRoute with
+    poolCid : ContractId pool
+    dvv : Party
+    venueOperator : Party
+    baseToken : Token
+    quoteToken : Token
+    lpToken : Token
+    baseAccount : H.Account
+    quoteAccount : H.Account
   deriving (Eq, Show)
 
 -- | Empty context and metadata, for issuers that require neither.
@@ -110,6 +122,13 @@ allocationSpec : Token -> H.Account -> Time -> [A.TransferLegSide]
 allocationSpec token authorizer deadline transferLegSides nextIterationFunding meta = A.AllocationSpecification with
   admin = token.instrument.admin; authorizer; transferLegSides; nextIterationFunding
   settlementDeadline = Some deadline; committed = True; meta
+
+-- | Bind allocations to this pool, encoded request terms and DVV executor.
+-- Swaps encode all signed terms; liquidity passes its deposit or withdrawal ID.
+poolSettlement : PoolRoute pool -> Text -> A.SettlementInfo
+poolSettlement route id = A.SettlementInfo with
+  executors = [route.dvv]; id
+  cid = Some (toAnyContractId route.poolCid); meta = emptyMetadata
 
 -- | Construct a standard token transfer leg without DEX-specific metadata.
 transferLeg : Text -> H.Account -> H.Account -> Token -> Decimal -> A.TransferLeg

@@ -24,9 +24,7 @@ withdraw f trader allocationCids = do
 partialWalletWithdrawalRecoversRemainingAllocation : Script ()
 partialWalletWithdrawalRecoversRemainingAllocation = script do
   -- Expire a swap and withdraw its input allocation directly through the token.
-  f <- setup ()
-  trader <- allocateParty "PartialWithdrawalTrader"
-  prepared <- prepare f trader "partial-withdrawal" BaseToQuote 10.0 0.0
+  (f, trader, prepared) <- preparedScenario "PartialWithdrawalTrader" "partial-withdrawal" BaseToQuote 10.0 0.0
   let request = prepared.request
   setTime (addRelTime request.terms.settlementDeadline (seconds 1))
   inputResult <- submit trader $ exerciseCmd request.inputAllocation A.Allocation_Withdraw with
@@ -43,9 +41,7 @@ partialWalletWithdrawalRecoversRemainingAllocation = script do
 withdrawalRejectsPrematureRecovery : Script ()
 withdrawalRejectsPrematureRecovery = script do
   -- Snapshot both allocations before their settlement deadline.
-  f <- setup ()
-  trader <- allocateParty "PrematureWithdrawalTrader"
-  prepared <- prepare f trader "premature-withdrawal" BaseToQuote 10.0 0.0
+  (f, trader, prepared) <- preparedScenario "PrematureWithdrawalTrader" "premature-withdrawal" BaseToQuote 10.0 0.0
   let request = prepared.request
   inputBefore <- queryInterfaceContractId @A.Allocation trader request.inputAllocation
   outputBefore <- queryInterfaceContractId @A.Allocation trader request.outputAllocation
@@ -65,8 +61,7 @@ withdrawalRejectsPrematureRecovery = script do
 withdrawalRejectsOtherOwnerWithDisclosure : Script ()
 withdrawalRejectsOtherOwnerWithDisclosure = script do
   -- Give another trader visibility of the owner's expired allocation and holdings.
-  f <- setup ()
-  owner <- allocateParty "WithdrawalOwner"
+  (f, owner) <- traderFixture (setup ()) "WithdrawalOwner"
   stranger <- allocateParty "WithdrawalStranger"
   (_, strangerAccess) <- accessFixture f.parties.venueOperator stranger f.pool.poolCid
   prepared <- prepare f owner "owner-only-withdrawal" BaseToQuote 10.0 0.0
@@ -92,8 +87,7 @@ withdrawalRejectsOtherOwnerWithDisclosure = script do
 withdrawalRejectsAllocationFromAnotherPool : Script ()
 withdrawalRejectsAllocationFromAnotherPool = script do
   -- Prepare an expired allocation belonging to a second pool.
-  f <- setup ()
-  trader <- allocateParty "ForeignPoolAllocationTrader"
+  (f, trader) <- traderFixture (setup ()) "ForeignPoolAllocationTrader"
   (_, ownAccess) <- accessFixture f.parties.venueOperator trader f.pool.poolCid
   settings <- settingsFor f.parties
   (_, pool) <- poolFixtureWithSettings f.parties settings
@@ -115,9 +109,7 @@ withdrawalRejectsAllocationFromAnotherPool = script do
 withdrawalRejectsInvalidAllocationLists : Script ()
 withdrawalRejectsInvalidAllocationLists = script do
   -- Prepare expired requests in both swap directions.
-  f <- setup ()
-  trader <- allocateParty "WithdrawalListTrader"
-  first <- prepare f trader "list-first" BaseToQuote 10.0 0.0
+  (f, trader, first) <- preparedScenario "WithdrawalListTrader" "list-first" BaseToQuote 10.0 0.0
   second <- prepare f trader "list-second" QuoteToBase 11.0 0.0
   let firstRequest = first.request
       secondRequest = second.request

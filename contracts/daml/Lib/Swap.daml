@@ -6,21 +6,11 @@ import DA.Assert (assertWithinDeadline)
 import Splice.Api.Token.AllocationV2 qualified as A
 import Splice.Api.Token.HoldingV2 qualified as H
 import Splice.Api.Token.MetadataV1 (ExtraArgs, emptyMetadata)
-import Splice.TokenStandard.Utils (basicAccount, senderSide, receiverSide, toAnyContractId)
+import Splice.TokenStandard.Utils (basicAccount, senderSide, receiverSide)
 import Lib.Math
 import Lib.Tokens
 
 data SwapDirection = BaseToQuote | QuoteToBase
-  deriving (Eq, Show)
-
-data SwapRoute pool = SwapRoute with
-    poolCid : ContractId pool
-    dvv : Party
-    venueOperator : Party
-    baseToken : Token
-    quoteToken : Token
-    baseAccount : H.Account
-    quoteAccount : H.Account
   deriving (Eq, Show)
 
 data SwapTerms = SwapTerms with
@@ -67,7 +57,7 @@ validTerms : SwapTerms -> Bool
 validTerms terms = terms.requestId /= "" && terms.amountIn > 0.0 && terms.minOut >= 0.0
 
 -- | Return the tokens and pool accounts in the requested swap direction.
-directionRoute : SwapRoute pool -> SwapDirection -> (Token, Token, H.Account, H.Account)
+directionRoute : PoolRoute pool -> SwapDirection -> (Token, Token, H.Account, H.Account)
 directionRoute route direction = case direction of
   BaseToQuote -> (route.baseToken, route.quoteToken, route.baseAccount, route.quoteAccount)
   QuoteToBase -> (route.quoteToken, route.baseToken, route.quoteAccount, route.baseAccount)
@@ -79,26 +69,20 @@ settlementId terms =
   "swap:" <> terms.requestId <> ":" <> show terms.direction <> ":" <> amountText terms.amountIn
     <> ":" <> amountText terms.minOut <> ":" <> deadlineText terms.settlementDeadline
 
--- | Bind both allocations to this pool, complete swap terms and DVV executor.
-swapSettlement : SwapRoute pool -> SwapTerms -> A.SettlementInfo
-swapSettlement route terms = A.SettlementInfo with
-  executors = [route.dvv]
-  id = settlementId terms; cid = Some (toAnyContractId route.poolCid); meta = emptyMetadata
-
 -- | Fix the trader's exact input amount and the pool account that receives it.
-inputLeg : SwapRoute pool -> Party -> SwapTerms -> A.TransferLeg
+inputLeg : PoolRoute pool -> Party -> SwapTerms -> A.TransferLeg
 inputLeg route trader terms =
   let (token, _, poolInput, _) = directionRoute route terms.direction
   in transferLeg "input" (basicAccount trader) poolInput token terms.amountIn
 
 -- | Price and settle one previously locked request, verifying the resulting reserve deltas.
 -- Signed funding and metadata bind the request; finalization supplies the complete transfer legs.
-settleRequest : SwapRoute pool -> Decimal -> Decimal -> Decimal
+settleRequest : PoolRoute pool -> Decimal -> Decimal -> Decimal
   -> [ContractId H.Holding] -> [ContractId H.Holding] -> BatchRequest pool -> Update SwapResult
 settleRequest route feeBps baseReserve quoteReserve baseHoldings quoteHoldings batchRequest = do
   let request = batchRequest.request
       terms = request.terms
-      settlement = swapSettlement route terms
+      settlement = poolSettlement route (settlementId terms)
       (inputToken, outputToken, poolInput, poolOutput) = directionRoute route terms.direction
       (reserveIn, reserveOut, inputHoldings, outputHoldings) = case terms.direction of
         BaseToQuote -> (baseReserve, quoteReserve, baseHoldings, quoteHoldings)

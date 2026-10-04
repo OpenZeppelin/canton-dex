@@ -41,10 +41,10 @@ template PoolAccess
       controller trader
       do
         pool <- validatePoolAccess this configCid
-        let route = swapRoute pool poolCid venueOperator
+        let route = poolRoute pool poolCid venueOperator
         validateSwapRequest trader route terms requestedAt inputHoldingCids
         let (inputToken, outputToken, _, _) = directionRoute route terms.direction
-            settlement = swapSettlement route terms
+            settlement = poolSettlement route (settlementId terms)
         (inputAllocation, _) <- allocate inputToken settlement (basicAccount trader)
           requestedAt terms.settlementDeadline [] (iterationFunding inputToken terms.amountIn)
           (minimumMetadata minOutKey terms.minOut) inputHoldingCids inputAllocationArgs
@@ -66,7 +66,7 @@ template PoolAccess
       controller trader
       do
         pool <- validatePoolAccess this configCid
-        requestDeposit (liquidityRoute pool poolCid venueOperator) trader terms requestedAt baseHoldingCids quoteHoldingCids
+        requestDeposit (poolRoute pool poolCid venueOperator) trader terms requestedAt baseHoldingCids quoteHoldingCids
           baseAllocationArgs quoteAllocationArgs lpAllocationArgs
 
     -- | Check access, reserve LP tokens and create the base and quote output allocations.
@@ -82,7 +82,7 @@ template PoolAccess
       controller trader
       do
         pool <- validatePoolAccess this configCid
-        requestWithdrawal (liquidityRoute pool poolCid venueOperator) trader terms requestedAt lpHoldingCids
+        requestWithdrawal (poolRoute pool poolCid venueOperator) trader terms requestedAt lpHoldingCids
           baseAllocationArgs quoteAllocationArgs lpAllocationArgs
 
     -- | Recover the trader's expired allocations for this pool while access and KYC remain active.
@@ -128,7 +128,7 @@ validateWithdrawal poolCid trader allocation = do
     (assertDeadlineExceeded allocationSettlementDeadlineLabel) allocation.allocation.settlementDeadline
 
 -- | Check the trader, timing and token amounts before locking any input.
-validateSwapRequest : Party -> SwapRoute Pool -> SwapTerms -> Time -> [ContractId H.Holding] -> Update ()
+validateSwapRequest : Party -> PoolRoute Pool -> SwapTerms -> Time -> [ContractId H.Holding] -> Update ()
 validateSwapRequest trader route terms requestedAt inputHoldingCids = do
   assertMsg eInvalidSwapTerms (validTerms terms && requestedAt < terms.settlementDeadline)
   requireTraderDistinct route.dvv route.venueOperator trader

@@ -3,107 +3,195 @@ module Errors where
 
 -- Pool creation and access
 
-eFactoryAuthorityMismatch, eFactoryOperatorMismatch, eFactoryProposalMismatch : Text
-ePoolProposalNotAccepted, ePoolProposalAlreadyAccepted, eInvalidPoolSettings : Text
-eInvalidSwapTerms, eTraderIsPoolParty, eSwapInputHoldingLimit : Text
-eInvalidInputAmount, eInvalidMinimumOutput, eKycIssuerMismatch : Text
-eKycTraderMismatch, eKycPoolMismatch, eDelegationAuthorityMismatch : Text
-eAccessRequestMismatch, eCancellationRequestMismatch, eTokenCancellationIncomplete : Text
-
+eFactoryAuthorityMismatch : Text
 eFactoryAuthorityMismatch = "Factory authority mismatch"
+
+eFactoryOperatorMismatch : Text
 eFactoryOperatorMismatch = "Factory operator mismatch"
+
+eFactoryProposalMismatch : Text
 eFactoryProposalMismatch = "Approved proposal belongs to another factory"
+
+ePoolProposalNotAccepted : Text
 ePoolProposalNotAccepted = "Pool proposal is not accepted"
+
+ePoolProposalAlreadyAccepted : Text
 ePoolProposalAlreadyAccepted = "Pool proposal is already accepted"
+
+eInvalidPoolSettings : Text
 eInvalidPoolSettings = "Invalid pool settings"
+
+eInvalidSwapTerms : Text
 eInvalidSwapTerms = "Invalid swap terms"
+
+eTraderIsPoolParty : Text
 eTraderIsPoolParty = "Trader must differ from the pool authority and venue operator"
+
+eSwapInputHoldingLimit : Text
 eSwapInputHoldingLimit = "Swap input exceeds the holding limit"
+
+eInvalidInputAmount : Text
 eInvalidInputAmount = "Invalid input precision or amount"
+
+eInvalidMinimumOutput : Text
 eInvalidMinimumOutput = "Invalid minimum output precision or amount"
+
+eKycIssuerMismatch : Text
 eKycIssuerMismatch = "KYC issuer mismatch"
+
+eKycTraderMismatch : Text
 eKycTraderMismatch = "KYC trader mismatch"
+
+eKycPoolMismatch : Text
 eKycPoolMismatch = "KYC does not cover this pool"
+
+eDelegationAuthorityMismatch : Text
 eDelegationAuthorityMismatch = "Delegation pool authority mismatch"
+
+eAccessRequestMismatch : Text
 eAccessRequestMismatch = "Access does not match request"
+
+eCancellationRequestMismatch : Text
 eCancellationRequestMismatch = "Cancellation allocations do not belong to one request in this pool"
+
+eTokenCancellationIncomplete : Text
 eTokenCancellationIncomplete = "Cancellation result does not confirm that the allocation was cancelled"
 
 -- Pool state, funding and batches
 
-eBatchIdRequired, eInvalidBatchSize, eDuplicateAllocation : Text
-eInvalidFee, eConfigurationPoolMismatch, eStatePoolMismatch : Text
-eConfigurationAuthorityMismatch, eStateAuthorityMismatch, ePoolNotFunded : Text
-eBaseReserveNotBacked, eQuoteReserveNotBacked : Text
-
+eBatchIdRequired : Text
 eBatchIdRequired = "Batch id is required"
+
+eInvalidBatchSize : Text
 eInvalidBatchSize = "Batch must contain between one and twenty requests"
+
+eDuplicateAllocation : Text
 eDuplicateAllocation = "Duplicate allocation"
+
+eInvalidFee : Text
 eInvalidFee = "Fee must be between 0 and 10000 bps"
+
+eConfigurationPoolMismatch : Text
 eConfigurationPoolMismatch = "Configuration pool mismatch"
+
+eStatePoolMismatch : Text
 eStatePoolMismatch = "State pool mismatch"
+
+eConfigurationAuthorityMismatch : Text
 eConfigurationAuthorityMismatch = "Configuration authority mismatch"
+
+eStateAuthorityMismatch : Text
 eStateAuthorityMismatch = "State authority mismatch"
+
+ePoolNotFunded : Text
 ePoolNotFunded = "Pool has no token backing"
+
+eBaseReserveNotBacked : Text
 eBaseReserveNotBacked = "Base reserve is not backed"
+
+eQuoteReserveNotBacked : Text
 eQuoteReserveNotBacked = "Quote reserve is not backed"
 
 -- Withdrawals
 
-eInvalidWithdrawalSize, eDuplicateWithdrawalAllocation, eWithdrawalAccountMismatch : Text
-eWithdrawalPoolMismatch, eWithdrawalDeadlineRequired, eTokenWithdrawalIncomplete : Text
-
+eInvalidWithdrawalSize : Text
 eInvalidWithdrawalSize = "Invalid number of withdrawal allocations"
+
+eDuplicateWithdrawalAllocation : Text
 eDuplicateWithdrawalAllocation = "Duplicate withdrawal allocation"
+
+eWithdrawalAccountMismatch : Text
 eWithdrawalAccountMismatch = "Withdrawal allocation belongs to another account"
+
+eWithdrawalPoolMismatch : Text
 eWithdrawalPoolMismatch = "Withdrawal allocation belongs to another pool"
+
+eWithdrawalDeadlineRequired : Text
 eWithdrawalDeadlineRequired = "Withdrawal requires an allocation settlement deadline"
+
+eTokenWithdrawalIncomplete : Text
 eTokenWithdrawalIncomplete = "Token withdrawal did not finish"
 
 -- Token validation and allocation
 
-eUnsupportedTokenPrecision, eAllocationFactoryAdminMismatch, eSettlementFactoryAdminMismatch : Text
-eDuplicateHolding, eHoldingAccountMismatch, eHoldingInstrumentMismatch : Text
-eHoldingPrecisionMismatch, eTokenAllocationIncomplete : Text
-
+eUnsupportedTokenPrecision : Text
 eUnsupportedTokenPrecision = "Unsupported token precision"
+
+eAllocationFactoryAdminMismatch : Text
 eAllocationFactoryAdminMismatch = "Allocation factory admin mismatch"
+
+eSettlementFactoryAdminMismatch : Text
 eSettlementFactoryAdminMismatch = "Settlement factory admin mismatch"
+
+eDuplicateHolding : Text
 eDuplicateHolding = "Duplicate holding"
+
+eHoldingAccountMismatch : Text
 eHoldingAccountMismatch = "Holding account mismatch"
+
+eHoldingInstrumentMismatch : Text
 eHoldingInstrumentMismatch = "Holding instrument mismatch"
+
+eHoldingPrecisionMismatch : Text
 eHoldingPrecisionMismatch = "Holding exceeds instrument precision"
+
+eTokenAllocationIncomplete : Text
 eTokenAllocationIncomplete = "Token factory did not synchronously allocate"
 
 -- Swap pricing and settlement
 
-eInvalidSwapInputs, eSwapPoolMismatch, eInvalidSignedAmountPrecision : Text
-eSwapBelowMinimumOutput, eInitialLiquidityBatch, eDepositBelowMinimumOutput : Text
-ePoolInputDeltaMismatch, ePoolOutputDeltaMismatch, eAllocationSettlementMismatch : Text
-eAllocationTermsMismatch, eAllocationAlreadyIterated, eTraderAllocationIncomplete : Text
-ePoolAllocationIncomplete, eUnexpectedSettlementResults : Text
-
+eInvalidSwapInputs : Text
 eInvalidSwapInputs = "Swap requires scale 0..10, integer fee bps, and positive amounts"
+
+eSwapPoolMismatch : Text
 eSwapPoolMismatch = "Swap pool mismatch"
+
+eInvalidSignedAmountPrecision : Text
 eInvalidSignedAmountPrecision = "Invalid signed amount precision"
+
+eSwapBelowMinimumOutput : Text
 eSwapBelowMinimumOutput = "Swap below minimum output"
+
+eInitialLiquidityBatch : Text
 eInitialLiquidityBatch = "initial liquidity must settle individually"
+
+eDepositBelowMinimumOutput : Text
 eDepositBelowMinimumOutput = "deposit below minimum LP output"
+
+ePoolInputDeltaMismatch : Text
 ePoolInputDeltaMismatch = "Pool input delta mismatch"
+
+ePoolOutputDeltaMismatch : Text
 ePoolOutputDeltaMismatch = "Pool output delta mismatch"
+
+eAllocationSettlementMismatch : Text
 eAllocationSettlementMismatch = "Allocation settlement mismatch"
+
+eAllocationTermsMismatch : Text
 eAllocationTermsMismatch = "Allocation terms mismatch"
+
+eAllocationAlreadyIterated : Text
 eAllocationAlreadyIterated = "Allocation already iterated"
+
+eTraderAllocationIncomplete : Text
 eTraderAllocationIncomplete = "Trader allocation did not finish"
+
+ePoolAllocationIncomplete : Text
 ePoolAllocationIncomplete = "Pool allocation did not finish"
+
+eUnexpectedSettlementResults : Text
 eUnexpectedSettlementResults = "Unexpected allocation settlement results"
 
 -- Labels included in standard-library deadline errors
 
-settlementDeadlineLabel, allocationSettlementDeadlineLabel, liquiditySettlementDeadlineLabel : Text
-eWithdrawalBelowMinimumOutput : Text
-
+settlementDeadlineLabel : Text
 settlementDeadlineLabel = "settlement deadline"
+
+allocationSettlementDeadlineLabel : Text
 allocationSettlementDeadlineLabel = "allocation settlement deadline"
+
+liquiditySettlementDeadlineLabel : Text
 liquiditySettlementDeadlineLabel = "liquidity settlement deadline"
+
+eWithdrawalBelowMinimumOutput : Text
 eWithdrawalBelowMinimumOutput = "withdrawal below signed minimum"

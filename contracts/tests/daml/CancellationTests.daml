@@ -36,9 +36,7 @@ cancel f trader allocations reason = do
 
 swapCancellationReturnsInput : Script ()
 swapCancellationReturnsInput = script do
-  f <- setup ()
-  trader <- allocateParty "RejectedSwapTrader"
-  prepared <- prepare f trader "slippage-rejection" BaseToQuote 1000.0 600.0
+  (f, trader, prepared) <- preparedScenario "RejectedSwapTrader" "slippage-rejection" BaseToQuote 1000.0 600.0
   before <- assertBacking f f.pool.stateCid
   disclosures <- settlementDisclosures f f.pool.stateCid
   submitFailsWith eSwapBelowMinimumOutput (operatorOptions f disclosures) $
@@ -70,12 +68,11 @@ swapCancellationReturnsInput = script do
 
 liquidityCancellationReturnsFundsAfterRevocation : Script ()
 liquidityCancellationReturnsFundsAfterRevocation = script do
-  f <- setup ()
-  trader <- allocateParty "RejectedLiquidityTrader"
+  (f, trader) <- traderFixture (setup ()) "RejectedLiquidityTrader"
   before <- assertBacking f f.pool.stateCid
   (accessCid, deposit) <- prepareDeposit f trader "screened-deposit" Proportional 10.0 11.0
   submit f.parties.venueOperator $ archiveCmd accessCid
-  cancel f trader (depositAllocationCids deposit)
+  cancel f trader (liquidityAllocationCids deposit)
     ScreeningFailed
   availableBalance trader f.route.baseToken.instrument >>= (=== 10.0)
   availableBalance trader f.route.quoteToken.instrument >>= (=== 11.0)
@@ -87,7 +84,7 @@ liquidityCancellationReturnsFundsAfterRevocation = script do
   withdrawal <- prepareRedemption fundedFixture trader "screened-withdrawal" added.lpAmount
   afterDeposit <- assertBacking fundedFixture added.stateCid
   submit f.parties.venueOperator $ archiveCmd activeAccess
-  cancel fundedFixture trader (withdrawalAllocationCids withdrawal)
+  cancel fundedFixture trader (liquidityAllocationCids withdrawal)
     ScreeningFailed
   Some pool <- queryContractId f.parties.dvv f.pool.poolCid
   availableBalance trader pool.lpToken.instrument >>= (=== added.lpAmount)
