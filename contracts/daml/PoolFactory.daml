@@ -43,10 +43,9 @@ template PoolFactory
         requirePoolSettings dvv settings
         create PoolProposal with
           factoryCid = self
-          venueOperator
-          settings
           accepted = False
           initialRatio = None
+          ..
 
     -- | Consume an accepted proposal and create the pool, configuration and empty reserve state.
     nonconsuming choice PoolFactory_CreatePool : PoolContracts
@@ -57,39 +56,30 @@ template PoolFactory
         assertMsg ePoolProposalNotAccepted proposal.accepted
         assertMsg eFactoryProposalMismatch (proposal.factoryCid == self)
         assertMsg eFactoryOperatorMismatch (proposal.venueOperator == venueOperator)
-        let settings = proposal.settings
+        let settings@PoolSettings{dvv = _, ..} = proposal.settings
         requirePoolSettings dvv settings
         archive proposalCid
         let lpToken = Token with
-              instrument = InstrumentId with admin = dvv; id = "lp:" <> settings.poolId
-              allocationFactory = settings.lpAllocationFactory
-              settlementFactory = settings.lpSettlementFactory
+              instrument = InstrumentId with admin = dvv; id = "lp:" <> poolId
+              allocationFactory = lpAllocationFactory
+              settlementFactory = lpSettlementFactory
               decimals = 10
-        validateToken dvv settings.baseToken
-        validateToken dvv settings.quoteToken
+        validateToken dvv baseToken
+        validateToken dvv quoteToken
         validateToken dvv lpToken
-        initialRatio <- case proposal.initialRatio of
-          Some ratio -> pure ratio
-          None -> abort "accepted proposal requires an initial ratio"
+        initialRatio <- optional (abort "accepted proposal requires an initial ratio") pure proposal.initialRatio
         poolCid <- create Pool with
-          dvv
-          baseToken = settings.baseToken; quoteToken = settings.quoteToken; lpToken
-          baseAccount = Account with owner = Some dvv; provider = None; id = "base:" <> settings.poolId
-          quoteAccount = Account with owner = Some dvv; provider = None; id = "quote:" <> settings.poolId
-        configCid <- create PoolConfig with
-          poolCid
-          dvv
-          venueOperator
-          feeBps = settings.feeBps
-          initialRatio
+          baseAccount = Account with owner = Some dvv; provider = None; id = "base:" <> poolId
+          quoteAccount = Account with owner = Some dvv; provider = None; id = "quote:" <> poolId
+          ..
+        configCid <- create PoolConfig with ..
         stateCid <- create PoolState with
-          poolCid
-          dvv
           baseReserve = 0.0
           quoteReserve = 0.0
           lpTokenSupply = 0.0
           baseHoldingCids = []
           quoteHoldingCids = []
+          ..
         pure PoolContracts with poolCid; configCid; stateCid
 
 -- | Holds the operator's proposed pool settings for dvv to accept or reject.
@@ -128,14 +118,10 @@ template PoolProposal
       do assertMsg ePoolProposalAlreadyAccepted (not accepted)
 
 -- | Reject a proposal whose dvv differs from the factory's pool authority.
-requireFactoryAuthority : Party -> Party -> Update ()
-requireFactoryAuthority expected actual =
-  assertMsg eFactoryAuthorityMismatch (actual == expected)
-
 -- | Require the factory's dvv and valid pool settings before proposing or creating a pool.
 requirePoolSettings : Party -> PoolSettings -> Update ()
 requirePoolSettings dvv settings = do
-  requireFactoryAuthority dvv settings.dvv
+  assertMsg eFactoryAuthorityMismatch (settings.dvv == dvv)
   assertMsg eInvalidPoolSettings (validSettings settings)
 
 -- | Acceptance must use the factory approved by both the operator and DVV.
@@ -143,7 +129,7 @@ validateProposalFactory : PoolProposal -> Update ()
 validateProposalFactory proposal = do
   factory <- fetch proposal.factoryCid
   assertMsg eFactoryOperatorMismatch (factory.venueOperator == proposal.venueOperator)
-  requireFactoryAuthority factory.dvv proposal.settings.dvv
+  assertMsg eFactoryAuthorityMismatch (proposal.settings.dvv == factory.dvv)
 
 -- | Check that the pool has a nonempty ID, distinct instruments, an allowed fee and supported token precision.
 validSettings : PoolSettings -> Bool

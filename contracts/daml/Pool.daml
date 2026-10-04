@@ -149,7 +149,8 @@ template PoolConfig
       with newFeeBps : Decimal
       controller dvv
       do
-        requireValidFee newFeeBps
+        -- Reject swap fees outside the allowed whole-basis-point range before replacing the configuration.
+        assertMsg eInvalidFee (validFee newFeeBps)
         create this with feeBps = newFeeBps
 
 -- | Tracks the current reserves, recorded LP supply and token holdings backing the pool.
@@ -210,10 +211,6 @@ validateWithdrawalBatch requests = do
         [item.request.baseAllocation, item.request.quoteAllocation, item.request.lpAllocation]) requests
   assertMsg eDuplicateAllocation (length allocationCids == length (dedup allocationCids))
 
--- | Reject swap fees outside the allowed whole-basis-point range before replacing the configuration.
-requireValidFee : Decimal -> Update ()
-requireValidFee feeBps = assertMsg eInvalidFee (validFee feeBps)
-
 -- | Authenticate the configuration against the stable pool and its authority.
 loadConfig : Pool -> ContractId Pool -> ContractId PoolConfig -> Update PoolConfig
 loadConfig pool poolCid configCid = do
@@ -245,18 +242,15 @@ settleRequests : SwapRoute Pool -> Decimal -> Text -> PoolState -> [BatchRequest
   -> Update (PoolState, [ContractId SwapReceipt], [Decimal])
 settleRequests _ _ _ state [] = pure (state, [], [])
 settleRequests route feeBps batchId state (item :: rest) = do
-  result <- settleRequest route feeBps state.baseReserve state.quoteReserve state.baseHoldingCids state.quoteHoldingCids item
+  SwapResult{..} <- settleRequest route feeBps state.baseReserve state.quoteReserve state.baseHoldingCids state.quoteHoldingCids item
   settledAt <- getTime
-  let request = item.request
-  receipt <- create SwapReceipt with
-    dvv = route.dvv; venueOperator = route.venueOperator; trader = request.trader; poolCid = route.poolCid
-    inputAllocation = request.inputAllocation; outputAllocation = request.outputAllocation
-    batchId; terms = request.terms; amountOut = result.amountOut; settledAt
+  let SwapRoute{..} = route
+      SwapRequest{poolCid = _, ..} = item.request
+  receipt <- create SwapReceipt with ..
   let nextState = state with
-        baseReserve = result.baseReserve; quoteReserve = result.quoteReserve
-        baseHoldingCids = result.baseHoldingCids; quoteHoldingCids = result.quoteHoldingCids
+        baseReserve; quoteReserve; baseHoldingCids; quoteHoldingCids
   (finalState, receipts, amounts) <- settleRequests route feeBps batchId nextState rest
-  pure (finalState, receipt :: receipts, result.amountOut :: amounts)
+  pure (finalState, receipt :: receipts, amountOut :: amounts)
 
 -- | Both liquidity paths expose the same durable settlement evidence.
 template LiquidityReceipt
@@ -296,7 +290,7 @@ settleDeposits pool route initialRatio state (item :: rest) = do
       tokenArgs = item.tokenArgs
       initial = state.lpTokenSupply == 0.0
   assertMsg "deposit pool mismatch" (request.poolCid == poolCid)
-  validateLiquidityTrader route request.trader
+  requireTraderDistinct route.dvv route.venueOperator request.trader
   validateDepositTerms route terms
   assertMsg "deposit mode does not match pool state" ((terms.mode == InitializeOnly) == initial)
   let outcome = depositAmounts route initialRatio state.baseReserve state.quoteReserve state.lpTokenSupply terms
@@ -324,16 +318,11 @@ settleDeposits pool route initialRatio state (item :: rest) = do
 
 -- | Derive the swap tokens, accounts and authority from the authenticated pool.
 swapRoute : Pool -> ContractId Pool -> Party -> SwapRoute Pool
-swapRoute pool poolCid venueOperator = SwapRoute with
-  poolCid; dvv = pool.dvv; venueOperator
-  baseToken = pool.baseToken; quoteToken = pool.quoteToken
-  baseAccount = pool.baseAccount; quoteAccount = pool.quoteAccount
+swapRoute Pool{..} poolCid venueOperator = SwapRoute with ..
 
 -- | Pass the pool identity, settlement parties and three token configurations to liquidity helpers.
 liquidityRoute : Pool -> ContractId Pool -> Party -> LiquidityRoute Pool
-liquidityRoute pool poolCid venueOperator = LiquidityRoute with
-  poolCid; dvv = pool.dvv; venueOperator
-  baseToken = pool.baseToken; quoteToken = pool.quoteToken; lpToken = pool.lpToken
+liquidityRoute Pool{..} poolCid venueOperator = LiquidityRoute with ..
 
 -- | Settle withdrawals in order, pay out reserves, burn LP tokens and record receipts.
 -- Keep the minimum LP supply locked and return the final state for the caller to persist.
@@ -346,7 +335,7 @@ settleWithdrawals pool route state (item :: rest) = do
       terms = request.terms
       tokenArgs = item.tokenArgs
   assertMsg "withdrawal pool mismatch" (request.poolCid == poolCid)
-  validateLiquidityTrader route request.trader
+  requireTraderDistinct route.dvv route.venueOperator request.trader
   validateWithdrawalTerms route terms
   assertMsg "withdrawal exceeds circulating LP supply" (terms.lpAmount <= state.lpTokenSupply - minimumLiquidity)
   let outcome = withdrawalAmounts route state.baseReserve state.quoteReserve state.lpTokenSupply terms

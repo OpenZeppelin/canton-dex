@@ -5,7 +5,7 @@ import DA.Assert (assertWithinDeadline)
 import DA.List (dedup)
 import DA.Numeric qualified as Numeric
 import DA.Text qualified as Text
-import Errors (eDepositBelowMinimumOutput, eTraderIsPoolParty, liquiditySettlementDeadlineLabel)
+import Errors (eDepositBelowMinimumOutput, liquiditySettlementDeadlineLabel)
 import Lib.Math
 import Lib.Tokens
 import Splice.Api.Token.AllocationV2 qualified as A
@@ -116,11 +116,6 @@ liquiditySettlement route id = A.SettlementInfo with
   executors = [route.dvv]; id
   cid = Some (toAnyContractId route.poolCid); meta = emptyMetadata
 
--- | Reject liquidity requests from the pool authority or venue operator.
-validateLiquidityTrader : LiquidityRoute pool -> Party -> Update ()
-validateLiquidityTrader route trader =
-  assertMsg eTraderIsPoolParty (trader /= route.dvv && trader /= route.venueOperator)
-
 -- | Reject invalid deposit limits, ratio bounds, token precision or expired deadlines.
 validateDepositTerms : LiquidityRoute pool -> DepositTerms -> Update ()
 validateDepositTerms route t = do
@@ -148,7 +143,7 @@ requestDeposit : LiquidityRoute pool -> Party -> DepositTerms -> Time
   -> [ContractId H.Holding] -> [ContractId H.Holding] -> ExtraArgs -> ExtraArgs -> ExtraArgs
   -> Update (DepositRequest pool)
 requestDeposit route trader terms requestedAt baseInputs quoteInputs baseArgs quoteArgs lpArgs = do
-  validateLiquidityTrader route trader
+  requireTraderDistinct route.dvv route.venueOperator trader
   validateDepositTerms route terms
   validateLiquidityInputs baseInputs
   validateLiquidityInputs quoteInputs
@@ -168,7 +163,7 @@ requestDeposit route trader terms requestedAt baseInputs quoteInputs baseArgs qu
 requestWithdrawal : LiquidityRoute pool -> Party -> WithdrawalTerms -> Time
   -> [ContractId H.Holding] -> ExtraArgs -> ExtraArgs -> ExtraArgs -> Update (WithdrawalRequest pool)
 requestWithdrawal route trader terms requestedAt lpInputs baseArgs quoteArgs lpArgs = do
-  validateLiquidityTrader route trader
+  requireTraderDistinct route.dvv route.venueOperator trader
   validateWithdrawalTerms route terms
   validateLiquidityInputs lpInputs
   assertMsg "withdrawal request time must precede deadline" (requestedAt < terms.settlementDeadline)

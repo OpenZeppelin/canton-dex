@@ -106,7 +106,13 @@ settleRequest route feeBps baseReserve quoteReserve baseHoldings quoteHoldings b
       amountOut = swapOutputAtScale outputToken.decimals feeBps reserveIn reserveOut terms.amountIn
       input = inputLeg route request.trader terms
       output = transferLeg "output" poolOutput (basicAccount request.trader) outputToken amountOut
-  validateSettlementRequest route request amountOut
+  -- Check the pool, trader, deadline and amount precision, and require output to meet the signed minimum.
+  assertMsg eSwapPoolMismatch (request.poolCid == route.poolCid)
+  assertMsg eInvalidSwapTerms (validTerms terms)
+  requireTraderDistinct route.dvv route.venueOperator request.trader
+  assertWithinDeadline settlementDeadlineLabel terms.settlementDeadline
+  assertMsg eInvalidSignedAmountPrecision (quantized inputToken terms.amountIn && quantized outputToken terms.minOut)
+  assertMsg eSwapBelowMinimumOutput (amountOut > 0.0 && amountOut >= terms.minOut)
   checkAllocation inputToken settlement (basicAccount request.trader) terms.settlementDeadline
     [] (iterationFunding inputToken terms.amountIn) (minimumMetadata minOutKey terms.minOut) request.inputAllocation
   checkAllocation outputToken settlement (basicAccount request.trader) terms.settlementDeadline
@@ -125,33 +131,12 @@ settleRequest route feeBps baseReserve quoteReserve baseHoldings quoteHoldings b
       nextOutput = outputChange <> receivedOutput
   inputTotal <- holdingTotal inputToken poolInput nextInput
   outputTotal <- holdingTotal outputToken poolOutput nextOutput
-  validateReserveDeltas terms amountOut (reserveIn, reserveOut) (inputTotal, outputTotal)
+  -- Input/output holdings must reflect exactly the amounts traded.
+  assertMsg ePoolInputDeltaMismatch (inputTotal == reserveIn + terms.amountIn)
+  assertMsg ePoolOutputDeltaMismatch (outputTotal == reserveOut - amountOut)
   let (nextBase, nextQuote, nextBaseHoldings, nextQuoteHoldings) = case terms.direction of
         BaseToQuote -> (inputTotal, outputTotal, nextInput, nextOutput)
         QuoteToBase -> (outputTotal, inputTotal, nextOutput, nextInput)
   pure SwapResult with
     amountOut; baseReserve = nextBase; quoteReserve = nextQuote
     baseHoldingCids = nextBaseHoldings; quoteHoldingCids = nextQuoteHoldings
-
--- | Check the pool, trader, deadline and amount precision, and require output to meet the signed minimum.
-validateSettlementRequest : SwapRoute pool -> SwapRequest pool -> Decimal -> Update ()
-validateSettlementRequest route request amountOut = do
-  let terms = request.terms
-      (inputToken, outputToken, _, _) = directionRoute route terms.direction
-  assertMsg eSwapPoolMismatch (request.poolCid == route.poolCid)
-  assertMsg eInvalidSwapTerms (validTerms terms)
-  requireTraderDistinct route request.trader
-  assertWithinDeadline settlementDeadlineLabel terms.settlementDeadline
-  assertMsg eInvalidSignedAmountPrecision (quantized inputToken terms.amountIn && quantized outputToken terms.minOut)
-  assertMsg eSwapBelowMinimumOutput (amountOut > 0.0 && amountOut >= terms.minOut)
-
--- | Input/output holdings must reflect exactly the amounts traded.
-validateReserveDeltas : SwapTerms -> Decimal -> (Decimal, Decimal) -> (Decimal, Decimal) -> Update ()
-validateReserveDeltas terms amountOut (reserveIn, reserveOut) (inputTotal, outputTotal) = do
-  assertMsg ePoolInputDeltaMismatch (inputTotal == reserveIn + terms.amountIn)
-  assertMsg ePoolOutputDeltaMismatch (outputTotal == reserveOut - amountOut)
-
--- | Reject a trader whose party is the pool authority or venue operator.
-requireTraderDistinct : SwapRoute pool -> Party -> Update ()
-requireTraderDistinct route trader =
-  assertMsg eTraderIsPoolParty (trader /= route.dvv && trader /= route.venueOperator)

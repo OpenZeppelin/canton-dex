@@ -29,6 +29,12 @@ emptyArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
 maxInputHoldings : Int
 maxInputHoldings = 16
 
+-- | Reject a trader whose party is the pool authority or venue operator.
+-- Applies to liquidity requests and swap requests or settlements.
+requireTraderDistinct : Party -> Party -> Party -> Update ()
+requireTraderDistinct dvv venueOperator trader =
+  assertMsg eTraderIsPoolParty (trader /= dvv && trader /= venueOperator)
+
 -- | Require supported precision and factories with the same admin as the instrument.
 validateToken : Party -> Token -> Update ()
 validateToken actor token = do
@@ -130,14 +136,11 @@ allocate token settlement authorizer requestedAt deadline sides reserve meta inp
     settlement; requestedAt; inputHoldingCids = inputs
     allocation = allocationSpec token authorizer deadline sides reserve meta
     actors = accountParties token.instrument.admin authorizer; extraArgs
-  cid <- requireCompletedAllocation result.output
+  -- Require synchronous allocation completion so settlement can use the returned contract immediately.
+  cid <- case result.output of
+    AI.AllocationInstructionResult_Completed cid -> pure cid
+    _ -> abort eTokenAllocationIncomplete
   pure (cid, concatMap snd (TextMap.toList result.authorizerChangeCids))
-
--- | Require synchronous allocation completion so settlement can use the returned contract immediately.
-requireCompletedAllocation : AI.AllocationInstructionResult_Output -> Update (ContractId A.Allocation)
-requireCompletedAllocation output = case output of
-  AI.AllocationInstructionResult_Completed cid -> pure cid
-  _ -> abort eTokenAllocationIncomplete
 
 -- | Settle two allocations without continuations and return each authorizer's holdings in input order.
 settlePair : Token -> A.SettlementInfo -> [A.TransferLeg] -> ContractId A.Allocation -> [A.TransferLegSide]

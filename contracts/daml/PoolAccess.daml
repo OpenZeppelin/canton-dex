@@ -99,7 +99,8 @@ template PoolAccess
           validateWithdrawal poolCid trader allocation
           result <- exercise withdrawal.allocationCid A.Allocation_Withdraw with
             actors = [trader]; extraArgs = withdrawal.extraArgs
-          requireWithdrawalComplete result
+          -- Abort recovery unless the token implementation confirms that the allocation was withdrawn.
+          assertMsg eTokenWithdrawalIncomplete (result.output == A.AllocationResult_Withdrawn)
           pure result
 
 -- | Return the pool after confirming active KYC and a matching access-granting operator.
@@ -123,20 +124,14 @@ validateWithdrawal : ContractId Pool -> Party -> A.AllocationView -> Update ()
 validateWithdrawal poolCid trader allocation = do
   assertMsg eWithdrawalAccountMismatch (allocation.allocation.authorizer == basicAccount trader)
   assertMsg eWithdrawalPoolMismatch (allocation.settlement.cid == Some (toAnyContractId poolCid))
-  case allocation.allocation.settlementDeadline of
-    Some deadline -> assertDeadlineExceeded allocationSettlementDeadlineLabel deadline
-    None -> abort eWithdrawalDeadlineRequired
-
--- | Abort recovery unless the token implementation confirms that the allocation was withdrawn.
-requireWithdrawalComplete : A.AllocationResult -> Update ()
-requireWithdrawalComplete result =
-  assertMsg eTokenWithdrawalIncomplete (result.output == A.AllocationResult_Withdrawn)
+  optional (abort eWithdrawalDeadlineRequired)
+    (assertDeadlineExceeded allocationSettlementDeadlineLabel) allocation.allocation.settlementDeadline
 
 -- | Check the trader, timing and token amounts before locking any input.
 validateSwapRequest : Party -> SwapRoute Pool -> SwapTerms -> Time -> [ContractId H.Holding] -> Update ()
 validateSwapRequest trader route terms requestedAt inputHoldingCids = do
   assertMsg eInvalidSwapTerms (validTerms terms && requestedAt < terms.settlementDeadline)
-  requireTraderDistinct route trader
+  requireTraderDistinct route.dvv route.venueOperator trader
   assertMsg eSwapInputHoldingLimit (length inputHoldingCids <= maxInputHoldings)
   assertWithinDeadline settlementDeadlineLabel terms.settlementDeadline
   validateToken trader route.baseToken
