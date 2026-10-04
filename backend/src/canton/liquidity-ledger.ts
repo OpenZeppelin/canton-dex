@@ -42,7 +42,8 @@ import { BPS, floorTo, minimumOut, tokenAmount } from '../swaps/math.js';
 import { sameInstrument, type Instrument } from '../tokens/model.js';
 import {
   allocationView,
-  cancelledAllocations,
+  allocationReleases,
+  createdRequestAllocations,
   MIN_BASE_OUT_KEY,
   MIN_LP_OUT_KEY,
   MIN_QUOTE_OUT_KEY,
@@ -212,6 +213,12 @@ export function liquiditySettlementId(request: Request): string {
  * the signed minimum as metadata for each output, and the LP burn leg of a withdrawal.
  */
 export function validateAllocation(event: CreatedEvent, request: Request, pool: PoolContract, index: number): void {
+  if (!matchesAllocation(event, request, pool, index)) {
+    throw new Error('Liquidity allocation differs from the signed request');
+  }
+}
+
+function matchesAllocation(event: CreatedEvent, request: Request, pool: PoolContract, index: number): boolean {
   const view = allocationView(event);
   const spec = view.allocation;
   const token = tokenAt(pool, index);
@@ -246,19 +253,39 @@ export function validateAllocation(event: CreatedEvent, request: Request, pool: 
     !sameMetadata(spec.meta, metadata) ||
     spec.transferLegSides.length !== (burn ? 1 : 0)
   ) {
-    throw new Error('Liquidity allocation differs from the signed request');
+    return false;
   }
   const [side] = spec.transferLegSides;
-  if (!burn || !side) return;
-  if (
+  if (!burn || !side) return true;
+  return !(
     side.transferLegId !== LP_BURN_LEG ||
     side.side !== SENDER_SIDE ||
     !sameAccount(side.otherside, BURN_ACCOUNT) ||
     side.instrumentId !== token.instrument.id ||
     side.amount !== amount
-  ) {
-    throw new Error('Liquidity allocation leg differs from the signed request');
+  );
+}
+
+/** Complete allocation evidence is sufficient even when the former operator's access choice is private. */
+export function allocationRequestConfirmation(
+  tx: Transaction,
+  request: Request,
+  pool: PoolContract,
+): Confirmation | undefined {
+  const allocations = createdRequestAllocations(
+    tx,
+    request.terms.poolId,
+    liquiditySettlementId(request),
+    request.terms.trader,
+    [pool.baseToken.instrument.admin, pool.quoteToken.instrument.admin, pool.lpToken.instrument.admin],
+  );
+  if (allocations.length === 0) return undefined;
+  const ordered = [0, 1, 2].map((index) => allocations.find((event) => matchesAllocation(event, request, pool, index)));
+  const ids = ordered.flatMap((event) => (event === undefined ? [] : [event.contractId]));
+  if (allocations.length !== 3 || ids.length !== 3 || new Set(ids).size !== 3) {
+    throw new Error('Liquidity allocation evidence is incomplete or differs from the signed request');
   }
+  return confirmed(tx, 'READY', ids, null);
 }
 
 function confirmed(
@@ -286,25 +313,24 @@ export function isRecovery(event: ExercisedEvent, request: Request): boolean {
   );
 }
 
-/** The transaction in which the last of the three allocations was withdrawn. */
+/** Complete release of the three allocations by withdrawals, cancellations or both. */
 function recoveryConfirmation(
   history: readonly Transaction[],
   request: Request,
   dvv: string,
 ): Confirmation | undefined {
   if (request.allocationCids.length !== 3 || new Set(request.allocationCids).size !== 3) return undefined;
-  const released = new Set<string>();
-  for (const tx of history) {
-    const cancellationReason = cancelledAllocations(tx, request.allocationCids, [dvv]);
-    if (cancellationReason !== undefined) {
-      return { ...confirmed(tx, 'CANCELLED', request.allocationCids, null), cancellationReason };
-    }
-    for (const event of exercisedEvents(tx)) if (isRecovery(event, request)) released.add(event.contractId);
-    if (request.allocationCids.every((id) => released.has(id))) {
-      return confirmed(tx, 'RECOVERED', request.allocationCids, null);
-    }
-  }
-  return undefined;
+  const release = allocationReleases(history, request.allocationCids, request.terms.trader, [dvv]);
+  if (release.remaining.length > 0 || !release.transaction) return undefined;
+  return {
+    ...confirmed(
+      release.transaction,
+      release.cancellationReason ? 'CANCELLED' : 'RECOVERED',
+      request.allocationCids,
+      null,
+    ),
+    ...(release.cancellationReason ? { cancellationReason: release.cancellationReason } : {}),
+  };
 }
 
 /** The receipt that the pool's batch choice returned for this request, when it settled it. */
@@ -549,7 +575,7 @@ export class CantonLiquidityLedger implements LiquidityLedger {
   async requireAccess(caller: Account, poolId: string): Promise<void> {
     const signer = await this.signers.signer(caller);
     const offset = await this.ledger.ledgerEnd();
-    await this.pools.access(signer.party.partyId, await this.pools.poolEvent(poolId, offset), offset);
+    await this.pools.access(signer.party.partyId, await this.pools.configurationEvent(poolId, offset), offset);
   }
 
   async verify(signing: SigningPayload, signature: string, caller: Account): Promise<void> {
@@ -565,7 +591,7 @@ export class CantonLiquidityLedger implements LiquidityLedger {
     const party = (await this.signers.signer(caller)).party.partyId;
     const snapshot = await this.pools.read(input.poolId);
     requireLiquidityReady(snapshot);
-    await this.pools.access(party, snapshot.poolEvent, snapshot.offset);
+    await this.pools.access(party, snapshot.configEvent, snapshot.offset);
     const { baseToken, quoteToken, lpToken } = snapshot.pool;
     const maxBase = tokenAmount(input.maxBaseAmount, Number(baseToken.decimals), false);
     const maxQuote = tokenAmount(input.maxQuoteAmount, Number(quoteToken.decimals), false);
@@ -628,7 +654,7 @@ export class CantonLiquidityLedger implements LiquidityLedger {
     const party = (await this.signers.signer(caller)).party.partyId;
     const snapshot = await this.pools.read(input.poolId);
     requireReady(snapshot);
-    await this.pools.access(party, snapshot.poolEvent, snapshot.offset);
+    await this.pools.access(party, snapshot.configEvent, snapshot.offset);
     const { baseToken, quoteToken, lpToken } = snapshot.pool;
     const lp = tokenAmount(input.lpAmount, NUMERIC_SCALE, false);
     await this.pools.inputs(party, lpToken.instrument, lp, snapshot.offset, accessToken);
@@ -675,7 +701,7 @@ export class CantonLiquidityLedger implements LiquidityLedger {
     const snapshot = await this.pools.read(terms.poolId);
     requireLiquidityReady(snapshot);
     requireInstruments(terms, snapshot.pool);
-    const access = await this.pools.access(party, snapshot.poolEvent, snapshot.offset);
+    const access = await this.pools.access(party, snapshot.configEvent, snapshot.offset);
     const now = (clockNanos() / 1_000n) * 1_000n;
     const deadline = epochNanos(terms.settlementDeadline);
     if (deadline < now + MIN_SETTLEMENT_WINDOW || deadline > now + MAX_SETTLEMENT_WINDOW) {
@@ -702,6 +728,7 @@ export class CantonLiquidityLedger implements LiquidityLedger {
         accessToken,
       );
       command = exercise(PoolAccess, access.contractId, REQUEST_DEPOSIT, {
+        configCid: snapshot.configEvent.contractId,
         terms: encodeDepositTerms(requestId, terms),
         requestedAt: instantText(now),
         baseHoldingCids: baseInputs,
@@ -720,6 +747,7 @@ export class CantonLiquidityLedger implements LiquidityLedger {
         accessToken,
       );
       command = exercise(PoolAccess, access.contractId, REQUEST_WITHDRAWAL, {
+        configCid: snapshot.configEvent.contractId,
         terms: encodeWithdrawalTerms(requestId, terms),
         requestedAt: instantText(now),
         lpHoldingCids: inputs,
@@ -728,7 +756,11 @@ export class CantonLiquidityLedger implements LiquidityLedger {
         lpAllocationArgs: operations.args.lpAllocationArgs,
       });
     }
-    const disclosures = await this.pools.poolDisclosure(snapshot.poolEvent, operations.disclosures);
+    const disclosures = await this.pools.requestDisclosures(
+      snapshot.poolEvent,
+      snapshot.configEvent,
+      operations.disclosures,
+    );
     const prepared = await prepareForWallet(
       this.interactive,
       commandId,
@@ -788,8 +820,12 @@ export class CantonLiquidityLedger implements LiquidityLedger {
     if (pending.action === 'RECOVER') {
       found = recoveryConfirmation(history.transactions, pending.request, dvv);
     } else {
+      const pool = decodePool(
+        (await this.pools.poolEvent(pending.request.terms.poolId, history.endOffset)).createArgument,
+      );
       for (const tx of history.transactions) {
-        found = await this.confirmation(tx, pending.request);
+        found =
+          (await this.confirmation(tx, pending.request)) ?? allocationRequestConfirmation(tx, pending.request, pool);
         if (found) break;
       }
     }
@@ -824,7 +860,8 @@ export class CantonLiquidityLedger implements LiquidityLedger {
     }
     const offset = await this.ledger.ledgerEnd();
     const poolEvent = await this.pools.poolEvent(request.terms.poolId, offset);
-    const access = await this.pools.access(party, poolEvent, offset);
+    const configEvent = await this.pools.configurationEvent(poolEvent.contractId, offset);
+    const access = await this.pools.access(party, configEvent, offset);
     const pool = decodePool(poolEvent.createArgument);
     const remaining = (await this.ledger.activeInterfaceContracts(pool.dvv, AllocationInterface, offset)).filter(
       (event) => request.allocationCids.includes(event.contractId),
@@ -843,8 +880,11 @@ export class CantonLiquidityLedger implements LiquidityLedger {
       tokenDisclosures.push(...context.disclosures);
       effects.push(this.recoveryEffect(event.contractId, request, pool, index));
     }
-    const command = exercise(PoolAccess, access.contractId, RECOVER_ALLOCATIONS, { withdrawals });
-    const disclosures = await this.pools.poolDisclosure(poolEvent, tokenDisclosures);
+    const command = exercise(PoolAccess, access.contractId, RECOVER_ALLOCATIONS, {
+      configCid: configEvent.contractId,
+      withdrawals,
+    });
+    const disclosures = await this.pools.requestDisclosures(poolEvent, configEvent, tokenDisclosures);
     const prepared = await prepareForWallet(
       this.interactive,
       commandId,

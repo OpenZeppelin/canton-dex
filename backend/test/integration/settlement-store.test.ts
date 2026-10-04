@@ -638,6 +638,12 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('settlement store', () => {
     expect(await blockedVersion()).toBe('new-version');
     expect(await status(ready)).toBe('SETTLING');
     expect((await store.get(id)).errorCode).toBe('BATCH_EXCLUDED');
+    const replacementId = replacement.settlement.settlementId;
+    present(await store.authorizeDispatch(replacementId, fills(replacement), snapshot, after(23)));
+    await sql`UPDATE swap_requests SET status='WITHDRAWN' WHERE id=${ready}`.execute(scratch.db);
+    await store.excludeSubmission(replacementId, 'OPERATOR_CHANGED', 'Delegation revoked', after(24));
+    expect(await status(ready)).toBe('WITHDRAWN');
+    expect(await store.pendingCancellations()).toEqual([]);
   });
 
   it('a stale exclusion cannot undo a confirmed settlement', async () => {

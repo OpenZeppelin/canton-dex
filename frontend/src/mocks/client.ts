@@ -7,6 +7,7 @@ const VENUE_SETTLEMENT_QUEUE = 'a venue settlement queue';
 const VENUE_SETTLEMENTS = 'venue settlements';
 const VENUE_QUEUE_POLICY = 'a settlement queue policy';
 const VENUE_PREVIEWS = 'venue batch previews';
+const VENUE_GOVERNANCE = 'operator changes';
 
 export interface FixtureBackendOptions {
   /** Simulated round trip. Set to 0 in tests. */
@@ -157,6 +158,14 @@ export function createFixtureBackend(options: FixtureBackendOptions = {}): DexBa
             updatePolicy: absent(VENUE_QUEUE_POLICY),
             monitoring: absent('venue monitoring'),
           },
+        },
+
+        // The demo has one operator and no venue authority, so it hands nothing over.
+        governance: {
+          status: absent(VENUE_GOVERNANCE),
+          propose: absent(VENUE_GOVERNANCE),
+          decide: absent(VENUE_GOVERNANCE),
+          approveAccess: absent(VENUE_GOVERNANCE),
         },
       },
 

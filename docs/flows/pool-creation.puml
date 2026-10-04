@@ -74,7 +74,7 @@ if (Accept proposal?) then (yes)
   :Exercise **PoolFactory_CreatePool**\non **PoolFactory**\n(dvv + venueOperator);
   :Archive accepted **PoolProposal**;
   :Create **Pool**\nwith token factories + reserve accounts; <<created>>
-  :Create **PoolConfig**\nwith fee + initial ratio; <<created>>
+  :Create **PoolConfig**\nwith operator, fee + initial ratio; <<created>>
   :Create **PoolState**\nwith reserves + LP supply = 0; <<created>>
   stop
 else (no)

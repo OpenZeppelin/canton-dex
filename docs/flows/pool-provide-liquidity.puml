@@ -78,23 +78,24 @@ endif
 
 |DEX backend\nApp · off-ledger|
 :Check current access and KYC;
-if (Confirmed unsettled before deadline\nScreening failed?) then (yes)
+if (Confirmed unsettled\nScreening failed before deadline\nor operator changed?) then (yes)
   group Early cancellation\nRejected deposit — separate transaction {
     :Store cancellation intent\nSet **CANCELLING**;
+    :Collect native release evidence\nSelect remaining allocations;
     |venueOperator\nParty|
-    :Exercise **VenueDelegation_CancelRequest**\non **VenueDelegation**\n(using dvv's existing grant);
+    :Exercise **VenueDelegation_CancelRequest**\non **VenueDelegation**\n(using dvv's current grant);
     |DEX\nContracts · on-ledger|
-    :Validate all three allocation IDs\nSame pool, settlement and authorizer\n(no access or KYC recheck);
+    :Validate remaining allocation IDs\nSame pool, settlement, authorizer\nand sole executor dvv;
     |CIP-0112\nToken contracts · on-ledger|
-    :Exercise **Allocation_Cancel** atomically\non all three **Allocation** contracts\n(dvv);
-    :Return base + quote to original owner\nClose LP receipt authorization\nRecord **SCREENING_FAILED**;
+    :Exercise **Allocation_Cancel** atomically\non remaining **Allocation** contracts\n(dvv);
+    :Return base + quote to original owner\nClose LP receipt authorization\nRecord **SCREENING_FAILED**\nor **OPERATOR_CHANGED**;
     |DEX backend\nApp · off-ledger|
-    if (All three native cancellations confirmed?) then (yes)
+    if (Release of all three allocations confirmed?) then (yes)
       :Set **CANCELLED**;
       stop
     else (not confirmed)
       if (First submission definitely rejected\nor command not prepared?) then (yes)
-        :Clear cancellation intent\nSet **BLOCKED** or **EXPIRED**\n(no funds returned);
+        :Clear cancellation intent\nSet **BLOCKED** or **EXPIRED**\n(no new release confirmed);
         stop
       else (unknown)
         :Keep **CANCELLING**\nRecover the same stored command ID;
@@ -109,7 +110,7 @@ endif
 :Exercise **VenueDelegation_AddLiquidity**\non **VenueDelegation**;
 |DEX\nContracts · on-ledger|
 :Exercise **Pool_AddLiquidity**\non **Pool**\n(venueOperator);
-:Validate active DVV-signed delegation\nfor this pool and operator;
+:Validate operator in **PoolConfig**\nand its active DVV-signed delegation;
 :Recheck each provider's **PoolAccess**\nand **KycAttestation**;
 while (Next deposit in batch?) is (yes)
 :Compute initial or proportional deposit\nusing **PoolConfig** + **PoolState**;

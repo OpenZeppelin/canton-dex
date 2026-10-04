@@ -47,6 +47,8 @@ export type {
   FaucetPreparation,
   FaucetResult,
   FaucetStatus,
+  GovernancePool,
+  GovernanceStatus,
   LedgerStep,
   LedgerStepStatus,
   LiquidityActivity,

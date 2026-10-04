@@ -24,6 +24,7 @@ type ProposalRow = Selectable<PoolProposalsTable> & { display_name: string };
 const UNDECIDED: readonly ProposalStatus[] = ['SUBMITTING', 'PENDING', 'UNRESOLVED'];
 const FINAL: readonly ProposalStatus[] = ['CREATED', 'REJECTED', 'WITHDRAWN', 'FAILED'];
 const REFRESH_FAILED = 'Status could not be refreshed. Retrying.';
+const OPERATOR_CHANGE_PENDING = 'OPERATOR_CHANGE_PENDING';
 
 function required<T>(value: T | null, field: string): T {
   if (value === null) throw new Error(`Stored pool settings have no ${field}`);
@@ -317,10 +318,37 @@ export class PoolStore implements PoolProgress {
       .where('package_id', '=', packageId)
       .where('active', '=', true)
       .where('settings', 'is not', null)
+      .$if(!paused, (query) => query.where('operator_change_from', 'is', null))
       .returningAll()
       .executeTakeFirst();
-    if (!row) throw new NotFound();
+    if (!row) {
+      await this.pool(id, packageId);
+      throw new Conflict('Operator change must finish before trading resumes', OPERATOR_CHANGE_PENDING);
+    }
     return toDetail(row);
+  }
+
+  /** Pause admission before the ledger proposal; keep sweeping old requests after a restart. */
+  async beginOperatorChange(poolId: string, previousOperator: string): Promise<void> {
+    const result = await this.db
+      .updateTable('pools')
+      .set({
+        paused_at: sql`COALESCE(paused_at, clock_timestamp())`,
+        operator_change_from: previousOperator,
+      })
+      .where('pool_id', '=', poolId)
+      .where('active', '=', true)
+      .where((eb) => eb.or([eb('operator_change_from', 'is', null), eb('operator_change_from', '=', previousOperator)]))
+      .executeTakeFirst();
+    if (result.numUpdatedRows === 1n) return;
+    const row = await this.db
+      .selectFrom('pools')
+      .select('pool_id')
+      .where('pool_id', '=', poolId)
+      .where('active', '=', true)
+      .executeTakeFirst();
+    if (!row) throw new NotFound();
+    throw new Conflict('Another operator change is still pending', OPERATOR_CHANGE_PENDING);
   }
 
   async requireTrading(poolId: string): Promise<void> {

@@ -12,6 +12,7 @@ import { CodedFailure, Conflict, InvalidRequest, LedgerUnavailable } from '../pl
 import { canonicalInstant, clockNanos, epochNanos } from '../platform/time.js';
 import {
   POOL_CHANGED,
+  OPERATOR_CHANGED,
   reference,
   sameRef,
   settlementDeadlineOf,
@@ -31,6 +32,7 @@ import { BPS, swapOutput, tokenAmount } from '../swaps/math.js';
 import type { Swap } from '../swaps/model.js';
 import type { Instrument } from '../tokens/model.js';
 import { cancellationCompleted } from './allocations.js';
+import { record } from './decode.js';
 import { poolState } from './contracts.js';
 import { definitelyRejected, LedgerRejected } from './http.js';
 import {
@@ -51,8 +53,8 @@ import {
   validateWithdrawal,
   type LiquidityOperations,
 } from './liquidity-ledger.js';
-import { PreparationFailed, type OperatorCommands } from './operator-commands.js';
-import { AllocationInterface, isExactly, PoolState, SwapReceipt, VenueDelegation } from './packages.js';
+import { delegationConsumed, PreparationFailed, type OperatorCommands } from './operator-commands.js';
+import { AllocationInterface, isExactly, Pool, PoolState, SwapReceipt, VenueDelegation } from './packages.js';
 import {
   poolReserves,
   requireLiquidityReady,
@@ -312,13 +314,18 @@ export class CantonSettlementLedger implements SettlementLedger {
       'activeInterfaceContracts' | 'primaryParty' | 'storedCommands' | 'transactions'
     >,
     private readonly pools: Pick<CantonPools, 'access' | 'dvv' | 'read' | 'settlementDisclosures'>,
-    private readonly commands: Pick<OperatorCommands, 'submit'>,
+    private readonly commands: Pick<OperatorCommands, 'submit' | 'find'>,
     private readonly registry: Pick<CantonTokenRegistry, 'inlineAllocation' | 'inlineSettlement'>,
     private readonly liquidity: LiquidityOperationsSource,
   ) {}
 
   async snapshot(poolId: string): Promise<Snapshot> {
     return toSnapshot(await this.pools.read(poolId));
+  }
+
+  async operatorChangeReady(poolId: string, previousOperator: string): Promise<boolean> {
+    const pool = await this.pools.read(poolId);
+    return pool.config.venueOperator !== previousOperator && pool.delegationEvent !== null;
   }
 
   async preflight(snapshot: Snapshot, requests: readonly QueueRequest[]): Promise<Fill[]> {
@@ -379,7 +386,7 @@ export class CantonSettlementLedger implements SettlementLedger {
         throw new RequestBlocked(ref, 'EXPIRED', 'Settlement deadline has elapsed');
       }
       try {
-        await this.pools.access(swap.trader, pool.poolEvent, pool.offset);
+        await this.pools.access(swap.trader, pool.configEvent, pool.offset);
         const request = swapRequestOf(swap);
         for (const input of [true, false]) {
           const id = input ? request.inputAllocation : request.outputAllocation;
@@ -458,7 +465,7 @@ export class CantonSettlementLedger implements SettlementLedger {
           if (!event) throw new Conflict('A liquidity allocation is no longer active', 'ALLOCATION_UNAVAILABLE');
           validateLiquidityAllocation(event, request, pool.pool, index);
         }
-        await this.pools.access(request.terms.trader, pool.poolEvent, pool.offset);
+        await this.pools.access(request.terms.trader, pool.configEvent, pool.offset);
         const terms = request.terms;
         if (isDepositTerms(terms)) {
           const result = validateDeposit(pool, terms, base, quote, supply);
@@ -524,7 +531,7 @@ export class CantonSettlementLedger implements SettlementLedger {
       const requests = [];
       for (const queued of pending.requests) {
         if (queued.type === 'swap') throw new Error('Settlement spans multiple request families');
-        const access = await this.pools.access(queued.request.terms.trader, pool.poolEvent, pool.offset);
+        const access = await this.pools.access(queued.request.terms.trader, pool.configEvent, pool.offset);
         requests.push({
           accessCid: access.contractId,
           request: { request: liquidityRequestOf(queued.request), tokenArgs: operations.args },
@@ -533,7 +540,7 @@ export class CantonSettlementLedger implements SettlementLedger {
       const choice = first.type === 'deposit' ? 'VenueDelegation_AddLiquidity' : 'VenueDelegation_WithdrawLiquidity';
       return this.ledger.storedCommands(
         pending.commandId,
-        pool.pool.venueOperator,
+        pool.config.venueOperator,
         [pool.pool.dvv],
         [exercise(VenueDelegation, delegation, choice, { ...cids, requests })],
         pending.beginOffset,
@@ -548,7 +555,7 @@ export class CantonSettlementLedger implements SettlementLedger {
       if (queued.type !== 'swap') throw new Error('Settlement spans multiple request families');
       const swap: Swap = queued.request;
       const baseIn = swap.direction === 'BaseToQuote';
-      const access = await this.pools.access(swap.trader, pool.poolEvent, pool.offset);
+      const access = await this.pools.access(swap.trader, pool.configEvent, pool.offset);
       requests.push({
         accessCid: access.contractId,
         request: {
@@ -567,7 +574,7 @@ export class CantonSettlementLedger implements SettlementLedger {
     );
     return this.ledger.storedCommands(
       pending.commandId,
-      pool.pool.venueOperator,
+      pool.config.venueOperator,
       [pool.pool.dvv],
       [
         exercise(VenueDelegation, delegation, 'VenueDelegation_SettleBatch', {
@@ -582,7 +589,7 @@ export class CantonSettlementLedger implements SettlementLedger {
   }
 
   /**
-   * The committed batch, found by its command id. Without it, consumed inputs prove that the batch
+   * Receipts identify the batch even when a successor cannot see the old command id. Consumed inputs prove it
    * can never commit; otherwise the immutable stored command is sent again with its original
    * deduplication offset, and a refusal of that replay leaves the outcome unknown.
    */
@@ -590,8 +597,37 @@ export class CantonSettlementLedger implements SettlementLedger {
     const history = await this.ledger.transactions(pending.beginOffset, await this.ledger.primaryParty(), [
       await this.pools.dvv(),
     ]);
-    const committed = history.find((tx) => tx.commandId === pending.commandId);
+    const committed = history.find(
+      (tx) =>
+        tx.commandId === pending.commandId ||
+        exercisedEvents(tx).some(
+          (event) =>
+            isExactly(event.templateId, Pool) &&
+            event.contractId === pending.settlement.poolId &&
+            event.choice === 'Pool_Swap' &&
+            record(event.choiceArgument, 'Pool_Swap').batchId === pending.settlement.settlementId,
+        ) ||
+        pending.requests.some((queued) =>
+          queued.type === 'swap'
+            ? createdEvents(tx).some(
+                (event) =>
+                  isExactly(event.templateId, SwapReceipt) &&
+                  swapReceipt(event.createArgument).batchId === pending.settlement.settlementId,
+              )
+            : settlementResult(tx, queued.request) !== undefined,
+        ),
+    );
     if (committed) return confirm(committed, pending);
+    let command: StoredCommands | undefined;
+    try {
+      command = await this.commands.find(pending.commandId, BATCH_COMMAND);
+    } catch (error) {
+      if (error instanceof PreparationFailed) throw new SettlementExcluded('COMMAND_NOT_PREPARED', error.message);
+      throw error;
+    }
+    if (delegationConsumed(history, command)) {
+      throw new SettlementExcluded(OPERATOR_CHANGED, 'The previous operator delegation was revoked');
+    }
     if (inputsConsumed(history, pending)) {
       throw new SettlementExcluded(
         'BATCH_INPUT_CONSUMED',

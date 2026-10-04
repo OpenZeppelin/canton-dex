@@ -43,16 +43,14 @@ settlementRejectsMismatchedComponents = script do
   otherDvv <- allocateParty "OtherComponentDvv"
   otherOperator <- allocateParty "OtherComponentOperator"
   wrongAuthorityConfig <- submit otherDvv $ createCmd (config with dvv = otherDvv)
-  wrongAuthorityState <- submit otherDvv $ createCmd (state with dvv = otherDvv)
+  wrongAuthorityState <- submit f.parties.venueOperator $ createCmd (state with dvv = f.parties.venueOperator)
   wrongOperatorConfig <- submit f.parties.dvv $ createCmd (config with venueOperator = otherOperator)
-  wrongOperatorState <- submit f.parties.dvv $ createCmd (state with venueOperator = otherOperator)
   disclosures <- settlementDisclosures f f.pool.stateCid
   -- Reject each mismatch without changing reserves, configuration or the trader's balance.
   forA_
     [ (otherPool.configCid, f.pool.stateCid, eConfigurationPoolMismatch)
     , (f.pool.configCid, otherPool.stateCid, eStatePoolMismatch)
     , (wrongOperatorConfig, f.pool.stateCid, eConfigurationAuthorityMismatch)
-    , (f.pool.configCid, wrongOperatorState, eStateAuthorityMismatch)
     , (wrongAuthorityConfig, f.pool.stateCid, eConfigurationAuthorityMismatch)
     , (f.pool.configCid, wrongAuthorityState, eStateAuthorityMismatch)
     ] $ \(configCid, stateCid, expectedError) -> do

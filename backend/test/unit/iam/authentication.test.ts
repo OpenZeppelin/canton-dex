@@ -26,6 +26,8 @@ describe('account authentication', () => {
       .setExpirationTime(now + 120)
       .sign(privateKey);
     const app = createServer();
+    let authenticatedAccount = account;
+    let currentOperator = true;
     registerAuthentication(app, {
       issuer: account.issuer,
       keys: createLocalJWKSet({ keys: [jwk] }),
@@ -33,8 +35,9 @@ describe('account authentication', () => {
         expect(issuer).toBe(account.issuer);
         expect(subject).toBe(account.subject);
         expect(name).toBe(account.displayName);
-        return Promise.resolve(account);
+        return Promise.resolve(authenticatedAccount);
       },
+      isCurrentOperator: () => Promise.resolve(currentOperator),
     });
     let seen: ReturnType<typeof requireCaller> | undefined;
     app.get('/v1/me', (request, reply) => {
@@ -42,6 +45,7 @@ describe('account authentication', () => {
       return reply.send({});
     });
     app.get('/v1/admin/onboardings', (_request, reply) => reply.send({}));
+    app.get('/v1/governance', (_request, reply) => reply.send({}));
 
     const authorization = `Bearer ${token}`;
     expect((await app.inject({ method: 'GET', url: '/v1/me', headers: { authorization } })).statusCode).toBe(200);
@@ -53,6 +57,27 @@ describe('account authentication', () => {
     ).toBe(403);
     // The principal that code passes around holds no credential.
     expect(JSON.stringify(seen?.account)).not.toContain(token);
+    expect((await app.inject({ method: 'GET', url: '/v1/governance', headers: { authorization } })).statusCode).toBe(
+      403,
+    );
+    authenticatedAccount = { ...account, role: 'OPERATOR' };
+    expect(
+      (await app.inject({ method: 'GET', url: '/v1/admin/onboardings', headers: { authorization } })).statusCode,
+    ).toBe(200);
+    currentOperator = false;
+    expect(
+      (await app.inject({ method: 'GET', url: '/v1/admin/onboardings', headers: { authorization } })).statusCode,
+    ).toBe(403);
+    expect((await app.inject({ method: 'GET', url: '/v1/governance', headers: { authorization } })).statusCode).toBe(
+      200,
+    );
+    authenticatedAccount = { ...account, role: 'DVV' };
+    expect((await app.inject({ method: 'GET', url: '/v1/governance', headers: { authorization } })).statusCode).toBe(
+      200,
+    );
+    expect(
+      (await app.inject({ method: 'GET', url: '/v1/admin/onboardings', headers: { authorization } })).statusCode,
+    ).toBe(403);
     await app.close();
   });
 });

@@ -3,7 +3,12 @@ import { describe, expect, it } from 'vitest';
 import { MIN_BASE_OUT_KEY, MIN_LP_OUT_KEY, MIN_QUOTE_OUT_KEY } from '../../../src/canton/allocations.js';
 import type { PoolContract, Token } from '../../../src/canton/contracts.js';
 import type { CreatedEvent, ExercisedEvent, LedgerEvent, Transaction } from '../../../src/canton/ledger.js';
-import { liquiditySettlementId, settlementResult, validateAllocation } from '../../../src/canton/liquidity-ledger.js';
+import {
+  allocationRequestConfirmation,
+  liquiditySettlementId,
+  settlementResult,
+  validateAllocation,
+} from '../../../src/canton/liquidity-ledger.js';
 import { AllocationInterface, byPackageId, LiquidityReceipt, Pool } from '../../../src/canton/packages.js';
 import { validStep } from '../../../src/canton/settlement-ledger.js';
 import type { Kind, Request, Terms } from '../../../src/liquidity/model.js';
@@ -38,7 +43,6 @@ function token(admin: string, id: string): Token {
 
 const POOL: PoolContract = {
   dvv: 'dvv',
-  venueOperator: 'operator',
   baseToken: token('issuer', 'BASE'),
   quoteToken: token('issuer', 'QUOTE'),
   lpToken: token('dvv', 'LP'),
@@ -176,7 +180,7 @@ function allocation(liquidity: Request, index: number, spec: Specification): Cre
     createArgument: {},
     createdEventBlob: '',
     interfaceViews: [{ interfaceId: byPackageId(AllocationInterface), statusCode: 0, value: view }],
-    signatories: [],
+    signatories: [spec.admin, 'trader'],
     observers: [],
     createdAt: NOW,
   };
@@ -320,9 +324,15 @@ describe('liquidity ledger', () => {
     for (const kind of KINDS) {
       for (const zero of [false, true]) {
         const liquidity = request(kind, zero);
-        for (let index = 0; index < 3; index += 1) {
-          validateAllocation(allocation(liquidity, index, specification(liquidity, index)), liquidity, POOL, index);
-        }
+        const allocations = [0, 1, 2].map((index) => allocation(liquidity, index, specification(liquidity, index)));
+        allocations.forEach((event, index) => {
+          validateAllocation(event, liquidity, POOL, index);
+        });
+        const tx = transaction(...allocations.toReversed().map((created) => ({ created })));
+        expect(allocationRequestConfirmation(tx, liquidity, POOL)?.allocationCids).toEqual(liquidity.allocationCids);
+        expect(() => allocationRequestConfirmation({ ...tx, events: tx.events.slice(1) }, liquidity, POOL)).toThrow(
+          /incomplete/,
+        );
       }
     }
   });

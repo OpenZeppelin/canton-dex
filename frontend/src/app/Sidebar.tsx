@@ -102,6 +102,12 @@ function SectionIcon({ id }: { id: string }) {
         <path d="M14 7h6v6" />
       </>
     ),
+    governance: (
+      <>
+        <path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6z" />
+        <path d="M9 12l2 2 4-4" />
+      </>
+    ),
     [DOCS_ICON]: (
       <>
         <path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5z" />

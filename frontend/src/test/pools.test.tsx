@@ -16,14 +16,14 @@ import type {
 } from '../lib/api/types';
 import { DomainError } from '../lib/api/types';
 import { formatZonedDateTime } from '../lib/labels';
-import { testClient } from './clients';
+import { operatedBy, testClient } from './clients';
 import { pick } from './listbox';
 
 const OPERATOR: Profile = {
   accountId: 'acc-operator',
   displayName: 'Venue Operations',
   role: 'OPERATOR',
-  partyId: null,
+  partyId: 'operator-b::1220b',
 };
 
 /** What a proposal asks the dvv for: a pair and a fee, nothing the dvv configures. */
@@ -100,6 +100,7 @@ function renderPools(parts: Parameters<typeof testClient>[0] = {}) {
       poolCreationOptions: () => Promise.resolve(OPTIONS),
       ...parts.admin,
     },
+    governance: { status: operatedBy(OPERATOR.partyId!), ...parts.governance },
   });
   const session: Session = { mode: 'keycloak', current: OPERATOR, loading: false };
   render(
@@ -130,15 +131,62 @@ async function row(name = 'USDC / EURC'): Promise<HTMLElement> {
 }
 
 describe('the venue pools console', () => {
-  it('is where a real operator lands from the sidebar', async () => {
+  it('is where a successor lands once the venue acts as it, after accepting every pool', async () => {
+    const previous = 'operator-a::1220a';
+    let active = previous;
+    let current = previous;
+    const decide = vi.fn(async () => {
+      current = OPERATOR.partyId!;
+    });
+    const approveAccess = vi.fn(() => Promise.resolve());
     const user = renderPools({
       admin: {
         listOnboardings: () => Promise.resolve([]),
         listPoolProposals: () => Promise.resolve([proposal()]),
         listPools: () => Promise.resolve([POOL]),
       },
+      governance: {
+        status: () =>
+          Promise.resolve({
+            activeOperator: active,
+            candidates: [
+              { partyId: previous, displayName: 'Operator A' },
+              { partyId: OPERATOR.partyId!, displayName: 'Operator B' },
+            ],
+            traders: [{ partyId: 'alice::1220a', displayName: 'Alice Carter' }],
+            pools: [
+              {
+                poolId: POOL.poolId,
+                name: POOL.name,
+                currentOperator: current,
+                paused: true,
+                operatorChangePending: current !== previous,
+                proposal:
+                  current === previous
+                    ? { proposalId: 'op-0001', previousOperator: previous, successor: OPERATOR.partyId! }
+                    : null,
+              },
+            ],
+          }),
+        decide,
+        approveAccess,
+      },
     });
+    const sections = () =>
+      within(screen.getByRole('navigation', { name: 'Sections' }))
+        .getAllByRole('button')
+        .map((button) => button.textContent);
 
+    // Until the venue acts as this operator, the change is all it has to follow.
+    await user.click(await screen.findByRole('button', { name: 'Accept' }));
+    expect(decide).toHaveBeenCalledWith('accept');
+    expect(await screen.findByText('Pending')).toBeInTheDocument();
+    expect(screen.getByText('Pending release')).toBeInTheDocument();
+    expect(sections()).toEqual(['Operator changes']);
+    expect(screen.queryByRole('button', { name: 'Approve access' })).not.toBeInTheDocument();
+
+    active = OPERATOR.partyId!;
+    await screen.findByRole('button', { name: 'Pools' }, { timeout: 5_000 });
     await openPools(user);
 
     expect(await screen.findByText('In progress')).toBeInTheDocument();
@@ -146,6 +194,15 @@ describe('the venue pools console', () => {
     expect(await screen.findByRole('heading', { name: 'USDC / EURC' })).toBeInTheDocument();
     // No control here acts for the dvv: a script accepts the proposal.
     expect(screen.queryByRole('button', { name: /Accept|Approve/ })).not.toBeInTheDocument();
+
+    // Access from the previous operator does not carry over, so each trader is approved again.
+    await user.click(screen.getByRole('button', { name: 'Operator changes' }));
+    expect(await screen.findByText('Pending release')).toBeInTheDocument();
+    await pick(user, 'Trader', 'Alice Carter');
+    await pick(user, 'Pool', 'USDC / EURC');
+    await user.click(screen.getByRole('button', { name: 'Approve access' }));
+    expect(approveAccess).toHaveBeenCalledWith(POOL.poolId, 'alice::1220a');
+    expect(await screen.findByText('Alice Carter can now use USDC / EURC.')).toBeInTheDocument();
   });
 
   it.each([

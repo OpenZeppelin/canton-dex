@@ -15,7 +15,7 @@ Returns a **`WithdrawalRequest` record** with the trader, pool, allocation IDs a
 | Choice | Controller | Action |
 | --- | --- | --- |
 | **`VenueDelegation_WithdrawLiquidity`** on `VenueDelegation` (nonconsuming) | `venueOperator`. | Calls `Pool_WithdrawLiquidity` with this delegation and each trader's access evidence. |
-| **`Pool_WithdrawLiquidity`** on `Pool` (nonconsuming) | `venueOperator`. | Verifies the active DVV-signed delegation for this pool and operator, rechecks each trader's access and KYC, then settles LP burns and base/quote payouts atomically against each request's signed limits and deadline. |
+| **`Pool_WithdrawLiquidity`** on `Pool` (nonconsuming) | `venueOperator` argument. | Verifies the operator in `PoolConfig` and its active DVV-signed delegation for this pool, rechecks each trader's access and KYC, then settles LP burns and base/quote payouts atomically against each request's signed limits and deadline. |
 
 The base and quote receipt allocations carry their minimum outputs in metadata and start without transfer legs. Settlement checks these limits and supplies both full payouts; the LP burn amount is fixed at request time.
 
@@ -30,12 +30,12 @@ Each withdrawal uses the updated reserves, supply and holding IDs from the previ
 
 Before `settlementDeadline`, an identified access/KYC screening failure can return the locked LP early. The backend records a durable cancellation intent and marks the request `CANCELLING`, then submits **`VenueDelegation_CancelRequest`** as `venueOperator` using `dvv`'s existing authorization. It requires no new trader signature or current access/KYC, so revoked access does not prevent the return of funds.
 
-The choice checks that the three distinct allocations share the pool, settlement and authorizer, then completes **`Allocation_Cancel`** for all three atomically with `dvv` as actor. The LP tokens return to their original owner and the base and quote receipt authorizations close. No LP is burned, no receipt is created, and reserves and `PoolState` remain unchanged. Native metadata records only `SCREENING_FAILED`.
+The choice accepts the request's remaining allocations: one to three distinct IDs sharing this pool, settlement and authorizer, with `dvv` as sole executor. It completes **`Allocation_Cancel`** for the submitted allocations atomically with `dvv` as actor. Any remaining LP tokens return to their original owner and the base and quote receipt authorizations close. No LP is burned, no receipt is created, and reserves and `PoolState` remain unchanged. Native metadata records only `SCREENING_FAILED`, or `OPERATOR_CHANGED` after an [operator change](pool-swap.md#operator-succession).
 
-The backend confirms all three native cancellations before marking the request `CANCELLED`; an unknown cancellation result is recovered using the same stored command ID. If command preparation fails or the first cancellation submission is definitively rejected, it clears the intent and returns the request to `BLOCKED`, or `EXPIRED` after its deadline. A replay rejection alone does not prove that the original submission failed. An unresolved settlement must be recovered before deciding to cancel. Withdrawal minimum-output failures do not trigger this early-return path.
+The backend requires ledger evidence of release for all three allocations before marking the request `CANCELLED`. It combines prior native withdrawals with matching cancellations and submits only allocations without confirmed release; absence from the active contract set is not release evidence. An unknown cancellation result is recovered using the same stored command ID. If command preparation fails or the first cancellation submission is definitively rejected, it clears the intent and returns the request to `BLOCKED`, or `EXPIRED` after its deadline. A replay rejection alone does not prove that the original submission failed. An unresolved settlement must be recovered before deciding to cancel. Withdrawal minimum-output failures do not trigger this early-return path.
 
 ## Optional recovery
 
-After `settlementDeadline`, a trader with current access and KYC can exercise **`PoolAccess_RecoverAllocations`** on `PoolAccess`. **`Allocation_Withdraw`** returns any still-allocated LP tokens and closes the remaining receipt authorizations. Allocations already withdrawn directly are omitted.
+After `settlementDeadline`, a trader with current access and KYC from the operator that `PoolConfig` names can exercise **`PoolAccess_RecoverAllocations`** on `PoolAccess`. **`Allocation_Withdraw`** returns any still-allocated LP tokens and closes the remaining receipt authorizations. Allocations already withdrawn directly are omitted.
 
 Diagram source: [pool-withdraw-liquidity.puml](pool-withdraw-liquidity.puml). The DEX app renders it under Dev -> Docs -> Daml flows.

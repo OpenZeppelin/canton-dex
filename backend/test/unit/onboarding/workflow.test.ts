@@ -43,6 +43,7 @@ class LostResponseLedger implements OnboardingLedger {
 /** Durable ledger-step progress of one approved onboarding with a confirmed party. */
 class StoredProgress extends ProgressDouble {
   readonly id = randomUUID();
+  readonly reviewer = randomUUID();
   readonly steps: LedgerStep[] = [
     { key: 'attestation', commandId: randomUUID(), status: 'PENDING', contractId: null, updateId: null, issuer: null },
     { key: 'access:pool', commandId: randomUUID(), status: 'PENDING', contractId: null, updateId: null, issuer: null },
@@ -64,7 +65,7 @@ class StoredProgress extends ProgressDouble {
       review: {
         decision: 'APPROVED',
         approvedPoolIds: ['pool'],
-        reviewedBy: randomUUID(),
+        reviewedBy: this.reviewer,
         reviewedAt: '1970-01-01T00:00:00Z',
         partyHint: 'david',
       },
@@ -170,23 +171,38 @@ describe('onboarding workflow', () => {
   it('blocks access after a lost attestation response, and a new worker recovers without resubmitting', async () => {
     const store = new StoredProgress();
     const ledger = new LostResponseLedger();
-    await new OnboardingWorkflow(store, ledger, new PartiesDouble(), SILENT_LOG).reconcile();
+    const successor = new LostResponseLedger();
+    const operators = new Map<string, OnboardingLedger>([
+      [store.reviewer, ledger],
+      [randomUUID(), successor],
+    ]);
+    const reviewers: string[] = [];
+    const ledgerForReviewer = (reviewer: string) => {
+      reviewers.push(reviewer);
+      const selected = operators.get(reviewer);
+      if (!selected) throw new Error('Unknown reviewer');
+      return Promise.resolve(selected);
+    };
+    await new OnboardingWorkflow(store, ledgerForReviewer, new PartiesDouble(), SILENT_LOG).reconcile();
     expect(store.steps[0]?.status).toBe('UNRESOLVED');
     expect(ledger.accesses).toBe(0);
     expect(ledger.submissions).toBe(1);
     ledger.evidence = true;
-    // The worker is stateless; a replacement starts exclusively from durable progress.
-    await new OnboardingWorkflow(store, ledger, new PartiesDouble(), SILENT_LOG).reconcile();
+    // Recovery keeps the original reviewer; the successor never inherits this approval.
+    await new OnboardingWorkflow(store, ledgerForReviewer, new PartiesDouble(), SILENT_LOG).reconcile();
     expect(ledger.submissions).toBe(1);
     expect(ledger.accesses).toBe(1);
     expect(store.steps.every((step) => step.status === 'CONFIRMED')).toBe(true);
     expect(store.steps[0]?.contractId).toBe('confirmed-attestation');
+    expect(reviewers).toEqual([store.reviewer, store.reviewer]);
+    expect(successor.submissions).toBe(0);
+    expect(successor.accesses).toBe(0);
   });
 
   it('never resends or advances dependent permissions on inconclusive evidence', async () => {
     const store = new StoredProgress();
     const ledger = new LostResponseLedger();
-    const worker = new OnboardingWorkflow(store, ledger, new PartiesDouble(), SILENT_LOG);
+    const worker = new OnboardingWorkflow(store, () => Promise.resolve(ledger), new PartiesDouble(), SILENT_LOG);
     for (let pass = 0; pass < 4; pass += 1) await worker.reconcile();
     expect(ledger.submissions).toBe(1);
     expect(ledger.accesses).toBe(0);
@@ -200,7 +216,7 @@ describe('onboarding workflow', () => {
       const ledger = new LostResponseLedger();
       const parties = new UnconfirmedParty();
       parties.failure = new LedgerRejected(403, 'NA', 7, 'A security-sensitive error has been received');
-      const workflow = new OnboardingWorkflow(store, ledger, parties, SILENT_LOG);
+      const workflow = new OnboardingWorkflow(store, () => Promise.resolve(ledger), parties, SILENT_LOG);
 
       const mine = await workflow.mine(store.owner, 'fresh-owner-token');
       expect(mine?.id).toBe(store.id);
@@ -228,7 +244,7 @@ describe('onboarding workflow', () => {
   it('also marks an interrupted submission unresolved after an inconclusive party lookup', async () => {
     const store = new RegistrationProgress('SUBMITTING');
     const ledger = new LostResponseLedger();
-    const workflow = new OnboardingWorkflow(store, ledger, new UnconfirmedParty(), SILENT_LOG);
+    const workflow = new OnboardingWorkflow(store, () => Promise.resolve(ledger), new UnconfirmedParty(), SILENT_LOG);
     expect((await workflow.mine(store.owner, 'fresh-owner-token'))?.party?.status).toBe('UNRESOLVED');
     await workflow.reconcile();
     expect(ledger.submissions).toBe(0);

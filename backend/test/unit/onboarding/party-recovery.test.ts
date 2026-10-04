@@ -149,7 +149,7 @@ describe('party registration recovery', () => {
     const parties = new Parties();
     parties.failure = new PartyAlreadyExists();
     parties.isConfirmed = true;
-    const workflow = new OnboardingWorkflow(store, new LedgerDouble(), parties, SILENT_LOG);
+    const workflow = new OnboardingWorkflow(store, () => Promise.resolve(new LedgerDouble()), parties, SILENT_LOG);
     parties.duringAllocation = async () => {
       await workflow.getOwned(store.id, david, 'poll-token');
       expect(store.status).toBe('SUBMITTING');
@@ -157,7 +157,7 @@ describe('party registration recovery', () => {
     };
     await expect(workflow.submitParty(store.id, david, signature, 'token')).rejects.toBeInstanceOf(PartyAlreadyExists);
     expect(store.status).toBe('CONFLICT');
-    const restarted = new OnboardingWorkflow(store, new LedgerDouble(), parties, SILENT_LOG);
+    const restarted = new OnboardingWorkflow(store, () => Promise.resolve(new LedgerDouble()), parties, SILENT_LOG);
     expect((await restarted.getOwned(store.id, david, 'fresh-token')).party?.confirmed).toBe(false);
     await expect(restarted.submitParty(store.id, david, signature, 'fresh-token')).rejects.toBeInstanceOf(
       PartyAlreadyExists,
@@ -172,14 +172,14 @@ describe('party registration recovery', () => {
     const store = new Progress();
     const parties = new Parties();
     parties.failure = new Error('Response lost after possible registration');
-    await new OnboardingWorkflow(store, new LedgerDouble(), parties, SILENT_LOG).submitParty(
+    await new OnboardingWorkflow(store, () => Promise.resolve(new LedgerDouble()), parties, SILENT_LOG).submitParty(
       store.id,
       david,
       signature,
       'short-lived-token',
     );
     expect(store.status).toBe('UNRESOLVED');
-    const restarted = new OnboardingWorkflow(store, new LedgerDouble(), parties, SILENT_LOG);
+    const restarted = new OnboardingWorkflow(store, () => Promise.resolve(new LedgerDouble()), parties, SILENT_LOG);
     await restarted.submitParty(store.id, david, signature, 'fresh-token');
     await restarted.reconcile();
     expect(parties.allocations).toBe(1);
@@ -195,7 +195,7 @@ describe('party registration recovery', () => {
     const store = new Progress();
     const parties = new Parties();
     parties.failure = new AccessDenied('Expired user token');
-    const workflow = new OnboardingWorkflow(store, new LedgerDouble(), parties, SILENT_LOG);
+    const workflow = new OnboardingWorkflow(store, () => Promise.resolve(new LedgerDouble()), parties, SILENT_LOG);
     await expect(workflow.submitParty(store.id, david, signature, 'expired-token')).rejects.toBeInstanceOf(
       AccessDenied,
     );
@@ -219,7 +219,7 @@ describe('party registration recovery', () => {
     async (lookupResult, duringRetry) => {
       const store = new Progress();
       const parties = new Parties();
-      const workflow = new OnboardingWorkflow(store, new LedgerDouble(), parties, SILENT_LOG);
+      const workflow = new OnboardingWorkflow(store, () => Promise.resolve(new LedgerDouble()), parties, SILENT_LOG);
       const [allocationStarted, rejectAllocation, snapshotRead, returnSnapshot] = [latch(), latch(), latch(), latch()];
       const [lookupStarted, finishLookup, retryStarted, returnConflict] = [latch(), latch(), latch(), latch()];
       parties.failure = new AccessDenied('Expired user token');

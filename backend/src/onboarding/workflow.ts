@@ -39,7 +39,7 @@ export class OnboardingWorkflow {
 
   constructor(
     private readonly store: OnboardingProgress,
-    private readonly ledger: OnboardingLedger,
+    private readonly ledgerForReviewer: (accountId: string) => Promise<OnboardingLedger>,
     private readonly parties: ExternalParties,
     private readonly log: Pick<FastifyBaseLogger, 'warn'>,
   ) {}
@@ -149,8 +149,10 @@ export class OnboardingWorkflow {
     await this.store.initializeLedgerSteps(id);
     const current = await this.store.get(id);
     const trader = current.party?.partyId;
-    const pools = current.review?.approvedPoolIds;
-    if (trader === undefined || pools === undefined) return;
+    const review = current.review;
+    if (trader === undefined || review?.decision !== 'APPROVED') return;
+    const pools = review.approvedPoolIds;
+    const ledger = await this.ledgerForReviewer(review.reviewedBy);
     let attestationId: string | null = null;
     for (const step of current.ledgerSteps) {
       if (step.status === 'CONFIRMED') {
@@ -160,12 +162,13 @@ export class OnboardingWorkflow {
       try {
         let result: Confirmation;
         if (step.status === 'PENDING') {
-          const offset = await this.ledger.ledgerEnd();
+          const offset = await ledger.ledgerEnd();
           if (!(await this.store.claim(id, step, offset))) return;
           result =
             step.key === ATTESTATION_STEP
-              ? await this.ledger.attest(step.commandId, trader, pools)
+              ? await ledger.attest(step.commandId, trader, pools)
               : await this.grantAccess(
+                  ledger,
                   step.commandId,
                   trader,
                   step.key.slice(ACCESS_STEP_PREFIX.length),
@@ -174,7 +177,7 @@ export class OnboardingWorkflow {
         } else {
           const offset = await this.store.beginOffset(id, step);
           if (offset === null) return;
-          const recovered = await this.ledger.recover(offset, step, current, attestationId);
+          const recovered = await ledger.recover(offset, step, current, attestationId);
           if (!recovered) {
             await this.store.unresolved(id, step);
             return;
@@ -195,12 +198,13 @@ export class OnboardingWorkflow {
   }
 
   private async grantAccess(
+    ledger: OnboardingLedger,
     commandId: string,
     trader: string,
     poolId: string,
     attestationId: string | null,
   ): Promise<Confirmation> {
     if (attestationId === null) throw new Error('Pool access requires a confirmed attestation');
-    return this.ledger.grantAccess(commandId, trader, poolId, attestationId);
+    return ledger.grantAccess(commandId, trader, poolId, attestationId);
   }
 }

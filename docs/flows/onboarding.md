@@ -17,11 +17,13 @@ This contract authorizes swaps, deposits, [liquidity withdrawals](pool-withdraw-
 
 | Choice | Controller | Action |
 | --- | --- | --- |
-| **`PoolAccess_RequestSwap`** (nonconsuming) | `trader`. | Validates KYC and pool access; creates swap input and receipt allocations. |
-| **`PoolAccess_RequestLiquidityDeposit`** (nonconsuming) | `trader`. | Validates KYC and pool access; creates base and quote deposit allocations and an LP receipt allocation. |
-| **`PoolAccess_RequestLiquidityWithdrawal`** (nonconsuming) | `trader`. | Validates KYC; locks LP and authorizes receipt of base and quote. |
-| **`PoolAccess_RecoverAllocations`** (nonconsuming) | `trader`. | Validates KYC; recovers expired allocations belonging to this trader and pool. |
+| **`PoolAccess_RequestSwap`** (nonconsuming) | `trader`. | Validates KYC, pool access and the current operator; creates swap input and receipt allocations. |
+| **`PoolAccess_RequestLiquidityDeposit`** (nonconsuming) | `trader`. | Validates KYC, pool access and the current operator; creates base and quote deposit allocations and an LP receipt allocation. |
+| **`PoolAccess_RequestLiquidityWithdrawal`** (nonconsuming) | `trader`. | Validates KYC and the current operator; locks LP and authorizes receipt of base and quote. |
+| **`PoolAccess_RecoverAllocations`** (nonconsuming) | `trader`. | Validates KYC and the current operator; recovers expired allocations belonging to this trader and pool. |
 
-The backend confirms the party's registration before issuing `KycAttestation` and then one `PoolAccess` per approved pool, as `venueOperator`. Onboarding completes after all contracts are confirmed.
+Each choice takes the pool's current `PoolConfig` and requires that it names the operator that issued this access.
+
+The backend confirms the party's registration before issuing `KycAttestation` and then one `PoolAccess` per approved pool, as `venueOperator`. Onboarding completes after all contracts are confirmed. After an [operator change](pool-swap.md#operator-succession), the successor issues both contracts again for each trader it approves.
 
 Diagram source: [onboarding.puml](onboarding.puml). The DEX app renders it under Dev -> Docs -> Daml flows.

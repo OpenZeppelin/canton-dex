@@ -1,8 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { CreatedEvent, LedgerEvent, Transaction } from '../../../src/canton/ledger.js';
 import { byPackageId, PoolState, SwapReceipt } from '../../../src/canton/packages.js';
-import { confirm, projected, stopPreview, validStep } from '../../../src/canton/settlement-ledger.js';
+import {
+  CantonSettlementLedger,
+  confirm,
+  projected,
+  stopPreview,
+  validStep,
+} from '../../../src/canton/settlement-ledger.js';
 import { numericText, numericUnits } from '../../../src/platform/decimal.js';
 import {
   reference,
@@ -122,7 +128,6 @@ function transaction(...receipts: LedgerEvent[]): Transaction {
   const state = {
     poolCid: 'pool',
     dvv: 'dvv',
-    venueOperator: 'operator',
     baseReserve: '100.0000000000',
     quoteReserve: '201.0000000000',
     lpTokenSupply: '1000.0000000000',
@@ -141,7 +146,7 @@ function transaction(...receipts: LedgerEvent[]): Transaction {
 }
 
 describe('settlement fills', () => {
-  it('mixed-direction receipts carry each request output instrument in batch order', () => {
+  it('mixed-direction receipts identify the committed batch without the old operator command id', async () => {
     const sellBase = swap('BaseToQuote', BTC, USDC);
     const sellQuote = swap('QuoteToBase', USDC, BTC);
     const batch = pending([sellBase, sellQuote]);
@@ -149,7 +154,23 @@ describe('settlement fills', () => {
       receipt(batch, sellQuote, '0.00123456', 'QuoteToBase'),
       receipt(batch, sellBase, '18.123456', 'BaseToQuote'),
     );
-    const result = confirm(tx, batch);
+    const commands = { submit: vi.fn(), find: vi.fn() };
+    const ledger = new CantonSettlementLedger(
+      {
+        activeInterfaceContracts: vi.fn(),
+        primaryParty: () => Promise.resolve('successor'),
+        storedCommands: vi.fn(),
+        transactions: () => Promise.resolve([tx]),
+      },
+      { access: vi.fn(), dvv: () => Promise.resolve('dvv'), read: vi.fn(), settlementDisclosures: vi.fn() },
+      commands,
+      { inlineAllocation: vi.fn(), inlineSettlement: vi.fn() },
+      { operations: vi.fn() },
+    );
+    const result = await ledger.recover(batch);
+    expect(commands.submit).not.toHaveBeenCalled();
+    expect(result).toBeDefined();
+    if (!result) throw new Error('The committed batch must be recognized');
     expect(result.fills.map((fill) => fill.requestId)).toEqual([sellBase.swapId, sellQuote.swapId]);
     expect(result.fills.map((fill) => (fill.type === 'swap' ? fill.outputInstrument : null))).toEqual([USDC, BTC]);
     expect(result.fills.map((fill) => (fill.type === 'swap' ? fill.amountOut : null))).toEqual([

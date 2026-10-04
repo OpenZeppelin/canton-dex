@@ -13,7 +13,7 @@
  * `reject PROPOSAL_UUID`. It acts with the fixture DVV identity, never the web operator's.
  */
 import { fixtureParty } from '../bootstrap/fixtures.js';
-import { fixtureClientSecret } from '../bootstrap/keycloak.js';
+import { fixtureClientSecret } from '../platform/config.js';
 import { ServiceCredentials } from '../canton/credentials.js';
 import { LedgerHttp } from '../canton/http.js';
 import { Ledger } from '../canton/ledger.js';

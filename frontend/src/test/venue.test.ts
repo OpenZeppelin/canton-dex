@@ -127,6 +127,12 @@ describe('what the adapter forwards', () => {
         reviewOnboarding: record('reviewOnboarding'),
         setPoolPaused: record('setPoolPaused'),
       },
+      governance: {
+        status: record('governance.status'),
+        propose: record('propose'),
+        decide: record('decide'),
+        approveAccess: record('approveAccess'),
+      },
     } as unknown as ApiClient;
     const signal = new AbortController().signal;
     const client = venueClient(api);
@@ -144,6 +150,10 @@ describe('what the adapter forwards', () => {
       { signal },
     );
     await client.admin.setPoolPaused(ID, true, { signal });
+    await client.governance.status({ signal });
+    await client.governance.propose('operator-b::1220b', { signal });
+    await client.governance.decide('withdraw', { signal });
+    await client.governance.approveAccess(ID, 'alice::1220a', { signal });
 
     expect(calls).toEqual([
       ['me', { signal }],
@@ -160,6 +170,10 @@ describe('what the adapter forwards', () => {
         { signal },
       ],
       ['setPoolPaused', ID, true, { signal }],
+      ['governance.status', { signal }],
+      ['propose', 'operator-b::1220b', { signal }],
+      ['decide', 'withdraw', { signal }],
+      ['approveAccess', ID, 'alice::1220a', { signal }],
     ]);
   });
 

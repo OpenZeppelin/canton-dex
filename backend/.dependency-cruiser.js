@@ -2,7 +2,7 @@
  * Module boundaries of the TypeScript source tree. The composition root, `src/main.ts`, wires
  * the stores, so it is not a dependent module.
  */
-const SQL_MODULES = '^src/(iam|onboarding|pools|swaps|liquidity|settlements|operations|tokens|bootstrap)/';
+const SQL_MODULES = '^src/(iam|onboarding|pools|swaps|liquidity|settlements|operations|tokens|bootstrap|governance)/';
 const COMPOSITION_ROOT = '^src/main\\.ts$';
 /** The DVV decision command composes its own stores and ledger identity. */
 const CLI = '^src/cli/';

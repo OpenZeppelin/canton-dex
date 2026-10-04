@@ -28,6 +28,7 @@ export type Tone = 'neutral' | 'progress' | 'success' | 'warning' | 'danger';
 export const roleLabels: Record<Role, string> = {
   TRADER: 'Trader',
   OPERATOR: 'Operator',
+  DVV: 'DVV',
 };
 
 export const onboardingStatusLabels: Record<OnboardingStatus, string> = {

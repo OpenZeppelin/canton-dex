@@ -8,7 +8,7 @@
  *
  * @packageDocumentation
  */
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { requireRole, type Account } from '../iam/accounts.js';
 import { requireCaller } from '../iam/authentication.js';
 import { LIQUIDITY_STATUSES } from '../liquidity/model.js';
@@ -92,8 +92,12 @@ async function allActivity(
 }
 
 /** GET /v1/activity: one kind's history, or every kind with `type=all`. */
-export function registerActivityRoutes(app: FastifyInstance, sources: ActivitySources): void {
+export function registerActivityRoutes(
+  app: FastifyInstance,
+  activitySources: (request: FastifyRequest) => ActivitySources,
+): void {
   app.get('/v1/activity', async (request, reply) => {
+    const sources = activitySources(request);
     const caller = requireCaller(request).account;
     requireRole(caller, 'TRADER');
     const type = queryParam(request, 'type') ?? 'swap';

@@ -1,7 +1,9 @@
 import type { FastifyBaseLogger } from 'fastify';
 import type { CommandJournal, PreparedCommand } from '../operations/commands.js';
 import { jsonText } from '../platform/json.js';
-import { parseStoredCommands, type Ledger, type StoredCommands, type Transaction } from './ledger.js';
+import { record, string } from './decode.js';
+import { isExactly, VenueDelegation } from './packages.js';
+import { exercisedEvents, parseStoredCommands, type Ledger, type StoredCommands, type Transaction } from './ledger.js';
 
 /** A durable preparation failure excludes every attempt, including concurrent replays. */
 export class PreparationFailed extends Error {}
@@ -26,6 +28,13 @@ export class OperatorCommands {
     return this.ledger.submitStored(parseStoredCommands(prepared.payload));
   }
 
+  async find(id: string, kind: string): Promise<StoredCommands | undefined> {
+    const prepared = await this.store.find(id, kind);
+    if (!prepared) return undefined;
+    if ('error' in prepared) throw new PreparationFailed(prepared.error);
+    return parseStoredCommands(prepared.payload);
+  }
+
   private async prepare(id: string, build: () => Promise<StoredCommands>): Promise<PreparedCommand> {
     try {
       const command = await build();
@@ -36,4 +45,17 @@ export class OperatorCommands {
       return { error: NOT_PREPARED };
     }
   }
+}
+
+/** Consuming the exact grant fences every replay of the immutable command. */
+export function delegationConsumed(history: readonly Transaction[], command: StoredCommands | undefined): boolean {
+  if (!command) return false;
+  const grants = command.commands.map((command) =>
+    string(record(command.ExerciseCommand, 'ExerciseCommand').contractId, 'contractId'),
+  );
+  return history.some((tx) =>
+    exercisedEvents(tx).some(
+      (event) => event.consuming && isExactly(event.templateId, VenueDelegation) && grants.includes(event.contractId),
+    ),
+  );
 }

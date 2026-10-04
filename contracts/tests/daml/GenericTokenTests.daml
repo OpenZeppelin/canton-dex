@@ -143,7 +143,7 @@ strictFactoriesSupportSwapLiquidityAndContext = script do
         baseAllocationArgs; quoteAllocationArgs; baseSettlementArgs; quoteSettlementArgs
   deposit <- submit (actAs seeder <> discloseMany (adapterDisclosures <> rules)) $
     exerciseCmd seederAccess PoolAccess_RequestLiquidityDeposit with
-      terms; requestedAt = now; baseHoldingCids = [base]; quoteHoldingCids = [quote]
+      configCid = pool.configCid; terms; requestedAt = now; baseHoldingCids = [base]; quoteHoldingCids = [quote]
       baseAllocationArgs; quoteAllocationArgs; lpAllocationArgs = emptyArgs
   initialized <- submit (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany (adapterDisclosures <> rules)) $
     exerciseCmd empty.delegationCid VenueDelegation_AddLiquidity with
@@ -188,7 +188,7 @@ strictFactoriesSupportSwapLiquidityAndContext = script do
   moreQuote <- mint f.quoteRulesCid f.parties.quoteRegistrar (basicAccount seeder) "QUOTE" 20.0
   nextDeposit <- submit (actAs seeder <> discloseMany (adapterDisclosures <> rules)) $
     exerciseCmd seederAccess PoolAccess_RequestLiquidityDeposit with
-      terms = terms with
+      configCid = pool.configCid; terms = terms with
         requestId = "context-proportional"; mode = Proportional
         maxBaseAmount = 10.0; maxQuoteAmount = 20.0; minLpOut = 1.0; minRatio = 0.5
       requestedAt = now; baseHoldingCids = [moreBase]; quoteHoldingCids = [moreQuote]
@@ -212,7 +212,7 @@ strictFactoriesSupportSwapLiquidityAndContext = script do
         holding.holding.instrumentId == poolValue.lpToken.instrument, isNone holding.holding.lock]
   redemption <- submit (actAs seeder <> discloseMany (adapterDisclosures <> rules)) $
     exerciseCmd seederAccess PoolAccess_RequestLiquidityWithdrawal with
-      terms = WithdrawalTerms with
+      configCid = pool.configCid; terms = WithdrawalTerms with
         requestId = "context-redemption"; lpAmount = 10.0; minBaseOut = 0.1; minQuoteOut = 0.1
         settlementDeadline = terms.settlementDeadline
       requestedAt = now; lpHoldingCids
@@ -247,11 +247,11 @@ genericAllocationReceivesWithdrawalContext = script do
       options = actAs trader <> discloseMany disclosures
   -- Reject missing context while preserving the fixture.
   submitFailsWith eWithdrawalContextMismatch options $ exerciseCmd prepared.accessCid PoolAccess_RecoverAllocations with
-    withdrawals = [AllocationWithdrawal with allocationCid; extraArgs = emptyArgs]
+    configCid = f.pool.configCid; withdrawals = [AllocationWithdrawal with allocationCid; extraArgs = emptyArgs]
   queryInterfaceContractId @A.Allocation trader allocationCid >>= (=== Some allocationView)
   -- Forward the required context and consume only the fixture allocation.
   results <- submit options $ exerciseCmd prepared.accessCid PoolAccess_RecoverAllocations with
-    withdrawals = [AllocationWithdrawal with allocationCid; extraArgs = expectedArgs]
+    configCid = f.pool.configCid; withdrawals = [AllocationWithdrawal with allocationCid; extraArgs = expectedArgs]
   map (.output) results === [A.AllocationResult_Withdrawn]
   queryInterfaceContractId @A.Allocation trader allocationCid >>= (=== None)
   queryInterfaceContractId @A.Allocation trader request.inputAllocation >>= (=== Some originalView)
@@ -276,7 +276,7 @@ pendingWithdrawalPreservesAllocation = script do
   -- Reject incomplete recovery and roll back the fixture's replacement.
   submitFailsWith eTokenWithdrawalIncomplete (actAs trader <> discloseMany disclosures) $
     exerciseCmd prepared.accessCid PoolAccess_RecoverAllocations with
-      withdrawals = [withdrawal allocationCid]
+      configCid = f.pool.configCid; withdrawals = [withdrawal allocationCid]
   query @ContextAllocation trader >>= (=== before)
   queryInterfaceContractId @A.Allocation trader allocationCid >>= (=== Some allocationView)
   queryInterfaceContractId @A.Allocation trader request.inputAllocation >>= (=== Some originalView)

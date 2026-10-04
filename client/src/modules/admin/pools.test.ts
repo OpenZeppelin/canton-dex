@@ -107,18 +107,31 @@ describe('the pool proposal queue', () => {
 });
 
 describe('the pools an operator sees', () => {
-  it('reads the venue’s own pools with the contracts behind them, and pauses one by its id', async () => {
+  it('reads the venue’s own pools, pauses one by its id, and hands them all to a successor', async () => {
     const pausedAt = '2026-10-03T12:00:00Z';
     const recorder = recordFetch((call) =>
-      jsonResponse(200, call.method === 'PUT' ? { ...POOL_DETAIL, paused: true, pausedAt } : [POOL_DETAIL]),
+      call.method === 'POST'
+        ? new Response(null, { status: 204 })
+        : jsonResponse(200, call.method === 'PUT' ? { ...POOL_DETAIL, paused: true, pausedAt } : [POOL_DETAIL]),
     );
     const client = createDexClient({ baseUrl: BASE, getAccessToken: () => 'token', fetchImpl: recorder.fetchImpl });
 
     const pools = await client.admin.listPools();
     const paused = await client.admin.setPoolPaused('a b/c', true);
     await client.admin.setPoolPaused('a b/c', false);
+    await client.governance.status();
+    await expect(client.governance.propose('operator-b::1220b')).resolves.toBeUndefined();
+    await client.governance.decide('accept');
+    await client.governance.approveAccess('00pool0001', 'alice::1220a');
 
-    const [read, pause, resume] = recorder.calls;
+    const [read, pause, resume, status, ...handover] = recorder.calls;
+    expect(status?.url).toBe(`${BASE}/v1/governance`);
+    // One change covers every pool, so no pool or proposal goes on the wire until access.
+    expect(handover.map((call) => [call.method, call.url, JSON.parse(call.body!)])).toEqual([
+      ['POST', `${BASE}/v1/governance/propose`, { successor: 'operator-b::1220b' }],
+      ['POST', `${BASE}/v1/governance/decide`, { action: 'accept' }],
+      ['POST', `${BASE}/v1/governance/access`, { poolId: '00pool0001', trader: 'alice::1220a' }],
+    ]);
     expect(read?.url).toBe(`${BASE}/v1/admin/pools`);
     expect(pools[0]?.configId).toBe('00config0001');
     expect(pools[0]?.stateId).toBe('00state0001');

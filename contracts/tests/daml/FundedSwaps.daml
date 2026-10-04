@@ -99,7 +99,7 @@ prepareDeposit f trader requestId mode maxBaseAmount maxQuoteAmount = do
   -- Lock the deposit under the trader's signed terms.
   request <- submit (actAs trader <> discloseMany disclosures) $
     exerciseCmd accessCid PoolAccess_RequestLiquidityDeposit with
-      terms; requestedAt; baseHoldingCids = [base]; quoteHoldingCids = [quote]
+      configCid = f.pool.configCid; terms; requestedAt; baseHoldingCids = [base]; quoteHoldingCids = [quote]
       baseAllocationArgs = emptyArgs; quoteAllocationArgs = emptyArgs; lpAllocationArgs = emptyArgs
   pure (accessCid, request)
 
@@ -171,7 +171,8 @@ rulesDisclosures f = do
   Some quote <- queryDisclosure @TokenRules f.parties.quoteRegistrar f.quoteRulesCid
   Some pool <- queryDisclosure @Pool f.parties.dvv f.pool.poolCid
   Some lp <- queryDisclosure @TokenRules f.parties.dvv f.lpRulesCid
-  pure [base, quote, lp, pool]
+  Some config <- queryDisclosure @PoolConfig f.parties.dvv f.pool.configCid
+  pure [base, quote, lp, pool, config]
 
 -- Disclose token rules and reserve holdings; operator submissions use DVV readAs, never DVV actAs.
 settlementDisclosures : FundedFixture -> ContractId PoolState -> Script [Disclosure]
@@ -205,7 +206,7 @@ prepare f trader requestId direction amountIn minOut = do
   -- Lock the input and create the paired output allocation as the trader.
   request <- submit (actAs trader <> discloseMany disclosures) $
     exerciseCmd accessCid (PoolAccess_RequestSwap with
-      route = f.route; terms; requestedAt; inputHoldingCids = [input]
+      configCid = f.pool.configCid; terms; requestedAt; inputHoldingCids = [input]
       inputAllocationArgs = emptyArgs; outputAllocationArgs = emptyArgs)
   pure PreparedRequest with request; accessCid
 
@@ -314,7 +315,7 @@ operatorRequiresDvvDelegation = script do
   Some state <- queryContractId f.parties.dvv f.pool.stateCid
   disclosures <- settlementDisclosures f f.pool.stateCid
   let args = Pool_Swap with
-        configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "delegation-required"
+        venueOperator = f.parties.venueOperator; configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "delegation-required"
         requests = [batchRequest request.request]
         delegationCid = toInterfaceContractId @PoolDelegation f.delegationCid
         accessCids = [coerceContractId request.accessCid]
@@ -343,9 +344,11 @@ operatorRequiresDvvDelegation = script do
   let [receiptCid] = direct.receiptCids
   Some receipt <- queryContractId f.parties.venueOperator receiptCid
   signatory receipt === [f.parties.dvv]
-  -- Revoking the grant blocks both the wrapper and direct Pool entry points.
+  -- Proposing a successor revokes the old operator without their participation.
   pending <- prepare f trader "revoked-grant" BaseToQuote 10.0 0.0
-  submit f.parties.dvv $ exerciseCmd f.delegationCid VenueDelegation_Revoke
+  successor <- allocateParty "SuccessorOperator"
+  proposal <- submit f.parties.dvv $ exerciseCmd f.delegationCid VenueDelegation_ProposeSuccessor with successor
+  queryContractId f.parties.dvv f.delegationCid >>= (=== None)
   revokedDisclosures <- settlementDisclosures f direct.stateCid
   let revokedOperator = actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany revokedDisclosures
   submitMustFail revokedOperator $
@@ -356,6 +359,52 @@ operatorRequiresDvvDelegation = script do
     stateCid = direct.stateCid; requests = [batchRequest pending.request]
     accessCids = [coerceContractId pending.accessCid])
   assertPending pending
+  -- Acceptance uses the latest configuration and preserves updates made while pending.
+  configCid <- submit f.parties.dvv $ exerciseCmd f.pool.configCid PoolConfig_Update with newFeeBps = 50.0
+  submitFailsAuthorization (actAs f.parties.dvv) $
+    exerciseCmd proposal VenueDelegationProposal_Accept with configCid
+  (nextConfig, nextDelegation) <- submit (actAs successor <> readAs f.parties.dvv) $
+    exerciseCmd proposal VenueDelegationProposal_Accept with configCid
+  Some config <- queryContractId f.parties.dvv nextConfig
+  config.venueOperator === successor
+  config.feeBps === 50.0
+  queryContractId f.parties.dvv configCid >>= (=== None)
+  queryContractId successor proposal >>= (=== None)
+  let nextFixture = f with
+        parties = f.parties with venueOperator = successor
+        route = f.route with venueOperator = successor
+        pool = f.pool with configCid = nextConfig; stateCid = direct.stateCid
+        delegationCid = nextDelegation
+  Some poolBefore <- queryContractId f.parties.dvv f.pool.poolCid
+  stateBefore <- assertBacking nextFixture direct.stateCid
+  nextRules <- rulesDisclosures nextFixture
+  -- Reusing the successor's grant does not authorize the old operator.
+  submitFailsWith eConfigurationAuthorityMismatch (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany nextRules) $
+    exerciseCmd f.pool.poolCid (args with
+      configCid = nextConfig; stateCid = direct.stateCid
+      delegationCid = toInterfaceContractId @PoolDelegation nextDelegation
+      requests = [batchRequest pending.request]; accessCids = [coerceContractId pending.accessCid])
+  assertBacking nextFixture direct.stateCid >>= (=== stateBefore)
+  requestedAt <- getTime
+  submitFailsAuthorization (actAs trader <> discloseMany nextRules) $
+    exerciseCmd pending.accessCid PoolAccess_RequestSwap with
+      configCid = nextConfig; terms = pending.request.terms
+      requestedAt; inputHoldingCids = []
+      inputAllocationArgs = emptyArgs; outputAllocationArgs = emptyArgs
+  -- Fresh access from the successor settles against the same pool and reserves.
+  fresh <- prepare nextFixture trader "successor-swap" BaseToQuote 10.0 0.0
+  settled <- settle nextFixture direct.stateCid "successor-batch" [fresh]
+  queryContractId f.parties.dvv f.pool.poolCid >>= (=== Some poolBefore)
+  _ <- assertBacking nextFixture settled.stateCid
+  -- Rejecting or withdrawing a proposal leaves the previous grant revoked.
+  rejected <- submit f.parties.dvv $ exerciseCmd nextDelegation VenueDelegation_ProposeSuccessor with successor = f.parties.venueOperator
+  submit f.parties.venueOperator $ exerciseCmd rejected VenueDelegationProposal_Reject
+  queryContractId f.parties.dvv rejected >>= (=== None)
+  queryContractId successor nextDelegation >>= (=== None)
+  withdrawn <- submit f.parties.dvv $ createCmd VenueDelegationProposal with
+    dvv = f.parties.dvv; poolCid = f.pool.poolCid; previousOperator = successor; successor = f.parties.venueOperator
+  submit f.parties.dvv $ exerciseCmd withdrawn VenueDelegationProposal_Withdraw
+  queryContractId f.parties.dvv withdrawn >>= (=== None)
 
 duplicateAllocationLeavesBackingUnchanged : Script ()
 duplicateAllocationLeavesBackingUnchanged = script do
@@ -421,7 +470,7 @@ expiryReturnsFundsWithoutVenue = script do
   direct <- prepare f alice "direct-reclaim" QuoteToBase 11.0 0.0
   disclosures <- rulesDisclosures f
   let withdrawWrapped = PoolAccess_RecoverAllocations with
-        withdrawals = map withdrawal [wrapped.request.inputAllocation, wrapped.request.outputAllocation]
+        configCid = f.pool.configCid; withdrawals = map withdrawal [wrapped.request.inputAllocation, wrapped.request.outputAllocation]
       aliceOptions = actAs alice <> discloseMany disclosures
   -- Reject early recovery and recovery by another trader.
   submitMustFail aliceOptions $ exerciseCmd wrapped.accessCid withdrawWrapped
@@ -463,7 +512,7 @@ expiredRequestCannotSettle = script do
   query @SwapReceipt trader >>= (=== [])
   _ <- submit (actAs trader <> discloseMany disclosures) $
     exerciseCmd request.accessCid PoolAccess_RecoverAllocations with
-      withdrawals = map withdrawal [request.request.inputAllocation, request.request.outputAllocation]
+      configCid = f.pool.configCid; withdrawals = map withdrawal [request.request.inputAllocation, request.request.outputAllocation]
   availableBalance trader f.route.baseToken.instrument >>= (=== 1000.0)
 
 unfundedPoolsCannotSettleRequests : Script ()

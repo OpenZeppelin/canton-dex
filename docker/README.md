@@ -101,6 +101,40 @@ changes require container recreation, for example:
 docker compose -f docker/compose.dev.yaml up -d --force-recreate backend frontend
 ```
 
+## Change the operator
+
+Bootstrap provisions three separate development accounts: `operator` / `operator`,
+`dvv` / `dvv`, and `successor` / `successor`. Each account is bound to its own
+party; only the active operator can use the ordinary administration endpoints.
+
+1. Sign in as **dvv**, open **Governance**, choose the successor and propose the change.
+2. Sign in as **successor**, open **Operator changes**, and accept. The proposal and
+   acceptance each cover every pool in one ledger transaction.
+3. Wait for pending requests to be released. Approve trader access after completing
+   the successor's offchain review, then use the ordinary pool controls to **Resume**.
+
+The backend pauses every pool before proposing, prepares the successor's faucet
+and pool factory after acceptance, and switches its active identity automatically.
+No environment edit or backend restart is needed. It confirms earlier submissions
+before cancelling unresolved requests; Resume stays blocked until cleanup finishes.
+A restart reads the current operator from the ledger instead of reverting to the
+initial development operator.
+
+The successor can reject and DVV can withdraw a proposal. Neither action restores
+the revoked delegation; the pools remain paused until another proposal is accepted.
+The CLI remains available for individual contract administration:
+
+```sh
+./scripts/change-operator.sh propose POOL_CID SUCCESSOR_PARTY
+./scripts/change-operator.sh accept PROPOSAL_CID
+./scripts/change-operator.sh approve-access POOL_CID TRADER_PARTY
+```
+
+For CLI acceptance or access approval, supply the intended operator's service
+credentials. The backend supports its two provisioned operator identities and
+requires the same current operator across all pools. See
+[operator succession](../docs/flows/pool-swap.md#operator-succession) for the contract flow.
+
 ## Paths
 
 `compose.dev.yaml` owns service wiring, ports, healthchecks, volumes, and environment

@@ -89,7 +89,7 @@ prepareArgs f trader requestId = do
         requestId; direction = BaseToQuote; amountIn = 10.0; minOut = 0.0
         settlementDeadline = addRelTime requestedAt (minutes 10)
   pure (accessCid, PoolAccess_RequestSwap with
-    route = f.route; terms; requestedAt; inputHoldingCids = [input]
+    configCid = f.pool.configCid; terms; requestedAt; inputHoldingCids = [input]
     inputAllocationArgs = emptyArgs; outputAllocationArgs = emptyArgs)
 
 requestRequiresTraderAndUsesOneExerciseRoot : Script ()
@@ -109,7 +109,7 @@ requestRequiresTraderAndUsesOneExerciseRoot = script do
   -- After expiry, recover through one trader exercise and preserve the pool access grant.
   setTime (addRelTime request.terms.settlementDeadline (seconds 1))
   let withdrawArgs = PoolAccess_RecoverAllocations with
-        withdrawals = map withdrawal [request.inputAllocation, request.outputAllocation]
+        configCid = f.pool.configCid; withdrawals = map withdrawal [request.inputAllocation, request.outputAllocation]
   submitMustFail (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $ exerciseCmd accessCid withdrawArgs
   (results, withdrawTree) <- submitResultAndTree (actAs trader <> discloseMany disclosures) $
     exerciseCmd accessCid withdrawArgs
@@ -121,17 +121,20 @@ requestRequiresTraderAndUsesOneExerciseRoot = script do
   Some _ <- queryContractId f.parties.dvv f.pool.poolCid
   pure ()
 
-requestRejectsAnotherOperatorRoute : Script ()
-requestRejectsAnotherOperatorRoute = script do
-  -- Replace the route's operator while keeping the trader's original access grant.
+requestRejectsAnotherOperatorConfig : Script ()
+requestRejectsAnotherOperatorConfig = script do
+  -- Another operator's configuration cannot authenticate the original access grant.
   f <- setup ()
   trader <- allocateParty "WrongRouteTrader"
   otherOperator <- allocateParty "OtherOperator"
   (accessCid, args) <- prepareArgs f trader "wrong-route"
+  Some config <- queryContractId f.parties.dvv f.pool.configCid
+  otherConfig <- submit f.parties.dvv $ createCmd config with venueOperator = otherOperator
+  Some configDisclosure <- queryDisclosure @PoolConfig f.parties.dvv otherConfig
   disclosures <- rulesDisclosures f
-  -- Reject the mismatched route without locking funds, then accept the original route.
-  submitFailsWith eSwapRouteMismatch (actAs trader <> discloseMany disclosures) $
-    exerciseCmd accessCid (args with route = (args.route with venueOperator = otherOperator))
+  -- Reject the mismatched configuration without locking funds, then accept the authentic one.
+  submitFailsAuthorization (actAs trader <> discloseMany (configDisclosure :: disclosures)) $
+    exerciseCmd accessCid (args with configCid = otherConfig)
   availableBalance trader f.route.baseToken.instrument >>= (=== 10.0)
   request <- submit (actAs trader <> discloseMany disclosures) $ exerciseCmd accessCid args
   Some _ <- queryInterfaceContractId @A.Allocation trader request.inputAllocation
@@ -148,7 +151,7 @@ hostileCallbackNeedsOperator attackOnFetch = do
   -- Substitute a factory that tries to create an operator-signed marker.
   f <- setup ()
   trader <- allocateParty "CallbackTrader"
-  (accessCid, args) <- prepareArgs f trader "callback-authority"
+  (_, args) <- prepareArgs f trader "callback-authority"
   let operator = f.parties.venueOperator
       token = f.route.baseToken
   hostile <- submit trader $ createCmd HostileFactory with
@@ -156,10 +159,18 @@ hostileCallbackNeedsOperator attackOnFetch = do
   let factory = toInterfaceContractId @AI.AllocationFactory hostile
       hostileToken = token with
         allocationFactory = factory; settlementFactory = toInterfaceContractId @A.SettlementFactory hostile
-      hostileArgs = args with route = (args.route with baseToken = hostileToken)
+  Some pool <- queryContractId f.parties.dvv f.pool.poolCid
+  Some config <- queryContractId f.parties.dvv f.pool.configCid
+  hostilePool <- submit f.parties.dvv $ createCmd pool with baseToken = hostileToken
+  hostileConfig <- submit f.parties.dvv $ createCmd config with poolCid = hostilePool
+  (_, hostileAccess) <- accessFixture operator trader hostilePool
+  Some poolDisclosure <- queryDisclosure @Pool f.parties.dvv hostilePool
+  Some configDisclosure <- queryDisclosure @PoolConfig f.parties.dvv hostileConfig
+  let hostileArgs = args with configCid = hostileConfig
   rules <- rulesDisclosures f
   -- Expect an authorization error because the callback lacks operator authority.
-  rejected <- trySubmit (actAs trader <> discloseMany rules) $ exerciseCmd accessCid hostileArgs
+  rejected <- trySubmit (actAs trader <> discloseMany (poolDisclosure :: configDisclosure :: rules)) $
+    exerciseCmd hostileAccess hostileArgs
   case rejected of
     Left AuthorizationError {} -> pure ()
     _ -> abort eExpectedFactoryAuthorizationFailure
@@ -201,7 +212,7 @@ withdrawalDropsAccessAuthorityBeforeTokenCallback = script do
   -- Check the failed withdrawal leaves no marker and preserves both allocations.
   rejected <- trySubmit (actAs trader <> discloseMany disclosures) $
     exerciseCmd prepared.accessCid PoolAccess_RecoverAllocations with
-      withdrawals = [AllocationWithdrawal with allocationCid = allocation; extraArgs = emptyArgs]
+      configCid = f.pool.configCid; withdrawals = [AllocationWithdrawal with allocationCid = allocation; extraArgs = emptyArgs]
   case rejected of
     Left AuthorizationError {} -> pure ()
     _ -> abort eExpectedWithdrawalAuthorizationFailure
@@ -356,7 +367,7 @@ revokedAccessPreventsSettlementAndDexRecovery = script do
       requests = [settlementRequest prepared]
   submitMustFail (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
     exerciseCmd f.pool.poolCid Pool_Swap with
-      configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "revoked-access-direct"
+      venueOperator = f.parties.venueOperator; configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "revoked-access-direct"
       requests = [batchRequest prepared.request]
       delegationCid = toInterfaceContractId @PoolDelegation f.delegationCid
       accessCids = [coerceContractId prepared.accessCid]
@@ -364,7 +375,7 @@ revokedAccessPreventsSettlementAndDexRecovery = script do
   setTime (addRelTime prepared.request.terms.settlementDeadline (seconds 1))
   submitMustFail (actAs trader <> discloseMany disclosures) $
     exerciseCmd prepared.accessCid PoolAccess_RecoverAllocations with
-      withdrawals = map withdrawal [prepared.request.inputAllocation, prepared.request.outputAllocation]
+      configCid = f.pool.configCid; withdrawals = map withdrawal [prepared.request.inputAllocation, prepared.request.outputAllocation]
   -- Recover directly through the token allocations as their owner.
   forA_ [prepared.request.inputAllocation, prepared.request.outputAllocation] $ \cid -> do
     result <- submit trader $ exerciseCmd cid A.Allocation_Withdraw with actors = [trader]; extraArgs = emptyArgs
@@ -429,7 +440,7 @@ revokedAttestationPreventsRequestsAndSettlement = script do
       requests = [settlementRequest prepared]
   submitMustFail (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
     exerciseCmd f.pool.poolCid Pool_Swap with
-      configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "revoked-kyc-direct"
+      venueOperator = f.parties.venueOperator; configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "revoked-kyc-direct"
       requests = [batchRequest prepared.request]
       delegationCid = toInterfaceContractId @PoolDelegation f.delegationCid
       accessCids = [coerceContractId prepared.accessCid]

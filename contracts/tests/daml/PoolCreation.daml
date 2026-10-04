@@ -55,11 +55,12 @@ main = script do
   Some secondPool <- queryContractId parties.dvv second.poolCid
   assertMsg "LP identity must be unique per pool" (pool.lpToken.instrument /= secondPool.lpToken.instrument)
   assertMsg "reserve accounts must be unique per pool" (pool.baseAccount /= secondPool.baseAccount)
-  -- Check both pool parties can see all three components.
-  forA_ [parties.dvv, parties.venueOperator] $ \reader -> do
-    queryContractId reader contracts.poolCid >>= (=== Some pool)
-    queryContractId reader contracts.stateCid >>= (=== Some state)
-    queryContractId reader contracts.configCid >>= (=== Some config)
+  -- Pool identity and reserves belong to DVV; configuration exposes the current operator.
+  signatory pool === [parties.dvv]
+  observer pool === []
+  signatory state === [parties.dvv]
+  observer state === []
+  queryContractId parties.venueOperator contracts.configCid >>= (=== Some config)
   -- Reject one proposal, withdraw another and check that both are archived.
   rejected <- submit parties.venueOperator $ exerciseCmd factoryCid PoolFactory_ProposePool with settings
   submit parties.dvv $ exerciseCmd rejected PoolProposal_Reject

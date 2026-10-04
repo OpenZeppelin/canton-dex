@@ -43,6 +43,7 @@ export const PoolAccess = dex('PoolAccess', 'PoolAccess');
 export const PoolFactory = dex('PoolFactory', 'PoolFactory');
 export const PoolProposal = dex('PoolFactory', 'PoolProposal');
 export const VenueDelegation = dex('VenueDelegation', 'VenueDelegation');
+export const VenueDelegationProposal = dex('VenueDelegation', 'VenueDelegationProposal');
 export const SwapReceipt = dex('Pool', 'SwapReceipt');
 export const LiquidityReceipt = dex('Pool', 'LiquidityReceipt');
 export const TokenRules = token('Registry', 'TokenRules');

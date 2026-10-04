@@ -25,7 +25,7 @@ The `venue_operator` role does not grant authority to act as `dvv`.
 | `POST /v1/admin/pool-proposals` | `venue_operator` | Validate pair, registries, settings, and duplicates -> submit as the operator through participant -> track proposal status. | Record fixed pool settings and the factory reference for `dvv` acceptance. |
 | `GET /v1/admin/pool-proposals` | `venue_operator` | List proposals by pending, created, rejected, or withdrawn status. | - |
 | `GET /v1/admin/pool-proposals/{proposalId}` | `venue_operator` | Return fixed settings, required `dvv` authority, proposal status, and confirmed pool ID after acceptance. | - |
-| `POST /v1/admin/pools` | `venue_operator` | Validate `dvv` authorization for the selected proposal -> relay acceptance through participant -> record confirmed pool. | Consume the proposal and create Pool, PoolConfig, and PoolState atomically through the matching factory; `dvv` is the sole signatory and the operator is an observer. |
+| `POST /v1/admin/pools` | `venue_operator` | Validate `dvv` authorization for the selected proposal -> relay acceptance through participant -> record confirmed pool. | Consume the proposal and create Pool, PoolConfig, and PoolState atomically through the matching factory; `dvv` is the sole signatory, and only PoolConfig names the operator as observer. |
 
 Acceptance and creation are one transaction; there is no approved proposal
 awaiting finalization. Rejection by `dvv` or withdrawal by the operator consumes
@@ -60,7 +60,7 @@ Uncertain submissions are reconciled from ledger evidence without resubmitting.
 | --- | --- | --- | --- |
 | `GET /v1/admin/settlement-requests` | `OPERATOR` | Require `poolId`; default `status=READY` lists non-deferred ready requests. `status=active` includes other queue states and deferred requests. | - |
 | `GET /v1/admin/settlements` | `OPERATOR` | List the latest 100 settlement attempts and results, optionally filtered by `poolId`. | - |
-| `POST /v1/admin/pools/{poolId}/settlements` | `OPERATOR` | Dispatch the previewed batch or individual request; without a selection, choose an eligible FIFO batch. Record outcomes. | Operator-controlled pool choices verify an active `dvv` delegation and current access and KYC, then atomically settle transfers and LP minting or burning; update reserves and LP supply and enforce limits and deadlines. |
+| `POST /v1/admin/pools/{poolId}/settlements` | `OPERATOR` | Dispatch the previewed batch or individual request; without a selection, choose an eligible FIFO batch. Record outcomes. | Operator-controlled pool choices verify the operator in `PoolConfig`, its active `dvv` delegation and current access and KYC, then atomically settle transfers and LP minting or burning; update reserves and LP supply and enforce limits and deadlines. |
 | `GET /v1/admin/pools/{poolId}/settlement-policy/{type}` | `OPERATOR` | Read one queue's automatic mode, batch size and policy version (`swap`, `deposit`, `withdraw`). | - |
 | `PUT /v1/admin/pools/{poolId}/settlement-policy/{type}` | `OPERATOR` | Save `automaticEnabled` and `batchSize` using `expectedVersion`. Other queue policies remain unchanged. | - |
 | `GET /v1/admin/settlements/{settlementId}` | `OPERATOR` | Return settlement status, request references, fills, and any batch error. | - |
@@ -112,20 +112,26 @@ trigger early cancellation. Cancelling a settlement attempt does not itself
 release its requests' allocations.
 
 An independent worker exercises `VenueDelegation_CancelRequest` even when
-automatic settlement is disabled. The operator uses `dvv`'s existing delegation
-to cancel the request's two swap or three liquidity allocations atomically. This
+automatic settlement is disabled. The operator uses `dvv`'s current delegation
+to cancel the request's remaining allocations atomically. The choice accepts one
+to three distinct IDs sharing the pool, settlement and authorizer, with `dvv` as
+sole executor. This
 returns reserved funds to the original authorizer and releases receipt
 permissions without another trader signature, waiting for expiry, or requiring
 current KYC and pool access. It does not change reserves or LP supply. Native
-cancellation metadata contains only `SCREENING_FAILED` or `SLIPPAGE_EXCEEDED`
-under `dex.reference.openzeppelin.com/cancel-reason`.
+cancellation metadata contains only `SCREENING_FAILED`, `SLIPPAGE_EXCEEDED` or `OPERATOR_CHANGED`
+under `dex.reference.openzeppelin.com/cancel-reason`. After an
+[operator change](flows/pool-swap.md#operator-succession), the successor cancels each
+remaining request of the previous operator with `OPERATOR_CHANGED`.
 
-`CANCELLED` requires complete matching native cancellation evidence for all of
-the request's allocations. An uncertain cancellation keeps its original command
+`CANCELLED` requires positive ledger evidence of release for every allocation.
+The backend combines prior native withdrawals with matching cancellations, and
+submits only allocations without confirmed release. Absence from the active
+contract set does not establish release. An uncertain cancellation keeps its original command
 ID and ledger offset while recovery finds the committed transaction or replays
 the stored command. A failed preparation or definitive rejection of the first
 cancellation submission clears the intent and returns the request to `BLOCKED`,
-or `EXPIRED` after its deadline, without returning funds. A replay rejection alone
+or `EXPIRED` after its deadline, without confirming a new release. A replay rejection alone
 does not establish that the original submission failed. An unresolved settlement
 must reconcile before its requests can be cancelled. After expiry, requests with
 reserved funds use the trader recovery endpoints, which still require current
@@ -208,5 +214,16 @@ Pass `nextCursor` as `cursor` for the next page.
 
 | Endpoint | Required role | Backend process | Ledger action |
 | --- | --- | --- | --- |
-| `GET /v1/admin/authority` | `venue_operator` | Return authorized on-ledger assignments and pending and completed changes by ID. | - |
-| `POST /v1/admin/role-changes` | `venue_operator` | Check admin scope, role, action, and parties -> submit change through participant -> update confirmed assignments. | Grant, revoke, or transfer roles under required authority. |
+| `GET /v1/governance` | `DVV` or `OPERATOR` | Return the active backend identity, configured successors, trader parties, and each pool's operator, proposal, pause and cleanup state. | Read the current configurations and proposals. |
+| `POST /v1/governance/propose` | `DVV` | Validate `successor` against configured parties, pause every pool and record the previous operator. Return 204. | Revoke current delegations and propose the successor for every pool in one transaction. |
+| `POST /v1/governance/decide` | `DVV` for `withdraw`; proposed `OPERATOR` for `accept` or `reject` | Check the caller's bound party and `action`. After acceptance, prepare the successor's faucet and factory and switch the backend identity. Return 204. | Decide all proposals atomically; acceptance replaces configurations and creates new delegations. |
+| `POST /v1/governance/access` | Active `OPERATOR` | Explicitly approve `trader` for `poolId` after offchain review. Return 204. | Issue the current operator's KYC attestation and pool access. |
+
+Roles alone do not select a signing identity. Each account is bound to a confirmed
+party, and each service identity remains fixed. New administration requests verify
+the operator named by the ledger; requests already admitted retain their original
+context. The backend retries local activation after a confirmed acceptance, including
+after restart. Pools stay paused until previous requests are released and the active
+operator resumes them. An earlier operator's KYC approval is not inherited.
+Pending onboardings finish or recover under the identity that originally reviewed
+them; they do not issue the successor's attestation automatically.

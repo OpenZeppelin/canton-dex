@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { MIN_OUT_KEY } from '../../../src/canton/allocations.js';
 import type { Token } from '../../../src/canton/contracts.js';
-import type { CreatedEvent } from '../../../src/canton/ledger.js';
+import type { CreatedEvent, Transaction } from '../../../src/canton/ledger.js';
 import { AllocationInterface, byPackageId } from '../../../src/canton/packages.js';
 import {
+  allocationRequestConfirmation,
   settlementId,
   validateAllocation,
   type SwapRequestValue,
@@ -77,7 +78,7 @@ function allocation(
     createArgument: {},
     createdEventBlob: '',
     interfaceViews: [{ interfaceId: byPackageId(AllocationInterface), statusCode: 0, value: view }],
-    signatories: [],
+    signatories: [view.allocation.admin, trader],
     observers: [],
     createdAt: CREATED,
   };
@@ -90,8 +91,28 @@ describe('swap request allocations', () => {
     for (const direction of ['BaseToQuote', 'QuoteToBase']) {
       for (const minimum of ['9', '0', '9.0000000000', '0.00000001']) {
         const swap = request(direction, minimum);
-        validateAllocation(allocation(swap, true, 'pool', '10', 'trader'), swap, ROUTE, true);
-        validateAllocation(allocation(swap, false, 'pool', minimum, 'trader'), swap, ROUTE, false);
+        const input = allocation(swap, true, 'pool', '10', 'trader');
+        const output = allocation(swap, false, 'pool', minimum, 'trader');
+        validateAllocation(input, swap, ROUTE, true);
+        validateAllocation(output, swap, ROUTE, false);
+        const tx: Transaction = {
+          updateId: 'request-update',
+          commandId: '',
+          offset: 1n,
+          synchronizerId: 'synchronizer',
+          recordTime: CREATED,
+          effectiveAt: CREATED,
+          events: [{ created: output }, { created: input }],
+        };
+        expect(allocationRequestConfirmation(tx, swap, ROUTE)?.allocationCids).toEqual(['input', 'output']);
+        expect(() => allocationRequestConfirmation({ ...tx, events: [{ created: input }] }, swap, ROUTE)).toThrow(
+          /incomplete/,
+        );
+        const spoof = { created: { ...output, contractId: 'spoof', signatories: ['stranger'] } };
+        expect(allocationRequestConfirmation({ ...tx, events: [spoof] }, swap, ROUTE)).toBeUndefined();
+        expect(
+          allocationRequestConfirmation({ ...tx, events: [spoof, ...tx.events] }, swap, ROUTE)?.allocationCids,
+        ).toEqual(['input', 'output']);
       }
     }
   });

@@ -44,6 +44,7 @@ import {
   PoolProposal,
   PoolState,
   VenueDelegation,
+  VenueDelegationProposal,
   type DamlName,
 } from './packages.js';
 import { poolTerms } from './pools.js';
@@ -157,9 +158,12 @@ export function acceptedPool(
   const configEvent = exact(events, PoolConfig);
   const stateEvent = exact(events, PoolState);
   for (const event of [poolEvent, configEvent, stateEvent]) {
-    if (!sameList(event.signatories, [settings.dvv]) || !event.observers.includes(operator)) {
+    if (!sameList(event.signatories, [settings.dvv])) {
       throw new Error('Pool authority differs');
     }
+  }
+  if (poolConfig(configEvent.createArgument).venueOperator !== operator || !configEvent.observers.includes(operator)) {
+    throw new Error('Pool operator differs from its approval');
   }
   const result = ledgerPool(poolEvent, configEvent, stateEvent, name);
   if (!sameProposalTerms(proposalOf(result.settings), settings)) throw new Error('Created pool settings differ');
@@ -209,7 +213,11 @@ async function ensureDelegation(
   );
   if (!poolEvent) throw new Error('Approved pool is not active');
   const value = pool(poolEvent.createArgument);
-  if (value.dvv !== dvv || value.venueOperator !== operator) {
+  const configs = (await ledger.activeContracts(dvv, PoolConfig))
+    .filter((event) => isExactly(event.templateId, PoolConfig))
+    .map((event) => poolConfig(event.createArgument))
+    .filter((config) => config.poolCid === poolId);
+  if (value.dvv !== dvv || configs.length !== 1 || configs[0]?.venueOperator !== operator) {
     throw new Error('Pool authority differs from its approval');
   }
   const delegations = (await ledger.activeContracts(dvv, VenueDelegation))
@@ -223,6 +231,12 @@ async function ensureDelegation(
     throw new Error('Approved pool has conflicting settlement delegations');
   }
   if (delegations.length === 0) {
+    const changingOperator = (await ledger.activeContracts(dvv, VenueDelegationProposal)).some(
+      (event) =>
+        isExactly(event.templateId, VenueDelegationProposal) &&
+        string(record(event.createArgument, 'VenueDelegationProposal').poolCid, 'poolCid') === poolId,
+    );
+    if (changingOperator) throw new Error('Pool operator succession is pending');
     await ledger.submit(
       `pool-delegation-${proposalId}`,
       dvv,
@@ -399,7 +413,7 @@ export class CantonPoolLedger implements PoolLedger {
     const operator = await this.operator();
     const offset = await this.ledger.ledgerEnd();
     const current = async (template: DamlName) =>
-      (await this.ledger.activeContracts(operator, template, offset)).filter((event) =>
+      (await this.ledger.activeContracts(dvv, template, offset)).filter((event) =>
         isExactly(event.templateId, template),
       );
     const configs = (await current(PoolConfig)).map((event) => ({
@@ -413,12 +427,13 @@ export class CantonPoolLedger implements PoolLedger {
     const result: LedgerPool[] = [];
     for (const event of await current(Pool)) {
       const value = pool(event.createArgument);
-      if (value.dvv !== dvv || value.venueOperator !== operator) continue;
+      if (value.dvv !== dvv) continue;
       const [config, ...otherConfigs] = configs.filter((candidate) => candidate.poolCid === event.contractId);
       const [state, ...otherStates] = states.filter((candidate) => candidate.poolCid === event.contractId);
       if (!config || !state || otherConfigs.length > 0 || otherStates.length > 0) {
         throw new Error('Pool does not have one current config and state');
       }
+      if (poolConfig(config.event.createArgument).venueOperator !== operator) continue;
       const name =
         names.get(event.contractId) ?? `${value.baseToken.instrument.id} / ${value.quoteToken.instrument.id}`;
       result.push(ledgerPool(event, config.event, state.event, name));

@@ -57,6 +57,7 @@ start
 :Exercise **PoolAccess_RequestSwap**\non **PoolAccess**;
 |DEX\nContracts · on-ledger|
 :Validate **KycAttestation**,\npool access and swap terms;
+:Derive swap route from **Pool**\nauthenticated by **PoolConfig**;
 |CIP-0112\nToken contracts · on-ledger|
 :Exercise **AllocationFactory_Allocate**\non **AllocationFactory**\n(trader input + receipt);
 :Create **TokenAllocation** contracts\nLock input / authorize receipt; <<created>>
@@ -79,23 +80,24 @@ endif
 
 |DEX backend\nApp · off-ledger|
 :Check access, KYC and signed **minOut**\nagainst the ordered batch;
-if (Confirmed unsettled before deadline\nScreening or slippage failed?) then (yes)
+if (Confirmed unsettled\nScreening or slippage failed before deadline\nor operator changed?) then (yes)
   group Early cancellation\nRejected request — separate transaction {
     :Store cancellation intent\nSet **CANCELLING**;
+    :Collect native release evidence\nSelect remaining allocations;
     |venueOperator\nParty|
-    :Exercise **VenueDelegation_CancelRequest**\non **VenueDelegation**\n(using dvv's existing grant);
+    :Exercise **VenueDelegation_CancelRequest**\non **VenueDelegation**\n(using dvv's current grant);
     |DEX\nContracts · on-ledger|
-    :Validate both allocation IDs\nSame pool, settlement and authorizer\n(no access or KYC recheck);
+    :Validate remaining allocation IDs\nSame pool, settlement, authorizer\nand sole executor dvv;
     |CIP-0112\nToken contracts · on-ledger|
-    :Exercise **Allocation_Cancel** atomically\non both **Allocation** contracts\n(dvv);
+    :Exercise **Allocation_Cancel** atomically\non remaining **Allocation** contracts\n(dvv);
     :Return input to original owner\nClose receipt authorization\nRecord coarse cancellation reason;
     |DEX backend\nApp · off-ledger|
-    if (Both native cancellations confirmed?) then (yes)
+    if (Release of both allocations confirmed?) then (yes)
       :Set **CANCELLED**;
       stop
     else (not confirmed)
       if (First submission definitely rejected\nor command not prepared?) then (yes)
-        :Clear cancellation intent\nSet **BLOCKED** or **EXPIRED**\n(no funds returned);
+        :Clear cancellation intent\nSet **BLOCKED** or **EXPIRED**\n(no new release confirmed);
         stop
       else (unknown)
         :Keep **CANCELLING**\nRecover the same stored command ID;
@@ -110,7 +112,7 @@ endif
 :Exercise **VenueDelegation_SettleBatch**\non **VenueDelegation**;
 |DEX\nContracts · on-ledger|
 :Exercise **Pool_Swap**\non **Pool**\n(venueOperator);
-:Validate active DVV-signed delegation\nfor this pool and operator;
+:Validate operator in **PoolConfig**\nand its active DVV-signed delegation;
 :Recheck **PoolAccess**\nand **KycAttestation**;
 while (Next swap in batch?) is (yes)
   :Price against current reserves\nCheck **minOut** and deadline;

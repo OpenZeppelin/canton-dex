@@ -6,7 +6,7 @@ function base64(value: string): string {
   return Buffer.from(value, 'base64').toString('base64');
 }
 
-/** The test-token and fixture-pool rows; every insert keeps an existing row. */
+/** The test-token and fixture-pool rows; bootstrap preserves pools and updates the current faucet. */
 export class SqlFixtureStore implements FixtureStore {
   constructor(private readonly db: Db) {}
 
@@ -37,7 +37,7 @@ export class SqlFixtureStore implements FixtureStore {
         synchronizer_id: configuration.synchronizerId,
         rules_created_event_blob: base64(configuration.rulesBlob),
       })
-      .onConflict((conflict) => conflict.column('id').doNothing())
+      .onConflict((conflict) => conflict.column('id').doUpdateSet({ faucet_factory_id: configuration.faucetFactoryId }))
       .execute();
   }
 

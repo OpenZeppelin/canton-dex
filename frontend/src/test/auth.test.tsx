@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
@@ -8,7 +8,8 @@ import { createKeycloakAuth } from '../auth/keycloak';
 import type { AuthAdapter, AuthState } from '../auth/types';
 import type { DexClient } from '../lib/api/port';
 import type { CantonWallet } from '../wallet/types';
-import { testClient } from './clients';
+import { operatedBy, testClient } from './clients';
+import { pick } from './listbox';
 import { testWallet } from './wallets';
 import type { Profile } from '../lib/api/types';
 
@@ -178,22 +179,51 @@ describe('real sign-in', () => {
     expect(sections).toEqual(['Dashboard', 'Swap', 'Liquidity', 'Onboarding', 'Faucet']);
   });
 
-  it('shows an operator the sections the venue serves, and no trader screen', async () => {
+  it('shows an operator and the DVV the sections the venue serves, and no trader screen', async () => {
+    const sectionsOf = async () => {
+      const nav = await screen.findByRole('navigation', { name: 'Sections' });
+      return Array.from(nav.querySelectorAll('button')).map((button) => button.textContent);
+    };
     renderWithAuth(
       stubAuth(authenticated('david')),
       stubClient({
-        me: () => Promise.resolve({ ...DAVID, role: 'OPERATOR' }),
+        me: () => Promise.resolve({ ...DAVID, role: 'OPERATOR', partyId: 'operator-a::1220a' }),
         admin: {
           listOnboardings: () => Promise.resolve([]),
           listPoolProposals: () => Promise.resolve([]),
           listPools: () => Promise.resolve([]),
         },
+        governance: { status: operatedBy('operator-a::1220a') },
       }),
     );
+    expect(await sectionsOf()).toEqual(['Onboarding requests', 'Pools', 'Settlement', 'Operator changes']);
+    cleanup();
 
-    const nav = await screen.findByRole('navigation', { name: 'Sections' });
-    const sections = Array.from(nav.querySelectorAll('button')).map((button) => button.textContent);
-    expect(sections).toEqual(['Onboarding requests', 'Pools', 'Settlement']);
+    // The DVV offers the operation of every pool at once, and holds no operator screen.
+    const propose = vi.fn(() => Promise.resolve());
+    const user = renderWithAuth(
+      stubAuth(authenticated('dvv')),
+      stubClient({
+        me: () => Promise.resolve({ ...DAVID, displayName: 'Venue authority', role: 'DVV', partyId: 'dvv::1220' }),
+        governance: {
+          status: () =>
+            Promise.resolve({
+              activeOperator: 'operator-a::1220a',
+              candidates: [
+                { partyId: 'operator-a::1220a', displayName: 'Operator A' },
+                { partyId: 'operator-b::1220b', displayName: 'Operator B' },
+              ],
+              traders: [],
+              pools: [],
+            }),
+          propose,
+        },
+      }),
+    );
+    expect(await sectionsOf()).toEqual(['Governance']);
+    await pick(user, 'Successor', 'Operator B');
+    await user.click(screen.getByRole('button', { name: 'Propose for every pool' }));
+    await waitFor(() => expect(propose).toHaveBeenCalledWith('operator-b::1220b'));
   });
 
   it('reports a profile the client cannot load, instead of waiting forever', async () => {

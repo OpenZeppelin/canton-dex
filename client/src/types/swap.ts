@@ -18,7 +18,7 @@ export type SwapDirection = 'BaseToQuote' | 'QuoteToBase';
  * - `WITHDRAWING`, `WITHDRAWAL_UNRESOLVED`, `WITHDRAWN`: the reclaim's three steps.
  *   Only `WITHDRAWN` means the allocations are released.
  * - `FAILED`: the ledger refused the request, and `errorCode` says why.
- * - `CANCELLING`: the venue rejected it and is confirming allocation release.
+ * - `CANCELLING`: the venue rejected it, or its pool operator changed, and is confirming allocation release.
  * - `CANCELLED`: all allocations were released; `errorCode` is the coarse venue reason.
  */
 export type SwapStatus =

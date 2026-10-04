@@ -10,7 +10,7 @@ export type LiquidityAction = 'SUBMIT' | 'RECOVER';
 /**
  * `EXPIRED` means the deadline passed and nothing is recovered yet.
  * `CANCELLING` awaits the venue release; `CANCELLED` confirms all allocations
- * were released, with the coarse rejection reason in `errorCode`.
+ * were released, with the coarse venue reason in `errorCode`.
  * `RECOVERED` confirms trader recovery. `FAILED` requests created none.
  */
 export type LiquidityStatus =

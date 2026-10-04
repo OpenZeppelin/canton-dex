@@ -72,7 +72,7 @@ template PoolFactory
           Some ratio -> pure ratio
           None -> abort "accepted proposal requires an initial ratio"
         poolCid <- create Pool with
-          dvv; venueOperator
+          dvv
           baseToken = settings.baseToken; quoteToken = settings.quoteToken; lpToken
           baseAccount = Account with owner = Some dvv; provider = None; id = "base:" <> settings.poolId
           quoteAccount = Account with owner = Some dvv; provider = None; id = "quote:" <> settings.poolId
@@ -85,7 +85,6 @@ template PoolFactory
         stateCid <- create PoolState with
           poolCid
           dvv
-          venueOperator
           baseReserve = 0.0
           quoteReserve = 0.0
           lpTokenSupply = 0.0

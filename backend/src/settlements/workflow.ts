@@ -234,6 +234,14 @@ export class SettlementWorkflow {
         }
       }
     }
+    for (const change of await this.store.operatorChanges()) {
+      try {
+        if (!(await this.ledger.operatorChangeReady(change.poolId, change.previousOperator))) continue;
+        await this.store.cancelForOperatorChange(change.poolId, change.previousOperator, this.clock());
+      } catch (error) {
+        this.log.warn({ err: error, pool: change.poolId }, 'Operator change reconciliation failed');
+      }
+    }
   }
 
   async automatic(): Promise<void> {
@@ -288,7 +296,6 @@ export class SettlementWorkflow {
               error.message,
               snapshot.version,
               this.clock(),
-              snapshot,
             );
             return;
           }
@@ -301,7 +308,6 @@ export class SettlementWorkflow {
             error.message,
             snapshot.version,
             this.clock(),
-            snapshot,
           );
           if (!kept) return;
         }
@@ -327,10 +333,9 @@ export class SettlementWorkflow {
         await this.store.excludeSubmission(id, error.code, error.message, this.clock());
       } else if (error instanceof SettlementRejected) {
         let blocked: RequestBlocked | undefined;
-        let snapshot: Snapshot | undefined;
         if (error.code === 'LEDGER_REJECTED') {
           try {
-            snapshot = await this.ledger.snapshot(pending.settlement.poolId);
+            const snapshot = await this.ledger.snapshot(pending.settlement.poolId);
             await this.ledger.preflight(snapshot, pending.requests);
           } catch (cause) {
             if (
@@ -347,7 +352,6 @@ export class SettlementWorkflow {
           blocked?.message ?? error.message,
           this.clock(),
           blocked?.request,
-          snapshot,
         );
       } else {
         await this.store.unresolved(id, this.clock());

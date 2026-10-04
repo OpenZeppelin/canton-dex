@@ -36,34 +36,37 @@ Fixes the base, quote and LP instruments, their precision and CIP-0112 factories
 `baseAccount` and `quoteAccount` have `dvv` as owner and no provider. Base and quote retain their token issuers as admins; the LP instrument has `dvv` as admin and 10 decimals.
 
 - **Signatory:** `dvv`.
-- **Observer:** `venueOperator`.
-- **Lifecycle:** Remains active across settlements and configuration changes.
+- **Observers:** none.
+- **Lifecycle:** Remains active across settlements, configuration changes and [operator changes](pool-swap.md#operator-succession).
 
 | Choice | Controller | Action |
 | --- | --- | --- |
-| **`Pool_Swap`** (nonconsuming) | `venueOperator`. | Settles a [swap batch](pool-swap.md) and replaces `PoolState`. |
-| **`Pool_AddLiquidity`** (nonconsuming) | `venueOperator`. | Settles [deposits](pool-provide-liquidity.md), mints LP tokens and replaces `PoolState`. |
-| **`Pool_WithdrawLiquidity`** (nonconsuming) | `venueOperator`. | Settles [LP redemption](pool-withdraw-liquidity.md), burns LP tokens and replaces `PoolState`. |
+| **`Pool_Swap`** (nonconsuming) | `venueOperator` argument. | Settles a [swap batch](pool-swap.md) and replaces `PoolState`. |
+| **`Pool_AddLiquidity`** (nonconsuming) | `venueOperator` argument. | Settles [deposits](pool-provide-liquidity.md), mints LP tokens and replaces `PoolState`. |
+| **`Pool_WithdrawLiquidity`** (nonconsuming) | `venueOperator` argument. | Settles [LP redemption](pool-withdraw-liquidity.md), burns LP tokens and replaces `PoolState`. |
 
-Each settlement choice requires an active delegation signed by `dvv` for this pool and operator, plus current access and KYC for every trader. `VenueDelegation` forwards that evidence; direct operator calls undergo the same checks. Revoking the delegation prevents its use on either path. `dvv` alone cannot exercise these choices.
+Each settlement choice requires that `PoolConfig` names the controlling operator and that an active delegation signed by `dvv` grants it this pool. It also requires current access and KYC from that operator for every trader. `VenueDelegation` forwards that evidence; direct operator calls undergo the same checks. Revoking the delegation prevents its use on either path. `dvv` alone cannot exercise these choices.
 
 `dvv` remains the pool signatory and sole allocation executor, so its authorization covers the native token effects within each choice. This restriction applies to the pool choices; it does not change `dvv`'s permissions on the token registries.
 
 ### `template PoolConfig`
 
-Stores the swap fee and initial ratio.
+Stores the current operator, the swap fee and the initial ratio.
 
 - **Signatory:** `dvv`.
-- **Observer:** `venueOperator`.
+- **Observer:** `venueOperator`, the current operator.
 
 | Choice | Controller | Action |
 | --- | --- | --- |
-| **`PoolConfig_Update`** | `dvv`. | Replaces the configuration with a new fee, preserving the initial ratio. |
+| **`PoolConfig_GetPool`** (nonconsuming) | `venueOperator`. | Returns the pool to `PoolAccess` choices, so only access from the current operator can read it. |
+| **`PoolConfig_Update`** | `dvv`. | Replaces the configuration with a new fee, preserving the operator and initial ratio. |
+
+[`VenueDelegationProposal_Accept`](pool-swap.md#operator-succession) replaces the configuration with a new operator, preserving the fee and initial ratio.
 
 ### `template PoolState`
 
 Tracks reserves, their backing holding IDs and total LP supply. All amounts start at zero, with no holdings. The first [settled deposit](pool-provide-liquidity.md) creates the reserve holdings.
 
 - **Signatory:** `dvv`.
-- **Observer:** `venueOperator`.
+- **Observers:** none.
 - **Lifecycle:** Replaced once per swap batch or liquidity settlement.

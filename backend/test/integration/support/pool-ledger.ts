@@ -27,12 +27,12 @@ const current = (event: CreatedEvent) => packageOf(event.templateId) === DEX_PAC
 /** The operator's catalog of current-package pools of this DVV, with one config and state each. */
 export async function poolCatalog(ledger: Ledger, dvv: string): Promise<PoolDetail[]> {
   const operator = await ledger.primaryParty();
-  const configs = (await ledger.activeContracts(operator, PoolConfig)).filter(current);
-  const states = (await ledger.activeContracts(operator, PoolState)).filter(current);
+  const configs = (await ledger.activeContracts(dvv, PoolConfig)).filter(current);
+  const states = (await ledger.activeContracts(dvv, PoolState)).filter(current);
   const details: PoolDetail[] = [];
-  for (const event of (await ledger.activeContracts(operator, Pool)).filter(current)) {
+  for (const event of (await ledger.activeContracts(dvv, Pool)).filter(current)) {
     const value = pool(event.createArgument);
-    if (value.dvv !== dvv || value.venueOperator !== operator) continue;
+    if (value.dvv !== dvv) continue;
     const config = configs.filter((candidate) => poolConfig(candidate.createArgument).poolCid === event.contractId);
     const state = states.filter((candidate) => poolState(candidate.createArgument).poolCid === event.contractId);
     const [configEvent] = config;
@@ -40,6 +40,7 @@ export async function poolCatalog(ledger: Ledger, dvv: string): Promise<PoolDeta
     if (config.length !== 1 || state.length !== 1 || !configEvent || !stateEvent) {
       throw new Error('Pool does not have one current config and state');
     }
+    if (poolConfig(configEvent.createArgument).venueOperator !== operator) continue;
     details.push({
       poolId: event.contractId,
       packageId: packageOf(event.templateId),
@@ -73,7 +74,12 @@ function total(
 /** The pool state's reserves equal the DVV's unlocked holdings in the pool accounts. */
 export async function backing(ledger: Ledger, poolId: string): Promise<void> {
   const offset = await ledger.ledgerEnd();
-  const poolEvent = (await ledger.activeContracts(await ledger.primaryParty(), Pool, offset)).find(
+  const configEvent = (await ledger.activeContracts(await ledger.primaryParty(), PoolConfig, offset)).find(
+    (event) => current(event) && poolConfig(event.createArgument).poolCid === poolId,
+  );
+  if (!configEvent) throw new Error(`Pool ${poolId} has no current configuration`);
+  const dvv = poolConfig(configEvent.createArgument).dvv;
+  const poolEvent = (await ledger.activeContracts(dvv, Pool, offset)).find(
     (event) => current(event) && event.contractId === poolId,
   );
   if (!poolEvent) throw new Error(`Pool ${poolId} is not active`);

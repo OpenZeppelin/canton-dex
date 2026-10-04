@@ -53,7 +53,7 @@ traderInputLimitUsesDistinctRealHoldings = script do
         requestId = "seventeen-inputs"; direction = BaseToQuote; amountIn = 17.0; minOut = 0.0
         settlementDeadline = addRelTime requestedAt (minutes 10)
       preparation = PoolAccess_RequestSwap with
-        route = f.route; terms; requestedAt; inputHoldingCids = inputs
+        configCid = f.pool.configCid; terms; requestedAt; inputHoldingCids = inputs
         inputAllocationArgs = emptyArgs; outputAllocationArgs = emptyArgs
   disclosures <- rulesDisclosures f
   -- Reject all seventeen inputs without locking any funds.

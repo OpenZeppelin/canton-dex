@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { sql } from 'kysely';
 import { afterEach, describe, expect, it } from 'vitest';
-import { fixtureClientSecret } from '../../src/bootstrap/keycloak.js';
+import { fixtureClientSecret } from '../../src/platform/config.js';
 import { ServiceCredentials } from '../../src/canton/credentials.js';
 import { created, createdEvents, exercise, Ledger, type DisclosedContract } from '../../src/canton/ledger.js';
 import { Pool, PoolFactory, PoolProposal } from '../../src/canton/packages.js';
@@ -175,8 +175,10 @@ describe.runIf(scenario('pools'))('pool creation', () => {
       expect(
         (await operator.activeContracts(operatorParty, PoolProposal)).map((event) => event.contractId),
       ).not.toContain(cid);
-      expect((await operator.activeContracts(operatorParty, Pool)).map((event) => event.contractId)).toContain(poolId);
-      const tx = (await operator.transactions(0n, operatorParty)).find(
+      expect((await operator.activeContracts(text(options, 'dvv'), Pool)).map((event) => event.contractId)).toContain(
+        poolId,
+      );
+      const tx = (await operator.transactions(0n, operatorParty, [text(options, 'dvv')])).find(
         (candidate) => candidate.updateId === text(result, 'updateId'),
       );
       if (!tx) throw new Error('The acceptance transaction is not in the operator history');

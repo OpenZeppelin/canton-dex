@@ -6,7 +6,14 @@ import { numericUnits } from '../platform/decimal.js';
 import { CANCELLATION_REASONS, type CancellationReason } from '../settlements/model.js';
 import { account, int64, numeric, type DamlAccount } from './contracts.js';
 import { array, boolean, optionalString, record, string, strings, type JsonRecord } from './decode.js';
-import { exercisedEvents, interfaceView, type CreatedEvent, type ExercisedEvent, type Transaction } from './ledger.js';
+import {
+  createdEvents,
+  exercisedEvents,
+  interfaceView,
+  type CreatedEvent,
+  type ExercisedEvent,
+  type Transaction,
+} from './ledger.js';
 import { AllocationInterface, byPackageId } from './packages.js';
 
 const METADATA_PREFIX = 'dex.reference.openzeppelin.com/';
@@ -99,6 +106,29 @@ export function allocationView(event: CreatedEvent): AllocationView {
   };
 }
 
+/** Native request evidence remains visible to DVV after replacing the operator. */
+export function createdRequestAllocations(
+  tx: Transaction,
+  poolCid: string,
+  settlementId: string,
+  trader: string,
+  issuers: readonly string[],
+): CreatedEvent[] {
+  return createdEvents(tx).filter((event) => {
+    if (!issuers.some((issuer) => event.signatories.includes(issuer))) return false;
+    if (!event.interfaceViews.some((view) => view.interfaceId === byPackageId(AllocationInterface))) return false;
+    const view = allocationView(event);
+    // Without the access choice, an expected token issuer must authenticate the view.
+    return (
+      issuers.includes(view.allocation.admin) &&
+      event.signatories.includes(view.allocation.admin) &&
+      view.settlementCid === poolCid &&
+      view.settlementId === settlementId &&
+      view.allocation.authorizer.owner === trader
+    );
+  });
+}
+
 export function sameMetadata(actual: Metadata, expected: Metadata): boolean {
   const keys = Object.keys(actual);
   return keys.length === Object.keys(expected).length && keys.every((key) => actual[key] === expected[key]);
@@ -151,21 +181,25 @@ export function cancelled(event: ExercisedEvent, executors: readonly string[]): 
   return CANCELLATION_REASONS.find((reason) => reason === meta[CANCEL_REASON_KEY]);
 }
 
-/** Complete native release of one request in one transaction; never infer it from ACS absence. */
-export function cancelledAllocations(
-  tx: Transaction,
+/** Positive release evidence across transactions; missing contracts never prove release. */
+export function allocationReleases(
+  history: readonly Transaction[],
   ids: readonly string[],
+  trader: string,
   executors: readonly string[],
-): CancellationReason | undefined {
-  if ((ids.length !== 2 && ids.length !== 3) || new Set(ids).size !== ids.length) return undefined;
-  const events = exercisedEvents(tx);
-  const reasons = ids.map((id) => {
-    const matches = events
-      .filter((event) => event.contractId === id)
-      .map((event) => cancelled(event, executors))
-      .filter((reason) => reason !== undefined);
-    return matches.length === 1 ? matches[0] : undefined;
-  });
-  const [reason] = reasons;
-  return reason !== undefined && reasons.every((value) => value === reason) ? reason : undefined;
+) {
+  const remaining = new Set(ids);
+  let transaction: Transaction | undefined;
+  let cancellationReason: CancellationReason | undefined;
+  for (const tx of history) {
+    for (const event of exercisedEvents(tx)) {
+      if (!remaining.has(event.contractId)) continue;
+      const reason = cancelled(event, executors);
+      if (reason === undefined && !(event.actingParties.includes(trader) && withdrawn(event))) continue;
+      remaining.delete(event.contractId);
+      transaction = tx;
+      cancellationReason = reason ?? cancellationReason;
+    }
+  }
+  return { remaining: [...remaining], transaction, cancellationReason };
 }

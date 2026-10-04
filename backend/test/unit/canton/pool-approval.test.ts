@@ -104,7 +104,6 @@ function events(): LedgerEvent[] {
       Pool,
       {
         dvv: 'dvv',
-        venueOperator: 'operator',
         baseToken: token('base-admin', 'BASE'),
         quoteToken: token('quote-admin', 'QUOTE'),
         lpToken: token('dvv', `lp:${PROPOSAL_ID}`),
@@ -112,7 +111,7 @@ function events(): LedgerEvent[] {
         quoteAccount: { owner: 'dvv', provider: null, id: `quote:${PROPOSAL_ID}` },
       },
       ['dvv'],
-      ['operator'],
+      [],
     ),
     created(
       'config',
@@ -127,7 +126,6 @@ function events(): LedgerEvent[] {
       {
         poolCid: 'pool',
         dvv: 'dvv',
-        venueOperator: 'operator',
         baseReserve: '0.0000000000',
         quoteReserve: '0.0000000000',
         lpTokenSupply: '0.0000000000',
@@ -135,7 +133,7 @@ function events(): LedgerEvent[] {
         quoteHoldingCids: [],
       },
       ['dvv'],
-      ['operator'],
+      [],
     ),
     exercised('factory', PoolFactory, 'PoolFactory_CreatePool', false, ['dvv', 'operator'], {
       proposalCid: 'approval',

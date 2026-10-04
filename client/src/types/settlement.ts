@@ -255,7 +255,7 @@ export type PoolHealth = 'READY' | 'EMPTY' | 'BACKING_MISMATCH' | 'DELEGATION_MI
  */
 export interface PoolSnapshot extends PoolPause {
   poolId: string;
-  /** The observed lineage: the state and config contracts, as `state:config`. */
+  /** The observed lineage: the state, config and delegation contracts, as `state:config:delegation`. */
   version: string;
   reserves: PoolReserves;
   lpTokenSupply: string;

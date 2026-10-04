@@ -3,7 +3,7 @@
  *
  * @remarks
  * me, pools and activity expose profile, catalogue and caller-history reads.
- * Onboarding, swaps, lp, tokens and admin are separate facets of the same client.
+ * Onboarding, swaps, lp, tokens, admin and governance are separate facets of the same client.
  *
  * @packageDocumentation
  */
@@ -11,6 +11,7 @@ import { listActivity } from './activity.js';
 import { createSend } from './core/http.js';
 import { getProfile } from './me.js';
 import { createAdminApi, type AdminApi } from './modules/admin/index.js';
+import { createGovernanceApi, type GovernanceApi } from './modules/governance/index.js';
 import { createLpApi, type LpApi } from './modules/lp/index.js';
 import { createOnboardingApi, type OnboardingApi } from './modules/onboarding/index.js';
 import { createPoolsApi, type PoolsApi } from './modules/pools/index.js';
@@ -38,6 +39,7 @@ export interface DexClient {
   readonly lp: LpApi;
   readonly tokens: TokensApi;
   readonly admin: AdminApi;
+  readonly governance: GovernanceApi;
 }
 
 /**
@@ -58,5 +60,6 @@ export function createDexClient(config: DexClientConfig): DexClient {
     lp: createLpApi(send),
     tokens: createTokensApi(send),
     admin: createAdminApi(send),
+    governance: createGovernanceApi(send),
   };
 }

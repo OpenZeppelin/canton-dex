@@ -13,12 +13,20 @@ export interface ServiceIdentity {
   readonly clientSecret: string;
 }
 
+/** The local service-client secret shared by bootstrap and runtime fixture identities. */
+export function fixtureClientSecret(name: string): string {
+  return `local-fixture-${name}`;
+}
+
 export interface Config {
   readonly database: DatabaseConfig;
   readonly ledgerApiUrl: URL;
   readonly ledgerTokenUrl: URL;
   /** The operator identity; its primary party is the venue operator. */
   readonly operator: ServiceIdentity;
+  readonly dvvClientSecret: string;
+  readonly successorClientSecret: string;
+  readonly tokenIssuerClientSecret: string;
   readonly issuer: string;
   readonly jwkSetUri: URL;
   /** The Canton identity provider of self-registered traders. */
@@ -35,6 +43,8 @@ export interface BootstrapConfig extends Config {
   readonly keycloakPassword: string;
   /** The browser operator's password in the user realm, to read its own ledger rights. */
   readonly operatorPassword: string;
+  readonly dvvPassword: string;
+  readonly successorPassword: string;
   /** The participant administrator used for DARs, parties, users and identity providers. */
   readonly administrator: ServiceIdentity;
   readonly darDirectory: string;
@@ -102,6 +112,9 @@ export function loadConfig(env: Environment): Config {
   return {
     ...loadDecisionConfig(env),
     operator: identity(env, 'DEX_CANTON'),
+    dvvClientSecret: env.DEX_DVV_CLIENT_SECRET ?? fixtureClientSecret('dvv'),
+    successorClientSecret: env.DEX_SUCCESSOR_CLIENT_SECRET ?? fixtureClientSecret('successor'),
+    tokenIssuerClientSecret: env.DEX_TOKEN_ISSUER_CLIENT_SECRET ?? fixtureClientSecret('test-token-issuer-cip112'),
     issuer: required(env, 'DEX_IAM_ISSUER'),
     jwkSetUri: url(env, 'DEX_IAM_JWK_SET_URI'),
     identityProviderId: required(env, 'DEX_REGISTRATION_IDENTITY_PROVIDER_ID'),
@@ -117,6 +130,8 @@ export function loadBootstrapConfig(env: Environment): BootstrapConfig {
     keycloakUsername: required(env, 'DEX_BOOTSTRAP_KEYCLOAK_USERNAME'),
     keycloakPassword: required(env, 'DEX_BOOTSTRAP_KEYCLOAK_PASSWORD'),
     operatorPassword: required(env, 'DEX_BOOTSTRAP_OPERATOR_PASSWORD'),
+    dvvPassword: env.DEX_BOOTSTRAP_DVV_PASSWORD ?? 'dvv',
+    successorPassword: env.DEX_BOOTSTRAP_SUCCESSOR_PASSWORD ?? 'successor',
     administrator: identity(env, 'DEX_BOOTSTRAP_LEDGER'),
     darDirectory: required(env, 'DEX_DAR_DIRECTORY'),
   };

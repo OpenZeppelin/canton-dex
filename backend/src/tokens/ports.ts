@@ -4,7 +4,7 @@ import type { Balances, Claim, Confirmation, Prepared, Registry, Signer, TestTok
 /** Definite proof that a test-token command has no effect. */
 export class TokenRejected extends Error {}
 
-/** The durable grant command could not be built, so no attempt was or will be sent. */
+/** Ledger evidence or a durable preparation failure proves the grant command cannot commit. */
 export class GrantNotSubmitted extends Error {}
 
 /** The operator's grant command and the trader's signed claim. */
@@ -38,7 +38,7 @@ export interface TokenProgress {
   complete(accountId: string, preparationId: string, confirmation: Confirmation): Promise<void>;
   rejected(accountId: string, preparationId: string): Promise<void>;
   rejectedGrant(accountId: string, commandId: string): Promise<void>;
-  /** Like `rejectedGrant`, and also for a grant under recovery, because none was ever sent. */
+  /** Reset an uncertain grant only after proof that its command cannot commit. */
   excludeGrant(accountId: string, commandId: string): Promise<void>;
   unresolved(accountId: string, preparationId: string): Promise<void>;
 }

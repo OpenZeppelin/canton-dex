@@ -10,54 +10,66 @@ import type { LiquidityWorkflow } from './workflow.js';
 type ById = FastifyRequest<{ Params: { requestId: string } }>;
 
 /** The submit, status and recovery routes of one request kind. */
-function registerRequestRoutes(app: FastifyInstance, workflow: LiquidityWorkflow, kind: Kind, root: string): void {
+function registerRequestRoutes(
+  app: FastifyInstance,
+  workflow: (request: FastifyRequest) => LiquidityWorkflow,
+  kind: Kind,
+  root: string,
+): void {
   app.post(`${root}/submit`, async (request, reply) => {
     const caller = requireCaller(request);
     const input = submission(readJsonObject(request));
-    return sendJson(reply, 202, await workflow.submit(kind, caller.account, caller.accessToken, input));
+    return sendJson(reply, 202, await workflow(request).submit(kind, caller.account, caller.accessToken, input));
   });
 
   app.get(`${root}/:requestId`, async (request: ById, reply) =>
-    sendJson(reply, 200, await workflow.get(pathUuid(request.params.requestId), kind, requireCaller(request).account)),
+    sendJson(
+      reply,
+      200,
+      await workflow(request).get(pathUuid(request.params.requestId), kind, requireCaller(request).account),
+    ),
   );
 
   app.post(`${root}/:requestId/cancel/prepare`, async (request: ById, reply) => {
     const id = pathUuid(request.params.requestId);
     const caller = requireCaller(request);
-    return sendJson(reply, 200, await workflow.prepareRecovery(id, kind, caller.account, caller.accessToken));
+    return sendJson(reply, 200, await workflow(request).prepareRecovery(id, kind, caller.account, caller.accessToken));
   });
 
   app.post(`${root}/:requestId/cancel/submit`, async (request: ById, reply) => {
     const id = pathUuid(request.params.requestId);
     const caller = requireCaller(request);
     const input = submission(readJsonObject(request));
-    return sendJson(reply, 202, await workflow.recover(id, kind, caller.account, caller.accessToken, input));
+    return sendJson(reply, 202, await workflow(request).recover(id, kind, caller.account, caller.accessToken, input));
   });
 }
 
-export function registerLiquidityRoutes(app: FastifyInstance, workflow: LiquidityWorkflow): void {
+export function registerLiquidityRoutes(
+  app: FastifyInstance,
+  workflow: (request: FastifyRequest) => LiquidityWorkflow,
+): void {
   app.post('/v1/lp/deposit/quote', async (request, reply) => {
     const caller = requireCaller(request);
     const input = depositQuoteInput(readJsonObject(request));
-    return sendJson(reply, 200, await workflow.quoteDeposit(caller.account, caller.accessToken, input));
+    return sendJson(reply, 200, await workflow(request).quoteDeposit(caller.account, caller.accessToken, input));
   });
 
   app.post('/v1/lp/deposit/prepare', async (request, reply) => {
     const caller = requireCaller(request);
     const input = prepareDepositInput(readJsonObject(request));
-    return sendJson(reply, 200, await workflow.prepareDeposit(caller.account, caller.accessToken, input));
+    return sendJson(reply, 200, await workflow(request).prepareDeposit(caller.account, caller.accessToken, input));
   });
 
   app.post('/v1/lp/withdraw/quote', async (request, reply) => {
     const caller = requireCaller(request);
     const input = withdrawalQuoteInput(readJsonObject(request));
-    return sendJson(reply, 200, await workflow.quoteWithdrawal(caller.account, caller.accessToken, input));
+    return sendJson(reply, 200, await workflow(request).quoteWithdrawal(caller.account, caller.accessToken, input));
   });
 
   app.post('/v1/lp/withdraw/prepare', async (request, reply) => {
     const caller = requireCaller(request);
     const input = prepareWithdrawalInput(readJsonObject(request));
-    return sendJson(reply, 200, await workflow.prepareWithdrawal(caller.account, caller.accessToken, input));
+    return sendJson(reply, 200, await workflow(request).prepareWithdrawal(caller.account, caller.accessToken, input));
   });
 
   registerRequestRoutes(app, workflow, 'DEPOSIT', '/v1/lp/deposit');
@@ -65,6 +77,6 @@ export function registerLiquidityRoutes(app: FastifyInstance, workflow: Liquidit
 
   app.get('/v1/lp/positions', async (request, reply) => {
     const caller = requireCaller(request);
-    return sendJson(reply, 200, await workflow.positions(caller.account, caller.accessToken));
+    return sendJson(reply, 200, await workflow(request).positions(caller.account, caller.accessToken));
   });
 }
