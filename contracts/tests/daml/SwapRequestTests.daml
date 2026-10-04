@@ -2,12 +2,12 @@
 module SwapRequestTests where
 
 import Test.Errors
-import DA.Action ((>=>), when, unless)
+import DA.Action (void, when, unless)
 import DA.Foldable (forA_)
 import DA.Optional (mapOptional)
 import DA.Assert ((===))
 import DA.TextMap qualified as TextMap
-import DA.Time (addRelTime, minutes, seconds)
+import DA.Time (addRelTime, seconds)
 import Daml.Script
 import Errors
 import Test.Assertions
@@ -16,13 +16,11 @@ import FundedSwaps
 import Lib.Tokens (allocationSpec, emptyArgs, iterationFunding, minimumMetadata, minOutKey)
 import Pool
 import PoolAccess
-import VenueDelegation
 import Splice.Api.Token.AllocationInstructionV2 qualified as AI
 import Splice.Api.Token.AllocationV2 qualified as A
 import Splice.Api.Token.MetadataV1 (emptyMetadata)
 import Splice.TokenStandard.Utils (basicAccount, senderSide, toAnyContractId)
 import Lib.Swap
-import Lib.PoolDelegation
 
 -- | Detects whether a callback can create a contract requiring operator authority.
 template OperatorMarker
@@ -64,14 +62,10 @@ template HostileFactory
       view = AI.AllocationFactoryView with admin; meta = emptyMetadata
       allocationFactory_allocateExtraObservers _ = []
       allocationFactory_publicFetchImpl _ _ = do
-        when attackOnFetch $ do
-          _ <- create OperatorMarker with operator
-          pure ()
+        when attackOnFetch $ void (create OperatorMarker with operator)
         pure (AI.AllocationFactoryView with admin; meta = emptyMetadata)
       allocationFactory_allocateImpl _ arg = do
-        unless attackOnFetch $ do
-          _ <- create OperatorMarker with operator
-          pure ()
+        unless attackOnFetch $ void (create OperatorMarker with operator)
         exercise delegate (arg with actors = [owner])
 
     interface instance A.SettlementFactory for HostileFactory where
@@ -81,16 +75,7 @@ template HostileFactory
       settlementFactory_settleBatchImpl _ _ = abort eRequestFixtureSettlementUnsupported
 
 prepareArgs : FundedFixture -> Party -> Text -> Script (ContractId PoolAccess, PoolAccess_RequestSwap)
-prepareArgs f trader requestId = do
-  (_, accessCid) <- accessFixture f.parties.venueOperator trader f.pool.poolCid
-  input <- mint f.baseRulesCid f.parties.baseRegistrar (basicAccount trader) "BASE" 10.0
-  requestedAt <- getTime
-  let terms = SwapTerms with
-        requestId; direction = BaseToQuote; amountIn = 10.0; minOut = 0.0
-        settlementDeadline = addRelTime requestedAt (minutes 10)
-  pure (accessCid, PoolAccess_RequestSwap with
-    configCid = f.pool.configCid; terms; requestedAt; inputHoldingCids = [input]
-    inputAllocationArgs = emptyArgs; outputAllocationArgs = emptyArgs)
+prepareArgs f trader requestId = prepareSwapArgs f trader requestId BaseToQuote 10.0 0.0
 
 requestRequiresTraderAndUsesOneExerciseRoot : Script ()
 requestRequiresTraderAndUsesOneExerciseRoot = script do
@@ -108,8 +93,7 @@ requestRequiresTraderAndUsesOneExerciseRoot = script do
   availableBalance trader f.route.baseToken.instrument >>= (=== 0.0)
   -- After expiry, recover through one trader exercise and preserve the pool access grant.
   setTime (addRelTime request.terms.settlementDeadline (seconds 1))
-  let withdrawArgs = PoolAccess_RecoverAllocations with
-        configCid = f.pool.configCid; withdrawals = map withdrawal [request.inputAllocation, request.outputAllocation]
+  let withdrawArgs = recoverArgs f (swapAllocationCids request)
   submitMustFail (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $ exerciseCmd accessCid withdrawArgs
   (results, withdrawTree) <- submitResultAndTree (actAs trader <> discloseMany disclosures) $
     exerciseCmd accessCid withdrawArgs
@@ -199,10 +183,8 @@ hostileCallbackNeedsOperator attackOnFetch = do
 withdrawalDropsAccessAuthorityBeforeTokenCallback : Script ()
 withdrawalDropsAccessAuthorityBeforeTokenCallback = script do
   -- Replace an expired allocation with a callback that tries to act as the operator.
-  f <- setup ()
-  trader <- allocateParty "WithdrawalCallbackTrader"
+  (f, trader, prepared) <- preparedScenario "WithdrawalCallbackTrader" "withdrawal-callback" BaseToQuote 10.0 0.0
   let operator = f.parties.venueOperator
-  prepared <- prepare f trader "withdrawal-callback" BaseToQuote 10.0 0.0
   let request = prepared.request
   Some allocationView <- queryInterfaceContractId @A.Allocation trader request.inputAllocation
   setTime (addRelTime request.terms.settlementDeadline (seconds 1))
@@ -211,8 +193,7 @@ withdrawalDropsAccessAuthorityBeforeTokenCallback = script do
   let allocation = toInterfaceContractId @A.Allocation hostile
   -- Check the failed withdrawal leaves no marker and preserves both allocations.
   rejected <- trySubmit (actAs trader <> discloseMany disclosures) $
-    exerciseCmd prepared.accessCid PoolAccess_RecoverAllocations with
-      configCid = f.pool.configCid; withdrawals = [AllocationWithdrawal with allocationCid = allocation; extraArgs = emptyArgs]
+    exerciseCmd prepared.accessCid (recoverArgs f [allocation])
   case rejected of
     Left AuthorizationError {} -> pure ()
     _ -> abort eExpectedWithdrawalAuthorizationFailure
@@ -229,9 +210,7 @@ withdrawalDropsAccessAuthorityBeforeTokenCallback = script do
 -- Repeated labels remain distinct requests because native allocations are one-use contracts.
 repeatedRequestIdKeepsAllocationsSeparate : Script ()
 repeatedRequestIdKeepsAllocationsSeparate = script do
-  f <- setup ()
-  trader <- allocateParty "RepeatedRequestTrader"
-  first <- prepare f trader "same-request-id" BaseToQuote 10.0 0.0
+  (f, trader, first) <- preparedScenario "RepeatedRequestTrader" "same-request-id" BaseToQuote 10.0 0.0
   second <- prepare f trader "same-request-id" BaseToQuote 10.0 0.0
   assertMsg eInputAllocationsMustDiffer (first.request.inputAllocation /= second.request.inputAllocation)
   assertMsg eOutputAllocationsMustDiffer (first.request.outputAllocation /= second.request.outputAllocation)
@@ -239,8 +218,7 @@ repeatedRequestIdKeepsAllocationsSeparate = script do
   result <- settle f f.pool.stateCid "shared-anchor" [first, second]
   length result.receiptCids === 2
   forA_ [first.request, second.request] $ \request -> do
-    forA_ [request.inputAllocation, request.outputAllocation]
-      (queryInterfaceContractId @A.Allocation trader >=> (=== None))
+    assertAllocationsConsumed trader (swapAllocationCids request)
   receipts <- query @SwapReceipt trader
   forA_ [first.request, second.request] $ \request -> do
     let matches = filter (\(_, receipt) -> receipt.inputAllocation == request.inputAllocation
@@ -250,9 +228,7 @@ repeatedRequestIdKeepsAllocationsSeparate = script do
 signedAllocationsRejectAlteredTerms : Script ()
 signedAllocationsRejectAlteredTerms = script do
   -- Check the native allocations contain the trader's signed settlement, funding and minimum.
-  f <- setup ()
-  trader <- allocateParty "SignedTermsTrader"
-  prepared <- prepare f trader "signed-terms" BaseToQuote 1000.0 490.0
+  (f, trader, prepared) <- preparedScenario "SignedTermsTrader" "signed-terms" BaseToQuote 1000.0 490.0
   let request = prepared.request
       terms = request.terms
   Some input <- queryInterfaceContractId @A.Allocation trader request.inputAllocation
@@ -274,9 +250,7 @@ signedAllocationsRejectAlteredTerms = script do
     , (terms with settlementDeadline = addRelTime terms.settlementDeadline (seconds 1))
     ] $ \changed -> do
       submitFailsWith eAllocationSettlementMismatch (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
-        exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
-          configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "tampered"
-          requests = [settlementRequest (prepared with request = (request with terms = changed))]
+        exerciseCmd f.delegationCid (swapBatchArgs f f.pool.stateCid "tampered" [prepared with request = request with terms = changed])
       queryContractId f.parties.dvv f.pool.stateCid >>= (=== before)
       assertPending prepared
   -- Reject a different pool or trader even when the original token allocations are supplied.
@@ -287,9 +261,7 @@ signedAllocationsRejectAlteredTerms = script do
     , ((request with trader = stranger), eAccessRequestMismatch)
     ] $ \(changed, expectedError) -> do
       submitFailsWith expectedError (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
-        exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
-          configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "changed-route"
-          requests = [settlementRequest (prepared with request = changed)]
+        exerciseCmd f.delegationCid (swapBatchArgs f f.pool.stateCid "changed-route" [prepared with request = changed])
       assertPending prepared
   -- Settle the unchanged signed request and check the trader's payout.
   result <- settle f f.pool.stateCid "signed-original" [prepared]
@@ -299,9 +271,7 @@ signedAllocationsRejectAlteredTerms = script do
 swapRequiresSignedMinimumMetadata : Script ()
 swapRequiresSignedMinimumMetadata = script do
   -- Lock a swap with a nonzero signed minimum output.
-  f <- setup ()
-  trader <- allocateParty "SwapMinimumMetadataTrader"
-  prepared <- prepare f trader "minimum-metadata" BaseToQuote 10.0 1.0
+  (f, trader, prepared) <- preparedScenario "SwapMinimumMetadataTrader" "minimum-metadata" BaseToQuote 10.0 1.0
   let request = prepared.request
   disclosures <- settlementDisclosures f f.pool.stateCid
   before <- queryContractId f.parties.dvv f.pool.stateCid
@@ -310,9 +280,8 @@ swapRequiresSignedMinimumMetadata = script do
     input <- mint f.baseRulesCid f.parties.baseRegistrar (basicAccount trader) "BASE" 10.0
     replacement <- allocationWithMetadata f trader f.route.baseToken request.inputAllocation meta [input]
     submitFailsWith eAllocationTermsMismatch (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
-      exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
-        configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "invalid-minimum-metadata"
-        requests = [settlementRequest (prepared with request = request with inputAllocation = replacement)]
+      exerciseCmd f.delegationCid (swapBatchArgs f f.pool.stateCid "invalid-minimum-metadata"
+        [prepared with request = request with inputAllocation = replacement])
     queryContractId f.parties.dvv f.pool.stateCid >>= (=== before)
     assertPending prepared
   -- Settle with the original allocation and signed minimum.
@@ -322,15 +291,11 @@ swapRequiresSignedMinimumMetadata = script do
 settlementUsesStablePoolAndOneStateSuccessor : Script ()
 settlementUsesStablePoolAndOneStateSuccessor = script do
   -- Capture the delegated settlement transaction for one funded request.
-  f <- setup ()
-  trader <- allocateParty "StablePoolTrader"
-  prepared <- prepare f trader "stable-pool" BaseToQuote 1000.0 500.0
+  (f, trader, prepared) <- preparedScenario "StablePoolTrader" "stable-pool" BaseToQuote 1000.0 500.0
   Some poolBefore <- queryContractId f.parties.dvv f.pool.poolCid
   disclosures <- settlementDisclosures f f.pool.stateCid
   (result, tree) <- submitResultAndTree (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
-    exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
-      configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "one-successor"
-      requests = [settlementRequest prepared]
+    exerciseCmd f.delegationCid (swapBatchArgs f f.pool.stateCid "one-successor" [prepared])
   -- Check one pool exercise creates one successor state and preserves the pool contract.
   [ExercisedEvent root] <- pure tree.rootEvents
   root.choice === "VenueDelegation_SettleBatch"
@@ -346,38 +311,27 @@ settlementUsesStablePoolAndOneStateSuccessor = script do
   nextDisclosures <- settlementDisclosures f result.stateCid
   -- A new batch ID cannot reuse the consumed native allocation pair.
   submitMustFail (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany nextDisclosures) $
-    exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
-      configCid = f.pool.configCid; stateCid = result.stateCid; batchId = "replay"
-      requests = [settlementRequest prepared]
+    exerciseCmd f.delegationCid (swapBatchArgs f result.stateCid "replay" [prepared])
   receipts <- query @SwapReceipt trader
   length receipts === 1
 
 revokedAccessPreventsSettlementAndDexRecovery : Script ()
 revokedAccessPreventsSettlementAndDexRecovery = script do
   -- Revoke access after the trader has locked a swap request.
-  f <- setup ()
-  trader <- allocateParty "RevokedAccessTrader"
-  prepared <- prepare f trader "revoked-access" BaseToQuote 10.0 0.0
+  (f, trader, prepared) <- preparedScenario "RevokedAccessTrader" "revoked-access" BaseToQuote 10.0 0.0
   submit f.parties.venueOperator $ archiveCmd prepared.accessCid
   disclosures <- settlementDisclosures f f.pool.stateCid
   -- Reject both delegated settlement and expired recovery through revoked access.
   submitMustFail (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
-    exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
-      configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "revoked-access"
-      requests = [settlementRequest prepared]
+    exerciseCmd f.delegationCid (swapBatchArgs f f.pool.stateCid "revoked-access" [prepared])
   submitMustFail (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
-    exerciseCmd f.pool.poolCid Pool_Swap with
-      venueOperator = f.parties.venueOperator; configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "revoked-access-direct"
-      requests = [batchRequest prepared.request]
-      delegationCid = toInterfaceContractId @PoolDelegation f.delegationCid
-      accessCids = [coerceContractId prepared.accessCid]
+    exerciseCmd f.pool.poolCid (poolSwapArgs f f.pool.stateCid "revoked-access-direct" [prepared])
   assertPending prepared
   setTime (addRelTime prepared.request.terms.settlementDeadline (seconds 1))
   submitMustFail (actAs trader <> discloseMany disclosures) $
-    exerciseCmd prepared.accessCid PoolAccess_RecoverAllocations with
-      configCid = f.pool.configCid; withdrawals = map withdrawal [prepared.request.inputAllocation, prepared.request.outputAllocation]
+    exerciseCmd prepared.accessCid (recoverArgs f (swapAllocationCids prepared.request))
   -- Recover directly through the token allocations as their owner.
-  forA_ [prepared.request.inputAllocation, prepared.request.outputAllocation] $ \cid -> do
+  forA_ (swapAllocationCids prepared.request) $ \cid -> do
     result <- submit trader $ exerciseCmd cid A.Allocation_Withdraw with actors = [trader]; extraArgs = emptyArgs
     result.output === A.AllocationResult_Withdrawn
   availableBalance trader f.route.baseToken.instrument >>= (=== 10.0)
@@ -385,9 +339,7 @@ revokedAccessPreventsSettlementAndDexRecovery = script do
 settlementIdCommitsEverySignedTerm : Script ()
 settlementIdCommitsEverySignedTerm = script do
   -- Check canonical term encoding for ordinary and maximum-size decimal amounts.
-  f <- setup ()
-  trader <- allocateParty "CanonicalIdTrader"
-  prepared <- prepare f trader "request" BaseToQuote 10.0 0.5
+  (_, _, prepared) <- preparedScenario "CanonicalIdTrader" "request" BaseToQuote 10.0 0.5
   settlementId prepared.request.terms === "swap:request:BaseToQuote:100000000000:5000000000:1767226200000000"
   settlementId (prepared.request.terms with amountIn = 9999999999999999999999999999.9999999999; minOut = 1000000000.0)
     === "swap:request:BaseToQuote:99999999999999999999999999999999999999:10000000000000000000:1767226200000000"
@@ -399,9 +351,7 @@ settlementIdCommitsEverySignedTerm = script do
 allocationPairCannotMixDifferentSignedTerms : Script ()
 allocationPairCannotMixDifferentSignedTerms = script do
   -- Mix allocations from two requests and lower the first request's minimum output.
-  f <- setup ()
-  trader <- allocateParty "AllocationPairTrader"
-  expensive <- prepare f trader "same-label" BaseToQuote 10.0 900.0
+  (f, trader, expensive) <- preparedScenario "AllocationPairTrader" "same-label" BaseToQuote 10.0 900.0
   cheap <- prepare f trader "same-label" BaseToQuote 1.0 0.0
   let original = expensive.request
       forged = original with
@@ -411,9 +361,7 @@ allocationPairCannotMixDifferentSignedTerms = script do
   disclosures <- settlementDisclosures f f.pool.stateCid
   -- Each leg is genuine and belongs to this trader, but the user never signed this pair.
   submitFailsWith eAllocationSettlementMismatch (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
-    exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
-      configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "mixed-pair"
-      requests = [settlementRequest (expensive with request = forged)]
+    exerciseCmd f.delegationCid (swapBatchArgs f f.pool.stateCid "mixed-pair" [expensive with request = forged])
   queryContractId f.parties.dvv f.pool.stateCid >>= (=== before)
   assertPending expensive
   assertPending cheap
@@ -428,22 +376,14 @@ allocationPairCannotMixDifferentSignedTerms = script do
 revokedAttestationPreventsRequestsAndSettlement : Script ()
 revokedAttestationPreventsRequestsAndSettlement = script do
   -- Revoke KYC after preparing a request and reject its settlement.
-  f <- setup ()
-  trader <- allocateParty "RevokedKycTrader"
-  prepared <- prepare f trader "before-kyc-revocation" BaseToQuote 10.0 0.0
+  (f, trader, prepared) <- preparedScenario "RevokedKycTrader" "before-kyc-revocation" BaseToQuote 10.0 0.0
   Some access <- queryContractId trader prepared.accessCid
   submit f.parties.venueOperator $ archiveCmd access.attestationCid
   disclosures <- settlementDisclosures f f.pool.stateCid
   submitMustFail (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
-    exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
-      configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "revoked-kyc"
-      requests = [settlementRequest prepared]
+    exerciseCmd f.delegationCid (swapBatchArgs f f.pool.stateCid "revoked-kyc" [prepared])
   submitMustFail (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
-    exerciseCmd f.pool.poolCid Pool_Swap with
-      venueOperator = f.parties.venueOperator; configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "revoked-kyc-direct"
-      requests = [batchRequest prepared.request]
-      delegationCid = toInterfaceContractId @PoolDelegation f.delegationCid
-      accessCids = [coerceContractId prepared.accessCid]
+    exerciseCmd f.pool.poolCid (poolSwapArgs f f.pool.stateCid "revoked-kyc-direct" [prepared])
   assertPending prepared
   -- Revoke a fresh grant's KYC and reject its new request before locking funds.
   (accessCid, args) <- prepareArgs f trader "after-kyc-revocation"

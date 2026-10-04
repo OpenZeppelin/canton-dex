@@ -2,15 +2,12 @@
 module HoldingBoundsTests where
 
 import DA.Assert ((===))
-import DA.Time (addRelTime, minutes)
 import Daml.Script
 import Errors
 import Test.Assertions
 import Fixtures
 import FundedSwaps
-import Lib.Tokens (emptyArgs)
 import Pool
-import PoolAccess
 import Splice.TokenStandard.Utils (basicAccount)
 import Lib.Swap
 import Splice.Api.Token.AllocationV2 qualified as A
@@ -49,19 +46,15 @@ traderInputLimitUsesDistinctRealHoldings = script do
   inputs <- forA [1..17] $ \_ ->
     mint f.baseRulesCid f.parties.baseRegistrar (basicAccount trader) "BASE" 1.0
   requestedAt <- getTime
-  let terms = SwapTerms with
-        requestId = "seventeen-inputs"; direction = BaseToQuote; amountIn = 17.0; minOut = 0.0
-        settlementDeadline = addRelTime requestedAt (minutes 10)
-      preparation = PoolAccess_RequestSwap with
-        configCid = f.pool.configCid; terms; requestedAt; inputHoldingCids = inputs
-        inputAllocationArgs = emptyArgs; outputAllocationArgs = emptyArgs
+  let terms = swapTerms requestedAt "seventeen-inputs" BaseToQuote 17.0 0.0
+      preparation = requestSwapArgs f terms requestedAt inputs
   disclosures <- rulesDisclosures f
   -- Reject all seventeen inputs without locking any funds.
-  submitFailsWith eSwapInputHoldingLimit (actAs trader <> discloseMany disclosures) $
+  submitFailsWith eSwapInputHoldingLimit (traderOptions trader disclosures) $
     exerciseCmd accessCid preparation
   availableBalance trader f.route.baseToken.instrument >>= (=== 17.0)
   -- Accept sixteen inputs and leave the remaining holding spendable.
-  request <- submit (actAs trader <> discloseMany disclosures) $
+  request <- submit (traderOptions trader disclosures) $
     exerciseCmd accessCid (preparation with
       terms = (terms with requestId = "sixteen-inputs"; amountIn = 16.0)
       inputHoldingCids = take 16 inputs)

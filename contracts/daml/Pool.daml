@@ -302,11 +302,11 @@ settleDeposits pool route initialRatio state (item :: rest) = do
   let outcome = depositAmounts route initialRatio state.baseReserve state.quoteReserve state.lpTokenSupply terms
       settlement = liquiditySettlement route (depositId terms)
   validateDepositAmounts initialRatio state.baseReserve state.quoteReserve terms outcome
-  baseHoldingCids <- settleDepositAsset pool.baseToken pool.baseAccount request.trader settlement terms.settlementDeadline "base"
-    terms.maxBaseAmount outcome.baseAmount state.baseReserve state.baseHoldingCids request.baseAllocation
+  baseHoldingCids <- settleLiquidityAsset pool.baseToken pool.baseAccount request.trader settlement terms.settlementDeadline "base"
+    (DepositAsset terms.maxBaseAmount) outcome.baseAmount state.baseReserve state.baseHoldingCids request.baseAllocation
     tokenArgs.baseAllocationArgs tokenArgs.baseSettlementArgs
-  quoteHoldingCids <- settleDepositAsset pool.quoteToken pool.quoteAccount request.trader settlement terms.settlementDeadline "quote"
-    terms.maxQuoteAmount outcome.quoteAmount state.quoteReserve state.quoteHoldingCids request.quoteAllocation
+  quoteHoldingCids <- settleLiquidityAsset pool.quoteToken pool.quoteAccount request.trader settlement terms.settlementDeadline "quote"
+    (DepositAsset terms.maxQuoteAmount) outcome.quoteAmount state.quoteReserve state.quoteHoldingCids request.quoteAllocation
     tokenArgs.quoteAllocationArgs tokenArgs.quoteSettlementArgs
   settleMint route request outcome.lpAmount tokenArgs.lpAllocationArgs tokenArgs.lpSettlementArgs
   let next = state with
@@ -353,11 +353,11 @@ settleWithdrawals pool route state (item :: rest) = do
       settlement = liquiditySettlement route (withdrawalId terms)
   assertMsg eWithdrawalBelowMinimumOutput (outcome.baseAmount > 0.0 && outcome.quoteAmount > 0.0
     && outcome.baseAmount >= terms.minBaseOut && outcome.quoteAmount >= terms.minQuoteOut)
-  baseHoldingCids <- settleWithdrawalAsset pool.baseToken pool.baseAccount request.trader settlement terms.settlementDeadline "base" minBaseOutKey
-    terms.minBaseOut outcome.baseAmount state.baseReserve state.baseHoldingCids request.baseAllocation
+  baseHoldingCids <- settleLiquidityAsset pool.baseToken pool.baseAccount request.trader settlement terms.settlementDeadline "base"
+    (WithdrawAsset (minBaseOutKey, terms.minBaseOut)) outcome.baseAmount state.baseReserve state.baseHoldingCids request.baseAllocation
     tokenArgs.baseAllocationArgs tokenArgs.baseSettlementArgs
-  quoteHoldingCids <- settleWithdrawalAsset pool.quoteToken pool.quoteAccount request.trader settlement terms.settlementDeadline "quote" minQuoteOutKey
-    terms.minQuoteOut outcome.quoteAmount state.quoteReserve state.quoteHoldingCids request.quoteAllocation
+  quoteHoldingCids <- settleLiquidityAsset pool.quoteToken pool.quoteAccount request.trader settlement terms.settlementDeadline "quote"
+    (WithdrawAsset (minQuoteOutKey, terms.minQuoteOut)) outcome.quoteAmount state.quoteReserve state.quoteHoldingCids request.quoteAllocation
     tokenArgs.quoteAllocationArgs tokenArgs.quoteSettlementArgs
   settleBurn route request tokenArgs.lpAllocationArgs tokenArgs.lpSettlementArgs
   let next = state with

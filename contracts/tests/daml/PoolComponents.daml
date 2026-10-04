@@ -10,7 +10,6 @@ import Fixtures
 import FundedSwaps
 import Pool
 import Lib.Swap
-import VenueDelegation
 
 feeUpdatesRequireDvv : Script ()
 feeUpdatesRequireDvv = script do
@@ -55,9 +54,7 @@ settlementRejectsMismatchedComponents = script do
     , (f.pool.configCid, wrongAuthorityState, eStateAuthorityMismatch)
     ] $ \(configCid, stateCid, expectedError) -> do
       submitFailsWith expectedError (actAs f.parties.venueOperator <> readAs f.parties.dvv <> readAs otherDvv <> discloseMany disclosures) $
-        exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
-          configCid; stateCid; batchId = "component-batch"
-          requests = [settlementRequest request]
+        exerciseCmd f.delegationCid ((swapBatchArgs f stateCid "component-batch" [request]) with configCid)
       queryContractId f.parties.dvv f.pool.stateCid >>= (=== Some state)
       queryContractId f.parties.dvv f.pool.configCid >>= (=== Some config)
       availableBalance trader f.route.quoteToken.instrument >>= (=== 0.0)

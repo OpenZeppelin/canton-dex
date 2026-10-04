@@ -1,7 +1,6 @@
 -- | Shared funded-pool fixtures and tests for swap settlement, rollback and expiry.
 module FundedSwaps where
 
-import DA.Action ((>=>))
 import DA.Assert ((===))
 import DA.Date (date, Month(Jan))
 import DA.Foldable (forA_)
@@ -47,6 +46,14 @@ data PreparedRequest = PreparedRequest with
 
 setup : () -> Script FundedFixture
 setup () = setupWithReserves 997.0 1000.0
+
+preparedScenario : Text -> Text -> SwapDirection -> Decimal -> Decimal
+  -> Script (FundedFixture, Party, PreparedRequest)
+preparedScenario label requestId direction amountIn minOut = do
+  f <- setup ()
+  trader <- allocateParty label
+  prepared <- prepare f trader requestId direction amountIn minOut
+  pure (f, trader, prepared)
 
 setupWithReserves : Decimal -> Decimal -> Script FundedFixture
 setupWithReserves baseReserve quoteReserve = do
@@ -97,7 +104,7 @@ prepareDeposit f trader requestId mode maxBaseAmount maxQuoteAmount = do
         settlementDeadline = addRelTime requestedAt (minutes 10)
   disclosures <- rulesDisclosures f
   -- Lock the deposit under the trader's signed terms.
-  request <- submit (actAs trader <> discloseMany disclosures) $
+  request <- submit (traderOptions trader disclosures) $
     exerciseCmd accessCid PoolAccess_RequestLiquidityDeposit with
       configCid = f.pool.configCid; terms; requestedAt; baseHoldingCids = [base]; quoteHoldingCids = [quote]
       baseAllocationArgs = emptyArgs; quoteAllocationArgs = emptyArgs; lpAllocationArgs = emptyArgs
@@ -110,7 +117,7 @@ allocationWithMetadata f trader token originalCid meta inputs = do
   Some original <- queryInterfaceContractId @A.Allocation trader originalCid
   requestedAt <- getTime
   disclosures <- rulesDisclosures f
-  result <- submit (actAs trader <> discloseMany disclosures) $
+  result <- submit (traderOptions trader disclosures) $
     exerciseCmd token.allocationFactory AI.AllocationFactory_Allocate with
       settlement = original.settlement; requestedAt; inputHoldingCids = inputs
       allocation = original.allocation with meta
@@ -142,9 +149,8 @@ depositItem accessCid request = DepositSettlementRequest with
 settleDepositBatch : FundedFixture -> ContractId PoolState -> [DepositSettlementRequest] -> Script AddLiquidityBatchResult
 settleDepositBatch f stateCid requests = do
   disclosures <- settlementDisclosures f stateCid
-  submit (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
-    exerciseCmd f.delegationCid VenueDelegation_AddLiquidity with
-      configCid = f.pool.configCid; stateCid; requests
+  submit (operatorOptions f disclosures) $
+    exerciseCmd f.delegationCid (depositBatchArgs f stateCid requests)
 
 withdrawalItem : ContractId PoolAccess -> WithdrawalRequest Pool -> WithdrawalSettlementRequest
 withdrawalItem accessCid request = WithdrawalSettlementRequest with
@@ -153,9 +159,8 @@ withdrawalItem accessCid request = WithdrawalSettlementRequest with
 settleWithdrawalBatch : FundedFixture -> ContractId PoolState -> [WithdrawalSettlementRequest] -> Script WithdrawLiquidityBatchResult
 settleWithdrawalBatch f stateCid requests = do
   disclosures <- settlementDisclosures f stateCid
-  submit (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
-    exerciseCmd f.delegationCid VenueDelegation_WithdrawLiquidity with
-      configCid = f.pool.configCid; stateCid; requests
+  submit (operatorOptions f disclosures) $
+    exerciseCmd f.delegationCid (withdrawalBatchArgs f stateCid requests)
 
 currentAccess : FundedFixture -> Party -> Script (ContractId PoolAccess)
 currentAccess f trader = do
@@ -192,6 +197,15 @@ mint rulesCid admin account instrumentId amount = do
 
 prepare : FundedFixture -> Party -> Text -> SwapDirection -> Decimal -> Decimal -> Script PreparedRequest
 prepare f trader requestId direction amountIn minOut = do
+  (accessCid, args) <- prepareSwapArgs f trader requestId direction amountIn minOut
+  disclosures <- rulesDisclosures f
+  -- Lock the input and create the paired output allocation as the trader.
+  request <- submit (traderOptions trader disclosures) $ exerciseCmd accessCid args
+  pure PreparedRequest with request; accessCid
+
+prepareSwapArgs : FundedFixture -> Party -> Text -> SwapDirection -> Decimal -> Decimal
+  -> Script (ContractId PoolAccess, PoolAccess_RequestSwap)
+prepareSwapArgs f trader requestId direction amountIn minOut = do
   -- Grant access and mint the token used as swap input.
   (_, accessCid) <- accessFixture f.parties.venueOperator trader f.pool.poolCid
   let (rulesCid, token) = case direction of
@@ -199,23 +213,69 @@ prepare f trader requestId direction amountIn minOut = do
         QuoteToBase -> (f.quoteRulesCid, f.route.quoteToken)
   input <- mint rulesCid token.instrument.admin (basicAccount trader) token.instrument.id amountIn
   requestedAt <- getTime
-  let terms = SwapTerms with
-        requestId; direction; amountIn; minOut
-        settlementDeadline = addRelTime requestedAt (minutes 10)
-  disclosures <- rulesDisclosures f
-  -- Lock the input and create the paired output allocation as the trader.
-  request <- submit (actAs trader <> discloseMany disclosures) $
-    exerciseCmd accessCid (PoolAccess_RequestSwap with
-      configCid = f.pool.configCid; terms; requestedAt; inputHoldingCids = [input]
-      inputAllocationArgs = emptyArgs; outputAllocationArgs = emptyArgs)
-  pure PreparedRequest with request; accessCid
+  pure (accessCid, requestSwapArgs f (swapTerms requestedAt requestId direction amountIn minOut) requestedAt [input])
+
+swapTerms : Time -> Text -> SwapDirection -> Decimal -> Decimal -> SwapTerms
+swapTerms requestedAt requestId direction amountIn minOut = SwapTerms with
+  requestId; direction; amountIn; minOut; settlementDeadline = addRelTime requestedAt (minutes 10)
+
+requestSwapArgs : FundedFixture -> SwapTerms -> Time -> [ContractId H.Holding] -> PoolAccess_RequestSwap
+requestSwapArgs f terms requestedAt inputHoldingCids = PoolAccess_RequestSwap with
+  configCid = f.pool.configCid; terms; requestedAt; inputHoldingCids
+  inputAllocationArgs = emptyArgs; outputAllocationArgs = emptyArgs
 
 settle : FundedFixture -> ContractId PoolState -> Text -> [PreparedRequest] -> Script SwapBatchResult
 settle f stateCid batchId prepared = do
   disclosures <- settlementDisclosures f stateCid
-  submit (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
-      exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
-        configCid = f.pool.configCid; stateCid; batchId; requests = map settlementRequest prepared
+  submit (operatorOptions f disclosures) $
+    exerciseCmd f.delegationCid (swapBatchArgs f stateCid batchId prepared)
+
+-- Options retain the separation between operator authority and DVV visibility.
+operatorOptions : FundedFixture -> [Disclosure] -> SubmitOptions
+operatorOptions f disclosures = actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures
+
+traderOptions : Party -> [Disclosure] -> SubmitOptions
+traderOptions trader disclosures = actAs trader <> discloseMany disclosures
+
+swapBatchArgs : FundedFixture -> ContractId PoolState -> Text -> [PreparedRequest] -> VenueDelegation_SettleBatch
+swapBatchArgs f stateCid batchId prepared = VenueDelegation_SettleBatch with
+  configCid = f.pool.configCid; stateCid; batchId; requests = map settlementRequest prepared
+
+depositBatchArgs : FundedFixture -> ContractId PoolState -> [DepositSettlementRequest] -> VenueDelegation_AddLiquidity
+depositBatchArgs f stateCid requests = VenueDelegation_AddLiquidity with configCid = f.pool.configCid; stateCid; requests
+
+withdrawalBatchArgs : FundedFixture -> ContractId PoolState -> [WithdrawalSettlementRequest] -> VenueDelegation_WithdrawLiquidity
+withdrawalBatchArgs f stateCid requests = VenueDelegation_WithdrawLiquidity with configCid = f.pool.configCid; stateCid; requests
+
+recoverArgs : FundedFixture -> [ContractId A.Allocation] -> PoolAccess_RecoverAllocations
+recoverArgs f allocations = PoolAccess_RecoverAllocations with
+  configCid = f.pool.configCid; withdrawals = map withdrawal allocations
+
+poolSwapArgs : FundedFixture -> ContractId PoolState -> Text -> [PreparedRequest] -> Pool_Swap
+poolSwapArgs f stateCid batchId prepared = Pool_Swap with
+  venueOperator = f.parties.venueOperator; configCid = f.pool.configCid; stateCid; batchId
+  requests = map (batchRequest . (.request)) prepared
+  delegationCid = toInterfaceContractId @PoolDelegation f.delegationCid
+  accessCids = map (coerceContractId . (.accessCid)) prepared
+
+poolDepositArgs : FundedFixture -> ContractId PoolState -> [DepositSettlementRequest] -> Pool_AddLiquidity
+poolDepositArgs f stateCid items = Pool_AddLiquidity with
+  venueOperator = f.parties.venueOperator; configCid = f.pool.configCid; stateCid
+  delegationCid = toInterfaceContractId @PoolDelegation f.delegationCid
+  accessCids = map (coerceContractId . (.accessCid)) items; requests = map (.request) items
+
+poolWithdrawalArgs : FundedFixture -> ContractId PoolState -> [WithdrawalSettlementRequest] -> Pool_WithdrawLiquidity
+poolWithdrawalArgs f stateCid items = Pool_WithdrawLiquidity with
+  venueOperator = f.parties.venueOperator; configCid = f.pool.configCid; stateCid
+  delegationCid = toInterfaceContractId @PoolDelegation f.delegationCid
+  accessCids = map (coerceContractId . (.accessCid)) items; requests = map (.request) items
+
+withOperator : FundedFixture -> Party -> ContractId PoolConfig -> ContractId VenueDelegation -> FundedFixture
+withOperator f venueOperator configCid delegationCid = f with
+  parties = f.parties with venueOperator
+  route = f.route with venueOperator
+  pool = f.pool with configCid
+  delegationCid
 
 batchRequest : SwapRequest Pool -> BatchRequest Pool
 batchRequest request = BatchRequest with
@@ -228,9 +288,25 @@ settlementRequest prepared = SettlementRequest with
   accessCid = prepared.accessCid; request = batchRequest prepared.request
 
 assertPending : PreparedRequest -> Script ()
-assertPending prepared = forA_ [prepared.request.inputAllocation, prepared.request.outputAllocation] $ \cid -> do
-  Some _ <- queryInterfaceContractId @A.Allocation prepared.request.trader cid
+assertPending prepared = assertAllocationsPending prepared.request.trader (swapAllocationCids prepared.request)
+
+swapAllocationCids : SwapRequest Pool -> [ContractId A.Allocation]
+swapAllocationCids request = [request.inputAllocation, request.outputAllocation]
+
+depositAllocationCids : DepositRequest Pool -> [ContractId A.Allocation]
+depositAllocationCids request = [request.baseAllocation, request.quoteAllocation, request.lpAllocation]
+
+withdrawalAllocationCids : WithdrawalRequest Pool -> [ContractId A.Allocation]
+withdrawalAllocationCids request = [request.baseAllocation, request.quoteAllocation, request.lpAllocation]
+
+assertAllocationsPending : Party -> [ContractId A.Allocation] -> Script ()
+assertAllocationsPending owner cids = forA_ cids $ \cid -> do
+  Some _ <- queryInterfaceContractId @A.Allocation owner cid
   pure ()
+
+assertAllocationsConsumed : Party -> [ContractId A.Allocation] -> Script ()
+assertAllocationsConsumed owner cids = forA_ cids $ \cid ->
+  queryInterfaceContractId @A.Allocation owner cid >>= (=== None)
 
 withdrawal : ContractId A.Allocation -> AllocationWithdrawal
 withdrawal allocationCid = AllocationWithdrawal with allocationCid; extraArgs = emptyArgs
@@ -278,8 +354,7 @@ sequentialFundedBatch = script do
   availableBalance bob f.route.baseToken.instrument >>= (=== 0.0)
   -- Check allocations are consumed and each trader sees only their own receipt.
   forA_ [first, second] $ \prepared ->
-    forA_ [prepared.request.inputAllocation, prepared.request.outputAllocation]
-      (queryInterfaceContractId @A.Allocation prepared.request.trader >=> (=== None))
+    assertAllocationsConsumed prepared.request.trader (swapAllocationCids prepared.request)
   receipts <- query @SwapReceipt f.parties.venueOperator
   length receipts === 2
   aliceReceipts <- query @SwapReceipt alice
@@ -293,9 +368,7 @@ sequentialFundedBatch = script do
 reverseDirectionMovesTokens : Script ()
 reverseDirectionMovesTokens = script do
   -- Swap quote tokens for base tokens.
-  f <- setup ()
-  trader <- allocateParty "ReverseTrader"
-  request <- prepare f trader "quote-to-base" QuoteToBase 500.0 330.0
+  (f, trader, request) <- preparedScenario "ReverseTrader" "quote-to-base" QuoteToBase 500.0 330.0
   result <- settle f f.pool.stateCid "reverse-batch" [request]
   -- Check the payout and both reserve changes are backed by real holdings.
   result.amountsOut === [331.668001]
@@ -307,19 +380,13 @@ reverseDirectionMovesTokens = script do
 
 operatorRequiresDvvDelegation : Script ()
 operatorRequiresDvvDelegation = script do
-  f <- setup ()
-  trader <- allocateParty "DelegatedTrader"
-  request <- prepare f trader "delegation-required" BaseToQuote 1000.0 500.0
+  (f, trader, request) <- preparedScenario "DelegatedTrader" "delegation-required" BaseToQuote 1000.0 500.0
   Some allocation <- queryInterfaceContractId @A.Allocation trader request.request.inputAllocation
   allocation.settlement.executors === [f.parties.dvv]
   Some state <- queryContractId f.parties.dvv f.pool.stateCid
   disclosures <- settlementDisclosures f f.pool.stateCid
-  let args = Pool_Swap with
-        venueOperator = f.parties.venueOperator; configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "delegation-required"
-        requests = [batchRequest request.request]
-        delegationCid = toInterfaceContractId @PoolDelegation f.delegationCid
-        accessCids = [coerceContractId request.accessCid]
-      operator = actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures
+  let args = poolSwapArgs f f.pool.stateCid "delegation-required" [request]
+      operator = operatorOptions f disclosures
   -- A valid grant does not make DVV a controller of the pool's settlement choice.
   submitFailsAuthorization (actAs f.parties.dvv <> readAs f.parties.venueOperator <> discloseMany disclosures) $
     exerciseCmd f.pool.poolCid args
@@ -339,7 +406,7 @@ operatorRequiresDvvDelegation = script do
   let nextArgs = args with
         stateCid = result.stateCid; batchId = "direct-operator"
         requests = [batchRequest next.request]; accessCids = [coerceContractId next.accessCid]
-  direct <- submit (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany nextDisclosures) $
+  direct <- submit (operatorOptions f nextDisclosures) $
     exerciseCmd f.pool.poolCid nextArgs
   let [receiptCid] = direct.receiptCids
   Some receipt <- queryContractId f.parties.venueOperator receiptCid
@@ -350,11 +417,9 @@ operatorRequiresDvvDelegation = script do
   proposal <- submit f.parties.dvv $ exerciseCmd f.delegationCid VenueDelegation_ProposeSuccessor with successor
   queryContractId f.parties.dvv f.delegationCid >>= (=== None)
   revokedDisclosures <- settlementDisclosures f direct.stateCid
-  let revokedOperator = actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany revokedDisclosures
+  let revokedOperator = operatorOptions f revokedDisclosures
   submitMustFail revokedOperator $
-    exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
-      configCid = f.pool.configCid; stateCid = direct.stateCid; batchId = "revoked"
-      requests = [settlementRequest pending]
+    exerciseCmd f.delegationCid (swapBatchArgs f direct.stateCid "revoked" [pending])
   submitMustFail revokedOperator $ exerciseCmd f.pool.poolCid (args with
     stateCid = direct.stateCid; requests = [batchRequest pending.request]
     accessCids = [coerceContractId pending.accessCid])
@@ -370,27 +435,21 @@ operatorRequiresDvvDelegation = script do
   config.feeBps === 50.0
   queryContractId f.parties.dvv configCid >>= (=== None)
   queryContractId successor proposal >>= (=== None)
-  let nextFixture = f with
-        parties = f.parties with venueOperator = successor
-        route = f.route with venueOperator = successor
+  let nextFixture = (withOperator f successor nextConfig nextDelegation) with
         pool = f.pool with configCid = nextConfig; stateCid = direct.stateCid
-        delegationCid = nextDelegation
   Some poolBefore <- queryContractId f.parties.dvv f.pool.poolCid
   stateBefore <- assertBacking nextFixture direct.stateCid
   nextRules <- rulesDisclosures nextFixture
   -- Reusing the successor's grant does not authorize the old operator.
-  submitFailsWith eConfigurationAuthorityMismatch (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany nextRules) $
+  submitFailsWith eConfigurationAuthorityMismatch (operatorOptions f nextRules) $
     exerciseCmd f.pool.poolCid (args with
       configCid = nextConfig; stateCid = direct.stateCid
       delegationCid = toInterfaceContractId @PoolDelegation nextDelegation
       requests = [batchRequest pending.request]; accessCids = [coerceContractId pending.accessCid])
   assertBacking nextFixture direct.stateCid >>= (=== stateBefore)
   requestedAt <- getTime
-  submitFailsAuthorization (actAs trader <> discloseMany nextRules) $
-    exerciseCmd pending.accessCid PoolAccess_RequestSwap with
-      configCid = nextConfig; terms = pending.request.terms
-      requestedAt; inputHoldingCids = []
-      inputAllocationArgs = emptyArgs; outputAllocationArgs = emptyArgs
+  submitFailsAuthorization (traderOptions trader nextRules) $
+    exerciseCmd pending.accessCid (requestSwapArgs nextFixture pending.request.terms requestedAt [])
   -- Fresh access from the successor settles against the same pool and reserves.
   fresh <- prepare nextFixture trader "successor-swap" BaseToQuote 10.0 0.0
   settled <- settle nextFixture direct.stateCid "successor-batch" [fresh]
@@ -409,18 +468,14 @@ operatorRequiresDvvDelegation = script do
 duplicateAllocationLeavesBackingUnchanged : Script ()
 duplicateAllocationLeavesBackingUnchanged = script do
   -- Snapshot the backing before submitting the same request twice.
-  f <- setup ()
-  trader <- allocateParty "DuplicateTrader"
-  request <- prepare f trader "once-only" BaseToQuote 1000.0 500.0
+  (f, trader, request) <- preparedScenario "DuplicateTrader" "once-only" BaseToQuote 1000.0 500.0
   beforeBase <- query @TokenHolding f.parties.baseRegistrar
   beforeQuote <- query @TokenHolding f.parties.quoteRegistrar
   beforeState <- queryContractId f.parties.dvv f.pool.stateCid
   disclosures <- settlementDisclosures f f.pool.stateCid
   -- Reject duplicate allocations and check the transaction leaves no changes.
-  submitFailsWith eDuplicateAllocation (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
-    exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
-      configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "duplicate"
-      requests = map settlementRequest [request, request]
+  submitFailsWith eDuplicateAllocation (operatorOptions f disclosures) $
+    exerciseCmd f.delegationCid (swapBatchArgs f f.pool.stateCid "duplicate" [request, request])
   query @TokenHolding f.parties.baseRegistrar >>= (=== beforeBase)
   query @TokenHolding f.parties.quoteRegistrar >>= (=== beforeQuote)
   queryContractId f.parties.dvv f.pool.stateCid >>= (=== beforeState)
@@ -442,10 +497,8 @@ secondSlippageRollsBack = script do
   beforeState <- queryContractId f.parties.dvv f.pool.stateCid
   disclosures <- settlementDisclosures f f.pool.stateCid
   -- Reject the second swap and roll back the whole batch.
-  submitFailsWith eSwapBelowMinimumOutput (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
-      exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
-        configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "atomic-failure"
-        requests = map settlementRequest [first, second]
+  submitFailsWith eSwapBelowMinimumOutput (operatorOptions f disclosures) $
+    exerciseCmd f.delegationCid (swapBatchArgs f f.pool.stateCid "atomic-failure" [first, second])
   -- Check backing, pending allocations and receipts remain unchanged.
   query @TokenHolding f.parties.baseRegistrar >>= (=== beforeBase)
   query @TokenHolding f.parties.quoteRegistrar >>= (=== beforeQuote)
@@ -469,9 +522,8 @@ expiryReturnsFundsWithoutVenue = script do
   wrapped <- prepare f alice "wrapped-reclaim" BaseToQuote 10.0 0.0
   direct <- prepare f alice "direct-reclaim" QuoteToBase 11.0 0.0
   disclosures <- rulesDisclosures f
-  let withdrawWrapped = PoolAccess_RecoverAllocations with
-        configCid = f.pool.configCid; withdrawals = map withdrawal [wrapped.request.inputAllocation, wrapped.request.outputAllocation]
-      aliceOptions = actAs alice <> discloseMany disclosures
+  let withdrawWrapped = recoverArgs f (swapAllocationCids wrapped.request)
+      aliceOptions = traderOptions alice disclosures
   -- Reject early recovery and recovery by another trader.
   submitMustFail aliceOptions $ exerciseCmd wrapped.accessCid withdrawWrapped
   submitMustFail alice $ exerciseCmd direct.request.inputAllocation A.Allocation_Withdraw with
@@ -485,7 +537,7 @@ expiryReturnsFundsWithoutVenue = script do
   -- Recover through each path without venue authority and keep pool reserves intact.
   results <- submit aliceOptions $ exerciseCmd wrapped.accessCid withdrawWrapped
   length results === 2
-  forA_ [direct.request.inputAllocation, direct.request.outputAllocation] $ \cid -> do
+  forA_ (swapAllocationCids direct.request) $ \cid -> do
     result <- submit alice $ exerciseCmd cid A.Allocation_Withdraw with
       actors = [alice]; extraArgs = emptyArgs
     result.output === A.AllocationResult_Withdrawn
@@ -498,21 +550,16 @@ expiryReturnsFundsWithoutVenue = script do
 expiredRequestCannotSettle : Script ()
 expiredRequestCannotSettle = script do
   -- Advance a funded request past its settlement deadline.
-  f <- setup ()
-  trader <- allocateParty "ExpiredTrader"
-  request <- prepare f trader "expired-swap" BaseToQuote 1000.0 500.0
+  (f, trader, request) <- preparedScenario "ExpiredTrader" "expired-swap" BaseToQuote 1000.0 500.0
   setTime (addRelTime request.request.terms.settlementDeadline (seconds 1))
   disclosures <- settlementDisclosures f f.pool.stateCid
   -- Reject settlement, keep the allocations pending and allow the trader to recover.
-  submitMustFail (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
-    exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
-      configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "expired"
-      requests = [settlementRequest request]
+  submitMustFail (operatorOptions f disclosures) $
+    exerciseCmd f.delegationCid (swapBatchArgs f f.pool.stateCid "expired" [request])
   assertPending request
   query @SwapReceipt trader >>= (=== [])
-  _ <- submit (actAs trader <> discloseMany disclosures) $
-    exerciseCmd request.accessCid PoolAccess_RecoverAllocations with
-      configCid = f.pool.configCid; withdrawals = map withdrawal [request.request.inputAllocation, request.request.outputAllocation]
+  _ <- submit (traderOptions trader disclosures) $
+    exerciseCmd request.accessCid (recoverArgs f (swapAllocationCids request.request))
   availableBalance trader f.route.baseToken.instrument >>= (=== 1000.0)
 
 unfundedPoolsCannotSettleRequests : Script ()
@@ -528,10 +575,8 @@ unfundedPoolsCannotSettleRequests = script do
   before.baseReserve === 0.0
   disclosures <- rulesDisclosures candidate
   -- Reject settlement without consuming the request or changing the empty pool.
-  submitFailsWith ePoolNotFunded (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
-    exerciseCmd candidate.delegationCid VenueDelegation_SettleBatch with
-      configCid = pool.configCid; stateCid = pool.stateCid
-      requests = [settlementRequest request]; batchId = "unfunded"
+  submitFailsWith ePoolNotFunded (operatorOptions f disclosures) $
+    exerciseCmd candidate.delegationCid (swapBatchArgs candidate pool.stateCid "unfunded" [request])
   queryContractId f.parties.dvv pool.stateCid >>= (=== Some before)
   assertPending request
   -- Add initial liquidity and settle the original request successfully.
