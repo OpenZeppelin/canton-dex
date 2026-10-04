@@ -29,6 +29,15 @@ import Lib.Swap
 import Lib.PoolDelegation
 import VenueDelegation
 
+-- | Per-request fixture evidence; public settlement receives the batch and access list separately.
+data SettlementFixture request = SettlementFixture with
+    accessCid : ContractId PoolAccess
+    request : request
+  deriving (Eq, Show)
+
+type DepositSettlementRequest = SettlementFixture (DepositBatchRequest Pool)
+type WithdrawalSettlementRequest = SettlementFixture (WithdrawalBatchRequest Pool)
+
 data FundedFixture = FundedFixture with
     parties : Parties
     pool : PoolContracts
@@ -143,24 +152,24 @@ settleDeposit f stateCid accessCid request = do
     baseAmount = outcome.baseAmount; quoteAmount = outcome.quoteAmount; lpAmount = outcome.lpAmount
 
 depositItem : ContractId PoolAccess -> DepositRequest Pool -> DepositSettlementRequest
-depositItem accessCid request = AccessRequest with
+depositItem accessCid request = SettlementFixture with
   accessCid; request = LiquidityBatchRequest with request; tokenArgs = liquidityArgs
 
 settleDepositBatch : FundedFixture -> ContractId PoolState -> [DepositSettlementRequest] -> Script AddLiquidityBatchResult
 settleDepositBatch f stateCid requests = do
   disclosures <- settlementDisclosures f stateCid
-  submit (operatorOptions f disclosures) $
-    exerciseCmd f.delegationCid (depositBatchArgs f stateCid requests)
+  depositResult <$> submit (operatorOptions f disclosures) (
+    exerciseCmd f.delegationCid (depositBatchArgs f stateCid requests))
 
 withdrawalItem : ContractId PoolAccess -> WithdrawalRequest Pool -> WithdrawalSettlementRequest
-withdrawalItem accessCid request = AccessRequest with
+withdrawalItem accessCid request = SettlementFixture with
   accessCid; request = LiquidityBatchRequest with request; tokenArgs = liquidityArgs
 
 settleWithdrawalBatch : FundedFixture -> ContractId PoolState -> [WithdrawalSettlementRequest] -> Script WithdrawLiquidityBatchResult
 settleWithdrawalBatch f stateCid requests = do
   disclosures <- settlementDisclosures f stateCid
-  submit (operatorOptions f disclosures) $
-    exerciseCmd f.delegationCid (withdrawalBatchArgs f stateCid requests)
+  withdrawalResult <$> submit (operatorOptions f disclosures) (
+    exerciseCmd f.delegationCid (withdrawalBatchArgs f stateCid requests))
 
 currentAccess : FundedFixture -> Party -> Script (ContractId PoolAccess)
 currentAccess f trader = do
@@ -227,8 +236,8 @@ requestSwapArgs f terms requestedAt inputHoldingCids = PoolAccess_RequestSwap wi
 settle : FundedFixture -> ContractId PoolState -> Text -> [PreparedRequest] -> Script SwapBatchResult
 settle f stateCid batchId prepared = do
   disclosures <- settlementDisclosures f stateCid
-  submit (operatorOptions f disclosures) $
-    exerciseCmd f.delegationCid (swapBatchArgs f stateCid batchId prepared)
+  swapResult <$> submit (operatorOptions f disclosures) (
+    exerciseCmd f.delegationCid (swapBatchArgs f stateCid batchId prepared))
 
 -- Options retain the separation between operator authority and DVV visibility.
 operatorOptions : FundedFixture -> [Disclosure] -> SubmitOptions
@@ -237,38 +246,56 @@ operatorOptions f disclosures = actAs f.parties.venueOperator <> readAs f.partie
 traderOptions : Party -> [Disclosure] -> SubmitOptions
 traderOptions trader disclosures = actAs trader <> discloseMany disclosures
 
-swapBatchArgs : FundedFixture -> ContractId PoolState -> Text -> [PreparedRequest] -> VenueDelegation_SettleBatch
-swapBatchArgs f stateCid batchId prepared = VenueDelegation_SettleBatch with
-  configCid = f.pool.configCid; stateCid; batchId; requests = map settlementRequest prepared
+swapBatchArgs : FundedFixture -> ContractId PoolState -> Text -> [PreparedRequest] -> VenueDelegation_Settle
+swapBatchArgs f stateCid batchId prepared = VenueDelegation_Settle with
+  configCid = f.pool.configCid; stateCid
+  batch = SettlementBatch_Swap (batchId, map (batchRequest . (.request)) prepared)
+  accessCids = map (.accessCid) prepared
 
-depositBatchArgs : FundedFixture -> ContractId PoolState -> [DepositSettlementRequest] -> VenueDelegation_AddLiquidity
-depositBatchArgs f stateCid requests = VenueDelegation_AddLiquidity with configCid = f.pool.configCid; stateCid; requests
+depositBatchArgs : FundedFixture -> ContractId PoolState -> [DepositSettlementRequest] -> VenueDelegation_Settle
+depositBatchArgs f stateCid requests = VenueDelegation_Settle with
+  configCid = f.pool.configCid; stateCid
+  batch = SettlementBatch_Deposit (map (.request) requests); accessCids = map (.accessCid) requests
 
-withdrawalBatchArgs : FundedFixture -> ContractId PoolState -> [WithdrawalSettlementRequest] -> VenueDelegation_WithdrawLiquidity
-withdrawalBatchArgs f stateCid requests = VenueDelegation_WithdrawLiquidity with configCid = f.pool.configCid; stateCid; requests
+withdrawalBatchArgs : FundedFixture -> ContractId PoolState -> [WithdrawalSettlementRequest] -> VenueDelegation_Settle
+withdrawalBatchArgs f stateCid requests = VenueDelegation_Settle with
+  configCid = f.pool.configCid; stateCid
+  batch = SettlementBatch_Withdrawal (map (.request) requests); accessCids = map (.accessCid) requests
 
 recoverArgs : FundedFixture -> [ContractId A.Allocation] -> PoolAccess_RecoverAllocations
 recoverArgs f allocations = PoolAccess_RecoverAllocations with
   configCid = f.pool.configCid; withdrawals = map withdrawal allocations
 
-poolSwapArgs : FundedFixture -> ContractId PoolState -> Text -> [PreparedRequest] -> Pool_Swap
-poolSwapArgs f stateCid batchId prepared = Pool_Swap with
-  venueOperator = f.parties.venueOperator; configCid = f.pool.configCid; stateCid; batchId
-  requests = map (batchRequest . (.request)) prepared
+poolSwapArgs : FundedFixture -> ContractId PoolState -> Text -> [PreparedRequest] -> Pool_Settle
+poolSwapArgs f stateCid batchId prepared = Pool_Settle with
+  venueOperator = f.parties.venueOperator; configCid = f.pool.configCid; stateCid
+  batch = SettlementBatch_Swap (batchId, map (batchRequest . (.request)) prepared)
   delegationCid = toInterfaceContractId @PoolDelegation f.delegationCid
   accessCids = map (coerceContractId . (.accessCid)) prepared
 
-poolDepositArgs : FundedFixture -> ContractId PoolState -> [DepositSettlementRequest] -> Pool_AddLiquidity
-poolDepositArgs f stateCid items = Pool_AddLiquidity with
+poolDepositArgs : FundedFixture -> ContractId PoolState -> [DepositSettlementRequest] -> Pool_Settle
+poolDepositArgs f stateCid items = Pool_Settle with
   venueOperator = f.parties.venueOperator; configCid = f.pool.configCid; stateCid
   delegationCid = toInterfaceContractId @PoolDelegation f.delegationCid
-  accessCids = map (coerceContractId . (.accessCid)) items; requests = map (.request) items
+  accessCids = map (coerceContractId . (.accessCid)) items; batch = SettlementBatch_Deposit (map (.request) items)
 
-poolWithdrawalArgs : FundedFixture -> ContractId PoolState -> [WithdrawalSettlementRequest] -> Pool_WithdrawLiquidity
-poolWithdrawalArgs f stateCid items = Pool_WithdrawLiquidity with
+poolWithdrawalArgs : FundedFixture -> ContractId PoolState -> [WithdrawalSettlementRequest] -> Pool_Settle
+poolWithdrawalArgs f stateCid items = Pool_Settle with
   venueOperator = f.parties.venueOperator; configCid = f.pool.configCid; stateCid
   delegationCid = toInterfaceContractId @PoolDelegation f.delegationCid
-  accessCids = map (coerceContractId . (.accessCid)) items; requests = map (.request) items
+  accessCids = map (coerceContractId . (.accessCid)) items; batch = SettlementBatch_Withdrawal (map (.request) items)
+
+swapResult : SettlementResult -> SwapBatchResult
+swapResult (SettlementResult_Swap result) = result
+swapResult _ = error "expected swap settlement result"
+
+depositResult : SettlementResult -> AddLiquidityBatchResult
+depositResult (SettlementResult_Deposit result) = result
+depositResult _ = error "expected deposit settlement result"
+
+withdrawalResult : SettlementResult -> WithdrawLiquidityBatchResult
+withdrawalResult (SettlementResult_Withdrawal result) = result
+withdrawalResult _ = error "expected withdrawal settlement result"
 
 withOperator : FundedFixture -> Party -> ContractId PoolConfig -> ContractId VenueDelegation -> FundedFixture
 withOperator f venueOperator configCid delegationCid = f with
@@ -282,10 +309,6 @@ batchRequest request = BatchRequest with
   request
   poolInputAllocationArgs = emptyArgs; poolOutputAllocationArgs = emptyArgs
   inputSettlementArgs = emptyArgs; outputSettlementArgs = emptyArgs
-
-settlementRequest : PreparedRequest -> SettlementRequest
-settlementRequest prepared = AccessRequest with
-  accessCid = prepared.accessCid; request = batchRequest prepared.request
 
 assertPending : PreparedRequest -> Script ()
 assertPending prepared = assertAllocationsPending prepared.request.trader (swapAllocationCids prepared.request)
@@ -404,9 +427,9 @@ operatorRequiresDvvDelegation = script do
   next <- prepare f trader "direct-operator" BaseToQuote 10.0 0.0
   nextDisclosures <- settlementDisclosures f result.stateCid
   let nextArgs = args with
-        stateCid = result.stateCid; batchId = "direct-operator"
-        requests = [batchRequest next.request]; accessCids = [coerceContractId next.accessCid]
-  direct <- submit (operatorOptions f nextDisclosures) $
+        stateCid = result.stateCid; batch = SettlementBatch_Swap ("direct-operator", [batchRequest next.request])
+        accessCids = [coerceContractId next.accessCid]
+  SettlementResult_Swap direct <- submit (operatorOptions f nextDisclosures) $
     exerciseCmd f.pool.poolCid nextArgs
   let [receiptCid] = direct.receiptCids
   Some receipt <- queryContractId f.parties.venueOperator receiptCid
@@ -421,7 +444,7 @@ operatorRequiresDvvDelegation = script do
   submitMustFail revokedOperator $
     exerciseCmd f.delegationCid (swapBatchArgs f direct.stateCid "revoked" [pending])
   submitMustFail revokedOperator $ exerciseCmd f.pool.poolCid (args with
-    stateCid = direct.stateCid; requests = [batchRequest pending.request]
+    stateCid = direct.stateCid; batch = SettlementBatch_Swap ("delegation-required", [batchRequest pending.request])
     accessCids = [coerceContractId pending.accessCid])
   assertPending pending
   -- Acceptance uses the latest configuration and preserves updates made while pending.
@@ -445,7 +468,7 @@ operatorRequiresDvvDelegation = script do
     exerciseCmd f.pool.poolCid (args with
       configCid = nextConfig; stateCid = direct.stateCid
       delegationCid = toInterfaceContractId @PoolDelegation nextDelegation
-      requests = [batchRequest pending.request]; accessCids = [coerceContractId pending.accessCid])
+      batch = SettlementBatch_Swap ("delegation-required", [batchRequest pending.request]); accessCids = [coerceContractId pending.accessCid])
   assertBacking nextFixture direct.stateCid >>= (=== stateBefore)
   requestedAt <- getTime
   submitFailsAuthorization (traderOptions trader nextRules) $

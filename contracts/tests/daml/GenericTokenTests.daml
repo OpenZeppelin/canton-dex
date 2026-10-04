@@ -14,6 +14,7 @@ import FundedSwaps
 import Lib.Tokens (emptyArgs)
 import Lib.Liquidity
 import PoolAccess
+import Pool
 import Splice.TokenStandard.Utils (basicAccount)
 import OpenZeppelin.TokenCIP112V1.Holding (TokenHolding(..))
 import Splice.Api.Token.HoldingV2 qualified as H
@@ -158,10 +159,10 @@ strictFactoriesSupportSwapLiquidityAndContext = script do
     exerciseCmd seederAccess PoolAccess_RequestLiquidityDeposit with
       configCid = pool.configCid; terms; requestedAt = now; baseHoldingCids = [base]; quoteHoldingCids = [quote]
       baseAllocationArgs; quoteAllocationArgs; lpAllocationArgs = emptyArgs
-  initialized <- submit (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany (adapterDisclosures <> rules)) $
-    exerciseCmd empty.delegationCid VenueDelegation_AddLiquidity with
-      configCid = pool.configCid; stateCid = pool.stateCid
-      requests = [AccessRequest seederAccess (LiquidityBatchRequest deposit tokenArgs)]
+  SettlementResult_Deposit initialized <- submit (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany (adapterDisclosures <> rules)) $
+    exerciseCmd empty.delegationCid VenueDelegation_Settle with
+      configCid = pool.configCid; stateCid = pool.stateCid; accessCids = [seederAccess]
+      batch = SettlementBatch_Deposit [LiquidityBatchRequest deposit tokenArgs]
   let stateCid = initialized.stateCid
       delegationCid = empty.delegationCid
       candidate = empty with pool = pool with stateCid
@@ -181,15 +182,16 @@ strictFactoriesSupportSwapLiquidityAndContext = script do
       operatorOptions = actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany (adapterDisclosures <> disclosures)
   Some before <- queryContractId f.parties.dvv stateCid
   -- Reject missing settlement context without consuming the request or changing reserves.
-  submitFailsWith eSettlementContextMismatch operatorOptions $ exerciseCmd delegationCid VenueDelegation_SettleBatch with
-    configCid = pool.configCid; stateCid; batchId = "missing-context"
-    requests = [AccessRequest with accessCid; request = (batch with outputSettlementArgs = emptyArgs)]
+  submitFailsWith eSettlementContextMismatch operatorOptions $ exerciseCmd delegationCid VenueDelegation_Settle with
+    configCid = pool.configCid; stateCid; accessCids = [accessCid]
+    batch = SettlementBatch_Swap ("missing-context", [batch with outputSettlementArgs = emptyArgs])
   queryContractId f.parties.dvv stateCid >>= (=== Some before)
   Some _ <- queryInterfaceContractId @A.Allocation trader request.inputAllocation
   availableBalance trader quoteToken.instrument >>= (=== 0.0)
   -- Forward all issuer context and verify the swap payout and backing.
-  result <- submit operatorOptions $ exerciseCmd delegationCid VenueDelegation_SettleBatch with
-    configCid = pool.configCid; stateCid; batchId = "forwarded-context"; requests = [AccessRequest with accessCid; request = batch]
+  SettlementResult_Swap result <- submit operatorOptions $ exerciseCmd delegationCid VenueDelegation_Settle with
+    configCid = pool.configCid; stateCid; accessCids = [accessCid]
+    batch = SettlementBatch_Swap ("forwarded-context", [batch])
   result.amountsOut === [9.900990]
   state <- assertBacking candidate result.stateCid
   state.baseReserve === 1007.0
@@ -207,10 +209,10 @@ strictFactoriesSupportSwapLiquidityAndContext = script do
       requestedAt = now; baseHoldingCids = [moreBase]; quoteHoldingCids = [moreQuote]
       baseAllocationArgs; quoteAllocationArgs; lpAllocationArgs = emptyArgs
   nextDisclosures <- settlementDisclosures candidate result.stateCid
-  added <- submit (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany (adapterDisclosures <> nextDisclosures)) $
-    exerciseCmd delegationCid VenueDelegation_AddLiquidity with
-      configCid = pool.configCid; stateCid = result.stateCid
-      requests = [AccessRequest seederAccess (LiquidityBatchRequest nextDeposit tokenArgs)]
+  SettlementResult_Deposit added <- submit (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany (adapterDisclosures <> nextDisclosures)) $
+    exerciseCmd delegationCid VenueDelegation_Settle with
+      configCid = pool.configCid; stateCid = result.stateCid; accessCids = [seederAccess]
+      batch = SettlementBatch_Deposit [LiquidityBatchRequest nextDeposit tokenArgs]
   let [addedOutcome] = added.outcomes
   quoteRefund <- availableBalance seeder quoteToken.instrument
   assertMsg "unused quote funding is returned" (quoteRefund > 0.0)
@@ -231,10 +233,10 @@ strictFactoriesSupportSwapLiquidityAndContext = script do
       requestedAt = now; lpHoldingCids
       baseAllocationArgs; quoteAllocationArgs; lpAllocationArgs = emptyArgs
   redemptionDisclosures <- settlementDisclosures candidate added.stateCid
-  removed <- submit (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany (adapterDisclosures <> redemptionDisclosures)) $
-    exerciseCmd delegationCid VenueDelegation_WithdrawLiquidity with
-      configCid = pool.configCid; stateCid = added.stateCid
-      requests = [AccessRequest seederAccess (LiquidityBatchRequest redemption tokenArgs)]
+  SettlementResult_Withdrawal removed <- submit (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany (adapterDisclosures <> redemptionDisclosures)) $
+    exerciseCmd delegationCid VenueDelegation_Settle with
+      configCid = pool.configCid; stateCid = added.stateCid; accessCids = [seederAccess]
+      batch = SettlementBatch_Withdrawal [LiquidityBatchRequest redemption tokenArgs]
   let [removedOutcome] = removed.outcomes
   assertMsg "withdrawal pays both assets" (removedOutcome.baseAmount >= 0.1 && removedOutcome.quoteAmount >= 0.1)
   availableBalance seeder poolValue.lpToken.instrument >>= (=== (lpBefore - 10.0))

@@ -46,19 +46,19 @@ const wires: [string, string, string, string, string, string, number[], Pair][] 
   ['access-tokens', N.access!, N.tokenStandard!, 'allocate', 'bottom-out', 'in', [530, 786, 530, 921, 920, 921], [720, 921]],
   // A durable off-ledger handoff separates requests from settlement. There is
   // deliberately no synchronous PoolAccess → VenueDelegation connector.
-  // One settle relation stands for all three settlement choices, and reading the config is not its
+  // One settle relation covers all three batch families, and reading the config is not its
   // Change fee choice, so these wires join the headings.
   ['permission-pool', N.delegation!, N.pool!, 'settle', 'out', 'in', [1070, 500, 1220, 500], [1140, 500]],
   ['pool-config', N.pool!, N.config!, 'read', 'out', 'in', [1460, 484, 1530, 484], [1495, 484]],
   ['pool-state', N.pool!, N.state!, 'replace', 'out', 'in', [1460, 506, 1500, 506, 1500, 624, 1530, 624], [1500, 580]],
-  ['pool-swap-result', N.pool!, N.swapReceipt!, 'create', 'bottom-out', 'in', [1400, 634, 1400, 784, 1530, 784], [1465, 784]],
-  ['pool-liquidity-result', N.pool!, N.liquidityReceipt!, 'create', 'bottom-out', 'in', [1360, 634, 1360, 874, 1530, 874], [1445, 874]],
+  ['pool-swap-result', N.pool!, N.swapReceipt!, 'create', 'bottom-out', 'in', [1400, 570, 1400, 784, 1530, 784], [1465, 784]],
+  ['pool-liquidity-result', N.pool!, N.liquidityReceipt!, 'create', 'bottom-out', 'in', [1360, 570, 1360, 874, 1530, 874], [1445, 874]],
   ['delegation-access', N.delegation!, N.access!, 'check access', 'bottom-out', 'bottom-in',
-    [880, 698, 880, 806, 600, 806, 600, 786], [760, 806]],
+    [880, 634, 880, 806, 600, 806, 600, 786], [760, 806]],
   ['delegation-kyc', N.delegation!, N.kyc!, 'check KYC', 'left-out', 'right-in', [830, 500, 650, 500], [740, 500]],
   ['delegation-cancel', N.delegation!, N.tokenStandard!, 'cancel allocations', port(C.cancelRequest!, 'out'), 'top-in',
-    [1070, 640, 1140, 640, 1140, 850, 1040, 850, 1040, 880], [1140, 750]],
-  ['pool-tokens', N.pool!, N.tokenStandard!, 'settle allocations', 'bottom-out', 'right-in', [1260, 634, 1260, 921, 1160, 921], [1260, 780]],
+    [1070, 576, 1140, 576, 1140, 850, 1040, 850, 1040, 880], [1140, 750]],
+  ['pool-tokens', N.pool!, N.tokenStandard!, 'settle allocations', 'bottom-out', 'right-in', [1260, 570, 1260, 921, 1160, 921], [1260, 780]],
 ];
 
 /**

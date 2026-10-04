@@ -167,7 +167,9 @@ Example:
   - **Backend:** Selects an eligible queue in turn, preserves its arrival order for batches,
     and submits one settlement per pool at a time. A blocked family does not
     stop the others. Automatic mode, batch size and policy version are independent per queue.
-  - **DAML:** Only the operator settles swaps and liquidity. The pool checks the operator
+  - **DAML:** Only the operator settles swaps and liquidity through `VenueDelegation_Settle`
+    and `Pool_Settle`. `SettlementBatch_Swap`, `SettlementBatch_Deposit` and
+    `SettlementBatch_Withdrawal` each select one operation family. The pool checks the operator
     in `PoolConfig`, its active `dvv` delegation and current access and KYC, then atomically updates reserves
     and LP supply while enforcing signed limits and deadlines.
 
@@ -214,8 +216,8 @@ Example:
     prepares allocations, submits signed transactions,
     and stores deposit requests in the internal database for later settlement.
   - **DAML:** Creates two allocations at the token registries to lock the base
-    and quote deposits, plus an unfunded LP receipt allocation. `Pool_AddLiquidity`
-    recalculates against current state, checks signed limits and settles the deposits
+    and quote deposits, plus an unfunded LP receipt allocation. `Pool_Settle` with
+    `SettlementBatch_Deposit` recalculates against current state, checks signed limits and settles the deposits
     and LP mint through CIP-0112 atomically. Initial mint leaves a permanent
     `0.0000001 LP` minimum in supply without a redeemable holding.
 

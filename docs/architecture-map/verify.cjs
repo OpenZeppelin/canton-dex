@@ -9,7 +9,7 @@ const fileCache=new Map();
 const read=file=>{if(!fileCache.has(file))fileCache.set(file,fs.readFileSync(path.join(root,file),'utf8'));return fileCache.get(file);};
 const sourceCheck=source=>{const [file,line]=source.split(':');assert.ok(read(file).split('\n').length>=Number(line),`Bad source line: ${source}`);};
 assert.equal(Object.keys(layers).length,5);
-assert.equal(Object.keys(choices).length,18);
+assert.equal(Object.keys(choices).length,14);
 assert.equal(layers.contracts.nodes.length,10);
 for(const n of Object.values(nodes))sourceCheck(n.source);
 for(const c of Object.values(choices)) {

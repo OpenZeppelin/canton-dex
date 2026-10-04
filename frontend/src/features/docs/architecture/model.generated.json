@@ -60,14 +60,10 @@
     "accept": "PoolProposal_Accept",
     "reject": "PoolProposal_Reject",
     "withdrawProposal": "PoolProposal_Withdraw",
-    "settleSwap": "VenueDelegation_SettleBatch",
-    "settleDeposit": "VenueDelegation_AddLiquidity",
-    "settleWithdrawal": "VenueDelegation_WithdrawLiquidity",
+    "settle": "VenueDelegation_Settle",
     "cancelRequest": "VenueDelegation_CancelRequest",
     "revoke": "VenueDelegation_Revoke",
-    "swap": "Pool_Swap",
-    "deposit": "Pool_AddLiquidity",
-    "withdrawal": "Pool_WithdrawLiquidity",
+    "poolSettle": "Pool_Settle",
     "fee": "PoolConfig_Update"
   },
   "nodes": {
@@ -627,7 +623,7 @@
       "title": "Pool proposal",
       "purpose": "Settings awaiting the DVV decision.",
       "chips": [],
-      "source": "contracts/daml/PoolFactory.daml:96",
+      "source": "contracts/daml/PoolFactory.daml:86",
       "exact": "PoolProposal",
       "signs": "Operator · + DVV when accepted",
       "sees": "DVV",
@@ -644,35 +640,31 @@
       "title": "Venue permission",
       "purpose": "DVV grants settlement and rejection-cancellation authority for one pool.",
       "chips": [],
-      "source": "contracts/daml/VenueDelegation.daml:38",
+      "source": "contracts/daml/VenueDelegation.daml:20",
       "exact": "VenueDelegation",
       "signs": "DVV",
       "sees": "Operator",
       "choices": [
-        "VenueDelegation_SettleBatch",
-        "VenueDelegation_AddLiquidity",
-        "VenueDelegation_WithdrawLiquidity",
+        "VenueDelegation_Settle",
         "VenueDelegation_CancelRequest",
         "VenueDelegation_Revoke"
       ],
-      "note": "Settlement forwards this DVV grant and trader access evidence to the pool. The pool verifies the grant and requests its access and KYC checks before settling. Cancellation releases remaining request allocations atomically, even after its access or KYC was revoked. Revoking this grant moves no funds and does not erase trader allocations. ProposeSuccessor consumes it and offers the pool to a successor, whose acceptance replaces the operator in PoolConfig and creates the successor's grant."
+      "note": "Settlement forwards one homogeneous family of swaps, deposits or redemptions, this DVV grant and trader access evidence to the pool. The pool verifies the grant and requests its access and KYC checks before settling. Cancellation releases remaining request allocations atomically, even after its access or KYC was revoked. Revoking this grant moves no funds and does not erase trader allocations. ProposeSuccessor consumes it and offers the pool to a successor, whose acceptance replaces the operator in PoolConfig and creates the successor's grant."
     },
     "contracts.pool": {
       "id": "contracts.pool",
       "layer": "contracts",
       "title": "Pool engine",
-      "purpose": "Stable configuration and settlement choices.",
+      "purpose": "Stable configuration and one settlement choice for swaps, deposits and redemptions.",
       "chips": [],
-      "source": "contracts/daml/Pool.daml:39",
+      "source": "contracts/daml/Pool.daml:53",
       "exact": "Pool",
       "signs": "DVV",
       "sees": "None",
       "choices": [
-        "Pool_Swap",
-        "Pool_AddLiquidity",
-        "Pool_WithdrawLiquidity"
+        "Pool_Settle"
       ],
-      "note": "Only the operator that PoolConfig names controls swaps and liquidity, with its active DVV-signed delegation for this pool and current trader access and KYC. The same checks apply to direct operator calls; DVV alone cannot exercise these choices. DVV signs the pool, owns reserves without a provider and remains the sole allocation executor. Pool rules verify the allocations bound to trader terms and the actual output limits. Token effects, receipts and state replacement commit together on-ledger; the prior request and application database are separate transactions."
+      "note": "Only the operator that PoolConfig names controls swaps and liquidity, with its active DVV-signed delegation for this pool and current trader access and KYC. The same checks apply to direct operator calls; DVV alone cannot exercise the settlement choice. SettlementBatch_Swap, SettlementBatch_Deposit and SettlementBatch_Withdrawal each select one homogeneous operation family. DVV signs the pool, owns reserves without a provider and remains the sole allocation executor. Pool rules verify the allocations bound to trader terms and the actual output limits. Token effects, receipts and state replacement commit together on-ledger; the prior request and application database are separate transactions."
     },
     "contracts.config": {
       "id": "contracts.config",
@@ -680,7 +672,7 @@
       "title": "Pricing configuration",
       "purpose": "Current operator, fee and approved initial ratio.",
       "chips": [],
-      "source": "contracts/daml/Pool.daml:127",
+      "source": "contracts/daml/Pool.daml:114",
       "exact": "PoolConfig",
       "signs": "DVV",
       "sees": "Operator",
@@ -694,7 +686,7 @@
       "title": "Reserves & LP supply",
       "purpose": "Reserves, backing holdings and LP supply.",
       "chips": [],
-      "source": "contracts/daml/Pool.daml:156",
+      "source": "contracts/daml/Pool.daml:144",
       "exact": "PoolState",
       "signs": "DVV",
       "sees": "None",
@@ -706,7 +698,7 @@
       "title": "Swap result",
       "purpose": "Evidence of a settled swap.",
       "chips": [],
-      "source": "contracts/daml/Pool.daml:22",
+      "source": "contracts/daml/Pool.daml:36",
       "exact": "SwapReceipt",
       "signs": "DVV",
       "sees": "Operator · Trader",
@@ -718,7 +710,7 @@
       "title": "Liquidity result",
       "purpose": "Evidence of a deposit or redemption.",
       "chips": [],
-      "source": "contracts/daml/Pool.daml:262",
+      "source": "contracts/daml/Pool.daml:243",
       "exact": "LiquidityReceipt",
       "signs": "DVV",
       "sees": "Operator · Trader",
@@ -854,7 +846,7 @@
         "Allocations",
         "Settlement factory"
       ],
-      "source": "contracts/daml/Lib/Tokens.daml:97",
+      "source": "contracts/daml/Lib/Tokens.daml:131",
       "external": true,
       "note": "Ledger interfaces implemented by issuers. They are not local DEX templates or an HTTP token service."
     }
@@ -1009,7 +1001,7 @@
       "id": "PoolFactory_CreatePool",
       "label": "Create pool",
       "controller": "DVV + Operator",
-      "source": "contracts/daml/PoolFactory.daml:52",
+      "source": "contracts/daml/PoolFactory.daml:51",
       "consuming": false
     },
     "PoolProposal_Accept": {
@@ -1017,7 +1009,7 @@
       "id": "PoolProposal_Accept",
       "label": "Accept",
       "controller": "DVV",
-      "source": "contracts/daml/PoolFactory.daml:110",
+      "source": "contracts/daml/PoolFactory.daml:100",
       "consuming": true
     },
     "PoolProposal_Reject": {
@@ -1025,7 +1017,7 @@
       "id": "PoolProposal_Reject",
       "label": "Reject",
       "controller": "DVV",
-      "source": "contracts/daml/PoolFactory.daml:121",
+      "source": "contracts/daml/PoolFactory.daml:111",
       "consuming": true
     },
     "PoolProposal_Withdraw": {
@@ -1033,31 +1025,15 @@
       "id": "PoolProposal_Withdraw",
       "label": "Withdraw proposal",
       "controller": "Operator",
-      "source": "contracts/daml/PoolFactory.daml:126",
+      "source": "contracts/daml/PoolFactory.daml:116",
       "consuming": true
     },
-    "VenueDelegation_SettleBatch": {
+    "VenueDelegation_Settle": {
       "owner": "contracts.delegation",
-      "id": "VenueDelegation_SettleBatch",
-      "label": "Settle swaps",
+      "id": "VenueDelegation_Settle",
+      "label": "Settle swaps / deposits / redemptions",
       "controller": "Operator",
-      "source": "contracts/daml/VenueDelegation.daml:55",
-      "consuming": false
-    },
-    "VenueDelegation_AddLiquidity": {
-      "owner": "contracts.delegation",
-      "id": "VenueDelegation_AddLiquidity",
-      "label": "Settle deposits",
-      "controller": "Operator",
-      "source": "contracts/daml/VenueDelegation.daml:69",
-      "consuming": false
-    },
-    "VenueDelegation_WithdrawLiquidity": {
-      "owner": "contracts.delegation",
-      "id": "VenueDelegation_WithdrawLiquidity",
-      "label": "Settle redemptions",
-      "controller": "Operator",
-      "source": "contracts/daml/VenueDelegation.daml:82",
+      "source": "contracts/daml/VenueDelegation.daml:37",
       "consuming": false
     },
     "VenueDelegation_CancelRequest": {
@@ -1065,7 +1041,7 @@
       "id": "VenueDelegation_CancelRequest",
       "label": "Release rejected funds",
       "controller": "Operator",
-      "source": "contracts/daml/VenueDelegation.daml:95",
+      "source": "contracts/daml/VenueDelegation.daml:51",
       "consuming": false
     },
     "VenueDelegation_Revoke": {
@@ -1073,31 +1049,15 @@
       "id": "VenueDelegation_Revoke",
       "label": "Revoke permission",
       "controller": "DVV",
-      "source": "contracts/daml/VenueDelegation.daml:130",
+      "source": "contracts/daml/VenueDelegation.daml:86",
       "consuming": true
     },
-    "Pool_Swap": {
+    "Pool_Settle": {
       "owner": "contracts.pool",
-      "id": "Pool_Swap",
-      "label": "Swap batch",
+      "id": "Pool_Settle",
+      "label": "Swap / deposit / redemption batch",
       "controller": "Operator",
-      "source": "contracts/daml/Pool.daml:61",
-      "consuming": false
-    },
-    "Pool_AddLiquidity": {
-      "owner": "contracts.pool",
-      "id": "Pool_AddLiquidity",
-      "label": "Deposit batch",
-      "controller": "Operator",
-      "source": "contracts/daml/Pool.daml:85",
-      "consuming": false
-    },
-    "Pool_WithdrawLiquidity": {
-      "owner": "contracts.pool",
-      "id": "Pool_WithdrawLiquidity",
-      "label": "Redemption batch",
-      "controller": "Operator",
-      "source": "contracts/daml/Pool.daml:106",
+      "source": "contracts/daml/Pool.daml:75",
       "consuming": false
     },
     "PoolConfig_Update": {
@@ -1105,7 +1065,7 @@
       "id": "PoolConfig_Update",
       "label": "Change fee",
       "controller": "DVV",
-      "source": "contracts/daml/Pool.daml:148",
+      "source": "contracts/daml/Pool.daml:135",
       "consuming": true
     }
   },

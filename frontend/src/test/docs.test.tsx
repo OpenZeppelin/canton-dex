@@ -315,7 +315,7 @@ describe('the Daml flows', () => {
     await waitFor(() => {
       expect(swap).toHaveTextContent('PoolAccess_RequestSwap');
       expect(swap).toHaveTextContent('PoolAccess_RecoverAllocations');
-      expect(swap).toHaveTextContent('VenueDelegation_SettleBatch');
+      expect(swap).toHaveTextContent('VenueDelegation_Settle');
     });
     expect(screen.queryByRole('navigation', { name: 'Flow sections' })).not.toBeInTheDocument();
     await act(async () => { window.location.hash = flowHash('pool-creation'); });

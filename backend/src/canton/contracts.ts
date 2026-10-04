@@ -7,6 +7,20 @@ import type { Instrument } from '../tokens/model.js';
 import { numericText, numericUnits } from '../platform/decimal.js';
 import { array, boolean, integer, record, string, strings } from './decode.js';
 
+/** The shared settlement choices and their Daml JSON variant tags. */
+export const POOL_SETTLE = 'Pool_Settle';
+export const VENUE_SETTLE = 'VenueDelegation_Settle';
+export const SETTLEMENT_BATCH_TAG = {
+  swap: 'SettlementBatch_Swap',
+  deposit: 'SettlementBatch_Deposit',
+  withdrawal: 'SettlementBatch_Withdrawal',
+} as const;
+export const SETTLEMENT_RESULT_TAG = {
+  swap: 'SettlementResult_Swap',
+  deposit: 'SettlementResult_Deposit',
+  withdrawal: 'SettlementResult_Withdrawal',
+} as const;
+
 export interface DamlAccount {
   readonly owner: string | null;
   readonly provider: string | null;

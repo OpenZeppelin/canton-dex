@@ -7,8 +7,6 @@ import DA.List (dedup)
 import DA.TextMap qualified as TextMap
 import Pool
 import PoolAccess
-import Lib.Liquidity
-import Lib.Swap
 import Lib.PoolDelegation
 import Lib.Tokens (cancelReasonKey, emptyArgs)
 import Splice.Api.Token.AllocationV2 qualified as A
@@ -17,16 +15,6 @@ import Splice.TokenStandard.Utils (toAnyContractId)
 
 data CancellationReason = ScreeningFailed | SlippageExceeded | OperatorChanged
   deriving (Eq, Show)
-
--- | Access evidence accompanies each locked request on the operator's delegated path.
-data AccessRequest request = AccessRequest with
-    accessCid : ContractId PoolAccess
-    request : request
-  deriving (Eq, Show)
-
-type SettlementRequest = AccessRequest (BatchRequest Pool)
-type DepositSettlementRequest = AccessRequest (DepositBatchRequest Pool)
-type WithdrawalSettlementRequest = AccessRequest (WithdrawalBatchRequest Pool)
 
 -- | Delegates one pool's settlement and cancellation authority; only settlement requires active access and KYC.
 template VenueDelegation
@@ -45,45 +33,19 @@ template VenueDelegation
         forA_ accesses $ \(trader, accessCid) ->
           validateRequestAccess this trader (coerceContractId accessCid)
 
-    -- | Forward the active delegation and access evidence to the pool.
-    nonconsuming choice VenueDelegation_SettleBatch : SwapBatchResult
+    -- | Forward the active delegation and each trader's access evidence through the pool boundary.
+    nonconsuming choice VenueDelegation_Settle : SettlementResult
       with
         configCid : ContractId PoolConfig
         stateCid : ContractId PoolState
-        requests : [SettlementRequest]
-        batchId : Text
+        batch : SettlementBatch
+        accessCids : [ContractId PoolAccess]
       controller venueOperator
       do
-        exercise poolCid Pool_Swap with
-          venueOperator; configCid; stateCid; requests = map (.request) requests; batchId
+        exercise poolCid Pool_Settle with
+          venueOperator; configCid; stateCid; batch
           delegationCid = toInterfaceContractId @PoolDelegation self
-          accessCids = map (coerceContractId . (.accessCid)) requests
-
-    -- | Forward deposits and their access evidence to the pool.
-    nonconsuming choice VenueDelegation_AddLiquidity : AddLiquidityBatchResult
-      with
-        configCid : ContractId PoolConfig
-        stateCid : ContractId PoolState
-        requests : [DepositSettlementRequest]
-      controller venueOperator
-      do
-        exercise poolCid Pool_AddLiquidity with
-          venueOperator; configCid; stateCid; requests = map (.request) requests
-          delegationCid = toInterfaceContractId @PoolDelegation self
-          accessCids = map (coerceContractId . (.accessCid)) requests
-
-    -- | Forward withdrawals and their access evidence to the pool.
-    nonconsuming choice VenueDelegation_WithdrawLiquidity : WithdrawLiquidityBatchResult
-      with
-        configCid : ContractId PoolConfig
-        stateCid : ContractId PoolState
-        requests : [WithdrawalSettlementRequest]
-      controller venueOperator
-      do
-        exercise poolCid Pool_WithdrawLiquidity with
-          venueOperator; configCid; stateCid; requests = map (.request) requests
-          delegationCid = toInterfaceContractId @PoolDelegation self
-          accessCids = map (coerceContractId . (.accessCid)) requests
+          accessCids = map coerceContractId accessCids
 
     -- | Release a request's remaining allocations atomically, even after access or KYC revocation.
     nonconsuming choice VenueDelegation_CancelRequest : [A.AllocationResult]

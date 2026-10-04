@@ -14,7 +14,9 @@ import {
   poolSettings,
   poolState,
   sameAccount,
+  SETTLEMENT_BATCH_TAG,
   testTokenAmounts,
+  VENUE_SETTLE,
   type DamlAccount,
   type TestTokenAmount,
   type Token,
@@ -537,13 +539,14 @@ export class TestTokenFixture {
       this.operator,
       [this.dvv],
       [
-        exercise(VenueDelegation, delegationId, 'VenueDelegation_AddLiquidity', {
+        exercise(VenueDelegation, delegationId, VENUE_SETTLE, {
           configCid: configEvent.contractId,
           stateCid: stateEvent.contractId,
-          requests: [
-            {
-              accessCid: access.contractId,
-              request: {
+          accessCids: [access.contractId],
+          batch: {
+            tag: SETTLEMENT_BATCH_TAG.deposit,
+            value: [
+              {
                 request,
                 tokenArgs: {
                   baseAllocationArgs: EMPTY_EXTRA_ARGS,
@@ -554,8 +557,8 @@ export class TestTokenFixture {
                   lpSettlementArgs: EMPTY_EXTRA_ARGS,
                 },
               },
-            },
-          ],
+            ],
+          },
         }),
       ],
       [this.rulesDisclosure, this.lpRulesDisclosure],

@@ -41,13 +41,13 @@ Fixes the base, quote and LP instruments, their precision and CIP-0112 factories
 
 | Choice | Controller | Action |
 | --- | --- | --- |
-| **`Pool_Swap`** (nonconsuming) | `venueOperator` argument. | Settles a [swap batch](pool-swap.md) and replaces `PoolState`. |
-| **`Pool_AddLiquidity`** (nonconsuming) | `venueOperator` argument. | Settles [deposits](pool-provide-liquidity.md), mints LP tokens and replaces `PoolState`. |
-| **`Pool_WithdrawLiquidity`** (nonconsuming) | `venueOperator` argument. | Settles [LP redemption](pool-withdraw-liquidity.md), burns LP tokens and replaces `PoolState`. |
+| **`Pool_Settle`** (nonconsuming) | `venueOperator` argument. | Settles an ordered batch of [swaps](pool-swap.md), [deposits with LP minting](pool-provide-liquidity.md), or [LP redemption with burning](pool-withdraw-liquidity.md), and replaces `PoolState` once. |
 
-Each settlement choice requires that `PoolConfig` names the controlling operator and that an active delegation signed by `dvv` grants it this pool. It also requires current access and KYC from that operator for every trader. `VenueDelegation` forwards that evidence; direct operator calls undergo the same checks. Revoking the delegation prevents its use on either path. `dvv` alone cannot exercise these choices.
+`SettlementBatch` selects one operation family: `SettlementBatch_Swap`, `SettlementBatch_Deposit` or `SettlementBatch_Withdrawal`. A batch cannot mix families. The matching `SettlementResult` variant preserves that family's receipt IDs, actual swap outputs or liquidity outcomes, and replacement state.
 
-`dvv` remains the pool signatory and sole allocation executor, so its authorization covers the native token effects within each choice. This restriction applies to the pool choices; it does not change `dvv`'s permissions on the token registries.
+The settlement choice requires that `PoolConfig` names the controlling operator and that an active delegation signed by `dvv` grants it this pool. It also requires current access and KYC from that operator for every trader. `VenueDelegation_Settle` forwards the batch and that evidence; direct operator calls undergo the same checks. Revoking the delegation prevents its use on either path. `dvv` alone cannot exercise the choice.
+
+`dvv` remains the pool signatory and sole allocation executor, so its authorization covers the native token effects within the choice. This restriction applies to `Pool_Settle`; it does not change `dvv`'s permissions on the token registries.
 
 ### `template PoolConfig`
 

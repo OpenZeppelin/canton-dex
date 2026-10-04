@@ -14,8 +14,10 @@ Returns a **`WithdrawalRequest` record** with the trader, pool, allocation IDs a
 
 | Choice | Controller | Action |
 | --- | --- | --- |
-| **`VenueDelegation_WithdrawLiquidity`** on `VenueDelegation` (nonconsuming) | `venueOperator`. | Calls `Pool_WithdrawLiquidity` with this delegation and each trader's access evidence. |
-| **`Pool_WithdrawLiquidity`** on `Pool` (nonconsuming) | `venueOperator` argument. | Verifies the operator in `PoolConfig` and its active DVV-signed delegation for this pool, rechecks each trader's access and KYC, then settles LP burns and base/quote payouts atomically against each request's signed limits and deadline. |
+| **`VenueDelegation_Settle`** on `VenueDelegation` (nonconsuming) | `venueOperator`. | Calls `Pool_Settle` with `SettlementBatch_Withdrawal`, this delegation and each trader's access evidence. |
+| **`Pool_Settle`** on `Pool` (nonconsuming) | `venueOperator` argument. | For `SettlementBatch_Withdrawal`, verifies the operator in `PoolConfig` and its active DVV-signed delegation for this pool, rechecks each trader's access and KYC, then settles LP burns and base/quote payouts atomically against each request's signed limits and deadline. |
+
+`SettlementBatch_Withdrawal` contains the ordered withdrawal requests; access evidence follows the same request order. The choice returns `SettlementResult_Withdrawal` with the replacement state, liquidity receipt IDs and withdrawal outcomes.
 
 The base and quote receipt allocations carry their minimum outputs in metadata and start without transfer legs. Settlement checks these limits and supplies both full payouts; the LP burn amount is fixed at request time.
 

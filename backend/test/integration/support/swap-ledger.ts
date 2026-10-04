@@ -190,8 +190,10 @@ export async function atomicBatch(ledger: Ledger, beginOffset: bigint, batch: un
   expect(consumedStates).toHaveLength(1);
   expect(consumedStates[0]?.choice).toBe('Archive');
   expect(packageOf(consumedStates[0]?.templateId ?? '')).toBe(DEX_PACKAGE_ID);
-  const poolSwaps = exercised.filter((event) => event.choice === 'Pool_Swap');
+  const poolSwaps = exercised.filter((event) => event.choice === 'Pool_Settle');
   expect(poolSwaps).toHaveLength(1);
+  expect(at(poolSwaps[0]?.choiceArgument, 'batch', 'tag')).toBe('SettlementBatch_Swap');
+  expect(at(poolSwaps[0]?.choiceArgument, 'batch', 'value', '_1')).toBe(text(batch, 'settlementId'));
   expect(poolSwaps[0]?.actingParties).toEqual([await ledger.primaryParty()]);
   expect(poolSwaps[0]?.consuming).toBe(false);
   expect(poolSwaps[0]?.contractId).toBe(text(batch, 'poolId'));

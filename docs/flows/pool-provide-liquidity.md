@@ -16,8 +16,10 @@ The allocations start without transfer legs: base and quote reserve the maximum 
 
 | Choice | Controller | Action |
 | --- | --- | --- |
-| **`VenueDelegation_AddLiquidity`** on `VenueDelegation` (nonconsuming) | `venueOperator`. | Calls `Pool_AddLiquidity` with this delegation and each provider's access evidence. |
-| **`Pool_AddLiquidity`** on `Pool` (nonconsuming) | `venueOperator` argument. | Verifies the operator in `PoolConfig` and its active DVV-signed delegation for this pool, rechecks each provider's access and KYC, then settles deposits, refunds and LP mints atomically against each request's signed limits. |
+| **`VenueDelegation_Settle`** on `VenueDelegation` (nonconsuming) | `venueOperator`. | Calls `Pool_Settle` with `SettlementBatch_Deposit`, this delegation and each provider's access evidence. |
+| **`Pool_Settle`** on `Pool` (nonconsuming) | `venueOperator` argument. | For `SettlementBatch_Deposit`, verifies the operator in `PoolConfig` and its active DVV-signed delegation for this pool, rechecks each provider's access and KYC, then settles deposits, refunds and LP mints atomically against each request's signed limits. |
+
+`SettlementBatch_Deposit` contains the ordered deposit requests; access evidence follows the same request order. The choice returns `SettlementResult_Deposit` with the replacement state, liquidity receipt IDs and deposit outcomes.
 
 - **`InitializeOnly`:** Settles individually using the initial ratio set by `dvv`. Total LP supply is `sqrt(accepted base × accepted quote)`, rounded down to 10 decimals. The trader receives this supply minus `0.0000001` LP, which remains permanently unredeemable and has no holding.
 - **`Proportional`:** Uses the current reserves and LP supply. LP issuance rounds down; accepted token amounts round up to their precision. Unused amounts return to the trader.

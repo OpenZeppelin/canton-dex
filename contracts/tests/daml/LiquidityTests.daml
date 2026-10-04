@@ -125,7 +125,7 @@ depositBatchesSettleSequentiallyAndAtomically = script do
         , (eAccessRequestMismatch, [firstItem, depositItem aliceAccess second])
         , (eDepositBelowMinimumOutput, [firstItem, depositItem bobAccess (second with terms = second.terms with minLpOut = 1.0)])
         ] $ \(expected, requests) ->
-    submitFailsWith expected options $ exerciseCmd f.delegationCid (args with requests)
+    submitFailsWith expected options $ exerciseCmd f.delegationCid (depositBatchArgs f f.pool.stateCid requests)
   -- Check failed batches preserve state, receipts and all three allocations per request.
   queryContractId f.parties.dvv f.pool.stateCid >>= (=== before)
   query @LiquidityReceipt f.parties.venueOperator >>= (=== receiptsBefore)
@@ -180,7 +180,7 @@ withdrawalBatchesSettleSequentiallyAndAtomically = script do
         , (eAccessRequestMismatch, [firstItem, withdrawalItem aliceAccess second])
         , (eWithdrawalBelowMinimumOutput, [firstItem, withdrawalItem bobAccess (second with terms = second.terms with minQuoteOut = 7.0)])
         ] $ \(expected, requests) ->
-    submitFailsWith expected options $ exerciseCmd f.delegationCid (args with requests)
+    submitFailsWith expected options $ exerciseCmd f.delegationCid (withdrawalBatchArgs f added.stateCid requests)
   -- Check failed batches preserve state, receipts and every pending allocation.
   queryContractId f.parties.dvv added.stateCid >>= (=== before)
   query @LiquidityReceipt f.parties.venueOperator >>= (=== receiptsBefore)
@@ -244,14 +244,14 @@ settlementChecksSignedTermsAndAuthorization = script do
     (args with delegationCid = toInterfaceContractId @PoolDelegation revokedGrant)
   submitFailsWith eAccessRequestMismatch options $ exerciseCmd f.pool.poolCid (args with accessCids = [])
   -- Reject altered terms and substituted allocations.
-  submitMustFail options $ exerciseCmd f.pool.poolCid (args with requests = [item with request = request with terms = request.terms with minLpOut = 100.0])
-  submitMustFail options $ exerciseCmd f.pool.poolCid (args with requests = [item with request = request with terms = request.terms with mode = Proportional])
-  submitMustFail options $ exerciseCmd f.pool.poolCid (args with requests = [item with request = request with lpAllocation = request.baseAllocation])
+  submitMustFail options $ exerciseCmd f.pool.poolCid (args with batch = SettlementBatch_Deposit [item with request = request with terms = request.terms with minLpOut = 100.0])
+  submitMustFail options $ exerciseCmd f.pool.poolCid (args with batch = SettlementBatch_Deposit [item with request = request with terms = request.terms with mode = Proportional])
+  submitMustFail options $ exerciseCmd f.pool.poolCid (args with batch = SettlementBatch_Deposit [item with request = request with lpAllocation = request.baseAllocation])
   -- Check the request survives rejection, settles once and cannot be replayed.
   Some before <- queryContractId f.parties.dvv f.pool.stateCid
   before.lpTokenSupply === 0.0
   assertAllocationsPending alice (depositAllocationCids request)
-  result <- submit options $ exerciseCmd f.pool.poolCid args
+  SettlementResult_Deposit result <- submit options $ exerciseCmd f.pool.poolCid args
   let [outcome] = result.outcomes
   outcome.lpAmount === 200.0 - minimumLiquidity
   submitMustFail options $ exerciseCmd f.pool.poolCid args
@@ -266,7 +266,7 @@ settlementChecksSignedTermsAndAuthorization = script do
     (withdrawalArgs with delegationCid = toInterfaceContractId @PoolDelegation foreignGrant)
   submitMustFail withdrawalOptions $ exerciseCmd f.pool.poolCid
     (withdrawalArgs with delegationCid = toInterfaceContractId @PoolDelegation revokedGrant)
-  withdrawn <- submit withdrawalOptions $ exerciseCmd f.pool.poolCid withdrawalArgs
+  SettlementResult_Withdrawal withdrawn <- submit withdrawalOptions $ exerciseCmd f.pool.poolCid withdrawalArgs
   withdrawn.outcomes === [WithdrawalOutcome 5.0 20.0 10.0]
 
 liquidityRequiresSignedMinimumMetadata : Script ()

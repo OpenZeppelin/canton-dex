@@ -294,12 +294,12 @@ settlementUsesStablePoolAndOneStateSuccessor = script do
   (f, trader, prepared) <- preparedScenario "StablePoolTrader" "stable-pool" BaseToQuote 1000.0 500.0
   Some poolBefore <- queryContractId f.parties.dvv f.pool.poolCid
   disclosures <- settlementDisclosures f f.pool.stateCid
-  (result, tree) <- submitResultAndTree (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
+  (SettlementResult_Swap result, tree) <- submitResultAndTree (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
     exerciseCmd f.delegationCid (swapBatchArgs f f.pool.stateCid "one-successor" [prepared])
   -- Check one pool exercise creates one successor state and preserves the pool contract.
   [ExercisedEvent root] <- pure tree.rootEvents
-  root.choice === "VenueDelegation_SettleBatch"
-  let poolCalls = [event | ExercisedEvent event <- root.childEvents, event.choice == "Pool_Swap"]
+  root.choice === "VenueDelegation_Settle"
+  let poolCalls = [event | ExercisedEvent event <- root.childEvents, event.choice == "Pool_Settle"]
   length poolCalls === 1
   let creates = createdContracts tree.rootEvents
   mapOptional (\event -> fromAnyContractId @PoolState event.contractId) creates === [result.stateCid]
