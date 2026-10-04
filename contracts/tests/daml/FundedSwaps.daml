@@ -143,8 +143,8 @@ settleDeposit f stateCid accessCid request = do
     baseAmount = outcome.baseAmount; quoteAmount = outcome.quoteAmount; lpAmount = outcome.lpAmount
 
 depositItem : ContractId PoolAccess -> DepositRequest Pool -> DepositSettlementRequest
-depositItem accessCid request = DepositSettlementRequest with
-  accessCid; request = DepositBatchRequest with request; tokenArgs = liquidityArgs
+depositItem accessCid request = AccessRequest with
+  accessCid; request = LiquidityBatchRequest with request; tokenArgs = liquidityArgs
 
 settleDepositBatch : FundedFixture -> ContractId PoolState -> [DepositSettlementRequest] -> Script AddLiquidityBatchResult
 settleDepositBatch f stateCid requests = do
@@ -153,8 +153,8 @@ settleDepositBatch f stateCid requests = do
     exerciseCmd f.delegationCid (depositBatchArgs f stateCid requests)
 
 withdrawalItem : ContractId PoolAccess -> WithdrawalRequest Pool -> WithdrawalSettlementRequest
-withdrawalItem accessCid request = WithdrawalSettlementRequest with
-  accessCid; request = WithdrawalBatchRequest with request; tokenArgs = liquidityArgs
+withdrawalItem accessCid request = AccessRequest with
+  accessCid; request = LiquidityBatchRequest with request; tokenArgs = liquidityArgs
 
 settleWithdrawalBatch : FundedFixture -> ContractId PoolState -> [WithdrawalSettlementRequest] -> Script WithdrawLiquidityBatchResult
 settleWithdrawalBatch f stateCid requests = do
@@ -284,7 +284,7 @@ batchRequest request = BatchRequest with
   inputSettlementArgs = emptyArgs; outputSettlementArgs = emptyArgs
 
 settlementRequest : PreparedRequest -> SettlementRequest
-settlementRequest prepared = SettlementRequest with
+settlementRequest prepared = AccessRequest with
   accessCid = prepared.accessCid; request = batchRequest prepared.request
 
 assertPending : PreparedRequest -> Script ()

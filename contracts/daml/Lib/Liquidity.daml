@@ -44,23 +44,17 @@ data WithdrawalTerms = WithdrawalTerms with
     settlementDeadline : Time
   deriving (Eq, Show)
 
-data DepositRequest pool = DepositRequest with
+data LiquidityRequest pool terms = LiquidityRequest with
     poolCid : ContractId pool
     trader : Party
-    terms : DepositTerms
+    terms : terms
     baseAllocation : ContractId A.Allocation
     quoteAllocation : ContractId A.Allocation
     lpAllocation : ContractId A.Allocation
   deriving (Eq, Show)
 
-data WithdrawalRequest pool = WithdrawalRequest with
-    poolCid : ContractId pool
-    trader : Party
-    terms : WithdrawalTerms
-    baseAllocation : ContractId A.Allocation
-    quoteAllocation : ContractId A.Allocation
-    lpAllocation : ContractId A.Allocation
-  deriving (Eq, Show)
+type DepositRequest pool = LiquidityRequest pool DepositTerms
+type WithdrawalRequest pool = LiquidityRequest pool WithdrawalTerms
 
 data LiquidityTokenArgs = LiquidityTokenArgs with
     baseAllocationArgs : ExtraArgs
@@ -71,15 +65,13 @@ data LiquidityTokenArgs = LiquidityTokenArgs with
     lpSettlementArgs : ExtraArgs
   deriving (Eq, Show)
 
-data DepositBatchRequest pool = DepositBatchRequest with
-    request : DepositRequest pool
+data LiquidityBatchRequest pool terms = LiquidityBatchRequest with
+    request : LiquidityRequest pool terms
     tokenArgs : LiquidityTokenArgs
   deriving (Eq, Show)
 
-data WithdrawalBatchRequest pool = WithdrawalBatchRequest with
-    request : WithdrawalRequest pool
-    tokenArgs : LiquidityTokenArgs
-  deriving (Eq, Show)
+type DepositBatchRequest pool = LiquidityBatchRequest pool DepositTerms
+type WithdrawalBatchRequest pool = LiquidityBatchRequest pool WithdrawalTerms
 
 data DepositOutcome = DepositOutcome with
     baseAmount : Decimal
@@ -157,7 +149,7 @@ requestDeposit route trader terms requestedAt baseInputs quoteInputs baseArgs qu
     [] (iterationFunding route.quoteToken terms.maxQuoteAmount) emptyMetadata quoteInputs quoteArgs
   (lpAllocation, _) <- allocate route.lpToken settlement account requestedAt deadline
     [] (iterationFunding route.lpToken 0.0) (minimumMetadata minLpOutKey terms.minLpOut) [] lpArgs
-  pure DepositRequest with poolCid = route.poolCid; trader; terms; baseAllocation; quoteAllocation; lpAllocation
+  pure LiquidityRequest with poolCid = route.poolCid; trader; terms; baseAllocation; quoteAllocation; lpAllocation
 
 -- | Lock LP tokens for burning and authorize base/quote receipts with the trader's signed minimums.
 requestWithdrawal : LiquidityRoute pool -> Party -> WithdrawalTerms -> Time
@@ -176,7 +168,7 @@ requestWithdrawal route trader terms requestedAt lpInputs baseArgs quoteArgs lpA
     [] (iterationFunding route.baseToken 0.0) (minimumMetadata minBaseOutKey terms.minBaseOut) [] baseArgs
   (quoteAllocation, _) <- allocate route.quoteToken settlement account requestedAt deadline
     [] (iterationFunding route.quoteToken 0.0) (minimumMetadata minQuoteOutKey terms.minQuoteOut) [] quoteArgs
-  pure WithdrawalRequest with poolCid = route.poolCid; trader; terms; baseAllocation; quoteAllocation; lpAllocation
+  pure LiquidityRequest with poolCid = route.poolCid; trader; terms; baseAllocation; quoteAllocation; lpAllocation
 
 -- | Calculate accepted deposits, refunds and LP output for an initial or proportional deposit.
 -- Round proportional deposits up; exclude permanently locked LP shares from initial issuance.

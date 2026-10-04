@@ -161,7 +161,7 @@ strictFactoriesSupportSwapLiquidityAndContext = script do
   initialized <- submit (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany (adapterDisclosures <> rules)) $
     exerciseCmd empty.delegationCid VenueDelegation_AddLiquidity with
       configCid = pool.configCid; stateCid = pool.stateCid
-      requests = [DepositSettlementRequest seederAccess (DepositBatchRequest deposit tokenArgs)]
+      requests = [AccessRequest seederAccess (LiquidityBatchRequest deposit tokenArgs)]
   let stateCid = initialized.stateCid
       delegationCid = empty.delegationCid
       candidate = empty with pool = pool with stateCid
@@ -183,13 +183,13 @@ strictFactoriesSupportSwapLiquidityAndContext = script do
   -- Reject missing settlement context without consuming the request or changing reserves.
   submitFailsWith eSettlementContextMismatch operatorOptions $ exerciseCmd delegationCid VenueDelegation_SettleBatch with
     configCid = pool.configCid; stateCid; batchId = "missing-context"
-    requests = [SettlementRequest with accessCid; request = (batch with outputSettlementArgs = emptyArgs)]
+    requests = [AccessRequest with accessCid; request = (batch with outputSettlementArgs = emptyArgs)]
   queryContractId f.parties.dvv stateCid >>= (=== Some before)
   Some _ <- queryInterfaceContractId @A.Allocation trader request.inputAllocation
   availableBalance trader quoteToken.instrument >>= (=== 0.0)
   -- Forward all issuer context and verify the swap payout and backing.
   result <- submit operatorOptions $ exerciseCmd delegationCid VenueDelegation_SettleBatch with
-    configCid = pool.configCid; stateCid; batchId = "forwarded-context"; requests = [SettlementRequest with accessCid; request = batch]
+    configCid = pool.configCid; stateCid; batchId = "forwarded-context"; requests = [AccessRequest with accessCid; request = batch]
   result.amountsOut === [9.900990]
   state <- assertBacking candidate result.stateCid
   state.baseReserve === 1007.0
@@ -210,7 +210,7 @@ strictFactoriesSupportSwapLiquidityAndContext = script do
   added <- submit (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany (adapterDisclosures <> nextDisclosures)) $
     exerciseCmd delegationCid VenueDelegation_AddLiquidity with
       configCid = pool.configCid; stateCid = result.stateCid
-      requests = [DepositSettlementRequest seederAccess (DepositBatchRequest nextDeposit tokenArgs)]
+      requests = [AccessRequest seederAccess (LiquidityBatchRequest nextDeposit tokenArgs)]
   let [addedOutcome] = added.outcomes
   quoteRefund <- availableBalance seeder quoteToken.instrument
   assertMsg "unused quote funding is returned" (quoteRefund > 0.0)
@@ -234,7 +234,7 @@ strictFactoriesSupportSwapLiquidityAndContext = script do
   removed <- submit (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany (adapterDisclosures <> redemptionDisclosures)) $
     exerciseCmd delegationCid VenueDelegation_WithdrawLiquidity with
       configCid = pool.configCid; stateCid = added.stateCid
-      requests = [WithdrawalSettlementRequest seederAccess (WithdrawalBatchRequest redemption tokenArgs)]
+      requests = [AccessRequest seederAccess (LiquidityBatchRequest redemption tokenArgs)]
   let [removedOutcome] = removed.outcomes
   assertMsg "withdrawal pays both assets" (removedOutcome.baseAmount >= 0.1 && removedOutcome.quoteAmount >= 0.1)
   availableBalance seeder poolValue.lpToken.instrument >>= (=== (lpBefore - 10.0))

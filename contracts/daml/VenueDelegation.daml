@@ -19,20 +19,14 @@ data CancellationReason = ScreeningFailed | SlippageExceeded | OperatorChanged
   deriving (Eq, Show)
 
 -- | Access evidence accompanies each locked request on the operator's delegated path.
-data SettlementRequest = SettlementRequest with
+data AccessRequest request = AccessRequest with
     accessCid : ContractId PoolAccess
-    request : BatchRequest Pool
+    request : request
   deriving (Eq, Show)
 
-data DepositSettlementRequest = DepositSettlementRequest with
-    accessCid : ContractId PoolAccess
-    request : DepositBatchRequest Pool
-  deriving (Eq, Show)
-
-data WithdrawalSettlementRequest = WithdrawalSettlementRequest with
-    accessCid : ContractId PoolAccess
-    request : WithdrawalBatchRequest Pool
-  deriving (Eq, Show)
+type SettlementRequest = AccessRequest (BatchRequest Pool)
+type DepositSettlementRequest = AccessRequest (DepositBatchRequest Pool)
+type WithdrawalSettlementRequest = AccessRequest (WithdrawalBatchRequest Pool)
 
 -- | Delegates one pool's settlement and cancellation authority; only settlement requires active access and KYC.
 template VenueDelegation

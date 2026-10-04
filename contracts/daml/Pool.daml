@@ -100,7 +100,7 @@ template Pool
         (next, receipts, outcomes) <- settleDeposits this route config.initialRatio state requests
         archive stateCid
         nextCid <- create next
-        pure AddLiquidityBatchResult with stateCid = nextCid; receiptCids = receipts; outcomes
+        pure LiquidityBatchResult with stateCid = nextCid; receiptCids = receipts; outcomes
 
     -- | Settle withdrawals atomically, burn LP tokens and return the underlying assets.
     nonconsuming choice Pool_WithdrawLiquidity : WithdrawLiquidityBatchResult
@@ -121,7 +121,7 @@ template Pool
         (next, receipts, outcomes) <- settleWithdrawals this route state requests
         archive stateCid
         nextCid <- create next
-        pure WithdrawLiquidityBatchResult with stateCid = nextCid; receiptCids = receipts; outcomes
+        pure LiquidityBatchResult with stateCid = nextCid; receiptCids = receipts; outcomes
 
 -- | Stores the current operator, swap fee and initial liquidity ratio.
 template PoolConfig
@@ -266,17 +266,14 @@ template LiquidityReceipt
     signatory dvv
     observer venueOperator, trader
 
-data WithdrawLiquidityBatchResult = WithdrawLiquidityBatchResult with
+data LiquidityBatchResult outcome = LiquidityBatchResult with
     stateCid : ContractId PoolState
     receiptCids : [ContractId LiquidityReceipt]
-    outcomes : [WithdrawalOutcome]
+    outcomes : [outcome]
   deriving (Eq, Show)
 
-data AddLiquidityBatchResult = AddLiquidityBatchResult with
-    stateCid : ContractId PoolState
-    receiptCids : [ContractId LiquidityReceipt]
-    outcomes : [DepositOutcome]
-  deriving (Eq, Show)
+type WithdrawLiquidityBatchResult = LiquidityBatchResult WithdrawalOutcome
+type AddLiquidityBatchResult = LiquidityBatchResult DepositOutcome
 
 -- | Settle deposits in order, mint LP tokens and record receipts against the updated reserves.
 -- The caller persists the final state; the first deposit also locks the minimum LP supply.
