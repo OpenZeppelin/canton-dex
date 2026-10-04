@@ -95,7 +95,8 @@ settleRequest route feeBps baseReserve quoteReserve baseHoldings quoteHoldings b
   assertMsg eInvalidSwapTerms (validTerms terms)
   requireTraderDistinct route.dvv route.venueOperator request.trader
   assertWithinDeadline settlementDeadlineLabel terms.settlementDeadline
-  assertMsg eInvalidSignedAmountPrecision (quantized inputToken terms.amountIn && quantized outputToken terms.minOut)
+  assertMsg "Invalid signed amount precision"
+    (quantized inputToken terms.amountIn && quantized outputToken terms.minOut)
   assertMsg eSwapBelowMinimumOutput (amountOut > 0.0 && amountOut >= terms.minOut)
   checkAllocation inputToken settlement (basicAccount request.trader) terms.settlementDeadline
     [] (iterationFunding inputToken terms.amountIn) (minimumMetadata minOutKey terms.minOut) request.inputAllocation
@@ -116,8 +117,8 @@ settleRequest route feeBps baseReserve quoteReserve baseHoldings quoteHoldings b
   inputTotal <- holdingTotal inputToken poolInput nextInput
   outputTotal <- holdingTotal outputToken poolOutput nextOutput
   -- Input/output holdings must reflect exactly the amounts traded.
-  assertMsg ePoolInputDeltaMismatch (inputTotal == reserveIn + terms.amountIn)
-  assertMsg ePoolOutputDeltaMismatch (outputTotal == reserveOut - amountOut)
+  assertMsg "Pool input delta mismatch" (inputTotal == reserveIn + terms.amountIn)
+  assertMsg "Pool output delta mismatch" (outputTotal == reserveOut - amountOut)
   let (nextBase, nextQuote, nextBaseHoldings, nextQuoteHoldings) = case terms.direction of
         BaseToQuote -> (inputTotal, outputTotal, nextInput, nextOutput)
         QuoteToBase -> (outputTotal, inputTotal, nextOutput, nextInput)

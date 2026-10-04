@@ -175,7 +175,7 @@ maxSettlementBatchSize = 20
 -- | Require a named, bounded batch with no reused allocation.
 validateBatch : Text -> [BatchRequest pool] -> Update ()
 validateBatch batchId requests = do
-  assertMsg eBatchIdRequired (batchId /= "")
+  assertMsg "Batch id is required" (batchId /= "")
   assertMsg eInvalidBatchSize (not (null requests) && length requests <= maxSettlementBatchSize)
   let allocationCids = concatMap (\item -> [item.request.inputAllocation, item.request.outputAllocation]) requests
   assertMsg eDuplicateAllocation (length allocationCids == length (dedup allocationCids))
@@ -221,8 +221,8 @@ validateBacking : Pool -> PoolState -> Update ()
 validateBacking pool state = do
   baseTotal <- holdingTotal pool.baseToken pool.baseAccount state.baseHoldingCids
   quoteTotal <- holdingTotal pool.quoteToken pool.quoteAccount state.quoteHoldingCids
-  assertMsg eBaseReserveNotBacked (baseTotal == state.baseReserve)
-  assertMsg eQuoteReserveNotBacked (quoteTotal == state.quoteReserve)
+  assertMsg "Base reserve is not backed" (baseTotal == state.baseReserve)
+  assertMsg "Quote reserve is not backed" (quoteTotal == state.quoteReserve)
 
 -- | Price each request against the previous result and collect receipts; leave state replacement to Pool_Settle.
 settleRequests : PoolRoute Pool -> Decimal -> Text -> PoolState -> [BatchRequest Pool]

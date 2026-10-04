@@ -102,7 +102,10 @@ template PoolProposal
       controller settings.dvv
       do
         assertMsg ePoolProposalAlreadyAccepted (not accepted)
-        validateProposalFactory this
+        -- Acceptance must use the factory approved by both the operator and DVV.
+        factory <- fetch factoryCid
+        assertMsg eFactoryOperatorMismatch (factory.venueOperator == venueOperator)
+        assertMsg eFactoryAuthorityMismatch (settings.dvv == factory.dvv)
         assertMsg "initial ratio must be positive" (initialRatio > 0.0)
         proposalCid <- create this with accepted = True; initialRatio = Some initialRatio
         exercise factoryCid PoolFactory_CreatePool with proposalCid
@@ -123,13 +126,6 @@ requirePoolSettings : Party -> PoolSettings -> Update ()
 requirePoolSettings dvv settings = do
   assertMsg eFactoryAuthorityMismatch (settings.dvv == dvv)
   assertMsg eInvalidPoolSettings (validSettings settings)
-
--- | Acceptance must use the factory approved by both the operator and DVV.
-validateProposalFactory : PoolProposal -> Update ()
-validateProposalFactory proposal = do
-  factory <- fetch proposal.factoryCid
-  assertMsg eFactoryOperatorMismatch (factory.venueOperator == proposal.venueOperator)
-  assertMsg eFactoryAuthorityMismatch (proposal.settings.dvv == factory.dvv)
 
 -- | Check that the pool has a nonempty ID, distinct instruments, an allowed fee and supported token precision.
 validSettings : PoolSettings -> Bool

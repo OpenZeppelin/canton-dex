@@ -93,7 +93,10 @@ template PoolAccess
       controller trader
       do
         _ <- validatePoolAccess this configCid
-        validateWithdrawalList withdrawals
+        -- Require at least one allocation to recover and reject duplicate IDs before withdrawing any funds.
+        let allocationCids = map (.allocationCid) withdrawals
+        assertMsg eInvalidWithdrawalSize (not (null allocationCids))
+        assertMsg eDuplicateWithdrawalAllocation (length allocationCids == length (dedup allocationCids))
         forA withdrawals $ \withdrawal -> do
           allocation <- view <$> fetch withdrawal.allocationCid
           validateWithdrawal poolCid trader allocation
@@ -112,20 +115,13 @@ validatePoolAccess access configCid = do
   assertMsg eAccessRequestMismatch (config.venueOperator == access.venueOperator)
   exercise configCid PoolConfig_GetPool
 
--- | Require at least one allocation to recover and reject duplicate IDs before withdrawing any funds.
-validateWithdrawalList : [AllocationWithdrawal] -> Update ()
-validateWithdrawalList withdrawals = do
-  let allocationCids = map (.allocationCid) withdrawals
-  assertMsg eInvalidWithdrawalSize (not (null allocationCids))
-  assertMsg eDuplicateWithdrawalAllocation (length allocationCids == length (dedup allocationCids))
-
 -- | The trader may recover only their expired allocations for this pool.
 validateWithdrawal : ContractId Pool -> Party -> A.AllocationView -> Update ()
 validateWithdrawal poolCid trader allocation = do
-  assertMsg eWithdrawalAccountMismatch (allocation.allocation.authorizer == basicAccount trader)
+  assertMsg "Withdrawal allocation belongs to another account" (allocation.allocation.authorizer == basicAccount trader)
   assertMsg eWithdrawalPoolMismatch (allocation.settlement.cid == Some (toAnyContractId poolCid))
-  optional (abort eWithdrawalDeadlineRequired)
-    (assertDeadlineExceeded allocationSettlementDeadlineLabel) allocation.allocation.settlementDeadline
+  optional (abort "Withdrawal requires an allocation settlement deadline")
+    (assertDeadlineExceeded "allocation settlement deadline") allocation.allocation.settlementDeadline
 
 -- | Check the trader, timing and token amounts before locking any input.
 validateSwapRequest : Party -> PoolRoute Pool -> SwapTerms -> Time -> [ContractId H.Holding] -> Update ()
@@ -137,14 +133,14 @@ validateSwapRequest trader route terms requestedAt inputHoldingCids = do
   validateToken trader route.baseToken
   validateToken trader route.quoteToken
   let (inputToken, outputToken, _, _) = directionRoute route terms.direction
-  assertMsg eInvalidInputAmount (quantized inputToken terms.amountIn)
-  assertMsg eInvalidMinimumOutput (quantized outputToken terms.minOut)
+  assertMsg "Invalid input precision or amount" (quantized inputToken terms.amountIn)
+  assertMsg "Invalid minimum output precision or amount" (quantized outputToken terms.minOut)
 
 -- | Before accepting a request, check that its KYC attestation is still active,
 -- was issued by this operator, and covers this trader and pool.
 validateAttestation : PoolAccess -> Update ()
 validateAttestation access = do
   attestation <- fetch access.attestationCid
-  assertMsg eKycIssuerMismatch (attestation.venueOperator == access.venueOperator)
-  assertMsg eKycTraderMismatch (attestation.trader == access.trader)
-  assertMsg eKycPoolMismatch (access.poolCid `elem` attestation.pools)
+  assertMsg "KYC issuer mismatch" (attestation.venueOperator == access.venueOperator)
+  assertMsg "KYC trader mismatch" (attestation.trader == access.trader)
+  assertMsg "KYC does not cover this pool" (access.poolCid `elem` attestation.pools)

@@ -1017,7 +1017,7 @@
       "id": "PoolProposal_Reject",
       "label": "Reject",
       "controller": "DVV",
-      "source": "contracts/daml/PoolFactory.daml:111",
+      "source": "contracts/daml/PoolFactory.daml:114",
       "consuming": true
     },
     "PoolProposal_Withdraw": {
@@ -1025,7 +1025,7 @@
       "id": "PoolProposal_Withdraw",
       "label": "Withdraw proposal",
       "controller": "Operator",
-      "source": "contracts/daml/PoolFactory.daml:116",
+      "source": "contracts/daml/PoolFactory.daml:119",
       "consuming": true
     },
     "VenueDelegation_Settle": {
@@ -1049,7 +1049,7 @@
       "id": "VenueDelegation_Revoke",
       "label": "Revoke permission",
       "controller": "DVV",
-      "source": "contracts/daml/VenueDelegation.daml:86",
+      "source": "contracts/daml/VenueDelegation.daml:87",
       "consuming": true
     },
     "Pool_Settle": {

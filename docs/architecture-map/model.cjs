@@ -95,11 +95,11 @@ const ATLAS = (() => {
   choice(N.factory,C.propose,'Propose pool','Operator','contracts/daml/PoolFactory.daml:39');
   choice(N.factory,C.create,'Create pool','DVV + Operator','contracts/daml/PoolFactory.daml:51');
   choice(N.proposal,C.accept,'Accept','DVV','contracts/daml/PoolFactory.daml:100',true);
-  choice(N.proposal,C.reject,'Reject','DVV','contracts/daml/PoolFactory.daml:111',true);
-  choice(N.proposal,C.withdrawProposal,'Withdraw proposal','Operator','contracts/daml/PoolFactory.daml:116',true);
+  choice(N.proposal,C.reject,'Reject','DVV','contracts/daml/PoolFactory.daml:114',true);
+  choice(N.proposal,C.withdrawProposal,'Withdraw proposal','Operator','contracts/daml/PoolFactory.daml:119',true);
   choice(N.delegation,C.settle,'Settle swaps / deposits / redemptions','Operator','contracts/daml/VenueDelegation.daml:37');
   choice(N.delegation,C.cancelRequest,'Release rejected funds','Operator','contracts/daml/VenueDelegation.daml:51');
-  choice(N.delegation,C.revoke,'Revoke permission','DVV','contracts/daml/VenueDelegation.daml:86',true);
+  choice(N.delegation,C.revoke,'Revoke permission','DVV','contracts/daml/VenueDelegation.daml:87',true);
   choice(N.pool,C.poolSettle,'Swap / deposit / redemption batch','Operator','contracts/daml/Pool.daml:75');
   choice(N.config,C.fee,'Change fee','DVV','contracts/daml/Pool.daml:135',true);
   node(N.ledgerApi,'Ledger API','Receives reads, commands and signed submissions.',['Read','Submit','Prepare / execute'],'backend/src/canton/http.ts:125');

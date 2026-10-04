@@ -45,33 +45,29 @@ maxInputHoldings = 16
 -- Applies to liquidity requests and swap requests or settlements.
 requireTraderDistinct : Party -> Party -> Party -> Update ()
 requireTraderDistinct dvv venueOperator trader =
-  assertMsg eTraderIsPoolParty (trader /= dvv && trader /= venueOperator)
+  assertMsg "Trader must differ from the pool authority and venue operator" (trader /= dvv && trader /= venueOperator)
 
 -- | Require supported precision and factories with the same admin as the instrument.
 validateToken : Party -> Token -> Update ()
 validateToken actor token = do
-  assertMsg eUnsupportedTokenPrecision (token.decimals >= 0 && token.decimals <= 10)
+  assertMsg "Unsupported token precision" (token.decimals >= 0 && token.decimals <= 10)
   allocationFactory <- exercise token.allocationFactory AI.AllocationFactory_PublicFetch with actors = [actor]
   settlementFactory <- exercise token.settlementFactory A.SettlementFactory_PublicFetch with actors = [actor]
-  assertMsg eAllocationFactoryAdminMismatch (allocationFactory.admin == token.instrument.admin)
-  assertMsg eSettlementFactoryAdminMismatch (settlementFactory.admin == token.instrument.admin)
+  assertMsg "Allocation factory admin mismatch" (allocationFactory.admin == token.instrument.admin)
+  assertMsg "Settlement factory admin mismatch" (settlementFactory.admin == token.instrument.admin)
 
 -- | Sum distinct holdings for this account and instrument; reject precision mismatches.
 holdingTotal : Token -> H.Account -> [ContractId H.Holding] -> Update Decimal
 holdingTotal token account cids = do
-  assertMsg eDuplicateHolding (length cids == length (dedup cids))
+  assertMsg "Duplicate holding" (length cids == length (dedup cids))
   amounts <- forA cids $ \cid -> do
     h <- view <$> fetch cid
-    validateHolding token account h
+    -- Holdings must belong to the exact account and instrument at its precision.
+    assertMsg eHoldingAccountMismatch (h.account == account)
+    assertMsg "Holding instrument mismatch" (h.instrumentId == token.instrument)
+    assertMsg "Holding exceeds instrument precision" (quantized token h.amount)
     pure h.amount
   pure (sum amounts)
-
--- | Holdings must belong to the exact account and instrument at its precision.
-validateHolding : Token -> H.Account -> H.HoldingView -> Update ()
-validateHolding token account holding = do
-  assertMsg eHoldingAccountMismatch (holding.account == account)
-  assertMsg eHoldingInstrumentMismatch (holding.instrumentId == token.instrument)
-  assertMsg eHoldingPrecisionMismatch (quantized token holding.amount)
 
 -- | Whether the amount is exactly representable at the configured token precision.
 quantized : Token -> Decimal -> Bool
@@ -143,7 +139,7 @@ checkAllocation token settlement account deadline sides reserve meta cid = do
   assertMsg eAllocationSettlementMismatch (a.settlement == settlement)
   assertMsg eAllocationTermsMismatch
     (a.allocation == allocationSpec token account deadline sides reserve meta)
-  assertMsg eAllocationAlreadyIterated (a.numIterations == 0)
+  assertMsg "Allocation already iterated" (a.numIterations == 0)
 
 -- | Allocate through the issuer factory and return the allocation plus change holdings.
 -- Abort unless allocation completes synchronously.
@@ -158,7 +154,7 @@ allocate token settlement authorizer requestedAt deadline sides reserve meta inp
   -- Require synchronous allocation completion so settlement can use the returned contract immediately.
   cid <- case result.output of
     AI.AllocationInstructionResult_Completed cid -> pure cid
-    _ -> abort eTokenAllocationIncomplete
+    _ -> abort "Token factory did not synchronously allocate"
   pure (cid, concatMap snd (TextMap.toList result.authorizerChangeCids))
 
 -- | Settle two allocations without continuations and return each authorizer's holdings in input order.
@@ -173,8 +169,8 @@ settlePair token settlement legs traderCid extraSides poolCid poolSides extraArg
       ]
   case result.allocationSettleResults of
     [traderResult, poolResult] -> do
-      assertMsg eTraderAllocationIncomplete (traderResult.output == A.AllocationResult_Settled None)
-      assertMsg ePoolAllocationIncomplete (poolResult.output == A.AllocationResult_Settled None)
+      assertMsg "Trader allocation did not finish" (traderResult.output == A.AllocationResult_Settled None)
+      assertMsg "Pool allocation did not finish" (poolResult.output == A.AllocationResult_Settled None)
       pure (concatMap snd (TextMap.toList traderResult.authorizerHoldingCids),
         concatMap snd (TextMap.toList poolResult.authorizerHoldingCids))
-    _ -> abort eUnexpectedSettlementResults
+    _ -> abort "Unexpected allocation settlement results"

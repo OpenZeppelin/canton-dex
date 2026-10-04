@@ -72,7 +72,8 @@ template VenueDelegation
               meta = Metadata with values = TextMap.singleton cancelReasonKey (cancellationReasonText reason)
         forA allocations $ \cid -> do
           result <- exercise cid A.Allocation_Cancel with actors = [dvv]; extraArgs
-          assertMsg eTokenCancellationIncomplete (result.output == A.AllocationResult_Cancelled)
+          assertMsg "Cancellation result does not confirm that the allocation was cancelled"
+            (result.output == A.AllocationResult_Cancelled)
           pure result
 
     -- | Retire this grant immediately and invite a replacement without requiring the old operator.
