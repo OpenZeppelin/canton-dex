@@ -1,34 +1,16 @@
+import { WalletWorkflow } from '../../../src/operations/wallet-workflow.js';
+import { WalletJournalFixture as Progress, WalletLedgerFixture as Ledger } from '../operations/wallet-fixture.js';
 import { randomUUID } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Account } from '../../../src/iam/accounts.js';
-import {
-  kindOf,
-  type Activity,
-  type Confirmation,
-  type DepositQuote,
-  type DepositQuoteInput,
-  type Kind,
-  type LiquidityStatus,
-  type Pending,
-  type Positions,
-  type Preparation,
-  type RecoveryEffect,
-  type Request,
-  type Result,
-  type SigningPayload,
-  type Terms,
-  type WithdrawalQuote,
-  type WithdrawalQuoteInput,
-} from '../../../src/liquidity/model.js';
-import type { LiquidityLedger, LiquidityProgress } from '../../../src/liquidity/ports.js';
+import type { Kind, Preparation, Result } from '../../../src/liquidity/model.js';
 import { LiquidityWorkflow } from '../../../src/liquidity/workflow.js';
-import { AccessDenied, Conflict, InvalidRequest, NotFound, PoolPaused } from '../../../src/platform/errors.js';
+import { AccessDenied, Conflict, InvalidRequest, NotFound } from '../../../src/platform/errors.js';
 import { jsonText } from '../../../src/platform/json.js';
 import { epochNanos, instantText } from '../../../src/platform/time.js';
 import type { Submission } from '../../../src/swaps/model.js';
 
 const NOW = epochNanos('2026-09-22T12:00:00Z');
-const SECOND = 1_000_000_000n;
 const TRADER: Account = {
   id: randomUUID(),
   issuer: 'issuer',
@@ -36,7 +18,6 @@ const TRADER: Account = {
   displayName: 'Trader',
   role: 'TRADER',
 };
-const BASE = { admin: 'issuer', id: 'BASE' };
 const QUOTE = { admin: 'issuer', id: 'QUOTE' };
 const LP = { admin: 'dvv', id: 'LP' };
 const SIGNATURE = Buffer.alloc(64).toString('base64');
@@ -46,351 +27,6 @@ const KINDS: readonly Kind[] = ['DEPOSIT', 'WITHDRAW'];
 class TestClock {
   now = NOW;
   readonly read = () => this.now;
-}
-
-class Ledger implements LiquidityLedger {
-  submissions = 0;
-  preparations = 0;
-  verifications = 0;
-  recoveries = 0;
-  badSignature = false;
-  accessRevoked = false;
-  failure: Error | undefined;
-  evidence: Confirmation | undefined;
-  observation: Confirmation | undefined;
-
-  constructor(private readonly clock: TestClock) {}
-
-  requireAccess(): Promise<void> {
-    if (this.accessRevoked)
-      return Promise.reject(new Conflict('Current pool access is required', 'POOL_ACCESS_REQUIRED'));
-    return Promise.resolve();
-  }
-
-  offset(): Promise<bigint> {
-    return Promise.resolve(42n);
-  }
-
-  quoteDeposit(id: string, _caller: Account, _token: string, input: DepositQuoteInput): Promise<DepositQuote> {
-    return Promise.resolve({
-      quoteId: id,
-      poolId: 'pool',
-      poolName: 'Pool',
-      trader: 'trader',
-      baseInstrument: BASE,
-      quoteInstrument: QUOTE,
-      lpInstrument: LP,
-      mode: 'PROPORTIONAL',
-      maxBaseAmount: input.maxBaseAmount,
-      maxQuoteAmount: input.maxQuoteAmount,
-      expectedBaseAmount: '10',
-      expectedQuoteAmount: '20',
-      expectedBaseRefund: '0',
-      expectedQuoteRefund: '5',
-      expectedLpOut: '10',
-      minLpOut: '9.9',
-      minRatio: '1.98',
-      maxRatio: '2.02',
-      initialMinimumLp: null,
-      slippageBps: input.slippageBps,
-      stateId: 'state',
-      quoteExpiresAt: instantText(this.clock.now + 30n * SECOND),
-      settlementDeadline: instantText(this.clock.now + 600n * SECOND),
-    });
-  }
-
-  quoteWithdrawal(id: string, _caller: Account, _token: string, input: WithdrawalQuoteInput): Promise<WithdrawalQuote> {
-    return Promise.resolve({
-      quoteId: id,
-      poolId: 'pool',
-      poolName: 'Pool',
-      trader: 'trader',
-      baseInstrument: BASE,
-      quoteInstrument: QUOTE,
-      lpInstrument: LP,
-      lpAmount: input.lpAmount,
-      expectedBaseOut: '1',
-      expectedQuoteOut: '2',
-      minBaseOut: '0.99',
-      minQuoteOut: '1.98',
-      slippageBps: input.slippageBps,
-      stateId: 'state',
-      quoteExpiresAt: instantText(this.clock.now + 30n * SECOND),
-      settlementDeadline: instantText(this.clock.now + 600n * SECOND),
-    });
-  }
-
-  prepare(): Promise<SigningPayload> {
-    this.preparations += 1;
-    return Promise.resolve(this.signing([]));
-  }
-
-  verify(): Promise<void> {
-    this.verifications += 1;
-    if (this.badSignature) return Promise.reject(new InvalidRequest('Signature does not match the registered wallet'));
-    return Promise.resolve();
-  }
-
-  submit(): Promise<Confirmation> {
-    this.submissions += 1;
-    if (this.failure) return Promise.reject(this.failure);
-    return Promise.resolve(this.confirmation('READY'));
-  }
-
-  recover(): Promise<Confirmation | undefined> {
-    return Promise.resolve(this.evidence);
-  }
-
-  observe(): Promise<Confirmation | undefined> {
-    return Promise.resolve(this.observation);
-  }
-
-  prepareRecovery(): Promise<SigningPayload> {
-    return Promise.resolve(
-      this.signing([
-        { allocationCid: 'lp', instrument: LP, amount: '1', kind: 'RETURN_FUNDS' },
-        { allocationCid: 'quote', instrument: QUOTE, amount: '0', kind: 'RELEASE_PERMISSION' },
-      ]),
-    );
-  }
-
-  executeRecovery(): Promise<Confirmation> {
-    this.recoveries += 1;
-    if (this.failure) return Promise.reject(this.failure);
-    return Promise.resolve(this.confirmation('RECOVERED'));
-  }
-
-  positions(): Promise<Positions> {
-    return Promise.resolve({ items: [], asOfOffset: 42n });
-  }
-
-  private signing(recoveryEffects: RecoveryEffect[]): SigningPayload {
-    return {
-      preparedTransaction: 'opaque-transaction',
-      preparedTransactionHash: Buffer.alloc(32).toString('base64'),
-      hashingSchemeVersion: 3,
-      partyId: 'trader',
-      publicKeyFingerprint: 'key',
-      expiresAt: instantText(this.clock.now + 45n * SECOND),
-      recoveryEffects,
-    };
-  }
-
-  confirmation(status: LiquidityStatus): Confirmation {
-    return {
-      status,
-      allocationCids: ['base', 'quote', 'lp'],
-      result: null,
-      updateId: 'update',
-      offset: 43n,
-      confirmedAt: instantText(this.clock.now),
-    };
-  }
-}
-
-/** An in-memory double of the liquidity store and its state transitions. */
-class Progress implements LiquidityProgress {
-  paused = false;
-  requireTrading(): Promise<void> {
-    return this.paused ? Promise.reject(new PoolPaused()) : Promise.resolve();
-  }
-  readonly quotes = new Map<string, DepositQuote | WithdrawalQuote>();
-  readonly requests = new Map<string, Request>();
-  readonly pending = new Map<string, Pending>();
-  readonly confirmed = new Set<string>();
-
-  constructor(private readonly clock: TestClock) {}
-
-  saveDepositQuote(quote: DepositQuote): Promise<void> {
-    this.quotes.set(quote.quoteId, quote);
-    return Promise.resolve();
-  }
-
-  saveWithdrawalQuote(quote: WithdrawalQuote): Promise<void> {
-    this.quotes.set(quote.quoteId, quote);
-    return Promise.resolve();
-  }
-
-  depositQuote(id: string): Promise<DepositQuote> {
-    const quote = this.quotes.get(id);
-    if (!quote || !('mode' in quote)) return Promise.reject(new NotFound());
-    return Promise.resolve(quote);
-  }
-
-  withdrawalQuote(id: string): Promise<WithdrawalQuote> {
-    const quote = this.quotes.get(id);
-    if (!quote || 'mode' in quote) return Promise.reject(new NotFound());
-    return Promise.resolve(quote);
-  }
-
-  async preparedQuote(id: string, caller: Account): Promise<Pending | undefined> {
-    const found = [...this.pending.values()].find((p) => p.action === 'SUBMIT' && p.request.quoteId === id);
-    return found ? this.pendingOwned(found.preparationId, caller) : undefined;
-  }
-
-  savePreparation(
-    id: string,
-    preparation: string,
-    command: string,
-    quote: string,
-    caller: Account,
-    terms: Terms,
-    signing: SigningPayload,
-  ): Promise<Pending> {
-    const at = instantText(this.clock.now);
-    const request: Request = {
-      requestId: id,
-      quoteId: quote,
-      kind: kindOf(terms),
-      terms,
-      status: 'PREPARED',
-      arrivalSequence: null,
-      createdAt: at,
-      submittedAt: null,
-      updatedAt: at,
-      settlementId: null,
-      result: null,
-      allocationCids: [],
-      updateId: null,
-      errorCode: null,
-      error: null,
-      canRecover: false,
-    };
-    this.requests.set(id, request);
-    const value: Pending = {
-      request,
-      accountId: caller.id,
-      preparationId: preparation,
-      commandId: command,
-      action: 'SUBMIT',
-      signing,
-      signature: null,
-      beginOffset: 0n,
-    };
-    this.pending.set(preparation, value);
-    return Promise.resolve(value);
-  }
-
-  owned(id: string, caller: Account): Promise<Request> {
-    const owns = [...this.pending.values()].some((p) => p.request.requestId === id && p.accountId === caller.id);
-    return owns ? Promise.resolve(this.get(id)) : Promise.reject(new NotFound());
-  }
-
-  get(id: string): Request {
-    const request = this.requests.get(id);
-    if (!request) throw new NotFound();
-    const canRecover =
-      request.allocationCids.length > 0 &&
-      epochNanos(request.terms.settlementDeadline) <= this.clock.now &&
-      ['READY', 'BLOCKED', 'EXPIRED'].includes(request.status);
-    return { ...request, canRecover };
-  }
-
-  async pendingOwned(id: string, caller: Account): Promise<Pending> {
-    const found = this.pending.get(id);
-    if (!found || found.accountId !== caller.id) throw new NotFound();
-    return { ...found, request: await this.owned(found.request.requestId, caller) };
-  }
-
-  async begin(id: string, caller: Account, signature: string, offset: bigint): Promise<boolean> {
-    const found = await this.pendingOwned(id, caller);
-    if (found.signature !== null) return false;
-    if (found.action === 'SUBMIT' && this.paused) throw new PoolPaused();
-    this.pending.set(id, { ...found, signature, beginOffset: offset });
-    const status = found.action === 'SUBMIT' ? 'SUBMITTING' : 'RECOVERING';
-    this.phase(found.request.requestId, status, null, found.request.allocationCids);
-    return true;
-  }
-
-  confirm(id: string, confirmation: Confirmation): Promise<void> {
-    this.confirmed.add(id);
-    this.phase(
-      this.preparation(id).request.requestId,
-      confirmation.status,
-      confirmation.result,
-      confirmation.allocationCids,
-    );
-    return Promise.resolve();
-  }
-
-  uncertain(id: string): Promise<void> {
-    const found = this.preparation(id);
-    const requestId = found.request.requestId;
-    const status = found.action === 'SUBMIT' ? 'UNRESOLVED' : 'RECOVERY_UNRESOLVED';
-    this.phase(requestId, status, null, this.get(requestId).allocationCids);
-    return Promise.resolve();
-  }
-
-  rejected(): Promise<void> {
-    return Promise.reject(new Error('No liquidity workflow test rejects a submission'));
-  }
-
-  unresolved(): Promise<Pending[]> {
-    const open = [...this.pending.values()].filter((p) => p.signature !== null && !this.confirmed.has(p.preparationId));
-    return Promise.all(open.map((p) => this.pendingOwned(p.preparationId, TRADER)));
-  }
-
-  tracked(): Promise<Pending[]> {
-    const open = [...this.pending.values()].filter(
-      (p) =>
-        p.action === 'SUBMIT' &&
-        this.confirmed.has(p.preparationId) &&
-        !['SETTLED', 'RECOVERED'].includes(this.get(p.request.requestId).status),
-    );
-    return Promise.all(open.map((p) => this.pendingOwned(p.preparationId, TRADER)));
-  }
-
-  latestRecovery(id: string): Promise<Pending | undefined> {
-    return Promise.resolve(
-      [...this.pending.values()].filter((p) => p.request.requestId === id && p.action === 'RECOVER').at(-1),
-    );
-  }
-
-  async saveRecovery(
-    id: string,
-    preparation: string,
-    command: string,
-    caller: Account,
-    signing: SigningPayload,
-  ): Promise<Pending> {
-    const value: Pending = {
-      request: await this.owned(id, caller),
-      accountId: caller.id,
-      preparationId: preparation,
-      commandId: command,
-      action: 'RECOVER',
-      signing,
-      signature: null,
-      beginOffset: 0n,
-    };
-    this.pending.set(preparation, value);
-    return value;
-  }
-
-  activity(): Promise<Activity> {
-    return Promise.reject(new Error('Not used by the workflow tests'));
-  }
-
-  private preparation(id: string): Pending {
-    const found = this.pending.get(id);
-    if (!found) throw new NotFound();
-    return found;
-  }
-
-  private phase(id: string, status: LiquidityStatus, result: Result | null, allocationCids: readonly string[]): void {
-    const request = this.get(id);
-    this.requests.set(id, {
-      ...request,
-      status,
-      updatedAt: instantText(this.clock.now),
-      result,
-      allocationCids,
-      updateId: 'update',
-      errorCode: null,
-      error: null,
-      canRecover: false,
-    });
-  }
 }
 
 async function code(run: Promise<unknown>): Promise<string | undefined> {
@@ -403,15 +39,15 @@ async function code(run: Promise<unknown>): Promise<string | undefined> {
 
 describe('liquidity workflow', () => {
   let clock: TestClock;
-  let store: Progress;
+  let store: Progress<'liquidity'>;
   let ledger: Ledger;
   let workflow: LiquidityWorkflow;
 
   beforeEach(() => {
     clock = new TestClock();
-    store = new Progress(clock);
-    ledger = new Ledger(clock);
-    workflow = new LiquidityWorkflow(store, ledger, store, SILENT_LOG, clock.read);
+    store = new Progress('liquidity', clock.read);
+    ledger = new Ledger('liquidity', clock.read);
+    workflow = new LiquidityWorkflow(new WalletWorkflow(store, ledger, store, SILENT_LOG, clock.read));
   });
 
   async function prepare(kind: Kind): Promise<Preparation> {
@@ -508,7 +144,11 @@ describe('liquidity workflow', () => {
   it('pause and revocation block new operations without hiding progress or recovery', async () => {
     for (const kind of KINDS) {
       const prepared = await prepare(kind);
-      const unsigned = await store.pendingOwned(prepared.preparationId, TRADER);
+      const unsigned = await store.pendingOwned(
+        kind === 'DEPOSIT' ? 'deposit' : 'withdraw',
+        prepared.preparationId,
+        TRADER,
+      );
       const request = store.get(prepared.requestId);
       const terms = prepared.terms;
       const again = () =>
@@ -534,7 +174,10 @@ describe('liquidity workflow', () => {
       ledger.accessRevoked = true;
       expect(await code(again())).toBe('POOL_ACCESS_REQUIRED');
       expect(await code(workflow.submit(kind, TRADER, 'token', signed(prepared)))).toBe('POOL_ACCESS_REQUIRED');
-      expect((await store.pendingOwned(prepared.preparationId, TRADER)).signature).toBeNull();
+      expect(
+        (await store.pendingOwned(kind === 'DEPOSIT' ? 'deposit' : 'withdraw', prepared.preparationId, TRADER))
+          .signature,
+      ).toBeNull();
       expect((await workflow.get(prepared.requestId, kind, TRADER)).status).toBe('PREPARED');
       ledger.accessRevoked = false;
       await workflow.submit(kind, TRADER, 'token', signed(prepared));
@@ -547,7 +190,10 @@ describe('liquidity workflow', () => {
       expect(await code(workflow.recover(prepared.requestId, kind, TRADER, 'token', signed(recovery)))).toBe(
         'POOL_ACCESS_REQUIRED',
       );
-      expect((await store.pendingOwned(recovery.preparationId, TRADER)).signature).toBeNull();
+      expect(
+        (await store.pendingOwned(kind === 'DEPOSIT' ? 'deposit' : 'withdraw', recovery.preparationId, TRADER))
+          .signature,
+      ).toBeNull();
       expect((await workflow.submit(kind, TRADER, 'token', signed(prepared))).status).toBe('READY');
       ledger.accessRevoked = false;
       store.paused = true;
@@ -570,7 +216,7 @@ describe('liquidity workflow', () => {
     await workflow.reconcile();
     expect(store.get(prepared.requestId).status).toBe('UNRESOLVED');
     ledger.evidence = ledger.confirmation('READY');
-    await new LiquidityWorkflow(store, ledger, store, SILENT_LOG, clock.read).reconcile();
+    await new LiquidityWorkflow(new WalletWorkflow(store, ledger, store, SILENT_LOG, clock.read)).reconcile();
     expect(store.get(prepared.requestId).status).toBe('READY');
     expect(ledger.submissions).toBe(1);
   });
@@ -593,7 +239,7 @@ describe('liquidity workflow', () => {
     );
     await workflow.recover(prepared.requestId, 'WITHDRAW', TRADER, 'token', signed(recover));
     ledger.evidence = ledger.confirmation('RECOVERED');
-    await new LiquidityWorkflow(store, ledger, store, SILENT_LOG, clock.read).reconcile();
+    await new LiquidityWorkflow(new WalletWorkflow(store, ledger, store, SILENT_LOG, clock.read)).reconcile();
     expect(store.get(prepared.requestId).status).toBe('RECOVERED');
     expect(store.get(prepared.requestId).canRecover).toBe(false);
     expect(ledger.recoveries).toBe(1);

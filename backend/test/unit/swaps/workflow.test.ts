@@ -1,25 +1,13 @@
+import { WalletWorkflow } from '../../../src/operations/wallet-workflow.js';
+import { WalletJournalFixture as Progress, WalletLedgerFixture as Ledger } from '../operations/wallet-fixture.js';
 import { randomUUID } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Account } from '../../../src/iam/accounts.js';
-import { numericUnits, plainText } from '../../../src/platform/decimal.js';
-import { AccessDenied, Conflict, InvalidRequest, NotFound, PoolPaused } from '../../../src/platform/errors.js';
-import { epochNanos, instantText } from '../../../src/platform/time.js';
-import type {
-  Activity,
-  Confirmation,
-  Pending,
-  Preparation,
-  PrepareInput,
-  Quote,
-  QuoteInput,
-  SigningPayload,
-  Submission,
-  Swap,
-  SwapStatus,
-  Terms,
-} from '../../../src/swaps/model.js';
-import { SwapRejected, type SwapLedger, type SwapProgress } from '../../../src/swaps/ports.js';
+import type { Preparation, PrepareInput, Quote, QuoteInput, Submission } from '../../../src/swaps/model.js';
+import { SwapRejected } from '../../../src/swaps/ports.js';
 import { SwapWorkflow } from '../../../src/swaps/workflow.js';
+import type { Account } from '../../../src/iam/accounts.js';
+import { AccessDenied, Conflict, InvalidRequest, NotFound } from '../../../src/platform/errors.js';
+import { epochNanos } from '../../../src/platform/time.js';
 
 const NOW = epochNanos('2026-09-19T12:00:00Z');
 const SECOND = 1_000_000_000n;
@@ -35,340 +23,6 @@ function account(subject: string, role: Account['role']): Account {
 class MutableClock {
   now = NOW;
   readonly read = () => this.now;
-}
-
-class Ledger implements SwapLedger {
-  signingParty = PARTY;
-  feeOverride: string | undefined;
-  expectedOut = '100';
-  minOut = '99';
-  accessRevoked = false;
-  failure: Error | undefined;
-  verificationFailure: Error | undefined;
-  recoveryFailure: Error | undefined;
-  evidence: Confirmation | undefined;
-  observation: Confirmation | undefined;
-  offline = false;
-  offsetReads = 0;
-  quotes = 0;
-  preparations = 0;
-  submissions = 0;
-  withdrawalPreparations = 0;
-  withdrawals = 0;
-  submitted: Pending | undefined;
-  recovered: Pending | undefined;
-  caller: Account | undefined;
-  token: string | undefined;
-
-  constructor(private readonly clock: MutableClock) {}
-
-  requireAccess(): Promise<void> {
-    if (this.accessRevoked)
-      return Promise.reject(new Conflict('Current pool access is required', 'POOL_ACCESS_REQUIRED'));
-    return Promise.resolve();
-  }
-
-  offset(): Promise<bigint> {
-    this.offsetReads += 1;
-    if (this.offline) return Promise.reject(new Error('participant offline'));
-    return Promise.resolve(42n);
-  }
-
-  quote(id: string, _caller: Account, _token: string, input: QuoteInput): Promise<Quote> {
-    this.quotes += 1;
-    return Promise.resolve({
-      quoteId: id,
-      poolId: input.poolId,
-      poolName: 'BTC/USDC',
-      trader: PARTY,
-      direction: input.direction,
-      inputInstrument: { admin: 'issuer', id: 'BTC' },
-      outputInstrument: { admin: 'issuer', id: 'USDC' },
-      amountIn: input.amountIn,
-      expectedOut: this.expectedOut,
-      feeAmount: this.feeOverride ?? plainText(numericUnits(input.amountIn) * 3n, 13),
-      minOut: this.minOut,
-      slippageBps: input.slippageBps,
-      stateId: 'pool-state',
-      quoteExpiresAt: instantText(this.clock.now + 30n * SECOND),
-      settlementDeadline: instantText(this.clock.now + 120n * SECOND),
-    });
-  }
-
-  prepare(): Promise<SigningPayload> {
-    this.preparations += 1;
-    return Promise.resolve(this.signing());
-  }
-
-  submit(pending: Pending, caller: Account, token: string): Promise<Confirmation> {
-    this.submissions += 1;
-    this.submitted = pending;
-    this.caller = caller;
-    this.token = token;
-    if (this.failure) return Promise.reject(this.failure);
-    return Promise.resolve(this.confirmation('READY'));
-  }
-
-  verify(): Promise<void> {
-    return this.verificationFailure ? Promise.reject(this.verificationFailure) : Promise.resolve();
-  }
-
-  recover(pending: Pending): Promise<Confirmation | undefined> {
-    this.recovered = pending;
-    if (this.recoveryFailure) return Promise.reject(this.recoveryFailure);
-    return Promise.resolve(this.evidence);
-  }
-
-  observe(): Promise<Confirmation | undefined> {
-    return Promise.resolve(this.observation);
-  }
-
-  prepareWithdrawal(): Promise<SigningPayload> {
-    this.withdrawalPreparations += 1;
-    return Promise.resolve(this.signing());
-  }
-
-  withdraw(): Promise<Confirmation> {
-    this.withdrawals += 1;
-    if (this.failure) return Promise.reject(this.failure);
-    return Promise.resolve(this.confirmation('WITHDRAWN'));
-  }
-
-  signing(): SigningPayload {
-    return {
-      preparedTransaction: 'opaque-prepared-transaction',
-      preparedTransactionHash: Buffer.alloc(32).toString('base64'),
-      hashingSchemeVersion: 2,
-      partyId: this.signingParty,
-      publicKeyFingerprint: 'alice-key',
-      expiresAt: instantText(this.clock.now + 20n * SECOND),
-    };
-  }
-
-  confirmation(status: SwapStatus): Confirmation {
-    return {
-      status,
-      allocationCids: ['input-allocation', 'output-allocation'],
-      amountOut: null,
-      updateId: `update-${status}`,
-      offset: 43n,
-      confirmedAt: instantText(this.clock.now),
-    };
-  }
-}
-
-/** An in-memory double of the swap store and its state transitions. */
-class Progress implements SwapProgress {
-  paused = false;
-  requireTrading(): Promise<void> {
-    return this.paused ? Promise.reject(new PoolPaused()) : Promise.resolve();
-  }
-  readonly quotes = new Map<string, Quote>();
-  readonly quoteOwners = new Map<string, string>();
-  readonly preparations = new Map<string, Pending>();
-  readonly swaps = new Map<string, Swap>();
-  readonly owners = new Map<string, string>();
-  readonly attempted = new Set<string>();
-  readonly awaitingEvidence = new Set<string>();
-  readonly confirmed = new Set<string>();
-  readonly failed = new Set<string>();
-
-  constructor(private readonly clock: MutableClock) {}
-
-  saveQuote(quote: Quote, caller: Account): Promise<void> {
-    this.quotes.set(quote.quoteId, quote);
-    this.quoteOwners.set(quote.quoteId, caller.id);
-    return Promise.resolve();
-  }
-
-  quote(id: string, caller: Account): Promise<Quote> {
-    const quote = this.quotes.get(id);
-    if (this.quoteOwners.get(id) !== caller.id || !quote) return Promise.reject(new NotFound());
-    return Promise.resolve(quote);
-  }
-
-  async preparedQuote(quoteId: string, caller: Account): Promise<Pending | undefined> {
-    const found = [...this.preparations.values()].find(
-      (p) => p.action === 'SUBMIT' && p.accountId === caller.id && p.swap.quoteId === quoteId,
-    );
-    return found ? this.pendingOwned(found.preparationId, caller) : undefined;
-  }
-
-  savePreparation(
-    id: string,
-    preparation: string,
-    command: string,
-    quoteId: string,
-    caller: Account,
-    terms: Terms,
-    signing: SigningPayload,
-  ): Promise<Pending> {
-    const at = instantText(this.clock.now);
-    const swap: Swap = {
-      swapId: id,
-      quoteId,
-      ...terms,
-      status: 'PREPARED',
-      arrivalSequence: null,
-      createdAt: at,
-      submittedAt: null,
-      updatedAt: at,
-      settlementId: null,
-      amountOut: null,
-      allocationCids: [],
-      updateId: null,
-      errorCode: null,
-      error: null,
-      canWithdraw: false,
-    };
-    this.swaps.set(id, swap);
-    this.owners.set(id, caller.id);
-    const pending: Pending = {
-      swap,
-      accountId: caller.id,
-      preparationId: preparation,
-      commandId: command,
-      action: 'SUBMIT',
-      signing,
-      signature: null,
-      beginOffset: 0n,
-    };
-    this.preparations.set(preparation, pending);
-    return Promise.resolve(pending);
-  }
-
-  owned(id: string, caller: Account): Promise<Swap> {
-    if (this.owners.get(id) !== caller.id) return Promise.reject(new NotFound());
-    return Promise.resolve(this.get(id));
-  }
-
-  get(id: string): Swap {
-    const swap = this.swaps.get(id);
-    if (!swap) throw new NotFound();
-    const canWithdraw =
-      swap.allocationCids.length > 0 &&
-      epochNanos(swap.settlementDeadline) <= this.clock.now &&
-      !['SETTLED', 'WITHDRAWN', 'WITHDRAWING', 'WITHDRAWAL_UNRESOLVED'].includes(swap.status);
-    return this.copy(swap, swap.status, swap.errorCode, swap.error, canWithdraw);
-  }
-
-  async pendingOwned(id: string, caller: Account): Promise<Pending> {
-    const pending = this.preparations.get(id);
-    if (!pending || pending.accountId !== caller.id) throw new NotFound();
-    return { ...pending, swap: await this.owned(pending.swap.swapId, caller) };
-  }
-
-  async begin(id: string, caller: Account, signature: string, offset: bigint): Promise<boolean> {
-    const pending = await this.pendingOwned(id, caller);
-    if (pending.signature !== null && pending.signature !== signature) {
-      throw new Conflict('Different signature', 'IDEMPOTENCY_CONFLICT');
-    }
-    if (this.attempted.has(id)) return false;
-    if (pending.action === 'SUBMIT' && this.paused) throw new PoolPaused();
-    this.attempted.add(id);
-    this.preparations.set(id, { ...pending, signature, beginOffset: offset });
-    this.awaitingEvidence.add(id);
-    this.phase(id, pending.action === 'SUBMIT' ? 'SUBMITTING' : 'WITHDRAWING', null, null);
-    return true;
-  }
-
-  confirm(id: string, confirmation: Confirmation): Promise<void> {
-    const pending = this.preparation(id);
-    const swap = this.get(pending.swap.swapId);
-    this.swaps.set(swap.swapId, {
-      ...swap,
-      status: confirmation.status,
-      updatedAt: confirmation.confirmedAt,
-      amountOut: confirmation.amountOut,
-      allocationCids: confirmation.allocationCids,
-      updateId: confirmation.updateId,
-      errorCode: null,
-      error: null,
-      canWithdraw: false,
-    });
-    this.awaitingEvidence.delete(id);
-    this.confirmed.add(id);
-    return Promise.resolve();
-  }
-
-  uncertain(id: string): Promise<void> {
-    const submit = this.preparation(id).action === 'SUBMIT';
-    this.phase(
-      id,
-      submit ? 'UNRESOLVED' : 'WITHDRAWAL_UNRESOLVED',
-      'CONFIRMATION_PENDING',
-      'Waiting for ledger confirmation',
-    );
-    return Promise.resolve();
-  }
-
-  rejected(id: string, failure: SwapRejected): Promise<void> {
-    this.phase(id, this.preparation(id).action === 'SUBMIT' ? 'FAILED' : 'EXPIRED', failure.code, failure.message);
-    this.awaitingEvidence.delete(id);
-    this.failed.add(id);
-    return Promise.resolve();
-  }
-
-  unresolved(): Promise<Pending[]> {
-    return Promise.resolve([...this.awaitingEvidence].map((id) => this.preparation(id)));
-  }
-
-  tracked(): Promise<Pending[]> {
-    return Promise.resolve(
-      [...this.confirmed]
-        .map((id) => this.preparation(id))
-        .filter((p) => p.action === 'SUBMIT' && !['SETTLED', 'WITHDRAWN'].includes(this.get(p.swap.swapId).status))
-        .map((p) => ({ ...p, swap: this.get(p.swap.swapId) })),
-    );
-  }
-
-  async latestWithdrawal(id: string, caller: Account): Promise<Pending | undefined> {
-    await this.owned(id, caller);
-    const last = [...this.preparations.values()]
-      .filter((p) => p.swap.swapId === id && p.action === 'WITHDRAW' && !this.failed.has(p.preparationId))
-      .at(-1);
-    return last ? this.pendingOwned(last.preparationId, caller) : undefined;
-  }
-
-  async saveWithdrawal(
-    id: string,
-    preparation: string,
-    command: string,
-    caller: Account,
-    signing: SigningPayload,
-  ): Promise<Pending> {
-    const pending: Pending = {
-      swap: await this.owned(id, caller),
-      accountId: caller.id,
-      preparationId: preparation,
-      commandId: command,
-      action: 'WITHDRAW',
-      signing,
-      signature: null,
-      beginOffset: 0n,
-    };
-    this.preparations.set(preparation, pending);
-    return pending;
-  }
-
-  activity(): Promise<Activity> {
-    return Promise.reject(new Error('Not used by the workflow tests'));
-  }
-
-  private preparation(id: string): Pending {
-    const pending = this.preparations.get(id);
-    if (!pending) throw new NotFound();
-    return pending;
-  }
-
-  private phase(id: string, status: SwapStatus, code: string | null, error: string | null): void {
-    const swap = this.get(this.preparation(id).swap.swapId);
-    this.swaps.set(swap.swapId, this.copy(swap, status, code, error, false));
-  }
-
-  private copy(swap: Swap, status: SwapStatus, code: string | null, error: string | null, canWithdraw: boolean): Swap {
-    return { ...swap, status, updatedAt: instantText(this.clock.now), errorCode: code, error, canWithdraw };
-  }
 }
 
 async function failure(run: Promise<unknown>): Promise<unknown> {
@@ -387,15 +41,15 @@ describe('swap workflow', () => {
   const trader = account('alice', 'TRADER');
   const otherTrader = account('bob', 'TRADER');
   let clock: MutableClock;
-  let store: Progress;
+  let store: Progress<'swap'>;
   let ledger: Ledger;
   let workflow: SwapWorkflow;
 
   beforeEach(() => {
     clock = new MutableClock();
-    store = new Progress(clock);
-    ledger = new Ledger(clock);
-    workflow = new SwapWorkflow(store, ledger, store, SILENT_LOG, clock.read);
+    store = new Progress('swap', clock.read);
+    ledger = new Ledger('swap', clock.read, PARTY);
+    workflow = new SwapWorkflow(new WalletWorkflow(store, ledger, store, SILENT_LOG, clock.read));
   });
 
   function input(amount: string): QuoteInput {
@@ -419,7 +73,7 @@ describe('swap workflow', () => {
   }
 
   function restarted(): SwapWorkflow {
-    return new SwapWorkflow(store, ledger, store, SILENT_LOG, clock.read);
+    return new SwapWorkflow(new WalletWorkflow(store, ledger, store, SILENT_LOG, clock.read));
   }
 
   it('a signed submission uses the stored identity, terms and command', async () => {
@@ -429,14 +83,16 @@ describe('swap workflow', () => {
 
     expect(result.status).toBe('READY');
     expect(result.allocationCids).toEqual(['input-allocation', 'output-allocation']);
-    expect(ledger.submitted?.swap.swapId).toBe(preparation.swapId);
+    expect(ledger.submitted?.request.requestId).toBe(preparation.swapId);
     expect(ledger.submitted?.commandId).toBe(preparation.swapId);
     expect(ledger.submitted?.preparationId).toBe(preparation.preparationId);
     expect(ledger.submitted?.accountId).toBe(trader.id);
     expect(ledger.submitted?.signature).toBe(SIGNATURE);
     expect(ledger.submitted?.beginOffset).toBe(42n);
-    expect(ledger.submitted?.swap.minOut).toBe(value.minOut);
-    expect(ledger.submitted?.swap.settlementDeadline).toBe(value.settlementDeadline);
+    expect(ledger.submitted?.request.family === 'swap' ? ledger.submitted.request.terms.minOut : undefined).toBe(
+      value.minOut,
+    );
+    expect(ledger.submitted?.request.terms.settlementDeadline).toBe(value.settlementDeadline);
     expect(ledger.submitted?.signing.partyId).toBe(PARTY);
     expect(ledger.caller).toEqual(trader);
     expect(ledger.token).toBe(TOKEN);
@@ -579,7 +235,7 @@ describe('swap workflow', () => {
   it('pause and revocation block new operations without hiding progress or recovery', async () => {
     const value = await quote('10');
     const preparation = await prepare(value);
-    const unsigned = await store.pendingOwned(preparation.preparationId, trader);
+    const unsigned = await store.pendingOwned('swap', preparation.preparationId, trader);
     store.paused = true;
     expect(await code(quote('10'))).toBe('POOL_PAUSED');
     expect(await code(prepare(value))).toBe('POOL_PAUSED');

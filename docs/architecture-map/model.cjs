@@ -39,7 +39,7 @@ const ATLAS = (() => {
     [N.settlementAutomation]: {path:"backend/src/main.ts",symbol:"workers"},
     [N.tokens]: {path:"backend/src/tokens/workflow.ts"},
     [N.adapters]: {path:"backend/src/canton/ledger.ts"},
-    [N.stores]: {path:"backend/src/swaps/store.ts",symbol:"SwapStore"},
+    [N.stores]: {path:"backend/src/operations/requests.ts",symbol:"WalletRequestStore"},
     [N.dbClient]: {path:"backend/src/platform/database.ts"},
     [N.externalWallet]: {path:"frontend/src/wallet/types.ts"},
     [N.keycloak]: {path:"frontend/src/auth/keycloak.ts"},

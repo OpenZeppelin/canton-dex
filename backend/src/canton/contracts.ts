@@ -5,7 +5,7 @@
  */
 import type { Instrument } from '../tokens/model.js';
 import { numericText, numericUnits } from '../platform/decimal.js';
-import { array, boolean, integer, record, string, strings } from './decode.js';
+import { array, boolean, integer, object, record, string, strings } from './decode.js';
 
 /** The shared settlement choices and their Daml JSON variant tags. */
 export const POOL_SETTLE = 'Pool_Settle';
@@ -21,73 +21,23 @@ export const SETTLEMENT_RESULT_TAG = {
   withdrawal: 'SettlementResult_Withdrawal',
 } as const;
 
-export interface DamlAccount {
-  readonly owner: string | null;
-  readonly provider: string | null;
-  readonly id: string;
-}
+export type DamlAccount = ReturnType<typeof account>;
 
-export interface Token {
-  readonly instrument: Instrument;
-  readonly allocationFactory: string;
-  readonly settlementFactory: string;
-  readonly decimals: bigint;
-}
+export type Token = ReturnType<typeof token>;
 
-export interface PoolContract {
-  readonly dvv: string;
-  readonly baseToken: Token;
-  readonly quoteToken: Token;
-  readonly lpToken: Token;
-  readonly baseAccount: DamlAccount;
-  readonly quoteAccount: DamlAccount;
-}
+export type PoolContract = ReturnType<typeof pool>;
 
-export interface PoolConfigContract {
-  readonly poolCid: string;
-  readonly dvv: string;
-  readonly venueOperator: string;
-  readonly feeBps: string;
-  readonly initialRatio: string;
-}
+export type PoolConfigContract = ReturnType<typeof poolConfig>;
 
-export interface PoolStateContract {
-  readonly poolCid: string;
-  readonly dvv: string;
-  readonly baseReserve: string;
-  readonly quoteReserve: string;
-  readonly lpTokenSupply: string;
-  readonly baseHoldingCids: readonly string[];
-  readonly quoteHoldingCids: readonly string[];
-}
+export type PoolStateContract = ReturnType<typeof poolState>;
 
-export interface PoolSettings {
-  readonly dvv: string;
-  readonly poolId: string;
-  readonly baseToken: Token;
-  readonly quoteToken: Token;
-  readonly lpAllocationFactory: string;
-  readonly lpSettlementFactory: string;
-  readonly feeBps: string;
-}
+export type PoolSettings = ReturnType<typeof poolSettings>;
 
-export interface PoolProposalContract {
-  readonly factoryCid: string;
-  readonly venueOperator: string;
-  readonly settings: PoolSettings;
-  readonly accepted: boolean;
-}
+export type PoolProposalContract = ReturnType<typeof poolProposal>;
 
-export interface PoolFactoryContract {
-  readonly dvv: string;
-  readonly venueOperator: string;
-}
+export type PoolFactoryContract = ReturnType<typeof poolFactory>;
 
-export interface VenueDelegationContract {
-  readonly dvv: string;
-  readonly venueOperator: string;
-  readonly poolCid: string;
-}
+export type VenueDelegationContract = ReturnType<typeof venueDelegation>;
 
 /** The standard `HoldingV2` view; `locked` is whether the holding carries a lock. */
 export interface HoldingView {
@@ -102,18 +52,9 @@ export interface TestTokenAmount {
   readonly amount: string;
 }
 
-export interface Attestation {
-  readonly venueOperator: string;
-  readonly trader: string;
-  readonly pools: readonly string[];
-}
+export type Attestation = ReturnType<typeof attestation>;
 
-export interface Access {
-  readonly venueOperator: string;
-  readonly trader: string;
-  readonly poolCid: string;
-  readonly attestationCid: string;
-}
+export type Access = ReturnType<typeof access>;
 
 /** A Numeric 10 value in the plain scale-10 text of the API, whatever form the participant wrote. */
 export function numeric(value: unknown, what: string): string {
@@ -139,113 +80,86 @@ function optionalText(value: unknown, what: string): string | null {
   return value === null || value === undefined ? null : string(value, what);
 }
 
-export function instrument(value: unknown, what = 'instrument'): Instrument {
-  const fields = record(value, what);
-  return { admin: string(fields.admin, `${what}.admin`), id: string(fields.id, `${what}.id`) };
-}
+export const instrument = object('instrument', {
+  admin: string,
+  id: string,
+});
 
-export function account(value: unknown, what = 'account'): DamlAccount {
-  const fields = record(value, what);
-  return {
-    owner: optionalText(fields.owner, `${what}.owner`),
-    provider: optionalText(fields.provider, `${what}.provider`),
-    id: string(fields.id, `${what}.id`),
-  };
-}
+export const account = object('account', {
+  owner: optionalText,
+  provider: optionalText,
+  id: string,
+});
 
-export function token(value: unknown, what = 'token'): Token {
-  const fields = record(value, what);
-  return {
-    instrument: instrument(fields.instrument, `${what}.instrument`),
-    allocationFactory: string(fields.allocationFactory, `${what}.allocationFactory`),
-    settlementFactory: string(fields.settlementFactory, `${what}.settlementFactory`),
-    decimals: int64(fields.decimals, `${what}.decimals`),
-  };
-}
+export const token = object('token', {
+  instrument: instrument,
+  allocationFactory: string,
+  settlementFactory: string,
+  decimals: int64,
+});
 
 export function encodeToken(value: Token): Record<string, unknown> {
   return { ...value, decimals: String(value.decimals) };
 }
 
-export function pool(value: unknown): PoolContract {
-  const fields = record(value, 'Pool');
-  return {
-    dvv: string(fields.dvv, 'Pool.dvv'),
-    baseToken: token(fields.baseToken, 'Pool.baseToken'),
-    quoteToken: token(fields.quoteToken, 'Pool.quoteToken'),
-    lpToken: token(fields.lpToken, 'Pool.lpToken'),
-    baseAccount: account(fields.baseAccount, 'Pool.baseAccount'),
-    quoteAccount: account(fields.quoteAccount, 'Pool.quoteAccount'),
-  };
-}
+export const pool = object('Pool', {
+  dvv: string,
+  baseToken: token,
+  quoteToken: token,
+  lpToken: token,
+  baseAccount: account,
+  quoteAccount: account,
+});
 
-export function poolConfig(value: unknown): PoolConfigContract {
-  const fields = record(value, 'PoolConfig');
-  return {
-    poolCid: string(fields.poolCid, 'PoolConfig.poolCid'),
-    dvv: string(fields.dvv, 'PoolConfig.dvv'),
-    venueOperator: string(fields.venueOperator, 'PoolConfig.venueOperator'),
-    feeBps: numeric(fields.feeBps, 'PoolConfig.feeBps'),
-    initialRatio: numeric(fields.initialRatio, 'PoolConfig.initialRatio'),
-  };
-}
+export const poolConfig = object('PoolConfig', {
+  poolCid: string,
+  dvv: string,
+  venueOperator: string,
+  feeBps: numeric,
+  initialRatio: numeric,
+});
 
-export function poolState(value: unknown): PoolStateContract {
-  const fields = record(value, 'PoolState');
-  return {
-    poolCid: string(fields.poolCid, 'PoolState.poolCid'),
-    dvv: string(fields.dvv, 'PoolState.dvv'),
-    baseReserve: numeric(fields.baseReserve, 'PoolState.baseReserve'),
-    quoteReserve: numeric(fields.quoteReserve, 'PoolState.quoteReserve'),
-    lpTokenSupply: numeric(fields.lpTokenSupply, 'PoolState.lpTokenSupply'),
-    baseHoldingCids: strings(fields.baseHoldingCids, 'PoolState.baseHoldingCids'),
-    quoteHoldingCids: strings(fields.quoteHoldingCids, 'PoolState.quoteHoldingCids'),
-  };
-}
+export const poolState = object('PoolState', {
+  poolCid: string,
+  dvv: string,
+  baseReserve: numeric,
+  quoteReserve: numeric,
+  lpTokenSupply: numeric,
+  baseHoldingCids: strings,
+  quoteHoldingCids: strings,
+});
 
-export function poolSettings(value: unknown): PoolSettings {
-  const fields = record(value, 'PoolSettings');
-  return {
-    dvv: string(fields.dvv, 'PoolSettings.dvv'),
-    poolId: string(fields.poolId, 'PoolSettings.poolId'),
-    baseToken: token(fields.baseToken, 'PoolSettings.baseToken'),
-    quoteToken: token(fields.quoteToken, 'PoolSettings.quoteToken'),
-    lpAllocationFactory: string(fields.lpAllocationFactory, 'PoolSettings.lpAllocationFactory'),
-    lpSettlementFactory: string(fields.lpSettlementFactory, 'PoolSettings.lpSettlementFactory'),
-    feeBps: numeric(fields.feeBps, 'PoolSettings.feeBps'),
-  };
-}
+export const poolSettings = object('PoolSettings', {
+  dvv: string,
+  poolId: string,
+  baseToken: token,
+  quoteToken: token,
+  lpAllocationFactory: string,
+  lpSettlementFactory: string,
+  feeBps: numeric,
+});
 
 export function encodePoolSettings(value: PoolSettings): Record<string, unknown> {
   return { ...value, baseToken: encodeToken(value.baseToken), quoteToken: encodeToken(value.quoteToken) };
 }
 
-export function poolProposal(value: unknown): PoolProposalContract {
-  const fields = record(value, 'PoolProposal');
-  return {
-    factoryCid: string(fields.factoryCid, 'PoolProposal.factoryCid'),
-    venueOperator: string(fields.venueOperator, 'PoolProposal.venueOperator'),
-    settings: poolSettings(fields.settings),
-    accepted: boolean(fields.accepted, 'PoolProposal.accepted'),
-  };
-}
+export const poolProposal = object('PoolProposal', {
+  factoryCid: string,
+  venueOperator: string,
+  settings: (value) => poolSettings(value),
+  accepted: boolean,
+});
 
-export function poolFactory(value: unknown): PoolFactoryContract {
-  const fields = record(value, 'PoolFactory');
-  return {
-    dvv: string(fields.dvv, 'PoolFactory.dvv'),
-    venueOperator: string(fields.venueOperator, 'PoolFactory.venueOperator'),
-  };
-}
+export const poolFactory = object('PoolFactory', {
+  dvv: string,
+  venueOperator: string,
+});
 
-export function venueDelegation(value: unknown): VenueDelegationContract {
-  const fields = record(value, 'VenueDelegation');
-  return {
-    dvv: string(fields.dvv, 'VenueDelegation.dvv'),
-    venueOperator: string(fields.venueOperator, 'VenueDelegation.venueOperator'),
-    poolCid: string(fields.poolCid, 'VenueDelegation.poolCid'),
-  };
-}
+export const venueDelegation = object('VenueDelegation', {
+  dvv: string,
+  venueOperator: string,
+  poolCid: string,
+});
 
 export function holdingView(value: unknown): HoldingView {
   const fields = record(value, 'HoldingView');
@@ -267,24 +181,18 @@ export function testTokenAmounts(value: unknown, what: string): TestTokenAmount[
   });
 }
 
-export function attestation(value: unknown): Attestation {
-  const fields = record(value, 'KycAttestation');
-  return {
-    venueOperator: string(fields.venueOperator, 'KycAttestation.venueOperator'),
-    trader: string(fields.trader, 'KycAttestation.trader'),
-    pools: strings(fields.pools, 'KycAttestation.pools'),
-  };
-}
+export const attestation = object('KycAttestation', {
+  venueOperator: string,
+  trader: string,
+  pools: strings,
+});
 
-export function access(value: unknown): Access {
-  const fields = record(value, 'PoolAccess');
-  return {
-    venueOperator: string(fields.venueOperator, 'PoolAccess.venueOperator'),
-    trader: string(fields.trader, 'PoolAccess.trader'),
-    poolCid: string(fields.poolCid, 'PoolAccess.poolCid'),
-    attestationCid: string(fields.attestationCid, 'PoolAccess.attestationCid'),
-  };
-}
+export const access = object('PoolAccess', {
+  venueOperator: string,
+  trader: string,
+  poolCid: string,
+  attestationCid: string,
+});
 
 export function sameAttestation(left: Attestation, right: Attestation): boolean {
   return (

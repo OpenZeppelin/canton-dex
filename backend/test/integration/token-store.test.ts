@@ -1,3 +1,4 @@
+import { concurrent } from '../support/concurrent.js';
 import { randomUUID } from 'node:crypto';
 import { sql } from 'kysely';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -17,11 +18,6 @@ function preparation(value: string): Prepared {
     hashingSchemeVersion: 3,
     expiresAt: new Date(Math.floor(Date.now() / 1_000) * 1_000 + 300_123).toISOString(),
   };
-}
-
-/** Starts both operations before either completes; each runs on its own pooled connection. */
-function concurrent<T>(first: () => Promise<T>, second: () => Promise<T>): Promise<[T, T]> {
-  return Promise.all([first(), second()]);
 }
 
 function present(claim: Claim | undefined): Claim {

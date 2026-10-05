@@ -1,6 +1,6 @@
 import { pairKey, type Terms } from '../pools/model.js';
 import type { Instrument } from '../tokens/model.js';
-import { poolTerms, selectInputs } from './pools.js';
+import { basicAccount, poolTerms, selectInputs } from './pools.js';
 import { divideFloor, numericText, numericUnits, sameNumeric } from '../platform/decimal.js';
 import { ledgerTime } from '../platform/time.js';
 import { completeTogether } from '../platform/parallel.js';
@@ -18,7 +18,6 @@ import {
   testTokenAmounts,
   venueDelegation,
   VENUE_SETTLE,
-  type DamlAccount,
   type TestTokenAmount,
   type Token,
 } from './contracts.js';
@@ -478,15 +477,10 @@ export class TestTokenFixture {
     let access: CreatedEvent;
     let deadline: string;
     if (allocations.length === 0) {
-      const funding = { owner: this.issuer, provider: null, id: '' };
       [access] = await completeTogether([
         this.seedAccess(poolId),
-        this.claim(`pool:${poolId}:base`, funding, [
-          { instrumentId: value.baseToken.instrument.id, amount: baseAmount },
-        ]),
-        this.claim(`pool:${poolId}:quote`, funding, [
-          { instrumentId: value.quoteToken.instrument.id, amount: quoteAmount },
-        ]),
+        this.claim(`pool:${poolId}:base`, value.baseToken.instrument.id, baseAmount),
+        this.claim(`pool:${poolId}:quote`, value.quoteToken.instrument.id, quoteAmount),
       ]);
       deadline = ledgerTime(Date.now() + DEPOSIT_DEADLINE_SECONDS * 1_000);
       // Both instruments are selected before this submission mutates any holdings.
@@ -695,41 +689,36 @@ export class TestTokenFixture {
     );
   }
 
-  private matchesGrant(
-    payload: unknown,
-    template: string,
-    funding: DamlAccount,
-    amounts: readonly TestTokenAmount[],
-  ): boolean {
-    const fields = record(payload, template);
-    return (
-      fields.issuer === this.issuer &&
-      fields.recipient === this.issuer &&
-      sameAccount(account(fields.account, `${template}.account`), funding) &&
-      fields.rulesCid === this.rulesDisclosure.contractId &&
-      sameAmounts(testTokenAmounts(fields.amounts, `${template}.amounts`), amounts)
-    );
-  }
-
-  private requireReceipt(
-    event: CreatedEvent,
-    grantId: string,
-    funding: DamlAccount,
-    amounts: readonly TestTokenAmount[],
-  ): void {
-    if (
-      record(event.createArgument, 'TestTokenReceipt').grantId !== grantId ||
-      !this.matchesGrant(event.createArgument, 'TestTokenReceipt', funding, amounts)
-    ) {
-      throw new Error('Pool funding receipt differs');
-    }
-  }
-
-  private async claim(grantId: string, funding: DamlAccount, amounts: readonly TestTokenAmount[]): Promise<void> {
+  /** One immutable funding intent is reused for creation and for grant/receipt evidence. */
+  private async claim(grantId: string, instrumentId: string, amount: string): Promise<void> {
+    const funding = {
+      issuer: this.issuer,
+      recipient: this.issuer,
+      account: basicAccount(this.issuer),
+      amounts: [{ instrumentId, amount }],
+    };
+    const matches = (payload: unknown, template: string): boolean => {
+      const fields = record(payload, template);
+      return (
+        fields.issuer === funding.issuer &&
+        fields.recipient === funding.recipient &&
+        sameAccount(account(fields.account, `${template}.account`), funding.account) &&
+        fields.rulesCid === this.rulesDisclosure.contractId &&
+        sameAmounts(testTokenAmounts(fields.amounts, `${template}.amounts`), funding.amounts)
+      );
+    };
+    const requireReceipt = (event: CreatedEvent): void => {
+      if (
+        record(event.createArgument, 'TestTokenReceipt').grantId !== grantId ||
+        !matches(event.createArgument, 'TestTokenReceipt')
+      ) {
+        throw new Error('Pool funding receipt differs');
+      }
+    };
     const byGrant = (template: string) => (payload: unknown) => record(payload, template).grantId === grantId;
     const receipts = await this.find(this.issuerLedger, this.issuer, TestTokenReceipt, byGrant('TestTokenReceipt'));
     if (receipts.length > 0) {
-      this.requireReceipt(single(receipts, 'funding receipt'), grantId, funding, amounts);
+      requireReceipt(single(receipts, 'funding receipt'));
       return;
     }
     const grants = await this.find(this.issuerLedger, this.issuer, TestTokenGrant, byGrant('TestTokenGrant'));
@@ -737,22 +726,13 @@ export class TestTokenFixture {
     if (grants.length === 0) {
       operation = createAndExercise(
         TestTokenGrant,
-        {
-          issuer: this.issuer,
-          operator: this.operator,
-          grantId,
-          rulesCid: this.rulesDisclosure.contractId,
-          recipient: this.issuer,
-          account: funding,
-          amounts,
-        },
+        { ...funding, operator: this.operator, grantId, rulesCid: this.rulesDisclosure.contractId },
         CLAIM_GRANT,
         {},
       );
     } else {
       const grant = single(grants, 'pool funding grant');
-      if (!this.matchesGrant(grant.createArgument, 'TestTokenGrant', funding, amounts))
-        throw new Error('Pool funding grant differs');
+      if (!matches(grant.createArgument, 'TestTokenGrant')) throw new Error('Pool funding grant differs');
       operation = exercise(TestTokenGrant, grant.contractId, CLAIM_GRANT, {});
     }
     const claimed = await this.issuerLedger.submit(
@@ -762,7 +742,7 @@ export class TestTokenFixture {
       [operation],
       [this.rulesDisclosure],
     );
-    this.requireReceipt(created(claimed, TestTokenReceipt), grantId, funding, amounts);
+    requireReceipt(created(claimed, TestTokenReceipt));
   }
 
   private async delegation(poolId: string): Promise<string> {

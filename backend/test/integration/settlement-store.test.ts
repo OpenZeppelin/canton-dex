@@ -1,10 +1,14 @@
+import { concurrent } from '../support/concurrent.js';
 import { randomUUID } from 'node:crypto';
 import { sql } from 'kysely';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Account } from '../../src/iam/accounts.js';
-import type { Kind, Request, Terms as LiquidityTerms } from '../../src/liquidity/model.js';
-import { LiquidityStore } from '../../src/liquidity/store.js';
+import type { Kind, Request } from '../../src/liquidity/model.js';
 import { OperatorCommandStore, type PreparedCommand } from '../../src/operations/commands.js';
+import { WalletRequestStore } from '../../src/operations/requests.js';
+import { liquidityView, type WalletTermsOperation } from '../../src/operations/wallet-model.js';
+import type { WalletLedger } from '../../src/operations/wallet-ports.js';
+import { WalletWorkflow } from '../../src/operations/wallet-workflow.js';
 import type { Family } from '../../src/platform/families.js';
 import { CodedFailure, Conflict, InvalidRequest, NotFound } from '../../src/platform/errors.js';
 import { jsonText } from '../../src/platform/json.js';
@@ -37,11 +41,6 @@ const DATABASE_URL = process.env.DEX_SETTLEMENT_TEST_DATABASE_URL;
 const SECOND = 1_000_000_000n;
 const MICROSECOND = 1_000n;
 const LOCKED_ALLOCATION = 'locked-allocation';
-
-/** Starts both operations before either completes; each runs on its own pooled connection. */
-function concurrent<T>(first: () => Promise<T>, second: () => Promise<T>): Promise<[T, T]> {
-  return Promise.all([first(), second()]);
-}
 
 function present<T>(value: T | undefined): T {
   if (value === undefined) throw new Error('Expected a value');
@@ -136,59 +135,61 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('settlement store', () => {
       minOut: '15',
       settlementDeadline: instantText(deadline),
     };
-    await sql`INSERT INTO swap_quotes(id,account_id,payload)
-      VALUES(${quote},${account},'{}')`.execute(scratch.db);
-    await sql`INSERT INTO swap_requests(id,account_id,quote_id,terms,status,arrival_sequence,submitted_at,allocation_cids)
-      VALUES(${swap},${account},${quote},${jsonText(terms)}::jsonb,${status},${sequence},now(),
+    await sql`INSERT INTO request_quotes(id,account_id,family,payload)
+      VALUES(${quote},${account},'swap','{}')`.execute(scratch.db);
+    await sql`INSERT INTO requests(id,account_id,quote_id,family,terms,status,arrival_sequence,submitted_at,allocation_cids)
+      VALUES(${swap},${account},${quote},'swap',${jsonText(terms)}::jsonb,${status},${sequence},now(),
         ${jsonText([LOCKED_ALLOCATION])}::jsonb)`.execute(scratch.db);
     return swap;
   }
 
   async function insertLiquidity(kind: Kind): Promise<Request> {
-    const liquidity = new LiquidityStore(scratch.db, 10);
+    const journal = new WalletRequestStore(scratch.db, 10);
+    const family = kind === 'DEPOSIT' ? 'deposit' : 'withdraw';
     const quote = randomUUID();
     const request = randomUUID();
     const preparation = randomUUID();
-    await sql`INSERT INTO liquidity_quotes(id,account_id,kind,payload)
-      VALUES(${quote},${account},${kind},'{}')`.execute(scratch.db);
-    const instruments = {
+    await sql`INSERT INTO request_quotes(id,account_id,family,payload)
+      VALUES(${quote},${account},${family},'{}')`.execute(scratch.db);
+    const common = {
+      poolId: 'pool',
+      poolName: 'Pool',
+      trader: 'trader',
       baseInstrument: { admin: 'issuer', id: 'A' },
       quoteInstrument: { admin: 'issuer', id: 'B' },
       lpInstrument: { admin: 'dvv', id: 'LP' },
+      settlementDeadline: instantText(after(600)),
     };
-    const deadline = instantText(after(600));
-    const terms: LiquidityTerms =
+    const operation: WalletTermsOperation =
       kind === 'DEPOSIT'
         ? {
-            poolId: 'pool',
-            poolName: 'Pool',
-            trader: 'trader',
-            ...instruments,
-            mode: 'PROPORTIONAL',
-            maxBaseAmount: '10',
-            maxQuoteAmount: '25',
-            expectedBaseAmount: '10',
-            expectedQuoteAmount: '20',
-            expectedBaseRefund: '0',
-            expectedQuoteRefund: '5',
-            expectedLpOut: '10',
-            minLpOut: '9.9',
-            minRatio: '1.98',
-            maxRatio: '2.02',
-            initialMinimumLp: null,
-            settlementDeadline: deadline,
+            family: 'deposit',
+            terms: {
+              ...common,
+              mode: 'PROPORTIONAL',
+              maxBaseAmount: '10',
+              maxQuoteAmount: '25',
+              expectedBaseAmount: '10',
+              expectedQuoteAmount: '20',
+              expectedBaseRefund: '0',
+              expectedQuoteRefund: '5',
+              expectedLpOut: '10',
+              minLpOut: '9.9',
+              minRatio: '1.98',
+              maxRatio: '2.02',
+              initialMinimumLp: null,
+            },
           }
         : {
-            poolId: 'pool',
-            poolName: 'Pool',
-            trader: 'trader',
-            ...instruments,
-            lpAmount: '1',
-            expectedBaseOut: '1',
-            expectedQuoteOut: '2',
-            minBaseOut: '0.99',
-            minQuoteOut: '1.98',
-            settlementDeadline: deadline,
+            family: 'withdraw',
+            terms: {
+              ...common,
+              lpAmount: '1',
+              expectedBaseOut: '1',
+              expectedQuoteOut: '2',
+              minBaseOut: '0.99',
+              minQuoteOut: '1.98',
+            },
           };
     const signing = {
       preparedTransaction: 'opaque',
@@ -199,9 +200,9 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('settlement store', () => {
       expiresAt: instantText(after(45)),
       recoveryEffects: [],
     };
-    await liquidity.savePreparation(request, preparation, request, quote, caller, terms, signing);
-    expect(await liquidity.begin(preparation, caller, 'signature', 42n, now)).toBe(true);
-    await liquidity.confirm(preparation, {
+    await journal.savePreparation(operation, request, preparation, request, quote, caller, signing);
+    expect(await journal.begin(preparation, caller, 'signature', 42n, now)).toBe(true);
+    await journal.confirm(preparation, {
       status: 'READY',
       allocationCids: [`base-${request}`, `quote-${request}`, `lp-${request}`],
       result: null,
@@ -209,7 +210,7 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('settlement store', () => {
       offset: 43n,
       confirmedAt: instantText(now),
     });
-    return liquidity.get(request);
+    return liquidityView(await journal.get(family, request));
   }
 
   async function readyRequest(family: Family, sequence: bigint): Promise<RequestRef> {
@@ -221,12 +222,12 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('settlement store', () => {
   }
 
   async function status(id: string): Promise<string | undefined> {
-    const { rows } = await sql<{ status: string }>`SELECT status FROM swap_requests WHERE id=${id}`.execute(scratch.db);
+    const { rows } = await sql<{ status: string }>`SELECT status FROM requests WHERE id=${id}`.execute(scratch.db);
     return rows[0]?.status;
   }
 
   async function allocations(id: string): Promise<string | undefined> {
-    const { rows } = await sql<{ cids: string }>`SELECT allocation_cids::text AS cids FROM swap_requests
+    const { rows } = await sql<{ cids: string }>`SELECT allocation_cids::text AS cids FROM requests
       WHERE id=${id}`.execute(scratch.db);
     return rows[0]?.cids;
   }
@@ -291,6 +292,10 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('settlement store', () => {
     }
   }
 
+  function savedPolicy(input: UpdatePolicy, family: Family = 'swap', from = store) {
+    return from.updatePolicy('pool', family, input, now);
+  }
+
   function ids(refs: readonly RequestRef[]): string[] {
     return refs.map((ref) => ref.requestId);
   }
@@ -327,12 +332,7 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('settlement store', () => {
     expect(results.toSorted()).toEqual([false, true]);
     const policy = await store.policy('pool', 'swap');
     expect(policy.version).toBe(1n);
-    await store.updatePolicy(
-      'pool',
-      'swap',
-      { automaticEnabled: false, batchSize: 2, expectedVersion: policy.version },
-      now,
-    );
+    await savedPolicy({ automaticEnabled: false, batchSize: 2, expectedVersion: policy.version });
     const stale = await workflowFailure(
       store.updatePolicy('pool', 'swap', { automaticEnabled: true, batchSize: 4, expectedVersion: 1n }, now),
     );
@@ -396,12 +396,7 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('settlement store', () => {
   });
 
   it('a reduced maximum reports a policy mismatch until the operator saves a compatible size', async () => {
-    const saved = await store.updatePolicy(
-      'pool',
-      'swap',
-      { automaticEnabled: true, batchSize: 10, expectedVersion: 0n },
-      now,
-    );
+    const saved = await savedPolicy({ automaticEnabled: true, batchSize: 10, expectedVersion: 0n });
     for (let sequence = 1n; sequence <= 5n; sequence += 1n) await insert(sequence, 'READY', after(60));
     const reopened = restarted(5);
     expect(await reopened.claim('pool', randomUUID(), 'AUTOMATIC', snapshot, now)).toBeUndefined();
@@ -428,11 +423,10 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('settlement store', () => {
       VALUES('other-pool','other-config','other-state','package','Other pool')`.execute(scratch.db);
     expect((await reopened.policy('other-pool', 'swap')).batchSize).toBe(5);
     expect(await reopened.claim('other-pool', randomUUID(), 'MANUAL', snapshot, now)).toBeUndefined();
-    const corrected = await reopened.updatePolicy(
-      'pool',
-      'swap',
+    const corrected = await savedPolicy(
       { automaticEnabled: true, batchSize: 5, expectedVersion: saved.version },
-      now,
+      'swap',
+      reopened,
     );
     expect(corrected.version).toBe(saved.version + 1n);
     expect((await reopened.monitoring('pool', snapshot, now)).blockedReason).toBeNull();
@@ -440,12 +434,7 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('settlement store', () => {
   });
 
   it('a reduced maximum cancels only an unsent preparation and preserves the saved policy', async () => {
-    const saved = await store.updatePolicy(
-      'pool',
-      'swap',
-      { automaticEnabled: true, batchSize: 10, expectedVersion: 0n },
-      now,
-    );
+    const saved = await savedPolicy({ automaticEnabled: true, batchSize: 10, expectedVersion: 0n });
     for (let sequence = 1n; sequence <= 10n; sequence += 1n) await insert(sequence, 'READY', after(60));
     const preparing = await claimed('AUTOMATIC');
     const reopened = restarted(5);
@@ -473,7 +462,7 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('settlement store', () => {
     const pending = present((await store.pending())[0]);
     expect(ids(pending.settlement.requests)).toEqual([first, second]);
     expect(await store.claim('pool', pending.settlement.settlementId, 'MANUAL', snapshot, now)).toBeUndefined();
-    const { rows } = await sql<{ count: bigint }>`SELECT count(*) AS count FROM swap_requests
+    const { rows } = await sql<{ count: bigint }>`SELECT count(*) AS count FROM requests
       WHERE status='SETTLING'`.execute(scratch.db);
     expect(rows).toEqual([{ count: 2n }]);
   });
@@ -609,7 +598,7 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('settlement store', () => {
     const id = pending.settlement.settlementId;
     present(await store.authorizeDispatch(id, fills(pending), snapshot, now));
     await store.beginRecovery(id, after(1));
-    await sql`UPDATE swap_requests SET status='WITHDRAWN' WHERE id=${withdrawn}`.execute(scratch.db);
+    await sql`UPDATE requests SET status='WITHDRAWN' WHERE id=${withdrawn}`.execute(scratch.db);
     await setBlockedVersion('old-version');
 
     await store.excludeSubmission(id, 'BATCH_EXCLUDED', 'Ledger evidence excludes the batch', after(20));
@@ -640,7 +629,7 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('settlement store', () => {
     expect((await store.get(id)).errorCode).toBe('BATCH_EXCLUDED');
     const replacementId = replacement.settlement.settlementId;
     present(await store.authorizeDispatch(replacementId, fills(replacement), snapshot, after(23)));
-    await sql`UPDATE swap_requests SET status='WITHDRAWN' WHERE id=${ready}`.execute(scratch.db);
+    await sql`UPDATE requests SET status='WITHDRAWN' WHERE id=${ready}`.execute(scratch.db);
     await store.excludeSubmission(replacementId, 'OPERATOR_CHANGED', 'Delegation revoked', after(24));
     expect(await status(ready)).toBe('WITHDRAWN');
     expect(await store.pendingCancellations()).toEqual([]);
@@ -700,7 +689,7 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('settlement store', () => {
     const pending = await claimed('MANUAL');
     present(await store.authorizeDispatch(pending.settlement.settlementId, fills(pending), snapshot, now));
     await store.unresolved(pending.settlement.settlementId, now);
-    await sql`UPDATE swap_requests SET status='WITHDRAWAL_UNRESOLVED' WHERE id=${swap}`.execute(scratch.db);
+    await sql`UPDATE requests SET status='WITHDRAWAL_UNRESOLVED' WHERE id=${swap}`.execute(scratch.db);
     await store.confirm(pending.settlement.settlementId, confirmation(pending));
     expect(await status(swap)).toBe('SETTLED');
     await store.confirm(pending.settlement.settlementId, confirmation(pending));
@@ -711,7 +700,7 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('settlement store', () => {
     const swap = await insert(1n, 'READY', after(60));
     const pending = await claimed('MANUAL');
     present(await store.authorizeDispatch(pending.settlement.settlementId, fills(pending), snapshot, now));
-    await sql`UPDATE swap_requests SET status='WITHDRAWN' WHERE id=${swap}`.execute(scratch.db);
+    await sql`UPDATE requests SET status='WITHDRAWN' WHERE id=${swap}`.execute(scratch.db);
     await expect(store.confirm(pending.settlement.settlementId, confirmation(pending))).rejects.toThrow(
       'Conflicting terminal',
     );
@@ -787,9 +776,9 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('settlement store', () => {
       confirmedAt: instantText(now),
     });
     expect(await status(unknownSwap)).toBe('UNRESOLVED');
-    const liquidity = new LiquidityStore(scratch.db, 10);
+    const journal = new WalletRequestStore(scratch.db, 10);
     for (const request of [deposit, laterDeposit]) {
-      const saved = await liquidity.get(request.requestId);
+      const saved = liquidityView(await journal.get('deposit', request.requestId));
       expect(saved.status).toBe('SETTLED');
       expect(saved.result).toEqual({
         actualBaseIn: '10',
@@ -800,7 +789,7 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('settlement store', () => {
       });
     }
     for (const request of [withdrawal, laterWithdrawal]) {
-      const saved = await liquidity.get(request.requestId);
+      const saved = liquidityView(await journal.get('withdraw', request.requestId));
       expect(saved.status).toBe('SETTLED');
       expect(saved.result).toEqual({ actualLpBurned: '10', actualBaseOut: '5', actualQuoteOut: '10' });
     }
@@ -876,11 +865,9 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('settlement store', () => {
       await store.setDeferred('pool', chosen, false, now);
       const changedState = selection(family, null, 'old-state', plan.selection.policyVersion, [chosen]);
       expect(await code(store.claim('pool', randomUUID(), 'MANUAL', snapshot, now, changedState))).toBe(POOL_CHANGED);
-      await store.updatePolicy(
-        'pool',
-        family,
+      await savedPolicy(
         { automaticEnabled: true, batchSize: 2, expectedVersion: plan.selection.policyVersion },
-        now,
+        family,
       );
       expect(await code(store.claim('pool', randomUUID(), 'MANUAL', snapshot, now, plan.selection))).toBe(
         POLICY_CHANGED,
@@ -1011,12 +998,7 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('settlement store', () => {
       if (changePool) {
         observed = poolSnapshot('changed-state', 43n);
       } else {
-        await store.updatePolicy(
-          'pool',
-          'swap',
-          { automaticEnabled: false, batchSize: 2, expectedVersion: chosen.policyVersion },
-          now,
-        );
+        await savedPolicy({ automaticEnabled: false, batchSize: 2, expectedVersion: chosen.policyVersion });
       }
       const reopened = restarted();
       expect(await reopened.authorizeDispatch(id, fills(batch), observed, now)).toBeUndefined();
@@ -1024,6 +1006,151 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('settlement store', () => {
       expect((await reopened.get(id)).errorCode).toBe(changePool ? 'POOL_CHANGED' : 'POLICY_CHANGED');
       expect((await reopened.plan('pool', 'swap', null, null, snapshot, now)).selection.requests).toHaveLength(1);
     }
+  });
+
+  it('swap lookups cannot expose or change another family request or preparation', async () => {
+    const journal = new WalletRequestStore(scratch.db, 10);
+    for (const kind of ['DEPOSIT', 'WITHDRAW'] as const) {
+      const request = await insertLiquidity(kind);
+      const family = kind === 'DEPOSIT' ? 'deposit' : 'withdraw';
+      const preparation = await scratch.db
+        .selectFrom('request_preparations')
+        .select('id')
+        .where('request_id', '=', request.requestId)
+        .where('action', '=', 'SUBMIT')
+        .executeTakeFirstOrThrow();
+      const before = await journal.get(family, request.requestId);
+      expect((await journal.pendingOwned(family, preparation.id, caller)).request.requestId).toBe(request.requestId);
+      await expect(journal.pendingOwned('swap', preparation.id, caller)).rejects.toThrow(NotFound);
+      await expect(journal.owned('swap', request.requestId, caller)).rejects.toThrow(NotFound);
+      await expect(journal.get('swap', request.requestId)).rejects.toThrow(NotFound);
+      await expect(journal.quote('swap', request.quoteId, caller)).rejects.toThrow(NotFound);
+      expect(await journal.preparedQuote('swap', request.quoteId, caller)).toBeUndefined();
+      await expect(
+        store.setDeferred('pool', { type: 'swap', requestId: request.requestId }, true, now),
+      ).rejects.toThrow(NotFound);
+      expect(await journal.get(family, request.requestId)).toEqual(before);
+      expect((await store.queue('pool')).some((row) => row.deferred)).toBe(false);
+    }
+  });
+
+  it.each(['terms', 'signing'] as const)(
+    'invalid liquidity %s cannot prevent family-scoped swap tracking or recovery scans',
+    async (column) => {
+      const journal = new WalletRequestStore(scratch.db, 10);
+      const swapId = await insert(1n, 'READY', after(600));
+      const liquidity = await insertLiquidity('DEPOSIT');
+      const preparation = await scratch.db
+        .selectFrom('request_preparations')
+        .select(['id', 'signing'])
+        .where('request_id', '=', liquidity.requestId)
+        .where('action', '=', 'SUBMIT')
+        .executeTakeFirstOrThrow();
+      const swapPreparation = randomUUID();
+      await scratch.db
+        .insertInto('request_preparations')
+        .values({
+          id: swapPreparation,
+          request_id: swapId,
+          command_id: randomUUID(),
+          action: 'SUBMIT',
+          signing: preparation.signing,
+          status: 'CONFIRMED',
+          signature: 'signature',
+          begin_offset: 42n,
+        })
+        .execute();
+      const ledgerWork: { action: 'observe' | 'recover'; requestId: string }[] = [];
+      const unused = () => Promise.reject(new Error('Reconciliation must only inspect existing ledger evidence'));
+      const ledger: WalletLedger = {
+        offset: unused,
+        requireAccess: unused,
+        quote: unused,
+        prepare: unused,
+        verify: unused,
+        submit: unused,
+        prepareRecovery: unused,
+        executeRecovery: unused,
+        positions: unused,
+        recover: (pending) => {
+          ledgerWork.push({ action: 'recover', requestId: pending.request.requestId });
+          return Promise.resolve(undefined);
+        },
+        observe: (pending) => {
+          ledgerWork.push({ action: 'observe', requestId: pending.request.requestId });
+          return Promise.resolve(undefined);
+        },
+      };
+      const workflow = new WalletWorkflow(journal, ledger, { requireTrading: unused }, { warn: () => undefined });
+      if (column === 'terms') {
+        await scratch.db.updateTable('requests').set({ terms: '{}' }).where('id', '=', liquidity.requestId).execute();
+      } else {
+        await scratch.db
+          .updateTable('request_preparations')
+          .set({ signing: '{}' })
+          .where('id', '=', preparation.id)
+          .execute();
+      }
+      expect((await journal.tracked('swap')).map((pending) => pending.request.requestId)).toEqual([swapId]);
+      await expect(journal.tracked('liquidity')).rejects.toThrow(`Stored liquidity ${column} is invalid`);
+      await workflow.reconcile();
+      expect(ledgerWork).toEqual([{ action: 'observe', requestId: swapId }]);
+      ledgerWork.length = 0;
+      await scratch.db
+        .updateTable('request_preparations')
+        .set({ status: 'UNRESOLVED' })
+        .where('id', 'in', [preparation.id, swapPreparation])
+        .execute();
+      await scratch.db
+        .updateTable('requests')
+        .set({ status: 'UNRESOLVED' })
+        .where('id', 'in', [liquidity.requestId, swapId])
+        .execute();
+      expect((await journal.unresolved('swap')).map((pending) => pending.request.requestId)).toEqual([swapId]);
+      await expect(journal.unresolved('liquidity')).rejects.toThrow(`Stored liquidity ${column} is invalid`);
+      await workflow.reconcile();
+      expect(ledgerWork).toEqual([{ action: 'recover', requestId: swapId }]);
+      ledgerWork.length = 0;
+    },
+  );
+
+  it('liquidity activity accepts the other kind cursor only for its owner and keeps result families scoped', async () => {
+    const journal = new WalletRequestStore(scratch.db, 10);
+    const olderDeposit = await insertLiquidity('DEPOSIT');
+    const withdrawal = await insertLiquidity('WITHDRAW');
+    const newerDeposit = await insertLiquidity('DEPOSIT');
+    for (const [request, createdAt] of [
+      [olderDeposit, instantText(now - SECOND)],
+      [withdrawal, instantText(now)],
+      [newerDeposit, instantText(now + SECOND)],
+    ] as const) {
+      await scratch.db
+        .updateTable('requests')
+        .set({ created_at: createdAt })
+        .where('id', '=', request.requestId)
+        .execute();
+    }
+    const deposits = await journal.activity('deposit', caller, 10, withdrawal.requestId, null);
+    expect(deposits.items.map((request) => [request.family, request.requestId])).toEqual([
+      ['deposit', olderDeposit.requestId],
+    ]);
+    expect(deposits.nextCursor).toBeNull();
+    const withdrawals = await journal.activity('withdraw', caller, 10, newerDeposit.requestId, null);
+    expect(withdrawals.items.map((request) => [request.family, request.requestId])).toEqual([
+      ['withdraw', withdrawal.requestId],
+    ]);
+    const otherOwner = randomUUID();
+    const privateQuote = randomUUID();
+    const privateCursor = randomUUID();
+    await sql`INSERT INTO accounts(id,issuer,subject,display_name,role)
+      VALUES(${otherOwner},'test','other-trader','Other trader','TRADER')`.execute(scratch.db);
+    await sql`INSERT INTO request_quotes(id,account_id,family,payload)
+      VALUES(${privateQuote},${otherOwner},'withdraw','{}')`.execute(scratch.db);
+    await sql`INSERT INTO requests(id,account_id,quote_id,family,terms,status,created_at)
+      VALUES(${privateCursor},${otherOwner},${privateQuote},'withdraw',${jsonText(withdrawal.terms)}::jsonb,
+        'READY',${instantText(now)}::timestamptz)`.execute(scratch.db);
+    await expect(journal.activity('deposit', caller, 10, privateCursor, null)).rejects.toThrow(NotFound);
+    await expect(journal.activity('withdraw', caller, 10, privateCursor, null)).rejects.toThrow(NotFound);
   });
 
   it('malformed public references do not mutate the queue', async () => {

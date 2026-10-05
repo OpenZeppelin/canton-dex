@@ -136,8 +136,7 @@ export class BackendFixture {
     );
   }
 
-  async register(id: string, token: string): Promise<unknown> {
-    const key = ed25519KeyPair();
+  async register(id: string, token: string, key = ed25519KeyPair(), signing = signParty): Promise<unknown> {
     const prepared = await this.request(
       'POST',
       `/v1/onboardings/${id}/party/prepare`,
@@ -145,7 +144,7 @@ export class BackendFixture {
       { publicKey: publicKey(key) },
       200,
     );
-    await this.request('POST', `/v1/onboardings/${id}/party/submit`, token, signParty(key, at(prepared, 'party')), 200);
+    await this.request('POST', `/v1/onboardings/${id}/party/submit`, token, signing(key, at(prepared, 'party')), 200);
     return this.completed(token);
   }
 

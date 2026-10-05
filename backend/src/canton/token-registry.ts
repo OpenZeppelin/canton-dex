@@ -70,14 +70,12 @@ function disclosure(contract: RegistryDisclosure): DisclosedContract {
 export class CantonTokenRegistry {
   constructor(private readonly sources: TokenSources) {}
 
-  async inlineAllocation(admin: string): Promise<TokenOperation> {
-    const source = await this.source(admin);
-    return this.operation(source, source.allocationFactoryId);
+  inlineAllocation(admin: string): Promise<TokenOperation> {
+    return this.operation(admin, 'allocationFactoryId');
   }
 
-  async inlineSettlement(admin: string): Promise<TokenOperation> {
-    const source = await this.source(admin);
-    return this.operation(source, source.settlementFactoryId);
+  inlineSettlement(admin: string): Promise<TokenOperation> {
+    return this.operation(admin, 'settlementFactoryId');
   }
 
   async withdraw(admin: string, allocationCid: string): Promise<TokenOperation> {
@@ -85,13 +83,13 @@ export class CantonTokenRegistry {
     return { factoryCid: allocationCid, extraArgs: EMPTY_EXTRA_ARGS, disclosures: allocation.disclosures };
   }
 
-  private async source(admin: string): Promise<TokenSource> {
+  private async operation(
+    admin: string,
+    factory: 'allocationFactoryId' | 'settlementFactoryId',
+  ): Promise<TokenOperation> {
     const source = await this.sources.source(admin);
     if (!source) throw new Conflict(`Token registry is not configured for ${admin}`, REGISTRY_UNAVAILABLE);
-    return source;
-  }
-
-  private async operation(source: TokenSource, factoryCid: string): Promise<TokenOperation> {
+    const factoryCid = source[factory];
     const contracts = await this.sources.disclosures(source.admin, factoryCid);
     if (contracts.length === 0) {
       throw new Conflict(`Token registry factory disclosure is missing for ${source.admin}`, REGISTRY_UNAVAILABLE);

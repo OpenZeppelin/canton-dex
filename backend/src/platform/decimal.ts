@@ -2,9 +2,21 @@
  * Daml `Numeric 10` values as exact bigint units of 10^-10. No floating point is involved; a
  * value with more than ten fraction digits is rejected, never rounded.
  */
+import { InvalidRequest } from './errors.js';
+
 export const NUMERIC_SCALE = 10;
 const UNIT = 10n ** BigInt(NUMERIC_SCALE);
 const DECIMAL = /^(-)?(\d+)(?:\.(\d+))?$/;
+/** A plain token amount without a leading zero, at most 28 integer and ten fraction digits. */
+export const PLAIN_AMOUNT = /^(?:0|[1-9][0-9]{0,27})(?:\.[0-9]{1,10})?$/;
+
+/** A plain decimal amount in units; positive unless zero is allowed. */
+export function plainAmount(text: string | null, allowZero: boolean): bigint {
+  if (text === null || !PLAIN_AMOUNT.test(text)) throw new InvalidRequest('Invalid amount');
+  const units = numericUnits(text);
+  if (units < (allowZero ? 0n : 1n)) throw new InvalidRequest('Amount must be positive');
+  return units;
+}
 
 export function numericUnits(text: string): bigint {
   const match = DECIMAL.exec(text);

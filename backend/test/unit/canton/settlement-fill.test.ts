@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
-import type { CreatedEvent, LedgerEvent, Transaction } from '../../../src/canton/ledger.js';
+import type { LedgerEvent, Transaction } from '../../../src/canton/ledger.js';
 import { byPackageId, PoolState, SwapReceipt } from '../../../src/canton/packages.js';
 import {
   CantonSettlementLedger,
@@ -22,6 +22,12 @@ import {
 import { RequestBlocked } from '../../../src/settlements/ports.js';
 import type { Direction, Swap } from '../../../src/swaps/model.js';
 import type { Instrument } from '../../../src/tokens/model.js';
+import {
+  createdEvent,
+  pending as pendingFixture,
+  swap as swapFixture,
+  transaction as ledgerTransaction,
+} from './fixtures.js';
 
 const NOW = '2026-09-19T00:00:00Z';
 const DEADLINE = '2026-09-19T00:01:00Z';
@@ -30,76 +36,30 @@ const USDC: Instrument = { admin: 'usdc-admin', id: 'USDC' };
 
 function swap(direction: Direction, input: Instrument, output: Instrument): Swap {
   const id = randomUUID();
-  return {
+  return swapFixture({
     swapId: id,
-    quoteId: randomUUID(),
-    poolId: 'pool',
-    poolName: 'Pool',
-    trader: 'trader',
     direction,
     inputInstrument: input,
     outputInstrument: output,
-    amountIn: '1',
     expectedOut: '18',
     feeAmount: '0.003',
     minOut: '0',
     settlementDeadline: DEADLINE,
-    status: 'SETTLING',
-    arrivalSequence: 1n,
-    createdAt: NOW,
-    submittedAt: NOW,
-    updatedAt: NOW,
-    settlementId: null,
-    amountOut: null,
     allocationCids: [`input-${id}`, `output-${id}`],
     updateId: null,
-    errorCode: null,
-    error: null,
-    canWithdraw: false,
-  };
+  });
 }
 
 function pending(swaps: Swap[]): Pending {
-  const id = randomUUID();
-  return {
-    settlement: {
-      settlementId: id,
-      poolId: 'pool',
-      trigger: 'MANUAL',
-      status: 'SUBMITTING',
-      requests: swaps.map((item) => ({ type: 'swap', requestId: item.swapId })),
-      fills: [],
-      before: { stateId: 'before-state', baseReserve: '100', quoteReserve: '200', spotPrice: '2', invariant: '20000' },
-      after: null,
-      policyVersion: 0n,
-      createdAt: NOW,
-      updatedAt: NOW,
-      updateId: null,
-      errorCode: null,
-      error: null,
-      retryOf: null,
-    },
-    requests: swaps.map((item) => swapRequest(item)),
-    commandId: id,
-    beginOffset: 42n,
-    stateVersion: 'before-state:config',
-    selection: null,
-  };
+  return pendingFixture(
+    swaps,
+    { stateId: 'before-state', baseReserve: '100', quoteReserve: '200', spotPrice: '2', invariant: '20000' },
+    'SUBMITTING',
+  );
 }
 
 function created(id: string, templateId: string, createArgument: unknown): LedgerEvent {
-  const event: CreatedEvent = {
-    offset: 43n,
-    contractId: id,
-    templateId,
-    createArgument,
-    createdEventBlob: '',
-    interfaceViews: [],
-    signatories: [],
-    observers: [],
-    createdAt: NOW,
-  };
-  return { created: event };
+  return { created: createdEvent(id, templateId, createArgument, { offset: 43n, createdAt: NOW }) };
 }
 
 function receipt(batch: Pending, item: Swap, amount: string, direction: Direction): LedgerEvent {
@@ -134,15 +94,10 @@ function transaction(...receipts: LedgerEvent[]): Transaction {
     baseHoldingCids: [],
     quoteHoldingCids: [],
   };
-  return {
+  return ledgerTransaction([...receipts, created('after-state', byPackageId(PoolState), state)], NOW, {
     updateId: 'confirmed-update',
-    commandId: '',
     offset: 43n,
-    synchronizerId: 'synchronizer',
-    recordTime: NOW,
-    effectiveAt: NOW,
-    events: [...receipts, created('after-state', byPackageId(PoolState), state)],
-  };
+  });
 }
 
 describe('settlement fills', () => {

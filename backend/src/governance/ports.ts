@@ -12,11 +12,7 @@ export interface GovernanceDecision {
 export interface GovernancePool {
   readonly poolId: string;
   readonly currentOperator: string;
-  readonly proposal: {
-    readonly proposalId: string;
-    readonly previousOperator: string;
-    readonly successor: string;
-  } | null;
+  readonly proposal: Pick<GovernanceDecision, 'proposalId' | 'previousOperator' | 'successor'> | null;
 }
 
 export interface GovernancePoolStatus extends GovernancePool {

@@ -12,6 +12,7 @@ import {
 } from '../../../src/canton/packages.js';
 import { acceptedPool } from '../../../src/canton/pool-ledger.js';
 import { proposalOf, sameProposalTerms, type ProposalTerms } from '../../../src/pools/model.js';
+import { createdEvent, transaction as ledgerTransaction } from './fixtures.js';
 
 const PROPOSAL_ID = randomUUID();
 const TERMS: ProposalTerms = {
@@ -61,17 +62,7 @@ function created(
   observers: string[],
 ): LedgerEvent {
   return {
-    created: {
-      offset: 1n,
-      contractId,
-      templateId: byPackageId(template),
-      createArgument,
-      createdEventBlob: '',
-      interfaceViews: [],
-      signatories,
-      observers,
-      createdAt: '1970-01-01T00:00:00Z',
-    },
+    created: createdEvent(contractId, byPackageId(template), createArgument, { signatories, observers }),
   };
 }
 
@@ -143,15 +134,7 @@ function events(): LedgerEvent[] {
 }
 
 function transaction(items: LedgerEvent[]): Transaction {
-  return {
-    updateId: 'accepted',
-    commandId: '',
-    offset: 1n,
-    synchronizerId: 'synchronizer',
-    recordTime: '1970-01-01T00:00:00Z',
-    effectiveAt: '1970-01-01T00:00:00Z',
-    events: items,
-  };
+  return ledgerTransaction(items, undefined, { updateId: 'accepted' });
 }
 
 function accept(items: LedgerEvent[]) {

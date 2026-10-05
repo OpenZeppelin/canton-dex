@@ -85,6 +85,25 @@ function released(pending: PendingCancellation, allocations = pending.request.re
   };
 }
 
+function withdrawn(pending: PendingCancellation, contractId: string): Transaction {
+  return {
+    ...released(pending),
+    events: [
+      {
+        exercised: {
+          contractId,
+          templateId: 'issuer:Allocation:Allocation',
+          interfaceId: byPackageId(AllocationInterface),
+          choice: 'Allocation_Withdraw',
+          consuming: false,
+          actingParties: ['trader'],
+          choiceArgument: {},
+          exerciseResult: { output: { tag: 'AllocationResult_Withdrawn', value: {} } },
+        },
+      },
+    ],
+  };
+}
 describe.runIf(scenario('swaps') && DATABASE_URL)('delegated request cancellation', () => {
   let scratch: ScratchDatabase;
   let cleanup: (() => Promise<void>) | undefined;
@@ -112,41 +131,34 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('delegated request cancellatio
   afterEach(() => cleanup?.());
 
   async function insert(queued: QueueRequest): Promise<QueueRequest> {
-    if (queued.type === 'swap') {
-      const request = queued.request;
-      const allocationCids = [`${request.swapId}-input`, `${request.swapId}-output`];
-      const terms = {
-        poolId: request.poolId,
-        poolName: request.poolName,
-        trader: request.trader,
-        direction: request.direction,
-        inputInstrument: request.inputInstrument,
-        outputInstrument: request.outputInstrument,
-        amountIn: request.amountIn,
-        expectedOut: request.expectedOut,
-        feeAmount: request.feeAmount,
-        minOut: request.minOut,
-        settlementDeadline: request.settlementDeadline,
-      };
-      await sql`INSERT INTO swap_quotes(id,account_id,payload) VALUES(${request.quoteId},${account},'{}')`.execute(
-        scratch.db,
-      );
-      await sql`INSERT INTO swap_requests(id,account_id,quote_id,terms,status,arrival_sequence,submitted_at,allocation_cids)
-        VALUES(${request.swapId},${account},${request.quoteId},${jsonText(terms)}::jsonb,'READY',
-          ${request.arrivalSequence},${AT}::timestamptz,${jsonText(allocationCids)}::jsonb)`.execute(scratch.db);
-      await sql`INSERT INTO swap_preparations(id,swap_id,command_id,action,signing,status,begin_offset)
-        VALUES(${randomUUID()},${request.swapId},${randomUUID()},'SUBMIT','{}','CONFIRMED',1)`.execute(scratch.db);
-      return { ...queued, request: { ...request, allocationCids } };
-    }
     const request = queued.request;
-    await sql`INSERT INTO liquidity_quotes(id,account_id,kind,payload)
-      VALUES(${request.quoteId},${account},${request.kind},'{}')`.execute(scratch.db);
-    await sql`INSERT INTO liquidity_requests(id,account_id,quote_id,kind,terms,status,arrival_sequence,submitted_at,allocation_cids)
-      VALUES(${request.requestId},${account},${request.quoteId},${request.kind},${jsonText(request.terms)}::jsonb,'READY',
-        ${request.arrivalSequence},${AT}::timestamptz,${jsonText(request.allocationCids)}::jsonb)`.execute(scratch.db);
-    await sql`INSERT INTO liquidity_preparations(id,request_id,command_id,action,signing,status,begin_offset)
-      VALUES(${randomUUID()},${request.requestId},${randomUUID()},'SUBMIT','{}','CONFIRMED',1)`.execute(scratch.db);
-    return queued;
+    const id = reference(queued).requestId;
+    const family = queued.type === 'swap' ? 'swap' : queued.request.kind === 'DEPOSIT' ? 'deposit' : 'withdraw';
+    const allocationCids = queued.type === 'swap' ? [`${id}-input`, `${id}-output`] : request.allocationCids;
+    const terms =
+      queued.type === 'swap'
+        ? {
+            poolId: queued.request.poolId,
+            poolName: queued.request.poolName,
+            trader: queued.request.trader,
+            direction: queued.request.direction,
+            inputInstrument: queued.request.inputInstrument,
+            outputInstrument: queued.request.outputInstrument,
+            amountIn: queued.request.amountIn,
+            expectedOut: queued.request.expectedOut,
+            feeAmount: queued.request.feeAmount,
+            minOut: queued.request.minOut,
+            settlementDeadline: queued.request.settlementDeadline,
+          }
+        : queued.request.terms;
+    await sql`INSERT INTO request_quotes(id,account_id,family,payload)
+      VALUES(${request.quoteId},${account},${family},'{}')`.execute(scratch.db);
+    await sql`INSERT INTO requests(id,account_id,quote_id,family,terms,status,arrival_sequence,submitted_at,allocation_cids)
+      VALUES(${id},${account},${request.quoteId},${family},${jsonText(terms)}::jsonb,'READY',
+        ${request.arrivalSequence},${AT}::timestamptz,${jsonText(allocationCids)}::jsonb)`.execute(scratch.db);
+    await sql`INSERT INTO request_preparations(id,request_id,command_id,action,signing,status,begin_offset)
+      VALUES(${randomUUID()},${id},${randomUUID()},'SUBMIT','{}','CONFIRMED',1)`.execute(scratch.db);
+    return queued.type === 'swap' ? { ...queued, request: { ...queued.request, allocationCids } } : queued;
   }
 
   function cancellationLedger(
@@ -256,23 +268,9 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('delegated request cancellatio
     expect((await restarted.pendingCancellations())[0]?.intent.commandId).toBe(pending.intent.commandId);
     history = [
       {
-        ...released(pending),
+        ...withdrawn(pending, present(rejected.request.allocationCids[0])),
         commandId: '',
         updateId: 'partial-withdrawal',
-        events: [
-          {
-            exercised: {
-              contractId: present(rejected.request.allocationCids[0]),
-              templateId: 'issuer:Allocation:Allocation',
-              interfaceId: byPackageId(AllocationInterface),
-              choice: 'Allocation_Withdraw',
-              consuming: false,
-              actingParties: ['trader'],
-              choiceArgument: {},
-              exerciseResult: { output: { tag: 'AllocationResult_Withdrawn', value: {} } },
-            },
-          },
-        ],
       },
     ];
     await new CancellationWorkflow(restarted, ledger, SILENT_LOG, () => NOW).reconcile();
@@ -285,7 +283,7 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('delegated request cancellatio
     );
     expect(await restarted.pendingCancellations()).toEqual([]);
     const row = await scratch.db
-      .selectFrom('swap_requests')
+      .selectFrom('requests')
       .selectAll()
       .where('id', '=', reference(rejected).requestId)
       .executeTakeFirstOrThrow();
@@ -343,29 +341,7 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('delegated request cancellatio
       );
       expect(pending.intent.reason).toBe(kind === 'DEPOSIT' ? 'SCREENING_FAILED' : 'OPERATOR_CHANGED');
       const history: Transaction[] =
-        kind === 'DEPOSIT'
-          ? []
-          : [
-              {
-                ...released(pending, ['a']),
-                offset: 40n,
-                updateId: 'earlier-withdrawal',
-                events: [
-                  {
-                    exercised: {
-                      contractId: 'a',
-                      templateId: 'issuer:Allocation:Allocation',
-                      interfaceId: byPackageId(AllocationInterface),
-                      choice: 'Allocation_Withdraw',
-                      consuming: false,
-                      actingParties: ['trader'],
-                      choiceArgument: {},
-                      exerciseResult: { output: { tag: 'AllocationResult_Withdrawn', value: {} } },
-                    },
-                  },
-                ],
-              },
-            ];
+        kind === 'DEPOSIT' ? [] : [{ ...withdrawn(pending, 'a'), offset: 40n, updateId: 'earlier-withdrawal' }];
       if (screened)
         history.push({
           ...released({ ...pending, request: screened, intent: { ...pending.intent, reason: 'SCREENING_FAILED' } }),
@@ -393,7 +369,7 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('delegated request cancellatio
       );
       await new CancellationWorkflow(store, ledger, SILENT_LOG, () => NOW).reconcile();
       const row = await scratch.db
-        .selectFrom('liquidity_requests')
+        .selectFrom('requests')
         .selectAll()
         .where('id', '=', reference(request).requestId)
         .executeTakeFirstOrThrow();
@@ -403,7 +379,7 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('delegated request cancellatio
       }
       if (screened) {
         const earlier = await scratch.db
-          .selectFrom('liquidity_requests')
+          .selectFrom('requests')
           .select(['status', 'error_code'])
           .where('id', '=', reference(screened).requestId)
           .executeTakeFirstOrThrow();

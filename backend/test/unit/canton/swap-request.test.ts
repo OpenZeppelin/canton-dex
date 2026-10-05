@@ -11,6 +11,7 @@ import {
   type SwapRoute,
 } from '../../../src/canton/swap-ledger.js';
 import { numericText, numericUnits, trimmedText } from '../../../src/platform/decimal.js';
+import { createdEvent, transaction } from './fixtures.js';
 
 const DEADLINE = '2026-09-19T12:00:00Z';
 const CREATED = '2026-09-19T11:59:00Z';
@@ -71,17 +72,16 @@ function allocation(
     availableActions: {},
     meta: { values: {} },
   };
-  return {
-    offset: 1n,
-    contractId: input ? 'input' : 'output',
-    templateId: 'independent-token-package:Issuer:Allocation',
-    createArgument: {},
-    createdEventBlob: '',
-    interfaceViews: [{ interfaceId: byPackageId(AllocationInterface), statusCode: 0, value: view }],
-    signatories: [view.allocation.admin, trader],
-    observers: [],
-    createdAt: CREATED,
-  };
+  return createdEvent(
+    input ? 'input' : 'output',
+    'independent-token-package:Issuer:Allocation',
+    {},
+    {
+      interfaceViews: [{ interfaceId: byPackageId(AllocationInterface), statusCode: 0, value: view }],
+      signatories: [view.allocation.admin, trader],
+      createdAt: CREATED,
+    },
+  );
 }
 
 const MISMATCH = 'Confirmed allocations differ from the signed request';
@@ -95,15 +95,9 @@ describe('swap request allocations', () => {
         const output = allocation(swap, false, 'pool', minimum, 'trader');
         validateAllocation(input, swap, ROUTE, true);
         validateAllocation(output, swap, ROUTE, false);
-        const tx: Transaction = {
+        const tx: Transaction = transaction([{ created: output }, { created: input }], CREATED, {
           updateId: 'request-update',
-          commandId: '',
-          offset: 1n,
-          synchronizerId: 'synchronizer',
-          recordTime: CREATED,
-          effectiveAt: CREATED,
-          events: [{ created: output }, { created: input }],
-        };
+        });
         expect(allocationRequestConfirmation(tx, swap, ROUTE)?.allocationCids).toEqual(['input', 'output']);
         expect(allocationRequestConfirmation({ ...tx, events: [{ created: input }] }, swap, ROUTE)).toBeUndefined();
         const changed = allocation(swap, true, 'pool', '11', 'trader');

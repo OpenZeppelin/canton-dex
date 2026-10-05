@@ -1,17 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ServiceCredentials } from '../../../src/canton/credentials.js';
 import { definitelyRejected, LedgerHttp, LedgerRejected } from '../../../src/canton/http.js';
 import { Ledger } from '../../../src/canton/ledger.js';
 import { submitPoolCommand } from '../../../src/canton/pool-ledger.js';
 import { LedgerUnavailable } from '../../../src/platform/errors.js';
 import { PoolRejected } from '../../../src/pools/ports.js';
-import {
-  cantonError,
-  fakeParticipant,
-  TOKEN_ROUTE,
-  type Answer,
-  type FakeParticipant,
-} from '../support/participant.js';
+import { cantonError, TOKEN_ROUTE, type Answer } from '../support/participant.js';
+import { participantFixture } from './fixtures/http.js';
 
 /** gRPC status codes as the JSON Ledger API reports them in `grpcCodeValue`. */
 const CANCELLED = 1;
@@ -30,12 +25,12 @@ function rejection(grpcCode: number, code: string, definiteAnswer = false): Ledg
 }
 
 describe('pool submission', () => {
-  let participant: FakeParticipant | undefined;
+  const participant = participantFixture();
   let ledger: Ledger;
   let answer: Answer;
 
   beforeEach(async () => {
-    participant = await fakeParticipant({
+    await participant.open({
       ...TOKEN_ROUTE,
       'POST /v2/commands/submit-and-wait-for-transaction': () => answer,
     });
@@ -47,11 +42,6 @@ describe('pool submission', () => {
         clientSecret: 's',
       }),
     );
-  });
-
-  afterEach(async () => {
-    await participant?.close();
-    participant = undefined;
   });
 
   const submit = () => submitPoolCommand(() => ledger.submit('command', 'operator', [], []));

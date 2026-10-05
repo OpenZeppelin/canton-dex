@@ -1,4 +1,4 @@
-import { BinaryReader, WireType } from '@bufbuild/protobuf/wire';
+import { PreparedTransaction } from '@canton-network/core-ledger-proto';
 import type { PartyPreparation } from '../onboarding/model.js';
 import { algorithm, verify as verifySignature } from '../onboarding/signatures.js';
 import { InvalidRequest } from '../platform/errors.js';
@@ -17,11 +17,6 @@ const PREPARE_TIMEOUT_MS = 30_000;
 const EXECUTE_TIMEOUT_MS = 60_000;
 /** Hashing scheme V3 signs the maximum record time. */
 const HASHING_SCHEME_V3 = 3;
-const HASHING_SCHEMES: Readonly<Record<string, number>> = {
-  HASHING_SCHEME_VERSION_UNSPECIFIED: 0,
-  HASHING_SCHEME_VERSION_V2: 2,
-  HASHING_SCHEME_VERSION_V3: HASHING_SCHEME_V3,
-};
 /** Protocol version 35 and later hash the physical synchronizer id. */
 const PHYSICAL_SYNCHRONIZER_MIN_PROTOCOL = 35;
 /** The physical protocol version and serial are int32 values. */
@@ -39,14 +34,6 @@ export interface Prepared {
   readonly expiresAt: string;
 }
 
-/** Field numbers of interactive_submission_service.proto in Ledger API 3.5.7. */
-const PREPARED_METADATA = 2;
-const METADATA_SUBMITTER_INFO = 2;
-const METADATA_SYNCHRONIZER_ID = 3;
-const METADATA_MAX_RECORD_TIME = 11;
-const SUBMITTER_ACT_AS = 1;
-const SUBMITTER_COMMAND_ID = 2;
-
 /** The signed metadata fields of a PreparedTransaction. */
 interface Metadata {
   readonly actAs: readonly string[];
@@ -55,52 +42,19 @@ interface Metadata {
   readonly maxRecordTime: bigint | undefined;
 }
 
-function fields(bytes: Uint8Array, read: (reader: BinaryReader, field: number, wireType: WireType) => boolean): void {
-  const reader = new BinaryReader(bytes);
-  while (reader.pos < reader.len) {
-    const [field, wireType] = reader.tag();
-    if (!read(reader, field, wireType)) reader.skip(wireType, field);
-  }
-}
-
 /** Reads a copy of the metadata; the original bytes are what the participant executes. */
 function metadata(encoded: string): Metadata | undefined {
   const bytes = strictBase64(encoded);
   if (!bytes) throw new InvalidRequest('Invalid stored transaction preparation');
   try {
-    let metadataBytes: Uint8Array | undefined;
-    fields(bytes, (reader, field, wireType) => {
-      if (field !== PREPARED_METADATA || wireType !== WireType.LengthDelimited) return false;
-      metadataBytes = reader.bytes();
-      return true;
-    });
-    if (metadataBytes === undefined) return undefined;
-    const actAs: string[] = [];
-    let commandId = '';
-    let synchronizerId = '';
-    let maxRecordTime: bigint | undefined;
-    fields(metadataBytes, (reader, field, wireType) => {
-      if (field === METADATA_SUBMITTER_INFO && wireType === WireType.LengthDelimited) {
-        fields(reader.bytes(), (submitter, submitterField, submitterWire) => {
-          if (submitterWire !== WireType.LengthDelimited) return false;
-          if (submitterField === SUBMITTER_ACT_AS) actAs.push(submitter.string());
-          else if (submitterField === SUBMITTER_COMMAND_ID) commandId = submitter.string();
-          else return false;
-          return true;
-        });
-        return true;
-      }
-      if (field === METADATA_SYNCHRONIZER_ID && wireType === WireType.LengthDelimited) {
-        synchronizerId = reader.string();
-        return true;
-      }
-      if (field === METADATA_MAX_RECORD_TIME && wireType === WireType.Varint) {
-        maxRecordTime = BigInt(reader.uint64());
-        return true;
-      }
-      return false;
-    });
-    return { actAs, commandId, synchronizerId, maxRecordTime };
+    const decoded = PreparedTransaction.fromBinary(bytes).metadata;
+    if (decoded === undefined) return undefined;
+    return {
+      actAs: decoded.submitterInfo?.actAs ?? [],
+      commandId: decoded.submitterInfo?.commandId ?? '',
+      synchronizerId: decoded.synchronizerId,
+      maxRecordTime: decoded.maxRecordTime,
+    };
   } catch (error) {
     throw new InvalidRequest('Invalid stored transaction preparation', { cause: error });
   }
@@ -217,7 +171,10 @@ export class InteractiveTransactions {
     if (preparedTransaction === '' || Buffer.from(hash, 'base64').length !== HASH_BYTES) {
       throw new Error('Participant returned an invalid transaction preparation');
     }
-    const scheme = HASHING_SCHEMES[string(response.hashingSchemeVersion, 'hashingSchemeVersion')] ?? -1;
+    const scheme =
+      string(response.hashingSchemeVersion, 'hashingSchemeVersion') === 'HASHING_SCHEME_VERSION_V3'
+        ? HASHING_SCHEME_V3
+        : -1;
     requireHashingScheme(scheme);
     const prepared = metadata(preparedTransaction);
     requireSubmitter(prepared, signer);

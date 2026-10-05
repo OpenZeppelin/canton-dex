@@ -1,23 +1,28 @@
+import { concurrent } from '../support/concurrent.js';
 import { randomUUID } from 'node:crypto';
 import { sql } from 'kysely';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Account } from '../../src/iam/accounts.js';
 import { Conflict, NotFound } from '../../src/platform/errors.js';
 import { clockNanos, instantText } from '../../src/platform/time.js';
-import type { Confirmation, Pending, Quote, SigningPayload, SwapStatus, Terms } from '../../src/swaps/model.js';
+import {
+  swapView,
+  type WalletConfirmation,
+  type WalletPending,
+  type WalletSigning,
+} from '../../src/operations/wallet-model.js';
+import type { Quote, SwapStatus, Terms } from '../../src/swaps/model.js';
+type Pending = WalletPending<'swap'>;
+type Confirmation = WalletConfirmation<'swap'>;
+type SigningPayload = WalletSigning;
 import { SwapRejected } from '../../src/swaps/ports.js';
-import { SwapStore } from '../../src/swaps/store.js';
+import { WalletRequestStore } from '../../src/operations/requests.js';
 import { scenario } from './support/scenario.js';
 import { scratchDatabase, type ScratchDatabase } from './support/scratch-database.js';
 
 const DATABASE_URL = process.env.DEX_SETTLEMENT_TEST_DATABASE_URL;
 const SECOND = 1_000_000_000n;
 const MICROSECOND = 1_000n;
-
-/** Starts both operations before either completes; each runs on its own pooled connection. */
-function concurrent<T>(first: () => Promise<T>, second: () => Promise<T>): Promise<[T, T]> {
-  return Promise.all([first(), second()]);
-}
 
 describe.runIf(scenario('swaps') && DATABASE_URL)('swap store', () => {
   const trader: Account = {
@@ -29,11 +34,11 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('swap store', () => {
   };
   const now = (clockNanos() / MICROSECOND) * MICROSECOND;
   let scratch: ScratchDatabase;
-  let store: SwapStore;
+  let store: WalletRequestStore;
 
   beforeEach(async () => {
     scratch = await scratchDatabase(DATABASE_URL ?? '');
-    store = new SwapStore(scratch.db, 10);
+    store = new WalletRequestStore(scratch.db, 10);
     await sql`INSERT INTO accounts(id,issuer,subject,display_name,role)
       VALUES(${trader.id},'test','trader','Trader','TRADER')`.execute(scratch.db);
     await sql`INSERT INTO pools(pool_id,config_id,state_id,package_id,name)
@@ -50,6 +55,7 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('swap store', () => {
       partyId: 'trader::namespace',
       publicKeyFingerprint: 'wallet-key-fingerprint',
       expiresAt: instantText(now + 120n * SECOND),
+      recoveryEffects: [],
     };
   }
 
@@ -71,7 +77,7 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('swap store', () => {
       quoteExpiresAt: instantText(now + 30n * SECOND),
       settlementDeadline: instantText(deadline),
     };
-    await store.saveQuote(value, trader);
+    await store.saveQuote({ family: 'swap', quote: value }, trader);
     return value;
   }
 
@@ -90,22 +96,37 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('swap store', () => {
       minOut: value.minOut,
       settlementDeadline: value.settlementDeadline,
     };
-    return store.savePreparation(swapId, randomUUID(), swapId, value.quoteId, trader, terms, signing());
+    return store.savePreparation(
+      { family: 'swap', terms },
+      swapId,
+      randomUUID(),
+      swapId,
+      value.quoteId,
+      trader,
+      signing(),
+    );
   }
 
   function evidence(pending: Pending, status: SwapStatus): Confirmation {
-    const id = pending.swap.swapId;
+    const id = pending.request.requestId;
     return {
       status,
       allocationCids: [`input-${id}`, `output-${id}`],
-      amountOut: status === 'SETTLED' ? '0.000099' : null,
+      result: { amountOut: status === 'SETTLED' ? '0.000099' : null },
       updateId: `update-${status}`,
       offset: 43n,
       confirmedAt: instantText(now),
     };
   }
 
-  async function count(table: 'swap_requests' | 'swap_preparations'): Promise<bigint> {
+  async function pending(id: string): Promise<Pending> {
+    return store.pending(id, scratch.db, 'swap');
+  }
+  async function get(id: string) {
+    return swapView(await store.get('swap', id));
+  }
+
+  async function count(table: 'requests' | 'request_preparations'): Promise<bigint> {
     const { rows } = await sql<{ count: bigint }>`SELECT count(*) AS count FROM ${sql.table(table)}`.execute(
       scratch.db,
     );
@@ -119,7 +140,7 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('swap store', () => {
   }
 
   async function preparationStatus(id: string): Promise<string | undefined> {
-    const { rows } = await sql<{ status: string }>`SELECT status FROM swap_preparations WHERE id=${id}`.execute(
+    const { rows } = await sql<{ status: string }>`SELECT status FROM request_preparations WHERE id=${id}`.execute(
       scratch.db,
     );
     return rows[0]?.status;
@@ -127,19 +148,19 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('swap store', () => {
 
   it('a persisted quote and preparation round trip without losing the wallet identity or decimal terms', async () => {
     const value = await quote(now + 300n * SECOND);
-    expect(await store.quote(value.quoteId, trader)).toEqual(value);
+    expect(await store.quote('swap', value.quoteId, trader)).toEqual(value);
     const preparation = await save(value);
-    const restarted = new SwapStore(scratch.reopen(), 10);
-    const loaded = await restarted.pendingOwned(preparation.preparationId, trader);
+    const restarted = new WalletRequestStore(scratch.reopen(), 10);
+    const loaded = await restarted.pendingOwned('swap', preparation.preparationId, trader);
     expect(loaded).toEqual(preparation);
     expect(loaded.signing).toEqual(signing());
     expect(loaded.accountId).toBe(trader.id);
-    expect(loaded.swap.amountIn).toBe('0.00000001');
-    expect(loaded.swap.minOut).toBe('0.00009');
-    expect(loaded.swap.settlementDeadline).toBe(value.settlementDeadline);
-    expect(await restarted.preparedQuote(value.quoteId, trader)).toEqual(loaded);
+    expect(loaded.request.terms.amountIn).toBe('0.00000001');
+    expect(loaded.request.terms.minOut).toBe('0.00009');
+    expect(loaded.request.terms.settlementDeadline).toBe(value.settlementDeadline);
+    expect(await restarted.preparedQuote('swap', value.quoteId, trader)).toEqual(loaded);
     const other: Account = { id: randomUUID(), issuer: 'test', subject: 'other', displayName: 'Other', role: 'TRADER' };
-    await expect(restarted.pendingOwned(preparation.preparationId, other)).rejects.toThrow(NotFound);
+    await expect(restarted.pendingOwned('swap', preparation.preparationId, other)).rejects.toThrow(NotFound);
   });
 
   it('racing preparations for one quote return the same durable transaction', async () => {
@@ -149,10 +170,10 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('swap store', () => {
       () => save(value),
     );
     expect(first.preparationId).toBe(second.preparationId);
-    expect(first.swap.swapId).toBe(second.swap.swapId);
+    expect(first.request.requestId).toBe(second.request.requestId);
     expect(first.commandId).toBe(second.commandId);
-    expect(await count('swap_requests')).toBe(1n);
-    expect(await count('swap_preparations')).toBe(1n);
+    expect(await count('requests')).toBe(1n);
+    expect(await count('request_preparations')).toBe(1n);
   });
 
   it('paused submissions allocate no sequence, then resumed concurrent claims allocate exactly one', async () => {
@@ -160,14 +181,14 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('swap store', () => {
     const begin = () => store.begin(preparation.preparationId, trader, 'signature', 42n, now);
     await sql`UPDATE pools SET paused_at=clock_timestamp() WHERE pool_id='pool'`.execute(scratch.db);
     await expect(begin()).rejects.toMatchObject({ code: 'POOL_PAUSED' });
-    expect((await store.pendingOwned(preparation.preparationId, trader)).signature).toBeNull();
+    expect((await store.pendingOwned('swap', preparation.preparationId, trader)).signature).toBeNull();
     await sql`UPDATE pools SET paused_at=NULL WHERE pool_id='pool'`.execute(scratch.db);
     expect((await concurrent(begin, begin)).toSorted()).toEqual([false, true]);
-    const submitted = await store.pendingOwned(preparation.preparationId, trader);
+    const submitted = await store.pendingOwned('swap', preparation.preparationId, trader);
     expect(submitted.signature).toBe('signature');
     expect(submitted.beginOffset).toBe(42n);
-    expect(submitted.swap.arrivalSequence).toBe(1n);
-    expect(submitted.swap.status).toBe('SUBMITTING');
+    expect(submitted.request.arrivalSequence).toBe(1n);
+    expect(submitted.request.status).toBe('SUBMITTING');
     expect(await queueColumn('next_sequence')).toBe(1n);
   });
 
@@ -180,11 +201,11 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('swap store', () => {
       .catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(Conflict);
     expect(failure instanceof Conflict ? failure.code : undefined).toBe('IDEMPOTENCY_CONFLICT');
-    const pending = await store.pendingOwned(preparation.preparationId, trader);
+    const pending = await store.pendingOwned('swap', preparation.preparationId, trader);
     expect(pending.signature).toBe('original');
     expect(pending.beginOffset).toBe(42n);
-    expect(pending.swap.arrivalSequence).toBe(1n);
-    expect(pending.swap.status).toBe('UNRESOLVED');
+    expect(pending.request.arrivalSequence).toBe(1n);
+    expect(pending.request.status).toBe('UNRESOLVED');
   });
 
   it('a racing lost response and ledger confirmation always leave the confirmed ready state', async () => {
@@ -195,7 +216,7 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('swap store', () => {
         () => store.uncertain(preparation.preparationId),
         () => store.confirm(preparation.preparationId, evidence(preparation, 'READY')),
       );
-      expect((await store.get(preparation.swap.swapId)).status).toBe('READY');
+      expect((await get(preparation.request.requestId)).status).toBe('READY');
       expect(await preparationStatus(preparation.preparationId)).toBe('CONFIRMED');
     }
     expect(await store.unresolved()).toEqual([]);
@@ -205,7 +226,7 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('swap store', () => {
     const head = await save(await quote(now + 300n * SECOND));
     await store.begin(head.preparationId, trader, 'head-signature', 42n, now);
     await store.confirm(head.preparationId, evidence(head, 'READY'));
-    await sql`UPDATE swap_requests SET status='BLOCKED',error_code='MIN_OUT' WHERE id=${head.swap.swapId}`.execute(
+    await sql`UPDATE requests SET status='BLOCKED',error_code='MIN_OUT' WHERE id=${head.request.requestId}`.execute(
       scratch.db,
     );
     await sql`UPDATE pool_request_queues SET blocked_version='same-pool-state'
@@ -214,12 +235,12 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('swap store', () => {
     await store.begin(follower.preparationId, trader, 'follower-signature', 50n, now);
     await store.confirm(follower.preparationId, evidence(follower, 'READY'));
     expect(await queueColumn('blocked_version')).toBe('same-pool-state');
-    expect((await store.get(head.swap.swapId)).status).toBe('BLOCKED');
-    expect((await store.get(follower.swap.swapId)).status).toBe('READY');
+    expect((await get(head.request.requestId)).status).toBe('BLOCKED');
+    expect((await get(follower.request.requestId)).status).toBe('READY');
   });
 
   it('the first trader submission respects the configured maximum batch size', async () => {
-    store = new SwapStore(scratch.db, 2);
+    store = new WalletRequestStore(scratch.db, 2);
     const preparation = await save(await quote(now + 300n * SECOND));
     await store.begin(preparation.preparationId, trader, 'signature', 42n, now);
     expect(await queueColumn('batch_size')).toBe(2);
@@ -229,23 +250,23 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('swap store', () => {
     const preparation = await save(await quote(now - SECOND));
     await store.begin(preparation.preparationId, trader, 'signature', 42n, now - 60n * SECOND);
     await store.confirm(preparation.preparationId, evidence(preparation, 'READY'));
-    const swapId = preparation.swap.swapId;
-    const withdrawal = await store.saveWithdrawal(swapId, randomUUID(), randomUUID(), trader, signing(), now);
+    const swapId = preparation.request.requestId;
+    const withdrawal = await store.saveRecovery('swap', swapId, randomUUID(), randomUUID(), trader, signing(), now);
     expect(await store.begin(withdrawal.preparationId, trader, 'withdraw-signature', 50n, now)).toBe(true);
-    expect((await store.pending(withdrawal.preparationId)).beginOffset).toBe(42n);
+    expect((await pending(withdrawal.preparationId)).beginOffset).toBe(42n);
     await store.rejected(withdrawal.preparationId, new SwapRejected('INVALID_SIGNATURE', 'Rejected'));
-    expect((await store.get(swapId)).status).toBe('EXPIRED');
-    expect((await store.get(swapId)).canWithdraw).toBe(true);
-    expect(await store.latestWithdrawal(swapId, trader)).toBeUndefined();
+    expect((await get(swapId)).status).toBe('EXPIRED');
+    expect((await get(swapId)).canWithdraw).toBe(true);
+    expect(await store.latestRecovery('swap', swapId, trader)).toBeUndefined();
     expect(await store.begin(withdrawal.preparationId, trader, 'withdraw-signature', 50n, now)).toBe(false);
 
-    const retry = await store.saveWithdrawal(swapId, randomUUID(), randomUUID(), trader, signing(), now);
+    const retry = await store.saveRecovery('swap', swapId, randomUUID(), randomUUID(), trader, signing(), now);
     expect(retry.preparationId).not.toBe(withdrawal.preparationId);
     expect(await store.begin(retry.preparationId, trader, 'retry-signature', 55n, now)).toBe(true);
-    expect((await store.pending(retry.preparationId)).beginOffset).toBe(42n);
+    expect((await pending(retry.preparationId)).beginOffset).toBe(42n);
     await store.confirm(retry.preparationId, evidence(preparation, 'WITHDRAWN'));
-    expect((await store.get(swapId)).status).toBe('WITHDRAWN');
-    expect((await store.get(swapId)).canWithdraw).toBe(false);
+    expect((await get(swapId)).status).toBe('WITHDRAWN');
+    expect((await get(swapId)).canWithdraw).toBe(false);
   });
 
   it('a late initial confirmation cannot regress either terminal outcome', async () => {
@@ -256,7 +277,7 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('swap store', () => {
       await store.confirm(preparation.preparationId, evidence(preparation, 'READY'));
       await store.confirm(preparation.preparationId, evidence(preparation, terminal));
       await store.confirm(preparation.preparationId, evidence(preparation, 'READY'));
-      const swap = await store.get(preparation.swap.swapId);
+      const swap = await get(preparation.request.requestId);
       expect(swap.status).toBe(terminal);
       expect(swap.updateId).toBe(`update-${terminal}`);
       expect(swap.canWithdraw).toBe(false);

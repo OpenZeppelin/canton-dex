@@ -2,7 +2,7 @@ import { sign as signBytes } from 'node:crypto';
 import { expect } from 'vitest';
 import { compareDecimal, numericUnits, trimmedText } from '../../../src/platform/decimal.js';
 import { at, items, text } from '../../support/json.js';
-import { delay, ed25519KeyPair, publicKey, type BackendFixture, type KeyPair } from './backend.js';
+import { delay, ed25519KeyPair, type BackendFixture, type KeyPair } from './backend.js';
 
 const STATUS_TIMEOUT_MS = 55_000;
 const STATUS_POLL_MS = 500;
@@ -85,21 +85,8 @@ export async function onboard(
     { decision: 'APPROVED', approvedPoolIds: pools, partyHint: 'dex_swap_test' },
     200,
   );
-  const prepared = await test.request(
-    'POST',
-    `/v1/onboardings/${id}/party/prepare`,
-    token,
-    { publicKey: publicKey(key) },
-    200,
-  );
-  await test.request(
-    'POST',
-    `/v1/onboardings/${id}/party/submit`,
-    token,
-    signField(key, at(prepared, 'party'), 'multiHash'),
-    200,
-  );
-  return { name: username, key, party: text(await test.completed(token), 'party', 'partyId') };
+  const completed = await test.register(id, token, key, (wallet, party) => signField(wallet, party, 'multiHash'));
+  return { name: username, key, party: text(completed, 'party', 'partyId') };
 }
 
 export async function balances(test: BackendFixture, token: string): Promise<unknown> {

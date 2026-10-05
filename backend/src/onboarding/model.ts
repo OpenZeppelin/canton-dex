@@ -46,12 +46,9 @@ export interface ReviewDecision {
   readonly partyHint: string | null;
 }
 
-export interface Review {
-  readonly decision: Decision;
-  readonly approvedPoolIds: readonly string[];
+export interface Review extends ReviewDecision {
   readonly reviewedBy: string;
   readonly reviewedAt: string;
-  readonly partyHint: string | null;
 }
 
 export interface PartyPreparation {

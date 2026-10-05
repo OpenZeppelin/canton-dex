@@ -1,25 +1,22 @@
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { CantonExternalParties } from '../../../src/canton/external-parties.js';
 import { LedgerHttp, LedgerRejected } from '../../../src/canton/http.js';
 import type { Account } from '../../../src/iam/accounts.js';
 import { PartyAlreadyExists, type PartyPreparation } from '../../../src/onboarding/model.js';
 import { InvalidRequest, LedgerUnavailable } from '../../../src/platform/errors.js';
 import { at } from '../../support/json.js';
-import { cantonError, fakeParticipant, type Answer, type FakeParticipant } from '../support/participant.js';
+import { cantonError, type Answer } from '../support/participant.js';
+import { participantFixture } from './fixtures/http.js';
 
 const SILENT = { info: () => undefined };
 
 describe('caller registration', () => {
-  let participant: FakeParticipant | undefined;
-  afterEach(async () => {
-    await participant?.close();
-    participant = undefined;
-  });
+  const participant = participantFixture();
 
   it('relays each caller token and never uses provisioner credentials', async () => {
     let failure: Answer | undefined;
-    participant = await fakeParticipant({
+    await participant.open({
       'POST /v2/parties/external/allocate': () => failure ?? { body: { partyId: 'david::key' } },
     });
     // There is no token endpoint: allocating must only use the supplied bearer.

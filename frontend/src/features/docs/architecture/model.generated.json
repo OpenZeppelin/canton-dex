@@ -303,7 +303,7 @@
       ],
       "source": "backend/src/activity/routes.ts:1",
       "purpose": "Combines the caller's stored swap and liquidity history.",
-      "note": "PostgreSQL history comes through SwapStore and LiquidityStore. Filtered views delegate through each workflow's read-only activity() method; the combined view uses history ports. There are no ledger calls or trade execution. Individual request-status endpoints are separate.",
+      "note": "PostgreSQL history comes through the wallet journal. Filtered views delegate through each workflow's read-only activity() method; the combined view uses one ordered SQL page. There are no ledger calls or trade execution. Individual request-status endpoints are separate.",
       "documentation": {
         "format": "TSDoc",
         "path": "backend/src/activity/routes.ts",
@@ -318,8 +318,8 @@
         "operations/"
       ],
       "source": "backend/src/operations/commands.ts:1",
-      "purpose": "Persists operator commands and coordinates SQL request queues.",
-      "note": "The journal stores immutable submissions in PostgreSQL before dispatch. Queue helpers lock and order trader request admission and status updates. SettlementStore takes the shared pool lock itself and uses sequence helpers to return deferred requests to the queue tail.",
+      "purpose": "Persists operator commands and coordinates wallet request persistence.",
+      "note": "The journal stores immutable submissions in PostgreSQL before dispatch. WalletRequestStore shares admission, preparation and status transitions across swap and liquidity requests. SettlementStore owns pool locks and returns deferred requests to the queue tail.",
       "documentation": {
         "format": "TSDoc",
         "path": "backend/src/operations/commands.ts",
@@ -390,7 +390,8 @@
       ],
       "source": "backend/src/swaps/workflow.ts:1",
       "worker": true,
-      "purpose": "Quotes and tracks signed swap requests.",
+      "purpose": "Coordinates wallet-authorized swap quotes, submissions and withdrawals.",
+      "note": "This facade preserves the public swap response shapes. The shared WalletWorkflow validates ownership, fresh wallet authorization, signed preparations and evidence-based recovery. Swap-specific ledger calls and exact pricing remain behind their dedicated ports.",
       "documentation": {
         "format": "TSDoc",
         "path": "backend/src/swaps/workflow.ts",
@@ -409,7 +410,8 @@
       ],
       "source": "backend/src/liquidity/workflow.ts:1",
       "worker": true,
-      "purpose": "Quotes and tracks deposits and LP withdrawals.",
+      "purpose": "Coordinates wallet-authorized liquidity deposits, withdrawals and recovery.",
+      "note": "This facade preserves deposit and withdrawal response shapes. The shared WalletWorkflow validates ownership, fresh wallet authorization, signed preparations and recovery evidence. Liquidity-specific permissions, funding legs and LP calculations remain behind their ports.",
       "documentation": {
         "format": "TSDoc",
         "path": "backend/src/liquidity/workflow.ts",
@@ -461,13 +463,12 @@
         "Deposit",
         "Withdrawal"
       ],
-      "source": "backend/src/settlements/store.ts:175",
-      "purpose": "Reads and updates shared request rows, settlement policies and batch progress.",
-      "note": "Swap, deposit and withdrawal queues are per pool and backed by PostgreSQL, not a message broker. Swaps and Liquidity assign queue order when submission begins; ledger confirmation makes requests eligible for settlement. SettlementStore reads and updates those same rows. Pool locks serialize admission, policy changes, claims and dispatch. Batch progress is persisted through the shared database client.",
+      "source": "backend/src/settlements/store.ts:162",
+      "purpose": "Durable per-pool queues. Admission, selection, dispatch and cancellation share the pool lock.",
       "documentation": {
         "format": "TSDoc",
         "path": "backend/src/settlements/store.ts",
-        "line": 175
+        "line": 162
       }
     },
     "backend.settlement-decision": {
@@ -496,13 +497,13 @@
         "Recovery",
         "Cancellation"
       ],
-      "source": "backend/src/main.ts:249",
+      "source": "backend/src/main.ts:235",
       "worker": true,
       "purpose": "Each pass keeps its initial operator context; recovery and cancellation also run while paused.",
       "documentation": {
         "format": "TSDoc",
         "path": "backend/src/main.ts",
-        "line": 249
+        "line": 235
       }
     },
     "backend.tokens": {
@@ -546,13 +547,12 @@
       "chips": [
         "Logical grouping"
       ],
-      "source": "backend/src/swaps/store.ts:99",
-      "purpose": "Persists business records and request progress through the shared database client.",
-      "note": "Onboarding, Pools, Swaps, Liquidity and Tokens each own their business records. Only SwapStore and LiquidityStore own settlement request rows and use admission helpers; SettlementStore reads and updates those same rows for settlement. A transaction that locks the pool queue row locks it before any request row.",
+      "source": "backend/src/operations/requests.ts:145",
+      "purpose": "One concrete journal owns the wallet protocol for every request family.",
       "documentation": {
         "format": "TSDoc",
-        "path": "backend/src/swaps/store.ts",
-        "line": 99
+        "path": "backend/src/operations/requests.ts",
+        "line": 145
       }
     },
     "backend.database-client": {
@@ -938,8 +938,8 @@
       "path": "backend/src/canton/ledger.ts"
     },
     "backend.stores": {
-      "path": "backend/src/swaps/store.ts",
-      "symbol": "SwapStore"
+      "path": "backend/src/operations/requests.ts",
+      "symbol": "WalletRequestStore"
     },
     "backend.database-client": {
       "path": "backend/src/platform/database.ts"

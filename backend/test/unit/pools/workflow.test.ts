@@ -6,7 +6,6 @@ import type {
   CreateProposal,
   LedgerPool,
   PendingProposal,
-  PoolDetail,
   Proposal,
   ProposalStatus,
   ProposalTerms,
@@ -82,6 +81,10 @@ class Ledger implements PoolLedger {
     if (this.recoveryFailure) return Promise.reject(new Error('ledger unavailable'));
     return Promise.resolve(this.evidence);
   }
+}
+
+function unexpected(method: string): () => Promise<never> {
+  return () => Promise.reject(new Error(`Unexpected ${method}`));
 }
 
 /** One proposal's durable progress and whether it holds its pair claim. */
@@ -168,21 +171,13 @@ class Progress implements PoolProgress {
     return Promise.resolve();
   }
 
-  save(): Promise<void> {
-    return Promise.reject(new Error('Unexpected save'));
-  }
+  save: PoolProgress['save'] = unexpected('save');
 
-  pools(): Promise<readonly PoolDetail[]> {
-    return Promise.reject(new Error('Unexpected pools'));
-  }
+  pools: PoolProgress['pools'] = unexpected('pools');
 
-  pool(): Promise<PoolDetail> {
-    return Promise.reject(new Error('Unexpected pool'));
-  }
+  pool: PoolProgress['pool'] = unexpected('pool');
 
-  setPaused(): Promise<PoolDetail> {
-    return Promise.reject(new Error('Unexpected pause'));
-  }
+  setPaused: PoolProgress['setPaused'] = unexpected('pause');
 }
 
 function fixture() {

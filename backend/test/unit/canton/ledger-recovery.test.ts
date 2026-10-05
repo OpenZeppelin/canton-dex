@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ServiceCredentials } from '../../../src/canton/credentials.js';
 import { LedgerHttp, LedgerRejected } from '../../../src/canton/http.js';
 import { Ledger, parseStoredCommands, transactionFilter, type Command } from '../../../src/canton/ledger.js';
@@ -6,13 +6,8 @@ import { DEX_PACKAGE_ID } from '../../../src/canton/packages.js';
 import { LedgerUnavailable } from '../../../src/platform/errors.js';
 import { jsonText } from '../../../src/platform/json.js';
 import { at, without } from '../../support/json.js';
-import {
-  cantonError,
-  fakeParticipant,
-  TOKEN_ROUTE,
-  type Answer,
-  type FakeParticipant,
-} from '../support/participant.js';
+import { cantonError, TOKEN_ROUTE, type Answer } from '../support/participant.js';
+import { participantFixture, wireTransaction } from './fixtures/http.js';
 
 const COMMAND: Command = { CreateCommand: { templateId: 'package:Test:Rules', createArguments: {} } };
 const DEADLINE = Date.parse('2099-01-01T00:00:00Z');
@@ -22,26 +17,26 @@ function checkpoint(offset: number, synchronizerId: string, recordTime: string) 
   return { update: { OffsetCheckpoint: { value: { offset, synchronizerTimes: [{ synchronizerId, recordTime }] } } } };
 }
 
-function transactionUpdate(offset: number, synchronizerId: string, recordTime: string, effectiveAt = recordTime) {
+function transactionUpdate(
+  offset: number,
+  synchronizerId: string,
+  recordTime: string,
+  overrides: Record<string, unknown> = {},
+) {
   return {
     update: {
       Transaction: {
-        value: {
-          updateId: `update-${String(offset)}`,
+        value: wireTransaction(`update-${String(offset)}`, offset, synchronizerId, recordTime, {
           commandId: '',
-          effectiveAt,
-          events: [],
-          offset,
-          synchronizerId,
-          recordTime,
-        },
+          ...overrides,
+        }),
       },
     },
   };
 }
 
 describe('ledger recovery', () => {
-  let participant: FakeParticipant | undefined;
+  const participant = participantFixture();
   let ledger: Ledger;
   let updates: unknown[];
   let partyUpdates: Map<string, unknown[]>;
@@ -53,42 +48,24 @@ describe('ledger recovery', () => {
     partyUpdates = new Map();
     updatesFailure = undefined;
     submitFailure = undefined;
-    participant = await fakeParticipant({
+    await participant.open({
       ...TOKEN_ROUTE,
       'GET /v2/state/ledger-end': () => ({ body: { offset: 40 } }),
       'GET /v2/state/connected-synchronizers': () => ({
         body: { connectedSynchronizers: [{ synchronizerAlias: 'global', synchronizerId: 'synchronizer' }] },
       }),
-      'POST /v2/updates': (exchange) =>
-        updatesFailure ?? {
-          body:
-            partyUpdates.size === 0
-              ? updates
-              : [...partyUpdates]
-                  .filter(
-                    ([party]) =>
-                      at(
-                        exchange.body,
-                        'updateFormat',
-                        'includeTransactions',
-                        'eventFormat',
-                        'filtersByParty',
-                        party,
-                      ) !== undefined,
-                  )
-                  .flatMap(([, visible]) => visible),
-        },
+      'POST /v2/updates': ({ body }) => {
+        if (updatesFailure) return updatesFailure;
+        const filters = at(body, 'updateFormat', 'includeTransactions', 'eventFormat', 'filtersByParty');
+        const visible = [...partyUpdates]
+          .filter(([party]) => at(filters, party) !== undefined)
+          .flatMap(([, visible]) => visible);
+        return { body: partyUpdates.size === 0 ? updates : visible };
+      },
       'POST /v2/commands/submit-and-wait-for-transaction': () =>
         submitFailure ?? {
           body: {
-            transaction: {
-              updateId: 'confirmed',
-              effectiveAt: at_(0),
-              events: [],
-              offset: 41,
-              synchronizerId: 'synchronizer',
-              recordTime: at_(0),
-            },
+            transaction: wireTransaction('confirmed', 41, 'synchronizer', at_(0)),
           },
         },
     });
@@ -99,12 +76,7 @@ describe('ledger recovery', () => {
     });
     ledger = Ledger.service(new LedgerHttp(participant.url), credentials);
   });
-  afterEach(async () => {
-    await participant?.close();
-    participant = undefined;
-  });
-
-  const requests = (path: string) => (participant?.exchanges ?? []).filter((exchange) => exchange.path === path);
+  const requests = (path: string) => participant.exchanges.filter((exchange) => exchange.path === path);
   const updateRequest = () => requests('/v2/updates')[0]?.body;
   const submissions = () => requests('/v2/commands/submit-and-wait-for-transaction').map((exchange) => exchange.body);
 
@@ -130,30 +102,22 @@ describe('ledger recovery', () => {
       ['operator', 20, 'PoolAccess_RequestSwap'],
       ['dvv', 30, 'Allocation_Withdraw'],
     ] as const) {
-      const update = transactionUpdate(offset, 'synchronizer', at_(-1));
       partyUpdates.set(party, [
-        {
-          update: {
-            Transaction: {
-              value: {
-                ...update.update.Transaction.value,
-                events: [
-                  {
-                    ExercisedEvent: {
-                      contractId: 'contract',
-                      templateId: 'package:Module:Template',
-                      choice,
-                      consuming: false,
-                      actingParties: ['trader'],
-                      choiceArgument: {},
-                      exerciseResult: {},
-                    },
-                  },
-                ],
+        transactionUpdate(offset, 'synchronizer', at_(-1), {
+          events: [
+            {
+              ExercisedEvent: {
+                contractId: 'contract',
+                templateId: 'package:Module:Template',
+                choice,
+                consuming: false,
+                actingParties: ['trader'],
+                choiceArgument: {},
+                exerciseResult: {},
               },
             },
-          },
-        },
+          ],
+        }),
       ]);
     }
     expect((await ledger.transactions(10n, 'operator')).map((tx) => tx.updateId)).toEqual(['update-20']);
@@ -171,7 +135,7 @@ describe('ledger recovery', () => {
 
   it('falls back to the same synchronizer record time, not the ledger effective time', async () => {
     updates.push(
-      transactionUpdate(30, 'synchronizer', at_(-1), at_(500)),
+      transactionUpdate(30, 'synchronizer', at_(-1), { effectiveAt: at_(500) }),
       transactionUpdate(35, 'other-synchronizer', at_(500)),
     );
     const history = await ledger.history(10n, 'operator');
@@ -221,7 +185,7 @@ describe('ledger recovery', () => {
       });
     }
     expect(at(submissions()[0], 'commands', 'submissionId')).not.toBe(at(submissions()[1], 'commands', 'submissionId'));
-    const ledgerCalls = (participant?.exchanges ?? []).filter((exchange) => exchange.path.startsWith('/v2/'));
+    const ledgerCalls = participant.exchanges.filter((exchange) => exchange.path.startsWith('/v2/'));
     expect(ledgerCalls.length).toBeGreaterThan(0);
     expect(ledgerCalls.every((exchange) => exchange.authorization === 'Bearer service-token')).toBe(true);
   });

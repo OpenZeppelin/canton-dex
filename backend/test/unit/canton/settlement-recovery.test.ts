@@ -32,6 +32,12 @@ import { SettlementExcluded } from '../../../src/settlements/ports.js';
 import type { Swap } from '../../../src/swaps/model.js';
 import type { Instrument } from '../../../src/tokens/model.js';
 import { liquidity as liquidityFixture } from '../settlements/fixtures.js';
+import {
+  createdEvent,
+  pending as pendingFixture,
+  swap as swapFixture,
+  transaction as ledgerTransaction,
+} from './fixtures.js';
 
 const NOW = '2026-09-19T00:00:00Z';
 const SILENT_LOG = { warn: () => undefined };
@@ -92,74 +98,27 @@ function withdrawal(allocation: string, trader: string, overrides: Partial<Exerc
 }
 
 function transaction(exercised: ExercisedEvent): Transaction {
-  return {
-    updateId: 'update',
+  return ledgerTransaction([{ exercised }], NOW, {
     commandId: 'another-command',
     offset: 43n,
-    synchronizerId: 'synchronizer',
-    recordTime: NOW,
-    effectiveAt: NOW,
-    events: [{ exercised }],
-  };
+  });
 }
 
 function swap(name: string, sequence: bigint): Swap {
-  return {
-    swapId: randomUUID(),
-    quoteId: randomUUID(),
-    poolId: 'pool',
-    poolName: 'Pool',
+  return swapFixture({
     trader: `${name}-trader`,
-    direction: 'BaseToQuote',
-    inputInstrument: { admin: 'issuer', id: 'BTC' },
-    outputInstrument: { admin: 'issuer', id: 'USDC' },
-    amountIn: '1',
-    expectedOut: '10',
-    feeAmount: '0.01',
-    minOut: '9',
-    settlementDeadline: NOW,
-    status: 'SETTLING',
     arrivalSequence: sequence,
-    createdAt: NOW,
-    submittedAt: NOW,
-    updatedAt: NOW,
-    settlementId: null,
-    amountOut: null,
     allocationCids: [`${name}-input`, `${name}-output`],
-    updateId: 'submission',
-    errorCode: null,
-    error: null,
     canWithdraw: true,
-  };
+  });
 }
 
 function pending(): Pending {
-  const id = randomUUID();
-  const swaps = [swap('first', 1n), swap('second', 2n)];
-  return {
-    settlement: {
-      settlementId: id,
-      poolId: 'pool',
-      trigger: 'MANUAL',
-      status: 'UNRESOLVED',
-      requests: swaps.map((item) => ({ type: 'swap', requestId: item.swapId })),
-      fills: [],
-      before: { stateId: 'frozen-state', baseReserve: '100', quoteReserve: '200', spotPrice: '2', invariant: '20000' },
-      after: null,
-      policyVersion: 0n,
-      createdAt: NOW,
-      updatedAt: NOW,
-      updateId: null,
-      errorCode: null,
-      error: null,
-      retryOf: null,
-    },
-    requests: swaps.map((item) => swapRequest(item)),
-    commandId: id,
-    beginOffset: 42n,
-    stateVersion: 'frozen-state:config',
-    selection: null,
-  };
+  return pendingFixture(
+    [swap('first', 1n), swap('second', 2n)],
+    { stateId: 'frozen-state', baseReserve: '100', quoteReserve: '200', spotPrice: '2', invariant: '20000' },
+    'UNRESOLVED',
+  );
 }
 
 function liquidityBatch(kind: Kind): Pending {
@@ -186,17 +145,11 @@ function liquidityBatch(kind: Kind): Pending {
 }
 
 function created(contractId: string, templateId: string, createArgument: unknown = {}): CreatedEvent {
-  return {
+  return createdEvent(contractId, templateId, createArgument, {
     offset: 99n,
-    contractId,
-    templateId,
-    createArgument,
     createdEventBlob: `blob-${contractId}`,
-    interfaceViews: [],
-    signatories: [],
-    observers: [],
     createdAt: NOW,
-  };
+  });
 }
 
 function commandSnapshot(): PoolSnapshot {

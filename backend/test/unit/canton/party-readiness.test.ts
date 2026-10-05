@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { CantonExternalParties } from '../../../src/canton/external-parties.js';
 import { LedgerHttp, LedgerRejected } from '../../../src/canton/http.js';
 import { DEX_PACKAGE_ID } from '../../../src/canton/packages.js';
 import type { PartyPreparation } from '../../../src/onboarding/model.js';
 import { at } from '../../support/json.js';
-import { cantonError, fakeParticipant, type FakeParticipant } from '../support/participant.js';
+import { cantonError } from '../support/participant.js';
+import { participantFixture } from './fixtures/http.js';
 
 const PARTICIPANT = 'venue::participant';
 const SYNCHRONIZER = 'local::synchronizer';
@@ -40,7 +41,7 @@ function preparation(): PartyPreparation {
 const iso = (offsetSeconds: number) => new Date(Date.now() + offsetSeconds * 1_000).toISOString();
 
 describe('party readiness', () => {
-  let participant: FakeParticipant | undefined;
+  const participant = participantFixture();
   let parties: CantonExternalParties;
   let servingParticipant: string;
   let local: boolean;
@@ -56,7 +57,7 @@ describe('party readiness', () => {
     permission = 'PARTICIPANT_PERMISSION_CONFIRMATION';
     packageStatus = 'PACKAGE_STATUS_REGISTERED';
     vetted = vetting({ packageId: DEX_PACKAGE_ID });
-    participant = await fakeParticipant({
+    await participant.open({
       'GET /v2/parties/participant-id': () => ({ body: { participantId: servingParticipant } }),
       [`GET /v2/parties/${encodeURIComponent(PARTY)}`]: (exchange) => {
         expect(exchange.query.get('identity-provider-id')).toBe('dex-users');
@@ -83,13 +84,8 @@ describe('party readiness', () => {
       info: () => undefined,
     });
   });
-  afterEach(async () => {
-    await participant?.close();
-    participant = undefined;
-  });
-
-  const methods = () => (participant?.exchanges ?? []).map((exchange) => METHODS[exchange.path]);
-  const tokens = () => (participant?.exchanges ?? []).map((exchange) => exchange.authorization);
+  const methods = () => participant.exchanges.map((exchange) => METHODS[exchange.path]);
+  const tokens = () => participant.exchanges.map((exchange) => exchange.authorization);
 
   it('uses a fresh caller token for every read of a confirmed party', async () => {
     expect(await parties.confirmed('first-token', preparation())).toBe(true);

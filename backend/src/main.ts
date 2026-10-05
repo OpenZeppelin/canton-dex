@@ -19,14 +19,13 @@ import { ServiceCredentials } from './canton/credentials.js';
 import { LedgerHttp } from './canton/http.js';
 import { InteractiveTransactions } from './canton/interactive.js';
 import { Ledger, ledgerReady } from './canton/ledger.js';
-import { CantonLiquidityLedger } from './canton/liquidity-ledger.js';
+import { CantonRequestLedger } from './canton/request-ledger.js';
 import { CantonOnboardingLedger } from './canton/onboarding-ledger.js';
 import { OperatorCommands } from './canton/operator-commands.js';
 import { CantonOperatorSuccession, currentOperatorParty } from './canton/operator-succession.js';
 import { CantonPoolLedger } from './canton/pool-ledger.js';
 import { CantonPools } from './canton/pools.js';
 import { CantonSettlementLedger } from './canton/settlement-ledger.js';
-import { CantonSwapLedger } from './canton/swap-ledger.js';
 import { TestTokenFixture } from './canton/test-tokens.js';
 import { DEX_PACKAGE_ID } from './canton/packages.js';
 import { CantonTokenLedger } from './canton/token-ledger.js';
@@ -38,12 +37,13 @@ import { accountParty, authenticate } from './iam/accounts.js';
 import { deny, registerAuthentication } from './iam/authentication.js';
 import { registerIamRoutes } from './iam/routes.js';
 import { registerLiquidityRoutes } from './liquidity/routes.js';
-import { LiquidityStore } from './liquidity/store.js';
 import { LiquidityWorkflow } from './liquidity/workflow.js';
 import { registerOnboardingRoutes } from './onboarding/routes.js';
 import { OnboardingStore } from './onboarding/store.js';
 import { OnboardingWorkflow } from './onboarding/workflow.js';
 import { OperatorCommandStore } from './operations/commands.js';
+import { WalletRequestStore } from './operations/requests.js';
+import { WalletWorkflow } from './operations/wallet-workflow.js';
 import { loadConfig } from './platform/config.js';
 import { createDatabase, databaseReady, requireSchema } from './platform/database.js';
 import { registerHealth } from './platform/health.js';
@@ -57,7 +57,6 @@ import { SettlementStore } from './settlements/store.js';
 import { SettlementWorkflow } from './settlements/workflow.js';
 import { CancellationWorkflow } from './settlements/cancellation.js';
 import { registerSwapRoutes } from './swaps/routes.js';
-import { SwapStore } from './swaps/store.js';
 import { SwapWorkflow } from './swaps/workflow.js';
 import { TokenRegistryStore } from './tokens/registry-store.js';
 import { registerTokenRoutes } from './tokens/routes.js';
@@ -88,9 +87,8 @@ const poolStore = new PoolStore(db);
 const tokenStore = new TokenStore(db);
 const commandStore = new OperatorCommandStore(db);
 const interactive = new InteractiveTransactions(http);
-const swapStore = new SwapStore(db, config.settlementMaxBatchSize);
-const liquidityStore = new LiquidityStore(db, config.settlementMaxBatchSize);
 const settlementStore = new SettlementStore(db, config.settlementMaxBatchSize);
+const requestStore = new WalletRequestStore(db, config.settlementMaxBatchSize);
 
 /** A request keeps this identity and its workflows until it completes, including across handover. */
 function createOperations(ledger: Ledger, operatorParty: string) {
@@ -102,24 +100,13 @@ function createOperations(ledger: Ledger, operatorParty: string) {
     app.log,
   );
   const cantonPools = new CantonPools(ledger, poolStore, tokenRegistry);
-  const swaps = new SwapWorkflow(
-    swapStore,
-    new CantonSwapLedger(ledger, cantonPools, tokenStore, interactive, tokenRegistry),
-    poolStore,
-    app.log,
-  );
-  const liquidityLedger = new CantonLiquidityLedger(
-    ledger,
-    cantonPools,
-    poolStore,
-    tokenStore,
-    interactive,
-    tokenRegistry,
-  );
-  const liquidity = new LiquidityWorkflow(liquidityStore, liquidityLedger, poolStore, app.log);
+  const requestLedger = new CantonRequestLedger(ledger, cantonPools, poolStore, tokenStore, interactive, tokenRegistry);
+  const requests = new WalletWorkflow(requestStore, requestLedger, poolStore, app.log);
+  const swaps = new SwapWorkflow(requests);
+  const liquidity = new LiquidityWorkflow(requests);
   const settlements = new SettlementWorkflow(
     settlementStore,
-    new CantonSettlementLedger(ledger, cantonPools, commands, tokenRegistry, liquidityLedger),
+    new CantonSettlementLedger(ledger, cantonPools, commands, tokenRegistry, requestLedger),
     app.log,
   );
   const cancellations = new CancellationWorkflow(
@@ -127,7 +114,7 @@ function createOperations(ledger: Ledger, operatorParty: string) {
     new CantonCancellationLedger(ledger, poolStore, commands),
     app.log,
   );
-  return { ledger, operatorParty, pools, tokens, swaps, liquidity, settlements, cancellations };
+  return { ledger, operatorParty, pools, tokens, requests, swaps, liquidity, settlements, cancellations };
 }
 
 type Operations = ReturnType<typeof createOperations>;
@@ -239,8 +226,7 @@ registerLiquidityRoutes(app, (request) => operations(request).liquidity);
 registerActivityRoutes(app, (request) => ({
   swaps: operations(request).swaps,
   liquidity: operations(request).liquidity,
-  swapHistory: swapStore,
-  liquidityHistory: liquidityStore,
+  history: requestStore,
 }));
 registerSettlementRoutes(app, (request) => operations(request).settlements);
 registerGovernanceRoutes(app, governance);
@@ -251,8 +237,8 @@ const workers = [
   startWorker('operator', RECONCILE_DELAY_MS, refreshOperator, app.log),
   startWorker('onboarding', RECONCILE_DELAY_MS, () => onboarding.reconcile(), app.log),
   startWorker('pools', RECONCILE_DELAY_MS, () => currentOperations.pools.reconcile(), app.log),
-  startWorker('swaps', RECONCILE_DELAY_MS, () => currentOperations.swaps.reconcile(), app.log),
-  startWorker('liquidity', RECONCILE_DELAY_MS, () => currentOperations.liquidity.reconcile(), app.log),
+  startWorker('swaps', RECONCILE_DELAY_MS, () => currentOperations.requests.reconcile('swap'), app.log),
+  startWorker('liquidity', RECONCILE_DELAY_MS, () => currentOperations.requests.reconcile('liquidity'), app.log),
   startWorker('settlement-recovery', RECONCILE_DELAY_MS, () => currentOperations.settlements.reconcile(), app.log),
   startWorker('request-cancellation', RECONCILE_DELAY_MS, () => currentOperations.cancellations.reconcile(), app.log),
   startWorker('settlement-automatic', RECONCILE_DELAY_MS, () => currentOperations.settlements.automatic(), app.log),

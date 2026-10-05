@@ -62,8 +62,6 @@ export function onboardingApplication(body: JsonObject): OnboardingApplication {
   const count = references.length + documents.length;
   const ids = new Set(documents.map((document) => document?.id));
   if (
-    references.length > MAX_DOCUMENTS ||
-    documents.length > MAX_DOCUMENTS ||
     count < 1 ||
     count > MAX_DOCUMENTS ||
     ids.size !== documents.length ||

@@ -14,6 +14,7 @@ import { validStep } from '../../../src/canton/settlement-ledger.js';
 import type { Kind, Request, Terms } from '../../../src/liquidity/model.js';
 import { numericText, numericUnits } from '../../../src/platform/decimal.js';
 import { liquidityRequest, type ProjectedPoolState } from '../../../src/settlements/model.js';
+import { createdEvent, transaction as ledgerTransaction } from './fixtures.js';
 
 const FIRST_RECEIPT = 'first-receipt';
 const SECOND_RECEIPT = 'second-receipt';
@@ -178,17 +179,28 @@ function allocation(liquidity: Request, index: number, spec: Specification): Cre
     availableActions: {},
     meta: { values: {} },
   };
-  return {
-    offset: 1n,
-    contractId: liquidity.allocationCids[index] ?? '',
-    templateId: 'independent-token-package:Issuer:Allocation',
-    createArgument: {},
-    createdEventBlob: '',
-    interfaceViews: [{ interfaceId: byPackageId(AllocationInterface), statusCode: 0, value: view }],
-    signatories: [spec.admin, 'trader'],
-    observers: [],
-    createdAt: NOW,
-  };
+  return createdEvent(
+    liquidity.allocationCids[index] ?? '',
+    'independent-token-package:Issuer:Allocation',
+    {},
+    {
+      interfaceViews: [{ interfaceId: byPackageId(AllocationInterface), statusCode: 0, value: view }],
+      signatories: [spec.admin, 'trader'],
+      createdAt: NOW,
+    },
+  );
+}
+
+function outcome(kind: Kind) {
+  return kind === 'DEPOSIT'
+    ? {
+        baseAmount: decimal('10'),
+        quoteAmount: decimal('20'),
+        baseRefund: decimal('0'),
+        quoteRefund: decimal('0'),
+        lpAmount: decimal('14'),
+      }
+    : { baseAmount: decimal('1'), quoteAmount: decimal('2'), lpAmount: decimal('2') };
 }
 
 /** One request of a pool batch choice, with the outcome the pool returns for it. */
@@ -213,21 +225,12 @@ function batchEntry(liquidity: Request, allocations: readonly string[], changedT
         minQuoteOut: decimal('1.9'),
         settlementDeadline: DEADLINE,
       };
-  const outcome = deposit
-    ? {
-        baseAmount: decimal('10'),
-        quoteAmount: decimal('20'),
-        baseRefund: decimal('0'),
-        quoteRefund: decimal('0'),
-        lpAmount: decimal('14'),
-      }
-    : { baseAmount: decimal('1'), quoteAmount: decimal('2'), lpAmount: decimal('2') };
   return {
     request: {
       request: { poolCid: 'pool', trader: 'trader', terms, baseAllocation, quoteAllocation, lpAllocation },
       tokenArgs: TOKEN_ARGS,
     },
-    outcome,
+    outcome: outcome(liquidity.kind),
   };
 }
 
@@ -264,55 +267,29 @@ function exercise(liquidity: Request, allocations: readonly string[], changedTer
 }
 
 function receipt(liquidity: Request, id: string): LedgerEvent {
-  const outcome =
-    liquidity.kind === 'DEPOSIT'
-      ? {
-          tag: 'LiquidityDeposited',
-          value: {
-            baseAmount: decimal('10'),
-            quoteAmount: decimal('20'),
-            baseRefund: decimal('0'),
-            quoteRefund: decimal('0'),
-            lpAmount: decimal('14'),
-          },
-        }
-      : {
-          tag: 'LiquidityWithdrawn',
-          value: { baseAmount: decimal('1'), quoteAmount: decimal('2'), lpAmount: decimal('2') },
-        };
   return {
-    created: {
-      offset: 1n,
-      contractId: id,
-      templateId: byPackageId(LiquidityReceipt),
-      createArgument: {
+    created: createdEvent(
+      id,
+      byPackageId(LiquidityReceipt),
+      {
         dvv: 'dvv',
         venueOperator: 'operator',
         trader: 'trader',
         poolCid: 'pool',
         requestId: liquidity.requestId,
-        outcome,
+        outcome: {
+          tag: liquidity.kind === 'DEPOSIT' ? 'LiquidityDeposited' : 'LiquidityWithdrawn',
+          value: outcome(liquidity.kind),
+        },
         settledAt: NOW,
       },
-      createdEventBlob: '',
-      interfaceViews: [],
-      signatories: [],
-      observers: [],
-      createdAt: NOW,
-    },
+      { createdAt: NOW },
+    ),
   };
 }
 
 function transaction(...events: LedgerEvent[]): Transaction {
-  return {
-    updateId: 'update',
-    commandId: '',
-    offset: 1n,
-    synchronizerId: 'synchronizer',
-    recordTime: NOW,
-    effectiveAt: NOW,
-    events,
-  };
+  return ledgerTransaction(events, NOW);
 }
 
 /** One batch exercise that settles both requests, returning `receipts` in the given order. */
@@ -323,6 +300,21 @@ function batch(first: Request, second: Request, receipts: readonly string[]): Le
     receipts,
   );
 }
+
+const EXPECTED_RESULTS = {
+  DEPOSIT: {
+    actualBaseIn: '10',
+    actualQuoteIn: '20',
+    actualBaseRefund: '0',
+    actualQuoteRefund: '0',
+    actualLpOut: '14',
+  },
+  WITHDRAW: {
+    actualLpBurned: '2',
+    actualBaseOut: '1',
+    actualQuoteOut: '2',
+  },
+};
 
 describe('liquidity ledger', () => {
   it('validates iterated funding and minimum metadata, including zero', () => {
@@ -402,17 +394,7 @@ describe('liquidity ledger', () => {
         exercise(liquidity, liquidity.allocationCids, false, 'receipt'),
         receipt(liquidity, 'receipt'),
       );
-      expect(settlementResult(tx, liquidity)).toEqual(
-        kind === 'DEPOSIT'
-          ? {
-              actualBaseIn: '10',
-              actualQuoteIn: '20',
-              actualBaseRefund: '0',
-              actualQuoteRefund: '0',
-              actualLpOut: '14',
-            }
-          : { actualLpBurned: '2', actualBaseOut: '1', actualQuoteOut: '2' },
-      );
+      expect(settlementResult(tx, liquidity)).toEqual(EXPECTED_RESULTS[kind]);
     }
   });
 
@@ -466,22 +448,16 @@ describe('liquidity ledger', () => {
     }
   });
 
-  it('correlates every deposit to its returned receipt inside one batch', () => {
-    const first = request('DEPOSIT');
-    const second = request('DEPOSIT');
+  it.each(KINDS)('correlates every %s to its returned receipt inside one batch', (kind) => {
+    const first = request(kind);
+    const second = request(kind);
     const tx = transaction(
       batch(first, second, [FIRST_RECEIPT, SECOND_RECEIPT]),
       receipt(second, SECOND_RECEIPT),
       receipt(first, FIRST_RECEIPT),
     );
     for (const liquidity of [first, second]) {
-      expect(settlementResult(tx, liquidity)).toEqual({
-        actualBaseIn: '10',
-        actualQuoteIn: '20',
-        actualBaseRefund: '0',
-        actualQuoteRefund: '0',
-        actualLpOut: '14',
-      });
+      expect(settlementResult(tx, liquidity)).toEqual(EXPECTED_RESULTS[kind]);
     }
     const mismatched = transaction(
       batch(first, second, [SECOND_RECEIPT, FIRST_RECEIPT]),
@@ -489,31 +465,10 @@ describe('liquidity ledger', () => {
       receipt(second, SECOND_RECEIPT),
     );
     expect(() => settlementResult(mismatched, first)).toThrow(RECEIPT_MISMATCH);
-  });
-
-  it('correlates every withdrawal to its returned receipt inside one batch', () => {
-    const first = request('WITHDRAW');
-    const second = request('WITHDRAW');
-    const tx = transaction(
-      batch(first, second, [FIRST_RECEIPT, SECOND_RECEIPT]),
-      receipt(second, SECOND_RECEIPT),
-      receipt(first, FIRST_RECEIPT),
-    );
-    for (const liquidity of [first, second]) {
-      expect(settlementResult(tx, liquidity)).toEqual({
-        actualLpBurned: '2',
-        actualBaseOut: '1',
-        actualQuoteOut: '2',
-      });
+    if (kind === 'WITHDRAW') {
+      const incomplete = transaction(batch(first, second, [FIRST_RECEIPT]), receipt(first, FIRST_RECEIPT));
+      expect(() => settlementResult(incomplete, first)).toThrow('Withdrawal batch receipt count differs');
     }
-    const mismatched = transaction(
-      batch(first, second, [SECOND_RECEIPT, FIRST_RECEIPT]),
-      receipt(first, FIRST_RECEIPT),
-      receipt(second, SECOND_RECEIPT),
-    );
-    expect(() => settlementResult(mismatched, first)).toThrow(RECEIPT_MISMATCH);
-    const incomplete = transaction(batch(first, second, [FIRST_RECEIPT]), receipt(first, FIRST_RECEIPT));
-    expect(() => settlementResult(incomplete, first)).toThrow('Withdrawal batch receipt count differs');
   });
 
   it('ignores another request with the same id and terms but different allocations', () => {
@@ -564,9 +519,7 @@ describe('liquidity ledger', () => {
       liquidityRequest(withdrawal),
       {
         requestId: withdrawal.requestId,
-        actualLpBurned: '2',
-        actualBaseOut: '1',
-        actualQuoteOut: '2',
+        ...EXPECTED_RESULTS.WITHDRAW,
         type: 'withdraw',
       },
       [],
@@ -582,11 +535,7 @@ describe('liquidity ledger', () => {
       liquidityRequest(deposit),
       {
         requestId: deposit.requestId,
-        actualBaseIn: '10',
-        actualQuoteIn: '20',
-        actualBaseRefund: '0',
-        actualQuoteRefund: '0',
-        actualLpOut: '14',
+        ...EXPECTED_RESULTS.DEPOSIT,
         type: 'deposit',
       },
       [],

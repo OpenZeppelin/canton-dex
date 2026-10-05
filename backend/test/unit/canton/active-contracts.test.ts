@@ -1,19 +1,15 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { ServiceCredentials } from '../../../src/canton/credentials.js';
 import { LedgerHttp } from '../../../src/canton/http.js';
 import { Ledger } from '../../../src/canton/ledger.js';
 import { byName, byPackageId, HoldingInterface, TokenRules, type DamlName } from '../../../src/canton/packages.js';
 import { at } from '../../support/json.js';
-import { fakeParticipant, type FakeParticipant } from '../support/participant.js';
+import { participantFixture } from './fixtures/http.js';
 
 const OPERATOR = { userId: 'operator', clientId: 'operator', clientSecret: 'unused' };
 
 describe('caller active contracts', () => {
-  let participant: FakeParticipant | undefined;
-  afterEach(async () => {
-    await participant?.close();
-    participant = undefined;
-  });
+  const participant = participantFixture();
 
   /** Caller reads relay each token, use the given or current offset, and keep the participant's blob. */
   async function checkReads(template: DamlName, interfaceName?: DamlName): Promise<void> {
@@ -36,7 +32,7 @@ describe('caller active contracts', () => {
       representativePackageId: 'concrete-issuer-package',
       acsDelta: true,
     };
-    participant = await fakeParticipant({
+    await participant.open({
       'GET /v2/state/ledger-end': () => ({ body: { offset: 88 } }),
       'POST /v2/state/active-contracts': () => ({
         body: [

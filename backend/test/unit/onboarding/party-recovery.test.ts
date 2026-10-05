@@ -54,49 +54,49 @@ class Progress extends ProgressDouble {
   status: PartyStatus = 'PREPARED';
   afterOwnedRead: () => Promise<void> = () => Promise.resolve();
 
-  override claimParty(_id: string, caller: Account): Promise<boolean> {
+  override claimParty = (_id: string, caller: Account): Promise<boolean> => {
     expect(caller).toBe(david);
     if (this.status === 'CONFLICT') return Promise.reject(new PartyAlreadyExists());
     if (this.status !== 'PREPARED') return Promise.resolve(false);
     this.status = 'SUBMITTING';
     return Promise.resolve(true);
-  }
+  };
 
-  override pending(): Promise<readonly string[]> {
+  override pending = (): Promise<readonly string[]> => {
     return Promise.resolve(this.status === 'UNRESOLVED' ? [this.id] : []);
-  }
+  };
 
-  override unresolvedParty(): Promise<void> {
+  override unresolvedParty = (): Promise<void> => {
     if (this.status === 'SUBMITTING') this.status = 'UNRESOLVED';
     return Promise.resolve();
-  }
+  };
 
-  override conflictedParty(): Promise<void> {
+  override conflictedParty = (): Promise<void> => {
     if (this.status === 'SUBMITTING') this.status = 'CONFLICT';
     return Promise.resolve();
-  }
+  };
 
-  override deniedParty(): Promise<void> {
+  override deniedParty = (): Promise<void> => {
     if (this.status === 'SUBMITTING') this.status = 'PREPARED';
     return Promise.resolve();
-  }
+  };
 
-  override confirmParty(): Promise<void> {
+  override confirmParty = (): Promise<void> => {
     if (this.status === 'CONFIRMED') return Promise.resolve();
     if (this.status !== 'SUBMITTING' && this.status !== 'UNRESOLVED') {
       return Promise.reject(new Conflict('Party was not submitted'));
     }
     this.status = 'CONFIRMED';
     return Promise.resolve();
-  }
+  };
 
-  override async getOwned(): Promise<Onboarding> {
+  override getOwned = async (): Promise<Onboarding> => {
     const current = await this.get();
     await this.afterOwnedRead();
     return current;
-  }
+  };
 
-  override get(): Promise<Onboarding> {
+  override get = (): Promise<Onboarding> => {
     return Promise.resolve({
       id: this.id,
       accountId: david.id,
@@ -109,7 +109,7 @@ class Progress extends ProgressDouble {
       ledgerSteps: [],
       suggestedPartyHint: 'david',
     });
-  }
+  };
 }
 
 class Parties extends PartiesDouble {
@@ -121,12 +121,12 @@ class Parties extends PartiesDouble {
   duringConfirmation: () => Promise<void> = () => Promise.resolve();
   readonly tokens: string[] = [];
 
-  override async allocate(
+  override allocate = async (
     caller: Account,
     token: string,
     party: PartyPreparation,
     transactions: readonly string[],
-  ): Promise<void> {
+  ): Promise<void> => {
     expect(party.preparationId).toBe(signature.preparationId);
     expect(caller).toBe(david);
     expect(transactions).toEqual([TOPOLOGY]);
@@ -134,13 +134,13 @@ class Parties extends PartiesDouble {
     this.tokens.push(token);
     await this.duringAllocation();
     if (this.failure) throw this.failure;
-  }
+  };
 
-  override async confirmed(): Promise<boolean> {
+  override confirmed = async (): Promise<boolean> => {
     this.confirmations += 1;
     await this.duringConfirmation();
     return this.isConfirmed;
-  }
+  };
 }
 
 describe('party registration recovery', () => {

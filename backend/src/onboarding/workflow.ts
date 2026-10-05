@@ -164,16 +164,17 @@ export class OnboardingWorkflow {
         if (step.status === 'PENDING') {
           const offset = await ledger.ledgerEnd();
           if (!(await this.store.claim(id, step, offset))) return;
-          result =
-            step.key === ATTESTATION_STEP
-              ? await ledger.attest(step.commandId, trader, pools)
-              : await this.grantAccess(
-                  ledger,
-                  step.commandId,
-                  trader,
-                  step.key.slice(ACCESS_STEP_PREFIX.length),
-                  attestationId,
-                );
+          if (step.key === ATTESTATION_STEP) {
+            result = await ledger.attest(step.commandId, trader, pools);
+          } else {
+            if (attestationId === null) throw new Error('Pool access requires a confirmed attestation');
+            result = await ledger.grantAccess(
+              step.commandId,
+              trader,
+              step.key.slice(ACCESS_STEP_PREFIX.length),
+              attestationId,
+            );
+          }
         } else {
           const offset = await this.store.beginOffset(id, step);
           if (offset === null) return;
@@ -195,16 +196,5 @@ export class OnboardingWorkflow {
         return;
       }
     }
-  }
-
-  private async grantAccess(
-    ledger: OnboardingLedger,
-    commandId: string,
-    trader: string,
-    poolId: string,
-    attestationId: string | null,
-  ): Promise<Confirmation> {
-    if (attestationId === null) throw new Error('Pool access requires a confirmed attestation');
-    return ledger.grantAccess(commandId, trader, poolId, attestationId);
   }
 }

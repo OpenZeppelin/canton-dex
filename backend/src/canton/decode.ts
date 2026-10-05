@@ -58,3 +58,20 @@ export function repeated<T>(value: unknown, what: string, item: (element: unknow
 export function strings(value: unknown, what: string): string[] {
   return repeated(value, what, string);
 }
+
+type Decoder = (value: unknown, what: string) => unknown;
+type Decoded<Fields extends Record<string, Decoder>> = {
+  readonly [Key in keyof Fields]: ReturnType<Fields[Key]> extends (infer Item)[]
+    ? readonly Item[]
+    : ReturnType<Fields[Key]>;
+};
+
+/** One validated record definition is also its exported TypeScript shape. */
+export function object<Fields extends Record<string, Decoder>>(name: string, fields: Fields) {
+  return (value: unknown, what = name): Decoded<Fields> => {
+    const input = record(value, what);
+    return Object.fromEntries(
+      Object.entries(fields).map(([key, decode]) => [key, decode(input[key], `${what}.${key}`)]),
+    ) as Decoded<Fields>;
+  };
+}

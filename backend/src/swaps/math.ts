@@ -2,26 +2,17 @@
  * The exact counterpart of `Lib.Math.swapOutputAtScale`. Amounts are bigint units of 10^-10,
  * the precision of Daml `Decimal`.
  */
-import { NUMERIC_SCALE, numericUnits } from '../platform/decimal.js';
+import { NUMERIC_SCALE, numericUnits, PLAIN_AMOUNT } from '../platform/decimal.js';
 import { InvalidRequest } from '../platform/errors.js';
+export { plainAmount } from '../platform/decimal.js';
 
 /** Basis points in one whole. */
 export const BPS = 10_000n;
 const UNIT = 10n ** BigInt(NUMERIC_SCALE);
-/** A plain amount: at most 28 integer digits without a leading zero, and ten fraction digits. */
-const PLAIN_AMOUNT = /^(?:0|[1-9][0-9]{0,27})(?:\.[0-9]{1,10})?$/;
 
 /** The size of one token quantum at `decimals` precision, in units. */
 export function quantum(decimals: number): bigint {
   return 10n ** BigInt(NUMERIC_SCALE - decimals);
-}
-
-/** A plain decimal amount in units; positive unless zero is allowed. */
-export function plainAmount(text: string | null, allowZero: boolean): bigint {
-  if (text === null || !PLAIN_AMOUNT.test(text)) throw new InvalidRequest('Invalid amount');
-  const units = numericUnits(text);
-  if (units < (allowZero ? 0n : 1n)) throw new InvalidRequest('Amount must be positive');
-  return units;
 }
 
 /** A plain amount that the token's precision can represent exactly. */

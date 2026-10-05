@@ -1,3 +1,4 @@
+import { prepareRequest } from '../support/prepare-request.js';
 import { randomUUID } from 'node:crypto';
 import { sql } from 'kysely';
 import { describe, expect, it } from 'vitest';
@@ -109,23 +110,13 @@ describe.runIf(scenario('swaps'))('swaps', () => {
 
       const submit = async (trader: Trader, pool: string, direction: string, amount: string, deadline?: string) => {
         const token = await f.token(trader.name);
-        const quote = await f.request(
-          'POST',
-          '/v1/swaps/quote',
+        const prepared = await prepareRequest(
+          f,
           token,
+          '/v1/swaps',
           { poolId: pool, direction, amountIn: amount, slippageBps: 100 },
-          200,
-        );
-        const prepared = await f.request(
-          'POST',
-          '/v1/swaps/prepare',
-          token,
-          {
-            quoteId: text(quote, 'quoteId'),
-            minOut: text(quote, 'minOut'),
-            settlementDeadline: deadline ?? text(quote, 'settlementDeadline'),
-          },
-          200,
+          ['minOut'],
+          deadline,
         );
         await f.request('POST', '/v1/swaps/submit', token, sign(ed25519KeyPair(), prepared), 400);
         await f.request('POST', '/v1/swaps/submit', token, sign(trader.key, prepared), 202);

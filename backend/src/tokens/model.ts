@@ -25,22 +25,15 @@ export const SigningPayload = storedObject({
 export type SigningPayload = StaticDecode<typeof SigningPayload>;
 
 /** The public signing fields; prepared transaction bytes remain in the backend. */
-export interface PublicSigningFields {
-  readonly preparedTransactionHash: string;
+export interface PublicSigningFields extends Omit<SigningPayload, 'preparedTransaction'> {
   readonly hashEncoding: string;
-  readonly hashingSchemeVersion: number;
-  readonly partyId: string;
-  readonly publicKeyFingerprint: string;
-  readonly expiresAt: string;
 }
 
 /**
  * An instrument the venue registers. The administrator and its identifier name it together: two
  * administrators may register the same symbol, and the same identifier under it.
  */
-export interface RegisteredInstrument {
-  readonly admin: string;
-  readonly id: string;
+export interface RegisteredInstrument extends Instrument {
   readonly symbol: string;
   readonly decimals: number;
 }
@@ -57,10 +50,7 @@ export interface Amount {
   readonly amount: string;
 }
 
-export interface Balance {
-  readonly instrument: Instrument;
-  readonly symbol: string;
-  readonly decimals: number;
+export interface Balance extends Omit<Amount, 'amount'> {
   readonly available: string;
   readonly locked: string;
   readonly total: string;
@@ -83,10 +73,8 @@ export interface Registry {
 }
 
 /** One instrument of the development claim bundle. */
-export interface TestToken {
-  readonly symbol: string;
+export interface TestToken extends Pick<RegisteredInstrument, 'symbol' | 'decimals'> {
   readonly instrumentId: string;
-  readonly decimals: number;
   readonly initialClaimAmount: string;
 }
 
@@ -120,12 +108,10 @@ export interface Submission {
 }
 
 /** The participant's preparation of a claim; only the backend keeps its transaction bytes. */
-export interface Prepared {
-  readonly preparedTransaction: string;
-  readonly preparedTransactionHash: string;
-  readonly hashingSchemeVersion: number;
-  readonly expiresAt: string;
-}
+export type Prepared = Pick<
+  SigningPayload,
+  'preparedTransaction' | 'preparedTransactionHash' | 'hashingSchemeVersion' | 'expiresAt'
+>;
 
 export interface Confirmation {
   readonly contractId: string;
@@ -136,7 +122,7 @@ export interface Confirmation {
  * An account's one development claim. The grant is the operator's command that offers the bundle;
  * the claim is the trader's signed transaction that mints it.
  */
-export interface Claim {
+export interface Claim extends FaucetResult {
   readonly accountId: string;
   readonly grantId: string;
   readonly grantCommandId: string;
@@ -146,10 +132,6 @@ export interface Claim {
   readonly preparationId: string | null;
   readonly prepared: Prepared | null;
   readonly claimBeginOffset: bigint | null;
-  readonly status: FaucetStatus;
-  readonly updateId: string | null;
-  readonly errorCode: string | null;
-  readonly error: string | null;
 }
 
 /** Every venue preparation encodes its hash in Base64. */
@@ -161,13 +143,7 @@ const MIN_SIGNATURE_BYTES = 32;
 const MAX_SIGNATURE_BYTES = 144;
 
 /** The fields of a participant preparation that a wallet signs. */
-export interface WalletPreparation {
-  readonly preparedTransaction: string;
-  readonly preparedTransactionHash: string;
-  readonly partyId: string;
-  readonly publicKeyFingerprint: string;
-  readonly expiresAt: string;
-}
+export type WalletPreparation = Omit<SigningPayload, 'hashingSchemeVersion'>;
 
 /** A preparation that `party` can still sign; anything else is a participant or venue defect. */
 export function requireSignable(signing: WalletPreparation, party: string, now: bigint): void {

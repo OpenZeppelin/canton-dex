@@ -118,39 +118,51 @@ CREATE TABLE IF NOT EXISTS pool_request_queues (
     PRIMARY KEY (pool_id,family)
 );
 
-CREATE TABLE IF NOT EXISTS swap_quotes (
+CREATE TABLE IF NOT EXISTS request_quotes (
     id UUID PRIMARY KEY,
     account_id UUID NOT NULL REFERENCES accounts(id),
-    payload JSONB NOT NULL
+    family TEXT NOT NULL CHECK (family IN ('swap','deposit','withdraw')),
+    payload JSONB NOT NULL,
+    UNIQUE (id,account_id,family)
 );
 
-CREATE TABLE IF NOT EXISTS swap_requests (
+CREATE TABLE IF NOT EXISTS requests (
     id UUID PRIMARY KEY,
     account_id UUID NOT NULL REFERENCES accounts(id),
-    quote_id UUID NOT NULL UNIQUE REFERENCES swap_quotes(id),
+    quote_id UUID NOT NULL UNIQUE,
+    family TEXT NOT NULL CHECK (family IN ('swap','deposit','withdraw')),
     terms JSONB NOT NULL,
-    status TEXT NOT NULL CHECK (status IN ('PREPARED','SUBMITTING','UNRESOLVED','READY','BLOCKED','SETTLING','SETTLED','EXPIRED','WITHDRAWING','WITHDRAWAL_UNRESOLVED','WITHDRAWN','FAILED','CANCELLING','CANCELLED')),
+    status TEXT NOT NULL,
     arrival_sequence BIGINT,
     settlement_id UUID,
     amount_out TEXT,
+    result JSONB,
     allocation_cids JSONB NOT NULL DEFAULT '[]',
     cancellation JSONB,
+    deferred_at TIMESTAMPTZ,
     update_id TEXT,
     error_code TEXT,
     error TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     submitted_at TIMESTAMPTZ,
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    FOREIGN KEY (quote_id,account_id,family) REFERENCES request_quotes(id,account_id,family),
+    CHECK (status IN ('PREPARED','SUBMITTING','UNRESOLVED','READY','BLOCKED','SETTLING','SETTLED','EXPIRED','FAILED','CANCELLING','CANCELLED')
+      OR family='swap' AND status IN ('WITHDRAWING','WITHDRAWAL_UNRESOLVED','WITHDRAWN')
+      OR family IN ('deposit','withdraw') AND status IN ('RECOVERING','RECOVERY_UNRESOLVED','RECOVERED')),
+    CHECK (family='swap' AND result IS NULL OR family<>'swap' AND amount_out IS NULL)
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS swap_queue_sequence ON swap_requests ((terms->>'poolId'),arrival_sequence) WHERE arrival_sequence IS NOT NULL;
-CREATE INDEX IF NOT EXISTS swap_owner_activity ON swap_requests(account_id,created_at DESC,id DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS request_queue_sequence ON requests ((terms->>'poolId'),family,arrival_sequence)
+    WHERE arrival_sequence IS NOT NULL;
+CREATE INDEX IF NOT EXISTS request_owner_activity ON requests(account_id,created_at DESC,id DESC);
+CREATE INDEX IF NOT EXISTS request_owner_family_activity ON requests(account_id,family,created_at DESC,id DESC);
 
-CREATE TABLE IF NOT EXISTS swap_preparations (
+CREATE TABLE IF NOT EXISTS request_preparations (
     id UUID PRIMARY KEY,
-    swap_id UUID NOT NULL REFERENCES swap_requests(id),
+    request_id UUID NOT NULL REFERENCES requests(id),
     command_id UUID NOT NULL UNIQUE,
-    action TEXT NOT NULL CHECK (action IN ('SUBMIT','WITHDRAW')),
+    action TEXT NOT NULL CHECK (action IN ('SUBMIT','RECOVER')),
     signing JSONB NOT NULL,
     status TEXT NOT NULL CHECK (status IN ('PREPARED','SUBMITTING','UNRESOLVED','CONFIRMED','FAILED')),
     signature TEXT,
@@ -159,7 +171,7 @@ CREATE TABLE IF NOT EXISTS swap_preparations (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS swap_initial_preparation ON swap_preparations(swap_id) WHERE action='SUBMIT';
+CREATE UNIQUE INDEX IF NOT EXISTS request_initial_preparation ON request_preparations(request_id) WHERE action='SUBMIT';
 
 CREATE TABLE IF NOT EXISTS settlement_batches (
     id UUID PRIMARY KEY,
@@ -259,58 +271,4 @@ CREATE TABLE IF NOT EXISTS token_instruments (
     symbol TEXT NOT NULL,
     decimals INTEGER NOT NULL CHECK (decimals BETWEEN 0 AND 10),
     PRIMARY KEY (admin,instrument_id)
-);
-
-CREATE TABLE IF NOT EXISTS liquidity_quotes (
-    id UUID PRIMARY KEY,
-    account_id UUID NOT NULL REFERENCES accounts(id),
-    kind TEXT NOT NULL CHECK (kind IN ('DEPOSIT','WITHDRAW')),
-    payload JSONB NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS liquidity_requests (
-    id UUID PRIMARY KEY,
-    account_id UUID NOT NULL REFERENCES accounts(id),
-    quote_id UUID NOT NULL UNIQUE REFERENCES liquidity_quotes(id),
-    kind TEXT NOT NULL CHECK (kind IN ('DEPOSIT','WITHDRAW')),
-    terms JSONB NOT NULL,
-    status TEXT NOT NULL CHECK (status IN ('PREPARED','SUBMITTING','UNRESOLVED','READY','BLOCKED','SETTLING','SETTLED','EXPIRED','RECOVERING','RECOVERY_UNRESOLVED','RECOVERED','FAILED','CANCELLING','CANCELLED')),
-    arrival_sequence BIGINT,
-    settlement_id UUID,
-    result JSONB,
-    allocation_cids JSONB NOT NULL DEFAULT '[]',
-    cancellation JSONB,
-    update_id TEXT,
-    error_code TEXT,
-    error TEXT,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    submitted_at TIMESTAMPTZ,
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
-CREATE INDEX IF NOT EXISTS liquidity_activity ON liquidity_requests(account_id,created_at DESC,id DESC);
-
-CREATE TABLE IF NOT EXISTS liquidity_preparations (
-    id UUID PRIMARY KEY,
-    request_id UUID NOT NULL REFERENCES liquidity_requests(id),
-    command_id UUID NOT NULL UNIQUE,
-    action TEXT NOT NULL CHECK (action IN ('SUBMIT','RECOVER')),
-    signing JSONB NOT NULL,
-    status TEXT NOT NULL CHECK (status IN ('PREPARED','SUBMITTING','UNRESOLVED','CONFIRMED','FAILED')),
-    signature TEXT,
-    begin_offset BIGINT,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
-CREATE UNIQUE INDEX IF NOT EXISTS liquidity_initial_preparation ON liquidity_preparations(request_id) WHERE action='SUBMIT';
-
-CREATE UNIQUE INDEX IF NOT EXISTS liquidity_queue_sequence ON liquidity_requests ((terms->>'poolId'),kind,arrival_sequence) WHERE arrival_sequence IS NOT NULL;
-
-CREATE TABLE IF NOT EXISTS settlement_deferred_requests (
-    pool_id TEXT NOT NULL REFERENCES pools(pool_id),
-    family TEXT NOT NULL CHECK (family IN ('swap','deposit','withdraw')),
-    request_id UUID NOT NULL,
-    deferred_at TIMESTAMPTZ NOT NULL,
-    PRIMARY KEY (pool_id,family,request_id)
 );

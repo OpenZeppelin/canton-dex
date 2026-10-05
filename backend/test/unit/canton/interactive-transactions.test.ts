@@ -1,6 +1,6 @@
 import { generateKeyPairSync, randomBytes, randomUUID, sign, type KeyObject } from 'node:crypto';
 import { BinaryWriter, WireType } from '@bufbuild/protobuf/wire';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { LedgerHttp } from '../../../src/canton/http.js';
 import {
   InteractiveTransactions,
@@ -13,7 +13,7 @@ import { DEX_PACKAGE_ID } from '../../../src/canton/packages.js';
 import type { PartyPreparation } from '../../../src/onboarding/model.js';
 import { InvalidRequest } from '../../../src/platform/errors.js';
 import { at } from '../../support/json.js';
-import { fakeParticipant, type FakeParticipant } from '../support/participant.js';
+import { participantFixture, wireTransaction } from './fixtures/http.js';
 
 type Algorithm = 'Ed25519' | 'secp256k1';
 interface Key {
@@ -87,11 +87,7 @@ function futureWithNanos(seconds: number): string {
 }
 
 describe('interactive transactions', () => {
-  let participant: FakeParticipant | undefined;
-  afterEach(async () => {
-    await participant?.close();
-    participant = undefined;
-  });
+  const participant = participantFixture();
 
   async function roundTrip(algorithm: Algorithm, synchronizer = 'synchronizer'): Promise<void> {
     const signing = key(algorithm);
@@ -101,7 +97,7 @@ describe('interactive transactions', () => {
     const normalizedExpiry = expiresAt.replace('.123456789Z', '.123456Z');
     const transaction = prepared(party.partyId, expiresAt, synchronizer);
     let responseScheme = 'HASHING_SCHEME_VERSION_V3';
-    participant = await fakeParticipant({
+    await participant.open({
       'POST /v2/interactive-submission/prepare': () => ({
         body: {
           preparedTransaction: encode(transaction),
@@ -111,14 +107,7 @@ describe('interactive transactions', () => {
       }),
       'POST /v2/interactive-submission/executeAndWaitForTransaction': () => ({
         body: {
-          transaction: {
-            updateId: 'confirmed-update',
-            effectiveAt: normalizedExpiry,
-            events: [],
-            offset: 9,
-            synchronizerId: synchronizer,
-            recordTime: normalizedExpiry,
-          },
+          transaction: wireTransaction('confirmed-update', 9, synchronizer, normalizedExpiry),
         },
       }),
     });
@@ -179,7 +168,7 @@ describe('interactive transactions', () => {
     );
 
     const executions = () =>
-      participant?.exchanges.filter((exchange) => exchange.path.endsWith('executeAndWaitForTransaction'));
+      participant.exchanges.filter((exchange) => exchange.path.endsWith('executeAndWaitForTransaction'));
     await expect(
       interactive.execute('bad-signature', stored, encode(new Uint8Array(64)), party, 'unused', 'caller-user'),
     ).rejects.toBeInstanceOf(InvalidRequest);

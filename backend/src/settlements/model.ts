@@ -55,9 +55,7 @@ export interface Policy {
   readonly updatedAt: string;
 }
 
-export interface UpdatePolicy {
-  readonly automaticEnabled: boolean;
-  readonly batchSize: number;
+export interface UpdatePolicy extends Pick<Policy, 'automaticEnabled' | 'batchSize'> {
   readonly expectedVersion: bigint;
 }
 
@@ -230,12 +228,8 @@ export interface History {
 
 export type PreviewStatus = 'VALID' | 'BLOCKED' | 'NOT_EVALUATED';
 
-export interface ProjectedPoolState {
-  readonly baseReserve: string;
-  readonly quoteReserve: string;
+export interface ProjectedPoolState extends Omit<Reserves, 'stateId'> {
   readonly lpTokenSupply: string;
-  readonly spotPrice: string | null;
-  readonly invariant: string;
 }
 
 export interface OutputCheck {
@@ -308,11 +302,9 @@ export interface PendingCancellation {
   readonly intent: CancellationIntent;
 }
 
-export interface CancellationConfirmation {
+export interface CancellationConfirmation extends Pick<Confirmation, 'updateId' | 'confirmedAt'> {
   readonly status: 'CANCELLED' | 'WITHDRAWN' | 'RECOVERED';
   readonly cancellationReason: CancellationReason | null;
-  readonly updateId: string;
-  readonly confirmedAt: string;
 }
 
 /** Only these identified venue decisions release funded requests early. */

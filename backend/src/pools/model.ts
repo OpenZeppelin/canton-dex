@@ -30,11 +30,8 @@ export const Terms = storedObject({
 export type Terms = StaticDecode<typeof Terms>;
 
 /** POST /v1/admin/pool-proposals. */
-export interface CreateProposal {
+export interface CreateProposal extends Omit<ProposalTerms, 'dvv'> {
   readonly name: string;
-  readonly baseInstrumentId: Instrument;
-  readonly quoteInstrumentId: Instrument;
-  readonly feeBps: string;
 }
 
 /** What a proposal is built against. The caller chooses none of the parties. */

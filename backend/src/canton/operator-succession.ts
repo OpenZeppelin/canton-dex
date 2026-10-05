@@ -50,18 +50,9 @@ const DECISION_CHOICES = {
   withdraw: 'VenueDelegationProposal_Withdraw',
 };
 
-function decisionAction(choice: string): OperatorDecision | undefined {
-  switch (choice) {
-    case DECISION_CHOICES.accept:
-      return 'accept';
-    case DECISION_CHOICES.reject:
-      return 'reject';
-    case DECISION_CHOICES.withdraw:
-      return 'withdraw';
-    default:
-      return undefined;
-  }
-}
+const DECISION_ACTIONS = new Map(
+  Object.entries(DECISION_CHOICES).map(([action, choice]) => [choice, action as OperatorDecision]),
+);
 
 /** Correlate confirmed choices with their proposals, in ledger offset order. */
 function latestDecisions(history: readonly Transaction[], dvv: string): Map<string, GovernanceDecision> {
@@ -80,7 +71,7 @@ function latestDecisions(history: readonly Transaction[], dvv: string): Map<stri
     }
     for (const event of exercisedEvents(tx)) {
       if (!isExactly(event.templateId, VenueDelegationProposal) || !event.consuming) continue;
-      const action = decisionAction(event.choice);
+      const action = DECISION_ACTIONS.get(event.choice);
       const proposal = proposals.get(event.contractId);
       if (!action || !proposal) continue;
       const actor = action === 'withdraw' ? dvv : proposal.successor;

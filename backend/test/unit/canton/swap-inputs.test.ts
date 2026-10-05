@@ -5,6 +5,7 @@ import { selectInputs } from '../../../src/canton/pools.js';
 import { numericText, numericUnits } from '../../../src/platform/decimal.js';
 import { Conflict } from '../../../src/platform/errors.js';
 import type { Instrument } from '../../../src/tokens/model.js';
+import { createdEvent } from './fixtures.js';
 
 const TOKEN: Instrument = { admin: 'issuer', id: 'USDC' };
 
@@ -15,29 +16,27 @@ function holding(
   instrument: Instrument = TOKEN,
   lock: unknown = null,
 ): CreatedEvent {
-  return {
-    offset: 1n,
-    contractId: id,
-    templateId: `issuer-package-${instrument.admin}:Issuer:Holding`,
-    createArgument: {},
-    createdEventBlob: '',
-    interfaceViews: [
-      {
-        interfaceId: byPackageId(HoldingInterface),
-        statusCode: 0,
-        value: {
-          account: { owner, provider: null, id: '' },
-          instrumentId: instrument,
-          amount: numericText(numericUnits(amount)),
-          lock,
-          meta: { values: {} },
+  return createdEvent(
+    id,
+    `issuer-package-${instrument.admin}:Issuer:Holding`,
+    {},
+    {
+      interfaceViews: [
+        {
+          interfaceId: byPackageId(HoldingInterface),
+          statusCode: 0,
+          value: {
+            account: { owner, provider: null, id: '' },
+            instrumentId: instrument,
+            amount: numericText(numericUnits(amount)),
+            lock,
+            meta: { values: {} },
+          },
         },
-      },
-    ],
-    signatories: [],
-    observers: [],
-    createdAt: '2026-09-19T00:00:00Z',
-  };
+      ],
+      createdAt: '2026-09-19T00:00:00Z',
+    },
+  );
 }
 
 function code(run: () => unknown): string | undefined {

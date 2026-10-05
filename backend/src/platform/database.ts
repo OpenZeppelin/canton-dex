@@ -174,63 +174,28 @@ export interface SettlementBatchesTable {
   updated_at: Generated<string>;
 }
 
-export interface SwapQuotesTable {
+export interface RequestQuotesTable {
   id: string;
   account_id: string;
+  family: Family;
   payload: Json;
 }
 
-export interface SwapRequestsTable {
+/** One queue record for every trader operation; its family selects the immutable terms. */
+export interface RequestsTable {
   id: string;
   account_id: string;
   quote_id: string;
+  family: Family;
   terms: Json;
   status: string;
   arrival_sequence: Nullable<bigint>;
   settlement_id: Nullable<string>;
   amount_out: Nullable<string>;
-  allocation_cids: Defaulted<string>;
-  cancellation: Nullable<string>;
-  update_id: Nullable<string>;
-  error_code: Nullable<string>;
-  error: Nullable<string>;
-  created_at: Generated<string>;
-  submitted_at: Nullable<string>;
-  updated_at: Generated<string>;
-}
-
-export interface SwapPreparationsTable {
-  id: string;
-  swap_id: string;
-  command_id: string;
-  action: 'SUBMIT' | 'WITHDRAW';
-  signing: Json;
-  status: 'PREPARED' | 'SUBMITTING' | 'UNRESOLVED' | 'CONFIRMED' | 'FAILED';
-  signature: Nullable<string>;
-  begin_offset: Nullable<bigint>;
-  created_at: Generated<string>;
-  updated_at: Generated<string>;
-}
-
-export interface LiquidityQuotesTable {
-  id: string;
-  account_id: string;
-  kind: 'DEPOSIT' | 'WITHDRAW';
-  payload: Json;
-}
-
-export interface LiquidityRequestsTable {
-  id: string;
-  account_id: string;
-  quote_id: string;
-  kind: 'DEPOSIT' | 'WITHDRAW';
-  terms: Json;
-  status: string;
-  arrival_sequence: Nullable<bigint>;
-  settlement_id: Nullable<string>;
   result: Nullable<string>;
   allocation_cids: Defaulted<string>;
   cancellation: Nullable<string>;
+  deferred_at: Nullable<string>;
   update_id: Nullable<string>;
   error_code: Nullable<string>;
   error: Nullable<string>;
@@ -239,7 +204,7 @@ export interface LiquidityRequestsTable {
   updated_at: Generated<string>;
 }
 
-export interface LiquidityPreparationsTable {
+export interface RequestPreparationsTable {
   id: string;
   request_id: string;
   command_id: string;
@@ -250,13 +215,6 @@ export interface LiquidityPreparationsTable {
   begin_offset: Nullable<bigint>;
   created_at: Generated<string>;
   updated_at: Generated<string>;
-}
-
-export interface SettlementDeferredRequestsTable {
-  pool_id: string;
-  family: Family;
-  request_id: string;
-  deferred_at: string;
 }
 
 export interface OperatorCommandsTable {
@@ -346,7 +304,6 @@ export interface Database {
   pool_queues: PoolQueuesTable;
   pool_request_queues: PoolRequestQueuesTable;
   settlement_batches: SettlementBatchesTable;
-  settlement_deferred_requests: SettlementDeferredRequestsTable;
   operator_commands: OperatorCommandsTable;
   test_token_configuration: TestTokenConfigurationTable;
   test_token_instruments: TestTokenInstrumentsTable;
@@ -355,12 +312,9 @@ export interface Database {
   token_registries: TokenRegistriesTable;
   token_registry_contracts: TokenRegistryContractsTable;
   token_instruments: TokenInstrumentsTable;
-  swap_quotes: SwapQuotesTable;
-  swap_requests: SwapRequestsTable;
-  swap_preparations: SwapPreparationsTable;
-  liquidity_quotes: LiquidityQuotesTable;
-  liquidity_requests: LiquidityRequestsTable;
-  liquidity_preparations: LiquidityPreparationsTable;
+  request_quotes: RequestQuotesTable;
+  requests: RequestsTable;
+  request_preparations: RequestPreparationsTable;
 }
 
 export type Db = Kysely<Database>;

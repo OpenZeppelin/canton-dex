@@ -1,3 +1,4 @@
+import { prepareRequest } from '../support/prepare-request.js';
 import { randomUUID } from 'node:crypto';
 import { sql } from 'kysely';
 import { describe, expect, it } from 'vitest';
@@ -32,25 +33,13 @@ function requestStatus(test: BackendFixture, token: string, kind: string, id: st
 
 async function deposit(test: BackendFixture, trader: Trader, pool: string, deadline?: string): Promise<unknown> {
   const token = await test.token(trader.name);
-  const quote = await test.request(
-    'POST',
-    '/v1/lp/deposit/quote',
+  const preparation = await prepareRequest(
+    test,
     token,
+    '/v1/lp/deposit',
     { poolId: pool, maxBaseAmount: '0.005', maxQuoteAmount: '1000', slippageBps: 100 },
-    200,
-  );
-  const preparation = await test.request(
-    'POST',
-    '/v1/lp/deposit/prepare',
-    token,
-    {
-      quoteId: text(quote, 'quoteId'),
-      minLpOut: text(quote, 'minLpOut'),
-      minRatio: text(quote, 'minRatio'),
-      maxRatio: text(quote, 'maxRatio'),
-      settlementDeadline: deadline ?? text(quote, 'settlementDeadline'),
-    },
-    200,
+    ['minLpOut', 'minRatio', 'maxRatio'],
+    deadline,
   );
   await test.request('POST', '/v1/lp/deposit/submit', token, sign(trader.key, preparation), 202);
   return requestStatus(test, token, 'deposit', text(preparation, 'requestId'), 'READY');
@@ -154,25 +143,10 @@ describe.runIf(scenario('liquidity'))('liquidity', () => {
       );
       expect(at(refused, 'code')).toBe('POOL_ACCESS_REQUIRED');
       await restoreAccess(ledger, access);
-      const quote = await f.request(
-        'POST',
-        '/v1/lp/withdraw/quote',
-        token,
-        { poolId: pool, lpAmount, slippageBps: 100 },
-        200,
-      );
-      const prepared = await f.request(
-        'POST',
-        '/v1/lp/withdraw/prepare',
-        token,
-        {
-          quoteId: text(quote, 'quoteId'),
-          minBaseOut: text(quote, 'minBaseOut'),
-          minQuoteOut: text(quote, 'minQuoteOut'),
-          settlementDeadline: text(quote, 'settlementDeadline'),
-        },
-        200,
-      );
+      const prepared = await prepareRequest(f, token, '/v1/lp/withdraw', { poolId: pool, lpAmount, slippageBps: 100 }, [
+        'minBaseOut',
+        'minQuoteOut',
+      ]);
       await f.request('POST', '/v1/lp/withdraw/submit', token, sign(trader.key, prepared), 202);
       const withdrawalId = text(prepared, 'requestId');
       await requestStatus(f, token, 'withdraw', withdrawalId, 'READY');

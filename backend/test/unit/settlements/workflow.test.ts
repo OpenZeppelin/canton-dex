@@ -12,10 +12,7 @@ import {
   sameRef,
   type Confirmation,
   type Fill,
-  type History,
-  type Monitoring,
   type Pending,
-  type Plan,
   type Policy,
   type PreviewStep,
   type QueueRequest,
@@ -202,6 +199,10 @@ class Ledger implements SettlementLedger {
 const ACTIVE: ReadonlySet<SettlementStatus> = new Set(['PREPARING', 'SUBMITTING', 'UNRESOLVED']);
 const RECOVERABLE: ReadonlySet<SettlementStatus> = new Set(['SUBMITTING', 'UNRESOLVED']);
 
+function unused(): Promise<never> {
+  return Promise.reject(new Error(UNUSED));
+}
+
 /** An in-memory double of the settlement store and its state transitions. */
 class Progress implements SettlementProgress {
   paused = false;
@@ -376,33 +377,19 @@ class Progress implements SettlementProgress {
     return Promise.resolve();
   }
 
-  policy(): Promise<Policy> {
-    return Promise.reject(new Error(UNUSED));
-  }
+  policy: SettlementProgress['policy'] = unused;
 
-  plan(): Promise<Plan> {
-    return Promise.reject(new Error(UNUSED));
-  }
+  plan: SettlementProgress['plan'] = unused;
 
-  setDeferred(): Promise<void> {
-    return Promise.reject(new Error(UNUSED));
-  }
+  setDeferred: SettlementProgress['setDeferred'] = unused;
 
-  history(): Promise<History> {
-    return Promise.reject(new Error(UNUSED));
-  }
+  history: SettlementProgress['history'] = unused;
 
-  list(): Promise<Settlement[]> {
-    return Promise.reject(new Error(UNUSED));
-  }
+  list: SettlementProgress['list'] = unused;
 
-  monitoring(): Promise<Monitoring> {
-    return Promise.reject(new Error(UNUSED));
-  }
+  monitoring: SettlementProgress['monitoring'] = unused;
 
-  queue(): Promise<QueueRequest[]> {
-    return Promise.reject(new Error(UNUSED));
-  }
+  queue: SettlementProgress['queue'] = unused;
 
   required(): Settlement {
     if (!this.batch) throw new Error('No batch was claimed');

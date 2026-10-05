@@ -16,12 +16,10 @@ export function initialBatchSize(maxBatchSize: number): number {
 
 /** Pause and dispatch lock the pool before its queue, so their decisions have a definite order. */
 export async function lockPool(trx: Executor, poolId: string): Promise<string | null> {
-  const row = await trx
-    .selectFrom('pools')
-    .select('paused_at')
-    .where('pool_id', '=', poolId)
-    .forUpdate()
-    .executeTakeFirst();
+  const {
+    rows: [row],
+  } = await sql<{ paused_at: string | null }>`SELECT paused_at FROM pools
+    WHERE pool_id=${poolId} FOR UPDATE`.execute(trx);
   if (!row) throw new NotFound();
   return row.paused_at === null ? null : isoInstant(row.paused_at);
 }
@@ -33,12 +31,10 @@ export async function lockPoolQueue(trx: Executor, poolId: string): Promise<void
 }
 
 async function lockQueueRow(trx: Executor, poolId: string): Promise<void> {
-  const row = await trx
-    .selectFrom('pool_queues')
-    .select('pool_id')
-    .where('pool_id', '=', poolId)
-    .forUpdate()
-    .executeTakeFirst();
+  const {
+    rows: [row],
+  } = await sql<{ pool_id: string }>`SELECT pool_id FROM pool_queues
+    WHERE pool_id=${poolId} FOR UPDATE`.execute(trx);
   if (!row) throw new Error(`Pool ${poolId} has no settlement queue`);
 }
 
@@ -55,11 +51,8 @@ export async function lockForAdmission(
   const pausedAt = await lockPool(trx, poolId);
   await sql`INSERT INTO pool_queues(pool_id) VALUES(${poolId}) ON CONFLICT DO NOTHING`.execute(trx);
   await lockQueueRow(trx, poolId);
-  await trx
-    .insertInto('pool_request_queues')
-    .values({ pool_id: poolId, family, batch_size: initialBatchSize(maxBatchSize) })
-    .onConflict((conflict) => conflict.doNothing())
-    .execute();
+  await sql`INSERT INTO pool_request_queues(pool_id,family,batch_size)
+    VALUES(${poolId},${family},${initialBatchSize(maxBatchSize)}) ON CONFLICT DO NOTHING`.execute(trx);
   return pausedAt;
 }
 
@@ -77,10 +70,7 @@ export async function nextArrival(trx: Executor, poolId: string, family: Family)
 
 /** A request left its family's head, so a blocked family may be selected again. */
 export async function unblockFamily(trx: Executor, poolId: string, family: Family): Promise<void> {
-  await trx
-    .updateTable('pool_request_queues')
-    .set({ blocked_version: null })
-    .where('pool_id', '=', poolId)
-    .where('family', '=', family)
-    .execute();
+  await sql`UPDATE pool_request_queues SET blocked_version=NULL WHERE pool_id=${poolId} AND family=${family}`.execute(
+    trx,
+  );
 }

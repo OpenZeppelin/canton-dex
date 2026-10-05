@@ -1,10 +1,10 @@
-import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { ExercisedEvent, Transaction } from '../../../src/canton/ledger.js';
 import { AllocationInterface, byPackageId } from '../../../src/canton/packages.js';
 import { withdrawalConfirmation } from '../../../src/canton/swap-ledger.js';
 import { CANCEL_REASON_KEY } from '../../../src/canton/allocations.js';
 import type { Swap } from '../../../src/swaps/model.js';
+import { swap as swapFixture, transaction as ledgerTransaction } from './fixtures.js';
 
 const WITHDRAWN = {
   output: { tag: 'AllocationResult_Withdrawn', value: {} },
@@ -27,46 +27,14 @@ function withdrawal(allocation: string, overrides: Partial<ExercisedEvent> = {})
 }
 
 function transaction(offset: number, exercised: ExercisedEvent): Transaction {
-  return {
+  return ledgerTransaction([{ exercised }], new Date(offset * 1_000).toISOString(), {
     updateId: `update-${String(offset)}`,
-    commandId: '',
     offset: BigInt(offset),
-    synchronizerId: 'synchronizer',
-    recordTime: new Date(offset * 1_000).toISOString(),
-    effectiveAt: new Date(offset * 1_000).toISOString(),
-    events: [{ exercised }],
-  };
+  });
 }
 
 function swap(): Swap {
-  const now = '2026-09-19T00:00:00Z';
-  return {
-    swapId: randomUUID(),
-    quoteId: randomUUID(),
-    poolId: 'pool',
-    poolName: 'Pool',
-    trader: 'trader',
-    direction: 'BaseToQuote',
-    inputInstrument: { admin: 'issuer', id: 'BTC' },
-    outputInstrument: { admin: 'issuer', id: 'USDC' },
-    amountIn: '1',
-    expectedOut: '10',
-    feeAmount: '0.01',
-    minOut: '9',
-    settlementDeadline: now,
-    status: 'WITHDRAWING',
-    arrivalSequence: 1n,
-    createdAt: now,
-    submittedAt: now,
-    updatedAt: now,
-    settlementId: null,
-    amountOut: null,
-    allocationCids: ['input', 'output'],
-    updateId: 'submission',
-    errorCode: null,
-    error: null,
-    canWithdraw: false,
-  };
+  return swapFixture({ status: 'WITHDRAWING' });
 }
 
 describe('swap withdrawal evidence', () => {

@@ -50,11 +50,11 @@ class StoredProgress extends ProgressDouble {
   ];
   offset: bigint | null = null;
 
-  override pending(): Promise<readonly string[]> {
+  override pending = (): Promise<readonly string[]> => {
     return Promise.resolve([this.id]);
-  }
+  };
 
-  override get(): Promise<Onboarding> {
+  override get = (): Promise<Onboarding> => {
     return Promise.resolve({
       id: this.id,
       accountId: randomUUID(),
@@ -73,27 +73,27 @@ class StoredProgress extends ProgressDouble {
       ledgerSteps: this.steps.map((step) => ({ ...step })),
       suggestedPartyHint: 'david',
     });
-  }
+  };
 
-  override claim(_id: string, step: LedgerStep, beginOffset: bigint): Promise<boolean> {
+  override claim = (_id: string, step: LedgerStep, beginOffset: bigint): Promise<boolean> => {
     this.offset = beginOffset;
     this.replace(step, 'SUBMITTING');
     return Promise.resolve(true);
-  }
+  };
 
-  override beginOffset(): Promise<bigint | null> {
+  override beginOffset = (): Promise<bigint | null> => {
     return Promise.resolve(this.offset);
-  }
+  };
 
-  override unresolved(_id: string, step: LedgerStep): Promise<void> {
+  override unresolved = (_id: string, step: LedgerStep): Promise<void> => {
     this.replace(step, 'UNRESOLVED');
     return Promise.resolve();
-  }
+  };
 
-  override confirmed(_id: string, step: LedgerStep, result: Confirmation): Promise<void> {
+  override confirmed = (_id: string, step: LedgerStep, result: Confirmation): Promise<void> => {
     this.replace(step, 'CONFIRMED', result);
     return Promise.resolve();
-  }
+  };
 
   private replace(step: LedgerStep, status: StepStatus, result?: Confirmation): void {
     const index = step.key === 'attestation' ? 0 : 1;
@@ -122,25 +122,25 @@ class RegistrationProgress extends ProgressDouble {
     super();
   }
 
-  override mine(caller: Account): Promise<Onboarding | null> {
+  override mine = (caller: Account): Promise<Onboarding | null> => {
     return this.getOwned(this.id, caller);
-  }
+  };
 
-  override getOwned(requested: string, caller: Account): Promise<Onboarding> {
+  override getOwned = (requested: string, caller: Account): Promise<Onboarding> => {
     if (requested !== this.id || caller !== this.owner) return Promise.reject(new NotFound());
     return this.get();
-  }
+  };
 
-  override pending(): Promise<readonly string[]> {
+  override pending = (): Promise<readonly string[]> => {
     return Promise.resolve([this.id]);
-  }
+  };
 
-  override unresolvedParty(): Promise<void> {
+  override unresolvedParty = (): Promise<void> => {
     if (this.status === 'SUBMITTING') this.status = 'UNRESOLVED';
     return Promise.resolve();
-  }
+  };
 
-  override get(): Promise<Onboarding> {
+  override get = (): Promise<Onboarding> => {
     return Promise.resolve({
       id: this.id,
       accountId: this.owner.id,
@@ -153,7 +153,7 @@ class RegistrationProgress extends ProgressDouble {
       ledgerSteps: [],
       suggestedPartyHint: 'david',
     });
-  }
+  };
 }
 
 /** A party lookup that never confirms, optionally failing. */
@@ -161,10 +161,10 @@ class UnconfirmedParty extends PartiesDouble {
   failure: Error | undefined;
   lookups = 0;
 
-  override confirmed(): Promise<boolean> {
+  override confirmed = (): Promise<boolean> => {
     this.lookups += 1;
     return this.failure ? Promise.reject(this.failure) : Promise.resolve(false);
-  }
+  };
 }
 
 describe('onboarding workflow', () => {

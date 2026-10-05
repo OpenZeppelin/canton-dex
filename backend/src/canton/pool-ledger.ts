@@ -30,7 +30,6 @@ import {
   exercisedEvents,
   type CreatedEvent,
   type DisclosedContract,
-  type ExercisedEvent,
   type Ledger,
   type Transaction,
 } from './ledger.js';
@@ -516,18 +515,14 @@ export class CantonPoolLedger implements PoolLedger {
     return event.contractId;
   }
 
-  private decision(tx: Transaction, proposal: Proposal): ExercisedEvent | undefined {
-    return exercisedEvents(tx).find(
+  private async confirmation(tx: Transaction, proposal: Proposal): Promise<PoolConfirmation | undefined> {
+    const event = exercisedEvents(tx).find(
       (event) =>
         event.contractId === proposal.proposalCid &&
         isExactly(event.templateId, PoolProposal) &&
         event.consuming &&
         DECISIONS.has(event.choice),
     );
-  }
-
-  private async confirmation(tx: Transaction, proposal: Proposal): Promise<PoolConfirmation | undefined> {
-    const event = this.decision(tx, proposal);
     if (!event) return undefined;
     const operator = await this.operator();
     const actor = event.choice === WITHDRAW ? operator : proposal.settings.dvv;

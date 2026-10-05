@@ -1,7 +1,5 @@
-import type { Account } from '../iam/accounts.js';
 import {
   depositAmounts,
-  MINIMUM_LIQUIDITY,
   requireRatio,
   withdrawalAmounts,
   type DepositAmounts,
@@ -10,39 +8,23 @@ import {
 import {
   isDepositTerms,
   type Confirmation,
-  type DepositQuote,
-  type DepositQuoteInput,
   type DepositTerms,
   type LiquidityStatus,
-  type Pending,
-  type Position,
-  type Positions,
+  type Request as PublicRequest,
   type RecoveryEffect,
-  type Request,
   type Result,
-  type SigningPayload,
   type Terms,
-  type WithdrawalQuote,
-  type WithdrawalQuoteInput,
   type WithdrawalTerms,
 } from '../liquidity/model.js';
-import { LiquidityRejected, type LiquidityLedger } from '../liquidity/ports.js';
-import type { PoolDetail } from '../pools/model.js';
-import { divideFloor, NUMERIC_SCALE, numericText, numericUnits, trimmedText } from '../platform/decimal.js';
+import { NUMERIC_SCALE, numericText, numericUnits, trimmedText } from '../platform/decimal.js';
 import { Conflict, InvalidRequest } from '../platform/errors.js';
-import {
-  canonicalInstant,
-  clockNanos,
-  epochMicros,
-  epochNanos,
-  instantText,
-  NANOS_PER_SECOND,
-} from '../platform/time.js';
-import { BPS, floorTo, minimumOut, tokenAmount } from '../swaps/math.js';
+import { canonicalInstant, epochMicros, epochNanos } from '../platform/time.js';
+import type { PoolDetail } from '../pools/model.js';
+import { tokenAmount } from '../swaps/math.js';
 import { sameInstrument, type Instrument } from '../tokens/model.js';
 import {
-  allocationView,
   allocationReleases,
+  allocationView,
   createdRequestAllocations,
   MIN_BASE_OUT_KEY,
   MIN_LP_OUT_KEY,
@@ -51,7 +33,6 @@ import {
   withdrawn,
 } from './allocations.js';
 import {
-  holdingView,
   pool as decodePool,
   POOL_SETTLE,
   sameAccount,
@@ -61,42 +42,22 @@ import {
   type Token,
 } from './contracts.js';
 import { array, record, string } from './decode.js';
-import { definitelyRejected } from './http.js';
-import { verify, type InteractiveTransactions } from './interactive.js';
 import {
   createdEvents,
-  exercise,
   exercisedEvents,
-  interfaceView,
-  type Command,
   type CreatedEvent,
   type DisclosedContract,
   type ExercisedEvent,
-  type Ledger,
   type Transaction,
 } from './ledger.js';
-import {
-  AllocationInterface,
-  DEX_PACKAGE_ID,
-  HoldingInterface,
-  isExactly,
-  LiquidityReceipt,
-  Pool,
-  PoolAccess,
-} from './packages.js';
-import { basicAccount, requireLiquidityReady, requireReady, type CantonPools, type PoolSnapshot } from './pools.js';
-import { prepareForWallet, RECOVER_ALLOCATIONS, type Signers } from './swap-ledger.js';
-import { approvedOperations, mergeDisclosures, type CantonTokenRegistry } from './token-registry.js';
+import { isExactly, LiquidityReceipt, Pool, PoolAccess } from './packages.js';
+import { basicAccount, type CantonPools, type PoolSnapshot } from './pools.js';
 
-const QUOTE_LIFETIME = 30n * NANOS_PER_SECOND;
-const QUOTE_SETTLEMENT_WINDOW = 600n * NANOS_PER_SECOND;
-const MIN_SETTLEMENT_WINDOW = 30n * NANOS_PER_SECOND;
-const MAX_SETTLEMENT_WINDOW = 1_800n * NANOS_PER_SECOND;
-const UNIT = 10n ** BigInt(NUMERIC_SCALE);
-/** The smallest positive ratio bound, 0.0000000001. */
-const MIN_RATIO_BOUND = 1n;
-const REQUEST_DEPOSIT = 'PoolAccess_RequestLiquidityDeposit';
-const REQUEST_WITHDRAWAL = 'PoolAccess_RequestLiquidityWithdrawal';
+type Request = Pick<PublicRequest, 'requestId' | 'terms' | 'allocationCids'>;
+
+export const UNIT = 10n ** BigInt(NUMERIC_SCALE);
+export const REQUEST_DEPOSIT = 'PoolAccess_RequestLiquidityDeposit';
+export const REQUEST_WITHDRAWAL = 'PoolAccess_RequestLiquidityWithdrawal';
 const LP_BURN_LEG = 'lp-burn';
 const SENDER_SIDE = 'SenderSide';
 /** The CIP-0112 burn account, which has no owner or provider. */
@@ -130,6 +91,10 @@ function ledgerRequest(value: unknown, what: string): LedgerRequest {
   };
 }
 
+/** Ordered signed Numeric 10 columns: wire comparisons stay lazy; trusted encodes use exact units. */
+const DEPOSIT_AMOUNTS = ['maxBaseAmount', 'maxQuoteAmount', 'minLpOut', 'minRatio', 'maxRatio'] as const;
+const WITHDRAWAL_AMOUNTS = ['lpAmount', 'minBaseOut', 'minQuoteOut'] as const;
+
 function damlMode(terms: DepositTerms): string {
   return terms.mode === 'INITIAL' ? 'InitializeOnly' : 'Proportional';
 }
@@ -152,18 +117,12 @@ function matchesTerms(signed: Readonly<Record<string, unknown>>, expected: Reque
   if (isDepositTerms(terms)) {
     return (
       signed.mode === damlMode(terms) &&
-      sameAmount(signed.maxBaseAmount, terms.maxBaseAmount, 'terms.maxBaseAmount') &&
-      sameAmount(signed.maxQuoteAmount, terms.maxQuoteAmount, 'terms.maxQuoteAmount') &&
-      sameAmount(signed.minLpOut, terms.minLpOut, 'terms.minLpOut') &&
-      sameAmount(signed.minRatio, terms.minRatio, 'terms.minRatio') &&
-      sameAmount(signed.maxRatio, terms.maxRatio, 'terms.maxRatio')
+      DEPOSIT_AMOUNTS.every((field) => sameAmount(signed[field], terms[field], `terms.${field}`))
     );
   }
   return (
     signed.mode === undefined &&
-    sameAmount(signed.lpAmount, terms.lpAmount, 'terms.lpAmount') &&
-    sameAmount(signed.minBaseOut, terms.minBaseOut, 'terms.minBaseOut') &&
-    sameAmount(signed.minQuoteOut, terms.minQuoteOut, 'terms.minQuoteOut')
+    WITHDRAWAL_AMOUNTS.every((field) => sameAmount(signed[field], terms[field], `terms.${field}`))
   );
 }
 
@@ -198,7 +157,7 @@ function tokenAt(pool: PoolContract, index: number): Token {
   return index === 0 ? pool.baseToken : index === 1 ? pool.quoteToken : pool.lpToken;
 }
 
-function instrumentOf(token: Token): Instrument {
+export function instrumentOf(token: Token): Instrument {
   return { admin: token.instrument.admin, id: token.instrument.id };
 }
 
@@ -208,11 +167,17 @@ export function liquiditySettlementId(request: Request): string {
   const atoms = (value: string) => String(numericUnits(value));
   const deadline = String(epochMicros(terms.settlementDeadline));
   if (isDepositTerms(terms)) {
-    const amounts = [terms.maxBaseAmount, terms.maxQuoteAmount, terms.minLpOut, terms.minRatio, terms.maxRatio];
-    return ['deposit', request.requestId, damlMode(terms), ...amounts.map(atoms), deadline].join(':');
+    return [
+      'deposit',
+      request.requestId,
+      damlMode(terms),
+      ...DEPOSIT_AMOUNTS.map((field) => atoms(terms[field])),
+      deadline,
+    ].join(':');
   }
-  const amounts = [terms.lpAmount, terms.minBaseOut, terms.minQuoteOut];
-  return ['withdrawal', request.requestId, ...amounts.map(atoms), deadline].join(':');
+  return ['withdrawal', request.requestId, ...WITHDRAWAL_AMOUNTS.map((field) => atoms(terms[field])), deadline].join(
+    ':',
+  );
 }
 
 /**
@@ -321,7 +286,7 @@ export function isRecovery(event: ExercisedEvent, request: Request): boolean {
 }
 
 /** Complete release of the three allocations by withdrawals, cancellations or both. */
-function recoveryConfirmation(
+export function recoveryConfirmation(
   history: readonly Transaction[],
   request: Request,
   dvv: string,
@@ -440,25 +405,19 @@ export function settlementResult(tx: Transaction, request: Request): Result | un
   return undefined;
 }
 
-function encodeDepositTerms(requestId: string, terms: DepositTerms): Record<string, unknown> {
+export function encodeDepositTerms(requestId: string, terms: DepositTerms): Record<string, unknown> {
   return {
     requestId,
     mode: damlMode(terms),
-    maxBaseAmount: numericText(numericUnits(terms.maxBaseAmount)),
-    maxQuoteAmount: numericText(numericUnits(terms.maxQuoteAmount)),
-    minLpOut: numericText(numericUnits(terms.minLpOut)),
-    minRatio: numericText(numericUnits(terms.minRatio)),
-    maxRatio: numericText(numericUnits(terms.maxRatio)),
+    ...Object.fromEntries(DEPOSIT_AMOUNTS.map((field) => [field, numericText(numericUnits(terms[field]))])),
     settlementDeadline: terms.settlementDeadline,
   };
 }
 
-function encodeWithdrawalTerms(requestId: string, terms: WithdrawalTerms): Record<string, unknown> {
+export function encodeWithdrawalTerms(requestId: string, terms: WithdrawalTerms): Record<string, unknown> {
   return {
     requestId,
-    lpAmount: numericText(numericUnits(terms.lpAmount)),
-    minBaseOut: numericText(numericUnits(terms.minBaseOut)),
-    minQuoteOut: numericText(numericUnits(terms.minQuoteOut)),
+    ...Object.fromEntries(WITHDRAWAL_AMOUNTS.map((field) => [field, numericText(numericUnits(terms[field]))])),
     settlementDeadline: terms.settlementDeadline,
   };
 }
@@ -479,7 +438,7 @@ export function liquidityRequestOf(request: Request): Record<string, unknown> {
   };
 }
 
-function requireInstruments(terms: Terms, pool: PoolContract): void {
+export function requireInstruments(terms: Terms, pool: PoolContract): void {
   if (
     !sameInstrument(terms.baseInstrument, instrumentOf(pool.baseToken)) ||
     !sameInstrument(terms.quoteInstrument, instrumentOf(pool.quoteToken)) ||
@@ -546,7 +505,7 @@ export function validateWithdrawal(
   return result;
 }
 
-function reserves(snapshot: PoolSnapshot) {
+export function reserves(snapshot: PoolSnapshot) {
   return {
     base: numericUnits(snapshot.state.baseReserve),
     quote: numericUnits(snapshot.state.quoteReserve),
@@ -565,457 +524,55 @@ export interface PoolList {
   pools(packageId: string): Promise<PoolDetail[]>;
 }
 
-/**
- * LP deposits and withdrawals over the trader's pool access: each request locks three allocations
- * in one signed transaction. Recovery and settlement observation read the operator's and DVV's complete
- * history; absence is never proof of rejection.
- */
-export class CantonLiquidityLedger implements LiquidityLedger {
-  constructor(
-    private readonly ledger: Ledger,
-    private readonly pools: CantonPools,
-    private readonly catalog: PoolList,
-    private readonly signers: Signers,
-    private readonly interactive: InteractiveTransactions,
-    private readonly registry: CantonTokenRegistry,
-  ) {}
+export function recoveryEffect(
+  allocationCid: string,
+  request: Request,
+  pool: PoolContract,
+  index: number,
+): RecoveryEffect {
+  const terms = request.terms;
+  const funds = isDepositTerms(terms) ? index < 2 : index === 2;
+  const amount = !funds
+    ? '0'
+    : isDepositTerms(terms)
+      ? index === 0
+        ? terms.maxBaseAmount
+        : terms.maxQuoteAmount
+      : terms.lpAmount;
+  return {
+    allocationCid,
+    instrument: instrumentOf(tokenAt(pool, index)),
+    amount,
+    kind: funds ? 'RETURN_FUNDS' : 'RELEASE_PERMISSION',
+  };
+}
 
-  offset(): Promise<bigint> {
-    return this.ledger.ledgerEnd();
-  }
-
-  async requireAccess(caller: Account, poolId: string): Promise<void> {
-    const signer = await this.signers.signer(caller);
-    const offset = await this.ledger.ledgerEnd();
-    await this.pools.access(signer.party.partyId, await this.pools.configurationEvent(poolId, offset), offset);
-  }
-
-  async verify(signing: SigningPayload, signature: string, caller: Account): Promise<void> {
-    verify(signing, signature, (await this.signers.signer(caller)).party);
-  }
-
-  async quoteDeposit(
-    quoteId: string,
-    caller: Account,
-    accessToken: string,
-    input: DepositQuoteInput,
-  ): Promise<DepositQuote> {
-    const party = (await this.signers.signer(caller)).party.partyId;
-    const snapshot = await this.pools.read(input.poolId);
-    requireLiquidityReady(snapshot);
-    await this.pools.access(party, snapshot.configEvent, snapshot.offset);
-    const { baseToken, quoteToken, lpToken } = snapshot.pool;
-    const maxBase = tokenAmount(input.maxBaseAmount, Number(baseToken.decimals), false);
-    const maxQuote = tokenAmount(input.maxQuoteAmount, Number(quoteToken.decimals), false);
-    await this.pools.inputs(party, baseToken.instrument, maxBase, snapshot.offset, accessToken);
-    await this.pools.inputs(party, quoteToken.instrument, maxQuote, snapshot.offset, accessToken);
-    const current = reserves(snapshot);
-    const initialRatio = numericUnits(snapshot.config.initialRatio);
-    const amounts = depositAmounts(
-      maxBase,
-      maxQuote,
-      initialRatio,
-      current.base,
-      current.quote,
-      current.supply,
-      Number(baseToken.decimals),
-      Number(quoteToken.decimals),
-    );
-    const initial = current.supply === 0n;
-    // The price bounds are quote per base, in units: `numerator × (1 ± slippage) / denominator`.
-    const numerator = initial ? initialRatio : current.quote;
-    const denominator = (initial ? UNIT : current.base) * BPS;
-    const lowerTop = numerator * (BPS - BigInt(input.slippageBps)) * UNIT;
-    const upperTop = numerator * (BPS + BigInt(input.slippageBps)) * UNIT;
-    const lower = lowerTop / denominator;
-    const upper = upperTop / denominator + (upperTop % denominator === 0n ? 0n : 1n);
-    const now = clockNanos();
-    return {
-      quoteId,
-      poolId: input.poolId,
-      poolName: snapshot.name,
-      trader: party,
-      baseInstrument: instrumentOf(baseToken),
-      quoteInstrument: instrumentOf(quoteToken),
-      lpInstrument: instrumentOf(lpToken),
-      mode: initial ? 'INITIAL' : 'PROPORTIONAL',
-      maxBaseAmount: trimmedText(maxBase),
-      maxQuoteAmount: trimmedText(maxQuote),
-      expectedBaseAmount: trimmedText(amounts.base),
-      expectedQuoteAmount: trimmedText(amounts.quote),
-      expectedBaseRefund: trimmedText(amounts.baseRefund),
-      expectedQuoteRefund: trimmedText(amounts.quoteRefund),
-      expectedLpOut: trimmedText(amounts.lp),
-      minLpOut: trimmedText(minimumOut(amounts.lp, input.slippageBps, NUMERIC_SCALE)),
-      minRatio: trimmedText(lower === 0n ? MIN_RATIO_BOUND : lower),
-      maxRatio: trimmedText(upper),
-      initialMinimumLp: initial ? trimmedText(MINIMUM_LIQUIDITY) : null,
-      slippageBps: input.slippageBps,
-      stateId: snapshot.stateEvent.contractId,
-      quoteExpiresAt: instantText(now + QUOTE_LIFETIME),
-      settlementDeadline: instantText(((now + QUOTE_SETTLEMENT_WINDOW) / NANOS_PER_SECOND) * NANOS_PER_SECOND),
-    };
-  }
-
-  async quoteWithdrawal(
-    quoteId: string,
-    caller: Account,
-    accessToken: string,
-    input: WithdrawalQuoteInput,
-  ): Promise<WithdrawalQuote> {
-    const party = (await this.signers.signer(caller)).party.partyId;
-    const snapshot = await this.pools.read(input.poolId);
-    requireReady(snapshot);
-    await this.pools.access(party, snapshot.configEvent, snapshot.offset);
-    const { baseToken, quoteToken, lpToken } = snapshot.pool;
-    const lp = tokenAmount(input.lpAmount, NUMERIC_SCALE, false);
-    await this.pools.inputs(party, lpToken.instrument, lp, snapshot.offset, accessToken);
-    const current = reserves(snapshot);
-    const amounts = withdrawalAmounts(
-      lp,
-      current.base,
-      current.quote,
-      current.supply,
-      Number(baseToken.decimals),
-      Number(quoteToken.decimals),
-    );
-    const now = clockNanos();
-    return {
-      quoteId,
-      poolId: input.poolId,
-      poolName: snapshot.name,
-      trader: party,
-      baseInstrument: instrumentOf(baseToken),
-      quoteInstrument: instrumentOf(quoteToken),
-      lpInstrument: instrumentOf(lpToken),
-      lpAmount: trimmedText(lp),
-      expectedBaseOut: trimmedText(amounts.base),
-      expectedQuoteOut: trimmedText(amounts.quote),
-      minBaseOut: trimmedText(minimumOut(amounts.base, input.slippageBps, Number(baseToken.decimals))),
-      minQuoteOut: trimmedText(minimumOut(amounts.quote, input.slippageBps, Number(quoteToken.decimals))),
-      slippageBps: input.slippageBps,
-      stateId: snapshot.stateEvent.contractId,
-      quoteExpiresAt: instantText(now + QUOTE_LIFETIME),
-      settlementDeadline: instantText(((now + QUOTE_SETTLEMENT_WINDOW) / NANOS_PER_SECOND) * NANOS_PER_SECOND),
-    };
-  }
-
-  async prepare(
-    requestId: string,
-    commandId: string,
-    caller: Account,
-    accessToken: string,
-    terms: Terms,
-  ): Promise<SigningPayload> {
-    const signer = await this.signers.signer(caller);
-    const party = signer.party.partyId;
-    if (party !== terms.trader) throw new InvalidRequest('Trader differs from the registered wallet');
-    const snapshot = await this.pools.read(terms.poolId);
-    requireLiquidityReady(snapshot);
-    requireInstruments(terms, snapshot.pool);
-    const access = await this.pools.access(party, snapshot.configEvent, snapshot.offset);
-    const now = (clockNanos() / 1_000n) * 1_000n;
-    const deadline = epochNanos(terms.settlementDeadline);
-    if (deadline < now + MIN_SETTLEMENT_WINDOW || deadline > now + MAX_SETTLEMENT_WINDOW) {
-      throw new InvalidRequest('Settlement deadline must be thirty seconds to thirty minutes away');
+export async function liquidityConfirmation(
+  pools: CantonPools,
+  tx: Transaction,
+  expected: Request,
+): Promise<Confirmation | undefined> {
+  const deposit = isDepositTerms(expected.terms);
+  for (const event of exercisedEvents(tx)) {
+    if (event.actingParties.length !== 1 || event.actingParties[0] !== expected.terms.trader) continue;
+    const choice = deposit ? REQUEST_DEPOSIT : REQUEST_WITHDRAWAL;
+    if (!isExactly(event.templateId, PoolAccess) || event.choice !== choice) continue;
+    const request = ledgerRequest(event.exerciseResult, deposit ? 'DepositRequest' : 'WithdrawalRequest');
+    if (string(request.terms.requestId, 'terms.requestId') !== expected.requestId) continue;
+    const signed = record(record(event.choiceArgument, choice).terms, `${choice}.terms`);
+    // The request equals the approved terms, so the choice's own terms must equal them too.
+    if (!matches(request, expected) || !matchesTerms(signed, expected)) {
+      throw new Error(`Confirmed ${deposit ? 'deposit' : 'withdrawal'} differs from the signed request`);
     }
-    const operations = await this.operations(snapshot);
-    const current = reserves(snapshot);
-    const { baseToken, quoteToken, lpToken } = snapshot.pool;
-    let command: Command;
-    if (isDepositTerms(terms)) {
-      validateDeposit(snapshot, terms, current.base, current.quote, current.supply);
-      const baseInputs = await this.pools.inputs(
-        party,
-        baseToken.instrument,
-        numericUnits(terms.maxBaseAmount),
-        snapshot.offset,
-        accessToken,
-      );
-      const quoteInputs = await this.pools.inputs(
-        party,
-        quoteToken.instrument,
-        numericUnits(terms.maxQuoteAmount),
-        snapshot.offset,
-        accessToken,
-      );
-      command = exercise(PoolAccess, access.contractId, REQUEST_DEPOSIT, {
-        configCid: snapshot.configEvent.contractId,
-        terms: encodeDepositTerms(requestId, terms),
-        requestedAt: instantText(now),
-        baseHoldingCids: baseInputs,
-        quoteHoldingCids: quoteInputs,
-        baseAllocationArgs: operations.args.baseAllocationArgs,
-        quoteAllocationArgs: operations.args.quoteAllocationArgs,
-        lpAllocationArgs: operations.args.lpAllocationArgs,
-      });
-    } else {
-      validateWithdrawal(snapshot, terms, current.base, current.quote, current.supply);
-      const inputs = await this.pools.inputs(
-        party,
-        lpToken.instrument,
-        numericUnits(terms.lpAmount),
-        snapshot.offset,
-        accessToken,
-      );
-      command = exercise(PoolAccess, access.contractId, REQUEST_WITHDRAWAL, {
-        configCid: snapshot.configEvent.contractId,
-        terms: encodeWithdrawalTerms(requestId, terms),
-        requestedAt: instantText(now),
-        lpHoldingCids: inputs,
-        baseAllocationArgs: operations.args.baseAllocationArgs,
-        quoteAllocationArgs: operations.args.quoteAllocationArgs,
-        lpAllocationArgs: operations.args.lpAllocationArgs,
-      });
-    }
-    const disclosures = await this.pools.requestDisclosures(
-      snapshot.poolEvent,
-      snapshot.configEvent,
-      operations.disclosures,
-    );
-    const prepared = await prepareForWallet(
-      this.interactive,
-      commandId,
-      signer,
-      accessToken,
-      command,
-      disclosures,
-      now,
-    );
-    return { ...prepared, recoveryEffects: [] };
-  }
-
-  submit(pending: Pending, caller: Account, accessToken: string): Promise<Confirmation> {
-    return this.execute(pending, caller, accessToken);
-  }
-
-  executeRecovery(pending: Pending, caller: Account, accessToken: string): Promise<Confirmation> {
-    return this.execute(pending, caller, accessToken);
-  }
-
-  private async execute(pending: Pending, caller: Account, accessToken: string): Promise<Confirmation> {
-    const signer = await this.signers.signer(caller);
-    if (pending.signature === null) throw new Error('A dispatched preparation has no signature');
-    let tx: Transaction;
-    try {
-      tx = await this.interactive.execute(
-        pending.commandId,
-        pending.signing,
-        pending.signature,
-        signer.party,
-        accessToken,
-        signer.userId,
-      );
-    } catch (error) {
-      if (definitelyRejected(error)) {
-        throw new LiquidityRejected('LEDGER_REJECTED', 'Canton rejected the signed liquidity transaction');
-      }
-      throw error;
-    }
-    const dvv = await this.pools.dvv();
-    const found =
-      pending.action === 'SUBMIT'
-        ? await this.confirmation(tx, pending.request)
-        : recoveryConfirmation(
-            await this.ledger.transactions(pending.beginOffset, await this.ledger.primaryParty(), [dvv]),
-            pending.request,
-            dvv,
-          );
-    if (!found) throw new Error('Submitted transaction lacks expected liquidity evidence');
-    return found;
-  }
-
-  async recover(pending: Pending): Promise<Confirmation | undefined> {
-    const dvv = await this.pools.dvv();
-    const history = await this.ledger.history(pending.beginOffset, await this.ledger.primaryParty(), [dvv]);
-    let found: Confirmation | undefined;
-    if (pending.action === 'RECOVER') {
-      found = recoveryConfirmation(history.transactions, pending.request, dvv);
-    } else {
-      const pool = decodePool(
-        (await this.pools.poolEvent(pending.request.terms.poolId, history.endOffset)).createArgument,
-      );
-      for (const tx of history.transactions) {
-        found =
-          (await this.confirmation(tx, pending.request)) ?? allocationRequestConfirmation(tx, pending.request, pool);
-        if (found) break;
-      }
-    }
-    if (found) return found;
-    if (history.recordTime !== undefined && epochNanos(history.recordTime) > epochNanos(pending.signing.expiresAt)) {
-      throw new LiquidityRejected('PREPARATION_EXPIRED', 'The signed transaction expired without committing');
-    }
-    return undefined;
-  }
-
-  async observe(pending: Pending): Promise<Confirmation | undefined> {
-    const dvv = await this.pools.dvv();
-    const history = await this.ledger.transactions(pending.beginOffset, await this.ledger.primaryParty(), [dvv]);
-    for (const tx of history) {
-      const result = settlementResult(tx, pending.request);
-      if (result) return confirmed(tx, 'SETTLED', pending.request.allocationCids, result);
-    }
-    return recoveryConfirmation(history, pending.request, dvv);
-  }
-
-  async prepareRecovery(
-    commandId: string,
-    request: Request,
-    caller: Account,
-    accessToken: string,
-  ): Promise<SigningPayload> {
-    const signer = await this.signers.signer(caller);
-    const party = signer.party.partyId;
-    if (party !== request.terms.trader) throw new InvalidRequest('Trader differs from the registered wallet');
-    if (request.allocationCids.length !== 3 || clockNanos() <= epochNanos(request.terms.settlementDeadline)) {
-      throw new Conflict('Recovery is available after the settlement deadline', 'RECOVERY_NOT_AVAILABLE');
-    }
-    const offset = await this.ledger.ledgerEnd();
-    const poolEvent = await this.pools.poolEvent(request.terms.poolId, offset);
-    const configEvent = await this.pools.configurationEvent(poolEvent.contractId, offset);
-    const access = await this.pools.access(party, configEvent, offset);
-    const pool = decodePool(poolEvent.createArgument);
-    const remaining = (await this.ledger.activeInterfaceContracts(pool.dvv, AllocationInterface, offset)).filter(
-      (event) => request.allocationCids.includes(event.contractId),
-    );
-    if (remaining.length === 0) {
-      throw new Conflict('No active allocations remain; refresh the request', 'RECOVERY_NOT_AVAILABLE');
-    }
-    const withdrawals: Record<string, unknown>[] = [];
-    const tokenDisclosures: DisclosedContract[] = [];
-    const effects: RecoveryEffect[] = [];
-    for (const event of remaining) {
-      const index = request.allocationCids.indexOf(event.contractId);
-      validateAllocation(event, request, pool, index);
-      const context = await this.registry.withdraw(allocationView(event).allocation.admin, event.contractId);
-      withdrawals.push({ allocationCid: event.contractId, extraArgs: context.extraArgs });
-      tokenDisclosures.push(...context.disclosures);
-      effects.push(this.recoveryEffect(event.contractId, request, pool, index));
-    }
-    const command = exercise(PoolAccess, access.contractId, RECOVER_ALLOCATIONS, {
-      configCid: configEvent.contractId,
-      withdrawals,
+    const cids = request.allocations;
+    if (new Set(cids).size !== 3) throw new Error('Liquidity requires three distinct allocations');
+    const pool = decodePool((await pools.poolEvent(expected.terms.poolId, tx.offset)).createArgument);
+    cids.forEach((cid, index) => {
+      const allocation = createdEvents(tx).find((created) => created.contractId === cid);
+      if (!allocation) throw new Error('Transaction lacks a requested allocation');
+      validateAllocation(allocation, expected, pool, index);
     });
-    const disclosures = await this.pools.requestDisclosures(poolEvent, configEvent, tokenDisclosures);
-    const prepared = await prepareForWallet(
-      this.interactive,
-      commandId,
-      signer,
-      accessToken,
-      command,
-      disclosures,
-      clockNanos(),
-    );
-    return { ...prepared, recoveryEffects: effects };
+    return confirmed(tx, 'READY', cids, null);
   }
-
-  /** A deposit returns its two funded inputs; a withdrawal returns its LP. The rest release permissions. */
-  private recoveryEffect(allocationCid: string, request: Request, pool: PoolContract, index: number): RecoveryEffect {
-    const terms = request.terms;
-    const funds = isDepositTerms(terms) ? index < 2 : index === 2;
-    const amount = !funds
-      ? '0'
-      : isDepositTerms(terms)
-        ? index === 0
-          ? terms.maxBaseAmount
-          : terms.maxQuoteAmount
-        : terms.lpAmount;
-    return {
-      allocationCid,
-      instrument: instrumentOf(tokenAt(pool, index)),
-      amount,
-      kind: funds ? 'RETURN_FUNDS' : 'RELEASE_PERMISSION',
-    };
-  }
-
-  async positions(caller: Account, accessToken: string): Promise<Positions> {
-    const trader = (await this.signers.signer(caller)).party.partyId;
-    const offset = await this.ledger.ledgerEnd();
-    const holdings = (
-      await this.ledger.forCaller(accessToken).activeInterfaceContracts(trader, HoldingInterface, offset)
-    )
-      .map((event) => holdingView(interfaceView(event, HoldingInterface)))
-      .filter((holding) => sameAccount(holding.account, basicAccount(trader)));
-    const items: Position[] = [];
-    for (const detail of await this.catalog.pools(DEX_PACKAGE_ID)) {
-      const snapshot = await this.pools.read(detail.poolId, offset);
-      const lpInstrument = instrumentOf(snapshot.pool.lpToken);
-      let available = 0n;
-      let allocated = 0n;
-      for (const holding of holdings) {
-        if (!sameInstrument(holding.instrumentId, lpInstrument)) continue;
-        if (holding.locked) allocated += numericUnits(holding.amount);
-        else available += numericUnits(holding.amount);
-      }
-      const total = available + allocated;
-      if (total === 0n) continue;
-      const { base, quote, supply } = reserves(snapshot);
-      if (supply <= 0n) throw new Error('LP holdings exist without supply');
-      items.push({
-        poolId: detail.poolId,
-        poolName: detail.name,
-        baseInstrument: instrumentOf(snapshot.pool.baseToken),
-        quoteInstrument: instrumentOf(snapshot.pool.quoteToken),
-        lpInstrument,
-        availableLp: trimmedText(available),
-        allocatedLp: trimmedText(allocated),
-        totalLp: trimmedText(total),
-        lpTokenSupply: trimmedText(supply),
-        share: trimmedText(divideFloor(total, supply)),
-        baseValue: trimmedText(floorTo((total * base) / supply, Number(snapshot.pool.baseToken.decimals))),
-        quoteValue: trimmedText(floorTo((total * quote) / supply, Number(snapshot.pool.quoteToken.decimals))),
-      });
-    }
-    return { items, asOfOffset: offset };
-  }
-
-  /** The three tokens' allocation and settlement arguments, from their approved factories. */
-  async operations(snapshot: PoolSnapshot): Promise<LiquidityOperations> {
-    const base = await approvedOperations(this.registry, snapshot.pool.baseToken);
-    const quote = await approvedOperations(this.registry, snapshot.pool.quoteToken);
-    const lp = await approvedOperations(this.registry, snapshot.pool.lpToken);
-    return {
-      args: {
-        baseAllocationArgs: base.allocation.extraArgs,
-        quoteAllocationArgs: quote.allocation.extraArgs,
-        lpAllocationArgs: lp.allocation.extraArgs,
-        baseSettlementArgs: base.settlement.extraArgs,
-        quoteSettlementArgs: quote.settlement.extraArgs,
-        lpSettlementArgs: lp.settlement.extraArgs,
-      },
-      disclosures: mergeDisclosures(
-        [base, quote, lp].flatMap(({ allocation, settlement }) => [
-          ...allocation.disclosures,
-          ...settlement.disclosures,
-        ]),
-      ),
-    };
-  }
-
-  /** The trader's request transaction: the signed terms and the three allocations it created. */
-  private async confirmation(tx: Transaction, expected: Request): Promise<Confirmation | undefined> {
-    const deposit = isDepositTerms(expected.terms);
-    for (const event of exercisedEvents(tx)) {
-      if (event.actingParties.length !== 1 || event.actingParties[0] !== expected.terms.trader) continue;
-      const choice = deposit ? REQUEST_DEPOSIT : REQUEST_WITHDRAWAL;
-      if (!isExactly(event.templateId, PoolAccess) || event.choice !== choice) continue;
-      const request = ledgerRequest(event.exerciseResult, deposit ? 'DepositRequest' : 'WithdrawalRequest');
-      if (string(request.terms.requestId, 'terms.requestId') !== expected.requestId) continue;
-      const signed = record(record(event.choiceArgument, choice).terms, `${choice}.terms`);
-      // The request equals the approved terms, so the choice's own terms must equal them too.
-      if (!matches(request, expected) || !matchesTerms(signed, expected)) {
-        throw new Error(`Confirmed ${deposit ? 'deposit' : 'withdrawal'} differs from the signed request`);
-      }
-      const cids = request.allocations;
-      if (new Set(cids).size !== 3) throw new Error('Liquidity requires three distinct allocations');
-      const pool = decodePool((await this.pools.poolEvent(expected.terms.poolId, tx.offset)).createArgument);
-      cids.forEach((cid, index) => {
-        const allocation = createdEvents(tx).find((created) => created.contractId === cid);
-        if (!allocation) throw new Error('Transaction lacks a requested allocation');
-        validateAllocation(allocation, expected, pool, index);
-      });
-      return confirmed(tx, 'READY', cids, null);
-    }
-    return undefined;
-  }
+  return undefined;
 }
