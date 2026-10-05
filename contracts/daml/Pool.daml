@@ -83,7 +83,8 @@ template Pool
       controller venueOperator
       do
         (config, state) <- loadComponents this self configCid stateCid
-        let traders = case batch of
+        let route = poolRoute this self venueOperator
+            traders = case batch of
               SettlementBatch_Swap (_, requests) -> map (.request.trader) requests
               SettlementBatch_Deposit requests -> map (.request.trader) requests
               SettlementBatch_Withdrawal requests -> map (.request.trader) requests
@@ -93,18 +94,18 @@ template Pool
             assertMsg ePoolNotFunded (state.lpTokenSupply > 0.0)
             validateBatch batchId requests
             validateBacking this state
-            (next, receipts, amountsOut) <- settleRequests (poolRoute this self venueOperator) config.feeBps batchId state requests
+            (next, receipts, amountsOut) <- settleRequests route config.feeBps batchId state requests
             validateBacking this next
             pure (next, \stateCid -> SettlementResult_Swap (SwapBatchResult with stateCid; receiptCids = receipts; amountsOut))
           SettlementBatch_Deposit requests -> do
             validateDepositBatch requests
             validateBacking this state
-            (next, receipts, outcomes) <- settleDeposits this (poolRoute this self venueOperator) config.initialRatio state requests
+            (next, receipts, outcomes) <- settleDeposits this route config.initialRatio state requests
             pure (next, \stateCid -> SettlementResult_Deposit (LiquidityBatchResult with stateCid; receiptCids = receipts; outcomes))
           SettlementBatch_Withdrawal requests -> do
             validateWithdrawalBatch requests
             validateBacking this state
-            (next, receipts, outcomes) <- settleWithdrawals this (poolRoute this self venueOperator) state requests
+            (next, receipts, outcomes) <- settleWithdrawals this route state requests
             pure (next, \stateCid -> SettlementResult_Withdrawal (LiquidityBatchResult with stateCid; receiptCids = receipts; outcomes))
         archive stateCid
         nextCid <- create next

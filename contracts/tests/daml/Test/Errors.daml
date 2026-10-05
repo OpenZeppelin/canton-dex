@@ -29,12 +29,6 @@ eRequestFixtureSettlementUnsupported = "Settlement is outside this request fixtu
 
 -- Authorization and allocation assertions
 
-eExpectedFactoryAuthorizationFailure : Text
-eExpectedFactoryAuthorizationFailure = "Hostile factory must fail because operator authority is absent"
-
-eExpectedWithdrawalAuthorizationFailure : Text
-eExpectedWithdrawalAuthorizationFailure = "Hostile withdrawal must fail because DVV authority is absent"
-
 eInputAllocationsMustDiffer : Text
 eInputAllocationsMustDiffer = "Input allocations must differ"
 

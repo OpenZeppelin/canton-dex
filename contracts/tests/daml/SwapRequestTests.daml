@@ -150,11 +150,8 @@ hostileCallbackNeedsOperator attackOnFetch = do
   let hostileArgs = args with configCid = hostileConfig
   rules <- rulesDisclosures f
   -- Expect an authorization error because the callback lacks operator authority.
-  rejected <- trySubmit (actAs trader <> discloseMany (poolDisclosure :: configDisclosure :: rules)) $
+  submitFailsAuthorization (actAs trader <> discloseMany (poolDisclosure :: configDisclosure :: rules)) $
     exerciseCmd hostileAccess hostileArgs
-  case rejected of
-    Left AuthorizationError {} -> pure ()
-    _ -> abort eExpectedFactoryAuthorizationFailure
   query @OperatorMarker operator >>= (=== [])
   availableBalance trader token.instrument >>= (=== 10.0)
 
@@ -189,11 +186,8 @@ withdrawalDropsAccessAuthorityBeforeTokenCallback = script do
   disclosures <- rulesDisclosures f
   let allocation = toInterfaceContractId @A.Allocation hostile
   -- Check the failed withdrawal leaves no marker and preserves both allocations.
-  rejected <- trySubmit (actAs trader <> discloseMany disclosures) $
+  submitFailsAuthorization (actAs trader <> discloseMany disclosures) $
     exerciseCmd prepared.accessCid (recoverArgs f [allocation])
-  case rejected of
-    Left AuthorizationError {} -> pure ()
-    _ -> abort eExpectedWithdrawalAuthorizationFailure
   query @OperatorMarker operator >>= (=== [])
   queryInterfaceContractId @A.Allocation trader allocation >>= (=== Some allocationView)
   queryInterfaceContractId @A.Allocation trader request.inputAllocation >>= (=== Some allocationView)
