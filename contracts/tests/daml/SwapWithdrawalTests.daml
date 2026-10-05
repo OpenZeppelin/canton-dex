@@ -12,7 +12,6 @@ import FundedSwaps
 import Lib.Tokens (emptyArgs)
 import OpenZeppelin.TokenCIP112V1.Allocation (TokenAllocation)
 import OpenZeppelin.TokenCIP112V1.Holding (TokenHolding)
-import PoolAccess
 import Splice.Api.Token.AllocationV2 qualified as A
 import Lib.Swap
 
@@ -20,16 +19,12 @@ withdraw : FundedFixture -> Party -> [ContractId A.Allocation] -> Script [A.Allo
 withdraw f trader allocationCids = do
   accessCid <- currentAccess f trader
   disclosures <- rulesDisclosures f
-  submit (actAs trader <> discloseMany disclosures) $
-    exerciseCmd accessCid PoolAccess_RecoverAllocations with
-      configCid = f.pool.configCid; withdrawals = map withdrawal allocationCids
+  submit (traderOptions trader disclosures) $ exerciseCmd accessCid (recoverArgs f allocationCids)
 
 partialWalletWithdrawalRecoversRemainingAllocation : Script ()
 partialWalletWithdrawalRecoversRemainingAllocation = script do
   -- Expire a swap and withdraw its input allocation directly through the token.
-  f <- setup ()
-  trader <- allocateParty "PartialWithdrawalTrader"
-  prepared <- prepare f trader "partial-withdrawal" BaseToQuote 10.0 0.0
+  (f, trader, prepared) <- preparedScenario "PartialWithdrawalTrader" "partial-withdrawal" BaseToQuote 10.0 0.0
   let request = prepared.request
   setTime (addRelTime request.terms.settlementDeadline (seconds 1))
   inputResult <- submit trader $ exerciseCmd request.inputAllocation A.Allocation_Withdraw with
@@ -39,39 +34,34 @@ partialWalletWithdrawalRecoversRemainingAllocation = script do
   -- Recover only the remaining output allocation without returning the input twice.
   results <- withdraw f trader [request.outputAllocation]
   map (.output) results === [A.AllocationResult_Withdrawn]
-  queryInterfaceContractId @A.Allocation trader request.inputAllocation >>= (=== None)
-  queryInterfaceContractId @A.Allocation trader request.outputAllocation >>= (=== None)
+  assertAllocationsConsumed trader (swapAllocationCids request)
   availableBalance trader f.route.baseToken.instrument >>= (=== 10.0)
   availableBalance trader f.route.quoteToken.instrument >>= (=== 0.0)
 
 withdrawalRejectsPrematureRecovery : Script ()
 withdrawalRejectsPrematureRecovery = script do
   -- Snapshot both allocations before their settlement deadline.
-  f <- setup ()
-  trader <- allocateParty "PrematureWithdrawalTrader"
-  prepared <- prepare f trader "premature-withdrawal" BaseToQuote 10.0 0.0
+  (f, trader, prepared) <- preparedScenario "PrematureWithdrawalTrader" "premature-withdrawal" BaseToQuote 10.0 0.0
   let request = prepared.request
   inputBefore <- queryInterfaceContractId @A.Allocation trader request.inputAllocation
   outputBefore <- queryInterfaceContractId @A.Allocation trader request.outputAllocation
   disclosures <- rulesDisclosures f
   -- Reject early recovery and keep the input funds locked.
-  submitMustFail (actAs trader <> discloseMany disclosures) $
-    exerciseCmd prepared.accessCid PoolAccess_RecoverAllocations with
-      configCid = f.pool.configCid; withdrawals = map withdrawal [request.inputAllocation, request.outputAllocation]
+  submitMustFail (traderOptions trader disclosures) $
+    exerciseCmd prepared.accessCid (recoverArgs f (swapAllocationCids request))
   queryInterfaceContractId @A.Allocation trader request.inputAllocation >>= (=== inputBefore)
   queryInterfaceContractId @A.Allocation trader request.outputAllocation >>= (=== outputBefore)
   availableBalance trader f.route.baseToken.instrument >>= (=== 0.0)
   -- Move past expiry and recover both allocations.
   setTime (addRelTime request.terms.settlementDeadline (seconds 1))
-  results <- withdraw f trader [request.inputAllocation, request.outputAllocation]
+  results <- withdraw f trader (swapAllocationCids request)
   map (.output) results === [A.AllocationResult_Withdrawn, A.AllocationResult_Withdrawn]
   availableBalance trader f.route.baseToken.instrument >>= (=== 10.0)
 
 withdrawalRejectsOtherOwnerWithDisclosure : Script ()
 withdrawalRejectsOtherOwnerWithDisclosure = script do
   -- Give another trader visibility of the owner's expired allocation and holdings.
-  f <- setup ()
-  owner <- allocateParty "WithdrawalOwner"
+  (f, owner) <- traderFixture (setup ()) "WithdrawalOwner"
   stranger <- allocateParty "WithdrawalStranger"
   (_, strangerAccess) <- accessFixture f.parties.venueOperator stranger f.pool.poolCid
   prepared <- prepare f owner "owner-only-withdrawal" BaseToQuote 10.0 0.0
@@ -86,20 +76,18 @@ withdrawalRejectsOtherOwnerWithDisclosure = script do
   disclosures <- rulesDisclosures f
   -- Visibility is explicit: this rejection must enforce the trader boundary.
   submitFailsAuthorization (actAs stranger <> discloseMany (allocationDisclosure :: holdingDisclosures <> disclosures)) $
-    exerciseCmd strangerAccess PoolAccess_RecoverAllocations with
-      configCid = f.pool.configCid; withdrawals = [withdrawal request.inputAllocation]
+    exerciseCmd strangerAccess (recoverArgs f [request.inputAllocation])
   queryInterfaceContractId @A.Allocation owner request.inputAllocation >>= (=== Some inputView)
   availableBalance owner f.route.baseToken.instrument >>= (=== 0.0)
   availableBalance stranger f.route.baseToken.instrument >>= (=== 0.0)
   -- Confirm the actual owner can still recover the full input.
-  _ <- withdraw f owner [request.inputAllocation, request.outputAllocation]
+  _ <- withdraw f owner (swapAllocationCids request)
   availableBalance owner f.route.baseToken.instrument >>= (=== 10.0)
 
 withdrawalRejectsAllocationFromAnotherPool : Script ()
 withdrawalRejectsAllocationFromAnotherPool = script do
   -- Prepare an expired allocation belonging to a second pool.
-  f <- setup ()
-  trader <- allocateParty "ForeignPoolAllocationTrader"
+  (f, trader) <- traderFixture (setup ()) "ForeignPoolAllocationTrader"
   (_, ownAccess) <- accessFixture f.parties.venueOperator trader f.pool.poolCid
   settings <- settingsFor f.parties
   (_, pool) <- poolFixtureWithSettings f.parties settings
@@ -110,21 +98,18 @@ withdrawalRejectsAllocationFromAnotherPool = script do
   setTime (addRelTime request.terms.settlementDeadline (seconds 1))
   disclosures <- rulesDisclosures f
   -- Reject recovery through the first pool's access without changing the allocation.
-  submitFailsWith eWithdrawalPoolMismatch (actAs trader <> discloseMany disclosures) $
-    exerciseCmd ownAccess PoolAccess_RecoverAllocations with
-      configCid = f.pool.configCid; withdrawals = [withdrawal request.inputAllocation]
+  submitFailsWith eWithdrawalPoolMismatch (traderOptions trader disclosures) $
+    exerciseCmd ownAccess (recoverArgs f [request.inputAllocation])
   queryInterfaceContractId @A.Allocation trader request.inputAllocation >>= (=== before)
   availableBalance trader f.route.baseToken.instrument >>= (=== 0.0)
   -- Recover through access to the correct pool.
-  _ <- withdraw candidate trader [request.inputAllocation, request.outputAllocation]
+  _ <- withdraw candidate trader (swapAllocationCids request)
   availableBalance trader f.route.baseToken.instrument >>= (=== 10.0)
 
 withdrawalRejectsInvalidAllocationLists : Script ()
 withdrawalRejectsInvalidAllocationLists = script do
   -- Prepare expired requests in both swap directions.
-  f <- setup ()
-  trader <- allocateParty "WithdrawalListTrader"
-  first <- prepare f trader "list-first" BaseToQuote 10.0 0.0
+  (f, trader, first) <- preparedScenario "WithdrawalListTrader" "list-first" BaseToQuote 10.0 0.0
   second <- prepare f trader "list-second" QuoteToBase 11.0 0.0
   let firstRequest = first.request
       secondRequest = second.request
@@ -136,16 +121,15 @@ withdrawalRejectsInvalidAllocationLists = script do
     [ ([], eInvalidWithdrawalSize)
     , ([firstRequest.inputAllocation, firstRequest.inputAllocation], eDuplicateWithdrawalAllocation)
     ] $ \(allocationCids, expectedError) ->
-      submitFailsWith expectedError (actAs trader <> discloseMany disclosures) $
-        exerciseCmd first.accessCid PoolAccess_RecoverAllocations with
-          configCid = f.pool.configCid; withdrawals = map withdrawal allocationCids
+      submitFailsWith expectedError (traderOptions trader disclosures) $
+        exerciseCmd first.accessCid (recoverArgs f allocationCids)
   assertPending first
   assertPending second
   queryInterfaceContractId @A.Allocation trader firstRequest.inputAllocation >>= (=== inputBefore)
   availableBalance trader f.route.baseToken.instrument >>= (=== 0.0)
   availableBalance trader f.route.quoteToken.instrument >>= (=== 0.0)
   -- Recover all four distinct allocations and return both input token amounts.
-  results <- withdraw f trader [firstRequest.inputAllocation, firstRequest.outputAllocation, secondRequest.inputAllocation, secondRequest.outputAllocation]
+  results <- withdraw f trader (concatMap swapAllocationCids [firstRequest, secondRequest])
   map (.output) results === replicate 4 A.AllocationResult_Withdrawn
   availableBalance trader f.route.baseToken.instrument >>= (=== 10.0)
   availableBalance trader f.route.quoteToken.instrument >>= (=== 11.0)

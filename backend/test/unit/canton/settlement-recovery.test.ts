@@ -1,21 +1,37 @@
 import { randomUUID } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
-import type { ExercisedEvent, Ledger, Transaction } from '../../../src/canton/ledger.js';
+import { describe, expect, it, vi } from 'vitest';
+import type { Token } from '../../../src/canton/contracts.js';
+import type {
+  CreatedEvent,
+  DisclosedContract,
+  ExercisedEvent,
+  Ledger,
+  Transaction,
+} from '../../../src/canton/ledger.js';
 import { OperatorCommands, PreparationFailed } from '../../../src/canton/operator-commands.js';
 import {
   AllocationInterface,
+  byName,
   byPackageId,
   DEX_PACKAGE_ID,
+  Pool,
+  PoolAccess,
+  PoolConfig,
   PoolState,
   VenueDelegation,
 } from '../../../src/canton/packages.js';
+import type { PoolSnapshot } from '../../../src/canton/pools.js';
 import { CantonSettlementLedger, inputsConsumed } from '../../../src/canton/settlement-ledger.js';
+import type { TokenOperation } from '../../../src/canton/token-registry.js';
+import type { Kind } from '../../../src/liquidity/model.js';
 import type { CommandJournal, PreparedCommand } from '../../../src/operations/commands.js';
 import { jsonText } from '../../../src/platform/json.js';
 import { Conflict } from '../../../src/platform/errors.js';
-import { swapRequest, type Pending } from '../../../src/settlements/model.js';
+import { reference, swapRequest, type Pending } from '../../../src/settlements/model.js';
 import { SettlementExcluded } from '../../../src/settlements/ports.js';
 import type { Swap } from '../../../src/swaps/model.js';
+import type { Instrument } from '../../../src/tokens/model.js';
+import { liquidity as liquidityFixture } from '../settlements/fixtures.js';
 
 const NOW = '2026-09-19T00:00:00Z';
 const SILENT_LOG = { warn: () => undefined };
@@ -25,6 +41,9 @@ const WITHDRAWN = {
   meta: { values: {} },
 };
 const UNUSED = 'This test does not reach the participant';
+const BASE_INSTRUMENT: Instrument = { admin: 'base-issuer', id: 'BTC' };
+const QUOTE_INSTRUMENT: Instrument = { admin: 'quote-issuer', id: 'USDC' };
+const LP_INSTRUMENT: Instrument = { admin: 'dvv', id: 'LP' };
 
 /** An in-memory command journal; a save can be made to fail. */
 class CommandsStore implements CommandJournal {
@@ -143,8 +162,117 @@ function pending(): Pending {
   };
 }
 
+function liquidityBatch(kind: Kind): Pending {
+  const batch = pending();
+  const requests = [2n, 1n].map((sequence) => {
+    const queued = liquidityFixture(sequence, kind, 'SETTLING');
+    if (queued.type === 'swap') throw new Error('Expected a liquidity fixture');
+    return {
+      ...queued,
+      request: {
+        ...queued.request,
+        allocationCids: ['base', 'quote', 'lp'].map((asset) => `${String(sequence)}-${asset}`),
+        terms: {
+          ...queued.request.terms,
+          trader: `liquidity-${String(sequence)}`,
+          baseInstrument: BASE_INSTRUMENT,
+          quoteInstrument: QUOTE_INSTRUMENT,
+          lpInstrument: LP_INSTRUMENT,
+        },
+      },
+    };
+  });
+  return { ...batch, requests, settlement: { ...batch.settlement, requests: requests.map(reference) } };
+}
+
+function created(contractId: string, templateId: string, createArgument: unknown = {}): CreatedEvent {
+  return {
+    offset: 99n,
+    contractId,
+    templateId,
+    createArgument,
+    createdEventBlob: `blob-${contractId}`,
+    interfaceViews: [],
+    signatories: [],
+    observers: [],
+    createdAt: NOW,
+  };
+}
+
+function commandSnapshot(): PoolSnapshot {
+  const token = (instrument: Instrument): Token => ({
+    instrument,
+    decimals: 10n,
+    allocationFactory: `${instrument.admin}-allocation`,
+    settlementFactory: `${instrument.admin}-settlement`,
+  });
+  const pool = {
+    dvv: 'dvv',
+    baseToken: token(BASE_INSTRUMENT),
+    quoteToken: token(QUOTE_INSTRUMENT),
+    lpToken: token(LP_INSTRUMENT),
+    baseAccount: { owner: 'dvv', provider: null, id: 'base' },
+    quoteAccount: { owner: 'dvv', provider: null, id: 'quote' },
+  };
+  const config = { poolCid: 'pool', dvv: 'dvv', venueOperator: 'operator', feeBps: '30', initialRatio: '2' };
+  const state = {
+    poolCid: 'pool',
+    dvv: 'dvv',
+    baseReserve: '100',
+    quoteReserve: '200',
+    lpTokenSupply: '100',
+    baseHoldingCids: [],
+    quoteHoldingCids: [],
+  };
+  return {
+    poolId: 'pool',
+    name: 'Pool',
+    paused: false,
+    pausedAt: null,
+    offset: 99n,
+    observedAt: NOW,
+    poolEvent: created('pool', byPackageId(Pool), pool),
+    pool,
+    configEvent: created('config', byPackageId(PoolConfig), config),
+    config,
+    stateEvent: created('frozen-state', byPackageId(PoolState), state),
+    state,
+    delegationEvent: created('delegation', byPackageId(VenueDelegation), {
+      dvv: 'dvv',
+      venueOperator: 'operator',
+      poolCid: 'pool',
+    }),
+    health: 'READY',
+    reason: null,
+  };
+}
+
+function disclosure(contractId: string): DisclosedContract {
+  return {
+    contractId,
+    templateId: 'issuer-package:Issuer:Rules',
+    createdEventBlob: `blob-${contractId}`,
+    synchronizerId: 'synchronizer',
+  };
+}
+
+function tokenOperation(admin: string, operation: 'allocation' | 'settlement'): TokenOperation {
+  const factoryCid = `${admin}-${operation}`;
+  return {
+    factoryCid,
+    extraArgs: {
+      context: { values: { issuerContext: { tag: 'AV_Text', value: factoryCid } } },
+      meta: { values: { operation } },
+    },
+    disclosures: [disclosure(factoryCid), disclosure('shared-rules')],
+  };
+}
+
 /** A settlement ledger whose participant and pool reads fail, so a test cannot reach them. */
-function settlementLedger(commands: OperatorCommands, history: readonly Transaction[] = []): CantonSettlementLedger {
+function settlementLedger(
+  commands: Pick<OperatorCommands, 'submit' | 'find'>,
+  history: readonly Transaction[] = [],
+): CantonSettlementLedger {
   const unavailable = () => Promise.reject(new Error(UNUSED));
   return new CantonSettlementLedger(
     {
@@ -163,6 +291,239 @@ function settlementLedger(commands: OperatorCommands, history: readonly Transact
 }
 
 describe('settlement recovery', () => {
+  it.each(['swap', 'deposit', 'withdrawal'] as const)(
+    'builds the %s command with ordered access and exact token context',
+    async (family) => {
+      const snapshot = commandSnapshot();
+      const original = family === 'swap' ? pending() : liquidityBatch(family === 'deposit' ? 'DEPOSIT' : 'WITHDRAW');
+      const requests = original.requests.map((queued, index) =>
+        queued.type !== 'swap'
+          ? queued
+          : swapRequest({
+              ...queued.request,
+              direction: index === 0 ? 'BaseToQuote' : 'QuoteToBase',
+              inputInstrument: index === 0 ? BASE_INSTRUMENT : QUOTE_INSTRUMENT,
+              outputInstrument: index === 0 ? QUOTE_INSTRUMENT : BASE_INSTRUMENT,
+            }),
+      );
+      const batch = { ...original, requests, commandId: randomUUID(), stateVersion: 'frozen-state:config:delegation' };
+      const baseAllocation = tokenOperation(BASE_INSTRUMENT.admin, 'allocation');
+      const quoteAllocation = tokenOperation(QUOTE_INSTRUMENT.admin, 'allocation');
+      const baseSettlement = tokenOperation(BASE_INSTRUMENT.admin, 'settlement');
+      const quoteSettlement = tokenOperation(QUOTE_INSTRUMENT.admin, 'settlement');
+      const tokenArgs = {
+        baseAllocationArgs: baseAllocation.extraArgs,
+        quoteAllocationArgs: quoteAllocation.extraArgs,
+        lpAllocationArgs: tokenOperation('dvv', 'allocation').extraArgs,
+        baseSettlementArgs: baseSettlement.extraArgs,
+        quoteSettlementArgs: quoteSettlement.extraArgs,
+        lpSettlementArgs: tokenOperation('dvv', 'settlement').extraArgs,
+      };
+      const operationDisclosures =
+        family === 'swap'
+          ? [
+              disclosure(baseAllocation.factoryCid),
+              disclosure('shared-rules'),
+              disclosure(quoteAllocation.factoryCid),
+              disclosure(baseSettlement.factoryCid),
+              disclosure(quoteSettlement.factoryCid),
+            ]
+          : [disclosure('base-rules'), disclosure('quote-rules'), disclosure('lp-rules')];
+      const disclosures = [disclosure('pool-rules'), ...operationDisclosures];
+      const storedCommands = vi.fn<Ledger['storedCommands']>(
+        (commandId, actor, readers, commands, offset, contracts) => ({
+          commandId,
+          commands: [...commands],
+          actAs: [actor],
+          readAs: [...readers],
+          disclosedContracts: [...contracts],
+          deduplicationPeriod: { DeduplicationOffset: { value: offset } },
+        }),
+      );
+      const stopped = new Error('Stop after building the submission');
+      const submit = vi.fn<OperatorCommands['submit']>(async (_id, _kind, build) => {
+        const command = await build();
+        expect(command).toMatchObject({
+          commandId: batch.commandId,
+          actAs: ['operator'],
+          readAs: ['dvv'],
+          deduplicationPeriod: { DeduplicationOffset: { value: batch.beginOffset } },
+        });
+        throw stopped;
+      });
+      const access = vi.fn((trader: string) => Promise.resolve(created(`access-${trader}`, byPackageId(PoolAccess))));
+      const settlementDisclosures = vi.fn(() => Promise.resolve(disclosures));
+      const ledger = new CantonSettlementLedger(
+        { activeInterfaceContracts: vi.fn(), primaryParty: vi.fn(), storedCommands, transactions: vi.fn() },
+        { access, dvv: vi.fn(), read: () => Promise.resolve(snapshot), settlementDisclosures },
+        { submit, find: vi.fn() },
+        {
+          inlineAllocation: (admin) => Promise.resolve(tokenOperation(admin, 'allocation')),
+          inlineSettlement: (admin) => Promise.resolve(tokenOperation(admin, 'settlement')),
+        },
+        { operations: () => Promise.resolve({ args: tokenArgs, disclosures: operationDisclosures }) },
+      );
+      const wireRequests = requests.map((queued, index) => {
+        if (queued.type !== 'swap') {
+          const terms = {
+            requestId: queued.request.requestId,
+            settlementDeadline: queued.request.terms.settlementDeadline,
+            ...(queued.type === 'deposit'
+              ? {
+                  mode: 'Proportional',
+                  maxBaseAmount: '1.0000000000',
+                  maxQuoteAmount: '2.0000000000',
+                  minLpOut: '0.9900000000',
+                  minRatio: '1.9800000000',
+                  maxRatio: '2.0200000000',
+                }
+              : { lpAmount: '1.0000000000', minBaseOut: '0.9900000000', minQuoteOut: '1.9800000000' }),
+          };
+          return {
+            request: {
+              poolCid: 'pool',
+              trader: queued.request.terms.trader,
+              terms,
+              baseAllocation: queued.request.allocationCids[0],
+              quoteAllocation: queued.request.allocationCids[1],
+              lpAllocation: queued.request.allocationCids[2],
+            },
+            tokenArgs,
+          };
+        }
+        return {
+          request: {
+            poolCid: 'pool',
+            trader: queued.request.trader,
+            terms: {
+              requestId: queued.request.swapId,
+              direction: queued.request.direction,
+              amountIn: '1.0000000000',
+              minOut: '9.0000000000',
+              settlementDeadline: NOW,
+            },
+            inputAllocation: queued.request.allocationCids[0],
+            outputAllocation: queued.request.allocationCids[1],
+          },
+          poolInputAllocationArgs: (index === 0 ? baseAllocation : quoteAllocation).extraArgs,
+          poolOutputAllocationArgs: (index === 0 ? quoteAllocation : baseAllocation).extraArgs,
+          inputSettlementArgs: (index === 0 ? baseSettlement : quoteSettlement).extraArgs,
+          outputSettlementArgs: (index === 0 ? quoteSettlement : baseSettlement).extraArgs,
+        };
+      });
+      const argument = {
+        configCid: 'config',
+        stateCid: 'frozen-state',
+        accessCids: requests.map(
+          (queued) => `access-${queued.type === 'swap' ? queued.request.trader : queued.request.terms.trader}`,
+        ),
+        batch:
+          family === 'swap'
+            ? { tag: 'SettlementBatch_Swap', value: { _1: batch.settlement.settlementId, _2: wireRequests } }
+            : {
+                tag: family === 'deposit' ? 'SettlementBatch_Deposit' : 'SettlementBatch_Withdrawal',
+                value: wireRequests,
+              },
+      };
+      await expect(ledger.submit(batch)).rejects.toBe(stopped);
+      expect(submit).toHaveBeenCalledWith(batch.commandId, 'batch', expect.any(Function));
+      expect(storedCommands).toHaveBeenCalledOnce();
+      expect(storedCommands).toHaveBeenCalledWith(
+        batch.commandId,
+        'operator',
+        ['dvv'],
+        [
+          {
+            ExerciseCommand: {
+              templateId: byName(VenueDelegation),
+              contractId: 'delegation',
+              choice: 'VenueDelegation_Settle',
+              choiceArgument: argument,
+            },
+          },
+        ],
+        batch.beginOffset,
+        disclosures,
+      );
+      expect(access.mock.calls).toEqual(
+        requests.map((queued) => [
+          queued.type === 'swap' ? queued.request.trader : queued.request.terms.trader,
+          snapshot.configEvent,
+          snapshot.offset,
+        ]),
+      );
+      expect(settlementDisclosures).toHaveBeenCalledWith(snapshot, operationDisclosures);
+    },
+  );
+
+  it.each(['DEPOSIT', 'WITHDRAW'] as const)('ignores a same-id swap event while recovering %s', async (kind) => {
+    const batch = liquidityBatch(kind);
+    const retryFailure = new Error('The liquidity batch must be replayed');
+    const commands = {
+      find: vi.fn(() => Promise.resolve(undefined)),
+      submit: vi.fn(() => Promise.reject(retryFailure)),
+    };
+    const event = stateConsumption({
+      contractId: batch.settlement.poolId,
+      templateId: byPackageId(Pool),
+      choice: 'Pool_Settle',
+      consuming: false,
+      choiceArgument: { batch: { tag: 'SettlementBatch_Swap', value: { _1: batch.settlement.settlementId, _2: [] } } },
+    });
+    await expect(settlementLedger(commands, [transaction(event)]).recover(batch)).rejects.toBe(retryFailure);
+    expect(commands.find).toHaveBeenCalledWith(batch.commandId, 'batch');
+    expect(commands.submit).toHaveBeenCalledOnce();
+  });
+
+  it('recovers only a swap variant with its tuple batch id', async () => {
+    const batch = pending();
+    const ignored = [
+      { tag: 'SettlementBatch_Deposit', value: null },
+      { tag: 'SettlementBatch_Withdrawal', value: null },
+      { tag: 'SettlementBatch_Deposit', value: { _1: batch.settlement.settlementId, _2: [] } },
+      { tag: 'SettlementBatch_Withdrawal', value: { _1: batch.settlement.settlementId, _2: [] } },
+      { tag: 'SettlementBatch_Swap', value: { _1: 'another-batch', _2: [] } },
+      { tag: 'SettlementBatch_Swap', value: { batchId: batch.settlement.settlementId, requests: [] } },
+    ];
+    for (const variant of ignored) {
+      const retryFailure = new Error('The unconfirmed batch must be replayed');
+      const commands = {
+        find: vi.fn(() => Promise.resolve(undefined)),
+        submit: vi.fn(() => Promise.reject(retryFailure)),
+      };
+      const event = stateConsumption({
+        contractId: batch.settlement.poolId,
+        templateId: byPackageId(Pool),
+        choice: 'Pool_Settle',
+        consuming: false,
+        actingParties: ['operator'],
+        choiceArgument: { batchId: batch.settlement.settlementId, batch: variant },
+      });
+      await expect(settlementLedger(commands, [transaction(event)]).recover(batch)).rejects.toBe(retryFailure);
+      expect(commands.find).toHaveBeenCalledWith(batch.commandId, 'batch');
+      expect(commands.submit).toHaveBeenCalledOnce();
+    }
+  });
+
+  it('a matching swap tuple reaches confirmation without the previous operator command id', async () => {
+    const batch = pending();
+    const commands = { find: vi.fn(), submit: vi.fn() };
+    const event = stateConsumption({
+      contractId: batch.settlement.poolId,
+      templateId: byPackageId(Pool),
+      choice: 'Pool_Settle',
+      consuming: false,
+      actingParties: ['operator'],
+      choiceArgument: { batch: { tag: 'SettlementBatch_Swap', value: { _1: batch.settlement.settlementId, _2: [] } } },
+    });
+    // Correlation finds the transaction; missing receipts must still prevent confirmation.
+    await expect(settlementLedger(commands, [transaction(event)]).recover(batch)).rejects.toThrow(
+      'Batch receipt count differs',
+    );
+    expect(commands.find).not.toHaveBeenCalled();
+    expect(commands.submit).not.toHaveBeenCalled();
+  });
+
   it('a construction failure is durable and cannot be rebuilt after a restart', async () => {
     const store = new CommandsStore();
     const id = randomUUID();

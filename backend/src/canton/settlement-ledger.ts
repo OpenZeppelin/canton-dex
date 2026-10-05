@@ -33,7 +33,7 @@ import type { Swap } from '../swaps/model.js';
 import type { Instrument } from '../tokens/model.js';
 import { cancellationCompleted } from './allocations.js';
 import { record } from './decode.js';
-import { poolState } from './contracts.js';
+import { POOL_SETTLE, poolState, SETTLEMENT_BATCH_TAG, VENUE_SETTLE } from './contracts.js';
 import { definitelyRejected, LedgerRejected } from './http.js';
 import {
   createdEvents,
@@ -528,21 +528,28 @@ export class CantonSettlementLedger implements SettlementLedger {
     const [first] = pending.requests;
     if (first && first.type !== 'swap') {
       const operations = await this.liquidity.operations(pool);
+      const accessCids = [];
       const requests = [];
       for (const queued of pending.requests) {
-        if (queued.type === 'swap') throw new Error('Settlement spans multiple request families');
+        if (queued.type !== first.type) throw new Error('Settlement spans multiple request families');
         const access = await this.pools.access(queued.request.terms.trader, pool.configEvent, pool.offset);
-        requests.push({
-          accessCid: access.contractId,
-          request: { request: liquidityRequestOf(queued.request), tokenArgs: operations.args },
-        });
+        accessCids.push(access.contractId);
+        requests.push({ request: liquidityRequestOf(queued.request), tokenArgs: operations.args });
       }
-      const choice = first.type === 'deposit' ? 'VenueDelegation_AddLiquidity' : 'VenueDelegation_WithdrawLiquidity';
       return this.ledger.storedCommands(
         pending.commandId,
         pool.config.venueOperator,
         [pool.pool.dvv],
-        [exercise(VenueDelegation, delegation, choice, { ...cids, requests })],
+        [
+          exercise(VenueDelegation, delegation, VENUE_SETTLE, {
+            ...cids,
+            accessCids,
+            batch: {
+              tag: SETTLEMENT_BATCH_TAG[first.type === 'deposit' ? 'deposit' : 'withdrawal'],
+              value: requests,
+            },
+          }),
+        ],
         pending.beginOffset,
         await this.pools.settlementDisclosures(pool, operations.disclosures),
       );
@@ -550,21 +557,20 @@ export class CantonSettlementLedger implements SettlementLedger {
     const { baseToken, quoteToken } = pool.pool;
     const base = await approvedOperations(this.registry, baseToken);
     const quote = await approvedOperations(this.registry, quoteToken);
+    const accessCids = [];
     const requests = [];
     for (const queued of pending.requests) {
       if (queued.type !== 'swap') throw new Error('Settlement spans multiple request families');
       const swap: Swap = queued.request;
       const baseIn = swap.direction === 'BaseToQuote';
       const access = await this.pools.access(swap.trader, pool.configEvent, pool.offset);
+      accessCids.push(access.contractId);
       requests.push({
-        accessCid: access.contractId,
-        request: {
-          request: encodeSwapRequest(swapRequestOf(swap)),
-          poolInputAllocationArgs: (baseIn ? base : quote).allocation.extraArgs,
-          poolOutputAllocationArgs: (baseIn ? quote : base).allocation.extraArgs,
-          inputSettlementArgs: (baseIn ? base : quote).settlement.extraArgs,
-          outputSettlementArgs: (baseIn ? quote : base).settlement.extraArgs,
-        },
+        request: encodeSwapRequest(swapRequestOf(swap)),
+        poolInputAllocationArgs: (baseIn ? base : quote).allocation.extraArgs,
+        poolOutputAllocationArgs: (baseIn ? quote : base).allocation.extraArgs,
+        inputSettlementArgs: (baseIn ? base : quote).settlement.extraArgs,
+        outputSettlementArgs: (baseIn ? quote : base).settlement.extraArgs,
       });
     }
     const disclosures = mergeDisclosures(
@@ -577,10 +583,10 @@ export class CantonSettlementLedger implements SettlementLedger {
       pool.config.venueOperator,
       [pool.pool.dvv],
       [
-        exercise(VenueDelegation, delegation, 'VenueDelegation_SettleBatch', {
+        exercise(VenueDelegation, delegation, VENUE_SETTLE, {
           ...cids,
-          requests,
-          batchId: pending.settlement.settlementId,
+          accessCids,
+          batch: { tag: SETTLEMENT_BATCH_TAG.swap, value: { _1: pending.settlement.settlementId, _2: requests } },
         }),
       ],
       pending.beginOffset,
@@ -600,13 +606,14 @@ export class CantonSettlementLedger implements SettlementLedger {
     const committed = history.find(
       (tx) =>
         tx.commandId === pending.commandId ||
-        exercisedEvents(tx).some(
-          (event) =>
-            isExactly(event.templateId, Pool) &&
-            event.contractId === pending.settlement.poolId &&
-            event.choice === 'Pool_Swap' &&
-            record(event.choiceArgument, 'Pool_Swap').batchId === pending.settlement.settlementId,
-        ) ||
+        (pending.requests[0]?.type === 'swap' &&
+          exercisedEvents(tx).some(
+            (event) =>
+              isExactly(event.templateId, Pool) &&
+              event.contractId === pending.settlement.poolId &&
+              event.choice === POOL_SETTLE &&
+              this.matchesSwapBatch(event.choiceArgument, pending.settlement.settlementId),
+          )) ||
         pending.requests.some((queued) =>
           queued.type === 'swap'
             ? createdEvents(tx).some(
@@ -646,5 +653,10 @@ export class CantonSettlementLedger implements SettlementLedger {
       }
       throw error;
     }
+  }
+
+  private matchesSwapBatch(argument: unknown, batchId: string): boolean {
+    const batch = record(record(argument, POOL_SETTLE).batch, 'SettlementBatch');
+    return batch.tag === SETTLEMENT_BATCH_TAG.swap && record(batch.value, SETTLEMENT_BATCH_TAG.swap)._1 === batchId;
   }
 }

@@ -2,15 +2,12 @@
 module HoldingBoundsTests where
 
 import DA.Assert ((===))
-import DA.Time (addRelTime, minutes)
 import Daml.Script
 import Errors
 import Test.Assertions
 import Fixtures
 import FundedSwaps
-import Lib.Tokens (emptyArgs)
 import Pool
-import PoolAccess
 import Splice.TokenStandard.Utils (basicAccount)
 import Lib.Swap
 import Splice.Api.Token.AllocationV2 qualified as A
@@ -18,8 +15,7 @@ import Splice.Api.Token.AllocationV2 qualified as A
 sameDirectionBatchesPreserveBacking : Script ()
 sameDirectionBatchesPreserveBacking = script do
   -- Run three batches of five swaps in the same direction.
-  f <- setup ()
-  trader <- allocateParty "RepeatedTrader"
+  (f, trader) <- traderFixture (setup ()) "RepeatedTrader"
   stateCid <- repeatBatches f trader f.pool.stateCid [1, 2, 3]
   -- Check reserves stay backed, holdings stay bounded and token totals are conserved.
   state <- assertBacking f stateCid
@@ -43,25 +39,20 @@ repeatBatches f trader stateCid (batch :: remaining) = do
 traderInputLimitUsesDistinctRealHoldings : Script ()
 traderInputLimitUsesDistinctRealHoldings = script do
   -- Fund the trader with seventeen separate input holdings.
-  f <- setup ()
-  trader <- allocateParty "ManyHoldingsTrader"
+  (f, trader) <- traderFixture (setup ()) "ManyHoldingsTrader"
   (_, accessCid) <- accessFixture f.parties.venueOperator trader f.pool.poolCid
   inputs <- forA [1..17] $ \_ ->
     mint f.baseRulesCid f.parties.baseRegistrar (basicAccount trader) "BASE" 1.0
   requestedAt <- getTime
-  let terms = SwapTerms with
-        requestId = "seventeen-inputs"; direction = BaseToQuote; amountIn = 17.0; minOut = 0.0
-        settlementDeadline = addRelTime requestedAt (minutes 10)
-      preparation = PoolAccess_RequestSwap with
-        configCid = f.pool.configCid; terms; requestedAt; inputHoldingCids = inputs
-        inputAllocationArgs = emptyArgs; outputAllocationArgs = emptyArgs
+  let terms = swapTerms requestedAt "seventeen-inputs" BaseToQuote 17.0 0.0
+      preparation = requestSwapArgs f terms requestedAt inputs
   disclosures <- rulesDisclosures f
   -- Reject all seventeen inputs without locking any funds.
-  submitFailsWith eSwapInputHoldingLimit (actAs trader <> discloseMany disclosures) $
+  submitFailsWith eSwapInputHoldingLimit (traderOptions trader disclosures) $
     exerciseCmd accessCid preparation
   availableBalance trader f.route.baseToken.instrument >>= (=== 17.0)
   -- Accept sixteen inputs and leave the remaining holding spendable.
-  request <- submit (actAs trader <> discloseMany disclosures) $
+  request <- submit (traderOptions trader disclosures) $
     exerciseCmd accessCid (preparation with
       terms = (terms with requestId = "sixteen-inputs"; amountIn = 16.0)
       inputHoldingCids = take 16 inputs)

@@ -31,6 +31,11 @@ const TOKEN_ARGS = {
   lpSettlementArgs: EMPTY,
 };
 const KINDS: readonly Kind[] = ['DEPOSIT', 'WITHDRAW'];
+const SETTLEMENT_TAGS = {
+  DEPOSIT: { batch: 'SettlementBatch_Deposit', result: 'SettlementResult_Deposit' },
+  WITHDRAW: { batch: 'SettlementBatch_Withdrawal', result: 'SettlementResult_Withdrawal' },
+  SWAP: { batch: 'SettlementBatch_Swap', result: 'SettlementResult_Swap' },
+} as const;
 
 function token(admin: string, id: string): Token {
   return {
@@ -227,30 +232,30 @@ function batchEntry(liquidity: Request, allocations: readonly string[], changedT
 }
 
 /** The pool's batch choice over the entries, returning `receipts` in the given order. */
-function poolBatch(
-  kind: Kind,
-  entries: readonly ReturnType<typeof batchEntry>[],
-  receipts: readonly string[],
-): LedgerEvent {
-  const exercised: ExercisedEvent = {
+function poolBatch(kind: Kind, entries: readonly ReturnType<typeof batchEntry>[], receipts: readonly string[]) {
+  const exercised = {
     contractId: 'pool',
     templateId: byPackageId(Pool),
-    choice: kind === 'DEPOSIT' ? 'Pool_AddLiquidity' : 'Pool_WithdrawLiquidity',
+    choice: 'Pool_Settle',
     consuming: false,
     actingParties: ['operator'],
     choiceArgument: {
+      venueOperator: 'operator',
       delegationCid: 'delegation',
       accessCids: entries.map(() => 'access'),
       configCid: 'config',
       stateCid: 'before-state',
-      requests: entries.map((entry) => entry.request),
+      batch: { tag: SETTLEMENT_TAGS[kind].batch, value: entries.map((entry) => entry.request) },
     },
     exerciseResult: {
-      stateCid: 'after-state',
-      receiptCids: receipts,
-      outcomes: entries.map((entry) => entry.outcome),
+      tag: SETTLEMENT_TAGS[kind].result,
+      value: {
+        stateCid: 'after-state',
+        receiptCids: receipts,
+        outcomes: entries.map((entry) => entry.outcome),
+      },
     },
-  };
+  } satisfies ExercisedEvent;
   return { exercised };
 }
 
@@ -408,6 +413,56 @@ describe('liquidity ledger', () => {
             }
           : { actualLpBurned: '2', actualBaseOut: '1', actualQuoteOut: '2' },
       );
+    }
+  });
+
+  it('ignores incompatible batch variants before decoding their payload', () => {
+    for (const kind of KINDS) {
+      const liquidity = request(kind);
+      const event = exercise(liquidity, liquidity.allocationCids, false, FIRST_RECEIPT);
+      for (const { batch: tag } of Object.values(SETTLEMENT_TAGS)) {
+        if (tag === SETTLEMENT_TAGS[kind].batch) continue;
+        for (const value of [null, event.exercised.choiceArgument.batch.value]) {
+          const tx = transaction(
+            {
+              exercised: {
+                ...event.exercised,
+                choiceArgument: { ...event.exercised.choiceArgument, batch: { tag, value } },
+              },
+            },
+            receipt(liquidity, FIRST_RECEIPT),
+          );
+          expect(settlementResult(tx, liquidity)).toBeUndefined();
+        }
+      }
+    }
+  });
+
+  it('ignores incompatible result variants before decoding their payload', () => {
+    for (const kind of KINDS) {
+      const liquidity = request(kind);
+      const event = exercise(liquidity, liquidity.allocationCids, false, FIRST_RECEIPT);
+      for (const { result: tag } of Object.values(SETTLEMENT_TAGS)) {
+        if (tag === SETTLEMENT_TAGS[kind].result) continue;
+        for (const value of [null, event.exercised.exerciseResult.value]) {
+          for (const requests of [null, event.exercised.choiceArgument.batch.value]) {
+            const tx = transaction(
+              {
+                exercised: {
+                  ...event.exercised,
+                  choiceArgument: {
+                    ...event.exercised.choiceArgument,
+                    batch: { ...event.exercised.choiceArgument.batch, value: requests },
+                  },
+                  exerciseResult: { tag, value },
+                },
+              },
+              receipt(liquidity, FIRST_RECEIPT),
+            );
+            expect(settlementResult(tx, liquidity)).toBeUndefined();
+          }
+        }
+      }
     }
   });
 

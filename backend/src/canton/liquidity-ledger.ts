@@ -50,7 +50,16 @@ import {
   sameMetadata,
   withdrawn,
 } from './allocations.js';
-import { holdingView, pool as decodePool, sameAccount, type PoolContract, type Token } from './contracts.js';
+import {
+  holdingView,
+  pool as decodePool,
+  POOL_SETTLE,
+  sameAccount,
+  SETTLEMENT_BATCH_TAG,
+  SETTLEMENT_RESULT_TAG,
+  type PoolContract,
+  type Token,
+} from './contracts.js';
 import { array, record, string } from './decode.js';
 import { definitelyRejected } from './http.js';
 import { verify, type InteractiveTransactions } from './interactive.js';
@@ -88,8 +97,6 @@ const UNIT = 10n ** BigInt(NUMERIC_SCALE);
 const MIN_RATIO_BOUND = 1n;
 const REQUEST_DEPOSIT = 'PoolAccess_RequestLiquidityDeposit';
 const REQUEST_WITHDRAWAL = 'PoolAccess_RequestLiquidityWithdrawal';
-const ADD_LIQUIDITY = 'Pool_AddLiquidity';
-const WITHDRAW_LIQUIDITY = 'Pool_WithdrawLiquidity';
 const LP_BURN_LEG = 'lp-burn';
 const SENDER_SIDE = 'SenderSide';
 /** The CIP-0112 burn account, which has no owner or provider. */
@@ -336,11 +343,16 @@ function recoveryConfirmation(
 /** The receipt that the pool's batch choice returned for this request, when it settled it. */
 function settlementReceipt(event: ExercisedEvent, request: Request): string | undefined {
   const deposit = isDepositTerms(request.terms);
-  if (event.choice !== (deposit ? ADD_LIQUIDITY : WITHDRAW_LIQUIDITY)) return undefined;
-  const requests = array(record(event.choiceArgument, event.choice).requests, 'requests', (item, what) =>
+  if (event.choice !== POOL_SETTLE) return undefined;
+  const kind = deposit ? 'deposit' : 'withdrawal';
+  const batch = record(record(event.choiceArgument, POOL_SETTLE).batch, 'SettlementBatch');
+  if (batch.tag !== SETTLEMENT_BATCH_TAG[kind]) return undefined;
+  const result = record(event.exerciseResult, 'SettlementResult');
+  if (result.tag !== SETTLEMENT_RESULT_TAG[kind]) return undefined;
+  const requests = array(batch.value, 'requests', (item, what) =>
     ledgerRequest(record(item, what).request, `${what}.request`),
   );
-  const receipts = array(record(event.exerciseResult, 'batch result').receiptCids, 'receiptCids', string);
+  const receipts = array(record(result.value, 'batch result').receiptCids, 'receiptCids', string);
   if (receipts.length !== requests.length) {
     throw new Error(deposit ? 'Deposit batch receipt count differs' : 'Withdrawal batch receipt count differs');
   }

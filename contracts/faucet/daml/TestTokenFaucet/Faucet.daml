@@ -6,6 +6,7 @@ import DA.List (dedupSort)
 import DA.Optional (isNone)
 import OpenZeppelin.TokenCIP112V1.Registry (TokenRules(..), TokenRules_Mint(..))
 import Splice.Api.Token.HoldingV2 qualified as HoldingV2
+import Splice.TokenStandard.Utils (basicAccount)
 
 data TestTokenAmount = TestTokenAmount with
     instrumentId : Text
@@ -37,10 +38,7 @@ template TestTokenFaucet with
       do
         create TestTokenGrant with
           issuer; operator; grantId; rulesCid; recipient; amounts
-          account = HoldingV2.Account with
-            owner = Some recipient
-            provider = None
-            id = ""
+          account = basicAccount recipient
 
 -- | A one-use grant that the named recipient can claim to mint the offered tokens.
 template TestTokenGrant with
@@ -63,7 +61,9 @@ template TestTokenGrant with
     choice TestTokenGrant_Claim : TestTokenClaim
       controller recipient
       do
-        requireRegistryIssuer issuer rulesCid
+        -- Verify that the minting registry belongs to the grant's issuer before claiming test tokens.
+        rules <- fetch rulesCid
+        assertMsg eRegistryIssuerMismatch (rules.admin == issuer)
         holdingCids <- forA amounts $ \token -> do
           holdingCid <- exercise rulesCid TokenRules_Mint with
             account
@@ -71,8 +71,7 @@ template TestTokenGrant with
             amount = token.amount
             reason = "Local test-token grant " <> grantId
           pure (toInterfaceContractId @HoldingV2.Holding holdingCid)
-        receiptCid <- create TestTokenReceipt with
-          issuer; operator; grantId; rulesCid; recipient; account; amounts; holdingCids
+        receiptCid <- create TestTokenReceipt with ..
         pure TestTokenClaim with receiptCid; holdingCids
 
 -- | Records a completed claim so the backend can recover without minting again.
@@ -88,12 +87,6 @@ template TestTokenReceipt with
   where
     signatory issuer
     observer recipient, operator
-
--- | Verify that the minting registry belongs to the grant's issuer before claiming test tokens.
-requireRegistryIssuer : Party -> ContractId TokenRules -> Update ()
-requireRegistryIssuer issuer rulesCid = do
-  rules <- fetch rulesCid
-  assertMsg eRegistryIssuerMismatch (rules.admin == issuer)
 
 -- | Require a nonempty token bundle with named instruments, positive amounts and no duplicates.
 validAmounts : [TestTokenAmount] -> Bool

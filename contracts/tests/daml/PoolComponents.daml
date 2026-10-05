@@ -10,12 +10,10 @@ import Fixtures
 import FundedSwaps
 import Pool
 import Lib.Swap
-import VenueDelegation
 
 feeUpdatesRequireDvv : Script ()
 feeUpdatesRequireDvv = script do
-  f <- setup ()
-  trader <- allocateParty "FeeTrader"
+  (f, trader) <- traderFixture (setup ()) "FeeTrader"
   Some config <- queryContractId f.parties.dvv f.pool.configCid
   -- Reject unauthorized updates and invalid fees without replacing the configuration.
   forA_ [f.parties.venueOperator, trader] $ \actor ->
@@ -34,9 +32,7 @@ feeUpdatesRequireDvv = script do
 settlementRejectsMismatchedComponents : Script ()
 settlementRejectsMismatchedComponents = script do
   -- Prepare a funded swap and components with mismatched pools or parties.
-  f <- setup ()
-  trader <- allocateParty "ComponentTrader"
-  request <- prepare f trader "component-swap" BaseToQuote 10.0 0.0
+  (f, trader, request) <- preparedScenario "ComponentTrader" "component-swap" BaseToQuote 10.0 0.0
   Some state <- queryContractId f.parties.dvv f.pool.stateCid
   Some config <- queryContractId f.parties.dvv f.pool.configCid
   (_, otherPool) <- poolFixture f.parties
@@ -55,9 +51,7 @@ settlementRejectsMismatchedComponents = script do
     , (f.pool.configCid, wrongAuthorityState, eStateAuthorityMismatch)
     ] $ \(configCid, stateCid, expectedError) -> do
       submitFailsWith expectedError (actAs f.parties.venueOperator <> readAs f.parties.dvv <> readAs otherDvv <> discloseMany disclosures) $
-        exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
-          configCid; stateCid; batchId = "component-batch"
-          requests = [settlementRequest request]
+        exerciseCmd f.delegationCid ((swapBatchArgs f stateCid "component-batch" [request]) with configCid)
       queryContractId f.parties.dvv f.pool.stateCid >>= (=== Some state)
       queryContractId f.parties.dvv f.pool.configCid >>= (=== Some config)
       availableBalance trader f.route.quoteToken.instrument >>= (=== 0.0)

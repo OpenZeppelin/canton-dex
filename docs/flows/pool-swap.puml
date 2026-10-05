@@ -109,9 +109,9 @@ else (no early cancellation)
 endif
 
 |venueOperator\nParty|
-:Exercise **VenueDelegation_SettleBatch**\non **VenueDelegation**;
+:Exercise **VenueDelegation_Settle**\non **VenueDelegation**\n(Swap batch);
 |DEX\nContracts · on-ledger|
-:Exercise **Pool_Swap**\non **Pool**\n(venueOperator);
+:Exercise **Pool_Settle**\non **Pool**\n(Swap batch, venueOperator);
 :Validate operator in **PoolConfig**\nand its active DVV-signed delegation;
 :Recheck **PoolAccess**\nand **KycAttestation**;
 while (Next swap in batch?) is (yes)

@@ -36,16 +36,12 @@ cancel f trader allocations reason = do
 
 swapCancellationReturnsInput : Script ()
 swapCancellationReturnsInput = script do
-  f <- setup ()
-  trader <- allocateParty "RejectedSwapTrader"
-  prepared <- prepare f trader "slippage-rejection" BaseToQuote 1000.0 600.0
+  (f, trader, prepared) <- preparedScenario "RejectedSwapTrader" "slippage-rejection" BaseToQuote 1000.0 600.0
   before <- assertBacking f f.pool.stateCid
   disclosures <- settlementDisclosures f f.pool.stateCid
-  submitFailsWith eSwapBelowMinimumOutput (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
-    exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
-      configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "rejected-batch"
-      requests = [settlementRequest prepared]
-  let allocations = [prepared.request.inputAllocation, prepared.request.outputAllocation]
+  submitFailsWith eSwapBelowMinimumOutput (operatorOptions f disclosures) $
+    exerciseCmd f.delegationCid (swapBatchArgs f f.pool.stateCid "rejected-batch" [prepared])
+  let allocations = swapAllocationCids prepared.request
   submitMustFail trader $ exerciseCmd f.delegationCid VenueDelegation_CancelRequest with
     allocations; reason = SlippageExceeded
   cancel f trader allocations SlippageExceeded
@@ -65,23 +61,18 @@ swapCancellationReturnsInput = script do
   proposal <- submit f.parties.dvv $ exerciseCmd f.delegationCid VenueDelegation_ProposeSuccessor with successor
   (configCid, delegationCid) <- submit (actAs successor <> readAs f.parties.dvv) $
     exerciseCmd proposal VenueDelegationProposal_Accept with configCid = f.pool.configCid
-  let nextFixture = f with
-        parties = f.parties with venueOperator = successor
-        pool = f.pool with configCid
-        route = f.route with venueOperator = successor
-        delegationCid
+  let nextFixture = withOperator f successor configCid delegationCid
   cancel nextFixture trader [screened.request.inputAllocation] OperatorChanged
   availableBalance trader f.route.baseToken.instrument >>= (=== 1010.0)
   assertBacking f f.pool.stateCid >>= (=== before)
 
 liquidityCancellationReturnsFundsAfterRevocation : Script ()
 liquidityCancellationReturnsFundsAfterRevocation = script do
-  f <- setup ()
-  trader <- allocateParty "RejectedLiquidityTrader"
+  (f, trader) <- traderFixture (setup ()) "RejectedLiquidityTrader"
   before <- assertBacking f f.pool.stateCid
   (accessCid, deposit) <- prepareDeposit f trader "screened-deposit" Proportional 10.0 11.0
   submit f.parties.venueOperator $ archiveCmd accessCid
-  cancel f trader [deposit.baseAllocation, deposit.quoteAllocation, deposit.lpAllocation]
+  cancel f trader (liquidityAllocationCids deposit)
     ScreeningFailed
   availableBalance trader f.route.baseToken.instrument >>= (=== 10.0)
   availableBalance trader f.route.quoteToken.instrument >>= (=== 11.0)
@@ -93,7 +84,7 @@ liquidityCancellationReturnsFundsAfterRevocation = script do
   withdrawal <- prepareRedemption fundedFixture trader "screened-withdrawal" added.lpAmount
   afterDeposit <- assertBacking fundedFixture added.stateCid
   submit f.parties.venueOperator $ archiveCmd activeAccess
-  cancel fundedFixture trader [withdrawal.baseAllocation, withdrawal.quoteAllocation, withdrawal.lpAllocation]
+  cancel fundedFixture trader (liquidityAllocationCids withdrawal)
     ScreeningFailed
   Some pool <- queryContractId f.parties.dvv f.pool.poolCid
   availableBalance trader pool.lpToken.instrument >>= (=== added.lpAmount)

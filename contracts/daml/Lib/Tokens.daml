@@ -12,7 +12,7 @@ import Splice.Api.Token.AllocationV2 qualified as A
 import Splice.Api.Token.AllocationInstructionV2 qualified as AI
 import Splice.Api.Token.HoldingV2 qualified as H
 import Splice.Api.Token.MetadataV1
-import Splice.TokenStandard.Utils (accountParties)
+import Splice.TokenStandard.Utils (accountParties, toAnyContractId)
 
 -- | Instrument, factory references and precision fixed when the pool is created.
 data Token = Token with
@@ -22,6 +22,18 @@ data Token = Token with
     decimals : Int
   deriving (Eq, Show)
 
+-- | Authenticated pool identity, token configuration and custody accounts shared by swaps and liquidity.
+data PoolRoute pool = PoolRoute with
+    poolCid : ContractId pool
+    dvv : Party
+    venueOperator : Party
+    baseToken : Token
+    quoteToken : Token
+    lpToken : Token
+    baseAccount : H.Account
+    quoteAccount : H.Account
+  deriving (Eq, Show)
+
 -- | Empty context and metadata, for issuers that require neither.
 emptyArgs : ExtraArgs
 emptyArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
@@ -29,31 +41,33 @@ emptyArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
 maxInputHoldings : Int
 maxInputHoldings = 16
 
+-- | Reject a trader whose party is the pool authority or venue operator.
+-- Applies to liquidity requests and swap requests or settlements.
+requireTraderDistinct : Party -> Party -> Party -> Update ()
+requireTraderDistinct dvv venueOperator trader =
+  assertMsg "Trader must differ from the pool authority and venue operator" (trader /= dvv && trader /= venueOperator)
+
 -- | Require supported precision and factories with the same admin as the instrument.
 validateToken : Party -> Token -> Update ()
 validateToken actor token = do
-  assertMsg eUnsupportedTokenPrecision (token.decimals >= 0 && token.decimals <= 10)
+  assertMsg "Unsupported token precision" (token.decimals >= 0 && token.decimals <= 10)
   allocationFactory <- exercise token.allocationFactory AI.AllocationFactory_PublicFetch with actors = [actor]
   settlementFactory <- exercise token.settlementFactory A.SettlementFactory_PublicFetch with actors = [actor]
-  assertMsg eAllocationFactoryAdminMismatch (allocationFactory.admin == token.instrument.admin)
-  assertMsg eSettlementFactoryAdminMismatch (settlementFactory.admin == token.instrument.admin)
+  assertMsg "Allocation factory admin mismatch" (allocationFactory.admin == token.instrument.admin)
+  assertMsg "Settlement factory admin mismatch" (settlementFactory.admin == token.instrument.admin)
 
 -- | Sum distinct holdings for this account and instrument; reject precision mismatches.
 holdingTotal : Token -> H.Account -> [ContractId H.Holding] -> Update Decimal
 holdingTotal token account cids = do
-  assertMsg eDuplicateHolding (length cids == length (dedup cids))
+  assertMsg "Duplicate holding" (length cids == length (dedup cids))
   amounts <- forA cids $ \cid -> do
     h <- view <$> fetch cid
-    validateHolding token account h
+    -- Holdings must belong to the exact account and instrument at its precision.
+    assertMsg eHoldingAccountMismatch (h.account == account)
+    assertMsg "Holding instrument mismatch" (h.instrumentId == token.instrument)
+    assertMsg "Holding exceeds instrument precision" (quantized token h.amount)
     pure h.amount
   pure (sum amounts)
-
--- | Holdings must belong to the exact account and instrument at its precision.
-validateHolding : Token -> H.Account -> H.HoldingView -> Update ()
-validateHolding token account holding = do
-  assertMsg eHoldingAccountMismatch (holding.account == account)
-  assertMsg eHoldingInstrumentMismatch (holding.instrumentId == token.instrument)
-  assertMsg eHoldingPrecisionMismatch (quantized token holding.amount)
 
 -- | Whether the amount is exactly representable at the configured token precision.
 quantized : Token -> Decimal -> Bool
@@ -105,6 +119,13 @@ allocationSpec token authorizer deadline transferLegSides nextIterationFunding m
   admin = token.instrument.admin; authorizer; transferLegSides; nextIterationFunding
   settlementDeadline = Some deadline; committed = True; meta
 
+-- | Bind allocations to this pool, encoded request terms and DVV executor.
+-- Swaps encode all signed terms; liquidity passes its deposit or withdrawal ID.
+poolSettlement : PoolRoute pool -> Text -> A.SettlementInfo
+poolSettlement route id = A.SettlementInfo with
+  executors = [route.dvv]; id
+  cid = Some (toAnyContractId route.poolCid); meta = emptyMetadata
+
 -- | Construct a standard token transfer leg without DEX-specific metadata.
 transferLeg : Text -> H.Account -> H.Account -> Token -> Decimal -> A.TransferLeg
 transferLeg transferLegId sender receiver token amount = A.TransferLeg with
@@ -118,7 +139,7 @@ checkAllocation token settlement account deadline sides reserve meta cid = do
   assertMsg eAllocationSettlementMismatch (a.settlement == settlement)
   assertMsg eAllocationTermsMismatch
     (a.allocation == allocationSpec token account deadline sides reserve meta)
-  assertMsg eAllocationAlreadyIterated (a.numIterations == 0)
+  assertMsg "Allocation already iterated" (a.numIterations == 0)
 
 -- | Allocate through the issuer factory and return the allocation plus change holdings.
 -- Abort unless allocation completes synchronously.
@@ -130,14 +151,11 @@ allocate token settlement authorizer requestedAt deadline sides reserve meta inp
     settlement; requestedAt; inputHoldingCids = inputs
     allocation = allocationSpec token authorizer deadline sides reserve meta
     actors = accountParties token.instrument.admin authorizer; extraArgs
-  cid <- requireCompletedAllocation result.output
+  -- Require synchronous allocation completion so settlement can use the returned contract immediately.
+  cid <- case result.output of
+    AI.AllocationInstructionResult_Completed cid -> pure cid
+    _ -> abort "Token factory did not synchronously allocate"
   pure (cid, concatMap snd (TextMap.toList result.authorizerChangeCids))
-
--- | Require synchronous allocation completion so settlement can use the returned contract immediately.
-requireCompletedAllocation : AI.AllocationInstructionResult_Output -> Update (ContractId A.Allocation)
-requireCompletedAllocation output = case output of
-  AI.AllocationInstructionResult_Completed cid -> pure cid
-  _ -> abort eTokenAllocationIncomplete
 
 -- | Settle two allocations without continuations and return each authorizer's holdings in input order.
 settlePair : Token -> A.SettlementInfo -> [A.TransferLeg] -> ContractId A.Allocation -> [A.TransferLegSide]
@@ -151,8 +169,8 @@ settlePair token settlement legs traderCid extraSides poolCid poolSides extraArg
       ]
   case result.allocationSettleResults of
     [traderResult, poolResult] -> do
-      assertMsg eTraderAllocationIncomplete (traderResult.output == A.AllocationResult_Settled None)
-      assertMsg ePoolAllocationIncomplete (poolResult.output == A.AllocationResult_Settled None)
+      assertMsg "Trader allocation did not finish" (traderResult.output == A.AllocationResult_Settled None)
+      assertMsg "Pool allocation did not finish" (poolResult.output == A.AllocationResult_Settled None)
       pure (concatMap snd (TextMap.toList traderResult.authorizerHoldingCids),
         concatMap snd (TextMap.toList poolResult.authorizerHoldingCids))
-    _ -> abort eUnexpectedSettlementResults
+    _ -> abort "Unexpected allocation settlement results"

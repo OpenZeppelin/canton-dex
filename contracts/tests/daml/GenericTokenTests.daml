@@ -14,6 +14,7 @@ import FundedSwaps
 import Lib.Tokens (emptyArgs)
 import Lib.Liquidity
 import PoolAccess
+import Pool
 import Splice.TokenStandard.Utils (basicAccount)
 import OpenZeppelin.TokenCIP112V1.Holding (TokenHolding(..))
 import Splice.Api.Token.HoldingV2 qualified as H
@@ -77,9 +78,8 @@ template ContextAllocation
       allocation_withdrawImpl self arg = do
         assertMsg eWithdrawalContextMismatch (arg.extraArgs == expectedArgs)
         archive (fromInterfaceContractId self : ContractId ContextAllocation)
-        output <- if pending then do
-            nextCid <- create this
-            pure (A.AllocationResult_Pending (toInterfaceContractId @A.Allocation nextCid))
+        output <- if pending then
+            A.AllocationResult_Pending . toInterfaceContractId @A.Allocation <$> create this
           else pure A.AllocationResult_Withdrawn
         pure (A.AllocationResult with
           output; authorizerHoldingCids = TextMap.empty; meta = emptyMetadata)
@@ -88,6 +88,20 @@ contextArgs : Text -> ExtraArgs
 contextArgs label = ExtraArgs with
   context = ChoiceContext with values = TextMap.fromList [("test-context", AV_Text label)]
   meta = Metadata with values = TextMap.fromList [("test-metadata", label)]
+
+-- | Create an expired fixture from a native allocation, keeping the signed original intact.
+contextWithdrawalScenario : Text -> Text -> ExtraArgs -> Bool
+  -> Script (FundedFixture, Party, PreparedRequest, (A.AllocationView, A.AllocationView), ContractId A.Allocation)
+contextWithdrawalScenario traderName requestId expectedArgs pending = do
+  (f, trader, prepared) <- preparedScenario traderName requestId BaseToQuote 10.0 0.0
+  Some originalView <- queryInterfaceContractId @A.Allocation trader prepared.request.inputAllocation
+  let allocationView = originalView with
+        holdingCids = []
+        allocation = originalView.allocation with nextIterationFunding = Some TextMap.empty
+  cid <- submit trader $ createCmd ContextAllocation with
+    owner = trader; allocationView; expectedArgs; pending
+  setTime (addRelTime prepared.request.terms.settlementDeadline (seconds 1))
+  pure (f, trader, prepared, (originalView, allocationView), toInterfaceContractId @A.Allocation cid)
 
 strictFactoriesSupportSwapLiquidityAndContext : Script ()
 strictFactoriesSupportSwapLiquidityAndContext = script do
@@ -145,10 +159,10 @@ strictFactoriesSupportSwapLiquidityAndContext = script do
     exerciseCmd seederAccess PoolAccess_RequestLiquidityDeposit with
       configCid = pool.configCid; terms; requestedAt = now; baseHoldingCids = [base]; quoteHoldingCids = [quote]
       baseAllocationArgs; quoteAllocationArgs; lpAllocationArgs = emptyArgs
-  initialized <- submit (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany (adapterDisclosures <> rules)) $
-    exerciseCmd empty.delegationCid VenueDelegation_AddLiquidity with
-      configCid = pool.configCid; stateCid = pool.stateCid
-      requests = [DepositSettlementRequest seederAccess (DepositBatchRequest deposit tokenArgs)]
+  SettlementResult_Deposit initialized <- submit (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany (adapterDisclosures <> rules)) $
+    exerciseCmd empty.delegationCid VenueDelegation_Settle with
+      configCid = pool.configCid; stateCid = pool.stateCid; accessCids = [seederAccess]
+      batch = SettlementBatch_Deposit [LiquidityBatchRequest deposit tokenArgs]
   let stateCid = initialized.stateCid
       delegationCid = empty.delegationCid
       candidate = empty with pool = pool with stateCid
@@ -168,15 +182,16 @@ strictFactoriesSupportSwapLiquidityAndContext = script do
       operatorOptions = actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany (adapterDisclosures <> disclosures)
   Some before <- queryContractId f.parties.dvv stateCid
   -- Reject missing settlement context without consuming the request or changing reserves.
-  submitFailsWith eSettlementContextMismatch operatorOptions $ exerciseCmd delegationCid VenueDelegation_SettleBatch with
-    configCid = pool.configCid; stateCid; batchId = "missing-context"
-    requests = [SettlementRequest with accessCid; request = (batch with outputSettlementArgs = emptyArgs)]
+  submitFailsWith eSettlementContextMismatch operatorOptions $ exerciseCmd delegationCid VenueDelegation_Settle with
+    configCid = pool.configCid; stateCid; accessCids = [accessCid]
+    batch = SettlementBatch_Swap ("missing-context", [batch with outputSettlementArgs = emptyArgs])
   queryContractId f.parties.dvv stateCid >>= (=== Some before)
   Some _ <- queryInterfaceContractId @A.Allocation trader request.inputAllocation
   availableBalance trader quoteToken.instrument >>= (=== 0.0)
   -- Forward all issuer context and verify the swap payout and backing.
-  result <- submit operatorOptions $ exerciseCmd delegationCid VenueDelegation_SettleBatch with
-    configCid = pool.configCid; stateCid; batchId = "forwarded-context"; requests = [SettlementRequest with accessCid; request = batch]
+  SettlementResult_Swap result <- submit operatorOptions $ exerciseCmd delegationCid VenueDelegation_Settle with
+    configCid = pool.configCid; stateCid; accessCids = [accessCid]
+    batch = SettlementBatch_Swap ("forwarded-context", [batch])
   result.amountsOut === [9.900990]
   state <- assertBacking candidate result.stateCid
   state.baseReserve === 1007.0
@@ -194,10 +209,10 @@ strictFactoriesSupportSwapLiquidityAndContext = script do
       requestedAt = now; baseHoldingCids = [moreBase]; quoteHoldingCids = [moreQuote]
       baseAllocationArgs; quoteAllocationArgs; lpAllocationArgs = emptyArgs
   nextDisclosures <- settlementDisclosures candidate result.stateCid
-  added <- submit (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany (adapterDisclosures <> nextDisclosures)) $
-    exerciseCmd delegationCid VenueDelegation_AddLiquidity with
-      configCid = pool.configCid; stateCid = result.stateCid
-      requests = [DepositSettlementRequest seederAccess (DepositBatchRequest nextDeposit tokenArgs)]
+  SettlementResult_Deposit added <- submit (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany (adapterDisclosures <> nextDisclosures)) $
+    exerciseCmd delegationCid VenueDelegation_Settle with
+      configCid = pool.configCid; stateCid = result.stateCid; accessCids = [seederAccess]
+      batch = SettlementBatch_Deposit [LiquidityBatchRequest nextDeposit tokenArgs]
   let [addedOutcome] = added.outcomes
   quoteRefund <- availableBalance seeder quoteToken.instrument
   assertMsg "unused quote funding is returned" (quoteRefund > 0.0)
@@ -218,10 +233,10 @@ strictFactoriesSupportSwapLiquidityAndContext = script do
       requestedAt = now; lpHoldingCids
       baseAllocationArgs; quoteAllocationArgs; lpAllocationArgs = emptyArgs
   redemptionDisclosures <- settlementDisclosures candidate added.stateCid
-  removed <- submit (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany (adapterDisclosures <> redemptionDisclosures)) $
-    exerciseCmd delegationCid VenueDelegation_WithdrawLiquidity with
-      configCid = pool.configCid; stateCid = added.stateCid
-      requests = [WithdrawalSettlementRequest seederAccess (WithdrawalBatchRequest redemption tokenArgs)]
+  SettlementResult_Withdrawal removed <- submit (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany (adapterDisclosures <> redemptionDisclosures)) $
+    exerciseCmd delegationCid VenueDelegation_Settle with
+      configCid = pool.configCid; stateCid = added.stateCid; accessCids = [seederAccess]
+      batch = SettlementBatch_Withdrawal [LiquidityBatchRequest redemption tokenArgs]
   let [removedOutcome] = removed.outcomes
   assertMsg "withdrawal pays both assets" (removedOutcome.baseAmount >= 0.1 && removedOutcome.quoteAmount >= 0.1)
   availableBalance seeder poolValue.lpToken.instrument >>= (=== (lpBefore - 10.0))
@@ -231,20 +246,12 @@ strictFactoriesSupportSwapLiquidityAndContext = script do
 genericAllocationReceivesWithdrawalContext : Script ()
 genericAllocationReceivesWithdrawalContext = script do
   -- Create an expired withdrawal fixture that requires issuer-specific context.
-  f <- setup ()
-  trader <- allocateParty "WithdrawalContextTrader"
-  prepared <- prepare f trader "withdrawal-context" BaseToQuote 10.0 0.0
-  let request = prepared.request
-  Some originalView <- queryInterfaceContractId @A.Allocation trader request.inputAllocation
   let expectedArgs = contextArgs "withdrawal"
-      allocationView = originalView with
-        holdingCids = []
-        allocation = (originalView.allocation with nextIterationFunding = Some TextMap.empty)
-  cid <- submit trader $ createCmd ContextAllocation with owner = trader; allocationView; expectedArgs; pending = False
-  setTime (addRelTime request.terms.settlementDeadline (seconds 1))
+  (f, trader, prepared, (originalView, allocationView), allocationCid) <-
+    contextWithdrawalScenario "WithdrawalContextTrader" "withdrawal-context" expectedArgs False
+  let request = prepared.request
   disclosures <- rulesDisclosures f
-  let allocationCid = toInterfaceContractId @A.Allocation cid
-      options = actAs trader <> discloseMany disclosures
+  let options = actAs trader <> discloseMany disclosures
   -- Reject missing context while preserving the fixture.
   submitFailsWith eWithdrawalContextMismatch options $ exerciseCmd prepared.accessCid PoolAccess_RecoverAllocations with
     configCid = f.pool.configCid; withdrawals = [AllocationWithdrawal with allocationCid; extraArgs = emptyArgs]
@@ -259,24 +266,14 @@ genericAllocationReceivesWithdrawalContext = script do
 pendingWithdrawalPreservesAllocation : Script ()
 pendingWithdrawalPreservesAllocation = script do
   -- Create an expired fixture whose withdrawal returns a pending continuation.
-  f <- setup ()
-  trader <- allocateParty "PendingWithdrawalTrader"
-  prepared <- prepare f trader "pending-withdrawal" BaseToQuote 10.0 0.0
+  (f, trader, prepared, (originalView, allocationView), allocationCid) <-
+    contextWithdrawalScenario "PendingWithdrawalTrader" "pending-withdrawal" emptyArgs True
   let request = prepared.request
-  Some originalView <- queryInterfaceContractId @A.Allocation trader request.inputAllocation
-  let allocationView = originalView with
-        holdingCids = []
-        allocation = (originalView.allocation with nextIterationFunding = Some TextMap.empty)
-  cid <- submit trader $ createCmd ContextAllocation with
-    owner = trader; allocationView; expectedArgs = emptyArgs; pending = True
-  let allocationCid = toInterfaceContractId @A.Allocation cid
-  setTime (addRelTime request.terms.settlementDeadline (seconds 1))
   before <- query @ContextAllocation trader
   disclosures <- rulesDisclosures f
   -- Reject incomplete recovery and roll back the fixture's replacement.
   submitFailsWith eTokenWithdrawalIncomplete (actAs trader <> discloseMany disclosures) $
-    exerciseCmd prepared.accessCid PoolAccess_RecoverAllocations with
-      configCid = f.pool.configCid; withdrawals = [withdrawal allocationCid]
+    exerciseCmd prepared.accessCid (recoverArgs f [allocationCid])
   query @ContextAllocation trader >>= (=== before)
   queryInterfaceContractId @A.Allocation trader allocationCid >>= (=== Some allocationView)
   queryInterfaceContractId @A.Allocation trader request.inputAllocation >>= (=== Some originalView)
@@ -290,8 +287,7 @@ pendingWithdrawalPreservesAllocation = script do
 settlementRejectsAnotherTraderAllocation : Script ()
 settlementRejectsAnotherTraderAllocation = script do
   -- Prepare matching swap terms for two traders and substitute the second trader's input.
-  f <- setup ()
-  alice <- allocateParty "AllocationOwnerAlice"
+  (f, alice) <- traderFixture (setup ()) "AllocationOwnerAlice"
   bob <- allocateParty "AllocationOwnerBob"
   first <- prepare f alice "shared-settlement-id" BaseToQuote 10.0 0.0
   second <- prepare f bob "shared-settlement-id" BaseToQuote 10.0 0.0
@@ -305,9 +301,7 @@ settlementRejectsAnotherTraderAllocation = script do
   disclosures <- settlementDisclosures f f.pool.stateCid
   -- The issuer, amount, deadlines, and settlement match; the input belongs to Bob.
   submitFailsWith eAllocationTermsMismatch (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
-    exerciseCmd f.delegationCid VenueDelegation_SettleBatch with
-      configCid = f.pool.configCid; stateCid = f.pool.stateCid; batchId = "wrong-authorizer"
-      requests = [SettlementRequest with accessCid = first.accessCid; request = batchRequest substituted]
+    exerciseCmd f.delegationCid (swapBatchArgs f f.pool.stateCid "wrong-authorizer" [first with request = substituted])
   queryContractId f.parties.dvv f.pool.stateCid >>= (=== Some stateBefore)
   queryInterfaceContractId @A.Allocation bob secondRequest.inputAllocation >>= (=== Some secondView)
   availableBalance alice f.route.quoteToken.instrument >>= (=== 0.0)

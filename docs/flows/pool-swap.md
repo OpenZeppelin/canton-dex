@@ -11,7 +11,7 @@ Lets the operator settle swaps and return rejected funds with the pool authority
 
 | Choice | Controller | Action |
 | --- | --- | --- |
-| **`VenueDelegation_SettleBatch`** (nonconsuming) | `venueOperator`. | Calls `Pool_Swap` with this delegation and each trader's access evidence. |
+| **`VenueDelegation_Settle`** (nonconsuming) | `venueOperator`. | Calls `Pool_Settle` with `SettlementBatch_Swap`, this delegation and each trader's access evidence. |
 | **`VenueDelegation_CancelRequest`** (nonconsuming) | `venueOperator`. | Uses `dvv`'s existing authorization to cancel the request's remaining allocations atomically through `Allocation_Cancel`, without requiring current access, KYC or another trader signature. |
 | **`VenueDelegation_ProposeSuccessor`** | `dvv`. | Consumes this grant and creates a [`VenueDelegationProposal`](#operator-succession) for a successor. |
 | **`VenueDelegation_Revoke`** | `dvv`. | Consumes this grant without changing the pool or its allocations. |
@@ -25,7 +25,9 @@ Settles the batch against the current `PoolConfig` and `PoolState`.
 
 | Choice | Controller | Action |
 | --- | --- | --- |
-| **`Pool_Swap`** (nonconsuming) | `venueOperator` argument. | Verifies the operator in `PoolConfig`, the active delegation and each trader's access and KYC, then prices each swap in order, checks `minOut` and the deadline, allocates the pool's legs, and settles both tokens through CIP-0112. |
+| **`Pool_Settle`** (nonconsuming) | `venueOperator` argument. | For `SettlementBatch_Swap`, verifies the operator in `PoolConfig`, the active delegation and each trader's access and KYC, then prices each swap in order, checks `minOut` and the deadline, allocates the pool's legs, and settles both tokens through CIP-0112. |
+
+`SettlementBatch_Swap` contains the batch ID and ordered swap requests; access evidence follows the same request order. The choice returns `SettlementResult_Swap` with the replacement state, swap receipt IDs and actual output amounts.
 
 The pool requires that `PoolConfig` names the operator and that a delegation signed by its `dvv` grants that operator this pool. Direct operator calls must supply the same delegation and access evidence; `dvv` alone cannot exercise the choice. The pool's signatory authorization covers the native token effects.
 
