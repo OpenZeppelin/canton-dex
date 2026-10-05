@@ -101,6 +101,43 @@ changes require container recreation, for example:
 docker compose -f docker/compose.dev.yaml up -d --force-recreate backend frontend
 ```
 
+## Change the operator
+
+Bootstrap provisions three separate development accounts: `operator` / `operator`,
+`dvv` / `dvv`, and `successor` / `successor`. Each account is bound to its own
+party; only the active operator can use the ordinary administration endpoints.
+
+1. Sign in as **dvv**, open **Governance**, choose the successor and propose the change.
+2. Sign in as **successor**, open **Operator changes**, and accept. The proposal and
+   acceptance each cover every pool in one ledger transaction.
+3. Wait for pending requests to be released. Approve trader access after completing
+   the successor's offchain review, then use the ordinary pool controls to **Resume**.
+
+The backend pauses every pool before proposing and retires the previous operator's
+pool factories with its delegations. Pending pool-creation proposals can no longer
+be accepted through those factories. After acceptance, it prepares the successor's
+faucet and pool factory and switches its active identity automatically.
+No environment edit or backend restart is needed. It confirms earlier submissions
+before cancelling unresolved requests; Resume stays blocked until cleanup finishes.
+A restart reads the current operator from the ledger instead of reverting to the
+initial development operator.
+
+The successor can reject and DVV can withdraw a proposal. Neither action restores
+the revoked delegation; the pools remain paused until another proposal is accepted.
+The CLI uses the same venue-wide flow and selects the provisioned signing identity:
+
+```sh
+./scripts/change-operator.sh propose SUCCESSOR_PARTY
+./scripts/change-operator.sh accept
+./scripts/change-operator.sh reject
+./scripts/change-operator.sh withdraw
+./scripts/change-operator.sh approve-access POOL_CID TRADER_PARTY
+```
+
+The backend supports its two provisioned operator identities and requires the
+same current operator across all pools. See
+[operator succession](../docs/flows/pool-swap.md#operator-succession) for the contract flow.
+
 ## Paths
 
 `compose.dev.yaml` owns service wiring, ports, healthchecks, volumes, and environment

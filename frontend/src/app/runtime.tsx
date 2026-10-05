@@ -50,6 +50,11 @@ export function useDexClient(): DexClient {
   return client;
 }
 
+/** The same client, or null before anyone is signed in, for the reads the shell makes itself. */
+export function useSignedInClient(): DexClient | null {
+  return useContext(ClientContext);
+}
+
 /**
  * The reader's own wallet. Null in the demo, which is what stops a simulated
  * world from ever opening MetaMask.

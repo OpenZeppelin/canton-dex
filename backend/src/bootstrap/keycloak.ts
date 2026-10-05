@@ -1,4 +1,4 @@
-import type { ServiceIdentity } from '../platform/config.js';
+import { fixtureClientSecret, type ServiceIdentity } from '../platform/config.js';
 
 const REQUEST_TIMEOUT_MS = 10_000;
 const TOKEN_REFRESH_MARGIN_SECONDS = 20;
@@ -18,11 +18,6 @@ function field(value: unknown, name: string): unknown {
 function text(value: unknown, what: string): string {
   if (typeof value !== 'string') throw new Error(`Keycloak response has no ${what}`);
   return value;
-}
-
-/** The client secret of a fixture actor's ledger identity in the development realm. */
-export function fixtureClientSecret(name: string): string {
-  return `local-fixture-${name}`;
 }
 
 /** Service identities and realm settings in the isolated development Keycloak. */
@@ -92,9 +87,8 @@ export class KeycloakFixtures {
   }
 
   /** The client-credentials identity of one fixture actor, created or refreshed idempotently. */
-  async ledgerIdentity(name: string): Promise<ServiceIdentity> {
+  async ledgerIdentity(name: string, clientSecret = fixtureClientSecret(name)): Promise<ServiceIdentity> {
     const clientId = `dex-fixture-${name}`;
-    const clientSecret = fixtureClientSecret(name);
     const client = {
       clientId,
       enabled: true,
@@ -122,6 +116,39 @@ export class KeycloakFixtures {
       200,
     );
     return { userId: text(field(user, 'id'), 'service account user'), clientId, clientSecret };
+  }
+
+  /** Creates a development login and maintains its configured password without duplicating the user. */
+  async user(username: string, password: string): Promise<string> {
+    const path = `/admin/realms/${USER_REALM}/users`;
+    const lookup = `${path}?username=${encodeURIComponent(username)}&exact=true`;
+    let matches = await this.request('GET', lookup, undefined, 200);
+    if (!Array.isArray(matches)) throw new Error('Keycloak user lookup did not return a list');
+    if (matches.length === 0) {
+      await this.request(
+        'POST',
+        path,
+        {
+          username,
+          enabled: true,
+          emailVerified: true,
+          firstName: username,
+          lastName: 'Development',
+          email: `${username}@example.test`,
+        },
+        201,
+      );
+      matches = await this.request('GET', lookup, undefined, 200);
+    }
+    if (!Array.isArray(matches) || matches.length !== 1) throw new Error('Expected one Keycloak fixture user');
+    const id = text(field(matches[0], 'id'), 'user id');
+    await this.request(
+      'PUT',
+      `${path}/${id}/reset-password`,
+      { type: 'password', value: password, temporary: false },
+      204,
+    );
+    return id;
   }
 
   /** A user's own access token in the user realm. */

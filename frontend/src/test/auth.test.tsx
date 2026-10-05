@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
@@ -8,9 +8,10 @@ import { createKeycloakAuth } from '../auth/keycloak';
 import type { AuthAdapter, AuthState } from '../auth/types';
 import type { DexClient } from '../lib/api/port';
 import type { CantonWallet } from '../wallet/types';
-import { testClient } from './clients';
+import { operatedBy, testClient } from './clients';
+import { pick } from './listbox';
 import { testWallet } from './wallets';
-import type { Profile } from '../lib/api/types';
+import type { GovernanceDecision, GovernancePool, Profile } from '../lib/api/types';
 
 /**
  * keycloak-js, under the tests that run the real adapter. What a test's `init`
@@ -178,22 +179,135 @@ describe('real sign-in', () => {
     expect(sections).toEqual(['Dashboard', 'Swap', 'Liquidity', 'Onboarding', 'Faucet']);
   });
 
-  it('shows an operator the sections the venue serves, and no trader screen', async () => {
+  it('shows an operator and the DVV the sections the venue serves, and no trader screen', async () => {
+    // The operator's sections follow the governance read, which lands after the first render.
+    const buttonsOf = (name: string) =>
+      Array.from(screen.getByRole('navigation', { name }).querySelectorAll('button')).map(
+        (button) => button.textContent,
+      );
     renderWithAuth(
       stubAuth(authenticated('david')),
       stubClient({
-        me: () => Promise.resolve({ ...DAVID, role: 'OPERATOR' }),
+        me: () => Promise.resolve({ ...DAVID, role: 'OPERATOR', partyId: 'operator-a::1220a' }),
         admin: {
           listOnboardings: () => Promise.resolve([]),
           listPoolProposals: () => Promise.resolve([]),
           listPools: () => Promise.resolve([]),
         },
+        governance: { status: operatedBy('operator-a::1220a') },
       }),
     );
+    await waitFor(() => expect(buttonsOf('Sections')).toEqual(['Onboarding requests', 'Pools', 'Settlement']));
+    expect(buttonsOf('Governance')).toEqual(['Operator succession', 'Active successions']);
+    cleanup();
 
-    const nav = await screen.findByRole('navigation', { name: 'Sections' });
-    const sections = Array.from(nav.querySelectorAll('button')).map((button) => button.textContent);
-    expect(sections).toEqual(['Onboarding requests', 'Pools', 'Settlement']);
+    // The DVV offers the operation of every pool at once, and holds no operator screen.
+    // The ledger can decide one pool directly, so pools differ: one rejected its offer, one still waits.
+    const operatorA = 'operator-a::1220a';
+    const operatorB = 'operator-b::1220b';
+    const offer = { proposalId: 'op-0003', previousOperator: operatorA, successor: operatorB };
+    const pool = (
+      poolId: string,
+      name: string,
+      proposal: GovernancePool['proposal'],
+      lastDecision: GovernanceDecision,
+    ): GovernancePool => ({
+      poolId,
+      name,
+      currentOperator: operatorA,
+      paused: true,
+      operatorChangePending: false,
+      proposal,
+      delegated: false,
+      lastDecision,
+    });
+    const rejected = pool('00pool0001', 'BTC / USDC', null, {
+      ...offer,
+      proposalId: 'op-0002',
+      action: 'reject',
+      actor: operatorB,
+      decidedAt: '2026-10-05T10:00:00.000001Z',
+    });
+    const earlier: GovernanceDecision = {
+      proposalId: 'op-0001',
+      previousOperator: operatorB,
+      successor: operatorA,
+      action: 'accept',
+      actor: operatorA,
+      decidedAt: '2026-10-01T09:00:00Z',
+    };
+    let withdrawn = false;
+    const decide = vi.fn(async () => {
+      withdrawn = true;
+    });
+    const propose = vi.fn(() => Promise.resolve());
+    const user = renderWithAuth(
+      stubAuth(authenticated('dvv')),
+      stubClient({
+        me: () => Promise.resolve({ ...DAVID, displayName: 'Venue authority', role: 'DVV', partyId: 'dvv::1220' }),
+        governance: {
+          status: () =>
+            Promise.resolve({
+              activeOperator: operatorA,
+              candidates: [
+                { partyId: operatorA, displayName: 'Operator A' },
+                { partyId: operatorB, displayName: 'Operator B' },
+              ],
+              traders: [],
+              pools: [
+                rejected,
+                withdrawn
+                  ? pool('00pool0002', 'USDC / EURC', null, {
+                      ...offer,
+                      action: 'withdraw',
+                      actor: 'dvv::1220',
+                      decidedAt: '2026-10-05T11:00:00Z',
+                    })
+                  : pool('00pool0002', 'USDC / EURC', offer, earlier),
+              ],
+            }),
+          decide,
+          propose,
+        },
+      }),
+    );
+    await waitFor(() => expect(buttonsOf('Governance')).toEqual(['Operator succession', 'Active successions']));
+    expect(screen.queryByRole('navigation', { name: 'Sections' })).not.toBeInTheDocument();
+
+    // A rejected pool leaves the others as they are, and a waiting pool keeps its previous result.
+    await user.click(screen.getByRole('button', { name: 'Active successions' }));
+    const rejectedRow = within(await screen.findByRole('row', { name: /BTC \/ USDC/ }));
+    expect(rejectedRow.getByText('Rejected')).toBeInTheDocument();
+    expect(rejectedRow.queryByText('Pending')).not.toBeInTheDocument();
+    const waitingRow = within(screen.getByRole('row', { name: /USDC \/ EURC/ }));
+    expect(waitingRow.getByText('Pending')).toBeInTheDocument();
+    expect(waitingRow.getByText('Accepted')).toBeInTheDocument();
+    expect(waitingRow.queryByText('Rejected')).not.toBeInTheDocument();
+
+    // The filter reads each pool's state now: a waiting pool is Pending, whatever its previous result.
+    await pick(user, 'Succession status', 'Accepted');
+    expect(await screen.findByText('No pool matches')).toBeInTheDocument();
+    await pick(user, 'Succession status', 'Pending');
+    const pendingRow = within(await screen.findByRole('row', { name: /USDC \/ EURC/ }));
+    expect(pendingRow.getByText('Accepted')).toBeInTheDocument();
+    expect(screen.queryByRole('row', { name: /BTC \/ USDC/ })).not.toBeInTheDocument();
+    await pick(user, 'Succession status', 'Rejected');
+    expect(await screen.findByRole('row', { name: /BTC \/ USDC/ })).toBeInTheDocument();
+    expect(screen.queryByRole('row', { name: /USDC \/ EURC/ })).not.toBeInTheDocument();
+    await pick(user, 'Succession status', 'No succession');
+    await user.click(await screen.findByRole('button', { name: 'Show all pools' }));
+    expect(screen.getByRole('row', { name: /BTC \/ USDC/ })).toBeInTheDocument();
+    expect(screen.getByRole('row', { name: /USDC \/ EURC/ })).toBeInTheDocument();
+
+    // With nothing left to decide, no pool holds a delegation until the DVV proposes again.
+    await user.click(screen.getByRole('button', { name: 'Operator succession' }));
+    await user.click(await screen.findByRole('button', { name: 'Withdraw proposal' }));
+    expect(decide).toHaveBeenCalledWith('withdraw');
+    expect(await screen.findByRole('combobox', { name: 'Successor' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Withdraw proposal' })).not.toBeInTheDocument();
+    await pick(user, 'Successor', 'Operator B');
+    await user.click(screen.getByRole('button', { name: 'Propose for every pool' }));
+    await waitFor(() => expect(propose).toHaveBeenCalledWith('operator-b::1220b'));
   });
 
   it('reports a profile the client cannot load, instead of waiting forever', async () => {

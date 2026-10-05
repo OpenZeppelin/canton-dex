@@ -5,7 +5,7 @@ import { App } from '../App';
 import { DexProvider, type Session } from '../app/runtime';
 import type { DexClient } from '../lib/api/port';
 import type { Onboarding, Profile } from '../lib/api/types';
-import { testClient } from './clients';
+import { operatedBy, testClient } from './clients';
 import { goTo } from './flows';
 
 const TRADER: Profile = { accountId: 'acc-trader-alice', displayName: 'Alice Carter', role: 'TRADER', partyId: null };
@@ -13,7 +13,7 @@ const OPERATOR: Profile = {
   accountId: 'acc-operator',
   displayName: 'Venue Operations',
   role: 'OPERATOR',
-  partyId: null,
+  partyId: 'venue-operator::1220beef',
 };
 
 /** Every call a screen under test reaches rejects unless it is overridden. */
@@ -51,6 +51,7 @@ function brokenClient(
       listPools: fail,
       ...overrides.admin,
     },
+    governance: { status: operatedBy(OPERATOR.partyId!) },
   });
 }
 

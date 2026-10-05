@@ -20,7 +20,6 @@ export interface Model {
   N: Record<string, string>; C: Record<string, string>;
   nodes: Record<string, Entity>; choices: Record<string, Choice>; layers: Record<string, Layer>;
   overview: ViewSummary;
-  baseline: string; sourceRoot: string;
 }
 export const model = rawModel as unknown as Model;
 /** Layers with a drill-down view. Canton stays a model layer and shows as All Layers context. */
@@ -42,11 +41,6 @@ export function routeHash(state: AtlasState): string {
 export function viewSummary(view: string): ViewSummary {
   return view === initialState.view ? model.overview : model.layers[view] ?? model.overview;
 }
-export function sourceUrl(source: string): string {
-  const match = /^(.*?):(\d+)$/.exec(source);
-  return `${model.sourceRoot}${match?.[1] ?? source}${match ? `#L${match[2]}` : ''}`;
-}
-
 // Graph layouts describe the source-reviewed structure through these display types.
 export interface ChoiceDisplay { id: string; label: string; controller: string }
 export interface DiagramNodeData extends Record<string, unknown> {

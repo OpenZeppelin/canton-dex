@@ -2,6 +2,7 @@ export { createDexClient } from './client.js';
 export type { DexClient } from './client.js';
 
 export type { AdminApi, SettlementsApi } from './modules/admin/index.js';
+export type { GovernanceApi } from './modules/governance/index.js';
 export type { LpApi } from './modules/lp/index.js';
 export type { OnboardingApi } from './modules/onboarding/index.js';
 export type { PoolsApi } from './modules/pools/index.js';
@@ -13,6 +14,14 @@ export type { DexClientErrorKind, ProblemDetails } from './errors.js';
 
 export type { DexClientConfig, RequestOptions } from './types/common.js';
 export type { Activity, ActivityQuery, RequestType, TaggedRequest } from './types/activity.js';
+export type {
+  GovernanceDecision,
+  GovernancePool,
+  GovernanceStatus,
+  NamedParty,
+  OperatorDecision,
+  OperatorProposal,
+} from './types/governance.js';
 export type {
   CreatePoolProposal,
   InstrumentId,

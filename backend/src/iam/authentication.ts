@@ -50,9 +50,10 @@ export interface AuthenticationOptions {
   readonly issuer: string;
   readonly keys: JWTVerifyGetKey;
   readonly authenticate: (issuer: string, subject: string, name: string | undefined) => Promise<Account>;
+  readonly isCurrentOperator: (request: FastifyRequest, account: Account) => Promise<boolean>;
 }
 
-type Access = 'permitAll' | 'authenticated' | Role | 'denyAll';
+type Access = 'permitAll' | 'authenticated' | 'governance' | Role | 'denyAll';
 
 /** The path that routing matches: decoded, except for reserved characters such as `%2F`. */
 function requestPath(url: string): string {
@@ -70,6 +71,7 @@ function accessRule(path: string): Access {
   const under = (prefix: string) => path === prefix || path.startsWith(`${prefix}/`);
   if (under('/actuator/health')) return 'permitAll';
   if (path === '/v1/me' || path === '/v1/pools' || /^\/v1\/pools\/[^/]*$/.test(path)) return 'authenticated';
+  if (under('/v1/governance')) return 'governance';
   if (under('/v1/admin')) return 'OPERATOR';
   if (under('/v1/onboardings')) return 'TRADER';
   if (['/v1/swaps', '/v1/lp', '/v1/dev/faucet'].some(under) || path === '/v1/activity' || path === '/v1/balances') {
@@ -135,7 +137,12 @@ export function registerAuthentication(app: FastifyInstance, options: Authentica
     const access = accessRule(requestPath(request.url));
     if (access === 'permitAll') return undefined;
     if (!request.caller) return sendProblem(reply, { status: 401, detail: TOKEN_REQUIRED });
-    if (access === 'authenticated' || access === request.caller.account.role) return undefined;
+    const account = request.caller.account;
+    if (access === 'authenticated') return undefined;
+    if (access === 'governance' && (account.role === 'DVV' || account.role === 'OPERATOR')) return undefined;
+    if (access === account.role) {
+      if (access !== 'OPERATOR' || (await options.isCurrentOperator(request, account))) return undefined;
+    }
     return sendProblem(reply, { status: 403, detail: FORBIDDEN });
   });
   app.setNotFoundHandler(deny);

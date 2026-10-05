@@ -9,12 +9,14 @@ Roles define what a user can do in the app. These backend roles are assigned to 
   can swap assets and provide liquidity using its own wallet.
 - **`venue_operator`**: an authorized member of the venue's operating organization
   who can administer pools within assigned permissions.
+- **`DVV`**: the venue authority account that proposes or withdraws operator changes.
 
 ### Canton Parties
 
 - **`dvv`**: the decentralized Canton party, independent of `venueOperator`, that governs the pools, owns their reserves, and administers their LP tokens.
 - **`venueOperator`**: the venue operator that proposes pools, grants trader
   access, settles requests, and returns rejected funds with permission from `dvv`.
+  Each pool's `PoolConfig` names its current operator; `dvv` can replace it.
 - **`trader`**: the user's party that owns the tokens used to trade and
   authorizes swap requests.
 
@@ -24,6 +26,7 @@ Roles define what a user can do in the app. These backend roles are assigned to 
 |---|---|
 | `venue_user` | `trader` |
 | `venue_operator` | `venueOperator` |
+| `DVV` | `dvv` |
 
 Example:
 
@@ -92,8 +95,8 @@ Example:
   - **Backend:** Detects `dvv` decisions on the ledger and records confirmed
     pools.
   - **DAML:** Consumes the proposal and creates Pool, PoolConfig, and PoolState
-    atomically through the matching factory, with `dvv` as sole signatory and
-    the operator as observer. `dvv` can also create directly through its factory.
+    atomically through the matching factory, with `dvv` as sole signatory.
+    PoolConfig names the operator, who observes it. `dvv` can also create directly through its factory.
 
   Pool funding and settlement authorization are separate from creation.
 
@@ -164,8 +167,8 @@ Example:
   - **Backend:** Selects an eligible queue in turn, preserves its arrival order for batches,
     and submits one settlement per pool at a time. A blocked family does not
     stop the others. Automatic mode, batch size and policy version are independent per queue.
-  - **DAML:** Only the operator settles swaps and liquidity. The pool checks an active
-    `dvv` delegation and current access and KYC, then atomically updates reserves
+  - **DAML:** Only the operator settles swaps and liquidity. The pool checks the operator
+    in `PoolConfig`, its active `dvv` delegation and current access and KYC, then atomically updates reserves
     and LP supply while enforcing signed limits and deadlines.
 
 - **Review a batch before dispatch.** Can inspect projected reserves, payouts and signed limits,
@@ -174,9 +177,10 @@ Example:
   Deferral preserves locked funds and deadlines. **(Required role: `venue_operator`)**
 
 - **Receive funds back after rejection.** Can see funds returned automatically
-  when a swap fails its minimum output during dispatch, or a swap, deposit or
-  withdrawal fails the current KYC or pool access check. No new wallet signature
-  or wait for expiry is needed, including after access is revoked.
+  when a swap fails its minimum output during dispatch, a swap, deposit or
+  withdrawal fails the current KYC or pool access check, or the pool operator
+  changes before settlement. No new wallet signature or wait for expiry is needed,
+  including after access is revoked.
   **(Required role: `venue_user`)**
 
   - **Frontend:** Shows **Releasing funds**, then **Cancelled, funds returned**
@@ -184,9 +188,10 @@ Example:
   - **Client:** Fetches the request's cancellation status and reason.
   - **Backend:** Stores the cancellation before releasing the rejected batch,
     returns funds independently of automatic settlement settings, and confirms
-    completion from ledger evidence. An uncertain settlement must reconcile first.
+    completion from native withdrawals and cancellations covering every allocation.
+    An uncertain settlement must reconcile first.
   - **DAML:** `VenueDelegation_CancelRequest` uses `dvv`'s operator delegation to
-    cancel all of the request's allocations atomically, returning reserved funds
+    cancel the request's remaining allocations atomically, returning reserved funds
     and releasing receipt permissions without changing reserves or LP supply.
 
   Other failures, including liquidity output and ratio limits, do not trigger
@@ -284,3 +289,33 @@ Example:
   - **Client:** Fetches permissions and submits change requests.
   - **Backend:** Coordinates changes with `dvv` authorization.
   - **DAML:** Requires `dvv` authorization to grant or revoke settlement permissions.
+
+- **Replace the venue operator.** `dvv` can propose a successor operator for all pools,
+  and the successor can accept. The pool, its reserves and LP supply stay in place.
+  **(Required parties: `dvv` and the successor `venueOperator`, with separate accounts)**
+
+  - **Frontend:** The demo governance workspace separates **Operator succession** controls
+    from **Active successions** tracking. DVV proposes or withdraws; the successor accepts
+    or rejects. A table shows each pool's proposal, latest result, actor, confirmation time,
+    delegation, pause and pending request release. A new proposal preserves the previous
+    result. Filters use the current succession state; an open proposal is **Pending**.
+    Each pool stays **Paused** until the new operator resumes it.
+    Requests of the previous operator show **Cancelled, funds returned**.
+  - **Client:** Reads governance status and submits proposals, decisions and access approvals.
+    Cancelled requests carry `errorCode` `OPERATOR_CHANGED`.
+    Resume returns `OPERATOR_CHANGE_PENDING` until the change is complete.
+  - **Backend:** Checks the account's role and bound party. Pauses all pools before proposing
+    the change, checks existing proposals, and submits each venue-wide proposal or decision
+    in one transaction. Retires the previous operator's factories with its delegations,
+    and consumes the current configurations to prevent competing proposals. The CLI uses
+    the same venue-wide flow. DVV can withdraw all proposals without restoring old grants.
+    After acceptance, prepares the successor's faucet and factory and switches its active
+    identity without restarting. Confirms committed effects and cancels remaining requests.
+    Reads confirmed decisions from ledger history, independently of active proposals,
+    delegations and pause state, so the result survives reloads and restarts.
+    The active operator explicitly approves each trader's new KYC attestation and pool access;
+    onboardings do not reset. The previous account loses administrative access.
+  - **DAML:** `VenueDelegation_ProposeSuccessor` consumes the current grant, so the previous
+    operator cannot settle or cancel. `VenueDelegationProposal_Accept` replaces the operator
+    in `PoolConfig` and creates the successor's grant in one transaction. Access from the
+    previous operator stops working after acceptance.

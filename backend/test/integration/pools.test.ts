@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { sql } from 'kysely';
 import { afterEach, describe, expect, it } from 'vitest';
-import { fixtureClientSecret } from '../../src/bootstrap/keycloak.js';
+import { fixtureClientSecret } from '../../src/platform/config.js';
 import { ServiceCredentials } from '../../src/canton/credentials.js';
 import { created, createdEvents, exercise, Ledger, type DisclosedContract } from '../../src/canton/ledger.js';
-import { Pool, PoolFactory, PoolProposal } from '../../src/canton/packages.js';
+import { Pool, PoolFactory, PoolProposal, VenueDelegation } from '../../src/canton/packages.js';
 import { CantonPoolLedger } from '../../src/canton/pool-ledger.js';
 import { CantonTokenRegistry } from '../../src/canton/token-registry.js';
 import type { Account } from '../../src/iam/accounts.js';
@@ -125,6 +125,7 @@ describe.runIf(scenario('pools'))('pool creation', () => {
       [exercise(PoolProposal, proposalCid, 'PoolProposal_Accept', { initialRatio: '2' })],
       [...disclosures.values()],
     );
+    return dvv;
   }
 
   it('accepts a real proposal with recovery and authority separation', () =>
@@ -156,7 +157,7 @@ describe.runIf(scenario('pools'))('pool creation', () => {
         test.fixtures.db,
       );
       expect(text(await status(test, token, id, 'PENDING'), 'proposalCid')).toBe(cid);
-      await acceptWithoutDelegation(test, cid, data);
+      const authority = await acceptWithoutDelegation(test, cid, data);
       const result = await status(test, token, id, 'CREATED');
       const poolId = text(result, 'poolId');
       expect(await health(test, token, poolId)).toBe('DELEGATION_MISSING');
@@ -175,8 +176,10 @@ describe.runIf(scenario('pools'))('pool creation', () => {
       expect(
         (await operator.activeContracts(operatorParty, PoolProposal)).map((event) => event.contractId),
       ).not.toContain(cid);
-      expect((await operator.activeContracts(operatorParty, Pool)).map((event) => event.contractId)).toContain(poolId);
-      const tx = (await operator.transactions(0n, operatorParty)).find(
+      expect((await operator.activeContracts(text(options, 'dvv'), Pool)).map((event) => event.contractId)).toContain(
+        poolId,
+      );
+      const tx = (await operator.transactions(0n, operatorParty, [text(options, 'dvv')])).find(
         (candidate) => candidate.updateId === text(result, 'updateId'),
       );
       if (!tx) throw new Error('The acceptance transaction is not in the operator history');
@@ -194,8 +197,22 @@ describe.runIf(scenario('pools'))('pool creation', () => {
       await test.request('POST', ROOT, token, data, 409);
       await test.request('POST', `${ROOT}/${id}/withdraw`, token, {}, 409);
       expect(JSON.stringify(await test.request('GET', '/v1/pools', token, undefined, 200))).toContain(poolId);
+      const grant = (await authority.activeContracts(text(options, 'dvv'), VenueDelegation)).find(
+        (event) => at(event.createArgument, 'poolCid') === poolId,
+      );
+      if (!grant) throw new Error('The approved pool has no settlement delegation');
+      await authority.submit(
+        randomUUID(),
+        text(options, 'dvv'),
+        [],
+        [exercise(VenueDelegation, grant.contractId, 'VenueDelegation_Revoke', {})],
+      );
+      const revokedAt = await authority.ledgerEnd();
+      await expect(decidePool('accept', id, '2')).rejects.toThrow('settlement authority was revoked');
+      expect(await authority.ledgerEnd()).toBe(revokedAt);
+      expect(await health(test, token, poolId)).toBe('DELEGATION_MISSING');
       console.log(
-        'PASS pool acceptance: API/Postgres/Canton CIDs match; exact three creates; operator forbidden; uncertainty reconciled; missing delegation repaired; replay creates nothing.',
+        'PASS pool acceptance: API/Postgres/Canton CIDs match; exact three creates; operator forbidden; uncertainty reconciled; missing delegation repaired; replay creates nothing; revoked delegation stays revoked.',
       );
     }));
 

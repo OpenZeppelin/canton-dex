@@ -287,7 +287,7 @@ export class TokenStore implements TokenProgress {
     await this.resetGrant(accountId, commandId, true);
   }
 
-  private async resetGrant(accountId: string, commandId: string, neverSubmitted: boolean): Promise<void> {
+  private async resetGrant(accountId: string, commandId: string, excluded: boolean): Promise<void> {
     await this.db
       .updateTable('dev_faucet_claims')
       .set({
@@ -298,7 +298,7 @@ export class TokenStore implements TokenProgress {
       })
       .where('account_id', '=', accountId)
       .where('grant_command_id', '=', commandId)
-      .where('grant_status', 'in', neverSubmitted ? IN_FLIGHT : ['SUBMITTING'])
+      .where('grant_status', 'in', excluded ? IN_FLIGHT : ['SUBMITTING'])
       .execute();
   }
 

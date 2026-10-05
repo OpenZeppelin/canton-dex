@@ -157,5 +157,12 @@ export function venueClient(api: DexClient): DexClient {
           translate(api.admin.settlements.monitoring(poolId, options)),
       },
     },
+    governance: {
+      status: (options) => translate(api.governance.status(options)),
+      propose: (successor, options) => translate(api.governance.propose(successor, options)),
+      decide: (action, options) => translate(api.governance.decide(action, options)),
+      approveAccess: (poolId, trader, options) =>
+        translate(api.governance.approveAccess(poolId, trader, options)),
+    },
   };
 }

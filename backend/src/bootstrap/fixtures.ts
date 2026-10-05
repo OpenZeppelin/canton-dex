@@ -4,7 +4,7 @@ import { ServiceCredentials } from '../canton/credentials.js';
 import type { LedgerHttp } from '../canton/http.js';
 import { Ledger } from '../canton/ledger.js';
 import type { Role } from '../iam/accounts.js';
-import type { ServiceIdentity } from '../platform/config.js';
+import type { Config, ServiceIdentity } from '../platform/config.js';
 import type { Db } from '../platform/database.js';
 import { completeTogether } from '../platform/parallel.js';
 import type { KeycloakFixtures } from './keycloak.js';
@@ -37,41 +37,71 @@ export class DevelopmentFixtures {
     private readonly tokenUrl: URL,
   ) {}
 
-  /** Independent development identities; the operator also reads the DVV's contracts. */
-  async actors(operatorIdentity: ServiceIdentity): Promise<{
+  /** Each operator reads DVV contracts; the issuer reads its own token history. */
+  async actors(
+    operatorIdentity: ServiceIdentity,
+    secrets: Pick<Config, 'dvvClientSecret' | 'successorClientSecret' | 'tokenIssuerClientSecret'>,
+  ): Promise<{
     readonly dvv: Actor;
     readonly issuer: Actor;
     readonly operator: Actor;
+    readonly successor: Actor;
   }> {
-    const dvvTask = this.actor('dvv');
-    const issuerTask = this.actor('test-token-issuer-cip112');
+    const dvvTask = this.keycloak
+      .ledgerIdentity('dvv', secrets.dvvClientSecret)
+      .then((identity) => this.actor('dvv', identity));
+    const issuerTask = this.keycloak
+      .ledgerIdentity('test-token-issuer-cip112', secrets.tokenIssuerClientSecret)
+      .then((identity) => this.actor('test-token-issuer-cip112', identity));
     const operatorTask = dvvTask.then((dvv) => this.actor('operator', operatorIdentity, [dvv.party]));
-    const [dvv, issuer, operator] = await completeTogether([dvvTask, issuerTask, operatorTask]);
-    return { dvv, issuer, operator };
+    const successorTask = completeTogether([
+      dvvTask,
+      this.keycloak.ledgerIdentity('successor', secrets.successorClientSecret),
+    ]).then(([dvv, identity]) => this.actor('successor', identity, [dvv.party]));
+    const [dvv, issuer, operator, successor] = await completeTogether([
+      dvvTask,
+      issuerTask,
+      operatorTask,
+      successorTask,
+    ]);
+    return { dvv, issuer, operator, successor };
   }
 
-  /** A local party `dex-<name>` whose user acts only as that party, with optional read rights. */
+  /** Initializes a fixture identity, preserving a provisioned user's primary party. */
   async actor(name: string, identity?: ServiceIdentity, readers: readonly string[] = []): Promise<Actor> {
-    const [resolved, party] = await completeTogether([
+    const [resolved, initialParty] = await completeTogether([
       identity === undefined ? this.keycloak.ledgerIdentity(name) : Promise.resolve(identity),
       this.admin.ensureParty(`dex-${name}`),
     ]);
-    await this.admin.ensureUser(resolved.userId, party, readers);
+    const party = await this.admin.ensureUser(resolved.userId, initialParty, readers);
     await this.db
       .insertInto('fixture_parties')
       .values({ name, party_id: party, ledger_user_id: resolved.userId, ledger_client_id: resolved.clientId })
-      .onConflict((conflict) => conflict.column('name').doNothing())
+      .onConflict((conflict) =>
+        conflict.column('name').doUpdateSet({
+          party_id: party,
+          ledger_user_id: resolved.userId,
+          ledger_client_id: resolved.clientId,
+        }),
+      )
       .execute();
     return { name, party, ledger: Ledger.service(this.http, new ServiceCredentials(this.tokenUrl, resolved)) };
   }
 
   /** A fixture account whose role the database owns from the start. */
-  async account(name: string, issuer: string, subject: string, role: Role): Promise<void> {
-    await this.db
+  async account(name: string, issuer: string, subject: string, role: Role, party: string): Promise<void> {
+    const row = await this.db
       .insertInto('accounts')
-      .values({ id: randomUUID(), issuer, subject, display_name: name, role })
-      .onConflict((conflict) => conflict.columns(['issuer', 'subject']).doNothing())
-      .execute();
+      .values({ id: randomUUID(), issuer, subject, display_name: name, role, party_id: party })
+      .onConflict((conflict) =>
+        conflict
+          .columns(['issuer', 'subject'])
+          .doUpdateSet({ role, party_id: party })
+          .where((eb) => eb.or([eb('accounts.party_id', 'is', null), eb('accounts.party_id', '=', party)])),
+      )
+      .returning('id')
+      .executeTakeFirst();
+    if (!row) throw new Error('Fixture account already belongs to another party');
   }
 
   async venueConfiguration(synchronizerId: string, participantId: string): Promise<void> {

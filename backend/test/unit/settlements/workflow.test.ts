@@ -150,6 +150,7 @@ function fillOf(queued: QueueRequest): Fill {
 
 class Ledger implements SettlementLedger {
   snapshotValue = SNAPSHOT;
+  operatorChangeReady = vi.fn<SettlementLedger['operatorChangeReady']>().mockResolvedValue(false);
   snapshotFailure: Error | undefined;
   blockedId: RequestRef | undefined;
   preflights = 0;
@@ -204,6 +205,8 @@ const RECOVERABLE: ReadonlySet<SettlementStatus> = new Set(['SUBMITTING', 'UNRES
 /** An in-memory double of the settlement store and its state transitions. */
 class Progress implements SettlementProgress {
   paused = false;
+  operatorChanges = vi.fn<SettlementProgress['operatorChanges']>().mockResolvedValue([]);
+  cancelForOperatorChange = vi.fn<SettlementProgress['cancelForOperatorChange']>().mockResolvedValue(undefined);
   queued: QueueRequest[] = [];
   claimed: readonly QueueRequest[] = [];
   batch: Settlement | undefined;
@@ -541,6 +544,7 @@ describe('settlement workflow', () => {
     const original = await run(workflow);
     expect(original.status).toBe('UNRESOLVED');
 
+    store.operatorChanges.mockResolvedValue([{ poolId: 'pool', previousOperator: 'old-operator' }]);
     ledger.recoveryFailure = new SettlementExcluded('INPUT_CONSUMED', 'Original batch can no longer commit');
     await restarted().reconcile();
     expect(store.required().settlementId).toBe(original.settlementId);
@@ -549,6 +553,15 @@ describe('settlement workflow', () => {
     expect(await store.pending()).toEqual([]);
     expect(ledger.submissions).toBe(1);
     expect(ledger.recoveries).toBe(1);
+    expect(ledger.operatorChangeReady).toHaveBeenCalledWith('pool', 'old-operator');
+    expect(store.cancelForOperatorChange).not.toHaveBeenCalled();
+
+    ledger.operatorChangeReady.mockResolvedValue(true);
+    await restarted().reconcile();
+    await restarted().reconcile();
+    expect(store.cancelForOperatorChange).toHaveBeenCalledTimes(2);
+    expect(store.cancelForOperatorChange).toHaveBeenCalledWith('pool', 'old-operator', NOW);
+    store.operatorChanges.mockResolvedValue([]);
 
     ledger.failure = undefined;
     ledger.recoveryFailure = undefined;

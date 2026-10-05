@@ -48,7 +48,7 @@ prepareRedemption f trader requestId lpAmount = do
   -- Reserve LP tokens for a withdrawal with signed minimum payouts.
   submit (actAs trader <> discloseMany disclosures) $
     exerciseCmd accessCid PoolAccess_RequestLiquidityWithdrawal with
-      terms; requestedAt; lpHoldingCids
+      configCid = f.pool.configCid; terms; requestedAt; lpHoldingCids
       baseAllocationArgs = emptyArgs; quoteAllocationArgs = emptyArgs; lpAllocationArgs = emptyArgs
 
 redeem : FundedFixture -> ContractId PoolState -> WithdrawalRequest Pool -> Script LiquidityFixtureResult
@@ -243,7 +243,7 @@ settlementChecksSignedTermsAndAuthorization = script do
   submit f.parties.dvv $ exerciseCmd revokedGrant VenueDelegation_Revoke
   let item = DepositBatchRequest with request; tokenArgs = liquidityArgs
       args = Pool_AddLiquidity with
-        delegationCid = toInterfaceContractId @PoolDelegation f.delegationCid
+        venueOperator = f.parties.venueOperator; delegationCid = toInterfaceContractId @PoolDelegation f.delegationCid
         accessCids = [coerceContractId accessCid]
         configCid = f.pool.configCid; stateCid = f.pool.stateCid; requests = [item]
       operatorOptions = actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures
@@ -273,7 +273,7 @@ settlementChecksSignedTermsAndAuthorization = script do
   redemption <- prepareRedemption f alice "signed-withdrawal" 10.0
   withdrawalDisclosures <- settlementDisclosures f result.stateCid
   let withdrawalArgs = Pool_WithdrawLiquidity with
-        delegationCid = toInterfaceContractId @PoolDelegation f.delegationCid
+        venueOperator = f.parties.venueOperator; delegationCid = toInterfaceContractId @PoolDelegation f.delegationCid
         accessCids = [coerceContractId accessCid]
         configCid = f.pool.configCid; stateCid = result.stateCid
         requests = [WithdrawalBatchRequest with request = redemption; tokenArgs = liquidityArgs]
@@ -361,7 +361,7 @@ expiredLiquidityRecoveryRequiresAccess = script do
   (accessCid, request) <- prepareDeposit f trader "expires" InitializeOnly 10.0 10.0
   disclosures <- rulesDisclosures f
   let allCids = [request.baseAllocation, request.quoteAllocation, request.lpAllocation]
-      recover = PoolAccess_RecoverAllocations with withdrawals = map withdrawal allCids
+      recover = PoolAccess_RecoverAllocations with configCid = f.pool.configCid; withdrawals = map withdrawal allCids
       traderOptions = actAs trader <> discloseMany disclosures
   submitMustFail traderOptions $ exerciseCmd accessCid recover
   -- Revoke access and delegation; expiry alone must not restore DEX recovery.
@@ -437,18 +437,18 @@ withdrawalRequiresAccessAtRequestAndSettlement = script do
     requestedAt <- getTime
     disclosures <- settlementDisclosures f seeded.stateCid
     let requestArgs = PoolAccess_RequestLiquidityWithdrawal with
-          terms = request.terms with requestId = "another-redemption"
+          configCid = f.pool.configCid; terms = request.terms with requestId = "another-redemption"
           requestedAt
           lpHoldingCids = [toInterfaceContractId @H.Holding cid | (cid, holding) <- holdings,
             holding.holding.instrumentId == pool.lpToken.instrument, isNone holding.holding.lock]
           baseAllocationArgs = emptyArgs; quoteAllocationArgs = emptyArgs; lpAllocationArgs = emptyArgs
         settleArgs = Pool_WithdrawLiquidity with
-          delegationCid = toInterfaceContractId @PoolDelegation f.delegationCid
+          venueOperator = f.parties.venueOperator; delegationCid = toInterfaceContractId @PoolDelegation f.delegationCid
           accessCids = [coerceContractId accessCid]
           configCid = f.pool.configCid; stateCid = seeded.stateCid
           requests = [WithdrawalBatchRequest with request; tokenArgs = liquidityArgs]
         depositArgs = Pool_AddLiquidity with
-          delegationCid = toInterfaceContractId @PoolDelegation f.delegationCid
+          venueOperator = f.parties.venueOperator; delegationCid = toInterfaceContractId @PoolDelegation f.delegationCid
           accessCids = [coerceContractId depositAccessCid]
           configCid = f.pool.configCid; stateCid = seeded.stateCid
           requests = [DepositBatchRequest with request = pendingDeposit; tokenArgs = liquidityArgs]
@@ -467,6 +467,6 @@ withdrawalRequiresAccessAtRequestAndSettlement = script do
     -- Expiry must not allow DEX recovery after approval is revoked.
     setTime (addRelTime request.terms.settlementDeadline (seconds 1))
     submitMustFail traderOptions $ exerciseCmd accessCid PoolAccess_RecoverAllocations with
-      withdrawals = map withdrawal [request.baseAllocation, request.quoteAllocation, request.lpAllocation]
+      configCid = f.pool.configCid; withdrawals = map withdrawal [request.baseAllocation, request.quoteAllocation, request.lpAllocation]
     Some _ <- queryInterfaceContractId @A.Allocation trader request.lpAllocation
     pure ()

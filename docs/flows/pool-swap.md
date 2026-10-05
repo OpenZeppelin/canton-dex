@@ -1,6 +1,6 @@
 # Pool Swap
 
-An approved `trader` requests a swap through the `PoolAccess` granted during [onboarding](onboarding.md); `venueOperator` later settles it with an active `VenueDelegation` signed by `dvv`.
+An approved `trader` requests a swap through the `PoolAccess` granted during [onboarding](onboarding.md); the pool's current `venueOperator` later settles it with an active `VenueDelegation` signed by `dvv`.
 
 ## `template VenueDelegation`
 
@@ -12,22 +12,26 @@ Lets the operator settle swaps and return rejected funds with the pool authority
 | Choice | Controller | Action |
 | --- | --- | --- |
 | **`VenueDelegation_SettleBatch`** (nonconsuming) | `venueOperator`. | Calls `Pool_Swap` with this delegation and each trader's access evidence. |
-| **`VenueDelegation_CancelRequest`** (nonconsuming) | `venueOperator`. | Uses `dvv`'s existing authorization to cancel both request allocations atomically through `Allocation_Cancel`, without requiring current access, KYC or another trader signature. |
+| **`VenueDelegation_CancelRequest`** (nonconsuming) | `venueOperator`. | Uses `dvv`'s existing authorization to cancel the request's remaining allocations atomically through `Allocation_Cancel`, without requiring current access, KYC or another trader signature. |
+| **`VenueDelegation_ProposeSuccessor`** | `dvv`. | Consumes this grant and creates a [`VenueDelegationProposal`](#operator-succession) for a successor. |
+| **`VenueDelegation_Revoke`** | `dvv`. | Consumes this grant without changing the pool or its allocations. |
 
 ## `template Pool`
 
 Settles the batch against the current `PoolConfig` and `PoolState`.
 
 - **Signatory:** `dvv`.
-- **Observer:** `venueOperator`.
+- **Observers:** none.
 
 | Choice | Controller | Action |
 | --- | --- | --- |
-| **`Pool_Swap`** (nonconsuming) | `venueOperator`. | Verifies the active delegation and each trader's access and KYC, then prices each swap in order, checks `minOut` and the deadline, allocates the pool's legs, and settles both tokens through CIP-0112. |
+| **`Pool_Swap`** (nonconsuming) | `venueOperator` argument. | Verifies the operator in `PoolConfig`, the active delegation and each trader's access and KYC, then prices each swap in order, checks `minOut` and the deadline, allocates the pool's legs, and settles both tokens through CIP-0112. |
 
-The pool requires a delegation signed by its `dvv`, matching this pool and operator. Direct operator calls must supply the same delegation and access evidence; `dvv` alone cannot exercise the choice. The pool's signatory authorization covers the native token effects.
+The pool requires that `PoolConfig` names the operator and that a delegation signed by its `dvv` grants that operator this pool. Direct operator calls must supply the same delegation and access evidence; `dvv` alone cannot exercise the choice. The pool's signatory authorization covers the native token effects.
 
-After `settlementDeadline`, the trader can exercise **`PoolAccess_RecoverAllocations`** on `PoolAccess` to recover unsettled allocations through `Allocation_Withdraw`. This requires current access and KYC.
+After `settlementDeadline`, the trader can exercise **`PoolAccess_RecoverAllocations`** on `PoolAccess` to recover unsettled allocations through `Allocation_Withdraw`. This requires current access and KYC from the operator that `PoolConfig` names.
+
+`PoolAccess_RequestSwap` derives tokens, reserve accounts and settlement executors from the pool authenticated through `PoolConfig` and the trader's access. The caller supplies signed terms, not a route.
 
 `minOut` is signed in the input allocation metadata. The input reserves the swap amount; the output authorizes receipt. Both start without transfer legs, which settlement supplies in full after checking the minimum.
 
@@ -37,11 +41,11 @@ The transfers, one `SwapReceipt` per swap, and one replacement `PoolState` for t
 
 Before the deadline, the backend schedules early cancellation for an identified request whose access/KYC screening fails or whose signed `minOut` cannot be met. It records a durable cancellation intent and marks the request `CANCELLING` before submitting `VenueDelegation_CancelRequest` as `venueOperator`. An unresolved settlement submission must be recovered first; it is not treated as a rejection.
 
-The choice requires two distinct allocations for the same pool, settlement and authorizer. It calls `Allocation_Cancel` with `dvv` as actor and requires both cancellations to complete in one transaction. This returns the input to its original owner and closes the receipt authorization; it does not change reserves or `PoolState`, or create a `SwapReceipt`.
+The choice accepts a nonempty list of at most three distinct allocation IDs, covering the request's remaining allocations. They must share this pool, settlement and authorizer, with `dvv` as sole executor. It calls `Allocation_Cancel` with `dvv` as actor and requires every submitted cancellation to complete in one transaction. For a swap, this returns any remaining input to its original owner and closes any remaining receipt authorization; it does not change reserves or `PoolState`, or create a `SwapReceipt`.
 
-Native cancellation metadata carries only `SCREENING_FAILED` or `SLIPPAGE_EXCEEDED`.
+Native cancellation metadata carries only `SCREENING_FAILED`, `SLIPPAGE_EXCEEDED` or, after an [operator change](#operator-succession), `OPERATOR_CHANGED`.
 
-The backend marks the request `CANCELLED` only after confirming both native cancellations. If the response is lost, it recovers or replays the same stored command ID. If command preparation fails or the first cancellation submission is definitively rejected, it clears the intent and returns the request to `BLOCKED`, or `EXPIRED` after its deadline. A replay rejection alone does not prove that the original submission failed. Other rejections do not automatically trigger early cancellation; the trader's expired-allocation recovery remains a separate path.
+The backend marks the request `CANCELLED` only after ledger evidence confirms release of both allocations. It combines prior native withdrawals with matching cancellations and submits only allocations without confirmed release. Absence from the active contract set is not release evidence. If the response is lost, it recovers or replays the same stored command ID. If command preparation fails or the first cancellation submission is definitively rejected, it clears the intent and returns the request to `BLOCKED`, or `EXPIRED` after its deadline. A replay rejection alone does not prove that the original submission failed. Other rejections do not automatically trigger early cancellation; the trader's expired-allocation recovery remains a separate path.
 
 ## `template SwapReceipt`
 
@@ -49,5 +53,32 @@ Records the settled terms, actual output, allocations, and batch reference.
 
 - **Signatory:** `dvv`.
 - **Observers:** `venueOperator` and `trader`.
+
+## Operator succession
+
+`dvv` can replace the operator through a proposal for each pool. The pool, its reserves and LP supply stay in place. The handover applies to swap and liquidity requests alike.
+
+### `template VenueDelegationProposal`
+
+Offers the operation of one pool to a successor.
+
+- **Signatory:** `dvv`.
+- **Observer:** `successor`.
+
+| Choice | Controller | Action |
+| --- | --- | --- |
+| **`VenueDelegationProposal_Accept`** | `successor`. | Requires that the current `PoolConfig` names `previousOperator`. Replaces it with the successor, preserving the fee and initial ratio, and creates the successor's `VenueDelegation` in the same transaction. |
+| **`VenueDelegationProposal_Reject`** | `successor`. | Consumes the proposal. |
+| **`VenueDelegationProposal_Withdraw`** | `dvv`. | Consumes the proposal. |
+
+`VenueDelegation_ProposeSuccessor` consumes the current grant when it creates the proposal, so the previous operator cannot settle or cancel. If the grant is already revoked, `dvv` creates the proposal directly. Rejection or withdrawal does not restore the grant.
+
+Until acceptance, `PoolConfig` names the previous operator, so its `PoolAccess` remains valid, including for recovery. After acceptance, only `PoolAccess` and `KycAttestation` from the successor are valid. The successor approves each trader again.
+
+The backend pauses every pool before proposing. After acceptance, it confirms settlements and native allocation releases that already committed. It then cancels the remaining allocations of each unresolved request with `VenueDelegation_CancelRequest` on the successor's grant and `OPERATOR_CHANGED`. The successor does not settle requests of the previous operator. A request becomes `CANCELLED` only after the ledger confirms the release of all its allocations. The pool can resume only after no request of the previous operator remains.
+
+The backend acts as one operator for all pools. Both UI and CLI propose and decide for every pool atomically. Before creating a new proposal, the backend checks for an active proposal and replaces the current `PoolConfig` with identical values in the same transaction, so competing proposals cannot both commit. DVV can withdraw all active proposals, including earlier duplicates.
+
+Proposing also retires the previous operator's pool factories in that transaction, preventing old pool-creation proposals from being accepted. Startup does not recreate those factories while the handover is pending. After acceptance, the backend prepares the successor's development faucet and pool factory and switches its active identity without a restart. Requests already in flight keep their original identity; later pools use the successor's factory.
 
 Diagram source: [pool-swap.puml](pool-swap.puml). The DEX app renders it under Dev -> Docs -> Daml flows.

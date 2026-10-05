@@ -5,6 +5,11 @@ function unused(name: string) {
   return () => Promise.reject(new Error(`${name} is not part of this test`));
 }
 
+/** The venue acting as `partyId` on every pool, which is what gives an operator its sections. */
+export function operatedBy(partyId: string): DexClient['governance']['status'] {
+  return () => Promise.resolve({ activeOperator: partyId, candidates: [], traders: [], pools: [] });
+}
+
 /**
  * A complete client whose every operation is refused, with the few a test needs
  * supplied.
@@ -23,6 +28,7 @@ export function testClient(parts: {
   tokens?: Partial<DexClient['tokens']>;
   admin?: Partial<Omit<DexClient['admin'], 'settlements'>>;
   settlements?: Partial<DexClient['admin']['settlements']>;
+  governance?: Partial<DexClient['governance']>;
 }): DexClient {
   return {
     me: parts.me ?? unused('me'),
@@ -100,6 +106,13 @@ export function testClient(parts: {
         monitoring: unused('admin.settlements.monitoring'),
         ...parts.settlements,
       },
+    },
+    governance: {
+      status: unused('governance.status'),
+      propose: unused('governance.propose'),
+      decide: unused('governance.decide'),
+      approveAccess: unused('governance.approveAccess'),
+      ...parts.governance,
     },
   };
 }

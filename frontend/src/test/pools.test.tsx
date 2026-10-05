@@ -16,14 +16,14 @@ import type {
 } from '../lib/api/types';
 import { DomainError } from '../lib/api/types';
 import { formatZonedDateTime } from '../lib/labels';
-import { testClient } from './clients';
+import { operatedBy, testClient } from './clients';
 import { pick } from './listbox';
 
 const OPERATOR: Profile = {
   accountId: 'acc-operator',
   displayName: 'Venue Operations',
   role: 'OPERATOR',
-  partyId: null,
+  partyId: 'operator-b::1220b',
 };
 
 /** What a proposal asks the dvv for: a pair and a fee, nothing the dvv configures. */
@@ -100,6 +100,7 @@ function renderPools(parts: Parameters<typeof testClient>[0] = {}) {
       poolCreationOptions: () => Promise.resolve(OPTIONS),
       ...parts.admin,
     },
+    governance: { status: operatedBy(OPERATOR.partyId!), ...parts.governance },
   });
   const session: Session = { mode: 'keycloak', current: OPERATOR, loading: false };
   render(
@@ -130,15 +131,97 @@ async function row(name = 'USDC / EURC'): Promise<HTMLElement> {
 }
 
 describe('the venue pools console', () => {
-  it('is where a real operator lands from the sidebar', async () => {
+  it('is where a successor lands once the venue acts as it, after accepting every pool', async () => {
+    const previous = 'operator-a::1220a';
+    let active = previous;
+    let current = previous;
+    const decide = vi.fn(async () => {
+      current = OPERATOR.partyId!;
+    });
+    const offer = { proposalId: 'op-0001', previousOperator: previous, successor: OPERATOR.partyId! };
+    // An earlier offer to this operator, which it rejected before the venue asked again.
+    const rejected = {
+      ...offer,
+      proposalId: 'op-0000',
+      action: 'reject' as const,
+      actor: OPERATOR.partyId!,
+      decidedAt: '2026-10-04T09:00:00Z',
+    };
+    const accepted = {
+      ...offer,
+      action: 'accept' as const,
+      actor: OPERATOR.partyId!,
+      decidedAt: '2026-10-05T10:00:00Z',
+    };
+    const approveAccess = vi.fn(() => Promise.resolve());
     const user = renderPools({
       admin: {
         listOnboardings: () => Promise.resolve([]),
         listPoolProposals: () => Promise.resolve([proposal()]),
         listPools: () => Promise.resolve([POOL]),
       },
+      governance: {
+        status: () =>
+          Promise.resolve({
+            activeOperator: active,
+            candidates: [
+              { partyId: previous, displayName: 'Operator A' },
+              { partyId: OPERATOR.partyId!, displayName: 'Operator B' },
+            ],
+            traders: [{ partyId: 'alice::1220a', displayName: 'Alice Carter' }],
+            pools: [
+              {
+                poolId: POOL.poolId,
+                name: POOL.name,
+                currentOperator: current,
+                paused: true,
+                operatorChangePending: current !== previous,
+                proposal: current === previous ? offer : null,
+                delegated: current !== previous,
+                lastDecision: current === previous ? rejected : accepted,
+              },
+            ],
+          }),
+        decide,
+        approveAccess,
+      },
     });
+    const governance = () =>
+      within(screen.getByRole('navigation', { name: 'Governance' }))
+        .getAllByRole('button')
+        .map((button) => button.textContent);
+    const successionRow = () => within(screen.getByRole('row', { name: /USDC \/ EURC/ }));
+    const openSuccessions = async () => {
+      await user.click(screen.getByRole('button', { name: 'Active successions' }));
+      return screen.findByRole('heading', { name: 'Active successions', level: 1 });
+    };
 
+    // The offer and its controls are on one page, each pool's state on the other.
+    expect(await screen.findByRole('button', { name: 'Accept' })).toBeInTheDocument();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    await openSuccessions();
+    // A waiting pool keeps how its previous proposal ended.
+    expect(successionRow().getByText('Pending')).toBeInTheDocument();
+    expect(successionRow().getByText('Rejected')).toBeInTheDocument();
+    expect(successionRow().getByText('Not granted')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Accept' })).not.toBeInTheDocument();
+
+    // Until the venue acts as this operator, the change is all it has to follow.
+    await user.click(screen.getByRole('button', { name: 'Operator succession' }));
+    await user.click(await screen.findByRole('button', { name: 'Accept' }));
+    expect(decide).toHaveBeenCalledWith('accept');
+    expect(await screen.findByText('Activation')).toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Sections' })).not.toBeInTheDocument();
+    expect(governance()).toEqual(['Operator succession', 'Active successions']);
+    expect(screen.queryByRole('button', { name: 'Approve access' })).not.toBeInTheDocument();
+    await openSuccessions();
+    expect(successionRow().getByText('Accepted')).toBeInTheDocument();
+    expect(successionRow().getByText('Granted')).toBeInTheDocument();
+    expect(successionRow().getByText('Pending release')).toBeInTheDocument();
+    expect(successionRow().queryByText('Pending')).not.toBeInTheDocument();
+
+    active = OPERATOR.partyId!;
+    await screen.findByRole('button', { name: 'Pools' }, { timeout: 5_000 });
     await openPools(user);
 
     expect(await screen.findByText('In progress')).toBeInTheDocument();
@@ -146,6 +229,15 @@ describe('the venue pools console', () => {
     expect(await screen.findByRole('heading', { name: 'USDC / EURC' })).toBeInTheDocument();
     // No control here acts for the dvv: a script accepts the proposal.
     expect(screen.queryByRole('button', { name: /Accept|Approve/ })).not.toBeInTheDocument();
+
+    // Access from the previous operator does not carry over, so each trader is approved again.
+    await user.click(screen.getByRole('button', { name: 'Operator succession' }));
+    await screen.findByRole('button', { name: 'Approve access' });
+    await pick(user, 'Trader', 'Alice Carter');
+    await pick(user, 'Pool', 'USDC / EURC');
+    await user.click(screen.getByRole('button', { name: 'Approve access' }));
+    expect(approveAccess).toHaveBeenCalledWith(POOL.poolId, 'alice::1220a');
+    expect(await screen.findByText('Alice Carter can now use USDC / EURC.')).toBeInTheDocument();
   });
 
   it.each([

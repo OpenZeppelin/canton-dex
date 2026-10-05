@@ -3,7 +3,7 @@ import type { Kysely } from 'kysely';
 import type { Database } from '../platform/database.js';
 import { AccessDenied } from '../platform/errors.js';
 
-export type Role = 'TRADER' | 'OPERATOR';
+export type Role = 'TRADER' | 'OPERATOR' | 'DVV';
 
 export interface Account {
   readonly id: string;
@@ -65,12 +65,22 @@ export async function getAccount(db: Executor, id: string): Promise<Account> {
 }
 
 export async function profile(db: Executor, caller: Account): Promise<Profile> {
+  return {
+    accountId: caller.id,
+    displayName: caller.displayName,
+    role: caller.role,
+    partyId: await accountParty(db, caller.id),
+  };
+}
+
+/** The party bound to this authenticated account; token claims never select a ledger identity. */
+export async function accountParty(db: Executor, accountId: string): Promise<string | null> {
   const { partyId } = await db
     .selectFrom('accounts')
     .select('party_id as partyId')
-    .where('id', '=', caller.id)
+    .where('id', '=', accountId)
     .executeTakeFirstOrThrow();
-  return { accountId: caller.id, displayName: caller.displayName, role: caller.role, partyId };
+  return partyId;
 }
 
 /** Binds the confirmed party once; an account never changes to another party. */

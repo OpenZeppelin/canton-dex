@@ -2,9 +2,16 @@ import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { ExercisedEvent, Ledger, Transaction } from '../../../src/canton/ledger.js';
 import { OperatorCommands, PreparationFailed } from '../../../src/canton/operator-commands.js';
-import { AllocationInterface, byPackageId, DEX_PACKAGE_ID, PoolState } from '../../../src/canton/packages.js';
+import {
+  AllocationInterface,
+  byPackageId,
+  DEX_PACKAGE_ID,
+  PoolState,
+  VenueDelegation,
+} from '../../../src/canton/packages.js';
 import { CantonSettlementLedger, inputsConsumed } from '../../../src/canton/settlement-ledger.js';
 import type { CommandJournal, PreparedCommand } from '../../../src/operations/commands.js';
+import { jsonText } from '../../../src/platform/json.js';
 import { Conflict } from '../../../src/platform/errors.js';
 import { swapRequest, type Pending } from '../../../src/settlements/model.js';
 import { SettlementExcluded } from '../../../src/settlements/ports.js';
@@ -137,18 +144,18 @@ function pending(): Pending {
 }
 
 /** A settlement ledger whose participant and pool reads fail, so a test cannot reach them. */
-function settlementLedger(commands: OperatorCommands): CantonSettlementLedger {
+function settlementLedger(commands: OperatorCommands, history: readonly Transaction[] = []): CantonSettlementLedger {
   const unavailable = () => Promise.reject(new Error(UNUSED));
   return new CantonSettlementLedger(
     {
       activeInterfaceContracts: unavailable,
-      primaryParty: unavailable,
+      primaryParty: () => Promise.resolve('successor'),
       storedCommands: () => {
         throw new Error(UNUSED);
       },
-      transactions: unavailable,
+      transactions: () => Promise.resolve(history),
     },
-    { access: unavailable, dvv: unavailable, read: unavailable, settlementDisclosures: unavailable },
+    { access: unavailable, dvv: () => Promise.resolve('dvv'), read: unavailable, settlementDisclosures: unavailable },
     commands,
     { inlineAllocation: unavailable, inlineSettlement: unavailable },
     { operations: unavailable },
@@ -189,8 +196,27 @@ describe('settlement recovery', () => {
     expect(store.prepared.size).toBe(0);
   });
 
-  it('consumption of the frozen state excludes the batch', () => {
+  it('consumption of the frozen state or its exact delegation excludes the batch', async () => {
     expect(inputsConsumed([transaction(stateConsumption())], pending())).toBe(true);
+    const batch = pending();
+    const store = new CommandsStore();
+    store.prepared.set(batch.commandId, {
+      payload: jsonText({
+        commandId: batch.commandId,
+        actAs: ['old-operator'],
+        userId: 'old-user',
+        commands: [{ ExerciseCommand: { contractId: 'old-grant' } }],
+      }),
+    });
+    const revoked = transaction(
+      stateConsumption({ contractId: 'old-grant', templateId: byPackageId(VenueDelegation) }),
+    );
+    const ledger = settlementLedger(new OperatorCommands(unusedLedger, store, SILENT_LOG), [revoked]);
+    await expect(ledger.recover(batch)).rejects.toMatchObject({ code: 'OPERATOR_CHANGED' });
+    expect(await new OperatorCommands(unusedLedger, store, SILENT_LOG).find(batch.commandId, 'batch')).toMatchObject({
+      actAs: ['old-operator'],
+      userId: 'old-user',
+    });
   });
 
   it('unrelated state, nonconsuming and wrong-template events do not exclude the batch', () => {

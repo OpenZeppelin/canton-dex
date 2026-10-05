@@ -2,12 +2,16 @@
  * Composes the Fastify API, module dependencies and background workers.
  *
  * @remarks
- * Registers authentication and domain routes. Workers run in this API process; Bootstrap and the
- * DVV CLI are separate processes. Automatic settlement does not pass through HTTP routing.
+ * Registers authentication and domain routes. Each operator context has a fixed ledger identity.
+ * Automatic settlement runs in this process without passing through HTTP routing.
  *
  * @packageDocumentation
  */
+import type { FastifyRequest } from 'fastify';
+import { Mutex } from 'async-mutex';
 import { createRemoteJWKSet } from 'jose';
+import { fixtureParty } from './bootstrap/fixtures.js';
+import { SqlFixtureStore } from './bootstrap/fixture-store.js';
 import { registerActivityRoutes } from './activity/routes.js';
 import { CantonExternalParties } from './canton/external-parties.js';
 import { CantonCancellationLedger } from './canton/cancellation-ledger.js';
@@ -18,13 +22,19 @@ import { Ledger, ledgerReady } from './canton/ledger.js';
 import { CantonLiquidityLedger } from './canton/liquidity-ledger.js';
 import { CantonOnboardingLedger } from './canton/onboarding-ledger.js';
 import { OperatorCommands } from './canton/operator-commands.js';
+import { CantonOperatorSuccession, currentOperatorParty } from './canton/operator-succession.js';
 import { CantonPoolLedger } from './canton/pool-ledger.js';
 import { CantonPools } from './canton/pools.js';
 import { CantonSettlementLedger } from './canton/settlement-ledger.js';
 import { CantonSwapLedger } from './canton/swap-ledger.js';
+import { TestTokenFixture } from './canton/test-tokens.js';
+import { DEX_PACKAGE_ID } from './canton/packages.js';
 import { CantonTokenLedger } from './canton/token-ledger.js';
 import { CantonTokenRegistry } from './canton/token-registry.js';
-import { authenticate } from './iam/accounts.js';
+import { registerGovernanceRoutes } from './governance/routes.js';
+import { GovernanceStore } from './governance/store.js';
+import { GovernanceWorkflow } from './governance/workflow.js';
+import { accountParty, authenticate } from './iam/accounts.js';
 import { deny, registerAuthentication } from './iam/authentication.js';
 import { registerIamRoutes } from './iam/routes.js';
 import { registerLiquidityRoutes } from './liquidity/routes.js';
@@ -70,83 +80,182 @@ await requireSchema(db);
 
 const http = new LedgerHttp(config.ledgerApiUrl);
 const operator = Ledger.service(http, new ServiceCredentials(config.ledgerTokenUrl, config.operator));
-const onboardingLedger = new CantonOnboardingLedger(operator);
 const parties = new CantonExternalParties(http, config.identityProviderId, config.issuer, app.log);
-const onboardingStore = new OnboardingStore(db, parties, onboardingLedger.packageId);
-const onboarding = new OnboardingWorkflow(onboardingStore, onboardingLedger, parties, app.log);
+const onboardingStore = new OnboardingStore(db, parties, DEX_PACKAGE_ID);
 const registry = new TokenRegistryStore(db);
 const tokenRegistry = new CantonTokenRegistry(registry);
 const poolStore = new PoolStore(db);
-const pools = new PoolWorkflow(poolStore, new CantonPoolLedger(operator, registry, tokenRegistry), registry, app.log);
 const tokenStore = new TokenStore(db);
-const commands = new OperatorCommands(operator, new OperatorCommandStore(db), app.log);
+const commandStore = new OperatorCommandStore(db);
 const interactive = new InteractiveTransactions(http);
-const tokenLedger = new CantonTokenLedger(operator, interactive, tokenStore, registry, commands, app.log);
-const tokens = new TokenWorkflow(tokenStore, tokenLedger, app.log);
-const cantonPools = new CantonPools(operator, poolStore, tokenRegistry);
 const swapStore = new SwapStore(db, config.settlementMaxBatchSize);
-const swaps = new SwapWorkflow(
-  swapStore,
-  new CantonSwapLedger(operator, cantonPools, tokenStore, interactive, tokenRegistry),
-  poolStore,
-  app.log,
-);
 const liquidityStore = new LiquidityStore(db, config.settlementMaxBatchSize);
-const liquidityLedger = new CantonLiquidityLedger(
-  operator,
-  cantonPools,
-  poolStore,
-  tokenStore,
-  interactive,
-  tokenRegistry,
-);
-const liquidity = new LiquidityWorkflow(liquidityStore, liquidityLedger, poolStore, app.log);
 const settlementStore = new SettlementStore(db, config.settlementMaxBatchSize);
-const settlements = new SettlementWorkflow(
-  settlementStore,
-  new CantonSettlementLedger(operator, cantonPools, commands, tokenRegistry, liquidityLedger),
+
+/** A request keeps this identity and its workflows until it completes, including across handover. */
+function createOperations(ledger: Ledger, operatorParty: string) {
+  const pools = new PoolWorkflow(poolStore, new CantonPoolLedger(ledger, registry, tokenRegistry), registry, app.log);
+  const commands = new OperatorCommands(ledger, commandStore, app.log);
+  const tokens = new TokenWorkflow(
+    tokenStore,
+    new CantonTokenLedger(ledger, interactive, tokenStore, registry, commands, app.log, issuerLedger),
+    app.log,
+  );
+  const cantonPools = new CantonPools(ledger, poolStore, tokenRegistry);
+  const swaps = new SwapWorkflow(
+    swapStore,
+    new CantonSwapLedger(ledger, cantonPools, tokenStore, interactive, tokenRegistry),
+    poolStore,
+    app.log,
+  );
+  const liquidityLedger = new CantonLiquidityLedger(
+    ledger,
+    cantonPools,
+    poolStore,
+    tokenStore,
+    interactive,
+    tokenRegistry,
+  );
+  const liquidity = new LiquidityWorkflow(liquidityStore, liquidityLedger, poolStore, app.log);
+  const settlements = new SettlementWorkflow(
+    settlementStore,
+    new CantonSettlementLedger(ledger, cantonPools, commands, tokenRegistry, liquidityLedger),
+    app.log,
+  );
+  const cancellations = new CancellationWorkflow(
+    settlementStore,
+    new CantonCancellationLedger(ledger, poolStore, commands),
+    app.log,
+  );
+  return { ledger, operatorParty, pools, tokens, swaps, liquidity, settlements, cancellations };
+}
+
+type Operations = ReturnType<typeof createOperations>;
+
+async function fixtureLedger(name: string, clientSecret: string): Promise<Ledger> {
+  const fixture = await fixtureParty(db, name);
+  const ledger = Ledger.service(
+    http,
+    new ServiceCredentials(config.ledgerTokenUrl, {
+      userId: fixture.userId,
+      clientId: fixture.clientId,
+      clientSecret,
+    }),
+  );
+  if ((await ledger.primaryParty()) !== fixture.party)
+    throw new Error('Fixture ledger identity differs from its party');
+  return ledger;
+}
+
+const [dvvLedger, successorLedger, issuerLedger, initialOperator] = await Promise.all([
+  fixtureLedger('dvv', config.dvvClientSecret),
+  fixtureLedger('successor', config.successorClientSecret),
+  fixtureLedger('test-token-issuer-cip112', config.tokenIssuerClientSecret),
+  operator.primaryParty(),
+]);
+const successorParty = await successorLedger.primaryParty();
+const operatorLedgers = new Map([
+  [initialOperator, operator],
+  [successorParty, successorLedger],
+]);
+if (operatorLedgers.size !== 2) throw new Error('The operator and successor must have different parties');
+// An approval and its recovery retain the reviewer, even after another operator takes over.
+const onboarding = new OnboardingWorkflow(
+  onboardingStore,
+  async (reviewer) => {
+    const party = await accountParty(db, reviewer);
+    const ledger = party === null ? undefined : operatorLedgers.get(party);
+    if (!ledger) throw new Error('The onboarding reviewer has no configured operator identity');
+    return new CantonOnboardingLedger(ledger);
+  },
+  parties,
   app.log,
 );
-const cancellations = new CancellationWorkflow(
-  settlementStore,
-  new CantonCancellationLedger(operator, poolStore, commands),
-  app.log,
+let currentOperations = createOperations(operator, initialOperator);
+const dvv = await poolStore.dvv();
+if ((await dvvLedger.primaryParty()) !== dvv) throw new Error('DVV identity differs from the venue authority');
+
+const operatorChange = new Mutex();
+let operatorReady = false;
+function refreshOperator(): Promise<void> {
+  return operatorChange.runExclusive(async () => {
+    const party = await currentOperatorParty(dvvLedger, dvv, currentOperations.operatorParty);
+    if (operatorReady && party === currentOperations.operatorParty) return;
+    operatorReady = false;
+    const ledger = operatorLedgers.get(party);
+    if (!ledger) throw new Error('Current pool operator has no configured service identity');
+    const fixture = await TestTokenFixture.create(new SqlFixtureStore(db), issuerLedger, dvvLedger, ledger);
+    await fixture.prepareOperator();
+    const next = createOperations(ledger, party);
+    await next.pools.pools();
+    currentOperations = next;
+    operatorReady = true;
+    app.log.info({ operator: party }, 'Active operator changed');
+  });
+}
+await refreshOperator();
+
+const governance = new GovernanceWorkflow(
+  new GovernanceStore(db),
+  dvv,
+  new CantonOperatorSuccession(dvvLedger, dvv),
+  new Map([...operatorLedgers].map(([party, ledger]) => [party, new CantonOperatorSuccession(ledger, dvv)])),
+  () => currentOperations.operatorParty,
+  refreshOperator,
 );
+
+const requests = new WeakMap<FastifyRequest, Operations>();
+app.addHook('onRequest', (request, _reply, done) => {
+  requests.set(request, currentOperations);
+  done();
+});
+function operations(request: FastifyRequest): Operations {
+  const captured = requests.get(request);
+  if (!captured) throw new Error('Request has no operator context');
+  return captured;
+}
 
 registerAuthentication(app, {
   issuer: config.issuer,
   keys: createRemoteJWKSet(config.jwkSetUri),
   authenticate: (issuer, subject, name) => authenticate(db, issuer, subject, name),
+  isCurrentOperator: async (request, account) => {
+    const party = operations(request).operatorParty;
+    if (!operatorReady || (await accountParty(db, account.id)) !== party) return false;
+    return (await currentOperatorParty(dvvLedger, dvv, initialOperator)) === party;
+  },
 });
-registerHealth(app, { db: () => databaseReady(config.database), canton: () => ledgerReady(operator) }, deny);
+registerHealth(
+  app,
+  { db: () => databaseReady(config.database), canton: () => ledgerReady(currentOperations.ledger) },
+  deny,
+);
 registerIamRoutes(app, db);
 registerOnboardingRoutes(app, onboardingStore, onboarding);
-registerPoolRoutes(app, poolStore, pools);
-registerTokenRoutes(app, tokens, config.developmentTokens);
-registerSwapRoutes(app, swaps);
-registerLiquidityRoutes(app, liquidity);
-registerActivityRoutes(app, { swaps, liquidity, swapHistory: swapStore, liquidityHistory: liquidityStore });
-registerSettlementRoutes(app, settlements);
+registerPoolRoutes(app, poolStore, (request) => operations(request).pools);
+registerTokenRoutes(app, (request) => operations(request).tokens, config.developmentTokens);
+registerSwapRoutes(app, (request) => operations(request).swaps);
+registerLiquidityRoutes(app, (request) => operations(request).liquidity);
+registerActivityRoutes(app, (request) => ({
+  swaps: operations(request).swaps,
+  liquidity: operations(request).liquidity,
+  swapHistory: swapStore,
+  liquidityHistory: liquidityStore,
+}));
+registerSettlementRoutes(app, (request) => operations(request).settlements);
+registerGovernanceRoutes(app, governance);
 
 await app.listen({ host: '0.0.0.0', port: HTTP_PORT });
-/**
- * Runs automatic settlement, recovery and rejection cancellation in independent background loops.
- *
- * @remarks
- * Started by main.ts, the loops run inside the backend process and bypass HTTP routing.
- * Automatic dispatch follows each pool family's policy; recovery and cancellation continue
- * even when automatic dispatch is disabled.
- * Each loop starts immediately and waits three seconds after its previous pass before repeating.
- * The same worker utility also drives domain request reconciliation.
- */
+/** Each pass keeps its initial operator context; recovery and cancellation also run while paused. */
 const workers = [
+  startWorker('operator', RECONCILE_DELAY_MS, refreshOperator, app.log),
   startWorker('onboarding', RECONCILE_DELAY_MS, () => onboarding.reconcile(), app.log),
-  startWorker('pools', RECONCILE_DELAY_MS, () => pools.reconcile(), app.log),
-  startWorker('swaps', RECONCILE_DELAY_MS, () => swaps.reconcile(), app.log),
-  startWorker('liquidity', RECONCILE_DELAY_MS, () => liquidity.reconcile(), app.log),
-  startWorker('settlement-recovery', RECONCILE_DELAY_MS, () => settlements.reconcile(), app.log),
-  startWorker('request-cancellation', RECONCILE_DELAY_MS, () => cancellations.reconcile(), app.log),
-  startWorker('settlement-automatic', RECONCILE_DELAY_MS, () => settlements.automatic(), app.log),
+  startWorker('pools', RECONCILE_DELAY_MS, () => currentOperations.pools.reconcile(), app.log),
+  startWorker('swaps', RECONCILE_DELAY_MS, () => currentOperations.swaps.reconcile(), app.log),
+  startWorker('liquidity', RECONCILE_DELAY_MS, () => currentOperations.liquidity.reconcile(), app.log),
+  startWorker('settlement-recovery', RECONCILE_DELAY_MS, () => currentOperations.settlements.reconcile(), app.log),
+  startWorker('request-cancellation', RECONCILE_DELAY_MS, () => currentOperations.cancellations.reconcile(), app.log),
+  startWorker('settlement-automatic', RECONCILE_DELAY_MS, () => currentOperations.settlements.automatic(), app.log),
 ];
 
 async function shutdown(signal: NodeJS.Signals): Promise<void> {

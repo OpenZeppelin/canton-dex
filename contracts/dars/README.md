@@ -15,7 +15,8 @@ This is a draft experiment, not an OpenZeppelin release.
 One issuer registry supports all three test instruments. Bootstrap funds
 BTC/USDC and ETH/USDC pools and offers each trader one bundle of 10,000 USDC,
 0.1 BTC and 2 ETH. These instruments have no connection to real assets.
-The issuer controls minting; the operator has no issuer act-as or read-as rights.
+The issuer controls minting and reads its history for faucet recovery. Neither
+operator has issuer act-as or read-as rights; both read DVV contracts.
 
 `manifest.yaml` records each vendored DAR's exact source, package identity,
 checksum and license. `splice-token-dependencies.yaml` records the upstream

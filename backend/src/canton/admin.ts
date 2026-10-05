@@ -110,19 +110,34 @@ export class CantonAdmin {
     return string(record(allocated.partyDetails, 'partyDetails').party, 'party');
   }
 
-  async ensureUser(userId: string, party: string, readers: readonly string[]): Promise<void> {
-    const rights: Right[] = [
+  /** Reconciles fixture rights without replacing an already configured primary party. */
+  async ensureUser(userId: string, initialParty: string, readers: readonly string[]): Promise<string> {
+    const rights = (party: string): Right[] => [
       { kind: { CanActAs: { value: { party } } } },
       ...readers.map((reader): Right => ({ kind: { CanReadAs: { value: { party: reader } } } })),
     ];
-    const create: Schemas['CreateUserRequest'] = { user: { id: userId, primaryParty: party }, rights };
+    let party = initialParty;
+    const create: Schemas['CreateUserRequest'] = { user: { id: userId, primaryParty: party }, rights: rights(party) };
     if (!(await this.created('/v2/users', create, USER_TIMEOUT_MS))) {
       const path = `/v2/users/${encodeURIComponent(userId)}`;
-      await this.admin.call('PATCH', path, USER_TIMEOUT_MS, {
-        body: { user: { id: userId, primaryParty: party }, updateMask: { paths: ['primary_party'] } },
-      });
-      await this.admin.call('POST', `${path}/rights`, USER_TIMEOUT_MS, { body: { userId, rights } });
+      const existing = record(await this.admin.call('GET', path, USER_TIMEOUT_MS), 'user');
+      const primaryParty = optionalString(record(existing.user, 'user').primaryParty, 'primaryParty');
+      party = primaryParty || initialParty;
+      if (!primaryParty) {
+        await this.admin.call('PATCH', path, USER_TIMEOUT_MS, {
+          body: { user: { id: userId, primaryParty: party }, updateMask: { paths: ['primary_party'] } },
+        });
+      }
+      const desired = rights(party);
+      const obsolete = (await this.rights(userId)).filter(
+        (right) => !desired.some((expected) => isDeepStrictEqual(right, expected)),
+      );
+      if (obsolete.length > 0) {
+        await this.admin.call('PATCH', `${path}/rights`, USER_TIMEOUT_MS, { body: { userId, rights: obsolete } });
+      }
+      await this.admin.call('POST', `${path}/rights`, USER_TIMEOUT_MS, { body: { userId, rights: desired } });
     }
+    return party;
   }
 
   private async uploadedPackages(): Promise<Set<string>> {

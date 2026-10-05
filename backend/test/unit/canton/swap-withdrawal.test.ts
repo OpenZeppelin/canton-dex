@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { ExercisedEvent, Transaction } from '../../../src/canton/ledger.js';
 import { AllocationInterface, byPackageId } from '../../../src/canton/packages.js';
 import { withdrawalConfirmation } from '../../../src/canton/swap-ledger.js';
+import { CANCEL_REASON_KEY } from '../../../src/canton/allocations.js';
 import type { Swap } from '../../../src/swaps/model.js';
 
 const WITHDRAWN = {
@@ -80,6 +81,26 @@ describe('swap withdrawal evidence', () => {
     expect(result?.updateId).toBe('update-30');
     expect(result?.offset).toBe(30n);
     expect(result?.allocationCids).toEqual(['input', 'output']);
+    const cancellation = transaction(
+      30,
+      withdrawal('output', {
+        choice: 'Allocation_Cancel',
+        actingParties: ['dvv'],
+        choiceArgument: {
+          actors: ['dvv'],
+          extraArgs: { meta: { values: { [CANCEL_REASON_KEY]: 'OPERATOR_CHANGED' } } },
+        },
+        exerciseResult: { output: { tag: 'AllocationResult_Cancelled', value: {} } },
+      }),
+    );
+    expect(
+      withdrawalConfirmation([transaction(10, withdrawal('input')), cancellation], swap(), 30n, ['dvv']),
+    ).toMatchObject({
+      status: 'CANCELLED',
+      cancellationReason: 'OPERATOR_CHANGED',
+      updateId: 'update-30',
+    });
+    expect(withdrawalConfirmation([cancellation], swap(), 30n, ['dvv'])).toBeUndefined();
   });
 
   it('does not use a withdrawal after the confirmed transaction offset or count duplicates twice', () => {

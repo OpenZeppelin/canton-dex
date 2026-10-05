@@ -26,6 +26,7 @@ make docker-run
 | [localhost:5180](http://localhost:5180/) | [localhost:18080](http://localhost:18080/) | [localhost:18082](http://localhost:18082/) |
 
 - **Operator login:** `operator` / `operator`
+- **Governance logins:** `dvv` / `dvv` proposes an operator change; `successor` / `successor` accepts it.
 - **Stop, keeping data:** `make docker-stop`
 - **Use the smaller LocalNet profile:** `DEX_LOCALNET_PROFILE=dex-only make docker-run`
   (the default retains the full Quickstart environment).

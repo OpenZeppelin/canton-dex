@@ -44,9 +44,11 @@ import {
   PoolProposal,
   PoolState,
   VenueDelegation,
+  VenueDelegationProposal,
   type DamlName,
 } from './packages.js';
 import { poolTerms } from './pools.js';
+import { configurationGuard, venueConfigurations, venueContracts } from './operator-succession.js';
 import { mergeDisclosures, type CantonTokenRegistry } from './token-registry.js';
 
 const ACCEPT = 'PoolProposal_Accept';
@@ -157,9 +159,12 @@ export function acceptedPool(
   const configEvent = exact(events, PoolConfig);
   const stateEvent = exact(events, PoolState);
   for (const event of [poolEvent, configEvent, stateEvent]) {
-    if (!sameList(event.signatories, [settings.dvv]) || !event.observers.includes(operator)) {
+    if (!sameList(event.signatories, [settings.dvv])) {
       throw new Error('Pool authority differs');
     }
+  }
+  if (poolConfig(configEvent.createArgument).venueOperator !== operator || !configEvent.observers.includes(operator)) {
+    throw new Error('Pool operator differs from its approval');
   }
   const result = ledgerPool(poolEvent, configEvent, stateEvent, name);
   if (!sameProposalTerms(proposalOf(result.settings), settings)) throw new Error('Created pool settings differ');
@@ -196,24 +201,25 @@ async function proposalDisclosures(terms: ProposalTerms, registry: CantonTokenRe
   return mergeDisclosures(disclosures);
 }
 
-/** The DVV's pool delegation to the operator, created once when an acceptance left none. */
-async function ensureDelegation(
+/** Creates the pool's first DVV grant; an archived grant must not be restored here. */
+export async function ensureDelegation(
   ledger: Ledger,
   poolId: string,
   dvv: string,
   operator: string,
   proposalId: string,
 ): Promise<void> {
-  const poolEvent = (await ledger.activeContracts(dvv, Pool)).find(
+  const offset = await ledger.ledgerEnd();
+  const poolEvent = (await ledger.activeContracts(dvv, Pool, offset)).find(
     (event) => event.contractId === poolId && isExactly(event.templateId, Pool),
   );
   if (!poolEvent) throw new Error('Approved pool is not active');
   const value = pool(poolEvent.createArgument);
-  if (value.dvv !== dvv || value.venueOperator !== operator) {
+  const config = (await venueConfigurations(ledger, dvv, offset)).find((config) => config.poolId === poolId);
+  if (value.dvv !== dvv || !config || config.value.venueOperator !== operator) {
     throw new Error('Pool authority differs from its approval');
   }
-  const delegations = (await ledger.activeContracts(dvv, VenueDelegation))
-    .filter((event) => isExactly(event.templateId, VenueDelegation))
+  const delegations = (await venueContracts(ledger, dvv, VenueDelegation, offset))
     .map((event) => venueDelegation(event.createArgument))
     .filter((delegation) => delegation.poolCid === poolId);
   if (
@@ -223,11 +229,27 @@ async function ensureDelegation(
     throw new Error('Approved pool has conflicting settlement delegations');
   }
   if (delegations.length === 0) {
+    const authorityWasCreated = (await ledger.transactions(poolEvent.offset - 1n, dvv)).some(
+      (tx) =>
+        tx.offset <= offset &&
+        createdEvents(tx).some((event) => {
+          if (
+            !(isExactly(event.templateId, VenueDelegation) || isExactly(event.templateId, VenueDelegationProposal)) ||
+            event.signatories.length !== 1 ||
+            event.signatories[0] !== dvv
+          ) {
+            return false;
+          }
+          const fields = record(event.createArgument, 'Pool delegation');
+          return fields.dvv === dvv && fields.poolCid === poolId;
+        }),
+    );
+    if (authorityWasCreated) throw new Error('Pool settlement authority was revoked; propose an operator successor');
     await ledger.submit(
       `pool-delegation-${proposalId}`,
       dvv,
       [],
-      [create(VenueDelegation, { dvv, venueOperator: operator, poolCid: poolId })],
+      [configurationGuard(config), create(VenueDelegation, { dvv, venueOperator: operator, poolCid: poolId })],
     );
   }
 }
@@ -262,6 +284,14 @@ export async function decideProposal(
       !sameProposalTerms(proposalTermsOf(proposal.settings), expected)
     ) {
       throw new Error('Stored and ledger proposal differ');
+    }
+    if (
+      decision.accept &&
+      (await venueConfigurations(ledger, party, await ledger.ledgerEnd())).some(
+        (config) => config.value.venueOperator !== proposal.venueOperator,
+      )
+    ) {
+      throw new Error('The pool proposal belongs to a previous venue operator');
     }
     tx = decision.accept
       ? await ledger.submit(
@@ -399,7 +429,7 @@ export class CantonPoolLedger implements PoolLedger {
     const operator = await this.operator();
     const offset = await this.ledger.ledgerEnd();
     const current = async (template: DamlName) =>
-      (await this.ledger.activeContracts(operator, template, offset)).filter((event) =>
+      (await this.ledger.activeContracts(dvv, template, offset)).filter((event) =>
         isExactly(event.templateId, template),
       );
     const configs = (await current(PoolConfig)).map((event) => ({
@@ -413,12 +443,13 @@ export class CantonPoolLedger implements PoolLedger {
     const result: LedgerPool[] = [];
     for (const event of await current(Pool)) {
       const value = pool(event.createArgument);
-      if (value.dvv !== dvv || value.venueOperator !== operator) continue;
+      if (value.dvv !== dvv) continue;
       const [config, ...otherConfigs] = configs.filter((candidate) => candidate.poolCid === event.contractId);
       const [state, ...otherStates] = states.filter((candidate) => candidate.poolCid === event.contractId);
       if (!config || !state || otherConfigs.length > 0 || otherStates.length > 0) {
         throw new Error('Pool does not have one current config and state');
       }
+      if (poolConfig(config.event.createArgument).venueOperator !== operator) continue;
       const name =
         names.get(event.contractId) ?? `${value.baseToken.instrument.id} / ${value.quoteToken.instrument.id}`;
       result.push(ledgerPool(event, config.event, state.event, name));

@@ -33,7 +33,7 @@ reserveAccountsSupportFundedSwap = script do
   nextRequest <- prepare f trader "wrong-account" BaseToQuote 1.0 0.0
   submitFailsWith eHoldingAccountMismatch (actAs f.parties.venueOperator <> readAs f.parties.dvv) $
     exerciseCmd f.pool.poolCid Pool_Swap with
-      delegationCid = toInterfaceContractId @PoolDelegation f.delegationCid
+      venueOperator = f.parties.venueOperator; delegationCid = toInterfaceContractId @PoolDelegation f.delegationCid
       accessCids = [coerceContractId nextRequest.accessCid]
       configCid = f.pool.configCid; stateCid = wrongState; batchId = "wrong-account"
       requests = [batchRequest nextRequest.request]

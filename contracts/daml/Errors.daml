@@ -21,9 +21,6 @@ ePoolProposalAlreadyAccepted = "Pool proposal is already accepted"
 eInvalidPoolSettings : Text
 eInvalidPoolSettings = "Invalid pool settings"
 
-eSwapRouteMismatch : Text
-eSwapRouteMismatch = "Swap route does not match access"
-
 eInvalidSwapTerms : Text
 eInvalidSwapTerms = "Invalid swap terms"
 

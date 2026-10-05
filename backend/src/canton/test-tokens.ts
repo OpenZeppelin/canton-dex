@@ -15,6 +15,7 @@ import {
   poolState,
   sameAccount,
   testTokenAmounts,
+  venueDelegation,
   type DamlAccount,
   type TestTokenAmount,
   type Token,
@@ -32,6 +33,8 @@ import {
   type DisclosedContract,
   type Ledger,
 } from './ledger.js';
+import { configurationGuard, venueConfigurations, venueContracts } from './operator-succession.js';
+import { ensureDelegation } from './pool-ledger.js';
 import {
   AllocationInterface,
   DEX_PACKAGE_ID,
@@ -53,6 +56,7 @@ import {
   TokenHolding,
   TokenRules,
   VenueDelegation,
+  VenueDelegationProposal,
   type DamlName,
 } from './packages.js';
 
@@ -91,8 +95,6 @@ export interface FixtureStore {
     terms: Terms,
   ): Promise<void>;
   savePoolPair(pair: string, poolId: string): Promise<void>;
-  delegationId(poolId: string): Promise<string | null>;
-  saveDelegation(poolId: string, delegationId: string): Promise<void>;
   savePairClaim(pairKey: string, poolId: string): Promise<void>;
 }
 
@@ -178,9 +180,15 @@ export class TestTokenFixture {
   }
 
   async initialize(): Promise<void> {
-    await completeTogether([this.registry(), this.lpRegistry()]);
+    await completeTogether([this.prepareOperator(), this.lpRegistry()]);
     await this.pool('BTC', 8, '5', '300000');
     await this.pool('ETH', 10, '100', '300000');
+  }
+
+  /** Activates an operator's development faucet and pool factory without funding pools. */
+  async prepareOperator(): Promise<void> {
+    await this.registry();
+    await this.factory();
   }
 
   private get rulesDisclosure(): DisclosedContract {
@@ -273,39 +281,42 @@ export class TestTokenFixture {
   }
 
   private async faucet(saved: SavedConfiguration | undefined, rulesId: string): Promise<CreatedEvent> {
-    const matching = () =>
-      this.find(this.issuerLedger, this.issuer, TestTokenFaucet, (payload) => {
-        const fields = record(payload, 'TestTokenFaucet');
-        return (
-          fields.issuer === this.issuer &&
-          fields.operator === this.operator &&
-          fields.rulesCid === rulesId &&
-          sameAmounts(testTokenAmounts(fields.amounts, 'TestTokenFaucet.amounts'), CLAIM_AMOUNTS)
-        );
-      });
-    let faucets = await matching();
-    if (saved) {
-      const configured = faucets.find((event) => event.contractId === saved.faucetFactoryId);
-      if (!configured) throw new Error('Configured test-token faucet is inactive');
-      return configured;
-    }
-    if (faucets.length === 0) {
-      await this.issuerLedger.submit(
-        command('faucet', rulesId),
-        this.issuer,
-        [],
-        [
-          create(TestTokenFaucet, {
-            issuer: this.issuer,
-            operator: this.operator,
-            rulesCid: rulesId,
-            amounts: CLAIM_AMOUNTS,
-          }),
-        ],
+    const faucets = await this.find(this.issuerLedger, this.issuer, TestTokenFaucet, (payload) => {
+      const fields = record(payload, 'TestTokenFaucet');
+      return (
+        fields.issuer === this.issuer &&
+        fields.rulesCid === rulesId &&
+        sameAmounts(testTokenAmounts(fields.amounts, 'TestTokenFaucet.amounts'), CLAIM_AMOUNTS)
       );
-      faucets = await matching();
+    });
+    const current = faucets.filter(
+      (event) => record(event.createArgument, 'TestTokenFaucet').operator === this.operator,
+    );
+    const configured = faucets.find((event) => event.contractId === saved?.faucetFactoryId);
+    if (saved && !configured && current.length === 0) throw new Error('Configured test-token faucet is inactive');
+    const faucet = current.length > 0 ? single(current, 'test-token faucet') : undefined;
+    if (faucet && (!configured || configured.contractId === faucet.contractId)) return faucet;
+    const commands: Command[] = [];
+    if (!faucet) {
+      commands.push(
+        create(TestTokenFaucet, {
+          issuer: this.issuer,
+          operator: this.operator,
+          rulesCid: rulesId,
+          amounts: CLAIM_AMOUNTS,
+        }),
+      );
     }
-    return single(faucets, 'test-token faucet');
+    if (configured && configured.contractId !== faucet?.contractId) {
+      commands.push(exercise(TestTokenFaucet, configured.contractId, 'Archive', {}));
+    }
+    const tx = await this.issuerLedger.submit(
+      command('faucet', `${rulesId}:${this.operator}:${configured?.contractId ?? ''}`),
+      this.issuer,
+      [],
+      commands,
+    );
+    return faucet ?? created(tx, TestTokenFaucet);
   }
 
   private async lpRegistry(): Promise<void> {
@@ -328,7 +339,7 @@ export class TestTokenFixture {
     return this.find(this.authority, this.dvv, Pool, (payload) => {
       const value = pool(payload);
       const sameLp = value.lpToken.instrument.id === `lp:${fixtureId}`;
-      return strict ? sameLp && value.dvv === this.dvv && value.venueOperator === this.operator : sameLp;
+      return strict ? sameLp && value.dvv === this.dvv : sameLp;
     });
   }
 
@@ -342,15 +353,22 @@ export class TestTokenFixture {
         : single(matches, `fixture pool ${pair}`);
     const poolId = poolEvent.contractId;
     const value = pool(poolEvent.createArgument);
-    const configEvent = single(
+    let configEvent = single(
       await this.find(this.authority, this.dvv, PoolConfig, (payload) => poolConfig(payload).poolCid === poolId),
       'pool configuration',
     );
     let stateEvent = await this.state(poolId);
     await this.storePool(poolEvent, configEvent, stateEvent, pair);
     await this.store.savePoolPair(pair, poolId);
-    const delegationId = await this.delegation(poolId);
     if (numericUnits(poolState(stateEvent.createArgument).lpTokenSupply) === 0n) {
+      if (poolConfig(configEvent.createArgument).venueOperator !== this.operator) {
+        throw new Error('An unfunded fixture pool belongs to another operator');
+      }
+      const delegationId = await this.delegation(poolId);
+      configEvent = single(
+        await this.find(this.authority, this.dvv, PoolConfig, (payload) => poolConfig(payload).poolCid === poolId),
+        'pool configuration',
+      );
       await this.seed(poolEvent, configEvent, stateEvent, delegationId, baseReserve, quoteReserve);
       stateEvent = await this.state(poolId);
     }
@@ -367,6 +385,7 @@ export class TestTokenFixture {
     quoteReserve: string,
   ): Promise<CreatedEvent> {
     const factory = await this.factory();
+    if (!factory) throw new Error('Pool creation is unavailable while operator authority is revoked');
     let proposals = await this.find(this.authority, this.dvv, PoolProposal, (payload) => {
       const fields = record(payload, 'PoolProposal');
       return (
@@ -476,6 +495,7 @@ export class TestTokenFixture {
         [],
         [
           exercise(PoolAccess, access.contractId, 'PoolAccess_RequestLiquidityDeposit', {
+            configCid: configEvent.contractId,
             terms: this.seedTerms(requestId, baseAmount, quoteAmount, config.initialRatio, deadline),
             requestedAt: ledgerTime(Date.now() - 1_000),
             baseHoldingCids: selectInputs(holdings, this.issuer, value.baseToken.instrument, numericUnits(baseAmount)),
@@ -490,7 +510,12 @@ export class TestTokenFixture {
             lpAllocationArgs: EMPTY_EXTRA_ARGS,
           }),
         ],
-        [this.rulesDisclosure, this.lpRulesDisclosure, await this.disclosure(this.authority, poolEvent)],
+        [
+          this.rulesDisclosure,
+          this.lpRulesDisclosure,
+          await this.disclosure(this.authority, poolEvent),
+          await this.disclosure(this.authority, configEvent),
+        ],
       );
       allocations = await deposits();
     } else {
@@ -621,18 +646,39 @@ export class TestTokenFixture {
     );
   }
 
-  private async factory(): Promise<CreatedEvent> {
-    const factories = await this.find(this.authority, this.dvv, PoolFactory, (payload) => {
-      const fields = record(payload, 'PoolFactory');
-      return fields.dvv === this.dvv && fields.venueOperator === this.operator;
-    });
+  private async factory(): Promise<CreatedEvent | undefined> {
+    const offset = await this.authority.ledgerEnd();
+    const factories = (await venueContracts(this.authority, this.dvv, PoolFactory, offset)).filter(
+      (event) => record(event.createArgument, 'PoolFactory').venueOperator === this.operator,
+    );
     const [first, ...others] = factories;
     if (first === undefined) {
+      const [configs, grants, proposals] = await Promise.all([
+        venueConfigurations(this.authority, this.dvv, offset),
+        venueContracts(this.authority, this.dvv, VenueDelegation, offset),
+        venueContracts(this.authority, this.dvv, VenueDelegationProposal, offset),
+      ]);
+      const currentGrants = grants.map((event) => venueDelegation(event.createArgument));
+      const authorityActive = configs.every((config) => {
+        const poolGrants = currentGrants.filter((grant) => grant.dvv === this.dvv && grant.poolCid === config.poolId);
+        return (
+          config.value.venueOperator === this.operator &&
+          poolGrants.length === 1 &&
+          poolGrants[0]?.venueOperator === this.operator
+        );
+      });
+      if (proposals.length > 0 || !authorityActive) {
+        return undefined;
+      }
+      const config = configs[0];
       const tx = await this.authority.submit(
-        command('factory', this.dvv),
+        command('factory', `${this.dvv}:${this.operator}:${config?.event.contractId ?? 'initial'}`),
         this.dvv,
         [],
-        [create(PoolFactory, { dvv: this.dvv, venueOperator: this.operator })],
+        [
+          ...(config ? [configurationGuard(config)] : []),
+          create(PoolFactory, { dvv: this.dvv, venueOperator: this.operator }),
+        ],
       );
       return created(tx, PoolFactory);
     }
@@ -717,23 +763,12 @@ export class TestTokenFixture {
   }
 
   private async delegation(poolId: string): Promise<string> {
-    const stored = await this.store.delegationId(poolId);
-    if (stored !== null) return stored;
-    let delegates = await this.find(this.authority, this.dvv, VenueDelegation, (payload) => {
+    await ensureDelegation(this.authority, poolId, this.dvv, this.operator, poolId);
+    const delegates = await this.find(this.authority, this.dvv, VenueDelegation, (payload) => {
       const fields = record(payload, 'VenueDelegation');
       return fields.poolCid === poolId && fields.dvv === this.dvv && fields.venueOperator === this.operator;
     });
-    if (delegates.length === 0) {
-      const tx = await this.authority.submit(
-        command('delegate', poolId),
-        this.dvv,
-        [],
-        [create(VenueDelegation, { dvv: this.dvv, venueOperator: this.operator, poolCid: poolId })],
-      );
-      delegates = [created(tx, VenueDelegation)];
-    }
     const delegationId = single(delegates, 'venue delegation').contractId;
-    await this.store.saveDelegation(poolId, delegationId);
     return delegationId;
   }
 }

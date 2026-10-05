@@ -32,7 +32,7 @@ template PoolAccess
     -- | Check access, reserve the swap input and create its output allocation.
     nonconsuming choice PoolAccess_RequestSwap : SwapRequest Pool
       with
-        route : SwapRoute Pool
+        configCid : ContractId PoolConfig
         terms : SwapTerms
         requestedAt : Time
         inputHoldingCids : [ContractId H.Holding]
@@ -40,7 +40,9 @@ template PoolAccess
         outputAllocationArgs : ExtraArgs
       controller trader
       do
-        validateSwapRequest this route terms requestedAt inputHoldingCids
+        pool <- validatePoolAccess this configCid
+        let route = swapRoute pool poolCid venueOperator
+        validateSwapRequest trader route terms requestedAt inputHoldingCids
         let (inputToken, outputToken, _, _) = directionRoute route terms.direction
             settlement = swapSettlement route terms
         (inputAllocation, _) <- allocate inputToken settlement (basicAccount trader)
@@ -53,6 +55,7 @@ template PoolAccess
     -- | Check access, reserve both deposit tokens and create the LP output allocation.
     nonconsuming choice PoolAccess_RequestLiquidityDeposit : DepositRequest Pool
       with
+        configCid : ContractId PoolConfig
         terms : DepositTerms
         requestedAt : Time
         baseHoldingCids : [ContractId H.Holding]
@@ -62,13 +65,14 @@ template PoolAccess
         lpAllocationArgs : ExtraArgs
       controller trader
       do
-        pool <- validatePoolAccess this
-        requestDeposit (liquidityRoute pool poolCid) trader terms requestedAt baseHoldingCids quoteHoldingCids
+        pool <- validatePoolAccess this configCid
+        requestDeposit (liquidityRoute pool poolCid venueOperator) trader terms requestedAt baseHoldingCids quoteHoldingCids
           baseAllocationArgs quoteAllocationArgs lpAllocationArgs
 
     -- | Check access, reserve LP tokens and create the base and quote output allocations.
     nonconsuming choice PoolAccess_RequestLiquidityWithdrawal : WithdrawalRequest Pool
       with
+        configCid : ContractId PoolConfig
         terms : WithdrawalTerms
         requestedAt : Time
         lpHoldingCids : [ContractId H.Holding]
@@ -77,16 +81,18 @@ template PoolAccess
         lpAllocationArgs : ExtraArgs
       controller trader
       do
-        pool <- validatePoolAccess this
-        requestWithdrawal (liquidityRoute pool poolCid) trader terms requestedAt lpHoldingCids
+        pool <- validatePoolAccess this configCid
+        requestWithdrawal (liquidityRoute pool poolCid venueOperator) trader terms requestedAt lpHoldingCids
           baseAllocationArgs quoteAllocationArgs lpAllocationArgs
 
     -- | Recover the trader's expired allocations for this pool while access and KYC remain active.
     nonconsuming choice PoolAccess_RecoverAllocations : [A.AllocationResult]
-      with withdrawals : [AllocationWithdrawal]
+      with
+        configCid : ContractId PoolConfig
+        withdrawals : [AllocationWithdrawal]
       controller trader
       do
-        _ <- validatePoolAccess this
+        _ <- validatePoolAccess this configCid
         validateWithdrawalList withdrawals
         forA withdrawals $ \withdrawal -> do
           allocation <- view <$> fetch withdrawal.allocationCid
@@ -97,12 +103,13 @@ template PoolAccess
           pure result
 
 -- | Return the pool after confirming active KYC and a matching access-granting operator.
-validatePoolAccess : PoolAccess -> Update Pool
-validatePoolAccess access = do
+validatePoolAccess : PoolAccess -> ContractId PoolConfig -> Update Pool
+validatePoolAccess access configCid = do
   validateAttestation access
-  pool <- fetch access.poolCid
-  assertMsg eAccessRequestMismatch (pool.venueOperator == access.venueOperator)
-  pure pool
+  config <- fetch configCid
+  assertMsg eConfigurationPoolMismatch (config.poolCid == access.poolCid)
+  assertMsg eAccessRequestMismatch (config.venueOperator == access.venueOperator)
+  exercise configCid PoolConfig_GetPool
 
 -- | Require at least one allocation to recover and reject duplicate IDs before withdrawing any funds.
 validateWithdrawalList : [AllocationWithdrawal] -> Update ()
@@ -125,17 +132,15 @@ requireWithdrawalComplete : A.AllocationResult -> Update ()
 requireWithdrawalComplete result =
   assertMsg eTokenWithdrawalIncomplete (result.output == A.AllocationResult_Withdrawn)
 
--- | Check access, route, timing and token amounts before locking any input.
-validateSwapRequest : PoolAccess -> SwapRoute Pool -> SwapTerms -> Time -> [ContractId H.Holding] -> Update ()
-validateSwapRequest access route terms requestedAt inputHoldingCids = do
-  validateAttestation access
-  assertMsg eSwapRouteMismatch (route.poolCid == access.poolCid && route.venueOperator == access.venueOperator)
+-- | Check the trader, timing and token amounts before locking any input.
+validateSwapRequest : Party -> SwapRoute Pool -> SwapTerms -> Time -> [ContractId H.Holding] -> Update ()
+validateSwapRequest trader route terms requestedAt inputHoldingCids = do
   assertMsg eInvalidSwapTerms (validTerms terms && requestedAt < terms.settlementDeadline)
-  requireTraderDistinct route access.trader
+  requireTraderDistinct route trader
   assertMsg eSwapInputHoldingLimit (length inputHoldingCids <= maxInputHoldings)
   assertWithinDeadline settlementDeadlineLabel terms.settlementDeadline
-  validateToken access.trader route.baseToken
-  validateToken access.trader route.quoteToken
+  validateToken trader route.baseToken
+  validateToken trader route.quoteToken
   let (inputToken, outputToken, _, _) = directionRoute route terms.direction
   assertMsg eInvalidInputAmount (quantized inputToken terms.amountIn)
   assertMsg eInvalidMinimumOutput (quantized outputToken terms.minOut)

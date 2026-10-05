@@ -18,6 +18,7 @@ const CALLER: Caller = {
 const unused = () => Promise.reject(new Error('The queue route does not reach the ledger'));
 const LEDGER: SettlementLedger = {
   snapshot: unused,
+  operatorChangeReady: unused,
   preflight: unused,
   preview: unused,
   submit: unused,
@@ -52,7 +53,8 @@ describe('settlement request routes', () => {
       request.caller = CALLER;
       done();
     });
-    registerSettlementRoutes(app, new SettlementWorkflow(store, LEDGER, app.log));
+    const workflow = new SettlementWorkflow(store, LEDGER, app.log);
+    registerSettlementRoutes(app, () => workflow);
   });
 
   afterEach(() => app.close());

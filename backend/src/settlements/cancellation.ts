@@ -1,6 +1,11 @@
 import type { FastifyBaseLogger } from 'fastify';
 import { clockNanos } from '../platform/time.js';
-import { CancellationRejected, type CancellationLedger, type CancellationProgress } from './ports.js';
+import {
+  CancellationExcluded,
+  CancellationRejected,
+  type CancellationLedger,
+  type CancellationProgress,
+} from './ports.js';
 
 /** Releases durable rejection intents even when automatic settlement is disabled. */
 export class CancellationWorkflow {
@@ -20,7 +25,9 @@ export class CancellationWorkflow {
         const confirmation = first ? await this.ledger.cancel(pending) : await this.ledger.recoverCancellation(pending);
         if (confirmation) await this.store.confirmCancellation(pending, confirmation);
       } catch (error) {
-        if (error instanceof CancellationRejected && (first || error.notPrepared)) {
+        if (error instanceof CancellationExcluded) {
+          await this.store.retryCancellation(pending, this.clock());
+        } else if (error instanceof CancellationRejected && (first || error.notPrepared)) {
           await this.store.failCancellation(pending, error.code, error.message, this.clock());
         } else {
           this.log.warn({ err: error, command: pending.intent.commandId }, 'Cancellation awaits ledger confirmation');

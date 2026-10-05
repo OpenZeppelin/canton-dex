@@ -22,7 +22,7 @@ import {
   type InteractiveTransactions,
   type Prepared as StoredPreparation,
 } from './interactive.js';
-import { createdEvents, exercise, interfaceView, type Ledger, type Transaction } from './ledger.js';
+import { createdEvents, exercise, exercisedEvents, interfaceView, type Ledger, type Transaction } from './ledger.js';
 import { PreparationFailed, type OperatorCommands } from './operator-commands.js';
 import {
   byPackageId,
@@ -97,7 +97,7 @@ export function balances(holdings: readonly HoldingView[], instruments: readonly
 
 /**
  * The faucet grant, issued through the durable operator command journal, and the trader's signed
- * claim, relayed with the caller's token. Recovery reads the operator's complete history.
+ * claim, relayed with the caller's token. The issuer's history survives an operator change.
  */
 export class CantonTokenLedger implements TokenLedger {
   constructor(
@@ -107,6 +107,7 @@ export class CantonTokenLedger implements TokenLedger {
     private readonly catalog: InstrumentCatalog,
     private readonly commands: OperatorCommands,
     private readonly log: Pick<FastifyBaseLogger, 'debug'>,
+    private readonly issuerLedger: Ledger,
   ) {}
 
   ledgerEnd(): Promise<bigint> {
@@ -144,18 +145,31 @@ export class CantonTokenLedger implements TokenLedger {
   }
 
   async recoverGrant(claim: Claim, signer: Signer): Promise<Confirmation | undefined> {
-    const { transactions } = await this.ledger.history(
+    const { transactions } = await this.issuerLedger.history(
       requireOffset(claim.grantBeginOffset, 'grant'),
-      await this.ledger.primaryParty(),
+      (await this.configuration.registry()).issuerPartyId,
     );
     const grant = await this.effects(TestTokenGrant, claim, signer);
-    const confirmed = one(
-      transactions.filter((tx) => tx.commandId === claim.grantCommandId).flatMap((tx) => grant(tx) ?? []),
-    );
+    const confirmed = one(transactions.flatMap((tx) => grant(tx) ?? []));
     if (confirmed) return confirmed;
     try {
+      const command = (await this.commands.find(claim.grantCommandId, FAUCET_GRANT))?.commands[0];
+      if (command) {
+        const faucetCid = string(record(command.ExerciseCommand, 'ExerciseCommand').contractId, 'contractId');
+        if (
+          transactions.some((tx) =>
+            exercisedEvents(tx).some(
+              (event) =>
+                event.consuming && isExactly(event.templateId, TestTokenFaucet) && event.contractId === faucetCid,
+            ),
+          )
+        ) {
+          throw new GrantNotSubmitted('The previous faucet was retired without issuing this grant');
+        }
+      }
       return await this.issueGrant(claim, signer);
     } catch (error) {
+      if (error instanceof PreparationFailed) throw new GrantNotSubmitted(error.message);
       if (error instanceof GrantNotSubmitted) throw error;
       // A retry's rejection cannot establish the outcome of the original stored command.
       this.log.debug({ err: error, command: claim.grantCommandId }, 'Test token grant remains unresolved');
@@ -213,9 +227,9 @@ export class CantonTokenLedger implements TokenLedger {
 
   /** A receipt proves the claim; a record time past the deadline without one proves no effect. */
   async recoverClaim(claim: Claim, signer: Signer): Promise<Confirmation | undefined> {
-    const history = await this.ledger.history(
+    const history = await this.issuerLedger.history(
       requireOffset(claim.claimBeginOffset, 'claim'),
-      await this.ledger.primaryParty(),
+      (await this.configuration.registry()).issuerPartyId,
     );
     const receipt = await this.effects(TestTokenReceipt, claim, signer);
     const confirmed = one(history.transactions.flatMap((tx) => receipt(tx) ?? []));
@@ -246,7 +260,6 @@ export class CantonTokenLedger implements TokenLedger {
     signer: Signer,
   ): Promise<(tx: Transaction) => Confirmation | undefined> {
     const registry = await this.configuration.registry();
-    const operator = await this.ledger.primaryParty();
     return (tx) =>
       one(
         createdEvents(tx)
@@ -254,10 +267,11 @@ export class CantonTokenLedger implements TokenLedger {
           .filter((event) => {
             const fields = record(event.createArgument, template.entity);
             return (
+              event.signatories.length === 1 &&
+              event.signatories[0] === registry.issuerPartyId &&
               string(fields.grantId, 'grantId') === claim.grantId &&
               string(fields.recipient, 'recipient') === signer.party.partyId &&
               string(fields.issuer, 'issuer') === registry.issuerPartyId &&
-              string(fields.operator, 'operator') === operator &&
               string(fields.rulesCid, 'rulesCid') === registry.rulesId
             );
           })

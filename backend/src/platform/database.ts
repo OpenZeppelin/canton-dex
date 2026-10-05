@@ -46,7 +46,7 @@ export interface AccountsTable {
   issuer: string;
   subject: string;
   display_name: string;
-  role: 'TRADER' | 'OPERATOR';
+  role: 'TRADER' | 'OPERATOR' | 'DVV';
   party_id: string | null;
 }
 
@@ -65,6 +65,7 @@ export interface PoolsTable {
   name: string;
   active: Defaulted<boolean>;
   paused_at: ColumnType<string | null, string | null | undefined, string | null>;
+  operator_change_from: Nullable<string>;
   settings: ColumnType<string | null, string | null | undefined, string | null>;
   created_at: ColumnType<string | null, string | null | undefined, string | null>;
   updated_at: Generated<string>;

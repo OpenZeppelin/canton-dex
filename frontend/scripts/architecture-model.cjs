@@ -13,10 +13,7 @@ function generateArchitectureModel({
   const modelPath = path.join(repoRoot, 'docs/architecture-map/model.cjs');
   delete require.cache[require.resolve(modelPath)];
   const authoredModel = require(modelPath);
-  const model = {
-    ...enrichArchitectureModel(authoredModel, { repoRoot }),
-    sourceRoot: 'https://github.com/OpenZeppelin/canton-dex/blob/c36dd63249cd36e6665e6fd41bb2f43800a37c4f/',
-  };
+  const model = enrichArchitectureModel(authoredModel, { repoRoot });
   const validate = verify || require(path.join(repoRoot, 'docs/architecture-map/verify.cjs')).verifyArchitectureModel;
   if (typeof validate !== 'function') throw new Error('Architecture model validator must export verifyArchitectureModel(model, root).');
   validate(model, repoRoot);

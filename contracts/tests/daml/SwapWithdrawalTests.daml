@@ -7,7 +7,7 @@ import DA.Time (addRelTime, seconds)
 import Daml.Script
 import Errors
 import Test.Assertions
-import Fixtures (poolFixture, accessFixture)
+import Fixtures (accessFixture, settingsFor, poolFixtureWithSettings)
 import FundedSwaps
 import Lib.Tokens (emptyArgs)
 import OpenZeppelin.TokenCIP112V1.Allocation (TokenAllocation)
@@ -22,7 +22,7 @@ withdraw f trader allocationCids = do
   disclosures <- rulesDisclosures f
   submit (actAs trader <> discloseMany disclosures) $
     exerciseCmd accessCid PoolAccess_RecoverAllocations with
-      withdrawals = map withdrawal allocationCids
+      configCid = f.pool.configCid; withdrawals = map withdrawal allocationCids
 
 partialWalletWithdrawalRecoversRemainingAllocation : Script ()
 partialWalletWithdrawalRecoversRemainingAllocation = script do
@@ -57,7 +57,7 @@ withdrawalRejectsPrematureRecovery = script do
   -- Reject early recovery and keep the input funds locked.
   submitMustFail (actAs trader <> discloseMany disclosures) $
     exerciseCmd prepared.accessCid PoolAccess_RecoverAllocations with
-      withdrawals = map withdrawal [request.inputAllocation, request.outputAllocation]
+      configCid = f.pool.configCid; withdrawals = map withdrawal [request.inputAllocation, request.outputAllocation]
   queryInterfaceContractId @A.Allocation trader request.inputAllocation >>= (=== inputBefore)
   queryInterfaceContractId @A.Allocation trader request.outputAllocation >>= (=== outputBefore)
   availableBalance trader f.route.baseToken.instrument >>= (=== 0.0)
@@ -87,7 +87,7 @@ withdrawalRejectsOtherOwnerWithDisclosure = script do
   -- Visibility is explicit: this rejection must enforce the trader boundary.
   submitFailsAuthorization (actAs stranger <> discloseMany (allocationDisclosure :: holdingDisclosures <> disclosures)) $
     exerciseCmd strangerAccess PoolAccess_RecoverAllocations with
-      withdrawals = [withdrawal request.inputAllocation]
+      configCid = f.pool.configCid; withdrawals = [withdrawal request.inputAllocation]
   queryInterfaceContractId @A.Allocation owner request.inputAllocation >>= (=== Some inputView)
   availableBalance owner f.route.baseToken.instrument >>= (=== 0.0)
   availableBalance stranger f.route.baseToken.instrument >>= (=== 0.0)
@@ -101,8 +101,9 @@ withdrawalRejectsAllocationFromAnotherPool = script do
   f <- setup ()
   trader <- allocateParty "ForeignPoolAllocationTrader"
   (_, ownAccess) <- accessFixture f.parties.venueOperator trader f.pool.poolCid
-  (_, pool) <- poolFixture f.parties
-  let candidate = f with pool; route = (f.route with poolCid = pool.poolCid)
+  settings <- settingsFor f.parties
+  (_, pool) <- poolFixtureWithSettings f.parties settings
+  candidate <- emptyFixture f.parties pool settings
   prepared <- prepare candidate trader "other-pool" BaseToQuote 10.0 0.0
   let request = prepared.request
   before <- queryInterfaceContractId @A.Allocation trader request.inputAllocation
@@ -111,7 +112,7 @@ withdrawalRejectsAllocationFromAnotherPool = script do
   -- Reject recovery through the first pool's access without changing the allocation.
   submitFailsWith eWithdrawalPoolMismatch (actAs trader <> discloseMany disclosures) $
     exerciseCmd ownAccess PoolAccess_RecoverAllocations with
-      withdrawals = [withdrawal request.inputAllocation]
+      configCid = f.pool.configCid; withdrawals = [withdrawal request.inputAllocation]
   queryInterfaceContractId @A.Allocation trader request.inputAllocation >>= (=== before)
   availableBalance trader f.route.baseToken.instrument >>= (=== 0.0)
   -- Recover through access to the correct pool.
@@ -137,7 +138,7 @@ withdrawalRejectsInvalidAllocationLists = script do
     ] $ \(allocationCids, expectedError) ->
       submitFailsWith expectedError (actAs trader <> discloseMany disclosures) $
         exerciseCmd first.accessCid PoolAccess_RecoverAllocations with
-          withdrawals = map withdrawal allocationCids
+          configCid = f.pool.configCid; withdrawals = map withdrawal allocationCids
   assertPending first
   assertPending second
   queryInterfaceContractId @A.Allocation trader firstRequest.inputAllocation >>= (=== inputBefore)

@@ -7,7 +7,6 @@ import { sameInstrument, type Instrument } from '../tokens/model.js';
 import {
   access,
   attestation,
-  encodeToken,
   holdingView,
   pool,
   poolConfig,
@@ -39,13 +38,7 @@ const POOL_UNAVAILABLE = 'POOL_UNAVAILABLE';
 const MAX_INPUT_HOLDINGS = 16;
 
 function validateComponents(value: PoolContract, config: PoolConfigContract, state: PoolStateContract): void {
-  if (
-    config.poolCid !== state.poolCid ||
-    value.dvv !== config.dvv ||
-    value.dvv !== state.dvv ||
-    value.venueOperator !== config.venueOperator ||
-    value.venueOperator !== state.venueOperator
-  ) {
+  if (config.poolCid !== state.poolCid || value.dvv !== config.dvv || value.dvv !== state.dvv) {
     throw new Error('Pool components differ');
   }
 }
@@ -113,9 +106,9 @@ export function poolReserves(
   };
 }
 
-/** The pool version that settlement freezes: its current state and config contracts. */
+/** Settlement freezes the current state, configuration and operator delegation. */
 export function snapshotVersion(snapshot: PoolSnapshot): string {
-  return `${snapshot.stateEvent.contractId}:${snapshot.configEvent.contractId}`;
+  return `${snapshot.stateEvent.contractId}:${snapshot.configEvent.contractId}:${snapshot.delegationEvent?.contractId ?? ''}`;
 }
 
 /** Deposits may initialize an empty pool; every other request needs a funded one. */
@@ -127,20 +120,6 @@ export function requireLiquidityReady(snapshot: PoolSnapshot): void {
 
 export function requireReady(snapshot: PoolSnapshot): void {
   if (snapshot.health !== 'READY') throw new Conflict(snapshot.reason ?? '', snapshot.health);
-}
-
-/** The `SwapRoute` record that swap commands name. */
-export function swapRoute(snapshot: PoolSnapshot): Record<string, unknown> {
-  const value = snapshot.pool;
-  return {
-    poolCid: snapshot.poolId,
-    dvv: value.dvv,
-    venueOperator: value.venueOperator,
-    baseToken: encodeToken(value.baseToken),
-    quoteToken: encodeToken(value.quoteToken),
-    baseAccount: value.baseAccount,
-    quoteAccount: value.quoteAccount,
-  };
 }
 
 /** The trader's own account: no provider and no account id. */
@@ -245,24 +224,15 @@ export class CantonPools {
     const at = offset ?? (await this.ledger.ledgerEnd());
     const entry = await this.catalog.pool(poolId, DEX_PACKAGE_ID);
     const operator = await this.ledger.primaryParty();
-    const poolEvent = single(
-      (await this.contracts(operator, Pool, at)).filter((event) => event.contractId === poolId),
-      'Pool',
-    );
+    const dvv = await this.catalog.dvv();
+    const poolEvent = await this.poolEvent(poolId, at);
     const value = pool(poolEvent.createArgument);
-    if (value.venueOperator !== operator || value.dvv !== (await this.catalog.dvv())) {
+    if (value.dvv !== dvv) {
       throw new Error('Pool authority differs from the configured venue');
     }
-    const configEvent = single(
-      (await this.contracts(operator, PoolConfig, at)).filter(
-        (event) => poolConfig(event.createArgument).poolCid === poolId,
-      ),
-      'Pool configuration',
-    );
+    const configEvent = await this.configurationEvent(poolId, at);
     const stateEvent = single(
-      (await this.contracts(operator, PoolState, at)).filter(
-        (event) => poolState(event.createArgument).poolCid === poolId,
-      ),
+      (await this.contracts(dvv, PoolState, at)).filter((event) => poolState(event.createArgument).poolCid === poolId),
       'Pool state',
     );
     const config = poolConfig(configEvent.createArgument);
@@ -270,7 +240,12 @@ export class CantonPools {
     validateComponents(value, config, state);
     const delegations = (await this.contracts(operator, VenueDelegation, at)).filter((event) => {
       const delegation = venueDelegation(event.createArgument);
-      return delegation.poolCid === poolId && delegation.dvv === value.dvv && delegation.venueOperator === operator;
+      return (
+        delegation.poolCid === poolId &&
+        delegation.dvv === value.dvv &&
+        delegation.venueOperator === operator &&
+        config.venueOperator === operator
+      );
     });
     if (delegations.length > 1) throw new Error('Multiple settlement delegations for pool');
     const { health, reason } = await this.health(value, state, delegations.length > 0, at);
@@ -321,19 +296,31 @@ export class CantonPools {
 
   /** The pool contract at an offset. */
   async poolEvent(poolId: string, offset: bigint): Promise<CreatedEvent> {
-    const operator = await this.ledger.primaryParty();
+    const dvv = await this.catalog.dvv();
     return single(
-      (await this.contracts(operator, Pool, offset)).filter((event) => event.contractId === poolId),
+      (await this.contracts(dvv, Pool, offset)).filter((event) => event.contractId === poolId),
       'Pool',
     );
   }
 
-  /** The trader's active pool access, backed by a current KYC attestation that covers the pool. */
-  async access(trader: string, poolEvent: CreatedEvent, offset: bigint): Promise<CreatedEvent> {
-    const operator = pool(poolEvent.createArgument).venueOperator;
+  /** The current configuration, including the pool's current operator. */
+  async configurationEvent(poolId: string, offset: bigint): Promise<CreatedEvent> {
+    const dvv = await this.catalog.dvv();
+    return single(
+      (await this.contracts(dvv, PoolConfig, offset)).filter((event) => {
+        const config = poolConfig(event.createArgument);
+        return config.poolCid === poolId && config.dvv === dvv;
+      }),
+      'Pool configuration',
+    );
+  }
+
+  /** The trader's active access and KYC, issued by the pool's current operator. */
+  async access(trader: string, configEvent: CreatedEvent, offset: bigint): Promise<CreatedEvent> {
+    const { venueOperator: operator, poolCid } = poolConfig(configEvent.createArgument);
     const candidates = (await this.contracts(operator, PoolAccess, offset)).filter((event) => {
       const grant = access(event.createArgument);
-      return grant.trader === trader && grant.poolCid === poolEvent.contractId && grant.venueOperator === operator;
+      return grant.trader === trader && grant.poolCid === poolCid && grant.venueOperator === operator;
     });
     const attestations = await this.contracts(operator, KycAttestation, offset);
     const valid = candidates.find((event) => {
@@ -341,7 +328,7 @@ export class CantonPools {
       return attestations.some((candidate) => {
         if (candidate.contractId !== grant.attestationCid) return false;
         const kyc = attestation(candidate.createArgument);
-        return kyc.trader === trader && kyc.venueOperator === operator && kyc.pools.includes(poolEvent.contractId);
+        return kyc.trader === trader && kyc.venueOperator === operator && kyc.pools.includes(poolCid);
       });
     });
     if (!valid) throw new Conflict('Current KYC and access to this pool are required', 'POOL_ACCESS_REQUIRED');
@@ -362,16 +349,21 @@ export class CantonPools {
     return selectInputs(candidates, trader, instrument, amount);
   }
 
-  /** The token disclosures plus the pool contract itself. */
-  async poolDisclosure(
+  /** Requests and recovery authenticate the operator against the current configuration. */
+  async requestDisclosures(
     poolEvent: CreatedEvent,
+    configEvent: CreatedEvent,
     tokenDisclosures: readonly DisclosedContract[],
   ): Promise<DisclosedContract[]> {
     const synchronizer = await this.ledger.singleSynchronizer();
-    return mergeDisclosures([...tokenDisclosures, disclosure(poolEvent, synchronizer)]);
+    return mergeDisclosures([
+      ...tokenDisclosures,
+      disclosure(poolEvent, synchronizer),
+      disclosure(configEvent, synchronizer),
+    ]);
   }
 
-  /** The token disclosures plus the pool's reserve holdings, which settlement spends. */
+  /** Pool components and reserve holdings are read as DVV and disclosed to the current operator. */
   async settlementDisclosures(
     snapshot: PoolSnapshot,
     tokenDisclosures: readonly DisclosedContract[],
@@ -381,6 +373,9 @@ export class CantonPools {
     const holdings = await this.ledger.activeInterfaceContracts(snapshot.pool.dvv, HoldingInterface, snapshot.offset);
     return mergeDisclosures([
       ...tokenDisclosures,
+      ...[snapshot.poolEvent, snapshot.configEvent, snapshot.stateEvent].map((event) =>
+        disclosure(event, synchronizer),
+      ),
       ...holdings.filter((event) => reserves.has(event.contractId)).map((event) => disclosure(event, synchronizer)),
     ]);
   }

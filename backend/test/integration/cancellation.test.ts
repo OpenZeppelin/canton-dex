@@ -59,7 +59,7 @@ function created(contractId: string, createArgument: unknown): CreatedEvent {
 }
 
 /** Native release evidence from the participant; the Daml tests exercise the actual issuer choices. */
-function released(pending: PendingCancellation): Transaction {
+function released(pending: PendingCancellation, allocations = pending.request.request.allocationCids): Transaction {
   return {
     updateId: 'cancellation-update',
     commandId: pending.intent.commandId,
@@ -67,7 +67,7 @@ function released(pending: PendingCancellation): Transaction {
     synchronizerId: 'synchronizer',
     recordTime: AT,
     effectiveAt: AT,
-    events: pending.request.request.allocationCids.map((contractId) => ({
+    events: allocations.map((contractId) => ({
       exercised: {
         contractId,
         templateId: 'issuer:Allocation:Allocation',
@@ -134,6 +134,8 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('delegated request cancellatio
       await sql`INSERT INTO swap_requests(id,account_id,quote_id,terms,status,arrival_sequence,submitted_at,allocation_cids)
         VALUES(${request.swapId},${account},${request.quoteId},${jsonText(terms)}::jsonb,'READY',
           ${request.arrivalSequence},${AT}::timestamptz,${jsonText(allocationCids)}::jsonb)`.execute(scratch.db);
+      await sql`INSERT INTO swap_preparations(id,swap_id,command_id,action,signing,status,begin_offset)
+        VALUES(${randomUUID()},${request.swapId},${randomUUID()},'SUBMIT','{}','CONFIRMED',1)`.execute(scratch.db);
       return { ...queued, request: { ...request, allocationCids } };
     }
     const request = queued.request;
@@ -142,6 +144,8 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('delegated request cancellatio
     await sql`INSERT INTO liquidity_requests(id,account_id,quote_id,kind,terms,status,arrival_sequence,submitted_at,allocation_cids)
       VALUES(${request.requestId},${account},${request.quoteId},${request.kind},${jsonText(request.terms)}::jsonb,'READY',
         ${request.arrivalSequence},${AT}::timestamptz,${jsonText(request.allocationCids)}::jsonb)`.execute(scratch.db);
+    await sql`INSERT INTO liquidity_preparations(id,request_id,command_id,action,signing,status,begin_offset)
+      VALUES(${randomUUID()},${request.requestId},${randomUUID()},'SUBMIT','{}','CONFIRMED',1)`.execute(scratch.db);
     return queued;
   }
 
@@ -182,6 +186,7 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('delegated request cancellatio
     const rejected = await insert(swap(2n));
     const settlementLedger: SettlementLedger = {
       snapshot: () => Promise.resolve(SNAPSHOT),
+      operatorChangeReady: () => Promise.resolve(false),
       preflight: (_snapshot, requests) => {
         if (requests.length > 1)
           throw new RequestBlocked(reference(rejected), 'MIN_OUT', 'Minimum output is unavailable');
@@ -227,34 +232,57 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('delegated request cancellatio
           await new OperatorCommandStore(scratch.db).find(command.commandId, 'request-cancellation'),
         ).toBeDefined();
         expect(command.actAs).toEqual(['operator']);
-        expect(command.deduplicationPeriod?.DeduplicationOffset?.value).toBe(42n);
+        expect(command.deduplicationPeriod?.DeduplicationOffset?.value).toBe(1n);
         expect(command.commands[0]).toEqual({
           ExerciseCommand: {
             templateId: byName(VenueDelegation),
             contractId: 'delegation',
             choice: 'VenueDelegation_CancelRequest',
             choiceArgument: {
-              allocations: {
-                tag: 'CancelSwapAllocations',
-                value: {
-                  inputAllocation: rejected.request.allocationCids[0],
-                  outputAllocation: rejected.request.allocationCids[1],
-                },
-              },
+              allocations:
+                submissions === 1 ? rejected.request.allocationCids : rejected.request.allocationCids.slice(1),
               reason: 'SlippageExceeded',
             },
           },
         });
-        throw new Error('Participant response was lost');
+        if (submissions === 1) throw new Error('Participant response was lost');
+        return { ...released(pending, rejected.request.allocationCids.slice(1)), commandId: command.commandId };
       },
       () => history,
     );
     await new CancellationWorkflow(store, ledger, SILENT_LOG, () => NOW).reconcile();
+    const original = await new OperatorCommandStore(scratch.db).find(pending.intent.commandId, 'request-cancellation');
     const restarted = new SettlementStore(scratch.reopen(), 10);
     expect((await restarted.pendingCancellations())[0]?.intent.commandId).toBe(pending.intent.commandId);
-    history = [released(pending)];
+    history = [
+      {
+        ...released(pending),
+        commandId: '',
+        updateId: 'partial-withdrawal',
+        events: [
+          {
+            exercised: {
+              contractId: present(rejected.request.allocationCids[0]),
+              templateId: 'issuer:Allocation:Allocation',
+              interfaceId: byPackageId(AllocationInterface),
+              choice: 'Allocation_Withdraw',
+              consuming: false,
+              actingParties: ['trader'],
+              choiceArgument: {},
+              exerciseResult: { output: { tag: 'AllocationResult_Withdrawn', value: {} } },
+            },
+          },
+        ],
+      },
+    ];
     await new CancellationWorkflow(restarted, ledger, SILENT_LOG, () => NOW).reconcile();
     expect(submissions).toBe(1);
+    expect((await restarted.pendingCancellations())[0]?.intent.commandId).not.toBe(pending.intent.commandId);
+    await new CancellationWorkflow(restarted, ledger, SILENT_LOG, () => NOW).reconcile();
+    expect(submissions).toBe(2);
+    expect(await new OperatorCommandStore(scratch.db).find(pending.intent.commandId, 'request-cancellation')).toEqual(
+      original,
+    );
     expect(await restarted.pendingCancellations()).toEqual([]);
     const row = await scratch.db
       .selectFrom('swap_requests')
@@ -270,39 +298,98 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('delegated request cancellatio
     });
   });
 
-  it('releases all three allocations of screened deposits and withdrawals', async () => {
+  it('releases screened deposits and finishes succession after a partial withdrawal', async () => {
     for (const kind of ['DEPOSIT', 'WITHDRAW'] as const) {
       const request = await insert(liquidity(1n, kind, 'READY'));
+      if (request.type === 'swap') throw new Error('Expected a liquidity request');
+      const screened =
+        kind === 'WITHDRAW'
+          ? await insert({
+              ...request,
+              request: {
+                ...request.request,
+                requestId: randomUUID(),
+                quoteId: randomUUID(),
+                arrivalSequence: 2n,
+                allocationCids: ['screened-a', 'screened-b', 'screened-c'],
+              },
+            })
+          : undefined;
       const batch = present(await store.claim('pool', randomUUID(), 'MANUAL', SNAPSHOT, NOW));
-      await store.rejectPreparation(
-        batch.commandId,
-        reference(request),
-        'POOL_ACCESS_REQUIRED',
-        'Approval is no longer active',
-        SNAPSHOT.version,
-        NOW,
+      if (kind === 'DEPOSIT') {
+        await store.rejectPreparation(
+          batch.commandId,
+          reference(request),
+          'POOL_ACCESS_REQUIRED',
+          'Approval is no longer active',
+          SNAPSHOT.version,
+          NOW,
+        );
+      } else {
+        await store.cancelPreparation(batch.commandId, 'POOL_PAUSED', 'Operator succession', NOW);
+        await scratch.db
+          .updateTable('pools')
+          .set({ paused_at: AT, operator_change_from: 'old-operator' })
+          .where('pool_id', '=', 'pool')
+          .execute();
+        await store.cancelForOperatorChange('pool', 'stale-operator', NOW);
+        expect(await store.pendingCancellations()).toEqual([]);
+        await store.cancelForOperatorChange('pool', 'old-operator', NOW);
+      }
+      const pending = present(
+        (await store.pendingCancellations()).find(
+          (pending) => reference(pending.request).requestId === reference(request).requestId,
+        ),
       );
-      const pending = present((await store.pendingCancellations())[0]);
-      expect(pending.intent.reason).toBe('SCREENING_FAILED');
+      expect(pending.intent.reason).toBe(kind === 'DEPOSIT' ? 'SCREENING_FAILED' : 'OPERATOR_CHANGED');
+      const history: Transaction[] =
+        kind === 'DEPOSIT'
+          ? []
+          : [
+              {
+                ...released(pending, ['a']),
+                offset: 40n,
+                updateId: 'earlier-withdrawal',
+                events: [
+                  {
+                    exercised: {
+                      contractId: 'a',
+                      templateId: 'issuer:Allocation:Allocation',
+                      interfaceId: byPackageId(AllocationInterface),
+                      choice: 'Allocation_Withdraw',
+                      consuming: false,
+                      actingParties: ['trader'],
+                      choiceArgument: {},
+                      exerciseResult: { output: { tag: 'AllocationResult_Withdrawn', value: {} } },
+                    },
+                  },
+                ],
+              },
+            ];
+      if (screened)
+        history.push({
+          ...released({ ...pending, request: screened, intent: { ...pending.intent, reason: 'SCREENING_FAILED' } }),
+          offset: 41n,
+          updateId: 'earlier-screening',
+          commandId: '',
+        });
       const ledger = cancellationLedger(
         (command) => {
+          if (kind === 'WITHDRAW') expect(command.deduplicationPeriod?.DeduplicationOffset?.value).toBe(1n);
           expect(command.commands[0]).toEqual({
             ExerciseCommand: {
               templateId: byName(VenueDelegation),
               contractId: 'delegation',
               choice: 'VenueDelegation_CancelRequest',
               choiceArgument: {
-                allocations: {
-                  tag: 'CancelLiquidityAllocations',
-                  value: { baseAllocation: 'a', quoteAllocation: 'b', lpAllocation: 'c' },
-                },
-                reason: 'ScreeningFailed',
+                allocations: kind === 'DEPOSIT' ? ['a', 'b', 'c'] : ['b', 'c'],
+                reason: kind === 'DEPOSIT' ? 'ScreeningFailed' : 'OperatorChanged',
               },
             },
           });
-          return Promise.resolve(released(pending));
+          return Promise.resolve(released(pending, kind === 'DEPOSIT' ? ['a', 'b', 'c'] : ['b', 'c']));
         },
-        () => [],
+        () => history,
       );
       await new CancellationWorkflow(store, ledger, SILENT_LOG, () => NOW).reconcile();
       const row = await scratch.db
@@ -310,10 +397,22 @@ describe.runIf(scenario('swaps') && DATABASE_URL)('delegated request cancellatio
         .selectAll()
         .where('id', '=', reference(request).requestId)
         .executeTakeFirstOrThrow();
+      if (kind === 'WITHDRAW') {
+        await store.cancelForOperatorChange('pool', 'old-operator', NOW);
+        expect(await store.operatorChanges()).toEqual([]);
+      }
+      if (screened) {
+        const earlier = await scratch.db
+          .selectFrom('liquidity_requests')
+          .select(['status', 'error_code'])
+          .where('id', '=', reference(screened).requestId)
+          .executeTakeFirstOrThrow();
+        expect(earlier).toEqual({ status: 'CANCELLED', error_code: 'SCREENING_FAILED' });
+      }
       expect(row).toMatchObject({
         status: 'CANCELLED',
         cancellation: null,
-        error_code: 'SCREENING_FAILED',
+        error_code: pending.intent.reason,
         update_id: 'cancellation-update',
         settlement_id: null,
       });

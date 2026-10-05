@@ -22,7 +22,6 @@ export interface Token {
 
 export interface PoolContract {
   readonly dvv: string;
-  readonly venueOperator: string;
   readonly baseToken: Token;
   readonly quoteToken: Token;
   readonly lpToken: Token;
@@ -41,7 +40,6 @@ export interface PoolConfigContract {
 export interface PoolStateContract {
   readonly poolCid: string;
   readonly dvv: string;
-  readonly venueOperator: string;
   readonly baseReserve: string;
   readonly quoteReserve: string;
   readonly lpTokenSupply: string;
@@ -159,7 +157,6 @@ export function pool(value: unknown): PoolContract {
   const fields = record(value, 'Pool');
   return {
     dvv: string(fields.dvv, 'Pool.dvv'),
-    venueOperator: string(fields.venueOperator, 'Pool.venueOperator'),
     baseToken: token(fields.baseToken, 'Pool.baseToken'),
     quoteToken: token(fields.quoteToken, 'Pool.quoteToken'),
     lpToken: token(fields.lpToken, 'Pool.lpToken'),
@@ -184,7 +181,6 @@ export function poolState(value: unknown): PoolStateContract {
   return {
     poolCid: string(fields.poolCid, 'PoolState.poolCid'),
     dvv: string(fields.dvv, 'PoolState.dvv'),
-    venueOperator: string(fields.venueOperator, 'PoolState.venueOperator'),
     baseReserve: numeric(fields.baseReserve, 'PoolState.baseReserve'),
     quoteReserve: numeric(fields.quoteReserve, 'PoolState.quoteReserve'),
     lpTokenSupply: numeric(fields.lpTokenSupply, 'PoolState.lpTokenSupply'),

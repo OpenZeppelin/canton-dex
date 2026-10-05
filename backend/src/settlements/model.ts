@@ -27,6 +27,7 @@ export type SettlementStatus = (typeof SETTLEMENT_STATUSES)[number];
 export type Trigger = 'MANUAL' | 'AUTOMATIC';
 
 export const POOL_CHANGED = 'POOL_CHANGED';
+export const OPERATOR_CHANGED = 'OPERATOR_CHANGED';
 export const POLICY_CHANGED = 'POLICY_CHANGED';
 export const QUEUE_CHANGED = 'QUEUE_CHANGED';
 export const BATCH_IN_FLIGHT = 'BATCH_IN_FLIGHT';
@@ -288,7 +289,7 @@ export interface Confirmation {
   readonly confirmedAt: string;
 }
 
-export const CANCELLATION_REASONS = ['SCREENING_FAILED', 'SLIPPAGE_EXCEEDED'] as const;
+export const CANCELLATION_REASONS = ['SCREENING_FAILED', 'SLIPPAGE_EXCEEDED', OPERATOR_CHANGED] as const;
 export type CancellationReason = (typeof CANCELLATION_REASONS)[number];
 export const CANCELLATION_NOT_PREPARED = 'COMMAND_NOT_PREPARED';
 const CANCELLATION_STATUSES = ['PREPARING', 'SUBMITTING', 'UNRESOLVED'] as const;
@@ -308,12 +309,15 @@ export interface PendingCancellation {
 }
 
 export interface CancellationConfirmation {
+  readonly status: 'CANCELLED' | 'WITHDRAWN' | 'RECOVERED';
+  readonly cancellationReason: CancellationReason | null;
   readonly updateId: string;
   readonly confirmedAt: string;
 }
 
 /** Only these identified venue decisions release funded requests early. */
 export function cancellationReason(code: string, family: Family): CancellationReason | undefined {
+  if (code === OPERATOR_CHANGED) return OPERATOR_CHANGED;
   if (code === 'POOL_ACCESS_REQUIRED') return 'SCREENING_FAILED';
   if (code === 'MIN_OUT' && family === 'swap') return 'SLIPPAGE_EXCEEDED';
   return undefined;

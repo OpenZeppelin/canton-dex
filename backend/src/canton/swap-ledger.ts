@@ -22,8 +22,15 @@ import type {
 } from '../swaps/model.js';
 import { SwapRejected, type SwapLedger } from '../swaps/ports.js';
 import type { Signer } from '../tokens/model.js';
-import { allocationView, cancelledAllocations, MIN_OUT_KEY, sameMetadata, withdrawn } from './allocations.js';
-import { pool as decodePool, token as decodeToken, type PoolContract, type Token } from './contracts.js';
+import {
+  allocationView,
+  allocationReleases,
+  createdRequestAllocations,
+  MIN_OUT_KEY,
+  sameMetadata,
+  withdrawn,
+} from './allocations.js';
+import { pool as decodePool, type PoolContract, type Token } from './contracts.js';
 import { record, string } from './decode.js';
 import { definitelyRejected, GRPC, LedgerRejected } from './http.js';
 import { verify, type InteractiveTransactions, type Prepared } from './interactive.js';
@@ -39,8 +46,8 @@ import {
   type Transaction,
 } from './ledger.js';
 import { AllocationInterface, isExactly, PoolAccess, SwapReceipt } from './packages.js';
-import { requireReady, swapRoute, type CantonPools } from './pools.js';
-import { approvedOperations, mergeDisclosures, type CantonTokenRegistry } from './token-registry.js';
+import { requireReady, type CantonPools } from './pools.js';
+import { approvedOperations, type CantonTokenRegistry } from './token-registry.js';
 
 const QUOTE_LIFETIME = 30n * NANOS_PER_SECOND;
 const QUOTE_SETTLEMENT_WINDOW = 600n * NANOS_PER_SECOND;
@@ -154,6 +161,16 @@ function encodeTerms(terms: SwapTermsValue): Record<string, unknown> {
   };
 }
 
+function termsOf(swap: Swap): SwapTermsValue {
+  return {
+    requestId: swap.swapId,
+    direction: swap.direction,
+    amountIn: numericUnits(swap.amountIn),
+    minOut: numericUnits(swap.minOut),
+    settlementDeadline: swap.settlementDeadline,
+  };
+}
+
 /** The signed request of a confirmed swap, as the settlement choice takes it. */
 export function swapRequestOf(swap: Swap): SwapRequestValue {
   const [inputAllocation, outputAllocation] = swap.allocationCids;
@@ -163,13 +180,7 @@ export function swapRequestOf(swap: Swap): SwapRequestValue {
   return {
     poolCid: swap.poolId,
     trader: swap.trader,
-    terms: {
-      requestId: swap.swapId,
-      direction: swap.direction,
-      amountIn: numericUnits(swap.amountIn),
-      minOut: numericUnits(swap.minOut),
-      settlementDeadline: swap.settlementDeadline,
-    },
+    terms: termsOf(swap),
     inputAllocation,
     outputAllocation,
   };
@@ -186,6 +197,14 @@ export function validateAllocation(
   route: SwapRoute,
   input: boolean,
 ): void {
+  if (!matchesAllocation(event, request, route, input)) {
+    throw new Error('Confirmed allocations differ from the signed request');
+  }
+}
+
+type SignedSwap = Pick<SwapRequestValue, 'poolCid' | 'trader' | 'terms'>;
+
+function matchesAllocation(event: CreatedEvent, request: SignedSwap, route: SwapRoute, input: boolean): boolean {
   const view = allocationView(event);
   const baseIn = request.terms.direction === 'BaseToQuote';
   const tokenOf: Token = input === baseIn ? route.baseToken : route.quoteToken;
@@ -195,7 +214,7 @@ export function validateAllocation(
     funding !== null &&
     (input ? funding.size === 1 && funding.get(tokenOf.instrument.id) === request.terms.amountIn : funding.size === 0);
   const metadata = input ? { [MIN_OUT_KEY]: trimmedText(request.terms.minOut) } : {};
-  if (
+  return !(
     view.executors.length !== 1 ||
     view.executors[0] !== route.dvv ||
     view.settlementId !== settlementId(request.terms) ||
@@ -211,9 +230,26 @@ export function validateAllocation(
     !sameMetadata(spec.meta, metadata) ||
     spec.settlementDeadline === null ||
     epochNanos(spec.settlementDeadline) !== epochNanos(request.terms.settlementDeadline)
-  ) {
-    throw new Error('Confirmed allocations differ from the signed request');
+  );
+}
+
+/** Complete native allocation evidence does not depend on seeing the former operator's access choice. */
+export function allocationRequestConfirmation(
+  tx: Transaction,
+  request: SignedSwap,
+  route: SwapRoute,
+): Confirmation | undefined {
+  const allocations = createdRequestAllocations(tx, request.poolCid, settlementId(request.terms), request.trader, [
+    route.baseToken.instrument.admin,
+    route.quoteToken.instrument.admin,
+  ]);
+  if (allocations.length !== 2) return undefined;
+  const input = allocations.find((event) => matchesAllocation(event, request, route, true));
+  const output = allocations.find((event) => matchesAllocation(event, request, route, false));
+  if (!input || !output || input.contractId === output.contractId) {
+    return undefined;
   }
+  return result(tx, 'READY', [input.contractId, output.contractId], null);
 }
 
 /** A completed standard withdrawal of one of the swap's allocations by its trader. */
@@ -234,20 +270,25 @@ function result(tx: Transaction, status: SwapStatus, allocationCids: readonly st
   } satisfies Confirmation;
 }
 
-/** The transaction, at or before `throughOffset`, in which both allocations were withdrawn. */
+/** Complete release by withdrawals, cancellations or both, at or before `throughOffset`. */
 export function withdrawalConfirmation(
   history: readonly Transaction[],
   swap: Swap,
   throughOffset: bigint,
+  executors: readonly string[] = [],
 ): Confirmation | undefined {
   if (swap.allocationCids.length !== 2 || new Set(swap.allocationCids).size !== 2) return undefined;
-  const released = new Set<string>();
-  for (const tx of history) {
-    if (tx.offset > throughOffset) continue;
-    for (const event of exercisedEvents(tx)) if (isWithdrawal(event, swap)) released.add(event.contractId);
-    if (swap.allocationCids.every((id) => released.has(id))) return result(tx, 'WITHDRAWN', swap.allocationCids, null);
-  }
-  return undefined;
+  const release = allocationReleases(
+    history.filter((tx) => tx.offset <= throughOffset),
+    swap.allocationCids,
+    swap.trader,
+    executors,
+  );
+  if (release.remaining.length > 0 || !release.transaction) return undefined;
+  return {
+    ...result(release.transaction, release.cancellationReason ? 'CANCELLED' : 'WITHDRAWN', swap.allocationCids, null),
+    ...(release.cancellationReason ? { cancellationReason: release.cancellationReason } : {}),
+  };
 }
 
 function validateCreatedAllocation(tx: Transaction, request: SwapRequestValue, route: SwapRoute, input: boolean) {
@@ -258,18 +299,8 @@ function validateCreatedAllocation(tx: Transaction, request: SwapRequestValue, r
   validateAllocation(event, request, route, input);
 }
 
-function routeOf(value: unknown): SwapRoute & { readonly poolCid: string } {
-  const fields = record(value, 'SwapRoute');
-  return {
-    poolCid: string(fields.poolCid, 'SwapRoute.poolCid'),
-    dvv: string(fields.dvv, 'SwapRoute.dvv'),
-    baseToken: decodeToken(fields.baseToken, 'SwapRoute.baseToken'),
-    quoteToken: decodeToken(fields.quoteToken, 'SwapRoute.quoteToken'),
-  };
-}
-
 /** The trader's request transaction: the signed terms and both allocations it created. */
-function requestConfirmation(tx: Transaction, swap: Swap): Confirmation | undefined {
+function requestConfirmation(tx: Transaction, swap: Swap, pool: PoolContract): Confirmation | undefined {
   for (const event of exercisedEvents(tx)) {
     if (
       !isExactly(event.templateId, PoolAccess) ||
@@ -280,14 +311,12 @@ function requestConfirmation(tx: Transaction, swap: Swap): Confirmation | undefi
       continue;
     }
     const argument = record(event.choiceArgument, REQUEST_SWAP);
-    const route = routeOf(argument.route);
     const request = swapRequestValue(event.exerciseResult);
     if (request.terms.requestId !== swap.swapId) continue;
     if (
       request.trader !== swap.trader ||
       request.poolCid !== swap.poolId ||
       !sameTerms(request.terms, swapTerms(argument.terms)) ||
-      route.poolCid !== swap.poolId ||
       request.terms.direction !== swap.direction ||
       request.terms.amountIn !== numericUnits(swap.amountIn) ||
       request.terms.minOut !== numericUnits(swap.minOut) ||
@@ -296,8 +325,8 @@ function requestConfirmation(tx: Transaction, swap: Swap): Confirmation | undefi
     ) {
       throw new Error('Confirmed swap differs from the signed request');
     }
-    validateCreatedAllocation(tx, request, route, true);
-    validateCreatedAllocation(tx, request, route, false);
+    validateCreatedAllocation(tx, request, pool, true);
+    validateCreatedAllocation(tx, request, pool, false);
     return result(tx, 'READY', [request.inputAllocation, request.outputAllocation], null);
   }
   return undefined;
@@ -380,7 +409,7 @@ export class CantonSwapLedger implements SwapLedger {
   async requireAccess(caller: Account, poolId: string): Promise<void> {
     const signer = await this.signers.signer(caller);
     const offset = await this.ledger.ledgerEnd();
-    await this.pools.access(signer.party.partyId, await this.pools.poolEvent(poolId, offset), offset);
+    await this.pools.access(signer.party.partyId, await this.pools.configurationEvent(poolId, offset), offset);
   }
 
   async verify(signing: SigningPayload, signature: string, caller: Account): Promise<void> {
@@ -391,7 +420,7 @@ export class CantonSwapLedger implements SwapLedger {
     const party = (await this.signers.signer(caller)).party.partyId;
     const snapshot = await this.pools.read(input.poolId);
     requireReady(snapshot);
-    await this.pools.access(party, snapshot.poolEvent, snapshot.offset);
+    await this.pools.access(party, snapshot.configEvent, snapshot.offset);
     const baseIn = input.direction === 'BaseToQuote';
     const inputToken = baseIn ? snapshot.pool.baseToken : snapshot.pool.quoteToken;
     const outputToken = baseIn ? snapshot.pool.quoteToken : snapshot.pool.baseToken;
@@ -435,7 +464,7 @@ export class CantonSwapLedger implements SwapLedger {
     if (party !== terms.trader) throw new InvalidRequest('Trader differs from the registered wallet');
     const snapshot = await this.pools.read(terms.poolId);
     requireReady(snapshot);
-    const access = await this.pools.access(party, snapshot.poolEvent, snapshot.offset);
+    const access = await this.pools.access(party, snapshot.configEvent, snapshot.offset);
     const now = (clockNanos() / 1_000n) * 1_000n;
     const deadline = epochNanos(terms.settlementDeadline);
     if (deadline < now + MIN_SETTLEMENT_WINDOW || deadline > now + MAX_SETTLEMENT_WINDOW) {
@@ -457,14 +486,14 @@ export class CantonSwapLedger implements SwapLedger {
     const input = await approvedOperations(this.registry, inputToken);
     const output = await approvedOperations(this.registry, outputToken);
     const command = exercise(PoolAccess, access.contractId, REQUEST_SWAP, {
-      route: swapRoute(snapshot),
+      configCid: snapshot.configEvent.contractId,
       terms: requested,
       requestedAt: instantText(now),
       inputHoldingCids: inputs,
       inputAllocationArgs: input.allocation.extraArgs,
       outputAllocationArgs: output.allocation.extraArgs,
     });
-    const disclosures = mergeDisclosures([
+    const disclosures = await this.pools.requestDisclosures(snapshot.poolEvent, snapshot.configEvent, [
       ...input.allocation.disclosures,
       ...output.allocation.disclosures,
       ...input.settlement.disclosures,
@@ -495,7 +524,8 @@ export class CantonSwapLedger implements SwapLedger {
     }
     const offset = await this.ledger.ledgerEnd();
     const poolEvent = await this.pools.poolEvent(swap.poolId, offset);
-    const access = await this.pools.access(party, poolEvent, offset);
+    const configEvent = await this.pools.configurationEvent(poolEvent.contractId, offset);
+    const access = await this.pools.access(party, configEvent, offset);
     const remaining = (
       await this.ledger.activeInterfaceContracts(decodePool(poolEvent.createArgument).dvv, AllocationInterface, offset)
     ).filter((event) => swap.allocationCids.includes(event.contractId));
@@ -509,8 +539,11 @@ export class CantonSwapLedger implements SwapLedger {
       withdrawals.push({ allocationCid: event.contractId, extraArgs: context.extraArgs });
       tokenDisclosures.push(...context.disclosures);
     }
-    const command = exercise(PoolAccess, access.contractId, RECOVER_ALLOCATIONS, { withdrawals });
-    const disclosures = await this.pools.poolDisclosure(poolEvent, tokenDisclosures);
+    const command = exercise(PoolAccess, access.contractId, RECOVER_ALLOCATIONS, {
+      configCid: configEvent.contractId,
+      withdrawals,
+    });
+    const disclosures = await this.pools.requestDisclosures(poolEvent, configEvent, tokenDisclosures);
     return prepareForWallet(this.interactive, commandId, signer, accessToken, command, disclosures, clockNanos());
   }
 
@@ -533,16 +566,20 @@ export class CantonSwapLedger implements SwapLedger {
       }
       throw error;
     }
+    const dvv = await this.pools.dvv();
     const confirmed =
       pending.action === 'WITHDRAW'
         ? withdrawalConfirmation(
-            await this.ledger.transactions(pending.beginOffset, await this.ledger.primaryParty(), [
-              await this.pools.dvv(),
-            ]),
+            await this.ledger.transactions(pending.beginOffset, await this.ledger.primaryParty(), [dvv]),
             pending.swap,
             tx.offset,
+            [dvv],
           )
-        : requestConfirmation(tx, pending.swap);
+        : requestConfirmation(
+            tx,
+            pending.swap,
+            decodePool((await this.pools.poolEvent(pending.swap.poolId, tx.offset)).createArgument),
+          );
     if (!confirmed) throw new Error('Submitted transaction lacks expected swap evidence');
     return confirmed;
   }
@@ -551,18 +588,17 @@ export class CantonSwapLedger implements SwapLedger {
     const dvv = await this.pools.dvv();
     const history = await this.ledger.history(pending.beginOffset, await this.ledger.primaryParty(), [dvv]);
     if (pending.action === 'WITHDRAW') {
+      const confirmation = withdrawalConfirmation(history.transactions, pending.swap, history.endOffset, [dvv]);
+      if (confirmation) return confirmation;
+    } else {
+      const pool = decodePool((await this.pools.poolEvent(pending.swap.poolId, history.endOffset)).createArgument);
+      const request = { poolCid: pending.swap.poolId, trader: pending.swap.trader, terms: termsOf(pending.swap) };
       for (const tx of history.transactions) {
-        const cancellationReason = cancelledAllocations(tx, pending.swap.allocationCids, [dvv]);
-        if (cancellationReason !== undefined) {
-          return { ...result(tx, 'CANCELLED', pending.swap.allocationCids, null), cancellationReason };
-        }
+        const confirmation =
+          requestConfirmation(tx, pending.swap, pool) ?? allocationRequestConfirmation(tx, request, pool);
+        if (confirmation) return confirmation;
       }
     }
-    const confirmation =
-      pending.action === 'WITHDRAW'
-        ? withdrawalConfirmation(history.transactions, pending.swap, history.endOffset)
-        : history.transactions.map((tx) => requestConfirmation(tx, pending.swap)).find((found) => found !== undefined);
-    if (confirmation) return confirmation;
     // Record times on the single configured synchronizer are ordered. Once the complete visible
     // history passes the signed maximum record time, this transaction can no longer commit.
     if (history.recordTime !== undefined && epochNanos(history.recordTime) > epochNanos(pending.signing.expiresAt)) {
@@ -574,14 +610,9 @@ export class CantonSwapLedger implements SwapLedger {
   async observe(pending: Pending): Promise<Confirmation | undefined> {
     const swap = pending.swap;
     const [input, output] = swap.allocationCids;
-    const released = new Set<string>();
-    let lastWithdrawal: Transaction | undefined;
     const dvv = await this.pools.dvv();
-    for (const tx of await this.ledger.transactions(pending.beginOffset, await this.ledger.primaryParty(), [dvv])) {
-      const cancellationReason = cancelledAllocations(tx, swap.allocationCids, [dvv]);
-      if (cancellationReason !== undefined) {
-        return { ...result(tx, 'CANCELLED', swap.allocationCids, null), cancellationReason };
-      }
+    const history = await this.ledger.transactions(pending.beginOffset, await this.ledger.primaryParty(), [dvv]);
+    for (const tx of history) {
       for (const event of tx.events) {
         if ('created' in event && isExactly(event.created.templateId, SwapReceipt)) {
           const receipt = swapReceipt(event.created.createArgument);
@@ -595,15 +626,8 @@ export class CantonSwapLedger implements SwapLedger {
             return result(tx, 'SETTLED', swap.allocationCids, trimmedText(receipt.amountOut));
           }
         }
-        if ('exercised' in event && isWithdrawal(event.exercised, swap)) {
-          released.add(event.exercised.contractId);
-          lastWithdrawal = tx;
-        }
       }
     }
-    if (lastWithdrawal && swap.allocationCids.length === 2 && swap.allocationCids.every((id) => released.has(id))) {
-      return result(lastWithdrawal, 'WITHDRAWN', swap.allocationCids, null);
-    }
-    return undefined;
+    return withdrawalConfirmation(history, swap, history.at(-1)?.offset ?? pending.beginOffset, [dvv]);
   }
 }

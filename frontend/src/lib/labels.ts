@@ -6,6 +6,7 @@ import type {
   LedgerStepStatus,
   LiquidityStatus,
   OnboardingStatus,
+  OperatorDecision,
   PartyMode,
   PartyStatus,
   Pool,
@@ -28,6 +29,7 @@ export type Tone = 'neutral' | 'progress' | 'success' | 'warning' | 'danger';
 export const roleLabels: Record<Role, string> = {
   TRADER: 'Trader',
   OPERATOR: 'Operator',
+  DVV: 'DVV',
 };
 
 export const onboardingStatusLabels: Record<OnboardingStatus, string> = {
@@ -109,6 +111,19 @@ export const poolProposalStatusTones: Record<PoolProposalStatus, Tone> = {
   WITHDRAWN: 'neutral',
   UNRESOLVED: 'warning',
   FAILED: 'danger',
+};
+
+/** How an operator change ended, as the ledger confirmed it. */
+export const operatorDecisionLabels: Record<OperatorDecision, string> = {
+  accept: 'Accepted',
+  reject: 'Rejected',
+  withdraw: 'Withdrawn',
+};
+
+export const operatorDecisionTones: Record<OperatorDecision, Tone> = {
+  accept: 'success',
+  reject: 'danger',
+  withdraw: 'neutral',
 };
 
 /**

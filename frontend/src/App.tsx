@@ -4,9 +4,12 @@ import { useDemoApi, useDemoControls, useSession, type Session } from './app/run
 import { Sidebar } from './app/Sidebar';
 import { Mark } from './app/Mark';
 import { useDocsRoute } from './app/useDocsRoute';
+import type { AsyncResult } from './app/useAsync';
 import { useTheme } from './app/useTheme';
 import type { NextStepTarget } from './features/dashboard/nextStep';
 import { TraderDashboard } from './features/dashboard/TraderDashboard';
+import { ActiveSuccessions } from './features/governance/ActiveSuccessions';
+import { OperatorSuccession, useGovernance } from './features/governance/Governance';
 import { LiquidityDesk } from './features/liquidity/LiquidityDesk';
 import { OperatorOnboardingDetail } from './features/onboarding/OperatorOnboardingDetail';
 import { OperatorOnboardingList } from './features/onboarding/OperatorOnboardingList';
@@ -19,7 +22,7 @@ import { Faucet } from './features/tokens/Faucet';
 import { FAUCET_SECTION } from './features/tokens/navigation';
 import { SwapDesk } from './features/swap/SwapDesk';
 import { SwapRequestFlow } from './features/swap/SwapRequestFlow';
-import type { Role } from './lib/api/types';
+import type { GovernanceStatus, Role } from './lib/api/types';
 import { roleLabels } from './lib/labels';
 import { Card } from './ui/Card';
 import { SelectControl } from './ui/Field';
@@ -42,25 +45,36 @@ type View =
   | { name: 'operator-onboarding'; onboardingId: string }
   | { name: 'operator-pools' }
   | { name: 'operator-settlement' }
-  | { name: 'operator-proposal'; proposalId: string };
+  | { name: 'operator-proposal'; proposalId: string }
+  | { name: 'operator-succession' }
+  | { name: 'active-successions' };
 
 /** A view that has its own entry in the sidebar. Detail views do not. */
 type Section = Exclude<View['name'], 'operator-onboarding' | 'operator-proposal'>;
 
-type NavItem = { id: Section; label: string };
+type NavItem = { id: Section; label: string; group?: string };
+
+/** One category, two pages: the venue-wide change with its controls, and each pool's state. */
+const GOVERNANCE: readonly NavItem[] = [
+  { id: 'operator-succession', label: 'Operator succession', group: 'Governance' },
+  { id: 'active-successions', label: 'Active successions', group: 'Governance' },
+];
 
 /**
- * Sections per role. Settlement and liquidity are the venue's alone: the demo
- * runs no queue, holds no LP and settles nothing, so it has no such screens to
- * offer.
+ * Sections per role. Settlement, liquidity and governance are the venue's
+ * alone: the demo runs no queue, holds no LP, settles nothing and has one
+ * operator, so it has no such screens to offer. An operator the venue does not
+ * act as, before or after a change, has only governance to follow.
  */
-function navFor(role: Role, simulated: boolean): readonly NavItem[] {
+function navFor(role: Role, simulated: boolean, operating: boolean): readonly NavItem[] {
+  if (role === 'DVV') return GOVERNANCE;
   if (role === 'OPERATOR') {
+    if (!operating) return GOVERNANCE;
     const sections: NavItem[] = [
       { id: 'operator-onboardings', label: 'Onboarding requests' },
       { id: 'operator-pools', label: 'Pools' },
     ];
-    if (!simulated) sections.push({ id: 'operator-settlement', label: 'Settlement' });
+    if (!simulated) sections.push({ id: 'operator-settlement', label: 'Settlement' }, ...GOVERNANCE);
     return sections;
   }
   return [
@@ -94,6 +108,8 @@ const sectionViews: Record<Section, View> = {
   'operator-onboardings': { name: 'operator-onboardings' },
   'operator-pools': { name: 'operator-pools' },
   'operator-settlement': { name: 'operator-settlement' },
+  'operator-succession': { name: 'operator-succession' },
+  'active-successions': { name: 'active-successions' },
 };
 
 export function App() {
@@ -108,9 +124,21 @@ export function App() {
   // Demo mode is always signed in; real mode only once the provider says so.
   const signedIn = !realLogin || session.auth?.status === 'authenticated';
 
+  const governance = useGovernance(
+    demo === null && (role === 'DVV' || role === 'OPERATOR'),
+    session.current?.accountId,
+  );
+  // The venue administers as one operator: only that operator, once every pool names it, gets its sections.
+  const venue = governance.data;
+  const operating =
+    demo !== null ||
+    (venue !== undefined &&
+      venue.activeOperator === session.current?.partyId &&
+      venue.pools.every((pool) => pool.currentOperator === venue.activeOperator));
+
   // Resolved while rendering, not in an effect, so a role change never commits
   // one frame of the previous role's screen against the new account's client.
-  const items = navFor(role ?? 'TRADER', demo !== null);
+  const items = navFor(role ?? 'TRADER', demo !== null, operating);
   const reachable = items.some((item) => item.id === sectionOf(requested));
   const view = reachable ? requested : sectionViews[items[0]!.id];
 
@@ -199,6 +227,7 @@ export function App() {
                 view={view}
                 navigate={setView}
                 onOpenDocs={openDocs}
+                governance={governance}
               />
             )}
           </main>
@@ -289,11 +318,13 @@ function AppBody({
   view,
   navigate,
   onOpenDocs,
+  governance,
 }: {
   session: Session;
   view: View;
   navigate: (next: View) => void;
   onOpenDocs: () => void;
+  governance: AsyncResult<GovernanceStatus>;
 }) {
   const auth = session.auth;
 
@@ -369,15 +400,17 @@ function AppBody({
 
   if (session.loading || !session.current) return <Loading label="Starting" />;
 
-  return <ViewContent view={view} navigate={navigate} />;
+  return <ViewContent view={view} navigate={navigate} governance={governance} />;
 }
 
 function ViewContent({
   view,
   navigate,
+  governance,
 }: {
   view: View;
   navigate: (next: View) => void;
+  governance: AsyncResult<GovernanceStatus>;
 }): ReactElement {
   const demo = useDemoApi();
   const goTrader = (target: NextStepTarget, poolId?: string) =>
@@ -436,5 +469,9 @@ function ViewContent({
           onBack={() => navigate({ name: 'operator-pools' })}
         />
       );
+    case 'operator-succession':
+      return <OperatorSuccession status={governance} />;
+    case 'active-successions':
+      return <ActiveSuccessions status={governance} />;
   }
 }

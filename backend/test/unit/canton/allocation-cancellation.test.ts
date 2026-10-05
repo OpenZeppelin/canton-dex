@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { cancellationCompleted, cancelled, CANCEL_REASON_KEY } from '../../../src/canton/allocations.js';
 import type { ExercisedEvent } from '../../../src/canton/ledger.js';
+import { CANCELLATION_REASONS } from '../../../src/settlements/model.js';
 import { AllocationInterface, byPackageId } from '../../../src/canton/packages.js';
 
 it('recognizes a completed cancellation by DVV alone and rejects other actors', () => {
@@ -17,7 +18,20 @@ it('recognizes a completed cancellation by DVV alone and rejects other actors', 
     },
     exerciseResult: { output: { tag: 'AllocationResult_Cancelled', value: {} }, meta: { values: {} } },
   };
-  expect(cancelled(event, ['dvv'])).toBe('SCREENING_FAILED');
+  for (const reason of CANCELLATION_REASONS) {
+    expect(
+      cancelled(
+        {
+          ...event,
+          choiceArgument: {
+            actors: ['dvv'],
+            extraArgs: { context: {}, meta: { values: { [CANCEL_REASON_KEY]: reason } } },
+          },
+        },
+        ['dvv'],
+      ),
+    ).toBe(reason);
+  }
   expect(cancelled(event, ['operator'])).toBeUndefined();
   expect(cancelled({ ...event, actingParties: ['operator'] }, ['dvv'])).toBeUndefined();
   expect(cancelled({ ...event, actingParties: ['dvv', 'operator'] }, ['dvv'])).toBeUndefined();

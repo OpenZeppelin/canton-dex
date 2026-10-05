@@ -1,12 +1,13 @@
 import { expect } from 'vitest';
 import { allocationSpecification, MIN_OUT_KEY, type AllocationSpecification } from '../../../src/canton/allocations.js';
-import { int64, pool } from '../../../src/canton/contracts.js';
+import { int64, pool, poolConfig } from '../../../src/canton/contracts.js';
 import { optionalString, record, string, strings } from '../../../src/canton/decode.js';
 import { createdEvents, exercisedEvents, type CreatedEvent, type Ledger } from '../../../src/canton/ledger.js';
 import {
   DEX_PACKAGE_ID,
   packageOf,
   Pool,
+  PoolConfig,
   PoolState,
   sameEntity,
   SwapReceipt,
@@ -105,9 +106,11 @@ export async function allocations(
   expect(matched).toHaveLength(active ? 2 : 0);
   if (!active) return;
   const poolId = text(swap, 'poolId');
-  const poolEvent = (await ledger.activeContracts(await ledger.primaryParty(), Pool)).find(
-    (event) => event.contractId === poolId,
-  );
+  const config = (await ledger.activeContracts(await ledger.primaryParty(), PoolConfig))
+    .map((event) => poolConfig(event.createArgument))
+    .find((value) => value.poolCid === poolId);
+  if (!config) throw new Error(`Pool ${poolId} has no current configuration`);
+  const poolEvent = (await ledger.activeContracts(config.dvv, Pool)).find((event) => event.contractId === poolId);
   if (!poolEvent) throw new Error(`Pool ${poolId} is not active`);
   const value = pool(poolEvent.createArgument);
   const [inputCid] = allocationIds(swap);

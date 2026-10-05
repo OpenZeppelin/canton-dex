@@ -15,23 +15,7 @@ import Splice.Api.Token.AllocationV2 qualified as A
 import Splice.Api.Token.MetadataV1 (Metadata(..))
 import Splice.TokenStandard.Utils (toAnyContractId)
 
-data CancellationReason = ScreeningFailed | SlippageExceeded
-  deriving (Eq, Show)
-
-data SwapCancellation = SwapCancellation with
-    inputAllocation : ContractId A.Allocation
-    outputAllocation : ContractId A.Allocation
-  deriving (Eq, Show)
-
-data LiquidityCancellation = LiquidityCancellation with
-    baseAllocation : ContractId A.Allocation
-    quoteAllocation : ContractId A.Allocation
-    lpAllocation : ContractId A.Allocation
-  deriving (Eq, Show)
-
-data CancellationAllocations
-  = CancelSwapAllocations SwapCancellation
-  | CancelLiquidityAllocations LiquidityCancellation
+data CancellationReason = ScreeningFailed | SlippageExceeded | OperatorChanged
   deriving (Eq, Show)
 
 -- | Access evidence accompanies each locked request on the operator's delegated path.
@@ -77,7 +61,7 @@ template VenueDelegation
       controller venueOperator
       do
         exercise poolCid Pool_Swap with
-          configCid; stateCid; requests = map (.request) requests; batchId
+          venueOperator; configCid; stateCid; requests = map (.request) requests; batchId
           delegationCid = toInterfaceContractId @PoolDelegation self
           accessCids = map (coerceContractId . (.accessCid)) requests
 
@@ -90,7 +74,7 @@ template VenueDelegation
       controller venueOperator
       do
         exercise poolCid Pool_AddLiquidity with
-          configCid; stateCid; requests = map (.request) requests
+          venueOperator; configCid; stateCid; requests = map (.request) requests
           delegationCid = toInterfaceContractId @PoolDelegation self
           accessCids = map (coerceContractId . (.accessCid)) requests
 
@@ -103,22 +87,22 @@ template VenueDelegation
       controller venueOperator
       do
         exercise poolCid Pool_WithdrawLiquidity with
-          configCid; stateCid; requests = map (.request) requests
+          venueOperator; configCid; stateCid; requests = map (.request) requests
           delegationCid = toInterfaceContractId @PoolDelegation self
           accessCids = map (coerceContractId . (.accessCid)) requests
 
-    -- | Release a rejected request atomically, including when its access or KYC was revoked.
+    -- | Release a request's remaining allocations atomically, even after access or KYC revocation.
     nonconsuming choice VenueDelegation_CancelRequest : [A.AllocationResult]
       with
-        allocations : CancellationAllocations
+        allocations : [ContractId A.Allocation]
         reason : CancellationReason
       controller venueOperator
       do
-        let cids = cancellationCids allocations
-        assertMsg eDuplicateAllocation (length cids == length (dedup cids))
-        case cids of
+        assertMsg eDuplicateAllocation (length allocations == length (dedup allocations))
+        case allocations of
           [] -> abort eCancellationRequestMismatch
           firstCid :: rest -> do
+            assertMsg eCancellationRequestMismatch (length allocations <= 3)
             first <- view <$> fetch firstCid
             assertMsg eCancellationRequestMismatch
               (first.settlement.cid == Some (toAnyContractId poolCid)
@@ -130,25 +114,61 @@ template VenueDelegation
                   && allocation.allocation.authorizer == first.allocation.authorizer)
         let extraArgs = emptyArgs with
               meta = Metadata with values = TextMap.singleton cancelReasonKey (cancellationReasonText reason)
-        forA cids $ \cid -> do
+        forA allocations $ \cid -> do
           result <- exercise cid A.Allocation_Cancel with actors = [dvv]; extraArgs
           assertMsg eTokenCancellationIncomplete (result.output == A.AllocationResult_Cancelled)
           pure result
+
+    -- | Retire this grant immediately and invite a replacement without requiring the old operator.
+    choice VenueDelegation_ProposeSuccessor : ContractId VenueDelegationProposal
+      with successor : Party
+      controller dvv
+      do
+        create VenueDelegationProposal with dvv; poolCid; previousOperator = venueOperator; successor
 
     -- | Remove this operator grant without changing the pool or its allocations.
     choice VenueDelegation_Revoke : ()
       controller dvv
       do pure ()
 
-cancellationCids : CancellationAllocations -> [ContractId A.Allocation]
-cancellationCids allocations = case allocations of
-  CancelSwapAllocations request -> [request.inputAllocation, request.outputAllocation]
-  CancelLiquidityAllocations request -> [request.baseAllocation, request.quoteAllocation, request.lpAllocation]
+-- | The candidate accepts the existing pool; reserves and outstanding allocations stay in place.
+template VenueDelegationProposal
+  with
+    dvv : Party
+    poolCid : ContractId Pool
+    previousOperator : Party
+    successor : Party
+  where
+    signatory dvv
+    observer successor
+    ensure dvv /= successor && previousOperator /= successor && dvv /= previousOperator
+
+    choice VenueDelegationProposal_Accept : (ContractId PoolConfig, ContractId VenueDelegation)
+      with configCid : ContractId PoolConfig
+      controller successor
+      do
+        pool <- fetch poolCid
+        assertMsg eDelegationAuthorityMismatch (pool.dvv == dvv)
+        config <- loadConfig pool poolCid configCid
+        assertMsg eConfigurationAuthorityMismatch (config.venueOperator == previousOperator)
+        archive configCid
+        nextConfigCid <- create config with venueOperator = successor
+        delegationCid <- create VenueDelegation with dvv; poolCid; venueOperator = successor
+        pure (nextConfigCid, delegationCid)
+
+    choice VenueDelegationProposal_Reject : ()
+      controller successor
+      do pure ()
+
+    choice VenueDelegationProposal_Withdraw : ()
+      controller dvv
+      do pure ()
 
 cancellationReasonText : CancellationReason -> Text
 cancellationReasonText reason = case reason of
   ScreeningFailed -> "SCREENING_FAILED"
   SlippageExceeded -> "SLIPPAGE_EXCEEDED"
+  OperatorChanged -> "OPERATOR_CHANGED"
 
 -- | Require active access and KYC for this trader, delegated pool and operator before settlement.
 validateRequestAccess : VenueDelegation -> Party -> ContractId PoolAccess -> Update ()

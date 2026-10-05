@@ -54,6 +54,8 @@ export class RequestBlocked extends Error {
 /** Settlement's view of the ledger. */
 export interface SettlementLedger {
   snapshot(poolId: string): Promise<Snapshot>;
+  /** A successor has accepted and this backend can cancel the previous operator's requests. */
+  operatorChangeReady(poolId: string, previousOperator: string): Promise<boolean>;
   /** Sequential preflight: the fills in request order, or RequestBlocked for a known bad request. */
   preflight(snapshot: Snapshot, requests: readonly QueueRequest[]): Promise<Fill[]>;
   /** The same preflight, keeping each valid state and stopping at the first blocked request. */
@@ -89,6 +91,8 @@ export interface SettlementProgress {
   list(poolId: string | null): Promise<Settlement[]>;
   automaticPools(): Promise<string[]>;
   isPaused(poolId: string): Promise<boolean>;
+  operatorChanges(): Promise<{ poolId: string; previousOperator: string }[]>;
+  cancelForOperatorChange(poolId: string, previousOperator: string, now: bigint): Promise<void>;
   pending(): Promise<Pending[]>;
   claim(
     poolId: string,
@@ -106,7 +110,6 @@ export interface SettlementProgress {
     reason: string,
     stateVersion: string,
     now: bigint,
-    snapshot?: Snapshot,
   ): Promise<boolean>;
   rejectPreparation(
     id: string,
@@ -115,20 +118,12 @@ export interface SettlementProgress {
     reason: string,
     stateVersion: string,
     now: bigint,
-    snapshot?: Snapshot,
   ): Promise<void>;
   cancelPreparation(id: string, code: string, reason: string | null, now: bigint): Promise<void>;
   authorizeDispatch(id: string, fills: readonly Fill[], snapshot: Snapshot, now: bigint): Promise<Pending | undefined>;
   unresolved(id: string, now: bigint): Promise<void>;
   beginRecovery(id: string, now: bigint): Promise<boolean>;
-  rejectSubmission(
-    id: string,
-    code: string,
-    reason: string,
-    now: bigint,
-    blocked?: RequestRef,
-    snapshot?: Snapshot,
-  ): Promise<void>;
+  rejectSubmission(id: string, code: string, reason: string, now: bigint, blocked?: RequestRef): Promise<void>;
   excludeSubmission(id: string, code: string, reason: string, now: bigint): Promise<void>;
   confirm(id: string, confirmation: Confirmation): Promise<void>;
   monitoring(poolId: string, snapshot: Snapshot, now: bigint): Promise<Monitoring>;
@@ -140,6 +135,7 @@ export interface CancellationProgress {
   pendingCancellations(): Promise<PendingCancellation[]>;
   beginCancellation(pending: PendingCancellation): Promise<PendingCancellation | undefined>;
   confirmCancellation(pending: PendingCancellation, confirmation: CancellationConfirmation): Promise<void>;
+  retryCancellation(pending: PendingCancellation, now: bigint): Promise<void>;
   failCancellation(pending: PendingCancellation, code: string, message: string, now: bigint): Promise<void>;
 }
 
@@ -158,3 +154,6 @@ export class CancellationRejected extends Error {
     super(message);
   }
 }
+
+/** Complete history proves that a released input or revoked grant prevents this command from committing. */
+export class CancellationExcluded extends Error {}

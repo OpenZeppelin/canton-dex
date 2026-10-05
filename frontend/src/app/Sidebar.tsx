@@ -18,7 +18,8 @@ import { Mark } from './Mark';
 import { useIsCompact } from './useMediaQuery';
 
 interface SidebarProps<Id extends string> {
-  items: readonly { id: Id; label: string }[];
+  /** An item with a `group` sits under that heading, after the role's own sections. */
+  items: readonly { id: Id; label: string; group?: string }[];
   activeId: Id;
   onSelect: (id: Id) => void;
   /** The developer docs, a group of its own beside the role's sections. */
@@ -52,6 +53,12 @@ function AccountIcon() {
  * It repeats the label beside it and is hidden from assistive technology.
  */
 function SectionIcon({ id }: { id: string }) {
+  const list = (
+    <>
+      <rect x="4" y="3" width="16" height="18" rx="2" />
+      <path d="M8 8h8M8 12h8M8 16h5" />
+    </>
+  );
   const paths: Record<string, ReactNode> = {
     'trader-dashboard': (
       <>
@@ -84,12 +91,7 @@ function SectionIcon({ id }: { id: string }) {
         <path d="M20 6 9 17l-5-5" />
       </>
     ),
-    'operator-onboardings': (
-      <>
-        <rect x="4" y="3" width="16" height="18" rx="2" />
-        <path d="M8 8h8M8 12h8M8 16h5" />
-      </>
-    ),
+    'operator-onboardings': list,
     'operator-pools': (
       <>
         <circle cx="9" cy="12" r="6" />
@@ -102,6 +104,13 @@ function SectionIcon({ id }: { id: string }) {
         <path d="M14 7h6v6" />
       </>
     ),
+    'operator-succession': (
+      <>
+        <path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6z" />
+        <path d="M9 12l2 2 4-4" />
+      </>
+    ),
+    'active-successions': list,
     [DOCS_ICON]: (
       <>
         <path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5z" />
@@ -205,6 +214,17 @@ function Chevrons({ toward }: { toward: 'left' | 'right' }) {
     >
       <path d={toward === 'left' ? 'M11 17l-5-5 5-5M18 17l-5-5 5-5' : 'M13 17l5-5-5-5M6 17l5-5-5-5'} />
     </svg>
+  );
+}
+
+/** A group's name above its rows. The rail has no room for words, so it draws a short rule. */
+function GroupHeading({ label, rail }: { label: string; rail: boolean }) {
+  return rail ? (
+    <span className="bg-border mx-auto mb-1 h-px w-6" aria-hidden="true" />
+  ) : (
+    <span className="text-muted-foreground px-3 pb-1 text-[0.6875rem] font-semibold tracking-[0.04em] uppercase">
+      {label}
+    </span>
   );
 }
 
@@ -317,6 +337,11 @@ export function Sidebar<Id extends string>({
     );
   };
 
+  const itemRow = (item: SidebarProps<Id>['items'][number]) =>
+    row(item.id, item.label, !docs.active && item.id === activeId, () => onSelect(item.id));
+  const sections = items.filter((item) => item.group === undefined);
+  const groups = [...new Set(items.flatMap((item) => (item.group === undefined ? [] : [item.group])))];
+
   const toggle = compact ? null : (
     <Button
       ref={toggleButton}
@@ -352,21 +377,19 @@ export function Sidebar<Id extends string>({
       )}
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 py-2">
         {/* Signed out, the docs are the only destination, so there is no section list. */}
-        {items.length > 0 ? (
+        {sections.length > 0 ? (
           <nav className="flex flex-col gap-[0.1875rem]" aria-label="Sections">
-            {items.map((item) =>
-              row(item.id, item.label, !docs.active && item.id === activeId, () => onSelect(item.id)),
-            )}
+            {sections.map(itemRow)}
           </nav>
         ) : null}
+        {groups.map((group) => (
+          <nav key={group} className="mt-5 flex flex-col gap-[0.1875rem] first:mt-0" aria-label={group}>
+            <GroupHeading label={group} rail={showRail} />
+            {items.filter((item) => item.group === group).map(itemRow)}
+          </nav>
+        ))}
         <nav className="mt-5 flex flex-col gap-[0.1875rem] first:mt-0" aria-label="Developer">
-          {showRail ? (
-            <span className="bg-border mx-auto mb-1 h-px w-6" aria-hidden="true" />
-          ) : (
-            <span className="text-muted-foreground px-3 pb-1 text-[0.6875rem] font-semibold tracking-[0.04em] uppercase">
-              Dev
-            </span>
-          )}
+          <GroupHeading label="Dev" rail={showRail} />
           {row(DOCS_ICON, 'Docs', docs.active, docs.onSelect)}
         </nav>
       </div>

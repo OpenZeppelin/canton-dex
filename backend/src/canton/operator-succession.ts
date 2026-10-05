@@ -1,0 +1,362 @@
+import { randomUUID } from 'node:crypto';
+import type {
+  GovernanceDecision,
+  GovernanceLedger,
+  GovernancePool,
+  GovernancePoolStatus,
+  OperatorDecision,
+} from '../governance/ports.js';
+import { Conflict } from '../platform/errors.js';
+import { access, attestation, poolConfig, venueDelegation, type PoolConfigContract } from './contracts.js';
+import { record, string } from './decode.js';
+import { LedgerRejected } from './http.js';
+import {
+  create,
+  createdEvents,
+  exercise,
+  exercisedEvents,
+  type Command,
+  type CreatedEvent,
+  type Ledger,
+  type Transaction,
+} from './ledger.js';
+import { CantonOnboardingLedger } from './onboarding-ledger.js';
+import {
+  isExactly,
+  KycAttestation,
+  Pool,
+  PoolAccess,
+  PoolConfig,
+  PoolFactory,
+  VenueDelegation,
+  VenueDelegationProposal,
+  type DamlName,
+} from './packages.js';
+
+interface Configuration {
+  readonly poolId: string;
+  readonly event: CreatedEvent;
+  readonly value: PoolConfigContract;
+}
+
+interface SuccessionPool extends Configuration {
+  readonly grant: CreatedEvent | undefined;
+  readonly proposals: NonNullable<GovernancePool['proposal']>[];
+}
+
+const DECISION_CHOICES = {
+  accept: 'VenueDelegationProposal_Accept',
+  reject: 'VenueDelegationProposal_Reject',
+  withdraw: 'VenueDelegationProposal_Withdraw',
+};
+
+function decisionAction(choice: string): OperatorDecision | undefined {
+  switch (choice) {
+    case DECISION_CHOICES.accept:
+      return 'accept';
+    case DECISION_CHOICES.reject:
+      return 'reject';
+    case DECISION_CHOICES.withdraw:
+      return 'withdraw';
+    default:
+      return undefined;
+  }
+}
+
+/** Correlate confirmed choices with their proposals, in ledger offset order. */
+function latestDecisions(history: readonly Transaction[], dvv: string): Map<string, GovernanceDecision> {
+  const proposals = new Map<string, { poolId: string; previousOperator: string; successor: string }>();
+  const decisions = new Map<string, GovernanceDecision>();
+  for (const tx of history) {
+    for (const event of createdEvents(tx)) {
+      if (!isExactly(event.templateId, VenueDelegationProposal)) continue;
+      const value = record(event.createArgument, 'operator proposal');
+      if (value.dvv !== dvv || event.signatories.length !== 1 || event.signatories[0] !== dvv) continue;
+      proposals.set(event.contractId, {
+        poolId: string(value.poolCid, 'proposal pool'),
+        previousOperator: string(value.previousOperator, 'proposal previous operator'),
+        successor: string(value.successor, 'proposal successor'),
+      });
+    }
+    for (const event of exercisedEvents(tx)) {
+      if (!isExactly(event.templateId, VenueDelegationProposal) || !event.consuming) continue;
+      const action = decisionAction(event.choice);
+      const proposal = proposals.get(event.contractId);
+      if (!action || !proposal) continue;
+      const actor = action === 'withdraw' ? dvv : proposal.successor;
+      if (event.actingParties.length !== 1 || event.actingParties[0] !== actor) continue;
+      decisions.set(proposal.poolId, {
+        proposalId: event.contractId,
+        action,
+        previousOperator: proposal.previousOperator,
+        successor: proposal.successor,
+        actor,
+        decidedAt: tx.recordTime,
+      });
+    }
+  }
+  return decisions;
+}
+
+/** Exact application contracts signed only by this venue's authority. */
+export async function venueContracts(ledger: Ledger, dvv: string, template: DamlName, offset: bigint) {
+  const events = (await ledger.activeContracts(dvv, template, offset)).filter(
+    (event) =>
+      isExactly(event.templateId, template) &&
+      record(event.createArgument, template.entity).dvv === dvv &&
+      event.signatories.length === 1 &&
+      event.signatories[0] === dvv,
+  );
+  if (new Set(events.map((event) => event.contractId)).size !== events.length) {
+    throw new Conflict('The ledger snapshot contains duplicate venue contracts');
+  }
+  return events;
+}
+
+export async function venueConfigurations(ledger: Ledger, dvv: string, offset: bigint): Promise<Configuration[]> {
+  const [pools, configs] = await Promise.all([
+    venueContracts(ledger, dvv, Pool, offset),
+    venueContracts(ledger, dvv, PoolConfig, offset),
+  ]);
+  const configurations = configs.map((event) => ({ event, value: poolConfig(event.createArgument) }));
+  return pools.map((event) => {
+    const poolId = event.contractId;
+    const current = configurations.filter((config) => config.value.poolCid === poolId);
+    const [config] = current;
+    if (current.length !== 1 || !config) throw new Conflict('Each pool must have one current configuration');
+    return { poolId, ...config };
+  });
+}
+
+/** Consume the configuration so concurrent structural changes cannot commit from the same snapshot. */
+export function configurationGuard(configuration: Configuration): Command {
+  return exercise(PoolConfig, configuration.event.contractId, 'PoolConfig_Update', {
+    newFeeBps: configuration.value.feeBps,
+  });
+}
+
+function sharedOperator(configurations: readonly Configuration[]): string | undefined {
+  const operator = configurations[0]?.value.venueOperator;
+  if (configurations.some((config) => config.value.venueOperator !== operator)) {
+    throw new Conflict('Venue pools have different operators; complete their handover before resuming');
+  }
+  return operator;
+}
+
+/** Resolve the runtime identity from one ledger snapshot, including before the first pool exists. */
+export async function currentOperatorParty(ledger: Ledger, dvv: string, fallback: string): Promise<string> {
+  return sharedOperator(await venueConfigurations(ledger, dvv, await ledger.ledgerEnd())) ?? fallback;
+}
+
+/** Administrative handover; the backend pause and cancellation sweep are kept outside the ledger. */
+export class CantonOperatorSuccession implements GovernanceLedger {
+  constructor(
+    private readonly ledger: Ledger,
+    private readonly dvv: string,
+  ) {}
+
+  async configuration(poolId: string) {
+    const configurations = await venueConfigurations(this.ledger, this.dvv, await this.ledger.ledgerEnd());
+    const configuration = configurations.find((item) => item.poolId === poolId);
+    if (!configuration) throw new Conflict('Pool does not belong to this DVV');
+    return configuration;
+  }
+
+  async snapshot(): Promise<GovernancePool[]> {
+    const pools = await this.readPools();
+    sharedOperator(pools);
+    return pools.map(({ poolId, value, proposals }) => ({
+      poolId,
+      currentOperator: value.venueOperator,
+      proposal: proposals[0] ?? null,
+    }));
+  }
+
+  /** Keep completed decisions visible after their proposals leave the active contract set. */
+  async status(): Promise<GovernancePoolStatus[]> {
+    const offset = await this.ledger.ledgerEnd();
+    const pools = await this.readPools(offset);
+    const history = pools.length === 0 ? [] : await this.ledger.transactions(0n, this.dvv);
+    const decisions = latestDecisions(
+      history.filter((tx) => tx.offset <= offset),
+      this.dvv,
+    );
+    return pools.map(({ poolId, value, grant, proposals }) => ({
+      poolId,
+      currentOperator: value.venueOperator,
+      proposal: proposals[0] ?? null,
+      delegated: grant !== undefined,
+      lastDecision: decisions.get(poolId) ?? null,
+    }));
+  }
+
+  async proposeAll(successor: string): Promise<void> {
+    await this.requireAuthority();
+    const offset = await this.ledger.ledgerEnd();
+    const [pools, factories] = await Promise.all([
+      this.readPools(offset),
+      venueContracts(this.ledger, this.dvv, PoolFactory, offset),
+    ]);
+    const operator = sharedOperator(pools);
+    if (!operator) throw new Conflict('There are no pools to hand over');
+    const commands = pools.flatMap((item) => this.proposalCommands(item, successor));
+    commands.push(
+      ...factories
+        .filter((event) => record(event.createArgument, 'PoolFactory').venueOperator === operator)
+        .map((event) => exercise(PoolFactory, event.contractId, 'Archive', {})),
+    );
+    if (commands.length > 0) await this.submitChange(this.dvv, [], commands);
+  }
+
+  async decideAll(action: OperatorDecision): Promise<void> {
+    if (action === 'withdraw') {
+      await this.requireAuthority();
+      const proposals = await venueContracts(
+        this.ledger,
+        this.dvv,
+        VenueDelegationProposal,
+        await this.ledger.ledgerEnd(),
+      );
+      if (proposals.length === 0) throw new Conflict('There are no operator proposals to withdraw');
+      await this.submitChange(
+        this.dvv,
+        [],
+        proposals.map((event) => exercise(VenueDelegationProposal, event.contractId, DECISION_CHOICES.withdraw, {})),
+      );
+      return;
+    }
+    const pools = await this.readPools();
+    if (pools.length === 0 || pools.some((item) => item.proposals.length !== 1)) {
+      throw new Conflict('Every venue pool must have exactly one active operator proposal');
+    }
+    sharedOperator(pools);
+    const actor = await this.ledger.primaryParty();
+    const commands = pools.map((item) => this.decisionCommand(item, action, actor));
+    await this.submitChange(actor, [this.dvv], commands);
+  }
+
+  private async submitChange(actor: string, readers: readonly string[], commands: readonly Command[]): Promise<void> {
+    try {
+      await this.ledger.submit(randomUUID(), actor, readers, commands);
+    } catch (error) {
+      if (error instanceof LedgerRejected && (error.status === 409 || error.code === 'CONTRACT_NOT_FOUND')) {
+        throw new Conflict('Pool authority changed. Refresh and try again.');
+      }
+      throw error;
+    }
+  }
+
+  private async requireAuthority(): Promise<void> {
+    if ((await this.ledger.primaryParty()) !== this.dvv) {
+      throw new Conflict('Only the DVV may propose an operator successor');
+    }
+  }
+
+  private async readPools(atOffset?: bigint): Promise<SuccessionPool[]> {
+    const offset = atOffset ?? (await this.ledger.ledgerEnd());
+    const [configurations, grants, proposals] = await Promise.all([
+      venueConfigurations(this.ledger, this.dvv, offset),
+      venueContracts(this.ledger, this.dvv, VenueDelegation, offset),
+      venueContracts(this.ledger, this.dvv, VenueDelegationProposal, offset),
+    ]);
+    return configurations.map((configuration) => {
+      const currentGrants = grants.filter(
+        (event) => venueDelegation(event.createArgument).poolCid === configuration.poolId,
+      );
+      if (currentGrants.length > 1) throw new Conflict('Pool has multiple delegations; revoke the extra grants first');
+      const grant = currentGrants[0];
+      if (grant && venueDelegation(grant.createArgument).venueOperator !== configuration.value.venueOperator) {
+        throw new Conflict('Delegation differs from the current pool operator');
+      }
+      const currentProposals = proposals.filter(
+        (event) => record(event.createArgument, 'operator proposal').poolCid === configuration.poolId,
+      );
+      return {
+        ...configuration,
+        grant,
+        proposals: currentProposals
+          .sort((a, b) => a.contractId.localeCompare(b.contractId))
+          .map((event) => {
+            const value = record(event.createArgument, 'operator proposal');
+            return {
+              proposalId: event.contractId,
+              previousOperator: string(value.previousOperator, 'proposal previous operator'),
+              successor: string(value.successor, 'proposal successor'),
+            };
+          }),
+      };
+    });
+  }
+
+  private proposalCommands(item: SuccessionPool, successor: string): Command[] {
+    if (successor === this.dvv || successor === item.value.venueOperator) {
+      throw new Conflict('The successor must differ from the DVV and current operator');
+    }
+    if (item.proposals.length > 1)
+      throw new Conflict('Withdraw the existing operator proposals before proposing another successor');
+    const proposal = item.proposals[0];
+    if (proposal) {
+      if (proposal.successor !== successor || proposal.previousOperator !== item.value.venueOperator || item.grant) {
+        throw new Conflict('Withdraw the existing operator proposal before proposing another successor');
+      }
+      return [];
+    }
+    const command = item.grant
+      ? exercise(VenueDelegation, item.grant.contractId, 'VenueDelegation_ProposeSuccessor', { successor })
+      : create(VenueDelegationProposal, {
+          dvv: this.dvv,
+          poolCid: item.poolId,
+          previousOperator: item.value.venueOperator,
+          successor,
+        });
+    return [configurationGuard(item), command];
+  }
+
+  private decisionCommand(item: SuccessionPool, action: Exclude<OperatorDecision, 'withdraw'>, actor: string): Command {
+    const proposal = item.proposals[0];
+    if (!proposal) throw new Conflict('Operator proposal is not active');
+    if (actor !== proposal.successor) {
+      throw new Conflict('This identity cannot decide the operator proposal');
+    }
+    if (action === 'accept' && (proposal.previousOperator !== item.value.venueOperator || item.grant)) {
+      throw new Conflict('The proposal must replace the current operator after its delegation is revoked');
+    }
+    return exercise(
+      VenueDelegationProposal,
+      proposal.proposalId,
+      DECISION_CHOICES[action],
+      action === 'accept' ? { configCid: item.event.contractId } : {},
+    );
+  }
+
+  /** Explicit approval by the successor; an earlier operator's KYC is never inherited. */
+  async approveAccess(poolId: string, trader: string): Promise<string> {
+    const operator = await this.ledger.primaryParty();
+    const { value } = await this.configuration(poolId);
+    if (value.venueOperator !== operator) throw new Conflict('Only the current operator may approve access');
+    const onboarding = new CantonOnboardingLedger(this.ledger);
+    const attestations = await this.ledger.activeContracts(operator, KycAttestation);
+    const existing = attestations.find((event) => {
+      const value = attestation(event.createArgument);
+      return (
+        isExactly(event.templateId, KycAttestation) &&
+        value.venueOperator === operator &&
+        value.trader === trader &&
+        value.pools.includes(poolId)
+      );
+    });
+    const attestationId = existing?.contractId ?? (await onboarding.attest(randomUUID(), trader, [poolId])).contractId;
+    const accesses = await this.ledger.activeContracts(operator, PoolAccess);
+    const grant = accesses.find((event) => {
+      const value = access(event.createArgument);
+      return (
+        isExactly(event.templateId, PoolAccess) &&
+        value.venueOperator === operator &&
+        value.trader === trader &&
+        value.poolCid === poolId &&
+        value.attestationCid === attestationId
+      );
+    });
+    return grant?.contractId ?? (await onboarding.grantAccess(randomUUID(), trader, poolId, attestationId)).contractId;
+  }
+}

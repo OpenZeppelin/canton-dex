@@ -1,7 +1,7 @@
 import { sql } from 'kysely';
 import { afterAll, describe, expect, it } from 'vitest';
-import { pool } from '../../src/canton/contracts.js';
-import { DEX_PACKAGE_ID, packageOf, Pool } from '../../src/canton/packages.js';
+import { pool, poolConfig } from '../../src/canton/contracts.js';
+import { DEX_PACKAGE_ID, packageOf, Pool, PoolConfig, TestTokenFaucet } from '../../src/canton/packages.js';
 import { numericUnits } from '../../src/platform/decimal.js';
 import { DevelopmentFixtures } from './support/fixtures.js';
 import { at } from '../support/json.js';
@@ -39,18 +39,22 @@ describe.runIf(scenario('environment'))('environment', () => {
       WHERE p.active ORDER BY t.pair`.execute(fixtures.db);
     expect(rows.rows.length).toBeGreaterThan(0);
     const catalog = await poolCatalog(ledger, authority);
-    const events = await ledger.activeContracts(operator, Pool);
-    const { issuer_party_id: issuer } = await fixtures.db
+    const events = await ledger.activeContracts(authority, Pool);
+    const configurations = await ledger.activeContracts(authority, PoolConfig);
+    const { issuer_party_id: issuer, faucet_factory_id: faucetId } = await fixtures.db
       .selectFrom('test_token_configuration')
-      .select('issuer_party_id')
+      .select(['issuer_party_id', 'faucet_factory_id'])
       .where('id', '=', 1)
       .executeTakeFirstOrThrow();
     const readAs = runtimeRights.flatMap((right) => {
       const party = at(right, 'kind', 'CanReadAs', 'value', 'party');
       return typeof party === 'string' ? [party] : [];
     });
-    expect(readAs).toContain(authority);
-    expect(readAs).not.toContain(issuer);
+    expect(readAs).toEqual([authority]);
+    const faucets = await ledger.activeContracts(operator, TestTokenFaucet);
+    const faucet = faucets.find((event) => event.contractId === faucetId);
+    expect(at(faucet?.createArgument, 'operator')).toBe(operator);
+    expect(faucet?.signatories).toEqual([issuer]);
     for (const row of rows.rows) {
       const event = events.find((candidate) => candidate.contractId === row.pool_id);
       if (!event) throw new Error(`Pool ${row.pool_id} is not active`);
@@ -59,9 +63,12 @@ describe.runIf(scenario('environment'))('environment', () => {
       expect(row.package_id).toBe(sourcePackage);
       const value = pool(event.createArgument);
       expect(value.dvv).toBe(authority);
-      expect(value.venueOperator).toBe(operator);
+      const config = configurations.find((candidate) => poolConfig(candidate.createArgument).poolCid === row.pool_id);
+      if (!config) throw new Error(`Pool ${row.pool_id} has no current configuration`);
+      expect(poolConfig(config.createArgument).venueOperator).toBe(operator);
+      expect(config.observers).toContain(operator);
       expect(event.signatories).toEqual([authority]);
-      expect(event.observers).toContain(operator);
+      expect(event.observers).toEqual([]);
       expect(value.lpToken.instrument.admin).toBe(authority);
       expect(value.baseAccount.owner).toBe(authority);
       expect(value.quoteAccount.owner).toBe(authority);
