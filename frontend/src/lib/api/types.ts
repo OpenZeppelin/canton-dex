@@ -77,6 +77,7 @@ export type {
   PoolHealth,
   PoolPause,
   PoolProposal as PoolProposalRecord,
+  PoolProposalDecision,
   PoolProposalStatus,
   PoolProposalTerms,
   PoolReserves,

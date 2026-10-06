@@ -2,7 +2,8 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { requireCaller } from '../iam/authentication.js';
 import { sendJson } from '../platform/problems.js';
 import { pathUuid, readJsonObject } from '../platform/request.js';
-import { createProposal, poolPaused } from './requests.js';
+import { createProposal, poolDecision, poolPaused } from './requests.js';
+import type { PoolAuthorityWorkflow } from './authority.js';
 import type { PoolStore } from './store.js';
 import type { PoolWorkflow } from './workflow.js';
 
@@ -12,6 +13,21 @@ interface ProposalParams {
 
 interface PoolParams {
   readonly poolId: string;
+}
+
+export function registerPoolAuthorityRoutes(app: FastifyInstance, authority: PoolAuthorityWorkflow): void {
+  app.get('/v1/governance/pool-proposals', async (request, reply) =>
+    sendJson(reply, 200, await authority.proposals(requireCaller(request).account)),
+  );
+
+  app.post<{ Params: ProposalParams }>('/v1/governance/pool-proposals/:proposalId/decide', async (request, reply) => {
+    const result = await authority.decide(
+      requireCaller(request).account,
+      pathUuid(request.params.proposalId),
+      poolDecision(readJsonObject(request)),
+    );
+    return sendJson(reply, result.pending ? 202 : 200, result.proposal);
+  });
 }
 
 /** The operator's pool proposals and catalog, and the pool detail that every account reads. */

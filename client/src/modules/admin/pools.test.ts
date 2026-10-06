@@ -107,6 +107,25 @@ describe('the pool proposal queue', () => {
 });
 
 describe('the pools an operator sees', () => {
+  it('lets DVV review and decide proposals, preserving the exact initial price and pending outcome', async () => {
+    const recorder = recordFetch((call) => jsonResponse(call.method === 'GET' ? 200 : 202,
+      call.method === 'GET' ? [PENDING_PROPOSAL] : PENDING_PROPOSAL));
+    const client = createDexClient({ baseUrl: BASE, getAccessToken: () => 'token', fetchImpl: recorder.fetchImpl });
+    const ratio = '9999999999999999999999999999.1234567890';
+    const controller = new AbortController();
+
+    await expect(client.governance.listPoolProposals({ signal: controller.signal })).resolves.toEqual([PENDING_PROPOSAL]);
+    await expect(client.governance.decidePoolProposal('a b/c', { action: 'accept', initialRatio: ratio })).resolves.toEqual(PENDING_PROPOSAL);
+    await client.governance.decidePoolProposal(PROPOSAL_ID, { action: 'reject' });
+
+    expect(recorder.calls.map((call) => [call.method, call.url, call.body ? JSON.parse(call.body) : undefined])).toEqual([
+      ['GET', `${BASE}/v1/governance/pool-proposals`, undefined],
+      ['POST', `${BASE}/v1/governance/pool-proposals/a%20b%2Fc/decide`, { action: 'accept', initialRatio: ratio }],
+      ['POST', `${BASE}/v1/governance/pool-proposals/${PROPOSAL_ID}/decide`, { action: 'reject' }],
+    ]);
+    expect(recorder.calls[0]?.signal).toBe(controller.signal);
+  });
+
   it('reads the venue’s own pools, pauses one by its id, and hands them all to a successor', async () => {
     const pausedAt = '2026-10-03T12:00:00Z';
     const recorder = recordFetch((call) =>

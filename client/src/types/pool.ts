@@ -74,6 +74,11 @@ export interface CreatePoolProposal {
   feeBps: string;
 }
 
+/** The pool authority sets the first deposit's quote per base on acceptance. */
+export type PoolProposalDecision =
+  | { action: 'accept'; initialRatio: string }
+  | { action: 'reject' };
+
 /**
  * Where a proposal stands.
  *
@@ -104,6 +109,8 @@ export interface PoolProposal {
   poolId: string | null;
   updateId: string | null;
   error: string | null;
+  /** A saved DVV decision is still awaiting confirmation or settlement permission. */
+  decisionPending: boolean;
 }
 
 /** A pool as it exists on the ledger, with the contracts that hold it. */

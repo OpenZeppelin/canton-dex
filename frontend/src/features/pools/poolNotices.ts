@@ -5,10 +5,20 @@ import type { BoardNotice } from '../../ui/NoticeBoard';
 /** Keyed by the proposal and the status it reached, so nothing announces twice. */
 export type PoolNotice = BoardNotice<string>;
 
+function failedDecision(proposal: PoolProposalRecord): PoolNotice {
+  return {
+    kind: `${proposal.proposalId}:DECISION_FAILED`,
+    title: `${proposal.name} ${proposal.status === 'CREATED' ? 'acceptance needs attention' : 'decision failed'}`,
+    detail: proposal.error ?? 'The venue could not complete this decision.',
+  };
+}
+
 /** Outcomes the operator did not ask for, and would otherwise have to notice. */
 function outcome(proposal: PoolProposalRecord): PoolNotice | null {
   switch (proposal.status) {
     case 'CREATED':
+      if (proposal.decisionPending) return null;
+      if (proposal.error !== null) return failedDecision(proposal);
       return {
         kind: `${proposal.proposalId}:CREATED`,
         title: `${proposal.name} created`,
@@ -43,11 +53,18 @@ export function poolNoticesBetween(
   current: readonly PoolProposalRecord[],
 ): PoolNotice[] {
   if (previous === null) return [];
-  const before = new Map(previous.map((proposal) => [proposal.proposalId, proposal.status]));
+  const before = new Map(previous.map((proposal) => [proposal.proposalId, proposal]));
   const notices: PoolNotice[] = [];
   for (const proposal of current) {
     const was = before.get(proposal.proposalId);
-    if (was === undefined || was === proposal.status) continue;
+    if (was === undefined) continue;
+    if (was.decisionPending && !proposal.decisionPending && proposal.error !== null) {
+      notices.push(failedDecision(proposal));
+      continue;
+    }
+    const acceptanceCompleted = proposal.status === 'CREATED' && proposal.error === null && !proposal.decisionPending &&
+      (was.error !== null || was.decisionPending);
+    if (was.status === proposal.status && !acceptanceCompleted) continue;
     const notice = outcome(proposal);
     if (notice) notices.push(notice);
   }

@@ -158,6 +158,9 @@ export function venueClient(api: DexClient): DexClient {
       },
     },
     governance: {
+      listPoolProposals: (options) => translate(api.governance.listPoolProposals(options)),
+      decidePoolProposal: (proposalId, decision, options) =>
+        translate(api.governance.decidePoolProposal(proposalId, decision, options)),
       status: (options) => translate(api.governance.status(options)),
       propose: (successor, options) => translate(api.governance.propose(successor, options)),
       decide: (action, options) => translate(api.governance.decide(action, options)),

@@ -115,7 +115,7 @@
       ],
       "source": "frontend/src/features/settlement/PoolSettlement.tsx:1",
       "purpose": "Shows and runs settlement for one pool.",
-      "note": "OperatorSettlement selects the pool. The operator workspace also includes OperatorOnboardingDetail for access reviews and OperatorPools for pool proposals. App.tsx composes these screens. Real DVV decisions use the separate CLI.",
+      "note": "OperatorSettlement selects the pool. The operator workspace also includes OperatorOnboardingDetail for access reviews and VenuePools for pool proposals. App.tsx composes these screens. DVV reviews pool proposals in its own workspace.",
       "documentation": {
         "format": "TSDoc",
         "path": "frontend/src/features/settlement/PoolSettlement.tsx",
@@ -366,7 +366,7 @@
       "title": "Pools",
       "chips": [
         "Proposals",
-        "Withdrawals",
+        "DVV decisions",
         "Discovery"
       ],
       "source": "backend/src/pools/workflow.ts:1",
@@ -497,13 +497,13 @@
         "Recovery",
         "Cancellation"
       ],
-      "source": "backend/src/main.ts:231",
+      "source": "backend/src/main.ts:238",
       "worker": true,
       "purpose": "Each pass keeps its initial operator context; recovery and cancellation also run while paused.",
       "documentation": {
         "format": "TSDoc",
         "path": "backend/src/main.ts",
-        "line": 231
+        "line": 238
       }
     },
     "backend.tokens": {
@@ -801,7 +801,7 @@
       "source": "frontend/src/auth/keycloak.ts:1",
       "external": true,
       "purpose": "Keycloak is the identity provider for login. It issues the tokens that the configured participant accepts.",
-      "note": "Bootstrap configures this issuer on the participant. Trader operations and operator access reviews relay login tokens. Daml commands acting as the operator party and the DVV CLI use service credentials.",
+      "note": "Bootstrap configures this issuer on the participant. Trader operations and operator access reviews relay login tokens. Daml commands acting as the operator and DVV parties use service credentials.",
       "documentation": {
         "format": "TSDoc",
         "path": "frontend/src/auth/keycloak.ts",
@@ -826,13 +826,12 @@
       "chips": [
         "Pool-authority party"
       ],
-      "source": "backend/src/cli/decide-pool.ts:31",
-      "purpose": "The DVV is the pool-authority party on Canton.",
-      "note": "Approves or rejects pool proposals and grants the operator per-pool settlement authority. In LocalNet this alias resolves to a party hosted by the participant. The development CLI acts as that party; the CLI's PostgreSQL access is tooling, not a connection owned by a party.",
+      "source": "backend/src/pools/authority.ts:22",
+      "purpose": "Approves or rejects pool proposals for the configured DVV account and Canton party. The DVV service identity signs decisions; durable intent recovers both pool creation and the operator's initial settlement grant after a lost response or backend restart.",
       "documentation": {
         "format": "TSDoc",
-        "path": "backend/src/cli/decide-pool.ts",
-        "line": 31
+        "path": "backend/src/pools/authority.ts",
+        "line": 22
       }
     },
     "external.token-standard": {
@@ -951,8 +950,8 @@
       "path": "frontend/src/auth/keycloak.ts"
     },
     "external.dvv": {
-      "path": "backend/src/cli/decide-pool.ts",
-      "symbol": "DVV"
+      "path": "backend/src/pools/authority.ts",
+      "symbol": "PoolAuthorityWorkflow"
     }
   },
   "choices": {
@@ -1075,7 +1074,7 @@
       "number": "01",
       "tag": "React application",
       "purpose": "People request actions and understand their outcomes.",
-      "short": "Trader and operator workspaces · React + TypeScript",
+      "short": "Trader, operator and DVV workspaces · React + TypeScript",
       "nodes": [
         "frontend.session",
         "frontend.trader",

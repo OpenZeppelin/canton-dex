@@ -1,8 +1,11 @@
 import type { RequestOptions } from '../../types/common.js';
 import type { GovernanceStatus, OperatorDecision } from '../../types/governance.js';
+import type { PoolProposal, PoolProposalDecision } from '../../types/pool.js';
 
-/** The venue-wide operator change, and the access approvals that follow it. */
+/** Pool proposal decisions, operator succession and access approvals. */
 export interface GovernanceApi {
+  listPoolProposals(options?: RequestOptions): Promise<PoolProposal[]>;
+  decidePoolProposal(proposalId: string, decision: PoolProposalDecision, options?: RequestOptions): Promise<PoolProposal>;
   status(options?: RequestOptions): Promise<GovernanceStatus>;
   propose(successor: string, options?: RequestOptions): Promise<void>;
   decide(action: OperatorDecision, options?: RequestOptions): Promise<void>;

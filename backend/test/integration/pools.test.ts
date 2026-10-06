@@ -15,13 +15,13 @@ import { PoolStore } from '../../src/pools/store.js';
 import { PoolWorkflow } from '../../src/pools/workflow.js';
 import type { Instrument } from '../../src/tokens/model.js';
 import { TokenRegistryStore } from '../../src/tokens/registry-store.js';
-import { at, text } from '../support/json.js';
+import { at, items, text } from '../support/json.js';
 import { delay, withBackend, type BackendFixture } from './support/backend.js';
-import { decidePool } from './support/decide-pool.js';
 import { DevelopmentFixtures } from './support/fixtures.js';
 import { scenario } from './support/scenario.js';
 
 const ROOT = '/v1/admin/pool-proposals';
+const AUTHORITY_ROOT = '/v1/governance/pool-proposals';
 const STATUS_TIMEOUT_MS = 45_000;
 const STATUS_POLL_MS = 500;
 const SILENT_LOG = { info: () => undefined, warn: () => undefined };
@@ -95,6 +95,20 @@ describe.runIf(scenario('pools'))('pool creation', () => {
     );
   }
 
+  async function decide(
+    test: BackendFixture,
+    token: string,
+    id: string,
+    body: { action: 'accept'; initialRatio: string } | { action: 'reject' },
+  ): Promise<unknown> {
+    const response = await test.send('POST', `${AUTHORITY_ROOT}/${id}/decide`, token, body);
+    const payload = await response.text();
+    expect([200, 202], payload).toContain(response.status);
+    const proposal: unknown = JSON.parse(payload);
+    expect(text(proposal, 'proposalId')).toBe(id);
+    return proposal;
+  }
+
   /** The DVV accepts the proposal directly, so no settlement delegation is created. */
   async function acceptWithoutDelegation(test: BackendFixture, proposalCid: string, data: CreateProposal) {
     const { fixtures } = test;
@@ -128,11 +142,122 @@ describe.runIf(scenario('pools'))('pool creation', () => {
     return dvv;
   }
 
+  it('lets only DVV review and accept a proposal with an exact positive starting price', () =>
+    withBackend(async (test) => {
+      const operator = await test.token('operator');
+      const dvv = await test.token('dvv');
+      const trader = await test.token(await test.trader('pool-authority-forbidden'));
+      const data = await input(test, randomUUID().slice(0, 8));
+      const id = text(await test.request('POST', ROOT, operator, data, 202), 'proposalId');
+      const pending = await status(test, operator, id, 'PENDING');
+      const endpoint = `${AUTHORITY_ROOT}/${id}/decide`;
+      const accept = { action: 'accept', initialRatio: '0.0000000001' } as const;
+      for (const forbidden of [operator, trader]) {
+        await test.request('GET', AUTHORITY_ROOT, forbidden, undefined, 403);
+        await test.request('POST', endpoint, forbidden, accept, 403);
+        await test.request('POST', endpoint, forbidden, { action: 'reject' }, 403);
+      }
+      const listed = items(await test.request('GET', AUTHORITY_ROOT, dvv, undefined, 200)).find(
+        (proposal) => at(proposal, 'proposalId') === id,
+      );
+      expect(listed).toEqual(pending);
+      expect(text(listed, 'proposedBy')).not.toBe('');
+      expect(at(listed, 'settings', 'baseInstrumentId')).toEqual(data.baseInstrumentId);
+      expect(at(listed, 'settings', 'quoteInstrumentId')).toEqual(data.quoteInstrumentId);
+      expect(text(listed, 'settings', 'feeBps')).toBe(data.feeBps);
+      const ledger = test.fixtures.operatorLedger();
+      const beforeInvalid = await ledger.ledgerEnd();
+      for (const initialRatio of ['0', '0.0000000000', '-1', '1e3', '1.00000000001', '10000000000000000000000000000']) {
+        await test.request('POST', endpoint, dvv, { action: 'accept', initialRatio }, 400);
+      }
+      await test.request('POST', endpoint, dvv, { action: 'accept', initialRatio: 2 }, 400);
+      await test.request('POST', endpoint, dvv, { action: 'accept' }, 400);
+      expect(await ledger.ledgerEnd()).toBe(beforeInvalid);
+      await Promise.all([decide(test, dvv, id, accept), decide(test, dvv, id, accept)]);
+      const accepted = await status(test, operator, id, 'CREATED');
+      const poolId = text(accepted, 'poolId');
+      const detail = await test.request('GET', `/v1/pools/${poolId}`, operator, undefined, 200);
+      expect(text(detail, 'settings', 'initialRatio')).toBe('0.0000000001');
+      expect(text(detail, 'settings', 'baseReserve')).toBe('0.0000000000');
+      expect(text(detail, 'settings', 'quoteReserve')).toBe('0.0000000000');
+      expect(await health(test, operator, poolId)).toBe('EMPTY');
+      const createdPools = await test.fixtures.db
+        .selectFrom('pool_pair_claims')
+        .select('pool_id')
+        .where('proposal_id', '=', id)
+        .execute();
+      expect(createdPools).toEqual([{ pool_id: poolId }]);
+      const acceptedAt = await ledger.ledgerEnd();
+      expect(text(await decide(test, dvv, id, accept), 'poolId')).toBe(poolId);
+      expect(await ledger.ledgerEnd()).toBe(acceptedAt);
+      await test.request('POST', endpoint, dvv, { action: 'accept', initialRatio: '0.0000000002' }, 409);
+      await test.request('POST', endpoint, dvv, { action: 'reject' }, 409);
+      console.log(
+        'PASS DVV pool API: authority guards, full proposal terms, exact Numeric 10 price, concurrent acceptance, stable replay and settlement delegation.',
+      );
+    }));
+
+  it('records one final decision when approval races rejection or operator withdrawal', () =>
+    withBackend(async (test) => {
+      const operator = await test.token('operator');
+      const dvv = await test.token('dvv');
+      for (const opponent of ['reject', 'withdraw'] as const) {
+        const data = await input(test, randomUUID().slice(0, 8));
+        const id = text(await test.request('POST', ROOT, operator, data, 202), 'proposalId');
+        await status(test, operator, id, 'PENDING');
+        const responses = await Promise.all([
+          test.send('POST', `${AUTHORITY_ROOT}/${id}/decide`, dvv, { action: 'accept', initialRatio: '2' }),
+          opponent === 'reject'
+            ? test.send('POST', `${AUTHORITY_ROOT}/${id}/decide`, dvv, { action: 'reject' })
+            : test.send('POST', `${ROOT}/${id}/withdraw`, operator, {}),
+        ]);
+        for (const response of responses) {
+          const payload = await response.text();
+          expect([200, 202, 409], payload).toContain(response.status);
+        }
+        const deadline = Date.now() + STATUS_TIMEOUT_MS;
+        let final: unknown;
+        for (;;) {
+          final = await test.request('GET', `${ROOT}/${id}`, operator, undefined, 200);
+          if (['CREATED', 'REJECTED', 'WITHDRAWN'].includes(text(final, 'status'))) break;
+          if (Date.now() > deadline) throw new Error(`Raced proposal did not finish: ${JSON.stringify(final)}`);
+          await delay(STATUS_POLL_MS);
+        }
+        const finalStatus = text(final, 'status');
+        expect(opponent === 'reject' ? ['CREATED', 'REJECTED'] : ['CREATED', 'WITHDRAWN']).toContain(finalStatus);
+        const claims = await test.fixtures.db
+          .selectFrom('pool_pair_claims')
+          .select('pool_id')
+          .where('proposal_id', '=', id)
+          .execute();
+        if (finalStatus === 'CREATED') {
+          const poolId = text(final, 'poolId');
+          expect(claims).toEqual([{ pool_id: poolId }]);
+          await decide(test, dvv, id, { action: 'accept', initialRatio: '2' });
+          expect(await health(test, operator, poolId)).toBe('EMPTY');
+        } else {
+          expect(at(final, 'poolId')).toBeNull();
+          expect(claims).toEqual([]);
+          await test.request(
+            'POST',
+            `${AUTHORITY_ROOT}/${id}/decide`,
+            dvv,
+            { action: 'accept', initialRatio: '2' },
+            409,
+          );
+        }
+      }
+      console.log(
+        'PASS DVV pool races: exactly one terminal outcome; accepted pair retained, rejected or withdrawn pair released.',
+      );
+    }));
+
   it('accepts a real proposal with recovery and authority separation', () =>
     withBackend(async (test) => {
       const operator = test.fixtures.operatorLedger();
       const operatorParty = await operator.primaryParty();
       const token = await test.token('operator');
+      const dvv = await test.token('dvv');
       const trader = await test.token(await test.trader('pool-forbidden'));
       await test.request('GET', ROOT, trader, undefined, 403);
       const options = await test.request('GET', `${ROOT}/options`, token, undefined, 200);
@@ -161,7 +286,7 @@ describe.runIf(scenario('pools'))('pool creation', () => {
       const result = await status(test, token, id, 'CREATED');
       const poolId = text(result, 'poolId');
       expect(await health(test, token, poolId)).toBe('DELEGATION_MISSING');
-      await decidePool('accept', id, '2');
+      await decide(test, dvv, id, { action: 'accept', initialRatio: '2' });
       expect(await health(test, token, poolId)).toBe('EMPTY');
       const detail = await test.request('GET', `/v1/pools/${poolId}`, token, undefined, 200);
       await test.request('GET', `/v1/pools/${poolId}`, trader, undefined, 200);
@@ -189,7 +314,7 @@ describe.runIf(scenario('pools'))('pool creation', () => {
         text(options, 'factoryId'),
       );
       const before = await operator.ledgerEnd();
-      await decidePool('accept', id, '2');
+      expect(text(await decide(test, dvv, id, { action: 'accept', initialRatio: '2' }), 'poolId')).toBe(poolId);
       expect(await operator.ledgerEnd()).toBe(before);
       // Replay evidence after a lost final database confirmation, never another ledger write.
       await sql`UPDATE pool_proposals SET status='UNRESOLVED',pool_id=NULL WHERE id=${id}`.execute(test.fixtures.db);
@@ -208,7 +333,14 @@ describe.runIf(scenario('pools'))('pool creation', () => {
         [exercise(VenueDelegation, grant.contractId, 'VenueDelegation_Revoke', {})],
       );
       const revokedAt = await authority.ledgerEnd();
-      await expect(decidePool('accept', id, '2')).rejects.toThrow('settlement authority was revoked');
+      const revoked = await test.request(
+        'POST',
+        `${AUTHORITY_ROOT}/${id}/decide`,
+        dvv,
+        { action: 'accept', initialRatio: '2' },
+        409,
+      );
+      expect(text(revoked, 'detail')).toContain('settlement authority was revoked');
       expect(await authority.ledgerEnd()).toBe(revokedAt);
       expect(await health(test, token, poolId)).toBe('DELEGATION_MISSING');
       console.log(
@@ -273,13 +405,18 @@ describe.runIf(scenario('pools'))('pool creation', () => {
   it('rejects, withdraws and guards a concurrent pair reservation', () =>
     withBackend(async (test) => {
       const token = await test.token('operator');
+      const dvv = await test.token('dvv');
       await test.request('GET', `${ROOT}/options`, token, undefined, 200);
       const data = await input(test, randomUUID().slice(0, 8));
       const proposal = await test.request('POST', ROOT, token, data, 202);
       const id = text(proposal, 'proposalId');
       await status(test, token, id, 'PENDING');
-      await decidePool('reject', id);
+      await decide(test, dvv, id, { action: 'reject' });
       expect(at(await status(test, token, id, 'REJECTED'), 'poolId')).toBeNull();
+      const rejectedAt = await test.fixtures.operatorLedger().ledgerEnd();
+      expect(text(await decide(test, dvv, id, { action: 'reject' }), 'status')).toBe('REJECTED');
+      expect(await test.fixtures.operatorLedger().ledgerEnd()).toBe(rejectedAt);
+      await test.request('POST', `${AUTHORITY_ROOT}/${id}/decide`, dvv, { action: 'accept', initialRatio: '2' }, 409);
       const next = await test.request('POST', ROOT, token, data, 202);
       const nextId = text(next, 'proposalId');
       await status(test, token, nextId, 'PENDING');

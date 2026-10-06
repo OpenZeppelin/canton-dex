@@ -108,6 +108,8 @@ export function testClient(parts: {
       },
     },
     governance: {
+      listPoolProposals: unused('governance.listPoolProposals'),
+      decidePoolProposal: unused('governance.decidePoolProposal'),
       status: unused('governance.status'),
       propose: unused('governance.propose'),
       decide: unused('governance.decide'),

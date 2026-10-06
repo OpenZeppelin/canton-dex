@@ -66,6 +66,17 @@ export interface Proposal {
   readonly poolId: string | null;
   readonly updateId: string | null;
   readonly error: string | null;
+  readonly decisionPending: boolean;
+}
+
+/** A DVV decision. Ratios are positive Numeric 10 values in quote tokens per base token. */
+export type PoolDecision = { readonly action: 'accept'; readonly initialRatio: string } | { readonly action: 'reject' };
+
+/** Durable authority work, including an accepted pool whose first delegation still needs confirmation. */
+export interface PendingDecision {
+  readonly proposal: Proposal;
+  readonly decision: PoolDecision;
+  readonly beginOffset: bigint;
 }
 
 /** A pool with the contracts that hold it, as the API returns it. */

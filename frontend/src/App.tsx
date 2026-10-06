@@ -16,6 +16,7 @@ import { OperatorOnboardingList } from './features/onboarding/OperatorOnboarding
 import { TraderOnboarding } from './features/onboarding/TraderOnboarding';
 import { OperatorPools } from './features/pools/OperatorPools';
 import { VenuePools } from './features/pools/VenuePools';
+import { NewPoolProposals } from './features/pools/NewPoolProposals';
 import { ProposalDetail } from './features/pools/ProposalDetail';
 import { OperatorSettlement } from './features/settlement/OperatorSettlement';
 import { Faucet } from './features/tokens/Faucet';
@@ -46,6 +47,7 @@ type View =
   | { name: 'operator-pools' }
   | { name: 'operator-settlement' }
   | { name: 'operator-proposal'; proposalId: string }
+  | { name: 'new-pool-proposals' }
   | { name: 'operator-succession' }
   | { name: 'active-successions' };
 
@@ -67,7 +69,10 @@ const GOVERNANCE: readonly NavItem[] = [
  * act as, before or after a change, has only governance to follow.
  */
 function navFor(role: Role, simulated: boolean, operating: boolean): readonly NavItem[] {
-  if (role === 'DVV') return GOVERNANCE;
+  if (role === 'DVV') return [
+    { id: 'new-pool-proposals', label: 'New pool proposals', group: 'Governance' },
+    ...GOVERNANCE,
+  ];
   if (role === 'OPERATOR') {
     if (!operating) return GOVERNANCE;
     const sections: NavItem[] = [
@@ -108,6 +113,7 @@ const sectionViews: Record<Section, View> = {
   'operator-onboardings': { name: 'operator-onboardings' },
   'operator-pools': { name: 'operator-pools' },
   'operator-settlement': { name: 'operator-settlement' },
+  'new-pool-proposals': { name: 'new-pool-proposals' },
   'operator-succession': { name: 'operator-succession' },
   'active-successions': { name: 'active-successions' },
 };
@@ -417,6 +423,8 @@ function ViewContent({
     navigate(target === 'swap' ? { name: 'trader-swap', poolId } : { name: 'trader-onboarding' });
 
   switch (view.name) {
+    case 'new-pool-proposals':
+      return <NewPoolProposals />;
     case 'trader-dashboard':
       return <TraderDashboard onGo={goTrader} />;
     case 'trader-onboarding':

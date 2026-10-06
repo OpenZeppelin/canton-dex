@@ -2,6 +2,11 @@
 
 `venueOperator` proposes the pool's tokens, factories and fee; `dvv` approves it and sets the initial ratio (quote units per base unit).
 
+In the webapp, the operator submits from **Pools** and DVV reviews from
+**New pool proposals**. DVV enters an **Initial price** to accept, or rejects the
+proposal. The backend submits with DVV's service identity and grants the operator
+settlement authority after creation.
+
 ## `template PoolProposal`
 
 Stores the proposed settings and factory reference.

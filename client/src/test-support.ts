@@ -183,6 +183,7 @@ export const PENDING_PROPOSAL: PoolProposal = {
     feeBps: POOL_TERMS.feeBps,
   },
   status: 'PENDING',
+  decisionPending: false,
   createdAt: '2026-09-18T10:00:00Z',
   updatedAt: '2026-09-18T10:00:05Z',
   proposedBy: 'venue-operator::1220beef',

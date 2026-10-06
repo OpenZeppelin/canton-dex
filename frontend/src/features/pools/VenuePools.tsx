@@ -11,15 +11,12 @@ import { useAction, useAsync } from '../../app/useAsync';
 import type {
   PoolDetail,
   PoolProposalRecord,
-  PoolProposalStatus,
   PoolProposalTerms,
   PoolTerms,
 } from '../../lib/api/types';
 import {
   formatDateTime,
   formatFeeBps,
-  poolProposalStatusLabels,
-  poolProposalStatusTones,
   pairSymbols,
 } from '../../lib/labels';
 import { formatExact } from '../../lib/decimal';
@@ -35,13 +32,7 @@ import { TokenPair } from '../../ui/TokenLogo';
 import { PoolProposalForm } from './PoolProposalForm';
 import { PoolPauseStatus } from './PoolStatus';
 import { usePoolNotices } from './poolNotices';
-
-/** Statuses the venue or the dvv is still moving, which is what keeps polling. */
-const SETTLING: ReadonlySet<PoolProposalStatus> = new Set([
-  'SUBMITTING',
-  'PENDING',
-  'UNRESOLVED',
-]);
+import { isOpenPoolProposal, PoolPair, PoolProposalCard, poolAuthorities } from './PoolProposalCard';
 
 type Filter = 'open' | 'created' | 'all';
 
@@ -53,8 +44,8 @@ const FILTERS: { id: Filter; label: string }[] = [
 
 function matchesFilter(proposal: PoolProposalRecord, filter: Filter): boolean {
   if (filter === 'all') return true;
-  if (filter === 'created') return proposal.status === 'CREATED';
-  return SETTLING.has(proposal.status);
+  if (filter === 'created') return proposal.status === 'CREATED' && !proposal.decisionPending;
+  return isOpenPoolProposal(proposal);
 }
 
 function pairOf(terms: PoolProposalTerms): string {
@@ -84,7 +75,7 @@ export function VenuePools() {
   // it yet, read it again at once rather than at the next poll: one extra read
   // per set of accepted pools.
   const acceptedKey = (proposals.data ?? [])
-    .filter((proposal) => proposal.status === 'CREATED' && proposal.poolId !== null)
+    .filter((proposal) => proposal.status === 'CREATED' && !proposal.decisionPending && proposal.error === null && proposal.poolId !== null)
     .map((proposal) => proposal.poolId)
     .join(',');
   const asked = useRef<string | null>(null);
@@ -109,8 +100,9 @@ export function VenuePools() {
     );
   }
 
-  const open = (proposals.data ?? []).filter((proposal) => SETTLING.has(proposal.status));
-  const failed = (proposals.data ?? []).filter((proposal) => proposal.status === 'FAILED');
+  const open = (proposals.data ?? []).filter(isOpenPoolProposal);
+  const attention = (proposals.data ?? []).filter((proposal) => proposal.status === 'FAILED' ||
+    (proposal.status === 'CREATED' && proposal.error !== null && !proposal.decisionPending));
 
   return (
     <div className="flex flex-col gap-6 fade-in">
@@ -124,7 +116,7 @@ export function VenuePools() {
       <div className="grid grid-cols-2 gap-3 min-[721px]:grid-cols-3">
         <Stat label="Pools" value={pools.data?.length} />
         <Stat label="In progress" value={proposals.data ? open.length : undefined} />
-        <Stat label="Needs attention" value={proposals.data ? failed.length : undefined} />
+        <Stat label="Needs attention" value={proposals.data ? attention.length : undefined} />
       </div>
 
       {creating ? (
@@ -214,13 +206,6 @@ export function VenuePools() {
   );
 }
 
-/** The instruments, unless the name already is them. */
-function Pair({ terms, name }: { terms: PoolProposalTerms; name: string }) {
-  const pair = pairOf(terms);
-  if (pair === name) return null;
-  return <p className="text-muted-foreground text-xs font-mono">{pair}</p>;
-}
-
 function Stat({ label, value }: { label: string; value: number | undefined }) {
   return (
     <div data-slot="stat" className="bg-surface flex flex-col-reverse gap-1 rounded-md border px-4.5 py-4">
@@ -228,14 +213,6 @@ function Stat({ label, value }: { label: string; value: number | undefined }) {
       <span className="text-muted-foreground text-[0.6875rem] tracking-[0.05em] uppercase">{label}</span>
     </div>
   );
-}
-
-function parties(terms: PoolProposalTerms) {
-  return [
-    { label: 'Base admin', value: <Mono>{terms.baseInstrumentId.admin}</Mono> },
-    { label: 'Quote admin', value: <Mono>{terms.quoteInstrumentId.admin}</Mono> },
-    { label: 'dvv', value: <Mono>{terms.dvv}</Mono> },
-  ];
 }
 
 /** What the dvv configured on acceptance. The reserves are on the card itself. */
@@ -248,7 +225,7 @@ function PoolTermsList({ terms }: { terms: PoolTerms }) {
           value: `${formatExact(terms.initialRatio)} ${terms.quoteInstrumentId.id} per ${terms.baseInstrumentId.id}`,
         },
         { label: 'LP token', value: <Mono>{terms.lpTokenInstrumentId.id}</Mono> },
-        ...parties(terms),
+        ...poolAuthorities(terms),
       ]}
     />
   );
@@ -273,7 +250,7 @@ function PoolGrid({ pools }: { pools: PoolDetail[] }) {
               <TokenPair tokens={pairSymbols(pool.name).map((symbol) => ({ symbol }))} size="sm" />
               <div className="flex min-w-0 flex-col [&>*]:truncate">
                 <h3 className="text-[0.9375rem] font-semibold">{pool.name}</h3>
-                <Pair terms={pool.settings} name={pool.name} />
+                <PoolPair terms={pool.settings} name={pool.name} />
               </div>
             </div>
             <StatusBadge tone="neutral" label={formatFeeBps(pool.settings.feeBps)} />
@@ -352,57 +329,23 @@ function ProposalRow({
   const withdraw = useAction(() => client.admin.withdrawPoolProposal(proposal.proposalId));
 
   return (
-    <div data-slot="proposal-row" className="flex flex-col gap-2 rounded-md border px-4 py-3.5">
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <span className="text-[0.9375rem] font-semibold">{proposal.name}</span>
-          <Pair terms={proposal.settings} name={proposal.name} />
-        </div>
-        <div className="flex items-center gap-3">
-          <StatusBadge
-            tone={poolProposalStatusTones[proposal.status]}
-            dot={proposal.status === 'SUBMITTING' || proposal.status === 'UNRESOLVED'} label={poolProposalStatusLabels[proposal.status]} />
-          {proposal.status === 'PENDING' ? (
-            <Button
-              size="sm"
-              variant="secondary"
-              loading={withdraw.pending}
-              disabled={withdraw.pending}
-              onClick={async () => {
-                if (await withdraw.perform()) onChanged();
-              }}
-            >
-              Withdraw
-            </Button>
-          ) : null}
-        </div>
-      </div>
-
-      {proposal.error ? (
-        <Banner variant={proposal.status === 'FAILED' ? 'error' : 'warning'} size="compact" dismissible={false}>
-          {proposal.error}
-        </Banner>
+    <PoolProposalCard
+      proposal={proposal}
+      actions={proposal.status === 'PENDING' && !proposal.decisionPending ? (
+        <Button
+          size="sm"
+          variant="secondary"
+          loading={withdraw.pending}
+          disabled={withdraw.pending}
+          onClick={async () => {
+            if (await withdraw.perform()) onChanged();
+          }}
+        >
+          Withdraw
+        </Button>
       ) : null}
+    >
       {withdraw.error ? <Banner variant="error" size="compact" dismissible={false}>{withdraw.error.message}</Banner> : null}
-
-      <Disclosure summary="Details">
-        <DataList
-          items={[
-            { label: 'Fee', value: formatFeeBps(proposal.settings.feeBps) },
-            { label: 'Proposed', value: formatDateTime(proposal.createdAt) },
-            { label: 'Updated', value: formatDateTime(proposal.updatedAt) },
-            { label: 'By', value: <Mono>{proposal.proposedBy}</Mono> },
-            { label: 'Factory', value: <Mono>{proposal.factoryId}</Mono> },
-          ]}
-        />
-        <CopyField label="Proposal ID" value={proposal.proposalId} />
-        {proposal.proposalCid ? (
-          <CopyField label="Proposal contract" value={proposal.proposalCid} />
-        ) : null}
-        {proposal.poolId ? <CopyField label="Pool" value={proposal.poolId} /> : null}
-        {proposal.updateId ? <CopyField label="Ledger update" value={proposal.updateId} /> : null}
-        <DataList items={parties(proposal.settings)} />
-      </Disclosure>
-    </div>
+    </PoolProposalCard>
   );
 }

@@ -24,7 +24,7 @@ import { CantonOnboardingLedger } from './canton/onboarding-ledger.js';
 import { OperatorCommands } from './canton/operator-commands.js';
 import { configuredOperatorLedgers } from './canton/operator-identities.js';
 import { CantonOperatorSuccession, currentOperatorParty } from './canton/operator-succession.js';
-import { CantonPoolLedger } from './canton/pool-ledger.js';
+import { CantonPoolAuthority, CantonPoolLedger } from './canton/pool-ledger.js';
 import { CantonPools } from './canton/pools.js';
 import { CantonSettlementLedger } from './canton/settlement-ledger.js';
 import { TestTokenFixture } from './canton/test-tokens.js';
@@ -51,7 +51,8 @@ import { createDatabase, databaseReady, requireSchema } from './platform/databas
 import { registerHealth } from './platform/health.js';
 import { createServer } from './platform/server.js';
 import { startWorker } from './platform/worker.js';
-import { registerPoolRoutes } from './pools/routes.js';
+import { registerPoolAuthorityRoutes, registerPoolRoutes } from './pools/routes.js';
+import { PoolAuthorityWorkflow } from './pools/authority.js';
 import { PoolStore } from './pools/store.js';
 import { PoolWorkflow } from './pools/workflow.js';
 import { registerSettlementRoutes } from './settlements/routes.js';
@@ -157,6 +158,11 @@ const onboarding = new OnboardingWorkflow(
 let currentOperations = createOperations(operator, initialOperator);
 const dvv = await poolStore.dvv();
 if ((await dvvLedger.primaryParty()) !== dvv) throw new Error('DVV identity differs from the venue authority');
+const poolAuthority = new PoolAuthorityWorkflow(
+  poolStore,
+  new CantonPoolAuthority(dvvLedger, registry, tokenRegistry),
+  app.log,
+);
 
 const operatorChange = new Mutex();
 let operatorReady = false;
@@ -216,6 +222,7 @@ registerHealth(
 registerIamRoutes(app, db);
 registerOnboardingRoutes(app, onboardingStore, onboarding);
 registerPoolRoutes(app, poolStore, (request) => operations(request).pools);
+registerPoolAuthorityRoutes(app, poolAuthority);
 registerTokenRoutes(app, (request) => operations(request).tokens, config.developmentTokens);
 registerSwapRoutes(app, (request) => operations(request).swaps);
 registerLiquidityRoutes(app, (request) => operations(request).liquidity);
@@ -233,6 +240,7 @@ const workers = [
   startWorker('operator', RECONCILE_DELAY_MS, refreshOperator, app.log),
   startWorker('onboarding', RECONCILE_DELAY_MS, () => onboarding.reconcile(), app.log),
   startWorker('pools', RECONCILE_DELAY_MS, () => currentOperations.pools.reconcile(), app.log),
+  startWorker('pool-authority', RECONCILE_DELAY_MS, () => poolAuthority.reconcile(), app.log),
   startWorker('swaps', RECONCILE_DELAY_MS, () => currentOperations.requests.reconcile('swap'), app.log),
   startWorker('liquidity', RECONCILE_DELAY_MS, () => currentOperations.requests.reconcile('liquidity'), app.log),
   startWorker('settlement-recovery', RECONCILE_DELAY_MS, () => currentOperations.settlements.reconcile(), app.log),

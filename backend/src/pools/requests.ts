@@ -1,7 +1,8 @@
 import { invalidBody } from '../platform/errors.js';
 import { notBlank, object, text, type JsonObject } from '../platform/request.js';
+import { plainAmount } from '../platform/decimal.js';
 import type { Instrument } from '../tokens/model.js';
-import type { CreateProposal } from './model.js';
+import type { CreateProposal, PoolDecision } from './model.js';
 
 const MAX_NAME = 120;
 const MAX_ADMIN = 255;
@@ -26,6 +27,18 @@ export function createProposal(body: JsonObject): CreateProposal {
   const feeBps = text(body.feeBps);
   if (baseInstrumentId === null || quoteInstrumentId === null || feeBps === null) throw invalidBody();
   return { name: bounded(name, MAX_NAME), baseInstrumentId, quoteInstrumentId, feeBps };
+}
+
+export function poolDecision(body: JsonObject): PoolDecision {
+  if (body.action === 'reject') {
+    if ('initialRatio' in body) throw invalidBody();
+    return { action: 'reject' };
+  }
+  if (body.action !== 'accept') throw invalidBody();
+  const initialRatio = body.initialRatio;
+  if (typeof initialRatio !== 'string') throw invalidBody();
+  plainAmount(initialRatio, false);
+  return { action: 'accept', initialRatio };
 }
 
 export function poolPaused(body: JsonObject): boolean {

@@ -92,6 +92,14 @@ CREATE TABLE IF NOT EXISTS pool_proposals (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS pool_proposal_decisions (
+    proposal_id UUID PRIMARY KEY REFERENCES pool_proposals(id),
+    action TEXT NOT NULL CHECK (action IN ('accept', 'reject')),
+    initial_ratio TEXT,
+    CHECK ((action = 'accept' AND initial_ratio IS NOT NULL)
+        OR (action = 'reject' AND initial_ratio IS NULL))
+);
+
 CREATE TABLE IF NOT EXISTS pool_pair_claims (
     pair_key TEXT PRIMARY KEY,
     proposal_id UUID UNIQUE REFERENCES pool_proposals(id),

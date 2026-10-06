@@ -78,8 +78,15 @@ describe('pool submission', () => {
     }
   });
 
-  it("respects Canton's definite answer without treating a duplicate as a failure", () => {
+  it("respects Canton's definite answer without treating a duplicate or in-flight submission as a failure", () => {
     expect(definitelyRejected(rejection(ABORTED, 'NA', true))).toBe(true);
     expect(definitelyRejected(rejection(ALREADY_EXISTS, 'NA', true))).toBe(false);
+    expect(definitelyRejected(rejection(ABORTED, 'SUBMISSION_ALREADY_IN_FLIGHT', true))).toBe(false);
+    expect(definitelyRejected(rejection(ALREADY_EXISTS, 'SUBMISSION_ALREADY_IN_FLIGHT', true))).toBe(false);
+    expect(
+      definitelyRejected(
+        new LedgerUnavailable('Response lost', { cause: rejection(ABORTED, 'SUBMISSION_ALREADY_IN_FLIGHT', true) }),
+      ),
+    ).toBe(false);
   });
 });

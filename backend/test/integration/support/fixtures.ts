@@ -2,14 +2,13 @@ import { CantonAdmin } from '../../../src/canton/admin.js';
 import { ServiceCredentials } from '../../../src/canton/credentials.js';
 import { LedgerHttp } from '../../../src/canton/http.js';
 import { Ledger } from '../../../src/canton/ledger.js';
+import { DEMO_PARTIES } from '../../../src/demo/parties.js';
 import { loadConfig, type Config, type ServiceIdentity } from '../../../src/platform/config.js';
 import { createDatabase, type Db } from '../../../src/platform/database.js';
 
 const REQUEST_TIMEOUT_MS = 10_000;
 const DEX_REALM = 'Dex';
 const DIRECT_GRANT_CLIENT = 'backend-tests';
-const OPERATOR = 'operator';
-const OPERATOR_PASSWORD = 'operator';
 const TRADER_PASSWORD = 'test-password';
 
 export function env(name: string): string {
@@ -96,11 +95,12 @@ export class DevelopmentFixtures {
 
   /** A Dex access token through the direct-grant test client. */
   userToken(name: string): Promise<string> {
+    const demo = [DEMO_PARTIES.operator, DEMO_PARTIES.dvv].find((profile) => profile.name === name);
     return passwordToken(`${this.keycloakUrl}/realms/${DEX_REALM}/protocol/openid-connect/token`, {
       client_id: DIRECT_GRANT_CLIENT,
       grant_type: 'password',
       username: name,
-      password: name === OPERATOR ? OPERATOR_PASSWORD : TRADER_PASSWORD,
+      password: demo?.password ?? TRADER_PASSWORD,
     });
   }
 

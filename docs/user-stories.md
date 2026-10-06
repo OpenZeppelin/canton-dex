@@ -9,7 +9,8 @@ Roles define what a user can do in the app. These backend roles are assigned to 
   can swap assets and provide liquidity using its own wallet.
 - **`venue_operator`**: an authorized member of the venue's operating organization
   who can administer pools within assigned permissions.
-- **`DVV`**: the venue authority account that proposes or withdraws operator changes.
+- **`DVV`**: the venue authority account that accepts or rejects pool proposals
+  and proposes or withdraws operator changes.
 
 ### Canton Parties
 
@@ -98,7 +99,17 @@ Example:
     atomically through the matching factory, with `dvv` as sole signatory.
     PoolConfig names the operator, who observes it. `dvv` can also create directly through its factory.
 
-  Pool funding and settlement authorization are separate from creation.
+  Pools start empty. Acceptance also confirms a separate settlement grant for the operator.
+
+- **Review pool proposals.** Can inspect the proposer, token pair, pool type and
+  fixed settings, then accept with an initial price or reject.
+  **(Required role: `DVV`)**
+
+  - **Frontend:** Shows **New pool proposals**, configuration details and decision controls.
+  - **Client:** Lists proposals and submits acceptance or rejection through the governance API.
+  - **Backend:** Checks the caller's DVV party, submits the decision with service credentials,
+    and reconciles the result and operator settlement grant.
+  - **DAML:** Acceptance creates the pool contracts; rejection consumes the proposal.
 
 ### Pool Discovery
 

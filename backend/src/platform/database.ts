@@ -128,6 +128,12 @@ export interface PoolProposalsTable {
   updated_at: Generated<string>;
 }
 
+export interface PoolProposalDecisionsTable {
+  proposal_id: string;
+  action: 'accept' | 'reject';
+  initial_ratio: string | null;
+}
+
 export interface PoolPairClaimsTable {
   pair_key: string;
   proposal_id: string | null;
@@ -300,6 +306,7 @@ export interface Database {
   onboarding_steps: OnboardingStepsTable;
   venue_configuration: VenueConfigurationTable;
   pool_proposals: PoolProposalsTable;
+  pool_proposal_decisions: PoolProposalDecisionsTable;
   pool_pair_claims: PoolPairClaimsTable;
   pool_queues: PoolQueuesTable;
   pool_request_queues: PoolRequestQueuesTable;

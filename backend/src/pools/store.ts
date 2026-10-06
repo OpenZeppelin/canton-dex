@@ -1,25 +1,29 @@
 import { sql, type Kysely, type Selectable } from 'kysely';
 import { Value } from 'typebox/value';
 import { DEMO_PARTIES } from '../demo/parties.js';
+import { accountParty } from '../iam/accounts.js';
 import { isUniqueViolation, type Database, type PoolProposalsTable, type PoolsTable } from '../platform/database.js';
 import { Conflict, NotFound, PoolPaused } from '../platform/errors.js';
 import { stored } from '../platform/stored.js';
 import { isoInstant } from '../platform/time.js';
+import { sameNumeric } from '../platform/decimal.js';
 import {
   pairKey,
   type CreateProposal,
   type LedgerPool,
   type PendingProposal,
+  type PendingDecision,
+  type PoolDecision,
   type PoolDetail,
   type Proposal,
   type ProposalStatus,
   ProposalTerms,
   Terms,
 } from './model.js';
-import type { PoolProgress } from './ports.js';
+import type { PoolAuthorityProgress, PoolProgress } from './ports.js';
 
 type Executor = Kysely<Database>;
-type ProposalRow = Selectable<PoolProposalsTable> & { display_name: string };
+type ProposalRow = Selectable<PoolProposalsTable> & { display_name: string; decision_pending: boolean };
 
 /** A proposal whose command outcome or DVV decision is not yet recorded. */
 const UNDECIDED: readonly ProposalStatus[] = ['SUBMITTING', 'PENDING', 'UNRESOLVED'];
@@ -48,6 +52,7 @@ function toProposal(row: ProposalRow): Proposal {
     poolId: row.pool_id,
     updateId: row.update_id,
     error: row.error,
+    decisionPending: row.decision_pending,
   };
 }
 
@@ -72,7 +77,7 @@ function toDetail(row: Selectable<PoolsTable>): PoolDetail {
  * Pool proposals, the pool catalog and the pair claims that allow one pool or pending proposal
  * per instrument pair. Every transition is a compare-and-set on the proposal status.
  */
-export class PoolStore implements PoolProgress {
+export class PoolStore implements PoolProgress, PoolAuthorityProgress {
   constructor(private readonly db: Executor) {}
 
   async dvv(): Promise<string> {
@@ -84,12 +89,17 @@ export class PoolStore implements PoolProgress {
     return row.party_id;
   }
 
+  party(accountId: string): Promise<string | null> {
+    return accountParty(this.db, accountId);
+  }
+
   private proposalQuery(db: Executor) {
     return db
       .selectFrom('pool_proposals as p')
       .innerJoin('accounts as a', 'a.id', 'p.proposed_by')
+      .leftJoin('pool_proposal_decisions as d', 'd.proposal_id', 'p.id')
       .selectAll('p')
-      .select('a.display_name');
+      .select(['a.display_name', sql<boolean>`d.proposal_id IS NOT NULL`.as('decision_pending')]);
   }
 
   async get(id: string, db: Executor = this.db): Promise<Proposal> {
@@ -106,6 +116,105 @@ export class PoolStore implements PoolProgress {
   async pending(): Promise<PendingProposal[]> {
     const rows = await this.proposalQuery(this.db).where('p.status', 'in', UNDECIDED).orderBy('p.created_at').execute();
     return rows.map((row) => ({ proposal: toProposal(row), commandId: row.command_id, beginOffset: row.begin_offset }));
+  }
+
+  async decisions(): Promise<PendingDecision[]> {
+    const rows = await this.proposalQuery(this.db)
+      .where('d.proposal_id', 'is not', null)
+      .select(['d.action', 'd.initial_ratio'])
+      .orderBy('p.created_at')
+      .execute();
+    return rows.map((row) => ({
+      proposal: toProposal(row),
+      beginOffset: row.begin_offset,
+      decision:
+        row.action === 'accept'
+          ? { action: 'accept', initialRatio: required(row.initial_ratio, 'decision ratio') }
+          : { action: 'reject' },
+    }));
+  }
+
+  /** Competes atomically with withdrawal; accepted pools can repair their missing first grant. */
+  async claimDecision(id: string, decision: PoolDecision): Promise<PendingDecision | undefined> {
+    return this.db.transaction().execute(async (trx) => {
+      const proposal = await trx
+        .selectFrom('pool_proposals')
+        .selectAll()
+        .where('id', '=', id)
+        .forUpdate()
+        .executeTakeFirstOrThrow();
+      const existing = await trx
+        .selectFrom('pool_proposal_decisions')
+        .select('proposal_id')
+        .where('proposal_id', '=', id)
+        .executeTakeFirst();
+      if (existing || proposal.proposal_cid === null) return undefined;
+      if (proposal.status === 'CREATED' && decision.action === 'accept') {
+        if (proposal.pool_id === null) throw new Error('Accepted proposal has no pool');
+        const pool = await trx
+          .selectFrom('pools')
+          .selectAll()
+          .where('pool_id', '=', proposal.pool_id)
+          .executeTakeFirstOrThrow();
+        if (!sameNumeric(toDetail(pool).settings.initialRatio, decision.initialRatio)) {
+          throw new Conflict('The pool was accepted with another initial ratio');
+        }
+      } else if (proposal.status !== 'PENDING') return undefined;
+      await trx
+        .insertInto('pool_proposal_decisions')
+        .values({
+          proposal_id: id,
+          action: decision.action,
+          initial_ratio: decision.action === 'accept' ? decision.initialRatio : null,
+        })
+        .execute();
+      await trx
+        .updateTable('pool_proposals')
+        .set({
+          status: proposal.status === 'PENDING' ? 'SUBMITTING' : proposal.status,
+          error: 'Decision confirmation pending. Retrying.',
+          updated_at: sql`now()`,
+        })
+        .where('id', '=', id)
+        .execute();
+      return { proposal: await this.get(id, trx), decision, beginOffset: proposal.begin_offset };
+    });
+  }
+
+  completeDecision(id: string): Promise<void> {
+    return this.endDecision(id, null);
+  }
+
+  failedDecision(id: string): Promise<void> {
+    return this.endDecision(id, 'The decision could not be completed. Check the proposal before retrying.');
+  }
+
+  private async endDecision(id: string, error: string | null): Promise<void> {
+    await this.db.transaction().execute(async (trx) => {
+      await trx
+        .updateTable('pool_proposals')
+        .set({
+          status: sql`CASE WHEN status IN ('SUBMITTING','UNRESOLVED') THEN 'PENDING' ELSE status END`,
+          error,
+          updated_at: sql`now()`,
+        })
+        .where('id', '=', id)
+        .where(sql<boolean>`EXISTS (SELECT 1 FROM pool_proposal_decisions WHERE proposal_id=pool_proposals.id)`)
+        .execute();
+      await trx.deleteFrom('pool_proposal_decisions').where('proposal_id', '=', id).execute();
+    });
+  }
+
+  async decisionError(id: string): Promise<void> {
+    await this.db
+      .updateTable('pool_proposals')
+      .set({
+        error: sql`CASE WHEN status='CREATED' THEN 'Settlement authorization pending. Retrying.'
+          ELSE 'Decision confirmation pending. Retrying.' END`,
+      })
+      .where('id', '=', id)
+      .where(sql<boolean>`EXISTS (SELECT 1 FROM pool_proposal_decisions WHERE proposal_id=pool_proposals.id)`)
+      .execute();
   }
 
   /** Records the proposal and claims its pair in one transaction; the proposal id is its command id. */
@@ -223,7 +332,17 @@ export class PoolStore implements PoolProgress {
       }
       await trx
         .updateTable('pool_proposals')
-        .set({ status, pool_id: pool?.poolId ?? null, update_id: updateId, error: null, updated_at: sql`now()` })
+        .set({
+          status,
+          pool_id: pool?.poolId ?? null,
+          update_id: updateId,
+          error:
+            status === 'CREATED'
+              ? sql`CASE WHEN EXISTS (SELECT 1 FROM pool_proposal_decisions WHERE proposal_id=pool_proposals.id AND action='accept')
+                  THEN 'Settlement authorization pending. Retrying.' ELSE NULL END`
+              : null,
+          updated_at: sql`now()`,
+        })
         .where('id', '=', id)
         .execute();
       if (pool) {
@@ -240,6 +359,7 @@ export class PoolStore implements PoolProgress {
       .set({ status: 'SUBMITTING', command_id: commandId, error: null, updated_at: sql`now()` })
       .where('id', '=', id)
       .where('status', '=', 'PENDING')
+      .where(sql<boolean>`NOT EXISTS (SELECT 1 FROM pool_proposal_decisions WHERE proposal_id=pool_proposals.id)`)
       .executeTakeFirst();
     return result.numUpdatedRows === 1n;
   }

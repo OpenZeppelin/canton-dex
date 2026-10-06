@@ -118,10 +118,7 @@ function operatorIdentities(env: Environment): readonly ServiceIdentity[] {
   });
 }
 
-/** The database and ledger endpoints that the DVV decision command uses with its own identity. */
-export type DecisionConfig = Pick<Config, 'database' | 'ledgerApiUrl' | 'ledgerTokenUrl'>;
-
-export function loadDecisionConfig(env: Environment): DecisionConfig {
+export function loadConfig(env: Environment): Config {
   return {
     database: {
       host: required(env, 'DEX_DATABASE_HOST'),
@@ -132,12 +129,6 @@ export function loadDecisionConfig(env: Environment): DecisionConfig {
     },
     ledgerApiUrl: url(env, 'DEX_LEDGER_API_URL'),
     ledgerTokenUrl: url(env, 'DEX_CANTON_TOKEN_URL'),
-  };
-}
-
-export function loadConfig(env: Environment): Config {
-  return {
-    ...loadDecisionConfig(env),
     operator: identity(env, 'DEX_CANTON'),
     dvvClientSecret: env.DEX_DVV_CLIENT_SECRET ?? fixtureClientSecret(DEMO_PARTIES.dvv.name),
     operatorIdentities: operatorIdentities(env),

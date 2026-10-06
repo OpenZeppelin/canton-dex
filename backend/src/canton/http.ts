@@ -73,14 +73,15 @@ const REFUSED_HTTP_STATUSES = new Set([400, 401, 403]);
 const CONTRACT_NOT_FOUND = 'CONTRACT_NOT_FOUND';
 
 /**
- * Whether a submission with a fresh command id definitely has no effect. Certainty is independent
+ * Whether the participant refused a submission before it could have an effect. Certainty is independent
  * of retryability: a retryable answer can still state that the command has no effect. A duplicate
- * command is never a rejection, because the original may have committed; a missing input contract
+ * or in-flight command is never a rejection, because the original may have committed; a missing input contract
  * is. A call without any participant answer stays uncertain.
  */
 export function definitelyRejected(error: unknown): boolean {
   const answer = error instanceof LedgerUnavailable ? error.cause : error;
   if (!(answer instanceof LedgerRejected)) return false;
+  if (answer.code === 'SUBMISSION_ALREADY_IN_FLIGHT') return false;
   if (answer.grpcCode === undefined && REFUSED_HTTP_STATUSES.has(answer.status)) return true;
   if (answer.grpcCode !== undefined && REFUSED_GRPC_CODES.has(answer.grpcCode)) return true;
   if (answer.grpcCode === GRPC.ALREADY_EXISTS) return false;

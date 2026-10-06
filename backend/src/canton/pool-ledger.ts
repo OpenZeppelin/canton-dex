@@ -3,11 +3,20 @@ import {
   sameProposalTerms,
   type LedgerPool,
   type PendingProposal,
+  type PendingDecision,
+  type PoolDecision,
   type Proposal,
   type ProposalTerms,
 } from '../pools/model.js';
-import { PoolRejected, type PoolConfirmation, type PoolLedger } from '../pools/ports.js';
-import { Unavailable } from '../platform/errors.js';
+import {
+  PoolDecisionObsolete,
+  PoolRejected,
+  type PoolAuthorityLedger,
+  type PoolConfirmation,
+  type PoolLedger,
+} from '../pools/ports.js';
+import { Conflict, Unavailable } from '../platform/errors.js';
+import { sameNumeric } from '../platform/decimal.js';
 import type { Instrument, RegisteredInstrument } from '../tokens/model.js';
 import type { TokenSource } from '../tokens/registry-store.js';
 import {
@@ -65,7 +74,7 @@ export interface PoolRegistry {
   registerInstrument(admin: string, id: string, symbol: string, decimals: number): Promise<void>;
 }
 
-/** Submits a pool command with a fresh command id; only a definite answer becomes PoolRejected. */
+/** Submits a pool command; only a definite participant rejection becomes PoolRejected. */
 export async function submitPoolCommand(submission: () => Promise<Transaction>): Promise<Transaction> {
   try {
     return await submission();
@@ -190,6 +199,32 @@ export function acceptedPool(
   return result;
 }
 
+function confirmedDecision(tx: Transaction, proposal: Proposal, operator: string): PoolConfirmation | undefined {
+  const event = exercisedEvents(tx).find(
+    (event) =>
+      event.contractId === proposal.proposalCid &&
+      isExactly(event.templateId, PoolProposal) &&
+      event.consuming &&
+      DECISIONS.has(event.choice),
+  );
+  if (!event) return undefined;
+  const actor = event.choice === WITHDRAW ? operator : proposal.settings.dvv;
+  if (!sameList(event.actingParties, [actor])) throw new Error('Unexpected pool decision actor');
+  const proposalCid = event.contractId;
+  if (event.choice === ACCEPT) {
+    const created = acceptedPool(
+      tx,
+      proposal.proposalId,
+      proposal.settings,
+      proposal.factoryId,
+      proposal.name,
+      operator,
+    );
+    return { proposalCid, status: 'CREATED', updateId: tx.updateId, pool: created };
+  }
+  return { proposalCid, status: event.choice === REJECT ? 'REJECTED' : 'WITHDRAWN', updateId: tx.updateId, pool: null };
+}
+
 /** The disclosures of every issuer factory that a proposal's acceptance validates. */
 async function proposalDisclosures(terms: ProposalTerms, registry: CantonTokenRegistry): Promise<DisclosedContract[]> {
   const disclosures: DisclosedContract[] = [];
@@ -215,19 +250,22 @@ export async function ensureDelegation(
   if (!poolEvent) throw new Error('Approved pool is not active');
   const value = pool(poolEvent.createArgument);
   const config = (await venueConfigurations(ledger, dvv, offset)).find((config) => config.poolId === poolId);
-  if (value.dvv !== dvv || !config || config.value.venueOperator !== operator) {
-    throw new Error('Pool authority differs from its approval');
+  if (value.dvv !== dvv || !config) {
+    throw new Conflict('Pool authority differs from its approval');
   }
   const delegations = (await venueContracts(ledger, dvv, VenueDelegation, offset))
     .map((event) => venueDelegation(event.createArgument))
     .filter((delegation) => delegation.poolCid === poolId);
   if (
     delegations.length > 1 ||
-    delegations.some((delegation) => delegation.dvv !== dvv || delegation.venueOperator !== operator)
+    delegations.some((delegation) => delegation.dvv !== dvv || delegation.venueOperator !== config.value.venueOperator)
   ) {
-    throw new Error('Approved pool has conflicting settlement delegations');
+    throw new Conflict('Approved pool has conflicting settlement delegations');
   }
   if (delegations.length === 0) {
+    if (config.value.venueOperator !== operator) {
+      throw new Conflict('Pool settlement authority belongs to another venue operator');
+    }
     const authorityWasCreated = (await ledger.transactions(poolEvent.offset - 1n, dvv)).some(
       (tx) =>
         tx.offset <= offset &&
@@ -243,7 +281,7 @@ export async function ensureDelegation(
           return fields.dvv === dvv && fields.poolCid === poolId;
         }),
     );
-    if (authorityWasCreated) throw new Error('Pool settlement authority was revoked; propose an operator successor');
+    if (authorityWasCreated) throw new Conflict('Pool settlement authority was revoked; propose an operator successor');
     await ledger.submit(
       `pool-delegation-${proposalId}`,
       dvv,
@@ -253,85 +291,143 @@ export async function ensureDelegation(
   }
 }
 
-/** The DVV's answer to a pending proposal. */
-export type Decision = { readonly accept: true; readonly initialRatio: string } | { readonly accept: false };
+function proposalOperator(event: CreatedEvent, stored: Proposal, party: string): string {
+  if (!isExactly(event.templateId, PoolProposal)) throw new Error('Proposal package mismatch');
+  const value = poolProposal(event.createArgument);
+  if (
+    value.accepted ||
+    value.settings.poolId !== stored.proposalId ||
+    value.settings.dvv !== party ||
+    value.factoryCid !== stored.factoryId ||
+    !sameProposalTerms(proposalTermsOf(value.settings), stored.settings) ||
+    !sameList(event.signatories, [value.venueOperator]) ||
+    !event.observers.includes(party)
+  ) {
+    throw new Error('Stored and ledger proposal differ');
+  }
+  return value.venueOperator;
+}
 
 /**
  * The DVV's decision on a stored proposal, with the DVV's own ledger identity. An acceptance
  * that already happened is found in history and only repairs a missing delegation; it never
- * creates a second pool. Returns the decision's update id.
+ * creates a second pool.
  */
-export async function decideProposal(
+async function decideProposal(
   ledger: Ledger,
   registry: CantonTokenRegistry,
   stored: Proposal,
-  decision: Decision,
-): Promise<string> {
+  decision: PoolDecision,
+  beginOffset: bigint,
+): Promise<void> {
   const { proposalCid, factoryId, settings: expected, proposalId } = stored;
   const party = await ledger.primaryParty();
   if (expected.dvv !== party) throw new Error('Pool authority differs from the approver');
-  const active = (await ledger.activeContracts(party, PoolProposal)).find((event) => event.contractId === proposalCid);
+  const offset = await ledger.ledgerEnd();
+  const active = (await ledger.activeContracts(party, PoolProposal, offset)).find(
+    (event) => event.contractId === proposalCid,
+  );
   let tx: Transaction;
   if (active) {
-    if (!isExactly(active.templateId, PoolProposal)) throw new Error('Proposal package mismatch');
-    const proposal = poolProposal(active.createArgument);
-    if (
-      proposal.accepted ||
-      proposal.settings.poolId !== proposalId ||
-      proposal.settings.dvv !== party ||
-      proposal.factoryCid !== factoryId ||
-      !sameProposalTerms(proposalTermsOf(proposal.settings), expected)
-    ) {
-      throw new Error('Stored and ledger proposal differ');
+    const operator = proposalOperator(active, stored, party);
+    if (decision.action === 'accept') {
+      const factoryEvent = (await ledger.activeContracts(party, PoolFactory, offset)).find(
+        (event) => event.contractId === factoryId,
+      );
+      if (!factoryEvent) throw new PoolDecisionObsolete();
+      if (!isExactly(factoryEvent.templateId, PoolFactory)) throw new Error('Pool factory template differs');
+      const factory = poolFactory(factoryEvent.createArgument);
+      if (factory.dvv !== party || factory.venueOperator !== operator)
+        throw new Error('Pool factory differs from its proposal');
     }
     if (
-      decision.accept &&
-      (await venueConfigurations(ledger, party, await ledger.ledgerEnd())).some(
-        (config) => config.value.venueOperator !== proposal.venueOperator,
-      )
+      decision.action === 'accept' &&
+      (await venueConfigurations(ledger, party, offset)).some((config) => config.value.venueOperator !== operator)
     ) {
-      throw new Error('The pool proposal belongs to a previous venue operator');
+      throw new Conflict('The pool proposal belongs to a previous venue operator');
     }
-    tx = decision.accept
-      ? await ledger.submit(
-          `pool-accept-${proposalId}`,
-          party,
-          [],
-          [exercise(PoolProposal, active.contractId, ACCEPT, { initialRatio: decision.initialRatio })],
-          await proposalDisclosures(expected, registry),
-        )
-      : await ledger.submit(
-          `pool-reject-${proposalId}`,
-          party,
-          [],
-          [exercise(PoolProposal, active.contractId, REJECT, {})],
-        );
+    const disclosures = decision.action === 'accept' ? await proposalDisclosures(expected, registry) : [];
+    tx =
+      decision.action === 'accept'
+        ? await submitPoolCommand(() =>
+            ledger.submit(
+              `pool-accept-${proposalId}`,
+              party,
+              [],
+              [exercise(PoolProposal, active.contractId, ACCEPT, { initialRatio: decision.initialRatio })],
+              disclosures,
+            ),
+          )
+        : await submitPoolCommand(() =>
+            ledger.submit(
+              `pool-reject-${proposalId}`,
+              party,
+              [],
+              [exercise(PoolProposal, active.contractId, REJECT, {})],
+            ),
+          );
   } else {
-    if (!decision.accept) throw new Error('Proposal is no longer active; wait for reconciliation');
-    const accepted = (await ledger.transactions(0n, party)).find((candidate) =>
+    const decided = (await ledger.transactions(beginOffset, party)).find((candidate) =>
       exercisedEvents(candidate).some(
         (event) =>
           event.contractId === proposalCid &&
           isExactly(event.templateId, PoolProposal) &&
-          event.choice === ACCEPT &&
+          DECISIONS.has(event.choice) &&
           event.consuming &&
           sameList(event.actingParties, [party]),
       ),
     );
-    if (!accepted) throw new Error('Proposal acceptance is not confirmed');
-    tx = accepted;
+    if (!decided) throw new Error('Proposal decision is not confirmed');
+    if (
+      !exercisedEvents(decided).some(
+        (event) =>
+          event.contractId === proposalCid && event.choice === (decision.action === 'accept' ? ACCEPT : REJECT),
+      )
+    ) {
+      throw new Conflict('The proposal was already decided by another action');
+    }
+    tx = decided;
   }
-  if (decision.accept) {
-    const factoryEvent = (await ledger.activeContracts(party, PoolFactory)).find(
-      (event) => event.contractId === factoryId && isExactly(event.templateId, PoolFactory),
-    );
-    if (!factoryEvent) throw new Error('Pool factory is unavailable');
-    const factory = poolFactory(factoryEvent.createArgument);
-    if (factory.dvv !== party) throw new Error('Pool factory authority differs');
-    const created = acceptedPool(tx, proposalId, expected, factoryId, 'Pool', factory.venueOperator);
-    await ensureDelegation(ledger, created.poolId, party, factory.venueOperator, proposalId);
+  if (decision.action === 'accept') {
+    const operator = poolProposal(exact(createdEvents(tx), PoolProposal).createArgument).venueOperator;
+    const created = acceptedPool(tx, proposalId, expected, factoryId, stored.name, operator);
+    if (!sameNumeric(created.settings.initialRatio, decision.initialRatio))
+      throw new Conflict('The pool was accepted with another initial ratio');
+    await ensureDelegation(ledger, created.poolId, party, operator, proposalId);
   }
-  return tx.updateId;
+}
+
+/** The configured DVV submits decisions and verifies their outcomes independently of operator handover. */
+export class CantonPoolAuthority implements PoolAuthorityLedger {
+  constructor(
+    private readonly ledger: Ledger,
+    private readonly registry: PoolRegistry,
+    private readonly tokenRegistry: CantonTokenRegistry,
+  ) {}
+
+  async decide({ proposal, decision, beginOffset }: PendingDecision): Promise<void> {
+    await decideProposal(this.ledger, this.tokenRegistry, proposal, decision, beginOffset);
+  }
+
+  async recover({ proposal, beginOffset }: PendingDecision): Promise<PoolConfirmation | undefined> {
+    const party = await this.ledger.primaryParty();
+    if (proposal.settings.dvv !== party) throw new Error('Pool authority differs from the approver');
+    const history = await this.ledger.transactions(beginOffset, party);
+    const proposed = history.flatMap(createdEvents).find((event) => event.contractId === proposal.proposalCid);
+    if (!proposed) throw new Error('Proposal creation is not confirmed');
+    const operator = proposalOperator(proposed, proposal, party);
+    for (const tx of history) {
+      const result = confirmedDecision(tx, proposal, operator);
+      if (result) {
+        if (result.pool) {
+          const lp = result.pool.settings.lpTokenInstrumentId;
+          await this.registry.registerInstrument(lp.admin, lp.id, `LP ${result.pool.name}`, LP_DECIMALS);
+        }
+        return result;
+      }
+    }
+    return undefined;
+  }
 }
 
 /** The operator's pool factory, proposals and pools, with runtime LP instrument registration. */
@@ -516,35 +612,8 @@ export class CantonPoolLedger implements PoolLedger {
   }
 
   private async confirmation(tx: Transaction, proposal: Proposal): Promise<PoolConfirmation | undefined> {
-    const event = exercisedEvents(tx).find(
-      (event) =>
-        event.contractId === proposal.proposalCid &&
-        isExactly(event.templateId, PoolProposal) &&
-        event.consuming &&
-        DECISIONS.has(event.choice),
-    );
-    if (!event) return undefined;
-    const operator = await this.operator();
-    const actor = event.choice === WITHDRAW ? operator : proposal.settings.dvv;
-    if (!sameList(event.actingParties, [actor])) throw new Error('Unexpected pool decision actor');
-    const proposalCid = event.contractId;
-    switch (event.choice) {
-      case ACCEPT: {
-        const created = acceptedPool(
-          tx,
-          proposal.proposalId,
-          proposal.settings,
-          proposal.factoryId,
-          proposal.name,
-          operator,
-        );
-        await this.registerLpInstrument(created);
-        return { proposalCid, status: 'CREATED', updateId: tx.updateId, pool: created };
-      }
-      case REJECT:
-        return { proposalCid, status: 'REJECTED', updateId: tx.updateId, pool: null };
-      default:
-        return { proposalCid, status: 'WITHDRAWN', updateId: tx.updateId, pool: null };
-    }
+    const result = confirmedDecision(tx, proposal, await this.operator());
+    if (result?.pool) await this.registerLpInstrument(result.pool);
+    return result;
   }
 }

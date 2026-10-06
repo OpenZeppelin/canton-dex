@@ -73,6 +73,29 @@ describe.runIf(scenario('schema'))('database schema', () => {
         await sql`INSERT INTO pool_proposals(id,name,settings,factory_id,proposed_by,status,command_id,begin_offset)
           VALUES(${proposal},'Proposal','{}','factory',${david.id},'FAILED',${randomUUID()},0)`.execute(db);
         await rejects(sql`UPDATE pool_proposals SET status='INVALID' WHERE id=${proposal}`.execute(db));
+        await rejects(
+          sql`INSERT INTO pool_proposal_decisions(proposal_id,action) VALUES(${randomUUID()},'reject')`.execute(db),
+        );
+        await rejects(
+          sql`INSERT INTO pool_proposal_decisions(proposal_id,action) VALUES(${proposal},NULL)`.execute(db),
+        );
+        await rejects(
+          sql`INSERT INTO pool_proposal_decisions(proposal_id,action) VALUES(${proposal},'INVALID')`.execute(db),
+        );
+        await rejects(
+          sql`INSERT INTO pool_proposal_decisions(proposal_id,action) VALUES(${proposal},'accept')`.execute(db),
+        );
+        await rejects(
+          sql`INSERT INTO pool_proposal_decisions(proposal_id,action,initial_ratio)
+            VALUES(${proposal},'reject','2')`.execute(db),
+        );
+        await sql`INSERT INTO pool_proposal_decisions(proposal_id,action) VALUES(${proposal},'reject')`.execute(db);
+        await rejects(
+          sql`INSERT INTO pool_proposal_decisions(proposal_id,action,initial_ratio)
+            VALUES(${proposal},'accept','2')`.execute(db),
+        );
+        await sql`UPDATE pool_proposal_decisions SET action='accept',initial_ratio='2.0000000001'
+          WHERE proposal_id=${proposal}`.execute(db);
         await sql`INSERT INTO pool_pair_claims(pair_key,pool_id) VALUES('A/B','pool-a')`.execute(db);
         await rejects(sql`INSERT INTO pool_pair_claims(pair_key,pool_id) VALUES('A/B','pool-b')`.execute(db));
         await rejects(sql`INSERT INTO pool_pair_claims(pair_key) VALUES('C/D')`.execute(db));
@@ -110,6 +133,13 @@ describe.runIf(scenario('schema'))('database schema', () => {
         expect(
           await single(db, sql<{ pool_id: string }>`SELECT pool_id FROM pool_pair_claims WHERE pair_key='A/B'`),
         ).toEqual({ pool_id: 'pool-a' });
+        expect(
+          await single(
+            db,
+            sql<{ action: string; initial_ratio: string }>`SELECT action,initial_ratio FROM pool_proposal_decisions
+              WHERE proposal_id=${proposal}`,
+          ),
+        ).toEqual({ action: 'accept', initial_ratio: '2.0000000001' });
       } finally {
         await sql.raw('SET search_path TO public').execute(db);
         await sql.raw(`DROP SCHEMA ${schema} CASCADE`).execute(db);

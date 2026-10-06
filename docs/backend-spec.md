@@ -26,9 +26,12 @@ The `venue_operator` role does not grant authority to act as `dvv`.
 | `GET /v1/admin/pool-proposals` | `venue_operator` | List proposals by pending, created, rejected, or withdrawn status. | - |
 | `GET /v1/admin/pool-proposals/{proposalId}` | `venue_operator` | Return fixed settings, required `dvv` authority, proposal status, and confirmed pool ID after acceptance. | - |
 | `POST /v1/admin/pool-proposals/{proposalId}/withdraw` | `venue_operator` | Withdraw a pending proposal and track its confirmed status. | Consume the proposal without creating a pool. |
+| `GET /v1/governance/pool-proposals` | `DVV` | Require the caller's party to match the configured DVV; list proposals with their proposer, pair, fixed settings and status. | - |
+| `POST /v1/governance/pool-proposals/{proposalId}/decide` | `DVV` | Check the bound party; accept with an exact positive `initialRatio`, or reject. Track confirmed outcomes and recover uncertain submissions. | Exercise the proposal's accept or reject choice as DVV; acceptance also grants the operator settlement authority. |
 
-`dvv` accepts or rejects through `scripts/decide-pool.sh`, using its own ledger
-identity. The backend reconciles that decision. Acceptance creates Pool,
+The DVV account accepts or rejects from **New pool proposals** in the webapp.
+The backend submits with the configured DVV service identity and reconciles the decision.
+Acceptance creates Pool,
 PoolConfig and PoolState atomically through the matching factory; `dvv` is their
 sole signatory, and only PoolConfig names the operator as observer.
 

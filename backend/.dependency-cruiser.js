@@ -4,8 +4,6 @@
  */
 const SQL_MODULES = '^src/(iam|onboarding|pools|swaps|liquidity|settlements|operations|tokens|bootstrap|governance)/';
 const COMPOSITION_ROOT = '^src/main\\.ts$';
-/** The DVV decision command composes its own stores and ledger identity. */
-const CLI = '^src/cli/';
 
 export default {
   forbidden: [
@@ -41,7 +39,7 @@ export default {
       name: 'token-registry-store-owners',
       comment: 'Other modules read registered instruments through the instrument catalog.',
       severity: 'error',
-      from: { path: '^src/', pathNot: ['^src/(tokens|canton|bootstrap)/', COMPOSITION_ROOT, CLI] },
+      from: { path: '^src/', pathNot: ['^src/(tokens|canton|bootstrap)/', COMPOSITION_ROOT] },
       to: { path: '^src/tokens/registry-store\\.ts$' },
     },
   ],

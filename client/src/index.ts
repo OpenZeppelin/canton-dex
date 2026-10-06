@@ -30,6 +30,7 @@ export type {
   PoolDetail,
   PoolPause,
   PoolProposal,
+  PoolProposalDecision,
   PoolProposalStatus,
   PoolProposalTerms,
   PoolSummary,

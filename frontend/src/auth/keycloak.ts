@@ -4,7 +4,7 @@
  *
  * @remarks
  * Bootstrap configures this issuer on the participant. Trader operations and operator access
- * reviews relay login tokens. Daml commands acting as the operator party and the DVV CLI use
+ * reviews relay login tokens. Daml commands acting as the operator and DVV parties use
  * service credentials.
  *
  * @packageDocumentation

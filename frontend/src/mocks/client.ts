@@ -162,6 +162,8 @@ export function createFixtureBackend(options: FixtureBackendOptions = {}): DexBa
 
         // The demo has one operator and no venue authority, so it hands nothing over.
         governance: {
+          listPoolProposals: absent('the venue pool proposals'),
+          decidePoolProposal: absent('the venue pool decisions'),
           status: absent(VENUE_GOVERNANCE),
           propose: absent(VENUE_GOVERNANCE),
           decide: absent(VENUE_GOVERNANCE),

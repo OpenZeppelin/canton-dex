@@ -246,6 +246,7 @@ describe('real sign-in', () => {
       stubClient({
         me: () => Promise.resolve({ ...DAVID, displayName: 'Venue authority', role: 'DVV', partyId: 'dvv::1220' }),
         governance: {
+          listPoolProposals: () => Promise.resolve([]),
           status: () =>
             Promise.resolve({
               activeOperator: operatorA,
@@ -268,7 +269,7 @@ describe('real sign-in', () => {
         },
       }),
     );
-    await waitFor(() => expect(buttonsOf('Governance')).toEqual(['Operator succession', 'Active successions']));
+    await waitFor(() => expect(buttonsOf('Governance')).toEqual(['New pool proposals', 'Operator succession', 'Active successions']));
     expect(screen.queryByRole('navigation', { name: 'Sections' })).not.toBeInTheDocument();
 
     // A rejected pool leaves the others as they are, and a waiting pool keeps its previous result.

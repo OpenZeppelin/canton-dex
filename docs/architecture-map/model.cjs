@@ -43,7 +43,7 @@ const ATLAS = (() => {
     [N.dbClient]: {path:"backend/src/platform/database.ts"},
     [N.externalWallet]: {path:"frontend/src/wallet/types.ts"},
     [N.keycloak]: {path:"frontend/src/auth/keycloak.ts"},
-    [N.dvv]: {path:"backend/src/cli/decide-pool.ts",symbol:"DVV"},
+    [N.dvv]: {path:"backend/src/pools/authority.ts",symbol:"PoolAuthorityWorkflow"},
   };
   function documentedNode(id,title,chips,extra={}) { node(id,title,'',chips,`${documentationSources[id].path}:1`,extra); }
   documentedNode(N.session,"Session & navigation",["Sign-in", "Profile", "Role navigation"]);
@@ -63,7 +63,7 @@ const ATLAS = (() => {
   documentedNode(N.operations,"Operations",["operations/"]);
   documentedNode(N.platform,"Platform",["platform/"]);
   documentedNode(N.onboarding,"Onboarding",["Review", "Register party", "Grant access"],{"worker": true});
-  documentedNode(N.pools,"Pools",["Proposals", "Withdrawals", "Discovery"],{"worker": true});
+  documentedNode(N.pools,"Pools",["Proposals", "DVV decisions", "Discovery"],{"worker": true});
   documentedNode(N.swaps,"Swaps",["Quote", "Prepare", "Submit", "Recover"],{"worker": true});
   documentedNode(N.liquidity,"Liquidity",["Deposit", "Withdrawal", "Positions", "Recover"],{"worker": true});
   documentedNode(N.settlements,"Settlements",["Preview", "Dispatch", "Confirm / recover"],{"worker": true});
@@ -113,7 +113,7 @@ const ATLAS = (() => {
   documentedNode(N.dvv,"DVV",["Pool-authority party"]);
   node(N.tokenStandard,'Token Standard','Holdings, allocations and token settlement interfaces.',['Holdings','Allocation factory','Allocations','Settlement factory'],'contracts/daml/Lib/Tokens.daml:131',{external:true,note:'Ledger interfaces implemented by issuers. They are not local DEX templates or an HTTP token service.'});
   const layers={
-    frontend:{name:'Frontend',number:'01',tag:'React application',purpose:'People request actions and understand their outcomes.',short:'Trader and operator workspaces · React + TypeScript',nodes:[N.session,N.trader,N.operator,N.wallet,N.data],context:[N.keycloak,N.externalWallet],boundary:'Browser application',note:'Wallet keys stay outside the application. The UI asks for a signature and sends it through the client.'},
+    frontend:{name:'Frontend',number:'01',tag:'React application',purpose:'People request actions and understand their outcomes.',short:'Trader, operator and DVV workspaces · React + TypeScript',nodes:[N.session,N.trader,N.operator,N.wallet,N.data],context:[N.keycloak,N.externalWallet],boundary:'Browser application',note:'Wallet keys stay outside the application. The UI asks for a signature and sends it through the client.'},
     client:{name:'Client',number:'02',tag:'TypeScript library',purpose:'A small, typed vocabulary for calling the backend.',short:'Typed HTTP APIs for the backend · TypeScript',nodes:[N.reads,N.onboardingApi,N.traderApi,N.operatorApi,N.http],context:[],boundary:'Imported into the browser — no separate service',note:'The client sends requests. It does not sign, price, settle or own background polling.'},
     backend:{name:'Backend',number:'03',tag:'Node / TypeScript / Fastify',purpose:'Durable business workflows, explicit settlement and ledger integration.',short:'HTTP API, workflows and persistence · TypeScript + Fastify + PostgreSQL',nodes:[N.api,N.application,N.iam,N.activity,N.onboarding,N.pools,N.swaps,N.liquidity,N.settlements,N.cancellations,N.settlementQueues,N.settlementDecision,N.settlementAutomation,N.tokens,N.adapters,N.stores,N.dbClient,N.operations,N.platform],context:[N.database],boundary:'Backend process, with a separate Canton network boundary',note:'Automatic settlement, recovery and rejection cancellation run as independent loops in the API process. Recovery and cancellation continue when automatic dispatch is disabled. Settlement boxes show logical responsibilities; request queues and cancellation intents are backed by PostgreSQL. Canton client library is the internal canton/ integration package. Development setup tooling is omitted.'},
     contracts:{name:'Contracts',number:'04',tag:'Daml rules & state',purpose:'Who may act, what can change, and which effects commit together.',short:'Access, pools and settlement rules · Daml on Canton',nodes:[N.kyc,N.access,N.factory,N.proposal,N.delegation,N.pool,N.config,N.state,N.swapReceipt,N.liquidityReceipt],context:[N.tokenStandard],boundary:'DEX templates — executed by the Canton participant',note:'DVV = pool authority. Operator = venueOperator. Trader = trader. Signatory, observer and controller are different roles.'},

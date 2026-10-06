@@ -62,6 +62,7 @@ function proposal(overrides: Partial<PoolProposalRecord> = {}): PoolProposalReco
     name: 'USDC / EURC',
     settings: PROPOSAL_TERMS,
     status: 'PENDING',
+    decisionPending: false,
     createdAt: '2026-09-18T10:00:00Z',
     updatedAt: '2026-09-18T10:00:05Z',
     proposedBy: 'venue-operator::1220beef',
@@ -129,6 +130,135 @@ async function row(name = 'USDC / EURC'): Promise<HTMLElement> {
   }
   return inRow;
 }
+
+function renderAuthority(governance: Partial<DexClient['governance']>) {
+  const dvv: Profile = { accountId: 'acc-dvv', displayName: 'Pool Authority', role: 'DVV', partyId: PROPOSAL_TERMS.dvv };
+  const client = testClient({ governance: { status: operatedBy(OPERATOR.partyId!), ...governance } });
+  render(<DexProvider client={client} session={{ mode: 'keycloak', current: dvv, loading: false }}><App /></DexProvider>);
+  return userEvent.setup();
+}
+
+describe('DVV pool decisions', () => {
+  it('opens the authority queue with proposer, type and pair configuration and accepts an exact initial price', async () => {
+    let queue = [proposal({ name: 'Euro liquidity', proposedBy: 'Venue Operations' })];
+    const decidePoolProposal = vi.fn(async () => {
+      const created = proposal({ name: 'Euro liquidity', status: 'CREATED', poolId: POOL.poolId });
+      queue = [created];
+      return created;
+    });
+    const user = renderAuthority({ listPoolProposals: () => Promise.resolve(queue), decidePoolProposal });
+    expect(await screen.findByRole('heading', { name: 'New pool proposals', level: 1 })).toBeInTheDocument();
+    const card = await screen.findByRole('article', { name: 'Pool proposal Euro liquidity' });
+    expect(within(card).getByText('Venue Operations')).toBeInTheDocument();
+    expect(within(card).getByText('Constant product')).toBeInTheDocument();
+    expect(within(card).getByText('USDC / EURC')).toBeInTheDocument();
+    expect(within(card).getByText('30 bps')).toBeInTheDocument();
+    expect(within(card).getByText('EURC per USDC')).toBeInTheDocument();
+    await user.click(within(card).getByRole('button', { name: 'Details' }));
+    expect(within(card).getByText('issuer-usdc::1220usdc')).toBeInTheDocument();
+    expect(within(card).getByText('issuer-eurc::1220eurc')).toBeInTheDocument();
+    const price = '1234567890123456789012345678.1234567890';
+    await user.type(within(card).getByRole('textbox', { name: 'Initial price' }), price);
+    await user.click(within(card).getByRole('button', { name: 'Accept' }));
+    expect(decidePoolProposal).toHaveBeenCalledWith('prop-0001', { action: 'accept', initialRatio: price });
+    expect(await screen.findByText('Euro liquidity created')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'All' }));
+    expect(await screen.findByText('Created')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Accept' })).not.toBeInTheDocument();
+  });
+
+  it('refuses invalid prices, but can reject without a price and prevents competing clicks', async () => {
+    let finish!: (value: PoolProposalRecord) => void;
+    const decidePoolProposal = vi.fn(() => new Promise<PoolProposalRecord>((resolve) => { finish = resolve; }));
+    const user = renderAuthority({ listPoolProposals: () => Promise.resolve([proposal()]), decidePoolProposal });
+    const price = await screen.findByRole('textbox', { name: 'Initial price' });
+    const accept = screen.getByRole('button', { name: 'Accept' });
+    for (const invalid of ['0', '-1', '1e3', '0.00000000001', '01', '10000000000000000000000000000']) {
+      await user.clear(price);
+      await user.type(price, invalid);
+      expect(accept).toBeDisabled();
+      expect(price).toHaveAttribute('aria-invalid', 'true');
+    }
+    await user.clear(price);
+    await user.type(price, '0.0000000001');
+    expect(accept).toBeEnabled();
+    await user.dblClick(screen.getByRole('button', { name: 'Reject' }));
+    expect(decidePoolProposal).toHaveBeenCalledTimes(1);
+    expect(decidePoolProposal).toHaveBeenCalledWith('prop-0001', { action: 'reject' });
+    expect(accept).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Reject' })).toBeDisabled();
+    await act(async () => finish(proposal({ status: 'REJECTED' })));
+  });
+
+  it('keeps a partially accepted pool open and announces success only after settlement permission recovers', async () => {
+    let queue = [proposal()];
+    const recovering = proposal({ status: 'CREATED', poolId: POOL.poolId, error: 'Settlement permission pending', decisionPending: true });
+    const user = renderAuthority({
+      listPoolProposals: () => Promise.resolve(queue),
+      decidePoolProposal: async () => { queue = [recovering]; return recovering; },
+    });
+    await user.type(await screen.findByRole('textbox', { name: 'Initial price' }), '0.92');
+    await user.click(screen.getByRole('button', { name: 'Accept' }));
+    expect(await screen.findByText('Finishing acceptance')).toBeInTheDocument();
+    expect(screen.getByText('Settlement permission pending')).toBeInTheDocument();
+    expect(screen.queryByText('USDC / EURC created')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Accept' })).not.toBeInTheDocument();
+    queue = [{ ...recovering, error: null, decisionPending: false }];
+    expect(await screen.findByText('USDC / EURC created', {}, { timeout: 5_000 })).toBeInTheDocument();
+    expect(await screen.findByText('No new pool proposals')).toBeInTheDocument();
+  });
+
+  it('announces a terminal acceptance failure even after the pool leaves the open queue', async () => {
+    const recovering = proposal({ status: 'CREATED', poolId: POOL.poolId, decisionPending: true });
+    let queue = [recovering];
+    const user = renderAuthority({ listPoolProposals: () => Promise.resolve(queue) });
+    expect(await screen.findByText('Finishing acceptance')).toBeInTheDocument();
+
+    queue = [{ ...recovering, decisionPending: false, error: 'Operator identity changed' }];
+
+    const title = 'USDC / EURC acceptance needs attention';
+    expect(await screen.findByText(title, {}, { timeout: 5_000 })).toBeInTheDocument();
+    const updates = within(screen.getByRole('status', { name: 'Updates' }));
+    expect(updates.getByText('Operator identity changed')).toBeInTheDocument();
+    expect(screen.getByText('No new pool proposals')).toBeInTheDocument();
+    expect(screen.queryByText('USDC / EURC created')).not.toBeInTheDocument();
+    expect(screen.queryByText('Finishing acceptance')).not.toBeInTheDocument();
+    // The same completed decision is not announced again by later polls.
+    expect(poolNoticesBetween(queue, queue)).toEqual([]);
+    await user.click(updates.getByRole('button', { name: `Dismiss: ${title}` }));
+    expect(screen.queryByText(title)).not.toBeInTheDocument();
+  });
+
+  it('shows a refused decision without hiding the proposal and allows another decision', async () => {
+    const decidePoolProposal = vi.fn()
+      .mockRejectedValueOnce(new Error('Proposal decision refused'))
+      .mockResolvedValue(proposal({ status: 'REJECTED' }));
+    const user = renderAuthority({ listPoolProposals: () => Promise.resolve([proposal()]), decidePoolProposal });
+    await user.click(await screen.findByRole('button', { name: 'Reject' }));
+    expect(await screen.findByText('Proposal decision refused')).toBeInTheDocument();
+    await user.type(screen.getByRole('textbox', { name: 'Initial price' }), '0.92');
+    await user.click(screen.getByRole('button', { name: 'Accept' }));
+    expect(decidePoolProposal).toHaveBeenLastCalledWith('prop-0001', { action: 'accept', initialRatio: '0.92' });
+  });
+
+  it('locks a saved decision while confirming and keeps terminal acceptance errors out of the working queue', async () => {
+    const user = renderAuthority({
+      listPoolProposals: () => Promise.resolve([
+        proposal({ decisionPending: true }),
+        proposal({ proposalId: 'prop-0002', name: 'Needs repair', status: 'CREATED', error: 'Operator identity changed' }),
+      ]),
+    });
+    expect(await screen.findByText('Confirming decision')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Accept' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Needs repair')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'All' }));
+    expect(await screen.findByText('Acceptance needs attention')).toBeInTheDocument();
+    expect(screen.getByText('Operator identity changed')).toBeInTheDocument();
+    expect(screen.queryByText('Finishing acceptance')).not.toBeInTheDocument();
+    expect(screen.queryByText('Needs repair created')).not.toBeInTheDocument();
+  });
+});
 
 describe('the venue pools console', () => {
   it('is where a successor lands once the venue acts as it, after accepting every pool', async () => {
@@ -227,7 +357,7 @@ describe('the venue pools console', () => {
     expect(await screen.findByText('In progress')).toBeInTheDocument();
     expect(await screen.findByText('Awaiting dvv')).toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: 'USDC / EURC' })).toBeInTheDocument();
-    // No control here acts for the dvv: a script accepts the proposal.
+    // Pool decisions belong to the DVV's own workspace.
     expect(screen.queryByRole('button', { name: /Accept|Approve/ })).not.toBeInTheDocument();
 
     // Access from the previous operator does not carry over, so each trader is approved again.

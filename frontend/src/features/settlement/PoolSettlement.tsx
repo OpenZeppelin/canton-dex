@@ -3,8 +3,8 @@
  *
  * @remarks
  * OperatorSettlement selects the pool. The operator workspace also includes
- * OperatorOnboardingDetail for access reviews and OperatorPools for pool proposals.
- * App.tsx composes these screens. Real DVV decisions use the separate CLI.
+ * OperatorOnboardingDetail for access reviews and VenuePools for pool proposals.
+ * App.tsx composes these screens. DVV reviews pool proposals in its own workspace.
  *
  * @packageDocumentation
  */

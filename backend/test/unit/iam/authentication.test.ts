@@ -46,6 +46,7 @@ describe('account authentication', () => {
     });
     app.get('/v1/admin/onboardings', (_request, reply) => reply.send({}));
     app.get('/v1/governance', (_request, reply) => reply.send({}));
+    app.get('/v1/governance/pool-proposals', (_request, reply) => reply.send([]));
 
     const authorization = `Bearer ${token}`;
     expect((await app.inject({ method: 'GET', url: '/v1/me', headers: { authorization } })).statusCode).toBe(200);
@@ -62,6 +63,10 @@ describe('account authentication', () => {
     );
     authenticatedAccount = { ...account, role: 'OPERATOR' };
     expect(
+      (await app.inject({ method: 'GET', url: '/v1/governance/pool-proposals', headers: { authorization } }))
+        .statusCode,
+    ).toBe(403);
+    expect(
       (await app.inject({ method: 'GET', url: '/v1/admin/onboardings', headers: { authorization } })).statusCode,
     ).toBe(200);
     currentOperator = false;
@@ -72,6 +77,10 @@ describe('account authentication', () => {
       200,
     );
     authenticatedAccount = { ...account, role: 'DVV' };
+    expect(
+      (await app.inject({ method: 'GET', url: '/v1/governance/pool-proposals', headers: { authorization } }))
+        .statusCode,
+    ).toBe(200);
     expect((await app.inject({ method: 'GET', url: '/v1/governance', headers: { authorization } })).statusCode).toBe(
       200,
     );
