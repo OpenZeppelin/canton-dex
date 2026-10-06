@@ -497,13 +497,13 @@
         "Recovery",
         "Cancellation"
       ],
-      "source": "backend/src/main.ts:235",
+      "source": "backend/src/main.ts:231",
       "worker": true,
       "purpose": "Each pass keeps its initial operator context; recovery and cancellation also run while paused.",
       "documentation": {
         "format": "TSDoc",
         "path": "backend/src/main.ts",
-        "line": 235
+        "line": 231
       }
     },
     "backend.tokens": {
@@ -826,13 +826,13 @@
       "chips": [
         "Pool-authority party"
       ],
-      "source": "backend/src/cli/decide-pool.ts:30",
+      "source": "backend/src/cli/decide-pool.ts:31",
       "purpose": "The DVV is the pool-authority party on Canton.",
       "note": "Approves or rejects pool proposals and grants the operator per-pool settlement authority. In LocalNet this alias resolves to a party hosted by the participant. The development CLI acts as that party; the CLI's PostgreSQL access is tooling, not a connection owned by a party.",
       "documentation": {
         "format": "TSDoc",
         "path": "backend/src/cli/decide-pool.ts",
-        "line": 30
+        "line": 31
       }
     },
     "external.token-standard": {

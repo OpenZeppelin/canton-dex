@@ -5,7 +5,7 @@ import { useAction, useAsync, type AsyncResult } from '../../app/useAsync';
 import type { GovernanceStatus, Profile } from '../../lib/api/types';
 import { StatusBadge } from '../../ui/Badge';
 import { Card, CardHeader, DataList } from '../../ui/Card';
-import { SelectControl } from '../../ui/Field';
+import { SelectControl, TextControl } from '../../ui/Field';
 import { Mono } from '../../ui/Mono';
 import { PageHeader } from '../../ui/PageHeader';
 import { AsyncSection } from '../../ui/States';
@@ -147,7 +147,7 @@ function Venue({
                 </Button>
               </div>
             ) : activating ? null : (
-              <Proposal venue={venue} pending={pending} act={act} />
+              <Proposal pending={pending} act={act} />
             )
           ) : null}
           {offeredToMe ? (
@@ -179,33 +179,24 @@ function Venue({
 }
 
 function Proposal({
-  venue,
   pending,
   act,
 }: {
-  venue: GovernanceStatus;
   pending: boolean;
   act: (work: () => Promise<void>) => Promise<boolean>;
 }) {
   const client = useDexClient();
   const [chosen, setChosen] = useState('');
-  const options = venue.candidates
-    .filter((candidate) => candidate.partyId !== venue.activeOperator)
-    .map((candidate) => ({ value: candidate.partyId, label: candidate.displayName }));
-  const successor = options.some((option) => option.value === chosen) ? chosen : '';
+  const successor = chosen.trim();
 
-  if (options.length === 0) {
-    return <p className="text-muted-foreground text-sm">No other operator is available.</p>;
-  }
   return (
     <div className="flex flex-wrap items-end gap-2.5">
       <div className="min-w-60 flex-1">
-        <SelectControl
-          label="Successor"
-          placeholder="Choose an operator"
-          options={options}
-          value={successor}
-          onValueChange={setChosen}
+        <TextControl
+          label="Successor party"
+          placeholder="Party ID"
+          value={chosen}
+          onChange={(event) => setChosen(event.target.value)}
           disabled={pending}
         />
       </div>

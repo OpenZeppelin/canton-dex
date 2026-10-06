@@ -19,9 +19,8 @@ python3 scripts/utils/reset-users.py --execute
 Use `--execute --yes` for an explicitly confirmed, non-interactive run.
 The utility deletes regular users in the local `Dex` realm, their Postgres accounts,
 onboarding applications, document metadata, preparations and ledger-step records.
-It preserves all database operators, the built-in `operator`, service accounts,
-other realms, Canton fixture identities, pools and venue configuration.
-Regular seed traders such as Alice and Bob are included in the reset.
+It preserves database operator and DVV accounts, service accounts, other realms,
+Canton fixture identities, pools and venue configuration.
 
 The backend is paused while deleting identities and draining existing access tokens
 (currently 300 seconds plus 60 seconds of clock tolerance). It resumes only after

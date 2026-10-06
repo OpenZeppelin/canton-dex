@@ -1,5 +1,6 @@
 import { sql, type Kysely, type Selectable } from 'kysely';
 import { Value } from 'typebox/value';
+import { DEMO_PARTIES } from '../demo/parties.js';
 import { isUniqueViolation, type Database, type PoolProposalsTable, type PoolsTable } from '../platform/database.js';
 import { Conflict, NotFound, PoolPaused } from '../platform/errors.js';
 import { stored } from '../platform/stored.js';
@@ -78,7 +79,7 @@ export class PoolStore implements PoolProgress {
     const row = await this.db
       .selectFrom('fixture_parties')
       .select('party_id')
-      .where('name', '=', 'dvv')
+      .where('name', '=', DEMO_PARTIES.dvv.name)
       .executeTakeFirstOrThrow();
     return row.party_id;
   }

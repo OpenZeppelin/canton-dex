@@ -12,20 +12,19 @@ import { CantonAdmin } from '../canton/admin.js';
 import { ServiceCredentials } from '../canton/credentials.js';
 import { LedgerHttp } from '../canton/http.js';
 import { Ledger } from '../canton/ledger.js';
+import { configuredOperatorLedgers } from '../canton/operator-identities.js';
 import { TestTokenFixture } from '../canton/test-tokens.js';
 import { currentOperatorParty } from '../canton/operator-succession.js';
 import { loadBootstrapConfig } from '../platform/config.js';
 import { createDatabase } from '../platform/database.js';
 import { completeTogether } from '../platform/parallel.js';
 import { loadDars } from './dars.js';
+import { DEMO_PARTIES } from '../demo/parties.js';
 import { SqlFixtureStore } from './fixture-store.js';
 import { DevelopmentFixtures } from './fixtures.js';
 import { KeycloakFixtures } from './keycloak.js';
 import { initializeSchema, requireCurrentGeneration } from './schema.js';
 
-/** The Keycloak subject of the development operator in the Dex realm. */
-const OPERATOR_SUBJECT = '00000000-0000-0000-0000-000000000003';
-const OPERATOR_USERNAME = 'operator';
 /** Serializes concurrent bootstrap runs against one application database. */
 const BOOTSTRAP_LOCK = 4_202_609;
 
@@ -46,36 +45,40 @@ async function bootstrap(): Promise<void> {
   console.log(`DAR packages ready: ${String(uploads)} uploaded, ${String(dars.length - uploads)} reused.`);
   const keycloak = new KeycloakFixtures(config.keycloakUrl, config.keycloakUsername, config.keycloakPassword);
   await keycloak.enableRegistration();
-  const [dvvSubject, successorSubject] = await completeTogether([
-    keycloak.user('dvv', config.dvvPassword),
-    keycloak.user('successor', config.successorPassword),
+  const [operatorSubject, dvvSubject] = await completeTogether([
+    keycloak.user(DEMO_PARTIES.operator.name, config.operatorPassword),
+    keycloak.user(DEMO_PARTIES.dvv.name, config.dvvPassword),
   ]);
   await admin.ensureBrowserOperator(
     config.identityProviderId,
     config.issuer,
     config.jwkSetUri.href,
-    OPERATOR_SUBJECT,
-    await keycloak.userToken(OPERATOR_USERNAME, config.operatorPassword),
-  );
-  await admin.ensureBrowserOperator(
-    config.identityProviderId,
-    config.issuer,
-    config.jwkSetUri.href,
-    successorSubject,
-    await keycloak.userToken('successor', config.successorPassword),
+    operatorSubject,
+    await keycloak.userToken(DEMO_PARTIES.operator.name, config.operatorPassword),
   );
   const fixtures = new DevelopmentFixtures(db, admin, keycloak, http, config.ledgerTokenUrl);
-  const { dvv, issuer, operator, successor } = await fixtures.actors(config.operator, config);
+  const { dvv, issuer, operator } = await fixtures.actors(config.operator, config);
   await completeTogether([
-    fixtures.account('operator', config.issuer, OPERATOR_SUBJECT, 'OPERATOR', operator.party),
-    fixtures.account('successor', config.issuer, successorSubject, 'OPERATOR', successor.party),
-    fixtures.account('dvv', config.issuer, dvvSubject, 'DVV', dvv.party),
+    fixtures.account(
+      DEMO_PARTIES.operator.name,
+      config.issuer,
+      operatorSubject,
+      DEMO_PARTIES.operator.role,
+      operator.party,
+    ),
+    fixtures.account(DEMO_PARTIES.dvv.name, config.issuer, dvvSubject, DEMO_PARTIES.dvv.role, dvv.party),
   ]);
   await fixtures.venueConfiguration(await dvv.ledger.singleSynchronizer(), await admin.participantId());
   const currentParty = await currentOperatorParty(dvv.ledger, dvv.party, operator.party);
-  const current = [operator, successor].find((actor) => actor.party === currentParty);
+  const operators = await configuredOperatorLedgers(
+    http,
+    config.ledgerTokenUrl,
+    operator.ledger,
+    config.operatorIdentities,
+  );
+  const current = operators.get(currentParty);
   if (!current) throw new Error('Current pool operator has no configured service identity');
-  const tokens = await TestTokenFixture.create(new SqlFixtureStore(db), issuer.ledger, dvv.ledger, current.ledger);
+  const tokens = await TestTokenFixture.create(new SqlFixtureStore(db), issuer.ledger, dvv.ledger, current);
   await tokens.initialize();
 }
 

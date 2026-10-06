@@ -101,14 +101,36 @@ changes require container recreation, for example:
 docker compose -f docker/compose.dev.yaml up -d --force-recreate backend frontend
 ```
 
+## Demo parties
+
+Bootstrap provisions all demo profiles from
+[DEMO_PARTIES](../backend/src/demo/parties.ts). The Keycloak realm has
+no static users. See [demo parties and Keycloak users](../README.md#demo-parties-and-keycloak-users)
+for the precreated parties and login credentials.
+
+For traders, create an account and register its external party for MetaMask
+signing through the
+[trader onboarding flow](../README.md#onboarding-and-creating-users).
+
 ## Change the operator
 
-Bootstrap provisions three separate development accounts: `operator` / `operator`,
-`dvv` / `dvv`, and `successor` / `successor`. Each account is bound to its own
-party; only the active operator can use the ordinary administration endpoints.
+Only the active operator can use the ordinary administration endpoints.
 
-1. Sign in as **dvv**, open **Governance**, choose the successor and propose the change.
-2. Sign in as **successor**, open **Operator changes**, and accept. The proposal and
+DVV can propose any valid Canton party, represented below as `SUCCESSOR_PARTY`, without
+configuring that party's signing identity. To accept or reject through the API or
+CLI, and to run the backend as that party, register its already-provisioned service
+identity in `DEX_OPERATOR_IDENTITIES`: a JSON array of objects with `userId`,
+`clientId`, and `clientSecret`. Set it in `docker/env/backend.env`, shared by
+bootstrap, runtime, and CLI commands. Each Ledger API service user must have
+`primaryParty` set to its operator party, `CanActAs` that party, and `CanReadAs`
+the DVV party. API and UI acceptance require an `OPERATOR` account bound to that
+party. For UI onboarding, provision its browser Ledger API user in the DEX identity
+provider with `IdentityProviderAdmin` rights. Bootstrap does not create these
+additional parties, OAuth clients, browser accounts, or fixture records.
+Recreate the backend after adding service identities.
+
+1. Sign in as **dvv**, open **Operator succession**, enter `SUCCESSOR_PARTY` in the successor field, and propose the change.
+2. Sign in with the successor's account, open **Operator succession**, and accept. The proposal and
    acceptance each cover every pool in one ledger transaction.
 3. Wait for pending requests to be released. Approve trader access after completing
    the successor's offchain review, then use the ordinary pool controls to **Resume**.
@@ -117,14 +139,15 @@ The backend pauses every pool before proposing and retires the previous operator
 pool factories with its delegations. Pending pool-creation proposals can no longer
 be accepted through those factories. After acceptance, it prepares the successor's
 faucet and pool factory and switches its active identity automatically.
-No environment edit or backend restart is needed. It confirms earlier submissions
-before cancelling unresolved requests; Resume stays blocked until cleanup finishes.
+Once that party's identity is registered, acceptance needs no environment edit
+or backend restart. It confirms earlier submissions before cancelling unresolved
+requests; Resume stays blocked until cleanup finishes.
 A restart reads the current operator from the ledger instead of reverting to the
 initial development operator.
 
 The successor can reject and DVV can withdraw a proposal. Neither action restores
 the revoked delegation; the pools remain paused until another proposal is accepted.
-The CLI uses the same venue-wide flow and selects the provisioned signing identity:
+The CLI uses the same venue-wide flow and selects the configured signing identity:
 
 ```sh
 ./scripts/change-operator.sh propose SUCCESSOR_PARTY
@@ -134,8 +157,8 @@ The CLI uses the same venue-wide flow and selects the provisioned signing identi
 ./scripts/change-operator.sh approve-access POOL_CID TRADER_PARTY
 ```
 
-The backend supports its two provisioned operator identities and requires the
-same current operator across all pools. See
+The backend resolves registered identities by their Ledger API users' parties,
+and requires the same current operator across all pools. See
 [operator succession](../docs/flows/pool-swap.md#operator-succession) for the contract flow.
 
 ## Paths

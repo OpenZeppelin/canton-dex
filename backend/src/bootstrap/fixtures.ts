@@ -7,6 +7,7 @@ import type { Role } from '../iam/accounts.js';
 import type { Config, ServiceIdentity } from '../platform/config.js';
 import type { Db } from '../platform/database.js';
 import { completeTogether } from '../platform/parallel.js';
+import { DEMO_PARTIES } from '../demo/parties.js';
 import type { KeycloakFixtures } from './keycloak.js';
 
 export interface Actor {
@@ -40,31 +41,21 @@ export class DevelopmentFixtures {
   /** Each operator reads DVV contracts; the issuer reads its own token history. */
   async actors(
     operatorIdentity: ServiceIdentity,
-    secrets: Pick<Config, 'dvvClientSecret' | 'successorClientSecret' | 'tokenIssuerClientSecret'>,
+    secrets: Pick<Config, 'dvvClientSecret' | 'tokenIssuerClientSecret'>,
   ): Promise<{
     readonly dvv: Actor;
     readonly issuer: Actor;
     readonly operator: Actor;
-    readonly successor: Actor;
   }> {
     const dvvTask = this.keycloak
-      .ledgerIdentity('dvv', secrets.dvvClientSecret)
-      .then((identity) => this.actor('dvv', identity));
+      .ledgerIdentity(DEMO_PARTIES.dvv.name, secrets.dvvClientSecret)
+      .then((identity) => this.actor(DEMO_PARTIES.dvv.name, identity));
     const issuerTask = this.keycloak
-      .ledgerIdentity('test-token-issuer-cip112', secrets.tokenIssuerClientSecret)
-      .then((identity) => this.actor('test-token-issuer-cip112', identity));
-    const operatorTask = dvvTask.then((dvv) => this.actor('operator', operatorIdentity, [dvv.party]));
-    const successorTask = completeTogether([
-      dvvTask,
-      this.keycloak.ledgerIdentity('successor', secrets.successorClientSecret),
-    ]).then(([dvv, identity]) => this.actor('successor', identity, [dvv.party]));
-    const [dvv, issuer, operator, successor] = await completeTogether([
-      dvvTask,
-      issuerTask,
-      operatorTask,
-      successorTask,
-    ]);
-    return { dvv, issuer, operator, successor };
+      .ledgerIdentity(DEMO_PARTIES.issuer.name, secrets.tokenIssuerClientSecret)
+      .then((identity) => this.actor(DEMO_PARTIES.issuer.name, identity));
+    const operatorTask = dvvTask.then((dvv) => this.actor(DEMO_PARTIES.operator.name, operatorIdentity, [dvv.party]));
+    const [dvv, issuer, operator] = await completeTogether([dvvTask, issuerTask, operatorTask]);
+    return { dvv, issuer, operator };
   }
 
   /** Initializes a fixture identity, preserving a provisioned user's primary party. */

@@ -113,7 +113,7 @@ describe.runIf(DATABASE_URL)('pool store', () => {
     expect((await restarted.setPaused('pool', false, 'package')).paused).toBe(false);
 
     const identity = { userId: 'operator-user', clientId: 'operator-client', clientSecret: 'test' };
-    const secrets = { dvvClientSecret: 'test', successorClientSecret: 'test', tokenIssuerClientSecret: 'test' };
+    const secrets = { dvvClientSecret: 'test', tokenIssuerClientSecret: 'test' };
     const url = new URL('http://unused.test');
     const http = new LedgerHttp(url);
     const adminLedger = Ledger.service(http, new ServiceCredentials(url, identity));
@@ -127,7 +127,6 @@ describe.runIf(DATABASE_URL)('pool store', () => {
       if (method === 'GET') {
         const parties: Record<string, string> = {
           'operator-user': 'operator-party',
-          successor: 'successor',
           dvv: 'dvv',
           'test-token-issuer-cip112': 'issuer',
         };
@@ -137,15 +136,20 @@ describe.runIf(DATABASE_URL)('pool store', () => {
       throw new Error(`Unexpected identity change: ${method} ${path}`);
     });
     const admin = new CantonAdmin(adminLedger);
-    vi.spyOn(admin, 'ensureParty').mockResolvedValue('old-operator');
+    const allocated = vi.spyOn(admin, 'ensureParty').mockResolvedValue('old-operator');
     const keycloak = new KeycloakFixtures(url, 'admin', 'test');
-    vi.spyOn(keycloak, 'ledgerIdentity').mockImplementation((name) =>
-      Promise.resolve({ userId: name, clientId: name, clientSecret: 'test' }),
-    );
+    const identities = vi
+      .spyOn(keycloak, 'ledgerIdentity')
+      .mockImplementation((name) => Promise.resolve({ userId: name, clientId: name, clientSecret: 'test' }));
     const fixtures = new DevelopmentFixtures(scratch.db, admin, keycloak, http, url);
     const actors = await fixtures.actors(identity, secrets);
     expect(actors.operator.party).toBe('operator-party');
-    expect(actors.successor.party).toBe('successor');
+    expect(allocated.mock.calls.map(([hint]) => hint).sort()).toEqual([
+      'dex-dvv',
+      'dex-operator',
+      'dex-test-token-issuer-cip112',
+    ]);
+    expect(identities.mock.calls.map(([name]) => name).sort()).toEqual(['dvv', 'test-token-issuer-cip112']);
     expect((await fixtures.actors(identity, secrets)).operator.party).toBe('operator-party');
     const granted = calls.mock.calls.filter(
       ([method, path]) => method === 'POST' && path === '/v2/users/operator-user/rights',
@@ -168,7 +172,6 @@ describe.runIf(DATABASE_URL)('pool store', () => {
       await scratch.db.selectFrom('fixture_parties').selectAll().where('name', '=', 'operator').executeTakeFirst(),
     ).toMatchObject({ party_id: 'operator-party', ledger_user_id: identity.userId });
     await fixtures.account('operator', 'identity', 'operator', 'OPERATOR', actors.operator.party);
-    await fixtures.account('successor', 'identity', 'successor', 'OPERATOR', actors.successor.party);
     await fixtures.account('dvv', 'identity', 'dvv', 'DVV', actors.dvv.party);
     await fixtures.account('dvv', 'identity', 'dvv', 'DVV', actors.dvv.party);
     await expect(fixtures.account('dvv', 'identity', 'dvv', 'DVV', 'different-party')).rejects.toThrow('another party');
@@ -177,7 +180,6 @@ describe.runIf(DATABASE_URL)('pool store', () => {
     ).toEqual([
       { subject: 'dvv', role: 'DVV', party_id: 'dvv' },
       { subject: 'operator', role: 'OPERATOR', party_id: 'operator-party' },
-      { subject: 'successor', role: 'OPERATOR', party_id: 'successor' },
     ]);
 
     const fixtureStore = new SqlFixtureStore(scratch.db);

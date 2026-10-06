@@ -249,10 +249,7 @@ describe('real sign-in', () => {
           status: () =>
             Promise.resolve({
               activeOperator: operatorA,
-              candidates: [
-                { partyId: operatorA, displayName: 'Operator A' },
-                { partyId: operatorB, displayName: 'Operator B' },
-              ],
+              candidates: [],
               traders: [],
               pools: [
                 rejected,
@@ -303,11 +300,17 @@ describe('real sign-in', () => {
     await user.click(screen.getByRole('button', { name: 'Operator succession' }));
     await user.click(await screen.findByRole('button', { name: 'Withdraw proposal' }));
     expect(decide).toHaveBeenCalledWith('withdraw');
-    expect(await screen.findByRole('combobox', { name: 'Successor' })).toBeInTheDocument();
+    const successor = await screen.findByRole('textbox', { name: 'Successor party' });
+    expect(successor).toHaveValue('');
     expect(screen.queryByRole('button', { name: 'Withdraw proposal' })).not.toBeInTheDocument();
-    await pick(user, 'Successor', 'Operator B');
-    await user.click(screen.getByRole('button', { name: 'Propose for every pool' }));
-    await waitFor(() => expect(propose).toHaveBeenCalledWith('operator-b::1220b'));
+    const proposeButton = screen.getByRole('button', { name: 'Propose for every pool' });
+    expect(proposeButton).toBeDisabled();
+    await user.type(successor, '   ');
+    expect(proposeButton).toBeDisabled();
+    // The DVV can enter any party even when the venue has no configured candidates.
+    await user.type(successor, 'new-operator::1220generic  ');
+    await user.click(proposeButton);
+    await waitFor(() => expect(propose).toHaveBeenCalledWith('new-operator::1220generic'));
   });
 
   it('reports a profile the client cannot load, instead of waiting forever', async () => {

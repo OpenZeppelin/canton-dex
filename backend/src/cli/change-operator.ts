@@ -1,9 +1,11 @@
-/** Development administration of operator succession, using the DVV or configured successor identity. */
+/** Development administration of operator succession, using the DVV or the acting party's signing identity. */
 import { fixtureParty } from '../bootstrap/fixtures.js';
 import { ServiceCredentials } from '../canton/credentials.js';
 import { LedgerHttp } from '../canton/http.js';
 import { Ledger } from '../canton/ledger.js';
+import { configuredOperatorLedgers } from '../canton/operator-identities.js';
 import { CantonOperatorSuccession } from '../canton/operator-succession.js';
+import { DEMO_PARTIES } from '../demo/parties.js';
 import { GovernanceStore } from '../governance/store.js';
 import { proposeOperatorChange } from '../governance/workflow.js';
 import { loadConfig } from '../platform/config.js';
@@ -27,43 +29,42 @@ const db = createDatabase(config.database, (error) => {
   console.warn('Idle PostgreSQL connection failed', error);
 });
 try {
-  const [dvv, operator, successor] = await Promise.all([
-    fixtureParty(db, 'dvv'),
-    fixtureParty(db, 'operator'),
-    fixtureParty(db, 'successor'),
-  ]);
-  function succession(fixture: Awaited<ReturnType<typeof fixtureParty>>, clientSecret: string) {
-    const ledger = Ledger.service(
-      new LedgerHttp(config.ledgerApiUrl),
+  const dvv = await fixtureParty(db, DEMO_PARTIES.dvv.name);
+  const http = new LedgerHttp(config.ledgerApiUrl);
+  const authority = new CantonOperatorSuccession(
+    Ledger.service(
+      http,
       new ServiceCredentials(config.ledgerTokenUrl, {
-        userId: fixture.userId,
-        clientId: fixture.clientId,
-        clientSecret,
+        userId: dvv.userId,
+        clientId: dvv.clientId,
+        clientSecret: config.dvvClientSecret,
       }),
-    );
-    return new CantonOperatorSuccession(ledger, dvv.party);
-  }
-  const authority = succession(dvv, config.dvvClientSecret);
-  const operators = new Map([
-    [operator.party, succession(operator, config.operator.clientSecret)],
-    [successor.party, succession(successor, config.successorClientSecret)],
-  ]);
+    ),
+    dvv.party,
+  );
   if (action === 'propose' && target) {
-    if (!operators.has(target)) throw new Error('Choose a configured successor');
+    if (target === dvv.party) throw new Error('The successor must differ from the DVV');
     await proposeOperatorChange(new GovernanceStore(db), authority, target);
     console.log('Operator proposed for every pool. Pools remain paused.');
   } else if (action === 'withdraw') {
     await authority.decideAll(action);
     console.log('All operator proposals withdrawn. Pools remain paused.');
   } else {
+    const ledgers = await configuredOperatorLedgers(
+      http,
+      config.ledgerTokenUrl,
+      Ledger.service(http, new ServiceCredentials(config.ledgerTokenUrl, config.operator)),
+      config.operatorIdentities,
+    );
     const pools = await authority.snapshot();
     const party = action === 'approve-access' ? pools[0]?.currentOperator : pools[0]?.proposal?.successor;
-    const ledger = party === undefined ? undefined : operators.get(party);
+    const ledger = party === undefined ? undefined : ledgers.get(party);
     if (!ledger) throw new Error('There is no configured operator for this action');
+    const actor = new CantonOperatorSuccession(ledger, dvv.party);
     if (action === 'approve-access' && target && trader) {
-      console.log(`Approved access: ${await ledger.approveAccess(target, trader)}`);
+      console.log(`Approved access: ${await actor.approveAccess(target, trader)}`);
     } else if (action === 'accept' || action === 'reject') {
-      await ledger.decideAll(action);
+      await actor.decideAll(action);
       console.log(`Confirmed ${action} for every pool. Pools remain paused.`);
     }
   }

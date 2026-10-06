@@ -19,7 +19,6 @@ BOOTSTRAP_ENV = ROOT / "docker/env/bootstrap.env"
 KEYCLOAK_URL = "http://localhost:18082"
 REALM = "Dex"
 ISSUER = f"{KEYCLOAK_URL}/realms/{REALM}"
-OPERATOR_SUBJECT = "00000000-0000-0000-0000-000000000003"
 # The backend's JWT clock tolerance (backend/src/iam/authentication.ts).
 JWT_CLOCK_SKEW_SECONDS = 60
 
@@ -164,8 +163,7 @@ class Database:
             LOCK TABLE accounts, onboardings, onboarding_steps IN EXCLUSIVE MODE;
             CREATE TEMP TABLE reset_user_targets ON COMMIT DROP AS
                 SELECT id FROM accounts WHERE id = ANY({uuid_array(accounts)})
-                AND issuer = {sql_string(self.issuer)} AND role = 'TRADER'
-                AND subject <> {sql_string(OPERATOR_SUBJECT)};
+                AND issuer = {sql_string(self.issuer)} AND role = 'TRADER';
             DELETE FROM onboarding_steps USING onboardings o, reset_user_targets t
                 WHERE onboarding_steps.onboarding_id=o.id AND o.account_id=t.id;
             DELETE FROM onboardings USING reset_user_targets t WHERE onboardings.account_id=t.id;
@@ -177,10 +175,9 @@ class Database:
 
 
 def deletion_plan(users, accounts, issuer=ISSUER):
-    protected = {OPERATOR_SUBJECT}
-    protected.update(a["subject"] for a in accounts if a["issuer"] == issuer and a["role"] != "TRADER")
-    protected.update(u["id"] for u in users if u.get("username", "").casefold() == "operator"
-                     or u.get("serviceAccountClientId") or u.get("username", "").startswith("service-account-"))
+    protected = {a["subject"] for a in accounts if a["issuer"] == issuer and a["role"] != "TRADER"}
+    protected.update(u["id"] for u in users if u.get("serviceAccountClientId")
+                     or u.get("username", "").startswith("service-account-"))
     return {
         "users": sorted((u for u in users if u["id"] not in protected), key=lambda u: u["id"]),
         "accounts": sorted((a for a in accounts if a["issuer"] == issuer and a["role"] == "TRADER"
@@ -218,7 +215,8 @@ def main(argv=None):
           f"{counts['onboardings']} onboardings, {counts['steps']} ledger-step records.")
     for user in plan["users"]:
         print(f"  {json.dumps(user.get('username', user['id']))} ({user['id']})")
-    print("Preserved: operators, service accounts, other realms, pools, Canton parties/contracts and wallet keys.")
+    print("Preserved: operators, DVV, service accounts, other realms, pools, "
+          "Canton parties/contracts and wallet keys.")
     if not plan["users"] and not plan["accounts"]:
         print("Nothing to delete.")
         return

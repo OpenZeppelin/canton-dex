@@ -1,3 +1,5 @@
+import { DEMO_PARTIES } from '../demo/parties.js';
+
 export interface DatabaseConfig {
   readonly host: string;
   readonly port: number;
@@ -25,7 +27,8 @@ export interface Config {
   /** The operator identity; its primary party is the venue operator. */
   readonly operator: ServiceIdentity;
   readonly dvvClientSecret: string;
-  readonly successorClientSecret: string;
+  /** Additional, separately provisioned operator identities; bootstrap does not create them. */
+  readonly operatorIdentities: readonly ServiceIdentity[];
   readonly tokenIssuerClientSecret: string;
   readonly issuer: string;
   readonly jwkSetUri: URL;
@@ -44,7 +47,6 @@ export interface BootstrapConfig extends Config {
   /** The browser operator's password in the user realm, to read its own ledger rights. */
   readonly operatorPassword: string;
   readonly dvvPassword: string;
-  readonly successorPassword: string;
   /** The participant administrator used for DARs, parties, users and identity providers. */
   readonly administrator: ServiceIdentity;
   readonly darDirectory: string;
@@ -91,6 +93,31 @@ function identity(env: Environment, prefix: string): ServiceIdentity {
   };
 }
 
+function operatorIdentities(env: Environment): readonly ServiceIdentity[] {
+  if (env.DEX_OPERATOR_IDENTITIES === undefined) return [];
+  let values: unknown;
+  try {
+    values = JSON.parse(env.DEX_OPERATOR_IDENTITIES);
+  } catch {
+    throw new Error('DEX_OPERATOR_IDENTITIES must be a JSON array of service identities');
+  }
+  if (!Array.isArray(values)) throw new Error('DEX_OPERATOR_IDENTITIES must be a JSON array of service identities');
+  return values.map((value: unknown, index: number): ServiceIdentity => {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+      throw new Error(`DEX_OPERATOR_IDENTITIES[${String(index)}] must be a service identity object`);
+    }
+    const fields = value as Record<string, unknown>;
+    function field(name: keyof ServiceIdentity): string {
+      const text = fields[name];
+      if (typeof text !== 'string' || !text.trim()) {
+        throw new Error(`DEX_OPERATOR_IDENTITIES[${String(index)}].${name} must be a nonblank string`);
+      }
+      return text;
+    }
+    return { userId: field('userId'), clientId: field('clientId'), clientSecret: field('clientSecret') };
+  });
+}
+
 /** The database and ledger endpoints that the DVV decision command uses with its own identity. */
 export type DecisionConfig = Pick<Config, 'database' | 'ledgerApiUrl' | 'ledgerTokenUrl'>;
 
@@ -112,9 +139,9 @@ export function loadConfig(env: Environment): Config {
   return {
     ...loadDecisionConfig(env),
     operator: identity(env, 'DEX_CANTON'),
-    dvvClientSecret: env.DEX_DVV_CLIENT_SECRET ?? fixtureClientSecret('dvv'),
-    successorClientSecret: env.DEX_SUCCESSOR_CLIENT_SECRET ?? fixtureClientSecret('successor'),
-    tokenIssuerClientSecret: env.DEX_TOKEN_ISSUER_CLIENT_SECRET ?? fixtureClientSecret('test-token-issuer-cip112'),
+    dvvClientSecret: env.DEX_DVV_CLIENT_SECRET ?? fixtureClientSecret(DEMO_PARTIES.dvv.name),
+    operatorIdentities: operatorIdentities(env),
+    tokenIssuerClientSecret: env.DEX_TOKEN_ISSUER_CLIENT_SECRET ?? fixtureClientSecret(DEMO_PARTIES.issuer.name),
     issuer: required(env, 'DEX_IAM_ISSUER'),
     jwkSetUri: url(env, 'DEX_IAM_JWK_SET_URI'),
     identityProviderId: required(env, 'DEX_REGISTRATION_IDENTITY_PROVIDER_ID'),
@@ -129,9 +156,8 @@ export function loadBootstrapConfig(env: Environment): BootstrapConfig {
     keycloakUrl: url(env, 'DEX_BOOTSTRAP_KEYCLOAK_URL'),
     keycloakUsername: required(env, 'DEX_BOOTSTRAP_KEYCLOAK_USERNAME'),
     keycloakPassword: required(env, 'DEX_BOOTSTRAP_KEYCLOAK_PASSWORD'),
-    operatorPassword: required(env, 'DEX_BOOTSTRAP_OPERATOR_PASSWORD'),
-    dvvPassword: env.DEX_BOOTSTRAP_DVV_PASSWORD ?? 'dvv',
-    successorPassword: env.DEX_BOOTSTRAP_SUCCESSOR_PASSWORD ?? 'successor',
+    operatorPassword: env.DEX_BOOTSTRAP_OPERATOR_PASSWORD ?? DEMO_PARTIES.operator.password,
+    dvvPassword: env.DEX_BOOTSTRAP_DVV_PASSWORD ?? DEMO_PARTIES.dvv.password,
     administrator: identity(env, 'DEX_BOOTSTRAP_LEDGER'),
     darDirectory: required(env, 'DEX_DAR_DIRECTORY'),
   };

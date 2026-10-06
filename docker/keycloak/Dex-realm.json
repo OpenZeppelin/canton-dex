@@ -27,54 +27,5 @@
       ]
     }
   ],
-  "users": [
-    {
-      "id": "00000000-0000-0000-0000-000000000001",
-      "username": "alice",
-      "enabled": true,
-      "firstName": "alice",
-      "lastName": "Fixture",
-      "email": "alice@example.test",
-      "emailVerified": true,
-      "credentials": [
-        {
-          "type": "password",
-          "value": "test-password",
-          "temporary": false
-        }
-      ]
-    },
-    {
-      "id": "00000000-0000-0000-0000-000000000002",
-      "username": "bob",
-      "enabled": true,
-      "firstName": "bob",
-      "lastName": "Fixture",
-      "email": "bob@example.test",
-      "emailVerified": true,
-      "credentials": [
-        {
-          "type": "password",
-          "value": "test-password",
-          "temporary": false
-        }
-      ]
-    },
-    {
-      "id": "00000000-0000-0000-0000-000000000003",
-      "username": "operator",
-      "enabled": true,
-      "firstName": "operator",
-      "lastName": "Fixture",
-      "email": "operator@example.test",
-      "emailVerified": true,
-      "credentials": [
-        {
-          "type": "password",
-          "value": "operator",
-          "temporary": false
-        }
-      ]
-    }
-  ]
+  "users": []
 }

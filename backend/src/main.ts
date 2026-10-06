@@ -22,6 +22,7 @@ import { Ledger, ledgerReady } from './canton/ledger.js';
 import { CantonRequestLedger } from './canton/request-ledger.js';
 import { CantonOnboardingLedger } from './canton/onboarding-ledger.js';
 import { OperatorCommands } from './canton/operator-commands.js';
+import { configuredOperatorLedgers } from './canton/operator-identities.js';
 import { CantonOperatorSuccession, currentOperatorParty } from './canton/operator-succession.js';
 import { CantonPoolLedger } from './canton/pool-ledger.js';
 import { CantonPools } from './canton/pools.js';
@@ -30,6 +31,7 @@ import { TestTokenFixture } from './canton/test-tokens.js';
 import { DEX_PACKAGE_ID } from './canton/packages.js';
 import { CantonTokenLedger } from './canton/token-ledger.js';
 import { CantonTokenRegistry } from './canton/token-registry.js';
+import { DEMO_PARTIES } from './demo/parties.js';
 import { registerGovernanceRoutes } from './governance/routes.js';
 import { GovernanceStore } from './governance/store.js';
 import { GovernanceWorkflow } from './governance/workflow.js';
@@ -134,18 +136,12 @@ async function fixtureLedger(name: string, clientSecret: string): Promise<Ledger
   return ledger;
 }
 
-const [dvvLedger, successorLedger, issuerLedger, initialOperator] = await Promise.all([
-  fixtureLedger('dvv', config.dvvClientSecret),
-  fixtureLedger('successor', config.successorClientSecret),
-  fixtureLedger('test-token-issuer-cip112', config.tokenIssuerClientSecret),
+const [dvvLedger, operatorLedgers, issuerLedger, initialOperator] = await Promise.all([
+  fixtureLedger(DEMO_PARTIES.dvv.name, config.dvvClientSecret),
+  configuredOperatorLedgers(http, config.ledgerTokenUrl, operator, config.operatorIdentities),
+  fixtureLedger(DEMO_PARTIES.issuer.name, config.tokenIssuerClientSecret),
   operator.primaryParty(),
 ]);
-const successorParty = await successorLedger.primaryParty();
-const operatorLedgers = new Map([
-  [initialOperator, operator],
-  [successorParty, successorLedger],
-]);
-if (operatorLedgers.size !== 2) throw new Error('The operator and successor must have different parties');
 // An approval and its recovery retain the reviewer, even after another operator takes over.
 const onboarding = new OnboardingWorkflow(
   onboardingStore,

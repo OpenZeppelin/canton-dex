@@ -13,6 +13,7 @@ export async function proposeOperatorChange(
   const [first] = pools;
   if (!first) throw new Conflict('There are no pools to transfer');
   if (pools.some((pool) => pool.currentOperator === successor)) throw new Conflict('Choose a different operator');
+  await ledger.validateSuccessor(first, successor);
   await store.pause(pools);
   await ledger.proposeAll(successor);
   const added = (await ledger.snapshot()).filter((pool) => !pools.some((before) => before.poolId === pool.poolId));
@@ -54,7 +55,7 @@ export class GovernanceWorkflow {
   async propose(account: Account, successor: string): Promise<void> {
     requireRole(account, 'DVV');
     await this.actor(account);
-    if (!this.operators.has(successor)) throw new Conflict('Choose a configured successor');
+    if (successor === this.dvv) throw new Conflict('Choose a party other than the DVV');
     await proposeOperatorChange(this.store, this.authority, successor);
   }
 

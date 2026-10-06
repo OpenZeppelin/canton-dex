@@ -9,6 +9,7 @@ import type {
 import { Conflict } from '../platform/errors.js';
 import { access, attestation, poolConfig, venueDelegation, type PoolConfigContract } from './contracts.js';
 import { record, string } from './decode.js';
+import type { components } from './generated/ledger-api.js';
 import { LedgerRejected } from './http.js';
 import {
   create,
@@ -23,6 +24,7 @@ import {
 import { CantonOnboardingLedger } from './onboarding-ledger.js';
 import {
   isExactly,
+  DEX_PACKAGE_ID,
   KycAttestation,
   Pool,
   PoolAccess,
@@ -32,6 +34,8 @@ import {
   VenueDelegationProposal,
   type DamlName,
 } from './packages.js';
+
+type Schemas = components['schemas'];
 
 interface Configuration {
   readonly poolId: string;
@@ -179,6 +183,36 @@ export class CantonOperatorSuccession implements GovernanceLedger {
       delegated: grant !== undefined,
       lastDecision: decisions.get(poolId) ?? null,
     }));
+  }
+
+  /** Interpretation checks party topology without committing a proposal or changing authority. */
+  async validateSuccessor(pool: GovernancePool, successor: string): Promise<void> {
+    await this.requireAuthority();
+    const request: Schemas['JsPrepareSubmissionRequest'] = {
+      userId: this.ledger.userId,
+      commandId: randomUUID(),
+      commands: [
+        create(VenueDelegationProposal, {
+          dvv: this.dvv,
+          poolCid: pool.poolId,
+          previousOperator: pool.currentOperator,
+          successor,
+        }),
+      ],
+      actAs: [this.dvv],
+      readAs: [],
+      synchronizerId: await this.ledger.singleSynchronizer(),
+      packageIdSelectionPreference: [DEX_PACKAGE_ID],
+      hashingSchemeVersion: 'HASHING_SCHEME_VERSION_V3',
+    };
+    try {
+      await this.ledger.call('POST', '/v2/interactive-submission/prepare', 30_000, { body: request });
+    } catch (error) {
+      if (error instanceof LedgerRejected && (error.status === 400 || error.code === 'UNKNOWN_INFORMEES')) {
+        throw new Conflict('Choose a valid party on this synchronizer');
+      }
+      throw error;
+    }
   }
 
   async proposeAll(successor: string): Promise<void> {

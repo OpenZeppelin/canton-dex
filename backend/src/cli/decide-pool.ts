@@ -19,6 +19,7 @@ import { LedgerHttp } from '../canton/http.js';
 import { Ledger } from '../canton/ledger.js';
 import { decideProposal, type Decision } from '../canton/pool-ledger.js';
 import { CantonTokenRegistry } from '../canton/token-registry.js';
+import { DEMO_PARTIES } from '../demo/parties.js';
 import { loadDecisionConfig, type DecisionConfig } from '../platform/config.js';
 import { createDatabase, type Db } from '../platform/database.js';
 import { decimalLiteralPlainText } from '../platform/decimal.js';
@@ -35,7 +36,7 @@ const USAGE = 'Usage: decide-pool.sh accept PROPOSAL_UUID INITIAL_RATIO | reject
  * In LocalNet this alias resolves to a party hosted by the participant. The development CLI
  * acts as that party; the CLI's PostgreSQL access is tooling, not a connection owned by a party.
  */
-const DVV = 'dvv';
+const DVV = DEMO_PARTIES.dvv.name;
 
 /** The command's arguments; the ratio stays text until the decision. */
 function command(args: readonly string[]): { readonly proposalId: string; readonly ratio: string | undefined } {

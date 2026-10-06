@@ -24,6 +24,8 @@ export interface GovernancePoolStatus extends GovernancePool {
 export interface GovernanceLedger {
   snapshot(): Promise<GovernancePool[]>;
   status(): Promise<GovernancePoolStatus[]>;
+  /** Interpret a proposal without submitting it, so invalid parties cannot begin a handover. */
+  validateSuccessor(pool: GovernancePool, successor: string): Promise<void>;
   proposeAll(successor: string): Promise<void>;
   decideAll(action: OperatorDecision): Promise<void>;
   approveAccess(poolId: string, trader: string): Promise<string>;
