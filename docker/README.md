@@ -45,15 +45,8 @@ The application participant starts alongside Splice and waits for an initialized
 active sequencer before connecting. Its readiness marker still requires an active
 synchronizer connection and the traffic grant.
 
-LocalNet defaults to the `full` profile, retaining its upstream participants and
-validators. The DEX maps its `DEX_LOCALNET_PROFILE` selector to the release's generic
-`LOCALNET_PROFILE` through the include environment files. For DEX-only development,
-run `DEX_LOCALNET_PROFILE=dex-only make docker-run` to select LocalNet `minimal`:
-the synchronizer, mediator, SV, Scan and SV validator remain available, while the
-upstream AppProvider and AppUser participants and validators are disabled in both
-configuration and healthchecks. The DEX uses its own application participant and
-token registries.
-Profile changes require container recreation and preserve existing databases.
+LocalNet uses the release's default `full` profile, retaining its upstream
+participants and validators.
 The SV participant, sequencer and mediator initialize fresh identities directly
 in Canton with Splice's expected identifier, avoiding its empty-identity grace
 waits. Existing persisted IDs, keys and topology are resumed unchanged.

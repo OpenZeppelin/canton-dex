@@ -13,8 +13,7 @@ an archive update always replaces the extracted files.
   `manifest.json` records the commit, supported profiles and every file checksum.
 - Shared LocalNet now owns fast startup healthchecks, early identities, parallel
   application participant startup, optional cumulative traffic and party limits.
-  It supports `full` and `minimal`; the DEX defaults to `full` and maps `dex-only`
-  to `minimal` without maintaining separate Canton or Splice configurations.
+  The DEX uses the release's default `full` profile.
 - The application participant serves the authenticated JSON Ledger API v2 on
   port 7575 of the Compose network. No host port is published by the bundle.
 - The archive includes its file manifest, license and terms. The DEX keeps its

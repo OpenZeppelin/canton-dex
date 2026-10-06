@@ -23,9 +23,7 @@ include:
   - path:
       - ../.deps/cn-localnet/infra/compose.yaml
       - ./localnet/compose.override.yaml
-    env_file:
-      - ./localnet/application.env
-      - ./localnet/profile.${DEX_LOCALNET_PROFILE:-full}.env
+    env_file: ./localnet/application.env
 
 services:
   app-db:
