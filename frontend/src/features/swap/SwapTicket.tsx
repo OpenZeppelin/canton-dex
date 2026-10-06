@@ -96,6 +96,7 @@ export function SwapTicket({
       amountIn: amountIn.trim(),
       slippageBps: Number(slippageBps.trim()),
     }),
+    { observe: false },
   );
 
   /**

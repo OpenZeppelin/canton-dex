@@ -96,6 +96,20 @@ describe('an operator queue left open', () => {
 });
 
 describe('a venue that keeps refusing', () => {
+  it('leaves a first failure to the screen retry control', async () => {
+    vi.useFakeTimers();
+    const run = vi.fn(async () => { throw new Error('The venue is unreachable'); });
+    const { result } = renderHook(() => useAsync(run, [], { pollWhile: () => true }));
+    await act(async () => { await Promise.resolve(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(run).toHaveBeenCalledOnce();
+    expect(result.current.error?.message).toBe('The venue is unreachable');
+
+    act(() => result.current.reload());
+    await act(async () => { await Promise.resolve(); });
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
   it('is asked less often, and at once again after it answers', async () => {
     vi.useFakeTimers();
     let answer: 'ok' | 'fail' = 'fail';
@@ -103,17 +117,37 @@ describe('a venue that keeps refusing', () => {
       if (answer === 'fail') throw new Error('The venue is unreachable');
       return ['value'];
     });
-    renderHook(() => useAsync(run, [], { pollWhile: () => true }));
+    const { result } = renderHook(() => useAsync(run, [], { pollWhile: () => true, retryInitialError: true }));
     await act(async () => {
       await Promise.resolve();
     });
 
-    // One failed read, so nothing is scheduled: the first answer never landed.
+    // A background feed has no retry control on screen, so it keeps asking
+    // with backoff even when its first answer never landed.
     expect(run.mock.calls.length).toBe(1);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(120_000);
     });
-    expect(run.mock.calls.length).toBe(1);
+    expect(run.mock.calls.length).toBeGreaterThan(1);
+    expect(run.mock.calls.length).toBeLessThan(10);
+    answer = 'ok';
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(result.current.data).toEqual(['value']);
+    expect(result.current.error).toBeUndefined();
+  });
+
+  it('respects the slower interval of a global background feed', async () => {
+    vi.useFakeTimers();
+    const run = vi.fn(async () => []);
+    renderHook(() => useAsync(run, [], { pollWhile: () => true, intervalMs: 10_000 }));
+    await act(async () => { await Promise.resolve(); });
+    expect(run).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(9_999); });
+    expect(run).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(run).toHaveBeenCalledTimes(2);
   });
 });
 

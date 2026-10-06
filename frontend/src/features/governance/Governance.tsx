@@ -2,6 +2,7 @@ import { Banner, CardContent, LoadingButton as Button } from '@openzeppelin/ui-c
 import { useState } from 'react';
 import { useDexClient, useSession, useSignedInClient } from '../../app/runtime';
 import { useAction, useAsync, type AsyncResult } from '../../app/useAsync';
+import { useNotificationPublish } from '../../app/notifications';
 import type { GovernanceStatus, Profile } from '../../lib/api/types';
 import { StatusBadge } from '../../ui/Badge';
 import { Card, CardHeader, DataList } from '../../ui/Card';
@@ -223,14 +224,19 @@ function AccessApproval({
   const client = useDexClient();
   const [trader, setTrader] = useState('');
   const [poolId, setPoolId] = useState('');
-  const [approved, setApproved] = useState<string>();
+  const publish = useNotificationPublish();
 
   async function approve() {
-    setApproved(undefined);
-    const traderName = venue.traders.find((party) => party.partyId === trader)?.displayName ?? trader;
-    const poolName = venue.pools.find((pool) => pool.poolId === poolId)?.name ?? poolId;
+    const traderName = venue.traders.find((party) => party.partyId === trader)?.displayName ?? 'Trader';
+    const poolName = venue.pools.find((pool) => pool.poolId === poolId)?.name ?? 'the selected pool';
     if (await act(() => client.governance.approveAccess(poolId, trader))) {
-      setApproved(`${traderName} can now use ${poolName}.`);
+      publish([{
+        id: `access:${poolId}:${trader}:${crypto.randomUUID()}`,
+        title: 'Pool access approved',
+        detail: `${traderName} can now use ${poolName}.`,
+        tone: 'success',
+        destination: 'operator-succession',
+      }]);
     }
   }
 
@@ -267,11 +273,6 @@ function AccessApproval({
             Approve access
           </Button>
         </div>
-        {approved ? (
-          <Banner variant="success" size="compact" dismissible={false}>
-            {approved}
-          </Banner>
-        ) : null}
       </CardContent>
     </Card>
   );

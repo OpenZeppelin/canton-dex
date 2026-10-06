@@ -121,12 +121,13 @@ describe('the developer docs', () => {
   it('show an authored layer at once, and hold a routed layer until its wires are ready', async () => {
     window.history.replaceState(null, '', `/${ARCHITECTURE_HOME.replace(/system$/, 'backend')}`);
     const { user } = renderApp();
+    await screen.findByRole('navigation', { name: 'Sections' });
     await atlasHeading();
     const stage = () => screen.getByRole('region', { name: 'Architecture diagram' }).querySelector('.atlas-stage');
 
     expect(stage()).toHaveClass('is-shown');
     await user.click(within(layers()).getByRole('button', { name: 'All Layers' }));
-    expect(currentLayer()).toBe('All Layers');
+    await waitFor(() => expect(currentLayer()).toBe('All Layers'));
     // Routing is unavailable here, so the System layer waits, then shows its authored wires.
     expect(stage()).not.toHaveClass('is-shown');
     await waitFor(() => expect(stage()).toHaveClass('is-shown'), { timeout: 3000 });

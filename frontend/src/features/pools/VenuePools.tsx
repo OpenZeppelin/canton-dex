@@ -25,13 +25,11 @@ import { StatusBadge } from '../../ui/Badge';
 import { Card, CardHeader, DataList } from '../../ui/Card';
 import { CopyField } from '../../ui/CopyField';
 import { Disclosure } from '../../ui/Disclosure';
-import { NoticeBoard } from '../../ui/NoticeBoard';
 import { AsyncSection, EmptyState, ErrorState } from '../../ui/States';
 import { PageHeader } from '../../ui/PageHeader';
 import { TokenPair } from '../../ui/TokenLogo';
 import { PoolProposalForm } from './PoolProposalForm';
 import { PoolPauseStatus } from './PoolStatus';
-import { usePoolNotices } from './poolNotices';
 import { isOpenPoolProposal, PoolPair, PoolProposalCard, poolAuthorities } from './PoolProposalCard';
 
 type Filter = 'open' | 'created' | 'all';
@@ -66,7 +64,6 @@ export function VenuePools() {
   const pools = useAsync((signal) => client.admin.listPools({ signal }), [client], {
     pollWhile: () => true,
   });
-  const updates = usePoolNotices(proposals.data);
   const [creating, setCreating] = useState(false);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<Filter>('open');
@@ -111,7 +108,6 @@ export function VenuePools() {
         actions={creating ? null : <Button onClick={() => setCreating(true)}>New pool</Button>}
       />
 
-      <NoticeBoard notices={updates.notices} onDismiss={updates.dismiss} />
 
       <div className="grid grid-cols-2 gap-3 min-[721px]:grid-cols-3">
         <Stat label="Pools" value={pools.data?.length} />

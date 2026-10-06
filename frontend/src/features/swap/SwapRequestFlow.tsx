@@ -356,6 +356,7 @@ function ComposeStage({
       amountIn: amountText,
       slippageBps: slippage ?? 0,
     }),
+    { observe: false },
   );
   const inSymbol = direction === 'BaseToQuote' ? base : quote;
   // While a quote is in flight the terms are fixed, so the reply always

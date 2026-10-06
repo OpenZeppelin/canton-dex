@@ -16,6 +16,7 @@ import type { DexClient } from '../lib/api/port';
 import type { Profile } from '../lib/api/types';
 import type { CantonWallet } from '../wallet/types';
 import { useAsync } from './useAsync';
+import { NotificationProvider } from './notifications';
 
 const ClientContext = createContext<DexClient | null>(null);
 const WalletContext = createContext<CantonWallet | null>(null);
@@ -123,13 +124,23 @@ export function DexProvider({
   children: ReactNode;
 }) {
   const keyIndex = useState(0);
+  const [connection, setConnection] = useState({ client, generation: 0 });
+  if (connection.client !== client) {
+    setConnection({ client, generation: connection.generation + 1 });
+  }
   return (
     <ControlsContext.Provider value={controls}>
       <DemoApiContext.Provider value={demo}>
         <WalletContext.Provider value={wallet}>
           <SessionContext.Provider value={session}>
             <KeyIndexContext.Provider value={keyIndex}>
-              <ClientContext.Provider value={client}>{children}</ClientContext.Provider>
+              <ClientContext.Provider value={client}>
+                {/* Session changes intentionally remount pages and feeds: forms,
+                    baselines and notification history belong to that session. */}
+                <NotificationProvider key={`${session.mode}:${session.current?.accountId ?? 'anonymous'}:${session.current?.role ?? ''}:${connection.generation}`}>
+                  {children}
+                </NotificationProvider>
+              </ClientContext.Provider>
             </KeyIndexContext.Provider>
           </SessionContext.Provider>
         </WalletContext.Provider>

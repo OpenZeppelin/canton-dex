@@ -53,7 +53,7 @@ export function WalletRegistration({
     if (!live()) return null;
     setIdentity(key);
     return key;
-  });
+  }, { observe: false });
 
   const prepare = useAction((key: WalletKey) =>
     client.onboarding.prepareParty(onboarding.id, { publicKey: key.publicKey }),

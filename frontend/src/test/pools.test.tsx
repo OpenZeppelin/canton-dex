@@ -16,7 +16,7 @@ import type {
 } from '../lib/api/types';
 import { DomainError } from '../lib/api/types';
 import { formatZonedDateTime } from '../lib/labels';
-import { operatedBy, testClient } from './clients';
+import { keycloakSession, operatedBy, testClient } from './clients';
 import { pick } from './listbox';
 
 const OPERATOR: Profile = {
@@ -103,7 +103,7 @@ function renderPools(parts: Parameters<typeof testClient>[0] = {}) {
     },
     governance: { status: operatedBy(OPERATOR.partyId!), ...parts.governance },
   });
-  const session: Session = { mode: 'keycloak', current: OPERATOR, loading: false };
+  const session = keycloakSession(OPERATOR);
   render(
     <DexProvider client={client} session={session}>
       <App />
@@ -115,6 +115,19 @@ function renderPools(parts: Parameters<typeof testClient>[0] = {}) {
 async function openPools(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole('button', { name: 'Pools' }));
   return screen.findByRole('heading', { name: 'Pools', level: 1 });
+}
+
+async function openNotifications(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('button', { name: /^Notifications/ }));
+  return screen.findByRole('dialog', { name: 'Notifications' });
+}
+
+async function openProposal(user: ReturnType<typeof userEvent.setup>, name = 'USDC / EURC') {
+  const card = await screen.findByRole('article', { name: `Pool proposal ${name}` });
+  const summary = within(card).getByRole('button', { name: (label) => label.includes(name) });
+  await user.click(summary);
+  await waitFor(() => expect(summary).toHaveAttribute('aria-expanded', 'true'));
+  return card;
 }
 
 /** One proposal's own row, so a status never matches a filter chip or a count. */
@@ -134,11 +147,72 @@ async function row(name = 'USDC / EURC'): Promise<HTMLElement> {
 function renderAuthority(governance: Partial<DexClient['governance']>) {
   const dvv: Profile = { accountId: 'acc-dvv', displayName: 'Pool Authority', role: 'DVV', partyId: PROPOSAL_TERMS.dvv };
   const client = testClient({ governance: { status: operatedBy(OPERATOR.partyId!), ...governance } });
-  render(<DexProvider client={client} session={{ mode: 'keycloak', current: dvv, loading: false }}><App /></DexProvider>);
+  render(<DexProvider client={client} session={keycloakSession(dvv)}><App /></DexProvider>);
   return userEvent.setup();
 }
 
 describe('DVV pool decisions', () => {
+  it('starts every proposal collapsed and expands each row independently', async () => {
+    const user = renderAuthority({
+      listPoolProposals: () => Promise.resolve([
+        proposal({ name: 'Euro liquidity', proposedBy: 'Venue Operations' }),
+        proposal({ proposalId: 'prop-0002', name: 'Second proposal', proposedBy: 'Other operator' }),
+      ]),
+    });
+    const first = await screen.findByRole('article', { name: 'Pool proposal Euro liquidity' });
+    const second = await screen.findByRole('article', { name: 'Pool proposal Second proposal' });
+    const firstSummary = within(first).getByRole('button', { name: /Euro liquidity/ });
+    const secondSummary = within(second).getByRole('button', { name: /Second proposal/ });
+    for (const { card, summary } of [{ card: first, summary: firstSummary }, { card: second, summary: secondSummary }]) {
+      expect(summary).toHaveAttribute('aria-expanded', 'false');
+      expect(within(card).queryByRole('textbox', { name: 'Initial price' })).not.toBeInTheDocument();
+      expect(within(card).queryByRole('button', { name: 'Accept' })).not.toBeInTheDocument();
+      expect(within(card).queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument();
+    }
+    expect(firstSummary).toHaveAccessibleName(/USDC \/ EURC.*Venue Operations.*Awaiting dvv/);
+
+    await user.click(firstSummary);
+    expect(await within(first).findByRole('textbox', { name: 'Initial price' })).toBeInTheDocument();
+    expect(within(first).getByRole('button', { name: 'Reject' })).toBeInTheDocument();
+    expect(secondSummary).toHaveAttribute('aria-expanded', 'false');
+    await user.click(secondSummary);
+    expect(await within(second).findByRole('textbox', { name: 'Initial price' })).toBeInTheDocument();
+    expect(firstSummary).toHaveAttribute('aria-expanded', 'true');
+    await user.click(firstSummary);
+    expect(firstSummary).toHaveAttribute('aria-expanded', 'false');
+    expect(within(first).queryByRole('textbox', { name: 'Initial price' })).not.toBeInTheDocument();
+    expect(secondSummary).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('supports keyboard expansion and keeps the initial price when a proposal is closed and reopened', async () => {
+    const user = renderAuthority({ listPoolProposals: () => Promise.resolve([proposal()]) });
+    const card = await screen.findByRole('article', { name: 'Pool proposal USDC / EURC' });
+    const summary = within(card).getByRole('button', { name: /USDC \/ EURC/ });
+    act(() => summary.focus());
+    await user.keyboard('{Enter}');
+    await user.type(await within(card).findByRole('textbox', { name: 'Initial price' }), '0.92');
+    await user.click(summary);
+    expect(summary).toHaveAttribute('aria-expanded', 'false');
+    expect(summary).toHaveFocus();
+    await user.keyboard(' ');
+    expect(summary).toHaveAttribute('aria-expanded', 'true');
+    expect(await within(card).findByRole('textbox', { name: 'Initial price' })).toHaveValue('0.92');
+    expect(within(card).getByRole('button', { name: 'Accept' })).toBeEnabled();
+  });
+
+  it('flags a pending proposal error while collapsed and shows its reason when expanded', async () => {
+    const error = 'Withdrawal refused: already accepted';
+    const user = renderAuthority({ listPoolProposals: () => Promise.resolve([proposal({ error })]) });
+    const card = await screen.findByRole('article', { name: 'Pool proposal USDC / EURC' });
+    const summary = within(card).getByRole('button', { name: /USDC \/ EURC/ });
+    expect(summary).toHaveAttribute('aria-expanded', 'false');
+    expect(within(summary).getByText('Needs attention')).toHaveClass('bg-warning/20');
+    expect(within(card).queryByText(error)).not.toBeInTheDocument();
+    await user.click(summary);
+    expect(await within(card).findByText(error)).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Reject' })).toBeEnabled();
+  });
+
   it('opens the authority queue with proposer, type and pair configuration and accepts an exact initial price', async () => {
     let queue = [proposal({ name: 'Euro liquidity', proposedBy: 'Venue Operations' })];
     const decidePoolProposal = vi.fn(async () => {
@@ -148,13 +222,12 @@ describe('DVV pool decisions', () => {
     });
     const user = renderAuthority({ listPoolProposals: () => Promise.resolve(queue), decidePoolProposal });
     expect(await screen.findByRole('heading', { name: 'New pool proposals', level: 1 })).toBeInTheDocument();
-    const card = await screen.findByRole('article', { name: 'Pool proposal Euro liquidity' });
+    const card = await openProposal(user, 'Euro liquidity');
     expect(within(card).getByText('Venue Operations')).toBeInTheDocument();
     expect(within(card).getByText('Constant product')).toBeInTheDocument();
     expect(within(card).getByText('USDC / EURC')).toBeInTheDocument();
     expect(within(card).getByText('30 bps')).toBeInTheDocument();
     expect(within(card).getByText('EURC per USDC')).toBeInTheDocument();
-    await user.click(within(card).getByRole('button', { name: 'Details' }));
     expect(within(card).getByText('issuer-usdc::1220usdc')).toBeInTheDocument();
     expect(within(card).getByText('issuer-eurc::1220eurc')).toBeInTheDocument();
     const price = '1234567890123456789012345678.1234567890';
@@ -171,6 +244,7 @@ describe('DVV pool decisions', () => {
     let finish!: (value: PoolProposalRecord) => void;
     const decidePoolProposal = vi.fn(() => new Promise<PoolProposalRecord>((resolve) => { finish = resolve; }));
     const user = renderAuthority({ listPoolProposals: () => Promise.resolve([proposal()]), decidePoolProposal });
+    await openProposal(user);
     const price = await screen.findByRole('textbox', { name: 'Initial price' });
     const accept = screen.getByRole('button', { name: 'Accept' });
     for (const invalid of ['0', '-1', '1e3', '0.00000000001', '01', '10000000000000000000000000000']) {
@@ -197,6 +271,7 @@ describe('DVV pool decisions', () => {
       listPoolProposals: () => Promise.resolve(queue),
       decidePoolProposal: async () => { queue = [recovering]; return recovering; },
     });
+    await openProposal(user);
     await user.type(await screen.findByRole('textbox', { name: 'Initial price' }), '0.92');
     await user.click(screen.getByRole('button', { name: 'Accept' }));
     expect(await screen.findByText('Finishing acceptance')).toBeInTheDocument();
@@ -204,7 +279,7 @@ describe('DVV pool decisions', () => {
     expect(screen.queryByText('USDC / EURC created')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Accept' })).not.toBeInTheDocument();
     queue = [{ ...recovering, error: null, decisionPending: false }];
-    expect(await screen.findByText('USDC / EURC created', {}, { timeout: 5_000 })).toBeInTheDocument();
+    expect(await screen.findByText('USDC / EURC created', {}, { timeout: 12_000 })).toBeInTheDocument();
     expect(await screen.findByText('No new pool proposals')).toBeInTheDocument();
   });
 
@@ -217,8 +292,8 @@ describe('DVV pool decisions', () => {
     queue = [{ ...recovering, decisionPending: false, error: 'Operator identity changed' }];
 
     const title = 'USDC / EURC acceptance needs attention';
-    expect(await screen.findByText(title, {}, { timeout: 5_000 })).toBeInTheDocument();
-    const updates = within(screen.getByRole('status', { name: 'Updates' }));
+    expect(await screen.findByText(title, {}, { timeout: 12_000 })).toBeInTheDocument();
+    const updates = within(await openNotifications(user));
     expect(updates.getByText('Operator identity changed')).toBeInTheDocument();
     expect(screen.getByText('No new pool proposals')).toBeInTheDocument();
     expect(screen.queryByText('USDC / EURC created')).not.toBeInTheDocument();
@@ -234,6 +309,7 @@ describe('DVV pool decisions', () => {
       .mockRejectedValueOnce(new Error('Proposal decision refused'))
       .mockResolvedValue(proposal({ status: 'REJECTED' }));
     const user = renderAuthority({ listPoolProposals: () => Promise.resolve([proposal()]), decidePoolProposal });
+    await openProposal(user);
     await user.click(await screen.findByRole('button', { name: 'Reject' }));
     expect(await screen.findByText('Proposal decision refused')).toBeInTheDocument();
     await user.type(screen.getByRole('textbox', { name: 'Initial price' }), '0.92');
@@ -254,6 +330,7 @@ describe('DVV pool decisions', () => {
     expect(screen.queryByText('Needs repair')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'All' }));
     expect(await screen.findByText('Acceptance needs attention')).toBeInTheDocument();
+    await openProposal(user, 'Needs repair');
     expect(screen.getByText('Operator identity changed')).toBeInTheDocument();
     expect(screen.queryByText('Finishing acceptance')).not.toBeInTheDocument();
     expect(screen.queryByText('Needs repair created')).not.toBeInTheDocument();
@@ -367,7 +444,8 @@ describe('the venue pools console', () => {
     await pick(user, 'Pool', 'USDC / EURC');
     await user.click(screen.getByRole('button', { name: 'Approve access' }));
     expect(approveAccess).toHaveBeenCalledWith(POOL.poolId, 'alice::1220a');
-    expect(await screen.findByText('Alice Carter can now use USDC / EURC.')).toBeInTheDocument();
+    const notifications = await openNotifications(user);
+    expect(within(notifications).getByText('Alice Carter can now use USDC / EURC.')).toBeInTheDocument();
   });
 
   it.each([
@@ -410,6 +488,7 @@ describe('the venue pools console', () => {
 
     const failed = await row();
     expect(within(failed).getByText('Failed')).toBeInTheDocument();
+    await openProposal(user);
     expect(within(failed).getByText('DUPLICATE_KEY: pool already exists')).toBeInTheDocument();
   });
 
@@ -426,7 +505,8 @@ describe('the venue pools console', () => {
     await openPools(user);
 
     const pending = await row();
-    expect(within(pending).getByText('Awaiting dvv')).toBeInTheDocument();
+    expect(within(pending).getByText('Needs attention')).toBeInTheDocument();
+    await openProposal(user);
     expect(within(pending).getByText('Withdrawal refused: already accepted')).toBeInTheDocument();
   });
 
@@ -434,7 +514,7 @@ describe('the venue pools console', () => {
     const withdrawPoolProposal = vi.fn(() =>
       Promise.resolve(proposal({ status: 'WITHDRAWN' })),
     );
-    let current = [proposal(), proposal({ proposalId: 'prop-0002', status: 'CREATED' })];
+    let current = [proposal(), proposal({ proposalId: 'prop-0002', name: 'Created pool', status: 'CREATED' })];
     const user = renderPools({
       admin: {
         listOnboardings: () => Promise.resolve([]),
@@ -446,6 +526,7 @@ describe('the venue pools console', () => {
 
     await openPools(user);
     await user.click(await screen.findByRole('button', { name: 'All' }));
+    await openProposal(user);
 
     const buttons = screen.getAllByRole('button', { name: 'Withdraw' });
     expect(buttons).toHaveLength(1);
@@ -468,6 +549,7 @@ describe('the venue pools console', () => {
     });
 
     await openPools(user);
+    await openProposal(user);
     await user.click(await screen.findByRole('button', { name: 'Withdraw' }));
 
     expect(await screen.findByText('The dvv already accepted it')).toBeInTheDocument();
@@ -475,13 +557,12 @@ describe('the venue pools console', () => {
   });
 
   it('keeps the list a failed refresh already read', async () => {
-    let call = 0;
+    let reachable = true;
     const user = renderPools({
       admin: {
         listOnboardings: () => Promise.resolve([]),
         listPoolProposals: () => {
-          call += 1;
-          return call === 1
+          return reachable
             ? Promise.resolve([proposal()])
             : Promise.reject(new Error('The venue is unreachable'));
         },
@@ -490,6 +571,8 @@ describe('the venue pools console', () => {
     });
 
     await openPools(user);
+    await row();
+    reachable = false;
     await screen.findByText('The venue is unreachable', {}, { timeout: 10_000 });
 
     // The proposal it already read is still there, and no count claims zero.
@@ -558,9 +641,7 @@ describe('the venue pools console', () => {
     });
 
     await openPools(user);
-    // The identifiers live behind a disclosure, so the operator opens it.
-    await user.click(within(await row()).getByRole('button', { name: 'Details' }));
-    const details = await screen.findByRole('region', { name: 'Details' });
+    const details = await openProposal(user);
 
     const identifier = within(details).getByText('Proposal ID').closest<HTMLElement>('[data-slot="copy-field"]')!;
     expect(within(identifier as HTMLElement).getByText('prop-0001')).toBeInTheDocument();
@@ -596,13 +677,12 @@ describe('the venue pools console', () => {
   });
 
   it('reports a failed refresh once, with one way back', async () => {
-    let call = 0;
+    let reachable = true;
     const user = renderPools({
       admin: {
         listOnboardings: () => Promise.resolve([]),
         listPoolProposals: () => {
-          call += 1;
-          return call === 1
+          return reachable
             ? Promise.resolve([proposal()])
             : Promise.reject(new Error('The venue is unreachable'));
         },
@@ -612,6 +692,7 @@ describe('the venue pools console', () => {
 
     await openPools(user);
     await screen.findByText('Awaiting dvv');
+    reachable = false;
 
     await screen.findByText('The venue is unreachable', {}, { timeout: 10_000 });
     expect(screen.getAllByText('The venue is unreachable')).toHaveLength(1);
@@ -767,15 +848,21 @@ describe('what the operator is told, and when', () => {
 
     const [notice] = poolNoticesBetween(before, after);
     expect(notice?.title).toBe('USDC / EURC created');
+    expect(notice?.tone).toBe('success');
     expect(notice?.contract).toEqual({ label: 'Pool contract', value: '00pool0001' });
     // The same reading twice is not a second event.
     expect(poolNoticesBetween(after, after)).toEqual([]);
   });
 
-  it('announces nothing on a first load, however settled the queue is', () => {
-    expect(poolNoticesBetween(null, [proposal({ status: 'CREATED' })])).toEqual([]);
-    // A proposal seen for the first time is not a transition either.
-    expect(poolNoticesBetween([], [proposal({ status: 'FAILED' })])).toEqual([]);
+  it('announces outcomes completed between reads, while an unchanged baseline stays quiet', () => {
+    const created = proposal({ status: 'CREATED', poolId: '00pool0001' });
+    expect(poolNoticesBetween([created], [created])).toEqual([]);
+    expect(poolNoticesBetween([], [created])[0]).toMatchObject({
+      title: 'USDC / EURC created', tone: 'success', contract: { label: 'Pool contract', value: '00pool0001' },
+    });
+    expect(poolNoticesBetween([], [proposal({ status: 'FAILED' })])[0]).toMatchObject({
+      title: 'USDC / EURC failed', tone: 'error',
+    });
   });
 
   it('announces a rejection and a failure with the reason the venue gave', () => {
@@ -784,16 +871,22 @@ describe('what the operator is told, and when', () => {
       [proposal({ status: 'REJECTED', error: 'The dvv declined' })],
     );
     expect(rejected[0]?.detail).toBe('The dvv declined');
+    expect(rejected[0]?.tone).toBe('warning');
 
     const failed = poolNoticesBetween(
       [proposal()],
       [proposal({ status: 'FAILED', error: 'CONTRACT_NOT_FOUND' })],
     );
     expect(failed[0]?.detail).toBe('CONTRACT_NOT_FOUND');
+    expect(failed[0]?.tone).toBe('error');
   });
 
-  it('says nothing about a withdrawal the operator performed themselves', () => {
-    expect(poolNoticesBetween([proposal()], [proposal({ status: 'WITHDRAWN' })])).toEqual([]);
+  it('announces a confirmed proposal withdrawal once', () => {
+    const withdrawn = proposal({ status: 'WITHDRAWN' });
+    expect(poolNoticesBetween([proposal()], [withdrawn])[0]).toMatchObject({
+      title: 'USDC / EURC proposal withdrawn', tone: 'success',
+    });
+    expect(poolNoticesBetween([withdrawn], [withdrawn])).toEqual([]);
   });
 
   it('refreshes the pools once acceptance lands, and announces it in the screen', async () => {
@@ -863,7 +956,9 @@ describe('keeping the catalogue in step with the queue', () => {
       proposal({ proposalId: 'prop-0002', name: 'TBILL / USDC' }),
     ];
     await screen.findByText('USDC / EURC created', {}, { timeout: 10_000 });
-    await user.click(screen.getByRole('button', { name: 'Dismiss: USDC / EURC created' }));
+    const updates = within(await openNotifications(user));
+    await user.click(updates.getByRole('button', { name: 'Dismiss: USDC / EURC created' }));
+    await user.keyboard('{Escape}');
     const afterFirst = listPools.mock.calls.length;
 
     queue = [

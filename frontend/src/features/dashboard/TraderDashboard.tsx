@@ -8,8 +8,6 @@ import { StatusBadge } from '../../ui/Badge';
 import { Card, CardHeader } from '../../ui/Card';
 import { PageHeader } from '../../ui/PageHeader';
 import { AsyncSection, EmptyState, ErrorState, RefreshFailure } from '../../ui/States';
-import { NoticeBoard } from '../../ui/NoticeBoard';
-import { useOnboardingNotices } from '../onboarding/notices';
 import { confirmedPoolIds, isSettling, isWorking } from '../onboarding/progress';
 import { usePoolCatalogue } from '../pools/PoolStatus';
 import { AttestationReceipt } from './AttestationReceipt';
@@ -39,7 +37,6 @@ export function TraderDashboard({
   const catalogue = usePoolCatalogue();
 
   const open = confirmedPoolIds(onboarding.data);
-  const updates = useOnboardingNotices(onboarding.data);
   const party = onboarding.data?.party?.partyId;
 
   return (
@@ -54,8 +51,6 @@ export function TraderDashboard({
           ) : undefined
         }
       />
-
-      <NoticeBoard notices={updates.notices} onDismiss={updates.dismiss} />
 
       {onboarding.error && onboarding.data !== undefined ? (
         <RefreshFailure error={onboarding.error} onRetry={onboarding.reload} />

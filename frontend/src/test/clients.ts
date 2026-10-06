@@ -1,4 +1,23 @@
 import type { DexClient } from '../lib/api/port';
+import type { Profile } from '../lib/api/types';
+import type { Session } from '../app/runtime';
+
+export function keycloakSession(profile: Profile): Session {
+  return {
+    mode: 'keycloak',
+    current: profile,
+    loading: false,
+    auth: {
+      status: 'authenticated',
+      principal: {
+        issuer: 'http://localhost:18082/realms/Dex',
+        subject: profile.accountId,
+        username: profile.accountId,
+      },
+      error: null,
+    },
+  };
+}
 
 /** An operation the test under way never reaches, and fails loudly if it does. */
 function unused(name: string) {

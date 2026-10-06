@@ -23,14 +23,11 @@ import { DetailDialog } from '../../ui/DetailDialog';
 import { AsyncSection, EmptyState } from '../../ui/States';
 import { walletMessage, type WalletSigner } from '../wallet/signing';
 import { lacksPoolAccess } from '../onboarding/progress';
-import { balanceOf, instrumentLabel } from './terms';
-
-/** Statuses nothing will move on its own. Everything else is still in flight. */
-const SETTLED_FOR_GOOD = new Set<Swap['status']>(['SETTLED', 'WITHDRAWN', 'FAILED', 'CANCELLED']);
+import { balanceOf, instrumentLabel, swapFinished } from './terms';
 
 /** True while any request on the page can still change, which is when to keep reading. */
 export function hasOutstanding(page: SwapActivityPage): boolean {
-  return page.items.some((swap) => !SETTLED_FOR_GOOD.has(swap.status));
+  return page.items.some((swap) => !swapFinished(swap));
 }
 
 /** The instrument's own precision, where the venue reported a balance for it. */

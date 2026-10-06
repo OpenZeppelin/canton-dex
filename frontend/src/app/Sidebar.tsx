@@ -26,6 +26,8 @@ interface SidebarProps<Id extends string> {
   docs: { active: boolean; onSelect: () => void };
   /** Identity, role and sign-out. Composed by the shell, rendered at the foot. */
   footer: ReactNode;
+  /** Shared workspace controls in the compact top bar. */
+  toolbar?: ReactNode;
 }
 
 const DOCS_ICON = 'dev-docs';
@@ -261,6 +263,7 @@ export function Sidebar<Id extends string>({
   onSelect,
   docs,
   footer,
+  toolbar,
 }: SidebarProps<Id>) {
   const compact = useIsCompact();
   const [open, setOpen] = useState(false);
@@ -465,6 +468,7 @@ export function Sidebar<Id extends string>({
         <Mark />
         <span>Canton DEX</span>
       </div>
+      {toolbar ? <div className="ml-auto">{toolbar}</div> : null}
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
+import { useNotificationPublish } from '../../app/notifications';
 import { useDexClient } from '../../app/runtime';
-import { useAction, useAsync, type AsyncResult } from '../../app/useAsync';
+import { useAction, useAsync, useLive, type AsyncResult } from '../../app/useAsync';
 import type { PoolDetail, PoolPause } from '../../lib/api/types';
 
 export interface PoolPauseControl {
@@ -41,6 +42,8 @@ interface Answer extends PoolPause {
  */
 export function usePoolPause(): OperatorPools {
   const client = useDexClient();
+  const publish = useNotificationPublish();
+  const live = useLive();
   const sequence = useRef(0);
   const [answers, setAnswers] = useState<Readonly<Record<string, Answer>>>({});
   const [target, setTarget] = useState<string>();
@@ -57,9 +60,18 @@ export function usePoolPause(): OperatorPools {
   );
 
   async function set(poolId: string, paused: boolean) {
+    const name = read.data?.pools.find((pool) => pool.poolId === poolId)?.name ?? poolId;
     setTarget(poolId);
     const committed = await send.perform(poolId, paused);
-    if (!committed) return;
+    if (!committed || committed.poolId !== poolId) return;
+    publish([{
+      id: `settlement-pause:${poolId}:${committed.paused}:${committed.pausedAt ?? crypto.randomUUID()}`,
+      title: committed.paused ? 'Pool paused' : 'Pool resumed',
+      detail: name,
+      tone: 'success',
+      destination: 'operator-settlement',
+    }]);
+    if (!live()) return;
     sequence.current += 1;
     const answer = { paused: committed.paused, pausedAt: committed.pausedAt, after: sequence.current };
     setAnswers((all) => ({ ...all, [poolId]: answer }));

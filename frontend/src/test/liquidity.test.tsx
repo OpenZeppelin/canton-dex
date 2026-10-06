@@ -15,7 +15,7 @@ import {
   type LpPositions,
 } from '../lib/api/types';
 import type { CantonWallet } from '../wallet/types';
-import { testClient } from './clients';
+import { keycloakSession, testClient } from './clients';
 import { testWallet } from './wallets';
 import {
   ACCESS_REFUSED,
@@ -105,7 +105,7 @@ async function quoteDeposit(user: ReturnType<typeof userEvent.setup>) {
 
 describe('where liquidity lives', () => {
   it('is a section of its own for a signed-in trader', async () => {
-    const session: Session = { mode: 'keycloak', current: TRADER, loading: false };
+    const session = keycloakSession(TRADER);
     render(
       <DexProvider client={liquidityClient({ swaps: { activity: NO_HISTORY } })} session={session}>
         <App />

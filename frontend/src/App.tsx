@@ -1,11 +1,14 @@
 import { Button } from '@openzeppelin/ui-components';
-import { lazy, Suspense, useState, type ReactElement } from 'react';
+import { lazy, Suspense, useRef, useState, type ReactElement } from 'react';
 import { useDemoApi, useDemoControls, useSession, type Session } from './app/runtime';
 import { Sidebar } from './app/Sidebar';
 import { Mark } from './app/Mark';
 import { useDocsRoute } from './app/useDocsRoute';
 import type { AsyncResult } from './app/useAsync';
 import { useTheme } from './app/useTheme';
+import { useIsCompact } from './app/useMediaQuery';
+import { NotificationEvents } from './app/NotificationEvents';
+import type { NotificationDestination } from './app/notifications';
 import type { NextStepTarget } from './features/dashboard/nextStep';
 import { TraderDashboard } from './features/dashboard/TraderDashboard';
 import { ActiveSuccessions } from './features/governance/ActiveSuccessions';
@@ -29,6 +32,7 @@ import { Card } from './ui/Card';
 import { SelectControl } from './ui/Field';
 import { TextLink } from './ui/Link';
 import { EmptyState, Loading } from './ui/States';
+import { NotificationBell, NotificationToast } from './ui/NotificationBell';
 
 /** Loaded on first visit, so the docs stay out of the trading bundle. */
 const DocsPage = lazy(() =>
@@ -123,6 +127,8 @@ export function App() {
   const demo = useDemoApi();
   const controls = useDemoControls();
   const { dark, toggle } = useTheme();
+  const compact = useIsCompact();
+  const notificationTrigger = useRef<HTMLButtonElement>(null);
   const [requested, setView] = useState<View>({ name: 'trader-dashboard' });
   const { docs, open: openDocs, leave: leaveDocs } = useDocsRoute();
   const role = session.current?.role;
@@ -147,9 +153,19 @@ export function App() {
   const items = navFor(role ?? 'TRADER', demo !== null, operating);
   const reachable = items.some((item) => item.id === sectionOf(requested));
   const view = reachable ? requested : sectionViews[items[0]!.id];
+  const navigateNotification = (destination: NotificationDestination) => {
+    if (!items.some((item) => item.id === destination)) return;
+    leaveDocs();
+    setView(sectionViews[destination]);
+  };
+  const canNavigateNotification = (destination: NotificationDestination) => items.some((item) => item.id === destination);
+  const notificationBell = session.current && signedIn
+    ? <NotificationBell onNavigate={navigateNotification} canNavigate={canNavigateNotification} triggerRef={notificationTrigger} />
+    : null;
 
   return (
     <div className="flex min-h-screen flex-col wide:h-screen wide:min-h-0">
+      {session.current && signedIn ? <NotificationEvents governance={governance} sections={items.map((item) => item.id)} /> : null}
       {/* Only the demo needs a standing warning: everything it shows is made
           up. In real mode the screens say what is simulated where it matters,
           on the documents and on the signer. */}
@@ -187,6 +203,7 @@ export function App() {
               setView(sectionViews[id]);
             }}
             docs={{ active: docs, onSelect: openDocs }}
+            toolbar={notificationBell}
             footer={
               <SidebarFooter
                 session={session}
@@ -209,6 +226,13 @@ export function App() {
         ) : null}
 
         <div className="flex min-w-0 flex-1 flex-col wide:overflow-y-auto">
+          {!compact && notificationBell ? (
+            <header className="bg-background/95 sticky top-0 z-30 border-b backdrop-blur-sm">
+              <div className="mx-auto flex h-14 w-full max-w-6xl items-center justify-end px-4 sm:px-7">
+                {notificationBell}
+              </div>
+            </header>
+          ) : null}
           <main
             className={
               docs
@@ -239,6 +263,7 @@ export function App() {
           </main>
         </div>
       </div>
+      {session.current && signedIn ? <NotificationToast onNavigate={navigateNotification} canNavigate={canNavigateNotification} triggerRef={notificationTrigger} /> : null}
     </div>
   );
 }

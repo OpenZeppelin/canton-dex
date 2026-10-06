@@ -7,6 +7,7 @@
  * @packageDocumentation
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useNotificationRefresh } from './notifications';
 
 export interface AsyncResult<T> {
   data: T | undefined;
@@ -30,6 +31,10 @@ interface AsyncOptions<T> {
   /** Re-runs on an interval while true, for work that settles over time. */
   pollWhile?: (data: T) => boolean;
   enabled?: boolean;
+  /** Background feeds can refresh less often than the operation currently on screen. */
+  intervalMs?: number;
+  /** Background feeds have no retry control and must recover from a failed first read. */
+  retryInitialError?: boolean;
 }
 
 /** True while the tab is on screen. A hidden tab polls nothing. */
@@ -51,7 +56,7 @@ export function useAsync<T>(
   deps: readonly unknown[],
   options: AsyncOptions<T> = {},
 ): AsyncResult<T> {
-  const { pollWhile, enabled = true } = options;
+  const { pollWhile, enabled = true, intervalMs = POLL_INTERVAL_MS, retryInitialError = false } = options;
   const [data, setData] = useState<T>();
   const [error, setError] = useState<Error>();
   const [loading, setLoading] = useState(enabled);
@@ -95,7 +100,7 @@ export function useAsync<T>(
     const schedule = () => {
       if (!active) return;
       // Steady while the venue answers; backing off while it refuses.
-      const delay = Math.min(POLL_INTERVAL_MS * 2 ** failures.current, MAX_BACKOFF_MS);
+      const delay = Math.min(intervalMs * 2 ** failures.current, MAX_BACKOFF_MS);
       timer = setTimeout(() => {
         timer = undefined;
         void load(false);
@@ -130,7 +135,7 @@ export function useAsync<T>(
         setError(cause instanceof Error ? cause : new Error(String(cause)));
         // One refused answer is not the end of work already under way: keep
         // watching, and let the next success clear the error.
-        if (shown.current !== undefined) schedule();
+        if (shown.current !== undefined || (retryInitialError && polling)) schedule();
       } finally {
         if (current === controller) {
           current = undefined;
@@ -170,7 +175,7 @@ export function useAsync<T>(
       if (timer) clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [...deps, nonce, enabled]);
+  }, [...deps, nonce, enabled, intervalMs, retryInitialError]);
 
   return { data, error, loading, reload };
 }
@@ -225,9 +230,12 @@ export interface ActionResult<A extends unknown[], T> {
   clearError: () => void;
 }
 
+/** Actions may change backend state even after a failed response; reads and wallet setup opt out of observation. */
 export function useAction<A extends unknown[], T>(
   run: (...args: A) => Promise<T>,
+  { observe = true }: { observe?: boolean } = {},
 ): ActionResult<A, T> {
+  const refreshNotifications = useNotificationRefresh();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<Error>();
   const runRef = useRef(run);
@@ -243,8 +251,9 @@ export function useAction<A extends unknown[], T>(
       return undefined;
     } finally {
       setPending(false);
+      if (observe) refreshNotifications();
     }
-  }, []);
+  }, [observe, refreshNotifications]);
 
   return { perform, pending, error, clearError: useCallback(() => setError(undefined), []) };
 }

@@ -15,8 +15,7 @@ const TONE: Record<NoteTone, string> = {
  * `role="alert"` before it spreads the props it was given, so passing `role`
  * replaces it. These notes are on the screen before the reader arrives and
  * never change, so announcing them on every load would interrupt whatever
- * else is being read, and the ones inside the notice board sit in a polite
- * live region that already announces them once.
+ * else is being read.
  */
 export function Note({
   tone = 'info',

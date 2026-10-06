@@ -169,6 +169,41 @@
   }
 }
 
+.notification-popover {
+  transform-origin: var(--radix-popover-content-transform-origin);
+}
+
+.notification-popover[data-state='open'] {
+  animation: notification-enter 200ms var(--ease-out) both;
+}
+
+.notification-popover[data-state='closed'] {
+  animation: notification-exit 140ms var(--ease-in, cubic-bezier(0.4, 0, 1, 1)) forwards;
+  pointer-events: none;
+}
+
+@keyframes notification-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes notification-exit {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

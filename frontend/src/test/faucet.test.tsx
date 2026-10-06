@@ -7,7 +7,7 @@ import { DexProvider, type Session } from '../app/runtime';
 import { Faucet } from '../features/tokens/Faucet';
 import { DomainError, type FaucetResult } from '../lib/api/types';
 import type { CantonWallet } from '../wallet/types';
-import { testClient } from './clients';
+import { keycloakSession, testClient } from './clients';
 import { testWallet } from './wallets';
 import { BALANCES, BTC, onboarded, PREPARATION, PREPARED_HASH, TRADER, USDC } from './venue-fixtures';
 
@@ -24,13 +24,17 @@ function signingWallet(overrides: Partial<CantonWallet> = {}): CantonWallet {
   });
 }
 
-function faucet(parts: Parameters<typeof testClient>[0] = {}, wallet = signingWallet(), content: ReactElement = <Faucet />) {
+function faucet(
+  parts: Parameters<typeof testClient>[0] = {},
+  wallet = signingWallet(),
+  content: ReactElement = <Faucet />,
+  session: Session = { mode: 'keycloak', current: TRADER, loading: false },
+) {
   const client = testClient({
     ...parts,
     onboarding: { mine: () => Promise.resolve(onboarded()), ...parts.onboarding },
     tokens: { faucetStatus: () => Promise.resolve(CLAIMED), ...parts.tokens },
   });
-  const session: Session = { mode: 'keycloak', current: TRADER, loading: false };
   render(<DexProvider client={client} session={session} wallet={wallet}>{content}</DexProvider>);
   return userEvent.setup();
 }
@@ -45,7 +49,7 @@ it('opens Faucet below Onboarding and keeps claim controls out of Swap and Liqui
     pools: { list: () => Promise.resolve([]) },
     tokens: { balances: () => Promise.resolve(BALANCES), faucetStatus },
     swaps: { activity: () => Promise.resolve({ items: [], nextCursor: null }) },
-  }, signingWallet(), <App />);
+  }, signingWallet(), <App />, keycloakSession(TRADER));
   const navigation = within(await screen.findByRole('navigation', { name: 'Sections' }));
   expect(navigation.getAllByRole('button').map((button) => button.textContent)).toEqual([
     'Dashboard', 'Swap', 'Liquidity', 'Onboarding', 'Faucet',
@@ -56,7 +60,9 @@ it('opens Faucet below Onboarding and keeps claim controls out of Swap and Liqui
     expect(screen.queryByText('Test tokens claimed')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Get test tokens' })).not.toBeInTheDocument();
   }
-  expect(faucetStatus).not.toHaveBeenCalled();
+  // The shell observes completed claims from every section, without showing
+  // claim controls or repeating an outcome already present at sign-in.
+  expect(faucetStatus).toHaveBeenCalled();
   await user.click(navigation.getByRole('button', { name: 'Faucet' }));
   expect(await screen.findByRole('heading', { name: 'Faucet' })).toBeInTheDocument();
   expect(await screen.findByText('Test tokens claimed')).toBeInTheDocument();

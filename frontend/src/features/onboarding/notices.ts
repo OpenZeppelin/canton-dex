@@ -1,38 +1,45 @@
-import { useEffect, useRef, useState } from 'react';
 import type { Onboarding } from '../../lib/api/types';
-import type { BoardNotice } from '../../ui/NoticeBoard';
+import type { EventNotice } from '../../app/notifications';
 import { confirmedAttestation } from './progress';
 
-export type NoticeKind = 'approved' | 'rejected' | 'party' | 'attestation';
-
-export type Notice = BoardNotice<NoticeKind>;
-
-// The first reading is a baseline, so opening or reloading a screen announces nothing.
-export function noticesBetween(previous: Onboarding | null, current: Onboarding): Notice[] {
-  if (previous === null || previous.id !== current.id) return [];
+// The observer keeps the first successful read as its baseline. A null previous
+// record here means an application arrived after a successful empty read.
+export function noticesBetween(previous: Onboarding | null, current: Onboarding | null): EventNotice[] {
+  if (!current || (previous !== null && previous.id !== current.id)) return [];
   // Notices persist as onboarding advances; next actions belong in the current-step card.
-  const notices: Notice[] = [];
+  const notices: EventNotice[] = [];
 
-  if (previous.review === null && current.review !== null) {
+  if (!previous) {
+    notices.push({
+      kind: `${current.id}:application`,
+      title: 'Application submitted',
+      detail: current.review ? undefined : 'Waiting for the operator review.',
+    });
+  }
+
+  if (previous?.review == null && current.review !== null) {
     notices.push(
       current.review.decision === 'APPROVED'
         ? {
-            kind: 'approved',
+            kind: `${current.id}:approved`,
             title: 'Application approved',
+            tone: 'success',
           }
         : {
-            kind: 'rejected',
+            kind: `${current.id}:rejected`,
             title: 'Application rejected',
             detail: 'No pool access was granted.',
+            tone: 'warning',
           },
     );
   }
 
-  if (previous.party?.confirmed !== true && current.party?.confirmed === true) {
+  if (previous?.party?.confirmed !== true && current.party?.confirmed === true) {
     notices.push({
-      kind: 'party',
+      kind: `${current.id}:party`,
       title: 'Party registered',
-      detail: `Your party: ${current.party.partyId}`,
+      tone: 'success',
+      contract: { label: 'Party ID', value: current.party.partyId },
     });
   }
 
@@ -41,36 +48,70 @@ export function noticesBetween(previous: Onboarding | null, current: Onboarding)
   const attestation = confirmedAttestation(current);
   if (!confirmedAttestation(previous)?.contractId && attestation?.contractId) {
     notices.push({
-      kind: 'attestation',
+      kind: `${current.id}:attestation`,
       title: 'KYC attestation confirmed',
+      tone: 'success',
       contract: { label: 'Attestation contract', value: attestation.contractId },
+    });
+  }
+
+  // Attestation and access may become unresolved in succession while the
+  // aggregate onboarding status stays LEDGER_UNRESOLVED.
+  const previousSteps = new Map(previous?.ledgerSteps.map((step) => [step.key, step.status]));
+  for (const step of current.ledgerSteps) {
+    if (step.status !== 'UNRESOLVED' || previousSteps.get(step.key) === 'UNRESOLVED') continue;
+    notices.push({
+      kind: `${current.id}:ledger:${step.key}:UNRESOLVED`,
+      title: 'Onboarding ledger outcome unknown',
+      detail: 'The venue is checking the ledger. Confirmation is still pending.',
+      tone: 'warning',
+    });
+  }
+
+  if (previous?.status === current.status) return notices;
+  if (current.status === 'PARTY_UNRESOLVED') {
+    notices.push({
+      kind: `${current.id}:PARTY_UNRESOLVED`,
+      title: 'Party registration unconfirmed',
+      detail: 'The venue is checking the registration. Confirmation is still pending.',
+      tone: 'warning',
+    });
+  }
+  if (current.status === 'PARTY_CONFLICT') {
+    notices.push({
+      kind: `${current.id}:PARTY_CONFLICT`,
+      title: 'Party registration needs attention',
+      detail: 'Review the registration before continuing.',
+      tone: 'error',
+    });
+  }
+  if (current.status === 'COMPLETED') {
+    notices.push({
+      kind: `${current.id}:COMPLETED`,
+      title: 'Onboarding completed',
+      detail: 'Your approved pool access is confirmed.',
+      tone: 'success',
     });
   }
 
   return notices;
 }
 
-// Caller changes remount the screen; notices stay in memory so reloads do not replay them.
-export function useOnboardingNotices(onboarding: Onboarding | null | undefined): {
-  notices: Notice[];
-  dismiss: (kind: NoticeKind) => void;
-} {
-  const previous = useRef<Onboarding | null>(null);
-  const [notices, setNotices] = useState<Notice[]>([]);
-
-  useEffect(() => {
-    if (!onboarding) return;
-    const fresh = noticesBetween(previous.current, onboarding);
-    previous.current = onboarding;
-    if (fresh.length === 0) return;
-    setNotices((current) => [
-      ...current.filter((notice) => !fresh.some((one) => one.kind === notice.kind)),
-      ...fresh,
-    ]);
-  }, [onboarding]);
-
-  return {
-    notices,
-    dismiss: (kind) => setNotices((current) => current.filter((notice) => notice.kind !== kind)),
-  };
+export function onboardingQueueNoticesBetween(previous: readonly Onboarding[], current: readonly Onboarding[]): EventNotice[] {
+  const before = new Map(previous.map((item) => [item.id, item]));
+  return current.flatMap((item): EventNotice[] => {
+    const was = before.get(item.id);
+    if (!was && !item.review) return [{
+      kind: `${item.id}:application`,
+      title: 'New onboarding application',
+      detail: item.application.legalName,
+    }];
+    if (was?.review || !item.review) return [];
+    return [{
+      kind: `${item.id}:review:${item.review.decision}`,
+      title: item.review.decision === 'APPROVED' ? 'Application approved' : 'Application rejected',
+      detail: item.application.legalName,
+      tone: item.review.decision === 'APPROVED' ? 'success' : 'warning',
+    }];
+  });
 }

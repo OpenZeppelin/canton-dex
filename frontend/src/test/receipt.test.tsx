@@ -6,7 +6,7 @@ import { DexProvider, type Session } from '../app/runtime';
 import type { DemoApi } from '../lib/api/demo';
 import type { DexClient } from '../lib/api/port';
 import type { CantonWallet } from '../wallet/types';
-import { testClient } from './clients';
+import { keycloakSession, testClient } from './clients';
 import { testWallet } from './wallets';
 import { TraderOnboarding } from '../features/onboarding/TraderOnboarding';
 import type { LedgerStep, Onboarding, PoolSummary, Profile } from '../lib/api/types';
@@ -88,7 +88,7 @@ function renderDashboard(
     onboarding: { mine },
     pools: { list },
   });
-  const session: Session = { mode: 'keycloak', current: DAVID, loading: false };
+  const session = keycloakSession(DAVID);
   render(
     <DexProvider client={client} session={session}>
       <App />
@@ -163,26 +163,23 @@ describe('the attestation receipt', () => {
     expect(screen.queryByText('KYC attestation')).not.toBeInTheDocument();
   });
 
-  it('announces the confirmation once, and says nothing on a later reload', async () => {
-    const answers = [
-      onboardingWith([step({ key: 'attestation' })], 'LEDGER_PENDING'),
-      onboardingWith([CONFIRMED_ATTESTATION], 'COMPLETED'),
-    ];
-    let call = 0;
-    renderDashboard(() => Promise.resolve(answers[Math.min(call++, answers.length - 1)]!));
+  it('keeps the confirmation once in the global notification center', async () => {
+    let answer = onboardingWith([step({ key: 'attestation' })], 'LEDGER_PENDING');
+    const user = renderDashboard(() => Promise.resolve(answer));
 
     await screen.findByText('Finishing on the ledger');
     expect(screen.queryByText('KYC attestation confirmed')).not.toBeInTheDocument();
 
-    // The poll brings the confirmation in while the reader is looking. It runs
-    // on the real three-second interval, and the announcement lands one commit
-    // after the record, so both are awaited rather than read synchronously.
+    // The page and the global feed read independently. Both see the same
+    // baseline before the venue confirms, and each refreshes on its interval.
+    answer = onboardingWith([CONFIRMED_ATTESTATION], 'COMPLETED');
     expect(
       await screen.findByText('You can trade', {}, { timeout: 15_000 }),
     ).toBeInTheDocument();
-    expect(
-      await screen.findByText('KYC attestation confirmed', {}, { timeout: 5_000 }),
-    ).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Notifications, 2 unread' }, { timeout: 15_000 }));
+    const center = screen.getByRole('dialog', { name: 'Notifications' });
+    expect(within(center).getAllByText('KYC attestation confirmed')).toHaveLength(1);
+    expect(within(center).getByText('Onboarding completed')).toBeInTheDocument();
   });
 
   it('stays quiet when a reload already finds the attestation', async () => {
@@ -252,7 +249,7 @@ describe('work already in flight', () => {
       },
       pools: { list: () => Promise.resolve([]) },
     });
-    const session: Session = { mode: 'keycloak', current: DAVID, loading: false };
+    const session = keycloakSession(DAVID);
     const view = render(
       <DexProvider client={client} session={session}>
         <App />

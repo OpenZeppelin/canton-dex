@@ -66,6 +66,7 @@ export function WithdrawTicket({
       lpAmount: lpAmount.trim(),
       slippageBps: Number(slippageBps.trim()),
     }),
+    { observe: false },
   );
 
   const requestWithdrawal = useAction(async (approved: WithdrawalQuote) => {

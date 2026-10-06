@@ -27,10 +27,8 @@ import { ErrorState, Loading, RefreshFailure } from '../../ui/States';
 import { Steps, type StepItem } from '../../ui/Steps';
 import { AttestationReceipt } from '../dashboard/AttestationReceipt';
 import { DocumentList } from './DocumentList';
-import { NoticeBoard } from '../../ui/NoticeBoard';
 import { Note } from '../../ui/Note';
 import { PageHeader } from '../../ui/PageHeader';
-import { useOnboardingNotices } from './notices';
 import { documentTemplates, formatSize, toDocument } from './documents';
 import { PartyRegistration } from './PartyRegistration';
 import { isSettling, isWorking } from './progress';
@@ -42,8 +40,7 @@ export function TraderOnboarding() {
   });
   const pools = useAsync((signal) => client.pools.list({ signal }), [client]);
 
-  // Only the first load takes the screen away; a reload keeps it, so the
-  // notices it has already seen are not forgotten.
+  // A refresh keeps the current application on screen.
   if (onboarding.loading && !onboarding.data) return <Loading label="Loading your onboarding" />;
   if (onboarding.error && !onboarding.data) {
     return <ErrorState error={onboarding.error} onRetry={onboarding.reload} />;
@@ -218,7 +215,6 @@ function OnboardingProgress({
   const demo = useDemoApi();
   const simulated = demo !== null;
   const wallet = useWallet();
-  const updates = useOnboardingNotices(onboarding);
   const party = onboarding.party;
   const review = onboarding.review;
   const rejected = review?.decision === 'REJECTED';
@@ -307,8 +303,6 @@ function OnboardingProgress({
 
   return (
     <div className="flex flex-col gap-4">
-      <NoticeBoard notices={updates.notices} onDismiss={updates.dismiss} />
-
       <Card>
         <CardHeader
           title="Your onboarding"

@@ -10,9 +10,16 @@ import type {
   InstrumentId,
   PoolDetail,
   PoolSummary,
+  Swap,
   SwapDirection,
   TokenBalance,
 } from '../../lib/api/types';
+
+const FINAL = new Set<Swap['status']>(['SETTLED', 'WITHDRAWN', 'FAILED', 'CANCELLED']);
+
+export function swapFinished(request: Swap): boolean {
+  return FINAL.has(request.status);
+}
 
 /** Pools the trader may actually trade: in the catalogue, and granted on the ledger. */
 export function eligiblePools(

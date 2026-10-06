@@ -1,11 +1,10 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { App } from '../App';
-import { DexProvider, type Session } from '../app/runtime';
-import { TraderOnboarding } from '../features/onboarding/TraderOnboarding';
+import { DexProvider } from '../app/runtime';
 import { noticesBetween } from '../features/onboarding/notices';
-import { testClient } from './clients';
+import { keycloakSession, testClient } from './clients';
 import type { LedgerStep, Onboarding, Profile } from '../lib/api/types';
 
 const DAVID: Profile = {
@@ -87,13 +86,18 @@ const ATTESTED = record({
 });
 
 describe('what counts as news', () => {
-  it('says nothing about a record the reader has only just opened', () => {
-    expect(noticesBetween(null, ATTESTED)).toEqual([]);
+  it('announces an application arriving after a successful empty reading', () => {
+    expect(noticesBetween(null, record())).toEqual([{
+      kind: `${REGISTERED.id}:application`,
+      title: 'Application submitted',
+      detail: 'Waiting for the operator review.',
+    }]);
+    expect(noticesBetween(record({ id: 'other' }), ATTESTED)).toEqual([]);
   });
 
   it('announces an approval without repeating the next action', () => {
     const [notice] = noticesBetween(record(), APPROVED);
-    expect(notice?.kind).toBe('approved');
+    expect(notice?.kind).toBe(`${REGISTERED.id}:approved`);
     expect(notice?.title).toBe('Application approved');
     expect(notice?.detail).toBeUndefined();
   });
@@ -110,19 +114,19 @@ describe('what counts as news', () => {
       },
     });
     const [notice] = noticesBetween(record(), rejected);
-    expect(notice?.kind).toBe('rejected');
+    expect(notice?.kind).toBe(`${REGISTERED.id}:rejected`);
     expect(notice?.contract).toBeUndefined();
   });
 
   it('announces the party once it is registered, naming it', () => {
     const [notice] = noticesBetween(APPROVED, REGISTERED);
-    expect(notice?.kind).toBe('party');
-    expect(notice?.detail).toBe('Your party: whitfield::1220aa');
+    expect(notice?.kind).toBe(`${REGISTERED.id}:party`);
+    expect(notice?.contract).toEqual({ label: 'Party ID', value: 'whitfield::1220aa' });
   });
 
   it('announces the attestation with its contract, even with access pending', () => {
     const [notice] = noticesBetween(REGISTERED, ATTESTED);
-    expect(notice?.kind).toBe('attestation');
+    expect(notice?.kind).toBe(`${REGISTERED.id}:attestation`);
     expect(notice?.contract).toEqual({ label: 'Attestation contract', value: CONTRACT_ID });
     expect(notice?.detail).toBeUndefined();
   });
@@ -134,112 +138,130 @@ describe('what counts as news', () => {
 
   it('carries every change that landed between two readings', () => {
     const kinds = noticesBetween(record(), ATTESTED).map((notice) => notice.kind);
-    expect(kinds).toEqual(['approved', 'party', 'attestation']);
+    expect(kinds).toEqual([
+      `${REGISTERED.id}:approved`, `${REGISTERED.id}:party`, `${REGISTERED.id}:attestation`,
+    ]);
+    expect(noticesBetween(null, ATTESTED).map((notice) => notice.kind)).toEqual([
+      `${REGISTERED.id}:application`, ...kinds,
+    ]);
+  });
+
+  it('announces each unresolved ledger step even when the aggregate status stays unresolved', () => {
+    const attestationUnknown = record({
+      ...REGISTERED,
+      status: 'LEDGER_UNRESOLVED',
+      ledgerSteps: [
+        step({ key: 'attestation', status: 'UNRESOLVED' }),
+        step({ key: 'access:pool-usdc-eurc' }),
+      ],
+    });
+    const accessUnknown = record({
+      ...attestationUnknown,
+      ledgerSteps: [
+        step({ key: 'attestation', status: 'CONFIRMED', contractId: CONTRACT_ID, issuer: 'venue' }),
+        step({ key: 'access:pool-usdc-eurc', status: 'UNRESOLVED' }),
+      ],
+    });
+
+    const first = noticesBetween(REGISTERED, attestationUnknown).filter((notice) => notice.tone === 'warning');
+    const second = noticesBetween(attestationUnknown, accessUnknown).filter((notice) => notice.tone === 'warning');
+    expect(first).toEqual([expect.objectContaining({
+      kind: `${REGISTERED.id}:ledger:attestation:UNRESOLVED`,
+      title: 'Onboarding ledger outcome unknown',
+    })]);
+    expect(second).toEqual([expect.objectContaining({
+      kind: `${REGISTERED.id}:ledger:access:pool-usdc-eurc:UNRESOLVED`,
+      title: 'Onboarding ledger outcome unknown',
+    })]);
+    expect(noticesBetween(accessUnknown, accessUnknown)).toEqual([]);
   });
 });
 
-function renderTrader(answers: Onboarding[]) {
-  let call = 0;
+function renderTrader(initial: Onboarding) {
+  let answer = initial;
   const client = testClient({
     me: () => Promise.resolve(DAVID),
-    onboarding: { mine: () => Promise.resolve(answers[Math.min(call++, answers.length - 1)]!) },
+    onboarding: { mine: () => Promise.resolve(answer) },
     pools: { list: () => Promise.resolve([{ poolId: 'pool-usdc-eurc', name: 'USDC / EURC', paused: false, pausedAt: null }]) },
+    activity: () => Promise.resolve({ items: [], nextCursor: null }),
+    tokens: { faucetStatus: () => Promise.resolve({ status: 'AVAILABLE', updateId: null, errorCode: null, error: null }) },
   });
-  const session: Session = { mode: 'keycloak', current: DAVID, loading: false };
-  render(
-    <DexProvider client={client} session={session}>
-      <App />
-    </DexProvider>,
-  );
-  return userEvent.setup();
+  const session = keycloakSession(DAVID);
+  render(<DexProvider client={client} session={session}><App /></DexProvider>);
+  const user = userEvent.setup();
+  return {
+    user,
+    update: async (next: Onboarding) => {
+      answer = next;
+      // Returning to a visible tab asks each global feed once, independently
+      // of the currently selected page.
+      await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    },
+  };
 }
 
-describe('what the trader is shown while they wait', () => {
-  it('announces the approval on the screen they are already on', async () => {
-    renderTrader([record(), APPROVED]);
+async function openNotifications(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('button', { name: /^Notifications/ }));
+  return screen.findByRole('dialog', { name: 'Notifications' });
+}
 
+describe('onboarding news in the shared notification center', () => {
+  it('announces a confirmed approval once through the global polite live region', async () => {
+    const { update } = renderTrader(record());
     await screen.findByText('Waiting for the venue operator');
-    expect(
-      await screen.findByText('Application approved', {}, { timeout: 15_000 }),
-    ).toBeInTheDocument();
-  });
-
-  it('puts the announcement where a screen reader will hear it', async () => {
-    renderTrader([record(), APPROVED]);
-
-    await screen.findByText('Application approved', {}, { timeout: 15_000 });
+    await update(APPROVED);
     const live = screen.getByRole('status', { name: 'Updates' });
     expect(live).toHaveAttribute('aria-live', 'polite');
-    expect(within(live).getByText('Application approved')).toBeInTheDocument();
+    expect(await within(live).findByText('Application approved')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Notifications, 1 unread' })).toBeInTheDocument();
+    await update(APPROVED);
+    expect(within(live).getAllByText('Application approved')).toHaveLength(1);
   });
 
-  it('offers the attestation contract to copy, from the announcement itself', async () => {
-    renderTrader([REGISTERED, ATTESTED]);
+  it('keeps announcements across pages and after the short toast is dismissed', async () => {
+    const { user, update } = renderTrader(record());
+    await screen.findByText('Waiting for the venue operator');
+    await update(APPROVED);
+    await user.click(await screen.findByRole('button', { name: 'Dismiss notification: Application approved' }));
+    await user.click(screen.getByRole('button', { name: 'Onboarding' }));
+    await screen.findByRole('heading', { name: 'Onboarding', level: 1 });
+    const panel = await openNotifications(user);
+    expect(within(panel).getByText('Application approved')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Notifications, 1 unread' })).toBeInTheDocument();
+  });
 
-    await screen.findByText('KYC attestation confirmed', {}, { timeout: 15_000 });
+  it('keeps contract identifiers out of the toast and the collapsed history item', async () => {
+    const { user, update } = renderTrader(REGISTERED);
+    await screen.findByText('Finishing on the ledger');
+    await update(ATTESTED);
     const live = screen.getByRole('status', { name: 'Updates' });
-    expect(within(live).getByText(CONTRACT_ID)).toBeInTheDocument();
-    expect(within(live).getByRole('button', { name: 'Copy' })).toBeInTheDocument();
+    expect(await within(live).findByText('KYC attestation confirmed')).toBeInTheDocument();
+    expect(within(live).queryByText(CONTRACT_ID)).not.toBeInTheDocument();
+    const panel = await openNotifications(user);
+    expect(within(panel).queryByText(CONTRACT_ID)).not.toBeInTheDocument();
+    await user.click(within(panel).getByRole('button', { name: /Details/ }));
+    expect(within(panel).getByText(CONTRACT_ID)).toBeInTheDocument();
+    expect(within(panel).getByRole('button', { name: 'Copy' })).toBeInTheDocument();
   });
 
-  it('can be dismissed, and does not come back on the next poll', async () => {
-    const user = renderTrader([record(), APPROVED]);
-
-    await screen.findByText('Application approved', {}, { timeout: 15_000 });
-    await user.click(
-      screen.getByRole('button', { name: 'Dismiss: Application approved' }),
-    );
-    expect(screen.queryByText('Application approved')).not.toBeInTheDocument();
-
-    // Several more polls go by, and the reader is not told again.
-    await new Promise((resolve) => setTimeout(resolve, 7_000));
-    expect(screen.queryByText('Application approved')).not.toBeInTheDocument();
+  it('does not resurrect dismissed history entries after another reading', async () => {
+    const { user, update } = renderTrader(record());
+    await screen.findByText('Waiting for the venue operator');
+    await update(APPROVED);
+    const panel = await openNotifications(user);
+    await user.click(within(panel).getByRole('button', { name: 'Dismiss: Application approved' }));
+    await update(APPROVED);
+    expect(within(panel).queryByText('Application approved')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Notifications' })).toBeInTheDocument();
   });
 
-  it('still announces the party after the reader asks for an update', async () => {
-    let answer = record();
-    const client = testClient({
-      me: () => Promise.resolve(DAVID),
-      onboarding: { mine: () => Promise.resolve(answer) },
-      pools: { list: () => Promise.resolve([]) },
-    });
-    const session: Session = { mode: 'keycloak', current: DAVID, loading: false };
-    render(
-      <DexProvider client={client} session={session}>
-        <TraderOnboarding />
-      </DexProvider>,
-    );
-    const user = userEvent.setup();
-    await screen.findByText('Your onboarding');
-
-    // A reload must not wipe what this screen has already seen, or the change
-    // it fetches would read as a first sighting and announce nothing.
-    answer = REGISTERED;
-    await user.click(screen.getByRole('button', { name: 'Check for updates' }));
-
-    expect(await screen.findByText('Party registered')).toBeInTheDocument();
-    expect(screen.getByText('Application approved')).toBeInTheDocument();
-  });
-
-  it('says nothing about a record that was already approved when it opened', async () => {
-    renderTrader([APPROVED]);
-
-    await screen.findByText('Register your party');
-    await new Promise((resolve) => setTimeout(resolve, 4_000));
-    expect(screen.queryByText('Application approved')).not.toBeInTheDocument();
-    expect(screen.getByRole('status', { name: 'Updates' }).textContent).toBe('');
-  });
-
-  it('keeps the record and the receipt readable after a reload', async () => {
-    // A reload is a fresh tree reading the same record from the venue.
-    renderTrader([ATTESTED]);
+  it('starts quietly at sign-in and still offers the existing receipt after a reload', async () => {
+    renderTrader(ATTESTED);
     await screen.findByText('KYC attestation');
+    expect(screen.getByRole('status', { name: 'Updates' })).toBeEmptyDOMElement();
     cleanup();
-    const user = renderTrader([ATTESTED]);
-
-    // No announcement, because nothing changed while the reader was watching,
-    // and the receipt is there to be read instead.
-    expect(await screen.findByText('KYC attestation')).toBeInTheDocument();
+    const { user } = renderTrader(ATTESTED);
+    await screen.findByText('KYC attestation');
     await user.click(screen.getByRole('button', { name: /Proof and details/ }));
     expect(await screen.findByText(CONTRACT_ID)).toBeInTheDocument();
     expect(screen.queryByText('KYC attestation confirmed')).not.toBeInTheDocument();

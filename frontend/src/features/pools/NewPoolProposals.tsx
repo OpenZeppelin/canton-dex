@@ -6,24 +6,20 @@ import type { PoolProposalDecision, PoolProposalRecord } from '../../lib/api/typ
 import { isLedgerDecimal, parseDecimal } from '../../lib/decimal';
 import { Card, CardHeader } from '../../ui/Card';
 import { TextControl } from '../../ui/Field';
-import { NoticeBoard } from '../../ui/NoticeBoard';
 import { PageHeader } from '../../ui/PageHeader';
 import { AsyncSection, EmptyState } from '../../ui/States';
 import { isOpenPoolProposal, PoolProposalCard } from './PoolProposalCard';
-import { usePoolNotices } from './poolNotices';
 
 export function NewPoolProposals() {
   const client = useDexClient();
   const proposals = useAsync((signal) => client.governance.listPoolProposals({ signal }), [client], {
     pollWhile: () => true,
   });
-  const updates = usePoolNotices(proposals.data);
   const [all, setAll] = useState(false);
 
   return (
     <div className="flex flex-col gap-6 fade-in">
       <PageHeader title="New pool proposals" />
-      <NoticeBoard notices={updates.notices} onDismiss={updates.dismiss} />
       <Card>
         <CardHeader
           title="Proposals"

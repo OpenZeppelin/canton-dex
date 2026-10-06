@@ -74,6 +74,7 @@ export function DepositTicket({
       maxQuoteAmount: maxQuote.trim(),
       slippageBps: Number(slippageBps.trim()),
     }),
+    { observe: false },
   );
 
   // Once the signature has left, an ambiguous failure is handed up for recovery

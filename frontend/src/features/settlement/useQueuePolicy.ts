@@ -1,8 +1,9 @@
 import { useRef, useState } from 'react';
+import { useNotificationPublish } from '../../app/notifications';
 import { useDexClient } from '../../app/runtime';
-import { useAsync, type AsyncResult } from '../../app/useAsync';
+import { useAsync, useLive, type AsyncResult } from '../../app/useAsync';
 import type { SettlementPolicy, UpdateSettlementPolicy } from '../../lib/api/types';
-import { FAMILIES, policyOf, type Family } from './queueRows';
+import { FAMILIES, familyInfo, policyOf, type Family } from './queueRows';
 
 interface QueueState {
   pending: boolean;
@@ -50,12 +51,15 @@ function newest(
  */
 export function useQueuePolicy(
   poolId: string,
+  poolName: string,
   family: Family,
   /** Monitoring's latest observation of every queue's settings. */
   observed: readonly SettlementPolicy[] | undefined,
   onSaved: () => void,
 ): QueuePolicy {
   const client = useDexClient();
+  const publish = useNotificationPublish();
+  const live = useLive();
   const [queues, setQueues] = useState<Partial<Record<Family, QueueState>>>({});
   const notify = useRef(onSaved);
   notify.current = onSaved;
@@ -86,9 +90,20 @@ export function useQueuePolicy(
     update(queue, { pending: true, error: undefined });
     try {
       const confirmed = await client.admin.settlements.updatePolicy(poolId, queue, input);
+      if (confirmed.poolId === poolId && confirmed.type === queue) {
+        publish([{
+          id: `settlement-policy:${poolId}:${queue}:${confirmed.version}`,
+          title: 'Settings saved',
+          detail: `${poolName} · ${familyInfo(queue).title}`,
+          tone: 'success',
+          destination: 'operator-settlement',
+        }]);
+      }
+      if (!live()) return;
       update(queue, { pending: false, confirmed });
       notify.current();
     } catch (cause) {
+      if (!live()) return;
       update(queue, { pending: false, error: cause instanceof Error ? cause : new Error(String(cause)) });
     }
   }

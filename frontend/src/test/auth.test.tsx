@@ -1,14 +1,14 @@
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
-import { KeycloakRuntime } from '../app/runtime';
+import { DexProvider, KeycloakRuntime, type Session } from '../app/runtime';
 import { createKeycloakAuth } from '../auth/keycloak';
 import type { AuthAdapter, AuthState } from '../auth/types';
 import type { DexClient } from '../lib/api/port';
 import type { CantonWallet } from '../wallet/types';
-import { operatedBy, testClient } from './clients';
+import { keycloakSession, operatedBy, testClient } from './clients';
 import { pick } from './listbox';
 import { testWallet } from './wallets';
 import type { GovernanceDecision, GovernancePool, Profile } from '../lib/api/types';
@@ -100,6 +100,8 @@ function renderWithAuth(auth: AuthAdapter, client: DexClient = stubClient()) {
   return userEvent.setup();
 }
 
+afterEach(() => vi.useRealTimers());
+
 describe('real sign-in', () => {
   it('asks an anonymous visitor to sign in and offers no simulated identities', async () => {
     const auth = stubAuth({ status: 'anonymous', principal: null, error: null });
@@ -129,6 +131,28 @@ describe('real sign-in', () => {
     expect(await screen.findByText('Sign in to continue')).toBeInTheDocument();
     expect(screen.queryByRole('navigation', { name: 'Sections' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Sign out' })).not.toBeInTheDocument();
+  });
+
+  it('stops background notifications when authentication ends even if the last profile remains', async () => {
+    vi.useFakeTimers();
+    const mine = vi.fn(() => Promise.resolve(null));
+    const client = stubClient({ onboarding: { mine } });
+    const session = keycloakSession(DAVID);
+    const show = (current: Session) => <DexProvider client={client} session={current}><App /></DexProvider>;
+    const view = render(show(session));
+    await act(async () => {});
+
+    expect(screen.getByRole('button', { name: 'Notifications' })).toBeInTheDocument();
+    expect(mine).toHaveBeenCalled();
+
+    view.rerender(show({ ...session, auth: { status: 'anonymous', principal: null, error: null } }));
+    const reads = mine.mock.calls.length;
+    await act(async () => vi.advanceTimersByTimeAsync(20_000));
+
+    expect(screen.getByText('Sign in to continue')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Notifications/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: 'Updates' })).not.toBeInTheDocument();
+    expect(mine.mock.calls.length).toBe(reads);
   });
 
   it('reports a failed sign-in instead of falling back to the demo', async () => {

@@ -9,8 +9,9 @@
  * @packageDocumentation
  */
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useNotificationPublish } from '../../app/notifications';
 import { useDexClient } from '../../app/runtime';
-import { useAction, useAsync } from '../../app/useAsync';
+import { useAction, useAsync, useLive } from '../../app/useAsync';
 import { useNow } from '../../app/useNow';
 import type { PoolDetail, Settlement, SettlementPreview, SettlementRequestRef } from '../../lib/api/types';
 import { RefreshFailure } from '../../ui/States';
@@ -70,6 +71,8 @@ export function PoolSettlement({
   pausing: PoolPauseControl;
 }) {
   const client = useDexClient();
+  const publish = useNotificationPublish();
+  const isLive = useLive();
   const poolId = pool.poolId;
   const [family, setFamily] = useState<Family>('swap');
   /** The rejected or cancelled attempt whose retry the workspace previews. */
@@ -130,7 +133,7 @@ export function PoolSettlement({
   // The newest settings the venue confirmed for this queue. A save moves them
   // from its own answer, so the preview it outdated cannot run while monitoring
   // catches up. Another queue's save moves none of them.
-  const settings = useQueuePolicy(poolId, family, monitoring.data?.policies, monitoring.reload);
+  const settings = useQueuePolicy(poolId, pool.name, family, monitoring.data?.policies, monitoring.reload);
   const preview = usePreview({
     poolId,
     family,
@@ -183,9 +186,10 @@ export function PoolSettlement({
     alone.reload();
   }
 
-  const hold = useAction((request: SettlementRequestRef, deferred: boolean) =>
-    client.admin.settlements.setDeferred(poolId, request, deferred),
-  );
+  const hold = useAction(async (request: SettlementRequestRef, deferred: boolean) => {
+    await client.admin.settlements.setDeferred(poolId, request, deferred);
+    return true;
+  });
   const inFlight = monitoring.data?.activeSettlement ?? null;
   const busy = hold.pending || settings.saving || run.pending || pausing.pending;
   // One batch at a time per pool: a run in flight or unanswered on any queue
@@ -213,7 +217,17 @@ export function PoolSettlement({
 
   async function changeHold(request: SettlementRequestRef, deferred: boolean) {
     setHolding(request.requestId);
-    await hold.perform(request, deferred);
+    const confirmed = await hold.perform(request, deferred);
+    if (confirmed === true) {
+      publish([{
+        id: `settlement-hold:${poolId}:${request.type}:${request.requestId}:${deferred}:${crypto.randomUUID()}`,
+        title: deferred ? 'Request deferred' : 'Request resumed',
+        detail: `${pool.name} · ${familyInfo(request.type).title}`,
+        tone: 'success',
+        destination: 'operator-settlement',
+      }]);
+    }
+    if (!isLive()) return;
     setHolding(undefined);
     reload();
   }

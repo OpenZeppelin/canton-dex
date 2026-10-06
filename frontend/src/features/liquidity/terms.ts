@@ -125,11 +125,15 @@ export function recoveryLine(
 
 const FINAL = new Set<LiquidityRequest['status']>(['SETTLED', 'RECOVERED', 'FAILED', 'CANCELLED']);
 
+export function liquidityFinished(request: LiquidityRequest): boolean {
+  return FINAL.has(request.status);
+}
+
 /** Statuses that say nothing yet about whether a sent submission took effect. */
 const UNCONFIRMED = new Set<LiquidityRequest['status']>(['PREPARED', 'SUBMITTING', 'UNRESOLVED']);
 
 export function hasOutstanding(page: LiquidityActivity<LiquidityRequest>): boolean {
-  return page.items.some((request) => !FINAL.has(request.status));
+  return page.items.some((request) => !liquidityFinished(request));
 }
 
 /** True once a sent request has a status past its submission, or there is none to wait for. */

@@ -2,12 +2,13 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { DexProvider, type Session } from '../app/runtime';
+import { NotificationEvents } from '../app/NotificationEvents';
 import { SwapDesk } from '../features/swap/SwapDesk';
 import type { DexClient } from '../lib/api/port';
 import { DomainError, type FaucetResult, type SubmitSignatureInput, type Swap } from '../lib/api/types';
 import { formatZonedDateTime } from '../lib/labels';
 import { WalletError, type CantonWallet } from '../wallet/types';
-import { testClient } from './clients';
+import { keycloakSession, testClient } from './clients';
 import { testWallet } from './wallets';
 import {
   ACCESS_REFUSED,
@@ -86,6 +87,48 @@ async function quoteFor(user: ReturnType<typeof userEvent.setup>, amount: string
 }
 
 describe('requesting a swap', () => {
+  it('leaves background observations alone while quoting and refreshes them after submission', async () => {
+    const mine = vi.fn<DexClient['onboarding']['mine']>().mockResolvedValue(onboarded());
+    const activity = vi.fn<DexClient['activity']>().mockResolvedValue({ items: [], nextCursor: null });
+    const faucetStatus = vi.fn<DexClient['tokens']['faucetStatus']>().mockResolvedValue(CLAIMED);
+    const client = testClient({
+      onboarding: { mine },
+      activity,
+      pools: { list: () => Promise.resolve([POOL_SUMMARY]), get: () => Promise.resolve(POOL) },
+      tokens: { balances: () => Promise.resolve(BALANCES), faucetStatus },
+      swaps: {
+        activity: () => Promise.resolve({ items: [], nextCursor: null }),
+        quote: () => Promise.resolve(QUOTE),
+        prepare: () => Promise.resolve(PREPARATION),
+        submit: () => Promise.resolve(swap({ status: 'SUBMITTING' })),
+      },
+    });
+    render(
+      <DexProvider client={client} session={keycloakSession(TRADER)} wallet={signingWallet()}>
+        <NotificationEvents
+          sections={['trader-dashboard', 'trader-onboarding', 'trader-swap', 'trader-liquidity', 'trader-faucet']}
+          governance={{ loading: false, data: undefined, error: undefined, reload: () => {} }}
+        />
+        <SwapDesk onGoToOnboarding={() => {}} />
+      </DexProvider>,
+    );
+    const user = userEvent.setup();
+    await waitFor(() => expect(faucetStatus).toHaveBeenCalledOnce());
+    expect(activity).toHaveBeenCalledOnce();
+    const onboardingReads = mine.mock.calls.length;
+
+    await quoteFor(user, '0.05');
+    expect(await screen.findByRole('button', { name: 'Request swap' })).toBeInTheDocument();
+    expect(mine).toHaveBeenCalledTimes(onboardingReads);
+    expect(activity).toHaveBeenCalledOnce();
+    expect(faucetStatus).toHaveBeenCalledOnce();
+
+    await user.click(screen.getByRole('button', { name: 'Request swap' }));
+    await waitFor(() => expect(activity).toHaveBeenCalledTimes(2));
+    expect(mine).toHaveBeenCalledTimes(onboardingReads + 1);
+    expect(faucetStatus).toHaveBeenCalledTimes(2);
+  });
+
   it('prices, signs and submits exactly what the venue prepared', async () => {
     const quote = vi.fn(() => Promise.resolve(QUOTE));
     const prepare = vi.fn(() => Promise.resolve(PREPARATION));
