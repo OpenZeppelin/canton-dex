@@ -337,13 +337,15 @@ describe('what the form refuses before asking the venue', () => {
     expect(quote).not.toHaveBeenCalled();
   });
 
-  it('will not send something that is not a plain decimal', async () => {
+  it.each(['.05', '1,000.5', '+0.05', '-0.05', '1e3'])('rejects the nondecimal amount %s without requesting a quote', async (amount) => {
     const quote = vi.fn(() => Promise.resolve(QUOTE));
     const user = desk({ swaps: { quote } });
 
-    await quoteFor(user, '1e3');
+    const input = await screen.findByLabelText('Amount in (BTC)');
+    expect(input).toHaveAccessibleDescription('Use 0.05 or 1000.5. No commas, signs or exponents. Up to 8 decimal places.');
+    await quoteFor(user, amount);
 
-    expect(await screen.findByText(/plain decimal amount/)).toBeInTheDocument();
+    expect(await screen.findByText(/Use a dot for decimals, include the leading zero/)).toBeInTheDocument();
     expect(quote).not.toHaveBeenCalled();
   });
 

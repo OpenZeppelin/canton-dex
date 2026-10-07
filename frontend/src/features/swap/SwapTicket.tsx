@@ -29,7 +29,7 @@ import { refusalTitle } from '../liquidity/TicketNotices';
 import { lacksPoolAccess } from '../onboarding/progress';
 import { PoolStatus, refusedAsPaused } from '../pools/PoolStatus';
 import { walletMessage, type WalletSigner } from '../wallet/signing';
-import { amountProblem, balanceOf, instrumentLabel, sidesOf, slippageProblem } from './terms';
+import { amountFormatHelp, amountProblem, balanceOf, instrumentLabel, sidesOf, slippageProblem } from './terms';
 
 /**
  * One swap, from a price to a signed request.
@@ -224,6 +224,7 @@ export function SwapTicket({
                   inputMode="decimal"
                   placeholder="0.00"
                   disabled={busy}
+                  hint={amountFormatHelp(inputBalance?.decimals)}
                   error={touched ? amountError : undefined}
                   onChange={(event) => {
                     retireQuote();

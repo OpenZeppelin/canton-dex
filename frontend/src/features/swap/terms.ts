@@ -64,6 +64,14 @@ export function instrumentLabel(
   return balanceOf(balances, instrument)?.symbol ?? instrument.id;
 }
 
+export const AMOUNT_FORMAT_ERROR = 'Use a dot for decimals, include the leading zero, and omit commas, signs, spaces and exponents.';
+
+export function amountFormatHelp(decimals?: number): string {
+  const example = decimals === 0 ? '1000' : decimals === 1 ? '0.5 or 1000.5' : '0.05 or 1000.5';
+  const precision = decimals === undefined ? '' : decimals === 0 ? ' Whole numbers only.' : ` Up to ${decimals} decimal places.`;
+  return `Use ${example}. No commas, signs or exponents.${precision}`;
+}
+
 /**
  * Why this amount cannot be sent, or undefined when it can.
  *
@@ -80,7 +88,7 @@ export function amountProblem(
   // Only what the ledger can carry is checked here. How much a pool will
   // price is the venue's answer, not this form's.
   if (!isLedgerDecimal(text)) {
-    return 'Use a plain decimal amount, with no sign, spaces or exponent.';
+    return AMOUNT_FORMAT_ERROR;
   }
   const amount = parseDecimal(text)!;
   if (isZero(amount)) return 'Enter an amount above zero.';

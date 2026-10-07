@@ -107,4 +107,20 @@ describe('swap request', () => {
       await screen.findByText('Enter a slippage between 0 and 5000 bps'),
     ).toBeInTheDocument();
   });
+
+  it('explains the decimal format before quoting and rejects shorthand amounts', async () => {
+    const { user, actAs } = renderApp();
+    await onboardAlice(user, actAs);
+    await user.click(screen.getByRole('button', { name: 'Swap' }));
+    const amount = await screen.findByLabelText('Amount in (USDC)');
+    expect(amount).toHaveAccessibleDescription('Use 0.05 or 1000.5. No commas, signs or exponents.');
+    await user.type(amount, '.05');
+    await user.click(screen.getByRole('button', { name: 'Request quote' }));
+    expect(await screen.findByText(/Use a dot for decimals, include the leading zero/)).toBeInTheDocument();
+    expect(screen.queryByText('Expected output', { selector: 'dt' })).not.toBeInTheDocument();
+    await user.clear(amount);
+    await user.type(amount, '0.05');
+    await user.click(screen.getByRole('button', { name: 'Request quote' }));
+    expect(await screen.findByText('Expected output', { selector: 'dt' })).toBeInTheDocument();
+  });
 });

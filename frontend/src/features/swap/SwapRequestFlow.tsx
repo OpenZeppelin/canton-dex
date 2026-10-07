@@ -9,6 +9,7 @@ import { useId, useRef, useState } from 'react';
 import { requireDemoApi } from '../../app/runtime';
 import { useAction, useAsync, type ActionResult } from '../../app/useAsync';
 import { useRequestLocation } from '../../app/useRequestLocation';
+import { AMOUNT_FORMAT_ERROR, amountFormatHelp } from './terms';
 import { useNow } from '../../app/useNow';
 import type { Pool, SwapDirection, SwapPreparation, SwapQuote, SwapRequest } from '../../lib/api/types';
 import { errorCode, MAX_SLIPPAGE_BPS, parseAmount } from '../../lib/api/types';
@@ -359,7 +360,9 @@ function ComposeStage({
   const amountText = amountIn.trim();
   const amount = isLedgerDecimal(amountText) ? parseDecimal(amountText) : null;
   const slippage = parseAmount(slippageBps);
-  const amountError = amount && !isZero(amount) ? undefined : 'Enter an amount above zero';
+  const amountError = amountText && !amount
+    ? AMOUNT_FORMAT_ERROR
+    : amount && !isZero(amount) ? undefined : 'Enter an amount above zero';
   const slippageError =
     slippage !== undefined && slippage >= 0 && slippage <= MAX_SLIPPAGE_BPS
       ? undefined
@@ -421,6 +424,7 @@ function ComposeStage({
               // one the trader entered.
               placeholder="0.00"
               disabled={locked}
+              hint={amountFormatHelp()}
               error={touched ? amountError : undefined}
               onChange={(event) => setAmountIn(event.target.value)}
             />
