@@ -185,6 +185,46 @@ describe('where liquidity lives', () => {
 });
 
 describe('a first deposit', () => {
+  it('fills each maximum with the exact available balance and retires an earlier quote', async () => {
+    const quoteDepositCall = vi.fn(() => Promise.resolve(DEPOSIT_QUOTE));
+    const available = ['0.00000001', '123456789012345.123456'];
+    const user = desk({
+      tokens: {
+        balances: () => Promise.resolve({
+          ...BALANCES,
+          balances: BALANCES.balances.map((balance, index) => ({
+            ...balance, available: available[index]!, total: available[index]!,
+          })),
+        }),
+      },
+      lp: { quoteDeposit: quoteDepositCall },
+    });
+
+    await user.click(await screen.findByRole('button', { name: 'Max BTC' }));
+    await user.click(screen.getByRole('button', { name: 'Max USDC' }));
+    expect(screen.getByLabelText('Maximum BTC')).toHaveValue(available[0]);
+    expect(screen.getByLabelText('Maximum USDC')).toHaveValue(available[1]);
+    await user.click(screen.getByRole('button', { name: 'Get a quote' }));
+    expect(quoteDepositCall).toHaveBeenCalledWith(expect.objectContaining({
+      maxBaseAmount: available[0], maxQuoteAmount: available[1],
+    }));
+    expect(await screen.findByRole('button', { name: 'Request deposit' })).toBeEnabled();
+
+    await user.click(screen.getByRole('button', { name: 'Max BTC' }));
+    expect(screen.queryByRole('button', { name: 'Request deposit' })).not.toBeInTheDocument();
+  });
+
+  it('locks both maximum controls while a quote is pending', async () => {
+    let finish!: (quote: typeof DEPOSIT_QUOTE) => void;
+    const user = desk({ lp: { quoteDeposit: () => new Promise((resolve) => { finish = resolve; }) } });
+    await quoteDeposit(user);
+    expect(screen.getByRole('button', { name: 'Max BTC' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Max USDC' })).toBeDisabled();
+    await act(async () => finish(DEPOSIT_QUOTE));
+    expect(screen.getByRole('button', { name: 'Max BTC' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Max USDC' })).toBeEnabled();
+  });
+
   it('shows the venue’s own terms, including the LP locked in the pool for good', async () => {
     const quoteDepositCall = vi.fn(() => Promise.resolve(DEPOSIT_QUOTE));
     const user = desk({ lp: { quoteDeposit: quoteDepositCall } });
