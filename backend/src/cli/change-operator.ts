@@ -57,7 +57,10 @@ try {
       config.operatorIdentities,
     );
     const pools = await authority.snapshot();
-    const party = action === 'approve-access' ? pools[0]?.currentOperator : pools[0]?.proposal?.successor;
+    const party =
+      action === 'approve-access'
+        ? pools.find((pool) => pool.poolId === target)?.currentOperator
+        : pools[0]?.proposal?.successor;
     const ledger = party === undefined ? undefined : ledgers.get(party);
     if (!ledger) throw new Error('There is no configured operator for this action');
     const actor = new CantonOperatorSuccession(ledger, dvv.party);

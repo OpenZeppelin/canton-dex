@@ -88,10 +88,10 @@ export interface SettlementProgress {
     before: string | null,
     limit: number,
   ): Promise<History>;
-  list(poolId: string | null): Promise<Settlement[]>;
-  automaticPools(): Promise<string[]>;
+  list(poolId: string | null, poolIds?: readonly string[]): Promise<Settlement[]>;
+  automaticPools(poolIds?: readonly string[]): Promise<string[]>;
   isPaused(poolId: string): Promise<boolean>;
-  operatorChanges(): Promise<{ poolId: string; previousOperator: string }[]>;
+  operatorChanges(poolIds?: readonly string[]): Promise<{ poolId: string; previousOperator: string }[]>;
   cancelForOperatorChange(poolId: string, previousOperator: string, now: bigint): Promise<void>;
   pending(): Promise<Pending[]>;
   claim(

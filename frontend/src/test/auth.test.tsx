@@ -221,12 +221,12 @@ describe('real sign-in', () => {
         governance: { status: operatedBy('operator-a::1220a') },
       }),
     );
-    await waitFor(() => expect(buttonsOf('Sections')).toEqual(['Onboarding requests', 'Pools', 'Settlement']));
-    expect(buttonsOf('Governance')).toEqual(['Operator succession', 'Active successions']);
+    await waitFor(() => expect(buttonsOf('Sections')).toEqual(['Onboarding requests', 'Pools', 'Approve access', 'Settlement']));
+    expect(screen.queryByRole('navigation', { name: 'Governance' })).not.toBeInTheDocument();
     cleanup();
 
-    // The DVV offers the operation of every pool at once, and holds no operator screen.
-    // The ledger can decide one pool directly, so pools differ: one rejected its offer, one still waits.
+    // The DVV manages each pool independently and holds no operator screen.
+    // One pool rejected its offer while another still waits for its successor.
     const operatorA = 'operator-a::1220a';
     const operatorB = 'operator-b::1220b';
     const offer = { proposalId: 'op-0003', previousOperator: operatorA, successor: operatorB };
@@ -239,6 +239,7 @@ describe('real sign-in', () => {
       poolId,
       name,
       currentOperator: operatorA,
+      operatorReady: true,
       paused: true,
       operatorChangePending: false,
       proposal,
@@ -274,6 +275,7 @@ describe('real sign-in', () => {
           status: () =>
             Promise.resolve({
               activeOperator: operatorA,
+              operating: false,
               candidates: [],
               traders: [],
               pools: [
@@ -293,11 +295,11 @@ describe('real sign-in', () => {
         },
       }),
     );
-    await waitFor(() => expect(buttonsOf('Governance')).toEqual(['New pool proposals', 'Operator succession', 'Active successions']));
+    await waitFor(() => expect(buttonsOf('Governance')).toEqual(['New pool proposals', 'Active pools']));
     expect(screen.queryByRole('navigation', { name: 'Sections' })).not.toBeInTheDocument();
 
     // A rejected pool leaves the others as they are, and a waiting pool keeps its previous result.
-    await user.click(screen.getByRole('button', { name: 'Active successions' }));
+    await user.click(screen.getByRole('button', { name: 'Active pools' }));
     const rejectedRow = within(await screen.findByRole('row', { name: /BTC \/ USDC/ }));
     expect(rejectedRow.getByText('Rejected')).toBeInTheDocument();
     expect(rejectedRow.queryByText('Pending')).not.toBeInTheDocument();
@@ -321,21 +323,23 @@ describe('real sign-in', () => {
     expect(screen.getByRole('row', { name: /BTC \/ USDC/ })).toBeInTheDocument();
     expect(screen.getByRole('row', { name: /USDC \/ EURC/ })).toBeInTheDocument();
 
-    // With nothing left to decide, no pool holds a delegation until the DVV proposes again.
-    await user.click(screen.getByRole('button', { name: 'Operator succession' }));
-    await user.click(await screen.findByRole('button', { name: 'Withdraw proposal' }));
-    expect(decide).toHaveBeenCalledWith('withdraw');
-    const successor = await screen.findByRole('textbox', { name: 'Successor party' });
+    // Withdrawing one pool leaves the other pool's rejected result intact.
+    await user.click(within(screen.getByRole('row', { name: /USDC \/ EURC/ })).getByRole('button', { name: /^Withdraw proposal/ }));
+    expect(decide).toHaveBeenCalledWith('00pool0002', 'withdraw');
+    const withdrawnRow = within(await screen.findByRole('row', { name: /USDC \/ EURC/ }));
+    await user.click(await withdrawnRow.findByRole('button', { name: /^Propose successor/ }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Propose successor' }));
+    const successor = dialog.getByRole('textbox', { name: 'Successor party' });
     expect(successor).toHaveValue('');
-    expect(screen.queryByRole('button', { name: 'Withdraw proposal' })).not.toBeInTheDocument();
-    const proposeButton = screen.getByRole('button', { name: 'Propose for every pool' });
+    expect(screen.queryByRole('button', { name: /^Withdraw proposal/ })).not.toBeInTheDocument();
+    const proposeButton = dialog.getByRole('button', { name: 'Propose successor' });
     expect(proposeButton).toBeDisabled();
     await user.type(successor, '   ');
     expect(proposeButton).toBeDisabled();
     // The DVV can enter any party even when the venue has no configured candidates.
     await user.type(successor, 'new-operator::1220generic  ');
     await user.click(proposeButton);
-    await waitFor(() => expect(propose).toHaveBeenCalledWith('new-operator::1220generic'));
+    await waitFor(() => expect(propose).toHaveBeenCalledWith('00pool0002', 'new-operator::1220generic'));
   });
 
   it('reports a profile the client cannot load, instead of waiting forever', async () => {

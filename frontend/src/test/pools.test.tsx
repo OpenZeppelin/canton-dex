@@ -338,9 +338,9 @@ describe('DVV pool decisions', () => {
 });
 
 describe('the venue pools console', () => {
-  it('is where a successor lands once the venue acts as it, after accepting every pool', async () => {
+  it('gives a successor its workspace and access approval once the accepted pool is ready', async () => {
     const previous = 'operator-a::1220a';
-    let active = previous;
+    let ready = false;
     let current = previous;
     const decide = vi.fn(async () => {
       current = OPERATOR.partyId!;
@@ -370,7 +370,8 @@ describe('the venue pools console', () => {
       governance: {
         status: () =>
           Promise.resolve({
-            activeOperator: active,
+            activeOperator: previous,
+            operating: current === OPERATOR.partyId && ready,
             candidates: [
               { partyId: previous, displayName: 'Operator A' },
               { partyId: OPERATOR.partyId!, displayName: 'Operator B' },
@@ -381,8 +382,9 @@ describe('the venue pools console', () => {
                 poolId: POOL.poolId,
                 name: POOL.name,
                 currentOperator: current,
+                operatorReady: ready,
                 paused: true,
-                operatorChangePending: current !== previous,
+                operatorChangePending: current !== previous && !ready,
                 proposal: current === previous ? offer : null,
                 delegated: current !== previous,
                 lastDecision: current === previous ? rejected : accepted,
@@ -393,41 +395,26 @@ describe('the venue pools console', () => {
         approveAccess,
       },
     });
-    const governance = () =>
-      within(screen.getByRole('navigation', { name: 'Governance' }))
-        .getAllByRole('button')
-        .map((button) => button.textContent);
-    const successionRow = () => within(screen.getByRole('row', { name: /USDC \/ EURC/ }));
-    const openSuccessions = async () => {
-      await user.click(screen.getByRole('button', { name: 'Active successions' }));
-      return screen.findByRole('heading', { name: 'Active successions', level: 1 });
-    };
-
-    // The offer and its controls are on one page, each pool's state on the other.
-    expect(await screen.findByRole('button', { name: 'Accept' })).toBeInTheDocument();
-    expect(screen.queryByRole('table')).not.toBeInTheDocument();
-    await openSuccessions();
-    // A waiting pool keeps how its previous proposal ended.
-    expect(successionRow().getByText('Pending')).toBeInTheDocument();
-    expect(successionRow().getByText('Rejected')).toBeInTheDocument();
-    expect(successionRow().getByText('Not granted')).toBeInTheDocument();
+    // An invitation opens the successor's own view without adding DVV panels.
+    const invitation = await screen.findByRole('button', { name: /^View: .*succession invitation/ });
     expect(screen.queryByRole('button', { name: 'Accept' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Governance' })).not.toBeInTheDocument();
+    await user.click(invitation);
+    await screen.findByRole('heading', { name: 'Succession invitation', level: 1 });
+    expect(screen.getByRole('button', { name: 'Accept' })).toBeInTheDocument();
 
-    // Until the venue acts as this operator, the change is all it has to follow.
-    await user.click(screen.getByRole('button', { name: 'Operator succession' }));
+    // The invitation remains available while operator activation is pending.
     await user.click(await screen.findByRole('button', { name: 'Accept' }));
-    expect(decide).toHaveBeenCalledWith('accept');
+    expect(decide).toHaveBeenCalledWith(POOL.poolId, 'accept');
     expect(await screen.findByText('Activation')).toBeInTheDocument();
     expect(screen.queryByRole('navigation', { name: 'Sections' })).not.toBeInTheDocument();
-    expect(governance()).toEqual(['Operator succession', 'Active successions']);
+    expect(screen.queryByRole('navigation', { name: 'Governance' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Approve access' })).not.toBeInTheDocument();
-    await openSuccessions();
-    expect(successionRow().getByText('Accepted')).toBeInTheDocument();
-    expect(successionRow().getByText('Granted')).toBeInTheDocument();
-    expect(successionRow().getByText('Pending release')).toBeInTheDocument();
-    expect(successionRow().queryByText('Pending')).not.toBeInTheDocument();
+    expect(screen.getByText('Accepted')).toBeInTheDocument();
+    expect(screen.getByText('Granted')).toBeInTheDocument();
+    expect(screen.getByText('Pending release')).toBeInTheDocument();
 
-    active = OPERATOR.partyId!;
+    ready = true;
     await screen.findByRole('button', { name: 'Pools' }, { timeout: 5_000 });
     await openPools(user);
 
@@ -435,14 +422,15 @@ describe('the venue pools console', () => {
     expect(await screen.findByText('Awaiting dvv')).toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: 'USDC / EURC' })).toBeInTheDocument();
     // Pool decisions belong to the DVV's own workspace.
-    expect(screen.queryByRole('button', { name: /Accept|Approve/ })).not.toBeInTheDocument();
+    expect(within(screen.getByRole('main')).queryByRole('button', { name: /Accept|Approve/ })).not.toBeInTheDocument();
 
     // Access from the previous operator does not carry over, so each trader is approved again.
-    await user.click(screen.getByRole('button', { name: 'Operator succession' }));
-    await screen.findByRole('button', { name: 'Approve access' });
+    await user.click(screen.getByRole('button', { name: 'Approve access' }));
+    const access = within(screen.getByRole('main'));
+    await access.findByRole('button', { name: 'Approve access' });
     await pick(user, 'Trader', 'Alice Carter');
     await pick(user, 'Pool', 'USDC / EURC');
-    await user.click(screen.getByRole('button', { name: 'Approve access' }));
+    await user.click(access.getByRole('button', { name: 'Approve access' }));
     expect(approveAccess).toHaveBeenCalledWith(POOL.poolId, 'alice::1220a');
     const notifications = await openNotifications(user);
     expect(within(notifications).getByText('Alice Carter can now use USDC / EURC.')).toBeInTheDocument();

@@ -45,18 +45,22 @@ export interface GovernancePool {
   operatorChangePending: boolean;
   proposal: OperatorProposal | null;
   delegated: boolean;
+  /** Whether the server can serve this pool's current operator identity. */
+  operatorReady: boolean;
   lastDecision: GovernanceDecision | null;
 }
 
 /**
- * Who operates the venue, who could, and where each pool stands.
+ * Who operates each pool, who could, and where its succession stands.
  *
- * An operator change covers every pool at once. `candidates` are the operator
- * parties the venue knows; `traders` are the parties an active operator can
- * approve for a pool.
+ * `candidates` are the operator parties the venue knows; `traders` are the
+ * parties a pool operator can approve for a pool.
  */
 export interface GovernanceStatus {
+  /** The default operator identity; individual pool assignments are in `pools`. */
   activeOperator: string;
+  /** Whether the server currently permits the caller to use operator administration. */
+  operating: boolean;
   candidates: NamedParty[];
   traders: NamedParty[];
   pools: GovernancePool[];

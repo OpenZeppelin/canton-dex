@@ -15,7 +15,7 @@ import { testClient } from './clients';
 import { deposit, onboarded, OPERATOR, POOL, settlement, swap, TRADER, withdrawal } from './venue-fixtures';
 
 const AVAILABLE: FaucetResult = { status: 'AVAILABLE', updateId: null, errorCode: null, error: null };
-const GOVERNANCE: GovernanceStatus = { activeOperator: 'operator::1220op', candidates: [], traders: [], pools: [] };
+const GOVERNANCE: GovernanceStatus = { activeOperator: 'operator::1220op', operating: false, candidates: [], traders: [], pools: [] };
 const DVV: Profile = { accountId: 'acc-dvv', displayName: 'DVV', role: 'DVV', partyId: POOL.settings.dvv };
 const DEMO = {} as DemoApi;
 
@@ -36,7 +36,7 @@ function proposal(overrides: Partial<PoolProposalRecord> = {}): PoolProposalReco
 function succession(overrides: Partial<GovernancePool> = {}): GovernancePool {
   return {
     poolId: POOL.poolId, name: POOL.name, currentOperator: GOVERNANCE.activeOperator,
-    paused: true, operatorChangePending: false, delegated: false, lastDecision: null,
+    paused: true, operatorChangePending: false, operatorReady: true, delegated: false, lastDecision: null,
     proposal: { proposalId: 'succession-1', previousOperator: GOVERNANCE.activeOperator, successor: 'next::1220next' },
     ...overrides,
   };
@@ -53,12 +53,12 @@ function show(client: DexClient, profile = TRADER, options: {
   operating?: boolean; demo?: DemoApi | null; status?: AsyncResult<GovernanceStatus>; observing?: boolean;
   sections?: readonly (NotificationDestination | 'trader-dashboard')[];
 } = {}) {
-  const governanceSections = ['operator-succession', 'active-successions'] as const;
-  let sections: readonly (NotificationDestination | 'trader-dashboard')[] = governanceSections;
+  const governanceSections = ['active-pools'] as const;
+  let sections: readonly (NotificationDestination | 'trader-dashboard')[] = [];
   if (profile.role === 'TRADER') sections = ['trader-onboarding', 'trader-swap', 'trader-liquidity', 'trader-faucet'];
   if (profile.role === 'DVV') sections = ['new-pool-proposals', ...governanceSections];
   if (profile.role === 'OPERATOR' && (options.operating || options.demo)) {
-    sections = ['operator-onboardings', 'operator-pools', 'operator-settlement', ...governanceSections];
+    sections = ['operator-onboardings', 'operator-pools', 'operator-settlement'];
   }
   return <DexProvider client={client} session={{ mode: options.demo ? 'demo' : 'keycloak', current: profile, loading: false }} demo={options.demo}>
     {options.observing !== false ? <NotificationEvents sections={options.sections ?? sections} governance={options.status ?? governance()} /> : null}
@@ -513,50 +513,53 @@ describe('background notification observations', () => {
     expect(titles()).toEqual(['Swap outcome unknown']);
   });
 
-  it('silently baselines governance after its source becomes unavailable during a client change', async () => {
+  it('silently baselines DVV governance after its source becomes unavailable during a client change', async () => {
     const client = testClient({});
     const pending = succession();
     const venue = (pool: GovernancePool): GovernanceStatus => ({ ...GOVERNANCE, pools: [pool] });
-    const view = render(show(client, OPERATOR, { status: governance(venue(pending)) }));
+    const view = render(show(client, DVV, { sections: ['active-pools'], status: governance(venue(pending)) }));
     await flush();
-    view.rerender(show(client, OPERATOR, { status: { ...governance(), data: undefined } }));
+    view.rerender(show(client, DVV, { sections: ['active-pools'], status: { ...governance(), data: undefined } }));
     await flush();
     const accepted = { ...pending, proposal: null, delegated: true, operatorChangePending: true,
       lastDecision: { ...pending.proposal!, action: 'accept' as const, actor: 'next::1220next', decidedAt: '2026-10-06T12:30:00Z' } };
-    view.rerender(show(client, OPERATOR, { status: governance(venue(accepted)) }));
+    view.rerender(show(client, DVV, { sections: ['active-pools'], status: governance(venue(accepted)) }));
     await flush();
     expect(titles()).toEqual([]);
-    view.rerender(show(client, OPERATOR, { status: governance(venue({ ...accepted, operatorChangePending: false })) }));
+    view.rerender(show(client, DVV, { sections: ['active-pools'], status: governance(venue({ ...accepted, operatorChangePending: false })) }));
     await flush();
     expect(titles()).toEqual([`${POOL.name} succession ready`]);
   });
 
-  it('announces a fresh handover to an operator that has already operated the venue', async () => {
+  it('announces a fresh pool activation to the DVV when an operator has already operated that pool', async () => {
     const client = testClient({});
     const operatorA = GOVERNANCE.activeOperator;
     const operatorB = 'next::1220next';
-    let current = { ...GOVERNANCE, pools: [succession({ proposal: null, delegated: true })] };
-    const view = render(show(client, OPERATOR, { status: governance(current) }));
+    let current = { ...GOVERNANCE, pools: [succession({ proposal: null, delegated: true, operatorReady: true })] };
+    const view = render(show(client, DVV, { sections: ['active-pools'], status: governance(current) }));
     await flush();
     for (const [index, successor] of [operatorB, operatorA, operatorB].entries()) {
       current = {
-        ...current, activeOperator: successor,
+        ...current,
         pools: [succession({
-          proposal: null, delegated: true, currentOperator: successor,
+          proposal: null, delegated: true, currentOperator: successor, operatorReady: false,
           lastDecision: {
-            proposalId: `handover-${index + 1}`, previousOperator: current.activeOperator,
+            proposalId: `handover-${index + 1}`, previousOperator: current.pools[0]!.currentOperator,
             successor, actor: successor, action: 'accept', decidedAt: `2026-10-06T12:0${index}:00Z`,
           },
         })],
       };
-      view.rerender(show(client, OPERATOR, { status: governance(current) }));
+      view.rerender(show(client, DVV, { sections: ['active-pools'], status: governance(current) }));
+      await flush();
+      current = { ...current, pools: current.pools.map((pool) => ({ ...pool, operatorReady: true })) };
+      view.rerender(show(client, DVV, { sections: ['active-pools'], status: governance(current) }));
       await flush();
     }
-    const changes = screen.getAllByRole('listitem').filter((item) => item.textContent === 'Venue operator changed');
+    const changes = screen.getAllByRole('listitem').filter((item) => item.textContent === `${POOL.name} operator activated`);
     expect(changes).toHaveLength(3);
     expect(new Set(changes.map((item) => item.getAttribute('data-id'))).size).toBe(3);
     expect(titles()).toHaveLength(6);
-    view.rerender(show(client, OPERATOR, { status: governance({ ...current, candidates: [] }) }));
+    view.rerender(show(client, DVV, { sections: ['active-pools'], status: governance({ ...current, candidates: [] }) }));
     await flush();
     expect(titles()).toHaveLength(6);
   });
@@ -735,17 +738,26 @@ describe('notification outcome meaning', () => {
     expect(settlementNotificationsBetween([unknown], [{ ...sent, status: 'REJECTED', error: 'Ledger refused the batch' }])[0]).toMatchObject({ title: 'Settlement rejected', detail: 'Ledger refused the batch', tone: 'error' });
   });
 
-  it('announces the actual active operator with a known name or its party identifier', () => {
-    const changed = { ...GOVERNANCE, activeOperator: 'next::1220next' };
-    const named = successionNotificationsBetween(GOVERNANCE, {
-      ...changed, candidates: [{ partyId: changed.activeOperator, displayName: 'New Venue Operations' }],
+  it('announces the activated pool operator with a known name or its party identifier', () => {
+    const successor = 'next::1220next';
+    const accepted = succession({
+      proposal: null, currentOperator: successor, delegated: true, operatorReady: false,
+      lastDecision: {
+        proposalId: 'handover-1', previousOperator: GOVERNANCE.activeOperator,
+        successor, actor: successor, action: 'accept', decidedAt: '2026-10-07T12:00:00Z',
+      },
+    });
+    const previous = { ...GOVERNANCE, pools: [accepted] };
+    const changed = { ...previous, pools: [{ ...accepted, operatorReady: true }] };
+    const named = successionNotificationsBetween(previous, {
+      ...changed, candidates: [{ partyId: successor, displayName: 'New Pool Operations' }],
     });
     expect(named).toEqual([expect.objectContaining({
-      title: 'Venue operator changed', detail: 'New Venue Operations', tone: 'success', destination: 'active-successions',
+      title: `${POOL.name} operator activated`, detail: 'New Pool Operations', tone: 'success', destination: 'active-pools',
     })]);
-    const unnamed = successionNotificationsBetween(GOVERNANCE, changed);
+    const unnamed = successionNotificationsBetween(previous, changed);
     expect(unnamed[0]).toMatchObject({
-      title: 'Venue operator changed', contract: { label: 'Operator Party ID', value: changed.activeOperator },
+      title: `${POOL.name} operator activated`, contract: { label: 'Operator Party ID', value: successor },
     });
     expect(unnamed[0]?.id).toBe(named[0]?.id);
     expect(successionNotificationsBetween(changed, changed)).toEqual([]);

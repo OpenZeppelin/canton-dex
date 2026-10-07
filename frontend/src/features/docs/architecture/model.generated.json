@@ -96,13 +96,13 @@
       "id": "frontend.operator",
       "layer": "frontend",
       "title": "Operator workspace",
-      "purpose": "Shows and runs settlement for one pool.",
+      "purpose": "Administers its own pools and runs settlement for a selected pool.",
       "chips": [
         "Access review",
         "Pools",
         "Settlement"
       ],
-      "note": "The operator selects a pool for settlement. The workspace also provides access reviews and pool proposals. DVV reviews pool proposals in its own workspace."
+      "note": "Approve access is separate from succession. DVV manages per-pool succession from Active pools; nominated operators open a dedicated accept, decline and status view from their notification."
     },
     "frontend.wallet": {
       "id": "frontend.wallet",
@@ -126,7 +126,7 @@
         "Polling",
         "Notices"
       ],
-      "note": "A logical grouping of UI helpers. It is not a separate service or a workflow engine."
+      "note": "A logical grouping of UI helpers. Role-filtered governance polling reconstructs successor invitations on login; notices remain reachable while acceptance, activation or prior-request release is pending."
     },
     "client.reads": {
       "id": "client.reads",
@@ -167,11 +167,12 @@
       "id": "client.operator",
       "layer": "client",
       "title": "Operator API",
-      "purpose": "Calls review, pool-proposal and settlement endpoints.",
+      "purpose": "Calls access review, pool proposals, settlement and per-pool succession endpoints.",
       "chips": [
         "Review",
         "Proposals",
-        "Settlement"
+        "Settlement",
+        "Governance"
       ]
     },
     "client.http": {
@@ -204,7 +205,7 @@
       "chips": [
         "Composition"
       ],
-      "note": "Registers authentication and domain routes. Each operator context has a fixed ledger identity. Automatic settlement runs in this process without passing through HTTP routing."
+      "note": "Keeps one fixed ledger context per configured operator, including former owners after restart. New work uses the pool's current operator; trader preparation and submission resolve the pool from stored quotes, requests and preparations. Activation retries independently per operator. Stored status reads do not require operator readiness. Background workers call workflows directly."
     },
     "backend.iam": {
       "id": "backend.iam",
@@ -234,7 +235,7 @@
       "chips": [
         "Command journal"
       ],
-      "note": "The journal stores immutable submissions in PostgreSQL before dispatch. The wallet request journal shares admission, preparation and status transitions across swap and liquidity requests. Settlement queues own pool locks and return deferred requests to the queue tail."
+      "note": "The journal stores immutable submissions and their original actor in PostgreSQL before dispatch. Recovery retains that actor across pool handover; work without a stored command uses current ownership. The wallet journal shares admission, preparation and status transitions across swap and liquidity requests. Settlement queues own pool locks and return deferred requests to the queue tail."
     },
     "backend.platform": {
       "id": "backend.platform",
@@ -348,13 +349,14 @@
       "id": "backend.settlement-automation",
       "layer": "backend",
       "title": "Background loops",
-      "purpose": "Each pass keeps its initial operator context; recovery and cancellation also run while paused.",
+      "purpose": "Scopes new work to owned pools and recovers stored commands through their original operator contexts.",
       "chips": [
         "Automatic",
         "Recovery",
         "Cancellation"
       ],
-      "worker": true
+      "worker": true,
+      "note": "Recovery and cancellation continue while paused. Each configured context retains its ledger identity; handover does not rewrite stored command authorization."
     },
     "backend.tokens": {
       "id": "backend.tokens",
@@ -366,7 +368,7 @@
         "Development grant",
         "Signed claim"
       ],
-      "note": "Reading token material from an adapter does not imply invoking this business workflow. The faucet is local development support."
+      "note": "Reading token material from an adapter does not imply invoking this business workflow. The local development faucet keeps the initial operator identity across pool succession."
     },
     "backend.adapters": {
       "id": "backend.adapters",
@@ -423,7 +425,7 @@
         "PoolAccess_RequestLiquidityWithdrawal",
         "PoolAccess_RecoverAllocations"
       ],
-      "note": "Current app onboarding grants access only to the pools approved in that review. The active operator can review and approve access to another pool from the governance view. Requests and recovery read the pool through its current PoolConfig, so only access from the operator it names works. Swap requests derive their route from that pool; callers cannot supply another route. The DEX recovery wrapper requires current access/KYC; direct token withdrawal follows the issuer rules."
+      "note": "Onboarding grants access only to the pools approved in that review. Each current pool operator approves access to its own pools from Approve access. Requests and recovery read the pool through its current PoolConfig, so only access from the operator it names works. Swap requests derive their route from that pool; callers cannot supply another route. The DEX recovery wrapper requires current access/KYC; direct token withdrawal follows the issuer rules."
     },
     "contracts.factory": {
       "id": "contracts.factory",
@@ -438,7 +440,7 @@
         "PoolFactory_ProposePool",
         "PoolFactory_CreatePool"
       ],
-      "note": "Development preparation creates a factory only for the active operator. Succession retires the outgoing operator's factories before accepting a successor; preparation keeps them absent while authority is revoked."
+      "note": "Development preparation creates the initial factory and prepares configured owners with active pool authority. Per-pool succession preserves pool-creation permission; the separate global CLI handover retires the outgoing operator's factories and preparation keeps them absent while authority is revoked."
     },
     "contracts.proposal": {
       "id": "contracts.proposal",
@@ -470,7 +472,7 @@
         "VenueDelegation_CancelRequest",
         "VenueDelegation_Revoke"
       ],
-      "note": "Settlement forwards one homogeneous family of swaps, deposits or redemptions, this DVV grant and trader access evidence to the pool. The pool verifies the grant and requests its access and KYC checks before settling. Cancellation releases remaining request allocations atomically, even after its access or KYC was revoked. Revoking this grant moves no funds and does not erase trader allocations. ProposeSuccessor consumes it and offers the pool to a successor, whose acceptance replaces the operator in PoolConfig and creates the successor's grant. The backend hands over all venue pools together, consuming their configurations to prevent concurrent proposals and retiring the outgoing factories in the same transaction. Rejecting or withdrawing leaves settlement authority revoked."
+      "note": "Settlement forwards one homogeneous family of swaps, deposits or redemptions, this DVV grant and trader access evidence to the pool. The pool verifies the grant and requests its access and KYC checks before settling. Cancellation releases remaining request allocations atomically, even after its access or KYC was revoked. Revoking this grant moves no funds and does not erase trader allocations. ProposeSuccessor consumes it and offers that pool to a successor. The backend pauses only that pool and consumes its configuration to prevent concurrent proposals. Acceptance replaces its operator in PoolConfig and creates the successor's grant. Rejecting or withdrawing leaves settlement authority revoked."
     },
     "contracts.pool": {
       "id": "contracts.pool",
@@ -621,7 +623,7 @@
       "id": "external.dvv",
       "layer": "external",
       "title": "DVV",
-      "purpose": "Approves or rejects pool proposals for the configured DVV account and Canton party. The DVV service identity signs decisions; durable intent recovers both pool creation and the operator's initial settlement grant after a lost response or backend restart.",
+      "purpose": "Approves pool proposals and proposes or withdraws successors independently for each pool. The DVV service identity signs authority changes; durable pool-creation intent recovers creation and the operator's initial settlement grant after a lost response or backend restart.",
       "chips": [
         "Pool-authority party"
       ]

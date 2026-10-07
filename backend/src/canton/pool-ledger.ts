@@ -340,12 +340,6 @@ async function decideProposal(
       if (factory.dvv !== party || factory.venueOperator !== operator)
         throw new Error('Pool factory differs from its proposal');
     }
-    if (
-      decision.action === 'accept' &&
-      (await venueConfigurations(ledger, party, offset)).some((config) => config.value.venueOperator !== operator)
-    ) {
-      throw new Conflict('The pool proposal belongs to a previous venue operator');
-    }
     const disclosures = decision.action === 'accept' ? await proposalDisclosures(expected, registry) : [];
     tx =
       decision.action === 'accept'

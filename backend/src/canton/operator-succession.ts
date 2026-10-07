@@ -153,11 +153,6 @@ function sharedOperator(configurations: readonly Configuration[]): string | unde
   return operator;
 }
 
-/** Resolve the runtime identity from one ledger snapshot, including before the first pool exists. */
-export async function currentOperatorParty(ledger: Ledger, dvv: string, fallback: string): Promise<string> {
-  return sharedOperator(await venueConfigurations(ledger, dvv, await ledger.ledgerEnd())) ?? fallback;
-}
-
 /** Administrative handover; the backend pause and cancellation sweep are kept outside the ledger. */
 export class CantonOperatorSuccession implements GovernanceLedger {
   constructor(
@@ -174,7 +169,6 @@ export class CantonOperatorSuccession implements GovernanceLedger {
 
   async snapshot(): Promise<GovernancePool[]> {
     const pools = await this.readPools();
-    sharedOperator(pools);
     return pools.map(({ poolId, value, proposals }) => ({
       poolId,
       currentOperator: value.venueOperator,
@@ -228,6 +222,39 @@ export class CantonOperatorSuccession implements GovernanceLedger {
       }
       throw error;
     }
+  }
+
+  /** Replace one pool's authority without changing any operator's pool-creation permission. */
+  async propose(poolId: string, successor: string): Promise<void> {
+    await this.requireAuthority();
+    const [pool] = await this.readPools(undefined, poolId);
+    if (!pool) throw new Conflict('Pool does not belong to this DVV');
+    const commands = this.proposalCommands(pool, successor);
+    if (commands.length > 0) await this.submitChange(this.dvv, [], commands);
+  }
+
+  /** Decide only this pool's offer, using the successor or the DVV's own identity. */
+  async decide(poolId: string, action: OperatorDecision): Promise<void> {
+    if (action === 'withdraw') await this.requireAuthority();
+    const [pool] = await this.readPools(undefined, poolId);
+    if (!pool) throw new Conflict('Pool does not belong to this DVV');
+    const actor = await this.ledger.primaryParty();
+    if (action === 'accept' && pool.proposals.length === 0 && pool.value.venueOperator === actor && pool.grant) {
+      return;
+    }
+    if (action === 'withdraw') {
+      if (pool.proposals.length === 0) throw new Conflict('There are no operator proposals to withdraw');
+      await this.submitChange(
+        this.dvv,
+        [],
+        pool.proposals.map((proposal) =>
+          exercise(VenueDelegationProposal, proposal.proposalId, DECISION_CHOICES.withdraw, {}),
+        ),
+      );
+      return;
+    }
+    if (pool.proposals.length !== 1) throw new Conflict('The pool must have exactly one active operator proposal');
+    await this.submitChange(actor, [this.dvv], [this.decisionCommand(pool, action, actor)]);
   }
 
   async proposeAll(successor: string): Promise<void> {
@@ -292,40 +319,43 @@ export class CantonOperatorSuccession implements GovernanceLedger {
     }
   }
 
-  private async readPools(atOffset?: bigint): Promise<SuccessionPool[]> {
+  private async readPools(atOffset?: bigint, poolId?: string): Promise<SuccessionPool[]> {
     const offset = atOffset ?? (await this.ledger.ledgerEnd());
     const [configurations, grants, proposals] = await Promise.all([
       venueConfigurations(this.ledger, this.dvv, offset),
       venueContracts(this.ledger, this.dvv, VenueDelegation, offset),
       venueContracts(this.ledger, this.dvv, VenueDelegationProposal, offset),
     ]);
-    return configurations.map((configuration) => {
-      const currentGrants = grants.filter(
-        (event) => venueDelegation(event.createArgument).poolCid === configuration.poolId,
-      );
-      if (currentGrants.length > 1) throw new Conflict('Pool has multiple delegations; revoke the extra grants first');
-      const grant = currentGrants[0];
-      if (grant && venueDelegation(grant.createArgument).venueOperator !== configuration.value.venueOperator) {
-        throw new Conflict('Delegation differs from the current pool operator');
-      }
-      const currentProposals = proposals.filter(
-        (event) => record(event.createArgument, 'operator proposal').poolCid === configuration.poolId,
-      );
-      return {
-        ...configuration,
-        grant,
-        proposals: currentProposals
-          .sort((a, b) => a.contractId.localeCompare(b.contractId))
-          .map((event) => {
-            const value = record(event.createArgument, 'operator proposal');
-            return {
-              proposalId: event.contractId,
-              previousOperator: string(value.previousOperator, 'proposal previous operator'),
-              successor: string(value.successor, 'proposal successor'),
-            };
-          }),
-      };
-    });
+    return configurations
+      .filter((configuration) => poolId === undefined || configuration.poolId === poolId)
+      .map((configuration) => {
+        const currentGrants = grants.filter(
+          (event) => venueDelegation(event.createArgument).poolCid === configuration.poolId,
+        );
+        if (currentGrants.length > 1)
+          throw new Conflict('Pool has multiple delegations; revoke the extra grants first');
+        const grant = currentGrants[0];
+        if (grant && venueDelegation(grant.createArgument).venueOperator !== configuration.value.venueOperator) {
+          throw new Conflict('Delegation differs from the current pool operator');
+        }
+        const currentProposals = proposals.filter(
+          (event) => record(event.createArgument, 'operator proposal').poolCid === configuration.poolId,
+        );
+        return {
+          ...configuration,
+          grant,
+          proposals: currentProposals
+            .sort((a, b) => a.contractId.localeCompare(b.contractId))
+            .map((event) => {
+              const value = record(event.createArgument, 'operator proposal');
+              return {
+                proposalId: event.contractId,
+                previousOperator: string(value.previousOperator, 'proposal previous operator'),
+                successor: string(value.successor, 'proposal successor'),
+              };
+            }),
+        };
+      });
   }
 
   private proposalCommands(item: SuccessionPool, successor: string): Command[] {

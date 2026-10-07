@@ -20,12 +20,14 @@ export interface GovernancePoolStatus extends GovernancePool {
   readonly lastDecision: GovernanceDecision | null;
 }
 
-/** One fixed ledger identity; a venue handover changes every pool in one transaction. */
+/** One fixed ledger identity, with pool-scoped browser actions and venue-wide CLI operations. */
 export interface GovernanceLedger {
   snapshot(): Promise<GovernancePool[]>;
   status(): Promise<GovernancePoolStatus[]>;
   /** Interpret a proposal without submitting it, so invalid parties cannot begin a handover. */
   validateSuccessor(pool: GovernancePool, successor: string): Promise<void>;
+  propose(poolId: string, successor: string): Promise<void>;
+  decide(poolId: string, action: OperatorDecision): Promise<void>;
   proposeAll(successor: string): Promise<void>;
   decideAll(action: OperatorDecision): Promise<void>;
   approveAccess(poolId: string, trader: string): Promise<string>;

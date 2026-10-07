@@ -126,7 +126,7 @@ describe('the pools an operator sees', () => {
     expect(recorder.calls[0]?.signal).toBe(controller.signal);
   });
 
-  it('reads the venue’s own pools, pauses one by its id, and hands them all to a successor', async () => {
+  it('reads the venue’s own pools, pauses one by its id, and hands that pool to a successor', async () => {
     const pausedAt = '2026-10-03T12:00:00Z';
     const recorder = recordFetch((call) =>
       call.method === 'POST'
@@ -139,16 +139,16 @@ describe('the pools an operator sees', () => {
     const paused = await client.admin.setPoolPaused('a b/c', true);
     await client.admin.setPoolPaused('a b/c', false);
     await client.governance.status();
-    await expect(client.governance.propose('operator-b::1220b')).resolves.toBeUndefined();
-    await client.governance.decide('accept');
+    await expect(client.governance.propose('00pool0001', 'operator-b::1220b')).resolves.toBeUndefined();
+    await client.governance.decide('00pool0001', 'accept');
     await client.governance.approveAccess('00pool0001', 'alice::1220a');
 
     const [read, pause, resume, status, ...handover] = recorder.calls;
     expect(status?.url).toBe(`${BASE}/v1/governance`);
-    // One change covers every pool, so no pool or proposal goes on the wire until access.
+    // Every succession action names the pool whose authority may change.
     expect(handover.map((call) => [call.method, call.url, JSON.parse(call.body!)])).toEqual([
-      ['POST', `${BASE}/v1/governance/propose`, { successor: 'operator-b::1220b' }],
-      ['POST', `${BASE}/v1/governance/decide`, { action: 'accept' }],
+      ['POST', `${BASE}/v1/governance/propose`, { poolId: '00pool0001', successor: 'operator-b::1220b' }],
+      ['POST', `${BASE}/v1/governance/decide`, { poolId: '00pool0001', action: 'accept' }],
       ['POST', `${BASE}/v1/governance/access`, { poolId: '00pool0001', trader: 'alice::1220a' }],
     ]);
     expect(read?.url).toBe(`${BASE}/v1/admin/pools`);

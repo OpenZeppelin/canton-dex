@@ -30,7 +30,7 @@ Stores the proposed settings and factory reference.
 | **`PoolFactory_ProposePool`** (nonconsuming) | `venueOperator`. | Validates settings and creates a pending `PoolProposal`. |
 | **`PoolFactory_CreatePool`** (nonconsuming) | `dvv` and `venueOperator`, through `PoolProposal_Accept`. | Validates and archives the accepted proposal; creates `Pool`, `PoolConfig` and `PoolState` atomically. |
 
-An [operator succession](pool-swap.md#operator-succession) retires the previous operator's factories. Pending pool proposals cannot be accepted through a retired factory; later proposals use the successor's factory.
+A per-pool [operator succession](pool-swap.md#operator-succession) preserves pool-creation authority. The legacy venue-wide CLI retires the previous operator's factories; pending proposals cannot be accepted through a retired factory.
 
 Diagram source: [pool-creation.puml](pool-creation.puml). The DEX app renders it under Dev -> Docs -> Daml flows.
 

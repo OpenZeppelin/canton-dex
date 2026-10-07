@@ -1,5 +1,6 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { requireCaller } from '../iam/authentication.js';
+import { InvalidRequest } from '../platform/errors.js';
 import { sendJson } from '../platform/problems.js';
 import { pathUuid, readJsonObject } from '../platform/request.js';
 import { onboardingApplication, partyKey, partySubmission, reviewDecision } from './requests.js';
@@ -15,8 +16,19 @@ export function registerOnboardingRoutes(
   app: FastifyInstance,
   store: OnboardingStore,
   workflow: OnboardingWorkflow,
+  authorizePool: (request: FastifyRequest, poolId: string) => Promise<void>,
+  operatorPoolIds: (request: FastifyRequest) => Promise<readonly string[]>,
 ): void {
-  app.get('/v1/pools', async (_request, reply) => sendJson(reply, 200, await store.pools()));
+  app.get('/v1/pools', async (request, reply) => {
+    const pools = await store.pools();
+    if (requireCaller(request).account.role !== 'OPERATOR') return sendJson(reply, 200, pools);
+    const allowed = new Set(await operatorPoolIds(request));
+    return sendJson(
+      reply,
+      200,
+      pools.filter((pool) => allowed.has(pool.poolId)),
+    );
+  });
 
   app.get('/v1/onboardings/mine', async (request, reply) => {
     const caller = requireCaller(request);
@@ -41,6 +53,13 @@ export function registerOnboardingRoutes(
     const id = pathUuid(request.params.onboardingId);
     const caller = requireCaller(request);
     const decision = reviewDecision(readJsonObject(request));
+    if (decision.approvedPoolIds.length > 0) {
+      const available = new Set((await store.pools()).map((pool) => pool.poolId));
+      if (!decision.approvedPoolIds.every((poolId) => available.has(poolId))) {
+        throw new InvalidRequest('Unknown or incompatible pool');
+      }
+      for (const poolId of decision.approvedPoolIds) await authorizePool(request, poolId);
+    }
     return sendJson(reply, 200, await workflow.review(id, caller.account, decision, caller.accessToken));
   });
 

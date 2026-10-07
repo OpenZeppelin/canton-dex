@@ -20,7 +20,7 @@ import { useIsCompact } from './useMediaQuery';
 interface SidebarProps<Id extends string> {
   /** An item with a `group` sits under that heading, after the role's own sections. */
   items: readonly { id: Id; label: string; group?: string }[];
-  activeId: Id;
+  activeId: Id | undefined;
   onSelect: (id: Id) => void;
   /** The developer docs, a group of its own beside the role's sections. */
   docs: { active: boolean; onSelect: () => void };
@@ -94,6 +94,12 @@ function SectionIcon({ id }: { id: string }) {
       </>
     ),
     'operator-onboardings': list,
+    'operator-access': (
+      <>
+        <rect x="5" y="10" width="14" height="11" rx="2" />
+        <path d="M8 10V7a4 4 0 0 1 8 0v3M9 15l2 2 4-4" />
+      </>
+    ),
     'operator-pools': (
       <>
         <circle cx="9" cy="12" r="6" />
@@ -106,13 +112,7 @@ function SectionIcon({ id }: { id: string }) {
         <path d="M14 7h6v6" />
       </>
     ),
-    'operator-succession': (
-      <>
-        <path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6z" />
-        <path d="M9 12l2 2 4-4" />
-      </>
-    ),
-    'active-successions': list,
+    'active-pools': list,
     'new-pool-proposals': list,
     [DOCS_ICON]: (
       <>

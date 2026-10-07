@@ -16,15 +16,15 @@ export function registerGovernanceRoutes(app: FastifyInstance, governance: Gover
   );
 
   app.post('/v1/governance/propose', async (request, reply) => {
-    const { successor } = readJsonObject(request);
-    await governance.propose(requireCaller(request).account, identifier(successor));
+    const { poolId, successor } = readJsonObject(request);
+    await governance.propose(requireCaller(request).account, identifier(poolId), identifier(successor));
     return reply.code(204).send();
   });
 
   app.post('/v1/governance/decide', async (request, reply) => {
-    const { action } = readJsonObject(request);
+    const { poolId, action } = readJsonObject(request);
     if (action !== 'accept' && action !== 'reject' && action !== 'withdraw') throw invalidBody();
-    await governance.decide(requireCaller(request).account, action);
+    await governance.decide(requireCaller(request).account, identifier(poolId), action);
     return reply.code(204).send();
   });
 

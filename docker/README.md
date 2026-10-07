@@ -107,12 +107,15 @@ signing through the
 
 ## Change the operator
 
-Only the active operator can use the ordinary administration endpoints.
+Each pool's current operator can use its administration endpoints once its configured identity is ready. Different pools can have different operators.
+An operator that loses its last pool also loses ordinary administration access,
+including pool-creation proposals. Before any pool exists, the initial bootstrap
+operator can administer the venue. A configured successor can still read and decide
+its succession invitations without an existing pool assignment.
 
-DVV can propose any valid Canton party, represented below as `SUCCESSOR_PARTY`, without
-configuring that party's signing identity. To accept or reject through the API or
-CLI, and to run the backend as that party, register its already-provisioned service
-identity in `DEX_OPERATOR_IDENTITIES`: a JSON array of objects with `userId`,
+For the UI and API, DVV chooses a configured operator. Register the successor's
+already-provisioned service identity in `DEX_OPERATOR_IDENTITIES` before proposing
+the change: a JSON array of objects with `userId`,
 `clientId`, and `clientSecret`. Set it in `docker/env/backend.env`, shared by
 bootstrap, runtime, and CLI commands. Each Ledger API service user must have
 `primaryParty` set to its operator party, `CanActAs` that party, and `CanReadAs`
@@ -122,25 +125,30 @@ provider with `IdentityProviderAdmin` rights. Bootstrap does not create these
 additional parties, OAuth clients, browser accounts, or fixture records.
 Recreate the backend after adding service identities.
 
-1. Sign in as **dvv**, open **Operator succession**, enter `SUCCESSOR_PARTY` in the successor field, and propose the change.
-2. Sign in with the successor's account, open **Operator succession**, and accept. The proposal and
-   acceptance each cover every pool in one ledger transaction.
-3. Wait for pending requests to be released. Approve trader access after completing
+1. Sign in as **dvv**, open **Active pools**, and click **Propose successor** on the target pool. Choose the successor and propose the change.
+2. Sign in with the successor's account, open its succession invitation from **Notifications**, and accept that pool's proposal.
+3. Follow activation in the invitation view and wait for pending requests to be released. Open **Approve access** after completing
    the successor's offchain review, then use the ordinary pool controls to **Resume**.
 
-The backend pauses every pool before proposing and retires the previous operator's
-pool factories with its delegations. Pending pool-creation proposals can no longer
-be accepted through those factories. After acceptance, it prepares the successor's
-faucet and pool factory and switches its active identity automatically.
+The backend pauses the selected pool before proposing. Acceptance changes that
+pool's operator and delegation. Other pools retain their operators and remain available.
+The backend resolves the configured signing identity for each pool automatically.
 Once that party's identity is registered, acceptance needs no environment edit
 or backend restart. It confirms earlier submissions before cancelling unresolved
 requests; Resume stays blocked until cleanup finishes.
-A restart reads the current operator from the ledger instead of reverting to the
-initial development operator.
+A restart reads each pool's current operator from the ledger instead of reverting
+its assignment to the initial development operator.
 
-The successor can reject and DVV can withdraw a proposal. Neither action restores
-the revoked delegation; the pools remain paused until another proposal is accepted.
-The CLI uses the same venue-wide flow and selects the configured signing identity:
+The successor can decline and DVV can withdraw a pool's proposal. Neither action restores
+the revoked delegation; that pool remains paused until another proposal is accepted.
+Only DVV sees **Active pools**. Operators receive notifications for their own succession
+invitations and administer their assigned pools.
+
+The legacy CLI can propose a valid Canton party, represented below as `SUCCESSOR_PARTY`,
+before its signing identity is configured; acceptance and rejection require that identity.
+It retains an explicit all-pools flow: `propose`, `accept`, `reject`, and
+`withdraw` apply to every pool, using the configured signing identity. `approve-access`
+targets the supplied pool:
 
 ```sh
 ./scripts/change-operator.sh propose SUCCESSOR_PARTY
@@ -150,8 +158,13 @@ The CLI uses the same venue-wide flow and selects the configured signing identit
 ./scripts/change-operator.sh approve-access POOL_CID TRADER_PARTY
 ```
 
-The backend resolves registered identities by their Ledger API users' parties,
-and requires the same current operator across all pools. See
+CLI `propose`, `accept`, and `reject` require every pool to have the same current
+operator; `accept` and `reject` also require one proposal per pool naming the same
+successor. Use the UI or API when pool operators differ. CLI `withdraw` removes all
+active proposals. An all-pools proposal also retires the previous operator's factories.
+
+Pool administration follows current ownership. Recovery of journaled operator
+commands retains their recorded actor, even after a restart or loss of its last pool. See
 [operator succession](../docs/flows/pool-swap.md#operator-succession) for the contract flow.
 
 ## Paths

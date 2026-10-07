@@ -14,7 +14,7 @@ import { LedgerHttp } from '../canton/http.js';
 import { Ledger } from '../canton/ledger.js';
 import { configuredOperatorLedgers } from '../canton/operator-identities.js';
 import { TestTokenFixture } from '../canton/test-tokens.js';
-import { currentOperatorParty } from '../canton/operator-succession.js';
+import { venueConfigurations } from '../canton/operator-succession.js';
 import { loadBootstrapConfig } from '../platform/config.js';
 import { createDatabase } from '../platform/database.js';
 import { completeTogether } from '../platform/parallel.js';
@@ -69,17 +69,27 @@ async function bootstrap(): Promise<void> {
     fixtures.account(DEMO_PARTIES.dvv.name, config.issuer, dvvSubject, DEMO_PARTIES.dvv.role, dvv.party),
   ]);
   await fixtures.venueConfiguration(await dvv.ledger.singleSynchronizer(), await admin.participantId());
-  const currentParty = await currentOperatorParty(dvv.ledger, dvv.party, operator.party);
   const operators = await configuredOperatorLedgers(
     http,
     config.ledgerTokenUrl,
     operator.ledger,
     config.operatorIdentities,
   );
-  const current = operators.get(currentParty);
-  if (!current) throw new Error('Current pool operator has no configured service identity');
-  const tokens = await TestTokenFixture.create(new SqlFixtureStore(db), issuer.ledger, dvv.ledger, current);
-  await tokens.initialize();
+  const configurations = await venueConfigurations(dvv.ledger, dvv.party, await dvv.ledger.ledgerEnd());
+  const owners = new Set(configurations.map((configuration) => configuration.value.venueOperator));
+  for (const owner of owners) {
+    if (!operators.has(owner)) throw new Error('Current pool operator has no configured service identity');
+  }
+  const store = new SqlFixtureStore(db);
+  const tokens = await TestTokenFixture.create(store, issuer.ledger, dvv.ledger, operator.ledger);
+  await tokens.initialize(operators);
+  for (const owner of owners) {
+    if (owner === operator.party) continue;
+    const ledger = operators.get(owner);
+    if (!ledger) throw new Error('Current pool operator has no configured service identity');
+    const fixture = await TestTokenFixture.create(store, issuer.ledger, dvv.ledger, ledger);
+    await fixture.preparePoolOperator();
+  }
 }
 
 try {

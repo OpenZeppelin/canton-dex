@@ -26,8 +26,10 @@ import {
   create,
   createAndExercise,
   created,
+  createdEvents,
   EMPTY_EXTRA_ARGS,
   exercise,
+  exercisedEvents,
   interfaceView,
   type Command,
   type CreatedEvent,
@@ -180,15 +182,20 @@ export class TestTokenFixture {
     return new TestTokenFixture(store, issuerLedger, authority, operatorLedger, issuer, dvv, operator);
   }
 
-  async initialize(): Promise<void> {
+  async initialize(operators?: ReadonlyMap<string, Ledger>): Promise<void> {
     await completeTogether([this.prepareOperator(), this.lpRegistry()]);
-    await this.pool('BTC', 8, '5', '300000');
-    await this.pool('ETH', 10, '100', '300000');
+    await this.pool('BTC', 8, '5', '300000', operators);
+    await this.pool('ETH', 10, '100', '300000', operators);
   }
 
   /** Activates an operator's development faucet and pool factory without funding pools. */
   async prepareOperator(): Promise<void> {
     await this.registry();
+    await this.factory();
+  }
+
+  /** Prepare a pool owner's creation permission without changing the venue's faucet identity. */
+  async preparePoolOperator(): Promise<void> {
     await this.factory();
   }
 
@@ -344,7 +351,13 @@ export class TestTokenFixture {
     });
   }
 
-  private async pool(base: string, decimals: number, baseReserve: string, quoteReserve: string): Promise<void> {
+  private async pool(
+    base: string,
+    decimals: number,
+    baseReserve: string,
+    quoteReserve: string,
+    operators?: ReadonlyMap<string, Ledger>,
+  ): Promise<void> {
     const pair = `${base}/${QUOTE}`;
     const fixtureId = command('fixture-pool', pair);
     const matches = await this.poolsWithLpToken(fixtureId, true);
@@ -362,8 +375,23 @@ export class TestTokenFixture {
     await this.storePool(poolEvent, configEvent, stateEvent, pair);
     await this.store.savePoolPair(pair, poolId);
     if (numericUnits(poolState(stateEvent.createArgument).lpTokenSupply) === 0n) {
-      if (poolConfig(configEvent.createArgument).venueOperator !== this.operator) {
-        throw new Error('An unfunded fixture pool belongs to another operator');
+      const currentOperator = poolConfig(configEvent.createArgument).venueOperator;
+      if (currentOperator !== this.operator) {
+        const ledger = operators?.get(currentOperator);
+        if (!ledger) throw new Error('An unfunded fixture pool has no configured operator identity');
+        const fixture = new TestTokenFixture(
+          this.store,
+          this.issuerLedger,
+          this.authority,
+          ledger,
+          this.issuer,
+          this.dvv,
+          currentOperator,
+        );
+        fixture.rules = this.rules;
+        fixture.lpRules = this.lpRules;
+        await fixture.pool(base, decimals, baseReserve, quoteReserve);
+        return;
       }
       const delegationId = await this.delegation(poolId);
       configEvent = single(
@@ -650,24 +678,31 @@ export class TestTokenFixture {
     );
     const [first, ...others] = factories;
     if (first === undefined) {
+      const retiredAt = await this.factoryRetirement(offset);
       const [configs, grants, proposals] = await Promise.all([
         venueConfigurations(this.authority, this.dvv, offset),
         venueContracts(this.authority, this.dvv, VenueDelegation, offset),
         venueContracts(this.authority, this.dvv, VenueDelegationProposal, offset),
       ]);
-      const currentGrants = grants.map((event) => venueDelegation(event.createArgument));
-      const authorityActive = configs.every((config) => {
-        const poolGrants = currentGrants.filter((grant) => grant.dvv === this.dvv && grant.poolCid === config.poolId);
+      const currentGrants = grants.map((event) => ({ event, value: venueDelegation(event.createArgument) }));
+      const config = configs.find((candidate) => {
+        const poolGrants = currentGrants.filter(
+          (grant) => grant.value.dvv === this.dvv && grant.value.poolCid === candidate.poolId,
+        );
+        const grant = poolGrants[0];
         return (
-          config.value.venueOperator === this.operator &&
+          candidate.value.venueOperator === this.operator &&
           poolGrants.length === 1 &&
-          poolGrants[0]?.venueOperator === this.operator
+          grant?.value.venueOperator === this.operator &&
+          (retiredAt === undefined || grant.event.offset > retiredAt) &&
+          !proposals.some(
+            (proposal) => record(proposal.createArgument, 'operator proposal').poolCid === candidate.poolId,
+          )
         );
       });
-      if (proposals.length > 0 || !authorityActive) {
+      if ((configs.length > 0 || retiredAt !== undefined) && !config) {
         return undefined;
       }
-      const config = configs[0];
       const tx = await this.authority.submit(
         command('factory', `${this.dvv}:${this.operator}:${config?.event.contractId ?? 'initial'}`),
         this.dvv,
@@ -680,6 +715,33 @@ export class TestTokenFixture {
       return created(tx, PoolFactory);
     }
     return others.reduce((lowest, event) => (event.contractId < lowest.contractId ? event : lowest), first);
+  }
+
+  /** A retired factory needs a later DVV delegation before creation authority can be restored. */
+  private async factoryRetirement(offset: bigint): Promise<bigint | undefined> {
+    const factories = new Set<string>();
+    let retiredAt: bigint | undefined;
+    for (const transaction of await this.authority.transactions(0n, this.dvv)) {
+      if (transaction.offset > offset) continue;
+      for (const event of createdEvents(transaction)) {
+        if (!isExactly(event.templateId, PoolFactory)) continue;
+        const value = record(event.createArgument, 'PoolFactory');
+        if (
+          value.dvv === this.dvv &&
+          value.venueOperator === this.operator &&
+          event.signatories.length === 1 &&
+          event.signatories[0] === this.dvv
+        )
+          factories.add(event.contractId);
+      }
+      if (
+        exercisedEvents(transaction).some(
+          (event) => isExactly(event.templateId, PoolFactory) && event.consuming && factories.has(event.contractId),
+        )
+      )
+        retiredAt = transaction.offset;
+    }
+    return retiredAt;
   }
 
   private async state(poolId: string): Promise<CreatedEvent> {

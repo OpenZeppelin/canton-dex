@@ -23,7 +23,7 @@ import { CantonRequestLedger } from './canton/request-ledger.js';
 import { CantonOnboardingLedger } from './canton/onboarding-ledger.js';
 import { OperatorCommands } from './canton/operator-commands.js';
 import { configuredOperatorLedgers } from './canton/operator-identities.js';
-import { CantonOperatorSuccession, currentOperatorParty } from './canton/operator-succession.js';
+import { CantonOperatorSuccession, venueConfigurations } from './canton/operator-succession.js';
 import { CantonPoolAuthority, CantonPoolLedger } from './canton/pool-ledger.js';
 import { CantonPoolAccess } from './canton/pool-access.js';
 import { CantonPools } from './canton/pools.js';
@@ -40,7 +40,7 @@ import { PoolAccessWorkflow } from './governance/access.js';
 import { PoolAccessStore } from './governance/access-store.js';
 import { registerPoolAccessRoutes } from './governance/access-routes.js';
 import { accountParty, authenticate } from './iam/accounts.js';
-import { deny, registerAuthentication } from './iam/authentication.js';
+import { deny, registerAuthentication, requireCaller } from './iam/authentication.js';
 import { registerIamRoutes } from './iam/routes.js';
 import { registerLiquidityRoutes } from './liquidity/routes.js';
 import { LiquidityWorkflow } from './liquidity/workflow.js';
@@ -50,11 +50,14 @@ import { OnboardingWorkflow } from './onboarding/workflow.js';
 import { OperatorCommandStore } from './operations/commands.js';
 import { WalletRequestStore } from './operations/requests.js';
 import { WalletWorkflow } from './operations/wallet-workflow.js';
+import type { WorkflowOperatorScope } from './operations/scope.js';
 import { loadConfig } from './platform/config.js';
 import { createDatabase, databaseReady, requireSchema } from './platform/database.js';
 import { registerHealth } from './platform/health.js';
 import { createServer } from './platform/server.js';
 import { startWorker } from './platform/worker.js';
+import { AccessDenied, Unavailable } from './platform/errors.js';
+import { pathUuid, readJsonObject } from './platform/request.js';
 import { registerPoolAuthorityRoutes, registerPoolRoutes } from './pools/routes.js';
 import { PoolAuthorityWorkflow } from './pools/authority.js';
 import { PoolStore } from './pools/store.js';
@@ -101,6 +104,14 @@ const requestStore = new WalletRequestStore(db, config.settlementMaxBatchSize);
 function createOperations(ledger: Ledger, operatorParty: string) {
   const pools = new PoolWorkflow(poolStore, new CantonPoolLedger(ledger, registry, tokenRegistry), registry, app.log);
   const commands = new OperatorCommands(ledger, commandStore, app.log);
+  const scope: WorkflowOperatorScope = {
+    poolIds: () => ownedPoolIds(operatorParty),
+    ownsCommand: async (commandId, kind, poolId) => {
+      const actor = await commands.actor(commandId, kind);
+      if (actor !== undefined && operationsByParty.has(actor)) return actor === operatorParty;
+      return (await scope.poolIds()).includes(poolId);
+    },
+  };
   const tokens = new TokenWorkflow(
     tokenStore,
     new CantonTokenLedger(ledger, interactive, tokenStore, registry, commands, app.log, issuerLedger),
@@ -108,18 +119,22 @@ function createOperations(ledger: Ledger, operatorParty: string) {
   );
   const cantonPools = new CantonPools(ledger, poolStore, tokenRegistry);
   const requestLedger = new CantonRequestLedger(ledger, cantonPools, poolStore, tokenStore, interactive, tokenRegistry);
-  const requests = new WalletWorkflow(requestStore, requestLedger, poolStore, app.log);
+  const requests = new WalletWorkflow(requestStore, requestLedger, poolStore, app.log, undefined, scope);
   const swaps = new SwapWorkflow(requests);
   const liquidity = new LiquidityWorkflow(requests);
   const settlements = new SettlementWorkflow(
     settlementStore,
     new CantonSettlementLedger(ledger, cantonPools, commands, tokenRegistry, requestLedger),
     app.log,
+    undefined,
+    scope,
   );
   const cancellations = new CancellationWorkflow(
     settlementStore,
     new CantonCancellationLedger(ledger, poolStore, commands),
     app.log,
+    undefined,
+    scope,
   );
   return { ledger, operatorParty, pools, tokens, requests, swaps, liquidity, settlements, cancellations };
 }
@@ -159,9 +174,25 @@ const onboarding = new OnboardingWorkflow(
   parties,
   app.log,
 );
-let currentOperations = createOperations(operator, initialOperator);
 const dvv = await poolStore.dvv();
 if ((await dvvLedger.primaryParty()) !== dvv) throw new Error('DVV identity differs from the venue authority');
+const authority = new CantonOperatorSuccession(dvvLedger, dvv);
+/** Ownership comes from configurations; routing does not depend on unrelated delegation grants. */
+async function poolOperators(): Promise<ReadonlyMap<string, string>> {
+  const configurations = await venueConfigurations(dvvLedger, dvv, await dvvLedger.ledgerEnd());
+  return new Map(configurations.map(({ poolId, value }) => [poolId, value.venueOperator]));
+}
+async function ownedPoolIds(party: string): Promise<string[]> {
+  return [...(await poolOperators())].filter(([, operator]) => operator === party).map(([poolId]) => poolId);
+}
+const operationsByParty = new Map<string, Operations>();
+const readyOperators = new Set<string>();
+const defaultOperations = createOperations(operator, initialOperator);
+operationsByParty.set(initialOperator, defaultOperations);
+// A restarted process also recovers immutable commands of operators who no longer own a pool.
+for (const [party, ledger] of operatorLedgers) {
+  if (!operationsByParty.has(party)) operationsByParty.set(party, createOperations(ledger, party));
+}
 const poolAuthority = new PoolAuthorityWorkflow(
   poolStore,
   new CantonPoolAuthority(dvvLedger, registry, tokenRegistry),
@@ -169,44 +200,50 @@ const poolAuthority = new PoolAuthorityWorkflow(
 );
 
 const operatorChange = new Mutex();
-let operatorReady = false;
-function refreshOperator(): Promise<void> {
+function refreshOperators(): Promise<void> {
   return operatorChange.runExclusive(async () => {
-    const party = await currentOperatorParty(dvvLedger, dvv, currentOperations.operatorParty);
-    if (operatorReady && party === currentOperations.operatorParty) return;
-    operatorReady = false;
-    const ledger = operatorLedgers.get(party);
-    if (!ledger) throw new Error('Current pool operator has no configured service identity');
-    const fixture = await TestTokenFixture.create(new SqlFixtureStore(db), issuerLedger, dvvLedger, ledger);
-    await fixture.prepareOperator();
-    const next = createOperations(ledger, party);
-    await next.pools.pools();
-    currentOperations = next;
-    operatorReady = true;
-    app.log.info({ operator: party }, 'Active operator changed');
+    const owners = new Set([initialOperator, ...(await poolOperators()).values()]);
+    for (const party of owners) {
+      if (readyOperators.has(party)) continue;
+      try {
+        const ledger = operatorLedgers.get(party);
+        if (!ledger) throw new Error('Current pool operator has no configured service identity');
+        const fixture = await TestTokenFixture.create(new SqlFixtureStore(db), issuerLedger, dvvLedger, ledger);
+        if (party === initialOperator) await fixture.prepareOperator();
+        else await fixture.preparePoolOperator();
+        const next = operationsByParty.get(party);
+        if (!next) throw new Error('Current pool operator has no configured workflow context');
+        await next.pools.pools();
+        readyOperators.add(party);
+        app.log.info({ operator: party }, 'Pool operator ready');
+      } catch (error) {
+        app.log.warn({ err: error, operator: party }, 'Pool operator activation will retry');
+      }
+    }
   });
 }
-await refreshOperator();
+await refreshOperators();
 
 const governance = new GovernanceWorkflow(
   new GovernanceStore(db),
   dvv,
-  new CantonOperatorSuccession(dvvLedger, dvv),
+  authority,
   new Map([...operatorLedgers].map(([party, ledger]) => [party, new CantonOperatorSuccession(ledger, dvv)])),
-  () => currentOperations.operatorParty,
-  refreshOperator,
+  () => initialOperator,
+  refreshOperators,
+  (party) => readyOperators.has(party),
 );
 
 const poolAccess = new PoolAccessWorkflow(
   new PoolAccessStore(db, DEX_PACKAGE_ID),
   new CantonPoolAccess(dvvLedger, dvv, operatorLedgers, new OperatorCommandStore(db), app.log),
-  () => currentOperations.operatorParty,
+  (party) => readyOperators.has(party),
   app.log,
 );
 
 const requests = new WeakMap<FastifyRequest, Operations>();
 app.addHook('onRequest', (request, _reply, done) => {
-  requests.set(request, currentOperations);
+  requests.set(request, defaultOperations);
   done();
 });
 function operations(request: FastifyRequest): Operations {
@@ -220,19 +257,77 @@ registerAuthentication(app, {
   keys: createRemoteJWKSet(config.jwkSetUri),
   authenticate: (issuer, subject, name) => authenticate(db, issuer, subject, name),
   isCurrentOperator: async (request, account) => {
-    const party = operations(request).operatorParty;
-    if (!operatorReady || (await accountParty(db, account.id)) !== party) return false;
-    return (await currentOperatorParty(dvvLedger, dvv, initialOperator)) === party;
+    const party = await accountParty(db, account.id);
+    const context = party === null ? undefined : operationsByParty.get(party);
+    if (!context || !readyOperators.has(context.operatorParty)) return false;
+    const owners = await poolOperators();
+    if (![...owners.values()].includes(context.operatorParty) && !(owners.size === 0 && party === initialOperator))
+      return false;
+    requests.set(request, context);
+    return true;
   },
 });
+
+/** Bind trader commands to the selected pool; their stored quote/preparation retains its pool. */
+app.addHook('preHandler', async (request) => {
+  const caller = request.caller?.account;
+  if (caller?.role !== 'TRADER') return;
+  const params = request.params as Record<string, unknown>;
+  const route = request.routeOptions.url ?? '';
+  const family = route.startsWith('/v1/swaps')
+    ? 'swap'
+    : route.startsWith('/v1/lp/deposit')
+      ? 'deposit'
+      : route.startsWith('/v1/lp/withdraw')
+        ? 'withdraw'
+        : undefined;
+  let poolId = route === '/v1/pools/:poolId' && typeof params.poolId === 'string' ? params.poolId : undefined;
+  if (family) {
+    if (request.method !== 'POST') return;
+    const id = family === 'swap' ? params.swapId : params.requestId;
+    if (route.endsWith('/prepare') && typeof id === 'string') {
+      poolId = (await requestStore.owned(family, pathUuid(id), caller)).terms.poolId;
+    } else {
+      let body: Record<string, unknown>;
+      try {
+        body = readJsonObject(request);
+      } catch {
+        return; // The handler retains the usual path/body validation order and error response.
+      }
+      if (route.endsWith('/quote') && typeof body.poolId === 'string') poolId = body.poolId;
+      else if (route.endsWith('/submit') && typeof body.preparationId === 'string') {
+        const pending = await requestStore.pendingOwned(family, pathUuid(body.preparationId), caller);
+        if (pending.signature !== null) return;
+        poolId = pending.request.terms.poolId;
+      } else if (route.endsWith('/prepare') && typeof body.quoteId === 'string')
+        poolId = (await requestStore.quote(family, pathUuid(body.quoteId), caller)).poolId;
+    }
+  }
+  if (poolId === undefined) return;
+  const operator = (await poolOperators()).get(poolId);
+  if (!operator) return; // The domain handler returns the usual unknown-pool error.
+  const context = operationsByParty.get(operator);
+  if (!context || (family && !readyOperators.has(operator))) throw new Unavailable('The pool operator is not ready');
+  requests.set(request, context);
+});
+
+async function authorizePool(request: FastifyRequest, poolId: string): Promise<void> {
+  if ((await poolOperators()).get(poolId) !== operations(request).operatorParty) {
+    throw new AccessDenied('Only the current pool operator may administer this pool');
+  }
+}
+async function operatorPoolIds(request: FastifyRequest): Promise<readonly string[]> {
+  const party = await accountParty(db, requireCaller(request).account.id);
+  return party === null ? [] : ownedPoolIds(party);
+}
 registerHealth(
   app,
-  { db: () => databaseReady(config.database), canton: () => ledgerReady(currentOperations.ledger) },
+  { db: () => databaseReady(config.database), canton: () => ledgerReady(defaultOperations.ledger) },
   deny,
 );
 registerIamRoutes(app, db);
-registerOnboardingRoutes(app, onboardingStore, onboarding);
-registerPoolRoutes(app, poolStore, (request) => operations(request).pools);
+registerOnboardingRoutes(app, onboardingStore, onboarding, authorizePool, operatorPoolIds);
+registerPoolRoutes(app, (request) => operations(request).pools, authorizePool);
 registerPoolAuthorityRoutes(app, poolAuthority);
 registerTokenRoutes(app, (request) => operations(request).tokens, config.developmentTokens);
 registerSwapRoutes(app, (request) => operations(request).swaps);
@@ -247,18 +342,48 @@ registerGovernanceRoutes(app, governance);
 registerPoolAccessRoutes(app, poolAccess);
 
 await app.listen({ host: '0.0.0.0', port: HTTP_PORT });
-/** Each pass keeps its initial operator context; recovery and cancellation also run while paused. */
+/** Current owners handle their pools; original contexts remain available for durable command recovery. */
+async function eachOperator(run: (context: Operations) => Promise<void>): Promise<void> {
+  const results = await Promise.allSettled([...operationsByParty.values()].map(run));
+  const failures = results.flatMap((result) => (result.status === 'rejected' ? [result.reason as unknown] : []));
+  if (failures.length > 0) throw new AggregateError(failures, 'Operator workflows failed');
+}
 const workers = [
-  startWorker('operator', RECONCILE_DELAY_MS, refreshOperator, app.log),
+  startWorker('operator', RECONCILE_DELAY_MS, refreshOperators, app.log),
   startWorker('onboarding', RECONCILE_DELAY_MS, () => onboarding.reconcile(), app.log),
   startWorker('pool-access', RECONCILE_DELAY_MS, () => poolAccess.reconcile(), app.log),
-  startWorker('pools', RECONCILE_DELAY_MS, () => currentOperations.pools.reconcile(), app.log),
+  startWorker('pools', RECONCILE_DELAY_MS, () => eachOperator((context) => context.pools.reconcile()), app.log),
   startWorker('pool-authority', RECONCILE_DELAY_MS, () => poolAuthority.reconcile(), app.log),
-  startWorker('swaps', RECONCILE_DELAY_MS, () => currentOperations.requests.reconcile('swap'), app.log),
-  startWorker('liquidity', RECONCILE_DELAY_MS, () => currentOperations.requests.reconcile('liquidity'), app.log),
-  startWorker('settlement-recovery', RECONCILE_DELAY_MS, () => currentOperations.settlements.reconcile(), app.log),
-  startWorker('request-cancellation', RECONCILE_DELAY_MS, () => currentOperations.cancellations.reconcile(), app.log),
-  startWorker('settlement-automatic', RECONCILE_DELAY_MS, () => currentOperations.settlements.automatic(), app.log),
+  startWorker(
+    'swaps',
+    RECONCILE_DELAY_MS,
+    () => eachOperator((context) => context.requests.reconcile('swap')),
+    app.log,
+  ),
+  startWorker(
+    'liquidity',
+    RECONCILE_DELAY_MS,
+    () => eachOperator((context) => context.requests.reconcile('liquidity')),
+    app.log,
+  ),
+  startWorker(
+    'settlement-recovery',
+    RECONCILE_DELAY_MS,
+    () => eachOperator((context) => context.settlements.reconcile()),
+    app.log,
+  ),
+  startWorker(
+    'request-cancellation',
+    RECONCILE_DELAY_MS,
+    () => eachOperator((context) => context.cancellations.reconcile()),
+    app.log,
+  ),
+  startWorker(
+    'settlement-automatic',
+    RECONCILE_DELAY_MS,
+    () => eachOperator((context) => context.settlements.automatic()),
+    app.log,
+  ),
 ];
 
 async function shutdown(signal: NodeJS.Signals): Promise<void> {

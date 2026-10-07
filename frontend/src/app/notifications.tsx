@@ -9,8 +9,9 @@ export type NotificationDestination =
   | 'trader-liquidity'
   | 'trader-faucet'
   | 'operator-settlement'
-  | 'active-successions'
-  | 'operator-succession';
+  | 'operator-access'
+  | 'succession-invitation'
+  | 'active-pools';
 
 export type NotificationTone = 'info' | 'success' | 'warning' | 'error';
 
@@ -36,10 +37,12 @@ export interface AppNotification extends Omit<NotificationInput, 'tone'> {
   tone: NotificationTone;
   createdAt: number;
   read: boolean;
+  retained: boolean;
 }
 
 interface NotificationCommands {
   publish: (inputs: readonly NotificationInput[]) => void;
+  retain: (ids: readonly string[]) => void;
   refresh: () => void;
 }
 
@@ -62,6 +65,12 @@ export const HISTORY_LIMIT = 50;
 const RECENT_EVENT_LIMIT = 5_000;
 const TOAST_DURATION_MS = 7_000;
 
+function boundedHistory(notices: AppNotification[]): AppNotification[] {
+  const remaining = Math.max(0, HISTORY_LIMIT - notices.filter((notice) => notice.retained).length);
+  let historical = 0;
+  return notices.filter((notice) => notice.retained || historical++ < remaining);
+}
+
 /** Session memory only. The runtime remounts it when the identity or client changes. */
 export function NotificationProvider({ children }: { children: ReactNode }) {
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
@@ -69,6 +78,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   const [toastPaused, setToastPaused] = useState(false);
   const [revision, setRevision] = useState(0);
   const seen = useRef(new Set<string>());
+  const retainedIds = useRef(new Set<string>());
   const active = useRef(true);
 
   useEffect(() => {
@@ -83,13 +93,26 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     for (const input of inputs) {
       if (seen.current.has(input.id)) continue;
       seen.current.add(input.id);
-      fresh.push({ ...input, tone: input.tone ?? 'info', createdAt: Date.now(), read: false });
+      fresh.push({ ...input, tone: input.tone ?? 'info', createdAt: Date.now(), read: false, retained: retainedIds.current.has(input.id) });
     }
     if (fresh.length === 0) return;
-    while (seen.current.size > RECENT_EVENT_LIMIT) seen.current.delete(seen.current.values().next().value!);
+    for (const id of seen.current) {
+      if (seen.current.size <= RECENT_EVENT_LIMIT) break;
+      if (!retainedIds.current.has(id)) seen.current.delete(id);
+    }
     const newestFirst = fresh.reverse();
-    setNotifications((current) => [...newestFirst, ...current].slice(0, HISTORY_LIMIT));
+    setNotifications((current) => boundedHistory([...newestFirst, ...current]));
     setLatestId(newestFirst[0]!.id);
+  }, []);
+
+  // The owning source replaces this set from each authoritative snapshot.
+  const retain = useCallback((ids: readonly string[]) => {
+    if (!active.current) return;
+    retainedIds.current = new Set(ids);
+    setNotifications((current) => boundedHistory(current.map((notice) => {
+      const retained = retainedIds.current.has(notice.id);
+      return notice.retained === retained ? notice : { ...notice, retained };
+    })));
   }, []);
 
   const markRead = useCallback((id: string) => {
@@ -99,11 +122,12 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     setNotifications((current) => current.map((notice) => ({ ...notice, read: true })));
   }, []);
   const dismiss = useCallback((id: string) => {
+    if (retainedIds.current.has(id)) return;
     setNotifications((current) => current.filter((notice) => notice.id !== id));
     setLatestId((current) => current === id ? null : current);
   }, []);
   const clear = useCallback(() => {
-    setNotifications([]);
+    setNotifications((current) => current.filter((notice) => retainedIds.current.has(notice.id)));
     setLatestId(null);
   }, []);
   const dismissToast = useCallback((id?: string) => {
@@ -123,9 +147,9 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     notifications,
     unread: notifications.filter((notice) => !notice.read).length,
     latest: notifications.find((notice) => notice.id === latestId) ?? null,
-    publish, markRead, markAllRead, dismiss, clear, dismissToast, setToastPaused, revision, refresh,
-  }), [notifications, latestId, publish, markRead, markAllRead, dismiss, clear, dismissToast, revision, refresh]);
-  const commands = useMemo<NotificationCommands>(() => ({ publish, refresh }), [publish, refresh]);
+    publish, retain, markRead, markAllRead, dismiss, clear, dismissToast, setToastPaused, revision, refresh,
+  }), [notifications, latestId, publish, retain, markRead, markAllRead, dismiss, clear, dismissToast, revision, refresh]);
+  const commands = useMemo<NotificationCommands>(() => ({ publish, retain, refresh }), [publish, retain, refresh]);
 
   return (
     <NotificationCommandsContext.Provider value={commands}>
@@ -147,6 +171,13 @@ export function useNotificationPublish(): NotificationCommands['publish'] {
   const commands = useContext(NotificationCommandsContext);
   if (!commands) throw new Error('useNotificationPublish requires a NotificationProvider');
   return commands.publish;
+}
+
+/** Keep current invitations reachable until their source confirms resolution. */
+export function useNotificationRetention(): NotificationCommands['retain'] {
+  const commands = useContext(NotificationCommandsContext);
+  if (!commands) throw new Error('useNotificationRetention requires a NotificationProvider');
+  return commands.retain;
 }
 
 /** Actions also run outside the app shell, so a notification store is optional here. */

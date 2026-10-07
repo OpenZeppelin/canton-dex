@@ -13,9 +13,10 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyBaseLogger } from 'fastify';
 import { requireRole, type Account } from '../iam/accounts.js';
 import { isDepositTerms } from '../liquidity/model.js';
+import type { WorkflowOperatorScope } from '../operations/scope.js';
 import type { Family } from '../platform/families.js';
 import { numericUnits } from '../platform/decimal.js';
-import { Conflict, PoolPaused } from '../platform/errors.js';
+import { AccessDenied, Conflict, NotFound, PoolPaused } from '../platform/errors.js';
 import { clockNanos } from '../platform/time.js';
 import {
   IDEMPOTENCY_CONFLICT,
@@ -103,20 +104,24 @@ export class SettlementWorkflow {
     private readonly ledger: SettlementLedger,
     private readonly log: Pick<FastifyBaseLogger, 'warn'>,
     private readonly clock: () => bigint = clockNanos,
+    private readonly scope?: WorkflowOperatorScope,
   ) {}
 
   async policy(poolId: string, family: Family, caller: Account): Promise<Policy> {
     requireRole(caller, 'OPERATOR');
+    await this.requirePool(poolId);
     return this.store.policy(poolId, family);
   }
 
   async updatePolicy(poolId: string, family: Family, input: UpdatePolicy, caller: Account): Promise<Policy> {
     requireRole(caller, 'OPERATOR');
+    await this.requirePool(poolId);
     return this.store.updatePolicy(poolId, family, input, this.clock());
   }
 
   async run(poolId: string, input: RunInput, caller: Account): Promise<Settlement> {
     requireRole(caller, 'OPERATOR');
+    await this.requirePool(poolId);
     const existing = await this.store.findIntent(poolId, input.idempotencyKey, input.selection);
     if (existing) return samePool(existing, poolId);
     const snapshot = await this.ledger.snapshot(poolId);
@@ -137,23 +142,27 @@ export class SettlementWorkflow {
 
   async get(id: string, caller: Account): Promise<Settlement> {
     requireRole(caller, 'OPERATOR');
-    return this.store.get(id);
+    const batch = await this.store.get(id);
+    if (this.scope && !(await this.scope.poolIds()).includes(batch.poolId)) throw new NotFound();
+    return batch;
   }
 
   async list(poolId: string | null, caller: Account): Promise<Settlement[]> {
     requireRole(caller, 'OPERATOR');
-    return this.store.list(poolId);
+    return this.store.list(poolId, await this.scope?.poolIds());
   }
 
   /** The pool's ledger snapshot, then its queue state at the current time. */
   async monitoring(poolId: string, caller: Account): Promise<Monitoring> {
     requireRole(caller, 'OPERATOR');
+    await this.requirePool(poolId);
     const snapshot = await this.ledger.snapshot(poolId);
     return this.store.monitoring(poolId, snapshot, this.clock());
   }
 
   async queue(poolId: string, caller: Account): Promise<QueueRequest[]> {
     requireRole(caller, 'OPERATOR');
+    await this.requirePool(poolId);
     return this.store.queue(poolId);
   }
 
@@ -165,6 +174,7 @@ export class SettlementWorkflow {
     caller: Account,
   ): Promise<Preview> {
     requireRole(caller, 'OPERATOR');
+    await this.requirePool(poolId);
     const type = requireFamily(family);
     const snapshot = await this.ledger.snapshot(poolId);
     requireReady(snapshot);
@@ -195,6 +205,7 @@ export class SettlementWorkflow {
 
   async setDeferred(poolId: string, request: RequestRef, deferred: boolean, caller: Account): Promise<void> {
     requireRole(caller, 'OPERATOR');
+    await this.requirePool(poolId);
     await this.store.setDeferred(poolId, request, deferred, this.clock());
   }
 
@@ -207,7 +218,14 @@ export class SettlementWorkflow {
     caller: Account,
   ): Promise<History> {
     requireRole(caller, 'OPERATOR');
+    await this.requirePool(poolId);
     return this.store.history(poolId, type, status, before, limit);
+  }
+
+  private async requirePool(poolId: string): Promise<void> {
+    if (this.scope && !(await this.scope.poolIds()).includes(poolId)) {
+      throw new AccessDenied('Only the current pool operator may administer its settlement');
+    }
   }
 
   /** Recovery continues while automatic dispatch is disabled or the pool is paused. */
@@ -215,6 +233,9 @@ export class SettlementWorkflow {
     for (const pending of await this.store.pending()) {
       const id = pending.settlement.settlementId;
       try {
+        if (this.scope && !(await this.scope.ownsCommand(pending.commandId, 'batch', pending.settlement.poolId))) {
+          continue;
+        }
         if (pending.settlement.status === 'PREPARING') {
           if (await this.store.isPaused(pending.settlement.poolId)) {
             const error = new PoolPaused();
@@ -234,7 +255,7 @@ export class SettlementWorkflow {
         }
       }
     }
-    for (const change of await this.store.operatorChanges()) {
+    for (const change of await this.store.operatorChanges(await this.scope?.poolIds())) {
       try {
         if (!(await this.ledger.operatorChangeReady(change.poolId, change.previousOperator))) continue;
         await this.store.cancelForOperatorChange(change.poolId, change.previousOperator, this.clock());
@@ -245,7 +266,7 @@ export class SettlementWorkflow {
   }
 
   async automatic(): Promise<void> {
-    for (const poolId of await this.store.automaticPools()) {
+    for (const poolId of await this.store.automaticPools(await this.scope?.poolIds())) {
       try {
         const snapshot = await this.ledger.snapshot(poolId);
         if (snapshot.paused || !SETTLEABLE_HEALTH.has(snapshot.health)) continue;

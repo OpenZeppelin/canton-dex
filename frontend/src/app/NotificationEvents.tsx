@@ -8,7 +8,7 @@ import { liquidityFinished } from '../features/liquidity/terms';
 import { swapFinished } from '../features/swap/terms';
 import { useDemoApi, useDexClient, useSession } from './runtime';
 import { useAsync, type AsyncResult } from './useAsync';
-import { useNotificationPublish, useNotifications, type EventNotice, type NotificationDestination, type NotificationInput } from './notifications';
+import { useNotificationPublish, useNotificationRetention, useNotifications, type EventNotice, type NotificationDestination, type NotificationInput } from './notifications';
 
 function notification(notice: EventNotice, prefix: string, destination: NotificationDestination): NotificationInput {
   const { kind, ...content } = notice;
@@ -174,38 +174,78 @@ export function settlementNotificationsBetween(previous: readonly Settlement[], 
 export function successionNotificationsBetween(previous: GovernanceStatus, current: GovernanceStatus): NotificationInput[] {
   const before = new Map(previous.pools.map((pool) => [pool.poolId, pool]));
   const fresh: NotificationInput[] = [];
-  if (previous.activeOperator !== current.activeOperator) {
-    const operator = current.candidates.find((candidate) => candidate.partyId === current.activeOperator);
-    const handover = current.pools.flatMap((pool) => {
-      const decision = pool.lastDecision;
-      return decision?.action === 'accept' && decision.successor === current.activeOperator ? [decision.proposalId] : [];
-    }).sort().join(':');
-    fresh.push({
-      id: `succession:operator:${current.activeOperator}:${handover || previous.activeOperator}`, title: 'Venue operator changed',
-      ...(operator ? { detail: operator.displayName } : { contract: { label: 'Operator Party ID', value: current.activeOperator } }),
-      tone: 'success', destination: 'active-successions',
-    });
-  }
   for (const pool of current.pools) {
     const was = before.get(pool.poolId);
     if (pool.proposal && was?.proposal?.proposalId !== pool.proposal.proposalId) fresh.push({
       id: `succession:${pool.poolId}:${pool.proposal.proposalId}:proposed`, title: `${pool.name} succession proposed`,
-      destination: 'operator-succession',
+      destination: 'active-pools',
     });
     const decision = pool.lastDecision;
     if (decision && (was?.lastDecision?.proposalId !== decision.proposalId || was?.lastDecision?.action !== decision.action)) fresh.push({
       id: `succession:${pool.poolId}:${decision.proposalId}:${decision.action}`,
       title: `${pool.name} succession ${decision.action === 'accept' ? 'accepted' : decision.action === 'reject' ? 'rejected' : 'withdrawn'}`,
       detail: decision.action === 'accept' && pool.operatorChangePending ? 'Previous requests still await release.' : undefined,
-      tone: decision.action === 'accept' ? 'success' : 'warning', destination: 'active-successions',
+      tone: decision.action === 'accept' ? 'success' : 'warning', destination: 'active-pools',
     });
+    if (decision?.action === 'accept' && was && pool.operatorReady &&
+      (!was.operatorReady || was.currentOperator !== pool.currentOperator)) {
+      const operator = current.candidates.find((candidate) => candidate.partyId === pool.currentOperator);
+      fresh.push({
+        id: `succession:${pool.poolId}:${decision.proposalId}:activated`, title: `${pool.name} operator activated`,
+        ...(operator ? { detail: operator.displayName } : { contract: { label: 'Operator Party ID', value: pool.currentOperator } }),
+        tone: 'success', destination: 'active-pools',
+      });
+    }
     if (was?.operatorChangePending && !pool.operatorChangePending && pool.delegated) fresh.push({
       id: `succession:${pool.poolId}:${decision?.proposalId ?? pool.currentOperator}:released`,
       title: `${pool.name} succession ready`, detail: 'Previous requests have been released and delegation is granted.',
-      tone: 'success', destination: 'active-successions',
+      tone: 'success', destination: 'active-pools',
     });
   }
   return fresh;
+}
+
+/** Keep invitations and unfinished accepted successions reachable across login and history changes. */
+function successorNotificationsBetween(previous: GovernanceStatus | undefined, current: GovernanceStatus, partyId: string | undefined) {
+  const notices: NotificationInput[] = [];
+  const retainedIds: string[] = [];
+  if (!partyId) return { notices, retainedIds };
+  const before = new Map(previous?.pools.map((pool) => [pool.poolId, pool]));
+  const destination = 'succession-invitation' as const;
+  for (const pool of current.pools) {
+    const was = before.get(pool.poolId);
+    if (pool.proposal?.successor === partyId) {
+      const id = `succession:${pool.poolId}:${pool.proposal.proposalId}:invitation`;
+      retainedIds.push(id);
+      notices.push({ id, title: `${pool.name} succession invitation`,
+        detail: 'The dvv nominated you to operate this pool. Review the invitation to accept or decline.', destination });
+    }
+    const decision = pool.lastDecision;
+    if (decision?.successor !== partyId) continue;
+    // A later proposal revokes delegation, so it must not revive an older acceptance.
+    const inProgress = decision.action === 'accept' && pool.currentOperator === partyId && pool.delegated &&
+      (!pool.operatorReady || pool.operatorChangePending);
+    const id = `succession:${pool.poolId}:${decision.proposalId}:${decision.action}`;
+    if (inProgress) retainedIds.push(id);
+    if (!previous && !inProgress) continue;
+    if (inProgress || was?.lastDecision?.proposalId !== decision.proposalId || was?.lastDecision?.action !== decision.action) notices.push({
+      id,
+      title: `${pool.name} succession ${decision.action === 'accept' ? 'accepted' : decision.action === 'reject' ? 'declined' : 'withdrawn'}`,
+      detail: decision.action === 'accept' && pool.operatorChangePending ? 'Previous requests still await release.' : undefined,
+      tone: decision.action === 'accept' ? 'success' : 'warning', destination,
+    });
+    if (decision.action === 'accept' && pool.currentOperator === partyId && was &&
+      !was.operatorReady && pool.operatorReady) notices.push({
+      id: `succession:${pool.poolId}:${decision.proposalId}:activated`, title: `${pool.name} operator activated`,
+      tone: 'success', destination,
+    });
+    if (decision.action === 'accept' && pool.currentOperator === partyId && was?.operatorChangePending && !pool.operatorChangePending && pool.delegated) notices.push({
+      id: `succession:${pool.poolId}:${decision.proposalId}:released`,
+      title: `${pool.name} succession ready`, detail: 'Previous requests have been released and delegation is granted.',
+      tone: 'success', destination,
+    });
+  }
+  return { notices, retainedIds };
 }
 
 function TraderEvents({ activity, faucet }: { activity: boolean; faucet: boolean }) {
@@ -284,12 +324,28 @@ function SuccessionEvents({ governance }: { governance: AsyncResult<GovernanceSt
   return null;
 }
 
+function SuccessorEvents({ governance, partyId }: { governance: AsyncResult<GovernanceStatus>; partyId: string | undefined }) {
+  const previous = useRef<GovernanceStatus | undefined>(undefined);
+  const publish = useNotificationPublish();
+  const retain = useNotificationRetention();
+  useEffect(() => {
+    if (!governance.data) return;
+    const { notices, retainedIds } = successorNotificationsBetween(previous.current, governance.data, partyId);
+    retain(retainedIds);
+    publish(notices);
+    previous.current = governance.data;
+  }, [governance.data, partyId, publish, retain]);
+  useEffect(() => () => retain([]), [retain]);
+  return null;
+}
+
 /** The session provider remounts these sources whenever the account, role or client changes. */
 export function NotificationEvents({ governance, sections }: {
   governance: AsyncResult<GovernanceStatus>;
   sections: readonly (NotificationDestination | 'trader-dashboard')[];
 }) {
   const demo = useDemoApi();
+  const { current } = useSession();
   return <>
     {sections.includes('trader-onboarding') ? <TraderEvents
       activity={!demo && (sections.includes('trader-swap') || sections.includes('trader-liquidity'))}
@@ -299,6 +355,7 @@ export function NotificationEvents({ governance, sections }: {
     {!demo && sections.includes('operator-pools') ? <PoolEvents authority={false} /> : null}
     {!demo && sections.includes('operator-settlement') ? <SettlementEvents /> : null}
     {!demo && sections.includes('new-pool-proposals') ? <PoolEvents authority /> : null}
-    {!demo && (sections.includes('operator-succession') || sections.includes('active-successions')) ? <SuccessionEvents governance={governance} /> : null}
+    {!demo && current?.role === 'DVV' && sections.includes('active-pools') ? <SuccessionEvents governance={governance} /> : null}
+    {!demo && current?.role === 'OPERATOR' ? <SuccessorEvents key={current.partyId} governance={governance} partyId={current.partyId ?? undefined} /> : null}
   </>;
 }

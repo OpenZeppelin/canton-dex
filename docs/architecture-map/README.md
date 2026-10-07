@@ -6,6 +6,8 @@ Hover or focus a box or a choice row to read its documentation.
 The Backend view separates the Fastify HTTP entry point from `main.ts` application
 assembly. HTTP requests enter at the router; background workers call workflows without it.
 Fastify dispatches to module handlers. IAM is its shared `onRequest` authentication hook.
+Application wiring keeps fixed contexts for configured operators. New work uses each
+pool's current owner; recovery retains the actor of an immutable stored command.
 Activity reads persisted history through the domain stores; its read-only workflow
 wrappers are explained in their tooltips, without arrows suggesting trade execution.
 Request cancellation shares the durable request store and Canton adapters with settlement;

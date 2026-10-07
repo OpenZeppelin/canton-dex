@@ -70,8 +70,9 @@ export interface PoolLedger {
 /** The durable proposals and pool catalog that the workflow reads and advances. */
 export interface PoolProgress {
   dvv(): Promise<string>;
-  get(id: string): Promise<Proposal>;
-  pending(): Promise<readonly PendingProposal[]>;
+  get(id: string, operatorParty?: string): Promise<Proposal>;
+  proposals(operatorParty?: string): Promise<Proposal[]>;
+  pending(operatorParty?: string): Promise<readonly PendingProposal[]>;
   reserve(
     id: string,
     input: CreateProposal,

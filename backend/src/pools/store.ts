@@ -93,28 +93,39 @@ export class PoolStore implements PoolProgress, PoolAuthorityProgress {
     return accountParty(this.db, accountId);
   }
 
-  private proposalQuery(db: Executor) {
-    return db
+  private proposalQuery(db: Executor, operatorParty?: string) {
+    const query = db
       .selectFrom('pool_proposals as p')
       .innerJoin('accounts as a', 'a.id', 'p.proposed_by')
       .leftJoin('pool_proposal_decisions as d', 'd.proposal_id', 'p.id')
       .selectAll('p')
       .select(['a.display_name', sql<boolean>`d.proposal_id IS NOT NULL`.as('decision_pending')]);
+    return operatorParty === undefined ? query : query.where('a.party_id', '=', operatorParty);
   }
 
-  async get(id: string, db: Executor = this.db): Promise<Proposal> {
-    const row = await this.proposalQuery(db).where('p.id', '=', id).executeTakeFirst();
+  get(id: string, operatorParty?: string): Promise<Proposal> {
+    return this.getIn(this.db, id, operatorParty);
+  }
+
+  private async getIn(db: Executor, id: string, operatorParty?: string): Promise<Proposal> {
+    const row = await this.proposalQuery(db, operatorParty).where('p.id', '=', id).executeTakeFirst();
     if (!row) throw new NotFound();
     return toProposal(row);
   }
 
-  async proposals(): Promise<Proposal[]> {
-    const rows = await this.proposalQuery(this.db).orderBy('p.created_at', 'desc').orderBy('p.id').execute();
+  async proposals(operatorParty?: string): Promise<Proposal[]> {
+    const rows = await this.proposalQuery(this.db, operatorParty)
+      .orderBy('p.created_at', 'desc')
+      .orderBy('p.id')
+      .execute();
     return rows.map(toProposal);
   }
 
-  async pending(): Promise<PendingProposal[]> {
-    const rows = await this.proposalQuery(this.db).where('p.status', 'in', UNDECIDED).orderBy('p.created_at').execute();
+  async pending(operatorParty?: string): Promise<PendingProposal[]> {
+    const rows = await this.proposalQuery(this.db, operatorParty)
+      .where('p.status', 'in', UNDECIDED)
+      .orderBy('p.created_at')
+      .execute();
     return rows.map((row) => ({ proposal: toProposal(row), commandId: row.command_id, beginOffset: row.begin_offset }));
   }
 
@@ -177,7 +188,7 @@ export class PoolStore implements PoolProgress, PoolAuthorityProgress {
         })
         .where('id', '=', id)
         .execute();
-      return { proposal: await this.get(id, trx), decision, beginOffset: proposal.begin_offset };
+      return { proposal: await this.getIn(trx, id), decision, beginOffset: proposal.begin_offset };
     });
   }
 
@@ -245,7 +256,7 @@ export class PoolStore implements PoolProgress, PoolAuthorityProgress {
           .insertInto('pool_pair_claims')
           .values({ pair_key: pairKey(settings.baseInstrumentId, settings.quoteInstrumentId), proposal_id: id })
           .execute();
-        return this.get(id, trx);
+        return this.getIn(trx, id);
       });
     } catch (error) {
       if (isUniqueViolation(error)) throw new Conflict('A pool or pending proposal already exists for this pair');

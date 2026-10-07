@@ -412,13 +412,18 @@ export class WalletRequestStore implements WalletProgress {
     });
   }
 
-  async unresolved(selector?: 'swap' | 'liquidity'): Promise<WalletPending[]> {
-    return this.progress(selector, false);
+  async unresolved(selector?: 'swap' | 'liquidity', poolIds?: readonly string[]): Promise<WalletPending[]> {
+    return this.progress(selector, false, poolIds);
   }
-  async tracked(selector?: 'swap' | 'liquidity'): Promise<WalletPending[]> {
-    return this.progress(selector, true);
+  async tracked(selector?: 'swap' | 'liquidity', poolIds?: readonly string[]): Promise<WalletPending[]> {
+    return this.progress(selector, true, poolIds);
   }
-  private async progress(selector: 'swap' | 'liquidity' | undefined, tracked: boolean): Promise<WalletPending[]> {
+  private async progress(
+    selector: 'swap' | 'liquidity' | undefined,
+    tracked: boolean,
+    poolIds?: readonly string[],
+  ): Promise<WalletPending[]> {
+    if (poolIds?.length === 0) return [];
     const family =
       selector === 'swap'
         ? sql`r.family='swap'`
@@ -430,7 +435,8 @@ export class WalletRequestStore implements WalletProgress {
         ('READY','BLOCKED','EXPIRED','SETTLING','WITHDRAWING','WITHDRAWAL_UNRESOLVED','RECOVERING','RECOVERY_UNRESOLVED','CANCELLING')`
       : sql`p.status IN ('SUBMITTING','UNRESOLVED')`;
     const order = tracked ? sql`ORDER BY r.submitted_at,r.id` : sql`ORDER BY p.created_at,p.id`;
-    return (await this.preparations(this.db, sql`${family} AND ${state}`, order)).map(readWalletPending);
+    const pools = poolIds === undefined ? sql`true` : sql`r.terms->>'poolId' IN (${sql.join(poolIds)})`;
+    return (await this.preparations(this.db, sql`${family} AND ${state} AND ${pools}`, order)).map(readWalletPending);
   }
 
   async pendingOwned<F extends WalletFamily>(family: F, id: string, caller: Account): Promise<WalletPending<F>> {

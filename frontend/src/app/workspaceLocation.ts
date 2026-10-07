@@ -10,19 +10,23 @@ export type View =
   | { name: 'operator-onboardings' }
   | { name: 'operator-onboarding'; onboardingId: string }
   | { name: 'operator-pools' }
+  | { name: 'operator-access' }
+  | { name: 'operator-home' }
+  | { name: 'succession-invitation' }
   | { name: 'operator-settlement' }
   | { name: 'operator-proposal'; proposalId: string }
   | { name: 'new-pool-proposals' }
-  | { name: 'operator-succession' }
-  | { name: 'active-successions' };
+  | { name: 'active-pools' };
 
 /** Detail pages belong to their sidebar section. */
-export type Section = Exclude<View['name'], 'operator-onboarding' | 'operator-proposal'>;
+export type Section = Exclude<View['name'], 'operator-onboarding' | 'operator-proposal' | 'operator-home' | 'succession-invitation'>;
 
-export function sectionOf(view: View): Section {
+export function sectionOf(view: View): Section | undefined {
   switch (view.name) {
     case 'operator-onboarding': return 'operator-onboardings';
     case 'operator-proposal': return 'operator-pools';
+    case 'operator-home':
+    case 'succession-invitation': return undefined;
     default: return view.name;
   }
 }
@@ -35,18 +39,20 @@ export const sectionViews: Record<Section, View> = {
   'trader-onboarding': { name: 'trader-onboarding' },
   'operator-onboardings': { name: 'operator-onboardings' },
   'operator-pools': { name: 'operator-pools' },
+  'operator-access': { name: 'operator-access' },
   'operator-settlement': { name: 'operator-settlement' },
   'new-pool-proposals': { name: 'new-pool-proposals' },
-  'operator-succession': { name: 'operator-succession' },
-  'active-successions': { name: 'active-successions' },
+  'active-pools': { name: 'active-pools' },
 };
 
 function read(key: string | undefined): View {
   if (key) {
     try {
       const value: unknown = JSON.parse(window.sessionStorage.getItem(key) ?? 'null');
-      if (value && typeof value === 'object' && 'name' in value && typeof value.name === 'string' &&
-        Object.hasOwn(sectionViews, value.name)) {
+      if (value && typeof value === 'object' && 'name' in value && typeof value.name === 'string') {
+        if (value.name === 'succession-invitation') return { name: value.name };
+        if (value.name === 'operator-succession' || value.name === 'active-successions') return sectionViews['active-pools'];
+        if (!Object.hasOwn(sectionViews, value.name)) return sectionViews['trader-dashboard'];
         const section = value.name as Section;
         if (section === 'trader-swap' || section === 'trader-liquidity') return {
           name: section,
@@ -69,7 +75,7 @@ export function useWorkspaceLocation(session: Session) {
     if (key) {
       const saved = next.name === 'trader-swap' || next.name === 'trader-liquidity'
         ? { name: next.name, poolId: next.poolId, requests: next.requests }
-        : { name: sectionOf(next) };
+        : { name: sectionOf(next) ?? next.name };
       try { window.sessionStorage.setItem(key, JSON.stringify(saved)); }
       catch { /* Navigation still works when the browser refuses storage. */ }
     }

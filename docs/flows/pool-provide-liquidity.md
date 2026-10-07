@@ -1,6 +1,6 @@
 # Pool Provide Liquidity
 
-An approved `trader` supplies liquidity through the `PoolAccess` granted during [onboarding](onboarding.md).
+An approved `trader` supplies liquidity through `PoolAccess` issued by the pool's current operator during [onboarding](onboarding.md) or after an [operator change](pool-swap.md#operator-succession).
 
 ## Request
 

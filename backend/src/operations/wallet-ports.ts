@@ -98,8 +98,8 @@ export interface WalletProgress {
   confirm(preparationId: string, confirmation: WalletConfirmation): Promise<void>;
   uncertain(preparationId: string): Promise<void>;
   rejected(preparationId: string, failure: WalletRejected): Promise<void>;
-  unresolved(family?: 'swap' | 'liquidity'): Promise<WalletPending[]>;
-  tracked(family?: 'swap' | 'liquidity'): Promise<WalletPending[]>;
+  unresolved(family?: 'swap' | 'liquidity', poolIds?: readonly string[]): Promise<WalletPending[]>;
+  tracked(family?: 'swap' | 'liquidity', poolIds?: readonly string[]): Promise<WalletPending[]>;
   pendingOwned<F extends WalletFamily>(family: F, id: string, caller: Account): Promise<WalletPending<F>>;
   owned<F extends WalletFamily>(family: F, id: string, caller: Account): Promise<WalletRequest<F>>;
   activity<F extends WalletFamily>(

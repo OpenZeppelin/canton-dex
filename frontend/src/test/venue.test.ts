@@ -155,6 +155,7 @@ describe('what the adapter forwards', () => {
       governance: {
         status: record('governance.status', {
           activeOperator: 'operator::1220a',
+          operating: false,
           candidates: [],
           traders: [],
           pools: [],
@@ -185,8 +186,8 @@ describe('what the adapter forwards', () => {
     );
     await client.admin.setPoolPaused(ID, true, { signal });
     await client.governance.status({ signal });
-    await client.governance.propose('operator-b::1220b', { signal });
-    await client.governance.decide('withdraw', { signal });
+    await client.governance.propose(ID, 'operator-b::1220b', { signal });
+    await client.governance.decide(ID, 'withdraw', { signal });
     await client.governance.approveAccess(ID, 'alice::1220a', { signal });
     await client.governance.listAccessRequests({ signal });
     await client.governance.decideAccessRequest(ID, 'approve', { signal });
@@ -209,8 +210,8 @@ describe('what the adapter forwards', () => {
       ],
       ['setPoolPaused', ID, true, { signal }],
       ['governance.status', { signal }],
-      ['propose', 'operator-b::1220b', { signal }],
-      ['decide', 'withdraw', { signal }],
+      ['propose', ID, 'operator-b::1220b', { signal }],
+      ['decide', ID, 'withdraw', { signal }],
       ['approveAccess', ID, 'alice::1220a', { signal }],
       ['listAccessRequests', { signal }],
       ['decideAccessRequest', ID, 'approve', { signal }],

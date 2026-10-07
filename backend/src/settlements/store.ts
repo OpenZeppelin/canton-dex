@@ -344,16 +344,20 @@ export class SettlementStore implements SettlementProgress, CancellationProgress
     const last = items.at(-1);
     return { items, nextCursor: rows.length > limit && last ? historyCursor(last) : null };
   }
-  async list(poolId: string | null): Promise<Settlement[]> {
+  async list(poolId: string | null, poolIds?: readonly string[]): Promise<Settlement[]> {
+    if (poolIds?.length === 0) return [];
     let query = this.db.selectFrom('settlement_batches').selectAll();
     if (poolId !== null) query = query.where('pool_id', '=', poolId);
+    if (poolIds !== undefined) query = query.where('pool_id', 'in', poolIds);
     return (await query.orderBy('created_at', 'desc').orderBy('id', 'desc').limit(LIST_LIMIT).execute()).map(
       toSettlement,
     );
   }
-  async automaticPools(): Promise<string[]> {
+  async automaticPools(poolIds?: readonly string[]): Promise<string[]> {
+    if (poolIds?.length === 0) return [];
+    const pools = poolIds === undefined ? sql`true` : sql`q.pool_id IN (${sql.join(poolIds)})`;
     const result = await sql<{ pool_id: string }>`SELECT DISTINCT q.pool_id FROM pool_request_queues q
-      JOIN pools p ON p.pool_id=q.pool_id WHERE q.automatic_enabled AND p.paused_at IS NULL ORDER BY q.pool_id`.execute(
+      JOIN pools p ON p.pool_id=q.pool_id WHERE q.automatic_enabled AND p.paused_at IS NULL AND ${pools} ORDER BY q.pool_id`.execute(
       this.db,
     );
     return result.rows.map((row) => row.pool_id);
@@ -663,12 +667,14 @@ export class SettlementStore implements SettlementProgress, CancellationProgress
       .where('status', '=', request.request.status)
       .execute();
   }
-  async operatorChanges(): Promise<{ poolId: string; previousOperator: string }[]> {
-    const rows = await this.db
+  async operatorChanges(poolIds?: readonly string[]): Promise<{ poolId: string; previousOperator: string }[]> {
+    if (poolIds?.length === 0) return [];
+    let query = this.db
       .selectFrom('pools')
       .select(['pool_id', 'operator_change_from'])
-      .where('operator_change_from', 'is not', null)
-      .execute();
+      .where('operator_change_from', 'is not', null);
+    if (poolIds !== undefined) query = query.where('pool_id', 'in', poolIds);
+    const rows = await query.execute();
     return rows.map((row) => ({
       poolId: row.pool_id,
       previousOperator: present(row.operator_change_from, 'previous operator'),

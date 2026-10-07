@@ -65,6 +65,10 @@ Example:
   the pools each approved user can access.
   **(Required role: `venue_operator`)**
 
+  Any active operator can make the account's global KYC decision. The first
+  decision is final, including rejection. Approval grants access only to the
+  reviewer's own pools; later pool access approvals do not reopen onboarding.
+
   - **Frontend:** Shows requests, approval controls, party registration,
     and pool access status.
   - **Client:** Fetches onboarding requests and submits review decisions.
@@ -303,31 +307,42 @@ Example:
   - **Backend:** Coordinates changes with `dvv` authorization.
   - **DAML:** Requires `dvv` authorization to grant or revoke settlement permissions.
 
-- **Replace the venue operator.** `dvv` can propose a successor operator for all pools,
+- **Replace a pool's operator.** `dvv` can propose a successor for one pool,
   and the successor can accept. The pool, its reserves and LP supply stay in place.
   **(Required parties: `dvv` and the successor `venueOperator`, with separate accounts)**
 
-  - **Frontend:** The demo governance workspace separates **Operator succession** controls
-    from **Active successions** tracking. DVV proposes or withdraws; the successor accepts
-    or rejects. A table shows each pool's proposal, latest result, actor, confirmation time,
-    delegation, pause and pending request release. A new proposal preserves the previous
-    result. Filters use the current succession state; an open proposal is **Pending**.
+  - **Frontend:** DVV alone sees **Active pools**, with **Propose successor** and
+    **Withdraw proposal** actions for each pool. The nominated operator opens a notification to
+    review its invitation, accept or decline, and track the result. Pending invitations and
+    accepted changes awaiting activation or request release remain in Notifications across
+    login and history clearing. Operators have no DVV governance panels; **Approve access**
+    is a separate operator section. The DVV's table shows each pool's proposal, latest
+    result, actor, confirmation time, delegation, pause and pending request release.
+    A new proposal preserves the previous result. Filters use the current succession
+    state; an open proposal is **Pending**.
     Each pool stays **Paused** until the new operator resumes it.
     Requests of the previous operator show **Cancelled, funds returned**.
   - **Client:** Reads governance status and submits proposals, decisions and access approvals.
     Cancelled requests carry `errorCode` `OPERATOR_CHANGED`.
     Resume returns `OPERATOR_CHANGE_PENDING` until the change is complete.
-  - **Backend:** Checks the account's role and bound party. Pauses all pools before proposing
-    the change, checks existing proposals, and submits each venue-wide proposal or decision
-    in one transaction. Retires the previous operator's factories with its delegations,
-    and consumes the current configurations to prevent competing proposals. The CLI uses
-    the same venue-wide flow. DVV can withdraw all proposals without restoring old grants.
-    After acceptance, prepares the successor's faucet and factory and switches its active
-    identity without restarting. Confirms committed effects and cancels remaining requests.
+  - **Backend:** Checks the account's role and bound party. Operators receive only proposals
+    and decisions naming them as successor. Pauses the selected pool before proposing
+    the change, checks its existing proposals, and consumes its current configuration
+    to prevent competing proposals. DVV can withdraw that pool's proposal without restoring
+    the old grant or retiring pool factories. The legacy CLI retains its all-pools flow,
+    which also retires the previous operator's factories. Different pools can have
+    different operators; new operations select each pool's configured signing identity,
+    while settlement and cancellation command recovery retains the recorded actor.
+    The successor uses an already provisioned party and configured service identity,
+    with a bound account for UI acceptance.
+    After acceptance, activates the successor for that pool without restarting,
+    confirms committed effects and cancels its remaining requests.
     Reads confirmed decisions from ledger history, independently of active proposals,
     delegations and pause state, so the result survives reloads and restarts.
-    The active operator explicitly approves each trader's new KYC attestation and pool access;
-    onboardings do not reset. The previous account loses administrative access.
+    The pool's current operator explicitly approves each trader's new KYC attestation and access;
+    onboardings do not reset. The previous account loses administrative access to that pool,
+    and loses its operator workspace if it has no pools left. The server's `operating`
+    flag controls workspace availability; local readiness alone grants no pool authority.
   - **DAML:** `VenueDelegation_ProposeSuccessor` consumes the current grant, so the previous
     operator cannot settle or cancel. `VenueDelegationProposal_Accept` replaces the operator
     in `PoolConfig` and creates the successor's grant in one transaction. Access from the

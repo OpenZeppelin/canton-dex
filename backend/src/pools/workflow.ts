@@ -38,6 +38,14 @@ export class PoolWorkflow {
     private readonly log: Pick<FastifyBaseLogger, 'info' | 'warn'>,
   ) {}
 
+  async proposals(): Promise<Proposal[]> {
+    return this.store.proposals(await this.ledger.operator());
+  }
+
+  async proposal(id: string): Promise<Proposal> {
+    return this.store.get(id, await this.ledger.operator());
+  }
+
   /** What a proposal may be built from: the venue's factory, DVV and registered instruments. */
   async options(): Promise<Options> {
     try {
@@ -75,7 +83,7 @@ export class PoolWorkflow {
   async withdraw(id: string, caller: Account): Promise<Proposal> {
     return this.lock.runExclusive(async () => {
       requireRole(caller, 'OPERATOR');
-      const proposal = await this.store.get(id);
+      const proposal = await this.proposal(id);
       if (proposal.status === 'WITHDRAWN') return proposal;
       const commandId = randomUUID();
       if (!(await this.store.claimWithdrawal(id, commandId))) {
@@ -105,6 +113,14 @@ export class PoolWorkflow {
     });
   }
 
+  /** Refresh ownership before exposing an operator's private pool catalog. */
+  async adminPools(): Promise<readonly PoolDetail[]> {
+    return this.lock.runExclusive(async () => {
+      const owned = new Set(await this.refreshPools());
+      return (await this.store.pools(this.ledger.packageId)).filter((pool) => owned.has(pool.poolId));
+    });
+  }
+
   async pool(id: string): Promise<PoolDetail> {
     return this.lock.runExclusive(async () => {
       await this.refreshIfStale();
@@ -120,7 +136,7 @@ export class PoolWorkflow {
   /** One reconciliation pass over the proposals whose outcome is not final. */
   async reconcile(): Promise<void> {
     await this.lock.runExclusive(async () => {
-      for (const pending of await this.store.pending()) {
+      for (const pending of await this.store.pending(await this.ledger.operator())) {
         const id = pending.proposal.proposalId;
         try {
           for (const result of await this.ledger.recover(pending)) await this.apply(id, result);
@@ -147,12 +163,14 @@ export class PoolWorkflow {
     if (this.refreshedAt < Date.now() - REFRESH_INTERVAL_MS) await this.refreshPools();
   }
 
-  private async refreshPools(): Promise<void> {
+  private async refreshPools(): Promise<readonly string[]> {
     try {
-      for (const pool of await this.ledger.pools(await this.store.names(), await this.store.dvv())) {
+      const pools = await this.ledger.pools(await this.store.names(), await this.store.dvv());
+      for (const pool of pools) {
         await this.store.save(pool);
       }
       this.refreshedAt = Date.now();
+      return pools.map((pool) => pool.poolId);
     } catch (error) {
       this.log.warn({ err: error }, 'Pool refresh failed');
       throw new Unavailable('Pools could not be refreshed. Try again.', { cause: error });

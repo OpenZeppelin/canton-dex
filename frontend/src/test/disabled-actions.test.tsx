@@ -1,9 +1,10 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { DexProvider } from '../app/runtime';
 import type { AsyncResult } from '../app/useAsync';
-import { OperatorSuccession } from '../features/governance/Governance';
+import { ActivePools } from '../features/governance/ActivePools';
+import { OperatorAccess } from '../features/governance/OperatorAccess';
 import { LiquidityHistory } from '../features/liquidity/LiquidityHistory';
 import { Positions } from '../features/liquidity/Positions';
 import { NewPoolProposals } from '../features/pools/NewPoolProposals';
@@ -20,11 +21,12 @@ function loaded<T>(data: T): AsyncResult<T> {
 const signer = { sign: vi.fn(async () => 'signature') };
 const venue: GovernanceStatus = {
   activeOperator: 'operator::1',
+  operating: true,
   candidates: [],
   traders: [{ partyId: TRADER.partyId!, displayName: TRADER.displayName }],
   pools: [{
     poolId: POOL_ID, name: POOL.name, currentOperator: 'operator::1', paused: false,
-    operatorChangePending: false, proposal: null, delegated: true, lastDecision: null,
+    operatorChangePending: false, operatorReady: true, proposal: null, delegated: true, lastDecision: null,
   }],
 };
 
@@ -108,18 +110,20 @@ describe('disabled business actions', () => {
 
   it('explains the successor requirement until a party is entered', async () => {
     render(<DexProvider client={testClient({})} session={keycloakSession({ ...TRADER, role: 'DVV' })}>
-      <OperatorSuccession status={loaded(venue)} />
+      <ActivePools status={loaded(venue)} />
     </DexProvider>);
-    const button = screen.getByRole('button', { name: 'Propose for every pool' });
+    await userEvent.click(screen.getByRole('button', { name: /^Propose successor/ }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Propose successor' }));
+    const button = dialog.getByRole('button', { name: 'Propose successor' });
     expect(button).toHaveAccessibleDescription('Enter the successor party ID.');
-    await userEvent.type(screen.getByLabelText('Successor party'), 'successor::1');
+    await userEvent.type(dialog.getByLabelText('Successor party'), 'successor::1');
     expect(button).toBeEnabled();
     expect(button).not.toHaveAttribute('aria-describedby');
   });
 
   it('explains access approval selections until both are chosen', async () => {
     render(<DexProvider client={testClient({})} session={keycloakSession({ ...TRADER, role: 'OPERATOR', partyId: venue.activeOperator })}>
-      <OperatorSuccession status={loaded(venue)} />
+      <OperatorAccess status={loaded(venue)} />
     </DexProvider>);
     const button = screen.getByRole('button', { name: 'Approve access' });
     expect(button).toHaveAccessibleDescription('Choose a trader and a pool.');

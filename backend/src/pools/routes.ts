@@ -4,7 +4,6 @@ import { sendJson } from '../platform/problems.js';
 import { pathUuid, readJsonObject } from '../platform/request.js';
 import { createProposal, poolDecision, poolPaused } from './requests.js';
 import type { PoolAuthorityWorkflow } from './authority.js';
-import type { PoolStore } from './store.js';
 import type { PoolWorkflow } from './workflow.js';
 
 interface ProposalParams {
@@ -33,14 +32,14 @@ export function registerPoolAuthorityRoutes(app: FastifyInstance, authority: Poo
 /** The operator's pool proposals and catalog, and the pool detail that every account reads. */
 export function registerPoolRoutes(
   app: FastifyInstance,
-  store: PoolStore,
   workflow: (request: FastifyRequest) => PoolWorkflow,
+  authorizePool: (request: FastifyRequest, poolId: string) => Promise<void>,
 ): void {
   app.get('/v1/admin/pool-proposals/options', async (request, reply) =>
     sendJson(reply, 200, await workflow(request).options()),
   );
 
-  app.get('/v1/admin/pool-proposals', async (_request, reply) => sendJson(reply, 200, await store.proposals()));
+  app.get('/v1/admin/pool-proposals', async (request, reply) => sendJson(reply, 200, await workflow(request).proposals()));
 
   app.post('/v1/admin/pool-proposals', async (request, reply) => {
     const input = createProposal(readJsonObject(request));
@@ -48,7 +47,7 @@ export function registerPoolRoutes(
   });
 
   app.get<{ Params: ProposalParams }>('/v1/admin/pool-proposals/:proposalId', async (request, reply) =>
-    sendJson(reply, 200, await store.get(pathUuid(request.params.proposalId))),
+    sendJson(reply, 200, await workflow(request).proposal(pathUuid(request.params.proposalId))),
   );
 
   app.post<{ Params: ProposalParams }>('/v1/admin/pool-proposals/:proposalId/withdraw', async (request, reply) => {
@@ -56,10 +55,11 @@ export function registerPoolRoutes(
     return sendJson(reply, 202, await workflow(request).withdraw(id, requireCaller(request).account));
   });
 
-  app.get('/v1/admin/pools', async (request, reply) => sendJson(reply, 200, await workflow(request).pools()));
+  app.get('/v1/admin/pools', async (request, reply) => sendJson(reply, 200, await workflow(request).adminPools()));
 
-  app.put<{ Params: PoolParams }>('/v1/admin/pools/:poolId/pause', async (request, reply) =>
-    sendJson(
+  app.put<{ Params: PoolParams }>('/v1/admin/pools/:poolId/pause', async (request, reply) => {
+    await authorizePool(request, request.params.poolId);
+    return sendJson(
       reply,
       200,
       await workflow(request).setPaused(
@@ -67,8 +67,8 @@ export function registerPoolRoutes(
         poolPaused(readJsonObject(request)),
         requireCaller(request).account,
       ),
-    ),
-  );
+    );
+  });
 
   app.get<{ Params: PoolParams }>('/v1/pools/:poolId', async (request, reply) =>
     sendJson(reply, 200, await workflow(request).pool(request.params.poolId)),

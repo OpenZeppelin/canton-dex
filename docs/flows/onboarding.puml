@@ -57,7 +57,7 @@ if (Approve application?) then (no)
   stop
 else (yes)
   |#F5F3FF|Venue operator\nUser · operator app|
-  :Approve selected pools\nConfirm party name\n(off-ledger);
+  :Approve selected pools owned by this operator\nConfirm party name\n(off-ledger);
 endif
 
 if (External party exists?\n(off-ledger)) then (yes)

@@ -54,11 +54,19 @@ function setup() {
       ),
     ),
     operator: vi.fn<PoolAccessLedger['operator']>(() => Promise.resolve('operator-party')),
+    poolOperators: vi.fn<PoolAccessLedger['poolOperators']>((poolIds) =>
+      Promise.resolve(new Map(poolIds.map((poolId) => [poolId, 'operator-party']))),
+    ),
     offset: vi.fn<PoolAccessLedger['offset']>(() => Promise.resolve(42n)),
     approve: vi.fn<PoolAccessLedger['approve']>(() => Promise.resolve()),
   };
   const log = { warn: vi.fn() };
-  return { store, ledger, log, workflow: new PoolAccessWorkflow(store, ledger, () => 'operator-party', log) };
+  return {
+    store,
+    ledger,
+    log,
+    workflow: new PoolAccessWorkflow(store, ledger, (party) => party === 'operator-party', log),
+  };
 }
 
 describe('pool access workflow', () => {
@@ -105,13 +113,26 @@ describe('pool access workflow', () => {
     expect(store.request).not.toHaveBeenCalled();
   });
 
-  it('requires the active operator identity for queue reads and decisions', async () => {
+  it('requires a configured operator identity and scopes queue reads and decisions to its pools', async () => {
     const { workflow, store, ledger } = setup();
     await expect(workflow.requests(trader)).rejects.toThrow('OPERATOR role required');
-    store.party.mockResolvedValue('retired-operator');
-    await expect(workflow.requests(operator)).rejects.toThrow('active operator');
-    await expect(workflow.decide(operator, approval.id, 'approve')).rejects.toThrow('active operator');
+    store.party.mockResolvedValue('unconfigured-operator');
+    await expect(workflow.requests(operator)).rejects.toThrow('configured operator');
+    await expect(workflow.decide(operator, approval.id, 'approve')).rejects.toThrow('configured operator');
     store.party.mockResolvedValue('operator-party');
+    const own = { ...approval, status: 'PENDING' as const };
+    const other = { ...own, id: 'other-request', poolId: 'old-pool' };
+    store.list.mockResolvedValue([own, other]);
+    ledger.poolOperators.mockResolvedValue(
+      new Map([
+        [own.poolId, 'operator-party'],
+        [other.poolId, 'new-operator'],
+      ]),
+    );
+    expect(await workflow.requests(operator)).toEqual([own]);
+    expect(ledger.poolOperators).toHaveBeenCalledOnce();
+    expect(ledger.poolOperators).toHaveBeenCalledWith([own.poolId, other.poolId]);
+    expect(ledger.operator).not.toHaveBeenCalled();
     ledger.operator.mockResolvedValue('new-operator');
     await expect(workflow.decide(operator, approval.id, 'approve')).rejects.toThrow('current pool operator');
     expect(store.decide).not.toHaveBeenCalled();

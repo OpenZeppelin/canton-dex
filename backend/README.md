@@ -6,7 +6,7 @@ Use the [root README](../README.md#prerequisites) for prerequisites and [Quickst
 
 ## Layout
 
-- `src/main.ts` wires the server, stores, ledger adapters and workers.
+- `src/main.ts` wires the server, stores, per-operator ledger contexts and recovery workers.
 - Business modules contain HTTP routes, workflows, stores and ledger ports.
 - `src/canton/` implements ledger ports and owns Ledger API wire types.
 - `src/platform/` provides HTTP handling, configuration, database connections and workers.
@@ -51,6 +51,6 @@ Integration scenarios require the running Docker stack. Use [test-backend.sh](..
 
 Registering a handler alone does not grant access: an unmatched path returns `401` for anonymous callers and `403` for authenticated callers.
 
-For example, [pool access routes](src/governance/access-routes.ts) use `TRADER` rules for `/v1/pool-access` and `/v1/pools/:poolId/access-requests`, before the authenticated pool catalogue rule. Review routes inherit the `/v1/admin` operator rule. [PoolAccessWorkflow](src/governance/access.ts) also checks the active operator and the pool's operator before accepting a decision. See [authentication tests](test/unit/iam/authentication.test.ts) and the [pool access integration test](test/integration/pool-access.test.ts).
+For example, [pool access routes](src/governance/access-routes.ts) use `TRADER` rules for `/v1/pool-access` and `/v1/pools/:poolId/access-requests`, before the authenticated pool catalogue rule. Review routes inherit the `/v1/admin` operator rule. [PoolAccessWorkflow](src/governance/access.ts) also checks the caller's configured identity readiness and verifies that it is the selected pool's current operator before accepting a decision. See [authentication tests](test/unit/iam/authentication.test.ts) and the [pool access integration test](test/integration/pool-access.test.ts).
 
 Throw [InvalidRequest](src/platform/errors.ts) for invalid input, or use `invalidBody()` for an invalid body. The shared [error handler](src/platform/server.ts) maps it to the standard `400` Problem Details response through [problems.ts](src/platform/problems.ts).

@@ -1,6 +1,6 @@
 # Pool Withdraw Liquidity
 
-A `trader` redeems LP tokens for proportional base and quote reserves. Withdrawal requires current KYC and `PoolAccess`.
+A `trader` redeems LP tokens for proportional base and quote reserves. Withdrawal requires KYC and `PoolAccess` from the pool's current operator, including after an [operator change](pool-swap.md#operator-succession).
 
 ## Request
 

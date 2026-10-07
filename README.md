@@ -158,7 +158,7 @@ The app simulates identity checks with test documents; no files are uploaded. In
 1. **Trader:** In a browser profile with MetaMask Flask, open the [app](http://localhost:5180/), click **Create an account** and complete the form.
 2. **Trader:** Open **Onboarding**, fill in all required fields with demo data, select test documents and click **Submit application**.
 3. **Operator:** Use another browser profile or log out of the trader account, then sign in as the operator. Open **Onboarding requests** and select the trader's application.
-4. **Operator:** Select one or more pools, check the **Party name** and click **Accept**.
+4. **Operator:** Select one or more of your pools, check the **Party name** and click **Accept**.
 5. **Trader:** Return to the trader profile or sign back in as the trader, then open **Onboarding**. Click **Connect MetaMask**, install the custom Canton Snap if prompted and approve the wallet prompts.
 6. **Trader:** Click **Prepare party** → **Sign and register with MetaMask**, then confirm in MetaMask.
 7. **Trader:** Wait for **Completed**, which confirms the party and pool access. Get [test tokens](#faucet) before trading.
@@ -187,7 +187,7 @@ For a test price of 50 quote tokens per base token, enter `50`: a first deposit 
 
 Acceptance creates the pool and grants the operator settlement authority. If it shows **Acceptance needs attention**, expand it to read the error. To withdraw a pending proposal, expand it in **Pools** and click **Withdraw**.
 
-All pools appear on the trader's **Dashboard**. For a pool without access, click **Request access**. The operator reviews it under **Onboarding → Pool access requests** and clicks **Approve** or **Reject**. Once Canton confirms access, the pool becomes available in **Swap** and **Liquidity**.
+All pools appear on the trader's **Dashboard**. For a pool without access, click **Request access**. The operator reviews it under **Onboarding requests → Pool access requests** and clicks **Approve** or **Reject**. Once Canton confirms access, the pool becomes available in **Swap** and **Liquidity**.
 
 ### Swaps
 
@@ -239,16 +239,16 @@ Before a request expires, the backend starts an automatic return if settlement f
 
 ### Operator succession
 
-Operator succession replaces the operator across every pool. DVV proposes a successor, who accepts or rejects. Proposing pauses the pools and removes the previous operator's settlement authority.
+Operator succession replaces the operator of one pool. DVV proposes a successor, who accepts or declines. Proposing pauses that pool and removes its previous operator's settlement authority. Other pools keep their operators and continue operating.
 
 Prepare a successor `OPERATOR` account and its signing identity as described in [Change the operator](docker/README.md#change-the-operator).
 
-1. **DVV:** Open **Operator succession**, enter the successor's Canton party ID in **Successor party** and click **Propose for every pool**.
-2. **Successor:** Sign in with that operator account, open **Operator succession** and click **Accept** or **Reject**.
-3. **New operator:** Check **Active successions** for confirmed acceptance. Wait for **Operator succession** to show the successor as **Backend operator**.
-4. **New operator:** Review traders and approve their access through **Operator succession → Approve access**. Wait for previous requests to be released, then open **Settlement**, select each pool and click **Resume pool**.
+1. **DVV:** Open **Active pools**, find the pool and click **Propose successor**. Choose the successor and submit the proposal for that pool.
+2. **Successor:** Sign in with that operator account, open the succession invitation from **Notifications** and click **Accept** or **Decline** for the nominated pool.
+3. **New operator:** Follow acceptance and activation in the invitation view. Pending handovers remain in **Notifications** after sign-in or clearing history. **DVV** monitors and manages each pool through **Active pools**.
+4. **New operator:** Once activated for that pool, review traders and approve their access through **Approve access**. Wait for its previous requests to be released, then open **Settlement**, select the pool and click **Resume pool**.
 
-DVV can **Withdraw proposal** before acceptance. Rejection or withdrawal leaves the pools paused; another succession must be accepted before they can resume.
+DVV can **Withdraw proposal** for a pool before acceptance. Declining or withdrawing leaves that pool paused; another succession must be accepted before it can resume. Operators administer only their assigned pools; the **Active pools** dashboard is exclusive to DVV.
 
 ## Development
 

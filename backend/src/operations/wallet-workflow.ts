@@ -27,6 +27,7 @@ import {
   type WalletTerms,
 } from './wallet-model.js';
 import { WalletRejected, type WalletLedger, type WalletProgress } from './wallet-ports.js';
+import type { WorkflowOperatorScope } from './scope.js';
 
 const FEE_AMOUNT = /^(?:0|[1-9][0-9]{0,27})(?:\.([0-9]{1,14}))?$/;
 
@@ -114,6 +115,7 @@ export class WalletWorkflow {
     private readonly pools: PoolTrading,
     private readonly log: Pick<FastifyBaseLogger, 'warn'>,
     private readonly clock: () => bigint = clockNanos,
+    private readonly scope?: WorkflowOperatorScope,
   ) {}
 
   quote<I extends WalletQuoteOperation>(
@@ -336,10 +338,11 @@ export class WalletWorkflow {
       );
       return;
     }
+    const poolIds = await this.scope?.poolIds();
     for (const observed of [false, true]) {
       const pending: WalletPending[] = observed
-        ? await this.store.tracked(family)
-        : await this.store.unresolved(family);
+        ? await this.store.tracked(family, poolIds)
+        : await this.store.unresolved(family, poolIds);
       for (const work of pending) {
         if ((work.request.family === 'swap' ? 'swap' : 'liquidity') !== family) continue;
         try {

@@ -26,6 +26,8 @@ export interface AccessApproval extends AccessRequest {
 /** The current configuration and active, linked KYC/access contracts at one ledger offset. */
 export interface PoolAccessLedger {
   current(trader: string, poolIds: readonly string[]): Promise<ReadonlyMap<string, boolean>>;
+  /** Resolve every requested pool at one offset; missing pools fail the entire read. */
+  poolOperators(poolIds: readonly string[]): Promise<ReadonlyMap<string, string>>;
   operator(poolId: string): Promise<string>;
   offset(): Promise<bigint>;
   approve(request: AccessApproval): Promise<void>;
@@ -58,7 +60,7 @@ export class PoolAccessWorkflow {
   constructor(
     private readonly store: AccessProgress,
     private readonly ledger: PoolAccessLedger,
-    private readonly activeOperator: () => string,
+    private readonly isOperatorReady: (party: string) => boolean,
     private readonly log: Pick<FastifyBaseLogger, 'warn'>,
   ) {}
 
@@ -88,8 +90,10 @@ export class PoolAccessWorkflow {
   }
 
   async requests(account: Account): Promise<AccessRequest[]> {
-    await this.operator(account);
-    return this.store.list();
+    const operator = await this.operator(account);
+    const requests = await this.store.list();
+    const poolOperators = await this.ledger.poolOperators([...new Set(requests.map((request) => request.poolId))]);
+    return requests.filter((request) => poolOperators.get(request.poolId) === operator);
   }
 
   async decide(account: Account, id: string, action: 'approve' | 'reject'): Promise<AccessRequest> {
@@ -118,8 +122,8 @@ export class PoolAccessWorkflow {
   private async operator(account: Account): Promise<string> {
     requireRole(account, 'OPERATOR');
     const party = await this.store.party(account.id);
-    if (party === null || party !== this.activeOperator())
-      throw new AccessDenied('Only the active operator may decide access');
+    if (party === null || !this.isOperatorReady(party))
+      throw new AccessDenied('The account has no configured operator identity');
     return party;
   }
 }

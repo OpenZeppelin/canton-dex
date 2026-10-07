@@ -18,6 +18,11 @@ The `venue_operator` role does not grant authority to act as `dvv`.
 
 `venue_user` accounts must complete onboarding before using the endpoints below.
 
+Onboarding is one global KYC decision per account. Any active operator can approve
+or reject it; the first decision is final, including rejection. An approval can
+select only pools currently administered by that reviewer. Later pool access
+approvals do not reopen the onboarding decision.
+
 ## Pool Creation
 
 | Endpoint | Required role | Backend process | Ledger action |
@@ -44,7 +49,7 @@ requires `dvv` authorization.
 
 | Endpoint | Required role | Backend process | Ledger action |
 | --- | --- | --- | --- |
-| `GET /v1/pools` | `venue_user` or `venue_operator` | Return cached public pools, pairs, prices, liquidity, fees, and earnings for both roles. | - |
+| `GET /v1/pools` | `venue_user` or `venue_operator` | Return cached public pools; operators receive only their currently assigned pools. | - |
 | `GET /v1/pools/{poolId}` | `venue_user` or `venue_operator` | Return cached public details, plus permitted party-specific eligibility and disclosure status. | - |
 
 ## Swaps
@@ -61,6 +66,10 @@ requires `dvv` authorization.
 Swap and liquidity submission endpoints, including trader recovery, accept
 `preparationId` and `signature`; the prepared transaction stays in the backend.
 Uncertain submissions are reconciled from ledger evidence without resubmitting.
+New wallet commands use the selected pool's current operator. Preparation and
+submission resolve the pool from the stored quote, request or preparation, rather
+than an extra `poolId` in the body. Reading an owned request's status or repeating
+an already admitted signed submission does not require operator readiness.
 
 ## Settlement
 
@@ -222,19 +231,37 @@ Pass `nextCursor` as `cursor` for the next page.
 
 | Endpoint | Required role | Backend process | Ledger action |
 | --- | --- | --- | --- |
-| `GET /v1/governance` | `DVV` or `OPERATOR` | Return the active backend identity, configured operator accounts, trader parties only to the active operator, and each pool's operator, proposal, delegation, pause, cleanup state and latest decision. | Read current authority and correlate confirmed proposal choices with their creation events. |
-| `POST /v1/governance/propose` | `DVV` | Accept any successor party distinct from DVV and the current operator. Validate party topology through a discarded transaction preparation before pausing every pool and recording the previous operator. Return 204. | Revoke current delegations, retire the previous operator's pool factories and propose the successor for every pool atomically. Consume and replace the current configurations with identical values to reject competing proposals. |
-| `POST /v1/governance/decide` | `DVV` for `withdraw`; proposed `OPERATOR` for `accept` or `reject` | Check the caller's bound party and `action`. After acceptance, prepare the successor's faucet and factory and switch the backend identity. Return 204. | Decide all proposals atomically; acceptance replaces configurations and creates new delegations. |
-| `POST /v1/governance/access` | Active `OPERATOR` | Explicitly approve `trader` for `poolId` after offchain review. Return 204. | Issue the current operator's KYC attestation and pool access. |
+| `GET /v1/governance` | `DVV` or `OPERATOR` | Return `operating`, configured candidates and visible pools with operator, readiness, proposal, delegation, pause, cleanup and latest decision. DVV sees all pools and candidates; operators see related parties and owned or invited pools, with only their successor proposals and decisions. Trader parties are included only while the operator owns a pool. | Read current authority and correlate confirmed proposal choices with their creation events. |
+| `POST /v1/governance/propose` | `DVV` | Require `poolId` and `successor`; the successor must have a configured signing identity and differ from DVV and that pool's current operator. Validate party topology through a discarded transaction preparation before pausing the selected pool. Return 204. | Revoke that pool's current delegation and propose its successor. Consume and replace its configuration with identical values to reject competing proposals. Other pools and pool factories are unchanged. |
+| `POST /v1/governance/decide` | `DVV` for `withdraw`; proposed `OPERATOR` for `accept` or `reject` | Require `poolId` and `action`; check the caller's bound party against that pool's proposal. After acceptance, prepare the successor's pool factory and retry local activation. Return 204, or 503 if acceptance is confirmed but activation is still retrying. | Decide only the selected pool's proposal; acceptance replaces its configuration and creates its new delegation. |
+| `POST /v1/governance/access` | Current pool `OPERATOR` | Require `poolId` and `trader`; verify that pool's current operator and local readiness before explicit approval after offchain review. Return 204. | Issue the current pool operator's KYC attestation and pool access. |
 
-Roles alone do not select a signing identity. Each account is bound to a confirmed
-party, and each service identity remains fixed. New administration requests verify
-the operator named by the ledger; requests already admitted retain their original
-context. The backend retries local activation after a confirmed acceptance, including
-after restart. Pools stay paused until previous requests are released and the active
-operator resumes them. An earlier operator's KYC approval is not inherited.
+The successor's party and signing service identity must already be provisioned
+and configured; the proposal creates neither. UI acceptance also requires a bound
+operator account. Roles alone do not select a signing identity. Each account is
+bound to a confirmed party, and each service identity remains fixed. Different
+pools can have different operators. New administration requests verify the
+selected pool's operator named by the ledger; requests already admitted retain
+their original context. The backend
+retries local activation after a confirmed acceptance, including after restart.
+That pool stays paused until its previous requests are released and its current
+operator resumes it. An earlier operator's KYC approval is not inherited.
 Pending onboardings finish or recover under the identity that originally reviewed
 them; they do not issue the successor's attestation automatically.
+Settlement and cancellation commands recover under their persisted actor, even
+after that operator loses its last pool. If its service identity is removed, the
+current owner checks DVV-visible history for a confirmed outcome or exclusion;
+the stored payload and `actAs` remain unchanged.
+
+Ordinary `/v1/admin` access requires a ready configured operator assigned to at least
+one pool. An operator that loses its last pool also loses this access, including
+pool-creation proposals. Before the first pool exists, the initial bootstrap
+operator can administer the venue. Governance status and decisions remain available
+to configured successor accounts without an existing pool assignment. The response's
+`operating` flag reports whether the caller meets this administration requirement.
+The legacy `activeOperator` field remains the initial bootstrap and faucet identity.
+Each pool's `currentOperator` comes from `PoolConfig`; its required `operatorReady`
+boolean reports local service readiness, independently of delegation and pause.
 
 Each pool exposes `delegated` independently of its current operator and pause.
 Status remains readable when pools are at different stages of the handover.
@@ -244,7 +271,10 @@ A new pending proposal does not erase that previous result. Decisions come from
 ledger history, including CLI submissions, and survive backend restarts. Rejection
 and withdrawal leave the pool paused without restoring the old delegation.
 
-The CLI uses the same venue-wide proposal and decision flow. DVV can withdraw all
-active proposals, including earlier duplicates. Withdrawal or rejection does not
-restore the previous delegations or factories; the pools remain paused until a
-successor accepts. Startup does not recreate the retired factories during handover.
+The legacy CLI retains an all-pools flow. Its proposal, acceptance and rejection
+commands require every pool to have the same current operator, and acceptance or
+rejection requires one proposal per pool naming the same successor. Use the UI or
+API for pools with different operators. An all-pools proposal also retires that
+previous operator's factories. DVV's CLI withdrawal removes all active proposals,
+including earlier duplicates; withdrawal and rejection restore neither delegations
+nor factories. The CLI's access approval selects the supplied pool's current operator.

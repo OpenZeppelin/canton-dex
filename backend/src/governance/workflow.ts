@@ -1,6 +1,6 @@
 import { requireRole, type Account } from '../iam/accounts.js';
-import { AccessDenied, Conflict, Unavailable } from '../platform/errors.js';
-import type { GovernanceLedger, OperatorDecision } from './ports.js';
+import { AccessDenied, Conflict, NotFound, Unavailable } from '../platform/errors.js';
+import type { GovernanceLedger, GovernancePool, OperatorDecision } from './ports.js';
 import type { GovernanceStore } from './store.js';
 
 /** Retire creation authority, then include any pool created just before that ledger barrier. */
@@ -32,6 +32,7 @@ export class GovernanceWorkflow {
     private readonly operators: ReadonlyMap<string, GovernanceLedger>,
     private readonly activeOperator: () => string,
     private readonly refreshOperator: () => Promise<void>,
+    private readonly operatorReady: (operator: string) => boolean,
   ) {}
 
   async status(account: Account) {
@@ -40,43 +41,82 @@ export class GovernanceWorkflow {
       this.authority.status().then((pools) => this.store.catalog(pools)),
       this.store.people('OPERATOR'),
     ]);
-    const traders =
-      party === this.activeOperator() && pools.every((pool) => pool.currentOperator === party)
-        ? await this.store.people('TRADER')
-        : [];
+    const ownsPool = pools.some((pool) => pool.currentOperator === party);
+    const operating =
+      account.role === 'OPERATOR' &&
+      this.operatorReady(party) &&
+      (ownsPool || (pools.length === 0 && party === this.activeOperator()));
+    const traders = account.role === 'OPERATOR' && ownsPool ? await this.store.people('TRADER') : [];
+    const visiblePools =
+      account.role === 'DVV'
+        ? pools
+        : pools
+            .filter(
+              (pool) =>
+                pool.currentOperator === party ||
+                pool.proposal?.successor === party ||
+                pool.lastDecision?.successor === party,
+            )
+            .map((pool) => ({
+              ...pool,
+              proposal: pool.proposal?.successor === party ? pool.proposal : null,
+              lastDecision: pool.lastDecision?.successor === party ? pool.lastDecision : null,
+            }));
+    const participants = new Set([party, this.activeOperator()]);
+    for (const pool of visiblePools) {
+      participants.add(pool.currentOperator);
+      if (pool.proposal) participants.add(pool.proposal.previousOperator);
+      if (pool.lastDecision) participants.add(pool.lastDecision.previousOperator);
+    }
     return {
       activeOperator: this.activeOperator(),
-      candidates: candidates.filter((candidate) => this.operators.has(candidate.partyId)),
+      operating,
+      candidates: candidates.filter(
+        (candidate) =>
+          this.operators.has(candidate.partyId) && (account.role === 'DVV' || participants.has(candidate.partyId)),
+      ),
       traders,
-      pools,
+      pools: visiblePools.map((pool) => ({
+        ...pool,
+        operatorReady: this.operatorReady(pool.currentOperator),
+      })),
     };
   }
 
-  async propose(account: Account, successor: string): Promise<void> {
+  async propose(account: Account, poolId: string, successor: string): Promise<void> {
     requireRole(account, 'DVV');
     await this.actor(account);
     if (successor === this.dvv) throw new Conflict('Choose a party other than the DVV');
-    await proposeOperatorChange(this.store, this.authority, successor);
+    if (!this.operators.has(successor)) throw new Conflict('Choose an available operator');
+    const pool = await this.pool(poolId);
+    if (pool.currentOperator === successor) throw new Conflict('Choose a different operator');
+    await this.authority.validateSuccessor(pool, successor);
+    await this.store.pause([pool]);
+    await this.authority.propose(poolId, successor);
   }
 
-  async decide(account: Account, action: OperatorDecision): Promise<void> {
+  async decide(account: Account, poolId: string, action: OperatorDecision): Promise<void> {
     const party = await this.actor(account);
     if (action === 'withdraw') {
       requireRole(account, 'DVV');
-      await this.authority.decideAll(action);
+      await this.pool(poolId);
+      await this.authority.decide(poolId, action);
       return;
     }
     requireRole(account, 'OPERATOR');
     const ledger = this.operator(party);
-    const pools = await ledger.snapshot();
-    const accepted =
-      action === 'accept' &&
-      pools.length > 0 &&
-      pools.every((pool) => pool.currentOperator === party && pool.proposal === null);
-    if (!accepted) await ledger.decideAll(action);
+    const pool = await this.pool(poolId);
+    const accepted = action === 'accept' && pool.currentOperator === party && pool.proposal === null;
+    if (!accepted) {
+      if (!pool.proposal) throw new Conflict('No operator proposal is pending for this pool');
+      if (pool.proposal.successor !== party)
+        throw new AccessDenied('Only the nominated successor may decide this pool succession');
+      await ledger.decide(poolId, action);
+    }
     if (action === 'accept') {
       try {
         await this.refreshOperator();
+        if (!this.operatorReady(party)) throw new Error('The selected operator is not ready');
       } catch (cause) {
         throw new Unavailable('The operator change was accepted. Activation is still retrying.', { cause });
       }
@@ -86,12 +126,20 @@ export class GovernanceWorkflow {
   async approveAccess(account: Account, poolId: string, trader: string): Promise<void> {
     requireRole(account, 'OPERATOR');
     const party = await this.actor(account);
-    if (party !== this.activeOperator()) throw new AccessDenied('Only the active operator may approve access');
+    if ((await this.pool(poolId)).currentOperator !== party)
+      throw new AccessDenied('Only the current pool operator may approve access');
+    if (!this.operatorReady(party)) throw new Unavailable('The pool operator activation is still retrying.');
     const traders = await this.store.people('TRADER');
     if (!traders.some((candidate) => candidate.partyId === trader)) {
       throw new Conflict('Choose a trader with a confirmed party');
     }
     await this.operator(party).approveAccess(poolId, trader);
+  }
+
+  private async pool(poolId: string): Promise<GovernancePool> {
+    const pool = (await this.authority.snapshot()).find((candidate) => candidate.poolId === poolId);
+    if (!pool) throw new NotFound();
+    return pool;
   }
 
   private operator(party: string): GovernanceLedger {

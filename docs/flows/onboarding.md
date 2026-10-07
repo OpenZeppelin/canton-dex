@@ -24,6 +24,6 @@ This contract authorizes swaps, deposits, [liquidity withdrawals](pool-withdraw-
 
 Each choice takes the pool's current `PoolConfig` and requires that it names the operator that issued this access.
 
-The backend confirms the party's registration before issuing `KycAttestation` and then one `PoolAccess` per approved pool, as `venueOperator`. Onboarding completes after all contracts are confirmed. After an [operator change](pool-swap.md#operator-succession), the successor issues both contracts again for each trader it approves.
+The reviewing operator can approve only pools it currently operates. The backend confirms the party's registration before issuing `KycAttestation` and then one `PoolAccess` per approved pool with that operator's identity. Onboarding completes after all contracts are confirmed. After an [operator change](pool-swap.md#operator-succession), the successor issues both contracts again for each trader it approves.
 
 Diagram source: [onboarding.puml](onboarding.puml). The DEX app renders it under Dev -> Docs -> Daml flows.

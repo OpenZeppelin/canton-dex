@@ -30,11 +30,22 @@ export class CantonPoolAccess implements PoolAccessLedger {
   }
 
   async operator(poolId: string): Promise<string> {
-    const config = (await venueConfigurations(this.authority, this.dvv, await this.offset())).find(
-      (item) => item.poolId === poolId,
-    );
-    if (!config) throw new Conflict('The pool is no longer active');
-    return config.value.venueOperator;
+    const operator = (await this.poolOperators([poolId])).get(poolId);
+    if (operator === undefined) throw new Conflict('The pool is no longer active');
+    return operator;
+  }
+
+  async poolOperators(poolIds: readonly string[]): Promise<ReadonlyMap<string, string>> {
+    if (poolIds.length === 0) return new Map();
+    const configs = await venueConfigurations(this.authority, this.dvv, await this.offset());
+    const operators = new Map(configs.map((config) => [config.poolId, config.value.venueOperator]));
+    const requested = new Map<string, string>();
+    for (const poolId of poolIds) {
+      const operator = operators.get(poolId);
+      if (operator === undefined) throw new Conflict('The pool is no longer active');
+      requested.set(poolId, operator);
+    }
+    return requested;
   }
 
   async current(trader: string, poolIds: readonly string[]): Promise<ReadonlyMap<string, boolean>> {

@@ -35,6 +35,16 @@ export class OperatorCommands {
     return parseStoredCommands(prepared.payload);
   }
 
+  /** Recovery stays with the actor that built the immutable command before dispatch. */
+  async actor(id: string, kind: string): Promise<string | undefined> {
+    const prepared = await this.store.find(id, kind);
+    if (!prepared || 'error' in prepared) return undefined;
+    const command = parseStoredCommands(prepared.payload);
+    const [actor] = command.actAs;
+    if (command.actAs.length !== 1 || !actor) throw new Error('Operator command actor is missing or ambiguous');
+    return actor;
+  }
+
   private async prepare(id: string, build: () => Promise<StoredCommands>): Promise<PreparedCommand> {
     try {
       const command = await build();

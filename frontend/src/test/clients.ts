@@ -24,9 +24,9 @@ function unused(name: string) {
   return () => Promise.reject(new Error(`${name} is not part of this test`));
 }
 
-/** The venue acting as `partyId` on every pool, which is what gives an operator its sections. */
+/** An operator workspace authorized by the venue, including before its first pool exists. */
 export function operatedBy(partyId: string): DexClient['governance']['status'] {
-  return () => Promise.resolve({ activeOperator: partyId, candidates: [], traders: [], pools: [] });
+  return () => Promise.resolve({ activeOperator: partyId, operating: true, candidates: [], traders: [], pools: [] });
 }
 
 /**

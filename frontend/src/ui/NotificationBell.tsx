@@ -156,7 +156,7 @@ export function NotificationBell({ onNavigate, canNavigate, triggerRef }: Notifi
           </div>
           <div className="flex gap-0.5">
             <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={unread === 0} onClick={readAll}>Mark all read</Button>
-            <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={clearHistory}>Clear</Button>
+            <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={notifications.every((notice) => notice.retained)} onClick={clearHistory}>Clear</Button>
           </div>
         </div>
       ) : null}
@@ -177,7 +177,7 @@ export function NotificationBell({ onNavigate, canNavigate, triggerRef }: Notifi
                       {notice.title}
                       {!notice.read ? <span className="sr-only"> (unread)</span> : null}
                     </p>
-                    <Tooltip>
+                    {!notice.retained ? <Tooltip>
                       <TooltipTrigger asChild>
                         <Button
                           ref={(button) => {
@@ -190,7 +190,7 @@ export function NotificationBell({ onNavigate, canNavigate, triggerRef }: Notifi
                         </Button>
                       </TooltipTrigger>
                       <TooltipContent side="left" sideOffset={6}>Dismiss notification</TooltipContent>
-                    </Tooltip>
+                    </Tooltip> : null}
                   </div>
                   {notice.detail ? <p className="text-muted-foreground mt-0.5 text-xs leading-normal wrap-anywhere">{notice.detail}</p> : null}
                   <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -213,7 +213,9 @@ export function NotificationBell({ onNavigate, canNavigate, triggerRef }: Notifi
           </ul>
         )}
       </div>
-      <p className="text-muted-foreground shrink-0 border-t px-4 py-2 text-center text-[11px]">Current session · Last {HISTORY_LIMIT} notifications</p>
+      <p className="text-muted-foreground shrink-0 border-t px-4 py-2 text-center text-[11px]">
+        {notifications.some((notice) => notice.retained) ? 'Current session · Ongoing successions and recent updates' : `Current session · Last ${HISTORY_LIMIT} notifications`}
+      </p>
     </>
   );
 

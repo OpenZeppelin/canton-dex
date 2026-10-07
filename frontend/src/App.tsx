@@ -12,8 +12,11 @@ import { NotificationEvents } from './app/NotificationEvents';
 import type { NotificationDestination } from './app/notifications';
 import type { NextStepTarget } from './features/dashboard/nextStep';
 import { TraderDashboard } from './features/dashboard/TraderDashboard';
-import { ActiveSuccessions } from './features/governance/ActiveSuccessions';
-import { OperatorSuccession, useGovernance } from './features/governance/Governance';
+import { ActivePools } from './features/governance/ActivePools';
+import { useGovernance } from './features/governance/Governance';
+import { OperatorAccess } from './features/governance/OperatorAccess';
+import { SuccessionInvitation } from './features/governance/SuccessionInvitation';
+import { hasSuccessionInvitation } from './features/governance/succession';
 import { LiquidityDesk } from './features/liquidity/LiquidityDesk';
 import { OperatorOnboardingDetail } from './features/onboarding/OperatorOnboardingDetail';
 import { OperatorOnboardingList } from './features/onboarding/OperatorOnboardingList';
@@ -32,7 +35,7 @@ import { roleLabels } from './lib/labels';
 import { Card } from './ui/Card';
 import { SelectControl } from './ui/Field';
 import { TextLink } from './ui/Link';
-import { EmptyState, Loading } from './ui/States';
+import { AsyncSection, EmptyState, Loading } from './ui/States';
 import { NotificationBell, NotificationToast } from './ui/NotificationBell';
 
 /** Loaded on first visit, so the docs stay out of the trading bundle. */
@@ -42,30 +45,27 @@ const DocsPage = lazy(() =>
 
 type NavItem = { id: Section; label: string; group?: string };
 
-/** One category, two pages: the venue-wide change with its controls, and each pool's state. */
-const GOVERNANCE: readonly NavItem[] = [
-  { id: 'operator-succession', label: 'Operator succession', group: 'Governance' },
-  { id: 'active-successions', label: 'Active successions', group: 'Governance' },
-];
-
 /**
  * Sections per role. Settlement, liquidity and governance are the venue's
  * alone: the demo runs no queue, holds no LP, settles nothing and has one
- * operator, so it has no such screens to offer. An operator the venue does not
- * act as, before or after a change, has only governance to follow.
+ * operator, so it has no such screens to offer. Successor invitations open
+ * from notifications and never add governance panels to an operator's menu.
  */
 function navFor(role: Role, simulated: boolean, operating: boolean): readonly NavItem[] {
   if (role === 'DVV') return [
     { id: 'new-pool-proposals', label: 'New pool proposals', group: 'Governance' },
-    ...GOVERNANCE,
+    { id: 'active-pools', label: 'Active pools', group: 'Governance' },
   ];
   if (role === 'OPERATOR') {
-    if (!operating) return GOVERNANCE;
+    if (!operating) return [];
     const sections: NavItem[] = [
       { id: 'operator-onboardings', label: 'Onboarding requests' },
       { id: 'operator-pools', label: 'Pools' },
     ];
-    if (!simulated) sections.push({ id: 'operator-settlement', label: 'Settlement' }, ...GOVERNANCE);
+    if (!simulated) sections.push(
+      { id: 'operator-access', label: 'Approve access' },
+      { id: 'operator-settlement', label: 'Settlement' },
+    );
     return sections;
   }
   return [
@@ -95,28 +95,36 @@ export function App() {
     demo === null && (role === 'DVV' || role === 'OPERATOR'),
     session.current?.accountId,
   );
-  // The venue administers as one operator: only that operator, once every pool names it, gets its sections.
+  // Pool operators keep their workspace while another pool changes hands.
   const venue = governance.data;
-  const operating =
-    demo !== null ||
-    (venue !== undefined &&
-      venue.activeOperator === session.current?.partyId &&
-      venue.pools.every((pool) => pool.currentOperator === venue.activeOperator));
+  const operating = demo !== null || venue?.operating === true;
 
   // Resolved while rendering, not in an effect, so a role change never commits
   // one frame of the previous role's screen against the new account's client.
   const items = navFor(role ?? 'TRADER', demo !== null, operating);
-  const reachable = items.some((item) => item.id === sectionOf(requested));
-  const view = reachable ? requested : sectionViews[items[0]!.id];
+  const invited = demo === null && role === 'OPERATOR' && hasSuccessionInvitation(venue, session.current?.partyId ?? undefined);
+  const reachable = requested.name === 'succession-invitation'
+    ? invited
+    : items.some((item) => item.id === sectionOf(requested));
+  const view: View = reachable ? requested : items[0] ? sectionViews[items[0].id] : { name: 'operator-home' };
   const selectSection = (id: Section) => {
     leaveDocs();
     if (view.name !== id) setView(sectionViews[id]);
   };
   const navigateNotification = (destination: NotificationDestination) => {
+    if (destination === 'succession-invitation') {
+      if (invited) {
+        leaveDocs();
+        setView({ name: destination });
+      }
+      return;
+    }
     if (!items.some((item) => item.id === destination)) return;
     selectSection(destination);
   };
-  const canNavigateNotification = (destination: NotificationDestination) => items.some((item) => item.id === destination);
+  const canNavigateNotification = (destination: NotificationDestination) => destination === 'succession-invitation'
+    ? invited
+    : items.some((item) => item.id === destination);
   const notificationBell = session.current && signedIn
     ? <NotificationBell onNavigate={navigateNotification} canNavigate={canNavigateNotification} triggerRef={notificationTrigger} />
     : null;
@@ -462,6 +470,16 @@ function ViewContent({
       );
     case 'operator-settlement':
       return <OperatorSettlement />;
+    case 'operator-access':
+      return <OperatorAccess status={governance} />;
+    case 'succession-invitation':
+      return <SuccessionInvitation status={governance} />;
+    case 'operator-home':
+      return <Card padded>
+        <AsyncSection result={governance} label="Loading operator access" rows={2}>
+          {() => <EmptyState title="No active pool assignment" description="Succession invitations appear in Notifications." />}
+        </AsyncSection>
+      </Card>;
     case 'operator-proposal':
       return (
         <ProposalDetail
@@ -469,9 +487,7 @@ function ViewContent({
           onBack={() => navigate({ name: 'operator-pools' })}
         />
       );
-    case 'operator-succession':
-      return <OperatorSuccession status={governance} />;
-    case 'active-successions':
-      return <ActiveSuccessions status={governance} />;
+    case 'active-pools':
+      return <ActivePools status={governance} />;
   }
 }
