@@ -90,7 +90,21 @@ export function OperatorOnboardingList({ onOpen }: { onOpen: (onboardingId: stri
     <div className="flex flex-col gap-6 fade-in">
       <PageHeader title="Onboarding requests" />
 
-      <Card>
+      <Card
+        onClick={(event) => {
+          const target = event.target;
+          if (
+            !(target instanceof Element) ||
+            target.closest('button, a, input, select, textarea, [role="button"], [role="link"]')
+          ) return;
+
+          // The kit has no row-click prop. Its stable key still identifies the
+          // request after sorting; native controls handle their own clicks.
+          const row = target.closest<HTMLTableRowElement>('tr[data-row-key]');
+          const request = onboardings.data?.find((entry) => entry.id === row?.dataset.rowKey);
+          if (request) onOpen(request.id);
+        }}
+      >
         <CardHeader
           title="Requests"
           description={
@@ -108,6 +122,7 @@ export function OperatorOnboardingList({ onOpen }: { onOpen: (onboardingId: stri
               columns={columns}
               rows={orderQueue(requests, order)}
               getRowKey={(onboarding) => onboarding.id}
+              getRowClassName={() => 'cursor-pointer focus-within:bg-muted/50'}
               sort={{
                 columnId: order.column,
                 direction: order.direction === 'ascending' ? 'asc' : 'desc',
