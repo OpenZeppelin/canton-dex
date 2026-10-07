@@ -19,14 +19,14 @@ Keep module dependencies acyclic and generated Ledger API types inside `canton/`
 
 Run these from the repository root.
 
-| Command | What it does |
-| --- | --- |
-| `make build-backend` | Builds the backend. |
-| `npm run typecheck --prefix backend` | Checks source and test types. |
-| `npm run lint --prefix backend` | Checks code and module dependencies. |
-| `npm test --prefix backend` | Runs unit tests. |
-| `make test-backend` | Runs integration tests against the Docker stack, including backend restart recovery. |
-| `./scripts/test-backend.sh pools` | Runs only the pools integration scenario. |
+| Command                              | What it does                                                                         |
+| ------------------------------------ | ------------------------------------------------------------------------------------ |
+| `make build-backend`                 | Builds the backend.                                                                  |
+| `npm run typecheck --prefix backend` | Checks source and test types.                                                        |
+| `npm run lint --prefix backend`      | Checks code and module dependencies.                                                 |
+| `npm test --prefix backend`          | Runs unit tests.                                                                     |
+| `make test-backend`                  | Runs integration tests against the Docker stack, including backend restart recovery. |
+| `./scripts/test-backend.sh pools`    | Runs only the pools integration scenario.                                            |
 
 Build and typecheck regenerate Ledger API types; unit tests refresh contract package IDs. These commands build contracts when their sources change or package IDs are missing, so they also need the local contract tools. Never edit or commit `src/canton/package-ids.generated.ts`; edit `src/canton/ledger-api/openapi.yaml` to change generated Ledger API types.
 
