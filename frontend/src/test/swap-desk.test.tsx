@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { DexProvider, type Session } from '../app/runtime';
@@ -56,6 +56,7 @@ function desk(parts: Parts = {}, wallet: CantonWallet = signingWallet()) {
     },
     swaps: {
       activity: () => Promise.resolve({ items: [], nextCursor: null }),
+      get: (swapId) => Promise.resolve(swap({ swapId, status: 'SUBMITTING' })),
       ...parts.swaps,
     },
   });
@@ -313,6 +314,165 @@ describe('requesting a swap', () => {
     // Only a new quote, which the venue gives only with access, opens signing again.
     await user.click(screen.getByRole('button', { name: 'Refresh quote' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Request swap' })).toBeEnabled());
+  });
+});
+
+describe('clearing the settled draft', () => {
+  function setup(parts: Parts = {}) {
+    let history: Swap[] = [];
+    const user = desk({
+      ...parts,
+      swaps: {
+        quote: () => Promise.resolve(QUOTE),
+        prepare: () => Promise.resolve(PREPARATION),
+        submit: () => Promise.resolve(swap({ status: 'SUBMITTING' })),
+        activity: () => Promise.resolve({ items: history, nextCursor: null }),
+        ...parts.swaps,
+      },
+    });
+    return {
+      user,
+      async show(items: Swap[]) {
+        history = items;
+        await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+      },
+    };
+  }
+
+  it('clears the confirmed amount and validation state while preserving pool, direction and slippage', async () => {
+    const { user, show } = setup();
+    await screen.findByLabelText('Amount in (BTC)');
+    await user.click(screen.getByRole('button', { name: 'Swap direction to USDC for BTC' }));
+    const amount = screen.getByLabelText('Amount in (USDC)');
+    const slippage = screen.getByLabelText('Maximum slippage (bps)');
+    await user.clear(slippage);
+    await user.type(slippage, '125');
+    await user.type(amount, '100');
+    await user.click(screen.getByRole('button', { name: 'Get a quote' }));
+    await user.click(await screen.findByRole('button', { name: 'Request swap' }));
+    expect(amount).toHaveValue('100');
+
+    await show([swap({ status: 'SETTLED', amountOut: '0.001' })]);
+
+    expect(amount).toHaveValue('');
+    expect(slippage).toHaveValue('125');
+    expect(screen.getByLabelText('Pool')).toHaveTextContent(POOL.name);
+    expect(screen.queryByText('Enter an amount above zero')).not.toBeInTheDocument();
+    expect(screen.queryByText('Request sent for operator settlement')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Request swap' })).not.toBeInTheDocument();
+  });
+
+  it.each(['SUBMITTING', 'READY', 'SETTLING', 'UNRESOLVED', 'FAILED', 'CANCELLED'] as const)(
+    'keeps the draft when the request is %s', async (status) => {
+      const { user, show } = setup();
+      await quoteFor(user, '0.05');
+      await user.click(await screen.findByRole('button', { name: 'Request swap' }));
+
+      await show([swap({ status })]);
+
+      expect(screen.getByLabelText('Amount in (BTC)')).toHaveValue('0.05');
+    },
+  );
+
+  it('preserves edits even when the amount returns to the submitted value', async () => {
+    const { user, show } = setup();
+    await quoteFor(user, '0.05');
+    await user.click(await screen.findByRole('button', { name: 'Request swap' }));
+    const amount = screen.getByLabelText('Amount in (BTC)');
+    await user.clear(amount);
+    await user.type(amount, '0.05');
+    await user.click(screen.getByRole('button', { name: 'Get a quote' }));
+    await screen.findByRole('button', { name: 'Request swap' });
+
+    await show([swap({ status: 'SETTLED', amountOut: '2950' })]);
+
+    expect(amount).toHaveValue('0.05');
+    expect(screen.getByRole('button', { name: 'Request swap' })).toBeEnabled();
+  });
+
+  it('ignores historical, unrelated and other-pool settlements', async () => {
+    const { user, show } = setup();
+    await quoteFor(user, '0.05');
+    await show([swap({ status: 'SETTLED', amountOut: '2950' })]);
+    expect(screen.getByLabelText('Amount in (BTC)')).toHaveValue('0.05');
+    await show([]);
+    await user.click(await screen.findByRole('button', { name: 'Request swap' }));
+
+    await show([
+      swap({ swapId: 'another-swap', status: 'SETTLED', amountOut: '2950' }),
+      swap({ poolId: 'another-pool', status: 'SETTLED', amountOut: '2950' }),
+    ]);
+
+    expect(screen.getByLabelText('Amount in (BTC)')).toHaveValue('0.05');
+  });
+
+  it('clears an unchanged draft after a lost submission response is confirmed settled', async () => {
+    const { user, show } = setup({
+      swaps: { submit: () => Promise.reject(new Error('Connection lost')) },
+    });
+    await quoteFor(user, '0.05');
+    await user.click(await screen.findByRole('button', { name: 'Request swap' }));
+    await screen.findByText('Sent, outcome unknown');
+    expect(screen.getByLabelText('Amount in (BTC)')).toHaveValue('0.05');
+
+    await show([swap({ status: 'SETTLED', amountOut: '2950' })]);
+
+    expect(screen.getByLabelText('Amount in (BTC)')).toHaveValue('');
+    expect(screen.queryByText('Sent, outcome unknown')).not.toBeInTheDocument();
+    expect(screen.queryByText('Connection lost')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Request swap' })).not.toBeInTheDocument();
+  });
+
+  it('clears a settled draft after an in-flight quote refresh finishes', async () => {
+    let resolveQuote!: (value: typeof QUOTE) => void;
+    const quote = vi.fn()
+      .mockResolvedValueOnce(QUOTE)
+      .mockImplementationOnce(() => new Promise<typeof QUOTE>((resolve) => { resolveQuote = resolve; }));
+    const { user, show } = setup({ swaps: { quote } });
+    await quoteFor(user, '0.05');
+    await user.click(await screen.findByRole('button', { name: 'Request swap' }));
+    await user.click(screen.getByRole('button', { name: 'Get a quote' }));
+
+    await show([swap({ status: 'SETTLED', amountOut: '2950' })]);
+    await act(async () => resolveQuote(QUOTE));
+
+    expect(screen.getByLabelText('Amount in (BTC)')).toHaveValue('');
+    expect(screen.queryByRole('button', { name: 'Request swap' })).not.toBeInTheDocument();
+  });
+
+  it('observes settlement while an older history page is open', async () => {
+    let sent: Swap | undefined;
+    const get = vi.fn(() => Promise.resolve(sent!));
+    const balances = vi.fn(() => Promise.resolve(BALANCES));
+    const user = desk({
+      tokens: { balances },
+      swaps: {
+        quote: () => Promise.resolve(QUOTE),
+        prepare: () => Promise.resolve(PREPARATION),
+        submit: () => {
+          sent = swap();
+          return Promise.resolve(sent);
+        },
+        get,
+        activity: (query) => Promise.resolve(query?.cursor === 'older'
+          ? { items: [swap({ swapId: 'old-swap', status: 'SETTLED' })], nextCursor: null }
+          : { items: sent ? [sent] : [], nextCursor: 'older' }),
+      },
+    });
+    await quoteFor(user, '0.05');
+    await user.click(await screen.findByRole('button', { name: 'Request swap' }));
+    await user.click(screen.getByRole('button', { name: 'Older' }));
+    await screen.findByRole('button', { name: 'Details for swap old-swap' });
+    expect(screen.getByLabelText('Amount in (BTC)')).toHaveValue('0.05');
+    const reads = balances.mock.calls.length;
+    sent = swap({ status: 'SETTLED', amountOut: '2950' });
+
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+
+    expect(get).toHaveBeenCalledWith(swap().swapId, { signal: expect.any(AbortSignal) });
+    expect(screen.getByLabelText('Amount in (BTC)')).toHaveValue('');
+    expect(balances.mock.calls.length).toBeGreaterThan(reads);
+    expect(screen.getByRole('button', { name: 'Details for swap old-swap' })).toBeInTheDocument();
   });
 });
 

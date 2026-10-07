@@ -163,6 +163,7 @@ export function SwapDesk({
             balances={balances}
             signer={signer}
             unresolvedSwapId={recovering}
+            swaps={activity.data?.items}
             onDispatched={(swapId) => {
               // The request is now the venue's to report on. It is the newest
               // one, so the history goes back to its first page to find it.

@@ -3,9 +3,9 @@ import {
   CardContent,
   LoadingButton as Button,
 } from '@openzeppelin/ui-components';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useDexClient } from '../../app/runtime';
-import { useAction, useLive, type AsyncResult } from '../../app/useAsync';
+import { useAction, useAsync, useLive, type AsyncResult } from '../../app/useAsync';
 import { useNow } from '../../app/useNow';
 import { MAX_SLIPPAGE_BPS, venueErrorCode } from '../../lib/api/types';
 import type {
@@ -29,7 +29,7 @@ import { refusalTitle } from '../liquidity/TicketNotices';
 import { lacksPoolAccess } from '../onboarding/progress';
 import { PoolStatus, refusedAsPaused } from '../pools/PoolStatus';
 import { walletMessage, type WalletSigner } from '../wallet/signing';
-import { amountFormatHelp, amountProblem, balanceOf, instrumentLabel, sidesOf, slippageProblem } from './terms';
+import { amountFormatHelp, amountProblem, balanceOf, instrumentLabel, sidesOf, slippageProblem, swapFinished } from './terms';
 
 /**
  * One swap, from a price to a signed request.
@@ -49,6 +49,7 @@ export function SwapTicket({
   signer,
   onDispatched,
   unresolvedSwapId,
+  swaps,
   onSubmitted,
 }: {
   pools: readonly PoolSummary[];
@@ -68,6 +69,7 @@ export function SwapTicket({
   onDispatched: (swapId: string | undefined) => void;
   /** A request of this trader's that was sent and is not yet accounted for. */
   unresolvedSwapId: string | undefined;
+  swaps: readonly Swap[] | undefined;
   onSubmitted: (swap: Swap) => void;
 }) {
   const client = useDexClient();
@@ -78,11 +80,24 @@ export function SwapTicket({
   const [touched, setTouched] = useState(false);
   const [quote, setQuote] = useState<SwapQuoteRecord>();
   const [submitted, setSubmitted] = useState<Swap>();
+  // Any edit severs this link, even when it restores the same value.
+  const [sentRequestId, setSentRequestId] = useState<string>();
   /** True once the venue has refused to prepare this quote again. */
   const [stale, setStale] = useState(false);
   // Whether a request is still unaccounted for is the history's answer, not
   // this form's, so it comes back down rather than being tracked twice.
   const unresolved = unresolvedSwapId;
+  const visibleRequest = swaps?.find((swap) => swap.swapId === sentRequestId);
+  // Settlement must still clear the draft while the trader browses older history.
+  const sentRequest = useAsync(
+    (signal) => client.swaps.get(sentRequestId!, { signal }),
+    [client, sentRequestId],
+    {
+      enabled: sentRequestId !== undefined && visibleRequest === undefined,
+      pollWhile: (swap) => !swapFinished(swap),
+      retryInitialError: true,
+    },
+  );
 
   const held = balances.data?.balances ?? [];
   const sides = pool.data ? sidesOf(pool.data, direction) : undefined;
@@ -138,17 +153,36 @@ export function SwapTicket({
       sender: prepared.terms.trader,
     });
     if (!live()) return;
+    setSentRequestId(prepared.swapId);
     try {
       return await client.swaps.submit({ preparationId: prepared.preparationId, signature });
     } catch (cause) {
       // An access or pause refusal is the venue's own answer that nothing was sent.
-      if (!lacksPoolAccess(cause) && !refusedAsPaused(cause)) onDispatched(prepared.swapId);
+      if (lacksPoolAccess(cause) || refusedAsPaused(cause)) setSentRequestId(undefined);
+      else onDispatched(prepared.swapId);
       throw cause;
     }
   });
 
+  useEffect(() => {
+    const request = visibleRequest ?? sentRequest.data;
+    if (!sentRequestId || request?.swapId !== sentRequestId || request.poolId !== poolId ||
+        request.status !== 'SETTLED' || requestQuote.pending || requestSwap.pending) return;
+    setSentRequestId(undefined);
+    setAmountIn('');
+    setTouched(false);
+    setQuote(undefined);
+    setSubmitted(undefined);
+    setStale(false);
+    requestQuote.clearError();
+    requestSwap.clearError();
+    if (!visibleRequest) balances.reload();
+  }, [visibleRequest, sentRequest.data, sentRequestId, poolId, requestQuote.pending, requestSwap.pending,
+    requestQuote.clearError, requestSwap.clearError, balances.reload]);
+
   /** Any change to the terms retires the price the venue gave for the old ones. */
   function retireQuote() {
+    setSentRequestId(undefined);
     setQuote(undefined);
     setSubmitted(undefined);
     setStale(false);
