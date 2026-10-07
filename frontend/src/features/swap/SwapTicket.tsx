@@ -21,6 +21,7 @@ import { formatDecimal, formatExact } from '../../lib/decimal';
 import { formatCountdown, formatDateTime, formatFeeBps } from '../../lib/labels';
 import { Mono } from '../../ui/Mono';
 import { Card, CardHeader, DataList } from '../../ui/Card';
+import { Disclosure } from '../../ui/Disclosure';
 import { SelectControl, TextControl } from '../../ui/Field';
 import { ErrorState, Loading } from '../../ui/States';
 import { TokenLogo } from '../../ui/TokenLogo';
@@ -349,8 +350,10 @@ export function SwapTicket({
         ) : null}
 
         {submitted ? (
-          <Banner variant="info" title="Request sent" size="compact" dismissible={false}>
-            <Mono>{submitted.swapId}</Mono>
+          <Banner variant="info" title="Request sent for operator settlement" size="compact" dismissible={false}>
+            <Disclosure summary="Request ID">
+              <Mono>{submitted.swapId}</Mono>
+            </Disclosure>
           </Banner>
         ) : null}
       </CardContent>

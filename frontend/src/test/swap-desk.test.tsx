@@ -167,7 +167,7 @@ describe('requesting a swap', () => {
     });
   });
 
-  it('says the request is queued, not that an exchange happened, and keeps it once the pool pauses', async () => {
+  it('acknowledges submission for operator settlement and keeps it once the pool pauses', async () => {
     let catalogue = [POOL_SUMMARY];
     const user = desk({
       pools: { list: () => Promise.resolve(catalogue) },
@@ -183,8 +183,10 @@ describe('requesting a swap', () => {
     await quoteFor(user, '0.05');
     await user.click(await screen.findByRole('button', { name: 'Request swap' }));
 
-    const notice = (await screen.findByText('Request sent')).closest<HTMLElement>('[role="alert"]')!;
-    expect(notice.textContent).toContain(swap().swapId);
+    const notice = (await screen.findByText('Request sent for operator settlement')).closest<HTMLElement>('[role="alert"]')!;
+    expect(within(notice).queryByText(swap().swapId)).not.toBeInTheDocument();
+    await user.click(within(notice).getByRole('button', { name: 'Request ID' }));
+    expect(within(notice).getByText(swap().swapId)).toBeVisible();
     expect(notice.textContent).not.toMatch(/settled|exchanged|credited|received/i);
 
     // An operator pauses the pool: the request already sent stays, and no new one can start.
@@ -194,7 +196,7 @@ describe('requesting a swap', () => {
     });
     expect(status).toHaveTextContent('New swaps are on hold.');
     expect(screen.getByRole('button', { name: 'Get a quote' })).toBeDisabled();
-    expect(screen.getByText('Request sent')).toBeInTheDocument();
+    expect(screen.getByText('Request sent for operator settlement')).toBeInTheDocument();
   });
 
   it('retires a quote as soon as the terms behind it change', async () => {

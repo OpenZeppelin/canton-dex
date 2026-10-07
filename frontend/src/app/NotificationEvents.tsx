@@ -67,7 +67,7 @@ function requestNotice(item: TaggedRequest): EventNotice | null {
     case 'PREPARED': return null;
     case 'SUBMITTING': return notice('sent', 'info', 'Waiting for ledger confirmation.');
     case 'UNRESOLVED': return notice('outcome unknown', 'warning', 'The venue is checking the ledger. The request is not confirmed yet.');
-    case 'READY': return notice('queued', 'success');
+    case 'READY': return notice('queued', 'success', item.type === 'swap' ? 'Waiting for operator settlement.' : poolName);
     case 'BLOCKED': return notice('blocked', 'warning', request.error ?? 'The request cannot settle at the current pool state.');
     case 'SETTLING': return notice('settlement sent', 'info', 'Waiting for ledger confirmation.');
     case 'SETTLED': return notice('settled', 'success');

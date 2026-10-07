@@ -629,6 +629,18 @@ describe('requests that leave the newest activity page', () => {
 });
 
 describe('notification outcome meaning', () => {
+  it('distinguishes a queued swap awaiting operator settlement from ledger submission', () => {
+    const prepared: TaggedRequest = { type: 'swap', request: swap({ status: 'PREPARED' }) };
+    const submitting: TaggedRequest = { type: 'swap', request: swap({ status: 'SUBMITTING' }) };
+    const ready: TaggedRequest = { type: 'swap', request: swap({ status: 'READY' }) };
+    expect(activityNotificationsBetween([prepared], [submitting])).toEqual([
+      expect.objectContaining({ title: 'Swap sent', detail: 'Waiting for ledger confirmation.', tone: 'info' }),
+    ]);
+    expect(activityNotificationsBetween([submitting], [ready])).toEqual([
+      expect.objectContaining({ title: 'Swap queued', detail: 'Waiting for operator settlement.', tone: 'success' }),
+    ]);
+  });
+
   it.each(['swap', 'deposit', 'withdraw'] as const)('distinguishes sent, unknown, queued and settled %s requests', (type) => {
     const request = (status: 'PREPARED' | 'SUBMITTING' | 'UNRESOLVED' | 'READY' | 'SETTLED'): TaggedRequest =>
       type === 'swap' ? { type, request: swap({ status }) } : type === 'deposit' ? { type, request: deposit({ status }) } : { type, request: withdrawal({ status }) };
