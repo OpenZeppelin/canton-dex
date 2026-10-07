@@ -30,7 +30,7 @@ running before that invocation are preserved.
   `scripts/build-runtime-contracts.sh` helper. Runtime source or toolchain changes
   compile a temporary copy into an immutable DAR generation containing both DARs
   and their generated package IDs; matching inputs reuse a verified
-  generation. Startup builds the delegation API, DEX and faucet, while `make test`
+  generation. Startup builds the delegation API, DEX and faucet, while `make test-contracts`
   still builds and runs the complete test projects using `contract-builder`, the
   separate `full` SDK target in the `test` profile. Bootstrap validates the DAR
   checksums and package IDs, then uploads only when packages or vetting are missing.
@@ -78,12 +78,11 @@ docker compose -f docker/compose.dev.yaml restart backend
 
 Package IDs are generated from DPM's JSON metadata for the built DARs and ignored
 by Git. Local backend commands rebuild contracts when their sources change or
-the IDs are missing. `make build-contracts` and `make test` also regenerate them;
+the IDs are missing. `make build-contracts` and `make test-contracts` also regenerate them;
 never edit or commit `backend/src/canton/package-ids.generated.ts`.
 Compose copies the file from the completed DAR generation before compiling the
-backend; its compile cache includes those IDs. For a standalone runtime
-image, use `make build-backend-image`; it generates the IDs before building the
-backend image. Backend CI follows the same order for runtime and test images.
+backend; its compile cache includes those IDs. Backend CI generates the IDs before
+building its runtime and test images.
 Incompatible contract generations or database schemas still require an intentional
 local state reset with `make docker-reset`; restarts never reset state automatically.
 

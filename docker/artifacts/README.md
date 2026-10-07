@@ -1,9 +1,9 @@
 # LocalNet artifact
 
 `cn-localnet-v0.4.0.tar.gz` is the CN Quickstart LocalNet release vendored in this
-repository. `make prepare-localnet` verifies its SHA-256 against the Makefile pin and
-extracts it into `.deps/cn-localnet`. The extraction marker records that checksum, so
-an archive update always replaces the extracted files.
+repository. The Docker commands call `scripts/prepare-localnet.sh` to verify its
+pinned SHA-256 and extract it into `.deps/cn-localnet`. The extraction marker records
+that checksum, so an archive update always replaces the extracted files.
 
 - Version: `v0.4.0`
 - Release: [LocalNet v0.4.0](https://github.com/raynaudoe/cn-quickstart/releases/tag/localnet-v0.4.0)
@@ -23,4 +23,4 @@ The bundle contains configuration and scripts. Docker Compose downloads the imag
 separately; their versions are unchanged from v0.3.0.
 
 To update LocalNet, add the new archive, replace this file's version, checksum and
-provenance, and update `LOCALNET_VERSION` and `LOCALNET_SHA256` in the Makefile.
+provenance, and update the version and checksum in `scripts/prepare-localnet.sh`.

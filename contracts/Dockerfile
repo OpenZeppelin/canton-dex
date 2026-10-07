@@ -28,7 +28,7 @@ ENV DEX_DAML_TOOLCHAIN_VERSION="sdk-${SDK_VERSION}/dpm-${DPM_VERSION}/damlc-${DA
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 WORKDIR /workspace
 
-# Keep the full SDK for the existing `contract-builder make test` command and
+# Keep the full SDK for the `contract-builder make test-contracts` command and
 # release tools, including the JVM script runner and participant upgrade checks.
 FROM eclipse-temurin:21-jdk-jammy AS full
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates unzip libgmp10 make util-linux \

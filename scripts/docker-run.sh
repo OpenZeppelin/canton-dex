@@ -24,6 +24,8 @@ if [[ $# -ne 0 ]]; then
   exit 2
 fi
 
+./scripts/prepare-localnet.sh
+
 project="$("${compose[@]}" config --format yaml | awk '/^name: / && !seen {print $2; seen=1}')"
 if [[ ! "$project" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
   printf 'Cannot identify the Compose project; refusing to start services.\n' >&2

@@ -7,7 +7,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "generate:packages": "if [ -d ../contracts ]; then make --no-print-directory -C .. package-ids; else test -f src/canton/package-ids.generated.ts; fi",
+    "generate:packages": "if [ -d ../contracts ]; then make --no-print-directory -C .. backend/src/canton/package-ids.generated.ts; else test -f src/canton/package-ids.generated.ts; fi",
     "generate": "npm run generate:packages && openapi-typescript src/canton/ledger-api/openapi.yaml -o src/canton/generated/ledger-api.ts",
     "dev": "npm run generate && tsx watch src/main.ts",
     "build": "npm run generate && tsc -p tsconfig.build.json",

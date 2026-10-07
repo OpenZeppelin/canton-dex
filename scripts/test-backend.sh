@@ -8,7 +8,7 @@ case "$scenario" in
   *) printf 'Usage: %s schema|environment|iam|onboarding|pools|swaps|liquidity|restart|all\n' "$0" >&2; exit 2 ;;
 esac
 
-make --no-print-directory prepare-localnet
+./scripts/prepare-localnet.sh
 
 run_scenario() {
   "${compose[@]}" run --rm --no-deps -e "DEX_SCENARIO=$1" backend-tests

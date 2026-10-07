@@ -20,14 +20,14 @@ For the Docker commands below, first run `make docker-run` (Docker Engine 25+, C
 
 | Layer | Local | Docker services |
 | --- | --- | --- |
-| Contracts | `make test` | `docker compose -f docker/compose.dev.yaml run --rm --no-deps -v "$PWD":/workspace -w /workspace contract-builder make test` |
+| Contracts | `make test-contracts` | `docker compose -f docker/compose.dev.yaml run --rm --no-deps -v "$PWD":/workspace -w /workspace contract-builder make test-contracts` |
 | Backend unit | `npm run typecheck --prefix backend && npm run lint --prefix backend && npm test --prefix backend` | `docker compose -f docker/compose.dev.yaml run --rm --no-deps backend-tests npm test` |
 | Client | `npm test --prefix client` | `docker compose -f docker/compose.dev.yaml exec -w /app/client frontend npm test` |
 | Frontend | `npm test --prefix frontend` | `docker compose -f docker/compose.dev.yaml exec frontend npm test` |
 
 - Integration against the running Docker stack: `make test-backend`; one scenario: `./scripts/test-backend.sh onboarding` (see the script for others). The full suite stops/starts the backend to check recovery.
-- Run checks for changed layers; for TypeScript also use `npm run typecheck --prefix client` and `npm run build --prefix frontend`. CI commands live in `.github/workflows/`.
+- Run checks for changed layers; for TypeScript also use `npm run typecheck --prefix client`, `make build-backend` and `make build-frontend` (client, then frontend). CI commands live in `.github/workflows/`.
 - Contract builds and tests use a temporary copy of `contracts/`, so Daml sources stay unchanged; `contract-runtime-builder` compiles and caches startup DARs with the native compiler, while `contract-builder` retains the full SDK for tests.
-- Backend build, typecheck, dev and unit-test commands automatically build contracts when their sources change or `backend/src/canton/package-ids.generated.ts` is missing. The file is derived from DPM's JSON package metadata and ignored by Git; never edit or commit it. `make build-contracts` and `make test` also regenerate it. Docker publishes IDs with its immutable DAR generation and copies them before backend compilation; dependency preparation runs in parallel with contracts. Backend CI generates IDs before compiling; use `make build-backend-image` for a standalone runtime image.
+- Backend build, typecheck, dev and unit-test commands automatically build contracts when their sources change or `backend/src/canton/package-ids.generated.ts` is missing. The file is derived from DPM's JSON package metadata and ignored by Git; never edit or commit it. `make build-contracts` and `make test-contracts` also regenerate it. Docker publishes IDs with its immutable DAR generation and copies them before backend compilation; dependency preparation runs in parallel with contracts. Backend CI generates IDs before compiling its runtime and test images.
 - `npm run generate --prefix backend` creates the Ledger API types in `backend/src/canton/generated/` from the participant's captured OpenAPI, `backend/src/canton/ledger-api/openapi.yaml`; edit sources, not generated files.
 - Stop with `make docker-stop`. For an intentional state reset use `make docker-reset`; it preserves caches and volumes. Do not use `docker compose -f docker/compose.dev.yaml down --volumes` for a local reset.

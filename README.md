@@ -1,17 +1,106 @@
 # Canton DEX
 
-**Daml contracts · TypeScript backend · TypeScript client · React app**
+A reference implementation of a permissioned DEX on Canton for local development and testing with synthetic assets. Docker mode connects the full app to Canton LocalNet. The browser-only demo simulates onboarding, pool proposals and swap requests, without wallet signing, settlement, liquidity, faucet or governance.
 
-[Quickstart](#quickstart) · [Onboarding](#onboarding-and-creating-users) · [Pool creation](#pool-creation) · [Swaps](#swaps) · [Liquidity](#liquidity) · [Development](#development)
+## Contents
 
----
+- **[Architecture](#architecture)**
+- **[Features](#features)**
+- **[Prerequisites](#prerequisites)**
+  - [Run with Docker](#run-with-docker)
+  - [Native builds and tests](#native-builds-and-tests)
+- **[Quickstart](#quickstart)**
+  - [Commands](#commands)
+- **[Demo parties and Keycloak users](#demo-parties-and-keycloak-users)**
+- **[Usage](#usage)**
+  - [Onboarding and creating users](#onboarding-and-creating-users)
+  - [Faucet](#faucet)
+  - [Pool creation](#pool-creation)
+  - [Swaps](#swaps)
+  - [Liquidity](#liquidity)
+    - [Deposit](#deposit)
+    - [Withdraw](#withdraw)
+    - [Recover expired requests](#recover-expired-requests)
+  - [Operator succession](#operator-succession)
+- **[Development](#development)**
+
+## Architecture
+
+Four layers connect the frontend to the ledger:
+
+| Layer | Language | Role |
+| --- | --- | --- |
+| [Frontend](frontend/) | TypeScript | Trader, operator and DVV UI, built with React. |
+| [HTTP client](client/) | TypeScript | Typed calls to the backend API. |
+| [Backend](backend/) | TypeScript | Workflows and ledger access, running on Node.js. |
+| [Smart contracts](contracts/) | Daml | Ledger rules and settlement. |
+
+## Features
+
+- Keycloak authentication and per-pool access control.
+- External party registration and Canton Snap signing.
+- Swaps, liquidity deposits and withdrawals.
+- Batch settlement and recovery after request expiry.
+- Pool management, DVV approvals and operator succession.
+- PostgreSQL workflow persistence.
+- In-app notifications for workflow updates.
+- Architecture and flows documentation available in the webapp.
 
 ## Prerequisites
 
-- **Docker Engine 25+** with Compose 2.27+.
-- **CLI tools:** Make and tar.
-- **DPM/SDK 3.5.7, Java 21 and Node 24** installed locally for contract and backend builds/tests; DPM needs a JDK. Docker commands provide these tools in containers.
-- **[MetaMask Flask](https://docs.metamask.io/snaps/get-started/install-flask/)** for signing in this local development setup.
+### Run with Docker
+
+- [Docker Engine 25+](https://docs.docker.com/get-started/get-docker/) with Compose 2.27+.
+- [MetaMask Flask](https://docs.metamask.io/snaps/get-started/install-flask/) for trader signing. During onboarding, click **Connect MetaMask** and approve installation of the app's custom development Canton Snap, served at `localhost:4040`.
+
+Install only missing or incompatible tools.
+
+On macOS, with [Homebrew](https://brew.sh/) installed, [Docker Desktop](https://formulae.brew.sh/cask/docker-desktop) includes Compose:
+
+```sh
+brew install --cask docker-desktop
+open -a Docker
+```
+
+Complete Docker's initial setup and wait for it to start.
+
+On Linux (Ubuntu 24.04), use the [official Docker installer](https://docs.docker.com/engine/install/ubuntu/#install-using-the-convenience-script) for a new local development installation. It installs Engine and Compose:
+
+```sh
+sudo apt-get update
+sudo apt-get install -y ca-certificates curl make
+curl -fsSL https://get.docker.com -o /tmp/canton-dex-install-docker.sh
+sudo sh /tmp/canton-dex-install-docker.sh
+sudo usermod -aG docker "$USER"
+```
+
+Log out and back in before running `make docker-run`.
+
+If Engine is already installed and only Compose is missing, configure the [official Docker APT repository](https://docs.docker.com/engine/install/ubuntu/#install-using-the-apt-repository), then install the [Compose plugin](https://docs.docker.com/compose/install/linux/):
+
+```sh
+sudo apt-get update
+sudo apt-get install -y docker-compose-plugin
+```
+
+For other distributions, follow [Docker's installation guide](https://docs.docker.com/engine/install/).
+
+### Native builds and tests
+
+- [Node.js 24](https://nodejs.org/en/download).
+- [Java JDK 21](https://adoptium.net/temurin/releases/?version=21). If set, `JAVA_HOME` must point to this JDK.
+- [DPM CLI](https://docs.canton.network/sdks-tools/cli-tools/dpm) with SDK 3.5.7.
+
+Node.js is needed for client, frontend and backend checks. Java and DPM are also needed for contract builds, including those started by backend commands.
+
+If DPM is missing, install its SDK 3.5.7 bundle on macOS or Linux:
+
+```sh
+curl -fsSL https://get.digitalasset.com/install/install.sh | sh -s -- 3.5.7
+export PATH="$HOME/.dpm/bin:$PATH"
+```
+
+Keep the PATH entry in your shell configuration. If DPM is already installed, use `dpm install 3.5.7`. Run `dpm version` to confirm that SDK 3.5.7 is installed.
 
 ## Quickstart
 
@@ -21,72 +110,159 @@ From the repository root:
 make docker-run
 ```
 
-| App | Backend | Keycloak |
-| --- | --- | --- |
-| [localhost:5180](http://localhost:5180/) | [localhost:18080](http://localhost:18080/) | [localhost:18082](http://localhost:18082/) |
+The app and backend will be available at:
 
-- **Operator login:** `operator` / `operator`
-- **Governance logins:** `dvv` / `dvv` proposes an operator change; `successor` / `successor` accepts it.
-- **Stop, keeping data:** `make docker-stop`
-- **Use the smaller LocalNet profile:** `DEX_LOCALNET_PROFILE=dex-only make docker-run`
-  (the default retains the full Quickstart environment).
+| App | Backend |
+| --- | --- |
+| [localhost:5180](http://localhost:5180/) | [localhost:18080](http://localhost:18080/) |
 
-## Onboarding and creating users
+The browser-only demo uses mocked data and runs without a backend. Use Node.js 24, stop the Docker stack if it is running, then run:
 
-Create a trader and approve access to the test pools.
-Use separate browser profiles: trader with Flask; operator signed in with `operator` / `operator`.
+```sh
+npm ci --prefix client
+npm ci --prefix frontend
+VITE_AUTH_MODE=demo npm run dev --prefix frontend
+```
 
-1. **Trader:** Open the [app](http://localhost:5180/), click **Create an account**, and complete the form.
-2. **Trader:** In **Onboarding**, enter a legal name and country code (`AR`), select test documents, and click **Submit application**.
-3. **Operator:** In **Onboarding requests**, open the application, select BTC/USDC or ETH/USDC, keep the suggested party name, and click **Accept with … pools**.
-4. **Trader:** Return to **Onboarding**, click **Connect MetaMask**, and approve the Canton Snap installation and wallet prompts.
-5. **Trader:** Click **Prepare party** → **Sign and register with MetaMask**, then confirm in the wallet.
-6. Wait for **Completed**; the trader is ready to swap.
+### Commands
 
-## Pool creation
+- `make docker-run`: starts the stack.
+- `make docker-stop`: stops the stack and keeps data.
+- `make docker-stop && make docker-run`: restarts the stack and keeps data.
+- `make docker-reset`: deletes the local ledger, users and application state. Images and caches remain. Run `make docker-run` to start clean.
 
-A pool lets traders exchange two tokens. Skip this section to try the funded BTC/USDC and ETH/USDC test pools.
+## Demo parties and Keycloak users
 
-1. **Operator:** Open **Pools** → **New pool**, choose the **Base instrument** and **Quote instrument** from the registered tokens, and enter a name and fee in whole basis points. Each choice carries its own admin.
-2. Click **Review** → **Submit proposal**, then wait for pending approval.
-3. Open the proposal's **Details** and copy its **Proposal ID**.
-4. From the repository root, run `./scripts/decide-pool.sh accept PROPOSAL_UUID INITIAL_RATIO`, replacing the ID and ratio (quote units per base unit). This accepts as `dvv` and grants settlement delegation.
-5. Return to **Pools** and wait for **Created**.
+`make docker-run` creates three demo parties. Canton adds `::<namespace>` to each party hint.
 
-New pools start with zero reserves and LP supply. The first liquidity deposit funds them at the accepted ratio.
+| Party hint | Role | Responsibilities | Keycloak browser user | Password |
+| --- | --- | --- | --- | --- |
+| `dex-operator` | `OPERATOR` | Reviews onboarding, proposes pools, grants trader access and settles requests. | `operator` | `operator` |
+| `dex-dvv` | `DVV` | Accepts or rejects pool proposals; proposes or withdraws operator succession. | `dvv` | `dvv` |
+| `dex-test-token-issuer-cip112` | N/A | Issues local test tokens. | N/A | N/A |
 
-## Swaps
+The local Canton participant hosts these three parties. The backend submits each party's ledger commands using a separate service identity.
 
-After onboarding, exchange local test tokens: the trader signs a request and the operator processes it.
+[DEMO_PARTIES](backend/src/demo/parties.ts) defines the demo party names and browser logins.
 
-1. **Trader:** Open **Swap** → **Get test tokens** → **Sign in MetaMask**, confirm, and wait for your balances.
-2. Choose a pool, swap direction, and amount, then click **Get a quote**.
-3. Review the quote, click **Request swap**, confirm in MetaMask, and wait for **Queued for settlement** under **Your requests**.
-4. **Operator:** Open **Settlement**, choose the same pool, and click **Run batch**.
-5. **Trader:** Check the final status and tokens received under **Your requests**.
+> **Note:** Trader accounts have the `TRADER` role and are linked to the external Canton parties they register during onboarding. They sign party registration and trading requests through the Canton Snap.
 
-## Liquidity
+## Usage
 
-1. **Trader:** Open **Liquidity**, select a pool, enter maximum amounts of both tokens, and click **Get a quote**.
-2. Review the accepted amounts, refunds and minimum LP, then sign the request in MetaMask.
-3. **Operator:** Open **Settlement** for that pool, select the deposit queue, and run its batch. Each queue has its own automatic mode and batch size.
-4. **Trader:** Check the confirmed amounts and LP balance. Select a position to quote and sign a withdrawal.
-5. After an unsettled request expires, use **Recover funds** to release its remaining allocations.
+### Onboarding and creating users
 
-To settle just one swap, deposit or withdrawal, open its **Details** and click **Run request**.
+Onboarding lets a new trader join the app and access selected pools. To try the flow locally, submit an application as a trader, switch to the operator account to approve pool access, then return to the trader account to register their Canton party with MetaMask.
 
-Withdrawals and trader recovery require current pool access and KYC. During dispatch, failed access/KYC screening returns the rejected request's funds automatically, even after access is revoked; a swap that fails its minimum output also receives an early return. Liquidity output and ratio failures do not trigger that return. The initial `0.0000001 LP` stays permanently in the supply without a redeemable holding.
+The app simulates identity checks with test documents; no files are uploaded. In Docker mode, MetaMask signs the party registration and the local Canton ledger records the party and pool access.
+
+1. **Trader:** In a browser profile with MetaMask Flask, open the [app](http://localhost:5180/), click **Create an account** and complete the form.
+2. **Trader:** Open **Onboarding**, fill in all required fields with demo data, select test documents and click **Submit application**.
+3. **Operator:** Use another browser profile or log out of the trader account, then sign in as the operator. Open **Onboarding requests** and select the trader's application.
+4. **Operator:** Select one or more pools, check the **Party name** and click **Accept**.
+5. **Trader:** Return to the trader profile or sign back in as the trader, then open **Onboarding**. Click **Connect MetaMask**, install the custom Canton Snap if prompted and approve the wallet prompts.
+6. **Trader:** Click **Prepare party** → **Sign and register with MetaMask**, then confirm in MetaMask.
+7. **Trader:** Wait for **Completed**, which confirms the party and pool access. Get [test tokens](#faucet) before trading.
+
+### Faucet
+
+The faucet gives your registered party a one-time bundle of BTC, ETH and USDC for local testing. These are synthetic tokens on the local Canton ledger.
+
+1. **Trader:** After [onboarding](#onboarding-and-creating-users), open **Faucet** and click **Get test tokens**.
+2. **Trader:** Click **Sign in MetaMask** and confirm the Canton Snap prompt.
+3. **Trader:** Wait for **Test tokens claimed**, then open **Swap** or **Liquidity** to check your balances.
+
+> **Note:** Check Canton balances in the app. MetaMask's Ethereum activity does not show these operations.
+
+### Pool creation
+
+A pool holds two tokens for trading. The operator proposes it, and DVV approves it with a starting price. New pools start empty; the first liquidity deposit funds them at that price.
+
+For a test price of 50 quote tokens per base token, enter `50`: a first deposit of 2 base tokens requires 100 quote tokens (`100 / 2 = 50`).
+
+1. **Operator:** Open **Pools** → **New pool**, choose **Base instrument** and **Quote instrument**, and fill in **Pool name** and **Fee, bps** with a fee in whole basis points.
+2. **Operator:** Click **Review** → **Submit proposal** and wait for **Awaiting dvv**.
+3. **DVV:** Sign in as `dvv`, open **New pool proposals**, expand the proposal and review its proposer, pair, pool type and configuration.
+4. **DVV:** Enter an **Initial price** (quote tokens per base token) and click **Accept**, or click **Reject**.
+5. **Operator:** For an accepted proposal, return to **Pools**, select the **Created** filter and wait for **Created** status. **Confirming decision** and **Finishing acceptance** are still pending.
+
+Acceptance creates the pool and grants the operator settlement authority. If it shows **Acceptance needs attention**, expand it to read the error. To withdraw a pending proposal, expand it in **Pools** and click **Withdraw**.
+
+> **Note:** The active operator can grant access through **Operator succession → Approve access**, but later grants do not appear in the trader's pool selector yet. Traders cannot request access themselves.
+
+### Swaps
+
+A swap exchanges one pool token for the other. The trader signs a request, and the operator settles it in a batch. The exchange is final when Canton confirms settlement.
+
+1. **Trader:** Get funds from [Faucet](#faucet), then open **Swap**.
+2. **Trader:** Choose a pool, direction, amount and slippage limit, then click **Get a quote**.
+3. **Trader:** Review the expected and minimum output, click **Request swap** and confirm in MetaMask.
+4. **Trader:** Wait for **Queued for settlement** under **Your swaps**.
+5. **Operator:** Open **Settlement**, choose the same pool and **Swaps**, review the next batch and click **Run batch**.
+6. **Trader:** Wait for **Settled** under **Your swaps** and check the tokens received.
+
+### Liquidity
+
+Liquidity supplies the tokens used for swaps. LP tokens represent your share of a pool.
+
+#### Deposit
+
+Add both pool tokens and receive LP tokens when the operator settles your request.
+
+1. **Trader:** Get funds from [Faucet](#faucet), then open **Liquidity** and select a pool.
+2. **Trader:** Enter maximum amounts you can cover in full for both tokens, then click **Get a quote**.
+3. **Trader:** Review the expected deposit, refund and minimum LP, click **Request deposit** and confirm in MetaMask.
+4. **Operator:** Open **Settlement** for that pool, choose **Add liquidity**, review the next batch and click **Run batch**.
+5. **Trader:** Wait for **Settled** under **Your deposits** and check the actual deposit and refund. Find the LP balance in **Your positions**.
+
+#### Withdraw
+
+Withdraw LP tokens to receive your share of both pool tokens after operator settlement.
+
+1. **Trader:** In **Liquidity → Your positions**, click **Withdraw**, enter an available LP amount and click **Get a quote**.
+2. **Trader:** Review the expected and minimum output, click **Request withdrawal** and confirm in MetaMask.
+3. **Operator:** Open **Settlement** for that pool, choose **Withdraw liquidity**, review the next batch and click **Run batch**.
+4. **Trader:** Wait for **Settled** under **Your withdrawals** and check the tokens received.
+
+Your pool access and KYC approval must still be valid to withdraw. The initial `0.0000001 LP` is permanently locked.
+
+To settle one swap, deposit or withdrawal, the operator opens its **Details** in **Settlement** and clicks **Run request**. Each queue has its own automatic mode and batch size; the steps above use manual batches.
+
+#### Recover expired requests
+
+When a request expires before settlement, recover the tokens or LP it still holds. Your pool access and KYC approval must still be valid.
+
+1. **Trader:** Find the expired request in **Your swaps**, **Your deposits** or **Your withdrawals**.
+2. **Trader:** Click **Reclaim** for a swap, or **Recover funds** → **Sign recovery** for a liquidity request.
+3. **Trader:** Confirm in MetaMask and wait for **Reclaimed** or **Funds recovered** before checking your available balance.
+
+Before a request expires, the backend starts an automatic return if settlement fails an access/KYC check or a swap's minimum output check, even after access is revoked. Wait for **Cancelled, funds returned**. Liquidity output or ratio failures do not trigger this return.
+
+### Operator succession
+
+Operator succession replaces the operator across every pool. DVV proposes a successor, who accepts or rejects. Proposing pauses the pools and removes the previous operator's settlement authority.
+
+Prepare a successor `OPERATOR` account and its signing identity as described in [Change the operator](docker/README.md#change-the-operator).
+
+1. **DVV:** Open **Operator succession**, enter the successor's Canton party ID in **Successor party** and click **Propose for every pool**.
+2. **Successor:** Sign in with that operator account, open **Operator succession** and click **Accept** or **Reject**.
+3. **New operator:** Check **Active successions** for confirmed acceptance. Wait for **Operator succession** to show the successor as **Backend operator**.
+4. **New operator:** Review traders and approve their access through **Operator succession → Approve access**. Wait for previous requests to be released, then open **Settlement**, select each pool and click **Resume pool**.
+
+DVV can **Withdraw proposal** before acceptance. Rejection or withdrawal leaves the pools paused; another succession must be accepted before they can resume.
 
 ## Development
 
-Each buildable layer owns its Dockerfile. `docker/compose.dev.yaml` is the local development stack: it mounts the current sources, so restarting the affected service applies source and package changes without rebuilding its image. See [Development Docker stack](docker/README.md) for contracts and configuration changes.
+The Docker stack runs the code in this checkout. Restart the affected services after changing source code or dependencies. Follow the [Docker guide](docker/README.md) for contract and configuration changes.
 
-| Task | Command |
+| Command | Result |
 | --- | --- |
-| Apply backend, frontend and client changes | `docker compose -f docker/compose.dev.yaml restart backend frontend` |
-| Build contracts and regenerate backend package IDs (local tools required) | `make build-contracts` |
-| Build the backend runtime image, including contracts (Docker only) | `make build-backend-image` |
-| Backend integration tests (Docker stack running) | `make test-backend` |
-| Daml tests and backend package-ID regeneration (local tools required) | `make test` |
+| `docker compose -f docker/compose.dev.yaml restart backend frontend` | Applies backend, frontend and client changes. |
+| `make build-contracts` | Builds contracts and refreshes backend package IDs; requires local tools. |
+| `make build-backend` | Builds the backend and refreshes contract package IDs; requires local tools. |
+| `make build-frontend` | Builds the HTTP client and frontend; requires Node.js 24. |
+| `make test-backend` | Runs backend integration tests; requires the Docker stack. |
+| `make test-contracts` | Runs Daml tests and refreshes package IDs; requires local tools. |
 
-Local backend build, typecheck, dev and unit-test commands generate package IDs automatically when contracts change or the generated file is missing. Generated IDs are ignored by Git.
+Backend build, typecheck, dev and unit tests refresh package IDs when contracts change or the generated file is missing. The generated file is ignored by Git.
+
+With the app running, open [Developer docs](http://localhost:5180/#/dev/docs) for the architecture and Daml flow diagrams.

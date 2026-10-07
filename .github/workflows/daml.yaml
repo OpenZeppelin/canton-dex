@@ -14,4 +14,4 @@ jobs:
       - name: Build Daml tools
         run: docker build -t dex-tools contracts
       - name: Build and test contracts
-        run: docker run --rm -v "$PWD:/workspace" -w /workspace dex-tools make test
+        run: docker run --rm -v "$PWD:/workspace" -w /workspace dex-tools make test-contracts
