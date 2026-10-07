@@ -2,13 +2,12 @@ import { ARCHITECTURE_HASH_PREFIX } from '../routes';
 import rawModel from './model.generated.json';
 
 export interface Entity {
-  id: string; layer: string; title: string; purpose: string; chips: string[]; source: string;
+  id: string; layer: string; title: string; purpose: string; chips: string[];
   exact?: string; signs?: string; sees?: string; choices?: string[]; note?: string;
   external?: boolean; worker?: boolean;
-  documentation?: { format: 'TSDoc'; path: string; line: number };
 }
 export interface Choice {
-  id: string; owner: string; label: string; controller: string; source: string; consuming: boolean;
+  id: string; owner: string; label: string; controller: string; consuming: boolean;
 }
 export interface Layer {
   name: string; number: string; tag: string; purpose: string; short: string;

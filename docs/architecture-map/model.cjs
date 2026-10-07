@@ -1,4 +1,4 @@
-/* Reviewed architecture structure: layers, modules, templates and choices. Module prose is extracted from local TSDoc. */
+/* Reviewed architecture structure: layers, modules, templates and choices. Documentation prose is authored here. */
 const ATLAS = (() => {
   const N = {
     session:'frontend.session', trader:'frontend.trader', operator:'frontend.operator', wallet:'frontend.wallet', data:'frontend.data',
@@ -10,117 +10,82 @@ const ATLAS = (() => {
   };
   const C = {requestSwap:'PoolAccess_RequestSwap', requestDeposit:'PoolAccess_RequestLiquidityDeposit', requestWithdrawal:'PoolAccess_RequestLiquidityWithdrawal', recover:'PoolAccess_RecoverAllocations', propose:'PoolFactory_ProposePool', create:'PoolFactory_CreatePool', accept:'PoolProposal_Accept', reject:'PoolProposal_Reject', withdrawProposal:'PoolProposal_Withdraw', settle:'VenueDelegation_Settle', cancelRequest:'VenueDelegation_CancelRequest', revoke:'VenueDelegation_Revoke', poolSettle:'Pool_Settle', fee:'PoolConfig_Update'};
   const nodes = {};
-  function node(id,title,purpose,chips,source,extra={}) { nodes[id]={id,layer:id.split('.')[0],title,purpose,chips,source,...extra}; }
-  const documentationSources = {
-    [N.session]: {path:"frontend/src/app/runtime.tsx"},
-    [N.trader]: {path:"frontend/src/features/swap/SwapDesk.tsx"},
-    [N.operator]: {path:"frontend/src/features/settlement/PoolSettlement.tsx"},
-    [N.wallet]: {path:"frontend/src/features/wallet/signing.ts"},
-    [N.data]: {path:"frontend/src/app/useAsync.ts"},
-    [N.reads]: {path:"client/src/client.ts"},
-    [N.onboardingApi]: {path:"client/src/modules/onboarding/index.ts"},
-    [N.traderApi]: {path:"client/src/modules/lp/index.ts"},
-    [N.operatorApi]: {path:"client/src/modules/admin/index.ts"},
-    [N.http]: {path:"client/src/core/http.ts"},
-    [N.api]: {path:"backend/src/platform/server.ts",symbol:"createServer"},
-    [N.application]: {path:"backend/src/main.ts"},
-    [N.iam]: {path:"backend/src/iam/authentication.ts"},
-    [N.activity]: {path:"backend/src/activity/routes.ts"},
-    [N.operations]: {path:"backend/src/operations/commands.ts"},
-    [N.platform]: {path:"backend/src/platform/server.ts"},
-    [N.onboarding]: {path:"backend/src/onboarding/workflow.ts"},
-    [N.pools]: {path:"backend/src/pools/workflow.ts"},
-    [N.swaps]: {path:"backend/src/swaps/workflow.ts"},
-    [N.liquidity]: {path:"backend/src/liquidity/workflow.ts"},
-    [N.settlements]: {path:"backend/src/settlements/workflow.ts"},
-    [N.cancellations]: {path:"backend/src/settlements/cancellation.ts",symbol:"CancellationWorkflow"},
-    [N.settlementQueues]: {path:"backend/src/settlements/store.ts",symbol:"SettlementStore"},
-    [N.settlementDecision]: {path:"backend/src/settlements/selection.ts"},
-    [N.settlementAutomation]: {path:"backend/src/main.ts",symbol:"workers"},
-    [N.tokens]: {path:"backend/src/tokens/workflow.ts"},
-    [N.adapters]: {path:"backend/src/canton/ledger.ts"},
-    [N.stores]: {path:"backend/src/operations/requests.ts",symbol:"WalletRequestStore"},
-    [N.dbClient]: {path:"backend/src/platform/database.ts"},
-    [N.externalWallet]: {path:"frontend/src/wallet/types.ts"},
-    [N.keycloak]: {path:"frontend/src/auth/keycloak.ts"},
-    [N.dvv]: {path:"backend/src/pools/authority.ts",symbol:"PoolAuthorityWorkflow"},
-  };
-  function documentedNode(id,title,chips,extra={}) { node(id,title,'',chips,`${documentationSources[id].path}:1`,extra); }
-  documentedNode(N.session,"Session & navigation",["Sign-in", "Profile", "Role navigation"]);
-  documentedNode(N.trader,"Trader workspace",["Onboarding", "Swap", "Liquidity", "Holdings"]);
-  documentedNode(N.operator,"Operator workspace",["Access review", "Pools", "Settlement"]);
-  documentedNode(N.wallet,"Wallet bridge",["Public key", "Topology signature", "Transaction signature"]);
-  documentedNode(N.data,"API & live status",["API adapter", "Polling", "Notices"]);
-  documentedNode(N.reads,"Account & catalogue",["Profile", "Pools", "Activity"]);
-  documentedNode(N.onboardingApi,"Onboarding API",["Apply", "Prepare party", "Confirm party"]);
-  documentedNode(N.traderApi,"Trader API",["Swaps", "Liquidity", "Tokens"]);
-  documentedNode(N.operatorApi,"Operator API",["Review", "Proposals", "Settlement"]);
-  documentedNode(N.http,"HTTP & errors",["Bearer token", "JSON", "Problem Details"]);
-  documentedNode(N.api,"Fastify router",["HTTP entry point"]);
-  documentedNode(N.application,"Application wiring",["main.ts"]);
-  documentedNode(N.iam,"IAM",["iam/"]);
-  documentedNode(N.activity,"Activity",["activity/"]);
-  documentedNode(N.operations,"Operations",["operations/"]);
-  documentedNode(N.platform,"Platform",["platform/"]);
-  documentedNode(N.onboarding,"Onboarding",["Review", "Register party", "Grant access"],{"worker": true});
-  documentedNode(N.pools,"Pools",["Proposals", "DVV decisions", "Discovery"],{"worker": true});
-  documentedNode(N.swaps,"Swaps",["Quote", "Prepare", "Submit", "Recover"],{"worker": true});
-  documentedNode(N.liquidity,"Liquidity",["Deposit", "Withdrawal", "Positions", "Recover"],{"worker": true});
-  documentedNode(N.settlements,"Settlements",["Preview", "Dispatch", "Confirm / recover"],{"worker": true});
-  documentedNode(N.cancellations,"Request cancellation",["Durable intent", "Native confirmation"],{"worker": true});
-  documentedNode(N.settlementQueues,"Request queues",["Swap", "Deposit", "Withdrawal"]);
-  documentedNode(N.settlementDecision,"Batch planner",["FIFO", "Family policies"]);
-  documentedNode(N.settlementAutomation,"Background loops",["Automatic", "Recovery", "Cancellation"],{"worker": true});
-  documentedNode(N.tokens,"Tokens",["Balances", "Development grant", "Signed claim"]);
-  documentedNode(N.adapters,"Canton client library",["canton/"]);
-  documentedNode(N.stores,"Domain stores",["Logical grouping"]);
-  documentedNode(N.dbClient,"Database client",["Kysely · pg"]);
-  function contract(id,title,exact,purpose,signs,sees,source,extra={}) { node(id,title,purpose,[],source,{exact,signs,sees,choices:[],...extra}); }
-  contract(N.kyc,'KYC approval','KycAttestation','Approved trader and allowed pools.','Operator','Trader','contracts/daml/KycAttestation.daml:7');
-  contract(N.access,'Trader access','PoolAccess','Requests and expired-fund recovery.','Operator','Trader','contracts/daml/PoolAccess.daml:22',{note:'Current app onboarding grants access only to the pools approved in that review. The active operator can review and approve access to another pool from the governance view. Requests and recovery read the pool through its current PoolConfig, so only access from the operator it names works. Swap requests derive their route from that pool; callers cannot supply another route. The DEX recovery wrapper requires current access/KYC; direct token withdrawal follows the issuer rules.'});
-  contract(N.factory,'Pool factory','PoolFactory','Validates proposals and creates pool state.','DVV','Operator','contracts/daml/PoolFactory.daml:29',{note:'Development preparation creates a factory only for the active operator. Succession retires the outgoing operator\'s factories before accepting a successor; preparation keeps them absent while authority is revoked.'});
-  contract(N.proposal,'Pool proposal','PoolProposal','Settings awaiting the DVV decision.','Operator · + DVV when accepted','DVV','contracts/daml/PoolFactory.daml:86',{note:'Conditional signatories: venueOperator always; settings.dvv only for an accepted proposal. Acceptance creates a successor then invokes the factory in the same transaction.'});
-  contract(N.delegation,'Venue permission','VenueDelegation','DVV grants settlement and rejection-cancellation authority for one pool.','DVV','Operator','contracts/daml/VenueDelegation.daml:20',{note:'Settlement forwards one homogeneous family of swaps, deposits or redemptions, this DVV grant and trader access evidence to the pool. The pool verifies the grant and requests its access and KYC checks before settling. Cancellation releases remaining request allocations atomically, even after its access or KYC was revoked. Revoking this grant moves no funds and does not erase trader allocations. ProposeSuccessor consumes it and offers the pool to a successor, whose acceptance replaces the operator in PoolConfig and creates the successor\'s grant. The backend hands over all venue pools together, consuming their configurations to prevent concurrent proposals and retiring the outgoing factories in the same transaction. Rejecting or withdrawing leaves settlement authority revoked.'});
-  contract(N.pool,'Pool engine','Pool','Stable configuration and one settlement choice for swaps, deposits and redemptions.','DVV','None','contracts/daml/Pool.daml:53',{note:'Only the operator that PoolConfig names controls swaps and liquidity, with its active DVV-signed delegation for this pool and current trader access and KYC. The same checks apply to direct operator calls; DVV alone cannot exercise the settlement choice. SettlementBatch_Swap, SettlementBatch_Deposit and SettlementBatch_Withdrawal each select one homogeneous operation family. DVV signs the pool, owns reserves without a provider and remains the sole allocation executor. Pool rules verify the allocations bound to trader terms and the actual output limits. Token effects, receipts and state replacement commit together on-ledger; the prior request and application database are separate transactions.'});
-  contract(N.config,'Pricing configuration','PoolConfig','Current operator, fee and approved initial ratio.','DVV','Operator','contracts/daml/Pool.daml:115');
-  contract(N.state,'Reserves & LP supply','PoolState','Reserves, backing holdings and LP supply.','DVV','None','contracts/daml/Pool.daml:145');
-  contract(N.swapReceipt,'Swap result','SwapReceipt','Evidence of a settled swap.','DVV','Operator · Trader','contracts/daml/Pool.daml:36');
-  contract(N.liquidityReceipt,'Liquidity result','LiquidityReceipt','Evidence of a deposit or redemption.','DVV','Operator · Trader','contracts/daml/Pool.daml:244');
+  function node(id,title,purpose,chips,extra={}) { nodes[id]={id,layer:id.split('.')[0],title,purpose,chips,...extra}; }
+  node(N.session,"Session & navigation","Identifies the user and chooses a workspace.",["Sign-in","Profile","Role navigation"],{"note":"Application roles come from the DEX account model. The login subject also identifies the trader's Ledger API user; it is not the party. The backend relays the trader token to register, prepare and execute. Ledger-user rights, Daml controllers and external-party signatures are separate authorization checks."});
+  node(N.trader,"Trader workspace","Shows swaps for the trader's eligible pools.",["Onboarding","Swap","Liquidity","Holdings"],{"note":"The trader workspace combines this swap desk with access onboarding, liquidity deposits and withdrawals, and token holdings."});
+  node(N.operator,"Operator workspace","Shows and runs settlement for one pool.",["Access review","Pools","Settlement"],{"note":"The operator selects a pool for settlement. The workspace also provides access reviews and pool proposals. DVV reviews pool proposals in its own workspace."});
+  node(N.wallet,"Wallet bridge","Checks identity and asks the wallet to sign.",["Public key","Topology signature","Transaction signature"],{"note":"Topology signatures register the party. Transaction signatures authorize prepared ledger transactions. Private keys remain in the wallet."});
+  node(N.data,"API & live status","Adapts errors and refreshes visible status.",["API adapter","Polling","Notices"],{"note":"A logical grouping of UI helpers. It is not a separate service or a workflow engine."});
+  node(N.reads,"Account & catalogue","Builds a typed client for account, catalogue and domain APIs.",["Profile","Pools","Activity"],{"note":"Profile, pool catalogue and caller history are available as read APIs. Onboarding, swaps, liquidity, tokens, operator actions and governance share the same client."});
+  node(N.onboardingApi,"Onboarding API","Calls application and party-registration endpoints.",["Apply","Prepare party","Confirm party"]);
+  node(N.traderApi,"Trader API","Creates the liquidity API for deposits, withdrawals and positions.",["Swaps","Liquidity","Tokens"],{"note":"The client provides liquidity, swaps and tokens as separate trading APIs. Each API owns its operations; all share the HTTP transport."});
+  node(N.operatorApi,"Operator API","Calls review, pool-proposal and settlement endpoints.",["Review","Proposals","Settlement"]);
+  node(N.http,"HTTP & errors","Sends typed requests and returns results or errors.",["Bearer token","JSON","Problem Details"],{"note":"Stateless library transport. It does not sign, settle, poll, cache or retry requests."});
+  node(N.api,"Fastify router","Creates the Fastify HTTP entry point and request router.",["HTTP entry point"],{"note":"Application wiring installs request authentication and each domain's route handlers. The server applies firewall rules, headers, body limits and error responses. Background workers call workflows without HTTP routing."});
+  node(N.application,"Application wiring","Composes the Fastify API, module dependencies and background workers.",["Composition"],{"note":"Registers authentication and domain routes. Each operator context has a fixed ledger identity. Automatic settlement runs in this process without passing through HTTP routing."});
+  node(N.iam,"IAM","Authenticates HTTP requests and resolves callers in Fastify's onRequest hook.",["Authentication"],{"note":"Verifies bearer tokens against the configured issuer. Application roles are stored in PostgreSQL. Account helpers query it through the shared database client, without a separate store. Fastify dispatches domain route handlers after this hook completes; IAM does not route requests to the business modules."});
+  node(N.activity,"Activity","Combines the caller's stored swap and liquidity history.",["History"],{"note":"PostgreSQL history comes through the wallet journal. Filtered views use each workflow's history reader; the combined view uses one ordered SQL page. There are no ledger calls or trade execution. Individual request-status endpoints are separate."});
+  node(N.operations,"Operations","Persists operator commands and coordinates wallet request persistence.",["Command journal"],{"note":"The journal stores immutable submissions in PostgreSQL before dispatch. The wallet request journal shares admission, preparation and status transitions across swap and liquidity requests. Settlement queues own pool locks and return deferred requests to the queue tail."});
+  node(N.platform,"Platform","Configures shared HTTP safeguards and error handling.",["HTTP safeguards"],{"note":"Platform also provides application configuration, database connections and background loops. Domain rules stay in the business modules."});
+  node(N.onboarding,"Onboarding","Connects approved accounts to parties and access.",["Review","Register party","Grant access"],{"worker":true});
+  node(N.pools,"Pools","Proposes pools, maintains their catalogue and controls their offchain pause.",["Proposals","DVV decisions","Discovery"],{"worker":true});
+  node(N.swaps,"Swaps","Coordinates wallet-authorized swap quotes, submissions and withdrawals.",["Quote","Prepare","Submit","Recover"],{"worker":true,"note":"This facade preserves the public swap response shapes. The shared wallet workflow validates ownership, fresh wallet authorization, signed preparations and evidence-based recovery. Swap-specific ledger calls and exact pricing remain behind their dedicated ports."});
+  node(N.liquidity,"Liquidity","Coordinates wallet-authorized liquidity deposits, withdrawals and recovery.",["Deposit","Withdrawal","Positions","Recover"],{"worker":true,"note":"This facade preserves deposit and withdrawal response shapes. The shared wallet workflow validates ownership, fresh wallet authorization, signed preparations and recovery evidence. Liquidity-specific permissions, funding legs and LP calculations remain behind their ports."});
+  node(N.settlements,"Settlements","Runs settlement batches through claim, preflight, dispatch, confirmation and recovery.",["Preview","Dispatch","Confirm / recover"],{"worker":true,"note":"Manual routes and the automatic loop start a run; settlement queues apply the batch planner when claiming requests. Recovery resumes stored batches without selecting new requests. A PREPARING batch reruns preflight before its first submission or cancellation; confirmation and replay concern an immutable stored command."});
+  node(N.cancellations,"Request cancellation","Releases durable rejection intents even when automatic settlement is disabled.",["Durable intent","Native confirmation"],{"worker":true});
+  node(N.settlementQueues,"Request queues","Durable per-pool queues. Admission, selection, dispatch and cancellation share the pool lock.",["Swap","Deposit","Withdrawal"]);
+  node(N.settlementDecision,"Batch planner","Selects settlement batches from per-pool queues and family policies.",["FIFO","Family policies"],{"note":"The settlement workflow starts manual and automatic runs; claiming requests applies planning inside the pool-lock transaction. Automatic runs rotate enabled, unblocked families and wait for a full swap batch. Normal selection takes a FIFO prefix, skipping deferred requests and stopping at unconfirmed requests. A manual single-request selection may settle out of order."});
+  node(N.settlementAutomation,"Background loops","Each pass keeps its initial operator context; recovery and cancellation also run while paused.",["Automatic","Recovery","Cancellation"],{"worker":true});
+  node(N.tokens,"Tokens","Reads balances and serves the development faucet.",["Balances","Development grant","Signed claim"],{"note":"Reading token material from an adapter does not imply invoking this business workflow. The faucet is local development support."});
+  node(N.adapters,"Canton client library","Implements business ledger ports in the backend's internal Canton integration library.",["Ledger adapters"],{"note":"The Canton module contains domain adapters, interactive transactions, party setup and operator submissions. This shared ledger client supplies their JSON Ledger API IO. Token registry material comes from the token registry in PostgreSQL."});
+  node(N.stores,"Domain stores","One concrete journal owns the wallet protocol for every request family.",["Logical grouping"]);
+  node(N.dbClient,"Database client","Defines PostgreSQL table types, the connection pool and schema checks.",["Kysely · pg"],{"note":"Business workflows keep persistence in their domain stores. IAM account helpers and the Operations command journal also use this shared connection and table types."});
+  function contract(id,title,exact,purpose,signs,sees,extra={}) { node(id,title,purpose,[],{exact,signs,sees,choices:[],...extra}); }
+  contract(N.kyc,'KYC approval','KycAttestation','Approved trader and allowed pools.','Operator','Trader');
+  contract(N.access,'Trader access','PoolAccess','Requests and expired-fund recovery.','Operator','Trader',{note:'Current app onboarding grants access only to the pools approved in that review. The active operator can review and approve access to another pool from the governance view. Requests and recovery read the pool through its current PoolConfig, so only access from the operator it names works. Swap requests derive their route from that pool; callers cannot supply another route. The DEX recovery wrapper requires current access/KYC; direct token withdrawal follows the issuer rules.'});
+  contract(N.factory,'Pool factory','PoolFactory','Validates proposals and creates pool state.','DVV','Operator',{note:'Development preparation creates a factory only for the active operator. Succession retires the outgoing operator\'s factories before accepting a successor; preparation keeps them absent while authority is revoked.'});
+  contract(N.proposal,'Pool proposal','PoolProposal','Settings awaiting the DVV decision.','Operator · + DVV when accepted','DVV',{note:'Conditional signatories: venueOperator always; settings.dvv only for an accepted proposal. Acceptance creates a successor then invokes the factory in the same transaction.'});
+  contract(N.delegation,'Venue permission','VenueDelegation','DVV grants settlement and rejection-cancellation authority for one pool.','DVV','Operator',{note:'Settlement forwards one homogeneous family of swaps, deposits or redemptions, this DVV grant and trader access evidence to the pool. The pool verifies the grant and requests its access and KYC checks before settling. Cancellation releases remaining request allocations atomically, even after its access or KYC was revoked. Revoking this grant moves no funds and does not erase trader allocations. ProposeSuccessor consumes it and offers the pool to a successor, whose acceptance replaces the operator in PoolConfig and creates the successor\'s grant. The backend hands over all venue pools together, consuming their configurations to prevent concurrent proposals and retiring the outgoing factories in the same transaction. Rejecting or withdrawing leaves settlement authority revoked.'});
+  contract(N.pool,'Pool engine','Pool','Stable configuration and one settlement choice for swaps, deposits and redemptions.','DVV','None',{note:'Only the operator that PoolConfig names controls swaps and liquidity, with its active DVV-signed delegation for this pool and current trader access and KYC. The same checks apply to direct operator calls; DVV alone cannot exercise the settlement choice. SettlementBatch_Swap, SettlementBatch_Deposit and SettlementBatch_Withdrawal each select one homogeneous operation family. DVV signs the pool, owns reserves without a provider and remains the sole allocation executor. Pool rules verify the allocations bound to trader terms and the actual output limits. Token effects, receipts and state replacement commit together on-ledger; the prior request and application database are separate transactions.'});
+  contract(N.config,'Pricing configuration','PoolConfig','Current operator, fee and approved initial ratio.','DVV','Operator');
+  contract(N.state,'Reserves & LP supply','PoolState','Reserves, backing holdings and LP supply.','DVV','None');
+  contract(N.swapReceipt,'Swap result','SwapReceipt','Evidence of a settled swap.','DVV','Operator · Trader');
+  contract(N.liquidityReceipt,'Liquidity result','LiquidityReceipt','Evidence of a deposit or redemption.','DVV','Operator · Trader');
   const choices={};
-  function choice(owner,id,label,controller,source,consuming=false) { const c={owner,id,label,controller,source,consuming};choices[id]=c;nodes[owner].choices.push(id); }
-  choice(N.access,C.requestSwap,'Request swap','Trader','contracts/daml/PoolAccess.daml:33');
-  choice(N.access,C.requestDeposit,'Request deposit','Trader','contracts/daml/PoolAccess.daml:56');
-  choice(N.access,C.requestWithdrawal,'Request redemption','Trader','contracts/daml/PoolAccess.daml:73');
-  choice(N.access,C.recover,'Recover expired funds','Trader','contracts/daml/PoolAccess.daml:89');
-  choice(N.factory,C.propose,'Propose pool','Operator','contracts/daml/PoolFactory.daml:39');
-  choice(N.factory,C.create,'Create pool','DVV + Operator','contracts/daml/PoolFactory.daml:51');
-  choice(N.proposal,C.accept,'Accept','DVV','contracts/daml/PoolFactory.daml:100',true);
-  choice(N.proposal,C.reject,'Reject','DVV','contracts/daml/PoolFactory.daml:114',true);
-  choice(N.proposal,C.withdrawProposal,'Withdraw proposal','Operator','contracts/daml/PoolFactory.daml:119',true);
-  choice(N.delegation,C.settle,'Settle swaps / deposits / redemptions','Operator','contracts/daml/VenueDelegation.daml:37');
-  choice(N.delegation,C.cancelRequest,'Release rejected funds','Operator','contracts/daml/VenueDelegation.daml:51');
-  choice(N.delegation,C.revoke,'Revoke permission','DVV','contracts/daml/VenueDelegation.daml:87',true);
-  choice(N.pool,C.poolSettle,'Swap / deposit / redemption batch','Operator','contracts/daml/Pool.daml:75');
-  choice(N.config,C.fee,'Change fee','DVV','contracts/daml/Pool.daml:136',true);
-  node(N.ledgerApi,'Ledger API','Receives reads, commands and signed submissions.',['Read','Submit','Prepare / execute'],'backend/src/canton/http.ts:125');
-  node(N.hosting,'Parties & hosting','Registers parties and verifies local confirmation hosting.',['Party identity','Public key','Hosting'],'backend/src/canton/external-parties.ts:168');
-  node(N.execution,'Contract execution','Evaluates Daml rules and authorization.',['DEX packages','Authorization','Atomic effects'],'backend/src/canton/interactive.ts:197');
-  node(N.ledger,'Ledger state & history','Exposes contracts and confirmed transaction effects.',['Active contracts','Transactions'],'backend/src/canton/ledger.ts:322',{note:'Separate from the DEX PostgreSQL database. This is a participant capability, not a new DEX storage service.'});
-  node(N.synchronizer,'Global Synchronizer','Coordinates the connected participant.',['LocalNet: global'],'docker/compose.dev.yaml:21',{note:'LocalNet uses its own synchronizer under the alias global. It does not connect to the public Global Synchronizer.'});
-  documentedNode(N.externalWallet,"MetaMask + Canton Snap",["External wallet"],{"external": true});
-  documentedNode(N.keycloak,"Keycloak",["Identity provider"],{"external": true});
-  node(N.database,'DEX PostgreSQL','Stores application progress and projections.',['Application database'],'docker/compose.dev.yaml:28',{external:true});
-  documentedNode(N.dvv,"DVV",["Pool-authority party"]);
-  node(N.tokenStandard,'Token Standard','Holdings, allocations and token settlement interfaces.',['Holdings','Allocation factory','Allocations','Settlement factory'],'contracts/daml/Lib/Tokens.daml:131',{external:true,note:'Ledger interfaces implemented by issuers. They are not local DEX templates or an HTTP token service.'});
+  function choice(owner,id,label,controller,consuming=false) { const c={owner,id,label,controller,consuming};choices[id]=c;nodes[owner].choices.push(id); }
+  choice(N.access,C.requestSwap,'Request swap','Trader');
+  choice(N.access,C.requestDeposit,'Request deposit','Trader');
+  choice(N.access,C.requestWithdrawal,'Request redemption','Trader');
+  choice(N.access,C.recover,'Recover expired funds','Trader');
+  choice(N.factory,C.propose,'Propose pool','Operator');
+  choice(N.factory,C.create,'Create pool','DVV + Operator');
+  choice(N.proposal,C.accept,'Accept','DVV',true);
+  choice(N.proposal,C.reject,'Reject','DVV',true);
+  choice(N.proposal,C.withdrawProposal,'Withdraw proposal','Operator',true);
+  choice(N.delegation,C.settle,'Settle swaps / deposits / redemptions','Operator');
+  choice(N.delegation,C.cancelRequest,'Release rejected funds','Operator');
+  choice(N.delegation,C.revoke,'Revoke permission','DVV',true);
+  choice(N.pool,C.poolSettle,'Swap / deposit / redemption batch','Operator');
+  choice(N.config,C.fee,'Change fee','DVV',true);
+  node(N.ledgerApi,'Ledger API','Receives reads, commands and signed submissions.',['Read','Submit','Prepare / execute']);
+  node(N.hosting,'Parties & hosting','Registers parties and verifies local confirmation hosting.',['Party identity','Public key','Hosting']);
+  node(N.execution,'Contract execution','Evaluates Daml rules and authorization.',['DEX packages','Authorization','Atomic effects']);
+  node(N.ledger,'Ledger state & history','Exposes contracts and confirmed transaction effects.',['Active contracts','Transactions'],{note:'Separate from the DEX PostgreSQL database. This is a participant capability, not a new DEX storage service.'});
+  node(N.synchronizer,'Global Synchronizer','Coordinates the connected participant.',['LocalNet: global'],{note:'LocalNet uses its own synchronizer under the alias global. It does not connect to the public Global Synchronizer.'});
+  node(N.externalWallet,"MetaMask + Canton Snap","MetaMask + Canton Snap is the trader's external wallet. It keeps private keys outside the app, signs Canton hashes and returns the signatures through this interface.",["External wallet"],{"external":true});
+  node(N.keycloak,"Keycloak","Keycloak is the identity provider for login. It issues the tokens that the configured participant accepts.",["Identity provider"],{"external":true,"note":"Bootstrap configures this issuer on the participant. Trader operations and operator access reviews relay login tokens. Daml commands acting as the operator and DVV parties use service credentials."});
+  node(N.database,'DEX PostgreSQL','Stores application progress and projections.',['Application database'],{external:true});
+  node(N.dvv,"DVV","Approves or rejects pool proposals for the configured DVV account and Canton party. The DVV service identity signs decisions; durable intent recovers both pool creation and the operator's initial settlement grant after a lost response or backend restart.",["Pool-authority party"]);
+  node(N.tokenStandard,'Token Standard','Holdings, allocations and token settlement interfaces.',['Holdings','Allocation factory','Allocations','Settlement factory'],{external:true,note:'Ledger interfaces implemented by issuers. They are not local DEX templates or an HTTP token service.'});
   const layers={
     frontend:{name:'Frontend',number:'01',tag:'React application',purpose:'People request actions and understand their outcomes.',short:'Trader, operator and DVV workspaces · React + TypeScript',nodes:[N.session,N.trader,N.operator,N.wallet,N.data],context:[N.keycloak,N.externalWallet],boundary:'Browser application',note:'Wallet keys stay outside the application. The UI asks for a signature and sends it through the client.'},
     client:{name:'Client',number:'02',tag:'TypeScript library',purpose:'A small, typed vocabulary for calling the backend.',short:'Typed HTTP APIs for the backend · TypeScript',nodes:[N.reads,N.onboardingApi,N.traderApi,N.operatorApi,N.http],context:[],boundary:'Imported into the browser — no separate service',note:'The client sends requests. It does not sign, price, settle or own background polling.'},
-    backend:{name:'Backend',number:'03',tag:'Node / TypeScript / Fastify',purpose:'Durable business workflows, explicit settlement and ledger integration.',short:'HTTP API, workflows and persistence · TypeScript + Fastify + PostgreSQL',nodes:[N.api,N.application,N.iam,N.activity,N.onboarding,N.pools,N.swaps,N.liquidity,N.settlements,N.cancellations,N.settlementQueues,N.settlementDecision,N.settlementAutomation,N.tokens,N.adapters,N.stores,N.dbClient,N.operations,N.platform],context:[N.database],boundary:'Backend process, with a separate Canton network boundary',note:'Automatic settlement, recovery and rejection cancellation run as independent loops in the API process. Recovery and cancellation continue when automatic dispatch is disabled. Settlement boxes show logical responsibilities; request queues and cancellation intents are backed by PostgreSQL. Canton client library is the internal canton/ integration package. Development setup tooling is omitted.'},
+    backend:{name:'Backend',number:'03',tag:'Node / TypeScript / Fastify',purpose:'Durable business workflows, explicit settlement and ledger integration.',short:'HTTP API, workflows and persistence · TypeScript + Fastify + PostgreSQL',nodes:[N.api,N.application,N.iam,N.activity,N.onboarding,N.pools,N.swaps,N.liquidity,N.settlements,N.cancellations,N.settlementQueues,N.settlementDecision,N.settlementAutomation,N.tokens,N.adapters,N.stores,N.dbClient,N.operations,N.platform],context:[N.database],boundary:'Backend process, with a separate Canton network boundary',note:'Automatic settlement, recovery and rejection cancellation run as independent loops in the API process. Recovery and cancellation continue when automatic dispatch is disabled. Settlement boxes show logical responsibilities; request queues and cancellation intents are backed by PostgreSQL. The Canton client library implements the backend ledger ports. Development setup tooling is omitted.'},
     contracts:{name:'Contracts',number:'04',tag:'Daml rules & state',purpose:'Who may act, what can change, and which effects commit together.',short:'Access, pools and settlement rules · Daml on Canton',nodes:[N.kyc,N.access,N.factory,N.proposal,N.delegation,N.pool,N.config,N.state,N.swapReceipt,N.liquidityReceipt],context:[N.tokenStandard],boundary:'DEX templates — executed by the Canton participant',note:'DVV = pool authority. Operator = venueOperator. Trader = trader. Signatory, observer and controller are different roles.'},
     canton:{name:'Canton',number:'05',tag:'Ledger runtime',purpose:'Hosts parties, evaluates contracts and confirms ledger effects.',short:'Participant · state · synchronizer',nodes:[N.ledgerApi,N.hosting,N.execution,N.ledger,N.synchronizer],context:[],boundary:'Application participant + its synchronizer connection',note:'Boxes show responsibilities. LocalNet configuration is the evidence baseline; no live deployment status is displayed.'}
   };
   // The All Layers view shows every layer at once; each view names its responsibility and stack in one line.
   const overview={name:'All Layers',short:'React UI → TypeScript client → Fastify backend → Daml contracts on Canton'};
-  return {N,C,nodes,documentationSources,choices,layers,overview};
+  return {N,C,nodes,choices,layers,overview};
 })();
 if(typeof module!=='undefined') module.exports=ATLAS;

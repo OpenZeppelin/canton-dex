@@ -48,7 +48,7 @@ const pages: readonly { href: string; title: string; summary: string; icon: Reac
   {
     href: ARCHITECTURE_HOME,
     title: 'Architecture Atlas',
-    summary: 'Layers and source-documented modules.',
+    summary: 'Layers, responsibilities and interactions.',
     icon: <AtlasIcon />,
   },
   {

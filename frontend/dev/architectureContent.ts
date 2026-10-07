@@ -9,11 +9,11 @@ const { generateArchitectureModel } = require('../scripts/architecture-model.cjs
   generateArchitectureModel(options: { repoRoot: string }): { sourcePaths: string[] };
 };
 
-/** Rebuild hover documentation from the explicitly bound local source comments. */
+/** Rebuild the viewer when its authored documentation model changes. */
 export function architectureContent(): Plugin {
   let serving = false;
   return {
-    name: 'architecture-source-documentation',
+    name: 'architecture-documentation',
     configResolved(config) { serving = config.command === 'serve'; },
     buildStart() {
       if (!serving) generateArchitectureModel({ repoRoot });
@@ -31,7 +31,7 @@ export function architectureContent(): Plugin {
         if (!sources.has(resolve(path))) return;
         try {
           regenerate();
-          // Restoring the previous valid comment may leave generated JSON unchanged.
+          // Restoring the previous valid model may leave generated JSON unchanged.
           // Clear the error overlay even when Vite has no content update to send.
           if (hadError) server.ws.send({ type: 'full-reload' });
           hadError = false;

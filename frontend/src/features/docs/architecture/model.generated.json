@@ -71,505 +71,331 @@
       "id": "frontend.session",
       "layer": "frontend",
       "title": "Session & navigation",
+      "purpose": "Identifies the user and chooses a workspace.",
       "chips": [
         "Sign-in",
         "Profile",
         "Role navigation"
       ],
-      "source": "frontend/src/app/runtime.tsx:1",
-      "purpose": "Identifies the user and chooses a workspace.",
-      "note": "Application roles come from the DEX account model. The login subject also identifies the trader's Ledger API user; it is not the party. The backend relays the trader token to register, prepare and execute. Ledger-user rights, Daml controllers and external-party signatures are separate authorization checks.",
-      "documentation": {
-        "format": "TSDoc",
-        "path": "frontend/src/app/runtime.tsx",
-        "line": 1
-      }
+      "note": "Application roles come from the DEX account model. The login subject also identifies the trader's Ledger API user; it is not the party. The backend relays the trader token to register, prepare and execute. Ledger-user rights, Daml controllers and external-party signatures are separate authorization checks."
     },
     "frontend.trader": {
       "id": "frontend.trader",
       "layer": "frontend",
       "title": "Trader workspace",
+      "purpose": "Shows swaps for the trader's eligible pools.",
       "chips": [
         "Onboarding",
         "Swap",
         "Liquidity",
         "Holdings"
       ],
-      "source": "frontend/src/features/swap/SwapDesk.tsx:1",
-      "purpose": "Shows swaps for the trader's eligible pools.",
-      "note": "App.tsx composes the trader workspace from this swap desk, TraderOnboarding for access, LiquidityDesk for deposits and withdrawals, and Balances for holdings.",
-      "documentation": {
-        "format": "TSDoc",
-        "path": "frontend/src/features/swap/SwapDesk.tsx",
-        "line": 1
-      }
+      "note": "The trader workspace combines this swap desk with access onboarding, liquidity deposits and withdrawals, and token holdings."
     },
     "frontend.operator": {
       "id": "frontend.operator",
       "layer": "frontend",
       "title": "Operator workspace",
+      "purpose": "Shows and runs settlement for one pool.",
       "chips": [
         "Access review",
         "Pools",
         "Settlement"
       ],
-      "source": "frontend/src/features/settlement/PoolSettlement.tsx:1",
-      "purpose": "Shows and runs settlement for one pool.",
-      "note": "OperatorSettlement selects the pool. The operator workspace also includes OperatorOnboardingDetail for access reviews and VenuePools for pool proposals. App.tsx composes these screens. DVV reviews pool proposals in its own workspace.",
-      "documentation": {
-        "format": "TSDoc",
-        "path": "frontend/src/features/settlement/PoolSettlement.tsx",
-        "line": 1
-      }
+      "note": "The operator selects a pool for settlement. The workspace also provides access reviews and pool proposals. DVV reviews pool proposals in its own workspace."
     },
     "frontend.wallet": {
       "id": "frontend.wallet",
       "layer": "frontend",
       "title": "Wallet bridge",
+      "purpose": "Checks identity and asks the wallet to sign.",
       "chips": [
         "Public key",
         "Topology signature",
         "Transaction signature"
       ],
-      "source": "frontend/src/features/wallet/signing.ts:1",
-      "purpose": "Checks identity and asks the wallet to sign.",
-      "note": "Topology signatures register the party. Transaction signatures authorize prepared ledger transactions. Private keys remain in the wallet.",
-      "documentation": {
-        "format": "TSDoc",
-        "path": "frontend/src/features/wallet/signing.ts",
-        "line": 1
-      }
+      "note": "Topology signatures register the party. Transaction signatures authorize prepared ledger transactions. Private keys remain in the wallet."
     },
     "frontend.data": {
       "id": "frontend.data",
       "layer": "frontend",
       "title": "API & live status",
+      "purpose": "Adapts errors and refreshes visible status.",
       "chips": [
         "API adapter",
         "Polling",
         "Notices"
       ],
-      "source": "frontend/src/app/useAsync.ts:1",
-      "purpose": "Adapts errors and refreshes visible status.",
-      "note": "A logical grouping of UI helpers. It is not a separate service or a workflow engine.",
-      "documentation": {
-        "format": "TSDoc",
-        "path": "frontend/src/app/useAsync.ts",
-        "line": 1
-      }
+      "note": "A logical grouping of UI helpers. It is not a separate service or a workflow engine."
     },
     "client.reads": {
       "id": "client.reads",
       "layer": "client",
       "title": "Account & catalogue",
+      "purpose": "Builds a typed client for account, catalogue and domain APIs.",
       "chips": [
         "Profile",
         "Pools",
         "Activity"
       ],
-      "source": "client/src/client.ts:1",
-      "purpose": "Builds a typed client for account, catalogue and domain APIs.",
-      "note": "me, pools and activity expose profile, catalogue and caller-history reads. Onboarding, swaps, lp, tokens, admin and governance are separate facets of the same client.",
-      "documentation": {
-        "format": "TSDoc",
-        "path": "client/src/client.ts",
-        "line": 1
-      }
+      "note": "Profile, pool catalogue and caller history are available as read APIs. Onboarding, swaps, liquidity, tokens, operator actions and governance share the same client."
     },
     "client.onboarding": {
       "id": "client.onboarding",
       "layer": "client",
       "title": "Onboarding API",
+      "purpose": "Calls application and party-registration endpoints.",
       "chips": [
         "Apply",
         "Prepare party",
         "Confirm party"
-      ],
-      "source": "client/src/modules/onboarding/index.ts:1",
-      "purpose": "Calls application and party-registration endpoints.",
-      "documentation": {
-        "format": "TSDoc",
-        "path": "client/src/modules/onboarding/index.ts",
-        "line": 1
-      }
+      ]
     },
     "client.trader": {
       "id": "client.trader",
       "layer": "client",
       "title": "Trader API",
+      "purpose": "Creates the liquidity API for deposits, withdrawals and positions.",
       "chips": [
         "Swaps",
         "Liquidity",
         "Tokens"
       ],
-      "source": "client/src/modules/lp/index.ts:1",
-      "purpose": "Creates the liquidity API for deposits, withdrawals and positions.",
-      "note": "createDexClient composes lp, swaps and tokens as separate trading APIs. The swaps and tokens modules own their operations; all share the HTTP transport.",
-      "documentation": {
-        "format": "TSDoc",
-        "path": "client/src/modules/lp/index.ts",
-        "line": 1
-      }
+      "note": "The client provides liquidity, swaps and tokens as separate trading APIs. Each API owns its operations; all share the HTTP transport."
     },
     "client.operator": {
       "id": "client.operator",
       "layer": "client",
       "title": "Operator API",
+      "purpose": "Calls review, pool-proposal and settlement endpoints.",
       "chips": [
         "Review",
         "Proposals",
         "Settlement"
-      ],
-      "source": "client/src/modules/admin/index.ts:1",
-      "purpose": "Calls review, pool-proposal and settlement endpoints.",
-      "documentation": {
-        "format": "TSDoc",
-        "path": "client/src/modules/admin/index.ts",
-        "line": 1
-      }
+      ]
     },
     "client.http": {
       "id": "client.http",
       "layer": "client",
       "title": "HTTP & errors",
+      "purpose": "Sends typed requests and returns results or errors.",
       "chips": [
         "Bearer token",
         "JSON",
         "Problem Details"
       ],
-      "source": "client/src/core/http.ts:1",
-      "purpose": "Sends typed requests and returns results or errors.",
-      "note": "Stateless library transport. It does not sign, settle, poll, cache or retry requests.",
-      "documentation": {
-        "format": "TSDoc",
-        "path": "client/src/core/http.ts",
-        "line": 1
-      }
+      "note": "Stateless library transport. It does not sign, settle, poll, cache or retry requests."
     },
     "backend.api": {
       "id": "backend.api",
       "layer": "backend",
       "title": "Fastify router",
+      "purpose": "Creates the Fastify HTTP entry point and request router.",
       "chips": [
         "HTTP entry point"
       ],
-      "source": "backend/src/platform/server.ts:32",
-      "purpose": "Creates the Fastify HTTP entry point and request router.",
-      "note": "main.ts installs the IAM onRequest hook and registers each domain's routes.ts handlers. The server applies firewall rules, headers, body limits and error responses. Background workers call workflows without HTTP routing.",
-      "documentation": {
-        "format": "TSDoc",
-        "path": "backend/src/platform/server.ts",
-        "line": 32
-      }
+      "note": "Application wiring installs request authentication and each domain's route handlers. The server applies firewall rules, headers, body limits and error responses. Background workers call workflows without HTTP routing."
     },
     "backend.application": {
       "id": "backend.application",
       "layer": "backend",
       "title": "Application wiring",
-      "chips": [
-        "main.ts"
-      ],
-      "source": "backend/src/main.ts:1",
       "purpose": "Composes the Fastify API, module dependencies and background workers.",
-      "note": "Registers authentication and domain routes. Each operator context has a fixed ledger identity. Automatic settlement runs in this process without passing through HTTP routing.",
-      "documentation": {
-        "format": "TSDoc",
-        "path": "backend/src/main.ts",
-        "line": 1
-      }
+      "chips": [
+        "Composition"
+      ],
+      "note": "Registers authentication and domain routes. Each operator context has a fixed ledger identity. Automatic settlement runs in this process without passing through HTTP routing."
     },
     "backend.iam": {
       "id": "backend.iam",
       "layer": "backend",
       "title": "IAM",
-      "chips": [
-        "iam/"
-      ],
-      "source": "backend/src/iam/authentication.ts:1",
       "purpose": "Authenticates HTTP requests and resolves callers in Fastify's onRequest hook.",
-      "note": "Verifies bearer tokens against the configured issuer. Application roles are stored in PostgreSQL. Account helpers query it through the shared database client, without a separate store. Fastify dispatches domain route handlers after this hook completes; IAM does not route requests to the business modules.",
-      "documentation": {
-        "format": "TSDoc",
-        "path": "backend/src/iam/authentication.ts",
-        "line": 1
-      }
+      "chips": [
+        "Authentication"
+      ],
+      "note": "Verifies bearer tokens against the configured issuer. Application roles are stored in PostgreSQL. Account helpers query it through the shared database client, without a separate store. Fastify dispatches domain route handlers after this hook completes; IAM does not route requests to the business modules."
     },
     "backend.activity": {
       "id": "backend.activity",
       "layer": "backend",
       "title": "Activity",
-      "chips": [
-        "activity/"
-      ],
-      "source": "backend/src/activity/routes.ts:1",
       "purpose": "Combines the caller's stored swap and liquidity history.",
-      "note": "PostgreSQL history comes through the wallet journal. Filtered views delegate through each workflow's read-only activity() method; the combined view uses one ordered SQL page. There are no ledger calls or trade execution. Individual request-status endpoints are separate.",
-      "documentation": {
-        "format": "TSDoc",
-        "path": "backend/src/activity/routes.ts",
-        "line": 1
-      }
+      "chips": [
+        "History"
+      ],
+      "note": "PostgreSQL history comes through the wallet journal. Filtered views use each workflow's history reader; the combined view uses one ordered SQL page. There are no ledger calls or trade execution. Individual request-status endpoints are separate."
     },
     "backend.operations": {
       "id": "backend.operations",
       "layer": "backend",
       "title": "Operations",
-      "chips": [
-        "operations/"
-      ],
-      "source": "backend/src/operations/commands.ts:1",
       "purpose": "Persists operator commands and coordinates wallet request persistence.",
-      "note": "The journal stores immutable submissions in PostgreSQL before dispatch. WalletRequestStore shares admission, preparation and status transitions across swap and liquidity requests. SettlementStore owns pool locks and returns deferred requests to the queue tail.",
-      "documentation": {
-        "format": "TSDoc",
-        "path": "backend/src/operations/commands.ts",
-        "line": 1
-      }
+      "chips": [
+        "Command journal"
+      ],
+      "note": "The journal stores immutable submissions in PostgreSQL before dispatch. The wallet request journal shares admission, preparation and status transitions across swap and liquidity requests. Settlement queues own pool locks and return deferred requests to the queue tail."
     },
     "backend.platform": {
       "id": "backend.platform",
       "layer": "backend",
       "title": "Platform",
-      "chips": [
-        "platform/"
-      ],
-      "source": "backend/src/platform/server.ts:1",
       "purpose": "Configures shared HTTP safeguards and error handling.",
-      "note": "Platform also provides configuration in config.ts, database connections in database.ts and background loops in worker.ts. Domain rules stay in the business modules.",
-      "documentation": {
-        "format": "TSDoc",
-        "path": "backend/src/platform/server.ts",
-        "line": 1
-      }
+      "chips": [
+        "HTTP safeguards"
+      ],
+      "note": "Platform also provides application configuration, database connections and background loops. Domain rules stay in the business modules."
     },
     "backend.onboarding": {
       "id": "backend.onboarding",
       "layer": "backend",
       "title": "Onboarding",
+      "purpose": "Connects approved accounts to parties and access.",
       "chips": [
         "Review",
         "Register party",
         "Grant access"
       ],
-      "source": "backend/src/onboarding/workflow.ts:1",
-      "worker": true,
-      "purpose": "Connects approved accounts to parties and access.",
-      "documentation": {
-        "format": "TSDoc",
-        "path": "backend/src/onboarding/workflow.ts",
-        "line": 1
-      }
+      "worker": true
     },
     "backend.pools": {
       "id": "backend.pools",
       "layer": "backend",
       "title": "Pools",
+      "purpose": "Proposes pools, maintains their catalogue and controls their offchain pause.",
       "chips": [
         "Proposals",
         "DVV decisions",
         "Discovery"
       ],
-      "source": "backend/src/pools/workflow.ts:1",
-      "worker": true,
-      "purpose": "Proposes pools, maintains their catalogue and controls their offchain pause.",
-      "documentation": {
-        "format": "TSDoc",
-        "path": "backend/src/pools/workflow.ts",
-        "line": 1
-      }
+      "worker": true
     },
     "backend.swaps": {
       "id": "backend.swaps",
       "layer": "backend",
       "title": "Swaps",
+      "purpose": "Coordinates wallet-authorized swap quotes, submissions and withdrawals.",
       "chips": [
         "Quote",
         "Prepare",
         "Submit",
         "Recover"
       ],
-      "source": "backend/src/swaps/workflow.ts:1",
       "worker": true,
-      "purpose": "Coordinates wallet-authorized swap quotes, submissions and withdrawals.",
-      "note": "This facade preserves the public swap response shapes. The shared WalletWorkflow validates ownership, fresh wallet authorization, signed preparations and evidence-based recovery. Swap-specific ledger calls and exact pricing remain behind their dedicated ports.",
-      "documentation": {
-        "format": "TSDoc",
-        "path": "backend/src/swaps/workflow.ts",
-        "line": 1
-      }
+      "note": "This facade preserves the public swap response shapes. The shared wallet workflow validates ownership, fresh wallet authorization, signed preparations and evidence-based recovery. Swap-specific ledger calls and exact pricing remain behind their dedicated ports."
     },
     "backend.liquidity": {
       "id": "backend.liquidity",
       "layer": "backend",
       "title": "Liquidity",
+      "purpose": "Coordinates wallet-authorized liquidity deposits, withdrawals and recovery.",
       "chips": [
         "Deposit",
         "Withdrawal",
         "Positions",
         "Recover"
       ],
-      "source": "backend/src/liquidity/workflow.ts:1",
       "worker": true,
-      "purpose": "Coordinates wallet-authorized liquidity deposits, withdrawals and recovery.",
-      "note": "This facade preserves deposit and withdrawal response shapes. The shared WalletWorkflow validates ownership, fresh wallet authorization, signed preparations and recovery evidence. Liquidity-specific permissions, funding legs and LP calculations remain behind their ports.",
-      "documentation": {
-        "format": "TSDoc",
-        "path": "backend/src/liquidity/workflow.ts",
-        "line": 1
-      }
+      "note": "This facade preserves deposit and withdrawal response shapes. The shared wallet workflow validates ownership, fresh wallet authorization, signed preparations and recovery evidence. Liquidity-specific permissions, funding legs and LP calculations remain behind their ports."
     },
     "backend.settlements": {
       "id": "backend.settlements",
       "layer": "backend",
       "title": "Settlements",
+      "purpose": "Runs settlement batches through claim, preflight, dispatch, confirmation and recovery.",
       "chips": [
         "Preview",
         "Dispatch",
         "Confirm / recover"
       ],
-      "source": "backend/src/settlements/workflow.ts:1",
       "worker": true,
-      "purpose": "Runs settlement batches through claim, preflight, dispatch, confirmation and recovery.",
-      "note": "Manual routes and the automatic loop start a run; SettlementStore applies the batch planner when it claims requests. Recovery resumes stored batches without selecting new requests. A PREPARING batch reruns preflight before its first submission or cancellation; confirmation and replay concern an immutable stored command.",
-      "documentation": {
-        "format": "TSDoc",
-        "path": "backend/src/settlements/workflow.ts",
-        "line": 1
-      }
+      "note": "Manual routes and the automatic loop start a run; settlement queues apply the batch planner when claiming requests. Recovery resumes stored batches without selecting new requests. A PREPARING batch reruns preflight before its first submission or cancellation; confirmation and replay concern an immutable stored command."
     },
     "backend.cancellations": {
       "id": "backend.cancellations",
       "layer": "backend",
       "title": "Request cancellation",
+      "purpose": "Releases durable rejection intents even when automatic settlement is disabled.",
       "chips": [
         "Durable intent",
         "Native confirmation"
       ],
-      "source": "backend/src/settlements/cancellation.ts:10",
-      "worker": true,
-      "purpose": "Releases durable rejection intents even when automatic settlement is disabled.",
-      "documentation": {
-        "format": "TSDoc",
-        "path": "backend/src/settlements/cancellation.ts",
-        "line": 10
-      }
+      "worker": true
     },
     "backend.settlement-queues": {
       "id": "backend.settlement-queues",
       "layer": "backend",
       "title": "Request queues",
+      "purpose": "Durable per-pool queues. Admission, selection, dispatch and cancellation share the pool lock.",
       "chips": [
         "Swap",
         "Deposit",
         "Withdrawal"
-      ],
-      "source": "backend/src/settlements/store.ts:162",
-      "purpose": "Durable per-pool queues. Admission, selection, dispatch and cancellation share the pool lock.",
-      "documentation": {
-        "format": "TSDoc",
-        "path": "backend/src/settlements/store.ts",
-        "line": 162
-      }
+      ]
     },
     "backend.settlement-decision": {
       "id": "backend.settlement-decision",
       "layer": "backend",
       "title": "Batch planner",
+      "purpose": "Selects settlement batches from per-pool queues and family policies.",
       "chips": [
         "FIFO",
         "Family policies"
       ],
-      "source": "backend/src/settlements/selection.ts:1",
-      "purpose": "Selects settlement batches from per-pool queues and family policies.",
-      "note": "SettlementWorkflow starts manual and automatic runs; SettlementStore.claim applies planning inside the pool-lock transaction. Automatic runs rotate enabled, unblocked families and wait for a full swap batch. Normal selection takes a FIFO prefix, skipping deferred requests and stopping at unconfirmed requests. A manual single-request selection may settle out of order.",
-      "documentation": {
-        "format": "TSDoc",
-        "path": "backend/src/settlements/selection.ts",
-        "line": 1
-      }
+      "note": "The settlement workflow starts manual and automatic runs; claiming requests applies planning inside the pool-lock transaction. Automatic runs rotate enabled, unblocked families and wait for a full swap batch. Normal selection takes a FIFO prefix, skipping deferred requests and stopping at unconfirmed requests. A manual single-request selection may settle out of order."
     },
     "backend.settlement-automation": {
       "id": "backend.settlement-automation",
       "layer": "backend",
       "title": "Background loops",
+      "purpose": "Each pass keeps its initial operator context; recovery and cancellation also run while paused.",
       "chips": [
         "Automatic",
         "Recovery",
         "Cancellation"
       ],
-      "source": "backend/src/main.ts:250",
-      "worker": true,
-      "purpose": "Each pass keeps its initial operator context; recovery and cancellation also run while paused.",
-      "documentation": {
-        "format": "TSDoc",
-        "path": "backend/src/main.ts",
-        "line": 250
-      }
+      "worker": true
     },
     "backend.tokens": {
       "id": "backend.tokens",
       "layer": "backend",
       "title": "Tokens",
+      "purpose": "Reads balances and serves the development faucet.",
       "chips": [
         "Balances",
         "Development grant",
         "Signed claim"
       ],
-      "source": "backend/src/tokens/workflow.ts:1",
-      "purpose": "Reads balances and serves the development faucet.",
-      "note": "Reading token material from an adapter does not imply invoking this business workflow. The faucet is local development support.",
-      "documentation": {
-        "format": "TSDoc",
-        "path": "backend/src/tokens/workflow.ts",
-        "line": 1
-      }
+      "note": "Reading token material from an adapter does not imply invoking this business workflow. The faucet is local development support."
     },
     "backend.adapters": {
       "id": "backend.adapters",
       "layer": "backend",
       "title": "Canton client library",
-      "chips": [
-        "canton/"
-      ],
-      "source": "backend/src/canton/ledger.ts:1",
       "purpose": "Implements business ledger ports in the backend's internal Canton integration library.",
-      "note": "The Canton module contains domain adapters, interactive transactions, party setup and operator submissions. This shared ledger client supplies their JSON Ledger API IO. Token registry material comes from TokenRegistryStore rows in PostgreSQL.",
-      "documentation": {
-        "format": "TSDoc",
-        "path": "backend/src/canton/ledger.ts",
-        "line": 1
-      }
+      "chips": [
+        "Ledger adapters"
+      ],
+      "note": "The Canton module contains domain adapters, interactive transactions, party setup and operator submissions. This shared ledger client supplies their JSON Ledger API IO. Token registry material comes from the token registry in PostgreSQL."
     },
     "backend.stores": {
       "id": "backend.stores",
       "layer": "backend",
       "title": "Domain stores",
+      "purpose": "One concrete journal owns the wallet protocol for every request family.",
       "chips": [
         "Logical grouping"
-      ],
-      "source": "backend/src/operations/requests.ts:145",
-      "purpose": "One concrete journal owns the wallet protocol for every request family.",
-      "documentation": {
-        "format": "TSDoc",
-        "path": "backend/src/operations/requests.ts",
-        "line": 145
-      }
+      ]
     },
     "backend.database-client": {
       "id": "backend.database-client",
       "layer": "backend",
       "title": "Database client",
+      "purpose": "Defines PostgreSQL table types, the connection pool and schema checks.",
       "chips": [
         "Kysely · pg"
       ],
-      "source": "backend/src/platform/database.ts:1",
-      "purpose": "Defines PostgreSQL table types, the connection pool and schema checks.",
-      "note": "Business workflows keep persistence in their module's store.ts. IAM account helpers and the Operations command journal also use this shared connection and table types.",
-      "documentation": {
-        "format": "TSDoc",
-        "path": "backend/src/platform/database.ts",
-        "line": 1
-      }
+      "note": "Business workflows keep persistence in their domain stores. IAM account helpers and the Operations command journal also use this shared connection and table types."
     },
     "contracts.kyc": {
       "id": "contracts.kyc",
@@ -577,7 +403,6 @@
       "title": "KYC approval",
       "purpose": "Approved trader and allowed pools.",
       "chips": [],
-      "source": "contracts/daml/KycAttestation.daml:7",
       "exact": "KycAttestation",
       "signs": "Operator",
       "sees": "Trader",
@@ -589,7 +414,6 @@
       "title": "Trader access",
       "purpose": "Requests and expired-fund recovery.",
       "chips": [],
-      "source": "contracts/daml/PoolAccess.daml:22",
       "exact": "PoolAccess",
       "signs": "Operator",
       "sees": "Trader",
@@ -607,7 +431,6 @@
       "title": "Pool factory",
       "purpose": "Validates proposals and creates pool state.",
       "chips": [],
-      "source": "contracts/daml/PoolFactory.daml:29",
       "exact": "PoolFactory",
       "signs": "DVV",
       "sees": "Operator",
@@ -623,7 +446,6 @@
       "title": "Pool proposal",
       "purpose": "Settings awaiting the DVV decision.",
       "chips": [],
-      "source": "contracts/daml/PoolFactory.daml:86",
       "exact": "PoolProposal",
       "signs": "Operator · + DVV when accepted",
       "sees": "DVV",
@@ -640,7 +462,6 @@
       "title": "Venue permission",
       "purpose": "DVV grants settlement and rejection-cancellation authority for one pool.",
       "chips": [],
-      "source": "contracts/daml/VenueDelegation.daml:20",
       "exact": "VenueDelegation",
       "signs": "DVV",
       "sees": "Operator",
@@ -657,7 +478,6 @@
       "title": "Pool engine",
       "purpose": "Stable configuration and one settlement choice for swaps, deposits and redemptions.",
       "chips": [],
-      "source": "contracts/daml/Pool.daml:53",
       "exact": "Pool",
       "signs": "DVV",
       "sees": "None",
@@ -672,7 +492,6 @@
       "title": "Pricing configuration",
       "purpose": "Current operator, fee and approved initial ratio.",
       "chips": [],
-      "source": "contracts/daml/Pool.daml:115",
       "exact": "PoolConfig",
       "signs": "DVV",
       "sees": "Operator",
@@ -686,7 +505,6 @@
       "title": "Reserves & LP supply",
       "purpose": "Reserves, backing holdings and LP supply.",
       "chips": [],
-      "source": "contracts/daml/Pool.daml:145",
       "exact": "PoolState",
       "signs": "DVV",
       "sees": "None",
@@ -698,7 +516,6 @@
       "title": "Swap result",
       "purpose": "Evidence of a settled swap.",
       "chips": [],
-      "source": "contracts/daml/Pool.daml:36",
       "exact": "SwapReceipt",
       "signs": "DVV",
       "sees": "Operator · Trader",
@@ -710,7 +527,6 @@
       "title": "Liquidity result",
       "purpose": "Evidence of a deposit or redemption.",
       "chips": [],
-      "source": "contracts/daml/Pool.daml:244",
       "exact": "LiquidityReceipt",
       "signs": "DVV",
       "sees": "Operator · Trader",
@@ -725,8 +541,7 @@
         "Read",
         "Submit",
         "Prepare / execute"
-      ],
-      "source": "backend/src/canton/http.ts:125"
+      ]
     },
     "canton.party-hosting": {
       "id": "canton.party-hosting",
@@ -737,8 +552,7 @@
         "Party identity",
         "Public key",
         "Hosting"
-      ],
-      "source": "backend/src/canton/external-parties.ts:168"
+      ]
     },
     "canton.execution": {
       "id": "canton.execution",
@@ -749,8 +563,7 @@
         "DEX packages",
         "Authorization",
         "Atomic effects"
-      ],
-      "source": "backend/src/canton/interactive.ts:197"
+      ]
     },
     "canton.ledger-state": {
       "id": "canton.ledger-state",
@@ -761,7 +574,6 @@
         "Active contracts",
         "Transactions"
       ],
-      "source": "backend/src/canton/ledger.ts:322",
       "note": "Separate from the DEX PostgreSQL database. This is a participant capability, not a new DEX storage service."
     },
     "canton.synchronizer": {
@@ -772,41 +584,28 @@
       "chips": [
         "LocalNet: global"
       ],
-      "source": "docker/compose.dev.yaml:21",
       "note": "LocalNet uses its own synchronizer under the alias global. It does not connect to the public Global Synchronizer."
     },
     "external.wallet": {
       "id": "external.wallet",
       "layer": "external",
       "title": "MetaMask + Canton Snap",
+      "purpose": "MetaMask + Canton Snap is the trader's external wallet. It keeps private keys outside the app, signs Canton hashes and returns the signatures through this interface.",
       "chips": [
         "External wallet"
       ],
-      "source": "frontend/src/wallet/types.ts:1",
-      "external": true,
-      "purpose": "MetaMask + Canton Snap is the trader's external wallet. It keeps private keys outside the app, signs Canton hashes and returns the signatures through this interface.",
-      "documentation": {
-        "format": "TSDoc",
-        "path": "frontend/src/wallet/types.ts",
-        "line": 1
-      }
+      "external": true
     },
     "external.keycloak": {
       "id": "external.keycloak",
       "layer": "external",
       "title": "Keycloak",
+      "purpose": "Keycloak is the identity provider for login. It issues the tokens that the configured participant accepts.",
       "chips": [
         "Identity provider"
       ],
-      "source": "frontend/src/auth/keycloak.ts:1",
       "external": true,
-      "purpose": "Keycloak is the identity provider for login. It issues the tokens that the configured participant accepts.",
-      "note": "Bootstrap configures this issuer on the participant. Trader operations and operator access reviews relay login tokens. Daml commands acting as the operator and DVV parties use service credentials.",
-      "documentation": {
-        "format": "TSDoc",
-        "path": "frontend/src/auth/keycloak.ts",
-        "line": 1
-      }
+      "note": "Bootstrap configures this issuer on the participant. Trader operations and operator access reviews relay login tokens. Daml commands acting as the operator and DVV parties use service credentials."
     },
     "external.postgres": {
       "id": "external.postgres",
@@ -816,23 +615,16 @@
       "chips": [
         "Application database"
       ],
-      "source": "docker/compose.dev.yaml:28",
       "external": true
     },
     "external.dvv": {
       "id": "external.dvv",
       "layer": "external",
       "title": "DVV",
+      "purpose": "Approves or rejects pool proposals for the configured DVV account and Canton party. The DVV service identity signs decisions; durable intent recovers both pool creation and the operator's initial settlement grant after a lost response or backend restart.",
       "chips": [
         "Pool-authority party"
-      ],
-      "source": "backend/src/pools/authority.ts:22",
-      "purpose": "Approves or rejects pool proposals for the configured DVV account and Canton party. The DVV service identity signs decisions; durable intent recovers both pool creation and the operator's initial settlement grant after a lost response or backend restart.",
-      "documentation": {
-        "format": "TSDoc",
-        "path": "backend/src/pools/authority.ts",
-        "line": 22
-      }
+      ]
     },
     "external.token-standard": {
       "id": "external.token-standard",
@@ -845,113 +637,8 @@
         "Allocations",
         "Settlement factory"
       ],
-      "source": "contracts/daml/Lib/Tokens.daml:131",
       "external": true,
       "note": "Ledger interfaces implemented by issuers. They are not local DEX templates or an HTTP token service."
-    }
-  },
-  "documentationSources": {
-    "frontend.session": {
-      "path": "frontend/src/app/runtime.tsx"
-    },
-    "frontend.trader": {
-      "path": "frontend/src/features/swap/SwapDesk.tsx"
-    },
-    "frontend.operator": {
-      "path": "frontend/src/features/settlement/PoolSettlement.tsx"
-    },
-    "frontend.wallet": {
-      "path": "frontend/src/features/wallet/signing.ts"
-    },
-    "frontend.data": {
-      "path": "frontend/src/app/useAsync.ts"
-    },
-    "client.reads": {
-      "path": "client/src/client.ts"
-    },
-    "client.onboarding": {
-      "path": "client/src/modules/onboarding/index.ts"
-    },
-    "client.trader": {
-      "path": "client/src/modules/lp/index.ts"
-    },
-    "client.operator": {
-      "path": "client/src/modules/admin/index.ts"
-    },
-    "client.http": {
-      "path": "client/src/core/http.ts"
-    },
-    "backend.api": {
-      "path": "backend/src/platform/server.ts",
-      "symbol": "createServer"
-    },
-    "backend.application": {
-      "path": "backend/src/main.ts"
-    },
-    "backend.iam": {
-      "path": "backend/src/iam/authentication.ts"
-    },
-    "backend.activity": {
-      "path": "backend/src/activity/routes.ts"
-    },
-    "backend.operations": {
-      "path": "backend/src/operations/commands.ts"
-    },
-    "backend.platform": {
-      "path": "backend/src/platform/server.ts"
-    },
-    "backend.onboarding": {
-      "path": "backend/src/onboarding/workflow.ts"
-    },
-    "backend.pools": {
-      "path": "backend/src/pools/workflow.ts"
-    },
-    "backend.swaps": {
-      "path": "backend/src/swaps/workflow.ts"
-    },
-    "backend.liquidity": {
-      "path": "backend/src/liquidity/workflow.ts"
-    },
-    "backend.settlements": {
-      "path": "backend/src/settlements/workflow.ts"
-    },
-    "backend.cancellations": {
-      "path": "backend/src/settlements/cancellation.ts",
-      "symbol": "CancellationWorkflow"
-    },
-    "backend.settlement-queues": {
-      "path": "backend/src/settlements/store.ts",
-      "symbol": "SettlementStore"
-    },
-    "backend.settlement-decision": {
-      "path": "backend/src/settlements/selection.ts"
-    },
-    "backend.settlement-automation": {
-      "path": "backend/src/main.ts",
-      "symbol": "workers"
-    },
-    "backend.tokens": {
-      "path": "backend/src/tokens/workflow.ts"
-    },
-    "backend.adapters": {
-      "path": "backend/src/canton/ledger.ts"
-    },
-    "backend.stores": {
-      "path": "backend/src/operations/requests.ts",
-      "symbol": "WalletRequestStore"
-    },
-    "backend.database-client": {
-      "path": "backend/src/platform/database.ts"
-    },
-    "external.wallet": {
-      "path": "frontend/src/wallet/types.ts"
-    },
-    "external.keycloak": {
-      "path": "frontend/src/auth/keycloak.ts"
-    },
-    "external.dvv": {
-      "path": "backend/src/pools/authority.ts",
-      "symbol": "PoolAuthorityWorkflow"
     }
   },
   "choices": {
@@ -960,7 +647,6 @@
       "id": "PoolAccess_RequestSwap",
       "label": "Request swap",
       "controller": "Trader",
-      "source": "contracts/daml/PoolAccess.daml:33",
       "consuming": false
     },
     "PoolAccess_RequestLiquidityDeposit": {
@@ -968,7 +654,6 @@
       "id": "PoolAccess_RequestLiquidityDeposit",
       "label": "Request deposit",
       "controller": "Trader",
-      "source": "contracts/daml/PoolAccess.daml:56",
       "consuming": false
     },
     "PoolAccess_RequestLiquidityWithdrawal": {
@@ -976,7 +661,6 @@
       "id": "PoolAccess_RequestLiquidityWithdrawal",
       "label": "Request redemption",
       "controller": "Trader",
-      "source": "contracts/daml/PoolAccess.daml:73",
       "consuming": false
     },
     "PoolAccess_RecoverAllocations": {
@@ -984,7 +668,6 @@
       "id": "PoolAccess_RecoverAllocations",
       "label": "Recover expired funds",
       "controller": "Trader",
-      "source": "contracts/daml/PoolAccess.daml:89",
       "consuming": false
     },
     "PoolFactory_ProposePool": {
@@ -992,7 +675,6 @@
       "id": "PoolFactory_ProposePool",
       "label": "Propose pool",
       "controller": "Operator",
-      "source": "contracts/daml/PoolFactory.daml:39",
       "consuming": false
     },
     "PoolFactory_CreatePool": {
@@ -1000,7 +682,6 @@
       "id": "PoolFactory_CreatePool",
       "label": "Create pool",
       "controller": "DVV + Operator",
-      "source": "contracts/daml/PoolFactory.daml:51",
       "consuming": false
     },
     "PoolProposal_Accept": {
@@ -1008,7 +689,6 @@
       "id": "PoolProposal_Accept",
       "label": "Accept",
       "controller": "DVV",
-      "source": "contracts/daml/PoolFactory.daml:100",
       "consuming": true
     },
     "PoolProposal_Reject": {
@@ -1016,7 +696,6 @@
       "id": "PoolProposal_Reject",
       "label": "Reject",
       "controller": "DVV",
-      "source": "contracts/daml/PoolFactory.daml:114",
       "consuming": true
     },
     "PoolProposal_Withdraw": {
@@ -1024,7 +703,6 @@
       "id": "PoolProposal_Withdraw",
       "label": "Withdraw proposal",
       "controller": "Operator",
-      "source": "contracts/daml/PoolFactory.daml:119",
       "consuming": true
     },
     "VenueDelegation_Settle": {
@@ -1032,7 +710,6 @@
       "id": "VenueDelegation_Settle",
       "label": "Settle swaps / deposits / redemptions",
       "controller": "Operator",
-      "source": "contracts/daml/VenueDelegation.daml:37",
       "consuming": false
     },
     "VenueDelegation_CancelRequest": {
@@ -1040,7 +717,6 @@
       "id": "VenueDelegation_CancelRequest",
       "label": "Release rejected funds",
       "controller": "Operator",
-      "source": "contracts/daml/VenueDelegation.daml:51",
       "consuming": false
     },
     "VenueDelegation_Revoke": {
@@ -1048,7 +724,6 @@
       "id": "VenueDelegation_Revoke",
       "label": "Revoke permission",
       "controller": "DVV",
-      "source": "contracts/daml/VenueDelegation.daml:87",
       "consuming": true
     },
     "Pool_Settle": {
@@ -1056,7 +731,6 @@
       "id": "Pool_Settle",
       "label": "Swap / deposit / redemption batch",
       "controller": "Operator",
-      "source": "contracts/daml/Pool.daml:75",
       "consuming": false
     },
     "PoolConfig_Update": {
@@ -1064,7 +738,6 @@
       "id": "PoolConfig_Update",
       "label": "Change fee",
       "controller": "DVV",
-      "source": "contracts/daml/Pool.daml:136",
       "consuming": true
     }
   },
@@ -1137,7 +810,7 @@
         "external.postgres"
       ],
       "boundary": "Backend process, with a separate Canton network boundary",
-      "note": "Automatic settlement, recovery and rejection cancellation run as independent loops in the API process. Recovery and cancellation continue when automatic dispatch is disabled. Settlement boxes show logical responsibilities; request queues and cancellation intents are backed by PostgreSQL. Canton client library is the internal canton/ integration package. Development setup tooling is omitted."
+      "note": "Automatic settlement, recovery and rejection cancellation run as independent loops in the API process. Recovery and cancellation continue when automatic dispatch is disabled. Settlement boxes show logical responsibilities; request queues and cancellation intents are backed by PostgreSQL. The Canton client library implements the backend ledger ports. Development setup tooling is omitted."
     },
     "contracts": {
       "name": "Contracts",

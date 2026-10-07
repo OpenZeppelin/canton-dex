@@ -69,15 +69,14 @@ function Facts({ items }: { items: [string, string | undefined][] }) {
   return <dl className="atlas-tip-facts">{shown.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>;
 }
 
-function NodeTip({ label, purpose, note, source, facts = [] }: {
-  label: string; purpose?: string; note?: string; source?: string; facts?: [string, string | undefined][];
+function NodeTip({ label, purpose, note, facts = [] }: {
+  label: string; purpose?: string; note?: string; facts?: [string, string | undefined][];
 }) {
   return <>
     <strong className="atlas-tip-title">{label}</strong>
     {purpose ? <p>{purpose}</p> : null}
     <Facts items={facts} />
     {note ? <p className="atlas-tip-note">{note}</p> : null}
-    {source ? <code className="atlas-tip-source">{source}</code> : null}
   </>;
 }
 
@@ -106,7 +105,6 @@ export function AtlasNode({ data }: NodeProps<Node<DiagramNodeData>>) {
   const navigable = data.kind === KINDS.layer && Boolean(data.layerId);
   // A context box without an entity still explains its layer on hover.
   const layer = data.layerId && (navigable || !entity) ? model.layers[data.layerId] : undefined;
-  const documentation = entity?.documentation;
   const purpose = entity?.purpose ?? layer?.purpose;
   const note = entity?.note ?? layer?.note;
   const explained = Boolean(purpose || note);
@@ -115,7 +113,6 @@ export function AtlasNode({ data }: NodeProps<Node<DiagramNodeData>>) {
   const tip = (
     <TooltipContent className="atlas-tip" side="right" align="start" sideOffset={10} collisionPadding={12}>
       <NodeTip label={renamed ? data.label : entity?.title ?? layer?.name ?? data.label} purpose={purpose} note={note}
-        source={documentation ? `${documentation.path}:${documentation.line}` : entity?.source}
         facts={[['Documented as', renamed ? entity?.title : undefined],
           ['Template', entity?.exact], ['Signatories', entity?.signs], ['Observers', entity?.sees]]} />
     </TooltipContent>
@@ -146,7 +143,7 @@ export function AtlasNode({ data }: NodeProps<Node<DiagramNodeData>>) {
         return <li key={choice.id} className="atlas-choice-row">
           <Handle type="target" position={Position.Left} id={`choice-${choice.id}-in`}
             isConnectable={false} className="atlas-port atlas-choice-port" style={{ top }} />
-          <Explained tip={<NodeTip label={choice.label} source={details?.source} facts={[
+          <Explained tip={<NodeTip label={choice.label} facts={[
             ['Choice', choice.id], ['Controller', choice.controller],
             ['Archives the contract', details ? (details.consuming ? 'Yes' : 'No') : undefined],
           ]} />}>
