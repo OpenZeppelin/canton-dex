@@ -123,6 +123,7 @@ export function LiquidityDesk({
             signer={signer}
             unresolvedRequestId={deposits.recovering}
             onDispatched={deposits.dispatched}
+            onSettled={refreshHoldings}
             onSubmitted={() => {
               deposits.activity.reload();
               refreshHoldings();

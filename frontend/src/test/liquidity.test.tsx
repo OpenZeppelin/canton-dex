@@ -514,6 +514,142 @@ describe('a first deposit', () => {
   });
 });
 
+describe('confirmed deposit drafts', () => {
+  function pendingDeposit(overrides: Parts['lp'] = {}) {
+    let history: DepositRequest[] = [];
+    const user = desk({ lp: {
+      quoteDeposit: () => Promise.resolve(DEPOSIT_QUOTE),
+      prepareDeposit: () => Promise.resolve(DEPOSIT_PREPARATION),
+      submitDeposit: () => Promise.resolve(deposit({ status: 'READY' })),
+      getDeposit: () => Promise.resolve(history.find((request) => request.requestId === 'deposit-0001') ?? deposit()),
+      deposits: () => Promise.resolve({ items: history, nextCursor: null }),
+      ...overrides,
+    } });
+    return {
+      user,
+      async show(items: DepositRequest[]) {
+        history = items;
+        await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+      },
+      async submit() {
+        await quoteDeposit(user);
+        await user.click(await screen.findByRole('button', { name: 'Request deposit' }));
+      },
+    };
+  }
+
+  it('clears unchanged amounts and quote errors only once the sent deposit settles', async () => {
+    const quote = vi.fn()
+      .mockResolvedValueOnce(DEPOSIT_QUOTE)
+      .mockRejectedValueOnce(new Error('Quote unavailable'));
+    const flow = pendingDeposit({ quoteDeposit: quote });
+    const slippage = await screen.findByLabelText('Maximum slippage (bps)');
+    await flow.user.clear(slippage);
+    await flow.user.type(slippage, '75');
+    await flow.submit();
+    expect(await screen.findByText('Request sent')).toBeInTheDocument();
+    expect(screen.getByLabelText('Maximum BTC')).toHaveValue('0.05');
+    expect(screen.getByLabelText('Maximum USDC')).toHaveValue('3000');
+    await flow.user.click(screen.getByRole('button', { name: 'Get a quote' }));
+    expect(await screen.findByText('Quote unavailable')).toBeInTheDocument();
+
+    await flow.show([deposit({ status: 'SETTLED' })]);
+    expect(screen.getByLabelText('Maximum BTC')).toHaveValue('');
+    expect(screen.getByLabelText('Maximum USDC')).toHaveValue('');
+    expect(screen.getByLabelText('Maximum BTC')).not.toHaveAttribute('aria-invalid');
+    expect(screen.getByLabelText('Maximum slippage (bps)')).toHaveValue('75');
+    expect(screen.getByRole('combobox', { name: 'Pool' })).toHaveTextContent(POOL.name);
+    expect(screen.queryByText('Quote unavailable')).not.toBeInTheDocument();
+  });
+
+  it('preserves an edited draft and its new quote even when the amounts were changed back', async () => {
+    const flow = pendingDeposit();
+    await flow.submit();
+    expect(await screen.findByText('Request sent')).toBeInTheDocument();
+    const amount = screen.getByLabelText('Maximum BTC');
+    await flow.user.clear(amount);
+    await flow.user.type(amount, '0.05');
+    await flow.user.click(screen.getByRole('button', { name: 'Get a quote' }));
+    expect(await screen.findByRole('button', { name: 'Request deposit' })).toBeEnabled();
+
+    await flow.show([deposit({ status: 'SETTLED' })]);
+    expect(amount).toHaveValue('0.05');
+    expect(screen.getByLabelText('Maximum USDC')).toHaveValue('3000');
+    expect(screen.getByRole('button', { name: 'Request deposit' })).toBeEnabled();
+  });
+
+  it.each(['READY', 'UNRESOLVED', 'FAILED', 'CANCELLED'] as const)(
+    'keeps the draft for %s and ignores an unrelated settled deposit', async (status) => {
+      const flow = pendingDeposit();
+      await flow.submit();
+      expect(await screen.findByText('Request sent')).toBeInTheDocument();
+      await flow.show([
+        deposit({ status }),
+        deposit({ requestId: 'another-deposit', status: 'SETTLED' }),
+      ]);
+      expect(screen.getByLabelText('Maximum BTC')).toHaveValue('0.05');
+      expect(screen.getByLabelText('Maximum USDC')).toHaveValue('3000');
+    },
+  );
+
+  it('clears a recovered unknown submission and its error after confirmed settlement', async () => {
+    const flow = pendingDeposit({ submitDeposit: () => Promise.reject(new Error('Reply lost')) });
+    await flow.submit();
+    expect(await screen.findByText('Sent, outcome unknown')).toBeInTheDocument();
+    expect(screen.getByLabelText('Maximum BTC')).toHaveValue('0.05');
+    await flow.show([deposit({ status: 'SETTLED' })]);
+    expect(screen.getByLabelText('Maximum BTC')).toHaveValue('');
+    expect(screen.getByLabelText('Maximum USDC')).toHaveValue('');
+    expect(screen.queryByText('Reply lost')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Request deposit' })).not.toBeInTheDocument();
+  });
+
+  it('clears an unchanged draft when submission already returns its settlement', async () => {
+    const flow = pendingDeposit({ submitDeposit: () => Promise.resolve(deposit({ status: 'SETTLED' })) });
+    await flow.submit();
+    await waitFor(() => expect(screen.getByLabelText('Maximum BTC')).toHaveValue(''));
+    expect(screen.getByLabelText('Maximum USDC')).toHaveValue('');
+  });
+
+  it('tracks settlement even while an older history page is open', async () => {
+    let current = deposit();
+    const flow = pendingDeposit({
+      getDeposit: () => Promise.resolve(current),
+      deposits: (query) => Promise.resolve({
+        items: query?.cursor ? [deposit({ requestId: 'old-deposit', status: 'CANCELLED' })] : [current],
+        nextCursor: query?.cursor ? null : 'older',
+      }),
+    });
+    await flow.submit();
+    expect(await screen.findByText('Request sent')).toBeInTheDocument();
+    const history = await card('Your deposits');
+    await flow.user.click(within(history).getByRole('button', { name: 'Older' }));
+    expect(await within(history).findByText('Cancelled, funds returned')).toBeInTheDocument();
+
+    current = deposit({ status: 'SETTLED' });
+    await flow.show([]);
+    expect(screen.getByLabelText('Maximum BTC')).toHaveValue('');
+    expect(screen.getByLabelText('Maximum USDC')).toHaveValue('');
+    expect(within(history).getByRole('button', { name: 'Newer' })).toBeEnabled();
+  });
+
+  it('waits for a pending quote response before clearing a settled draft', async () => {
+    let finish!: (quote: typeof DEPOSIT_QUOTE) => void;
+    const quote = vi.fn()
+      .mockResolvedValueOnce(DEPOSIT_QUOTE)
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const flow = pendingDeposit({ quoteDeposit: quote });
+    await flow.submit();
+    expect(await screen.findByText('Request sent')).toBeInTheDocument();
+    await flow.user.click(screen.getByRole('button', { name: 'Get a quote' }));
+    await flow.show([deposit({ status: 'SETTLED' })]);
+    await act(async () => finish(DEPOSIT_QUOTE));
+    expect(screen.getByLabelText('Maximum BTC')).toHaveValue('');
+    expect(screen.getByLabelText('Maximum USDC')).toHaveValue('');
+    expect(screen.queryByRole('button', { name: 'Request deposit' })).not.toBeInTheDocument();
+  });
+});
+
 describe('positions and redemption', () => {
   const HELD: LpPositions = { items: [position()], asOfOffset: 4821 };
   const REDEEM = `Remove liquidity · ${POOL.name}`;

@@ -1,7 +1,7 @@
 import { Banner, CardContent, LoadingButton as Button } from '@openzeppelin/ui-components';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useDexClient } from '../../app/runtime';
-import { useAction, useLive, type AsyncResult } from '../../app/useAsync';
+import { useAction, useAsync, useLive, type AsyncResult } from '../../app/useAsync';
 import { useNow } from '../../app/useNow';
 import {
   MAX_SLIPPAGE_BPS,
@@ -22,6 +22,7 @@ import { lacksPoolAccess } from '../onboarding/progress';
 import { PoolStatus } from '../pools/PoolStatus';
 import { amountFormatHelp, amountProblem, balanceOf, instrumentLabel, slippageProblem } from '../swap/terms';
 import type { WalletSigner } from '../wallet/signing';
+import { liquidityFinished } from './terms';
 import { quoteExpiry, refusedBeforeDispatch, TicketNotices } from './TicketNotices';
 
 /** One deposit, from the venue's quote to a signed request. Every figure is the venue's. */
@@ -36,6 +37,7 @@ export function DepositTicket({
   unresolvedRequestId,
   onDispatched,
   onSubmitted,
+  onSettled,
 }: {
   /** Only the pools the trader's current access opens. */
   pools: readonly PoolSummary[];
@@ -49,6 +51,7 @@ export function DepositTicket({
   unresolvedRequestId: string | undefined;
   onDispatched: (requestId: string | undefined) => void;
   onSubmitted: (request: DepositRequest) => void;
+  onSettled: () => void;
 }) {
   const client = useDexClient();
   const live = useLive();
@@ -58,6 +61,7 @@ export function DepositTicket({
   const [touched, setTouched] = useState(false);
   const [quote, setQuote] = useState<DepositQuote>();
   const [submitted, setSubmitted] = useState<DepositRequest>();
+  const [sentRequestId, setSentRequestId] = useState<string>();
   const [stale, setStale] = useState(false);
 
   const held = balances.data?.balances ?? [];
@@ -107,11 +111,14 @@ export function DepositTicket({
       sender: terms.trader,
     });
     if (!live()) return;
+    setSentRequestId(prepared.requestId);
     try {
       return await client.lp.submitDeposit({ preparationId: prepared.preparationId, signature });
     } catch (cause) {
-      if (refusedBeforeDispatch(cause)) setQuote(undefined);
-      else onDispatched(prepared.requestId);
+      if (refusedBeforeDispatch(cause)) {
+        setQuote(undefined);
+        setSentRequestId(undefined);
+      } else onDispatched(prepared.requestId);
       throw cause;
     }
   });
@@ -119,6 +126,7 @@ export function DepositTicket({
   function retireQuote() {
     setQuote(undefined);
     setSubmitted(undefined);
+    setSentRequestId(undefined);
     setStale(false);
     requestQuote.clearError();
     requestDeposit.clearError();
@@ -131,6 +139,35 @@ export function DepositTicket({
   const quoteError = amountProblem(maxQuote, quoteBalance, quoteSymbol || 'this token');
   const slippageError = slippageProblem(slippageBps, MAX_SLIPPAGE_BPS);
   const busy = requestQuote.pending || requestDeposit.pending;
+  const sentRequest = useAsync(
+    (signal) => client.lp.getDeposit(sentRequestId!, { signal }),
+    [client, sentRequestId],
+    {
+      enabled: sentRequestId !== undefined && !requestDeposit.pending,
+      pollWhile: (request) => !liquidityFinished(request),
+      retryInitialError: true,
+    },
+  );
+  const settled = sentRequestId !== undefined && [submitted, sentRequest.data].some((request) =>
+    request?.requestId === sentRequestId && request.terms.poolId === poolId && request.status === 'SETTLED',
+  );
+  const clearQuoteError = requestQuote.clearError;
+  const clearDepositError = requestDeposit.clearError;
+
+  useEffect(() => {
+    // Let in-flight quote and submit responses finish before retiring this draft.
+    if (!settled || busy) return;
+    setMaxBase('');
+    setMaxQuote('');
+    setTouched(false);
+    setQuote(undefined);
+    setSubmitted(undefined);
+    setSentRequestId(undefined);
+    setStale(false);
+    clearQuoteError();
+    clearDepositError();
+    onSettled();
+  }, [settled, busy, clearQuoteError, clearDepositError, onSettled]);
 
   if (pool.loading && !pool.data) return <Loading label="Loading the pool" />;
 
