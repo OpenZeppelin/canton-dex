@@ -47,8 +47,25 @@ describe('account authentication', () => {
     app.get('/v1/admin/onboardings', (_request, reply) => reply.send({}));
     app.get('/v1/governance', (_request, reply) => reply.send({}));
     app.get('/v1/governance/pool-proposals', (_request, reply) => reply.send([]));
+    app.get('/v1/pool-access', (_request, reply) => reply.send([]));
+    app.post('/v1/pools/:poolId/access-requests', (_request, reply) => reply.send({}));
+    app.get('/v1/admin/pool-access-requests', (_request, reply) => reply.send([]));
+    app.post('/v1/admin/pool-access-requests/:id/decision', (_request, reply) => reply.send({}));
 
     const authorization = `Bearer ${token}`;
+    const accessRoutes = [
+      { method: 'GET', url: '/v1/pool-access' },
+      { method: 'POST', url: '/v1/pools/pool/access-requests' },
+    ] as const;
+    const reviewRoutes = [
+      { method: 'GET', url: '/v1/admin/pool-access-requests' },
+      { method: 'POST', url: '/v1/admin/pool-access-requests/request/decision' },
+    ] as const;
+    for (const route of [...accessRoutes, ...reviewRoutes]) expect((await app.inject(route)).statusCode).toBe(401);
+    for (const route of accessRoutes)
+      expect((await app.inject({ ...route, headers: { authorization } })).statusCode).toBe(200);
+    for (const route of reviewRoutes)
+      expect((await app.inject({ ...route, headers: { authorization } })).statusCode).toBe(403);
     expect((await app.inject({ method: 'GET', url: '/v1/me', headers: { authorization } })).statusCode).toBe(200);
     expect(seen?.account).toBe(account);
     expect(seen?.accessToken).toBe(token);
@@ -62,6 +79,10 @@ describe('account authentication', () => {
       403,
     );
     authenticatedAccount = { ...account, role: 'OPERATOR' };
+    for (const route of accessRoutes)
+      expect((await app.inject({ ...route, headers: { authorization } })).statusCode).toBe(403);
+    for (const route of reviewRoutes)
+      expect((await app.inject({ ...route, headers: { authorization } })).statusCode).toBe(200);
     expect(
       (await app.inject({ method: 'GET', url: '/v1/governance/pool-proposals', headers: { authorization } }))
         .statusCode,
@@ -70,6 +91,8 @@ describe('account authentication', () => {
       (await app.inject({ method: 'GET', url: '/v1/admin/onboardings', headers: { authorization } })).statusCode,
     ).toBe(200);
     currentOperator = false;
+    for (const route of reviewRoutes)
+      expect((await app.inject({ ...route, headers: { authorization } })).statusCode).toBe(403);
     expect(
       (await app.inject({ method: 'GET', url: '/v1/admin/onboardings', headers: { authorization } })).statusCode,
     ).toBe(403);

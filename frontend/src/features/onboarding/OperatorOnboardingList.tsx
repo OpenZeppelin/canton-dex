@@ -9,6 +9,7 @@ import { Card, CardHeader } from '../../ui/Card';
 import { AsyncSection, EmptyState } from '../../ui/States';
 import { PageHeader } from '../../ui/PageHeader';
 import { isWorking } from './progress';
+import { PoolAccessRequests } from './PoolAccessRequests';
 import {
   DEFAULT_ORDER,
   nextOrder,
@@ -151,6 +152,7 @@ export function OperatorOnboardingList({ onOpen }: { onOpen: (onboardingId: stri
           )}
         </AsyncSection>
       </Card>
+      <PoolAccessRequests />
     </div>
   );
 }

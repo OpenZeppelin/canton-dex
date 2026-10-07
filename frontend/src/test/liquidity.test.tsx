@@ -55,6 +55,7 @@ function liquidityClient(parts: Parts = {}): DexClient {
     ...parts,
     onboarding: { mine: () => Promise.resolve(onboarded()), ...parts.onboarding },
     pools: {
+      access: () => Promise.resolve([{poolId: POOL_ID, hasAccess: true, request: null}]),
       list: () => Promise.resolve([POOL_SUMMARY]),
       get: () => Promise.resolve(EMPTY_POOL),
       ...parts.pools,
@@ -496,6 +497,7 @@ describe('a first deposit', () => {
 
   it('asks for no deposit into a pool the trader’s current access does not open', async () => {
     desk({
+      pools: { access: () => Promise.resolve([{poolId: POOL_ID, hasAccess: false, request: null}]) },
       onboarding: {
         mine: () =>
           Promise.resolve(
@@ -676,6 +678,7 @@ describe('positions and redemption', () => {
           ),
       },
       pools: {
+        access: () => Promise.resolve([POOL_ID, paused.poolId].map((poolId) => ({poolId, hasAccess:true, request:null}))),
         list: () =>
           Promise.resolve([
             { poolId: paused.poolId, name: paused.poolName, paused: true, pausedAt: PAUSED_AT },
@@ -725,6 +728,7 @@ describe('positions and redemption', () => {
     const user = desk(
       {
         onboarding: { mine: () => Promise.resolve(withoutAccess()) },
+        pools: { access: () => Promise.resolve([{poolId: POOL_ID, hasAccess: false, request: null}]) },
         lp: { positions: () => Promise.resolve(HELD), quoteWithdrawal },
       },
       signingWallet({ signTransaction }),
@@ -774,6 +778,7 @@ describe('positions and redemption', () => {
     view.rerender(show(liquidityClient({
       lp,
       onboarding: { mine: () => Promise.resolve(withoutAccess()) },
+        pools: { access: () => Promise.resolve([{poolId: POOL_ID, hasAccess: false, request: null}]) },
     })));
     await waitFor(() => expect(screen.queryByRole('heading', { name: REDEEM })).not.toBeInTheDocument());
     await act(async () => finish(WITHDRAWAL_PREPARATION));
@@ -1105,6 +1110,7 @@ describe('recovering an expired request', () => {
     const user = desk(
       {
         onboarding: { mine: () => Promise.resolve(withoutAccess()) },
+        pools: { access: () => Promise.resolve([{poolId: POOL_ID, hasAccess: false, request: null}]) },
         lp: {
           deposits: () => Promise.resolve({ items: [EXPIRED], nextCursor: null }),
           withdrawals: () =>

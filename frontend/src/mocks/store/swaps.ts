@@ -1,6 +1,7 @@
 import type { Pool, QuoteInput, SwapPreparation, SwapQuote, SwapRequest } from '../../lib/api/types';
 import { BPS_SCALE, DomainError, MAX_SLIPPAGE_BPS } from '../../lib/api/types';
 import { findOnboardingForAccount } from './onboarding';
+import { poolAccess } from './pool-access';
 import {
   decimal,
   floorDecimal,
@@ -18,7 +19,11 @@ import {
 export function eligiblePools(state: DemoState, accountId: string): Pool[] {
   const onboarding = findOnboardingForAccount(state, accountId);
   if (!onboarding || onboarding.status !== 'COMPLETED') return [];
-  const approved = new Set(onboarding.review?.approvedPoolIds ?? []);
+  const approved = new Set(
+    poolAccess(state, accountId)
+      .filter((access) => access.hasAccess)
+      .map((access) => access.poolId),
+  );
   return state.pools.filter((pool) => approved.has(pool.poolId));
 }
 

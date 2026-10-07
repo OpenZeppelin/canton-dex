@@ -187,7 +187,7 @@ For a test price of 50 quote tokens per base token, enter `50`: a first deposit 
 
 Acceptance creates the pool and grants the operator settlement authority. If it shows **Acceptance needs attention**, expand it to read the error. To withdraw a pending proposal, expand it in **Pools** and click **Withdraw**.
 
-> **Note:** The active operator can grant access through **Operator succession → Approve access**, but later grants do not appear in the trader's pool selector yet. Traders cannot request access themselves.
+All pools appear on the trader's **Dashboard**. For a pool without access, click **Request access**. The operator reviews it under **Onboarding → Pool access requests** and clicks **Approve** or **Reject**. Once Canton confirms access, the pool becomes available in **Swap** and **Liquidity**.
 
 ### Swaps
 

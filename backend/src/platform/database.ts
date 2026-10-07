@@ -111,6 +111,21 @@ export interface VenueConfigurationTable {
   participant_id: string | null;
 }
 
+export interface PoolAccessRequestsTable {
+  id: string;
+  account_id: string;
+  pool_id: string;
+  trader: string;
+  status: 'PENDING' | 'APPROVING' | 'APPROVED' | 'REJECTED' | 'FAILED';
+  error: Nullable<string>;
+  operator: Nullable<string>;
+  attestation_command_id: string;
+  access_command_id: string;
+  begin_offset: Nullable<bigint>;
+  created_at: Generated<string>;
+  updated_at: Generated<string>;
+}
+
 export interface PoolProposalsTable {
   id: string;
   name: string;
@@ -304,6 +319,7 @@ export interface Database {
   pools: PoolsTable;
   onboardings: OnboardingsTable;
   onboarding_steps: OnboardingStepsTable;
+  pool_access_requests: PoolAccessRequestsTable;
   venue_configuration: VenueConfigurationTable;
   pool_proposals: PoolProposalsTable;
   pool_proposal_decisions: PoolProposalDecisionsTable;

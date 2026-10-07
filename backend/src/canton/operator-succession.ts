@@ -7,7 +7,17 @@ import type {
   OperatorDecision,
 } from '../governance/ports.js';
 import { Conflict } from '../platform/errors.js';
-import { access, attestation, poolConfig, venueDelegation, type PoolConfigContract } from './contracts.js';
+import {
+  access,
+  attestation,
+  sameAccess,
+  sameAttestation,
+  poolConfig,
+  venueDelegation,
+  type PoolConfigContract,
+  type Access,
+  type Attestation,
+} from './contracts.js';
 import { record, string } from './decode.js';
 import type { components } from './generated/ledger-api.js';
 import { LedgerRejected } from './http.js';
@@ -21,7 +31,6 @@ import {
   type Ledger,
   type Transaction,
 } from './ledger.js';
-import { CantonOnboardingLedger } from './onboarding-ledger.js';
 import {
   isExactly,
   DEX_PACKAGE_ID,
@@ -46,6 +55,12 @@ interface Configuration {
 interface SuccessionPool extends Configuration {
   readonly grant: CreatedEvent | undefined;
   readonly proposals: NonNullable<GovernancePool['proposal']>[];
+}
+
+export interface AccessSubmission {
+  readonly attestationCommandId: string;
+  readonly accessCommandId: string;
+  submit(commandId: string, commands: readonly Command[]): Promise<Transaction>;
 }
 
 const DECISION_CHOICES = {
@@ -355,11 +370,31 @@ export class CantonOperatorSuccession implements GovernanceLedger {
   }
 
   /** Explicit approval by the successor; an earlier operator's KYC is never inherited. */
-  async approveAccess(poolId: string, trader: string): Promise<string> {
+  async approveAccess(poolId: string, trader: string, submission?: AccessSubmission): Promise<string> {
     const operator = await this.ledger.primaryParty();
     const { value } = await this.configuration(poolId);
     if (value.venueOperator !== operator) throw new Conflict('Only the current operator may approve access');
-    const onboarding = new CantonOnboardingLedger(this.ledger);
+    const issue = async (commandId: string, template: DamlName, argument: Access | Attestation): Promise<string> => {
+      const commands = [create(template, argument)];
+      const tx = submission
+        ? await submission.submit(commandId, commands)
+        : await this.ledger.submit(commandId, operator, [], commands);
+      const events = createdEvents(tx).filter((event) => isExactly(event.templateId, template));
+      const [event] = events;
+      if (
+        events.length !== 1 ||
+        !event ||
+        event.signatories.length !== 1 ||
+        event.signatories[0] !== operator ||
+        !event.observers.includes(trader) ||
+        !('pools' in argument
+          ? sameAttestation(argument, attestation(event.createArgument))
+          : sameAccess(argument, access(event.createArgument)))
+      ) {
+        throw new Error('Unexpected access approval transaction');
+      }
+      return event.contractId;
+    };
     const attestations = await this.ledger.activeContracts(operator, KycAttestation);
     const existing = attestations.find((event) => {
       const value = attestation(event.createArgument);
@@ -370,7 +405,13 @@ export class CantonOperatorSuccession implements GovernanceLedger {
         value.pools.includes(poolId)
       );
     });
-    const attestationId = existing?.contractId ?? (await onboarding.attest(randomUUID(), trader, [poolId])).contractId;
+    const attestationId =
+      existing?.contractId ??
+      (await issue(submission?.attestationCommandId ?? randomUUID(), KycAttestation, {
+        venueOperator: operator,
+        trader,
+        pools: [poolId],
+      }));
     const accesses = await this.ledger.activeContracts(operator, PoolAccess);
     const grant = accesses.find((event) => {
       const value = access(event.createArgument);
@@ -382,6 +423,14 @@ export class CantonOperatorSuccession implements GovernanceLedger {
         value.attestationCid === attestationId
       );
     });
-    return grant?.contractId ?? (await onboarding.grantAccess(randomUUID(), trader, poolId, attestationId)).contractId;
+    return (
+      grant?.contractId ??
+      (await issue(submission?.accessCommandId ?? randomUUID(), PoolAccess, {
+        venueOperator: operator,
+        trader,
+        poolCid: poolId,
+        attestationCid: attestationId,
+      }))
+    );
   }
 }

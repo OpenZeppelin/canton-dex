@@ -24,6 +24,28 @@ export interface PoolSummary extends PoolPause {
   name: string;
 }
 
+export type PoolAccessRequestStatus =
+  "PENDING" | "APPROVING" | "APPROVED" | "REJECTED" | "FAILED";
+
+export interface PoolAccessRequest {
+  /** Why an approval could not complete; another request needs a new operator decision. */
+  error?: string;
+  id: string;
+  poolId: string;
+  trader: string;
+  displayName: string;
+  status: PoolAccessRequestStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Current ledger access and the caller's latest request for each pool. */
+export interface PoolAccessStatus {
+  poolId: string;
+  hasAccess: boolean;
+  request: PoolAccessRequest | null;
+}
+
 /** A Canton instrument: the admin that issues it, and that admin's own id for it. */
 export interface InstrumentId {
   admin: string;
@@ -76,8 +98,7 @@ export interface CreatePoolProposal {
 
 /** The pool authority sets the first deposit's quote per base on acceptance. */
 export type PoolProposalDecision =
-  | { action: 'accept'; initialRatio: string }
-  | { action: 'reject' };
+  { action: "accept"; initialRatio: string } | { action: "reject" };
 
 /**
  * Where a proposal stands.
@@ -88,13 +109,13 @@ export type PoolProposalDecision =
  * refused withdrawal, without losing anything it already holds.
  */
 export type PoolProposalStatus =
-  | 'SUBMITTING'
-  | 'PENDING'
-  | 'CREATED'
-  | 'REJECTED'
-  | 'WITHDRAWN'
-  | 'UNRESOLVED'
-  | 'FAILED';
+  | "SUBMITTING"
+  | "PENDING"
+  | "CREATED"
+  | "REJECTED"
+  | "WITHDRAWN"
+  | "UNRESOLVED"
+  | "FAILED";
 
 export interface PoolProposal {
   proposalId: string;

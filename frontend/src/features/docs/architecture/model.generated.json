@@ -497,13 +497,13 @@
         "Recovery",
         "Cancellation"
       ],
-      "source": "backend/src/main.ts:238",
+      "source": "backend/src/main.ts:250",
       "worker": true,
       "purpose": "Each pass keeps its initial operator context; recovery and cancellation also run while paused.",
       "documentation": {
         "format": "TSDoc",
         "path": "backend/src/main.ts",
-        "line": 238
+        "line": 250
       }
     },
     "backend.tokens": {

@@ -121,7 +121,7 @@ describe('what the adapter forwards', () => {
         prepareParty: record('prepareParty'),
         confirmParty: record('confirmParty'),
       },
-      pools: { list: record('pools.list') },
+      pools: { list: record('pools.list'), access: record('pools.access'), requestAccess: record('pools.requestAccess') },
       admin: {
         listOnboardings: record('listOnboardings'),
         reviewOnboarding: record('reviewOnboarding'),
@@ -132,6 +132,8 @@ describe('what the adapter forwards', () => {
         propose: record('propose'),
         decide: record('decide'),
         approveAccess: record('approveAccess'),
+        listAccessRequests: record('listAccessRequests'),
+        decideAccessRequest: record('decideAccessRequest'),
       },
     } as unknown as ApiClient;
     const signal = new AbortController().signal;
@@ -143,6 +145,8 @@ describe('what the adapter forwards', () => {
     await client.onboarding.prepareParty(ID, { publicKey: 'key' }, { signal });
     await client.onboarding.confirmParty(ID, { preparationId: 'p', signature: 's' }, { signal });
     await client.pools.list({ signal });
+    await client.pools.access({ signal });
+    await client.pools.requestAccess(ID, { signal });
     await client.admin.listOnboardings({ signal });
     await client.admin.reviewOnboarding(
       ID,
@@ -154,6 +158,8 @@ describe('what the adapter forwards', () => {
     await client.governance.propose('operator-b::1220b', { signal });
     await client.governance.decide('withdraw', { signal });
     await client.governance.approveAccess(ID, 'alice::1220a', { signal });
+    await client.governance.listAccessRequests({ signal });
+    await client.governance.decideAccessRequest(ID, 'approve', { signal });
 
     expect(calls).toEqual([
       ['me', { signal }],
@@ -162,6 +168,8 @@ describe('what the adapter forwards', () => {
       ['prepareParty', ID, { publicKey: 'key' }, { signal }],
       ['confirmParty', ID, { preparationId: 'p', signature: 's' }, { signal }],
       ['pools.list', { signal }],
+      ['pools.access', { signal }],
+      ['pools.requestAccess', ID, { signal }],
       ['listOnboardings', { signal }],
       [
         'reviewOnboarding',
@@ -174,6 +182,8 @@ describe('what the adapter forwards', () => {
       ['propose', 'operator-b::1220b', { signal }],
       ['decide', 'withdraw', { signal }],
       ['approveAccess', ID, 'alice::1220a', { signal }],
+      ['listAccessRequests', { signal }],
+      ['decideAccessRequest', ID, 'approve', { signal }],
     ]);
   });
 

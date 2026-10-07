@@ -1,0 +1,257 @@
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { App } from '../App';
+import { DemoRuntime, DexProvider } from '../app/runtime';
+import { SwapDesk } from '../features/swap/SwapDesk';
+import { LiquidityDesk } from '../features/liquidity/LiquidityDesk';
+import { PoolAccessRequests } from '../features/onboarding/PoolAccessRequests';
+import { TraderDashboard } from '../features/dashboard/TraderDashboard';
+import { createFixtureBackend } from '../mocks/client';
+import { ACCOUNT_ALICE, ACCOUNT_OPERATOR } from '../mocks/data';
+import { createDemoState } from '../mocks/store';
+import { keycloakSession, testClient } from './clients';
+import { goTo } from './flows';
+import { pick } from './listbox';
+import { testWallet } from './wallets';
+import { BALANCES, DEPOSIT_PREPARATION, DEPOSIT_QUOTE, FINGERPRINT, onboarded, POOL, POOL_ID, POOL_SUMMARY, PREPARATION, QUOTE, TRADER, WITHDRAWAL_PREPARATION, WITHDRAWAL_QUOTE, position, withoutAccess } from './venue-fixtures';
+
+async function readyDemo() {
+  const backend = createFixtureBackend({ state: createDemoState(), latencyMs: 0 });
+  const alice = backend.clientFor(ACCOUNT_ALICE)!;
+  const operator = backend.clientFor(ACCOUNT_OPERATOR)!.client;
+  const onboarding = await alice.client.onboarding.submitApplication({
+    legalName: 'Example trader', countryCode: 'AR', documentReferences: ['doc://demo/identity'],
+  });
+  await operator.admin.reviewOnboarding(onboarding.id, {
+    decision: 'APPROVED', partyHint: 'dex_alice', approvedPoolIds: ['pool-usdc-eurc'],
+  });
+  await alice.demo.onboarding.registerParty(onboarding.id);
+  await alice.client.onboarding.mine();
+  await alice.client.onboarding.mine();
+  const history = await alice.client.onboarding.mine();
+  render(<DemoRuntime backend={backend}><App /></DemoRuntime>);
+  const user = userEvent.setup();
+  const actAs = (name: string) => pick(user, 'Demo identity', new RegExp(`^${name}`));
+  return { user, actAs, alice, history };
+}
+
+function accessRow() {
+  return within(screen.getByRole('table', { name: 'Pool access requests' })).getByText('CC / USDC').closest('tr')!;
+}
+
+describe('pool access requests', () => {
+  it('opens another pool after manual operator approval without rewriting onboarding history', async () => {
+    const { user, actAs, alice, history } = await readyDemo();
+    await user.click(await screen.findByRole('button', { name: 'Request access to CC / USDC' }));
+    expect(await screen.findByText('Waiting for operator approval.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Request access to CC / USDC' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Trade CC / USDC' })).not.toBeInTheDocument();
+
+    await actAs('Venue Operations');
+    await screen.findByRole('table', { name: 'Pool access requests' });
+    await user.click(within(accessRow()).getByRole('button', { name: 'Approve' }));
+    expect(await within(accessRow()).findByText('Approved')).toBeInTheDocument();
+
+    await actAs('Alice Carter');
+    await user.click(await screen.findByRole('button', { name: 'Trade CC / USDC' }));
+    expect(await screen.findByLabelText('Pool')).toHaveTextContent('CC / USDC');
+    expect(await alice.client.onboarding.mine()).toEqual(history);
+  });
+
+  it('shows rejection and lets the trader submit a new request', async () => {
+    const { user, actAs } = await readyDemo();
+    await user.click(await screen.findByRole('button', { name: 'Request access to CC / USDC' }));
+    await screen.findByText('Waiting for operator approval.');
+    await actAs('Venue Operations');
+    await screen.findByRole('table', { name: 'Pool access requests' });
+    await user.click(within(accessRow()).getByRole('button', { name: 'Reject' }));
+    await within(accessRow()).findByText('Rejected');
+    await actAs('Alice Carter');
+    expect(await screen.findByText('Request rejected')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Request access to CC / USDC' }));
+    expect(await screen.findByText('Waiting for operator approval.')).toBeInTheDocument();
+    expect(screen.queryByText('Request rejected')).not.toBeInTheDocument();
+    await goTo(user, 'Swap');
+    expect(await screen.findByLabelText('Pool')).toHaveTextContent('USDC / EURC');
+  });
+
+  it('keeps the catalogue readable but prevents acting on stale permissions after a failed refresh', async () => {
+    const access = vi.fn().mockResolvedValue([{ poolId: POOL_ID, hasAccess: true, request: null }]);
+    const onGo = vi.fn();
+    const client = testClient({
+      onboarding: { mine: () => Promise.resolve(onboarded()) },
+      pools: { list: () => Promise.resolve([POOL_SUMMARY]), access },
+      tokens: { balances: () => Promise.resolve(BALANCES) },
+    });
+    render(<DexProvider client={client} session={keycloakSession(TRADER)}><TraderDashboard onGo={onGo} /></DexProvider>);
+    const trade = await screen.findByRole('button', { name: 'Trade BTC / USDC' });
+    await waitFor(() => expect(trade).toBeEnabled());
+    access.mockRejectedValue(new Error('Access service unavailable'));
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    expect(await screen.findByText('Access service unavailable')).toBeInTheDocument();
+    expect(screen.getByText('BTC / USDC')).toBeInTheDocument();
+    expect(trade).toBeDisabled();
+    expect(trade).toHaveAccessibleDescription('Active Pool access could not be checked.');
+    expect(onGo).not.toHaveBeenCalled();
+
+    access.mockResolvedValue([{ poolId: POOL_ID, hasAccess: false, request: null }]);
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('button', { name: 'Request access to BTC / USDC' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Trade BTC / USDC' })).not.toBeInTheDocument();
+  });
+});
+
+describe('current access in trader desks', () => {
+  it.each([
+    { Screen: SwapDesk, amount: 'Amount in (BTC)' },
+    { Screen: LiquidityDesk, amount: 'Maximum BTC' },
+  ])('opens $amount from a later grant without changing onboarding', async ({ Screen, amount }) => {
+    let granted = false;
+    const mine = vi.fn().mockResolvedValue(withoutAccess());
+    const client = testClient({
+      onboarding: { mine },
+      pools: {
+        list: () => Promise.resolve([POOL_SUMMARY]),
+        get: () => Promise.resolve(POOL),
+        access: () => Promise.resolve([{poolId: POOL_ID, hasAccess: granted, request: null}]),
+      },
+      tokens: { balances: () => Promise.resolve(BALANCES) },
+      swaps: { activity: () => Promise.resolve({items: [], nextCursor: null}) },
+      lp: {
+        positions: () => Promise.resolve({items: [], asOfOffset: 1}),
+        deposits: () => Promise.resolve({items: [], nextCursor: null}),
+        withdrawals: () => Promise.resolve({items: [], nextCursor: null}),
+      },
+    });
+    render(<DexProvider client={client} session={keycloakSession(TRADER)}><Screen onGoToOnboarding={() => {}} /></DexProvider>);
+    await screen.findByText('No pools are open to you');
+    const historical = await client.onboarding.mine();
+    granted = true;
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    expect(await screen.findByLabelText(amount)).toBeInTheDocument();
+    expect(screen.getByLabelText('Pool')).toHaveTextContent('BTC / USDC');
+    expect(await client.onboarding.mine()).toEqual(historical);
+  });
+});
+
+describe('pool access failures', () => {
+  it('reports a failed request without claiming operator review has started', async () => {
+    const requestAccess = vi.fn().mockRejectedValue(new Error('Request could not be saved'));
+    const client = testClient({
+      onboarding: { mine: () => Promise.resolve(onboarded()) },
+      pools: {
+        list: () => Promise.resolve([POOL_SUMMARY]),
+        access: () => Promise.resolve([{poolId: POOL_ID, hasAccess: false, request: null}]),
+        requestAccess,
+      },
+      tokens: { balances: () => Promise.resolve(BALANCES) },
+    });
+    render(<DexProvider client={client} session={keycloakSession(TRADER)}><TraderDashboard onGo={() => {}} /></DexProvider>);
+    const user = userEvent.setup();
+    const request = await screen.findByRole('button', { name: 'Request access to BTC / USDC' });
+    await waitFor(() => expect(request).toBeEnabled());
+    await user.click(request);
+    expect(await screen.findByText('Request could not be saved')).toBeInTheDocument();
+    expect(screen.queryByText('Waiting for operator approval.')).not.toBeInTheDocument();
+    expect(request).toBeEnabled();
+  });
+
+  it('keeps a failed operator approval pending and offers another attempt', async () => {
+    const decideAccessRequest = vi.fn().mockRejectedValue(new Error('Ledger unavailable'));
+    const client = testClient({
+      pools: { list: () => Promise.resolve([POOL_SUMMARY]) },
+      governance: {
+        listAccessRequests: () => Promise.resolve([{
+          id: 'access-1', poolId: POOL_ID, trader: TRADER.partyId!, displayName: TRADER.displayName,
+          status: 'PENDING', createdAt: '2026-10-07T12:00:00Z', updatedAt: '2026-10-07T12:00:00Z',
+        }]),
+        decideAccessRequest,
+      },
+    });
+    render(<DexProvider client={client} session={keycloakSession({...TRADER, role:'OPERATOR'})}><PoolAccessRequests /></DexProvider>);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name:'Approve' }));
+    expect(await screen.findByText('Ledger unavailable')).toBeInTheDocument();
+    expect(screen.getByText('Pending')).toBeInTheDocument();
+    expect(screen.queryByText('Approved')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', {name:'Approve'})).toBeEnabled();
+  });
+});
+
+describe.each([
+  { Screen: SwapDesk, name: 'swap', amount: 'Amount in (BTC)', submit: 'Request swap' },
+  { Screen: LiquidityDesk, name: 'deposit', amount: 'Maximum BTC', submit: 'Request deposit' },
+  { Screen: LiquidityDesk, name: 'withdrawal', amount: 'LP to redeem', submit: 'Request withdrawal' },
+])('a temporary access-read failure during a $name', ({Screen, name, amount, submit}) => {
+  function fixture(phase?: 'prepare' | 'sign') {
+    const access = vi.fn().mockResolvedValue([{poolId: POOL_ID, hasAccess: true, request: null}]);
+    let finish: () => void = () => {};
+    const blocked = <T,>(value:T) => phase === 'prepare' ? new Promise<T>((resolve) => { finish = () => resolve(value); }) : Promise.resolve(value);
+    const preparedSwap = vi.fn(() => blocked(PREPARATION));
+    const preparedDeposit = vi.fn(() => blocked(DEPOSIT_PREPARATION));
+    const preparedWithdrawal = vi.fn(() => blocked(WITHDRAWAL_PREPARATION));
+    const signature = {signature: 'signature', fingerprint: FINGERPRINT};
+    const signTransaction = vi.fn(() => phase === 'sign' ? new Promise<typeof signature>((resolve) => { finish = () => resolve(signature); }) : Promise.resolve(signature));
+    const submitSwap = vi.fn();
+    const submitDeposit = vi.fn();
+    const submitWithdrawal = vi.fn();
+    const client = testClient({
+      onboarding: {mine: () => Promise.resolve(onboarded())},
+      pools: {access, list: () => Promise.resolve([POOL_SUMMARY]), get: () => Promise.resolve(POOL)},
+      tokens: {balances: () => Promise.resolve(BALANCES)},
+      swaps: {activity: () => Promise.resolve({items:[], nextCursor:null}), quote: () => Promise.resolve(QUOTE), prepare: preparedSwap, submit: submitSwap},
+      lp: {
+        positions: () => Promise.resolve({items:name === 'withdrawal' ? [position()] : [], asOfOffset:1}),
+        deposits: () => Promise.resolve({items:[], nextCursor:null}),
+        withdrawals: () => Promise.resolve({items:[], nextCursor:null}),
+        quoteDeposit: () => Promise.resolve(DEPOSIT_QUOTE), prepareDeposit: preparedDeposit, submitDeposit,
+        quoteWithdrawal: () => Promise.resolve(WITHDRAWAL_QUOTE), prepareWithdrawal: preparedWithdrawal, submitWithdrawal,
+      },
+    });
+    const wallet = testWallet({connect: () => Promise.resolve(), signTransaction});
+    render(<DexProvider client={client} session={keycloakSession(TRADER)} wallet={wallet}><Screen onGoToOnboarding={() => {}} /></DexProvider>);
+    return {access, finish: () => finish(), prepare: name === 'swap' ? preparedSwap : name === 'deposit' ? preparedDeposit : preparedWithdrawal, signTransaction, submitSwap, submitDeposit, submitWithdrawal};
+  }
+
+  const controls = () => name === 'withdrawal'
+    ? within(screen.getByRole('heading', {name:'Remove liquidity · BTC / USDC'}).closest<HTMLElement>('[data-slot="card"]')!)
+    : screen;
+
+  it('keeps the draft through failure and recovery while preventing new quotes', async () => {
+    const {access} = fixture();
+    const user = userEvent.setup();
+    if(name === 'withdrawal') await user.click(await screen.findByRole('button', {name:'Withdraw'}));
+    await user.type(await screen.findByLabelText(amount), '0.03');
+    access.mockRejectedValue(new Error('Access service unavailable'));
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    await screen.findByText('Access service unavailable');
+    expect(screen.getByLabelText(amount)).toHaveValue('0.03');
+    expect(controls().getByRole('button', {name:'Get a quote'})).toBeDisabled();
+    access.mockResolvedValue([{poolId: POOL_ID, hasAccess: true, request: null}]);
+    await user.click(screen.getByRole('button', {name:'Try again'}));
+    await waitFor(() => expect(controls().getByRole('button', {name:'Get a quote'})).toBeEnabled());
+    expect(screen.getByLabelText(amount)).toHaveValue('0.03');
+  });
+
+  it.each(['prepare', 'sign'] as const)('stops a pending %s continuation when access cannot be checked', async (phase) => {
+    const state = fixture(phase);
+    const user = userEvent.setup();
+    if(name === 'withdrawal') await user.click(await screen.findByRole('button', {name:'Withdraw'}));
+    await user.type(await screen.findByLabelText(amount), '0.05');
+    if(name === 'deposit') await user.type(screen.getByLabelText('Maximum USDC'), '3000');
+    await user.click(controls().getByRole('button', {name:'Get a quote'}));
+    await user.click(await screen.findByRole('button', {name:submit}));
+    await waitFor(() => expect(phase === 'prepare' ? state.prepare : state.signTransaction).toHaveBeenCalledOnce());
+    state.access.mockRejectedValue(new Error('Access service unavailable'));
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    await screen.findByText('Access service unavailable');
+    await act(async () => state.finish());
+    expect(screen.getByLabelText(amount)).toHaveValue('0.05');
+    expect(screen.getByRole('button', {name:submit})).toBeDisabled();
+    if(phase === 'prepare') expect(state.signTransaction).not.toHaveBeenCalled();
+    expect(state.submitSwap).not.toHaveBeenCalled();
+    expect(state.submitDeposit).not.toHaveBeenCalled();
+    expect(state.submitWithdrawal).not.toHaveBeenCalled();
+  });
+});

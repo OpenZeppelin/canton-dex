@@ -82,11 +82,12 @@ const USDC_EURC: PoolSummary = { poolId: 'pool-usdc-eurc', name: 'USDC / EURC', 
 function renderDashboard(
   mine: () => Promise<Onboarding | null>,
   list: () => Promise<PoolSummary[]> = () => Promise.resolve([USDC_EURC]),
+  access = false,
 ) {
   const client = testClient({
     me: () => Promise.resolve(DAVID),
     onboarding: { mine },
-    pools: { list },
+    pools: { list, access: () => Promise.resolve([{poolId: USDC_EURC.poolId, hasAccess: access, request: null}]) },
   });
   const session = keycloakSession(DAVID);
   render(
@@ -174,7 +175,7 @@ describe('the attestation receipt', () => {
     // baseline before the venue confirms, and each refreshes on its interval.
     answer = onboardingWith([CONFIRMED_ATTESTATION], 'COMPLETED');
     expect(
-      await screen.findByText('You can trade', {}, { timeout: 15_000 }),
+      await screen.findByText('Onboarding complete', {}, { timeout: 15_000 }),
     ).toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: 'Notifications, 2 unread' }, { timeout: 15_000 }));
     const center = screen.getByRole('dialog', { name: 'Notifications' });
@@ -201,9 +202,9 @@ describe('what the dashboard treats as tradable', () => {
       ),
     );
 
-    const pools = (await screen.findByText('Pools open to you')).closest<HTMLElement>('[data-slot="card"]')!;
-    expect(within(pools).getByText('No pools yet')).toBeInTheDocument();
-    expect(within(pools).queryByText('USDC / EURC')).not.toBeInTheDocument();
+    const pools = (await screen.findByText('Pools')).closest<HTMLElement>('[data-slot="card"]')!;
+    expect(within(pools).getByText('USDC / EURC')).toBeInTheDocument();
+    expect(within(pools).getByRole('button', { name: 'Request access to USDC / EURC' })).toBeDisabled();
   });
 
   it('opens a pool the moment its access contract confirms, and follows the venue pausing it', async () => {
@@ -221,9 +222,10 @@ describe('what the dashboard treats as tradable', () => {
           ),
         ),
       () => Promise.resolve(catalogue),
+      true,
     );
 
-    const pools = (await screen.findByText('Pools open to you')).closest<HTMLElement>('[data-slot="card"]')!;
+    const pools = (await screen.findByText('Pools')).closest<HTMLElement>('[data-slot="card"]')!;
     expect(within(pools).getByText('USDC / EURC')).toBeInTheDocument();
     const trade = within(pools).getByRole('button', { name: 'Trade USDC / EURC' });
     expect(trade).toHaveAccessibleDescription('Active');
@@ -231,7 +233,7 @@ describe('what the dashboard treats as tradable', () => {
     // The catalogue is read again while the dashboard is on screen.
     catalogue = [{ ...USDC_EURC, paused: true, pausedAt }];
     await waitFor(() => expect(within(pools).getByText('Paused')).toBeInTheDocument(), { timeout: 5_000 });
-    expect(within(trade).getByText(formatZonedDateTime(pausedAt))).toHaveAttribute('datetime', pausedAt);
+    expect(within(pools).getByText(formatZonedDateTime(pausedAt))).toHaveAttribute('datetime', pausedAt);
     expect(trade).toHaveAccessibleDescription(`Paused since ${formatZonedDateTime(pausedAt)}`);
   });
 });

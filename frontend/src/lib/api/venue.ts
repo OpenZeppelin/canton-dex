@@ -76,6 +76,8 @@ export function venueClient(api: DexClient): DexClient {
         translate(api.onboarding.confirmParty(onboardingId, input, options)),
     },
     pools: {
+      access: (options) => translate(api.pools.access(options)),
+      requestAccess: (poolId, options) => translate(api.pools.requestAccess(poolId, options)),
       list: (options) => translate(api.pools.list(options)),
       get: (poolId, options) => translate(api.pools.get(poolId, options)),
     },
@@ -158,6 +160,9 @@ export function venueClient(api: DexClient): DexClient {
       },
     },
     governance: {
+      listAccessRequests: (options) => translate(api.governance.listAccessRequests(options)),
+      decideAccessRequest: (requestId, decision, options) =>
+        translate(api.governance.decideAccessRequest(requestId, decision, options)),
       listPoolProposals: (options) => translate(api.governance.listPoolProposals(options)),
       decidePoolProposal: (proposalId, decision, options) =>
         translate(api.governance.decidePoolProposal(proposalId, decision, options)),

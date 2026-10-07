@@ -72,6 +72,8 @@ export type {
   PartySubmissionInput,
   InstrumentId,
   PoolAccount,
+  PoolAccessRequest,
+  PoolAccessStatus,
   PoolCreationOptions,
   PoolDetail,
   PoolHealth,

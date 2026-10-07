@@ -16,7 +16,7 @@ import type { SwapActivity as SwapActivityPage } from '../../lib/api/types';
 import { Card } from '../../ui/Card';
 import { EmptyState, ErrorState, Loading, RefreshFailure } from '../../ui/States';
 import { PageHeader } from '../../ui/PageHeader';
-import { confirmedPoolIds } from '../onboarding/progress';
+import { accessiblePoolIds, grantedPoolIds, usePoolAccess } from '../pools/usePoolAccess';
 import { usePoolCatalogue } from '../pools/PoolStatus';
 import { Balances } from '../tokens/Balances';
 import { useWalletSigner } from '../wallet/signing';
@@ -91,6 +91,7 @@ export function SwapDesk({
 
   const onboarding = useAsync((signal) => client.onboarding.mine({ signal }), [client]);
   const catalogue = usePoolCatalogue();
+  const access = usePoolAccess();
   const balances = useAsync((signal) => client.tokens.balances({ signal }), [client]);
   const cursor = trail.at(-1);
   const activity = useAsync(
@@ -111,8 +112,8 @@ export function SwapDesk({
 
   const party = onboarding.data?.party ?? null;
   const signer = useWalletSigner(wallet, party);
-  const openPoolIds = confirmedPoolIds(onboarding.data);
-  const open = eligiblePools(catalogue.data ?? [], openPoolIds);
+  const openPoolIds = accessiblePoolIds(access);
+  const open = eligiblePools(catalogue.data ?? [], grantedPoolIds(access.data));
   // A catalogue that no longer holds the chosen pool must not leave the
   // selection pointing at nothing.
   const selected = open.find((pool) => pool.poolId === poolId) ?? open[0];
@@ -124,7 +125,7 @@ export function SwapDesk({
   );
   const history = useRequestLocation(
     restoreRequests,
-    [onboarding, catalogue, balances, activity, ...(selected ? [pool] : [])],
+    [onboarding, catalogue, access, balances, activity, ...(selected ? [pool] : [])],
     onRequestsChange,
   );
 
@@ -147,12 +148,17 @@ export function SwapDesk({
         <RefreshFailure error={catalogue.error} onRetry={catalogue.reload} />
       ) : null}
 
+      {access.error && access.data !== undefined ? (
+        <RefreshFailure error={access.error} onRetry={access.reload} />
+      ) : null}
+
       {/* The ticket leads; the balances it spends from sit beside it on a wide screen. */}
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
         {selected ? (
           <SwapTicket
             key={selected.poolId}
             pools={open}
+            accessUnavailable={access.error !== undefined}
             pool={pool}
             pause={selected}
             poolId={selected.poolId}
@@ -178,14 +184,21 @@ export function SwapDesk({
           />
         ) : (
           <Card>
-            <EmptyState
-              title="No pools are open to you"
-              action={
-                <Button variant="secondary" size="sm" onClick={onGoToOnboarding}>
-                  Go to onboarding
-                </Button>
-              }
-            />
+            {access.error ? (
+              <ErrorState error={access.error} onRetry={access.reload} />
+            ) : access.data === undefined ? (
+              <Loading label="Loading pool access" />
+            ) : (
+              <EmptyState
+                title="No pools are open to you"
+                description={onboarding.data?.status === 'COMPLETED' ? 'Request pool access from your Dashboard.' : undefined}
+                action={onboarding.data?.status !== 'COMPLETED' && (
+                  <Button variant="secondary" size="sm" onClick={onGoToOnboarding}>
+                    Go to onboarding
+                  </Button>
+                )}
+              />
+            )}
           </Card>
         )}
         <Balances balances={balances} />

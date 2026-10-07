@@ -7,6 +7,7 @@ import {
 } from './succession.js';
 import type { GovernanceApi } from './types.js';
 import { decidePoolProposal, listPoolProposals } from './pool-proposals.js';
+import { decideAccessRequest, listAccessRequests } from './access-requests.js';
 
 export function createGovernanceApi(send: Send): GovernanceApi {
   return {
@@ -16,6 +17,8 @@ export function createGovernanceApi(send: Send): GovernanceApi {
     propose: (successor, options) => proposeOperator(send, successor, options),
     decide: (action, options) => decideOperatorChange(send, action, options),
     approveAccess: (poolId, trader, options) => approveAccess(send, poolId, trader, options),
+    listAccessRequests: (options) => listAccessRequests(send, options),
+    decideAccessRequest: (id, action, options) => decideAccessRequest(send, id, action, options),
   };
 }
 

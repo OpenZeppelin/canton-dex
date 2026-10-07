@@ -23,6 +23,7 @@ import {
   DEX_PACKAGE_ID,
   HoldingInterface,
   KycAttestation,
+  isExactly,
   packageOf,
   Pool,
   PoolAccess,
@@ -36,6 +37,30 @@ import { approvedOperations, mergeDisclosures, type CantonTokenRegistry } from '
 const POOL_UNAVAILABLE = 'POOL_UNAVAILABLE';
 /** The Daml limit on the holdings one allocation may spend. */
 const MAX_INPUT_HOLDINGS = 16;
+
+/** An active access contract linked to the same trader's active KYC from this operator. */
+export function currentPoolAccess(
+  grants: readonly CreatedEvent[],
+  attestations: readonly CreatedEvent[],
+  trader: string,
+  operator: string,
+  poolId: string,
+): CreatedEvent | undefined {
+  return grants.find((event) => {
+    if (!isExactly(event.templateId, PoolAccess)) return false;
+    const grant = access(event.createArgument);
+    return (
+      grant.trader === trader &&
+      grant.poolCid === poolId &&
+      grant.venueOperator === operator &&
+      attestations.some((event) => {
+        if (!isExactly(event.templateId, KycAttestation) || event.contractId !== grant.attestationCid) return false;
+        const kyc = attestation(event.createArgument);
+        return kyc.trader === trader && kyc.venueOperator === operator && kyc.pools.includes(poolId);
+      })
+    );
+  });
+}
 
 function validateComponents(value: PoolContract, config: PoolConfigContract, state: PoolStateContract): void {
   if (config.poolCid !== state.poolCid || value.dvv !== config.dvv || value.dvv !== state.dvv) {
@@ -318,19 +343,9 @@ export class CantonPools {
   /** The trader's active access and KYC, issued by the pool's current operator. */
   async access(trader: string, configEvent: CreatedEvent, offset: bigint): Promise<CreatedEvent> {
     const { venueOperator: operator, poolCid } = poolConfig(configEvent.createArgument);
-    const candidates = (await this.contracts(operator, PoolAccess, offset)).filter((event) => {
-      const grant = access(event.createArgument);
-      return grant.trader === trader && grant.poolCid === poolCid && grant.venueOperator === operator;
-    });
+    const candidates = await this.contracts(operator, PoolAccess, offset);
     const attestations = await this.contracts(operator, KycAttestation, offset);
-    const valid = candidates.find((event) => {
-      const grant = access(event.createArgument);
-      return attestations.some((candidate) => {
-        if (candidate.contractId !== grant.attestationCid) return false;
-        const kyc = attestation(candidate.createArgument);
-        return kyc.trader === trader && kyc.venueOperator === operator && kyc.pools.includes(poolCid);
-      });
-    });
+    const valid = currentPoolAccess(candidates, attestations, trader, operator, poolCid);
     if (!valid) throw new Conflict('Current KYC and access to this pool are required', 'POOL_ACCESS_REQUIRED');
     return valid;
   }

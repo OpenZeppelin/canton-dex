@@ -1,5 +1,5 @@
 import { Banner, CardContent, LoadingButton as Button } from '@openzeppelin/ui-components';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useDexClient } from '../../app/runtime';
 import { useAction, useLive } from '../../app/useAsync';
 import { useNow } from '../../app/useNow';
@@ -29,6 +29,7 @@ import { quoteExpiry, refusedBeforeDispatch, TicketNotices } from './TicketNotic
  */
 export function WithdrawTicket({
   position,
+  accessUnavailable,
   pause,
   balances,
   signer,
@@ -38,6 +39,7 @@ export function WithdrawTicket({
   onClose,
 }: {
   position: LpPosition;
+  accessUnavailable: boolean;
   /** The position's own pool's pause, where the catalogue lists that pool. */
   pause: PoolPause | undefined;
   balances: readonly TokenBalance[];
@@ -49,6 +51,8 @@ export function WithdrawTicket({
 }) {
   const client = useDexClient();
   const live = useLive();
+  const accessBlocked = useRef(accessUnavailable);
+  accessBlocked.current = accessUnavailable;
   const [lpAmount, setLpAmount] = useState('');
   const [slippageBps, setSlippageBps] = useState('50');
   const [touched, setTouched] = useState(false);
@@ -70,6 +74,7 @@ export function WithdrawTicket({
   );
 
   const requestWithdrawal = useAction(async (approved: WithdrawalQuote) => {
+    if (accessBlocked.current) return;
     let prepared;
     try {
       prepared = await client.lp.prepareWithdrawal({
@@ -85,7 +90,7 @@ export function WithdrawTicket({
       }
       throw cause;
     }
-    if (!live()) return;
+    if (!live() || accessBlocked.current) return;
     const { terms } = prepared;
     const signature = await signer.sign(prepared, {
       operation: 'Remove liquidity',
@@ -94,7 +99,7 @@ export function WithdrawTicket({
       recipient: terms.poolName,
       sender: terms.trader,
     });
-    if (!live()) return;
+    if (!live() || accessBlocked.current) return;
     try {
       return await client.lp.submitWithdrawal({ preparationId: prepared.preparationId, signature });
     } catch (cause) {
@@ -169,11 +174,11 @@ export function WithdrawTicket({
         <Button
           className="w-full"
           loading={requestQuote.pending}
-          disabled={busy || paused}
+          disabled={busy || paused || accessUnavailable}
           variant={quote ? 'secondary' : 'default'}
           onClick={async () => {
             setTouched(true);
-            if (amountError || slippageError) return;
+            if (amountError || slippageError || accessBlocked.current) return;
             const result = await requestQuote.perform();
             if (result) {
               requestWithdrawal.clearError();
@@ -209,6 +214,7 @@ export function WithdrawTicket({
               className="w-full"
               loading={requestWithdrawal.pending}
               disabled={
+                accessUnavailable ||
                 expiry.expired ||
                 stale ||
                 unresolvedRequestId !== undefined ||

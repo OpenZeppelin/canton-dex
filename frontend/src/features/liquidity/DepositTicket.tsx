@@ -1,5 +1,5 @@
 import { Banner, CardContent, LoadingButton as Button } from '@openzeppelin/ui-components';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useDexClient } from '../../app/runtime';
 import { useAction, useAsync, useLive, type AsyncResult } from '../../app/useAsync';
 import { useNow } from '../../app/useNow';
@@ -28,6 +28,7 @@ import { quoteExpiry, refusedBeforeDispatch, TicketNotices } from './TicketNotic
 /** One deposit, from the venue's quote to a signed request. Every figure is the venue's. */
 export function DepositTicket({
   pools,
+  accessUnavailable,
   pool,
   pause,
   poolId,
@@ -41,6 +42,7 @@ export function DepositTicket({
 }: {
   /** Only the pools the trader's current access opens. */
   pools: readonly PoolSummary[];
+  accessUnavailable: boolean;
   pool: AsyncResult<PoolDetail>;
   /** The selected pool's pause, from the catalogue the desk keeps reading. */
   pause: PoolPause;
@@ -55,6 +57,8 @@ export function DepositTicket({
 }) {
   const client = useDexClient();
   const live = useLive();
+  const accessBlocked = useRef(accessUnavailable);
+  accessBlocked.current = accessUnavailable;
   const [maxBase, setMaxBase] = useState('');
   const [maxQuote, setMaxQuote] = useState('');
   const [slippageBps, setSlippageBps] = useState('50');
@@ -84,6 +88,7 @@ export function DepositTicket({
   // Once the signature has left, an ambiguous failure is handed up for recovery
   // rather than offered for signing again.
   const requestDeposit = useAction(async (approved: DepositQuote) => {
+    if (accessBlocked.current) return;
     let prepared;
     try {
       prepared = await client.lp.prepareDeposit({
@@ -101,7 +106,7 @@ export function DepositTicket({
       }
       throw cause;
     }
-    if (!live()) return;
+    if (!live() || accessBlocked.current) return;
     const { terms } = prepared;
     const signature = await signer.sign(prepared, {
       operation: 'Add liquidity',
@@ -110,7 +115,7 @@ export function DepositTicket({
       recipient: terms.poolName,
       sender: terms.trader,
     });
-    if (!live()) return;
+    if (!live() || accessBlocked.current) return;
     setSentRequestId(prepared.requestId);
     try {
       return await client.lp.submitDeposit({ preparationId: prepared.preparationId, signature });
@@ -292,11 +297,11 @@ export function DepositTicket({
         <Button
           className="w-full"
           loading={requestQuote.pending}
-          disabled={busy || pools.length === 0 || pause.paused}
+          disabled={busy || pools.length === 0 || pause.paused || accessUnavailable}
           variant={quote ? 'secondary' : 'default'}
           onClick={async () => {
             setTouched(true);
-            if (baseError || quoteError || slippageError) return;
+            if (baseError || quoteError || slippageError || accessBlocked.current) return;
             const result = await requestQuote.perform();
             if (result) {
               requestDeposit.clearError();
@@ -351,6 +356,7 @@ export function DepositTicket({
               className="w-full"
               loading={requestDeposit.pending}
               disabled={
+                accessUnavailable ||
                 expiry.expired ||
                 stale ||
                 unresolvedRequestId !== undefined ||

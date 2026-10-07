@@ -49,7 +49,7 @@ export interface DemoPoolsApi {
 }
 
 export interface DemoSwapsApi {
-  /** Pools the caller may trade, from their approved onboarding. */
+  /** Pools the caller may trade, from their current pool access. */
   eligiblePools(): Promise<Pool[]>;
   requestQuote(input: QuoteInput): Promise<SwapQuote>;
   prepare(quoteId: string): Promise<SwapPreparation>;

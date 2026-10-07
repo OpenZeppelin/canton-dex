@@ -1,6 +1,6 @@
-import { LoadingButton as Button } from '@openzeppelin/ui-components';
+import { Banner, LoadingButton as Button } from '@openzeppelin/ui-components';
 import { useDemoApi, useDexClient } from '../../app/runtime';
-import { useAsync } from '../../app/useAsync';
+import { useAction, useAsync } from '../../app/useAsync';
 import type { Onboarding } from '../../lib/api/types';
 import { onboardingStatusLabels, onboardingStatusTones, shortParty } from '../../lib/labels';
 import { Mono } from '../../ui/Mono';
@@ -8,8 +8,9 @@ import { StatusBadge } from '../../ui/Badge';
 import { Card, CardHeader } from '../../ui/Card';
 import { PageHeader } from '../../ui/PageHeader';
 import { AsyncSection, EmptyState, ErrorState, RefreshFailure } from '../../ui/States';
-import { confirmedPoolIds, isSettling, isWorking } from '../onboarding/progress';
+import { isSettling, isWorking } from '../onboarding/progress';
 import { usePoolCatalogue } from '../pools/PoolStatus';
+import { accessiblePoolIds, usePoolAccess } from '../pools/usePoolAccess';
 import { AttestationReceipt } from './AttestationReceipt';
 import { Holdings } from './Holdings';
 import { nextStep, type NextStepTarget } from './nextStep';
@@ -36,7 +37,9 @@ export function TraderDashboard({
   });
   const catalogue = usePoolCatalogue();
 
-  const open = confirmedPoolIds(onboarding.data);
+  const access = usePoolAccess();
+  const request = useAction((poolId: string) => client.pools.requestAccess(poolId));
+  const open = accessiblePoolIds(access);
   const party = onboarding.data?.party?.partyId;
 
   return (
@@ -64,7 +67,7 @@ export function TraderDashboard({
         <StatusStrip
           onboarding={onboarding.data}
           loading={onboarding.loading}
-          eligible={onboarding.data === undefined ? undefined : open.length}
+          eligible={access.data === undefined || access.error ? undefined : open.length}
           onGo={onGo}
         />
       )}
@@ -72,9 +75,13 @@ export function TraderDashboard({
       <div className="grid grid-cols-[repeat(auto-fit,minmax(19rem,1fr))] items-start gap-4">
         <Card>
           <CardHeader
-            title="Pools open to you"
+            title="Pools"
             actions={open.length > 0 ? <StatusBadge tone="neutral" label={String(open.length)} /> : null}
           />
+          {access.error ? <ErrorState error={access.error} onRetry={access.reload} /> : null}
+          {request.error ? (
+            <Banner variant="error" size="compact" dismissible={false}>{request.error.message}</Banner>
+          ) : null}
           <AsyncSection
             result={catalogue}
             label="Loading the pool catalogue"
@@ -83,8 +90,12 @@ export function TraderDashboard({
           >
             {(pools) => (
               <PoolAccess
-                poolIds={open}
                 catalogue={pools}
+                access={access.data}
+                accessUnavailable={access.error !== undefined}
+                canRequest={onboarding.data?.status === 'COMPLETED' && onboarding.data.party?.confirmed === true}
+                pending={request.pending}
+                onRequest={(poolId) => { void request.perform(poolId).then(access.reload); }}
                 onTrade={(poolId) => onGo('swap', poolId)}
               />
             )}

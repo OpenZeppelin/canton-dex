@@ -94,6 +94,8 @@ export function createFixtureBackend(options: FixtureBackendOptions = {}): DexBa
         pools: {
           list: () => settle(() => demo.poolCatalogue(state, accountId)),
           get: absent('a pool of its own'),
+          access: () => settle(() => demo.poolAccess(state, accountId)),
+          requestAccess: (poolId) => settle(() => demo.requestPoolAccess(state, accountId, poolId)),
         },
 
         // The demo signs nothing and settles nothing, so it serves none of the
@@ -162,6 +164,9 @@ export function createFixtureBackend(options: FixtureBackendOptions = {}): DexBa
 
         // The demo has one operator and no venue authority, so it hands nothing over.
         governance: {
+          listAccessRequests: () => settle(() => demo.listPoolAccessRequests(state, accountId)),
+          decideAccessRequest: (requestId, decision) =>
+            settle(() => demo.decidePoolAccessRequest(state, accountId, requestId, decision)),
           listPoolProposals: absent('the venue pool proposals'),
           decidePoolProposal: absent('the venue pool decisions'),
           status: absent(VENUE_GOVERNANCE),

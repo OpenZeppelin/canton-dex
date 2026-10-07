@@ -25,6 +25,9 @@ export type {
 export type {
   CreatePoolProposal,
   InstrumentId,
+  PoolAccessRequest,
+  PoolAccessRequestStatus,
+  PoolAccessStatus,
   PoolAccount,
   PoolCreationOptions,
   PoolDetail,

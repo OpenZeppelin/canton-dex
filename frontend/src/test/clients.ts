@@ -61,6 +61,8 @@ export function testClient(parts: {
       ...parts.onboarding,
     },
     pools: {
+      access: () => Promise.resolve([]),
+      requestAccess: unused('pools.requestAccess'),
       list: unused('pools.list'),
       get: unused('pools.get'),
       ...parts.pools,
@@ -127,6 +129,8 @@ export function testClient(parts: {
       },
     },
     governance: {
+      listAccessRequests: () => Promise.resolve([]),
+      decideAccessRequest: unused('governance.decideAccessRequest'),
       listPoolProposals: unused('governance.listPoolProposals'),
       decidePoolProposal: unused('governance.decidePoolProposal'),
       status: unused('governance.status'),

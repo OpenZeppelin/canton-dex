@@ -25,6 +25,7 @@ import { OperatorCommands } from './canton/operator-commands.js';
 import { configuredOperatorLedgers } from './canton/operator-identities.js';
 import { CantonOperatorSuccession, currentOperatorParty } from './canton/operator-succession.js';
 import { CantonPoolAuthority, CantonPoolLedger } from './canton/pool-ledger.js';
+import { CantonPoolAccess } from './canton/pool-access.js';
 import { CantonPools } from './canton/pools.js';
 import { CantonSettlementLedger } from './canton/settlement-ledger.js';
 import { TestTokenFixture } from './canton/test-tokens.js';
@@ -35,6 +36,9 @@ import { DEMO_PARTIES } from './demo/parties.js';
 import { registerGovernanceRoutes } from './governance/routes.js';
 import { GovernanceStore } from './governance/store.js';
 import { GovernanceWorkflow } from './governance/workflow.js';
+import { PoolAccessWorkflow } from './governance/access.js';
+import { PoolAccessStore } from './governance/access-store.js';
+import { registerPoolAccessRoutes } from './governance/access-routes.js';
 import { accountParty, authenticate } from './iam/accounts.js';
 import { deny, registerAuthentication } from './iam/authentication.js';
 import { registerIamRoutes } from './iam/routes.js';
@@ -193,6 +197,13 @@ const governance = new GovernanceWorkflow(
   refreshOperator,
 );
 
+const poolAccess = new PoolAccessWorkflow(
+  new PoolAccessStore(db, DEX_PACKAGE_ID),
+  new CantonPoolAccess(dvvLedger, dvv, operatorLedgers, new OperatorCommandStore(db), app.log),
+  () => currentOperations.operatorParty,
+  app.log,
+);
+
 const requests = new WeakMap<FastifyRequest, Operations>();
 app.addHook('onRequest', (request, _reply, done) => {
   requests.set(request, currentOperations);
@@ -233,12 +244,14 @@ registerActivityRoutes(app, (request) => ({
 }));
 registerSettlementRoutes(app, (request) => operations(request).settlements);
 registerGovernanceRoutes(app, governance);
+registerPoolAccessRoutes(app, poolAccess);
 
 await app.listen({ host: '0.0.0.0', port: HTTP_PORT });
 /** Each pass keeps its initial operator context; recovery and cancellation also run while paused. */
 const workers = [
   startWorker('operator', RECONCILE_DELAY_MS, refreshOperator, app.log),
   startWorker('onboarding', RECONCILE_DELAY_MS, () => onboarding.reconcile(), app.log),
+  startWorker('pool-access', RECONCILE_DELAY_MS, () => poolAccess.reconcile(), app.log),
   startWorker('pools', RECONCILE_DELAY_MS, () => currentOperations.pools.reconcile(), app.log),
   startWorker('pool-authority', RECONCILE_DELAY_MS, () => poolAuthority.reconcile(), app.log),
   startWorker('swaps', RECONCILE_DELAY_MS, () => currentOperations.requests.reconcile('swap'), app.log),

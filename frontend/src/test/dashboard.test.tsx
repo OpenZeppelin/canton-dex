@@ -34,11 +34,13 @@ describe('the trader dashboard', () => {
     expect(screen.getByRole('button', { name: 'Start onboarding' })).toBeInTheDocument();
   });
 
-  it('reports nothing to show before the venue grants anything', async () => {
+  it('shows the full catalogue before onboarding without allowing requests', async () => {
     renderApp();
 
     await screen.findByText('Start your onboarding');
-    expect(within(card('Pools open to you')).getByText('No pools yet')).toBeInTheDocument();
+    expect(within(card('Pools')).getByText('USDC / EURC')).toBeInTheDocument();
+    expect(within(card('Pools')).getByText('CC / USDC')).toBeInTheDocument();
+    expect(within(card('Pools')).getAllByRole('button').every((button) => button.hasAttribute('disabled'))).toBe(true);
     expect(within(card('Your swap requests')).getByText('No requests yet')).toBeInTheDocument();
   });
 
@@ -53,7 +55,7 @@ describe('the trader dashboard', () => {
 
     expect(await screen.findByText('You can trade')).toBeInTheDocument();
     expect(screen.getByText('1 pool open')).toBeInTheDocument();
-    expect(within(card('Pools open to you')).getByText('USDC / EURC')).toBeInTheDocument();
+    expect(within(card('Pools')).getByText('USDC / EURC')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Request swap' })).toBeInTheDocument();
   });
 
@@ -119,7 +121,7 @@ describe('the trader dashboard', () => {
     // this screen, without the reader navigating away and back.
     expect(await screen.findByText('You can trade', {}, LEDGER_WAIT)).toBeInTheDocument();
     expect(
-      await within(card('Pools open to you')).findByText('USDC / EURC', {}, LEDGER_WAIT),
+      await within(card('Pools')).findByText('USDC / EURC', {}, LEDGER_WAIT),
     ).toBeInTheDocument();
     expect(screen.getByText('1 pool open')).toBeInTheDocument();
   });
@@ -140,14 +142,16 @@ describe('the trader dashboard', () => {
 
     // Before Bob's own answer lands, Alice's record is already off the screen.
     expect(screen.queryByText('You can trade')).not.toBeInTheDocument();
-    expect(screen.queryByText('USDC / EURC')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Trade USDC / EURC' })).not.toBeInTheDocument();
 
     await goTo(user, 'Dashboard');
 
     // Bob has his own request and none of Alice's grants.
     expect(await screen.findByText('Waiting for the venue operator')).toBeInTheDocument();
     expect(within(card('Your swap requests')).getByText('No requests yet')).toBeInTheDocument();
-    expect(within(card('Pools open to you')).getByText('No pools yet')).toBeInTheDocument();
+    expect(within(card('Pools')).getByText('USDC / EURC')).toBeInTheDocument();
+    expect(within(card('Pools')).getByText('CC / USDC')).toBeInTheDocument();
+    expect(within(card('Pools')).getAllByRole('button').every((button) => button.hasAttribute('disabled'))).toBe(true);
   });
 });
 
@@ -217,7 +221,7 @@ describe('a dashboard the venue cannot serve', () => {
 
     // The rest of the screen survives, so the reader keeps their bearings.
     expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeInTheDocument();
-    expect(screen.getByText('Pools open to you')).toBeInTheDocument();
+    expect(screen.getByText('Pools')).toBeInTheDocument();
     // Nothing claims a next step the venue never reported.
     expect(screen.queryByText('Start your onboarding')).not.toBeInTheDocument();
 

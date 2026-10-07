@@ -26,7 +26,7 @@ function venue(bothPools = true) {
   const client = testClient({
     onboarding: { mine: () => Promise.resolve(onboarding) },
     activity: () => Promise.resolve({ items: [], nextCursor: null }),
-    pools: { list: () => Promise.resolve([POOL_SUMMARY, { ...POOL_SUMMARY, ...SECOND_POOL }]), get },
+    pools: { access: () => Promise.resolve([POOL_ID, ...(bothPools ? [SECOND_POOL.poolId] : [])].map((poolId) => ({poolId, hasAccess:true, request:null}))), list: () => Promise.resolve([POOL_SUMMARY, { ...POOL_SUMMARY, ...SECOND_POOL }]), get },
     tokens: {
       balances: () => Promise.resolve(BALANCES),
       faucetStatus: () => Promise.resolve({ status: 'COMPLETED', updateId: null, error: null, errorCode: null }),

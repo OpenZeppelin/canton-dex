@@ -3,6 +3,7 @@ import type {
   Instrument,
   Onboarding,
   Pool,
+  PoolAccessRequest,
   PoolProposal,
   Profile,
   Role,
@@ -70,6 +71,7 @@ export interface DemoState {
   pools: Pool[];
   proposals: PoolProposal[];
   onboardings: Onboarding[];
+  poolAccessRequests: PoolAccessRequest[];
   quotes: Owned<SwapQuote>[];
   preparations: Owned<SwapPreparation>[];
   swapRequests: SwapRequest[];
@@ -86,6 +88,7 @@ export function createDemoState(): DemoState {
     pools: structuredClone(seedPools),
     proposals: structuredClone(seedProposals),
     onboardings: [],
+    poolAccessRequests: [],
     quotes: [],
     preparations: [],
     swapRequests: [],

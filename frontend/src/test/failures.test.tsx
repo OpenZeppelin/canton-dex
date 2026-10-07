@@ -122,7 +122,7 @@ describe('when the venue is unreachable', () => {
 
     // Every read on this screen is refused, so the assertion names the card it
     // is about rather than whichever failure rendered first.
-    const pools = (await screen.findByText('Pools open to you')).closest<HTMLElement>('[data-slot="card"]')!;
+    const pools = (await screen.findByText('Pools')).closest<HTMLElement>('[data-slot="card"]')!;
     expect(await within(pools).findByText('Something went wrong')).toBeInTheDocument();
     expect(within(pools).queryByText('No pools yet')).not.toBeInTheDocument();
   });

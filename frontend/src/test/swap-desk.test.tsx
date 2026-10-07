@@ -45,6 +45,7 @@ function desk(parts: Parts = {}, wallet: CantonWallet = signingWallet()) {
     ...parts,
     onboarding: { mine: () => Promise.resolve(onboarded()), ...parts.onboarding },
     pools: {
+      access: () => Promise.resolve([{poolId: POOL_ID, hasAccess: true, request: null}]),
       list: () => Promise.resolve([POOL_SUMMARY]),
       get: () => Promise.resolve(POOL),
       ...parts.pools,
@@ -95,7 +96,7 @@ describe('requesting a swap', () => {
     const client = testClient({
       onboarding: { mine },
       activity,
-      pools: { list: () => Promise.resolve([POOL_SUMMARY]), get: () => Promise.resolve(POOL) },
+      pools: { access: () => Promise.resolve([{poolId: POOL_ID, hasAccess: true, request: null}]), list: () => Promise.resolve([POOL_SUMMARY]), get: () => Promise.resolve(POOL) },
       tokens: { balances: () => Promise.resolve(BALANCES), faucetStatus },
       swaps: {
         activity: () => Promise.resolve({ items: [], nextCursor: null }),
@@ -634,6 +635,7 @@ describe('the trader’s own requests', () => {
     const user = desk(
       {
         onboarding: { mine: () => Promise.resolve(withoutAccess()) },
+        pools: { access: () => Promise.resolve([{poolId: POOL_ID, hasAccess: false, request: null}]) },
         swaps: {
           activity: () =>
             Promise.resolve({ items: [swap({ status: 'EXPIRED', canWithdraw: true })], nextCursor: null }),
@@ -654,6 +656,7 @@ describe('the trader’s own requests', () => {
 describe('which pools are open', () => {
   it('offers only a pool the ledger has confirmed access to', async () => {
     desk({
+      pools: { access: () => Promise.resolve([{poolId: POOL_ID, hasAccess: false, request: null}]) },
       onboarding: {
         mine: () =>
           Promise.resolve(

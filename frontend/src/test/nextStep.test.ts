@@ -81,8 +81,15 @@ describe('the trader’s next step', () => {
 
   it('states no pool count while the pool list is unknown', () => {
     const step = nextStep(onboardingAt('COMPLETED'), undefined);
-    expect(step.headline).toBe('You can trade');
+    expect(step.headline).toBe('Onboarding complete');
+    expect(step.action).toBeNull();
     expect(step.detail).toBeNull();
+  });
+
+  it('directs a completed trader without access to the pool catalogue', () => {
+    expect(nextStep(onboardingAt('COMPLETED'), 0)).toMatchObject({
+      headline: 'Onboarding complete', detail: 'Request access to a pool below.', action: null,
+    });
   });
 
   it('offers no way to trade after a rejection', () => {

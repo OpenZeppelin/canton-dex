@@ -3,7 +3,7 @@ import {
   CardContent,
   LoadingButton as Button,
 } from '@openzeppelin/ui-components';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useDexClient } from '../../app/runtime';
 import { useAction, useAsync, useLive, type AsyncResult } from '../../app/useAsync';
 import { useNow } from '../../app/useNow';
@@ -41,6 +41,7 @@ import { amountFormatHelp, amountProblem, balanceOf, instrumentLabel, sidesOf, s
  */
 export function SwapTicket({
   pools,
+  accessUnavailable,
   pool,
   pause,
   poolId,
@@ -53,6 +54,7 @@ export function SwapTicket({
   onSubmitted,
 }: {
   pools: readonly PoolSummary[];
+  accessUnavailable: boolean;
   /** The selected pool's own terms. Absent while they are being read. */
   pool: AsyncResult<PoolDetail>;
   /** The selected pool's pause, from the catalogue the desk keeps reading. */
@@ -74,6 +76,8 @@ export function SwapTicket({
 }) {
   const client = useDexClient();
   const live = useLive();
+  const accessBlocked = useRef(accessUnavailable);
+  accessBlocked.current = accessUnavailable;
   const [direction, setDirection] = useState<SwapDirection>('BaseToQuote');
   const [amountIn, setAmountIn] = useState('');
   const [slippageBps, setSlippageBps] = useState('50');
@@ -127,6 +131,7 @@ export function SwapTicket({
    * handed up for recovery rather than offered as something to sign again.
    */
   const requestSwap = useAction(async (approved: SwapQuoteRecord) => {
+    if (accessBlocked.current) return;
     let prepared;
     try {
       prepared = await client.swaps.prepare({
@@ -144,7 +149,7 @@ export function SwapTicket({
       }
       throw cause;
     }
-    if (!live()) return;
+    if (!live() || accessBlocked.current) return;
     const signature = await signer.sign(prepared, {
       operation: 'Swap',
       tokenSymbol: `${inSymbol} to ${outSymbol}`,
@@ -152,7 +157,7 @@ export function SwapTicket({
       recipient: prepared.terms.poolName,
       sender: prepared.terms.trader,
     });
-    if (!live()) return;
+    if (!live() || accessBlocked.current) return;
     setSentRequestId(prepared.swapId);
     try {
       return await client.swaps.submit({ preparationId: prepared.preparationId, signature });
@@ -332,11 +337,11 @@ export function SwapTicket({
         <Button
           className="w-full"
           loading={requestQuote.pending}
-          disabled={busy || pools.length === 0 || pause.paused}
+          disabled={busy || pools.length === 0 || pause.paused || accessUnavailable}
           variant={quote ? 'secondary' : 'default'}
           onClick={async () => {
             setTouched(true);
-            if (amountError || slippageError) return;
+            if (amountError || slippageError || accessBlocked.current) return;
             const result = await requestQuote.perform();
             if (result) {
               // A new quote is a new preparation, so the venue's refusal to
@@ -358,7 +363,7 @@ export function SwapTicket({
             outSymbol={outSymbol}
             expired={expired}
             now={now}
-            blocked={stale || unresolved !== undefined || pause.paused || (lacksPoolAccess(requestQuote.error) || lacksPoolAccess(requestSwap.error))}
+            blocked={accessUnavailable || stale || unresolved !== undefined || pause.paused || (lacksPoolAccess(requestQuote.error) || lacksPoolAccess(requestSwap.error))}
             pending={requestSwap.pending}
             // A request that is already with the venue explains itself below;
             // repeating the transport failure beside a Request swap button

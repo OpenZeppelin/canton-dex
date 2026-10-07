@@ -69,6 +69,25 @@ CREATE TABLE IF NOT EXISTS onboarding_steps (
     CHECK ((status = 'CONFIRMED') = (contract_id IS NOT NULL))
 );
 
+CREATE TABLE IF NOT EXISTS pool_access_requests (
+    id UUID PRIMARY KEY,
+    account_id UUID NOT NULL REFERENCES accounts(id),
+    pool_id TEXT NOT NULL REFERENCES pools(pool_id),
+    trader TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('PENDING','APPROVING','APPROVED','REJECTED','FAILED')),
+    error TEXT,
+    operator TEXT,
+    attestation_command_id UUID NOT NULL UNIQUE,
+    access_command_id UUID NOT NULL UNIQUE,
+    begin_offset BIGINT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK (status NOT IN ('APPROVING','APPROVED') OR (operator IS NOT NULL AND begin_offset IS NOT NULL))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS pending_pool_access_request ON pool_access_requests(account_id,pool_id)
+    WHERE status IN ('PENDING','APPROVING');
+
 CREATE TABLE IF NOT EXISTS venue_configuration (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     synchronizer_id TEXT NOT NULL,

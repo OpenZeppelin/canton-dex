@@ -106,6 +106,14 @@ export function nextStep(
       };
 
     case 'COMPLETED':
+      if (eligiblePools === undefined || eligiblePools === 0) {
+        return {
+          headline: 'Onboarding complete',
+          detail: eligiblePools === 0 ? 'Request access to a pool below.' : null,
+          primary: false,
+          action: null,
+        };
+      }
       return {
         headline: 'You can trade',
         detail: poolCount(eligiblePools),

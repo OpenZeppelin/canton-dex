@@ -6,7 +6,7 @@ import { useRequestLocation } from '../../app/useRequestLocation';
 import { Card } from '../../ui/Card';
 import { PageHeader } from '../../ui/PageHeader';
 import { EmptyState, ErrorState, Loading, RefreshFailure } from '../../ui/States';
-import { confirmedPoolIds } from '../onboarding/progress';
+import { accessiblePoolIds, grantedPoolIds, usePoolAccess } from '../pools/usePoolAccess';
 import { usePoolCatalogue } from '../pools/PoolStatus';
 import { eligiblePools } from '../swap/terms';
 import { Balances } from '../tokens/Balances';
@@ -40,6 +40,7 @@ export function LiquidityDesk({
 
   const onboarding = useAsync((signal) => client.onboarding.mine({ signal }), [client]);
   const catalogue = usePoolCatalogue();
+  const access = usePoolAccess();
   const balances = useAsync((signal) => client.tokens.balances({ signal }), [client]);
   const positions = useAsync((signal) => client.lp.positions({ signal }), [client]);
   const deposits = useRequestHistory(
@@ -53,8 +54,9 @@ export function LiquidityDesk({
 
   const party = onboarding.data?.party ?? null;
   const signer = useWalletSigner(wallet, party);
-  const openPoolIds = confirmedPoolIds(onboarding.data);
-  const open = eligiblePools(catalogue.data ?? [], openPoolIds);
+  const openPoolIds = accessiblePoolIds(access);
+  const displayedPoolIds = grantedPoolIds(access.data);
+  const open = eligiblePools(catalogue.data ?? [], displayedPoolIds);
   const selected = open.find((pool) => pool.poolId === poolId) ?? open[0];
   const pool = useAsync(
     (signal) => client.pools.get(selected!.poolId, { signal }),
@@ -63,7 +65,7 @@ export function LiquidityDesk({
   );
   const history = useRequestLocation(
     restoreRequests,
-    [onboarding, catalogue, balances, positions, deposits.activity, withdrawals.activity, ...(selected ? [pool] : [])],
+    [onboarding, catalogue, access, balances, positions, deposits.activity, withdrawals.activity, ...(selected ? [pool] : [])],
     onRequestsChange,
   );
 
@@ -80,7 +82,7 @@ export function LiquidityDesk({
   const held = balances.data?.balances ?? [];
   // From the latest read, so a draft checks against what is redeemable now.
   const redeeming = positions.data?.items.find(
-    (position) => position.poolId === redeemingPoolId && openPoolIds.includes(position.poolId),
+    (position) => position.poolId === redeemingPoolId && displayedPoolIds.includes(position.poolId),
   );
   // A withdrawal acts on its position's pool, whichever pool the deposit ticket shows.
   const redeemingPause = catalogue.data?.find((entry) => entry.poolId === redeeming?.poolId);
@@ -106,12 +108,17 @@ export function LiquidityDesk({
         <RefreshFailure error={catalogue.error} onRetry={catalogue.reload} />
       ) : null}
 
+      {access.error && access.data !== undefined ? (
+        <RefreshFailure error={access.error} onRetry={access.reload} />
+      ) : null}
+
       {/* The ticket leads; the balances it spends from sit beside it on a wide screen. */}
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
         {selected ? (
           <DepositTicket
             key={selected.poolId}
             pools={open}
+            accessUnavailable={access.error !== undefined}
             pool={pool}
             pause={selected}
             poolId={selected.poolId}
@@ -131,14 +138,21 @@ export function LiquidityDesk({
           />
         ) : (
           <Card>
-            <EmptyState
-              title="No pools are open to you"
-              action={
-                <Button variant="secondary" size="sm" onClick={onGoToOnboarding}>
-                  Go to onboarding
-                </Button>
-              }
-            />
+            {access.error ? (
+              <ErrorState error={access.error} onRetry={access.reload} />
+            ) : access.data === undefined ? (
+              <Loading label="Loading pool access" />
+            ) : (
+              <EmptyState
+                title="No pools are open to you"
+                description={onboarding.data?.status === 'COMPLETED' ? 'Request pool access from your Dashboard.' : undefined}
+                action={onboarding.data?.status !== 'COMPLETED' && (
+                  <Button variant="secondary" size="sm" onClick={onGoToOnboarding}>
+                    Go to onboarding
+                  </Button>
+                )}
+              />
+            )}
           </Card>
         )}
         <Balances balances={balances} />
@@ -157,6 +171,7 @@ export function LiquidityDesk({
         <WithdrawTicket
           key={redeeming.poolId}
           position={redeeming}
+          accessUnavailable={access.error !== undefined}
           pause={redeemingPause}
           balances={held}
           signer={signer}
