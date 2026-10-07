@@ -20,7 +20,7 @@ import { SelectControl, TextControl } from '../../ui/Field';
 import { ErrorState, Loading } from '../../ui/States';
 import { lacksPoolAccess } from '../onboarding/progress';
 import { PoolStatus } from '../pools/PoolStatus';
-import { amountProblem, balanceOf, instrumentLabel, slippageProblem } from '../swap/terms';
+import { amountFormatHelp, amountProblem, balanceOf, instrumentLabel, slippageProblem } from '../swap/terms';
 import type { WalletSigner } from '../wallet/signing';
 import { quoteExpiry, refusedBeforeDispatch, TicketNotices } from './TicketNotices';
 
@@ -172,24 +172,27 @@ export function DepositTicket({
             inputMode="decimal"
             placeholder="0.00"
             disabled={busy}
-            hint={baseBalance ? (
-              <span className="flex items-center justify-between gap-2">
-                <span>{formatExact(baseBalance.available, baseBalance.decimals)} {baseBalance.symbol} available</span>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-auto px-1 py-0 text-xs"
-                  aria-label={`Max ${baseSymbol}`}
-                  disabled={busy}
-                  onClick={() => {
-                    retireQuote();
-                    setMaxBase(baseBalance.available);
-                  }}
-                >
-                  Max
-                </Button>
-              </span>
-            ) : undefined}
+            hint={<>
+              <span className="block">{amountFormatHelp(baseBalance?.decimals)}</span>
+              {baseBalance ? (
+                <span className="flex items-center justify-between gap-2">
+                  <span>{formatExact(baseBalance.available, baseBalance.decimals)} {baseBalance.symbol} available</span>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-auto px-1 py-0 text-xs"
+                    aria-label={`Max ${baseSymbol}`}
+                    disabled={busy}
+                    onClick={() => {
+                      retireQuote();
+                      setMaxBase(baseBalance.available);
+                    }}
+                  >
+                    Max
+                  </Button>
+                </span>
+              ) : null}
+            </>}
             error={touched ? baseError : undefined}
             onChange={(event) => {
               retireQuote();
@@ -202,24 +205,27 @@ export function DepositTicket({
             inputMode="decimal"
             placeholder="0.00"
             disabled={busy}
-            hint={quoteBalance ? (
-              <span className="flex items-center justify-between gap-2">
-                <span>{formatExact(quoteBalance.available, quoteBalance.decimals)} {quoteBalance.symbol} available</span>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-auto px-1 py-0 text-xs"
-                  aria-label={`Max ${quoteSymbol}`}
-                  disabled={busy}
-                  onClick={() => {
-                    retireQuote();
-                    setMaxQuote(quoteBalance.available);
-                  }}
-                >
-                  Max
-                </Button>
-              </span>
-            ) : undefined}
+            hint={<>
+              <span className="block">{amountFormatHelp(quoteBalance?.decimals)}</span>
+              {quoteBalance ? (
+                <span className="flex items-center justify-between gap-2">
+                  <span>{formatExact(quoteBalance.available, quoteBalance.decimals)} {quoteBalance.symbol} available</span>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-auto px-1 py-0 text-xs"
+                    aria-label={`Max ${quoteSymbol}`}
+                    disabled={busy}
+                    onClick={() => {
+                      retireQuote();
+                      setMaxQuote(quoteBalance.available);
+                    }}
+                  >
+                    Max
+                  </Button>
+                </span>
+              ) : null}
+            </>}
             error={touched ? quoteError : undefined}
             onChange={(event) => {
               retireQuote();

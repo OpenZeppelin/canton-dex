@@ -18,7 +18,7 @@ import { Card, CardHeader, DataList } from '../../ui/Card';
 import { TextControl } from '../../ui/Field';
 import { lacksPoolAccess } from '../onboarding/progress';
 import { PoolStatus } from '../pools/PoolStatus';
-import { amountProblem, instrumentLabel, slippageProblem } from '../swap/terms';
+import { amountFormatHelp, amountProblem, instrumentLabel, slippageProblem } from '../swap/terms';
 import type { WalletSigner } from '../wallet/signing';
 import { lpBalance } from './terms';
 import { quoteExpiry, refusedBeforeDispatch, TicketNotices } from './TicketNotices';
@@ -138,7 +138,10 @@ export function WithdrawTicket({
           inputMode="decimal"
           placeholder="0.00"
           disabled={busy}
-          hint={`${formatExact(lp.available, lp.decimals)} ${lp.symbol} available`}
+          hint={<>
+            <span className="block">{amountFormatHelp(lp.decimals)}</span>
+            {formatExact(lp.available, lp.decimals)} {lp.symbol} available
+          </>}
           error={touched ? amountError : undefined}
           onChange={(event) => {
             retireQuote();

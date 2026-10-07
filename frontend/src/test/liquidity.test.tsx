@@ -185,6 +185,13 @@ describe('where liquidity lives', () => {
 });
 
 describe('a first deposit', () => {
+  it('shows each token precision before entering an amount', async () => {
+    desk();
+    expect(await screen.findByLabelText('Maximum BTC')).toHaveAccessibleDescription(/Up to 8 decimal places/);
+    expect(screen.getByLabelText('Maximum USDC')).toHaveAccessibleDescription(/Up to 6 decimal places/);
+    expect(screen.getByLabelText('Maximum BTC')).not.toHaveAttribute('aria-invalid');
+  });
+
   it('fills each maximum with the exact available balance and retires an earlier quote', async () => {
     const quoteDepositCall = vi.fn(() => Promise.resolve(DEPOSIT_QUOTE));
     const available = ['0.00000001', '123456789012345.123456'];
@@ -497,6 +504,12 @@ describe('a first deposit', () => {
 describe('positions and redemption', () => {
   const HELD: LpPositions = { items: [position()], asOfOffset: 4821 };
   const REDEEM = `Remove liquidity · ${POOL.name}`;
+
+  it('shows LP precision before entering a withdrawal amount', async () => {
+    const user = desk({ lp: { positions: () => Promise.resolve(HELD) } });
+    await user.click(await screen.findByRole('button', { name: 'Withdraw' }));
+    expect(await screen.findByLabelText('LP to redeem')).toHaveAccessibleDescription(/Up to 10 decimal places/);
+  });
 
   it('lists what the trader owns and redeems it with current pool access, pool by pool', async () => {
     const quoteWithdrawal = vi.fn(() => Promise.resolve(WITHDRAWAL_QUOTE));
