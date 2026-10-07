@@ -1,14 +1,25 @@
 import { DexClientError as ApiError, type DexClient as ApiClient } from '@canton-dex/client';
 import { describe, expect, it } from 'vitest';
-import { errorCode } from '../lib/api/types';
+import { errorCode, type PoolAccessRequest } from '../lib/api/types';
 import { venueClient } from '../lib/api/venue';
+import { testClient } from './clients';
+import {
+  deposit,
+  onboarded,
+  POOL,
+  POLICIES,
+  preview,
+  TRADER,
+  TRADER_PARTY,
+  WITHDRAWAL_PREPARATION,
+} from './venue-fixtures';
 
 const ID = '7f1c3d9e-0000-4000-8000-000000000001';
 
-/** A venue that refuses every call the same way, so only the seam is under test. */
+/** The operations these tests reach all refuse with the same error. */
 function refusing(error: unknown): ApiClient {
   const fail = () => Promise.reject(error);
-  return {
+  return testClient({
     me: fail,
     onboarding: {
       mine: fail,
@@ -19,7 +30,7 @@ function refusing(error: unknown): ApiClient {
     },
     pools: { list: fail },
     admin: { listOnboardings: fail, reviewOnboarding: fail },
-  } as unknown as ApiClient;
+  });
 }
 
 describe('the rules a screen can act on', () => {
@@ -107,35 +118,54 @@ describe('what the adapter forwards', () => {
   it('passes every argument and the abort signal straight through', async () => {
     const calls: unknown[][] = [];
     const record =
-      (name: string) =>
+      <T>(name: string, response: T) =>
       (...args: unknown[]) => {
         calls.push([name, ...args]);
-        return Promise.resolve(null);
+        return Promise.resolve(response);
       };
-    const api = {
-      me: record('me'),
+    const onboarding = onboarded({ id: ID });
+    const accessRequest: PoolAccessRequest = {
+      id: ID,
+      poolId: POOL.poolId,
+      trader: TRADER_PARTY,
+      displayName: TRADER.displayName,
+      status: 'PENDING',
+      createdAt: onboarding.createdAt,
+      updatedAt: POOL.updatedAt,
+    };
+    const api = testClient({
+      me: record('me', TRADER),
       onboarding: {
-        mine: record('mine'),
-        submitApplication: record('submitApplication'),
-        get: record('get'),
-        prepareParty: record('prepareParty'),
-        confirmParty: record('confirmParty'),
+        mine: record('mine', onboarding),
+        submitApplication: record('submitApplication', onboarding),
+        get: record('get', onboarding),
+        prepareParty: record('prepareParty', onboarding),
+        confirmParty: record('confirmParty', onboarding),
       },
-      pools: { list: record('pools.list'), access: record('pools.access'), requestAccess: record('pools.requestAccess') },
+      pools: {
+        list: record('pools.list', []),
+        access: record('pools.access', []),
+        requestAccess: record('pools.requestAccess', accessRequest),
+      },
       admin: {
-        listOnboardings: record('listOnboardings'),
-        reviewOnboarding: record('reviewOnboarding'),
-        setPoolPaused: record('setPoolPaused'),
+        listOnboardings: record('listOnboardings', [onboarding]),
+        reviewOnboarding: record('reviewOnboarding', onboarding),
+        setPoolPaused: record('setPoolPaused', POOL),
       },
       governance: {
-        status: record('governance.status'),
-        propose: record('propose'),
-        decide: record('decide'),
-        approveAccess: record('approveAccess'),
-        listAccessRequests: record('listAccessRequests'),
-        decideAccessRequest: record('decideAccessRequest'),
+        status: record('governance.status', {
+          activeOperator: 'operator::1220a',
+          candidates: [],
+          traders: [],
+          pools: [],
+        }),
+        propose: record('propose', undefined),
+        decide: record('decide', undefined),
+        approveAccess: record('approveAccess', undefined),
+        listAccessRequests: record('listAccessRequests', [accessRequest]),
+        decideAccessRequest: record('decideAccessRequest', accessRequest),
       },
-    } as unknown as ApiClient;
+    });
     const signal = new AbortController().signal;
     const client = venueClient(api);
 
@@ -190,18 +220,23 @@ describe('what the adapter forwards', () => {
   it('forwards the liquidity routes with their identifiers, inputs and signal', async () => {
     const calls: unknown[][] = [];
     const record =
-      (name: string) =>
+      <T>(name: string, response: T) =>
       (...args: unknown[]) => {
         calls.push([name, ...args]);
-        return Promise.resolve(null);
+        return Promise.resolve(response);
       };
-    const client = venueClient({
-      lp: {
-        submitDeposit: record('submitDeposit'),
-        prepareWithdrawalCancellation: record('prepareWithdrawalCancellation'),
-        deposits: record('deposits'),
-      },
-    } as unknown as ApiClient);
+    const client = venueClient(
+      testClient({
+        lp: {
+          submitDeposit: record('submitDeposit', deposit()),
+          prepareWithdrawalCancellation: record(
+            'prepareWithdrawalCancellation',
+            WITHDRAWAL_PREPARATION,
+          ),
+          deposits: record('deposits', { items: [], nextCursor: null }),
+        },
+      }),
+    );
     const signal = new AbortController().signal;
 
     await client.lp.submitDeposit({ preparationId: 'p', signature: 's' }, { signal });
@@ -218,23 +253,23 @@ describe('what the adapter forwards', () => {
   it('forwards the previews, the hold, the history and one queue’s settings with every argument', async () => {
     const calls: unknown[][] = [];
     const record =
-      (name: string) =>
+      <T>(name: string, response: T) =>
       (...args: unknown[]) => {
         calls.push([name, ...args]);
-        return Promise.resolve(null);
+        return Promise.resolve(response);
       };
-    const client = venueClient({
-      admin: {
+    const client = venueClient(
+      testClient({
         settlements: {
-          preview: record('preview'),
-          previewRequest: record('previewRequest'),
-          setDeferred: record('setDeferred'),
-          history: record('history'),
-          policy: record('policy'),
-          updatePolicy: record('updatePolicy'),
+          preview: record('preview', preview()),
+          previewRequest: record('previewRequest', preview()),
+          setDeferred: record('setDeferred', undefined),
+          history: record('history', { items: [], nextCursor: null }),
+          policy: record('policy', POLICIES.deposit),
+          updatePolicy: record('updatePolicy', POLICIES.deposit),
         },
-      },
-    } as unknown as ApiClient);
+      }),
+    );
     const signal = new AbortController().signal;
     const request = { type: 'withdraw', requestId: ID } as const;
     const settings = { automaticEnabled: true, batchSize: 3, expectedVersion: 2 };
