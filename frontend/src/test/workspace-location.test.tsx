@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
+import { useNotificationPublish, type NotificationDestination } from '../app/notifications';
 import { DemoRuntime, DexProvider } from '../app/runtime';
 import { SwapDesk } from '../features/swap/SwapDesk';
 import { accessStep } from '../lib/api/ledger-steps';
@@ -46,13 +47,20 @@ async function navigate(user: ReturnType<typeof userEvent.setup>, name: string) 
   await user.click(within(sections).getByRole('button', { name }));
 }
 
+function RequestNotice({ destination }: { destination: NotificationDestination }) {
+  const publish = useNotificationPublish();
+  return <button onClick={() => publish([{ id: 'request-update', title: 'Request updated', destination }])}>
+    Publish request update
+  </button>;
+}
+
 afterEach(() => vi.restoreAllMocks());
 
 describe('workspace location after a reload', () => {
   it.each([
     { section: 'Swap', history: 'Your swaps', amount: 'Amount in (BTC)' },
     { section: 'Liquidity', history: 'Your deposits', amount: 'Maximum BTC' },
-  ])('restores $section, its pool and request region without restoring its draft', async ({ section, history, amount }) => {
+  ])('restores $section context after selecting the active sidebar entry again, without restoring its draft', async ({ section, history, amount }) => {
     const { show } = venue();
     const user = userEvent.setup();
     const first = render(show());
@@ -63,6 +71,9 @@ describe('workspace location after a reload', () => {
     const requests = screen.getByRole('heading', { name: history }).closest('[data-slot="card"]')!.parentElement!;
     vi.spyOn(requests, 'getBoundingClientRect').mockReturnValue({ top: 20 } as DOMRect);
     fireEvent.scroll(screen.getByRole('main').parentElement!);
+    await navigate(user, section);
+    expect(screen.getByLabelText('Pool')).toHaveTextContent(SECOND_POOL.name);
+    expect(screen.getByLabelText(amount)).toHaveValue('0.05');
 
     const saved = JSON.parse(window.sessionStorage.getItem(storageKey(TRADER))!);
     expect(saved).toEqual({ name: section === 'Swap' ? 'trader-swap' : 'trader-liquidity', poolId: SECOND_POOL.poolId, requests: true });
@@ -79,6 +90,32 @@ describe('workspace location after a reload', () => {
     fireEvent.scroll(screen.getByRole('main').parentElement!);
     expect(JSON.parse(window.sessionStorage.getItem(storageKey(TRADER))!).requests).toBe(false);
     expect(scroll.mock.calls.filter(([options]) => typeof options === 'object' && options?.block === 'start')).toHaveLength(1);
+  });
+
+  it.each([
+    { section: 'Swap', destination: 'trader-swap', amount: 'Amount in (BTC)' },
+    { section: 'Liquidity', destination: 'trader-liquidity', amount: 'Maximum BTC' },
+  ] as const)('keeps $section pool selection after opening a same-section notification and reloading', async ({ section, destination, amount }) => {
+    const { client } = venue();
+    const show = () => <DexProvider client={client} session={keycloakSession(TRADER)}>
+      <App />
+      <RequestNotice destination={destination} />
+    </DexProvider>;
+    const user = userEvent.setup();
+    const first = render(show());
+    await navigate(user, section);
+    await screen.findByLabelText(amount);
+    await pick(user, 'Pool', SECOND_POOL.name);
+    await user.click(screen.getByRole('button', { name: 'Publish request update' }));
+    await user.click(screen.getByRole('button', { name: /^Notifications/ }));
+    const panel = screen.getByRole('dialog', { name: 'Notifications' });
+    await user.click(within(panel).getByRole('button', { name: 'View: Request updated' }));
+    expect(screen.queryByRole('dialog', { name: 'Notifications' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Pool')).toHaveTextContent(SECOND_POOL.name);
+    first.unmount();
+    render(show());
+    await screen.findByLabelText(amount);
+    expect(screen.getByLabelText('Pool')).toHaveTextContent(SECOND_POOL.name);
   });
 
   it('keeps two traders locations separate when they switch accounts', async () => {

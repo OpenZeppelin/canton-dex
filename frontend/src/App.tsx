@@ -108,10 +108,13 @@ export function App() {
   const items = navFor(role ?? 'TRADER', demo !== null, operating);
   const reachable = items.some((item) => item.id === sectionOf(requested));
   const view = reachable ? requested : sectionViews[items[0]!.id];
+  const selectSection = (id: Section) => {
+    leaveDocs();
+    if (view.name !== id) setView(sectionViews[id]);
+  };
   const navigateNotification = (destination: NotificationDestination) => {
     if (!items.some((item) => item.id === destination)) return;
-    leaveDocs();
-    setView(sectionViews[destination]);
+    selectSection(destination);
   };
   const canNavigateNotification = (destination: NotificationDestination) => items.some((item) => item.id === destination);
   const notificationBell = session.current && signedIn
@@ -153,10 +156,7 @@ export function App() {
           <Sidebar
             items={session.current ? items : []}
             activeId={sectionOf(view)}
-            onSelect={(id) => {
-              leaveDocs();
-              setView(sectionViews[id]);
-            }}
+            onSelect={selectSection}
             docs={{ active: docs, onSelect: openDocs }}
             toolbar={notificationBell}
             footer={
