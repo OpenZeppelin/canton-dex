@@ -566,11 +566,14 @@ describe('the trader’s own requests', () => {
       },
     });
 
-    expect(await screen.findByText('Settled')).toBeInTheDocument();
-    expect(screen.getByText('2,950.123456 USDC')).toBeInTheDocument();
+    const history = await screen.findByRole('table', { name: 'Your swaps' });
+    const request = within(history).getByRole('button', { name: 'Details for swap swap-0001' });
+    const row = request.closest('tr')!;
+    expect(within(row).getByRole('cell', { name: 'Settled' })).toBeInTheDocument();
+    expect(within(row).getByRole('cell', { name: '2,950.123456 USDC' })).toBeInTheDocument();
 
     // The detail opens at full width, with every identifier whole.
-    await user.click(screen.getByRole('button', { name: 'Details for swap swap-0001' }));
+    await user.click(request);
     const detail = await screen.findByRole('dialog');
     expect(within(detail).getByText('Paid out').nextElementSibling).toHaveTextContent('2,950.123456 USDC');
     expect(within(detail).getByText('00alloc0002')).toBeInTheDocument();
@@ -756,19 +759,28 @@ describe('a submission whose reply never arrives', () => {
 
 describe('what the ledger does to a balance', () => {
   it('reads holdings again when a queued request settles', async () => {
-    let history: Swap[] = [swap({ status: 'READY' })];
+    const previous = swap({ swapId: 'swap-previous', status: 'SETTLED', amountOut: '2941.176470' });
+    let history: Swap[] = [previous, swap({ status: 'READY' })];
     let held = BALANCES;
     const balances = vi.fn(() => Promise.resolve(held));
 
+    render(<h2>Settled</h2>);
     desk({
       tokens: { balances, faucetStatus: () => Promise.resolve(CLAIMED) },
       swaps: { activity: () => Promise.resolve({ items: history, nextCursor: null }) },
     });
 
-    expect(await screen.findByText('Queued for settlement')).toBeInTheDocument();
+    const activity = await screen.findByRole('table', { name: 'Your swaps' });
+    const row = within(activity)
+      .getByRole('button', { name: 'Details for swap swap-0001' }).closest('tr')!;
+    expect(within(row).getByRole('cell', { name: 'Queued for settlement' })).toBeInTheDocument();
+    expect(within(row).queryByRole('cell', { name: 'Settled' })).not.toBeInTheDocument();
+    const previousRow = within(activity)
+      .getByRole('button', { name: `Details for swap ${previous.swapId}` }).closest('tr')!;
+    expect(within(previousRow).getByRole('cell', { name: 'Settled' })).toBeInTheDocument();
     const reads = balances.mock.calls.length;
 
-    history = [swap({ status: 'SETTLED', amountOut: '2950.123456' })];
+    history = [previous, swap({ status: 'SETTLED', amountOut: '2950.123456' })];
     held = {
       ...BALANCES,
       balances: [
@@ -785,7 +797,9 @@ describe('what the ledger does to a balance', () => {
     };
 
     // The poll notices the settlement, and the holdings follow from it.
-    expect(await screen.findByText('Settled', {}, { timeout: 10_000 })).toBeInTheDocument();
+    expect(
+      await within(row).findByRole('cell', { name: 'Settled' }, { timeout: 10_000 }),
+    ).toBeInTheDocument();
     await waitFor(() => expect(balances.mock.calls.length).toBeGreaterThan(reads));
     expect(await screen.findByText('0.05 BTC available')).toBeInTheDocument();
   });
@@ -816,7 +830,13 @@ describe('reaching an old request', () => {
     });
 
     // Nothing reclaimable is on the newest page.
-    expect(await screen.findAllByText('Settled')).toHaveLength(20);
+    const history = await screen.findByRole('table', { name: 'Your swaps' });
+    expect(within(history).getAllByRole('row')).toHaveLength(newest.length + 1);
+    for (const request of newest) {
+      const row = within(history)
+        .getByRole('button', { name: `Details for swap ${request.swapId}` }).closest('tr')!;
+      expect(within(row).getByRole('cell', { name: 'Settled' })).toBeInTheDocument();
+    }
     expect(screen.queryByRole('button', { name: 'Reclaim' })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Older' }));
