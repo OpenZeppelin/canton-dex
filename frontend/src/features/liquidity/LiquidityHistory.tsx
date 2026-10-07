@@ -190,27 +190,37 @@ export function LiquidityHistory<R extends LiquidityRequest>({
                 {
                   id: 'detail',
                   header: <span className="sr-only">Detail</span>,
-                  cell: (request) => (
-                    <div className="flex items-center justify-end gap-2">
-                      {request.canRecover ? (
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          loading={prepare.pending && preparing === request.requestId}
-                          disabled={
-                            busy ||
-                            draft !== undefined ||
-                            !openPoolIds.includes(request.terms.poolId) ||
-                            (lacksPoolAccess(error) && preparing === request.requestId)
-                          }
-                          onClick={() => prepare.perform(request)}
-                        >
-                          Recover funds
-                        </Button>
-                      ) : null}
-                      <RequestDetail request={request} balances={balances} />
-                    </div>
-                  ),
+                  cell: (request) => {
+                    const reason = !openPoolIds.includes(request.terms.poolId) ||
+                      (lacksPoolAccess(error) && preparing === request.requestId)
+                      ? 'Pool access is required.'
+                      : draft !== undefined
+                        ? 'Finish or cancel the open recovery first.'
+                        : undefined;
+                    const reasonId = `${titleId}-recover-${request.requestId}`;
+                    return (
+                      <div className="flex flex-col items-end gap-1">
+                        <div className="flex items-center gap-2">
+                          {request.canRecover ? (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              loading={prepare.pending && preparing === request.requestId}
+                              disabled={busy || reason !== undefined}
+                              aria-describedby={reason ? reasonId : undefined}
+                              onClick={() => prepare.perform(request)}
+                            >
+                              Recover funds
+                            </Button>
+                          ) : null}
+                          <RequestDetail request={request} balances={balances} />
+                        </div>
+                        {request.canRecover && reason ? (
+                          <span id={reasonId} className="text-muted-foreground text-xs">{reason}</span>
+                        ) : null}
+                      </div>
+                    );
+                  },
                 },
               ]}
               rows={page.items}

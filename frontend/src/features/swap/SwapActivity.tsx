@@ -164,10 +164,9 @@ export function SwapActivity({
                       swap={swap}
                       balances={balances}
                       busy={reclaim.pending && reclaiming === swap.swapId}
-                      disabled={
-                        reclaim.pending || !openPoolIds.includes(swap.poolId) ||
-                        (lacksPoolAccess(reclaim.error) && reclaiming === swap.swapId)
-                      }
+                      pending={reclaim.pending}
+                      accessRequired={!openPoolIds.includes(swap.poolId) ||
+                        (lacksPoolAccess(reclaim.error) && reclaiming === swap.swapId)}
                       onReclaim={async () => {
                         setReclaiming(swap.swapId);
                         await reclaim.perform(swap);
@@ -241,21 +240,31 @@ function SwapDetail({
   swap,
   balances,
   busy,
-  disabled,
+  pending,
+  accessRequired,
   onReclaim,
 }: {
   swap: Swap;
   balances: readonly TokenBalance[];
   busy: boolean;
-  disabled: boolean;
+  pending: boolean;
+  accessRequired: boolean;
   onReclaim: () => void;
 }) {
+  const reasonId = useId();
   const amount = (value: string, instrument: Swap['inputInstrument']) =>
     `${formatExact(value, decimalsOf(balances, instrument))} ${instrumentLabel(balances, instrument)}`;
   return (
-    <div className="flex items-center justify-end gap-2">
+    <div className="flex flex-wrap items-center justify-end gap-2">
       {swap.canWithdraw ? (
-        <Button size="sm" variant="secondary" loading={busy} disabled={disabled} onClick={onReclaim}>
+        <Button
+          size="sm"
+          variant="secondary"
+          loading={busy}
+          disabled={pending || accessRequired}
+          aria-describedby={accessRequired ? reasonId : undefined}
+          onClick={onReclaim}
+        >
           Reclaim
         </Button>
       ) : null}
@@ -299,6 +308,9 @@ function SwapDetail({
           ]}
         />
       </DetailDialog>
+      {swap.canWithdraw && accessRequired ? (
+        <span id={reasonId} className="basis-full text-right text-muted-foreground text-xs">Pool access is required.</span>
+      ) : null}
     </div>
   );
 }

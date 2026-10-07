@@ -1,5 +1,5 @@
 import { Banner, CardContent, LoadingButton as Button } from '@openzeppelin/ui-components';
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { useDexClient } from '../../app/runtime';
 import { useAction, useAsync, useLive } from '../../app/useAsync';
 import type { PoolProposalDecision, PoolProposalRecord } from '../../lib/api/types';
@@ -51,6 +51,7 @@ function PoolReview({ proposal, onChanged }: { proposal: PoolProposalRecord; onC
   const client = useDexClient();
   const live = useLive();
   const [price, setPrice] = useState('');
+  const reasonId = useId();
   const locked = useRef(false);
   const decision = useAction((input: PoolProposalDecision) =>
     client.governance.decidePoolProposal(proposal.proposalId, input));
@@ -87,8 +88,16 @@ function PoolReview({ proposal, onChanged }: { proposal: PoolProposalRecord; onC
               onChange={(event) => setPrice(event.target.value)}
             />
           </div>
-          <Button type="submit" loading={decision.pending} disabled={decision.pending || !valid}>Accept</Button>
+          <Button
+            type="submit"
+            loading={decision.pending}
+            disabled={decision.pending || !valid}
+            aria-describedby={!valid ? reasonId : undefined}
+          >Accept</Button>
           <Button type="button" variant="outline" disabled={decision.pending} onClick={() => void decide({ action: 'reject' })}>Reject</Button>
+          {!valid ? (
+            <p id={reasonId} className="basis-full text-muted-foreground text-xs">Enter a valid initial price to accept.</p>
+          ) : null}
         </form>
       ) : null}
     </PoolProposalCard>

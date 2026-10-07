@@ -1,5 +1,5 @@
 import { Banner, CardContent, LoadingButton as Button } from '@openzeppelin/ui-components';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useDexClient, useSession, useSignedInClient } from '../../app/runtime';
 import { useAction, useAsync, type AsyncResult } from '../../app/useAsync';
 import { useNotificationPublish } from '../../app/notifications';
@@ -189,6 +189,7 @@ function Proposal({
   const client = useDexClient();
   const [chosen, setChosen] = useState('');
   const successor = chosen.trim();
+  const reasonId = useId();
 
   return (
     <div className="flex flex-wrap items-end gap-2.5">
@@ -204,10 +205,14 @@ function Proposal({
       <Button
         loading={pending}
         disabled={pending || successor === ''}
+        aria-describedby={successor === '' ? reasonId : undefined}
         onClick={() => void act(() => client.governance.propose(successor))}
       >
         Propose for every pool
       </Button>
+      {successor === '' ? (
+        <p id={reasonId} className="basis-full text-muted-foreground text-xs">Enter the successor party ID.</p>
+      ) : null}
     </div>
   );
 }
@@ -225,6 +230,14 @@ function AccessApproval({
   const [trader, setTrader] = useState('');
   const [poolId, setPoolId] = useState('');
   const publish = useNotificationPublish();
+  const reasonId = useId();
+  const reason = venue.traders.length === 0
+    ? 'No registered traders available.'
+    : venue.pools.length === 0
+      ? 'No pools available.'
+      : trader === '' || poolId === ''
+        ? 'Choose a trader and a pool.'
+        : undefined;
 
   async function approve() {
     const traderName = venue.traders.find((party) => party.partyId === trader)?.displayName ?? 'Trader';
@@ -268,11 +281,13 @@ function AccessApproval({
           <Button
             loading={pending}
             disabled={pending || trader === '' || poolId === ''}
+            aria-describedby={reason ? reasonId : undefined}
             onClick={() => void approve()}
           >
             Approve access
           </Button>
         </div>
+        {reason ? <p id={reasonId} className="text-muted-foreground text-xs">{reason}</p> : null}
       </CardContent>
     </Card>
   );

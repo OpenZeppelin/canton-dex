@@ -91,21 +91,32 @@ export function Positions({
                 {
                   id: 'action',
                   header: 'Action',
-                  cell: (position) => (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={
-                        disabled ||
-                        !redeemable(position) ||
-                        !openPoolIds.includes(position.poolId) ||
-                        pausedPool(position) !== undefined
-                      }
-                      onClick={() => onWithdraw(position)}
-                    >
-                      Withdraw
-                    </Button>
-                  ),
+                  cell: (position) => {
+                    const reason = !openPoolIds.includes(position.poolId)
+                      ? 'Pool access is required.'
+                      : pausedPool(position)
+                        ? 'Pool is paused.'
+                        : !redeemable(position)
+                          ? 'No LP tokens available.'
+                          : disabled
+                            ? 'Close the open withdrawal first.'
+                            : undefined;
+                    const reasonId = `${title}-withdraw-${position.poolId}`;
+                    return (
+                      <div className="flex flex-col items-start gap-1">
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={reason !== undefined}
+                          aria-describedby={reason ? reasonId : undefined}
+                          onClick={() => onWithdraw(position)}
+                        >
+                          Withdraw
+                        </Button>
+                        {reason ? <span id={reasonId} className="text-muted-foreground text-xs">{reason}</span> : null}
+                      </div>
+                    );
+                  },
                 },
               ]}
               rows={page.items}
