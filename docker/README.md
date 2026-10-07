@@ -1,7 +1,8 @@
 # Development Docker stack
 
-Run `make docker-run` or `docker compose -f docker/compose.dev.yaml` from the
-repository root. `compose.dev.yaml` is the sole Compose entry point, explicitly
+Start the stack with `make docker-run` from the repository root. Use
+`docker compose -f docker/compose.dev.yaml` for the maintenance commands below.
+`compose.dev.yaml` is the sole Compose entry point, explicitly
 for local development, and defaults to the project name `canton-dex`. Set
 `COMPOSE_PROJECT_NAME` and `COMPOSE_FILE` to use an isolated stack and ports.
 
