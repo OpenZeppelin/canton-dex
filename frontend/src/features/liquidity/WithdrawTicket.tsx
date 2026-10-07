@@ -140,7 +140,7 @@ export function WithdrawTicket({
           disabled={busy}
           hint={<>
             <span className="block">{amountFormatHelp(lp.decimals)}</span>
-            {formatExact(lp.available, lp.decimals)} {lp.symbol} available
+            {lp.available} {lp.symbol} available
           </>}
           error={touched ? amountError : undefined}
           onChange={(event) => {

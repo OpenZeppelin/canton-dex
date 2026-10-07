@@ -176,7 +176,7 @@ export function DepositTicket({
               <span className="block">{amountFormatHelp(baseBalance?.decimals)}</span>
               {baseBalance ? (
                 <span className="flex items-center justify-between gap-2">
-                  <span>{formatExact(baseBalance.available, baseBalance.decimals)} {baseBalance.symbol} available</span>
+                  <span>{baseBalance.available} {baseBalance.symbol} available</span>
                   <Button
                     size="sm"
                     variant="ghost"
@@ -209,7 +209,7 @@ export function DepositTicket({
               <span className="block">{amountFormatHelp(quoteBalance?.decimals)}</span>
               {quoteBalance ? (
                 <span className="flex items-center justify-between gap-2">
-                  <span>{formatExact(quoteBalance.available, quoteBalance.decimals)} {quoteBalance.symbol} available</span>
+                  <span>{quoteBalance.available} {quoteBalance.symbol} available</span>
                   <Button
                     size="sm"
                     variant="ghost"

@@ -209,6 +209,8 @@ describe('a first deposit', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Max BTC' }));
     await user.click(screen.getByRole('button', { name: 'Max USDC' }));
+    expect(screen.getByText(`${available[0]} BTC available`)).toBeInTheDocument();
+    expect(screen.getByText(`${available[1]} USDC available`)).toBeInTheDocument();
     expect(screen.getByLabelText('Maximum BTC')).toHaveValue(available[0]);
     expect(screen.getByLabelText('Maximum USDC')).toHaveValue(available[1]);
     await user.click(screen.getByRole('button', { name: 'Get a quote' }));
@@ -230,6 +232,17 @@ describe('a first deposit', () => {
     await act(async () => finish(DEPOSIT_QUOTE));
     expect(screen.getByRole('button', { name: 'Max BTC' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Max USDC' })).toBeEnabled();
+  });
+
+  it('keeps grouping commas invalid in deposit amounts', async () => {
+    const quoteDepositCall = vi.fn();
+    const user = desk({ lp: { quoteDeposit: quoteDepositCall } });
+    await user.type(await screen.findByLabelText('Maximum BTC'), '0.05');
+    await user.type(screen.getByLabelText('Maximum USDC'), '1,000');
+    await user.click(screen.getByRole('button', { name: 'Get a quote' }));
+    expect(screen.getByLabelText('Maximum USDC')).toHaveValue('1,000');
+    expect(screen.getByLabelText('Maximum USDC')).toHaveAccessibleDescription(/omit commas/);
+    expect(quoteDepositCall).not.toHaveBeenCalled();
   });
 
   it('shows the venue’s own terms, including the LP locked in the pool for good', async () => {
@@ -509,6 +522,7 @@ describe('positions and redemption', () => {
     const user = desk({ lp: { positions: () => Promise.resolve(HELD) } });
     await user.click(await screen.findByRole('button', { name: 'Withdraw' }));
     expect(await screen.findByLabelText('LP to redeem')).toHaveAccessibleDescription(/Up to 10 decimal places/);
+    expect(screen.getByLabelText('LP to redeem')).toHaveAccessibleDescription(/1124\.7448713915 LP available/);
   });
 
   it('lists what the trader owns and redeems it with current pool access, pool by pool', async () => {
