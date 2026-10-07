@@ -1,9 +1,10 @@
 import { Button } from '@openzeppelin/ui-components';
-import { lazy, Suspense, useRef, useState, type ReactElement } from 'react';
+import { lazy, Suspense, useRef, type ReactElement } from 'react';
 import { useDemoApi, useDemoControls, useSession, type Session } from './app/runtime';
 import { Sidebar } from './app/Sidebar';
 import { Mark } from './app/Mark';
 import { useDocsRoute } from './app/useDocsRoute';
+import { sectionOf, sectionViews, useWorkspaceLocation, type Section, type View } from './app/workspaceLocation';
 import type { AsyncResult } from './app/useAsync';
 import { useTheme } from './app/useTheme';
 import { useIsCompact } from './app/useMediaQuery';
@@ -38,25 +39,6 @@ import { NotificationBell, NotificationToast } from './ui/NotificationBell';
 const DocsPage = lazy(() =>
   import('./features/docs/DocsPage').then((module) => ({ default: module.DocsPage })),
 );
-
-type View =
-  | { name: 'trader-dashboard' }
-  /** `poolId` is the pool the trader asked for, where they named one. */
-  | { name: 'trader-swap'; poolId?: string }
-  | { name: 'trader-liquidity' }
-  | { name: 'trader-onboarding' }
-  | { name: typeof FAUCET_SECTION }
-  | { name: 'operator-onboardings' }
-  | { name: 'operator-onboarding'; onboardingId: string }
-  | { name: 'operator-pools' }
-  | { name: 'operator-settlement' }
-  | { name: 'operator-proposal'; proposalId: string }
-  | { name: 'new-pool-proposals' }
-  | { name: 'operator-succession' }
-  | { name: 'active-successions' };
-
-/** A view that has its own entry in the sidebar. Detail views do not. */
-type Section = Exclude<View['name'], 'operator-onboarding' | 'operator-proposal'>;
 
 type NavItem = { id: Section; label: string; group?: string };
 
@@ -95,33 +77,6 @@ function navFor(role: Role, simulated: boolean, operating: boolean): readonly Na
   ];
 }
 
-/** A detail view keeps its parent section highlighted. */
-function sectionOf(view: View): Section {
-  switch (view.name) {
-    case 'operator-onboarding':
-      return 'operator-onboardings';
-    case 'operator-proposal':
-      return 'operator-pools';
-    default:
-      return view.name;
-  }
-}
-
-/** The one place a sidebar id becomes a view, so neither side needs a cast. */
-const sectionViews: Record<Section, View> = {
-  [FAUCET_SECTION]: { name: FAUCET_SECTION },
-  'trader-dashboard': { name: 'trader-dashboard' },
-  'trader-swap': { name: 'trader-swap' },
-  'trader-liquidity': { name: 'trader-liquidity' },
-  'trader-onboarding': { name: 'trader-onboarding' },
-  'operator-onboardings': { name: 'operator-onboardings' },
-  'operator-pools': { name: 'operator-pools' },
-  'operator-settlement': { name: 'operator-settlement' },
-  'new-pool-proposals': { name: 'new-pool-proposals' },
-  'operator-succession': { name: 'operator-succession' },
-  'active-successions': { name: 'active-successions' },
-};
-
 export function App() {
   const session = useSession();
   const demo = useDemoApi();
@@ -129,7 +84,7 @@ export function App() {
   const { dark, toggle } = useTheme();
   const compact = useIsCompact();
   const notificationTrigger = useRef<HTMLButtonElement>(null);
-  const [requested, setView] = useState<View>({ name: 'trader-dashboard' });
+  const { requested, navigate: setView } = useWorkspaceLocation(session);
   const { docs, open: openDocs, leave: leaveDocs } = useDocsRoute();
   const role = session.current?.role;
   const realLogin = session.mode === 'keycloak';
@@ -461,16 +416,28 @@ function ViewContent({
       return demo ? (
         <SwapRequestFlow
           initialPoolId={view.poolId}
+          restoreRequests={view.requests}
+          onPoolId={(poolId) => navigate({ ...view, poolId })}
+          onRequestsChange={(requests) => navigate({ ...view, requests })}
           onGoToOnboarding={() => navigate({ name: 'trader-onboarding' })}
         />
       ) : (
         <SwapDesk
           initialPoolId={view.poolId}
+          restoreRequests={view.requests}
+          onPoolId={(poolId) => navigate({ ...view, poolId })}
+          onRequestsChange={(requests) => navigate({ ...view, requests })}
           onGoToOnboarding={() => navigate({ name: 'trader-onboarding' })}
         />
       );
     case 'trader-liquidity':
-      return <LiquidityDesk onGoToOnboarding={() => navigate({ name: 'trader-onboarding' })} />;
+      return <LiquidityDesk
+        initialPoolId={view.poolId}
+        restoreRequests={view.requests}
+        onPoolId={(poolId) => navigate({ ...view, poolId })}
+        onRequestsChange={(requests) => navigate({ ...view, requests })}
+        onGoToOnboarding={() => navigate({ name: 'trader-onboarding' })}
+      />;
     case 'operator-onboardings':
       return (
         <OperatorOnboardingList

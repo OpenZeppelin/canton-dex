@@ -34,6 +34,7 @@ if (inBrowser) {
 beforeEach(() => {
   if (!inBrowser) return;
   window.localStorage?.clear();
+  window.sessionStorage?.clear();
   resetViewport();
 });
 

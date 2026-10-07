@@ -2,6 +2,7 @@ import { Banner, Button } from '@openzeppelin/ui-components';
 import { useState } from 'react';
 import { useDexClient, useWallet } from '../../app/runtime';
 import { useAsync, useChange } from '../../app/useAsync';
+import { useRequestLocation } from '../../app/useRequestLocation';
 import { Card } from '../../ui/Card';
 import { PageHeader } from '../../ui/PageHeader';
 import { EmptyState, ErrorState, Loading, RefreshFailure } from '../../ui/States';
@@ -19,10 +20,22 @@ import { useRequestHistory } from './useRequestHistory';
 import { WithdrawTicket } from './WithdrawTicket';
 
 /** Deposits, redemption and recovery need current pool access; positions and history do not. */
-export function LiquidityDesk({ onGoToOnboarding }: { onGoToOnboarding: () => void }) {
+export function LiquidityDesk({
+  onGoToOnboarding,
+  initialPoolId,
+  restoreRequests = false,
+  onPoolId,
+  onRequestsChange,
+}: {
+  onGoToOnboarding: () => void;
+  initialPoolId?: string;
+  restoreRequests?: boolean;
+  onPoolId?: (poolId: string) => void;
+  onRequestsChange?: (requests: boolean) => void;
+}) {
   const client = useDexClient();
   const wallet = useWallet();
-  const [poolId, setPoolId] = useState('');
+  const [poolId, setPoolId] = useState(initialPoolId ?? '');
   const [redeemingPoolId, setRedeemingPoolId] = useState<string>();
 
   const onboarding = useAsync((signal) => client.onboarding.mine({ signal }), [client]);
@@ -47,6 +60,11 @@ export function LiquidityDesk({ onGoToOnboarding }: { onGoToOnboarding: () => vo
     (signal) => client.pools.get(selected!.poolId, { signal }),
     [client, selected?.poolId],
     { enabled: selected !== undefined },
+  );
+  const history = useRequestLocation(
+    restoreRequests,
+    [onboarding, catalogue, balances, positions, deposits.activity, withdrawals.activity, ...(selected ? [pool] : [])],
+    onRequestsChange,
   );
 
   function refreshHoldings() {
@@ -97,7 +115,10 @@ export function LiquidityDesk({ onGoToOnboarding }: { onGoToOnboarding: () => vo
             pool={pool}
             pause={selected}
             poolId={selected.poolId}
-            onPoolId={setPoolId}
+            onPoolId={(next) => {
+              setPoolId(next);
+              onPoolId?.(next);
+            }}
             balances={balances}
             signer={signer}
             unresolvedRequestId={deposits.recovering}
@@ -148,35 +169,37 @@ export function LiquidityDesk({ onGoToOnboarding }: { onGoToOnboarding: () => vo
         />
       ) : null}
 
-      <LiquidityHistory
-        title="Your deposits"
-        history={deposits}
-        balances={held}
-        signer={signer}
-        openPoolIds={openPoolIds}
-        prepareRecovery={(requestId) => client.lp.prepareDepositCancellation(requestId)}
-        submitRecovery={(requestId, input) => client.lp.submitDepositCancellation(requestId, input)}
-        onRecovered={() => {
-          deposits.activity.reload();
-          refreshHoldings();
-        }}
-      />
+      <div ref={history} className="flex flex-col gap-6 scroll-mt-20" onFocusCapture={() => onRequestsChange?.(true)}>
+        <LiquidityHistory
+          title="Your deposits"
+          history={deposits}
+          balances={held}
+          signer={signer}
+          openPoolIds={openPoolIds}
+          prepareRecovery={(requestId) => client.lp.prepareDepositCancellation(requestId)}
+          submitRecovery={(requestId, input) => client.lp.submitDepositCancellation(requestId, input)}
+          onRecovered={() => {
+            deposits.activity.reload();
+            refreshHoldings();
+          }}
+        />
 
-      <LiquidityHistory
-        title="Your withdrawals"
-        history={withdrawals}
-        balances={held}
-        signer={signer}
-        openPoolIds={openPoolIds}
-        prepareRecovery={(requestId) => client.lp.prepareWithdrawalCancellation(requestId)}
-        submitRecovery={(requestId, input) =>
-          client.lp.submitWithdrawalCancellation(requestId, input)
-        }
-        onRecovered={() => {
-          withdrawals.activity.reload();
-          refreshHoldings();
-        }}
-      />
+        <LiquidityHistory
+          title="Your withdrawals"
+          history={withdrawals}
+          balances={held}
+          signer={signer}
+          openPoolIds={openPoolIds}
+          prepareRecovery={(requestId) => client.lp.prepareWithdrawalCancellation(requestId)}
+          submitRecovery={(requestId, input) =>
+            client.lp.submitWithdrawalCancellation(requestId, input)
+          }
+          onRecovered={() => {
+            withdrawals.activity.reload();
+            refreshHoldings();
+          }}
+        />
+      </div>
 
       {wallet ? <SigningKey wallet={wallet} party={party} /> : null}
     </div>

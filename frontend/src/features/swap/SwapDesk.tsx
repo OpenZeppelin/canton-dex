@@ -11,6 +11,7 @@ import { Banner, Button } from '@openzeppelin/ui-components';
 import { useEffect, useRef, useState } from 'react';
 import { useDexClient, useWallet } from '../../app/runtime';
 import { useAsync, useChange } from '../../app/useAsync';
+import { useRequestLocation } from '../../app/useRequestLocation';
 import type { SwapActivity as SwapActivityPage } from '../../lib/api/types';
 import { Card } from '../../ui/Card';
 import { EmptyState, ErrorState, Loading, RefreshFailure } from '../../ui/States';
@@ -54,6 +55,9 @@ function lifecycle(page: SwapActivityPage | undefined): string | undefined {
 export function SwapDesk({
   onGoToOnboarding,
   initialPoolId,
+  restoreRequests = false,
+  onPoolId,
+  onRequestsChange,
 }: {
   onGoToOnboarding: () => void;
   /**
@@ -61,6 +65,9 @@ export function SwapDesk({
    * has not opened to them is ignored, exactly as an unknown one is.
    */
   initialPoolId?: string;
+  restoreRequests?: boolean;
+  onPoolId?: (poolId: string) => void;
+  onRequestsChange?: (requests: boolean) => void;
 }) {
   const client = useDexClient();
   const wallet = useWallet();
@@ -115,6 +122,11 @@ export function SwapDesk({
     [client, selected?.poolId],
     { enabled: selected !== undefined },
   );
+  const history = useRequestLocation(
+    restoreRequests,
+    [onboarding, catalogue, balances, activity, ...(selected ? [pool] : [])],
+    onRequestsChange,
+  );
 
   if (onboarding.loading && onboarding.data === undefined) {
     return <Loading label="Loading your account" />;
@@ -144,7 +156,10 @@ export function SwapDesk({
             pool={pool}
             pause={selected}
             poolId={selected.poolId}
-            onPoolId={setPoolId}
+            onPoolId={(next) => {
+              setPoolId(next);
+              onPoolId?.(next);
+            }}
             balances={balances}
             signer={signer}
             unresolvedSwapId={recovering}
@@ -175,21 +190,23 @@ export function SwapDesk({
         <Balances balances={balances} />
       </div>
 
-      <SwapActivity
-        activity={activity}
-        balances={balances.data?.balances ?? []}
-        signer={signer}
-        openPoolIds={openPoolIds}
-        recovering={recovering}
-        olderCursor={activity.data?.nextCursor ?? undefined}
-        canShowNewer={trail.length > 0}
-        onShowOlder={(next) => setTrail((seen) => [...seen, next])}
-        onShowNewer={() => setTrail((seen) => seen.slice(0, -1))}
-        onReclaimed={() => {
-          activity.reload();
-          balances.reload();
-        }}
-      />
+      <div ref={history} className="scroll-mt-20" onFocusCapture={() => onRequestsChange?.(true)}>
+        <SwapActivity
+          activity={activity}
+          balances={balances.data?.balances ?? []}
+          signer={signer}
+          openPoolIds={openPoolIds}
+          recovering={recovering}
+          olderCursor={activity.data?.nextCursor ?? undefined}
+          canShowNewer={trail.length > 0}
+          onShowOlder={(next) => setTrail((seen) => [...seen, next])}
+          onShowNewer={() => setTrail((seen) => seen.slice(0, -1))}
+          onReclaimed={() => {
+            activity.reload();
+            balances.reload();
+          }}
+        />
+      </div>
 
       {wallet ? <SigningKey wallet={wallet} party={party} /> : null}
     </div>

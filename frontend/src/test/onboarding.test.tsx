@@ -117,7 +117,13 @@ describe('onboarding', () => {
 
     await actAs('Alice Carter');
 
+    // Returning to Alice restores her onboarding screen, including its rejection.
+    expect(await screen.findByRole('heading', { name: 'Onboarding' })).toBeInTheDocument();
+    const denied = await screen.findByText('No pool access granted');
+    expect(within(denied.closest('li')!).getByText('Rejected')).toBeInTheDocument();
+
     // The dashboard leads with the rejection and offers no way to trade.
+    await goTo(user, 'Dashboard');
     expect(await screen.findByText('Your application was rejected')).toBeInTheDocument();
     expect(await screen.findByText('Rejected')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Request swap' })).not.toBeInTheDocument();

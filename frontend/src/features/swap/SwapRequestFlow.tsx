@@ -8,6 +8,7 @@ import { NUMERIC } from '../../ui/table';
 import { useId, useRef, useState } from 'react';
 import { requireDemoApi } from '../../app/runtime';
 import { useAction, useAsync, type ActionResult } from '../../app/useAsync';
+import { useRequestLocation } from '../../app/useRequestLocation';
 import { useNow } from '../../app/useNow';
 import type { Pool, SwapDirection, SwapPreparation, SwapQuote, SwapRequest } from '../../lib/api/types';
 import { errorCode, MAX_SLIPPAGE_BPS, parseAmount } from '../../lib/api/types';
@@ -44,16 +45,23 @@ interface AttemptGuard {
 export function SwapRequestFlow({
   onGoToOnboarding,
   initialPoolId,
+  restoreRequests = false,
+  onPoolId,
+  onRequestsChange,
 }: {
   onGoToOnboarding: () => void;
   /** The pool the trader arrived for, from the dashboard. */
   initialPoolId?: string;
+  restoreRequests?: boolean;
+  onPoolId?: (poolId: string) => void;
+  onRequestsChange?: (requests: boolean) => void;
 }) {
   const openRequestsTitle = useId();
   const demo = requireDemoApi();
   const pools = useAsync(() => demo.swaps.eligiblePools(), [demo]);
   const requests = useAsync(() => demo.swaps.listRequests(), [demo]);
   const instruments = useAsync(() => demo.pools.listInstruments(), [demo]);
+  const history = useRequestLocation(restoreRequests, [pools, requests, instruments], onRequestsChange);
 
   if (pools.loading || instruments.loading) return <Loading label="Loading eligible pools" />;
   if (pools.error) return <ErrorState error={pools.error} onRetry={pools.reload} />;
@@ -78,6 +86,7 @@ export function SwapRequestFlow({
           pools={pools.data}
           symbol={symbol}
           initialPoolId={initialPoolId}
+          onPoolId={onPoolId}
           onSubmitted={requests.reload}
         />
       ) : (
@@ -93,50 +102,52 @@ export function SwapRequestFlow({
         </Card>
       )}
 
-      <Card>
-        <CardHeader title="Your swap requests" titleId={openRequestsTitle} />
-        <AsyncSection
-          result={requests}
-          label="Loading your requests"
-          rows={2}
-          empty={<EmptyState title="No requests yet" />}
-        >
-          {(list) => (
-            <DataTable
-              aria-labelledby={openRequestsTitle}
-              columns={[
-                {
-                  id: 'request',
-                  header: 'Request',
-                  cellClassName: 'font-mono text-xs',
-                  cell: (request) => request.requestId,
-                },
-                { id: 'pool', header: 'Pool', cell: (request) => request.poolName },
-                {
-                  ...NUMERIC,
-                  id: 'amount-in',
-                  header: 'Amount in',
-                  cell: (request) => formatAmount(request.amountIn),
-                },
-                {
-                  ...NUMERIC,
-                  id: 'min-out',
-                  header: 'Minimum out',
-                  cell: (request) => formatAmount(request.minOut),
-                },
-                {
-                  id: 'status',
-                  header: 'Status',
-                  cell: () => <StatusBadge tone="progress" dot label="Awaiting settlement" />,
-                },
-              ]}
-              rows={list}
-              getRowKey={(request) => request.requestId}
-              className="border-0"
-            />
-          )}
-        </AsyncSection>
-      </Card>
+      <div ref={history} className="scroll-mt-20" onFocusCapture={() => onRequestsChange?.(true)}>
+        <Card>
+          <CardHeader title="Your swap requests" titleId={openRequestsTitle} />
+          <AsyncSection
+            result={requests}
+            label="Loading your requests"
+            rows={2}
+            empty={<EmptyState title="No requests yet" />}
+          >
+            {(list) => (
+              <DataTable
+                aria-labelledby={openRequestsTitle}
+                columns={[
+                  {
+                    id: 'request',
+                    header: 'Request',
+                    cellClassName: 'font-mono text-xs',
+                    cell: (request) => request.requestId,
+                  },
+                  { id: 'pool', header: 'Pool', cell: (request) => request.poolName },
+                  {
+                    ...NUMERIC,
+                    id: 'amount-in',
+                    header: 'Amount in',
+                    cell: (request) => formatAmount(request.amountIn),
+                  },
+                  {
+                    ...NUMERIC,
+                    id: 'min-out',
+                    header: 'Minimum out',
+                    cell: (request) => formatAmount(request.minOut),
+                  },
+                  {
+                    id: 'status',
+                    header: 'Status',
+                    cell: () => <StatusBadge tone="progress" dot label="Awaiting settlement" />,
+                  },
+                ]}
+                rows={list}
+                getRowKey={(request) => request.requestId}
+                className="border-0"
+              />
+            )}
+          </AsyncSection>
+        </Card>
+      </div>
     </div>
   );
 }
@@ -146,11 +157,13 @@ function SwapComposer({
   symbol,
   initialPoolId,
   onSubmitted,
+  onPoolId,
 }: {
   pools: Pool[];
   symbol: (instrumentId: string) => string;
   initialPoolId: string | undefined;
   onSubmitted: () => void;
+  onPoolId: ((poolId: string) => void) | undefined;
 }) {
   const demo = requireDemoApi();
   const [stage, setStage] = useState<Stage>('compose');
@@ -216,7 +229,10 @@ function SwapComposer({
           <ComposeStage
             pools={pools}
             poolId={selected?.poolId ?? ''}
-            onPoolId={setPoolId}
+            onPoolId={(next) => {
+              setPoolId(next);
+              onPoolId?.(next);
+            }}
             direction={direction}
             onDirection={setDirection}
             base={selected ? symbol(selected.baseInstrumentId) : ''}
