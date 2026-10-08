@@ -1,12 +1,8 @@
-import { resolveSnapTarget } from '../wallet/snap';
-import type { SnapTarget } from '../wallet/types';
-
 /**
  * Entry point for environment configuration. Nothing else reads `import.meta.env`.
  *
- * Only public coordinates live here: the OIDC endpoint, the API prefix and the
- * Snap this build installs. No secret, password or admin credential is ever
- * read into the bundle.
+ * Only public coordinates live here: the OIDC endpoint and API prefix.
+ * No secret, password or admin credential is ever read into the bundle.
  */
 export interface KeycloakConfig {
   url: string;
@@ -34,12 +30,4 @@ export function keycloakConfig(): KeycloakConfig {
     realm: import.meta.env.VITE_KEYCLOAK_REALM ?? 'Dex',
     clientId: import.meta.env.VITE_KEYCLOAK_CLIENT_ID ?? 'dex-web',
   };
-}
-
-/**
- * Which Canton Snap to install. The published one, unless a development build
- * names a Snap served from this machine.
- */
-export function snapTarget(): SnapTarget {
-  return resolveSnapTarget(import.meta.env.VITE_SNAP_ID, import.meta.env.DEV);
 }

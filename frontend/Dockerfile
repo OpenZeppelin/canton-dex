@@ -7,5 +7,5 @@ RUN mkdir -p /app/client/node_modules /app/frontend/node_modules /prepared /home
 USER node
 WORKDIR /app/frontend
 
-EXPOSE 5180 4040
+EXPOSE 5180
 CMD ["sh", "scripts/dev-start.sh"]

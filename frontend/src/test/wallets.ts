@@ -1,4 +1,3 @@
-import { PUBLISHED_SNAP } from '../wallet/snap';
 import type { CantonWallet } from '../wallet/types';
 
 /**
@@ -11,7 +10,6 @@ export function testWallet(parts: Partial<CantonWallet> = {}): CantonWallet {
   const refuse = (name: string) => () =>
     Promise.reject(new Error(`${name} is not part of this test`));
   return {
-    target: PUBLISHED_SNAP,
     connect: refuse('wallet.connect'),
     publicKey: refuse('wallet.publicKey'),
     signTopology: refuse('wallet.signTopology'),

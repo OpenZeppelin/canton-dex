@@ -32,7 +32,8 @@
     "lucide-react": "^0.510.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "react-hook-form": "^7.88.0"
+    "react-hook-form": "^7.88.0",
+    "semver": "^7.8.5"
   },
   "devDependencies": {
     "@openzeppelin/ui-dev-cli": "^1.4.0",
@@ -44,6 +45,7 @@
     "@types/node": "24.13.5",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
+    "@types/semver": "^7.8.0",
     "@vitejs/plugin-react": "^5.0.0",
     "jsdom": "^26.0.0",
     "tailwindcss": "^4.3.3",

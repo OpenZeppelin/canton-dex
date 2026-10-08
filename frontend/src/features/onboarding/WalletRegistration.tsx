@@ -17,6 +17,7 @@ import {
   type WalletKey,
 } from '../../wallet/types';
 import { walletMessage } from '../wallet/signing';
+import { SNAP_ID, SNAP_VERSION_RANGE } from '../../wallet/snap';
 
 /**
  * Registering the trader's party with MetaMask and the Canton Snap.
@@ -36,7 +37,6 @@ export function WalletRegistration({
 }) {
   const client = useDexClient();
   const live = useLive();
-  const snap = wallet.target;
   const [keyIndex, setKeyIndex] = useKeyIndex();
   const [identity, setIdentity] = useState<WalletKey | null>(null);
 
@@ -114,8 +114,8 @@ export function WalletRegistration({
               : 'MetaMask will ask you to sign the registration.'}
         </p>
       </div>
-      {snap.local && !identity ? (
-        <Banner variant="warning" size="compact" dismissible={false}>This build requires MetaMask Flask.</Banner>
+      {!identity ? (
+        <Banner variant="warning" size="compact" dismissible={false}>MetaMask Flask is required.</Banner>
       ) : null}
 
       <DataList
@@ -197,7 +197,7 @@ export function WalletRegistration({
               label: 'Snap',
               value: (
                 <Mono>
-                  {snap.snapId}@{snap.version}
+                  {SNAP_ID}@{SNAP_VERSION_RANGE}
                 </Mono>
               ),
             },

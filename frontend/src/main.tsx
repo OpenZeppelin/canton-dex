@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import './styles/global.css';
 import { App } from './App';
 import { DemoRuntime, KeycloakRuntime } from './app/runtime';
-import { apiBaseUrl, authMode, keycloakConfig, snapTarget } from './auth/config';
+import { apiBaseUrl, authMode, keycloakConfig } from './auth/config';
 import { createKeycloakAuth } from './auth/keycloak';
 import { applyStoredTheme } from './app/useTheme';
 import { isDocsHash } from './features/docs/routes';
@@ -29,7 +29,7 @@ function realSession() {
     createDexClient({ baseUrl: apiBaseUrl(), getAccessToken: () => auth.accessToken() }),
   );
   return (
-    <KeycloakRuntime auth={auth} client={client} wallet={createMetaMaskWallet(window, snapTarget())}>
+    <KeycloakRuntime auth={auth} client={client} wallet={createMetaMaskWallet()}>
       <App />
     </KeycloakRuntime>
   );

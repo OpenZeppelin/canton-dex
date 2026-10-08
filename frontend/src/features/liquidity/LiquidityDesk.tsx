@@ -364,7 +364,7 @@ export function LiquidityDesk({
           </Tabs>
         </DialogContent>
       </Dialog>
-      {wallet ? <SigningKey wallet={wallet} party={party} /> : null}
+      {wallet ? <SigningKey party={party} /> : null}
     </div>
   );
 }

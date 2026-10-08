@@ -227,7 +227,7 @@ export function SwapDesk({
 
       {wallet ? (
         <Disclosure summary="Signing key">
-          <SigningKey wallet={wallet} party={party} />
+          <SigningKey party={party} />
         </Disclosure>
       ) : null}
     </div>

@@ -1,18 +1,16 @@
+import satisfies from 'semver/functions/satisfies';
 import { base64ToBytes, bytesToHex, hexToBase64 } from './encoding';
-import { PUBLISHED_SNAP } from './snap';
+import { SNAP_ID, MIN_SNAP_VERSION, SNAP_VERSION_RANGE } from './snap';
 import {
   isKeyIndex,
   PREPARED_HASH_BYTES,
   WalletError,
   type CantonWallet,
-  type SnapTarget,
   type WalletKey,
   type WalletSignature,
 } from './types';
 
-/** MetaMask's own EIP-6963 name. Brave Wallet and Phantom announce different ones. */
-const METAMASK_RDNS = 'io.metamask';
-/** Flask announces itself separately, and installs what MetaMask refuses. */
+/** Canton Snap's protected permissions currently require MetaMask Flask. */
 const FLASK_RDNS = 'io.metamask.flask';
 
 /** MetaMask's code for "the reader said no". */
@@ -38,7 +36,7 @@ interface AnnouncedProvider {
 }
 
 /** The provider that names itself, which is the only unambiguous answer. */
-function announcedProvider(scope: Window, rdns: string): Eip1193Provider | null {
+function announcedProvider(scope: Window): Eip1193Provider | null {
   const announced: AnnouncedProvider[] = [];
   const collect = (event: Event) => {
     const detail = (event as CustomEvent<AnnouncedProvider>).detail;
@@ -49,7 +47,7 @@ function announcedProvider(scope: Window, rdns: string): Eip1193Provider | null 
   scope.dispatchEvent(new Event('eip6963:requestProvider'));
   scope.removeEventListener('eip6963:announceProvider', collect);
 
-  return announced.find((one) => one.info.rdns === rdns)?.provider ?? null;
+  return announced.find((one) => one.info.rdns === FLASK_RDNS)?.provider ?? null;
 }
 
 /**
@@ -57,7 +55,7 @@ function announcedProvider(scope: Window, rdns: string): Eip1193Provider | null 
  *
  * Several wallets set `isMetaMask` for compatibility, so one that also names
  * itself is not MetaMask however it answers that flag. This cannot tell Flask
- * from MetaMask; `isFlask` does that, and only where it matters.
+ * from MetaMask; `isFlask` checks the client version.
  */
 export function injectedMetaMask(scope: Window): Eip1193Provider | null {
   const injected = (scope as Window & { ethereum?: Eip1193Provider }).ethereum;
@@ -82,25 +80,16 @@ async function isFlask(provider: Eip1193Provider): Promise<boolean> {
   }
 }
 
-const METAMASK_MISSING =
-  'MetaMask was not found in this browser. Install it, then reload this page.';
 const FLASK_MISSING =
-  'MetaMask Flask was not found in this browser. This build installs the Canton Snap from a development server, and only Flask installs one. Install Flask, then reload this page.';
+  'MetaMask Flask was not found in this browser. Install it, then reload this page.';
 
-/**
- * The provider this build may talk to, and no other.
- *
- * EIP-6963 is asked first, because several wallets share `window.ethereum` and
- * the first one there is whichever injected last. A local Snap goes to Flask
- * alone: MetaMask refuses it, and handing the request to whatever else answers
- * would ask the wrong wallet for a key.
- */
-async function requireProvider(scope: Window, target: SnapTarget): Promise<Eip1193Provider> {
-  const discovered = announcedProvider(scope, target.local ? FLASK_RDNS : METAMASK_RDNS);
+/** Prefer Flask's EIP-6963 announcement when several wallets are installed. */
+async function requireProvider(scope: Window): Promise<Eip1193Provider> {
+  const discovered = announcedProvider(scope);
   if (discovered) return discovered;
   const injected = injectedMetaMask(scope);
-  if (injected && (!target.local || (await isFlask(injected)))) return injected;
-  throw new WalletError('missing', target.local ? FLASK_MISSING : METAMASK_MISSING);
+  if (injected && (await isFlask(injected))) return injected;
+  throw new WalletError('missing', FLASK_MISSING);
 }
 
 function isRejection(cause: unknown): boolean {
@@ -154,7 +143,7 @@ export function describeFailure(cause: unknown): string {
 }
 
 /**
- * How the pinned Canton Snap says the reader dismissed one of its own dialogs.
+ * How Canton Snap 1.0.1 says the reader dismissed one of its own dialogs.
  *
  * It throws a plain `Error` with one of these sentences, so MetaMask reports a
  * failed Snap invocation rather than its own 4001, and there is nothing else
@@ -215,8 +204,8 @@ interface SnapEntry {
  * Absent means absent: `wallet_getSnaps` leaves out what is not there. An
  * entry that is present but unreadable is a different thing, and says so.
  */
-function readSnapEntry(answer: unknown, method: string, target: SnapTarget): SnapEntry | null {
-  const entry = readObject(answer, method)[target.snapId];
+function readSnapEntry(answer: unknown, method: string): SnapEntry | null {
+  const entry = readObject(answer, method)[SNAP_ID];
   if (entry === undefined) return null;
   if (typeof entry !== 'object' || entry === null) {
     throw new WalletError(
@@ -235,23 +224,23 @@ function readSnapEntry(answer: unknown, method: string, target: SnapTarget): Sna
  * not a field that says yes, so an answer that describes nothing is refused
  * like any other unusable one.
  */
-function assertUsable(entry: SnapEntry, target: SnapTarget): void {
+function assertUsable(entry: SnapEntry): void {
   if (entry.error) {
     throw new WalletError(
       'snap',
       `MetaMask refused the Canton Snap: ${describeFailure(entry.error)}`,
     );
   }
-  if (entry.id !== target.snapId) {
+  if (entry.id !== SNAP_ID) {
     throw new WalletError(
       'snap',
-      `MetaMask answered for ${entry.id ?? 'no Snap this app can name'}, and this app asked for ${target.snapId}.`,
+      `MetaMask answered for ${entry.id ?? 'no Snap this app can name'}, and this app asked for ${SNAP_ID}.`,
     );
   }
-  if (entry.version !== target.version) {
+  if (typeof entry.version !== 'string' || !satisfies(entry.version, SNAP_VERSION_RANGE)) {
     throw new WalletError(
       'snap',
-      `MetaMask has Canton Snap ${entry.version ?? 'of an unnamed version'} installed, and this app needs ${target.version}.`,
+      `MetaMask has Canton Snap ${entry.version ?? 'of an unnamed version'} installed, and this app needs ${MIN_SNAP_VERSION} or later.`,
     );
   }
   if (entry.blocked !== false) {
@@ -278,17 +267,14 @@ function assertUsable(entry: SnapEntry, target: SnapTarget): void {
  * `wallet_getSnaps` asks the reader for nothing and answers with what is
  * already there, so it is what tells install from reuse.
  */
-async function connectedSnap(
-  provider: Eip1193Provider,
-  target: SnapTarget,
-): Promise<SnapEntry | null> {
+async function connectedSnap(provider: Eip1193Provider): Promise<SnapEntry | null> {
   let answer: unknown;
   try {
     answer = await provider.request({ method: 'wallet_getSnaps' });
   } catch (cause) {
     throw walletFailure(cause, 'list the Snaps it has');
   }
-  return readSnapEntry(answer, 'wallet_getSnaps', target);
+  return readSnapEntry(answer, 'wallet_getSnaps');
 }
 
 /** The Snap derives its own keys, so an index out of range is our mistake. */
@@ -307,16 +293,13 @@ function requireKeyIndex(keyIndex: number): number {
  * signing a hash the venue produced, each behind its own MetaMask
  * confirmation.
  */
-export function createMetaMaskWallet(
-  scope: Window = window,
-  target: SnapTarget = PUBLISHED_SNAP,
-): CantonWallet {
+export function createMetaMaskWallet(scope: Window = window): CantonWallet {
   async function invoke(method: string, params: Record<string, unknown>): Promise<unknown> {
-    const provider = await requireProvider(scope, target);
+    const provider = await requireProvider(scope);
     try {
       return await provider.request({
         method: 'wallet_invokeSnap',
-        params: { snapId: target.snapId, request: { method, params } },
+        params: { snapId: SNAP_ID, request: { method, params } },
       });
     } catch (cause) {
       throw walletFailure(cause, `run ${method}`);
@@ -324,32 +307,30 @@ export function createMetaMaskWallet(
   }
 
   return {
-    target,
-
     async connect() {
-      const provider = await requireProvider(scope, target);
+      const provider = await requireProvider(scope);
       // A Snap already connected to this site is the one to use. Asking to
       // install it again would repeat the wallet's install prompt on every
-      // connection, and a local Snap would be fetched again each time.
-      const connected = await connectedSnap(provider, target);
+      // connection.
+      const connected = await connectedSnap(provider);
       if (connected) {
-        assertUsable(connected, target);
+        assertUsable(connected);
         return;
       }
       let answer: unknown;
       try {
         answer = await provider.request({
           method: 'wallet_requestSnaps',
-          params: { [target.snapId]: { version: target.version } },
+          params: { [SNAP_ID]: { version: SNAP_VERSION_RANGE } },
         });
       } catch (cause) {
         throw walletFailure(cause, 'install the Canton Snap');
       }
       // MetaMask reports a per-snap failure in the result rather than by
       // throwing, so a refusal must not read as an install.
-      const installed = readSnapEntry(answer, 'wallet_requestSnaps', target);
+      const installed = readSnapEntry(answer, 'wallet_requestSnaps');
       if (!installed) throw new WalletError('snap', 'MetaMask did not install the Canton Snap.');
-      assertUsable(installed, target);
+      assertUsable(installed);
     },
 
     async publicKey(keyIndex): Promise<WalletKey> {

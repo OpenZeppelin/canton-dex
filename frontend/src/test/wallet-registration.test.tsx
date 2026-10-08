@@ -8,6 +8,7 @@ import type { DexClient } from '../lib/api/port';
 import { DomainError, type Onboarding, type PartyPreparation, type Profile } from '../lib/api/types';
 import { hexToBase64 } from '../wallet/encoding';
 import { createMetaMaskWallet } from '../wallet/metamask';
+import { SNAP_ID, SNAP_VERSION_RANGE } from '../wallet/snap';
 import { WalletError, type CantonWallet } from '../wallet/types';
 import { testClient } from './clients';
 import { testWallet } from './wallets';
@@ -378,24 +379,23 @@ describe('preparing and signing', () => {
   });
 });
 
-describe('a development snap', () => {
-  const local = { snapId: 'local:http://localhost:4040', version: '1.0.0', local: true };
-
+describe('Canton Snap requirements', () => {
   it('asks for Flask in one line, and keeps the id out of the way', async () => {
-    const user = renderWallet(approved(), stubWallet({ target: local }));
+    const user = renderWallet(approved(), stubWallet());
 
-    expect(await screen.findByText('This build requires MetaMask Flask.')).toBeInTheDocument();
+    expect(await screen.findByText('MetaMask Flask is required.')).toBeInTheDocument();
     // The id is a detail, not a heading, and nothing explains key derivation.
-    expect(within(await openDetails(user)).getByText('local:http://localhost:4040@1.0.0')).toBeInTheDocument();
+    expect(within(await openDetails(user)).getByText(`${SNAP_ID}@${SNAP_VERSION_RANGE}`)).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/derives|seed|Ethereum/i);
   });
 
-  it('says nothing of Flask for the published snap', async () => {
+  it('removes the installation requirement once the wallet provides a key', async () => {
     const user = renderWallet(approved(), stubWallet());
 
-    expect(await screen.findByRole('button', { name: 'Connect MetaMask' })).toBeInTheDocument();
-    expect(screen.queryByText(/Flask/)).not.toBeInTheDocument();
-    expect(within(await openDetails(user)).getByText('npm:@chainsafe/canton-snap@1.0.0')).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Connect MetaMask' }));
+
+    expect(within(await openDetails(user)).getByText('1220aa')).toBeInTheDocument();
+    expect(screen.queryByText('MetaMask Flask is required.')).not.toBeInTheDocument();
   });
 });
 
@@ -572,24 +572,26 @@ describe('what MetaMask itself refused', () => {
       dispatchEvent: () => true,
       ethereum: {
         isMetaMask: true,
-        request: () =>
-          Promise.reject({
+        request: ({ method }: { method: string }) => {
+          if (method === 'web3_clientVersion') return Promise.resolve('MetaMask/v12.14.2-flask.0');
+          return Promise.reject({
             code: -32603,
             message: 'Internal JSON-RPC error.',
             data: {
               cause: {
                 message:
-                  'Failed to fetch snap "npm:@chainsafe/canton-snap": Snap icon must be a valid SVG.',
+                  'Failed to fetch snap "npm:@chainsafe/canton-snap": Package download failed.',
               },
             },
-          }),
+          });
+        },
       },
     } as unknown as Window;
     const user = renderWallet(approved(), createMetaMaskWallet(scope));
 
     await user.click(await screen.findByRole('button', { name: 'Connect MetaMask' }));
 
-    expect(await screen.findByText(/Snap icon must be a valid SVG/)).toBeInTheDocument();
+    expect(await screen.findByText(/Package download failed/)).toBeInTheDocument();
     expect(screen.queryByText(/\[object Object\]/)).not.toBeInTheDocument();
     // Nothing on screen may guess at a cause the wallet did not give.
     expect(screen.queryByText(/allow/i)).not.toBeInTheDocument();

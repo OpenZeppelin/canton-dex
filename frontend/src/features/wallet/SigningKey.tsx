@@ -6,11 +6,12 @@ import { Card, CardHeader, DataList } from '../../ui/Card';
 import { Disclosure } from '../../ui/Disclosure';
 import { TextControl } from '../../ui/Field';
 import { Mono } from '../../ui/Mono';
-import { isKeyIndex, MAX_KEY_INDEX, type CantonWallet } from '../../wallet/types';
+import { isKeyIndex, MAX_KEY_INDEX } from '../../wallet/types';
+import { SNAP_ID, SNAP_VERSION_RANGE } from '../../wallet/snap';
 import '../tokens/account-tokens.css';
 
 /** Which Canton key index the wallet signs with, beside the key the party is registered to. */
-export function SigningKey({ wallet, party }: { wallet: CantonWallet; party: PartyPreparation | null }) {
+export function SigningKey({ party }: { party: PartyPreparation | null }) {
   const [keyIndex, setKeyIndex] = useKeyIndex();
   return (
     <Card>
@@ -39,7 +40,7 @@ export function SigningKey({ wallet, party }: { wallet: CantonWallet; party: Par
                 label: 'Snap',
                 value: (
                   <Mono>
-                    {wallet.target.snapId}@{wallet.target.version}
+                    {SNAP_ID}@{SNAP_VERSION_RANGE}
                   </Mono>
                 ),
               },

@@ -4,7 +4,6 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 import { architectureContent } from './dev/architectureContent';
-import { cantonSnapServer } from './dev/cantonSnap';
 
 /**
  * The venue API, proxied under `/api` so the browser stays same-origin and the
@@ -26,7 +25,6 @@ export default defineConfig({
     ...(process.env['VITEST'] ? [] : [architectureContent()]),
     tailwindcss(),
     react(),
-    cantonSnapServer(),
   ],
   // Treat the SDK as source so edits participate in Vite's normal HMR graph.
   resolve: {

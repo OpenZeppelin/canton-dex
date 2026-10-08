@@ -51,7 +51,7 @@ Four layers connect the frontend to the ledger:
 ### Run with Docker
 
 - [Docker Engine 25+](https://docs.docker.com/get-started/get-docker/) with Compose 2.27+.
-- [MetaMask Flask](https://docs.metamask.io/snaps/get-started/install-flask/) for trader signing. During onboarding, click **Connect MetaMask** and approve installation of the app's custom development Canton Snap, served at `localhost:4040`.
+- [MetaMask Flask](https://docs.metamask.io/snaps/get-started/install-flask/) and [Canton Snap](https://www.npmjs.com/package/@chainsafe/canton-snap/v/1.0.1) version 1.0.1 or later for trader signing. During onboarding, click **Connect MetaMask** and approve installation when prompted.
 
 Install only missing or incompatible tools.
 
@@ -159,7 +159,7 @@ The app simulates identity checks with test documents; no files are uploaded. In
 2. **Trader:** In the sidebar, open **Account → Onboarding**, fill in all required fields with demo data, select test documents and click **Submit application**.
 3. **Operator:** Use another browser profile or log out of the trader account, then sign in as the operator. Open **Onboarding requests** and select the trader's application.
 4. **Operator:** Select one or more of your pools, check the **Party name** and click **Accept**.
-5. **Trader:** Return to the trader profile or sign back in as the trader, then open **Onboarding**. Click **Connect MetaMask**, install the custom Canton Snap if prompted and approve the wallet prompts.
+5. **Trader:** Return to the trader profile or sign back in as the trader, then open **Onboarding**. Click **Connect MetaMask**, install Canton Snap if prompted and approve the wallet prompts.
 6. **Trader:** Click **Prepare party** → **Sign and register with MetaMask**, then confirm in MetaMask.
 7. **Trader:** Wait for **Completed**, which confirms the party and pool access. Get [test tokens](#faucet) before trading.
 

@@ -29,20 +29,6 @@ export class WalletError extends Error {
   }
 }
 
-/**
- * Which Snap a build installs, and where it comes from.
- *
- * MetaMask derives a Snap's keys from its id, so two ids are two identities
- * even behind one wallet seed. Every screen reads this rather than a constant,
- * so what is installed and what is shown can never differ.
- */
-export interface SnapTarget {
-  readonly snapId: string;
-  readonly version: string;
-  /** True for a Snap served from a development server rather than from npm. */
-  readonly local: boolean;
-}
-
 /** A Canton identity the wallet derives, as the venue's API stores it. */
 export interface WalletKey {
   /** Canonical DER X.509 SubjectPublicKeyInfo, base64. */
@@ -84,9 +70,7 @@ export const PREPARED_HASH_BYTES = 32;
  * them.
  */
 export interface CantonWallet {
-  /** The Snap this wallet installs and invokes. */
-  readonly target: SnapTarget;
-  /** Connects MetaMask and installs the pinned Canton Snap. */
+  /** Connects MetaMask Flask and installs a supported Canton Snap. */
   connect(): Promise<void>;
   /** The Canton identity at this key index. Asks the reader to confirm. */
   publicKey(keyIndex: number): Promise<WalletKey>;
