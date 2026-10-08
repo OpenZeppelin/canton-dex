@@ -1,0 +1,124 @@
+# Overlay on docker/compose.dev.yaml. Everything writable belongs to this invocation.
+x-integration-database: &integration-database
+  DEX_DATABASE_HOST: postgres
+  DEX_DATABASE_NAME: ${DEX_INTEGRATION_DATABASE:?}
+  DEX_DATABASE_USER: dex
+  DEX_DATABASE_PASSWORD: dex-local
+
+services:
+  # The LocalNet PostgreSQL instance also hosts each case's isolated DEX database.
+  app-db:
+    profiles: [development]
+  postgres:
+    environment:
+      DEX_INTEGRATION_PROJECT: ${DEX_INTEGRATION_PROJECT:?}
+    volumes:
+      - ../integration/runtime/init-databases.sh:/integration/init-databases.sh:ro
+  frontend:
+    ports: !reset []
+  keycloak:
+    ports: !reset []
+    mem_limit: 1g
+  # Experimental JVM caps for the shared stack; they do not guarantee a fit in 8 GB CI.
+  canton:
+    environment:
+      JAVA_TOOL_OPTIONS: "-Xmx1g"
+  splice:
+    environment:
+      JAVA_TOOL_OPTIONS: "-Xmx1g"
+  application-participant:
+    environment:
+      JAVA_TOOL_OPTIONS: "-Xmx1g"
+  backend-dependencies:
+    image: ${DEX_INTEGRATION_BACKEND_IMAGE:?}
+    user: root
+    environment:
+      NPM_CONFIG_CACHE: /home/node/.npm
+    volumes:
+      - ${DEX_INTEGRATION_BACKEND_SOURCE:?}:/app
+      - backend-node-modules:/app/node_modules
+      - backend-dist:/app/dist
+      - backend-generated:/app/src/canton/generated
+  backend-prepare:
+    image: ${DEX_INTEGRATION_BACKEND_IMAGE:?}
+    user: root
+    environment:
+      NPM_CONFIG_CACHE: /home/node/.npm
+    volumes:
+      - ${DEX_INTEGRATION_BACKEND_SOURCE:?}:/app
+      - backend-node-modules:/app/node_modules
+      - backend-dist:/app/dist
+      - backend-generated:/app/src/canton/generated
+  contract-bootstrap:
+    image: ${DEX_INTEGRATION_BACKEND_IMAGE:?}
+    user: root
+    env_file:
+      - path: ${DEX_INTEGRATION_STATE:?}/${DEX_INTEGRATION_CASE:?}/bootstrap.env
+        required: false
+      - path: ${DEX_INTEGRATION_STATE:?}/${DEX_INTEGRATION_CASE:?}/operator.env
+        required: false
+    environment:
+      <<: *integration-database
+      NPM_CONFIG_CACHE: /home/node/.npm
+      DEX_BOOTSTRAP_FIXTURE_NAMESPACE: ${DEX_BOOTSTRAP_FIXTURE_NAMESPACE-}
+    volumes:
+      - ${DEX_INTEGRATION_BACKEND_SOURCE:?}:/app
+      - backend-node-modules:/app/node_modules:ro
+      - backend-dist:/app/dist:ro
+      - backend-generated:/app/src/canton/generated:ro
+    depends_on: !override
+      postgres: { condition: service_healthy }
+      application-participant: { condition: service_healthy }
+      contract-runtime-builder: { condition: service_completed_successfully }
+      backend-prepare: { condition: service_completed_successfully }
+  backend:
+    image: ${DEX_INTEGRATION_BACKEND_IMAGE:?}
+    build:
+      context: ${DEX_INTEGRATION_BACKEND_SOURCE:?}
+      target: development
+    user: root
+    ports: !reset []
+    healthcheck:
+      disable: true
+    env_file:
+      - path: ${DEX_INTEGRATION_STATE:?}/${DEX_INTEGRATION_CASE:?}/bootstrap.env
+        required: false
+      - path: ${DEX_INTEGRATION_STATE:?}/${DEX_INTEGRATION_CASE:?}/operator.env
+        required: false
+    environment:
+      <<: *integration-database
+      NPM_CONFIG_CACHE: /home/node/.npm
+    volumes:
+      - ${DEX_INTEGRATION_BACKEND_SOURCE:?}:/app
+      - backend-node-modules:/app/node_modules:ro
+      - backend-dist:/app/dist:ro
+      - backend-generated:/app/src/canton/generated:ro
+  integration-runner:
+    image: ${DEX_INTEGRATION_IMAGE:?}
+    build:
+      context: ..
+      dockerfile: integration/runtime/Dockerfile
+    profiles: [test]
+    init: true
+    env_file:
+      - ./env/backend.env
+      - ./env/bootstrap.env
+      - path: ${DEX_INTEGRATION_STATE:?}/${DEX_INTEGRATION_CASE:?}/bootstrap.env
+        required: false
+      - path: ${DEX_INTEGRATION_STATE:?}/${DEX_INTEGRATION_CASE:?}/operator.env
+        required: false
+    environment:
+      <<: *integration-database
+      DEX_TEST_BASE_URL: ${DEX_TEST_BASE_URL:-http://backend:8080}
+      DEX_BOOTSTRAP_FIXTURE_NAMESPACE: ${DEX_BOOTSTRAP_FIXTURE_NAMESPACE-}
+      DEX_KEYCLOAK_URL: http://keycloak:8082
+      DEX_DATABASE_URL: postgres://dex:dex-local@postgres:5432/${DEX_INTEGRATION_DATABASE:?}
+      INTEGRATION_STATE_DIR: /state/${DEX_INTEGRATION_CASE:?}
+    volumes:
+      - ${DEX_INTEGRATION_STATE:?}:/state
+      - ${DEX_INTEGRATION_ARTIFACTS:?}:/artifacts
+volumes:
+  # Preparation publishes once; bootstrap and backend reuse these outputs read-only.
+  backend-node-modules:
+  backend-dist:
+  backend-generated:

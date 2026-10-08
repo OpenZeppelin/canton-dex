@@ -3,7 +3,7 @@ import { sql, type Kysely, type Selectable } from 'kysely';
 import { Value } from 'typebox/value';
 import { bindParty, getAccount, profile, type Account } from '../iam/accounts.js';
 import type { Database, OnboardingsTable } from '../platform/database.js';
-import { Conflict, InvalidRequest, NotFound } from '../platform/errors.js';
+import { Conflict, NotFound } from '../platform/errors.js';
 import { enumeration, list, text } from '../platform/request.js';
 import { stored } from '../platform/stored.js';
 import { isoInstant } from '../platform/time.js';
@@ -16,6 +16,7 @@ import {
   onboardingStatus,
   PartyAlreadyExists,
   suggestHint,
+  unknownOnboardingPool,
   validatePartyHint,
   validateReview,
   type Confirmation,
@@ -200,7 +201,7 @@ export class OnboardingStore implements OnboardingProgress {
         return;
       }
       const available = new Set((await this.pools(trx)).map((pool) => pool.poolId));
-      if (!approvedPools.every((pool) => available.has(pool))) throw new InvalidRequest('Unknown or incompatible pool');
+      if (!approvedPools.every((pool) => available.has(pool))) throw unknownOnboardingPool();
       if (decision.decision === 'APPROVED') {
         await this.parties.enableUser(caller, accessToken, await getAccount(trx, current.accountId));
       }

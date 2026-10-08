@@ -1,8 +1,8 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { requireCaller } from '../iam/authentication.js';
-import { InvalidRequest } from '../platform/errors.js';
 import { sendJson } from '../platform/problems.js';
 import { pathUuid, readJsonObject } from '../platform/request.js';
+import { unknownOnboardingPool } from './model.js';
 import { onboardingApplication, partyKey, partySubmission, reviewDecision } from './requests.js';
 import type { OnboardingStore } from './store.js';
 import type { OnboardingWorkflow } from './workflow.js';
@@ -56,7 +56,7 @@ export function registerOnboardingRoutes(
     if (decision.approvedPoolIds.length > 0) {
       const available = new Set((await store.pools()).map((pool) => pool.poolId));
       if (!decision.approvedPoolIds.every((poolId) => available.has(poolId))) {
-        throw new InvalidRequest('Unknown or incompatible pool');
+        throw unknownOnboardingPool();
       }
       for (const poolId of decision.approvedPoolIds) await authorizePool(request, poolId);
     }

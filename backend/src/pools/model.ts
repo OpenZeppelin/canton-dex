@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { StaticDecode } from 'typebox';
 import { storedNullableText, storedObject, storedText } from '../platform/stored.js';
 import { numericUnits, sameNumeric } from '../platform/decimal.js';
-import { InvalidRequest } from '../platform/errors.js';
+import { CodedFailure, InvalidRequest } from '../platform/errors.js';
 import { isBreakingWhitespace } from '../platform/request.js';
 import { Instrument, sameInstrument, type RegisteredInstrument } from '../tokens/model.js';
 
@@ -166,9 +166,11 @@ export function proposalTerms(input: CreateProposal, options: Options): Proposal
     if (!validIdentifier(value)) invalid('Invalid pool identifier');
   }
   const registered = (instrument: Instrument) => options.instruments.some((item) => sameInstrument(item, instrument));
-  if (!registered(base) || !registered(quote)) invalid('Both instruments must be registered by the venue');
+  if (!registered(base) || !registered(quote))
+    throw new CodedFailure(400, 'UNREGISTERED_POOL_INSTRUMENT', 'Both instruments must be registered by the venue');
   if (sameInstrument(base, quote)) invalid('Instruments must differ');
   const fee = decimal(input.feeBps);
-  if (fee < 0n || fee >= MAX_FEE_BPS || fee % UNIT !== 0n) invalid('Fee must be whole basis points below 10000');
+  if (fee < 0n || fee >= MAX_FEE_BPS || fee % UNIT !== 0n)
+    throw new CodedFailure(400, 'INVALID_POOL_FEE', 'Fee must be whole basis points below 10000');
   return { dvv: options.dvv, baseInstrumentId: base, quoteInstrumentId: quote, feeBps: input.feeBps };
 }

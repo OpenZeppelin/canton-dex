@@ -144,6 +144,18 @@ export function registerAuthentication(app: FastifyInstance, options: Authentica
     if (access === 'governance' && (account.role === 'DVV' || account.role === 'OPERATOR')) return undefined;
     if (access === account.role) {
       if (access !== 'OPERATOR' || (await options.isCurrentOperator(request, account))) return undefined;
+      return sendProblem(reply, {
+        status: 403,
+        code: 'ACTIVE_OPERATOR_REQUIRED',
+        detail: 'This account is not an active pool operator',
+      });
+    }
+    if (access === 'DVV') {
+      return sendProblem(reply, {
+        status: 403,
+        code: 'DVV_REQUIRED',
+        detail: 'Only the DVV may review pool proposals',
+      });
     }
     return sendProblem(reply, { status: 403, detail: FORBIDDEN });
   });

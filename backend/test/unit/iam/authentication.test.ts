@@ -64,8 +64,27 @@ describe('account authentication', () => {
     for (const route of [...accessRoutes, ...reviewRoutes]) expect((await app.inject(route)).statusCode).toBe(401);
     for (const route of accessRoutes)
       expect((await app.inject({ ...route, headers: { authorization } })).statusCode).toBe(200);
-    for (const route of reviewRoutes)
-      expect((await app.inject({ ...route, headers: { authorization } })).statusCode).toBe(403);
+    for (const route of reviewRoutes) {
+      const response = await app.inject({ ...route, headers: { authorization } });
+      expect(response.statusCode).toBe(403);
+      expect(response.json()).toEqual({
+        status: 403,
+        title: 'Forbidden',
+        detail: 'This account cannot perform that operation',
+      });
+    }
+    const proposalReview = await app.inject({
+      method: 'GET',
+      url: '/v1/governance/pool-proposals',
+      headers: { authorization },
+    });
+    expect(proposalReview.statusCode).toBe(403);
+    expect(proposalReview.json()).toEqual({
+      status: 403,
+      title: 'Forbidden',
+      code: 'DVV_REQUIRED',
+      detail: 'Only the DVV may review pool proposals',
+    });
     expect((await app.inject({ method: 'GET', url: '/v1/me', headers: { authorization } })).statusCode).toBe(200);
     expect(seen?.account).toBe(account);
     expect(seen?.accessToken).toBe(token);
@@ -91,11 +110,16 @@ describe('account authentication', () => {
       (await app.inject({ method: 'GET', url: '/v1/admin/onboardings', headers: { authorization } })).statusCode,
     ).toBe(200);
     currentOperator = false;
-    for (const route of reviewRoutes)
-      expect((await app.inject({ ...route, headers: { authorization } })).statusCode).toBe(403);
-    expect(
-      (await app.inject({ method: 'GET', url: '/v1/admin/onboardings', headers: { authorization } })).statusCode,
-    ).toBe(403);
+    for (const route of [...reviewRoutes, { method: 'GET', url: '/v1/admin/onboardings' }] as const) {
+      const response = await app.inject({ ...route, headers: { authorization } });
+      expect(response.statusCode).toBe(403);
+      expect(response.json()).toEqual({
+        status: 403,
+        title: 'Forbidden',
+        code: 'ACTIVE_OPERATOR_REQUIRED',
+        detail: 'This account is not an active pool operator',
+      });
+    }
     expect((await app.inject({ method: 'GET', url: '/v1/governance', headers: { authorization } })).statusCode).toBe(
       200,
     );

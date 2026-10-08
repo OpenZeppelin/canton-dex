@@ -2,7 +2,8 @@ import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign, type Ke
 import { describe, expect, it } from 'vitest';
 import { suggestHint, validateReview, type PartyPreparation } from '../../../src/onboarding/model.js';
 import { algorithm, requirePublicKey, verify, verifyTopology } from '../../../src/onboarding/signatures.js';
-import { InvalidRequest } from '../../../src/platform/errors.js';
+import { CodedFailure, InvalidRequest } from '../../../src/platform/errors.js';
+import { problemFor } from '../../../src/platform/problems.js';
 
 interface Key {
   readonly publicKey: KeyObject;
@@ -35,7 +36,45 @@ function preparation(key: Key, hash: Uint8Array): PartyPreparation {
   };
 }
 
+function failureFrom(operation: () => void): unknown {
+  try {
+    operation();
+  } catch (error) {
+    return error;
+  }
+  throw new Error('Expected signature verification to reject');
+}
+
 describe('party signatures', () => {
+  it('publishes a safe onboarding signature error without changing transaction signature errors', () => {
+    const key = ecKey('secp256k1');
+    const hash = randomBytes(34);
+    const party = preparation(key, hash);
+    for (const signature of [ecSign(ecKey('secp256k1'), hash), ecSign(key, randomBytes(34))]) {
+      expect(
+        problemFor(
+          failureFrom(() => {
+            verifyTopology(party, signature);
+          }),
+        ),
+      ).toEqual({
+        status: 400,
+        code: 'INVALID_PREPARATION_SIGNATURE',
+        detail: 'Invalid preparation signature',
+      });
+      expect(
+        problemFor(
+          failureFrom(() => {
+            verify(party, party.multiHash, signature);
+          }),
+        ),
+      ).toEqual({
+        status: 400,
+        detail: 'Invalid request fields or request body',
+      });
+    }
+  });
+
   it('signs a transaction with its explicit hash instead of the onboarding multihash', () => {
     const key = ecKey('secp256k1');
     const party = preparation(key, randomBytes(34));
@@ -44,7 +83,7 @@ describe('party signatures', () => {
     verify(party, encode(transactionHash), signature);
     expect(() => {
       verifyTopology(party, signature);
-    }).toThrow(InvalidRequest);
+    }).toThrow(CodedFailure);
     expect(() => {
       verify(party, encode(transactionHash), ecSign(key, createHash('sha256').update(transactionHash).digest()));
     }).toThrow(InvalidRequest);
@@ -61,27 +100,27 @@ describe('party signatures', () => {
     verifyTopology(party, signature);
     expect(() => {
       verifyTopology(preparation(ecKey('secp256k1'), hash), signature);
-    }).toThrow(InvalidRequest);
+    }).toThrow(CodedFailure);
     expect(() => {
       verifyTopology(party, ecSign(key, createHash('sha256').update(hash).digest()));
-    }).toThrow(InvalidRequest);
+    }).toThrow(CodedFailure);
     expect(() => {
       verifyTopology(party, encode(new Uint8Array(64)));
-    }).toThrow(InvalidRequest);
+    }).toThrow(CodedFailure);
     const trailing = Buffer.concat([Buffer.from(signature, 'base64'), Buffer.alloc(1)]);
     expect(() => {
       verifyTopology(party, encode(trailing));
-    }).toThrow(InvalidRequest);
+    }).toThrow(CodedFailure);
     hash.writeUInt8((hash[2] ?? 0) ^ 1, 2);
     expect(() => {
       verifyTopology(preparation(key, hash), signature);
-    }).toThrow(InvalidRequest);
+    }).toThrow(CodedFailure);
   });
 
   it('rejects an unsupported curve and malformed SPKI', () => {
     expect(() => {
       requirePublicKey(encode(spki(ecKey('prime256v1'))));
-    }).toThrow(InvalidRequest);
+    }).toThrow(CodedFailure);
     const der = spki(ecKey('secp256k1'));
     for (const encoded of [
       'not-base64',
@@ -91,7 +130,7 @@ describe('party signatures', () => {
     ]) {
       expect(() => {
         requirePublicKey(encoded);
-      }, encoded).toThrow(InvalidRequest);
+      }, encoded).toThrow(CodedFailure);
     }
   });
 
@@ -103,15 +142,15 @@ describe('party signatures', () => {
     verifyTopology(party, signed);
     expect(() => {
       verifyTopology(party, encode(new Uint8Array(64)));
-    }).toThrow(InvalidRequest);
+    }).toThrow(CodedFailure);
     hash.writeUInt8((hash[0] ?? 0) ^ 1, 0);
     expect(() => {
       verifyTopology({ ...party, multiHash: encode(hash) }, signed);
-    }).toThrow(InvalidRequest);
+    }).toThrow(CodedFailure);
     const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 });
     expect(() => {
       requirePublicKey(encode(spki(rsa)));
-    }).toThrow(InvalidRequest);
+    }).toThrow(CodedFailure);
   });
 
   it('suggests valid ASCII and bounded party hints', () => {
@@ -138,11 +177,11 @@ describe('party signatures', () => {
     ]) {
       expect(() => {
         validateReview({ decision: 'APPROVED', approvedPoolIds: ['pool'], partyHint: hint });
-      }, hint).toThrow(InvalidRequest);
+      }, hint).toThrow(CodedFailure);
     }
     expect(() => {
       validateReview({ decision: 'APPROVED', approvedPoolIds: ['pool'], partyHint: null });
-    }).toThrow(InvalidRequest);
+    }).toThrow(CodedFailure);
     validateReview({ decision: 'REJECTED', approvedPoolIds: [], partyHint: null });
   });
 });

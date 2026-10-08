@@ -2,8 +2,8 @@
 
 Start the stack with `make docker-run` from the repository root. Use
 `docker compose -f docker/compose.dev.yaml` for the maintenance commands below.
-`compose.dev.yaml` is the sole Compose entry point, explicitly
-for local development, and defaults to the project name `canton-dex`. Set
+`compose.dev.yaml` is the base Compose entry point for local development
+and the integration overlay, and defaults to the project name `canton-dex`. Set
 `COMPOSE_PROJECT_NAME` and `COMPOSE_FILE` to use an isolated stack and ports.
 
 `make docker-run` builds the development images while the existing infrastructure
@@ -13,14 +13,14 @@ A failed invocation stops only containers it started; containers already
 running before that invocation are preserved.
 
 - `backend/Dockerfile`: Compose uses the `development` target for API, bootstrap,
-  tests and CLI commands. Each start checks the mounted sources and reuses matching
+  unit tests and CLI commands. Each start checks the mounted sources and reuses matching
   dependencies, generated types and compiled output. Changed inputs trigger a
   dependency install or a clean compile. Per-container volumes isolate
   `node_modules`, `dist` and generated types. `backend-dependencies` prepares npm
   dependencies alongside contracts and infrastructure. `backend-prepare` then
   consumes the exact generated package IDs from the completed DAR generation and
   publishes immutable seeds for those private volumes.
-  The `runtime` and `test` targets remain available for standalone builds and CI.
+  The `runtime` target remains available for standalone builds and CI.
 - `frontend/Dockerfile`: development tools; Compose mounts `frontend/` and
   `client/`. `frontend-prepare` installs their dependencies while the infrastructure
   starts. Each frontend start validates its dependency cache; Vite reads both
@@ -61,7 +61,7 @@ service without rebuilding its image:
 docker compose -f docker/compose.dev.yaml restart backend frontend
 ```
 
-Vite also reloads frontend/client source changes while running. Bootstrap, tests
+Vite also reloads frontend/client source changes while running. Bootstrap, unit tests
 and CLI commands validate the current backend sources each time they run. They
 use matching seeds when available and prepare their private outputs otherwise.
 Preparation failure stops the command; it never falls back to stale compiled
@@ -83,7 +83,7 @@ the IDs are missing. `make build-contracts` and `make test-contracts` also regen
 never edit or commit `backend/src/canton/package-ids.generated.ts`.
 Compose copies the file from the completed DAR generation before compiling the
 backend; its compile cache includes those IDs. Backend CI generates the IDs before
-building its runtime and test images.
+building its runtime image.
 Incompatible contract generations or database schemas still require an intentional
 local state reset with `make docker-reset`; restarts never reset state automatically.
 
@@ -93,6 +93,63 @@ changes require container recreation, for example:
 ```sh
 docker compose -f docker/compose.dev.yaml up -d --force-recreate backend frontend
 ```
+
+## Integration tests
+
+From the repository root, with Docker Engine 25+, Compose 2.27+, Make and tar,
+run `make test-integration`, or `make test-integration SCENARIO=swap` for one
+feature. Use `make test-integration SCENARIO=swap-lifecycle` for only
+`integration/scenarios/swap/lifecycle.test.ts`. List selectors with
+`bash integration/runtime/run.sh --list`: each feature selects all its direct
+test files, and `feature-stem` selects one file. Feature folders live under
+`integration/scenarios/`. Shared actions and assertions live
+in `integration/tools/`; Docker and runner scripts live in `integration/runtime/`.
+
+Add a `*.test.ts` directly inside a feature folder and use `withContext` with
+the shared actions. Each file gets fresh state; keep related cases together when
+they can share that state. The runner discovers new files automatically, without
+changes to Make, CI or a scenario catalogue. For restart scenarios, the runner
+prepares pending requests and performs authorized ledger withdrawals while the
+backend is stopped. Tests verify the outcomes after the backend starts again.
+
+The runner reuses this Compose base in an isolated project. Canton, PostgreSQL
+and Keycloak start once and remain shared for the invocation. Each test file gets
+a fresh DEX database with the production schema, its own backend and a unique
+namespace for operator, DVV, issuer and trader identities. Eight configurable
+worker lanes run independent files against that shared real ledger. Images,
+contracts and backend output are built once; workers reuse the compiled outputs
+through read-only volumes.
+
+Set `INTEGRATION_WORKERS` to an integer from 1 to 16 to change the default of
+eight lanes, for example `INTEGRATION_WORKERS=4 make test-integration`.
+
+The whole command has a five-minute budget, including preparation and cleanup.
+The runner stops test work at 275 seconds to reserve cleanup time and fails if
+the complete selected suite cannot finish within the budget. CI runs the full
+suite in one job on every PR, push to `main` and manual run, with a five-minute
+command timeout. Runtime compliance must be measured on the target runner.
+
+Published ports are disabled and the frontend stays stopped. Cleanup removes only
+the invocation's containers and volumes. The runner can run alongside the
+development stack without a `make docker-run` prerequisite. Results and failure
+logs are sanitized before publication in `integration/.artifacts/`; private
+actor state is excluded. Each run includes `timings.log` with durations by phase.
+
+Cases use the public client, real secp256k1 signatures and SQL/ledger assertions.
+The only SQL seed creates a successor account/role. Browser, MetaMask and Snap
+compatibility remain separate.
+
+| Feature                               | `SCENARIO`            | Initial coverage                                                                                     |
+| ------------------------------------- | --------------------- | ---------------------------------------------------------------------------------------------------- |
+| Onboarding                            | `onboarding`          | KYC decisions, external-party registration, signatures, ownership and idempotency.                   |
+| Pools                                 | `pool`                | Proposals, pricing, DVV decisions, catalogue, permissions and pause/resume.                          |
+| Swaps                                 | `swap`                | Both directions, signed limits, expired-fund recovery, activity filters, pagination and privacy.     |
+| Liquidity                             | `liquidity`           | Initial/proportional deposits, refunds, positions, LP mint/burn and allocation recovery.             |
+| Settlement                            | `settlement`          | Manual/automatic queues, batches, single requests, preview, defer/requeue and rejected-fund returns. |
+| Operator succession                   | `operator-succession` | Accept/reject/withdraw, authority transfer and pending-fund returns.                                 |
+| Backend restart                       | `restart`             | Persisted policies/requests, offline withdrawal and reconciliation.                                  |
+| CC traffic and rewards                | —                     | Pending API; outside the suite.                                                                      |
+| Independent delegation administration | —                     | Pending API; outside the suite.                                                                      |
 
 ## Demo parties
 

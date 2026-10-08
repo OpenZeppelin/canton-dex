@@ -200,23 +200,31 @@ const poolAuthority = new PoolAuthorityWorkflow(
 );
 
 const operatorChange = new Mutex();
-function refreshOperators(): Promise<void> {
+function refreshOperators(refreshCatalogFor?: string): Promise<void> {
   return operatorChange.runExclusive(async () => {
     const owners = new Set([initialOperator, ...(await poolOperators()).values()]);
     for (const party of owners) {
-      if (readyOperators.has(party)) continue;
+      const ready = readyOperators.has(party);
+      if (ready && party !== refreshCatalogFor) continue;
       try {
-        const ledger = operatorLedgers.get(party);
-        if (!ledger) throw new Error('Current pool operator has no configured service identity');
-        const fixture = await TestTokenFixture.create(new SqlFixtureStore(db), issuerLedger, dvvLedger, ledger);
-        if (party === initialOperator) await fixture.prepareOperator();
-        else await fixture.preparePoolOperator();
+        if (!ready) {
+          const ledger = operatorLedgers.get(party);
+          if (!ledger) throw new Error('Current pool operator has no configured service identity');
+          const fixture = await TestTokenFixture.create(new SqlFixtureStore(db), issuerLedger, dvvLedger, ledger);
+          if (party === initialOperator) await fixture.prepareOperator();
+          else await fixture.preparePoolOperator();
+        }
         const next = operationsByParty.get(party);
         if (!next) throw new Error('Current pool operator has no configured workflow context');
-        await next.pools.pools();
+        // Each accepted pool needs a durable catalogue refresh, including an already active successor.
+        await next.pools.adminPools();
         readyOperators.add(party);
-        app.log.info({ operator: party }, 'Pool operator ready');
+        if (!ready) app.log.info({ operator: party }, 'Pool operator ready');
       } catch (error) {
+        if (party === refreshCatalogFor) {
+          readyOperators.delete(party);
+          throw error;
+        }
         app.log.warn({ err: error, operator: party }, 'Pool operator activation will retry');
       }
     }

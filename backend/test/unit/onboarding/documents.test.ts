@@ -10,6 +10,26 @@ function read(json: string) {
 }
 
 describe('onboarding documents', () => {
+  it.each([0, 10_485_760])('accepts the document size boundary %s', (sizeBytes) => {
+    const application = read(
+      JSON.stringify({
+        legalName: 'David',
+        countryCode: 'AR',
+        documents: [
+          {
+            id: '00000000-0000-0000-0000-000000000001',
+            category: 'IDENTITY',
+            fileName: 'test.pdf',
+            mediaType: 'application/pdf',
+            sizeBytes,
+            simulated: true,
+          },
+        ],
+      }),
+    );
+    expect(application.documents[0]?.sizeBytes).toBe(sizeBytes);
+  });
+
   it('reads historical references and rejects missing or real uploads', () => {
     const old = read('{"legalName":"David","countryCode":"AR","documentReferences":["legacy-reference"]}');
     expect(old.documents).toEqual([]);

@@ -7,6 +7,7 @@ import type { Kind, Preparation, Result } from '../../../src/liquidity/model.js'
 import { LiquidityWorkflow } from '../../../src/liquidity/workflow.js';
 import { AccessDenied, Conflict, InvalidRequest, NotFound } from '../../../src/platform/errors.js';
 import { jsonText } from '../../../src/platform/json.js';
+import { problemFor } from '../../../src/platform/problems.js';
 import { epochNanos, instantText } from '../../../src/platform/time.js';
 import type { Submission } from '../../../src/swaps/model.js';
 
@@ -78,6 +79,44 @@ describe('liquidity workflow', () => {
   function signed(prepared: Preparation): Submission {
     return { preparationId: prepared.preparationId, signature: SIGNATURE };
   }
+
+  it('explains deposit and withdrawal minima above the quote before preparing a transaction', async () => {
+    const deposit = await workflow.quoteDeposit(TRADER, 'token', {
+      poolId: 'pool',
+      maxBaseAmount: '10',
+      maxQuoteAmount: '25',
+      slippageBps: 100,
+    });
+    const withdrawal = await workflow.quoteWithdrawal(TRADER, 'token', {
+      poolId: 'pool',
+      lpAmount: '1',
+      slippageBps: 100,
+    });
+    for (const result of [
+      workflow.prepareDeposit(TRADER, 'token', {
+        quoteId: deposit.quoteId,
+        minLpOut: '11',
+        minRatio: deposit.minRatio,
+        maxRatio: deposit.maxRatio,
+        settlementDeadline: epochNanos(deposit.settlementDeadline),
+      }),
+      workflow.prepareWithdrawal(TRADER, 'token', {
+        quoteId: withdrawal.quoteId,
+        minBaseOut: '2',
+        minQuoteOut: withdrawal.minQuoteOut,
+        settlementDeadline: epochNanos(withdrawal.settlementDeadline),
+      }),
+    ]) {
+      const failure: unknown = await result.catch((error: unknown) => error);
+      expect(problemFor(failure)).toEqual({
+        status: 400,
+        code: 'MINIMUM_OUTPUT_EXCEEDS_QUOTE',
+        detail: 'Minimum output exceeds quoted output',
+      });
+    }
+    expect(ledger.preparations).toBe(0);
+    expect(store.preparations.size).toBe(0);
+  });
 
   it('a deposit and a withdrawal keep the signed terms and dispatch each preparation once', async () => {
     for (const kind of KINDS) {

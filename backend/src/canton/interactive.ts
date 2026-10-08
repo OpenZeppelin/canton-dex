@@ -1,7 +1,7 @@
 import { PreparedTransaction } from '@canton-network/core-ledger-proto';
 import type { PartyPreparation } from '../onboarding/model.js';
 import { algorithm, verify as verifySignature } from '../onboarding/signatures.js';
-import { InvalidRequest } from '../platform/errors.js';
+import { CodedFailure, InvalidRequest } from '../platform/errors.js';
 import { strictBase64 } from '../platform/request.js';
 import { epochMicros, truncateToMicros } from '../platform/time.js';
 import { HASH_BYTES } from '../tokens/model.js';
@@ -120,7 +120,13 @@ export function verify(stored: Prepared, signature: string, signer: PartyPrepara
     throw new InvalidRequest('Expected a 32-byte prepared transaction hash');
   }
   requireHashingScheme(stored.hashingSchemeVersion);
-  verifySignature(signer, stored.preparedTransactionHash, signature);
+  try {
+    verifySignature(signer, stored.preparedTransactionHash, signature);
+  } catch (error) {
+    if (error instanceof InvalidRequest)
+      throw new CodedFailure(400, 'INVALID_TRANSACTION_SIGNATURE', 'Invalid transaction signature');
+    throw error;
+  }
   const prepared = metadata(stored.preparedTransaction);
   requireSubmitter(prepared, signer);
   requireDeadline(prepared, stored.expiresAt);

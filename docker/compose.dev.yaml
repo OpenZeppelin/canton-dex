@@ -184,29 +184,6 @@ services:
       - *development-tools
       - *npm-cache
       - frontend-seeds:/prepared
-  backend-tests:
-    <<: *backend-development
-    # The restart harness reads host-owned mode-0600 recovery files in /app/build.
-    user: root
-    command: [npm, run, 'test:integration']
-    profiles: [test]
-    env_file: [./env/backend.env, ./env/bootstrap.env]
-    environment:
-      <<: *backend-environment
-      DEX_TEST_BASE_URL: http://backend:8080
-      DEX_SETTLEMENT_TEST_DATABASE_URL: postgres://dex:dex-local@app-db:5432/dex
-      DEX_TOKEN_TEST_DATABASE_URL: postgres://dex:dex-local@app-db:5432/dex
-      DEX_RESTART_STATE: ${DEX_RESTART_STATE:-/app/build/restart-unused}
-    volumes:
-      - *backend-source
-      - *backend-dependencies
-      - *backend-dist
-      - *backend-generated
-      - *development-tools
-      - *npm-cache
-      - *backend-seeds
-      - *backend-dars
-      - ../backend/build:/app/build
 volumes:
   contract-dars:
   application-postgres:

@@ -7,6 +7,7 @@ import { SwapRejected } from '../../../src/swaps/ports.js';
 import { SwapWorkflow } from '../../../src/swaps/workflow.js';
 import type { Account } from '../../../src/iam/accounts.js';
 import { AccessDenied, Conflict, InvalidRequest, NotFound } from '../../../src/platform/errors.js';
+import { problemFor } from '../../../src/platform/problems.js';
 import { epochNanos } from '../../../src/platform/time.js';
 
 const NOW = epochNanos('2026-09-19T12:00:00Z');
@@ -292,12 +293,27 @@ describe('swap workflow', () => {
   it('prepare rejects an unsupported minimum and deadline', async () => {
     const value = await quote('10');
     const deadline = epochNanos(value.settlementDeadline);
-    for (const invalid of ['10000000000000000000000000000', '0.00000000001', '100.0000000001', '-1']) {
+    for (const invalid of ['10000000000000000000000000000', '0.00000000001', '-1']) {
       await expect(
         workflow.prepare(trader, TOKEN, { quoteId: value.quoteId, minOut: invalid, settlementDeadline: deadline }),
         invalid,
       ).rejects.toThrow(InvalidRequest);
     }
+    expect(
+      problemFor(
+        await failure(
+          workflow.prepare(trader, TOKEN, {
+            quoteId: value.quoteId,
+            minOut: '100.0000000001',
+            settlementDeadline: deadline,
+          }),
+        ),
+      ),
+    ).toEqual({
+      status: 400,
+      code: 'MINIMUM_OUTPUT_EXCEEDS_QUOTE',
+      detail: 'Minimum output exceeds quoted output',
+    });
     await expect(
       workflow.prepare(trader, TOKEN, { quoteId: value.quoteId, minOut: '90', settlementDeadline: deadline + SECOND }),
     ).rejects.toThrow(InvalidRequest);

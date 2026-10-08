@@ -254,15 +254,19 @@ DVV can **Withdraw proposal** for a pool before acceptance. Declining or withdra
 
 The Docker stack runs the code in this checkout. Restart the affected services after changing source code or dependencies. Follow the [Docker guide](docker/README.md) for contract and configuration changes.
 
-| Command | Result |
-| --- | --- |
-| `docker compose -f docker/compose.dev.yaml restart backend frontend` | Applies backend, frontend and client changes. |
-| `make build-contracts` | Builds contracts and refreshes backend package IDs; requires local tools. |
-| `make build-backend` | Builds the backend and refreshes contract package IDs; requires local tools. |
-| `make build-frontend` | Builds the HTTP client and frontend; requires Node.js 24. |
-| `make test-backend` | Runs backend integration tests; requires the Docker stack. |
-| `make test-contracts` | Runs Daml tests and refreshes package IDs; requires local tools. |
+| Command                                                              | Result                                                                                    |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `docker compose -f docker/compose.dev.yaml restart backend frontend` | Applies backend, frontend and client changes.                                             |
+| `make build-contracts`                                               | Builds contracts and refreshes backend package IDs; requires local tools.                 |
+| `make build-backend`                                                 | Builds the backend and refreshes contract package IDs; requires local tools.              |
+| `make build-frontend`                                                | Builds the HTTP client and frontend; requires Node.js 24.                                 |
+| `make test-integration`                                              | Runs the full client-to-ledger suite with shared infrastructure and a five-minute budget. |
+| `make test-integration SCENARIO=swap`                                | Runs the complete swap feature.                                                           |
+| `make test-integration SCENARIO=swap-lifecycle`                      | Runs only `integration/scenarios/swap/lifecycle.test.ts`.                                 |
+| `make test-contracts`                                                | Runs Daml tests and refreshes package IDs; requires local tools.                          |
 
 Backend build, typecheck, dev and unit tests refresh package IDs when contracts change or the generated file is missing. The generated file is ignored by Git.
+
+See [integration tests](docker/README.md#integration-tests) for requirements, selectors and isolation. The runner starts Canton, PostgreSQL and Keycloak once, isolates each file's database, backend and parties, and cleans up its own stack.
 
 With the app running, open [Developer docs](http://localhost:5180/#/dev/docs) for the architecture and Daml flow diagrams.

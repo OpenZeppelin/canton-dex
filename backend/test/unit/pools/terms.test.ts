@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { numericText } from '../../../src/platform/decimal.js';
-import { InvalidRequest } from '../../../src/platform/errors.js';
+import { CodedFailure, InvalidRequest } from '../../../src/platform/errors.js';
+import { problemFor } from '../../../src/platform/problems.js';
 import { decimal, pairKey, proposalTerms, type CreateProposal, type Options } from '../../../src/pools/model.js';
 import type { Instrument } from '../../../src/tokens/model.js';
 
@@ -44,7 +45,7 @@ describe('pool terms', () => {
     );
     for (const fee of ['10000', '-1']) {
       expect(() => proposalTerms(input({ admin: 'a', id: 'A' }, { admin: 'b', id: 'B' }, fee), OPTIONS)).toThrow(
-        InvalidRequest,
+        fee === '10000' ? CodedFailure : InvalidRequest,
       );
     }
     expect(proposalTerms(input({ admin: 'a', id: 'A' }, { admin: 'b', id: 'B' }, '0'), OPTIONS).feeBps).toBe('0');
@@ -52,10 +53,6 @@ describe('pool terms', () => {
 
   it('rejects malformed, unregistered and duplicate instruments', () => {
     const pairs: [Instrument, Instrument][] = [
-      [
-        { admin: 'outside', id: 'A' },
-        { admin: 'b', id: 'B' },
-      ],
       [
         { admin: 'a', id: 'A' },
         { admin: 'a', id: 'A' },
@@ -68,5 +65,26 @@ describe('pool terms', () => {
     for (const [base, quote] of pairs) {
       expect(() => proposalTerms(input(base, quote, '30'), OPTIONS)).toThrow(InvalidRequest);
     }
+  });
+
+  it.each([
+    {
+      proposal: input({ admin: 'a', id: 'A' }, { admin: 'b', id: 'B' }, '10000'),
+      code: 'INVALID_POOL_FEE',
+      detail: 'Fee must be whole basis points below 10000',
+    },
+    {
+      proposal: input({ admin: 'outside', id: 'A' }, { admin: 'b', id: 'B' }, '30'),
+      code: 'UNREGISTERED_POOL_INSTRUMENT',
+      detail: 'Both instruments must be registered by the venue',
+    },
+  ])('publishes $code for invalid proposal terms', ({ proposal, code, detail }) => {
+    let failure: unknown;
+    try {
+      proposalTerms(proposal, OPTIONS);
+    } catch (error) {
+      failure = error;
+    }
+    expect(problemFor(failure)).toEqual({ status: 400, code, detail });
   });
 });

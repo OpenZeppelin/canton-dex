@@ -31,9 +31,3 @@ COPY --from=build /app/db ./db
 USER node
 EXPOSE 8080
 CMD ["node", "dist/main.js"]
-
-# The integration harness; it runs against the Compose stack.
-FROM dependencies AS test
-COPY . .
-RUN npm run generate
-CMD ["npm", "run", "test:integration"]

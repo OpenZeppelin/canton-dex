@@ -1,5 +1,5 @@
 import { requireRole, type Account } from '../iam/accounts.js';
-import { AccessDenied, Conflict, NotFound, Unavailable } from '../platform/errors.js';
+import { AccessDenied, CodedFailure, Conflict, NotFound, Unavailable } from '../platform/errors.js';
 import type { GovernanceLedger, GovernancePool, OperatorDecision } from './ports.js';
 import type { GovernanceStore } from './store.js';
 
@@ -26,12 +26,12 @@ export async function proposeOperatorChange(
 /** Authorizes browser accounts before choosing the matching server-side ledger identity. */
 export class GovernanceWorkflow {
   constructor(
-    private readonly store: GovernanceStore,
+    private readonly store: Pick<GovernanceStore, 'party' | 'catalog' | 'people' | 'pause'>,
     private readonly dvv: string,
     private readonly authority: GovernanceLedger,
     private readonly operators: ReadonlyMap<string, GovernanceLedger>,
     private readonly activeOperator: () => string,
-    private readonly refreshOperator: () => Promise<void>,
+    private readonly refreshOperator: (party: string) => Promise<void>,
     private readonly operatorReady: (operator: string) => boolean,
   ) {}
 
@@ -110,12 +110,16 @@ export class GovernanceWorkflow {
     if (!accepted) {
       if (!pool.proposal) throw new Conflict('No operator proposal is pending for this pool');
       if (pool.proposal.successor !== party)
-        throw new AccessDenied('Only the nominated successor may decide this pool succession');
+        throw new CodedFailure(
+          403,
+          'NOMINATED_SUCCESSOR_REQUIRED',
+          'Only the nominated successor may decide this pool succession',
+        );
       await ledger.decide(poolId, action);
     }
     if (action === 'accept') {
       try {
-        await this.refreshOperator();
+        await this.refreshOperator(party);
         if (!this.operatorReady(party)) throw new Error('The selected operator is not ready');
       } catch (cause) {
         throw new Unavailable('The operator change was accepted. Activation is still retrying.', { cause });

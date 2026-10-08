@@ -41,6 +41,8 @@ export interface Config {
 }
 
 export interface BootstrapConfig extends Config {
+  /** Optional suffix for development actor names; SQL fixture keys remain logical names. */
+  readonly fixtureNamespace: string;
   readonly keycloakUrl: URL;
   readonly keycloakUsername: string;
   readonly keycloakPassword: string;
@@ -141,9 +143,23 @@ export function loadConfig(env: Environment): Config {
   };
 }
 
+/** Derive a fixture's external name without changing its logical SQL key. */
+export function bootstrapFixtureName(name: string, namespace: string): string {
+  return namespace === '' ? name : `${name}-${namespace}`;
+}
+
+function bootstrapFixtureNamespace(env: Environment): string {
+  const namespace = env.DEX_BOOTSTRAP_FIXTURE_NAMESPACE ?? '';
+  if (namespace !== '' && !/^[a-z0-9-]{1,64}$/.test(namespace)) {
+    throw new Error('DEX_BOOTSTRAP_FIXTURE_NAMESPACE must contain 1 to 64 lowercase letters, digits or hyphens');
+  }
+  return namespace;
+}
+
 export function loadBootstrapConfig(env: Environment): BootstrapConfig {
   return {
     ...loadConfig(env),
+    fixtureNamespace: bootstrapFixtureNamespace(env),
     keycloakUrl: url(env, 'DEX_BOOTSTRAP_KEYCLOAK_URL'),
     keycloakUsername: required(env, 'DEX_BOOTSTRAP_KEYCLOAK_USERNAME'),
     keycloakPassword: required(env, 'DEX_BOOTSTRAP_KEYCLOAK_PASSWORD'),

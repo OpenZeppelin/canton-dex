@@ -4,7 +4,7 @@ import { ServiceCredentials } from '../canton/credentials.js';
 import type { LedgerHttp } from '../canton/http.js';
 import { Ledger } from '../canton/ledger.js';
 import type { Role } from '../iam/accounts.js';
-import type { Config, ServiceIdentity } from '../platform/config.js';
+import { bootstrapFixtureName, type Config, type ServiceIdentity } from '../platform/config.js';
 import type { Db } from '../platform/database.js';
 import { completeTogether } from '../platform/parallel.js';
 import { DEMO_PARTIES } from '../demo/parties.js';
@@ -36,6 +36,7 @@ export class DevelopmentFixtures {
     private readonly keycloak: KeycloakFixtures,
     private readonly http: LedgerHttp,
     private readonly tokenUrl: URL,
+    private readonly namespace = '',
   ) {}
 
   /** Each operator reads DVV contracts; the issuer reads its own token history. */
@@ -48,10 +49,10 @@ export class DevelopmentFixtures {
     readonly operator: Actor;
   }> {
     const dvvTask = this.keycloak
-      .ledgerIdentity(DEMO_PARTIES.dvv.name, secrets.dvvClientSecret)
+      .ledgerIdentity(bootstrapFixtureName(DEMO_PARTIES.dvv.name, this.namespace), secrets.dvvClientSecret)
       .then((identity) => this.actor(DEMO_PARTIES.dvv.name, identity));
     const issuerTask = this.keycloak
-      .ledgerIdentity(DEMO_PARTIES.issuer.name, secrets.tokenIssuerClientSecret)
+      .ledgerIdentity(bootstrapFixtureName(DEMO_PARTIES.issuer.name, this.namespace), secrets.tokenIssuerClientSecret)
       .then((identity) => this.actor(DEMO_PARTIES.issuer.name, identity));
     const operatorTask = dvvTask.then((dvv) => this.actor(DEMO_PARTIES.operator.name, operatorIdentity, [dvv.party]));
     const [dvv, issuer, operator] = await completeTogether([dvvTask, issuerTask, operatorTask]);
@@ -60,9 +61,10 @@ export class DevelopmentFixtures {
 
   /** Initializes a fixture identity, preserving a provisioned user's primary party. */
   async actor(name: string, identity?: ServiceIdentity, readers: readonly string[] = []): Promise<Actor> {
+    const externalName = bootstrapFixtureName(name, this.namespace);
     const [resolved, initialParty] = await completeTogether([
-      identity === undefined ? this.keycloak.ledgerIdentity(name) : Promise.resolve(identity),
-      this.admin.ensureParty(`dex-${name}`),
+      identity === undefined ? this.keycloak.ledgerIdentity(externalName) : Promise.resolve(identity),
+      this.admin.ensureParty(`dex-${externalName}`),
     ]);
     const party = await this.admin.ensureUser(resolved.userId, initialParty, readers);
     await this.db

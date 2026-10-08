@@ -1,4 +1,4 @@
-import { invalidBody } from '../platform/errors.js';
+import { CodedFailure, invalidBody, InvalidRequest } from '../platform/errors.js';
 import { bool, enumeration, list, long, notBlank, object, text, uuid, type JsonObject } from '../platform/request.js';
 import {
   DECISIONS,
@@ -28,6 +28,23 @@ function required<T>(value: T | null): T {
   return value;
 }
 
+function documentSize(value: unknown): bigint {
+  const invalid = new CodedFailure(
+    400,
+    'INVALID_DOCUMENT_SIZE',
+    `Document sizeBytes must be an integer between 0 and ${MAX_DOCUMENT_BYTES.toString()}`,
+  );
+  let size: bigint | null;
+  try {
+    size = long(value);
+  } catch (error) {
+    if (error instanceof InvalidRequest) throw invalid;
+    throw error;
+  }
+  if (size === null || size < 0n || size > MAX_DOCUMENT_BYTES) throw invalid;
+  return size;
+}
+
 function onboardingDocument(value: unknown): OnboardingDocument {
   const fields = required(object(value));
   const document = {
@@ -35,27 +52,28 @@ function onboardingDocument(value: unknown): OnboardingDocument {
     category: enumeration(fields.category, DOCUMENT_CATEGORIES),
     fileName: text(fields.fileName),
     mediaType: text(fields.mediaType),
-    sizeBytes: long(fields.sizeBytes),
+    sizeBytes: documentSize(fields.sizeBytes),
     simulated: bool(fields.simulated),
   };
-  const sizeBytes = required(document.sizeBytes);
-  if (sizeBytes < 0n || sizeBytes > MAX_DOCUMENT_BYTES || document.simulated !== true) throw invalidBody();
+  if (document.simulated !== true) throw invalidBody();
   return {
     id: required(document.id),
     category: required(document.category),
     fileName: boundedText(document.fileName, 200),
     mediaType: boundedText(document.mediaType, 120),
-    sizeBytes: Number(sizeBytes),
+    sizeBytes: Number(document.sizeBytes),
     simulated: true,
   };
 }
 
 /**
- * POST /v1/onboardings. Every field is decoded before any field is validated. One to ten distinct
- * simulated documents or historical references.
+ * POST /v1/onboardings. A legal name and one to ten distinct simulated documents or historical references.
  */
 export function onboardingApplication(body: JsonObject): OnboardingApplication {
   const legalName = text(body.legalName);
+  if (!notBlank(legalName)) throw new CodedFailure(400, 'INVALID_LEGAL_NAME', 'Legal name is required');
+  if (legalName.length > 120)
+    throw new CodedFailure(400, 'INVALID_LEGAL_NAME', 'Legal name must be at most 120 characters');
   const countryCode = text(body.countryCode);
   const references = list(body.documentReferences, text) ?? [];
   const documents = list(body.documents, (item) => (item === null ? null : onboardingDocument(item))) ?? [];
@@ -71,7 +89,7 @@ export function onboardingApplication(body: JsonObject): OnboardingApplication {
     throw invalidBody();
   }
   return {
-    legalName: boundedText(legalName, 120),
+    legalName,
     countryCode,
     documentReferences: references.map((reference) => boundedText(reference, 200)),
     documents: documents.map((document) => required(document)),

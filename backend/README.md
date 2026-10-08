@@ -19,20 +19,20 @@ Keep module dependencies acyclic and generated Ledger API types inside `canton/`
 
 Run these from the repository root.
 
-| Command                              | What it does                                                                         |
-| ------------------------------------ | ------------------------------------------------------------------------------------ |
-| `make build-backend`                 | Builds the backend.                                                                  |
-| `npm run typecheck --prefix backend` | Checks source and test types.                                                        |
-| `npm run lint --prefix backend`      | Checks code and module dependencies.                                                 |
-| `npm test --prefix backend`          | Runs unit tests.                                                                     |
-| `make test-backend`                  | Runs integration tests against the Docker stack, including backend restart recovery. |
-| `./scripts/test-backend.sh pools`    | Runs only the pools integration scenario.                                            |
+| Command                               | What it does                                                             |
+| ------------------------------------- | ------------------------------------------------------------------------ |
+| `make build-backend`                  | Builds the backend.                                                      |
+| `npm run typecheck --prefix backend`  | Checks source and test types.                                            |
+| `npm run lint --prefix backend`       | Checks code and module dependencies.                                     |
+| `npm test --prefix backend`           | Runs unit tests.                                                         |
+| `make test-integration`               | Runs client-to-ledger integration scenarios in an isolated Docker stack. |
+| `make test-integration SCENARIO=swap` | Runs the complete swap feature.                                          |
 
 Build and typecheck regenerate Ledger API types; unit tests refresh contract package IDs. These commands build contracts when their sources change or package IDs are missing, so they also need the local contract tools. Never edit or commit `src/canton/package-ids.generated.ts`; edit `src/canton/ledger-api/openapi.yaml` to change generated Ledger API types.
 
 ## Tests
 
-[vitest.config.ts](vitest.config.ts) discovers `test/unit/**/*.test.ts` and `test/integration/**/*.test.ts`. Put new tests in the matching directory; tests under `src/` are not discovered. Shared helpers live in `test/support/`.
+[vitest.config.ts](vitest.config.ts) discovers `test/unit/**/*.test.ts`. Put backend unit tests there; tests under `src/` are not discovered. Shared unit helpers live in `test/support/`.
 
 Run one unit test file:
 
@@ -40,7 +40,7 @@ Run one unit test file:
 npm test --prefix backend -- test/unit/iam/authentication.test.ts
 ```
 
-Integration scenarios require the running Docker stack. Use [test-backend.sh](../scripts/test-backend.sh), which sets `DEX_SCENARIO`; live suites skip when it is unset. The full suite stops and starts the backend to test recovery.
+Client-to-ledger tests are grouped by feature in [integration/scenarios/](../integration/scenarios/). `make test-integration` checks real client actions against SQL and Canton in its own stack, including backend restart. `SCENARIO=swap` selects that whole feature; `SCENARIO=swap-lifecycle` selects its lifecycle file. See [execution and limits](../docker/README.md#integration-tests).
 
 ## Add an endpoint
 
@@ -51,6 +51,6 @@ Integration scenarios require the running Docker stack. Use [test-backend.sh](..
 
 Registering a handler alone does not grant access: an unmatched path returns `401` for anonymous callers and `403` for authenticated callers.
 
-For example, [pool access routes](src/governance/access-routes.ts) use `TRADER` rules for `/v1/pool-access` and `/v1/pools/:poolId/access-requests`, before the authenticated pool catalogue rule. Review routes inherit the `/v1/admin` operator rule. [PoolAccessWorkflow](src/governance/access.ts) also checks the caller's configured identity readiness and verifies that it is the selected pool's current operator before accepting a decision. See [authentication tests](test/unit/iam/authentication.test.ts) and the [pool access integration test](test/integration/pool-access.test.ts).
+For example, [pool access routes](src/governance/access-routes.ts) use `TRADER` rules for `/v1/pool-access` and `/v1/pools/:poolId/access-requests`, before the authenticated pool catalogue rule. Review routes inherit the `/v1/admin` operator rule. [PoolAccessWorkflow](src/governance/access.ts) also checks the caller's configured identity readiness and verifies that it is the selected pool's current operator before accepting a decision. See [authentication tests](test/unit/iam/authentication.test.ts) and the [pool lifecycle integration test](../integration/scenarios/pool/lifecycle.test.ts).
 
 Throw [InvalidRequest](src/platform/errors.ts) for invalid input, or use `invalidBody()` for an invalid body. The shared [error handler](src/platform/server.ts) maps it to the standard `400` Problem Details response through [problems.ts](src/platform/problems.ts).

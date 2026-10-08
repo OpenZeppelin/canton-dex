@@ -15,7 +15,7 @@ import { LIQUIDITY_STATUSES } from '../liquidity/model.js';
 import type { LiquidityWorkflow } from '../liquidity/workflow.js';
 import type { WalletRequestStore } from '../operations/requests.js';
 import { liquidityView, swapView, type WalletRequest } from '../operations/wallet-model.js';
-import { InvalidRequest } from '../platform/errors.js';
+import { CodedFailure, InvalidRequest } from '../platform/errors.js';
 import { sendJson } from '../platform/problems.js';
 import { parseInt32, pathUuid, queryParam, requirePageSize } from '../platform/request.js';
 import { liquidityRequest, requestId, swapRequest, type QueueRequest } from '../settlements/model.js';
@@ -64,7 +64,7 @@ async function allActivity(
       before = { createdAt: (await sources.history.ownedFrom(['swap'], id, caller)).createdAt, id };
     } else {
       const prior = await sources.history.ownedFrom(['deposit', 'withdraw'], id, caller);
-      if (type !== prior.family) throw new InvalidRequest('Invalid activity cursor');
+      if (type !== prior.family) throw new CodedFailure(400, 'INVALID_ACTIVITY_CURSOR', 'Invalid activity cursor');
       before = { createdAt: prior.createdAt, id };
     }
   }

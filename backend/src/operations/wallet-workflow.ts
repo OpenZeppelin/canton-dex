@@ -3,7 +3,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import { Value } from 'typebox/value';
 import { requireRole, type Account } from '../iam/accounts.js';
 import { compareDecimal, plainAmount, trimmedText } from '../platform/decimal.js';
-import { Conflict, InvalidRequest } from '../platform/errors.js';
+import { CodedFailure, Conflict, InvalidRequest } from '../platform/errors.js';
 import { jsonText } from '../platform/json.js';
 import { clockNanos, epochNanos, instantText, NANOS_PER_MICRO } from '../platform/time.js';
 import type { PoolTrading } from '../pools/ports.js';
@@ -33,7 +33,8 @@ const FEE_AMOUNT = /^(?:0|[1-9][0-9]{0,27})(?:\.([0-9]{1,14}))?$/;
 
 function minimum(value: string, expected: string): string {
   const amount = plainAmount(value, true);
-  if (amount > plainAmount(expected, false)) throw new InvalidRequest('Minimum output exceeds quoted output');
+  if (amount > plainAmount(expected, false))
+    throw new CodedFailure(400, 'MINIMUM_OUTPUT_EXCEEDS_QUOTE', 'Minimum output exceeds quoted output');
   return trimmedText(amount);
 }
 

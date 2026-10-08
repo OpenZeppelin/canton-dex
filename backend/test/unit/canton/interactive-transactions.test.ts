@@ -11,7 +11,8 @@ import {
 import { transactionFilter, type Command } from '../../../src/canton/ledger.js';
 import { DEX_PACKAGE_ID } from '../../../src/canton/packages.js';
 import type { PartyPreparation } from '../../../src/onboarding/model.js';
-import { InvalidRequest } from '../../../src/platform/errors.js';
+import { CodedFailure, InvalidRequest } from '../../../src/platform/errors.js';
+import { problemFor } from '../../../src/platform/problems.js';
 import { at } from '../../support/json.js';
 import { participantFixture, wireTransaction } from './fixtures/http.js';
 
@@ -169,9 +170,14 @@ describe('interactive transactions', () => {
 
     const executions = () =>
       participant.exchanges.filter((exchange) => exchange.path.endsWith('executeAndWaitForTransaction'));
-    await expect(
-      interactive.execute('bad-signature', stored, encode(new Uint8Array(64)), party, 'unused', 'caller-user'),
-    ).rejects.toBeInstanceOf(InvalidRequest);
+    const failure: unknown = await interactive
+      .execute('bad-signature', stored, encode(new Uint8Array(64)), party, 'unused', 'caller-user')
+      .catch((error: unknown) => error);
+    expect(problemFor(failure)).toEqual({
+      status: 400,
+      code: 'INVALID_TRANSACTION_SIGNATURE',
+      detail: 'Invalid transaction signature',
+    });
     expect(executions()).toHaveLength(1);
     responseScheme = 'HASHING_SCHEME_VERSION_V2';
     await expect(
@@ -234,7 +240,7 @@ describe('interactive transactions', () => {
     }).toThrow('maximum record time');
     expect(() => {
       verify(stored, signature, signer(key('secp256k1'), party.partyId, party.publicKeyFingerprint));
-    }).toThrow(InvalidRequest);
+    }).toThrow(CodedFailure);
     expect(() => {
       verify(stored, signature, signer(signing, 'other-party', party.publicKeyFingerprint));
     }).toThrow(InvalidRequest);
@@ -245,7 +251,7 @@ describe('interactive transactions', () => {
     changed.writeUInt8((changed[0] ?? 0) ^ 1, 0);
     expect(() => {
       verify({ ...stored, preparedTransactionHash: encode(changed) }, signature, party);
-    }).toThrow(InvalidRequest);
+    }).toThrow(CodedFailure);
     expect(() => {
       verify({ ...stored, expiresAt: '1970-01-01T00:00:00.000000Z' }, signature, party);
     }).toThrow(InvalidRequest);

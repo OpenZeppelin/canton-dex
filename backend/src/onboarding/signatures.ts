@@ -1,5 +1,5 @@
 import { createPublicKey, verify as verifySignature, type KeyObject } from 'node:crypto';
-import { InvalidRequest } from '../platform/errors.js';
+import { CodedFailure, InvalidRequest } from '../platform/errors.js';
 import { strictBase64 } from '../platform/request.js';
 import type { PartyPreparation } from './model.js';
 
@@ -8,6 +8,8 @@ export type Algorithm = 'ED25519' | 'SECP256K1';
 const ED25519_SIGNATURE_BYTES = 64;
 const DER_SIGNATURE_MIN_BYTES = 8;
 const DER_SIGNATURE_MAX_BYTES = 72;
+const INVALID_PUBLIC_KEY = 'Expected canonical Ed25519 or secp256k1 SPKI public key';
+const INVALID_PREPARATION_SIGNATURE = 'Invalid preparation signature';
 
 interface ParsedKey {
   readonly key: KeyObject;
@@ -25,7 +27,7 @@ function algorithmOf(key: KeyObject): Algorithm | undefined {
  * re-encoded key, with an uncompressed secp256k1 point, equals the submitted bytes.
  */
 function parse(encoded: string): ParsedKey {
-  const invalid = new InvalidRequest('Expected canonical Ed25519 or secp256k1 SPKI public key');
+  const invalid = new InvalidRequest(INVALID_PUBLIC_KEY);
   const der = strictBase64(encoded);
   if (!der || der.length === 0) throw invalid;
   let key: KeyObject;
@@ -49,7 +51,12 @@ export function algorithm(encoded: string): Algorithm {
 
 /** Validates the wallet key when it is prepared. */
 export function requirePublicKey(encoded: string): void {
-  parse(encoded);
+  try {
+    parse(encoded);
+  } catch (error) {
+    if (error instanceof InvalidRequest) throw new CodedFailure(400, 'INVALID_PARTY_KEY', INVALID_PUBLIC_KEY);
+    throw error;
+  }
 }
 
 /**
@@ -57,7 +64,7 @@ export function requirePublicKey(encoded: string): void {
  * onboarding. Ed25519 signs the hash bytes; secp256k1 signs SHA-256 of them in DER form.
  */
 export function verify(party: PartyPreparation, expectedHash: string, encoded: string): void {
-  const invalid = new InvalidRequest('Invalid preparation signature');
+  const invalid = new InvalidRequest(INVALID_PREPARATION_SIGNATURE);
   const signature = strictBase64(encoded);
   const hash = strictBase64(expectedHash);
   let parsed: ParsedKey;
@@ -89,5 +96,11 @@ export function verify(party: PartyPreparation, expectedHash: string, encoded: s
 
 /** Verifies the signature over the onboarding topology multihash. */
 export function verifyTopology(party: PartyPreparation, encoded: string): void {
-  verify(party, party.multiHash, encoded);
+  try {
+    verify(party, party.multiHash, encoded);
+  } catch (error) {
+    if (error instanceof InvalidRequest)
+      throw new CodedFailure(400, 'INVALID_PREPARATION_SIGNATURE', INVALID_PREPARATION_SIGNATURE);
+    throw error;
+  }
 }

@@ -8,13 +8,16 @@ import {
   storedObject,
   storedText,
 } from '../platform/stored.js';
-import { Conflict, InvalidRequest } from '../platform/errors.js';
+import { CodedFailure, Conflict } from '../platform/errors.js';
 
 export const DOCUMENT_CATEGORIES = ['IDENTITY', 'ADDRESS', 'OTHER'] as const;
 export const DECISIONS = ['APPROVED', 'REJECTED'] as const;
 export const EXTERNAL_MODE = 'external';
 export const ATTESTATION_STEP = 'attestation';
 export const ACCESS_STEP_PREFIX = 'access:';
+export function unknownOnboardingPool(): CodedFailure {
+  return new CodedFailure(400, 'UNKNOWN_ONBOARDING_POOL', 'Unknown or incompatible pool');
+}
 
 export type Decision = (typeof DECISIONS)[number];
 export const PARTY_STATUSES = ['PREPARED', 'SUBMITTING', 'CONFIRMED', 'UNRESOLVED', 'CONFLICT'] as const;
@@ -114,7 +117,9 @@ const MAX_HINT_LENGTH = 64;
 
 export function validatePartyHint(hint: string | null): void {
   if (hint === null || !PARTY_HINT.test(hint)) {
-    throw new InvalidRequest(
+    throw new CodedFailure(
+      400,
+      'INVALID_PARTY_HINT',
       'Party hint must start with dex_ and contain a name using lowercase letters, digits and underscores (64 characters maximum)',
     );
   }
@@ -122,10 +127,11 @@ export function validatePartyHint(hint: string | null): void {
 
 export function validateReview({ decision, approvedPoolIds, partyHint }: ReviewDecision): void {
   if (decision === 'APPROVED') {
-    if (approvedPoolIds.length === 0) throw new InvalidRequest('Approval requires pools and a valid partyHint');
+    if (approvedPoolIds.length === 0)
+      throw new CodedFailure(400, 'INVALID_ONBOARDING_REVIEW', 'Approval requires pools and a valid partyHint');
     validatePartyHint(partyHint);
   } else if (approvedPoolIds.length > 0 || partyHint !== null) {
-    throw new InvalidRequest('Rejection cannot include pools or a partyHint');
+    throw new CodedFailure(400, 'INVALID_ONBOARDING_REVIEW', 'Rejection cannot include pools or a partyHint');
   }
 }
 

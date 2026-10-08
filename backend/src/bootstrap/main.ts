@@ -15,7 +15,7 @@ import { Ledger } from '../canton/ledger.js';
 import { configuredOperatorLedgers } from '../canton/operator-identities.js';
 import { TestTokenFixture } from '../canton/test-tokens.js';
 import { venueConfigurations } from '../canton/operator-succession.js';
-import { loadBootstrapConfig } from '../platform/config.js';
+import { bootstrapFixtureName, loadBootstrapConfig } from '../platform/config.js';
 import { createDatabase } from '../platform/database.js';
 import { completeTogether } from '../platform/parallel.js';
 import { loadDars } from './dars.js';
@@ -45,18 +45,20 @@ async function bootstrap(): Promise<void> {
   console.log(`DAR packages ready: ${String(uploads)} uploaded, ${String(dars.length - uploads)} reused.`);
   const keycloak = new KeycloakFixtures(config.keycloakUrl, config.keycloakUsername, config.keycloakPassword);
   await keycloak.enableRegistration();
+  const operatorName = bootstrapFixtureName(DEMO_PARTIES.operator.name, config.fixtureNamespace);
+  const dvvName = bootstrapFixtureName(DEMO_PARTIES.dvv.name, config.fixtureNamespace);
   const [operatorSubject, dvvSubject] = await completeTogether([
-    keycloak.user(DEMO_PARTIES.operator.name, config.operatorPassword),
-    keycloak.user(DEMO_PARTIES.dvv.name, config.dvvPassword),
+    keycloak.user(operatorName, config.operatorPassword),
+    keycloak.user(dvvName, config.dvvPassword),
   ]);
   await admin.ensureBrowserOperator(
     config.identityProviderId,
     config.issuer,
     config.jwkSetUri.href,
     operatorSubject,
-    await keycloak.userToken(DEMO_PARTIES.operator.name, config.operatorPassword),
+    await keycloak.userToken(operatorName, config.operatorPassword),
   );
-  const fixtures = new DevelopmentFixtures(db, admin, keycloak, http, config.ledgerTokenUrl);
+  const fixtures = new DevelopmentFixtures(db, admin, keycloak, http, config.ledgerTokenUrl, config.fixtureNamespace);
   const { dvv, issuer, operator } = await fixtures.actors(config.operator, config);
   await completeTogether([
     fixtures.account(

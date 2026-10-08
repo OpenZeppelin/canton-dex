@@ -1,4 +1,4 @@
-import { invalidBody } from '../platform/errors.js';
+import { CodedFailure, invalidBody } from '../platform/errors.js';
 import { notBlank, object, text, type JsonObject } from '../platform/request.js';
 import { plainAmount } from '../platform/decimal.js';
 import type { Instrument } from '../tokens/model.js';
@@ -37,7 +37,8 @@ export function poolDecision(body: JsonObject): PoolDecision {
   if (body.action !== 'accept') throw invalidBody();
   const initialRatio = body.initialRatio;
   if (typeof initialRatio !== 'string') throw invalidBody();
-  plainAmount(initialRatio, false);
+  if (plainAmount(initialRatio, true) === 0n)
+    throw new CodedFailure(400, 'INVALID_INITIAL_RATIO', 'Amount must be positive');
   return { action: 'accept', initialRatio };
 }
 

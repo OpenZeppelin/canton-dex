@@ -1,4 +1,4 @@
-.PHONY: build-contracts build-backend build-frontend test-contracts docker-run docker-stop docker-reset logs test-backend
+.PHONY: build-contracts build-backend build-frontend test-contracts docker-run docker-stop docker-reset logs test-integration
 
 COMPOSE := docker compose -f docker/compose.dev.yaml
 
@@ -38,5 +38,5 @@ logs:
 	@./scripts/prepare-localnet.sh
 	@$(COMPOSE) logs --tail=100 -f frontend backend contract-runtime-builder
 
-test-backend:
-	@./scripts/test-backend.sh all
+test-integration:
+	@./integration/runtime/run.sh "$(SCENARIO)"

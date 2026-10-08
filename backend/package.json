@@ -17,8 +17,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "pretest": "npm run generate:packages",
-    "test": "vitest run --project unit",
-    "test:integration": "vitest run --project integration"
+    "test": "vitest run --project unit"
   },
   "dependencies": {
     "@bufbuild/protobuf": "2.15.0",
