@@ -1,6 +1,6 @@
 # Canton DEX
 
-A reference implementation of a permissioned DEX on Canton for local development and testing with synthetic assets. Docker mode connects the full app to Canton LocalNet. The browser-only demo simulates onboarding, pool proposals and swap requests, without wallet signing, settlement, liquidity, faucet or governance.
+A permissioned DEX on Canton for local development and testing with synthetic assets. It is based on the reference implementation (RI) described in [Privacy-preserving DEX reference architecture](https://github.com/OpenZeppelin/canton-specs/blob/main/docs/reference-architectures/dex.md). Docker mode connects the full app to Canton LocalNet. The browser-only demo simulates onboarding, pool proposals and swap requests, without wallet signing, settlement, liquidity, faucet or governance.
 
 ## Contents
 
