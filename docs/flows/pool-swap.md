@@ -83,4 +83,4 @@ DVV proposes from each row in **Active pools** and can withdraw that pool's acti
 
 Before creating a proposal, the backend checks for an active proposal and replaces the selected pool's `PoolConfig` with identical values in the same transaction, so competing proposals cannot both commit. New trader quotes and transaction preparations use the pool's current operator; submission resolves the pool from its stored preparation. Persisted commands retain their original signing identity during recovery, including after a restart; their authorization is not rewritten for the successor.
 
-Diagram source: [pool-swap.puml](pool-swap.puml). The DEX app renders it under Dev -> Docs -> Daml flows.
+Diagram source: [pool-swap.puml](pool-swap.puml). The DEX app renders it under Docs → Daml flows.

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Card } from '../../ui/Card';
+import { PageHeader } from '../../ui/PageHeader';
 import { ARCHITECTURE_HOME, FLOWS_HOME } from './routes';
 
 function AtlasIcon() {
@@ -62,30 +63,26 @@ const pages: readonly { href: string; title: string; summary: string; icon: Reac
 /** The docs home. It loads no page content, so it opens at once. */
 export function DocsIndex() {
   return (
-    <div className="bg-surface flex flex-1 flex-col">
-      <header className="bg-card flex min-h-12 flex-none items-center border-b px-4 py-1.5">
-        <h1 className="text-sm font-semibold tracking-[-0.01em]">Docs</h1>
-      </header>
-      <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,22rem),1fr))] gap-5 p-4 sm:p-6">
+    <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-8 px-6 py-10 sm:px-10 sm:py-12">
+      <PageHeader title="Docs" eyebrow="Developer" description="Explore the system and its contract workflows." />
+      <ul className="grid gap-5 md:grid-cols-2">
         {pages.map((page) => (
           <li key={page.href}>
             <a
               href={page.href}
-              className="group focus-visible:ring-ring block h-full rounded-lg outline-none hover:no-underline focus-visible:ring-2"
+              className="group focus-visible:ring-ring block h-full rounded-xl outline-none hover:no-underline focus-visible:ring-2 focus-visible:ring-offset-4"
             >
-              <Card className="group-hover:border-primary-border flex h-full min-h-60 flex-col items-start gap-8 p-6 transition-colors sm:min-h-64 sm:p-8">
-                <span className="border-primary-border bg-primary-soft text-primary grid size-14 flex-none place-items-center rounded-md border">
+              <Card className="group-hover:border-primary-border flex h-full min-h-64 flex-col items-start gap-10 p-7 transition-colors sm:p-9">
+                <span className="bg-primary-soft text-primary grid size-14 flex-none place-items-center rounded-2xl">
                   {page.icon}
                 </span>
                 <span className="flex w-full items-start gap-6">
                   <span className="flex min-w-0 flex-1 flex-col gap-2">
-                    <span className="text-xl font-semibold tracking-[-0.01em]">{page.title}</span>
-                    <span className="text-muted-foreground max-w-sm text-sm leading-relaxed">
-                      {page.summary}
-                    </span>
+                    <span className="text-2xl font-semibold tracking-[-0.03em]">{page.title}</span>
+                    <span className="text-muted-foreground max-w-sm text-sm leading-relaxed">{page.summary}</span>
                   </span>
                   <span
-                    className="text-muted-foreground group-hover:text-primary flex-none text-2xl"
+                    className="bg-surface text-muted-foreground group-hover:bg-primary-soft group-hover:text-primary grid size-9 flex-none place-items-center rounded-full text-xl transition-colors"
                     aria-hidden="true"
                   >
                     →

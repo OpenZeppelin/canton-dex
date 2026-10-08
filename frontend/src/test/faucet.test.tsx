@@ -9,6 +9,7 @@ import { DomainError, type FaucetResult } from '../lib/api/types';
 import type { CantonWallet } from '../wallet/types';
 import { keycloakSession, testClient } from './clients';
 import { testWallet } from './wallets';
+import { goTo } from './flows';
 import { BALANCES, BTC, onboarded, PREPARATION, PREPARED_HASH, TRADER, USDC } from './venue-fixtures';
 
 const SIGNATURE = 'MEQCIBEiM0RVZneImaq7zN3u/wACIDNEVWZ3iJmqu8zd7v8AESIz';
@@ -43,7 +44,7 @@ function card(title: string): HTMLElement {
   return screen.getByText(title).closest<HTMLElement>('[data-slot="card"]')!;
 }
 
-it('opens Faucet below Onboarding and keeps claim controls out of Swap and Liquidity', async () => {
+it('opens Faucet below Onboarding and keeps claim controls out of Swap and Portfolio', async () => {
   const faucetStatus = vi.fn(() => Promise.resolve(CLAIMED));
   const user = faucet({
     pools: { list: () => Promise.resolve([]) },
@@ -52,21 +53,21 @@ it('opens Faucet below Onboarding and keeps claim controls out of Swap and Liqui
   }, signingWallet(), <App />, keycloakSession(TRADER));
   const navigation = within(await screen.findByRole('navigation', { name: 'Sections' }));
   expect(navigation.getAllByRole('button').map((button) => button.textContent)).toEqual([
-    'Dashboard', 'Swap', 'Liquidity', 'Onboarding', 'Faucet',
+    'Swap', 'Pools', 'Portfolio',
   ]);
-  for (const section of ['Swap', 'Liquidity']) {
+  for (const section of ['Swap', 'Portfolio']) {
     await user.click(navigation.getByRole('button', { name: section }));
-    expect(await screen.findByRole('heading', { name: 'Balances' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: section === 'Swap' ? 'Swap' : 'Your portfolio', level: 1 })).toBeInTheDocument();
     expect(screen.queryByText('Test tokens claimed')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Get test tokens' })).not.toBeInTheDocument();
   }
   // The shell observes completed claims from every section, without showing
   // claim controls or repeating an outcome already present at sign-in.
   expect(faucetStatus).toHaveBeenCalled();
-  await user.click(navigation.getByRole('button', { name: 'Faucet' }));
+  await goTo(user, 'Faucet');
   expect(await screen.findByRole('heading', { name: 'Faucet' })).toBeInTheDocument();
   expect(await screen.findByText('Test tokens claimed')).toBeInTheDocument();
-  expect(navigation.getByRole('button', { name: 'Faucet' })).toHaveAttribute('aria-current', 'page');
+  expect(within(screen.getByRole('navigation', { name: 'Account' })).getByRole('button', { name: 'Faucet' })).toHaveAttribute('aria-current', 'page');
 });
 
 describe('the development faucet', () => {
@@ -102,7 +103,12 @@ describe('the development faucet', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Get test tokens' }));
 
-    expect(await screen.findByText('Grants 10,000.00 USDC, 0.10 BTC')).toBeInTheDocument();
+    const amounts = await screen.findByRole('list', { name: 'Tokens to receive' });
+    const tokens = within(amounts).getAllByRole('listitem');
+    expect(tokens[0]).toHaveTextContent('USDC');
+    expect(tokens[0]).toHaveTextContent('10,000.00');
+    expect(tokens[1]).toHaveTextContent('BTC');
+    expect(tokens[1]).toHaveTextContent('0.10');
     await user.click(screen.getByRole('button', { name: 'Sign in MetaMask' }));
 
     await waitFor(() =>

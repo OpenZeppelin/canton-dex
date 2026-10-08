@@ -45,4 +45,4 @@ The backend requires ledger evidence of release for all three allocations before
 
 After `settlementDeadline`, the trader can exercise **`PoolAccess_RecoverAllocations`** on `PoolAccess` to withdraw the remaining allocations through **`Allocation_Withdraw`**. It requires current KYC and `PoolAccess` from the operator that `PoolConfig` names; allocations already withdrawn directly are omitted.
 
-Diagram source: [pool-provide-liquidity.puml](pool-provide-liquidity.puml). The DEX app renders it under Dev -> Docs -> Daml flows.
+Diagram source: [pool-provide-liquidity.puml](pool-provide-liquidity.puml). The DEX app renders it under Docs → Daml flows.

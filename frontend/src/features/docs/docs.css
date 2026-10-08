@@ -1,0 +1,74 @@
+.docs-diagram-header {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 24px;
+  padding: 20px 24px 16px;
+}
+
+.docs-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.docs-heading h1 {
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  line-height: 1.4;
+}
+
+.docs-back-link {
+  border-radius: var(--radius-sm);
+  color: var(--muted-foreground);
+  font-weight: 500;
+  outline: none;
+  text-underline-offset: 3px;
+}
+
+.docs-back-link:hover {
+  color: var(--foreground);
+}
+.docs-back-link:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 4px;
+}
+
+.docs-diagram-nav {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 4px;
+  border-radius: var(--radius);
+  background: var(--surface-strong);
+}
+
+.docs-diagram-nav button {
+  flex: none;
+  border-radius: var(--radius-sm);
+  color: var(--muted-foreground);
+  font-size: 12px;
+  box-shadow: none;
+}
+
+.docs-diagram-nav button[aria-current='page'] {
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: var(--shadow-sm);
+}
+
+@media (max-width: 900px) {
+  .docs-diagram-header {
+    padding: 20px 16px 12px;
+  }
+  .docs-diagram-nav {
+    width: 100%;
+  }
+}

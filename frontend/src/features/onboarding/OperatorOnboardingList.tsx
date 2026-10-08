@@ -1,4 +1,12 @@
-import { Button, DataTable, type DataTableColumn } from '@openzeppelin/ui-components';
+import {
+  Button,
+  DataTable,
+  Input,
+  Tabs,
+  TabsList,
+  TabsTrigger,
+  type DataTableColumn,
+} from '@openzeppelin/ui-components';
 import { useState } from 'react';
 import { useDexClient } from '../../app/runtime';
 import { useAsync } from '../../app/useAsync';
@@ -9,14 +17,8 @@ import { Card, CardHeader } from '../../ui/Card';
 import { AsyncSection, EmptyState } from '../../ui/States';
 import { PageHeader } from '../../ui/PageHeader';
 import { isWorking } from './progress';
-import { PoolAccessRequests } from './PoolAccessRequests';
-import {
-  DEFAULT_ORDER,
-  nextOrder,
-  orderQueue,
-  type QueueColumn,
-  type QueueOrder,
-} from './queueOrder';
+import './onboarding.css';
+import { DEFAULT_ORDER, nextOrder, orderQueue, type QueueColumn, type QueueOrder } from './queueOrder';
 
 /** Heading text back to the column it names, for the sort button's own name. */
 const COLUMN_IDS: Record<string, QueueColumn | undefined> = {
@@ -29,6 +31,8 @@ const COLUMN_IDS: Record<string, QueueColumn | undefined> = {
 export function OperatorOnboardingList({ onOpen }: { onOpen: (onboardingId: string) => void }) {
   const client = useDexClient();
   const [order, setOrder] = useState<QueueOrder>(DEFAULT_ORDER);
+  const [search, setSearch] = useState('');
+  const [onlyPending, setOnlyPending] = useState(false);
   const onboardings = useAsync((signal) => client.admin.listOnboardings({ signal }), [client], {
     // New applications arrive from other sessions, so an empty queue polls too.
     pollWhile: () => true,
@@ -97,7 +101,8 @@ export function OperatorOnboardingList({ onOpen }: { onOpen: (onboardingId: stri
           if (
             !(target instanceof Element) ||
             target.closest('button, a, input, select, textarea, [role="button"], [role="link"]')
-          ) return;
+          )
+            return;
 
           // The kit has no row-click prop. Its stable key still identifies the
           // request after sorting; native controls handle their own clicks.
@@ -108,51 +113,87 @@ export function OperatorOnboardingList({ onOpen }: { onOpen: (onboardingId: stri
       >
         <CardHeader
           title="Requests"
-          description={
-            total === undefined ? undefined : `${total} total, ${pending} awaiting review`
-          }
+          description={total === undefined ? undefined : `${pending} awaiting review · ${total} applications`}
         />
+        <div className="queue-toolbar">
+          <Tabs className="w-auto" value={onlyPending ? 'pending' : 'all'} onValueChange={(value) => setOnlyPending(value === 'pending')}>
+            <TabsList>
+              <TabsTrigger value="all">All requests</TabsTrigger>
+              <TabsTrigger value="pending">Awaiting review</TabsTrigger>
+            </TabsList>
+          </Tabs>
+          <Input
+            aria-label="Search onboarding requests"
+            placeholder="Search applicants"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+        </div>
         <AsyncSection
           result={onboardings}
           label="Loading requests"
           empty={<EmptyState title="No onboarding requests yet" />}
         >
-          {(requests) => (
-            <DataTable
-              caption="Onboarding requests"
-              columns={columns}
-              rows={orderQueue(requests, order)}
-              getRowKey={(onboarding) => onboarding.id}
-              getRowClassName={() => 'cursor-pointer focus-within:bg-muted/50'}
-              sort={{
-                columnId: order.column,
-                direction: order.direction === 'ascending' ? 'asc' : 'desc',
-              }}
-              /*
-               * The kit cycles a column through ascending, descending and
-               * then no order at all, and reports that third press as `null`.
-               * This queue only has two directions, so a press always names a
-               * column and `queueOrder` decides which way it reads: a date
-               * opens newest first, a name opens A to Z.
-               */
-              onSortChange={(next) =>
-                setOrder((current) =>
-                  nextOrder(current, (next?.columnId as QueueColumn) ?? current.column),
-                )
-              }
-              // The kit names the order a column is already in. A heading here
-              // is a button, and it says what pressing it would do.
-              formatSortButtonName={({ columnName }) => {
-                const column = COLUMN_IDS[columnName];
-                if (!column) return `Sort by ${columnName}`;
-                return `${columnName}, sort ${nextOrder(order, column).direction}`;
-              }}
-              className="border-0"
-            />
-          )}
+          {(requests) => {
+            const query = search.trim().toLocaleLowerCase();
+            const visible = requests.filter(
+              (request) =>
+                (!onlyPending || request.review === null) &&
+                `${request.application.legalName} ${request.application.countryCode} ${request.id}`
+                  .toLocaleLowerCase()
+                  .includes(query),
+            );
+            if (visible.length === 0)
+              return (
+                <EmptyState
+                  title="No matching applications"
+                  action={
+                    <Button
+                      variant="secondary"
+                      onClick={() => {
+                        setSearch('');
+                        setOnlyPending(false);
+                      }}
+                    >
+                      Clear filters
+                    </Button>
+                  }
+                />
+              );
+            return (
+              <DataTable
+                caption="Onboarding requests"
+                columns={columns}
+                rows={orderQueue(visible, order)}
+                getRowKey={(onboarding) => onboarding.id}
+                getRowClassName={() => 'cursor-pointer focus-within:bg-muted/50'}
+                sort={{
+                  columnId: order.column,
+                  direction: order.direction === 'ascending' ? 'asc' : 'desc',
+                }}
+                /*
+                 * The kit cycles a column through ascending, descending and
+                 * then no order at all, and reports that third press as `null`.
+                 * This queue only has two directions, so a press always names a
+                 * column and `queueOrder` decides which way it reads: a date
+                 * opens newest first, a name opens A to Z.
+                 */
+                onSortChange={(next) =>
+                  setOrder((current) => nextOrder(current, (next?.columnId as QueueColumn) ?? current.column))
+                }
+                // The kit names the order a column is already in. A heading here
+                // is a button, and it says what pressing it would do.
+                formatSortButtonName={({ columnName }) => {
+                  const column = COLUMN_IDS[columnName];
+                  if (!column) return `Sort by ${columnName}`;
+                  return `${columnName}, sort ${nextOrder(order, column).direction}`;
+                }}
+                className="border-0"
+              />
+            );
+          }}
         </AsyncSection>
       </Card>
-      <PoolAccessRequests />
     </div>
   );
 }

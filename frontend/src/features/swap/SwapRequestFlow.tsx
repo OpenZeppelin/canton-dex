@@ -1,11 +1,6 @@
-import {
-  Banner,
-  CardContent,
-  DataTable,
-  LoadingButton as Button,
-} from '@openzeppelin/ui-components';
+import { Banner, CardContent, DataTable, LoadingButton as Button } from '@openzeppelin/ui-components';
 import { NUMERIC } from '../../ui/table';
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { requireDemoApi } from '../../app/runtime';
 import { useAction, useAsync, type ActionResult } from '../../app/useAsync';
 import { useRequestLocation } from '../../app/useRequestLocation';
@@ -14,20 +9,16 @@ import { useNow } from '../../app/useNow';
 import type { Pool, SwapDirection, SwapPreparation, SwapQuote, SwapRequest } from '../../lib/api/types';
 import { errorCode, MAX_SLIPPAGE_BPS, parseAmount } from '../../lib/api/types';
 import { isLedgerDecimal, isZero, parseDecimal } from '../../lib/decimal';
-import {
-  directionLabel,
-  formatAmount,
-  formatCountdown,
-  formatDateTime,
-  shortDigest,
-  symbolOf,
-} from '../../lib/labels';
+import { directionLabel, formatAmount, formatCountdown, formatDateTime, shortDigest, symbolOf } from '../../lib/labels';
 import { Mono } from '../../ui/Mono';
 import { StatusBadge } from '../../ui/Badge';
 import { Card, CardHeader, DataList } from '../../ui/Card';
 import { SelectControl, TextControl } from '../../ui/Field';
 import { AsyncSection, EmptyState, ErrorState, Loading } from '../../ui/States';
-import { Steps, type StepItem } from '../../ui/Steps';
+import { SlippageSettings } from '../../ui/SlippageSettings';
+import { Disclosure } from '../../ui/Disclosure';
+import { SwapProgress } from './SwapProgress';
+import './swap.css';
 import { TokenLogo } from '../../ui/TokenLogo';
 import { Note } from '../../ui/Note';
 import { PageHeader } from '../../ui/PageHeader';
@@ -70,11 +61,8 @@ export function SwapRequestFlow({
   const symbol = (instrumentId: string) => symbolOf(instruments.data ?? [], instrumentId);
 
   return (
-    <div className="flex flex-col gap-6 fade-in max-w-3xl">
-      <PageHeader
-        title="Request a swap"
-        description="Price the trade, approve it, and wait for the pool to settle it."
-      />
+    <div className="dx-swap-desk fade-in">
+      <PageHeader title="Swap" />
 
       {instruments.error ? (
         <Banner variant="warning" title="Instrument names unavailable" size="compact" dismissible={false}>
@@ -175,6 +163,13 @@ function SwapComposer({
   const [quote, setQuote] = useState<SwapQuote>();
   const [preparation, setPreparation] = useState<SwapPreparation>();
   const [request, setRequest] = useState<SwapRequest>();
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const previousStage = useRef(stage);
+  useEffect(() => {
+    if (previousStage.current === stage) return;
+    previousStage.current = stage;
+    headingRef.current?.focus({ preventScroll: stage === 'compose' });
+  }, [stage]);
 
   const now = useNow(stage === 'review' || stage === 'approve');
   const expired = quote !== undefined && Date.parse(quote.quoteExpiresAt) <= now;
@@ -186,9 +181,7 @@ function SwapComposer({
    * form can still change underneath, and the reader must never be shown
    * terms the venue did not quote.
    */
-  const quotedPool = quote
-    ? pools.find((candidate) => candidate.poolId === quote.poolId)
-    : selected;
+  const quotedPool = quote ? pools.find((candidate) => candidate.poolId === quote.poolId) : selected;
   const shownDirection = quote?.direction ?? direction;
   const base = quotedPool ? symbol(quotedPool.baseInstrumentId) : '';
   const quoteSymbol = quotedPool ? symbol(quotedPool.quoteInstrumentId) : '';
@@ -221,107 +214,94 @@ function SwapComposer({
     submit.clearError();
   }
 
-  const steps: StepItem[] = [
-    {
-      title: 'Choose pool and amount',
-      state: stage === 'compose' ? 'current' : 'done',
-      body:
-        stage === 'compose' ? (
-          <ComposeStage
-            pools={pools}
-            poolId={selected?.poolId ?? ''}
-            onPoolId={(next) => {
-              setPoolId(next);
-              onPoolId?.(next);
-            }}
-            direction={direction}
-            onDirection={setDirection}
-            base={selected ? symbol(selected.baseInstrumentId) : ''}
-            quote={selected ? symbol(selected.quoteInstrumentId) : ''}
-            beginAttempt={beginAttempt}
-            onQuoted={(result) => {
-              setQuote(result);
-              setStage('review');
-            }}
-          />
-        ) : quote ? (
-          <DataList
-            items={[
-              { label: 'Pool', value: quotedPool?.name ?? quote.poolId },
-              {
-                label: 'Direction',
-                value: directionLabel(quote.direction, base, quoteSymbol),
-              },
-              {
-                label: 'Amount in',
-                value: (
-                  <span className="tabular-nums">
-                    {formatAmount(quote.amountIn)} {inSymbol}
-                  </span>
-                ),
-              },
-            ]}
-          />
-        ) : null,
-    },
-    {
-      title: 'Review the quote',
-      state: stage === 'review' ? 'current' : quote && stage !== 'compose' ? 'done' : 'todo',
-      body:
-        quote && stage === 'review' ? (
-          <QuoteStage
-            quote={quote}
-            inSymbol={inSymbol}
-            outSymbol={outSymbol}
-            feeBps={quotedPool?.feeBps}
-            now={now}
-            expired={expired}
-            prepare={prepare}
-            beginAttempt={beginAttempt}
-            onPrepared={(result) => {
-              setPreparation(result);
-              setStage('approve');
-            }}
-            onRestart={restart}
-          />
-        ) : null,
-    },
-    {
-      title: 'Approve in wallet',
-      state: stage === 'approve' ? 'current' : stage === 'submitted' ? 'done' : 'todo',
-      body:
-        preparation && stage === 'approve' ? (
-          <ApproveStage
-            preparation={preparation}
-            submit={submit}
-            onSubmitted={(result) => {
-              setRequest(result);
-              setStage('submitted');
-              onSubmitted();
-            }}
-            onCancel={restart}
-          />
-        ) : null,
-    },
-    {
-      title: 'Awaiting settlement',
-      state: stage === 'submitted' ? 'done' : 'todo',
-      body: request ? <SubmittedStage request={request} onRestart={restart} /> : null,
-    },
-  ];
-
+  const stageIndex = stage === 'compose' ? 0 : stage === 'review' ? 1 : stage === 'approve' ? 2 : 3;
   return (
-    <Card>
-      <CardHeader
-        title="New swap request"
-        description={
-          quotedPool ? `${quotedPool.name} · ${quotedPool.feeBps} bps fee` : undefined
-        }
-      />
-      <CardContent className="p-5">
-        <Steps steps={steps} />
-      </CardContent>
-    </Card>
+    <div className="dx-swap-center">
+      <SwapProgress stage={stageIndex} />
+      <Card className="dx-swap-ticket">
+        <div className="dx-swap-heading">
+          <div>
+            <h2 ref={headingRef} tabIndex={-1}>
+              {stage === 'compose'
+                ? 'Swap'
+                : stage === 'review'
+                  ? 'Review swap'
+                  : stage === 'approve'
+                    ? 'Confirm in your wallet'
+                    : 'Your swap request'}
+            </h2>
+            {quotedPool ? (
+              <p>
+                {quotedPool.name} · {quotedPool.feeBps} bps fee
+              </p>
+            ) : null}
+          </div>
+        </div>
+        <CardContent className="dx-swap-content">
+          {stage !== 'compose' && quote ? (
+            <DataList
+              variant="summary"
+              items={[
+                { label: 'Pool', value: quotedPool?.name ?? quote.poolId },
+                { label: 'Direction', value: directionLabel(quote.direction, base, quoteSymbol) },
+                { label: 'Amount in', value: `${formatAmount(quote.amountIn)} ${inSymbol}` },
+              ]}
+            />
+          ) : null}
+          {stage === 'compose' ? (
+            <ComposeStage
+              pools={pools}
+              poolId={selected?.poolId ?? ''}
+              onPoolId={(next) => {
+                setPoolId(next);
+                onPoolId?.(next);
+              }}
+              direction={direction}
+              onDirection={setDirection}
+              base={selected ? symbol(selected.baseInstrumentId) : ''}
+              quote={selected ? symbol(selected.quoteInstrumentId) : ''}
+              beginAttempt={beginAttempt}
+              onQuoted={(result) => {
+                setQuote(result);
+                setStage('review');
+              }}
+            />
+          ) : stage === 'review' && quote ? (
+            <QuoteStage
+              quote={quote}
+              inSymbol={inSymbol}
+              outSymbol={outSymbol}
+              feeBps={quotedPool?.feeBps}
+              now={now}
+              expired={expired}
+              prepare={prepare}
+              beginAttempt={beginAttempt}
+              onPrepared={(result) => {
+                setPreparation(result);
+                setStage('approve');
+              }}
+              onRestart={restart}
+            />
+          ) : stage === 'approve' && preparation && quote ? (
+            <ApproveStage
+              preparation={preparation}
+              quote={quote}
+              inSymbol={inSymbol}
+              outSymbol={outSymbol}
+              submit={submit}
+              onSubmitted={(result) => {
+                setRequest(result);
+                setStage('submitted');
+                onSubmitted();
+              }}
+              onCancel={restart}
+            />
+          ) : request ? (
+            <SubmittedStage request={request} onRestart={restart} />
+          ) : null}
+        </CardContent>
+      </Card>
+    </div>
   );
 }
 
@@ -360,21 +340,21 @@ function ComposeStage({
   const amountText = amountIn.trim();
   const amount = isLedgerDecimal(amountText) ? parseDecimal(amountText) : null;
   const slippage = parseAmount(slippageBps);
-  const amountError = amountText && !amount
-    ? AMOUNT_FORMAT_ERROR
-    : amount && !isZero(amount) ? undefined : 'Enter an amount above zero';
+  const amountError =
+    amountText && !amount ? AMOUNT_FORMAT_ERROR : amount && !isZero(amount) ? undefined : 'Enter an amount above zero';
   const slippageError =
     slippage !== undefined && slippage >= 0 && slippage <= MAX_SLIPPAGE_BPS
       ? undefined
       : `Enter a slippage between 0 and ${MAX_SLIPPAGE_BPS} bps`;
 
-  const requestQuote = useAction(() =>
-    demo.swaps.requestQuote({
-      poolId,
-      direction,
-      amountIn: amountText,
-      slippageBps: slippage ?? 0,
-    }),
+  const requestQuote = useAction(
+    () =>
+      demo.swaps.requestQuote({
+        poolId,
+        direction,
+        amountIn: amountText,
+        slippageBps: slippage ?? 0,
+      }),
     { observe: false },
   );
   const inSymbol = direction === 'BaseToQuote' ? base : quote;
@@ -409,12 +389,12 @@ function ComposeStage({
 
       {/* The amount is what the trader is deciding, so it is set as a figure
           and the pair it is paid in sits beside it. */}
-      <div className="bg-surface focus-within:border-primary-border flex flex-col gap-2 rounded-lg border px-4 pt-3.5 pb-4 transition-colors">
-        <div className="text-muted-foreground flex items-center justify-between gap-3 text-[0.75rem]">
-          <span className="font-[550] tracking-[0.02em]">You pay</span>
+      <div className="dx-swap-amount-panel">
+        <div className="dx-swap-amount-caption">
+          <span>You pay</span>
         </div>
-        <div className="flex items-center gap-3">
-          <div className="min-w-0 flex-1 [&_input]:h-9 [&_input]:border-0 [&_input]:bg-transparent [&_input]:p-0 [&_input]:text-[1.625rem] [&_input]:font-semibold [&_input]:tracking-[-0.02em] [&_input]:tabular-nums [&_input]:focus-visible:ring-0 [&_p]:text-[0.75rem]">
+        <div className="dx-swap-amount-main">
+          <div>
             <TextControl
               label={`Amount in${inSymbol ? ` (${inSymbol})` : ''}`}
               hideLabel
@@ -423,14 +403,15 @@ function ComposeStage({
               // Set as a figure, a placeholder of a plausible amount reads as
               // one the trader entered.
               placeholder="0.00"
+              controlClassName="dx-swap-amount-input"
               disabled={locked}
-              hint={amountFormatHelp()}
+              hint={<span className="sr-only">{amountFormatHelp()}</span>}
               error={touched ? amountError : undefined}
               onChange={(event) => setAmountIn(event.target.value)}
             />
           </div>
           {inSymbol ? (
-            <span className="bg-card shadow-card inline-flex flex-none items-center gap-[0.4375rem] rounded-full border py-[0.3125rem] pr-3 pl-[0.3125rem] text-sm font-semibold">
+            <span className="dx-swap-token-pill">
               <TokenLogo symbol={inSymbol} size="sm" />
               {inSymbol}
             </span>
@@ -438,20 +419,26 @@ function ComposeStage({
         </div>
       </div>
 
-      <div className="flex items-end gap-2">
-        <TextControl
-          label="Maximum slippage"
-          value={slippageBps}
-          inputMode="numeric"
-          disabled={locked}
-          error={touched ? slippageError : undefined}
-          onChange={(event) => setSlippageBps(event.target.value)}
-        />
-      </div>
+      <SlippageSettings
+        label="Maximum slippage"
+        value={slippageBps}
+        disabled={locked}
+        error={touched ? slippageError : undefined}
+        onChange={setSlippageBps}
+      />
+      {touched && slippageError ? (
+        <p className="text-destructive text-xs" role="status">
+          {slippageError}
+        </p>
+      ) : null}
 
-      {requestQuote.error ? <Banner variant="error" size="compact" dismissible={false}>{requestQuote.error.message}</Banner> : null}
+      {requestQuote.error ? (
+        <Banner variant="error" size="compact" dismissible={false}>
+          {requestQuote.error.message}
+        </Banner>
+      ) : null}
       <Button
-        className="w-full"
+        className="dx-swap-primary"
         loading={requestQuote.pending}
         onClick={async () => {
           setTouched(true);
@@ -535,7 +522,9 @@ function QuoteStage({
         <Banner
           variant="error"
           title={errorCode(prepare.error) === 'EXPIRED' ? 'Quote expired' : undefined}
-         size="compact" dismissible={false}>
+          size="compact"
+          dismissible={false}
+        >
           {prepare.error.message}
         </Banner>
       ) : null}
@@ -552,11 +541,7 @@ function QuoteStage({
         >
           Confirm these details
         </Button>
-        <Button
-          variant={expired ? 'default' : 'ghost'}
-          disabled={prepare.pending}
-          onClick={onRestart}
-        >
+        <Button variant={expired ? 'default' : 'ghost'} disabled={prepare.pending} onClick={onRestart}>
           {expired ? 'Request a new quote' : 'Change amount'}
         </Button>
       </div>
@@ -566,11 +551,17 @@ function QuoteStage({
 
 function ApproveStage({
   preparation,
+  quote,
+  inSymbol,
+  outSymbol,
   submit,
   onSubmitted,
   onCancel,
 }: {
   preparation: SwapPreparation;
+  quote: SwapQuote;
+  inSymbol: string;
+  outSymbol: string;
   submit: ActionResult<[string], SwapRequest>;
   onSubmitted: (request: SwapRequest) => void;
   onCancel: () => void;
@@ -578,16 +569,32 @@ function ApproveStage({
   return (
     <div className="flex flex-col gap-4">
       <Note tone="demo">Simulated wallet approval</Note>
-      <DataList
-        items={[
-          { label: 'Preparation', value: <Mono>{preparation.preparationId}</Mono> },
-          {
-            label: 'Command digest',
-            value: <Mono>{shortDigest(preparation.commandDigest)}</Mono>,
-          },
-        ]}
-      />
-      {submit.error ? <Banner variant="error" size="compact" dismissible={false}>{submit.error.message}</Banner> : null}
+      <div className="dx-swap-review-details">
+        <DataList
+          variant="summary"
+          items={[
+            { label: 'Minimum output', value: `${formatAmount(quote.minOut)} ${outSymbol}` },
+            { label: 'Fee', value: `${formatAmount(quote.feeAmount)} ${inSymbol}` },
+            { label: 'Settlement deadline', value: formatDateTime(quote.settlementDeadline) },
+          ]}
+        />
+      </div>
+      <Disclosure summary="Request details">
+        <DataList
+          items={[
+            { label: 'Preparation', value: <Mono>{preparation.preparationId}</Mono> },
+            {
+              label: 'Command digest',
+              value: <Mono>{shortDigest(preparation.commandDigest)}</Mono>,
+            },
+          ]}
+        />
+      </Disclosure>
+      {submit.error ? (
+        <Banner variant="error" size="compact" dismissible={false}>
+          {submit.error.message}
+        </Banner>
+      ) : null}
       <div className="flex items-center gap-3">
         <Button
           loading={submit.pending}
@@ -607,13 +614,7 @@ function ApproveStage({
   );
 }
 
-function SubmittedStage({
-  request,
-  onRestart,
-}: {
-  request: SwapRequest;
-  onRestart: () => void;
-}) {
+function SubmittedStage({ request, onRestart }: { request: SwapRequest; onRestart: () => void }) {
   return (
     <div className="flex flex-col gap-4">
       <DataList
@@ -621,9 +622,7 @@ function SubmittedStage({
           { label: 'Request', value: <Mono>{request.requestId}</Mono> },
           {
             label: 'Status',
-            value: (
-              <StatusBadge tone="progress" dot label="Awaiting settlement" />
-            ),
+            value: <StatusBadge tone="progress" dot label="Awaiting settlement" />,
           },
           { label: 'Submitted', value: formatDateTime(request.submittedAt) },
           { label: 'Settles by', value: formatDateTime(request.settlementDeadline) },

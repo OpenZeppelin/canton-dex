@@ -1,23 +1,17 @@
-import {
-  Banner,
-  CardContent,
-  LoadingButton as Button,
-} from '@openzeppelin/ui-components';
+import { Banner, CardContent, LoadingButton as Button } from '@openzeppelin/ui-components';
+import { Check, Coins, LoaderCircle, Signature } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useDexClient, useWallet } from '../../app/runtime';
 import { useAction, useAsync } from '../../app/useAsync';
-import {
-  errorCode,
-  type FaucetPreparation,
-  type FaucetResult,
-  type FaucetStatus,
-} from '../../lib/api/types';
+import { errorCode, type FaucetPreparation, type FaucetResult, type FaucetStatus } from '../../lib/api/types';
 import { formatExact } from '../../lib/decimal';
 import { StatusBadge } from '../../ui/Badge';
 import { Card, CardHeader } from '../../ui/Card';
 import { PageHeader } from '../../ui/PageHeader';
 import { EmptyState, ErrorState, Loading, RefreshFailure } from '../../ui/States';
+import { TokenLogo } from '../../ui/TokenLogo';
 import { walletMessage, useWalletSigner } from '../wallet/signing';
+import './account-tokens.css';
 
 /** The granted bundle, as the wallet dialog and the page both say it. */
 function granted(preparation: FaucetPreparation): string {
@@ -46,10 +40,7 @@ export function Faucet() {
   unresolvedNow.current = unresolved;
 
   const faucet = useAsync((signal) => client.tokens.faucetStatus({ signal }), [client], {
-    pollWhile: (result) =>
-      result.status === 'SUBMITTING' ||
-      result.status === 'UNRESOLVED' ||
-      unresolvedNow.current,
+    pollWhile: (result) => result.status === 'SUBMITTING' || result.status === 'UNRESOLVED' || unresolvedNow.current,
   });
 
   // One successful read is the venue's own answer, whatever it says, and it is
@@ -95,7 +86,7 @@ export function Faucet() {
   }
 
   return (
-    <div className="flex max-w-3xl flex-col gap-6 fade-in">
+    <div className="account-faucet-page fade-in">
       <PageHeader title="Faucet" description="Request test tokens for trading." />
       <Card>
         <CardHeader
@@ -110,27 +101,45 @@ export function Faucet() {
           }
         />
 
-        {!offered ? <EmptyState title="Faucet unavailable" description="Test tokens are not available in this environment." /> : null}
+        {!offered ? (
+          <EmptyState title="Faucet unavailable" description="Test tokens are not available in this environment." />
+        ) : null}
         {offered && faucet.loading && !faucet.data ? <Loading label="Loading faucet" /> : null}
+        {offered && status === 'COMPLETED' && !unresolved ? (
+          <CardContent className="account-faucet-complete" role="status">
+            <span className="account-faucet-icon account-faucet-icon-complete" aria-hidden="true">
+              <Check />
+            </span>
+            <h3>Claim confirmed</h3>
+            <p>Your one-time test-token claim is complete.</p>
+          </CardContent>
+        ) : null}
 
         {offered && (notices || hasClaimAction(status, prepared !== undefined, unresolved)) ? (
-          <CardContent className="p-5 flex flex-col gap-2">
+          <CardContent className="account-faucet-content">
             {/* A claim already sent explains itself below; the transport failure
                 that hid its outcome is not something to act on separately. */}
             {failure && !unresolved ? (
-              <Banner variant="error" size="compact" dismissible={false}>{walletMessage(failure)}</Banner>
+              <Banner variant="error" size="compact" dismissible={false}>
+                {walletMessage(failure)}
+              </Banner>
             ) : null}
 
             {unresolved ? (
-              <Banner variant="warning" size="compact" dismissible={false}>Claim sent, outcome unknown</Banner>
+              <Banner variant="warning" size="compact" dismissible={false}>
+                Claim sent, outcome unknown
+              </Banner>
             ) : null}
 
-            {faucet.error ? (
-              <RefreshFailure error={faucet.error} onRetry={faucet.reload} />
-            ) : null}
+            {faucet.error ? <RefreshFailure error={faucet.error} onRetry={faucet.reload} /> : null}
 
             {faucet.data?.error ? (
-              <Banner variant="warning" title="The venue reported a problem with your claim" size="compact" dismissible={false}>
+              <Banner
+                variant="warning"
+                title="The venue reported a problem with your claim"
+                size="compact"
+                dismissible={false}
+              >
                 {faucet.data.error}
               </Banner>
             ) : null}
@@ -163,11 +172,7 @@ export function Faucet() {
 
 /** Whether the claim control has anything to offer, which is also what says
  *  whether its surrounding panel is worth rendering at all. */
-function hasClaimAction(
-  status: FaucetStatus | undefined,
-  prepared: boolean,
-  unresolved: boolean,
-): boolean {
+function hasClaimAction(status: FaucetStatus | undefined, prepared: boolean, unresolved: boolean): boolean {
   if (unresolved) return true;
   if (status === 'COMPLETED') return false;
   return status !== undefined || prepared;
@@ -202,8 +207,13 @@ function Claim({
   // that was there before the reply went missing, so it decides nothing.
   if (unresolved) {
     return (
-      <div className="flex items-center gap-3">
-        <Button size="sm" variant="secondary" onClick={onCheck}>
+      <div className="account-faucet-step" role="status">
+        <span className="account-faucet-icon" aria-hidden="true">
+          <LoaderCircle />
+        </span>
+        <h3>Checking confirmation</h3>
+        <p>No new signature is needed.</p>
+        <Button className="account-faucet-primary" variant="secondary" onClick={onCheck}>
           Check again
         </Button>
       </div>
@@ -212,31 +222,56 @@ function Claim({
 
   if (status === 'SUBMITTING' || status === 'UNRESOLVED') {
     return (
-      <p className="text-muted-foreground text-xs">
-        {status === 'SUBMITTING' ? 'Submitting' : 'Confirming'}
-      </p>
+      <div className="account-faucet-step" role="status">
+        <span className="account-faucet-icon" aria-hidden="true">
+          <LoaderCircle />
+        </span>
+        <h3>{status === 'SUBMITTING' ? 'Submitting' : 'Confirming'}</h3>
+        <p>Waiting for the venue to confirm your claim.</p>
+      </div>
     );
   }
 
   if (prepared) {
     return (
-      <>
-        <p className="text-xs">Grants {granted(prepared)}</p>
-        <div className="flex items-center gap-3">
-          <Button size="sm" loading={signing} onClick={() => onSign(prepared)}>
+      <div className="account-faucet-review">
+        <div className="account-faucet-step">
+          <span className="account-faucet-icon" aria-hidden="true">
+            <Signature />
+          </span>
+          <h3>Review your claim</h3>
+        </div>
+        <ul className="account-faucet-amounts" aria-label="Tokens to receive">
+          {prepared.amounts.map((amount) => (
+            <li key={`${amount.instrument.admin}/${amount.instrument.id}`}>
+              <span className="account-balance-token">
+                <TokenLogo symbol={amount.symbol} seed={`${amount.instrument.admin}/${amount.instrument.id}`} />
+                <strong>{amount.symbol}</strong>
+              </span>
+              <span>{formatExact(amount.amount, amount.decimals)}</span>
+            </li>
+          ))}
+        </ul>
+        <div className="account-faucet-actions">
+          <Button className="account-faucet-primary" loading={signing} onClick={() => onSign(prepared)}>
             Sign in MetaMask
           </Button>
-          <Button size="sm" variant="ghost" disabled={signing} onClick={onCancel}>
+          <Button variant="ghost" disabled={signing} onClick={onCancel}>
             Cancel
           </Button>
         </div>
-      </>
+      </div>
     );
   }
 
   return (
-    <div className="flex items-center gap-3">
-      <Button size="sm" variant="secondary" loading={preparing} onClick={onPrepare}>
+    <div className="account-faucet-step">
+      <span className="account-faucet-icon" aria-hidden="true">
+        <Coins />
+      </span>
+      <h3>Claim your test tokens</h3>
+      <p>Review the token bundle before signing.</p>
+      <Button className="account-faucet-primary" loading={preparing} onClick={onPrepare}>
         Get test tokens
       </Button>
     </div>

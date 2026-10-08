@@ -74,7 +74,12 @@ export function QueueSettings({
           {summary ?? SETTINGS}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" aria-label={`${family.noun} settings`} className="w-80">
+      <PopoverContent
+        align="end"
+        aria-label={`${family.noun} settings`}
+        className="settlement-settings w-80 max-w-[calc(100vw-2rem)]"
+      >
+        <h3 className="mb-5 text-base font-semibold tracking-tight">{family.noun} settings</h3>
         <AsyncSection result={settings.current} label="Loading this queue's settings" rows={2}>
           {(current) => (
             <SettingsForm

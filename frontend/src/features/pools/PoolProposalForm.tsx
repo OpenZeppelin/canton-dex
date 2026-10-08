@@ -11,6 +11,7 @@ import { Card, CardHeader, DataList } from '../../ui/Card';
 import { Disclosure } from '../../ui/Disclosure';
 import { SelectControl } from '../../ui/Field';
 import { SkeletonRows } from '../../ui/States';
+import './pools.css';
 import {
   emptyDraft,
   instrumentChoices,
@@ -58,9 +59,7 @@ export function PoolProposalForm({
   });
   const { control, getValues, setValue, handleSubmit } = form;
 
-  const submit = useAction((proposed: ProposedPool) =>
-    client.admin.createPoolProposal(toProposal(proposed)),
-  );
+  const submit = useAction((proposed: ProposedPool) => client.admin.createPoolProposal(toProposal(proposed)));
   const reviewing = reviewed !== null;
   const nothingToChoose = instruments.length === 0;
   const empty = options.data !== undefined && nothingToChoose;
@@ -182,7 +181,7 @@ export function PoolProposalForm({
   );
 
   return (
-    <Card>
+    <Card className="pool-proposal-form">
       <CardHeader
         title="New proposal"
         actions={
@@ -191,7 +190,12 @@ export function PoolProposalForm({
           </Button>
         }
       />
-      <form className="flex flex-col gap-4 p-5" onSubmit={startReview}>
+      <form className="flex flex-col" onSubmit={startReview}>
+        <div className="pool-proposal-steps" aria-label="Proposal progress">
+          <span aria-current={reviewing ? undefined : 'step'}>1. Pool settings</span>
+          <span aria-hidden="true">→</span>
+          <span aria-current={reviewing ? 'step' : undefined}>2. Review</span>
+        </div>
         {options.error ? (
           <Banner
             variant="warning"
@@ -199,20 +203,13 @@ export function PoolProposalForm({
             size="compact"
             dismissible={false}
           >
-            {options.error.message}{' '}
-            <TextLink onClick={options.reload}>Try again</TextLink>
+            {options.error.message} <TextLink onClick={options.reload}>Try again</TextLink>
           </Banner>
         ) : options.loading && !options.data ? (
           <SkeletonRows rows={2} label="Loading pool settings" />
         ) : empty ? (
-          <Banner
-            variant="warning"
-            title="No registered instruments"
-            size="compact"
-            dismissible={false}
-          >
-            The venue registers no instrument yet, so a pool has nothing to hold. Register a token
-            first.
+          <Banner variant="warning" title="No registered instruments" size="compact" dismissible={false}>
+            The venue registers no instrument yet, so a pool has nothing to hold. Register a token first.
           </Banner>
         ) : null}
 
@@ -226,7 +223,7 @@ export function PoolProposalForm({
           The dvv configures the accounts, the LP token and the initial ratio
           when they accept, so the form asks for none of them.
         */}
-        <fieldset disabled={reviewing} className="contents">
+        <fieldset disabled={reviewing} className={reviewing ? 'hidden' : 'contents'}>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {instrumentField('base', 'Base instrument')}
             {instrumentField('quote', 'Quote instrument')}
@@ -238,7 +235,7 @@ export function PoolProposalForm({
           </div>
         </fieldset>
 
-        {options.data ? (
+        {options.data && !reviewing ? (
           <Disclosure summary="dvv and factory">
             <DataList
               items={[
@@ -267,27 +264,17 @@ export function PoolProposalForm({
         ) : null}
 
         {reviewed ? (
-          <Card padded>
+          <div className="flex flex-col gap-6">
             <DataList items={summary(reviewed)} />
             <div className="mt-3 flex items-center gap-3">
-              <LoadingButton
-                type="button"
-                loading={submit.pending}
-                disabled={submit.pending}
-                onClick={submitProposal}
-              >
+              <LoadingButton type="button" loading={submit.pending} disabled={submit.pending} onClick={submitProposal}>
                 Submit proposal
               </LoadingButton>
-              <Button
-                type="button"
-                variant="ghost"
-                disabled={submit.pending}
-                onClick={() => setReviewed(null)}
-              >
+              <Button type="button" variant="ghost" disabled={submit.pending} onClick={() => setReviewed(null)}>
                 Edit
               </Button>
             </div>
-          </Card>
+          </div>
         ) : (
           <div className="flex items-center gap-3">
             <Button type="submit">Review</Button>

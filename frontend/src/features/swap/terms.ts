@@ -11,6 +11,7 @@ import type {
   PoolDetail,
   PoolSummary,
   Swap,
+  SwapActivity,
   SwapDirection,
   TokenBalance,
 } from '../../lib/api/types';
@@ -19,6 +20,11 @@ const FINAL = new Set<Swap['status']>(['SETTLED', 'WITHDRAWN', 'FAILED', 'CANCEL
 
 export function swapFinished(request: Swap): boolean {
   return FINAL.has(request.status);
+}
+
+/** A request lifecycle change means holdings may have moved. */
+export function lifecycle(page: SwapActivity | undefined): string | undefined {
+  return page?.items.map((swap) => `${swap.swapId}:${swap.status}:${swap.amountOut ?? ''}`).join('|');
 }
 
 /** Pools the trader may actually trade: in the catalogue, and granted on the ledger. */

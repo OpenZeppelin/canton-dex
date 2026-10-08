@@ -39,21 +39,21 @@ export function FlowsPage() {
     catch (error) { return { error: error instanceof Error ? error : new Error(String(error)) }; }
   }, [flow]);
   return (
-    <div className="daml-flows bg-surface flex min-h-0 flex-1 flex-col">
-      <header className="bg-card flex min-h-12 flex-none flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b px-4 py-1.5">
-        <div className="flex items-baseline gap-1.5 text-sm whitespace-nowrap">
+    <div className="daml-flows flex min-h-0 flex-1 flex-col">
+      <header className="docs-diagram-header">
+        <div className="docs-heading">
           <nav aria-label="Breadcrumb">
             <a
               href={DOCS_HOME}
-              className="text-muted-foreground hover:text-foreground focus-visible:ring-ring rounded-sm font-medium underline-offset-[3px] outline-none hover:underline focus-visible:ring-2"
+              className="docs-back-link"
             >
               Docs
             </a>
           </nav>
           <span className="text-muted-foreground" aria-hidden="true">/</span>
-          <h1 className="text-sm font-semibold tracking-[-0.01em]">Daml flows</h1>
+          <h1>Daml flows</h1>
         </div>
-        <nav className="flex flex-wrap items-center gap-1" aria-label="Flows">
+        <nav className="docs-diagram-nav" aria-label="Flows">
           {flows.map((item) => (
             <Button
               key={item.id}

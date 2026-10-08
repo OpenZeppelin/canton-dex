@@ -11,13 +11,15 @@ import {
   type PoolDetail,
   type PoolPause,
   type PoolSummary,
+  type TokenBalance,
   type TokenBalances,
 } from '../../lib/api/types';
 import { formatExact, isZeroAmount } from '../../lib/decimal';
 import { formatDateTime, formatFeeBps } from '../../lib/labels';
 import { Card, CardHeader, DataList } from '../../ui/Card';
 import { SelectControl, TextControl } from '../../ui/Field';
-import { ErrorState, Loading } from '../../ui/States';
+import { SlippageSettings } from '../../ui/SlippageSettings';
+import { ErrorState, Loading, RefreshFailure } from '../../ui/States';
 import { lacksPoolAccess } from '../onboarding/progress';
 import { PoolStatus } from '../pools/PoolStatus';
 import { amountFormatHelp, amountProblem, balanceOf, instrumentLabel, slippageProblem } from '../swap/terms';
@@ -39,6 +41,8 @@ export function DepositTicket({
   onDispatched,
   onSubmitted,
   onSettled,
+  onBusyChange,
+  onViewActivity,
 }: {
   /** Only the pools the trader's current access opens. */
   pools: readonly PoolSummary[];
@@ -54,6 +58,8 @@ export function DepositTicket({
   onDispatched: (requestId: string | undefined) => void;
   onSubmitted: (request: DepositRequest) => void;
   onSettled: () => void;
+  onBusyChange?: (busy: boolean) => void;
+  onViewActivity?: () => void;
 }) {
   const client = useDexClient();
   const live = useLive();
@@ -75,13 +81,14 @@ export function DepositTicket({
   const baseBalance = settings ? balanceOf(held, settings.baseInstrumentId) : undefined;
   const quoteBalance = settings ? balanceOf(held, settings.quoteInstrumentId) : undefined;
 
-  const requestQuote = useAction(() =>
-    client.lp.quoteDeposit({
-      poolId,
-      maxBaseAmount: maxBase.trim(),
-      maxQuoteAmount: maxQuote.trim(),
-      slippageBps: Number(slippageBps.trim()),
-    }),
+  const requestQuote = useAction(
+    () =>
+      client.lp.quoteDeposit({
+        poolId,
+        maxBaseAmount: maxBase.trim(),
+        maxQuoteAmount: maxQuote.trim(),
+        slippageBps: Number(slippageBps.trim()),
+      }),
     { observe: false },
   );
 
@@ -144,18 +151,29 @@ export function DepositTicket({
   const quoteError = amountProblem(maxQuote, quoteBalance, quoteSymbol || 'this token');
   const slippageError = slippageProblem(slippageBps, MAX_SLIPPAGE_BPS);
   const busy = requestQuote.pending || requestDeposit.pending;
-  const sentRequest = useAsync(
-    (signal) => client.lp.getDeposit(sentRequestId!, { signal }),
-    [client, sentRequestId],
-    {
-      enabled: sentRequestId !== undefined && !requestDeposit.pending,
-      pollWhile: (request) => !liquidityFinished(request),
-      retryInitialError: true,
-    },
-  );
-  const settled = sentRequestId !== undefined && [submitted, sentRequest.data].some((request) =>
-    request?.requestId === sentRequestId && request.terms.poolId === poolId && request.status === 'SETTLED',
-  );
+  const heading = useRef<HTMLHeadingElement>(null);
+  const stage = submitted ? 'receipt' : quote ? 'review' : 'amount';
+  const focusNextStage = useRef(false);
+  useEffect(() => {
+    if (!focusNextStage.current) return;
+    focusNextStage.current = false;
+    if (!heading.current?.closest('[hidden]')) heading.current?.focus();
+  }, [stage]);
+  useEffect(() => {
+    onBusyChange?.(busy);
+    return () => onBusyChange?.(false);
+  }, [busy, onBusyChange]);
+  const sentRequest = useAsync((signal) => client.lp.getDeposit(sentRequestId!, { signal }), [client, sentRequestId], {
+    enabled: sentRequestId !== undefined && !requestDeposit.pending,
+    pollWhile: (request) => !liquidityFinished(request),
+    retryInitialError: true,
+  });
+  const settled =
+    sentRequestId !== undefined &&
+    [submitted, sentRequest.data].some(
+      (request) =>
+        request?.requestId === sentRequestId && request.terms.poolId === poolId && request.status === 'SETTLED',
+    );
   const clearQuoteError = requestQuote.clearError;
   const clearDepositError = requestDeposit.clearError;
 
@@ -177,9 +195,11 @@ export function DepositTicket({
   if (pool.loading && !pool.data) return <Loading label="Loading the pool" />;
 
   return (
-    <Card>
+    <Card className="liquidity-ticket">
       <CardHeader
-        title="Add liquidity"
+        title={quote ? 'Review deposit' : 'Add liquidity'}
+        titleRef={heading}
+        titleTabIndex={-1}
         description={
           pool.data
             ? isZeroAmount(pool.data.settings.lpTokenSupply)
@@ -204,115 +224,79 @@ export function DepositTicket({
       />
       <CardContent className="p-5 flex flex-col gap-4">
         {pool.error && !pool.data ? <ErrorState error={pool.error} onRetry={pool.reload} /> : null}
+        {pool.error && pool.data ? <RefreshFailure error={pool.error} onRetry={pool.reload} /> : null}
+        {balances.error ? <RefreshFailure error={balances.error} onRetry={balances.reload} /> : null}
 
         <PoolStatus pause={pause} noun="deposits" />
 
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <TextControl
-            label={`Maximum ${baseSymbol || 'base'}`}
-            value={maxBase}
-            inputMode="decimal"
-            placeholder="0.00"
-            disabled={busy}
-            hint={<>
-              <span className="block">{amountFormatHelp(baseBalance?.decimals)}</span>
-              {baseBalance ? (
-                <span className="flex items-center justify-between gap-2">
-                  <span>{baseBalance.available} {baseBalance.symbol} available</span>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="h-auto px-1 py-0 text-xs"
-                    aria-label={`Max ${baseSymbol}`}
-                    disabled={busy}
-                    onClick={() => {
-                      retireQuote();
-                      setMaxBase(baseBalance.available);
-                    }}
-                  >
-                    Max
-                  </Button>
-                </span>
-              ) : null}
-            </>}
-            error={touched ? baseError : undefined}
-            onChange={(event) => {
-              retireQuote();
-              setMaxBase(event.target.value);
-            }}
-          />
-          <TextControl
-            label={`Maximum ${quoteSymbol || 'quote'}`}
-            value={maxQuote}
-            inputMode="decimal"
-            placeholder="0.00"
-            disabled={busy}
-            hint={<>
-              <span className="block">{amountFormatHelp(quoteBalance?.decimals)}</span>
-              {quoteBalance ? (
-                <span className="flex items-center justify-between gap-2">
-                  <span>{quoteBalance.available} {quoteBalance.symbol} available</span>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="h-auto px-1 py-0 text-xs"
-                    aria-label={`Max ${quoteSymbol}`}
-                    disabled={busy}
-                    onClick={() => {
-                      retireQuote();
-                      setMaxQuote(quoteBalance.available);
-                    }}
-                  >
-                    Max
-                  </Button>
-                </span>
-              ) : null}
-            </>}
-            error={touched ? quoteError : undefined}
-            onChange={(event) => {
-              retireQuote();
-              setMaxQuote(event.target.value);
-            }}
-          />
-        </div>
+        {!quote && !submitted ? (
+          <>
+            <div className="liquidity-amounts">
+              <DepositAmount
+                symbol={baseSymbol || 'base'}
+                value={maxBase}
+                balance={baseBalance}
+                disabled={busy}
+                error={touched ? baseError : undefined}
+                onChange={(value) => {
+                  retireQuote();
+                  setMaxBase(value);
+                }}
+              />
+              <DepositAmount
+                symbol={quoteSymbol || 'quote'}
+                value={maxQuote}
+                balance={quoteBalance}
+                disabled={busy}
+                error={touched ? quoteError : undefined}
+                onChange={(value) => {
+                  retireQuote();
+                  setMaxQuote(value);
+                }}
+              />
+            </div>
+            <SlippageSettings
+              value={slippageBps}
+              disabled={busy}
+              error={touched ? slippageError : undefined}
+              onChange={(value) => {
+                retireQuote();
+                setSlippageBps(value);
+              }}
+            />
+            {touched && slippageError ? (
+              <p className="text-xs text-destructive" role="status">
+                {slippageError}
+              </p>
+            ) : null}
 
-        <TextControl
-          label="Maximum slippage (bps)"
-          value={slippageBps}
-          inputMode="numeric"
-          disabled={busy}
-          error={touched ? slippageError : undefined}
-          onChange={(event) => {
-            retireQuote();
-            setSlippageBps(event.target.value);
-          }}
-        />
+            {requestQuote.error ? (
+              <Banner variant="error" size="compact" dismissible={false}>
+                {requestQuote.error.message}
+              </Banner>
+            ) : null}
 
-        {requestQuote.error ? (
-          <Banner variant="error" size="compact" dismissible={false}>
-            {requestQuote.error.message}
-          </Banner>
+            <Button
+              className="w-full"
+              loading={requestQuote.pending}
+              disabled={busy || pools.length === 0 || pause.paused || accessUnavailable}
+              onClick={async () => {
+                setTouched(true);
+                if (baseError || quoteError || slippageError || accessBlocked.current) return;
+                const result = await requestQuote.perform();
+                if (result) {
+                  focusNextStage.current = true;
+                  requestDeposit.clearError();
+                  setStale(false);
+                  setSubmitted(undefined);
+                  setQuote(result);
+                }
+              }}
+            >
+              Review deposit
+            </Button>
+          </>
         ) : null}
-
-        <Button
-          className="w-full"
-          loading={requestQuote.pending}
-          disabled={busy || pools.length === 0 || pause.paused || accessUnavailable}
-          variant={quote ? 'secondary' : 'default'}
-          onClick={async () => {
-            setTouched(true);
-            if (baseError || quoteError || slippageError || accessBlocked.current) return;
-            const result = await requestQuote.perform();
-            if (result) {
-              requestDeposit.clearError();
-              setStale(false);
-              setSubmitted(undefined);
-              setQuote(result);
-            }
-          }}
-        >
-          {quote ? 'Refresh quote' : 'Get a quote'}
-        </Button>
 
         {quote && expiry ? (
           <div className="flex flex-col gap-2">
@@ -322,12 +306,15 @@ export function DepositTicket({
                 items={[
                   {
                     label: 'Pricing',
-                    value:
-                      quote.mode === 'INITIAL' ? 'Initial ratio' : 'Proportional to reserves',
+                    value: quote.mode === 'INITIAL' ? 'Initial ratio' : 'Proportional to reserves',
                   },
                   {
                     label: 'Expected deposit',
                     value: `${formatExact(quote.expectedBaseAmount)} ${baseSymbol} + ${formatExact(quote.expectedQuoteAmount)} ${quoteSymbol}`,
+                  },
+                  {
+                    label: 'Maximum deposit',
+                    value: `${formatExact(quote.maxBaseAmount)} ${baseSymbol} + ${formatExact(quote.maxQuoteAmount)} ${quoteSymbol}`,
                   },
                   {
                     label: 'Expected refund',
@@ -337,6 +324,10 @@ export function DepositTicket({
                   {
                     label: 'Minimum LP',
                     value: `${formatExact(quote.minLpOut)} LP · ${quote.slippageBps} bps`,
+                  },
+                  {
+                    label: 'Accepted ratio',
+                    value: `${formatExact(quote.minRatio)}–${formatExact(quote.maxRatio)} ${quoteSymbol} per ${baseSymbol}`,
                   },
                   ...(quote.initialMinimumLp === null
                     ? []
@@ -361,17 +352,30 @@ export function DepositTicket({
                 stale ||
                 unresolvedRequestId !== undefined ||
                 pause.paused ||
-                (lacksPoolAccess(requestQuote.error) || lacksPoolAccess(requestDeposit.error))
+                lacksPoolAccess(requestQuote.error) ||
+                lacksPoolAccess(requestDeposit.error)
               }
               onClick={async () => {
                 const request = await requestDeposit.perform(quote);
                 if (!request) return;
+                focusNextStage.current = true;
                 setQuote(undefined);
                 setSubmitted(request);
                 onSubmitted(request);
               }}
             >
               Request deposit
+            </Button>
+            <Button
+              variant="ghost"
+              disabled={busy}
+              onClick={() => {
+                focusNextStage.current = true;
+                setQuote(undefined);
+                requestDeposit.clearError();
+              }}
+            >
+              Edit amounts
             </Button>
           </div>
         ) : null}
@@ -380,9 +384,75 @@ export function DepositTicket({
           error={requestDeposit.error}
           stale={stale}
           unresolved={unresolvedRequestId}
-          submitted={submitted?.requestId}
+          submitted={sentRequest.data ?? submitted}
         />
+        {(submitted || sentRequest.data || unresolvedRequestId) && onViewActivity ? (
+          <Button variant="secondary" disabled={busy} onClick={onViewActivity}>
+            View activity
+          </Button>
+        ) : null}
+        {submitted ? (
+          <Button variant="ghost" disabled={busy} onClick={() => {
+            focusNextStage.current = true;
+            retireQuote();
+          }}>
+            New deposit
+          </Button>
+        ) : null}
       </CardContent>
     </Card>
+  );
+}
+
+function DepositAmount({
+  symbol,
+  value,
+  balance,
+  disabled,
+  error,
+  onChange,
+}: {
+  symbol: string;
+  value: string;
+  balance: TokenBalance | undefined;
+  disabled: boolean;
+  error: string | undefined;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <div className="liquidity-amount-panel">
+      <TextControl
+        label={`Maximum ${symbol}`}
+        value={value}
+        inputMode="decimal"
+        placeholder="0.00"
+        controlClassName="liquidity-amount-input"
+        disabled={disabled}
+        error={error}
+        onChange={(event) => onChange(event.target.value)}
+        hint={
+          <>
+          <span className="sr-only">{amountFormatHelp(balance?.decimals)}</span>
+          {balance ? (
+            <span className="flex items-center justify-between gap-2">
+              <span>
+                {formatExact(balance.available, balance.decimals)} {balance.symbol} available
+              </span>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-auto px-1 py-0 text-xs"
+                aria-label={`Max ${symbol}`}
+                disabled={disabled}
+                onClick={() => onChange(balance.available)}
+              >
+                Max
+              </Button>
+            </span>
+          ) : null}
+          </>
+        }
+      />
+    </div>
   );
 }

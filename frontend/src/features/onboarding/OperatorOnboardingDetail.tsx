@@ -3,6 +3,13 @@ import {
   CardContent,
   Checkbox,
   DataTable,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
   Label,
   LoadingButton as Button,
 } from '@openzeppelin/ui-components';
@@ -29,20 +36,16 @@ import { Mono } from '../../ui/Mono';
 import { TextLink } from '../../ui/Link';
 import { StatusBadge } from '../../ui/Badge';
 import { Card, CardHeader, DataList } from '../../ui/Card';
+import { Disclosure } from '../../ui/Disclosure';
 import { TextControl } from '../../ui/Field';
 import { SimulatedLedgerNotice } from '../../ui/SimulatedLedger';
 import { EmptyState, ErrorState, Loading, RefreshFailure } from '../../ui/States';
 import { PageHeader } from '../../ui/PageHeader';
 import { DocumentList } from './DocumentList';
 import { isSettling, isWorking } from './progress';
+import './onboarding.css';
 
-export function OperatorOnboardingDetail({
-  onboardingId,
-  onBack,
-}: {
-  onboardingId: string;
-  onBack: () => void;
-}) {
+export function OperatorOnboardingDetail({ onboardingId, onBack }: { onboardingId: string; onBack: () => void }) {
   const ledgerStepsTitle = useId();
   const client = useDexClient();
   // Only the demo produces its own identifiers; the venue's are real.
@@ -78,79 +81,87 @@ export function OperatorOnboardingDetail({
 
   return (
     <div className="flex flex-col gap-6 fade-in">
-      {queue.error && queue.data !== undefined ? (
-        <RefreshFailure error={queue.error} onRetry={queue.reload} />
-      ) : null}
+      {queue.error && queue.data !== undefined ? <RefreshFailure error={queue.error} onRetry={queue.reload} /> : null}
 
       <PageHeader
         title={request.application.legalName}
         eyebrow="Onboarding request"
         back={{ label: 'All requests', onClick: onBack }}
         actions={
-          <StatusBadge tone={onboardingStatusTones[request.status]} dot={isWorking(request)} label={onboardingStatusLabels[request.status]} />
+          <StatusBadge
+            tone={onboardingStatusTones[request.status]}
+            dot={isWorking(request)}
+            label={onboardingStatusLabels[request.status]}
+          />
         }
       />
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <Card>
-          <CardHeader title="Submitted information" />
-          <CardContent className="p-5">
-            <DataList
-              items={[
-                { label: 'Legal name', value: request.application.legalName },
-                { label: 'Country', value: request.application.countryCode },
-                { label: 'Submitted', value: formatDateTime(request.createdAt) },
-                { label: 'Reference', value: <Mono>{request.id}</Mono> },
-                {
-                  label: 'Documents',
-                  value: <DocumentList application={request.application} />,
-                },
-              ]}
-            />
-          </CardContent>
-        </Card>
+      <div className="onboarding-review-layout">
+        <div className="flex min-w-0 flex-col gap-6">
+          <Card>
+            <CardHeader title="Submitted information" />
+            <CardContent className="p-6">
+              <DataList
+                items={[
+                  { label: 'Legal name', value: request.application.legalName },
+                  { label: 'Country', value: request.application.countryCode },
+                  { label: 'Submitted', value: formatDateTime(request.createdAt) },
+                  {
+                    label: 'Documents',
+                    value: <DocumentList application={request.application} />,
+                  },
+                ]}
+              />
+              <Disclosure summary="Request reference">
+                <Mono>{request.id}</Mono>
+              </Disclosure>
+            </CardContent>
+          </Card>
 
-        <Card>
-          <CardHeader title="Party" />
-          <CardContent className="p-5 flex flex-col gap-2">
-            {request.party ? (
-              <>
-                <DataList
-                  items={[
-                    {
-                      label: 'Party',
-                      value: <Mono>{shortParty(request.party.partyId)}</Mono>,
-                    },
-                    {
-                      label: 'Mode',
-                      value: <StatusBadge tone="neutral" label={partyModeLabels[request.partyMode]} />,
-                    },
-                    {
-                      label: 'Registration',
-                      value: (
-                        <StatusBadge
-                          tone={partyStatusTones[request.party.status]}
-                          dot={request.party.status === 'SUBMITTING'} label={partyStatusLabels[request.party.status]} />
-                      ),
-                    },
-                  ]}
-                />
-              </>
-            ) : (
-              <p className="text-muted-foreground text-xs">Not registered</p>
-            )}
-          </CardContent>
-        </Card>
+          <Card>
+            <CardHeader title="Party" />
+            <CardContent className="p-6 flex flex-col gap-2">
+              {request.party ? (
+                <>
+                  <DataList
+                    items={[
+                      {
+                        label: 'Party',
+                        value: <Mono>{shortParty(request.party.partyId)}</Mono>,
+                      },
+                      {
+                        label: 'Mode',
+                        value: <StatusBadge tone="neutral" label={partyModeLabels[request.partyMode]} />,
+                      },
+                      {
+                        label: 'Registration',
+                        value: (
+                          <StatusBadge
+                            tone={partyStatusTones[request.party.status]}
+                            dot={request.party.status === 'SUBMITTING'}
+                            label={partyStatusLabels[request.party.status]}
+                          />
+                        ),
+                      },
+                    ]}
+                  />
+                </>
+              ) : (
+                <p className="text-muted-foreground text-xs">Not registered</p>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+
+        <ReviewPanel
+          key={request.id}
+          onboarding={request}
+          pools={pools.data}
+          poolsError={pools.error}
+          onRetryPools={pools.reload}
+          onReviewed={queue.reload}
+        />
       </div>
-
-      <ReviewPanel
-        key={request.id}
-        onboarding={request}
-        pools={pools.data}
-        poolsError={pools.error}
-        onRetryPools={pools.reload}
-        onReviewed={queue.reload}
-      />
 
       {request.ledgerSteps.length > 0 ? (
         <Card>
@@ -175,18 +186,6 @@ export function OperatorOnboardingDetail({
                   cell: (step) => ledgerStepLabel(step.key, poolName),
                 },
                 {
-                  id: 'command',
-                  header: 'Command',
-                  cellClassName: 'font-mono text-xs text-muted-foreground',
-                  cell: (step) => step.commandId,
-                },
-                {
-                  id: 'contract',
-                  header: 'Contract',
-                  cellClassName: 'font-mono text-xs text-muted-foreground',
-                  cell: (step) => (step.contractId ? shortContract(step.contractId) : '—'),
-                },
-                {
                   id: 'status',
                   header: 'Status',
                   cell: (step) => (
@@ -203,6 +202,24 @@ export function OperatorOnboardingDetail({
               className="border-0"
             />
           </div>
+          <CardContent className="px-6 pb-6">
+            <Disclosure summary="Ledger references">
+              {request.ledgerSteps.map((step) => (
+                <div key={step.key} className="flex flex-col gap-3 border-t pt-4">
+                  <p className="font-medium">{ledgerStepLabel(step.key, poolName)}</p>
+                  <DataList
+                    items={[
+                      { label: 'Command', value: <Mono>{step.commandId}</Mono> },
+                      {
+                        label: 'Contract',
+                        value: <Mono>{step.contractId ? shortContract(step.contractId) : '—'}</Mono>,
+                      },
+                    ]}
+                  />
+                </div>
+              ))}
+            </Disclosure>
+          </CardContent>
         </Card>
       ) : null}
     </div>
@@ -247,12 +264,10 @@ function ReviewPanel({
   if (onboarding.review) {
     const rejected = onboarding.review.decision === 'REJECTED';
     return (
-      <Card>
+      <Card className="review-panel">
         <CardHeader
           title="Review"
-          actions={
-            <StatusBadge tone={rejected ? 'danger' : 'success'} label={rejected ? 'Rejected' : 'Approved'} />
-          }
+          actions={<StatusBadge tone={rejected ? 'danger' : 'success'} label={rejected ? 'Rejected' : 'Approved'} />}
         />
         <CardContent className="p-5 flex flex-col gap-4">
           {rejected || onboarding.partyMode !== 'external' ? null : (
@@ -267,9 +282,7 @@ function ReviewPanel({
                 label: 'Permitted pools',
                 value: rejected
                   ? 'None'
-                  : onboarding.review.approvedPoolIds
-                      .map((poolId) => poolNameOf(pools ?? [], poolId))
-                      .join(', '),
+                  : onboarding.review.approvedPoolIds.map((poolId) => poolNameOf(pools ?? [], poolId)).join(', '),
               },
               {
                 label: 'Party name',
@@ -284,9 +297,7 @@ function ReviewPanel({
 
   const toggle = (poolId: string) =>
     setSelected((current) =>
-      current.includes(poolId)
-        ? current.filter((candidate) => candidate !== poolId)
-        : [...current, poolId],
+      current.includes(poolId) ? current.filter((candidate) => candidate !== poolId) : [...current, poolId],
     );
 
   async function decide(decision: 'APPROVED' | 'REJECTED') {
@@ -296,15 +307,12 @@ function ReviewPanel({
   }
 
   return (
-    <Card>
-      <CardHeader
-        title="Review this application"
-      />
-      <CardContent className="p-5 flex flex-col gap-4">
+    <Card className="review-panel">
+      <CardHeader title="Review this application" />
+      <CardContent className="p-6 flex flex-col gap-5">
         {poolsError ? (
           <Banner variant="warning" title="Could not load pools" size="compact" dismissible={false}>
-            {poolsError.message}{' '}
-            <TextLink onClick={onRetryPools}>Try again</TextLink>
+            {poolsError.message} <TextLink onClick={onRetryPools}>Try again</TextLink>
           </Banner>
         ) : pools === undefined ? (
           <p className="text-muted-foreground text-xs">Loading pools…</p>
@@ -318,11 +326,8 @@ function ReviewPanel({
               Permitted pools
             </legend>
             {pools.map((pool) => (
-              <Label key={pool.poolId} className="flex items-center gap-3 text-sm">
-                <Checkbox
-                  checked={selected.includes(pool.poolId)}
-                  onCheckedChange={() => toggle(pool.poolId)}
-                />
+              <Label key={pool.poolId} className="review-pool-option flex items-center gap-3 text-sm">
+                <Checkbox checked={selected.includes(pool.poolId)} onCheckedChange={() => toggle(pool.poolId)} />
                 <span>{pool.name}</span>
               </Label>
             ))}
@@ -344,30 +349,53 @@ function ReviewPanel({
           onChange={(event) => setHint(event.target.value)}
         />
 
-        {review.error ? <Banner variant="error" size="compact" dismissible={false}>{review.error.message}</Banner> : null}
-
-        {confirmingReject ? (
-          <Banner variant="error" title="Reject this application?" size="compact" dismissible={false}>
-            <p>Rejection is final.</p>
-            <div className="flex items-center gap-3" style={{ marginTop: '0.75rem' }}>
-              <Button variant="destructive" loading={review.pending} onClick={() => decide('REJECTED')}>
-                Yes, reject
-              </Button>
-              <Button variant="ghost" onClick={() => setConfirmingReject(false)}>
-                Keep reviewing
-              </Button>
-            </div>
+        {review.error && !confirmingReject ? (
+          <Banner variant="error" size="compact" dismissible={false}>
+            {review.error.message}
           </Banner>
-        ) : (
-          <div className="flex items-center gap-3">
-            <Button loading={review.pending} onClick={() => decide('APPROVED')}>
+        ) : null}
+
+        <Dialog
+          open={confirmingReject}
+          onOpenChange={(open) => {
+            if (!review.pending) setConfirmingReject(open);
+          }}
+        >
+          <div className="flex flex-col gap-3">
+            <Button loading={review.pending} disabled={review.pending} onClick={() => decide('APPROVED')}>
               Accept with {selected.length} pool{selected.length === 1 ? '' : 's'}
             </Button>
-            <Button variant="destructive" onClick={() => setConfirmingReject(true)}>
-              Reject
-            </Button>
+            <DialogTrigger asChild>
+              <Button variant="ghost" className="text-destructive" disabled={review.pending}>
+                Reject
+              </Button>
+            </DialogTrigger>
           </div>
-        )}
+          <DialogContent className="dx-flow-dialog">
+            <DialogHeader>
+              <DialogTitle>Reject this application?</DialogTitle>
+              <DialogDescription>Rejection is final. No pool access will be granted.</DialogDescription>
+            </DialogHeader>
+            {review.error ? (
+              <Banner variant="error" size="compact" dismissible={false}>
+                {review.error.message}
+              </Banner>
+            ) : null}
+            <DialogFooter>
+              <Button variant="ghost" disabled={review.pending} onClick={() => setConfirmingReject(false)}>
+                Keep reviewing
+              </Button>
+              <Button
+                variant="destructive"
+                loading={review.pending}
+                disabled={review.pending}
+                onClick={() => decide('REJECTED')}
+              >
+                Yes, reject
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </CardContent>
     </Card>
   );

@@ -1,8 +1,4 @@
-import {
-  Banner,
-  CardContent,
-  LoadingButton as Button,
-} from '@openzeppelin/ui-components';
+import { Banner, CardContent, LoadingButton as Button } from '@openzeppelin/ui-components';
 import { useEffect, useRef, useState } from 'react';
 import { useDexClient } from '../../app/runtime';
 import { useAction, useAsync, useLive, type AsyncResult } from '../../app/useAsync';
@@ -14,22 +10,35 @@ import type {
   PoolSummary,
   Swap,
   SwapDirection,
+  SwapPreparationRecord,
   SwapQuoteRecord,
   TokenBalances,
 } from '../../lib/api/types';
 import { formatDecimal, formatExact } from '../../lib/decimal';
-import { formatCountdown, formatDateTime, formatFeeBps } from '../../lib/labels';
+import { formatCountdown, formatDateTime, formatFeeBps, swapStatusLabels, swapStatusTones } from '../../lib/labels';
 import { Mono } from '../../ui/Mono';
-import { Card, CardHeader, DataList } from '../../ui/Card';
+import { Card, DataList } from '../../ui/Card';
+import { StatusBadge } from '../../ui/Badge';
 import { Disclosure } from '../../ui/Disclosure';
 import { SelectControl, TextControl } from '../../ui/Field';
+import { SlippageSettings } from '../../ui/SlippageSettings';
 import { ErrorState, Loading } from '../../ui/States';
 import { TokenLogo } from '../../ui/TokenLogo';
 import { refusalTitle } from '../liquidity/TicketNotices';
 import { lacksPoolAccess } from '../onboarding/progress';
 import { PoolStatus, refusedAsPaused } from '../pools/PoolStatus';
 import { walletMessage, type WalletSigner } from '../wallet/signing';
-import { amountFormatHelp, amountProblem, balanceOf, instrumentLabel, sidesOf, slippageProblem, swapFinished } from './terms';
+import {
+  amountFormatHelp,
+  amountProblem,
+  balanceOf,
+  instrumentLabel,
+  sidesOf,
+  slippageProblem,
+  swapFinished,
+} from './terms';
+import { SwapProgress } from './SwapProgress';
+import './swap.css';
 
 /**
  * One swap, from a price to a signed request.
@@ -52,6 +61,7 @@ export function SwapTicket({
   unresolvedSwapId,
   swaps,
   onSubmitted,
+  onViewActivity,
 }: {
   pools: readonly PoolSummary[];
   accessUnavailable: boolean;
@@ -73,6 +83,7 @@ export function SwapTicket({
   unresolvedSwapId: string | undefined;
   swaps: readonly Swap[] | undefined;
   onSubmitted: (swap: Swap) => void;
+  onViewActivity?: () => void;
 }) {
   const client = useDexClient();
   const live = useLive();
@@ -84,6 +95,8 @@ export function SwapTicket({
   const [touched, setTouched] = useState(false);
   const [quote, setQuote] = useState<SwapQuoteRecord>();
   const [submitted, setSubmitted] = useState<Swap>();
+  const [preparation, setPreparation] = useState<SwapPreparationRecord>();
+  const [walletPhase, setWalletPhase] = useState<'preparing' | 'signing' | 'submitting'>('preparing');
   // Any edit severs this link, even when it restores the same value.
   const [sentRequestId, setSentRequestId] = useState<string>();
   /** True once the venue has refused to prepare this quote again. */
@@ -93,15 +106,11 @@ export function SwapTicket({
   const unresolved = unresolvedSwapId;
   const visibleRequest = swaps?.find((swap) => swap.swapId === sentRequestId);
   // Settlement must still clear the draft while the trader browses older history.
-  const sentRequest = useAsync(
-    (signal) => client.swaps.get(sentRequestId!, { signal }),
-    [client, sentRequestId],
-    {
-      enabled: sentRequestId !== undefined && visibleRequest === undefined,
-      pollWhile: (swap) => !swapFinished(swap),
-      retryInitialError: true,
-    },
-  );
+  const sentRequest = useAsync((signal) => client.swaps.get(sentRequestId!, { signal }), [client, sentRequestId], {
+    enabled: sentRequestId !== undefined && visibleRequest === undefined,
+    pollWhile: (swap) => !swapFinished(swap),
+    retryInitialError: true,
+  });
 
   const held = balances.data?.balances ?? [];
   const sides = pool.data ? sidesOf(pool.data, direction) : undefined;
@@ -109,13 +118,14 @@ export function SwapTicket({
   const outSymbol = sides ? instrumentLabel(held, sides.output) : '';
   const inputBalance = sides ? balanceOf(held, sides.input) : undefined;
 
-  const requestQuote = useAction(() =>
-    client.swaps.quote({
-      poolId,
-      direction,
-      amountIn: amountIn.trim(),
-      slippageBps: Number(slippageBps.trim()),
-    }),
+  const requestQuote = useAction(
+    () =>
+      client.swaps.quote({
+        poolId,
+        direction,
+        amountIn: amountIn.trim(),
+        slippageBps: Number(slippageBps.trim()),
+      }),
     { observe: false },
   );
 
@@ -132,6 +142,8 @@ export function SwapTicket({
    */
   const requestSwap = useAction(async (approved: SwapQuoteRecord) => {
     if (accessBlocked.current) return;
+    setPreparation(undefined);
+    setWalletPhase('preparing');
     let prepared;
     try {
       prepared = await client.swaps.prepare({
@@ -150,6 +162,8 @@ export function SwapTicket({
       throw cause;
     }
     if (!live() || accessBlocked.current) return;
+    setPreparation(prepared);
+    setWalletPhase('signing');
     const signature = await signer.sign(prepared, {
       operation: 'Swap',
       tokenSymbol: `${inSymbol} to ${outSymbol}`,
@@ -159,6 +173,7 @@ export function SwapTicket({
     });
     if (!live() || accessBlocked.current) return;
     setSentRequestId(prepared.swapId);
+    setWalletPhase('submitting');
     try {
       return await client.swaps.submit({ preparationId: prepared.preparationId, signature });
     } catch (cause) {
@@ -171,25 +186,43 @@ export function SwapTicket({
 
   useEffect(() => {
     const request = visibleRequest ?? sentRequest.data;
-    if (!sentRequestId || request?.swapId !== sentRequestId || request.poolId !== poolId ||
-        request.status !== 'SETTLED' || requestQuote.pending || requestSwap.pending) return;
+    if (
+      !sentRequestId ||
+      request?.swapId !== sentRequestId ||
+      request.poolId !== poolId ||
+      request.status !== 'SETTLED' ||
+      requestQuote.pending ||
+      requestSwap.pending
+    )
+      return;
     setSentRequestId(undefined);
     setAmountIn('');
     setTouched(false);
     setQuote(undefined);
     setSubmitted(undefined);
+    setPreparation(undefined);
     setStale(false);
     requestQuote.clearError();
     requestSwap.clearError();
     if (!visibleRequest) balances.reload();
-  }, [visibleRequest, sentRequest.data, sentRequestId, poolId, requestQuote.pending, requestSwap.pending,
-    requestQuote.clearError, requestSwap.clearError, balances.reload]);
+  }, [
+    visibleRequest,
+    sentRequest.data,
+    sentRequestId,
+    poolId,
+    requestQuote.pending,
+    requestSwap.pending,
+    requestQuote.clearError,
+    requestSwap.clearError,
+    balances.reload,
+  ]);
 
   /** Any change to the terms retires the price the venue gave for the old ones. */
   function retireQuote() {
     setSentRequestId(undefined);
     setQuote(undefined);
     setSubmitted(undefined);
+    setPreparation(undefined);
     setStale(false);
     requestQuote.clearError();
     requestSwap.clearError();
@@ -202,202 +235,362 @@ export function SwapTicket({
   const slippageError = slippageProblem(slippageBps, MAX_SLIPPAGE_BPS);
   const busy = requestQuote.pending || requestSwap.pending;
 
+  const tracked = visibleRequest ?? sentRequest.data ?? submitted ?? swaps?.find((swap) => swap.swapId === unresolved);
+  const receiptTerms = tracked ?? preparation?.terms ?? quote;
+  const receiptInputSymbol = receiptTerms ? instrumentLabel(held, receiptTerms.inputInstrument) : inSymbol;
+  const receiptOutputSymbol = receiptTerms ? instrumentLabel(held, receiptTerms.outputInstrument) : outSymbol;
+  const confirmationPending =
+    unresolved !== undefined ||
+    !tracked ||
+    tracked.status === 'PREPARED' ||
+    tracked.status === 'SUBMITTING' ||
+    tracked.status === 'UNRESOLVED';
+  const tracking =
+    !requestSwap.pending && (submitted !== undefined || unresolved !== undefined || sentRequestId !== undefined);
+  const stage = requestSwap.pending ? 2 : tracking ? 3 : quote ? 1 : 0;
+  const ticketRef = useRef<HTMLDivElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const previousStage = useRef(stage);
+  useEffect(() => {
+    const previous = previousStage.current;
+    previousStage.current = stage;
+    if (previous === stage || (previous === 1 && stage === 0)) return;
+    const returningToDraft = previous === 3 && stage === 0;
+    if (returningToDraft && document.activeElement !== document.body && !ticketRef.current?.contains(document.activeElement)) return;
+    headingRef.current?.focus({ preventScroll: returningToDraft });
+  }, [stage]);
+  const heading = requestSwap.pending
+    ? walletPhase === 'preparing'
+      ? 'Preparing your request'
+      : walletPhase === 'signing'
+        ? 'Confirm in your wallet'
+        : 'Submitting your request'
+    : tracking
+      ? 'Your swap request'
+      : quote
+        ? 'Review swap'
+        : 'Swap';
+  const blocked =
+    accessUnavailable ||
+    stale ||
+    unresolved !== undefined ||
+    pause.paused ||
+    lacksPoolAccess(requestQuote.error) ||
+    lacksPoolAccess(requestSwap.error);
+
+  async function getQuote() {
+    setTouched(true);
+    if (amountError || slippageError || accessBlocked.current) return;
+    const result = await requestQuote.perform();
+    if (!result) return;
+    requestSwap.clearError();
+    setStale(false);
+    setSubmitted(undefined);
+    setQuote(result);
+  }
+
   if (pool.loading && !pool.data) return <Loading label="Loading the pool" />;
 
   return (
-    <Card>
-      <CardHeader
-        title="Request a swap"
-        description={pool.data ? `Fee ${formatFeeBps(pool.data.settings.feeBps)}` : undefined}
-        actions={
-          <SelectControl
-            label="Pool"
-            hideLabel
-            controlClassName="h-8 text-xs"
-            value={poolId}
-            disabled={busy}
-            onValueChange={(next) => {
-              retireQuote();
-              onPoolId(next);
-            }}
-            options={pools.map((candidate) => ({
-              value: candidate.poolId,
-              label: candidate.name,
-            }))}
-          />
-        }
-      />
-      <CardContent className="p-5 flex flex-col gap-4">
-        {pool.error && !pool.data ? (
-          <ErrorState error={pool.error} onRetry={pool.reload} />
-        ) : null}
+    <div className="dx-swap-flow">
+      <SwapProgress stage={stage} />
+      <Card ref={ticketRef} className="dx-swap-ticket">
+        <div className={`dx-swap-heading${stage === 0 ? ' dx-swap-pool-heading' : ''}`}>
+          <div>
+            <h2 ref={headingRef} tabIndex={-1}>
+              {heading}
+            </h2>
+            {stage === 0 ? (
+              <SelectControl
+                label="Pool"
+                hideLabel
+                controlClassName="dx-swap-pool-picker"
+                value={poolId}
+                disabled={busy}
+                onValueChange={(next) => {
+                  retireQuote();
+                  onPoolId(next);
+                }}
+                options={pools.map((candidate) => ({ value: candidate.poolId, label: candidate.name }))}
+              />
+            ) : stage === 3 && !receiptTerms ? null : (
+              <p>{receiptTerms?.poolName ?? pool.data?.name ?? poolId}</p>
+            )}
+          </div>
+          {stage < 2 ? (
+            <SlippageSettings
+              value={slippageBps}
+              disabled={busy}
+              error={touched ? slippageError : undefined}
+              onChange={(value) => {
+                retireQuote();
+                setSlippageBps(value);
+              }}
+            />
+          ) : null}
+        </div>
+        <CardContent className="dx-swap-content">
+          {pool.error && !pool.data ? <ErrorState error={pool.error} onRetry={pool.reload} /> : null}
+          <PoolStatus pause={pause} noun="swaps" />
 
-        <PoolStatus pause={pause} noun="swaps" />
-
-        <div>
-          <div className="bg-surface focus-within:border-primary-border flex flex-col gap-2 rounded-lg border px-4 pt-3.5 pb-4 transition-colors">
-            <div className="text-muted-foreground flex items-center justify-between gap-3 text-[0.75rem]">
-              <span className="font-[550] tracking-[0.02em]">You pay</span>
-              {inputBalance ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-auto border-primary-border bg-primary-soft text-primary hover:not-disabled:bg-[color-mix(in_oklab,var(--primary)_18%,transparent)] rounded-full border px-2 py-0.5 text-[0.6875rem] font-semibold tracking-[0.04em]"
-                  disabled={busy}
-                  onClick={() => {
-                    retireQuote();
-                    setAmountIn(inputBalance.available);
-                  }}
+          {stage < 2 ? (
+            <>
+              <div className="dx-swap-amounts">
+                <div className="dx-swap-amount-panel">
+                  <div className="dx-swap-amount-caption">
+                    <span>You pay</span>
+                    {inputBalance ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="dx-swap-max"
+                        disabled={busy}
+                        onClick={() => {
+                          retireQuote();
+                          setAmountIn(inputBalance.available);
+                        }}
+                      >
+                        Max
+                      </Button>
+                    ) : null}
+                  </div>
+                  <div className="dx-swap-amount-main">
+                    <TextControl
+                      label={`Amount in${inSymbol ? ` (${inSymbol})` : ''}`}
+                      hideLabel
+                      value={amountIn}
+                      inputMode="decimal"
+                      placeholder="0.00"
+                      controlClassName="dx-swap-amount-input"
+                      disabled={busy}
+                      hint={<span className="sr-only">{amountFormatHelp(inputBalance?.decimals)}</span>}
+                      error={touched ? amountError : undefined}
+                      onChange={(event) => {
+                        retireQuote();
+                        setAmountIn(event.target.value);
+                      }}
+                    />
+                    <TokenPillLabel symbol={inSymbol} />
+                  </div>
+                  {inputBalance ? (
+                    <p className="dx-swap-balance">
+                      {`${formatExact(inputBalance.available, inputBalance.decimals)} ${inputBalance.symbol} available`}
+                    </p>
+                  ) : null}
+                </div>
+                <div className="dx-swap-direction">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    disabled={busy}
+                    className="dx-swap-direction-button"
+                    aria-label={`Swap direction to ${outSymbol || 'the other side'} for ${inSymbol || 'this one'}`}
+                    onClick={() => {
+                      retireQuote();
+                      setDirection((current) => (current === 'BaseToQuote' ? 'QuoteToBase' : 'BaseToQuote'));
+                    }}
+                  >
+                    <span aria-hidden="true">↓</span>
+                  </Button>
+                </div>
+                <div className="dx-swap-amount-panel">
+                  <div className="dx-swap-amount-caption">
+                    <span>You receive</span>
+                    <span>{quote ? 'Estimated' : 'Get a quote to see the output'}</span>
+                  </div>
+                  <div className="dx-swap-amount-main">
+                    <span className={`dx-swap-output ${quote ? '' : 'text-muted-foreground'}`}>
+                      {quote ? formatExact(quote.expectedOut) : '0.00'}
+                    </span>
+                    <TokenPillLabel symbol={outSymbol} />
+                  </div>
+                </div>
+              </div>
+              {touched && slippageError ? (
+                <p className="text-destructive text-xs" role="status">
+                  {slippageError}
+                </p>
+              ) : null}
+              {requestQuote.error ? (
+                <Banner variant="error" size="compact" dismissible={false}>
+                  {requestQuote.error.message}
+                </Banner>
+              ) : null}
+              {quote ? (
+                <>
+                  <QuotedTerms
+                    quote={quote}
+                    inSymbol={inSymbol}
+                    outSymbol={outSymbol}
+                    expired={expired}
+                    now={now}
+                    blocked={blocked || requestQuote.pending}
+                    pending={requestSwap.pending}
+                    error={unresolved || stale ? undefined : requestSwap.error}
+                    onRequest={async () => {
+                      const swap = await requestSwap.perform(quote);
+                      if (!swap) return;
+                      setQuote(undefined);
+                      setSubmitted(swap);
+                      onSubmitted(swap);
+                    }}
+                  />
+                  <Button
+                    className={expired ? 'dx-swap-primary' : 'dx-swap-secondary-action'}
+                    variant={expired ? 'default' : 'ghost'}
+                    loading={requestQuote.pending}
+                    disabled={busy || pause.paused || accessUnavailable}
+                    onClick={getQuote}
+                  >
+                    Refresh quote
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <div className="dx-swap-quote-line">
+                    <span>Venue quote</span>
+                    <span>{pool.data ? `Fee ${formatFeeBps(pool.data.settings.feeBps)}` : ''}</span>
+                  </div>
+                  <Button
+                    className="dx-swap-primary"
+                    loading={requestQuote.pending}
+                    disabled={busy || pools.length === 0 || pause.paused || accessUnavailable}
+                    onClick={getQuote}
+                  >
+                    Get a quote
+                  </Button>
+                </>
+              )}
+            </>
+          ) : stage === 2 ? (
+            <div className="dx-swap-stage" aria-live="polite">
+              <div className="dx-swap-wallet-mark" aria-hidden="true">
+                <svg
+                  viewBox="0 0 24 24"
+                  width="34"
+                  height="34"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinejoin="round"
                 >
-                  Max
-                </Button>
+                  <rect x="3" y="6" width="18" height="14" rx="3" />
+                  <path d="M4 6V4a1 1 0 0 1 1-1h13v3m3 5h-5v5h5m-3-2.5h.01" strokeLinecap="round" />
+                </svg>
+              </div>
+              <p className="dx-swap-stage-caption">
+                {walletPhase === 'signing'
+                  ? 'Review the same terms before signing.'
+                  : walletPhase === 'preparing'
+                    ? 'Preparing the terms for your wallet.'
+                    : 'Checking that the venue received your signed request.'}
+              </p>
+              {preparation ? (
+                <div className="dx-swap-review-details">
+                  <DataList
+                    variant="summary"
+                    items={[
+                      { label: 'You pay', value: `${formatExact(preparation.terms.amountIn)} ${inSymbol}` },
+                      { label: 'Minimum output', value: `${formatExact(preparation.terms.minOut)} ${outSymbol}` },
+                      {
+                        label: 'Fee',
+                        value: `${formatDecimal(preparation.terms.feeAmount, { maxFractionDigits: 14 })} ${inSymbol}`,
+                      },
+                      { label: 'Settles by', value: formatDateTime(preparation.terms.settlementDeadline) },
+                      { label: 'Sign before', value: formatDateTime(preparation.expiresAt) },
+                    ]}
+                  />
+                </div>
+              ) : quote ? (
+                <div className="dx-swap-review-details">
+                  <QuoteDetails quote={quote} inSymbol={inSymbol} outSymbol={outSymbol} expired={expired} now={now} />
+                </div>
               ) : null}
             </div>
-            <div className="flex items-center gap-3">
-              <div className="min-w-0 flex-1 [&_input]:h-9 [&_input]:border-0 [&_input]:bg-transparent [&_input]:p-0 [&_input]:text-[1.625rem] [&_input]:font-semibold [&_input]:tracking-[-0.02em] [&_input]:tabular-nums [&_input]:focus-visible:ring-0 [&_p]:text-[0.75rem]">
-                <TextControl
-                  label={`Amount in${inSymbol ? ` (${inSymbol})` : ''}`}
-                  hideLabel
-                  value={amountIn}
-                  inputMode="decimal"
-                  placeholder="0.00"
-                  disabled={busy}
-                  hint={amountFormatHelp(inputBalance?.decimals)}
-                  error={touched ? amountError : undefined}
-                  onChange={(event) => {
-                    retireQuote();
-                    setAmountIn(event.target.value);
-                  }}
-                />
+          ) : (
+            <div className="dx-swap-stage">
+              <div className="dx-swap-receipt-hero">
+                {tracked && tracked.status !== 'PREPARED' ? (
+                  <StatusBadge
+                    tone={swapStatusTones[tracked.status]}
+                    label={swapStatusLabels[tracked.status]}
+                    dot={!swapFinished(tracked)}
+                  />
+                ) : (
+                  <StatusBadge tone="warning" dot label="Checking confirmation" />
+                )}
+                {receiptTerms ? (
+                  <h3>
+                    {formatExact(receiptTerms.amountIn)} {receiptInputSymbol}
+                    <span>→ {receiptOutputSymbol}</span>
+                  </h3>
+                ) : (
+                  <h3>Signed request</h3>
+                )}
+                <p>
+                  {confirmationPending
+                    ? 'Checking confirmation. No new signature is needed.'
+                    : tracked.status === 'READY'
+                      ? 'Waiting for pool settlement.'
+                      : swapStatusLabels[tracked.status]}
+                </p>
               </div>
-              <TokenPillLabel symbol={inSymbol} />
+              {receiptTerms ? (
+                <div className="dx-swap-review-details">
+                  <DataList
+                    variant="summary"
+                    items={[
+                      { label: 'Minimum output', value: `${formatExact(receiptTerms.minOut)} ${receiptOutputSymbol}` },
+                      { label: 'Settles by', value: formatDateTime(receiptTerms.settlementDeadline) },
+                      ...(tracked?.amountOut == null
+                        ? []
+                        : [{ label: 'Paid out', value: `${formatExact(tracked.amountOut)} ${receiptOutputSymbol}` }]),
+                    ]}
+                  />
+                </div>
+              ) : null}
+              <Disclosure summary="Request ID">
+                <Mono>{tracked?.swapId ?? unresolved ?? sentRequestId}</Mono>
+              </Disclosure>
+              {unresolved ? (
+                <Banner variant="warning" title="Sent, outcome unknown" size="compact" dismissible={false}>
+                  Checking the existing request.
+                </Banner>
+              ) : null}
+              {sentRequest.error ? (
+                <Banner variant="warning" size="compact" dismissible={false}>
+                  Confirmation is taking longer. Your request is still being checked.
+                </Banner>
+              ) : null}
+              {onViewActivity ? (
+                <Button className="dx-swap-primary" onClick={onViewActivity}>
+                  View activity
+                </Button>
+              ) : null}
+              <Button
+                variant={onViewActivity ? 'ghost' : 'secondary'}
+                className="dx-swap-secondary-action"
+                disabled={confirmationPending}
+                onClick={() => {
+                  retireQuote();
+                  setAmountIn('');
+                  setTouched(false);
+                }}
+              >
+                New swap
+              </Button>
             </div>
-            {inputBalance ? (
-              <p className="text-muted-foreground text-xs tabular-nums">
-                {`${formatExact(inputBalance.available, inputBalance.decimals)} ${inputBalance.symbol} available`}
-              </p>
-            ) : null}
-          </div>
-
-          <div className="relative z-1 flex h-0 justify-center">
-            <Button
-              type="button"
-              variant="outline"
-              size="icon"
-              className="border-card bg-surface-strong text-foreground hover:not-disabled:bg-primary-soft hover:not-disabled:text-primary active:not-disabled:rotate-180 -mt-4.5 grid size-9 place-items-center rounded-full border-[3px] text-sm leading-none transition"
-              disabled={busy}
-              aria-label={`Swap direction to ${outSymbol || 'the other side'} for ${inSymbol || 'this one'}`}
-              onClick={() => {
-                retireQuote();
-                setDirection((current) =>
-                  current === 'BaseToQuote' ? 'QuoteToBase' : 'BaseToQuote',
-                );
-              }}
-            >
-              <span aria-hidden="true">↓</span>
-            </Button>
-          </div>
-
-          <div className="bg-surface focus-within:border-primary-border flex flex-col gap-2 rounded-lg border px-4 pt-3.5 pb-4 transition-colors">
-            <div className="text-muted-foreground flex items-center justify-between gap-3 text-[0.75rem]">
-              <span className="font-[550] tracking-[0.02em]">You receive</span>
-              <span>{quote ? 'Estimated' : 'Quoted by the venue'}</span>
-            </div>
-            <div className="flex items-center gap-3">
-              {/* The pill beside it names the token, so the figure is bare. */}
-              {quote ? (
-                <span className="min-w-0 flex-1 text-[1.625rem] font-semibold tracking-[-0.02em] wrap-anywhere tabular-nums">{formatExact(quote.expectedOut)}</span>
-              ) : (
-                <span className="text-muted-foreground min-w-0 flex-1 text-[1.625rem] font-semibold tracking-[-0.02em] wrap-anywhere tabular-nums">0.00</span>
-              )}
-              <TokenPillLabel symbol={outSymbol} />
-            </div>
-          </div>
-        </div>
-
-        <div className="flex items-end gap-2">
-          <TextControl
-            label="Maximum slippage (bps)"
-            value={slippageBps}
-            inputMode="numeric"
-            disabled={busy}
-            error={touched ? slippageError : undefined}
-            onChange={(event) => {
-              retireQuote();
-              setSlippageBps(event.target.value);
-            }}
-          />
-        </div>
-
-        {requestQuote.error ? (
-          <Banner variant="error" size="compact" dismissible={false}>{requestQuote.error.message}</Banner>
-        ) : null}
-
-        <Button
-          className="w-full"
-          loading={requestQuote.pending}
-          disabled={busy || pools.length === 0 || pause.paused || accessUnavailable}
-          variant={quote ? 'secondary' : 'default'}
-          onClick={async () => {
-            setTouched(true);
-            if (amountError || slippageError || accessBlocked.current) return;
-            const result = await requestQuote.perform();
-            if (result) {
-              // A new quote is a new preparation, so the venue's refusal to
-              // prepare the old one no longer applies.
-              requestSwap.clearError();
-              setStale(false);
-              setSubmitted(undefined);
-              setQuote(result);
-            }
-          }}
-        >
-          {quote ? 'Refresh quote' : 'Get a quote'}
-        </Button>
-
-        {quote ? (
-          <QuotedTerms
-            quote={quote}
-            inSymbol={inSymbol}
-            outSymbol={outSymbol}
-            expired={expired}
-            now={now}
-            blocked={accessUnavailable || stale || unresolved !== undefined || pause.paused || (lacksPoolAccess(requestQuote.error) || lacksPoolAccess(requestSwap.error))}
-            pending={requestSwap.pending}
-            // A request that is already with the venue explains itself below;
-            // repeating the transport failure beside a Request swap button
-            // would read as an invitation to sign it a second time.
-            error={unresolved || stale ? undefined : requestSwap.error}
-            onRequest={async () => {
-              const swap = await requestSwap.perform(quote);
-              if (!swap) return;
-              setQuote(undefined);
-              setSubmitted(swap);
-              onSubmitted(swap);
-            }}
-          />
-        ) : null}
-
-        {stale ? (
-          <Banner variant="warning" size="compact" dismissible={false}>This quote already has a request</Banner>
-        ) : null}
-
-        {unresolved ? (
-          <Banner variant="warning" title="Sent, outcome unknown" size="compact" dismissible={false}>
-            <Mono>{unresolved}</Mono>
-          </Banner>
-        ) : null}
-
-        {submitted ? (
-          <Banner variant="info" title="Request sent for operator settlement" size="compact" dismissible={false}>
-            <Disclosure summary="Request ID">
-              <Mono>{submitted.swapId}</Mono>
-            </Disclosure>
-          </Banner>
-        ) : null}
-      </CardContent>
-    </Card>
+          )}
+          {stale ? (
+            <Banner variant="warning" title="This quote already has a request" size="compact" dismissible={false}>
+              The existing request is being checked.
+            </Banner>
+          ) : null}
+        </CardContent>
+      </Card>
+    </div>
   );
 }
 
@@ -425,53 +618,8 @@ function QuotedTerms({
 }) {
   return (
     <div className="flex flex-col gap-2">
-      {/* The terms of the quote, written out. The panels above carry the two
-          figures a trader reads first; this is what they approve. */}
-      <div className="bg-surface rounded-md border px-4 py-3.5">
-        <DataList
-          variant="summary"
-          items={[
-            {
-              label: 'Expected output',
-              value: (
-                <span>
-                  {formatExact(quote.expectedOut)} {outSymbol}
-                </span>
-              ),
-            },
-            {
-              label: 'Minimum output',
-              value: (
-                <span>
-                  {formatExact(quote.minOut)} {outSymbol} · {quote.slippageBps} bps
-                </span>
-              ),
-            },
-            {
-              label: 'Fee',
-              value: (
-                // The venue reports the fee at a finer precision than an amount
-                // carries, because it is informational and never transferred on
-                // its own. It is shown as sent rather than rounded here.
-                <span>
-                  {formatDecimal(quote.feeAmount, { maxFractionDigits: 14 })} {inSymbol}
-                </span>
-              ),
-            },
-            {
-              label: 'Settles by',
-              value: formatDateTime(quote.settlementDeadline),
-            },
-            {
-              label: 'Quote expires',
-              value: (
-                <span aria-live="polite">
-                  {expired ? 'Expired' : `in ${formatCountdown(quote.quoteExpiresAt, now)}`}
-                </span>
-              ),
-            },
-          ]}
-        />
+      <div className="dx-swap-review-details">
+        <QuoteDetails quote={quote} inSymbol={inSymbol} outSymbol={outSymbol} expired={expired} now={now} />
       </div>
 
       {error ? (
@@ -481,7 +629,8 @@ function QuotedTerms({
       ) : null}
 
       <Button
-        className="w-full"
+        className="dx-swap-primary"
+        variant={expired ? 'outline' : 'default'}
         loading={pending}
         disabled={expired || blocked}
         onClick={onRequest}
@@ -492,11 +641,73 @@ function QuotedTerms({
   );
 }
 
+function QuoteDetails({
+  quote,
+  inSymbol,
+  outSymbol,
+  expired,
+  now,
+}: {
+  quote: SwapQuoteRecord;
+  inSymbol: string;
+  outSymbol: string;
+  expired: boolean;
+  now: number;
+}) {
+  return (
+    <DataList
+      variant="summary"
+      items={[
+        {
+          label: 'Expected output',
+          value: (
+            <span>
+              {formatExact(quote.expectedOut)} {outSymbol}
+            </span>
+          ),
+        },
+        {
+          label: 'Minimum output',
+          value: (
+            <span>
+              {formatExact(quote.minOut)} {outSymbol} · {quote.slippageBps} bps
+            </span>
+          ),
+        },
+        {
+          label: 'Fee',
+          value: (
+            // The venue reports the fee at a finer precision than an amount
+            // carries, because it is informational and never transferred on
+            // its own. It is shown as sent rather than rounded here.
+            <span>
+              {formatDecimal(quote.feeAmount, { maxFractionDigits: 14 })} {inSymbol}
+            </span>
+          ),
+        },
+        {
+          label: 'Settles by',
+          value: formatDateTime(quote.settlementDeadline),
+        },
+        {
+          label: 'Quote expires',
+          value: (
+            <span aria-live="polite">
+              {formatDateTime(quote.quoteExpiresAt)} ·{' '}
+              {expired ? 'Expired' : `in ${formatCountdown(quote.quoteExpiresAt, now)}`}
+            </span>
+          ),
+        },
+      ]}
+    />
+  );
+}
+
 /** The token a panel is denominated in, as a pill beside its amount. */
 function TokenPillLabel({ symbol }: { symbol: string }) {
   if (!symbol) return null;
   return (
-    <span className="bg-card shadow-card inline-flex flex-none items-center gap-[0.4375rem] rounded-full border py-[0.3125rem] pr-3 pl-[0.3125rem] text-sm font-semibold">
+    <span className="dx-swap-token-pill">
       <TokenLogo symbol={symbol} size="sm" />
       {symbol}
     </span>

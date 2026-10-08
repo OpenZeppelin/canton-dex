@@ -44,21 +44,19 @@
 }
 
 @theme {
-  /*
-   * Above this the sidebar is a column and only the content scrolls. Below it
-   * the sidebar is a drawer and the page scrolls. `COMPACT_MAX_PX` in
-   * app/useMediaQuery.ts is this value minus one, and the two must agree.
-   *
-   * This one is a build-time value: no stylesheet reads it at runtime.
-   */
   --breakpoint-wide: 901px;
 }
 
 :root {
-  --background: oklch(0.985 0.003 273.87);
+  --background: oklch(0.98 0.003 273.87);
   --foreground: oklch(0.145 0 0);
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.145 0 0);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+  --accent: var(--surface);
+  --accent-foreground: var(--foreground);
+  --glass: color-mix(in oklab, var(--background) 88%, transparent);
   /* A panel inside a card: an input group, a summary, a chart frame. */
   --surface: oklch(0.973 0.004 273.87);
   --surface-strong: oklch(0.955 0.005 273.87);
@@ -71,7 +69,7 @@
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
   --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
+  --muted-foreground: oklch(0.52 0 0);
 
   --destructive: oklch(0.577 0.245 27.325);
   --success: oklch(0.5 0.2 150);
@@ -82,7 +80,6 @@
   --border: oklch(0.922 0.003 273.87);
   --input: oklch(0.922 0.003 273.87);
   --ring: var(--primary);
-  --sidebar: oklch(0.985 0.003 273.87);
 
   /*
    * A trading screen carries more small print than a marketing page, so the
@@ -90,7 +87,7 @@
    */
   --text-xs: 0.8125rem;
 
-  --radius: 0.875rem;
+  --radius: 1rem;
   --radius-sm: calc(var(--radius) - 6px);
   --radius-md: calc(var(--radius) - 3px);
   --radius-lg: var(--radius);
@@ -98,29 +95,28 @@
 
   /* Two steps only: a card sits above the page, and anything that floats
      above a card sits above that. */
-  --shadow-sm: 0 1px 2px oklch(0.2 0.03 273.87 / 0.05), 0 1px 3px oklch(0.2 0.03 273.87 / 0.04);
-  --shadow-md: 0 6px 24px oklch(0.2 0.03 273.87 / 0.08), 0 2px 6px oklch(0.2 0.03 273.87 / 0.04);
+  --shadow-sm: 0 2px 8px oklch(0.2 0.03 273.87 / 0.02), 0 16px 48px -20px oklch(0.2 0.03 273.87 / 0.1);
+  --shadow-md: 0 12px 40px oklch(0.2 0.03 273.87 / 0.12), 0 2px 8px oklch(0.2 0.03 273.87 / 0.04);
 
   --font-sans:
-    'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
-    'Helvetica Neue', Arial, sans-serif;
-  --font-mono:
-    ui-monospace, 'Cascadia Code', 'Source Code Pro', Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', ui-sans-serif, system-ui, 'Inter', Roboto, 'Helvetica Neue', Arial,
+    sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Code', 'Source Code Pro', Menlo, Consolas, 'DejaVu Sans Mono', monospace;
 
   --animation-fast: 150ms;
   --ease-out: cubic-bezier(0, 0, 0.2, 1);
 }
 
 .dark {
-  --background: oklch(0.145 0.006 273.87);
+  --background: oklch(0.16 0.005 273.87);
   --foreground: oklch(0.985 0 0);
-  --card: oklch(0.192 0.007 273.87);
+  --card: oklch(0.205 0.006 273.87);
   --card-foreground: oklch(0.985 0 0);
   --surface: oklch(0.225 0.008 273.87);
   --surface-strong: oklch(0.255 0.009 273.87);
 
   --primary: oklch(0.72 0.18 273.87);
-  --primary-foreground: oklch(0.145 0 0);
+  --primary-foreground: oklch(0.13 0 0);
   --primary-soft: oklch(0.28 0.07 273.87);
   --primary-border: oklch(0.42 0.12 273.87);
 
@@ -137,8 +133,7 @@
 
   --border: oklch(0.295 0.008 273.87);
   --input: oklch(0.31 0.008 273.87);
-  --sidebar: oklch(0.168 0.007 273.87);
 
-  --shadow-sm: 0 1px 2px oklch(0 0 0 / 0.4);
-  --shadow-md: 0 8px 28px oklch(0 0 0 / 0.45), 0 2px 8px oklch(0 0 0 / 0.3);
+  --shadow-sm: 0 12px 40px -20px oklch(0 0 0 / 0.5);
+  --shadow-md: 0 16px 44px oklch(0 0 0 / 0.4);
 }

@@ -95,7 +95,7 @@ describe('the notification center', () => {
     expect(rows[1]).toHaveTextContent(APPROVED.title);
     expect(screen.getByRole('button', { name: 'Notifications, 2 unread' })).toBeInTheDocument();
     expect(panel).not.toHaveAttribute('aria-live');
-    expect(within(panel).getByText('Current session · Last 50 notifications')).toBeInTheDocument();
+    expect(within(panel).queryByText(/Current session/)).not.toBeInTheDocument();
   });
 
   it('filters unread news and lets the reader mark it read individually or together', async () => {

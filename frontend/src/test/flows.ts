@@ -1,13 +1,16 @@
-import { screen, within } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import type { UserEvent } from '@testing-library/user-event';
 
 /** Ledger confirmations arrive over several polls. */
 export const LEDGER_WAIT = { timeout: 8000 };
 
-/** Clicks a section in the sidebar. */
+/** Opens a section from the sidebar or its compact drawer. */
 export async function goTo(user: UserEvent, label: string): Promise<void> {
-  const nav = await screen.findByRole('navigation', { name: 'Sections' });
-  await user.click(within(nav).getByRole('button', { name: label }));
+  if (screen.queryByRole('button', { name: 'Menu' }) && !screen.queryByRole('dialog', { name: 'Navigation' })) {
+    await user.click(screen.getByRole('button', { name: 'Menu' }));
+  }
+  await screen.findByRole('navigation', { name: 'Sections' });
+  await user.click(screen.getByRole('button', { name: label }));
 }
 
 /** Fills and submits the trader application form. */
@@ -27,9 +30,10 @@ export async function registerParty(user: UserEvent): Promise<void> {
   await user.click(await screen.findByRole('button', { name: 'Simulate registration' }));
 }
 
-/** Opens a table row by the button in its first cell, which reads as a link. */
+/** Opens the named onboarding request or pool proposal. */
 export async function openRow(user: UserEvent, name: string): Promise<void> {
-  await user.click(await screen.findByRole('button', { name }));
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  await user.click(await screen.findByRole('button', { name: new RegExp(`^(?:Review proposal )?${escaped}$`) }));
 }
 
 /** Approves the open request for a single named pool, keeping the suggested hint. */

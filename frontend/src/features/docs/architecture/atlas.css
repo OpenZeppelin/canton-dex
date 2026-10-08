@@ -8,36 +8,19 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: var(--surface);
+  background: var(--background);
   color: var(--foreground);
-}
-
-.atlas-header {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 24px;
-  min-height: 48px;
-  padding: 6px 16px;
-  background: var(--card);
-  border-bottom: 1px solid var(--border);
 }
 
 /* One line under the heading and layer navigation: the view's responsibility and stack. */
 .atlas-summary {
   flex-basis: 100%;
   margin: 0;
-  overflow: hidden;
   color: var(--muted-foreground);
   font-size: 13px;
   line-height: 1.4;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.atlas-nav,
 .atlas-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -52,7 +35,7 @@
   grid-template-rows: minmax(0, 1fr);
   gap: 12px;
   min-height: 0;
-  padding: 12px;
+  padding: 0 24px 24px;
 }
 
 .atlas-canvas {
@@ -63,6 +46,8 @@
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
 }
 
 .atlas-stage {
@@ -87,7 +72,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .atlas-stage.is-shown { animation: none; }
+  .atlas-stage.is-shown {
+    animation: none;
+  }
 }
 
 .atlas-canvas .react-flow {
@@ -105,12 +92,25 @@
   color: var(--muted-foreground);
 }
 
-.atlas-canvas-toolbar { padding: 8px; border-bottom: 1px solid var(--border); }
-.atlas-canvas-toolbar .atlas-toolbar { width: fit-content; }
+.atlas-canvas-toolbar {
+  padding: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.atlas-canvas-toolbar .atlas-toolbar {
+  width: fit-content;
+}
 
 .atlas-toolbar {
   padding: 4px;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  background: var(--surface);
+  border-radius: var(--radius-sm);
+}
+
+@media (max-width: 900px) {
+  .atlas-body {
+    padding: 0 16px 16px;
+  }
+  .atlas-canvas .react-flow {
+    min-height: 420px;
+  }
 }

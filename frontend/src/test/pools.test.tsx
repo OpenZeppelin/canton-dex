@@ -169,10 +169,11 @@ describe('DVV pool decisions', () => {
       expect(within(card).queryByRole('button', { name: 'Accept' })).not.toBeInTheDocument();
       expect(within(card).queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument();
     }
-    expect(firstSummary).toHaveAccessibleName(/USDC \/ EURC.*Venue Operations.*Awaiting dvv/);
+    expect(firstSummary).toHaveAccessibleName(/Euro liquidity.*USDC \/ EURC.*Awaiting dvv/);
 
     await user.click(firstSummary);
     expect(await within(first).findByRole('textbox', { name: 'Initial price' })).toBeInTheDocument();
+    expect(within(first).getByText('Venue Operations')).toBeInTheDocument();
     expect(within(first).getByRole('button', { name: 'Reject' })).toBeInTheDocument();
     expect(secondSummary).toHaveAttribute('aria-expanded', 'false');
     await user.click(secondSummary);
@@ -225,9 +226,10 @@ describe('DVV pool decisions', () => {
     const card = await openProposal(user, 'Euro liquidity');
     expect(within(card).getByText('Venue Operations')).toBeInTheDocument();
     expect(within(card).getByText('Constant product')).toBeInTheDocument();
-    expect(within(card).getByText('USDC / EURC')).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: /USDC \/ EURC/ })).toBeInTheDocument();
     expect(within(card).getByText('30 bps')).toBeInTheDocument();
     expect(within(card).getByText('EURC per USDC')).toBeInTheDocument();
+    await user.click(within(card).getByRole('button', { name: 'Proposal details' }));
     expect(within(card).getByText('issuer-usdc::1220usdc')).toBeInTheDocument();
     expect(within(card).getByText('issuer-eurc::1220eurc')).toBeInTheDocument();
     const price = '1234567890123456789012345678.1234567890';
@@ -418,16 +420,15 @@ describe('the venue pools console', () => {
     await screen.findByRole('button', { name: 'Pools' }, { timeout: 5_000 });
     await openPools(user);
 
-    expect(await screen.findByText('In progress')).toBeInTheDocument();
     expect(await screen.findByText('Awaiting dvv')).toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: 'USDC / EURC' })).toBeInTheDocument();
     // Pool decisions belong to the DVV's own workspace.
     expect(within(screen.getByRole('main')).queryByRole('button', { name: /Accept|Approve/ })).not.toBeInTheDocument();
 
     // Access from the previous operator does not carry over, so each trader is approved again.
-    await user.click(screen.getByRole('button', { name: 'Approve access' }));
-    const access = within(screen.getByRole('main'));
-    await access.findByRole('button', { name: 'Approve access' });
+    await user.click(screen.getByRole('button', { name: 'Pool access' }));
+    await user.click(await screen.findByRole('button', { name: 'Approve access' }));
+    const access = within(await screen.findByRole('dialog', { name: 'Approve access' }));
     await pick(user, 'Trader', 'Alice Carter');
     await pick(user, 'Pool', 'USDC / EURC');
     await user.click(access.getByRole('button', { name: 'Approve access' }));
@@ -565,7 +566,8 @@ describe('the venue pools console', () => {
 
     // The proposal it already read is still there, and no count claims zero.
     expect(within(await row()).getByText('Awaiting dvv')).toBeInTheDocument();
-    expect(screen.getByText('In progress').closest<HTMLElement>('[data-slot="stat"]')!.textContent).toContain('1');
+    expect(within(screen.getByRole('region', { name: 'Proposals' })).getAllByRole('article')).toHaveLength(1);
+    expect(screen.queryByText('No matching proposals')).not.toBeInTheDocument();
   });
 
   it('filters and searches what is already loaded', async () => {
@@ -603,8 +605,8 @@ describe('the venue pools console', () => {
     });
 
     await openPools(user);
-    const proposals = (await screen.findByText('Proposals')).closest<HTMLElement>('[data-slot="card"]')!;
-    const named = (scope: HTMLElement, name: string) => within(scope).queryAllByText(name).length;
+    const proposals = await screen.findByRole('region', { name: 'Proposals' });
+    const named = (scope: HTMLElement, name: string) => within(scope).queryAllByRole('article', { name: `Pool proposal ${name}` }).length;
 
     expect(named(proposals, 'USDC / EURC')).toBeGreaterThan(0);
     expect(named(proposals, 'TBILL / USDC')).toBe(0);
@@ -614,7 +616,7 @@ describe('the venue pools console', () => {
     expect(named(proposals, 'USDC / EURC')).toBe(0);
 
     await user.type(screen.getByLabelText('Search pools'), 'tbill');
-    const pools = screen.getByText('Live pools').closest<HTMLElement>('[data-slot="card"]')!;
+    const pools = screen.getByRole('region', { name: 'Live pools' });
     expect(within(pools).getByRole('heading', { name: 'TBILL / USDC' })).toBeInTheDocument();
     expect(within(pools).queryByRole('heading', { name: 'USDC / EURC' })).not.toBeInTheDocument();
   });
@@ -630,6 +632,7 @@ describe('the venue pools console', () => {
 
     await openPools(user);
     const details = await openProposal(user);
+    await user.click(within(details).getByRole('button', { name: 'Proposal details' }));
 
     const identifier = within(details).getByText('Proposal ID').closest<HTMLElement>('[data-slot="copy-field"]')!;
     expect(within(identifier as HTMLElement).getByText('prop-0001')).toBeInTheDocument();
@@ -637,7 +640,7 @@ describe('the venue pools console', () => {
     expect(within(contract as HTMLElement).getByText('00proposal0001')).toBeInTheDocument();
   });
 
-  it('keeps a decided proposal out of Open, and counts it all the same', async () => {
+  it('keeps decided proposals out of Open and reveals them through their filters', async () => {
     const user = renderPools({
       admin: {
         listOnboardings: () => Promise.resolve([]),
@@ -652,13 +655,13 @@ describe('the venue pools console', () => {
     });
 
     await openPools(user);
-    const proposals = (await screen.findByText('Proposals')).closest<HTMLElement>('[data-slot="card"]')!;
+    const proposals = await screen.findByRole('region', { name: 'Proposals' });
 
     expect(within(proposals).getAllByText(/Awaiting dvv|Failed|Rejected by dvv/)).toHaveLength(1);
     expect(within(proposals).getByText('Awaiting dvv')).toBeInTheDocument();
-    // The count still says one needs attention, whichever filter is on.
-    const stats = screen.getByText('Needs attention').closest<HTMLElement>('[data-slot="stat"]')!;
-    expect(stats.textContent).toContain('1');
+    await user.click(within(proposals).getByRole('button', { name: 'Attention' }));
+    expect(within(proposals).getAllByRole('article')).toHaveLength(1);
+    expect(within(proposals).getByText('Failed')).toBeInTheDocument();
 
     await user.click(within(proposals).getByRole('button', { name: 'All' }));
     expect(within(proposals).getAllByText(/Awaiting dvv|Failed|Rejected by dvv/)).toHaveLength(3);
@@ -698,13 +701,15 @@ describe('the venue pools console', () => {
     });
 
     await openPools(user);
-    const card = (await screen.findByRole('heading', { name: 'USDC / EURC' })).closest('article')!;
+    const card = (await screen.findByRole('heading', { name: 'USDC / EURC' })).closest<HTMLElement>('[data-slot="card"]')!;
 
     expect(within(card).getByText('30 bps')).toBeInTheDocument();
     expect(within(card).getByText('Paused')).toBeInTheDocument();
-    expect(within(card).getByText(formatZonedDateTime(pausedAt))).toHaveAttribute('datetime', pausedAt);
-    await user.click(within(card).getByRole('button', { name: 'Contracts' }));
-    const details = await screen.findByRole('region', { name: 'Contracts' });
+    await user.click(within(card).getByRole('button', { name: 'View pool USDC / EURC' }));
+    const dialog = await screen.findByRole('dialog', { name: 'USDC / EURC' });
+    expect(within(dialog).getByText(formatZonedDateTime(pausedAt))).toHaveAttribute('datetime', pausedAt);
+    await user.click(within(dialog).getByRole('button', { name: 'Pool contracts and configuration' }));
+    const details = await screen.findByRole('region', { name: 'Pool contracts and configuration' });
     expect(within(details).getByText('00pool0001')).toBeInTheDocument();
     expect(within(details).getByText('00config0001')).toBeInTheDocument();
     expect(within(details).getByText('00state0001')).toBeInTheDocument();
@@ -999,7 +1004,7 @@ describe('polling the queue', () => {
 
     await openPools(user);
     // Decided proposals are not in Open, which is the filter this opens on.
-    await screen.findByText('Nothing here');
+    await screen.findByText('No matching proposals');
     const reads = listPoolProposals.mock.calls.length;
 
     queue = [proposal({ status: 'WITHDRAWN' }), proposal({ proposalId: 'prop-0002' })];

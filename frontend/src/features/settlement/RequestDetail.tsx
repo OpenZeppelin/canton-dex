@@ -193,7 +193,7 @@ export function RequestDetail({
   return (
     <Dialog open={row !== undefined} onOpenChange={(open) => (open ? undefined : onClose())}>
       <DialogContent
-        className="max-h-[90vh] overflow-y-auto sm:max-w-2xl"
+        className="dx-flow-dialog settlement-request-dialog sm:max-w-2xl"
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           onCloseAutoFocus();

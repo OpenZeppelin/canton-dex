@@ -101,7 +101,19 @@ export function WalletRegistration({
   }
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-5">
+      <div>
+        <h3 className="text-xl font-semibold tracking-tight">
+          {!identity ? 'Connect your wallet' : !party ? 'Prepare your party' : 'Review and register'}
+        </h3>
+        <p className="text-muted-foreground mt-2 text-sm">
+          {!identity
+            ? 'Connect MetaMask to use your Canton signing key.'
+            : !party
+              ? 'Confirm the party name before preparing registration.'
+              : 'MetaMask will ask you to sign the registration.'}
+        </p>
+      </div>
       {snap.local && !identity ? (
         <Banner variant="warning" size="compact" dismissible={false}>This build requires MetaMask Flask.</Banner>
       ) : null}
@@ -112,10 +124,6 @@ export function WalletRegistration({
           ...(party
             ? [
                 { label: 'Party', value: <Mono>{shortParty(party.partyId)}</Mono> },
-                {
-                  label: 'Hosted by',
-                  value: <Mono>{party.participantId ?? 'Not recorded'}</Mono>,
-                },
                 {
                   label: 'Registration',
                   value: (
@@ -129,14 +137,13 @@ export function WalletRegistration({
 
       {failure ? <Banner variant="error" size="compact" dismissible={false}>{walletMessage(failure)}</Banner> : null}
 
-      <div className="flex items-center gap-3">
+      <div className="flex flex-col gap-3">
         {!identity ? (
-          <Button size="sm" loading={connect.pending} disabled={busy} onClick={() => connect.perform()}>
+          <Button loading={connect.pending} disabled={busy} onClick={() => connect.perform()}>
             Connect MetaMask
           </Button>
         ) : !party ? (
           <Button
-            size="sm"
             loading={prepare.pending}
             disabled={busy}
             onClick={async () => {
@@ -147,7 +154,6 @@ export function WalletRegistration({
           </Button>
         ) : (
           <Button
-            size="sm"
             loading={register.pending}
             disabled={busy}
             onClick={async () => {
@@ -197,6 +203,10 @@ export function WalletRegistration({
             },
             ...(party
               ? [
+                  {
+                    label: 'Hosted by',
+                    value: <Mono>{party.participantId ?? 'Not recorded'}</Mono>,
+                  },
                   {
                     label: 'Hash to sign',
                     value: <Mono>{party.multiHash ?? 'Not produced'}</Mono>,

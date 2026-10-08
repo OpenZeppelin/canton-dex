@@ -296,36 +296,6 @@ export function PoolSettlement({
         now={now}
       />
 
-      <BatchPreview
-        // A new queue or a new retry starts with nothing pinned.
-        key={`${family}:${retryOf ?? ''}`}
-        regionId={previewId}
-        family={info}
-        retryOf={retryOf}
-        preview={preview}
-        rows={familyRows}
-        batchSize={settings.current.data?.batchSize}
-        labels={{ ...labels, lp: pool.settings.lpTokenInstrumentId }}
-        inFlight={inFlight}
-        run={run}
-        busy={hold.pending || settings.saving}
-        holding={holding}
-        holdsLocked={holdProps.holdsLocked}
-        holdError={hold.error}
-        now={now}
-        onDefer={(request) => void changeHold(request, true)}
-        onOpen={open}
-        onExitRetry={() => setRetryOf(null)}
-      />
-
-      <DeferredList
-        family={info}
-        rows={familyRows?.filter((row) => row.deferred) ?? []}
-        {...holdProps}
-        onReturn={(request) => void changeHold(request, false)}
-        onOpen={open}
-      />
-
       <QueueTable
         family={info}
         actions={
@@ -340,6 +310,29 @@ export function PoolSettlement({
             />
           </>
         }
+        preview={
+          <BatchPreview
+            // A new queue or a new retry starts with nothing pinned.
+            key={`${family}:${retryOf ?? ''}`}
+            regionId={previewId}
+            family={info}
+            retryOf={retryOf}
+            preview={preview}
+            rows={familyRows}
+            batchSize={settings.current.data?.batchSize}
+            labels={{ ...labels, lp: pool.settings.lpTokenInstrumentId }}
+            inFlight={inFlight}
+            run={run}
+            busy={hold.pending || settings.saving}
+            holding={holding}
+            holdsLocked={holdProps.holdsLocked}
+            holdError={hold.error}
+            now={now}
+            onDefer={(request) => void changeHold(request, true)}
+            onOpen={open}
+            onExitRetry={() => setRetryOf(null)}
+          />
+        }
         queue={queue}
         rows={familyRows?.filter((row) => !row.deferred)}
         monitoring={monitoring.data}
@@ -351,6 +344,14 @@ export function PoolSettlement({
         onOpen={open}
         {...holdProps}
         onDefer={(request) => void changeHold(request, true)}
+      />
+
+      <DeferredList
+        family={info}
+        rows={familyRows?.filter((row) => row.deferred) ?? []}
+        {...holdProps}
+        onReturn={(request) => void changeHold(request, false)}
+        onOpen={open}
       />
 
       <BatchHistory

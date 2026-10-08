@@ -315,7 +315,7 @@ Example:
     **Withdraw proposal** actions for each pool. The nominated operator opens a notification to
     review its invitation, accept or decline, and track the result. Pending invitations and
     accepted changes awaiting activation or request release remain in Notifications across
-    login and history clearing. Operators have no DVV governance panels; **Approve access**
+    login and history clearing. Operators have no DVV governance panels; **Pool access**
     is a separate operator section. The DVV's table shows each pool's proposal, latest
     result, actor, confirmation time, delegation, pause and pending request release.
     A new proposal preserves the previous result. Filters use the current succession

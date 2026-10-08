@@ -127,7 +127,7 @@ Recreate the backend after adding service identities.
 
 1. Sign in as **dvv**, open **Active pools**, and click **Propose successor** on the target pool. Choose the successor and propose the change.
 2. Sign in with the successor's account, open its succession invitation from **Notifications**, and accept that pool's proposal.
-3. Follow activation in the invitation view and wait for pending requests to be released. Open **Approve access** after completing
+3. Follow activation in the invitation view and wait for pending requests to be released. Open **Pool access** after completing
    the successor's offchain review, then use the ordinary pool controls to **Resume**.
 
 The backend pauses the selected pool before proposing. Acceptance changes that

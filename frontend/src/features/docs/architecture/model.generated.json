@@ -83,14 +83,13 @@
       "id": "frontend.trader",
       "layer": "frontend",
       "title": "Trader workspace",
-      "purpose": "Shows swaps for the trader's eligible pools.",
+      "purpose": "Shows pools, swap requests, positions and activity.",
       "chips": [
-        "Onboarding",
         "Swap",
-        "Liquidity",
-        "Holdings"
+        "Pools",
+        "Portfolio"
       ],
-      "note": "The trader workspace combines this swap desk with access onboarding, liquidity deposits and withdrawals, and token holdings."
+      "note": "Portfolio groups liquidity positions, requests and holdings; Pools handles discovery and access. Account actions remain in the sidebar."
     },
     "frontend.operator": {
       "id": "frontend.operator",
@@ -102,7 +101,7 @@
         "Pools",
         "Settlement"
       ],
-      "note": "Approve access is separate from succession. DVV manages per-pool succession from Active pools; nominated operators open a dedicated accept, decline and status view from their notification."
+      "note": "Pool access is separate from succession. DVV manages per-pool succession from Active pools; nominated operators open a dedicated accept, decline and status view from their notification."
     },
     "frontend.wallet": {
       "id": "frontend.wallet",
@@ -425,7 +424,7 @@
         "PoolAccess_RequestLiquidityWithdrawal",
         "PoolAccess_RecoverAllocations"
       ],
-      "note": "Onboarding grants access only to the pools approved in that review. Each current pool operator approves access to its own pools from Approve access. Requests and recovery read the pool through its current PoolConfig, so only access from the operator it names works. Swap requests derive their route from that pool; callers cannot supply another route. The DEX recovery wrapper requires current access/KYC; direct token withdrawal follows the issuer rules."
+      "note": "Onboarding grants access only to the pools approved in that review. Each current pool operator approves access to its own pools from Pool access. Requests and recovery read the pool through its current PoolConfig, so only access from the operator it names works. Swap requests derive their route from that pool; callers cannot supply another route. The DEX recovery wrapper requires current access/KYC; direct token withdrawal follows the issuer rules."
     },
     "contracts.factory": {
       "id": "contracts.factory",

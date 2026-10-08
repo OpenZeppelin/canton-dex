@@ -1,5 +1,5 @@
 /**
- * jsdom ships no `matchMedia`, so the responsive sidebar would throw. This is
+ * jsdom ships no `matchMedia`, so responsive overlays would throw. This is
  * a small, controllable stand-in: tests set a width and the listeners fire,
  * the same way a real resize behaves.
  */
@@ -62,5 +62,5 @@ export function resetViewport(): void {
   darkSystem = false;
 }
 
-/** Narrow enough that the sidebar becomes a drawer. */
+/** Narrow enough for compact overlays. */
 export const PHONE_WIDTH = 480;

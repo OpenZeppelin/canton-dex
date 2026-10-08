@@ -7,7 +7,6 @@ import { useDocsRoute } from './app/useDocsRoute';
 import { sectionOf, sectionViews, useWorkspaceLocation, type Section, type View } from './app/workspaceLocation';
 import type { AsyncResult } from './app/useAsync';
 import { useTheme } from './app/useTheme';
-import { useIsCompact } from './app/useMediaQuery';
 import { NotificationEvents } from './app/NotificationEvents';
 import type { NotificationDestination } from './app/notifications';
 import type { NextStepTarget } from './features/dashboard/nextStep';
@@ -23,6 +22,7 @@ import { OperatorOnboardingList } from './features/onboarding/OperatorOnboarding
 import { TraderOnboarding } from './features/onboarding/TraderOnboarding';
 import { OperatorPools } from './features/pools/OperatorPools';
 import { VenuePools } from './features/pools/VenuePools';
+import { TraderPools } from './features/pools/TraderPools';
 import { NewPoolProposals } from './features/pools/NewPoolProposals';
 import { ProposalDetail } from './features/pools/ProposalDetail';
 import { OperatorSettlement } from './features/settlement/OperatorSettlement';
@@ -39,41 +39,41 @@ import { AsyncSection, EmptyState, Loading } from './ui/States';
 import { NotificationBell, NotificationToast } from './ui/NotificationBell';
 
 /** Loaded on first visit, so the docs stay out of the trading bundle. */
-const DocsPage = lazy(() =>
-  import('./features/docs/DocsPage').then((module) => ({ default: module.DocsPage })),
-);
+const DocsPage = lazy(() => import('./features/docs/DocsPage').then((module) => ({ default: module.DocsPage })));
 
 type NavItem = { id: Section; label: string; group?: string };
 
 /**
- * Sections per role. Settlement, liquidity and governance are the venue's
- * alone: the demo runs no queue, holds no LP, settles nothing and has one
- * operator, so it has no such screens to offer. Successor invitations open
- * from notifications and never add governance panels to an operator's menu.
+ * Successor invitations open from notifications; governance belongs to DVV.
+ * The demo has no liquidity or settlement backend.
  */
 function navFor(role: Role, simulated: boolean, operating: boolean): readonly NavItem[] {
-  if (role === 'DVV') return [
-    { id: 'new-pool-proposals', label: 'New pool proposals', group: 'Governance' },
-    { id: 'active-pools', label: 'Active pools', group: 'Governance' },
-  ];
+  if (role === 'DVV')
+    return [
+      { id: 'new-pool-proposals', label: 'New pool proposals' },
+      { id: 'active-pools', label: 'Active pools' },
+    ];
   if (role === 'OPERATOR') {
     if (!operating) return [];
     const sections: NavItem[] = [
       { id: 'operator-onboardings', label: 'Onboarding requests' },
       { id: 'operator-pools', label: 'Pools' },
+      { id: 'operator-access', label: 'Pool access' },
     ];
-    if (!simulated) sections.push(
-      { id: 'operator-access', label: 'Approve access' },
-      { id: 'operator-settlement', label: 'Settlement' },
-    );
+    if (!simulated) sections.push({ id: 'operator-settlement', label: 'Settlement' });
     return sections;
   }
   return [
-    { id: 'trader-dashboard', label: 'Dashboard' },
     { id: 'trader-swap', label: 'Swap' },
-    ...(simulated ? [] : [{ id: 'trader-liquidity' as const, label: 'Liquidity' }]),
-    { id: 'trader-onboarding', label: 'Onboarding' },
-    ...(simulated ? [] : [{ id: FAUCET_SECTION, label: 'Faucet' } as const]),
+    { id: 'trader-pools', label: 'Pools' },
+    ...(simulated
+      ? [{ id: 'trader-dashboard' as const, label: 'Portfolio' }]
+      : [
+          { id: 'trader-liquidity' as const, label: 'Portfolio' },
+          { id: 'trader-dashboard' as const, label: 'Account overview', group: 'Account' },
+        ]),
+    { id: 'trader-onboarding', label: 'Onboarding', group: 'Account' },
+    ...(simulated ? [] : [{ id: FAUCET_SECTION, label: 'Faucet', group: 'Account' } as const]),
   ];
 }
 
@@ -82,7 +82,6 @@ export function App() {
   const demo = useDemoApi();
   const controls = useDemoControls();
   const { dark, toggle } = useTheme();
-  const compact = useIsCompact();
   const notificationTrigger = useRef<HTMLButtonElement>(null);
   const { requested, navigate: setView } = useWorkspaceLocation(session);
   const { docs, open: openDocs, leave: leaveDocs } = useDocsRoute();
@@ -102,10 +101,10 @@ export function App() {
   // Resolved while rendering, not in an effect, so a role change never commits
   // one frame of the previous role's screen against the new account's client.
   const items = navFor(role ?? 'TRADER', demo !== null, operating);
-  const invited = demo === null && role === 'OPERATOR' && hasSuccessionInvitation(venue, session.current?.partyId ?? undefined);
-  const reachable = requested.name === 'succession-invitation'
-    ? invited
-    : items.some((item) => item.id === sectionOf(requested));
+  const invited =
+    demo === null && role === 'OPERATOR' && hasSuccessionInvitation(venue, session.current?.partyId ?? undefined);
+  const reachable =
+    requested.name === 'succession-invitation' ? invited : items.some((item) => item.id === sectionOf(requested));
   const view: View = reachable ? requested : items[0] ? sectionViews[items[0].id] : { name: 'operator-home' };
   const selectSection = (id: Section) => {
     leaveDocs();
@@ -122,27 +121,29 @@ export function App() {
     if (!items.some((item) => item.id === destination)) return;
     selectSection(destination);
   };
-  const canNavigateNotification = (destination: NotificationDestination) => destination === 'succession-invitation'
-    ? invited
-    : items.some((item) => item.id === destination);
-  const notificationBell = session.current && signedIn
-    ? <NotificationBell onNavigate={navigateNotification} canNavigate={canNavigateNotification} triggerRef={notificationTrigger} />
-    : null;
+  const canNavigateNotification = (destination: NotificationDestination) =>
+    destination === 'succession-invitation' ? invited : items.some((item) => item.id === destination);
+  const notificationBell =
+    session.current && signedIn ? (
+      <NotificationBell
+        onNavigate={navigateNotification}
+        canNavigate={canNavigateNotification}
+        triggerRef={notificationTrigger}
+      />
+    ) : null;
 
   return (
-    <div className="flex min-h-screen flex-col wide:h-screen wide:min-h-0">
-      {session.current && signedIn ? <NotificationEvents governance={governance} sections={items.map((item) => item.id)} /> : null}
+    <div className="dx-app flex min-h-screen flex-col wide:h-screen wide:min-h-0">
+      {session.current && signedIn ? (
+        <NotificationEvents governance={governance} sections={items.map((item) => item.id)} />
+      ) : null}
       {/* Only the demo needs a standing warning: everything it shows is made
           up. In real mode the screens say what is simulated where it matters,
           on the documents and on the signer. */}
       {realLogin ? null : (
         <div className="border-primary-border text-foreground flex items-center justify-center gap-2 border-b bg-[linear-gradient(90deg,var(--primary-soft),color-mix(in_oklab,var(--info)_12%,var(--primary-soft)))] px-6 py-2 text-center text-[0.75rem]">
-          <strong className="text-primary text-[0.6875rem] tracking-[0.04em] uppercase">
-            Demo session
-          </strong>
-          <span className="text-muted-foreground">
-            Simulated identities, signatures and ledger results
-          </span>
+          <strong className="text-primary text-[0.6875rem] tracking-[0.04em] uppercase">Demo session</strong>
+          <span className="text-muted-foreground">Simulated identities, signatures and ledger results</span>
         </div>
       )}
 
@@ -158,20 +159,27 @@ export function App() {
         Skip to content
       </a>
 
-      <div className="flex min-h-0 flex-1 flex-col wide:flex-row wide:items-stretch">
-        {/* The docs are public, so they keep a sidebar before anyone signs in. */}
-        {session.current || docs ? (
+      <div className="dx-shell flex min-h-0 min-w-0 flex-1 flex-col wide:flex-row">
+        {signedIn || docs ? (
           <Sidebar
             items={session.current ? items : []}
             activeId={sectionOf(view)}
             onSelect={selectSection}
             docs={{ active: docs, onSelect: openDocs }}
             toolbar={notificationBell}
-            footer={
-              <SidebarFooter
+            account={(close) => (
+              <AccountMenu
                 session={session}
                 signedIn={signedIn}
-                onSignIn={realLogin && !signedIn ? leaveDocs : undefined}
+                onSignIn={
+                  realLogin && !signedIn
+                    ? () => {
+                        close();
+                        if (docs) leaveDocs();
+                        else session.login?.();
+                      }
+                    : undefined
+                }
                 onResetDemo={
                   controls && signedIn
                     ? async () => {
@@ -181,28 +189,20 @@ export function App() {
                       }
                     : undefined
                 }
-                dark={dark}
-                onToggleTheme={toggle}
               />
-            }
+            )}
+            dark={dark}
+            onToggleTheme={toggle}
           />
         ) : null}
-
-        <div className="flex min-w-0 flex-1 flex-col wide:overflow-y-auto">
-          {!compact && notificationBell ? (
-            <header className="bg-background/95 sticky top-0 z-30 border-b backdrop-blur-sm">
-              <div className="mx-auto flex h-14 w-full max-w-6xl items-center justify-end px-4 sm:px-7">
-                {notificationBell}
-              </div>
-            </header>
-          ) : null}
+        <div className="dx-workspace flex min-h-0 min-w-0 flex-1 flex-col wide:overflow-y-auto">
           <main
             className={
               docs
-                ? 'flex min-h-[40rem] flex-1 flex-col wide:min-h-0'
+                ? 'dx-docs-main flex min-h-[40rem] flex-1 flex-col wide:min-h-0'
                 : session.auth?.status === 'anonymous'
-                  ? 'grid min-h-[100svh] place-items-center px-5 py-12'
-                  : 'mx-auto w-full max-w-6xl flex-1 px-4 pt-6 pb-12 sm:px-7 sm:pt-9 sm:pb-16'
+                  ? 'dx-welcome-main grid flex-1 place-items-center px-5 py-12'
+                  : 'dx-main mx-auto w-full max-w-6xl flex-1 px-5 pt-8 pb-12 sm:px-8 sm:pt-12 sm:pb-16'
             }
             id="main"
             tabIndex={-1}
@@ -226,26 +226,27 @@ export function App() {
           </main>
         </div>
       </div>
-      {session.current && signedIn ? <NotificationToast onNavigate={navigateNotification} canNavigate={canNavigateNotification} triggerRef={notificationTrigger} /> : null}
+      {session.current && signedIn ? (
+        <NotificationToast
+          onNavigate={navigateNotification}
+          canNavigate={canNavigateNotification}
+          triggerRef={notificationTrigger}
+        />
+      ) : null}
     </div>
   );
 }
 
-function SidebarFooter({
+function AccountMenu({
   session,
   signedIn,
   onSignIn,
   onResetDemo,
-  dark,
-  onToggleTheme,
 }: {
   session: Session;
   signedIn: boolean;
-  /** Back to the sign-in screen, for a visitor reading the docs signed out. */
   onSignIn: (() => void) | undefined;
   onResetDemo: (() => void) | undefined;
-  dark: boolean;
-  onToggleTheme: () => void;
 }) {
   // A real session shows who is signed in. Only the demo can act as someone else.
   const choosable = session.switchTo && session.identities && session.identities.length > 0;
@@ -292,16 +293,6 @@ function SidebarFooter({
             Reset demo data
           </Button>
         ) : null}
-        <Button
-          type="button"
-          variant="outline"
-          size="icon"
-          className="text-muted-foreground hover:text-foreground size-8 flex-none"
-          onClick={onToggleTheme}
-          aria-label={dark ? 'Switch to light theme' : 'Switch to dark theme'}
-        >
-          {dark ? '☀' : '☾'}
-        </Button>
       </div>
     </>
   );
@@ -337,10 +328,7 @@ function AppBody({
 
   if (auth?.status === 'anonymous') {
     return (
-      <section
-        className="w-[min(100%,27rem)] animate-fade-in text-center"
-        aria-labelledby="welcome-title"
-      >
+      <section className="w-[min(100%,27rem)] animate-fade-in text-center" aria-labelledby="welcome-title">
         <header className="mb-8 grid justify-items-center gap-3">
           <div className="border-primary-border mb-3 grid size-28 place-items-center rounded-[2rem] border bg-[linear-gradient(145deg,var(--card),var(--primary-soft))] shadow-[0_12px_44px_color-mix(in_oklab,var(--primary)_14%,transparent)] [&_img]:size-20">
             <Mark />
@@ -363,9 +351,7 @@ function AppBody({
             </Button>
           </div>
         </div>
-        <p className="text-muted-foreground mt-7 text-[0.75rem] tracking-[0.025em]">
-          Built on Canton Network
-        </p>
+        <p className="text-muted-foreground mt-7 text-[0.75rem] tracking-[0.025em]">Built on Canton Network</p>
         <TextLink className="text-muted-foreground mt-3 text-[0.75rem]" onClick={onOpenDocs}>
           Developer docs
         </TextLink>
@@ -415,6 +401,14 @@ function ViewContent({
       return <NewPoolProposals />;
     case 'trader-dashboard':
       return <TraderDashboard onGo={goTrader} />;
+    case 'trader-pools':
+      return (
+        <TraderPools
+          onSwap={(poolId) => navigate({ name: 'trader-swap', poolId })}
+          onLiquidity={demo ? undefined : (poolId) => navigate({ name: 'trader-liquidity', poolId, manage: true })}
+          onGoToOnboarding={() => navigate({ name: 'trader-onboarding' })}
+        />
+      );
     case 'trader-onboarding':
       return <TraderOnboarding />;
     case FAUCET_SECTION:
@@ -431,6 +425,7 @@ function ViewContent({
         />
       ) : (
         <SwapDesk
+          onGoToPools={() => navigate({ name: 'trader-pools' })}
           initialPoolId={view.poolId}
           restoreRequests={view.requests}
           onPoolId={(poolId) => navigate({ ...view, poolId })}
@@ -439,18 +434,22 @@ function ViewContent({
         />
       );
     case 'trader-liquidity':
-      return <LiquidityDesk
-        initialPoolId={view.poolId}
-        restoreRequests={view.requests}
-        onPoolId={(poolId) => navigate({ ...view, poolId })}
-        onRequestsChange={(requests) => navigate({ ...view, requests })}
-        onGoToOnboarding={() => navigate({ name: 'trader-onboarding' })}
-      />;
+      return (
+        <LiquidityDesk
+          onExplorePools={() => navigate({ name: 'trader-pools' })}
+          initialManage={view.manage}
+          initialActivity={view.activity}
+          onActivityChange={(activity) => navigate({ ...view, activity, requests: true })}
+          initialPoolId={view.poolId}
+          restoreRequests={view.requests}
+          onPoolId={(poolId) => navigate({ ...view, poolId })}
+          onRequestsChange={(requests) => navigate({ ...view, requests })}
+          onGoToOnboarding={() => navigate({ name: 'trader-onboarding' })}
+        />
+      );
     case 'operator-onboardings':
       return (
-        <OperatorOnboardingList
-          onOpen={(onboardingId) => navigate({ name: 'operator-onboarding', onboardingId })}
-        />
+        <OperatorOnboardingList onOpen={(onboardingId) => navigate({ name: 'operator-onboarding', onboardingId })} />
       );
     case 'operator-onboarding':
       return (
@@ -462,9 +461,7 @@ function ViewContent({
     case 'operator-pools':
       // The demo runs its own three-approval world; the venue's pools are real.
       return demo ? (
-        <OperatorPools
-          onOpenProposal={(proposalId) => navigate({ name: 'operator-proposal', proposalId })}
-        />
+        <OperatorPools onOpenProposal={(proposalId) => navigate({ name: 'operator-proposal', proposalId })} />
       ) : (
         <VenuePools />
       );
@@ -475,18 +472,20 @@ function ViewContent({
     case 'succession-invitation':
       return <SuccessionInvitation status={governance} />;
     case 'operator-home':
-      return <Card padded>
-        <AsyncSection result={governance} label="Loading operator access" rows={2}>
-          {() => <EmptyState title="No active pool assignment" description="Succession invitations appear in Notifications." />}
-        </AsyncSection>
-      </Card>;
-    case 'operator-proposal':
       return (
-        <ProposalDetail
-          proposalId={view.proposalId}
-          onBack={() => navigate({ name: 'operator-pools' })}
-        />
+        <Card padded>
+          <AsyncSection result={governance} label="Loading operator access" rows={2}>
+            {() => (
+              <EmptyState
+                title="No active pool assignment"
+                description="Succession invitations appear in Notifications."
+              />
+            )}
+          </AsyncSection>
+        </Card>
       );
+    case 'operator-proposal':
+      return <ProposalDetail proposalId={view.proposalId} onBack={() => navigate({ name: 'operator-pools' })} />;
     case 'active-pools':
       return <ActivePools status={governance} />;
   }

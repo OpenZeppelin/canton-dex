@@ -22,7 +22,7 @@ export function PageHeader({
   back?: { label: string; onClick: () => void };
 }) {
   return (
-    <header className="mb-1">
+    <header className="dx-page-header mb-1">
       {back ? (
         <Button
           type="button"
@@ -42,9 +42,7 @@ export function PageHeader({
             </span>
           ) : null}
           <h1 className="tracking-[-0.02em]">{title}</h1>
-          {description ? (
-            <p className="text-muted-foreground mt-1 max-w-[46rem] text-sm">{description}</p>
-          ) : null}
+          {description ? <p className="text-muted-foreground mt-1 max-w-[46rem] text-sm">{description}</p> : null}
         </div>
         {actions ? <div className="flex flex-wrap items-center gap-2.5">{actions}</div> : null}
       </div>

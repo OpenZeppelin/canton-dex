@@ -53,9 +53,9 @@ export function Atlas({ heading }: { heading?: ReactNode }) {
     <DiagramContext.Provider value={context}>
       <TooltipProvider delayDuration={150} skipDelayDuration={400} disableHoverableContent>
         <div className="atlas" data-view={view}>
-          <header className="atlas-header">
+          <header className="atlas-header docs-diagram-header">
             {heading}
-            <nav className="atlas-nav" aria-label="Layers">
+            <nav className="atlas-nav docs-diagram-nav" aria-label="Layers">
               {views.map(([id, label]) => (
                 <Button key={id} size="sm" variant={view === id ? 'default' : 'ghost'}
                   aria-current={view === id ? 'page' : undefined} onClick={() => open(id)}>{label}</Button>

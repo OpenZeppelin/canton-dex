@@ -29,8 +29,8 @@ function atlasEntry() {
   return screen.getByRole('link', { name: /Architecture Atlas/ });
 }
 
-function openDocsFromSidebar(user: ReturnType<typeof userEvent.setup>) {
-  return user.click(within(developerNav()).getByRole('button', { name: 'Docs' }));
+async function openDocsFromNavigation(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(within(developerNav()).getByRole('button', { name: 'Docs' }));
 }
 
 function developerNav() {
@@ -69,11 +69,11 @@ beforeEach(() => window.history.replaceState(null, '', '/'));
 afterEach(() => window.history.replaceState(null, '', '/'));
 
 describe('the developer docs', () => {
-  it('open their index from the sidebar and close when the reader picks a section', async () => {
+  it('open their index from navigation and close when the reader picks a section', async () => {
     const { user } = renderApp();
     await screen.findByRole('navigation', { name: 'Sections' });
 
-    await openDocsFromSidebar(user);
+    await openDocsFromNavigation(user);
 
     expect(await docsIndex()).toBeInTheDocument();
     expect(window.location.hash).toBe(DOCS_HOME);
@@ -88,15 +88,15 @@ describe('the developer docs', () => {
 
     await goTo(user, 'Swap');
 
-    expect(await screen.findByRole('heading', { name: 'Request a swap' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Swap', level: 1 })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Docs', level: 1 })).not.toBeInTheDocument();
     expect(window.location.hash).toBe('');
   });
 
-  it('open the Atlas from the index, and return by the breadcrumb or the sidebar', async () => {
+  it('open the Atlas from the index, and return by the breadcrumb or navigation', async () => {
     const { user } = renderApp();
     await screen.findByRole('navigation', { name: 'Sections' });
-    await openDocsFromSidebar(user);
+    await openDocsFromNavigation(user);
     await docsIndex();
 
     await user.click(atlasEntry());
@@ -113,7 +113,7 @@ describe('the developer docs', () => {
     expect(await atlasHeading()).toBeInTheDocument();
     expect(currentLayer()).toBe('Backend');
 
-    await openDocsFromSidebar(user);
+    await openDocsFromNavigation(user);
     expect(await docsIndex()).toBeInTheDocument();
     expect(window.location.hash).toBe(DOCS_HOME);
   });
@@ -212,7 +212,7 @@ describe('the developer docs', () => {
     const { user } = renderApp();
     await screen.findByRole('navigation', { name: 'Sections' });
 
-    await openDocsFromSidebar(user);
+    await openDocsFromNavigation(user);
     await docsIndex();
     await user.click(atlasEntry());
     await atlasHeading();
@@ -280,7 +280,7 @@ describe('the Daml flows', () => {
   it('open from the docs index on the first flow, rendered from its source', async () => {
     const { user } = renderApp();
     await screen.findByRole('navigation', { name: 'Sections' });
-    await openDocsFromSidebar(user);
+    await openDocsFromNavigation(user);
     await docsIndex();
 
     await user.click(screen.getByRole('link', { name: /Daml flows/ }));
@@ -373,11 +373,13 @@ describe('the developer docs, signed out', () => {
     await user.click(atlasEntry());
     expect(await atlasHeading()).toBeInTheDocument();
     expect(screen.queryByRole('navigation', { name: 'Sections' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Account' })).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Demo identity')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Sign out' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Switch to (dark|light) theme/ })).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    await user.click(screen.getByRole('button', { name: 'Account and settings' }));
+    await user.click(await screen.findByRole('button', { name: 'Sign in' }));
 
     expect(await screen.findByText('Sign in to continue')).toBeInTheDocument();
     expect(window.location.hash).toBe('');

@@ -32,7 +32,14 @@ async function readyDemo() {
   const history = await alice.client.onboarding.mine();
   render(<DemoRuntime backend={backend}><App /></DemoRuntime>);
   const user = userEvent.setup();
-  const actAs = (name: string) => pick(user, 'Demo identity', new RegExp(`^${name}`));
+  const actAs = async (name: string) => {
+    await screen.findByRole('navigation', { name: 'Sections' });
+    if (!screen.queryByLabelText('Demo identity')) {
+      await user.click(await screen.findByRole('button', { name: 'Account and settings' }));
+    }
+    await screen.findByLabelText('Demo identity');
+    await pick(user, 'Demo identity', new RegExp(`^${name}`));
+  };
   return { user, actAs, alice, history };
 }
 
@@ -49,11 +56,13 @@ describe('pool access requests', () => {
     expect(screen.queryByRole('button', { name: 'Trade CC / USDC' })).not.toBeInTheDocument();
 
     await actAs('Venue Operations');
+    await goTo(user, 'Pool access');
     await screen.findByRole('table', { name: 'Pool access requests' });
     await user.click(within(accessRow()).getByRole('button', { name: 'Approve' }));
     expect(await within(accessRow()).findByText('Approved')).toBeInTheDocument();
 
     await actAs('Alice Carter');
+    await goTo(user, 'Portfolio');
     await user.click(await screen.findByRole('button', { name: 'Trade CC / USDC' }));
     expect(await screen.findByLabelText('Pool')).toHaveTextContent('CC / USDC');
     expect(await alice.client.onboarding.mine()).toEqual(history);
@@ -64,10 +73,12 @@ describe('pool access requests', () => {
     await user.click(await screen.findByRole('button', { name: 'Request access to CC / USDC' }));
     await screen.findByText('Waiting for operator approval.');
     await actAs('Venue Operations');
+    await goTo(user, 'Pool access');
     await screen.findByRole('table', { name: 'Pool access requests' });
     await user.click(within(accessRow()).getByRole('button', { name: 'Reject' }));
     await within(accessRow()).findByText('Rejected');
     await actAs('Alice Carter');
+    await goTo(user, 'Portfolio');
     expect(await screen.findByText('Request rejected')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Request access to CC / USDC' }));
     expect(await screen.findByText('Waiting for operator approval.')).toBeInTheDocument();
@@ -129,6 +140,9 @@ describe('current access in trader desks', () => {
     const historical = await client.onboarding.mine();
     granted = true;
     act(() => document.dispatchEvent(new Event('visibilitychange')));
+    if (Screen === LiquidityDesk) {
+      await userEvent.click(await screen.findByRole('button', { name: 'Add liquidity' }));
+    }
     expect(await screen.findByLabelText(amount)).toBeInTheDocument();
     expect(screen.getByLabelText('Pool')).toHaveTextContent('BTC / USDC');
     expect(await client.onboarding.mine()).toEqual(historical);
@@ -218,37 +232,52 @@ describe.each([
     ? within(screen.getByRole('heading', {name:'Remove liquidity · BTC / USDC'}).closest<HTMLElement>('[data-slot="card"]')!)
     : screen;
 
+  async function openTicket(user: ReturnType<typeof userEvent.setup>) {
+    if (name === 'deposit') {
+      await user.click(await screen.findByRole('button', { name: 'Add liquidity' }));
+    } else if (name === 'withdrawal') {
+      await user.click(await screen.findByRole('button', { name: 'Manage position · BTC / USDC' }));
+      await user.click(screen.getByRole('tab', { name: 'Remove liquidity' }));
+    }
+  }
+
+  const quoteLabel = name === 'swap' ? 'Get a quote' : name === 'deposit' ? 'Review deposit' : 'Review withdrawal';
+
   it('keeps the draft through failure and recovery while preventing new quotes', async () => {
     const {access} = fixture();
     const user = userEvent.setup();
-    if(name === 'withdrawal') await user.click(await screen.findByRole('button', {name:'Withdraw'}));
+    await openTicket(user);
     await user.type(await screen.findByLabelText(amount), '0.03');
     access.mockRejectedValue(new Error('Access service unavailable'));
     act(() => document.dispatchEvent(new Event('visibilitychange')));
     await screen.findByText('Access service unavailable');
     expect(screen.getByLabelText(amount)).toHaveValue('0.03');
-    expect(controls().getByRole('button', {name:'Get a quote'})).toBeDisabled();
+    expect(controls().getByRole('button', {name:quoteLabel})).toBeDisabled();
     access.mockResolvedValue([{poolId: POOL_ID, hasAccess: true, request: null}]);
     await user.click(screen.getByRole('button', {name:'Try again'}));
-    await waitFor(() => expect(controls().getByRole('button', {name:'Get a quote'})).toBeEnabled());
+    await waitFor(() => expect(controls().getByRole('button', {name:quoteLabel})).toBeEnabled());
     expect(screen.getByLabelText(amount)).toHaveValue('0.03');
   });
 
   it.each(['prepare', 'sign'] as const)('stops a pending %s continuation when access cannot be checked', async (phase) => {
     const state = fixture(phase);
     const user = userEvent.setup();
-    if(name === 'withdrawal') await user.click(await screen.findByRole('button', {name:'Withdraw'}));
+    await openTicket(user);
     await user.type(await screen.findByLabelText(amount), '0.05');
     if(name === 'deposit') await user.type(screen.getByLabelText('Maximum USDC'), '3000');
-    await user.click(controls().getByRole('button', {name:'Get a quote'}));
+    await user.click(controls().getByRole('button', {name:quoteLabel}));
     await user.click(await screen.findByRole('button', {name:submit}));
     await waitFor(() => expect(phase === 'prepare' ? state.prepare : state.signTransaction).toHaveBeenCalledOnce());
     state.access.mockRejectedValue(new Error('Access service unavailable'));
     act(() => document.dispatchEvent(new Event('visibilitychange')));
     await screen.findByText('Access service unavailable');
     await act(async () => state.finish());
+    if (name !== 'swap') {
+      expect(screen.getByRole('button', { name: submit })).toBeDisabled();
+      await user.click(screen.getByRole('button', { name: name === 'deposit' ? 'Edit amounts' : 'Edit amount' }));
+    }
     expect(screen.getByLabelText(amount)).toHaveValue('0.05');
-    expect(screen.getByRole('button', {name:submit})).toBeDisabled();
+    expect(screen.getByRole('button', { name: name === 'swap' ? submit : quoteLabel })).toBeDisabled();
     if(phase === 'prepare') expect(state.signTransaction).not.toHaveBeenCalled();
     expect(state.submitSwap).not.toHaveBeenCalled();
     expect(state.submitDeposit).not.toHaveBeenCalled();

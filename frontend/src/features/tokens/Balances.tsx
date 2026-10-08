@@ -1,4 +1,4 @@
-import { CardContent, DataTable, type DataTableColumn } from '@openzeppelin/ui-components';
+import { CardContent } from '@openzeppelin/ui-components';
 import { useId } from 'react';
 import type { AsyncResult } from '../../app/useAsync';
 import type { TokenBalance, TokenBalances } from '../../lib/api/types';
@@ -6,27 +6,8 @@ import { formatExact, isZeroAmount } from '../../lib/decimal';
 import { Card, CardHeader } from '../../ui/Card';
 import { Disclosure } from '../../ui/Disclosure';
 import { AsyncSection, EmptyState } from '../../ui/States';
-import { NUMERIC } from '../../ui/table';
-
-/**
- * A balance at its instrument's own precision: a whole satoshi shown to six
- * places would read as nothing.
- */
-const BALANCE_COLUMNS: DataTableColumn<TokenBalance>[] = [
-  { id: 'token', header: 'Token', cell: (balance) => balance.symbol },
-  {
-    ...NUMERIC,
-    id: 'available',
-    header: 'Available',
-    cell: (balance) => formatExact(balance.available, balance.decimals),
-  },
-  {
-    ...NUMERIC,
-    id: 'locked',
-    header: 'Locked',
-    cell: (balance) => formatExact(balance.locked, balance.decimals),
-  },
-];
+import { TokenLogo } from '../../ui/TokenLogo';
+import './account-tokens.css';
 
 function keyOf(balance: TokenBalance): string {
   return `${balance.instrument.admin}/${balance.instrument.id}`;
@@ -44,19 +25,32 @@ function BalanceList({ balances, titleId }: { balances: readonly TokenBalance[];
       {held.length === 0 ? (
         <EmptyState title="No balances yet" />
       ) : (
-        <DataTable
-          aria-labelledby={titleId}
-          columns={BALANCE_COLUMNS}
-          rows={held}
-          getRowKey={keyOf}
-          className="border-0"
-        />
+        <CardContent className="account-balances-content">
+          <ul className="account-balances" aria-labelledby={titleId}>
+            {held.map((balance) => (
+              <li className="account-balance" key={keyOf(balance)}>
+                <div className="account-balance-token">
+                  <TokenLogo symbol={balance.symbol} seed={keyOf(balance)} />
+                  <strong>{balance.symbol}</strong>
+                </div>
+                <dl className="account-balance-amounts">
+                  <div>
+                    <dt>Available</dt>
+                    <dd>{formatExact(balance.available, balance.decimals)}</dd>
+                  </div>
+                  <div>
+                    <dt>Locked</dt>
+                    <dd>{formatExact(balance.locked, balance.decimals)}</dd>
+                  </div>
+                </dl>
+              </li>
+            ))}
+          </ul>
+        </CardContent>
       )}
       {empty.length > 0 ? (
         <CardContent className="px-5 pt-2 pb-4">
-          <Disclosure
-            summary={`${empty.length} instrument${empty.length === 1 ? '' : 's'} with no balance`}
-          >
+          <Disclosure summary={`${empty.length} instrument${empty.length === 1 ? '' : 's'} with no balance`}>
             <ul className="flex flex-col gap-1">
               {empty.map((balance) => (
                 <li key={keyOf(balance)}>{balance.symbol}</li>

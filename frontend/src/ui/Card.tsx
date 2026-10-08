@@ -4,27 +4,12 @@ import {
   CardHeader as OzCardHeader,
 } from '@openzeppelin/ui-components';
 import { cn } from '@openzeppelin/ui-utils';
-import type { ComponentProps, ReactNode } from 'react';
+import type { ComponentProps, ReactNode, Ref } from 'react';
 
-/**
- * A card, at this venue's own elevation.
- *
- * OpenZeppelin draws a flat card with the widest radius. A trading screen
- * stacks panels inside cards, so this one sits a step above the page and takes
- * the narrower radius, which leaves the inner panels room to differ. The
- * classes are merged, so the two radii never both apply.
- */
-export function Card({
-  children,
-  padded = false,
-  className,
-  ...rest
-}: ComponentProps<'div'> & { padded?: boolean }) {
+/** Shared surface and elevation for venue panels. */
+export function Card({ children, padded = false, className, ...rest }: ComponentProps<'div'> & { padded?: boolean }) {
   return (
-    <OzCard
-      className={cn('rounded-lg shadow-card', padded && 'p-5', className)}
-      {...rest}
-    >
+    <OzCard className={cn('dx-card rounded-3xl shadow-card', padded && 'p-5 sm:p-6', className)} {...rest}>
       {children}
     </OzCard>
   );
@@ -41,6 +26,8 @@ export function CardHeader({
   description,
   actions,
   titleId,
+  titleRef,
+  titleTabIndex,
 }: {
   title: ReactNode;
   description?: ReactNode;
@@ -52,19 +39,21 @@ export function CardHeader({
    * card were ever mounted twice on one screen.
    */
   titleId?: string;
+  titleRef?: Ref<HTMLHeadingElement>;
+  titleTabIndex?: number;
 }) {
   return (
-    <OzCardHeader className="flex-row flex-wrap items-center justify-between gap-4 border-b px-5 py-4">
+    <OzCardHeader className="dx-card-header flex-row flex-wrap items-center justify-between gap-4 border-b px-5 py-5 sm:px-6">
       <div>
         <h2
+          ref={titleRef}
+          tabIndex={titleTabIndex}
           {...(titleId ? { id: titleId } : {})}
-          className="text-[0.9375rem] leading-tight font-semibold tracking-[-0.01em]"
+          className="text-[1.0625rem] leading-tight font-semibold tracking-[-0.02em]"
         >
           {title}
         </h2>
-        {description ? (
-          <OzCardDescription className="mt-0.5 text-xs">{description}</OzCardDescription>
-        ) : null}
+        {description ? <OzCardDescription className="mt-0.5 text-xs">{description}</OzCardDescription> : null}
       </div>
       {actions ? <div className="flex items-center gap-3">{actions}</div> : null}
     </OzCardHeader>
@@ -82,26 +71,20 @@ interface DataListItem {
  * `summary` reads down the right edge, for a quote or a receipt, and aligns
  * its figures so a reader can compare them down the column.
  */
-export function DataList({
-  items,
-  variant = 'default',
-}: {
-  items: DataListItem[];
-  variant?: 'default' | 'summary';
-}) {
+export function DataList({ items, variant = 'default' }: { items: DataListItem[]; variant?: 'default' | 'summary' }) {
   const summary = variant === 'summary';
   return (
     <dl
       className={
         summary
           ? 'grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-2 text-xs'
-          : 'grid grid-cols-[minmax(8rem,auto)_minmax(0,1fr)] gap-x-5 gap-y-2.5 text-sm'
+          : 'grid grid-cols-[minmax(0,auto)_minmax(min-content,1fr)] gap-x-5 gap-y-2.5 text-sm'
       }
     >
       {items.map((item) => (
         <div key={item.label} className="contents">
           <dt className="text-muted-foreground text-xs">{item.label}</dt>
-          <dd className={summary ? 'text-right tabular-nums' : 'break-words'}>{item.value}</dd>
+          <dd className={summary ? 'text-right tabular-nums' : '[overflow-wrap:anywhere]'}>{item.value}</dd>
         </div>
       ))}
     </dl>

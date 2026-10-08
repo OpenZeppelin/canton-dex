@@ -88,6 +88,11 @@ async function quoteFor(user: ReturnType<typeof userEvent.setup>, amount: string
   await user.click(screen.getByRole('button', { name: 'Get a quote' }));
 }
 
+async function requestReceipt(): Promise<HTMLElement> {
+  const heading = await screen.findByRole('heading', { name: 'Your swap request' });
+  return heading.closest<HTMLElement>('[data-slot="card"]')!;
+}
+
 describe('requesting a swap', () => {
   it('leaves background observations alone while quoting and refreshes them after submission', async () => {
     const mine = vi.fn<DexClient['onboarding']['mine']>().mockResolvedValue(onboarded());
@@ -185,7 +190,8 @@ describe('requesting a swap', () => {
     await quoteFor(user, '0.05');
     await user.click(await screen.findByRole('button', { name: 'Request swap' }));
 
-    const notice = (await screen.findByText('Request sent for operator settlement')).closest<HTMLElement>('[role="alert"]')!;
+    const notice = await requestReceipt();
+    expect(within(notice).getAllByText('Submitting').length).toBeGreaterThan(0);
     expect(within(notice).queryByText(swap().swapId)).not.toBeInTheDocument();
     await user.click(within(notice).getByRole('button', { name: 'Request ID' }));
     expect(within(notice).getByText(swap().swapId)).toBeVisible();
@@ -197,22 +203,43 @@ describe('requesting a swap', () => {
       timeout: 5_000,
     });
     expect(status).toHaveTextContent('New swaps are on hold.');
-    expect(screen.getByRole('button', { name: 'Get a quote' })).toBeDisabled();
-    expect(screen.getByText('Request sent for operator settlement')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New swap' })).toBeDisabled();
+    expect(screen.getByRole('heading', { name: 'Your swap request' })).toBeInTheDocument();
   });
 
   it('retires a quote as soon as the terms behind it change', async () => {
-    const quote = vi.fn(() => Promise.resolve(QUOTE));
+    const quote = vi.fn<DexClient['swaps']['quote']>()
+      .mockResolvedValueOnce(QUOTE)
+      .mockResolvedValue({
+        ...QUOTE,
+        quoteId: 'quote-edited',
+        amountIn: '0.0555',
+        expectedOut: '3262.55',
+        feeAmount: '0.0001665',
+        minOut: '3246.23725',
+      });
     const user = desk({ swaps: { quote } });
 
     await quoteFor(user, '0.05');
     expect(await screen.findByRole('button', { name: 'Request swap' })).toBeInTheDocument();
 
-    await user.type(screen.getByLabelText('Amount in (BTC)'), '5');
+    const amount = screen.getByLabelText('Amount in (BTC)');
+    await user.type(amount, '55');
 
+    expect(amount).toHaveValue('0.0555');
+    expect(amount).toHaveFocus();
     expect(screen.queryByRole('button', { name: 'Request swap' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Get a quote' })).toBeInTheDocument();
     expect(quote).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: 'Get a quote' }));
+    expect(quote).toHaveBeenLastCalledWith({
+      poolId: POOL_ID,
+      direction: 'BaseToQuote',
+      amountIn: '0.0555',
+      slippageBps: 50,
+    });
+    expect(await screen.findByText('3,262.55 USDC')).toBeInTheDocument();
   });
 
   it('submits nothing when the wallet prompt is dismissed, and lets it be tried again', async () => {
@@ -341,22 +368,30 @@ describe('clearing the settled draft', () => {
   }
 
   it('clears the confirmed amount and validation state while preserving pool, direction and slippage', async () => {
-    const { user, show } = setup();
+    const { user, show } = setup({ swaps: {
+      quote: () => Promise.resolve({ ...QUOTE, direction: 'QuoteToBase', inputInstrument: USDC, outputInstrument: BTC, amountIn: '100' }),
+      submit: () => Promise.resolve(swap({ status: 'SUBMITTING', direction: 'QuoteToBase', inputInstrument: USDC, outputInstrument: BTC, amountIn: '100' })),
+      get: () => Promise.resolve(swap({ status: 'SUBMITTING', direction: 'QuoteToBase', inputInstrument: USDC, outputInstrument: BTC, amountIn: '100' })),
+    } });
     await screen.findByLabelText('Amount in (BTC)');
     await user.click(screen.getByRole('button', { name: 'Swap direction to USDC for BTC' }));
     const amount = screen.getByLabelText('Amount in (USDC)');
+    await user.click(screen.getByRole('button', { name: /^Request settings/ }));
     const slippage = screen.getByLabelText('Maximum slippage (bps)');
     await user.clear(slippage);
     await user.type(slippage, '125');
+    await user.keyboard('{Escape}');
     await user.type(amount, '100');
     await user.click(screen.getByRole('button', { name: 'Get a quote' }));
     await user.click(await screen.findByRole('button', { name: 'Request swap' }));
-    expect(amount).toHaveValue('100');
+    expect(await requestReceipt()).toHaveTextContent('100.00 USDC');
 
     await show([swap({ status: 'SETTLED', amountOut: '0.001' })]);
 
-    expect(amount).toHaveValue('');
-    expect(slippage).toHaveValue('125');
+    expect(screen.getByLabelText('Amount in (USDC)')).toHaveValue('');
+    await user.click(screen.getByRole('button', { name: /^Request settings/ }));
+    expect(screen.getByLabelText('Maximum slippage (bps)')).toHaveValue('125');
+    await user.keyboard('{Escape}');
     expect(screen.getByLabelText('Pool')).toHaveTextContent(POOL.name);
     expect(screen.queryByText('Enter an amount above zero')).not.toBeInTheDocument();
     expect(screen.queryByText('Request sent for operator settlement')).not.toBeInTheDocument();
@@ -371,7 +406,7 @@ describe('clearing the settled draft', () => {
 
       await show([swap({ status })]);
 
-      expect(screen.getByLabelText('Amount in (BTC)')).toHaveValue('0.05');
+      expect(await requestReceipt()).toHaveTextContent('0.05 BTC');
     },
   );
 
@@ -379,6 +414,8 @@ describe('clearing the settled draft', () => {
     const { user, show } = setup();
     await quoteFor(user, '0.05');
     await user.click(await screen.findByRole('button', { name: 'Request swap' }));
+    await show([swap({ status: 'READY' })]);
+    await user.click(await screen.findByRole('button', { name: 'New swap' }));
     const amount = screen.getByLabelText('Amount in (BTC)');
     await user.clear(amount);
     await user.type(amount, '0.05');
@@ -404,7 +441,7 @@ describe('clearing the settled draft', () => {
       swap({ poolId: 'another-pool', status: 'SETTLED', amountOut: '2950' }),
     ]);
 
-    expect(screen.getByLabelText('Amount in (BTC)')).toHaveValue('0.05');
+    expect(await requestReceipt()).toHaveTextContent('0.05 BTC');
   });
 
   it('clears an unchanged draft after a lost submission response is confirmed settled', async () => {
@@ -414,7 +451,8 @@ describe('clearing the settled draft', () => {
     await quoteFor(user, '0.05');
     await user.click(await screen.findByRole('button', { name: 'Request swap' }));
     await screen.findByText('Sent, outcome unknown');
-    expect(screen.getByLabelText('Amount in (BTC)')).toHaveValue('0.05');
+    expect(await requestReceipt()).toHaveTextContent('0.05 BTC');
+    expect(screen.getByRole('button', { name: 'New swap' })).toBeDisabled();
 
     await show([swap({ status: 'SETTLED', amountOut: '2950' })]);
 
@@ -424,20 +462,18 @@ describe('clearing the settled draft', () => {
     expect(screen.queryByRole('button', { name: 'Request swap' })).not.toBeInTheDocument();
   });
 
-  it('clears a settled draft after an in-flight quote refresh finishes', async () => {
-    let resolveQuote!: (value: typeof QUOTE) => void;
-    const quote = vi.fn()
-      .mockResolvedValueOnce(QUOTE)
-      .mockImplementationOnce(() => new Promise<typeof QUOTE>((resolve) => { resolveQuote = resolve; }));
+  it('clears a settled draft without offering another quote during confirmation', async () => {
+    const quote = vi.fn().mockResolvedValue(QUOTE);
     const { user, show } = setup({ swaps: { quote } });
     await quoteFor(user, '0.05');
     await user.click(await screen.findByRole('button', { name: 'Request swap' }));
-    await user.click(screen.getByRole('button', { name: 'Get a quote' }));
+    expect(await screen.findByRole('button', { name: 'New swap' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Get a quote' })).not.toBeInTheDocument();
 
     await show([swap({ status: 'SETTLED', amountOut: '2950' })]);
-    await act(async () => resolveQuote(QUOTE));
 
     expect(screen.getByLabelText('Amount in (BTC)')).toHaveValue('');
+    expect(quote).toHaveBeenCalledOnce();
     expect(screen.queryByRole('button', { name: 'Request swap' })).not.toBeInTheDocument();
   });
 
@@ -464,7 +500,7 @@ describe('clearing the settled draft', () => {
     await user.click(await screen.findByRole('button', { name: 'Request swap' }));
     await user.click(screen.getByRole('button', { name: 'Older' }));
     await screen.findByRole('button', { name: 'Details for swap old-swap' });
-    expect(screen.getByLabelText('Amount in (BTC)')).toHaveValue('0.05');
+    expect(await requestReceipt()).toHaveTextContent('0.05 BTC');
     const reads = balances.mock.calls.length;
     sent = swap({ status: 'SETTLED', amountOut: '2950' });
 
@@ -713,15 +749,15 @@ describe('a submission whose reply never arrives', () => {
 
     expect(await screen.findByText('Sent, outcome unknown')).toBeInTheDocument();
     // Nothing here may be signed again: that would be a second request.
-    expect(screen.getByRole('button', { name: 'Request swap' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'New swap' })).toBeDisabled();
 
     history = [swap({ status: 'READY' })];
 
     // The history is read until the venue reports it, and the notice goes
     // when it does.
     expect(
-      await screen.findByText('Queued for settlement', {}, { timeout: 10_000 }),
-    ).toBeInTheDocument();
+      await screen.findAllByText('Queued for settlement', {}, { timeout: 10_000 }),
+    ).not.toHaveLength(0);
     await waitFor(() =>
       expect(screen.queryByText('Sent, outcome unknown')).not.toBeInTheDocument(),
     );
@@ -751,7 +787,7 @@ describe('a submission whose reply never arrives', () => {
     expect(await screen.findByText('This quote already has a request')).toBeInTheDocument();
     // A dispatched submission can still recover to READY, so nothing is signed
     // until that request has an outcome.
-    expect(screen.getByRole('button', { name: 'Request swap' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^(Request|New) swap$/ })).toBeDisabled();
     expect(signTransaction).not.toHaveBeenCalled();
     expect(screen.getByText('Confirming')).toBeInTheDocument();
   });

@@ -1,208 +1,180 @@
 import {
   Banner,
-  CardContent,
-  DataTable,
-  LoadingButton as Button,
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  Input,
+  Label,
+  LoadingButton,
 } from '@openzeppelin/ui-components';
-import { NUMERIC } from '../../ui/table';
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { requireDemoApi } from '../../app/runtime';
 import { useAction, useAsync } from '../../app/useAsync';
 import type { Instrument } from '../../lib/api/types';
 import { BPS_SCALE, parseAmount, toDecimal } from '../../lib/api/types';
-import {
-  formatAmount,
-  formatDateTime,
-  proposalStatusLabels,
-  proposalStatusTones,
-  symbolOf,
-} from '../../lib/labels';
+import { proposalStatusLabels, proposalStatusTones, pairSymbols, symbolOf } from '../../lib/labels';
 import { TextLink } from '../../ui/Link';
 import { StatusBadge } from '../../ui/Badge';
-import { Card, CardHeader } from '../../ui/Card';
+import { Card } from '../../ui/Card';
 import { SelectControl, TextControl } from '../../ui/Field';
 import { AsyncSection, EmptyState } from '../../ui/States';
 import { Note } from '../../ui/Note';
 import { PageHeader } from '../../ui/PageHeader';
+import { TokenPair } from '../../ui/TokenLogo';
 import { approvalCount } from './approvals';
+import { PoolReserves } from './PoolDetails';
+import './pools.css';
 
-export function OperatorPools({
-  onOpenProposal,
-}: {
-  onOpenProposal: (proposalId: string) => void;
-}) {
-  const proposalsTitle = useId();
-  const livePoolsTitle = useId();
+export function OperatorPools({ onOpenProposal }: { onOpenProposal: (proposalId: string) => void }) {
   const demo = requireDemoApi();
   const pools = useAsync(() => demo.pools.list(), [demo]);
   const proposals = useAsync(() => demo.pools.listProposals(), [demo]);
   const instruments = useAsync(() => demo.pools.listInstruments(), [demo]);
   const [creating, setCreating] = useState(false);
-
+  const proposalTrigger = useRef<HTMLButtonElement | null>(null);
+  const [search, setSearch] = useState('');
+  const searchId = useId();
   const symbol = (instrumentId: string) => symbolOf(instruments.data ?? [], instrumentId);
 
-  function refreshAll() {
-    proposals.reload();
-    pools.reload();
-  }
-
   return (
-    <div className="flex flex-col gap-6 fade-in">
+    <div className="pools-page fade-in">
       <PageHeader
         title="Pools"
-        description="Propose a pool, collect its approvals, and create it."
+        actions={
+          <Button ref={proposalTrigger} onClick={() => setCreating(true)}>
+            New proposal <span aria-hidden="true">+</span>
+          </Button>
+        }
       />
-
-      <Card>
-        <CardHeader
-          titleId={proposalsTitle}
-          title="Pool proposals"
-          actions={
-            <Button size="sm" onClick={() => setCreating((value) => !value)}>
-              {creating ? 'Cancel' : 'New proposal'}
-            </Button>
-          }
-        />
-        {creating ? (
-          <CardContent className="p-5" style={{ borderBottom: '1px solid var(--border)' }}>
-            {instruments.error ? (
-              <Banner variant="warning" title="Could not load instruments" size="compact" dismissible={false}>
-                {instruments.error.message}{' '}
-                <TextLink onClick={instruments.reload}>Try again</TextLink>
-              </Banner>
-            ) : instruments.data === undefined ? (
-              <p className="text-muted-foreground text-xs">Loading instruments…</p>
+      <section className="pool-catalogue-section" aria-label="Live pools">
+        <div className="pool-section-heading">
+          <h2>Live pools</h2>
+          <div className="pool-search">
+            <Label htmlFor={searchId} className="sr-only">
+              Search pools
+            </Label>
+            <Input
+              id={searchId}
+              type="search"
+              placeholder="Search pools"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </div>
+        </div>
+        <AsyncSection result={pools} label="Loading pools" rows={2} empty={<EmptyState title="No live pools" />}>
+          {(list) => {
+            const shown = list.filter(
+              (pool) => !search.trim() || pool.name.toLowerCase().includes(search.trim().toLowerCase()),
+            );
+            return shown.length === 0 ? (
+              <EmptyState title="No matching pools" />
             ) : (
-              <ProposalForm
-                instruments={instruments.data}
-                onCreated={() => {
-                  setCreating(false);
-                  refreshAll();
-                }}
-              />
-            )}
-          </CardContent>
-        ) : null}
-
+              <div className="pool-catalogue-grid">
+                {shown.map((pool) => (
+                  <Card className="pool-catalogue-card" key={pool.poolId}>
+                    <div className="pool-card-heading">
+                      <TokenPair tokens={pairSymbols(pool.name).map((value) => ({ symbol: value }))} />
+                      <StatusBadge tone="neutral" label="Demo pool" />
+                    </div>
+                    <h2>{pool.name}</h2>
+                    <PoolReserves
+                      base={symbol(pool.baseInstrumentId)}
+                      quote={symbol(pool.quoteInstrumentId)}
+                      baseReserve={pool.baseReserve}
+                      quoteReserve={pool.quoteReserve}
+                      feeBps={String(pool.feeBps)}
+                      lpTokenSupply={pool.lpTokenSupply}
+                    />
+                  </Card>
+                ))}
+              </div>
+            );
+          }}
+        </AsyncSection>
+      </section>
+      <section className="pool-catalogue-section" aria-label="Pool proposals">
+        <div className="pool-section-heading">
+          <h2>Pool proposals</h2>
+        </div>
         <AsyncSection
           result={proposals}
           label="Loading proposals"
           rows={2}
-          empty={
-            <EmptyState
-              title="No proposals yet"
-            />
-          }
+          empty={<EmptyState title="No proposals yet" />}
         >
           {(list) => (
-            <DataTable
-              aria-labelledby={proposalsTitle}
-              columns={[
-                {
-                  id: 'pair',
-                  header: 'Pair',
-                  cell: (proposal) => (
-                    <TextLink onClick={() => onOpenProposal(proposal.proposalId)}>{proposal.name}</TextLink>
-                  ),
-                },
-                {
-                  ...NUMERIC,
-                  id: 'fee',
-                  header: 'Fee',
-                  cell: (proposal) => `${proposal.settings.feeBps} bps`,
-                },
-                {
-                  id: 'approvals',
-                  header: 'Approvals',
-                  cellClassName: 'tabular-nums',
-                  cell: (proposal) => {
-                    const { approved, required } = approvalCount(proposal);
-                    return `${approved} of ${required}`;
-                  },
-                },
-                {
-                  id: 'created',
-                  header: 'Created',
-                  cellClassName: 'text-muted-foreground',
-                  cell: (proposal) => formatDateTime(proposal.createdAt),
-                },
-                {
-                  id: 'status',
-                  header: 'Status',
-                  cell: (proposal) => (
+            <div className="pool-proposal-rows">
+              {list.map((proposal) => {
+                const { approved, required } = approvalCount(proposal);
+                return (
+                  <Card className="pool-demo-proposal" key={proposal.proposalId}>
+                    <TokenPair tokens={pairSymbols(proposal.name).map((value) => ({ symbol: value }))} />
+                    <div>
+                      <h3>{proposal.name}</h3>
+                      <p>
+                        {approved} of {required} approvals · {proposal.settings.feeBps} bps
+                      </p>
+                    </div>
                     <StatusBadge
                       tone={proposalStatusTones[proposal.status]}
                       label={proposalStatusLabels[proposal.status]}
                     />
-                  ),
-                },
-              ]}
-              rows={list}
-              getRowKey={(proposal) => proposal.proposalId}
-              className="border-0"
-            />
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => onOpenProposal(proposal.proposalId)}
+                      aria-label={`Review proposal ${proposal.name}`}
+                    >
+                      Review <span aria-hidden="true">→</span>
+                    </Button>
+                  </Card>
+                );
+              })}
+            </div>
           )}
         </AsyncSection>
-      </Card>
-
-      <Card>
-        <CardHeader title="Live pools" titleId={livePoolsTitle} />
-        <AsyncSection
-          result={pools}
-          label="Loading pools"
-          rows={2}
-          empty={<EmptyState title="No live pools" />}
+      </section>
+      <Dialog open={creating} onOpenChange={setCreating}>
+        <DialogContent
+          className="dx-flow-dialog pool-detail-dialog"
+          onCloseAutoFocus={(event) => {
+            if (proposalTrigger.current?.isConnected) {
+              event.preventDefault();
+              proposalTrigger.current.focus();
+            }
+          }}
         >
-          {(list) => (
-            <DataTable
-              aria-labelledby={livePoolsTitle}
-              columns={[
-                { id: 'pool', header: 'Pool', cell: (pool) => pool.name },
-                {
-                  id: 'identifier',
-                  header: 'Identifier',
-                  cellClassName: 'font-mono text-xs text-muted-foreground',
-                  cell: (pool) => pool.poolId,
-                },
-                {
-                  ...NUMERIC,
-                  id: 'fee',
-                  header: 'Fee',
-                  cell: (pool) => `${pool.feeBps} bps`,
-                },
-                {
-                  ...NUMERIC,
-                  id: 'base-reserve',
-                  header: 'Base reserve',
-                  cell: (pool) =>
-                    `${formatAmount(pool.baseReserve)} ${symbol(pool.baseInstrumentId)}`,
-                },
-                {
-                  ...NUMERIC,
-                  id: 'quote-reserve',
-                  header: 'Quote reserve',
-                  cell: (pool) =>
-                    `${formatAmount(pool.quoteReserve)} ${symbol(pool.quoteInstrumentId)}`,
-                },
-              ]}
-              rows={list}
-              getRowKey={(pool) => pool.poolId}
-              className="border-0"
+          <DialogHeader>
+            <DialogTitle>New proposal</DialogTitle>
+            <DialogDescription>Choose a pair and its initial demo reserves.</DialogDescription>
+          </DialogHeader>
+          {instruments.error ? (
+            <Banner variant="warning" title="Could not load instruments" size="compact" dismissible={false}>
+              {instruments.error.message} <TextLink onClick={instruments.reload}>Try again</TextLink>
+            </Banner>
+          ) : instruments.data === undefined ? (
+            <p className="text-muted-foreground text-sm">Loading instruments…</p>
+          ) : (
+            <ProposalForm
+              instruments={instruments.data}
+              onCreated={() => {
+                setCreating(false);
+                proposals.reload();
+                pools.reload();
+              }}
             />
           )}
-        </AsyncSection>
-      </Card>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
 
-function ProposalForm({
-  instruments,
-  onCreated,
-}: {
-  instruments: Instrument[];
-  onCreated: () => void;
-}) {
+function ProposalForm({ instruments, onCreated }: { instruments: Instrument[]; onCreated: () => void }) {
   const demo = requireDemoApi();
   const [base, setBase] = useState('');
   const [quote, setQuote] = useState('');
@@ -216,18 +188,11 @@ function ProposalForm({
   const quoteAmount = parseAmount(quoteReserve);
   const errors = {
     base: base ? undefined : 'Choose a base instrument',
-    quote: !quote
-      ? 'Choose a quote instrument'
-      : quote === base
-        ? 'Quote must differ from base'
-        : undefined,
+    quote: !quote ? 'Choose a quote instrument' : quote === base ? 'Quote must differ from base' : undefined,
     feeBps:
-      fee !== undefined && fee >= 0 && fee < BPS_SCALE
-        ? undefined
-        : `Enter a fee between 0 and ${BPS_SCALE - 1} bps`,
+      fee !== undefined && fee >= 0 && fee < BPS_SCALE ? undefined : `Enter a fee between 0 and ${BPS_SCALE - 1} bps`,
     baseReserve: baseAmount !== undefined && baseAmount > 0 ? undefined : 'Enter an amount above zero',
-    quoteReserve:
-      quoteAmount !== undefined && quoteAmount > 0 ? undefined : 'Enter an amount above zero',
+    quoteReserve: quoteAmount !== undefined && quoteAmount > 0 ? undefined : 'Enter an amount above zero',
   };
   const valid = Object.values(errors).every((error) => error === undefined);
 
@@ -294,10 +259,15 @@ function ProposalForm({
         />
       </div>
       <Note tone="demo">Reserves and instruments are fixtures</Note>
-      {create.error ? <Banner variant="error" size="compact" dismissible={false}>{create.error.message}</Banner> : null}
+      {create.error ? (
+        <Banner variant="error" size="compact" dismissible={false}>
+          {create.error.message}
+        </Banner>
+      ) : null}
       <div>
-        <Button
+        <LoadingButton
           loading={create.pending}
+          disabled={create.pending}
           onClick={async () => {
             setTouched(true);
             if (!valid) return;
@@ -305,7 +275,7 @@ function ProposalForm({
           }}
         >
           Create proposal
-        </Button>
+        </LoadingButton>
       </div>
     </div>
   );

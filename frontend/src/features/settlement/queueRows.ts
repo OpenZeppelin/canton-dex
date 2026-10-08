@@ -21,26 +21,19 @@ export interface FamilyInfo {
   noun: string;
   /** The heading of the family's own queue. */
   title: string;
-  /** One restrained accent per family, from the theme's own tokens. */
-  dot: string;
-  edge: string;
 }
 
 export const FAMILIES: readonly FamilyInfo[] = [
-  { type: 'swap', noun: 'Swaps', title: 'Swap queue', dot: 'bg-primary', edge: 'border-l-primary' },
+  { type: 'swap', noun: 'Swaps', title: 'Swap queue' },
   {
     type: 'deposit',
     noun: 'Add liquidity',
     title: 'Add liquidity queue',
-    dot: 'bg-[var(--success)]',
-    edge: 'border-l-[color:var(--success)]',
   },
   {
     type: 'withdraw',
     noun: 'Withdraw liquidity',
     title: 'Withdraw liquidity queue',
-    dot: 'bg-[var(--info)]',
-    edge: 'border-l-[color:var(--info)]',
   },
 ];
 

@@ -30,17 +30,17 @@ describe('swap request', () => {
     await screen.findByText('Request', { selector: 'dt' });
     const requestId = fieldValue('Request');
     expect(requestId).toMatch(/^swap-\d+$/);
-    // The step title, the step's status badge, and the row in the trader's list.
-    expect(screen.getAllByText('Awaiting settlement')).toHaveLength(3);
+    // The current stage's status badge and the row in the trader's list.
+    expect(screen.getAllByText('Awaiting settlement')).toHaveLength(2);
     const requests = (await screen.findByText('Your swap requests')).closest<HTMLElement>('[data-slot="card"]')!;
     expect(within(requests).getByText(requestId)).toBeInTheDocument();
     // The pool the trader swapped against is untouched.
     await actAs('Venue Operations');
     await user.click(await screen.findByRole('button', { name: 'Pools' }));
-    const live = (await screen.findByText('Live pools')).closest<HTMLElement>('[data-slot="card"]')!;
-    const row = within(live).getByText('pool-usdc-eurc').closest('tr')!;
-    expect(within(row).getByText('4,200,000.00 USDC')).toBeInTheDocument();
-    expect(within(row).getByText('3,885,000.00 EURC')).toBeInTheDocument();
+    const live = await screen.findByRole('region', { name: 'Live pools' });
+    const pool = within(live).getByRole('heading', { name: 'USDC / EURC' }).closest<HTMLElement>('[data-slot="card"]')!;
+    expect(within(pool).getByText('4,200,000.00')).toHaveTextContent('USDC');
+    expect(within(pool).getByText('3,885,000.00')).toHaveTextContent('EURC');
   });
 
   it('offers only the pools the operator approved', async () => {
@@ -84,6 +84,7 @@ describe('swap request', () => {
     await onboardAlice(user, actAs);
 
     await user.click(screen.getByRole('button', { name: 'Swap' }));
+    await user.click(await screen.findByRole('button', { name: /^Request settings/ }));
     await user.clear(await screen.findByLabelText('Maximum slippage'));
     await user.click(screen.getByRole('button', { name: 'Request quote' }));
 
@@ -99,6 +100,7 @@ describe('swap request', () => {
 
     await user.click(screen.getByRole('button', { name: 'Swap' }));
     await user.type(await screen.findByLabelText('Amount in (USDC)'), '1000');
+    await user.click(screen.getByRole('button', { name: /^Request settings/ }));
     await user.clear(screen.getByLabelText('Maximum slippage'));
     await user.type(screen.getByLabelText('Maximum slippage'), '9000');
     await user.click(screen.getByRole('button', { name: 'Request quote' }));

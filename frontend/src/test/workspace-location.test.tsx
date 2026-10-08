@@ -12,6 +12,7 @@ import { seededDemoState } from '../mocks/store';
 import { keycloakSession, testClient } from './clients';
 import { pick } from './listbox';
 import { BALANCES, onboarded, POOL, POOL_ID, POOL_SUMMARY, TRADER } from './venue-fixtures';
+import { goTo } from './flows';
 
 const SECOND_POOL = { ...POOL, poolId: 'second-pool', name: 'Second pool' };
 const storageKey = (profile: Profile) => `dex:workspace:keycloak:${profile.accountId}:${profile.role}`;
@@ -43,8 +44,26 @@ function venue(bothPools = true) {
 }
 
 async function navigate(user: ReturnType<typeof userEvent.setup>, name: string) {
-  const sections = await screen.findByRole('navigation', { name: 'Sections' });
-  await user.click(within(sections).getByRole('button', { name }));
+  await goTo(user, name);
+}
+
+async function amountForm(user: ReturnType<typeof userEvent.setup>, amount: string) {
+  if (amount === 'Maximum BTC' && !screen.queryByLabelText(amount)) {
+    await user.click(await screen.findByRole('button', { name: 'Add liquidity' }));
+  }
+  return screen.findByLabelText(amount);
+}
+
+async function depositActivity(user: ReturnType<typeof userEvent.setup>) {
+  await user.keyboard('{Escape}');
+  await user.click(screen.getByRole('tab', { name: 'Activity' }));
+  await user.click(screen.getByRole('tab', { name: 'Deposits' }));
+}
+
+function requestsSection(title: string) {
+  return title === 'Your deposits'
+    ? screen.getByRole('region', { name: 'Request history' })
+    : screen.getByRole('heading', { name: title }).closest('[data-slot="card"]')!.parentElement!;
 }
 
 function RequestNotice({ destination }: { destination: NotificationDestination }) {
@@ -59,42 +78,59 @@ afterEach(() => vi.restoreAllMocks());
 describe('workspace location after a reload', () => {
   it.each([
     { section: 'Swap', history: 'Your swaps', amount: 'Amount in (BTC)' },
-    { section: 'Liquidity', history: 'Your deposits', amount: 'Maximum BTC' },
-  ])('restores $section context after selecting the active sidebar entry again, without restoring its draft', async ({ section, history, amount }) => {
+    { section: 'Portfolio', history: 'Your deposits', amount: 'Maximum BTC' },
+  ])('restores $section context after selecting the active navigation entry again, without restoring its draft', async ({ section, history, amount }) => {
     const { show } = venue();
     const user = userEvent.setup();
     const first = render(show());
     await navigate(user, section);
-    await screen.findByLabelText(amount);
+    await amountForm(user, amount);
     await pick(user, 'Pool', SECOND_POOL.name);
     await user.type(await screen.findByLabelText(amount), '0.05');
-    const requests = screen.getByRole('heading', { name: history }).closest('[data-slot="card"]')!.parentElement!;
+    if (section === 'Portfolio') await depositActivity(user);
+    const requests = requestsSection(history);
     vi.spyOn(requests, 'getBoundingClientRect').mockReturnValue({ top: 20 } as DOMRect);
     fireEvent.scroll(screen.getByRole('main').parentElement!);
     await navigate(user, section);
+    if (section === 'Portfolio') await amountForm(user, amount);
     expect(screen.getByLabelText('Pool')).toHaveTextContent(SECOND_POOL.name);
-    expect(screen.getByLabelText(amount)).toHaveValue('0.05');
+    expect(screen.getByLabelText(amount)).toHaveValue(section === 'Swap' ? '0.05' : '');
+    if (section === 'Portfolio') await user.keyboard('{Escape}');
 
     const saved = JSON.parse(window.sessionStorage.getItem(storageKey(TRADER))!);
-    expect(saved).toEqual({ name: section === 'Swap' ? 'trader-swap' : 'trader-liquidity', poolId: SECOND_POOL.poolId, requests: true });
+    expect(saved).toEqual({
+      name: section === 'Swap' ? 'trader-swap' : 'trader-liquidity',
+      poolId: SECOND_POOL.poolId,
+      requests: true,
+      ...(section === 'Portfolio' ? { activity: 'deposits' } : {}),
+    });
     first.unmount();
     const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
     render(show());
-    await screen.findByLabelText(amount);
+    if (section === 'Portfolio') {
+      await screen.findByRole('heading', { name: history });
+      await waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: 'start' }));
+    }
+    await amountForm(user, amount);
     await waitFor(() => expect(screen.getByLabelText('Pool')).toHaveTextContent(SECOND_POOL.name));
     expect(screen.getByLabelText(amount)).toHaveValue('');
     await waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: 'start' }));
+    if (section === 'Portfolio') await user.keyboard('{Escape}');
     const restored = scroll.mock.contexts.find((element: unknown) => element instanceof Element && element.contains(screen.getByRole('heading', { name: history })));
     expect(restored).toBeInstanceOf(HTMLElement);
     vi.spyOn(restored as HTMLElement, 'getBoundingClientRect').mockReturnValue({ top: 1000 } as DOMRect);
     fireEvent.scroll(screen.getByRole('main').parentElement!);
+    if (section === 'Portfolio') {
+      expect(JSON.parse(window.sessionStorage.getItem(storageKey(TRADER))!).requests).toBe(true);
+      await user.click(screen.getByRole('tab', { name: 'Positions' }));
+    }
     expect(JSON.parse(window.sessionStorage.getItem(storageKey(TRADER))!).requests).toBe(false);
     expect(scroll.mock.calls.filter(([options]) => typeof options === 'object' && options?.block === 'start')).toHaveLength(1);
   });
 
   it.each([
     { section: 'Swap', destination: 'trader-swap', amount: 'Amount in (BTC)' },
-    { section: 'Liquidity', destination: 'trader-liquidity', amount: 'Maximum BTC' },
+    { section: 'Portfolio', destination: 'trader-liquidity', amount: 'Maximum BTC' },
   ] as const)('keeps $section pool selection after opening a same-section notification and reloading', async ({ section, destination, amount }) => {
     const { client } = venue();
     const show = () => <DexProvider client={client} session={keycloakSession(TRADER)}>
@@ -104,17 +140,19 @@ describe('workspace location after a reload', () => {
     const user = userEvent.setup();
     const first = render(show());
     await navigate(user, section);
-    await screen.findByLabelText(amount);
+    await amountForm(user, amount);
     await pick(user, 'Pool', SECOND_POOL.name);
+    if (section === 'Portfolio') await user.keyboard('{Escape}');
     await user.click(screen.getByRole('button', { name: 'Publish request update' }));
     await user.click(screen.getByRole('button', { name: /^Notifications/ }));
     const panel = screen.getByRole('dialog', { name: 'Notifications' });
     await user.click(within(panel).getByRole('button', { name: 'View: Request updated' }));
     expect(screen.queryByRole('dialog', { name: 'Notifications' })).not.toBeInTheDocument();
+    if (section === 'Portfolio') await amountForm(user, amount);
     expect(screen.getByLabelText('Pool')).toHaveTextContent(SECOND_POOL.name);
     first.unmount();
     render(show());
-    await screen.findByLabelText(amount);
+    await amountForm(user, amount);
     expect(screen.getByLabelText('Pool')).toHaveTextContent(SECOND_POOL.name);
   });
 
@@ -126,9 +164,9 @@ describe('workspace location after a reload', () => {
     await navigate(user, 'Swap');
     await screen.findByLabelText('Amount in (BTC)');
     view.rerender(show(other));
-    expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeInTheDocument();
-    await navigate(user, 'Liquidity');
-    await screen.findByLabelText('Maximum BTC');
+    expect(await screen.findByRole('heading', { name: 'Account overview' })).toBeInTheDocument();
+    await navigate(user, 'Portfolio');
+    await amountForm(user, 'Maximum BTC');
     view.rerender(show());
     expect(await screen.findByLabelText('Amount in (BTC)')).toBeInTheDocument();
     expect(screen.queryByLabelText('Maximum BTC')).not.toBeInTheDocument();
@@ -138,7 +176,7 @@ describe('workspace location after a reload', () => {
     const { show, get } = venue(false);
     window.sessionStorage.setItem(storageKey(TRADER), JSON.stringify({ name: 'operator-settlement' }));
     const first = render(show());
-    expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Swap', level: 1 })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Settlement' })).not.toBeInTheDocument();
     first.unmount();
     window.sessionStorage.setItem(storageKey(TRADER), JSON.stringify({ name: 'trader-swap', poolId: SECOND_POOL.poolId }));
@@ -152,7 +190,7 @@ describe('workspace location after a reload', () => {
     const { show } = venue();
     window.sessionStorage.setItem(storageKey(TRADER), '{broken');
     render(show());
-    expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Account overview' })).toBeInTheDocument();
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Storage denied'); });
     await navigate(userEvent.setup(), 'Swap');
     expect(await screen.findByLabelText('Amount in (BTC)')).toBeInTheDocument();

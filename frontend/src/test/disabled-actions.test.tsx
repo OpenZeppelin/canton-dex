@@ -32,26 +32,25 @@ const venue: GovernanceStatus = {
 
 describe('disabled business actions', () => {
   it.each([
-    { name: 'access', openPoolIds: [], availableLp: '1', paused: false, disabled: false, reason: 'Pool access is required.' },
-    { name: 'pause', openPoolIds: [POOL_ID], availableLp: '1', paused: true, disabled: false, reason: 'Pool is paused.' },
-    { name: 'balance', openPoolIds: [POOL_ID], availableLp: '0', paused: false, disabled: false, reason: 'No LP tokens available.' },
-    { name: 'open withdrawal', openPoolIds: [POOL_ID], availableLp: '1', paused: false, disabled: true, reason: 'Close the open withdrawal first.' },
-  ])('explains the $name withdrawal blocker beside its button', async ({ openPoolIds, availableLp, paused, disabled, reason }) => {
-    const onWithdraw = vi.fn();
+    { name: 'access', openPoolIds: [], availableLp: '1', allocatedLp: '0', paused: false, reason: 'Pool access is required.' },
+    { name: 'pause', openPoolIds: [POOL_ID], availableLp: '1', allocatedLp: '0', paused: true, reason: 'Pool is paused.' },
+    { name: 'balance', openPoolIds: [POOL_ID], availableLp: '0', allocatedLp: '0', paused: false, reason: 'LP available' },
+    { name: 'open withdrawal', openPoolIds: [POOL_ID], availableLp: '0', allocatedLp: '1', paused: false, reason: 'LP in withdrawals' },
+  ])('keeps $name position details available before a transactional action', async ({ openPoolIds, availableLp, allocatedLp, paused, reason }) => {
+    const onManage = vi.fn();
+    const held = position({ availableLp, allocatedLp });
     render(<Positions
-      positions={loaded({ items: [position({ availableLp })], asOfOffset: 1 })}
+      positions={loaded({ items: [held], asOfOffset: 1 })}
       balances={BALANCES.balances}
       catalogue={[{ ...POOL_SUMMARY, paused }]}
       openPoolIds={openPoolIds}
-      disabled={disabled}
-      onWithdraw={onWithdraw}
+      onManage={onManage}
     />);
-    const button = screen.getByRole('button', { name: 'Withdraw' });
-    expect(button).toBeDisabled();
-    expect(button).toHaveAccessibleDescription(reason);
+    const button = screen.getByRole('button', { name: `Manage position · ${POOL.name}` });
+    expect(button).toBeEnabled();
     expect(screen.getByText(reason)).toBeVisible();
     await userEvent.click(button);
-    expect(onWithdraw).not.toHaveBeenCalled();
+    expect(onManage).toHaveBeenCalledExactlyOnceWith(held, button);
   });
 
   it('explains reclaim access and removes the reason when access returns', () => {
@@ -104,7 +103,7 @@ describe('disabled business actions', () => {
     rerender(view([POOL_ID]));
     await userEvent.click(screen.getByRole('button', { name: 'Recover funds' }));
     await screen.findByRole('button', { name: 'Sign recovery' });
-    expect(screen.getByRole('button', { name: 'Recover funds' })).toHaveAccessibleDescription('Finish or cancel the open recovery first.');
+    expect(button).toHaveAccessibleDescription('Finish or cancel the open recovery first.');
     expect(prepareRecovery).toHaveBeenCalledOnce();
   });
 
@@ -125,9 +124,11 @@ describe('disabled business actions', () => {
     render(<DexProvider client={testClient({})} session={keycloakSession({ ...TRADER, role: 'OPERATOR', partyId: venue.activeOperator })}>
       <OperatorAccess status={loaded(venue)} />
     </DexProvider>);
-    const button = screen.getByRole('button', { name: 'Approve access' });
-    expect(button).toHaveAccessibleDescription('Choose a trader and a pool.');
     const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Approve access' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Approve access' }));
+    const button = dialog.getByRole('button', { name: 'Approve access' });
+    expect(button).toHaveAccessibleDescription('Choose a trader and a pool.');
     await pick(user, 'Trader', TRADER.displayName);
     await pick(user, 'Pool', POOL.name);
     expect(button).toBeEnabled();

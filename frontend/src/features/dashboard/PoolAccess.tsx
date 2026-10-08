@@ -26,7 +26,7 @@ export function PoolAccess({
 }) {
   const statusId = useId();
   return (
-    <ul className="grid grid-cols-[repeat(auto-fit,minmax(13rem,1fr))] gap-3 px-5 pt-4 pb-5 [&>li]:flex">
+    <ul className="account-pool-list">
       {catalogue.map((pool, index) => {
         const status = access?.find((entry) => entry.poolId === pool.poolId);
         const granted = status?.hasAccess === true;
@@ -39,10 +39,12 @@ export function PoolAccess({
             : !canRequest && !granted
               ? 'Complete onboarding to request access.'
               : awaiting && !granted
-                ? status?.request?.status === 'APPROVING' ? 'Confirming pool access…' : 'Waiting for operator approval.'
+                ? status?.request?.status === 'APPROVING'
+                  ? 'Confirming pool access…'
+                  : 'Waiting for operator approval.'
                 : null;
         return (
-          <li key={pool.poolId} className="bg-card flex-col gap-3 rounded-md border p-3.5">
+          <li key={pool.poolId} className="account-pool">
             <div className="flex min-w-0 items-center gap-2.5">
               <TokenPair tokens={pairSymbols(pool.name).map((symbol) => ({ symbol }))} />
               <div className="flex min-w-0 flex-col [&>*]:truncate">
@@ -50,23 +52,36 @@ export function PoolAccess({
                 <span className="text-muted-foreground text-xs font-mono">{shortContract(pool.poolId)}</span>
               </div>
             </div>
-            <span id={`${descriptionId}-pause`}><PoolPauseStatus pause={pool} /></span>
-            {granted ? <StatusBadge tone="success" label="Access confirmed" /> : null}
-            {!granted && status?.request?.status === 'REJECTED' ? <StatusBadge tone="warning" label="Request rejected" /> : null}
-            {!granted && status?.request?.status === 'FAILED' ? <p className="text-destructive text-xs">{status.request.error ?? 'Access approval failed. Request access again.'}</p> : null}
-            {reason ? <p id={descriptionId} className="text-muted-foreground text-xs">{reason}</p> : null}
             <Button
               type="button"
               variant="outline"
               size="sm"
-              className="mt-auto"
               aria-label={granted ? `Trade ${pool.name}` : `Request access to ${pool.name}`}
               aria-describedby={`${descriptionId}-pause${reason ? ` ${descriptionId}` : ''}`}
               disabled={pending || reason !== null}
-              onClick={() => granted ? onTrade(pool.poolId) : onRequest(pool.poolId)}
+              onClick={() => (granted ? onTrade(pool.poolId) : onRequest(pool.poolId))}
             >
               {granted ? 'Trade' : awaiting ? 'Access requested' : 'Request access'}
             </Button>
+            <div className="account-pool-status">
+              <span id={`${descriptionId}-pause`}>
+                <PoolPauseStatus pause={pool} />
+              </span>
+              {granted ? <StatusBadge tone="success" label="Access confirmed" /> : null}
+              {!granted && status?.request?.status === 'REJECTED' ? (
+                <StatusBadge tone="warning" label="Request rejected" />
+              ) : null}
+            </div>
+            {!granted && status?.request?.status === 'FAILED' ? (
+              <p className="account-pool-message text-destructive text-xs">
+                {status.request.error ?? 'Access approval failed. Request access again.'}
+              </p>
+            ) : null}
+            {reason ? (
+              <p id={descriptionId} className="account-pool-message text-muted-foreground text-xs">
+                {reason}
+              </p>
+            ) : null}
           </li>
         );
       })}

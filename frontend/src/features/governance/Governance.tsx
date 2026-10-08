@@ -1,6 +1,7 @@
 import { useSignedInClient } from '../../app/runtime';
 import { useAction, useAsync, type AsyncResult } from '../../app/useAsync';
 import type { GovernanceStatus } from '../../lib/api/types';
+import { shortParty } from '../../lib/labels';
 import { StatusBadge } from '../../ui/Badge';
 import { Mono } from '../../ui/Mono';
 
@@ -14,6 +15,10 @@ export function namesOf(venue: GovernanceStatus): Names {
 
 export function PendingBadge() {
   return <StatusBadge tone="progress" dot label="Pending" />;
+}
+
+export function PartyName({ id, names }: { id: string; names: Names }) {
+  return names.get(id) ?? <Mono>{shortParty(id)}</Mono>;
 }
 
 /** A party by the name the venue gives it, with the identifier a reader can compare. */

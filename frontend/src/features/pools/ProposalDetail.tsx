@@ -1,15 +1,10 @@
-import {
-  Banner,
-  CardContent,
-  LoadingButton as Button,
-} from '@openzeppelin/ui-components';
+import { Banner, CardContent, LoadingButton as Button } from '@openzeppelin/ui-components';
 import { useState } from 'react';
 import { useDemoControls, requireDemoApi } from '../../app/runtime';
 import { useAction, useAsync } from '../../app/useAsync';
 import type { PoolApprover } from '../../lib/api/types';
 import {
   approverLabels,
-  formatAmount,
   formatDateTime,
   proposalStatusLabels,
   proposalStatusTones,
@@ -23,14 +18,10 @@ import { ErrorState, Loading } from '../../ui/States';
 import { Note } from '../../ui/Note';
 import { PageHeader } from '../../ui/PageHeader';
 import { approvalCount } from './approvals';
+import { PoolReserves } from './PoolDetails';
+import './pools.css';
 
-export function ProposalDetail({
-  proposalId,
-  onBack,
-}: {
-  proposalId: string;
-  onBack: () => void;
-}) {
+export function ProposalDetail({ proposalId, onBack }: { proposalId: string; onBack: () => void }) {
   const demo = requireDemoApi();
   const controls = useDemoControls();
   const proposal = useAsync(() => demo.pools.getProposal(proposalId), [demo, proposalId]);
@@ -59,55 +50,37 @@ export function ProposalDetail({
   const symbol = (instrumentId: string) => symbolOf(instruments.data ?? [], instrumentId);
 
   return (
-    <div className="flex flex-col gap-6 fade-in">
+    <div className="pools-page fade-in">
       <PageHeader
         title={data.name}
         eyebrow="Pool proposal"
         back={{ label: 'All pools', onClick: onBack }}
-        actions={
-          <StatusBadge tone={proposalStatusTones[data.status]} label={proposalStatusLabels[data.status]} />
-        }
+        actions={<StatusBadge tone={proposalStatusTones[data.status]} label={proposalStatusLabels[data.status]} />}
       />
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <Card>
           <CardHeader title="Settings" />
-          <CardContent className="p-5">
-            <DataList
-              items={[
-                { label: 'Base', value: symbol(data.settings.baseInstrumentId) },
-                { label: 'Quote', value: symbol(data.settings.quoteInstrumentId) },
-                { label: 'Fee', value: <span className="tabular-nums">{data.settings.feeBps} bps</span> },
-                {
-                  label: 'Base reserve',
-                  value: <span className="tabular-nums">{formatAmount(data.settings.baseReserve)}</span>,
-                },
-                {
-                  label: 'Quote reserve',
-                  value: <span className="tabular-nums">{formatAmount(data.settings.quoteReserve)}</span>,
-                },
-                {
-                  label: 'LP supply',
-                  value: (
-                    <span className="tabular-nums">{formatAmount(data.settings.lpTokenSupply)}</span>
-                  ),
-                },
-                { label: 'Proposed', value: formatDateTime(data.createdAt) },
-              ]}
+          <CardContent className="p-6 flex flex-col gap-6">
+            <PoolReserves
+              base={symbol(data.settings.baseInstrumentId)}
+              quote={symbol(data.settings.quoteInstrumentId)}
+              baseReserve={data.settings.baseReserve}
+              quoteReserve={data.settings.quoteReserve}
+              feeBps={String(data.settings.feeBps)}
+              lpTokenSupply={data.settings.lpTokenSupply}
             />
+            <DataList variant="summary" items={[{ label: 'Proposed', value: formatDateTime(data.createdAt) }]} />
           </CardContent>
         </Card>
 
         <Card>
-          <CardHeader
-            title="Required approvals"
-            description={`${approved} of ${required} collected`}
-          />
-          <CardContent className="p-5 flex flex-col gap-4">
+          <CardHeader title="Required approvals" description={`${approved} of ${required} collected`} />
+          <CardContent className="p-6 flex flex-col gap-5">
             <Note tone="demo">Approvals are fixtures</Note>
             <ul className="flex flex-col gap-2">
               {data.approvals.map((approval) => (
-                <li key={approval.approver} className="flex items-center justify-between gap-3">
+                <li key={approval.approver} className="pool-approval-row">
                   <div>
                     <div className="text-sm">{approverLabels[approval.approver]}</div>
                     <div className="font-mono text-xs text-muted-foreground" style={{ fontSize: '0.75rem' }}>
@@ -121,7 +94,7 @@ export function ProposalDetail({
                       size="sm"
                       variant="secondary"
                       loading={approving === approval.approver}
-                      disabled={created}
+                      disabled={created || approve.pending}
                       onClick={async () => {
                         if (await approve.perform(approval.approver)) proposal.reload();
                       }}
@@ -134,7 +107,11 @@ export function ProposalDetail({
                 </li>
               ))}
             </ul>
-            {approve.error ? <Banner variant="error" size="compact" dismissible={false}>{approve.error.message}</Banner> : null}
+            {approve.error ? (
+              <Banner variant="error" size="compact" dismissible={false}>
+                {approve.error.message}
+              </Banner>
+            ) : null}
           </CardContent>
         </Card>
       </div>
@@ -158,19 +135,17 @@ export function ProposalDetail({
             </p>
           </div>
         ) : (
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-5">
             <div>
               <h2 className="text-[0.9375rem] font-semibold tracking-[-0.01em]">Request pool creation</h2>
               <p className="text-muted-foreground mt-0.5 text-xs">
                 {ready
                   ? 'Every required approval is present.'
-                  : `Blocked until all ${required} approvals are present. ${
-                      required - approved
-                    } still missing.`}
+                  : `Blocked until all ${required} approvals are present. ${required - approved} still missing.`}
               </p>
             </div>
             <Button
-              disabled={!ready}
+              disabled={!ready || finalize.pending}
               loading={finalize.pending}
               onClick={async () => {
                 if (await finalize.perform()) proposal.reload();
@@ -182,7 +157,9 @@ export function ProposalDetail({
         )}
         {finalize.error ? (
           <div style={{ marginTop: '0.75rem' }}>
-            <Banner variant="error" size="compact" dismissible={false}>{finalize.error.message}</Banner>
+            <Banner variant="error" size="compact" dismissible={false}>
+              {finalize.error.message}
+            </Banner>
           </div>
         ) : null}
       </Card>

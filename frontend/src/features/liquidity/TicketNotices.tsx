@@ -1,6 +1,7 @@
 import { Banner } from '@openzeppelin/ui-components';
-import { venueErrorCode } from '../../lib/api/types';
-import { formatCountdown } from '../../lib/labels';
+import { venueErrorCode, type LiquidityRequest } from '../../lib/api/types';
+import { formatCountdown, liquidityStatusLabels } from '../../lib/labels';
+import { Disclosure } from '../../ui/Disclosure';
 import { Mono } from '../../ui/Mono';
 import { walletMessage } from '../wallet/signing';
 
@@ -43,18 +44,13 @@ export function TicketNotices({
   /** The venue refused to prepare this quote again. */
   stale: boolean;
   unresolved: string | undefined;
-  submitted: string | undefined;
+  submitted: LiquidityRequest | undefined;
 }) {
   const title = refusalTitle(error);
   return (
     <>
       {error && !stale && !unresolved ? (
-        <Banner
-          variant="error"
-          title={title}
-          size="compact"
-          dismissible={false}
-        >
+        <Banner variant="error" title={title} size="compact" dismissible={false}>
           {walletMessage(error)}
         </Banner>
       ) : null}
@@ -64,14 +60,26 @@ export function TicketNotices({
         </Banner>
       ) : null}
       {unresolved ? (
-        <Banner variant="warning" title="Sent, outcome unknown" size="compact" dismissible={false}>
-          <Mono>{unresolved}</Mono>
-        </Banner>
+        <div className="liquidity-receipt">
+          <Banner variant="warning" title="Checking confirmation" size="compact" dismissible={false}>
+            Your signature has been sent. No new signature is needed.
+          </Banner>
+          <Disclosure summary="Request reference">
+            <Mono>{unresolved}</Mono>
+          </Disclosure>
+        </div>
       ) : null}
-      {submitted ? (
-        <Banner variant="info" title="Request sent" size="compact" dismissible={false}>
-          <Mono>{submitted}</Mono>
-        </Banner>
+      {submitted && !unresolved ? (
+        <div className="liquidity-receipt">
+          <Banner variant="info" title={liquidityStatusLabels[submitted.status]} size="compact" dismissible={false}>
+            {submitted.status === 'SETTLED'
+              ? 'The ledger confirmed settlement.'
+              : 'View activity for the current outcome and recovery options.'}
+          </Banner>
+          <Disclosure summary="Request reference">
+            <Mono>{submitted.requestId}</Mono>
+          </Disclosure>
+        </div>
       ) : null}
     </>
   );
@@ -83,11 +91,7 @@ export function quoteExpiry(quoteExpiresAt: string, now: number) {
     expired,
     item: {
       label: 'Quote expires',
-      value: (
-        <span aria-live="polite">
-          {expired ? 'Expired' : `in ${formatCountdown(quoteExpiresAt, now)}`}
-        </span>
-      ),
+      value: <span aria-live="polite">{expired ? 'Expired' : `in ${formatCountdown(quoteExpiresAt, now)}`}</span>,
     },
   };
 }

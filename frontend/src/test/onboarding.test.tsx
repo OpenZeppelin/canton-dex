@@ -123,7 +123,7 @@ describe('onboarding', () => {
     expect(within(denied.closest('li')!).getByText('Rejected')).toBeInTheDocument();
 
     // The dashboard leads with the rejection and offers no way to trade.
-    await goTo(user, 'Dashboard');
+    await goTo(user, 'Portfolio');
     expect(await screen.findByText('Your application was rejected')).toBeInTheDocument();
     expect(await screen.findByText('Rejected')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Request swap' })).not.toBeInTheDocument();

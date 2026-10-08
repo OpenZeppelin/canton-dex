@@ -1,73 +1,344 @@
 @import '@xyflow/react/dist/style.css';
 
-.daml-flows { --flow-bg: oklch(0.945 0.025 250); --flow-lane-border: color-mix(in oklab, var(--foreground) 15%, var(--flow-bg)); --flow-exercise-accent: var(--warning); --flow-off-ledger-bg: color-mix(in oklab, var(--primary) 20%, var(--primary-soft)); }
-.dark .daml-flows { --flow-bg: oklch(0.35 0.06 250); }
-.daml-flows .flow-shell { display: flex; flex: 1; min-height: 0; flex-direction: column; margin: 12px 16px 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-sm); }
-.daml-flows .flow-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 7px 12px; border-bottom: 1px solid var(--border); flex: none; }
-.daml-flows .flow-tools button { flex: none; }
-.daml-flows .zoom-value { font-variant-numeric: tabular-nums; color: var(--muted-foreground); width: 36px; text-align: center; font-size: 12px; }
-.daml-flows .canvas-instruction { margin-left: auto; color: var(--muted-foreground); font-size: 12px; }
-.daml-flows .flow-canvas { position: relative; flex: 1; min-height: 0; background: var(--card); --flow-wire: color-mix(in oklab, var(--foreground) 50%, var(--flow-bg)); }
-.daml-flows .react-flow__attribution { background: var(--card); }
-.daml-flows .react-flow__attribution a { color: var(--muted-foreground); }
-.daml-flows .flow-footer { display: flex; justify-content: space-between; gap: 12px; color: var(--muted-foreground); padding: 10px 26px 12px; font-size: 12px; }
-.daml-flows .flow-legend { display: flex; align-items: center; gap: 6px; }
-.daml-flows .flow-legend i { width: 5px; height: 5px; border-radius: 2px; margin-left: 9px; }
-.daml-flows .legend-exercise { background: var(--flow-exercise-accent); }
-.daml-flows .legend-create { background: var(--success); }
-.daml-flows .legend-decision { background: var(--primary); transform: rotate(45deg); }
-.daml-flows .legend-archive, .daml-flows .legend-check, .daml-flows .legend-activity { background: var(--muted-foreground); }
-.daml-flows .legend-loop { background: var(--primary); }
-.daml-flows .flow-legend .legend-off-ledger { width: 12px; height: 9px; border: 1px dashed var(--primary); background: var(--flow-off-ledger-bg); }
-@media(max-width: 900px) { .daml-flows .flow-canvas { min-height: 420px; } .daml-flows .canvas-instruction { flex-basis: 100%; margin-left: 0; } }
+.daml-flows {
+  --flow-bg: color-mix(in oklab, var(--primary) 5%, var(--card));
+  --flow-lane-border: color-mix(in oklab, var(--foreground) 12%, var(--flow-bg));
+  --flow-exercise-accent: var(--warning);
+  --flow-off-ledger-bg: color-mix(in oklab, var(--primary) 12%, var(--card));
+}
+.daml-flows .flow-shell {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  margin: 0 24px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
+}
+.daml-flows .flow-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 12px;
+  border-bottom: 1px solid var(--border);
+  flex: none;
+}
+.daml-flows .flow-tools button {
+  flex: none;
+}
+.daml-flows .zoom-value {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+  width: 36px;
+  text-align: center;
+  font-size: 12px;
+}
+.daml-flows .canvas-instruction {
+  margin-left: auto;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.daml-flows .flow-canvas {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: var(--card);
+  --flow-wire: color-mix(in oklab, var(--foreground) 50%, var(--flow-bg));
+}
+.daml-flows .react-flow__attribution {
+  background: var(--card);
+}
+.daml-flows .react-flow__attribution a {
+  color: var(--muted-foreground);
+}
+.daml-flows .flow-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--muted-foreground);
+  padding: 14px 28px 20px;
+  font-size: 12px;
+}
+.daml-flows .flow-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.daml-flows .flow-legend i {
+  width: 5px;
+  height: 5px;
+  border-radius: 2px;
+  margin-left: 9px;
+}
+.daml-flows .legend-exercise {
+  background: var(--flow-exercise-accent);
+}
+.daml-flows .legend-create {
+  background: var(--success);
+}
+.daml-flows .legend-decision {
+  background: var(--primary);
+  transform: rotate(45deg);
+}
+.daml-flows .legend-archive,
+.daml-flows .legend-check,
+.daml-flows .legend-activity {
+  background: var(--muted-foreground);
+}
+.daml-flows .legend-loop {
+  background: var(--primary);
+}
+.daml-flows .flow-legend .legend-off-ledger {
+  width: 12px;
+  height: 9px;
+  border: 1px dashed var(--primary);
+  background: var(--flow-off-ledger-bg);
+}
+@media (max-width: 900px) {
+  .daml-flows .flow-shell {
+    margin: 0 16px;
+  }
+  .daml-flows .flow-canvas {
+    min-height: 420px;
+  }
+  .daml-flows .canvas-instruction {
+    flex-basis: 100%;
+    margin-left: 0;
+  }
+  .daml-flows .flow-footer {
+    padding: 14px 20px 20px;
+  }
+}
 
 /* Headers follow the columns horizontally without scaling their text. */
-.daml-flows .flow-lane-headers { position: relative; flex: none; height: 64px; overflow: hidden; background: var(--card); }
-.daml-flows .flow-lane-headers header { position: absolute; top: 0; box-sizing: border-box; height: 100%; padding: 0 22px; display: flex; align-items: center; justify-content: center; text-align: center; border-left: 1px solid var(--flow-lane-border); border-right: 1px solid var(--flow-lane-border); border-bottom: 1px solid var(--border); background: var(--card); }
-.daml-flows .flow-lane-headers header > div { min-width: 0; }
-.daml-flows .flow-lane-headers strong, .daml-flows .flow-lane-headers header div > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.daml-flows .flow-lane-headers strong { font-size: 16px; line-height: 22px; font-weight: 600; }
-.daml-flows .flow-lane-headers header div > span { margin-top: 4px; color: var(--muted-foreground); font-size: 13px; line-height: 18px; }
-.daml-flows .flow-lane { width: 100%; height: 100%; border-left: 1px solid var(--flow-lane-border); border-right: 1px solid var(--flow-lane-border); background: color-mix(in oklab, var(--flow-bg) 65%, transparent); }
-.daml-flows header.flow-header--off-ledger { border-bottom: 2px dashed var(--primary); }
-.daml-flows .flow-step { width: 100%; height: 100%; padding: 12px 16px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); color: var(--foreground); box-shadow: var(--shadow-sm); }
-.daml-flows .step-meta { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; line-height: 18px; }
-.daml-flows .step-kind { display: flex; align-items: center; gap: 5px; color: var(--muted-foreground); font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .07em; }
-.daml-flows .step-kind i { width: 5px; height: 5px; border-radius: 2px; background: currentColor; opacity: .8; }
-.daml-flows .step-number { font-size: 13px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; opacity: .6; }
-.daml-flows .step-label { font-size: 22px; white-space: pre-line; overflow-wrap: anywhere; line-height: 30px; }
-.daml-flows .step-label strong { font-weight: 600; }
+.daml-flows .flow-lane-headers {
+  position: relative;
+  flex: none;
+  height: 64px;
+  overflow: hidden;
+  background: var(--card);
+}
+.daml-flows .flow-lane-headers header {
+  position: absolute;
+  top: 0;
+  box-sizing: border-box;
+  height: 100%;
+  padding: 0 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  border-left: 1px solid var(--flow-lane-border);
+  border-right: 1px solid var(--flow-lane-border);
+  border-bottom: 1px solid var(--border);
+  background: var(--card);
+}
+.daml-flows .flow-lane-headers header > div {
+  min-width: 0;
+}
+.daml-flows .flow-lane-headers strong,
+.daml-flows .flow-lane-headers header div > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.daml-flows .flow-lane-headers strong {
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 600;
+}
+.daml-flows .flow-lane-headers header div > span {
+  margin-top: 4px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 18px;
+}
+.daml-flows .flow-lane {
+  width: 100%;
+  height: 100%;
+  border-left: 1px solid var(--flow-lane-border);
+  border-right: 1px solid var(--flow-lane-border);
+  background: color-mix(in oklab, var(--flow-bg) 65%, transparent);
+}
+.daml-flows header.flow-header--off-ledger {
+  border-bottom: 2px dashed var(--primary);
+}
+.daml-flows .flow-step {
+  width: 100%;
+  height: 100%;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: var(--shadow-sm);
+}
+.daml-flows .step-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+  line-height: 18px;
+}
+.daml-flows .step-kind {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+}
+.daml-flows .step-kind i {
+  width: 5px;
+  height: 5px;
+  border-radius: 2px;
+  background: currentColor;
+  opacity: 0.8;
+}
+.daml-flows .step-number {
+  font-size: 13px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.6;
+}
+.daml-flows .step-label {
+  font-size: 22px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  line-height: 30px;
+}
+.daml-flows .step-label strong {
+  font-weight: 600;
+}
 .daml-flows .flow-step--exercise {
   border-color: color-mix(in oklab, var(--flow-exercise-accent) 65%, var(--border));
-  background: color-mix(in oklab, var(--flow-exercise-accent) 28%, var(--card));
-  box-shadow: inset 3px 0 0 var(--flow-exercise-accent), var(--shadow-sm);
+  background: color-mix(in oklab, var(--flow-exercise-accent) 18%, var(--card));
+  box-shadow:
+    inset 3px 0 0 var(--flow-exercise-accent),
+    var(--shadow-sm);
 }
-.daml-flows .flow-step--exercise .step-kind { color: color-mix(in oklab, var(--flow-exercise-accent) 65%, var(--foreground)); }
-.daml-flows .flow-step--exercise .step-number { opacity: 1; }
+.daml-flows .flow-step--exercise .step-kind {
+  color: color-mix(in oklab, var(--flow-exercise-accent) 65%, var(--foreground));
+}
+.daml-flows .flow-step--exercise .step-number {
+  opacity: 1;
+}
 .daml-flows .flow-step--create {
   --flow-step-accent: var(--success);
   border-color: color-mix(in oklab, var(--flow-step-accent) 75%, var(--border));
-  background: color-mix(in oklab, var(--flow-step-accent) 32%, var(--card));
-  box-shadow: inset 3px 0 0 var(--flow-step-accent), var(--shadow-sm);
+  background: color-mix(in oklab, var(--flow-step-accent) 18%, var(--card));
+  box-shadow:
+    inset 3px 0 0 var(--flow-step-accent),
+    var(--shadow-sm);
 }
-.daml-flows .flow-step--create .step-kind { color: color-mix(in oklab, var(--flow-step-accent) 80%, var(--foreground)); }
-.daml-flows .flow-step--archive .step-kind { color: var(--muted-foreground); }
-.daml-flows .flow-step--decision, .daml-flows .flow-step--loop { border-color: var(--primary-border); background: color-mix(in oklab, var(--primary) 6%, var(--card)); }
-.daml-flows .flow-step--decision .step-kind, .daml-flows .flow-step--loop .step-kind { color: var(--primary); }
-.daml-flows .flow-step--decision .step-kind i { transform: rotate(45deg); border-radius: 0; }
-.daml-flows .flow-step--off-ledger { border: 2px dashed var(--primary); background: var(--flow-off-ledger-bg); box-shadow: var(--shadow-sm); }
-.daml-flows .flow-step--off-ledger .step-kind { color: color-mix(in oklab, var(--primary) 65%, var(--foreground)); }
-.daml-flows .flow-step--start, .daml-flows .flow-step--stop { display: flex; align-items: center; justify-content: center; padding: 0; border-radius: 999px; border: 2px solid var(--foreground); background: var(--card); box-shadow: var(--shadow-sm); }
-.daml-flows .flow-step--stop { background: var(--foreground); color: var(--background); }
-.daml-flows .terminal-label { display: flex; align-items: center; gap: 12px; font-size: 24px; line-height: 30px; font-weight: 600; white-space: nowrap; }
-.daml-flows .terminal-label::before { content: ''; width: 12px; height: 12px; border-radius: 50%; background: currentColor; }
-.daml-flows .flow-step--stop .terminal-label::before { border-radius: 2px; }
-.daml-flows .flow-step .react-flow__handle { opacity: 0; width: 1px; height: 1px; min-width: 1px; min-height: 1px; pointer-events: none; }
-.daml-flows .wire-label { position: absolute; border: 1px solid var(--border); background: var(--card); color: var(--muted-foreground); padding: 2px 7px; border-radius: 5px; font-size: 14px; line-height: 20px; }
-.daml-flows .flow-group { width: 100%; height: 100%; border: 2px dashed var(--muted-foreground); border-radius: var(--radius); background: color-mix(in oklab, var(--info) 10%, var(--flow-bg)); }
+.daml-flows .flow-step--create .step-kind {
+  color: color-mix(in oklab, var(--flow-step-accent) 80%, var(--foreground));
+}
+.daml-flows .flow-step--archive .step-kind {
+  color: var(--muted-foreground);
+}
+.daml-flows .flow-step--decision,
+.daml-flows .flow-step--loop {
+  border-color: var(--primary-border);
+  background: color-mix(in oklab, var(--primary) 6%, var(--card));
+}
+.daml-flows .flow-step--decision .step-kind,
+.daml-flows .flow-step--loop .step-kind {
+  color: var(--primary);
+}
+.daml-flows .flow-step--decision .step-kind i {
+  transform: rotate(45deg);
+  border-radius: 0;
+}
+.daml-flows .flow-step--off-ledger {
+  border: 2px dashed var(--primary);
+  background: var(--flow-off-ledger-bg);
+  box-shadow: var(--shadow-sm);
+}
+.daml-flows .flow-step--off-ledger .step-kind {
+  color: color-mix(in oklab, var(--primary) 65%, var(--foreground));
+}
+.daml-flows .flow-step--start,
+.daml-flows .flow-step--stop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 999px;
+  border: 2px solid var(--foreground);
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
+}
+.daml-flows .flow-step--stop {
+  background: var(--foreground);
+  color: var(--background);
+}
+.daml-flows .terminal-label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 24px;
+  line-height: 30px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.daml-flows .terminal-label::before {
+  content: '';
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.daml-flows .flow-step--stop .terminal-label::before {
+  border-radius: 2px;
+}
+.daml-flows .flow-step .react-flow__handle {
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  min-width: 1px;
+  min-height: 1px;
+  pointer-events: none;
+}
+.daml-flows .wire-label {
+  position: absolute;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--muted-foreground);
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 14px;
+  line-height: 20px;
+}
+.daml-flows .flow-group {
+  width: 100%;
+  height: 100%;
+  border: 2px dashed var(--muted-foreground);
+  border-radius: var(--radius);
+  background: color-mix(in oklab, var(--info) 10%, var(--flow-bg));
+}
 .daml-flows .flow-group-label {
-  position: absolute; top: 12px; left: 16px; max-width: calc(100% - 32px); padding: 8px 14px;
-  border: 1px solid #e2cf78; border-radius: 2px; background: #fff3a6; color: #403511;
-  box-shadow: 0 2px 5px oklch(0 0 0 / 0.18);
-  font-size: 20px; line-height: 28px; white-space: pre-line;
+  position: absolute;
+  top: 12px;
+  left: 16px;
+  max-width: calc(100% - 32px);
+  padding: 8px 14px;
+  border: 1px solid color-mix(in oklab, var(--warning) 55%, var(--border));
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklab, var(--warning) 18%, var(--card));
+  color: var(--foreground);
+  box-shadow: var(--shadow-sm);
+  font-size: 20px;
+  line-height: 28px;
+  white-space: pre-line;
 }

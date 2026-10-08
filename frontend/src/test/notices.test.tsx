@@ -5,6 +5,7 @@ import { App } from '../App';
 import { DexProvider } from '../app/runtime';
 import { noticesBetween } from '../features/onboarding/notices';
 import { keycloakSession, testClient } from './clients';
+import { goTo } from './flows';
 import type { LedgerStep, Onboarding, Profile } from '../lib/api/types';
 
 const DAVID: Profile = {
@@ -223,7 +224,7 @@ describe('onboarding news in the shared notification center', () => {
     await screen.findByText('Waiting for the venue operator');
     await update(APPROVED);
     await user.click(await screen.findByRole('button', { name: 'Dismiss notification: Application approved' }));
-    await user.click(screen.getByRole('button', { name: 'Onboarding' }));
+    await goTo(user, 'Onboarding');
     await screen.findByRole('heading', { name: 'Onboarding', level: 1 });
     const panel = await openNotifications(user);
     expect(within(panel).getByText('Application approved')).toBeInTheDocument();

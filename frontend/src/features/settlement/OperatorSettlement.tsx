@@ -5,6 +5,7 @@ import { EmptyState, ErrorState, Loading, RefreshFailure } from '../../ui/States
 import { PageHeader } from '../../ui/PageHeader';
 import { PoolSettlement } from './PoolSettlement';
 import { usePoolPause } from './usePoolPause';
+import './settlement.css';
 
 /**
  * One pool's settlement, and nothing else.
@@ -28,12 +29,12 @@ export function OperatorSettlement() {
   }
 
   return (
-    <div className="flex flex-col gap-6 fade-in">
+    <div className="settlement-workspace flex flex-col gap-6 fade-in">
       <PageHeader
         title="Settlement"
         actions={
           pool ? (
-            <div className="w-64">
+            <div className="settlement-pool-picker w-64 max-w-full">
               <SelectControl
                 label="Pool"
                 hideLabel

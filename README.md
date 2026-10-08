@@ -156,7 +156,7 @@ Onboarding lets a new trader join the app and access selected pools. To try the 
 The app simulates identity checks with test documents; no files are uploaded. In Docker mode, MetaMask signs the party registration and the local Canton ledger records the party and pool access.
 
 1. **Trader:** In a browser profile with MetaMask Flask, open the [app](http://localhost:5180/), click **Create an account** and complete the form.
-2. **Trader:** Open **Onboarding**, fill in all required fields with demo data, select test documents and click **Submit application**.
+2. **Trader:** In the sidebar, open **Account → Onboarding**, fill in all required fields with demo data, select test documents and click **Submit application**.
 3. **Operator:** Use another browser profile or log out of the trader account, then sign in as the operator. Open **Onboarding requests** and select the trader's application.
 4. **Operator:** Select one or more of your pools, check the **Party name** and click **Accept**.
 5. **Trader:** Return to the trader profile or sign back in as the trader, then open **Onboarding**. Click **Connect MetaMask**, install the custom Canton Snap if prompted and approve the wallet prompts.
@@ -167,9 +167,9 @@ The app simulates identity checks with test documents; no files are uploaded. In
 
 The faucet gives your registered party a one-time bundle of BTC, ETH and USDC for local testing. These are synthetic tokens on the local Canton ledger.
 
-1. **Trader:** After [onboarding](#onboarding-and-creating-users), open **Faucet** and click **Get test tokens**.
+1. **Trader:** After [onboarding](#onboarding-and-creating-users), open **Account → Faucet** in the sidebar and click **Get test tokens**.
 2. **Trader:** Click **Sign in MetaMask** and confirm the Canton Snap prompt.
-3. **Trader:** Wait for **Test tokens claimed**, then open **Swap** or **Liquidity** to check your balances.
+3. **Trader:** Wait for **Test tokens claimed**, then open **Swap → Wallet balances** or **Portfolio → Positions** to check your balances.
 
 > **Note:** Check Canton balances in the app. MetaMask's Ethereum activity does not show these operations.
 
@@ -187,7 +187,7 @@ For a test price of 50 quote tokens per base token, enter `50`: a first deposit 
 
 Acceptance creates the pool and grants the operator settlement authority. If it shows **Acceptance needs attention**, expand it to read the error. To withdraw a pending proposal, expand it in **Pools** and click **Withdraw**.
 
-All pools appear on the trader's **Dashboard**. For a pool without access, click **Request access**. The operator reviews it under **Onboarding requests → Pool access requests** and clicks **Approve** or **Reject**. Once Canton confirms access, the pool becomes available in **Swap** and **Liquidity**.
+All pools appear under **Pools**. Open a pool without access and click **Request access**. The operator reviews it under **Pool access → Pool access requests** and clicks **Approve** or **Reject**. Once Canton confirms access, the pool becomes available in **Swap** and **Portfolio**.
 
 ### Swaps
 
@@ -208,20 +208,20 @@ Liquidity supplies the tokens used for swaps. LP tokens represent your share of 
 
 Add both pool tokens and receive LP tokens when the operator settles your request.
 
-1. **Trader:** Get funds from [Faucet](#faucet), then open **Liquidity** and select a pool.
-2. **Trader:** Enter maximum amounts you can cover in full for both tokens, then click **Get a quote**.
+1. **Trader:** Get funds from [Faucet](#faucet), then open **Portfolio → Add liquidity** and select a pool.
+2. **Trader:** Enter maximum amounts you can cover in full for both tokens, then click **Review deposit**.
 3. **Trader:** Review the expected deposit, refund and minimum LP, click **Request deposit** and confirm in MetaMask.
 4. **Operator:** Open **Settlement** for that pool, choose **Add liquidity**, review the next batch and click **Run batch**.
-5. **Trader:** Wait for **Settled** under **Your deposits** and check the actual deposit and refund. Find the LP balance in **Your positions**.
+5. **Trader:** Wait for **Settled** under **Portfolio → Activity → Deposits** and check the actual deposit and refund. Find the LP balance under **Portfolio → Positions**.
 
 #### Withdraw
 
 Withdraw LP tokens to receive your share of both pool tokens after operator settlement.
 
-1. **Trader:** In **Liquidity → Your positions**, click **Withdraw**, enter an available LP amount and click **Get a quote**.
+1. **Trader:** In **Portfolio → Positions**, click **Manage position → Remove liquidity**, enter an available LP amount and click **Review withdrawal**.
 2. **Trader:** Review the expected and minimum output, click **Request withdrawal** and confirm in MetaMask.
 3. **Operator:** Open **Settlement** for that pool, choose **Withdraw liquidity**, review the next batch and click **Run batch**.
-4. **Trader:** Wait for **Settled** under **Your withdrawals** and check the tokens received.
+4. **Trader:** Wait for **Settled** under **Portfolio → Activity → Withdrawals** and check the tokens received.
 
 Your pool access and KYC approval must still be valid to withdraw. The initial `0.0000001 LP` is permanently locked.
 
@@ -231,7 +231,7 @@ To settle one swap, deposit or withdrawal, the operator opens its **Details** in
 
 When a request expires before settlement, recover the tokens or LP it still holds. Your pool access and KYC approval must still be valid.
 
-1. **Trader:** Find the expired request in **Your swaps**, **Your deposits** or **Your withdrawals**.
+1. **Trader:** Find the expired request under **Portfolio → Activity → Swaps**, **Deposits** or **Withdrawals**.
 2. **Trader:** Click **Reclaim** for a swap, or **Recover funds** → **Sign recovery** for a liquidity request.
 3. **Trader:** Confirm in MetaMask and wait for **Reclaimed** or **Funds recovered** before checking your available balance.
 
@@ -246,7 +246,7 @@ Prepare a successor `OPERATOR` account and its signing identity as described in 
 1. **DVV:** Open **Active pools**, find the pool and click **Propose successor**. Choose the successor and submit the proposal for that pool.
 2. **Successor:** Sign in with that operator account, open the succession invitation from **Notifications** and click **Accept** or **Decline** for the nominated pool.
 3. **New operator:** Follow acceptance and activation in the invitation view. Pending handovers remain in **Notifications** after sign-in or clearing history. **DVV** monitors and manages each pool through **Active pools**.
-4. **New operator:** Once activated for that pool, review traders and approve their access through **Approve access**. Wait for its previous requests to be released, then open **Settlement**, select the pool and click **Resume pool**.
+4. **New operator:** Once activated for that pool, review traders and approve their access through **Pool access**. Wait for its previous requests to be released, then open **Settlement**, select the pool and click **Resume pool**.
 
 DVV can **Withdraw proposal** for a pool before acceptance. Declining or withdrawing leaves that pool paused; another succession must be accepted before it can resume. Operators administer only their assigned pools; the **Active pools** dashboard is exclusive to DVV.
 

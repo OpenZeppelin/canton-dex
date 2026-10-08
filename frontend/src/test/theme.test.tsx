@@ -106,6 +106,7 @@ describe('the whole app', () => {
   it('opens in the theme the reader last chose', async () => {
     const { user } = renderApp();
 
+    await user.click(await screen.findByRole('button', { name: 'Account and settings' }));
     await user.click(await screen.findByRole('button', { name: 'Switch to dark theme' }));
     expect(document.documentElement.classList.contains('dark')).toBe(true);
 
@@ -115,6 +116,7 @@ describe('the whole app', () => {
     renderApp();
 
     expect(document.documentElement.classList.contains('dark')).toBe(true);
+    await user.click(await screen.findByRole('button', { name: 'Account and settings' }));
     expect(await screen.findByRole('button', { name: 'Switch to light theme' })).toBeInTheDocument();
   });
 });

@@ -1,12 +1,5 @@
 import { useId, type ReactNode } from 'react';
-import {
-  Banner,
-  CardContent,
-  DataTable,
-  Input,
-  Label,
-  LoadingButton as Button,
-} from '@openzeppelin/ui-components';
+import { Banner, CardContent, DataTable, Input, Label, LoadingButton as Button } from '@openzeppelin/ui-components';
 import { NUMERIC } from '../../ui/table';
 import type { AsyncResult } from '../../app/useAsync';
 import type { SettlementMonitoring, SettlementRequest, SettlementRequestRef } from '../../lib/api/types';
@@ -14,15 +7,7 @@ import { formatAge } from '../../lib/labels';
 import { StatusBadge } from '../../ui/Badge';
 import { Card, CardHeader } from '../../ui/Card';
 import { AsyncSection, EmptyState } from '../../ui/States';
-import {
-  isWaiting,
-  sameRequest,
-  VIEWS,
-  visible,
-  type FamilyInfo,
-  type QueueRow,
-  type View,
-} from './queueRows';
+import { isWaiting, sameRequest, VIEWS, visible, type FamilyInfo, type QueueRow, type View } from './queueRows';
 import { Deadline, DeferButton, DetailsButton, RequestCell } from './RequestCells';
 
 /**
@@ -33,6 +18,7 @@ import { Deadline, DeferButton, DetailsButton, RequestCell } from './RequestCell
 export function QueueTable({
   family,
   actions,
+  preview,
   queue,
   rows,
   monitoring,
@@ -51,6 +37,8 @@ export function QueueTable({
   family: FamilyInfo;
   /** What the operator does to this queue as a whole: its settings and its manual run. */
   actions: ReactNode;
+  /** The exact batch the queue's primary action will send. */
+  preview: ReactNode;
   queue: AsyncResult<SettlementRequest[]>;
   /** The family's queued rows, deferred ones excluded, in arrival order. */
   rows: QueueRow[] | undefined;
@@ -81,7 +69,7 @@ export function QueueTable({
   const why = reason ?? headBlocked?.error;
 
   return (
-    <Card>
+    <Card className="settlement-queue">
       <CardHeader
         title={family.title}
         titleId={titleId}
@@ -98,14 +86,19 @@ export function QueueTable({
       {headBlocked || reason ? (
         <CardContent className="px-5 pt-4 pb-0">
           <Banner variant="warning" title="The head of this queue cannot settle" size="compact" dismissible={false}>
-            {why ?? 'The venue reports it blocked at the current reserves.'} Other queues are
-            independent.
+            {why ?? 'The venue reports it blocked at the current reserves.'} Other queues are independent.
           </Banner>
         </CardContent>
       ) : null}
 
-      <CardContent className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
-        <div role="group" aria-label="Show" className="bg-surface flex flex-wrap gap-0.5 rounded-2xl border p-[0.1875rem]">
+      {preview}
+
+      <CardContent className="settlement-queue-toolbar flex flex-wrap items-center justify-between gap-3 px-5 py-3">
+        <div
+          role="group"
+          aria-label="Show"
+          className="bg-surface flex flex-wrap gap-0.5 rounded-2xl border p-[0.1875rem]"
+        >
           {VIEWS.map((one) => (
             <Button
               key={one.id}
@@ -113,7 +106,7 @@ export function QueueTable({
               variant="ghost"
               size="sm"
               aria-pressed={view === one.id}
-              className="text-muted-foreground aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-card h-7 rounded-full px-3 text-[0.75rem] font-medium"
+              className="text-muted-foreground aria-pressed:bg-primary-soft aria-pressed:text-primary h-7 rounded-full px-3 text-[0.75rem] font-medium"
               onClick={() => onView(one.id)}
             >
               {one.label}
@@ -126,8 +119,8 @@ export function QueueTable({
         <Input
           id={searchId}
           type="search"
-          placeholder="Request, quote, trader or allocation"
-          className="h-8 w-72 text-xs"
+          placeholder="Search requests"
+          className="settlement-search h-9 w-72 max-w-full text-sm"
           value={search}
           onChange={(event) => onSearch(event.target.value)}
         />
@@ -168,7 +161,7 @@ export function QueueTable({
                   id: 'status',
                   header: 'Status',
                   cell: (row) => (
-                    <div className="flex flex-col gap-1">
+                    <div className="flex flex-col items-start gap-1">
                       <StatusBadge tone={sameRequest(row, blocked) ? 'warning' : row.tone} label={row.label} />
                       {row.error ? <span className="text-muted-foreground text-xs">{row.error}</span> : null}
                     </div>
@@ -192,12 +185,7 @@ export function QueueTable({
                   cell: (row) => (
                     <div className="flex items-center justify-end gap-1">
                       {isWaiting(row, now) ? (
-                        <DeferButton
-                          row={row}
-                          holding={holding}
-                          disabled={holdsLocked || busy}
-                          onDefer={onDefer}
-                        />
+                        <DeferButton row={row} holding={holding} disabled={holdsLocked || busy} onDefer={onDefer} />
                       ) : null}
                       <DetailsButton row={row} onOpen={onOpen} />
                     </div>

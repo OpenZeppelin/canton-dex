@@ -1,4 +1,14 @@
-import { Banner, Button, DataTable, type DataTableColumn } from '@openzeppelin/ui-components';
+import {
+  Banner,
+  Button,
+  DataTable,
+  Input,
+  Tabs,
+  TabsList,
+  TabsTrigger,
+  type DataTableColumn,
+} from '@openzeppelin/ui-components';
+import { useState } from 'react';
 import { useDexClient } from '../../app/runtime';
 import { useAction, useAsync } from '../../app/useAsync';
 import type { PoolAccessRequest } from '../../lib/api/types';
@@ -8,15 +18,19 @@ import { Card, CardHeader } from '../../ui/Card';
 import { Mono } from '../../ui/Mono';
 import { AsyncSection, EmptyState } from '../../ui/States';
 import { usePoolCatalogue } from '../pools/PoolStatus';
+import './onboarding.css';
 
 export function PoolAccessRequests() {
   const client = useDexClient();
+  const [search, setSearch] = useState('');
+  const [onlyPending, setOnlyPending] = useState(false);
   const catalogue = usePoolCatalogue();
   const requests = useAsync((signal) => client.governance.listAccessRequests({ signal }), [client], {
     pollWhile: () => true,
   });
   const decision = useAction((id: string, action: 'approve' | 'reject') =>
-    client.governance.decideAccessRequest(id, action));
+    client.governance.decideAccessRequest(id, action),
+  );
 
   async function decide(id: string, action: 'approve' | 'reject') {
     await decision.perform(id, action);
@@ -25,35 +39,134 @@ export function PoolAccessRequests() {
 
   const columns: DataTableColumn<PoolAccessRequest>[] = [
     {
-      id: 'trader', header: 'Trader',
-      cell: (request) => <span className="flex flex-col">{request.displayName}<Mono>{shortParty(request.trader)}</Mono></span>,
+      id: 'trader',
+      header: 'Trader',
+      cell: (request) => (
+        <span className="flex flex-col gap-1">
+          <span className="font-medium">{request.displayName}</span>
+          <Mono>{shortParty(request.trader)}</Mono>
+        </span>
+      ),
     },
     { id: 'pool', header: 'Pool', cell: (request) => poolNameOf(catalogue.data ?? [], request.poolId) },
     { id: 'created', header: 'Requested', cell: (request) => formatDateTime(request.createdAt) },
     {
-      id: 'status', header: 'Status',
-      cell: (request) => <div className="flex flex-col gap-1"><StatusBadge
-        tone={request.status === 'APPROVED' ? 'success' : request.status === 'REJECTED' || request.status === 'FAILED' ? 'warning' : 'progress'}
-        label={request.status === 'APPROVING' ? 'Confirming access' : request.status.charAt(0) + request.status.slice(1).toLowerCase()}
-      />{request.error ? <span className="text-destructive text-xs">{request.error}</span> : null}</div>,
+      id: 'status',
+      header: 'Status',
+      cell: (request) => (
+        <div className="flex flex-col items-start gap-1">
+          <StatusBadge
+            tone={
+              request.status === 'APPROVED'
+                ? 'success'
+                : request.status === 'REJECTED' || request.status === 'FAILED'
+                  ? 'warning'
+                  : 'progress'
+            }
+            label={
+              request.status === 'APPROVING'
+                ? 'Confirming access'
+                : request.status.charAt(0) + request.status.slice(1).toLowerCase()
+            }
+          />
+          {request.error ? <span className="text-destructive text-xs">{request.error}</span> : null}
+        </div>
+      ),
     },
     {
-      id: 'review', header: 'Review',
-      cell: (request) => request.status === 'PENDING' ? (
-        <div className="flex gap-2">
-          <Button size="sm" disabled={decision.pending || requests.error !== undefined} onClick={() => void decide(request.id, 'approve')}>Approve</Button>
-          <Button size="sm" variant="outline" disabled={decision.pending || requests.error !== undefined} onClick={() => void decide(request.id, 'reject')}>Reject</Button>
-        </div>
-      ) : null,
+      id: 'review',
+      header: 'Review',
+      cell: (request) =>
+        request.status === 'PENDING' ? (
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              disabled={decision.pending || requests.error !== undefined}
+              onClick={() => void decide(request.id, 'approve')}
+            >
+              Approve
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={decision.pending || requests.error !== undefined}
+              onClick={() => void decide(request.id, 'reject')}
+            >
+              Reject
+            </Button>
+          </div>
+        ) : null,
     },
   ];
 
   return (
     <Card>
-      <CardHeader title="Pool access requests" />
-      {decision.error ? <Banner variant="error" size="compact" dismissible={false}>{decision.error.message}</Banner> : null}
-      <AsyncSection result={requests} label="Loading pool access requests" empty={<EmptyState title="No pool access requests yet" />}>
-        {(rows) => <DataTable caption="Pool access requests" rows={rows} columns={columns} getRowKey={(request) => request.id} className="border-0" />}
+      <CardHeader
+        title="Pool access requests"
+        description={
+          requests.data
+            ? `${requests.data.filter((request) => request.status === 'PENDING').length} awaiting a decision`
+            : undefined
+        }
+      />
+      <div className="queue-toolbar">
+        <Tabs className="w-auto" value={onlyPending ? 'pending' : 'all'} onValueChange={(value) => setOnlyPending(value === 'pending')}>
+          <TabsList>
+            <TabsTrigger value="all">All requests</TabsTrigger>
+            <TabsTrigger value="pending">Needs review</TabsTrigger>
+          </TabsList>
+        </Tabs>
+        <Input
+          aria-label="Search pool access requests"
+          placeholder="Search traders or pools"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+        />
+      </div>
+      {decision.error ? (
+        <Banner variant="error" size="compact" dismissible={false}>
+          {decision.error.message}
+        </Banner>
+      ) : null}
+      <AsyncSection
+        result={requests}
+        label="Loading pool access requests"
+        empty={<EmptyState title="No pool access requests yet" />}
+      >
+        {(rows) => {
+          const query = search.trim().toLocaleLowerCase();
+          const visible = rows.filter(
+            (request) =>
+              (!onlyPending || request.status === 'PENDING') &&
+              `${request.displayName} ${request.trader} ${poolNameOf(catalogue.data ?? [], request.poolId)}`
+                .toLocaleLowerCase()
+                .includes(query),
+          );
+          return visible.length === 0 ? (
+            <EmptyState
+              title="No matching requests"
+              action={
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setSearch('');
+                    setOnlyPending(false);
+                  }}
+                >
+                  Clear filters
+                </Button>
+              }
+            />
+          ) : (
+            <DataTable
+              caption="Pool access requests"
+              rows={visible}
+              columns={columns}
+              getRowKey={(request) => request.id}
+              className="border-0"
+            />
+          );
+        }}
       </AsyncSection>
     </Card>
   );

@@ -52,7 +52,7 @@ function Shell({
     // `min-w-0` lets a field shrink inside a grid or a flex row. Without it a
     // hint carrying a party identifier holds the column open and the page
     // scrolls sideways.
-    <div className="flex min-w-0 flex-col gap-1.5">
+    <div className="dx-field flex min-w-0 flex-col gap-1.5">
       <Label className={hideLabel ? 'sr-only' : 'text-xs font-medium'} htmlFor={controlId}>
         {label}
       </Label>
@@ -121,19 +121,7 @@ export const SelectControl = forwardRef<
     placeholder?: string;
   }
 >(function SelectControl(
-  {
-    label,
-    hint,
-    error,
-    hideLabel,
-    controlClassName,
-    options,
-    value,
-    onValueChange,
-    onBlur,
-    disabled,
-    placeholder,
-  },
+  { label, hint, error, hideLabel, controlClassName, options, value, onValueChange, onBlur, disabled, placeholder },
   ref,
 ) {
   const id = useId();

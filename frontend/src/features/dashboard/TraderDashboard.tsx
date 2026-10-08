@@ -16,6 +16,7 @@ import { Holdings } from './Holdings';
 import { nextStep, type NextStepTarget } from './nextStep';
 import { PoolAccess } from './PoolAccess';
 import { SwapRequestsCard } from './SwapRequestsCard';
+import './dashboard.css';
 
 /**
  * The trader's first screen: where the onboarding stands, which pools the
@@ -45,7 +46,7 @@ export function TraderDashboard({
   return (
     <div className="flex flex-col gap-6 fade-in">
       <PageHeader
-        title="Dashboard"
+        title={demo ? 'Portfolio' : 'Account overview'}
         description={
           party ? (
             <>
@@ -72,15 +73,18 @@ export function TraderDashboard({
         />
       )}
 
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(19rem,1fr))] items-start gap-4">
+      <div className="account-grid">
+        {demo ? <SwapRequestsCard demo={demo} /> : <Holdings />}
         <Card>
           <CardHeader
-            title="Pools"
+            title="Pool access"
             actions={open.length > 0 ? <StatusBadge tone="neutral" label={String(open.length)} /> : null}
           />
           {access.error ? <ErrorState error={access.error} onRetry={access.reload} /> : null}
           {request.error ? (
-            <Banner variant="error" size="compact" dismissible={false}>{request.error.message}</Banner>
+            <Banner variant="error" size="compact" dismissible={false}>
+              {request.error.message}
+            </Banner>
           ) : null}
           <AsyncSection
             result={catalogue}
@@ -95,23 +99,17 @@ export function TraderDashboard({
                 accessUnavailable={access.error !== undefined}
                 canRequest={onboarding.data?.status === 'COMPLETED' && onboarding.data.party?.confirmed === true}
                 pending={request.pending}
-                onRequest={(poolId) => { void request.perform(poolId).then(access.reload); }}
+                onRequest={(poolId) => {
+                  void request.perform(poolId).then(access.reload);
+                }}
                 onTrade={(poolId) => onGo('swap', poolId)}
               />
             )}
           </AsyncSection>
         </Card>
-
-        {/* The venue reads holdings from the ledger. The demo settles nothing
-            and holds nothing, so it has none to report. */}
-        {demo ? <SwapRequestsCard demo={demo} /> : <Holdings />}
       </div>
 
-      <AttestationReceipt
-        onboarding={onboarding.data ?? null}
-        pools={catalogue.data ?? []}
-        simulated={demo !== null}
-      />
+      <AttestationReceipt onboarding={onboarding.data ?? null} pools={catalogue.data ?? []} simulated={demo !== null} />
     </div>
   );
 }
@@ -134,27 +132,30 @@ function StatusStrip({
   onGo: (target: NextStepTarget) => void;
 }) {
   if (loading && onboarding === undefined) {
-    return <div className="bg-muted animate-pulse rounded-sm" style={{ height: '5rem', borderRadius: 'var(--radius-lg)' }} />;
+    return (
+      <div className="bg-muted animate-pulse rounded-sm" style={{ height: '5rem', borderRadius: 'var(--radius-lg)' }} />
+    );
   }
 
   const step = nextStep(onboarding ?? null, eligible);
   return (
-    <div className="border-primary-border shadow-card flex flex-wrap items-center gap-4 rounded-lg border bg-[linear-gradient(120deg,var(--primary-soft)_0%,var(--card)_62%)] px-5 py-4">
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <p className="font-semibold">{step.headline}</p>
-        {step.detail ? <p className="text-muted-foreground text-xs">{step.detail}</p> : null}
+    <div className="account-next-step">
+      <div className="flex min-w-0 flex-1 flex-col gap-2">
+        <p className="account-next-title">{step.headline}</p>
+        {step.detail ? <p className="text-muted-foreground text-sm">{step.detail}</p> : null}
       </div>
       <div className="flex flex-wrap items-center gap-2.5">
         {onboarding ? (
-          <StatusBadge tone={onboardingStatusTones[onboarding.status]} dot={isWorking(onboarding)} label={onboardingStatusLabels[onboarding.status]} />
+          <StatusBadge
+            tone={onboardingStatusTones[onboarding.status]}
+            dot={isWorking(onboarding)}
+            label={onboardingStatusLabels[onboarding.status]}
+          />
         ) : (
           <StatusBadge tone="neutral" label="Not started" />
         )}
         {step.action ? (
-          <Button
-            variant={step.primary ? 'default' : 'secondary'}
-            onClick={() => onGo(step.action!.target)}
-          >
+          <Button variant={step.primary ? 'default' : 'secondary'} onClick={() => onGo(step.action!.target)}>
             {step.action.label}
           </Button>
         ) : null}

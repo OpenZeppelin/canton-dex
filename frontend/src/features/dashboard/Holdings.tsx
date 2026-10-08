@@ -16,9 +16,7 @@ function keyOf(balance: TokenBalance): string {
  * sort is stable, so the venue's own order survives inside each group.
  */
 function held(balances: readonly TokenBalance[]): TokenBalance[] {
-  return [...balances].sort(
-    (left, right) => Number(isZeroAmount(left.total)) - Number(isZeroAmount(right.total)),
-  );
+  return [...balances].sort((left, right) => Number(isZeroAmount(left.total)) - Number(isZeroAmount(right.total)));
 }
 
 /**
@@ -60,17 +58,19 @@ export function Holdings() {
 function Holding({ balance }: { balance: TokenBalance }) {
   const locked = !isZeroAmount(balance.locked);
   return (
-    <li className="flex flex-col gap-1 border-b px-5 py-3 last:border-b-0">
+    <li className="flex flex-col gap-2 border-b px-6 py-5 last:border-b-0">
       <div className="flex items-center gap-3">
         <TokenLogo symbol={balance.symbol} seed={keyOf(balance)} />
         <div className="flex min-w-0 flex-1 flex-col [&>*]:truncate">
           <span className="text-sm font-semibold">{balance.symbol}</span>
-          <span className="text-muted-foreground text-xs font-mono">{balance.instrument.id}</span>
+          <span className="text-muted-foreground text-xs font-mono" title={balance.instrument.id}>
+            {balance.instrument.id}
+          </span>
         </div>
-        <div className="flex min-w-0 flex-col items-end text-right">
+        <div className="flex min-w-0 max-w-[55%] flex-col items-end text-right">
           {/* At the instrument's own precision: a whole satoshi shown to six
               places would read as nothing. */}
-          <span className="text-[0.9375rem] font-semibold tabular-nums">
+          <span className="text-xl font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere]">
             {formatExact(balance.available, balance.decimals)}
           </span>
           <span className="text-muted-foreground text-xs">available</span>
@@ -79,9 +79,8 @@ function Holding({ balance }: { balance: TokenBalance }) {
       {/* A request's allocation reserves this. It returns if that request is
           reclaimed, so it is said beside the total rather than subtracted. */}
       {locked ? (
-        <p className="text-muted-foreground text-right text-xs tabular-nums">
-          {formatExact(balance.locked, balance.decimals)} locked ·{' '}
-          {formatExact(balance.total, balance.decimals)} total
+        <p className="text-muted-foreground text-right text-xs tabular-nums [overflow-wrap:anywhere]">
+          {formatExact(balance.locked, balance.decimals)} locked · {formatExact(balance.total, balance.decimals)} total
         </p>
       ) : null}
     </li>

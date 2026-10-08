@@ -10,7 +10,6 @@ import {
 } from '@openzeppelin/ui-components';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import {
-  HISTORY_LIMIT,
   useNotifications,
   type AppNotification,
   type NotificationDestination,
@@ -213,9 +212,6 @@ export function NotificationBell({ onNavigate, canNavigate, triggerRef }: Notifi
           </ul>
         )}
       </div>
-      <p className="text-muted-foreground shrink-0 border-t px-4 py-2 text-center text-[11px]">
-        {notifications.some((notice) => notice.retained) ? 'Current session · Ongoing successions and recent updates' : `Current session · Last ${HISTORY_LIMIT} notifications`}
-      </p>
     </>
   );
 

@@ -1,0 +1,201 @@
+.account-balances-content {
+  padding: 8px 24px 16px;
+}
+
+.account-balances {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.account-balance {
+  display: grid;
+  gap: 16px;
+  padding: 18px 0;
+}
+
+.account-balance + .account-balance {
+  border-top: 1px solid var(--border);
+}
+
+.account-balance-token {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font-size: 14px;
+}
+
+.account-balance-token strong {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.account-balance-amounts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  margin: 0;
+}
+
+.account-balance-amounts > div {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.account-balance-amounts dt {
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+
+.account-balance-amounts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.025em;
+}
+
+.account-key-content {
+  padding: 8px 24px 20px;
+}
+
+.account-faucet-page {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  width: 100%;
+  max-width: 520px;
+  margin-inline: auto;
+}
+
+.account-faucet-page > header {
+  text-align: center;
+}
+
+.account-faucet-page > header > div {
+  justify-content: center;
+}
+
+.account-faucet-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 28px;
+}
+
+.account-faucet-step,
+.account-faucet-complete {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding-block: 12px;
+  text-align: center;
+}
+
+.account-faucet-step h3,
+.account-faucet-complete h3 {
+  margin: 6px 0 0;
+  font-size: 21px;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+}
+
+.account-faucet-step p,
+.account-faucet-complete p {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.account-faucet-complete {
+  padding: 36px 28px;
+}
+
+.account-faucet-icon {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 18px;
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.account-faucet-icon svg {
+  width: 25px;
+  height: 25px;
+  stroke-width: 1.5;
+}
+
+.account-faucet-icon-complete {
+  color: var(--success);
+  background: color-mix(in oklch, var(--success), transparent 90%);
+}
+
+.account-faucet-review,
+.account-faucet-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.account-faucet-amounts {
+  display: grid;
+  gap: 1px;
+  padding: 6px 18px;
+  margin: 4px 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--secondary);
+}
+
+.account-faucet-amounts li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-block: 16px;
+  font-size: 17px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.account-faucet-amounts li + li {
+  border-top: 1px solid var(--border);
+}
+
+.account-faucet-amounts li > span:last-child {
+  min-width: 0;
+  text-align: right;
+}
+
+.account-faucet-primary {
+  width: 100%;
+  min-height: 48px;
+  margin-top: 10px;
+}
+
+@media (max-width: 600px) {
+  .account-faucet-page {
+    gap: 20px;
+  }
+
+  .account-faucet-content {
+    padding: 22px 18px;
+  }
+
+  .account-faucet-amounts {
+    padding-inline: 12px;
+  }
+
+  .account-faucet-amounts li {
+    font-size: 15px;
+  }
+}

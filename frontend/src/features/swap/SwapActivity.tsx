@@ -1,21 +1,11 @@
-import {
-  Banner,
-  CardContent,
-  DataTable,
-  LoadingButton as Button,
-} from '@openzeppelin/ui-components';
+import { Banner, CardContent, DataTable, LoadingButton as Button } from '@openzeppelin/ui-components';
 import { NUMERIC } from '../../ui/table';
 import { useId, useRef, useState } from 'react';
 import { useDexClient } from '../../app/runtime';
-import { useAction, useLive, type AsyncResult } from '../../app/useAsync';
+import { useAction, useAsync, useChange, useLive, type AsyncResult } from '../../app/useAsync';
 import type { Swap, SwapActivity as SwapActivityPage, TokenBalance } from '../../lib/api/types';
 import { formatExact } from '../../lib/decimal';
-import {
-  formatDateTime,
-  shortContract,
-  swapStatusLabels,
-  swapStatusTones,
-} from '../../lib/labels';
+import { formatDateTime, shortContract, swapStatusLabels, swapStatusTones } from '../../lib/labels';
 import { Mono, References } from '../../ui/Mono';
 import { StatusBadge } from '../../ui/Badge';
 import { Card, CardHeader, DataList } from '../../ui/Card';
@@ -23,18 +13,53 @@ import { DetailDialog } from '../../ui/DetailDialog';
 import { AsyncSection, EmptyState } from '../../ui/States';
 import { walletMessage, type WalletSigner } from '../wallet/signing';
 import { lacksPoolAccess } from '../onboarding/progress';
-import { balanceOf, instrumentLabel, swapFinished } from './terms';
+import { balanceOf, instrumentLabel, lifecycle, swapFinished } from './terms';
 
 /** True while any request on the page can still change, which is when to keep reading. */
 export function hasOutstanding(page: SwapActivityPage): boolean {
   return page.items.some((swap) => !swapFinished(swap));
 }
 
+/** Portfolio history keeps its own cursor; balances follow confirmed lifecycle changes. */
+export function SwapHistory({
+  balances,
+  signer,
+  openPoolIds,
+  onHoldingsChange,
+}: {
+  balances: readonly TokenBalance[];
+  signer: WalletSigner;
+  openPoolIds: readonly string[];
+  onHoldingsChange: () => void;
+}) {
+  const client = useDexClient();
+  const [trail, setTrail] = useState<readonly string[]>([]);
+  const cursor = trail.at(-1);
+  const activity = useAsync((signal) => client.swaps.activity({ limit: 20, cursor }, { signal }), [client, cursor], {
+    pollWhile: hasOutstanding,
+  });
+  useChange(lifecycle(activity.data), onHoldingsChange);
+  return (
+      <SwapActivity
+        activity={activity}
+        balances={balances}
+        signer={signer}
+        openPoolIds={openPoolIds}
+        recovering={undefined}
+        olderCursor={activity.data?.nextCursor ?? undefined}
+        canShowNewer={trail.length > 0}
+        onShowOlder={(next) => setTrail((seen) => [...seen, next])}
+        onShowNewer={() => setTrail((seen) => seen.slice(0, -1))}
+        onReclaimed={() => {
+          activity.reload();
+          onHoldingsChange();
+        }}
+      />
+  );
+}
+
 /** The instrument's own precision, where the venue reported a balance for it. */
-function decimalsOf(
-  balances: readonly TokenBalance[],
-  instrument: Swap['inputInstrument'],
-): number | undefined {
+function decimalsOf(balances: readonly TokenBalance[], instrument: Swap['inputInstrument']): number | undefined {
   return balanceOf(balances, instrument)?.decimals;
 }
 
@@ -112,7 +137,9 @@ export function SwapActivity({
 
       {reclaim.error ? (
         <CardContent className="p-5">
-          <Banner variant="error" size="compact" dismissible={false}>{walletMessage(reclaim.error)}</Banner>
+          <Banner variant="error" size="compact" dismissible={false}>
+            {walletMessage(reclaim.error)}
+          </Banner>
         </CardContent>
       ) : null}
 
@@ -165,8 +192,10 @@ export function SwapActivity({
                       balances={balances}
                       busy={reclaim.pending && reclaiming === swap.swapId}
                       pending={reclaim.pending}
-                      accessRequired={!openPoolIds.includes(swap.poolId) ||
-                        (lacksPoolAccess(reclaim.error) && reclaiming === swap.swapId)}
+                      accessRequired={
+                        !openPoolIds.includes(swap.poolId) ||
+                        (lacksPoolAccess(reclaim.error) && reclaiming === swap.swapId)
+                      }
                       onReclaim={async () => {
                         setReclaiming(swap.swapId);
                         await reclaim.perform(swap);
@@ -190,12 +219,7 @@ export function SwapActivity({
       {olderCursor || canShowNewer ? (
         <CardContent className="p-5">
           <div className="flex items-center gap-3">
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={!canShowNewer}
-              onClick={onShowNewer}
-            >
+            <Button size="sm" variant="secondary" disabled={!canShowNewer} onClick={onShowNewer}>
               Newer
             </Button>
             <Button
@@ -295,8 +319,7 @@ function SwapDetail({
               // the contracts they name, so they are a record of what the
               // request created, not of what is locked now.
               label: 'Allocation references',
-              value:
-                swap.allocationCids.length === 0 ? 'None recorded' : <References ids={swap.allocationCids} />,
+              value: swap.allocationCids.length === 0 ? 'None recorded' : <References ids={swap.allocationCids} />,
             },
             {
               label: 'Ledger update',
@@ -309,7 +332,9 @@ function SwapDetail({
         />
       </DetailDialog>
       {swap.canWithdraw && accessRequired ? (
-        <span id={reasonId} className="basis-full text-right text-muted-foreground text-xs">Pool access is required.</span>
+        <span id={reasonId} className="basis-full text-right text-muted-foreground text-xs">
+          Pool access is required.
+        </span>
       ) : null}
     </div>
   );

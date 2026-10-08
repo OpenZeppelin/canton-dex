@@ -1,8 +1,4 @@
-import {
-  CardContent,
-  DataTable,
-  LoadingButton as Button,
-} from '@openzeppelin/ui-components';
+import { CardContent, DataTable, LoadingButton as Button } from '@openzeppelin/ui-components';
 import { useId } from 'react';
 import type { RequestType, Settlement, SettlementStatus } from '../../lib/api/types';
 import {
@@ -73,7 +69,7 @@ export function BatchHistory({
   const filtered = filter.type !== null || filter.status !== null;
 
   return (
-    <Card>
+    <Card className="settlement-history">
       <CardHeader
         title="Batch history"
         titleId={titleId}
@@ -84,9 +80,7 @@ export function BatchHistory({
                 label="Batch queue"
                 hideLabel
                 value={filter.type ?? ANY}
-                onValueChange={(value) =>
-                  setFilter({ ...filter, type: value === ANY ? null : (value as RequestType) })
-                }
+                onValueChange={(value) => setFilter({ ...filter, type: value === ANY ? null : (value as RequestType) })}
                 options={[
                   { value: ANY, label: 'All queues' },
                   ...FAMILIES.map((family) => ({ value: family.type, label: family.noun })),
@@ -168,12 +162,7 @@ export function BatchHistory({
                         title={`Batch ${shortContract(batch.settlementId)}`}
                         label={`Details for batch ${shortContract(batch.settlementId)}`}
                       >
-                        <BatchDetail
-                          batch={batch}
-                          labels={labels}
-                          currentStateId={currentStateId}
-                          now={now}
-                        />
+                        <BatchDetail batch={batch} labels={labels} currentStateId={currentStateId} now={now} />
                       </DetailDialog>
                     </div>
                   ),
@@ -230,7 +219,7 @@ function BatchDetail({
   }));
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="settlement-batch-detail flex flex-col gap-5">
       <DataList
         items={[
           { label: 'Batch', value: <Mono>{batch.settlementId}</Mono> },

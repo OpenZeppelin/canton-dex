@@ -1,9 +1,4 @@
-import {
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger,
-} from '@openzeppelin/ui-components';
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@openzeppelin/ui-components';
 import { useId, type ReactNode } from 'react';
 
 /**
@@ -15,7 +10,7 @@ import { useId, type ReactNode } from 'react';
 export function Disclosure({ summary, children }: { summary: string; children: ReactNode }) {
   const value = useId();
   return (
-    <Accordion type="single" collapsible variant="card">
+    <Accordion type="single" collapsible variant="card" className="dx-disclosure">
       <AccordionItem value={value} className="mb-0 rounded-md">
         <AccordionTrigger className="text-muted-foreground hover:text-foreground py-2 text-xs font-medium">
           {summary}

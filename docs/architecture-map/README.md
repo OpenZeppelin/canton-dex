@@ -13,7 +13,7 @@ wrappers are explained in their tooltips, without arrows suggesting trade execut
 Request cancellation shares the durable request store and Canton adapters with settlement;
 its worker returns rejected funds independently of automatic dispatch settings.
 
-The DEX app shows the map under Dev -> Docs -> Architecture Atlas.
+The DEX app shows the map under Docs → Architecture Atlas.
 The normal frontend commands generate its content:
 
 ```sh
@@ -35,7 +35,7 @@ view's boxes and connections.
 Views: All Layers, Frontend, Client, Backend and Contracts. Canton has no view; All Layers shows its runtime as context.
 Do not edit `model.generated.json` directly.
 Business flows live only in [docs/flows](../flows/): each `.puml` is the source of its diagram
-on the Daml flows page (Dev -> Docs -> Daml flows). The Atlas shows structure, not flows.
+on the Daml flows page (Docs → Daml flows). The Atlas shows structure, not flows.
 
 Tooltips explain responsibilities and ledger roles. They do not show source file
 paths, line numbers or commit references.

@@ -15,7 +15,7 @@ import {
 
 function Count({ label, value, warn = false }: { label: string; value: number; warn?: boolean }) {
   return (
-    <span className="flex flex-col">
+    <span className="settlement-queue-count flex flex-col">
       <span className="text-muted-foreground text-[0.6875rem]">{label}</span>{' '}
       <span
         className={cn(
@@ -46,8 +46,8 @@ export function QueueOverview({
   now: number;
 }) {
   return (
-    <section aria-label="Queues" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-      {FAMILIES.map(({ type, noun, edge }) => {
+    <section aria-label="Queues" className="settlement-queues grid grid-cols-1 gap-3 sm:grid-cols-3">
+      {FAMILIES.map(({ type, noun }) => {
         const summary = summaries?.[type];
         const policy = policyOf(policies, type);
         const deadline = summary?.nearestDeadline ?? null;
@@ -59,20 +59,15 @@ export function QueueOverview({
             variant="outline"
             aria-pressed={family === type}
             onClick={() => onSelect(type)}
-            className={cn(
-              'bg-card shadow-card aria-pressed:bg-primary-soft aria-pressed:border-primary-border h-auto flex-col items-stretch justify-start gap-2.5 rounded-lg border-l-4 px-4 py-3 text-left font-normal whitespace-normal',
-              edge,
-            )}
+            className="settlement-queue-choice bg-card aria-pressed:bg-primary-soft aria-pressed:border-primary-border h-auto flex-col items-stretch justify-start gap-3 rounded-lg px-5 py-4 text-left font-normal whitespace-normal"
           >
-            <span className="flex items-baseline justify-between gap-3">
+            <span className="settlement-queue-choice-heading flex items-baseline justify-between gap-3">
               <span className="flex flex-wrap items-center gap-2">
-                <span className="text-muted-foreground text-xs font-semibold tracking-[0.04em] uppercase">
-                  {noun}
-                </span>
+                <span className="text-sm font-semibold tracking-[-0.02em]">{noun}</span>
                 {policy ? <ModeBadge automatic={policy.automaticEnabled} /> : null}
               </span>
               <span className="flex items-baseline gap-1.5">
-                <span className="text-foreground text-2xl leading-none font-semibold tabular-nums">
+                <span className="text-foreground text-3xl leading-none font-semibold tabular-nums">
                   {summary ? summary.ready : '—'}
                 </span>{' '}
                 <span className="text-muted-foreground text-xs">ready</span>
@@ -80,7 +75,7 @@ export function QueueOverview({
             </span>
             {summary && summary.outstanding > 0 ? (
               <>
-                <span className="grid grid-cols-3 gap-2">
+                <span className="settlement-family-counts grid grid-cols-3 gap-2">
                   <Count label="Attention" value={summary.attention} warn />
                   <Count label={holdLabels.deferred} value={summary.deferred} />
                   <Count label="In flight" value={summary.inFlight} />

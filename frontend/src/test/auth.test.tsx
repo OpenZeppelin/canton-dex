@@ -102,6 +102,13 @@ function renderWithAuth(auth: AuthAdapter, client: DexClient = stubClient()) {
 
 afterEach(() => vi.useRealTimers());
 
+async function openAccount() {
+  await screen.findByRole('navigation', { name: 'Sections' });
+  if (!screen.queryByRole('dialog', { name: 'Account and settings' })) {
+    await userEvent.click(await screen.findByRole('button', { name: 'Account and settings' }));
+  }
+}
+
 describe('real sign-in', () => {
   it('asks an anonymous visitor to sign in and offers no simulated identities', async () => {
     const auth = stubAuth({ status: 'anonymous', principal: null, error: null });
@@ -129,7 +136,7 @@ describe('real sign-in', () => {
     renderWithAuth(stubAuth({ status: 'anonymous', principal: null, error: null }));
 
     expect(await screen.findByText('Sign in to continue')).toBeInTheDocument();
-    expect(screen.queryByRole('navigation', { name: 'Sections' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('complementary', { name: 'Workspace navigation' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Sign out' })).not.toBeInTheDocument();
   });
 
@@ -189,6 +196,7 @@ describe('real sign-in', () => {
 
     // A subject the venue has never seen still gets a profile, because the
     // backend provisions one. Nothing here maps a principal to a fixture.
+    await openAccount();
     expect(await screen.findByText('David Whitfield')).toBeInTheDocument();
     expect(screen.getByText('Trader')).toBeInTheDocument();
     expect(me).toHaveBeenCalled();
@@ -200,7 +208,9 @@ describe('real sign-in', () => {
 
     const nav = await screen.findByRole('navigation', { name: 'Sections' });
     const sections = Array.from(nav.querySelectorAll('button')).map((button) => button.textContent);
-    expect(sections).toEqual(['Dashboard', 'Swap', 'Liquidity', 'Onboarding', 'Faucet']);
+    expect(sections).toEqual(['Swap', 'Pools', 'Portfolio']);
+    const secondary = screen.getByRole('navigation', { name: 'Account' });
+    expect(within(secondary).getAllByRole('button').map((button) => button.textContent)).toEqual(['Account overview', 'Onboarding', 'Faucet']);
   });
 
   it('shows an operator and the DVV the sections the venue serves, and no trader screen', async () => {
@@ -221,7 +231,7 @@ describe('real sign-in', () => {
         governance: { status: operatedBy('operator-a::1220a') },
       }),
     );
-    await waitFor(() => expect(buttonsOf('Sections')).toEqual(['Onboarding requests', 'Pools', 'Approve access', 'Settlement']));
+    await waitFor(() => expect(buttonsOf('Sections')).toEqual(['Onboarding requests', 'Pools', 'Pool access', 'Settlement']));
     expect(screen.queryByRole('navigation', { name: 'Governance' })).not.toBeInTheDocument();
     cleanup();
 
@@ -295,8 +305,9 @@ describe('real sign-in', () => {
         },
       }),
     );
-    await waitFor(() => expect(buttonsOf('Governance')).toEqual(['New pool proposals', 'Active pools']));
-    expect(screen.queryByRole('navigation', { name: 'Sections' })).not.toBeInTheDocument();
+    await waitFor(() => expect(buttonsOf('Sections')).toEqual(['New pool proposals', 'Active pools']));
+    expect(screen.queryByRole('button', { name: 'Swap' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Onboarding requests' })).not.toBeInTheDocument();
 
     // A rejected pool leaves the others as they are, and a waiting pool keeps its previous result.
     await user.click(screen.getByRole('button', { name: 'Active pools' }));
@@ -391,6 +402,7 @@ describe('real sign-in', () => {
       </KeycloakRuntime>,
     );
 
+    await openAccount();
     expect(await screen.findByText('Alice Carter')).toBeInTheDocument();
 
     who = 'bob';
@@ -399,6 +411,7 @@ describe('real sign-in', () => {
     // Alice is gone before Bob's profile lands, not after.
     expect(screen.queryByText('Alice Carter')).not.toBeInTheDocument();
     await act(async () => held!());
+    await openAccount();
     expect(await screen.findByText('Bob Sullivan')).toBeInTheDocument();
   });
 
@@ -420,6 +433,7 @@ describe('real sign-in', () => {
       </KeycloakRuntime>,
     );
 
+    await openAccount();
     expect(await screen.findByText('David Whitfield')).toBeInTheDocument();
 
     await act(async () => publish!({ status: 'anonymous', principal: null, error: null }));
@@ -432,6 +446,7 @@ describe('real sign-in', () => {
     const auth = stubAuth(authenticated('david'));
     const user = renderWithAuth(auth);
 
+    await openAccount();
     await user.click(await screen.findByRole('button', { name: 'Sign out' }));
     expect(auth.logout).toHaveBeenCalledOnce();
   });
@@ -467,10 +482,12 @@ describe('the Keycloak adapter, when the runtime mounts again', () => {
     const auth = createKeycloakAuth(CONFIG);
 
     const first = mount(auth);
+    if (shown === 'David Whitfield') await openAccount();
     expect(await screen.findByText(shown)).toBeInTheDocument();
     first.unmount();
 
     mount(auth);
+    if (shown === 'David Whitfield') await openAccount();
     expect(await screen.findByText(shown)).toBeInTheDocument();
     expect(provider.init).toHaveBeenCalledOnce();
   });
@@ -502,6 +519,7 @@ describe('the Keycloak adapter, when the runtime mounts again', () => {
     expect(screen.getByText('Starting…')).toBeInTheDocument();
 
     await act(async () => finish!());
+    await openAccount();
     expect(await screen.findByText('David Whitfield')).toBeInTheDocument();
     expect(provider.init).toHaveBeenCalledOnce();
   });
@@ -515,6 +533,7 @@ describe('the Keycloak adapter, when the runtime mounts again', () => {
     const auth = createKeycloakAuth(CONFIG);
 
     const first = mount(auth);
+    await openAccount();
     expect(await screen.findByText('David Whitfield')).toBeInTheDocument();
     await act(async () => keycloak!.clearToken());
     expect(await screen.findByText('Sign in to continue')).toBeInTheDocument();

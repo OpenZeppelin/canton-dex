@@ -1,11 +1,4 @@
-import {
-  Button,
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from '@openzeppelin/ui-components';
+import { Button, Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@openzeppelin/ui-components';
 import type { ReactNode } from 'react';
 
 /**
@@ -32,7 +25,7 @@ export function DetailDialog({
           Details
         </Button>
       </DialogTrigger>
-      <DialogContent aria-describedby={undefined} className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent aria-describedby={undefined} className="detail-dialog dx-flow-dialog sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>

@@ -342,7 +342,7 @@ function SuccessorEvents({ governance, partyId }: { governance: AsyncResult<Gove
 /** The session provider remounts these sources whenever the account, role or client changes. */
 export function NotificationEvents({ governance, sections }: {
   governance: AsyncResult<GovernanceStatus>;
-  sections: readonly (NotificationDestination | 'trader-dashboard')[];
+  sections: readonly (NotificationDestination | 'trader-dashboard' | 'trader-pools')[];
 }) {
   const demo = useDemoApi();
   const { current } = useSession();

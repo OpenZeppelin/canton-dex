@@ -1,0 +1,253 @@
+.settlement-workspace {
+  max-width: 76rem;
+  margin-inline: auto;
+}
+
+.settlement-pool-picker button {
+  min-height: 2.75rem;
+}
+
+.settlement-pool-observation {
+  padding: 1.5rem;
+}
+
+.settlement-pool-metrics {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 2rem;
+}
+
+.settlement-reserves,
+.settlement-pool-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.25rem;
+}
+
+.settlement-reserves .settlement-stat-value {
+  margin-top: 0.5rem;
+  font-size: clamp(1.5rem, 2.2vw, 2.25rem);
+  line-height: 1.2;
+  letter-spacing: -0.04em;
+  overflow-wrap: anywhere;
+}
+
+.settlement-pool-facts .settlement-stat-value {
+  margin-top: 0.25rem;
+  overflow-wrap: anywhere;
+}
+
+.settlement-trading {
+  padding: 1rem 1.5rem;
+  background: color-mix(in srgb, var(--surface), transparent 35%);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+
+.settlement-queue-choice {
+  border-radius: var(--radius-lg);
+  box-shadow: none;
+  transition:
+    background-color 180ms ease,
+    border-color 180ms ease;
+}
+
+.settlement-queue-choice[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 1px var(--primary-border);
+}
+
+.settlement-queue > [data-slot='card-header'] {
+  align-items: flex-start;
+}
+
+.settlement-run {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.settlement-run > button {
+  min-height: 2.75rem;
+  padding-inline: 1.25rem;
+  white-space: nowrap;
+}
+
+.settlement-run > span {
+  max-width: 15rem;
+  text-align: right;
+}
+
+.settlement-preview {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+.settlement-preview > [data-slot='card-header'] {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.settlement-preview-grid {
+  align-items: start;
+}
+
+.settlement-step-list {
+  max-height: 28rem;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.settlement-step {
+  border-radius: 0.875rem;
+  background: var(--surface);
+}
+
+.settlement-step > button {
+  min-height: 5rem;
+  padding-block: 0.875rem;
+}
+
+.settlement-step-number {
+  display: inline-grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  background: var(--card);
+}
+
+.settlement-projection {
+  padding: 1.25rem;
+  border-radius: 1rem;
+  background: var(--surface);
+}
+
+.settlement-queue-toolbar {
+  padding-block: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.settlement-queue-toolbar > [role='group'] {
+  border: 0;
+  border-radius: 0.875rem;
+  padding: 0.25rem;
+}
+
+.settlement-queue-toolbar > [role='group'] > button {
+  min-height: 2rem;
+  border-radius: 0.625rem;
+}
+
+.settlement-history > [data-slot='card-header'] > div:last-child {
+  flex-wrap: wrap;
+}
+
+.settlement-settings {
+  padding: 1.5rem;
+  border-radius: var(--radius-lg);
+}
+
+.settlement-batch-detail,
+.settlement-request-dialog {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 48rem) {
+  .settlement-queues {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.5rem;
+  }
+
+  .settlement-queue-choice {
+    padding: 1rem 0.75rem;
+  }
+
+  .settlement-queue-choice-heading {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .settlement-family-counts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.25rem;
+  }
+
+  .settlement-queue-count {
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.25rem;
+  }
+
+  .settlement-pool-metrics {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.5rem;
+  }
+
+  .settlement-pool-facts {
+    border-top: 1px solid var(--border);
+    padding-top: 1.25rem;
+  }
+
+  .settlement-queue > [data-slot='card-header'] > div:last-child {
+    flex-wrap: wrap;
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .settlement-run {
+    flex: 1;
+    justify-content: flex-end;
+  }
+
+  .settlement-run > span {
+    max-width: 10rem;
+  }
+
+  .settlement-history > [data-slot='card-header'] > div:last-child > div {
+    flex: 1;
+    min-width: 8rem;
+    width: auto;
+  }
+}
+
+@media (max-width: 30rem) {
+  .settlement-pool-picker {
+    width: 100%;
+  }
+
+  .settlement-pool-observation,
+  .settlement-trading {
+    padding-inline: 1.25rem;
+  }
+
+  .settlement-run {
+    flex-basis: 100%;
+    justify-content: space-between;
+  }
+
+  .settlement-run > span {
+    max-width: none;
+    text-align: left;
+  }
+
+  .settlement-search {
+    width: 100%;
+  }
+
+  .settlement-step-list {
+    max-height: none;
+  }
+
+  .settlement-projection {
+    padding: 1rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settlement-queue-choice {
+    transition: none;
+  }
+}

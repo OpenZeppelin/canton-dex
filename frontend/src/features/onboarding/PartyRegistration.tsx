@@ -76,7 +76,12 @@ export function PartyRegistration({
   // signature, whichever path produced it.
   if (party && (party.status === 'SUBMITTING' || party.status === 'UNRESOLVED')) {
     return (
-      <StatusBadge tone={partyStatusTones[party.status]} dot label={partyStatusLabels[party.status]} />
+      <div className="flex flex-col gap-3" role="status">
+        <StatusBadge tone={partyStatusTones[party.status]} dot label={partyStatusLabels[party.status]} />
+        <p className="text-muted-foreground text-sm">
+          No new signature is needed while registration is being confirmed.
+        </p>
+      </div>
     );
   }
 
@@ -114,12 +119,11 @@ function SimulatedRegistration({
   const register = useAction(() => demo.onboarding.registerParty(onboarding.id));
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-4">
       <SimulatedLedgerNotice />
       {register.error ? <Banner variant="error" size="compact" dismissible={false}>{register.error.message}</Banner> : null}
       <div>
         <Button
-          size="sm"
           loading={register.pending}
           disabled={register.pending}
           onClick={async () => {

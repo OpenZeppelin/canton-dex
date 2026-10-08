@@ -61,7 +61,7 @@ interface Notifications extends NotificationCommands {
 
 const NotificationContext = createContext<Notifications | null>(null);
 const NotificationCommandsContext = createContext<NotificationCommands | null>(null);
-export const HISTORY_LIMIT = 50;
+const HISTORY_LIMIT = 50;
 const RECENT_EVENT_LIMIT = 5_000;
 const TOAST_DURATION_MS = 7_000;
 

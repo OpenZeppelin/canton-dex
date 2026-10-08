@@ -202,7 +202,7 @@ describe('what the dashboard treats as tradable', () => {
       ),
     );
 
-    const pools = (await screen.findByText('Pools')).closest<HTMLElement>('[data-slot="card"]')!;
+    const pools = (await screen.findByRole('heading', { name: 'Pool access' })).closest<HTMLElement>('[data-slot="card"]')!;
     expect(within(pools).getByText('USDC / EURC')).toBeInTheDocument();
     expect(within(pools).getByRole('button', { name: 'Request access to USDC / EURC' })).toBeDisabled();
   });
@@ -225,7 +225,7 @@ describe('what the dashboard treats as tradable', () => {
       true,
     );
 
-    const pools = (await screen.findByText('Pools')).closest<HTMLElement>('[data-slot="card"]')!;
+    const pools = (await screen.findByRole('heading', { name: 'Pool access' })).closest<HTMLElement>('[data-slot="card"]')!;
     expect(within(pools).getByText('USDC / EURC')).toBeInTheDocument();
     const trade = within(pools).getByRole('button', { name: 'Trade USDC / EURC' });
     expect(trade).toHaveAccessibleDescription('Active');
@@ -305,7 +305,7 @@ describe('the onboarding screen a trader waits on', () => {
     renderOnboarding(onboardingWith([CONFIRMED_ATTESTATION], 'COMPLETED'));
 
     expect(await screen.findByText('Completed')).toBeInTheDocument();
-    // Reaching the swap screen is the sidebar's job, and the dashboard's.
+    // Navigation and the account overview offer the swap screen.
     expect(screen.queryByRole('button', { name: 'Request a swap' })).not.toBeInTheDocument();
   });
 
@@ -366,7 +366,7 @@ describe('the onboarding screen a trader waits on', () => {
     );
     const user = userEvent.setup();
 
-    expect(await screen.findByText('Your onboarding')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Whitfield Capital LLC' })).toBeInTheDocument();
     expect(await screen.findByText('Could not refresh', {}, { timeout: 8_000 })).toBeInTheDocument();
     // The progress the reader was watching is still there.
     expect(screen.getByText('Ledger confirmations')).toBeInTheDocument();

@@ -32,7 +32,7 @@ Stores the proposed settings and factory reference.
 
 A per-pool [operator succession](pool-swap.md#operator-succession) preserves pool-creation authority. The legacy venue-wide CLI retires the previous operator's factories; pending proposals cannot be accepted through a retired factory.
 
-Diagram source: [pool-creation.puml](pool-creation.puml). The DEX app renders it under Dev -> Docs -> Daml flows.
+Diagram source: [pool-creation.puml](pool-creation.puml). The DEX app renders it under Docs → Daml flows.
 
 ## Created pool contracts
 

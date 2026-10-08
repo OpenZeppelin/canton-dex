@@ -1,5 +1,5 @@
 import { Banner, CardContent, LoadingButton as Button } from '@openzeppelin/ui-components';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useDexClient } from '../../app/runtime';
 import { useAction, useLive } from '../../app/useAsync';
 import { useNow } from '../../app/useNow';
@@ -13,9 +13,10 @@ import {
   type WithdrawalRequest,
 } from '../../lib/api/types';
 import { formatDateTime } from '../../lib/labels';
-import { formatExact } from '../../lib/decimal';
+import { decimalText, formatExact, parseDecimal } from '../../lib/decimal';
 import { Card, CardHeader, DataList } from '../../ui/Card';
 import { TextControl } from '../../ui/Field';
+import { SlippageSettings } from '../../ui/SlippageSettings';
 import { lacksPoolAccess } from '../onboarding/progress';
 import { PoolStatus } from '../pools/PoolStatus';
 import { amountFormatHelp, amountProblem, instrumentLabel, slippageProblem } from '../swap/terms';
@@ -36,7 +37,8 @@ export function WithdrawTicket({
   unresolvedRequestId,
   onDispatched,
   onSubmitted,
-  onClose,
+  onBusyChange,
+  onViewActivity,
 }: {
   position: LpPosition;
   accessUnavailable: boolean;
@@ -47,7 +49,8 @@ export function WithdrawTicket({
   unresolvedRequestId: string | undefined;
   onDispatched: (requestId: string | undefined) => void;
   onSubmitted: (request: WithdrawalRequest) => void;
-  onClose: () => void;
+  onBusyChange?: (busy: boolean) => void;
+  onViewActivity?: () => void;
 }) {
   const client = useDexClient();
   const live = useLive();
@@ -64,12 +67,13 @@ export function WithdrawTicket({
   const baseSymbol = instrumentLabel(balances, position.baseInstrument);
   const quoteSymbol = instrumentLabel(balances, position.quoteInstrument);
 
-  const requestQuote = useAction(() =>
-    client.lp.quoteWithdrawal({
-      poolId: position.poolId,
-      lpAmount: lpAmount.trim(),
-      slippageBps: Number(slippageBps.trim()),
-    }),
+  const requestQuote = useAction(
+    () =>
+      client.lp.quoteWithdrawal({
+        poolId: position.poolId,
+        lpAmount: lpAmount.trim(),
+        slippageBps: Number(slippageBps.trim()),
+      }),
     { observe: false },
   );
 
@@ -122,74 +126,122 @@ export function WithdrawTicket({
   const amountError = amountProblem(lpAmount, lp, lp.symbol);
   const slippageError = slippageProblem(slippageBps, MAX_SLIPPAGE_BPS);
   const busy = requestQuote.pending || requestWithdrawal.pending;
+  const heading = useRef<HTMLHeadingElement>(null);
+  const stage = submitted ? 'receipt' : quote ? 'review' : 'amount';
+  const focusNextStage = useRef(false);
+  useEffect(() => {
+    if (!focusNextStage.current) return;
+    focusNextStage.current = false;
+    if (!heading.current?.closest('[hidden]')) heading.current?.focus();
+  }, [stage]);
+  useEffect(() => {
+    onBusyChange?.(busy);
+    return () => onBusyChange?.(false);
+  }, [busy, onBusyChange]);
   const paused = pause?.paused ?? false;
 
   return (
-    <Card>
+    <Card className="liquidity-ticket">
       <CardHeader
-        title={`Remove liquidity · ${position.poolName}`}
-        actions={
-          <Button size="sm" variant="ghost" disabled={busy} onClick={onClose}>
-            Close
-          </Button>
-        }
+        title={`${quote ? 'Review withdrawal' : 'Remove liquidity'} · ${position.poolName}`}
+        titleRef={heading}
+        titleTabIndex={-1}
       />
       <CardContent className="p-5 flex flex-col gap-4">
         {pause ? <PoolStatus pause={pause} noun="withdrawals" /> : null}
 
-        <TextControl
-          label="LP to redeem"
-          value={lpAmount}
-          inputMode="decimal"
-          placeholder="0.00"
-          disabled={busy}
-          hint={<>
-            <span className="block">{amountFormatHelp(lp.decimals)}</span>
-            {lp.available} {lp.symbol} available
-          </>}
-          error={touched ? amountError : undefined}
-          onChange={(event) => {
-            retireQuote();
-            setLpAmount(event.target.value);
-          }}
-        />
-        <TextControl
-          label="Maximum slippage (bps)"
-          value={slippageBps}
-          inputMode="numeric"
-          disabled={busy}
-          error={touched ? slippageError : undefined}
-          onChange={(event) => {
-            retireQuote();
-            setSlippageBps(event.target.value);
-          }}
-        />
-
-        {requestQuote.error ? (
-          <Banner variant="error" size="compact" dismissible={false}>
-            {requestQuote.error.message}
+        {accessUnavailable ? (
+          <Banner variant="warning" size="compact" dismissible={false}>
+            Pool access is required.
           </Banner>
         ) : null}
+        {!quote && !submitted ? (
+          <>
+            <div className="liquidity-amount-panel">
+              <TextControl
+                label="LP to redeem"
+                value={lpAmount}
+                inputMode="decimal"
+                placeholder="0.00"
+                controlClassName="liquidity-amount-input"
+                disabled={busy}
+                hint={
+                  <>
+                    <span className="sr-only">{amountFormatHelp(lp.decimals)}</span>
+                    {formatExact(lp.available, lp.decimals)} {lp.symbol} available · {formatExact(position.allocatedLp, lp.decimals)} LP in withdrawals
+                  </>
+                }
+                error={touched ? amountError : undefined}
+                onChange={(event) => {
+                  retireQuote();
+                  setLpAmount(event.target.value);
+                }}
+              />
+            </div>
+            <div className="liquidity-percentage-presets">
+              {[25, 50, 75, 100].map((percent) => (
+                <Button
+                  key={percent}
+                  variant="outline"
+                  size="sm"
+                  disabled={busy || paused || accessUnavailable}
+                  onClick={() => {
+                    const available = parseDecimal(lp.available);
+                    if (!available) return;
+                    retireQuote();
+                    // Truncate at LP precision so a preset never spends an extra fraction.
+                    const units = available.units * BigInt(percent) * 10n ** BigInt(lp.decimals);
+                    setLpAmount(
+                      decimalText({ units: units / (100n * 10n ** BigInt(available.scale)), scale: lp.decimals }),
+                    );
+                  }}
+                >
+                  {percent === 100 ? 'Max' : `${percent}%`}
+                </Button>
+              ))}
+            </div>
+            <SlippageSettings
+              value={slippageBps}
+              disabled={busy}
+              error={touched ? slippageError : undefined}
+              onChange={(value) => {
+                retireQuote();
+                setSlippageBps(value);
+              }}
+            />
+            {touched && slippageError ? (
+              <p className="text-xs text-destructive" role="status">
+                {slippageError}
+              </p>
+            ) : null}
 
-        <Button
-          className="w-full"
-          loading={requestQuote.pending}
-          disabled={busy || paused || accessUnavailable}
-          variant={quote ? 'secondary' : 'default'}
-          onClick={async () => {
-            setTouched(true);
-            if (amountError || slippageError || accessBlocked.current) return;
-            const result = await requestQuote.perform();
-            if (result) {
-              requestWithdrawal.clearError();
-              setStale(false);
-              setSubmitted(undefined);
-              setQuote(result);
-            }
-          }}
-        >
-          {quote ? 'Refresh quote' : 'Get a quote'}
-        </Button>
+            {requestQuote.error ? (
+              <Banner variant="error" size="compact" dismissible={false}>
+                {requestQuote.error.message}
+              </Banner>
+            ) : null}
+
+            <Button
+              className="w-full"
+              loading={requestQuote.pending}
+              disabled={busy || paused || accessUnavailable}
+              onClick={async () => {
+                setTouched(true);
+                if (amountError || slippageError || accessBlocked.current) return;
+                const result = await requestQuote.perform();
+                if (result) {
+                  focusNextStage.current = true;
+                  requestWithdrawal.clearError();
+                  setStale(false);
+                  setSubmitted(undefined);
+                  setQuote(result);
+                }
+              }}
+            >
+              Review withdrawal
+            </Button>
+          </>
+        ) : null}
 
         {quote && expiry ? (
           <div className="flex flex-col gap-2">
@@ -197,6 +249,7 @@ export function WithdrawTicket({
               <DataList
                 variant="summary"
                 items={[
+                  { label: 'LP to remove', value: `${formatExact(quote.lpAmount)} LP` },
                   {
                     label: 'Expected output',
                     value: `${formatExact(quote.expectedBaseOut)} ${baseSymbol} + ${formatExact(quote.expectedQuoteOut)} ${quoteSymbol}`,
@@ -219,17 +272,30 @@ export function WithdrawTicket({
                 stale ||
                 unresolvedRequestId !== undefined ||
                 paused ||
-                (lacksPoolAccess(requestQuote.error) || lacksPoolAccess(requestWithdrawal.error))
+                lacksPoolAccess(requestQuote.error) ||
+                lacksPoolAccess(requestWithdrawal.error)
               }
               onClick={async () => {
                 const request = await requestWithdrawal.perform(quote);
                 if (!request) return;
+                focusNextStage.current = true;
                 setQuote(undefined);
                 setSubmitted(request);
                 onSubmitted(request);
               }}
             >
               Request withdrawal
+            </Button>
+            <Button
+              variant="ghost"
+              disabled={busy}
+              onClick={() => {
+                focusNextStage.current = true;
+                setQuote(undefined);
+                requestWithdrawal.clearError();
+              }}
+            >
+              Edit amount
             </Button>
           </div>
         ) : null}
@@ -238,8 +304,21 @@ export function WithdrawTicket({
           error={requestWithdrawal.error}
           stale={stale}
           unresolved={unresolvedRequestId}
-          submitted={submitted?.requestId}
+          submitted={submitted}
         />
+        {(submitted || unresolvedRequestId) && onViewActivity ? (
+          <Button variant="secondary" disabled={busy} onClick={onViewActivity}>
+            View activity
+          </Button>
+        ) : null}
+        {submitted ? (
+          <Button variant="ghost" disabled={busy} onClick={() => {
+            focusNextStage.current = true;
+            retireQuote();
+          }}>
+            New withdrawal
+          </Button>
+        ) : null}
       </CardContent>
     </Card>
   );

@@ -1,20 +1,26 @@
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger, Banner } from '@openzeppelin/ui-components';
 import type { ReactNode } from 'react';
 import type { PoolProposalRecord, PoolProposalTerms } from '../../lib/api/types';
-import {
-  formatDateTime,
-  formatFeeBps,
-  poolProposalStatusLabels,
-  poolProposalStatusTones,
-} from '../../lib/labels';
+import { formatDateTime, formatFeeBps, poolProposalStatusLabels, poolProposalStatusTones } from '../../lib/labels';
 import { StatusBadge } from '../../ui/Badge';
 import { DataList } from '../../ui/Card';
 import { CopyField } from '../../ui/CopyField';
 import { Mono } from '../../ui/Mono';
+import { Disclosure } from '../../ui/Disclosure';
+import { TokenPair } from '../../ui/TokenLogo';
+import './pools.css';
 
 export function isOpenPoolProposal(proposal: PoolProposalRecord): boolean {
-  return proposal.status === 'SUBMITTING' || proposal.status === 'PENDING' ||
-    proposal.status === 'UNRESOLVED' || proposal.decisionPending;
+  return (
+    proposal.status === 'SUBMITTING' ||
+    proposal.status === 'PENDING' ||
+    proposal.status === 'UNRESOLVED' ||
+    proposal.decisionPending
+  );
+}
+
+export function poolProposalNeedsAttention(proposal: PoolProposalRecord): boolean {
+  return proposal.status === 'FAILED' || (proposal.error !== null && !isOpenPoolProposal(proposal));
 }
 
 export function PoolPair({ terms, name }: { terms: PoolProposalTerms; name: string }) {
@@ -55,14 +61,21 @@ export function PoolProposalCard({
   return (
     <article aria-label={`Pool proposal ${proposal.name}`} data-slot="proposal-row">
       <Accordion type="single" collapsible variant="card">
-        <AccordionItem value={proposal.proposalId} className="mb-0 overflow-hidden rounded-md">
-          <AccordionTrigger className="px-4 py-3.5 text-left hover:no-underline">
-            <span className="flex min-w-0 flex-1 items-center justify-between gap-4 pr-2">
-              <span className="min-w-0">
-                <span className="block text-[0.9375rem] font-semibold">{proposal.name}</span>
-                <span className="text-muted-foreground mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-normal">
-                  {pair !== proposal.name ? <span className="font-mono">{pair}</span> : null}
-                  <span>Proposed by {proposal.proposedBy}</span>
+        <AccordionItem value={proposal.proposalId} className="mb-0 overflow-hidden rounded-lg">
+          <AccordionTrigger className="px-6 py-5 text-left hover:no-underline">
+            <span className="pool-proposal-summary min-w-0 flex-1 pr-2">
+              <span>
+                <TokenPair
+                  tokens={[proposal.settings.baseInstrumentId, proposal.settings.quoteInstrumentId].map(
+                    (instrument) => ({ symbol: instrument.id, seed: `${instrument.admin}:${instrument.id}` }),
+                  )}
+                />
+                <span className="min-w-0">
+                  <span className="block text-base font-semibold break-words">{proposal.name}</span>
+                  <span className="text-muted-foreground mt-1 block text-xs font-normal">
+                    {pair !== proposal.name ? `${pair} · ` : ''}
+                    {formatFeeBps(proposal.settings.feeBps)} fee
+                  </span>
                 </span>
               </span>
               <StatusBadge
@@ -73,7 +86,7 @@ export function PoolProposalCard({
             </span>
           </AccordionTrigger>
           <AccordionContent>
-            <div className="flex flex-col gap-4 border-t px-4 pt-4">
+            <div className="pool-proposal-content">
               <DataList
                 variant="summary"
                 items={[
@@ -88,8 +101,8 @@ export function PoolProposalCard({
                 </Banner>
               ) : null}
               {children}
-              {actions ? <div className="flex justify-end">{actions}</div> : null}
-              <div className="flex flex-col gap-2 border-t pt-4 text-xs">
+              {actions ? <div className="pool-proposal-actions">{actions}</div> : null}
+              <Disclosure summary="Proposal details">
                 <DataList
                   items={[
                     { label: 'Proposed', value: formatDateTime(proposal.createdAt) },
@@ -102,7 +115,7 @@ export function PoolProposalCard({
                 {proposal.proposalCid ? <CopyField label="Proposal contract" value={proposal.proposalCid} /> : null}
                 {proposal.poolId ? <CopyField label="Pool" value={proposal.poolId} /> : null}
                 {proposal.updateId ? <CopyField label="Ledger update" value={proposal.updateId} /> : null}
-              </div>
+              </Disclosure>
             </div>
           </AccordionContent>
         </AccordionItem>

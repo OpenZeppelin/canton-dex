@@ -21,8 +21,12 @@ function storage(): Storage | null {
 }
 
 function storedTheme(): Theme | null {
-  const value = storage()?.getItem(STORAGE_KEY);
-  return value === 'dark' || value === 'light' ? value : null;
+  try {
+    const value = storage()?.getItem(STORAGE_KEY);
+    return value === 'dark' || value === 'light' ? value : null;
+  } catch {
+    return null;
+  }
 }
 
 /** What the reader's system asks for, where the browser will say. */

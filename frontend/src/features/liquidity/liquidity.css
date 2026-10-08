@@ -1,0 +1,241 @@
+.liquidity-portfolio {
+  width: 100%;
+  max-width: 1120px;
+  margin-inline: auto;
+  container: liquidity-portfolio / inline-size;
+}
+
+.liquidity-portfolio-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  align-items: start;
+  gap: 24px;
+}
+
+.liquidity-position {
+  padding: 26px;
+  container: liquidity-position / inline-size;
+}
+
+.liquidity-position + .liquidity-position,
+.liquidity-activity-row + .liquidity-activity-row {
+  border-top: 1px solid var(--border);
+}
+
+.liquidity-position-heading,
+.liquidity-position-footer,
+.liquidity-activity-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.liquidity-position-heading h3 {
+  font-size: 1.05rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.liquidity-position-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(210px, 0.8fr);
+  align-items: center;
+  gap: 24px;
+  padding-block: 28px;
+}
+
+.liquidity-composition {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.liquidity-composition > span,
+.liquidity-position-numbers dt,
+.liquidity-position-footer > span,
+.liquidity-activity-title > span {
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+}
+
+.liquidity-composition strong {
+  font-size: 1.65rem;
+  letter-spacing: -0.04em;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+
+.liquidity-composition small {
+  font-size: 0.8rem;
+  letter-spacing: 0;
+  color: var(--muted-foreground);
+}
+
+.liquidity-position-numbers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+  gap: 18px;
+}
+
+.liquidity-position-numbers dd {
+  margin-top: 5px;
+  font-size: 1rem;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow-x: auto;
+}
+
+.liquidity-position-numbers dd::-webkit-scrollbar {
+  height: 5px;
+}
+
+.liquidity-position-numbers dd::-webkit-scrollbar-thumb {
+  background: var(--muted-foreground);
+  border-radius: 3px;
+}
+
+.liquidity-position-footer {
+  border-top: 1px solid var(--border);
+  padding-top: 18px;
+}
+
+@media (min-width: 701px) {
+  .liquidity-manage-dialog {
+    max-width: 580px;
+  }
+}
+
+.liquidity-ticket {
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+.liquidity-ticket > [data-slot='card-header'] {
+  padding: 0 0 18px;
+  border-bottom: 0;
+}
+
+.liquidity-ticket > [data-slot='card-content'] {
+  padding: 0;
+}
+
+.liquidity-amounts {
+  display: grid;
+  gap: 12px;
+}
+
+.liquidity-amount-panel {
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: var(--surface);
+}
+
+.liquidity-amount-input {
+  height: 58px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  font-size: 2.1rem;
+  letter-spacing: -0.045em;
+  font-variant-numeric: tabular-nums;
+}
+
+.liquidity-amount-input:focus-visible {
+  box-shadow: 0 2px 0 0 var(--primary);
+  outline: none;
+}
+
+.liquidity-percentage-presets {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.liquidity-activity-row {
+  display: grid;
+  gap: 18px;
+  padding: 24px;
+}
+
+.liquidity-activity-icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--primary);
+  flex-shrink: 0;
+}
+
+.liquidity-activity-title {
+  flex: 1;
+  min-width: 150px;
+}
+
+.liquidity-activity-title h3 {
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.liquidity-activity-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.liquidity-receipt {
+  display: grid;
+  gap: 12px;
+}
+
+.liquidity-ticket dl,
+.liquidity-activity-row dl {
+  grid-template-columns: minmax(90px, 0.7fr) minmax(0, 1fr);
+}
+
+.liquidity-ticket dd,
+.liquidity-activity-row dd {
+  overflow-wrap: anywhere;
+}
+
+@container liquidity-portfolio (max-width: 900px) {
+  .liquidity-portfolio-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container liquidity-position (max-width: 560px) {
+  .liquidity-position-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+    padding-block: 22px;
+  }
+
+  .liquidity-position-numbers {
+    gap: 12px;
+  }
+
+  .liquidity-position-footer > button {
+    width: 100%;
+  }
+}
+
+@media (max-width: 560px) {
+  .liquidity-position,
+  .liquidity-activity-row {
+    padding: 20px;
+  }
+
+  .liquidity-amount-panel {
+    padding: 16px;
+  }
+}

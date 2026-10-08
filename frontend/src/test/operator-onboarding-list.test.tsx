@@ -58,8 +58,8 @@ describe('opening an onboarding request', () => {
     const applicant = screen.getByRole('button', { name: 'Beta Trading' });
     const row = applicant.closest('tr')!;
 
-    // Four sortable headings precede the first applicant in the tab order.
-    for (let index = 0; index < 5; index += 1) await user.tab();
+    // The filters and sortable headings lead to a native applicant button.
+    for (let index = 0; index < 12 && document.activeElement !== applicant; index += 1) await user.tab();
     expect(applicant).toHaveFocus();
     expect(row).not.toHaveAttribute('role');
     expect(row).not.toHaveAttribute('tabindex');

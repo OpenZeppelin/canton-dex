@@ -1,25 +1,21 @@
 import { CardContent } from '@openzeppelin/ui-components';
 import { useKeyIndex } from '../../app/runtime';
 import type { PartyPreparation } from '../../lib/api/types';
+import { StatusBadge } from '../../ui/Badge';
 import { Card, CardHeader, DataList } from '../../ui/Card';
 import { Disclosure } from '../../ui/Disclosure';
 import { TextControl } from '../../ui/Field';
 import { Mono } from '../../ui/Mono';
 import { isKeyIndex, MAX_KEY_INDEX, type CantonWallet } from '../../wallet/types';
+import '../tokens/account-tokens.css';
 
 /** Which Canton key index the wallet signs with, beside the key the party is registered to. */
-export function SigningKey({
-  wallet,
-  party,
-}: {
-  wallet: CantonWallet;
-  party: PartyPreparation | null;
-}) {
+export function SigningKey({ wallet, party }: { wallet: CantonWallet; party: PartyPreparation | null }) {
   const [keyIndex, setKeyIndex] = useKeyIndex();
   return (
     <Card>
-      <CardHeader title="Signing key" />
-      <CardContent className="p-5 flex flex-col gap-2">
+      <CardHeader title="Signing key" actions={<StatusBadge label={`Index ${keyIndex}`} />} />
+      <CardContent className="account-key-content">
         <Disclosure summary="Key details">
           <TextControl
             label="Canton key index"

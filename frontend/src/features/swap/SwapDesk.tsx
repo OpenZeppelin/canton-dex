@@ -16,6 +16,7 @@ import type { SwapActivity as SwapActivityPage } from '../../lib/api/types';
 import { Card } from '../../ui/Card';
 import { EmptyState, ErrorState, Loading, RefreshFailure } from '../../ui/States';
 import { PageHeader } from '../../ui/PageHeader';
+import { Disclosure } from '../../ui/Disclosure';
 import { accessiblePoolIds, grantedPoolIds, usePoolAccess } from '../pools/usePoolAccess';
 import { usePoolCatalogue } from '../pools/PoolStatus';
 import { Balances } from '../tokens/Balances';
@@ -23,7 +24,7 @@ import { useWalletSigner } from '../wallet/signing';
 import { SigningKey } from '../wallet/SigningKey';
 import { hasOutstanding, SwapActivity } from './SwapActivity';
 import { SwapTicket } from './SwapTicket';
-import { eligiblePools } from './terms';
+import { eligiblePools, lifecycle } from './terms';
 
 /** How many requests one page of history holds. */
 const PAGE_SIZE = 20;
@@ -35,17 +36,6 @@ function shows(page: SwapActivityPage | undefined, swapId: string | undefined): 
 }
 
 /**
- * Where every request stands, as one value.
- *
- * A change to it is a change the ledger made: a locked input, a settled
- * output, a released reclaim. It is what tells the balances to be read again.
- */
-function lifecycle(page: SwapActivityPage | undefined): string | undefined {
-  if (!page) return undefined;
-  return page.items.map((swap) => `${swap.swapId}:${swap.status}:${swap.amountOut ?? ''}`).join('|');
-}
-
-/**
  * The trader's swap screen.
  *
  * Everything on it comes from the venue: which pools are open follows from
@@ -54,12 +44,14 @@ function lifecycle(page: SwapActivityPage | undefined): string | undefined {
  */
 export function SwapDesk({
   onGoToOnboarding,
+  onGoToPools,
   initialPoolId,
   restoreRequests = false,
   onPoolId,
   onRequestsChange,
 }: {
   onGoToOnboarding: () => void;
+  onGoToPools?: () => void;
   /**
    * The pool the trader arrived for, from the dashboard. A pool the ledger
    * has not opened to them is ignored, exactly as an unknown one is.
@@ -118,11 +110,9 @@ export function SwapDesk({
   // selection pointing at nothing.
   const selected = open.find((pool) => pool.poolId === poolId) ?? open[0];
 
-  const pool = useAsync(
-    (signal) => client.pools.get(selected!.poolId, { signal }),
-    [client, selected?.poolId],
-    { enabled: selected !== undefined },
-  );
+  const pool = useAsync((signal) => client.pools.get(selected!.poolId, { signal }), [client, selected?.poolId], {
+    enabled: selected !== undefined,
+  });
   const history = useRequestLocation(
     restoreRequests,
     [onboarding, catalogue, access, balances, activity, ...(selected ? [pool] : [])],
@@ -137,11 +127,13 @@ export function SwapDesk({
   }
 
   return (
-    <div className="flex flex-col gap-6 fade-in max-w-5xl">
+    <div className="dx-swap-desk fade-in">
       <PageHeader title="Swap" />
 
       {wallet === null ? (
-        <Banner variant="warning" size="compact" dismissible={false}>No wallet configured</Banner>
+        <Banner variant="warning" size="compact" dismissible={false}>
+          No wallet configured
+        </Banner>
       ) : null}
 
       {catalogue.error && catalogue.data !== undefined ? (
@@ -152,8 +144,7 @@ export function SwapDesk({
         <RefreshFailure error={access.error} onRetry={access.reload} />
       ) : null}
 
-      {/* The ticket leads; the balances it spends from sit beside it on a wide screen. */}
-      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
+      <div className="dx-swap-center">
         {selected ? (
           <SwapTicket
             key={selected.poolId}
@@ -181,6 +172,13 @@ export function SwapDesk({
               activity.reload();
               balances.reload();
             }}
+            onViewActivity={() => {
+              onRequestsChange?.(true);
+              history.current?.scrollIntoView({
+                behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+                block: 'start',
+              });
+            }}
           />
         ) : (
           <Card>
@@ -191,17 +189,22 @@ export function SwapDesk({
             ) : (
               <EmptyState
                 title="No pools are open to you"
-                description={onboarding.data?.status === 'COMPLETED' ? 'Request pool access from your Dashboard.' : undefined}
-                action={onboarding.data?.status !== 'COMPLETED' && (
-                  <Button variant="secondary" size="sm" onClick={onGoToOnboarding}>
-                    Go to onboarding
+                action={
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={onboarding.data?.status === 'COMPLETED' && onGoToPools ? onGoToPools : onGoToOnboarding}
+                  >
+                    {onboarding.data?.status === 'COMPLETED' && onGoToPools ? 'Explore pools' : 'Go to onboarding'}
                   </Button>
-                )}
+                }
               />
             )}
           </Card>
         )}
-        <Balances balances={balances} />
+        <Disclosure summary="Wallet balances">
+          <Balances balances={balances} />
+        </Disclosure>
       </div>
 
       <div ref={history} className="scroll-mt-20" onFocusCapture={() => onRequestsChange?.(true)}>
@@ -222,7 +225,11 @@ export function SwapDesk({
         />
       </div>
 
-      {wallet ? <SigningKey wallet={wallet} party={party} /> : null}
+      {wallet ? (
+        <Disclosure summary="Signing key">
+          <SigningKey wallet={wallet} party={party} />
+        </Disclosure>
+      ) : null}
     </div>
   );
 }

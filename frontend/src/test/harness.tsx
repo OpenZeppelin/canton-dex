@@ -1,4 +1,4 @@
-import { render } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { App } from '../App';
 import { DemoRuntime } from '../app/runtime';
@@ -16,6 +16,11 @@ export function renderApp() {
   );
 
   async function actAs(displayName: string) {
+    await screen.findByRole('navigation', { name: 'Sections' });
+    if (!screen.queryByLabelText('Demo identity')) {
+      await user.click(await screen.findByRole('button', { name: 'Account and settings' }));
+    }
+    await screen.findByLabelText('Demo identity');
     await pick(user, 'Demo identity', new RegExp(`^${displayName}`));
   }
 

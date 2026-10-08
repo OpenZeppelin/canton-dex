@@ -2,16 +2,13 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { Loading } from '../../ui/States';
 import { DocsIndex } from './DocsIndex';
 import { docsPageOf, isDocsHash } from './routes';
+import './docs.css';
 
 /** Loaded on first open, so the index never loads the diagram library. */
-const AtlasPage = lazy(() =>
-  import('./architecture/AtlasPage').then((module) => ({ default: module.AtlasPage })),
-);
+const AtlasPage = lazy(() => import('./architecture/AtlasPage').then((module) => ({ default: module.AtlasPage })));
 
 /** Loaded on first open, with the native flow renderer. */
-const FlowsPage = lazy(() =>
-  import('./flows/FlowsPage').then((module) => ({ default: module.FlowsPage })),
-);
+const FlowsPage = lazy(() => import('./flows/FlowsPage').then((module) => ({ default: module.FlowsPage })));
 
 /** The page the URL names, kept in step with hash changes inside the docs. */
 function useDocsPage() {

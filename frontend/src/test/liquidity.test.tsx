@@ -94,14 +94,42 @@ function desk(parts: Parts = {}, wallet: CantonWallet = signingWallet()) {
 
 /** One card's own section, so a label outside it never satisfies a query. */
 async function card(title: string): Promise<HTMLElement> {
+  if (title === 'Your deposits' || title === 'Your withdrawals') {
+    const user = userEvent.setup();
+    if (screen.queryByRole('dialog')) {
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    }
+    await user.click(await screen.findByRole('tab', { name: 'Activity' }));
+    await user.click(await screen.findByRole('tab', { name: title === 'Your deposits' ? 'Deposits' : 'Withdrawals' }));
+  }
   const heading = await screen.findByRole('heading', { name: title });
   return heading.closest<HTMLElement>('[data-slot="card"]')!;
 }
 
+async function openManage(user: ReturnType<typeof userEvent.setup>) {
+  if (!screen.queryByRole('dialog', { name: /^Manage position/ })) {
+    await user.click(await screen.findByRole('button', { name: 'Add liquidity' }));
+  }
+}
+
+async function openDeposit(user: ReturnType<typeof userEvent.setup>) {
+  await openManage(user);
+  const edit = screen.queryByRole('button', { name: 'Edit amounts' });
+  const next = screen.queryByRole('button', { name: 'New deposit' });
+  if (edit || next) await user.click((edit ?? next)!);
+}
+
+async function openWithdrawal(user: ReturnType<typeof userEvent.setup>, poolName = POOL.name) {
+  await user.click(await screen.findByRole('button', { name: `Manage position · ${poolName}` }));
+  await user.click(screen.getByRole('tab', { name: 'Remove liquidity' }));
+}
+
 async function quoteDeposit(user: ReturnType<typeof userEvent.setup>) {
+  await openDeposit(user);
   await user.type(await screen.findByLabelText('Maximum BTC'), '0.05');
   await user.type(screen.getByLabelText('Maximum USDC'), '3000');
-  await user.click(screen.getByRole('button', { name: 'Get a quote' }));
+  await user.click(screen.getByRole('button', { name: 'Review deposit' }));
 }
 
 describe('where liquidity lives', () => {
@@ -115,8 +143,8 @@ describe('where liquidity lives', () => {
     const user = userEvent.setup();
 
     const nav = await screen.findByRole('navigation', { name: 'Sections' });
-    await user.click(within(nav).getByRole('button', { name: 'Liquidity' }));
-    expect(await screen.findByRole('heading', { name: 'Liquidity', level: 1 })).toBeInTheDocument();
+    await user.click(within(nav).getByRole('button', { name: 'Portfolio' }));
+    expect(await screen.findByRole('heading', { name: 'Your portfolio', level: 1 })).toBeInTheDocument();
   });
 
   it('signs with the key index chosen at registration, until another principal signs in', async () => {
@@ -158,10 +186,11 @@ describe('where liquidity lives', () => {
       </KeycloakRuntime>,
     );
     const user = userEvent.setup();
-    const section = async (name: string) =>
-      user.click(
-        within(await screen.findByRole('navigation', { name: 'Sections' })).getByRole('button', { name }),
-      );
+    const section = async (name: string) => {
+      await user.click(await within(await screen.findByRole('navigation', {
+        name: name === 'Onboarding' ? 'Account' : 'Sections',
+      })).findByRole('button', { name }));
+    };
 
     await section('Onboarding');
     await user.click(await screen.findByRole('button', { name: 'Key details' }));
@@ -171,24 +200,30 @@ describe('where liquidity lives', () => {
 
     // The party registered at index 3 is confirmed; that index signs from here on.
     onboarding = onboarded();
-    await section('Liquidity');
+    await section('Portfolio');
     await quoteDeposit(user);
     await user.click(await screen.findByRole('button', { name: 'Request deposit' }));
     await waitFor(() => expect(signTransaction).toHaveBeenCalledTimes(1));
     expect(signTransaction.mock.calls[0]?.[1]).toBe(3);
 
     // Another principal is another reader, whose wallet starts at the first key.
+    await screen.findByText('Submitting');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await act(async () => publish!(signedIn('bob')));
-    await section('Liquidity');
+    await screen.findByText('Your portfolio');
+    expect(screen.queryByRole('dialog', { name: /^Manage position/ })).not.toBeInTheDocument();
+    await section('Portfolio');
     await user.click(await screen.findByRole('button', { name: 'Key details' }));
     expect(await screen.findByLabelText('Canton key index')).toHaveValue(0);
   });
 });
 
 describe('a first deposit', () => {
-  it('shows each token precision before entering an amount', async () => {
-    desk();
-    expect(await screen.findByLabelText('Maximum BTC')).toHaveAccessibleDescription(/Up to 8 decimal places/);
+  it('describes each token precision before entering an amount', async () => {
+    const user = desk();
+    await openDeposit(user);
+    expect(screen.getByLabelText('Maximum BTC')).toHaveAccessibleDescription(/Up to 8 decimal places/);
     expect(screen.getByLabelText('Maximum USDC')).toHaveAccessibleDescription(/Up to 6 decimal places/);
     expect(screen.getByLabelText('Maximum BTC')).not.toHaveAttribute('aria-invalid');
   });
@@ -208,18 +243,20 @@ describe('a first deposit', () => {
       lp: { quoteDeposit: quoteDepositCall },
     });
 
+    await openDeposit(user);
     await user.click(await screen.findByRole('button', { name: 'Max BTC' }));
     await user.click(screen.getByRole('button', { name: 'Max USDC' }));
     expect(screen.getByText(`${available[0]} BTC available`)).toBeInTheDocument();
-    expect(screen.getByText(`${available[1]} USDC available`)).toBeInTheDocument();
+    expect(screen.getByText('123,456,789,012,345.123456 USDC available')).toBeInTheDocument();
     expect(screen.getByLabelText('Maximum BTC')).toHaveValue(available[0]);
     expect(screen.getByLabelText('Maximum USDC')).toHaveValue(available[1]);
-    await user.click(screen.getByRole('button', { name: 'Get a quote' }));
+    await user.click(screen.getByRole('button', { name: 'Review deposit' }));
     expect(quoteDepositCall).toHaveBeenCalledWith(expect.objectContaining({
       maxBaseAmount: available[0], maxQuoteAmount: available[1],
     }));
     expect(await screen.findByRole('button', { name: 'Request deposit' })).toBeEnabled();
 
+    await openDeposit(user);
     await user.click(screen.getByRole('button', { name: 'Max BTC' }));
     expect(screen.queryByRole('button', { name: 'Request deposit' })).not.toBeInTheDocument();
   });
@@ -231,6 +268,7 @@ describe('a first deposit', () => {
     expect(screen.getByRole('button', { name: 'Max BTC' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Max USDC' })).toBeDisabled();
     await act(async () => finish(DEPOSIT_QUOTE));
+    await openDeposit(user);
     expect(screen.getByRole('button', { name: 'Max BTC' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Max USDC' })).toBeEnabled();
   });
@@ -238,9 +276,10 @@ describe('a first deposit', () => {
   it('keeps grouping commas invalid in deposit amounts', async () => {
     const quoteDepositCall = vi.fn();
     const user = desk({ lp: { quoteDeposit: quoteDepositCall } });
+    await openDeposit(user);
     await user.type(await screen.findByLabelText('Maximum BTC'), '0.05');
     await user.type(screen.getByLabelText('Maximum USDC'), '1,000');
-    await user.click(screen.getByRole('button', { name: 'Get a quote' }));
+    await user.click(screen.getByRole('button', { name: 'Review deposit' }));
     expect(screen.getByLabelText('Maximum USDC')).toHaveValue('1,000');
     expect(screen.getByLabelText('Maximum USDC')).toHaveAccessibleDescription(/omit commas/);
     expect(quoteDepositCall).not.toHaveBeenCalled();
@@ -249,6 +288,7 @@ describe('a first deposit', () => {
   it('shows the venue’s own terms, including the LP locked in the pool for good', async () => {
     const quoteDepositCall = vi.fn(() => Promise.resolve(DEPOSIT_QUOTE));
     const user = desk({ lp: { quoteDeposit: quoteDepositCall } });
+    await openDeposit(user);
 
     expect(
       await screen.findByText('Empty pool · initial ratio 60,000.00 USDC per BTC'),
@@ -296,7 +336,7 @@ describe('a first deposit', () => {
       preparationId: DEPOSIT_PREPARATION.preparationId,
       signature: SIGNATURE,
     });
-    const notice = (await screen.findByText('Request sent')).closest<HTMLElement>('[role="alert"]')!;
+    const notice = (await screen.findByText('Submitting')).closest<HTMLElement>('[role="alert"]')!;
     expect(notice.textContent).not.toMatch(/settled|minted|credited/i);
   });
 
@@ -344,7 +384,7 @@ describe('a first deposit', () => {
     await quoteDeposit(user);
     await user.click(await screen.findByRole('button', { name: 'Request deposit' }));
 
-    expect(await screen.findByText('Sent, outcome unknown')).toBeInTheDocument();
+    expect(await screen.findByText('Checking confirmation')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Request deposit' })).toBeDisabled();
 
     // Seen in history is not resolved: neither status says the submission took effect.
@@ -356,7 +396,8 @@ describe('a first deposit', () => {
       expect(
         await within(await card('Your deposits')).findByText(label, {}, { timeout: 10_000 }),
       ).toBeInTheDocument();
-      expect(screen.getByText('Sent, outcome unknown')).toBeInTheDocument();
+      await quoteDeposit(user);
+      expect(within(screen.getByRole('dialog', { name: /^Manage position/ })).getByText('Checking confirmation')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Request deposit' })).toBeDisabled();
     }
 
@@ -365,7 +406,8 @@ describe('a first deposit', () => {
     expect(
       await within(await card('Your deposits')).findByText('Queued for settlement', {}, { timeout: 10_000 }),
     ).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByText('Sent, outcome unknown')).not.toBeInTheDocument());
+    await openManage(user);
+    await waitFor(() => expect(screen.queryByText('Checking confirmation')).not.toBeInTheDocument());
     expect(signTransaction).toHaveBeenCalledTimes(1);
     expect(submitDeposit).toHaveBeenCalledTimes(1);
   });
@@ -389,10 +431,10 @@ describe('a first deposit', () => {
     await user.click(await screen.findByRole('button', { name: 'Request deposit' }));
 
     expect(await screen.findByText('Signing window closed')).toBeInTheDocument();
-    expect(screen.queryByText('Sent, outcome unknown')).not.toBeInTheDocument();
+    expect(screen.queryByText('Checking confirmation')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Request deposit' })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Get a quote' }));
+    await user.click(screen.getByRole('button', { name: 'Review deposit' }));
     expect(await screen.findByRole('button', { name: 'Request deposit' })).toBeEnabled();
     expect(quoteDepositCall).toHaveBeenCalledTimes(2);
   });
@@ -483,14 +525,14 @@ describe('a first deposit', () => {
     await user.click(await screen.findByRole('button', { name: 'Request deposit' }));
 
     expect(await screen.findByText(ACCESS_REFUSED.message)).toBeInTheDocument();
-    expect(screen.queryByText('Sent, outcome unknown')).not.toBeInTheDocument();
+    expect(screen.queryByText('Checking confirmation')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Request deposit' })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Get a quote' }));
+    await user.click(screen.getByRole('button', { name: 'Review deposit' }));
     await user.click(await screen.findByRole('button', { name: 'Request deposit' }));
 
     expect(await screen.findByText('Pool paused')).toBeInTheDocument();
-    expect(screen.queryByText('Sent, outcome unknown')).not.toBeInTheDocument();
+    expect(screen.queryByText('Checking confirmation')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Request deposit' })).not.toBeInTheDocument();
     expect(submitDeposit).toHaveBeenCalledTimes(2);
   });
@@ -512,7 +554,7 @@ describe('a first deposit', () => {
     });
 
     expect(await screen.findByText('No pools are open to you')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Get a quote' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Review deposit' })).not.toBeInTheDocument();
   });
 });
 
@@ -540,51 +582,60 @@ describe('confirmed deposit drafts', () => {
     };
   }
 
-  it('clears unchanged amounts and quote errors only once the sent deposit settles', async () => {
+  it('preserves a new deposit and its quote error when an earlier deposit settles', async () => {
     const quote = vi.fn()
       .mockResolvedValueOnce(DEPOSIT_QUOTE)
       .mockRejectedValueOnce(new Error('Quote unavailable'));
     const flow = pendingDeposit({ quoteDeposit: quote });
+    await openDeposit(flow.user);
+    await flow.user.click(screen.getByRole('button', { name: /^Request settings/ }));
     const slippage = await screen.findByLabelText('Maximum slippage (bps)');
     await flow.user.clear(slippage);
     await flow.user.type(slippage, '75');
+    await flow.user.keyboard('{Escape}');
     await flow.submit();
-    expect(await screen.findByText('Request sent')).toBeInTheDocument();
+    expect(await screen.findByText('Queued for settlement')).toBeInTheDocument();
+    await openDeposit(flow.user);
     expect(screen.getByLabelText('Maximum BTC')).toHaveValue('0.05');
     expect(screen.getByLabelText('Maximum USDC')).toHaveValue('3000');
-    await flow.user.click(screen.getByRole('button', { name: 'Get a quote' }));
+    await flow.user.click(screen.getByRole('button', { name: 'Review deposit' }));
     expect(await screen.findByText('Quote unavailable')).toBeInTheDocument();
 
     await flow.show([deposit({ status: 'SETTLED' })]);
-    expect(screen.getByLabelText('Maximum BTC')).toHaveValue('');
-    expect(screen.getByLabelText('Maximum USDC')).toHaveValue('');
+    expect(screen.getByLabelText('Maximum BTC')).toHaveValue('0.05');
+    expect(screen.getByLabelText('Maximum USDC')).toHaveValue('3000');
     expect(screen.getByLabelText('Maximum BTC')).not.toHaveAttribute('aria-invalid');
+    await flow.user.click(screen.getByRole('button', { name: /^Request settings/ }));
     expect(screen.getByLabelText('Maximum slippage (bps)')).toHaveValue('75');
+    await flow.user.keyboard('{Escape}');
     expect(screen.getByRole('combobox', { name: 'Pool' })).toHaveTextContent(POOL.name);
-    expect(screen.queryByText('Quote unavailable')).not.toBeInTheDocument();
+    expect(screen.getByText('Quote unavailable')).toBeInTheDocument();
   });
 
   it('preserves an edited draft and its new quote even when the amounts were changed back', async () => {
     const flow = pendingDeposit();
     await flow.submit();
-    expect(await screen.findByText('Request sent')).toBeInTheDocument();
+    expect(await screen.findByText('Queued for settlement')).toBeInTheDocument();
+    await openDeposit(flow.user);
     const amount = screen.getByLabelText('Maximum BTC');
     await flow.user.clear(amount);
     await flow.user.type(amount, '0.05');
-    await flow.user.click(screen.getByRole('button', { name: 'Get a quote' }));
+    await flow.user.click(screen.getByRole('button', { name: 'Review deposit' }));
     expect(await screen.findByRole('button', { name: 'Request deposit' })).toBeEnabled();
 
     await flow.show([deposit({ status: 'SETTLED' })]);
-    expect(amount).toHaveValue('0.05');
-    expect(screen.getByLabelText('Maximum USDC')).toHaveValue('3000');
     expect(screen.getByRole('button', { name: 'Request deposit' })).toBeEnabled();
+    await openDeposit(flow.user);
+    expect(screen.getByLabelText('Maximum BTC')).toHaveValue('0.05');
+    expect(screen.getByLabelText('Maximum USDC')).toHaveValue('3000');
   });
 
   it.each(['READY', 'UNRESOLVED', 'FAILED', 'CANCELLED'] as const)(
     'keeps the draft for %s and ignores an unrelated settled deposit', async (status) => {
       const flow = pendingDeposit();
       await flow.submit();
-      expect(await screen.findByText('Request sent')).toBeInTheDocument();
+      expect(await screen.findByText('Queued for settlement')).toBeInTheDocument();
+      await openDeposit(flow.user);
       await flow.show([
         deposit({ status }),
         deposit({ requestId: 'another-deposit', status: 'SETTLED' }),
@@ -597,10 +648,11 @@ describe('confirmed deposit drafts', () => {
   it('clears a recovered unknown submission and its error after confirmed settlement', async () => {
     const flow = pendingDeposit({ submitDeposit: () => Promise.reject(new Error('Reply lost')) });
     await flow.submit();
-    expect(await screen.findByText('Sent, outcome unknown')).toBeInTheDocument();
+    expect(await screen.findByText('Checking confirmation')).toBeInTheDocument();
+    await openDeposit(flow.user);
     expect(screen.getByLabelText('Maximum BTC')).toHaveValue('0.05');
     await flow.show([deposit({ status: 'SETTLED' })]);
-    expect(screen.getByLabelText('Maximum BTC')).toHaveValue('');
+    await waitFor(() => expect(screen.getByLabelText('Maximum BTC')).toHaveValue(''));
     expect(screen.getByLabelText('Maximum USDC')).toHaveValue('');
     expect(screen.queryByText('Reply lost')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Request deposit' })).not.toBeInTheDocument();
@@ -613,7 +665,7 @@ describe('confirmed deposit drafts', () => {
     expect(screen.getByLabelText('Maximum USDC')).toHaveValue('');
   });
 
-  it('tracks settlement even while an older history page is open', async () => {
+  it('keeps history paging available after closing a submitted deposit', async () => {
     let current = deposit();
     const flow = pendingDeposit({
       getDeposit: () => Promise.resolve(current),
@@ -623,32 +675,37 @@ describe('confirmed deposit drafts', () => {
       }),
     });
     await flow.submit();
-    expect(await screen.findByText('Request sent')).toBeInTheDocument();
+    expect(await screen.findByText('Queued for settlement')).toBeInTheDocument();
     const history = await card('Your deposits');
     await flow.user.click(within(history).getByRole('button', { name: 'Older' }));
     expect(await within(history).findByText('Cancelled, funds returned')).toBeInTheDocument();
 
     current = deposit({ status: 'SETTLED' });
     await flow.show([]);
+    expect(within(history).getByRole('button', { name: 'Newer' })).toBeEnabled();
+    await flow.user.click(within(history).getByRole('button', { name: 'Newer' }));
+    expect(await within(history).findByText('Settled')).toBeInTheDocument();
+    await openDeposit(flow.user);
     expect(screen.getByLabelText('Maximum BTC')).toHaveValue('');
     expect(screen.getByLabelText('Maximum USDC')).toHaveValue('');
-    expect(within(history).getByRole('button', { name: 'Newer' })).toBeEnabled();
   });
 
-  it('waits for a pending quote response before clearing a settled draft', async () => {
+  it('preserves a pending new quote when the earlier deposit settles', async () => {
     let finish!: (quote: typeof DEPOSIT_QUOTE) => void;
     const quote = vi.fn()
       .mockResolvedValueOnce(DEPOSIT_QUOTE)
       .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     const flow = pendingDeposit({ quoteDeposit: quote });
     await flow.submit();
-    expect(await screen.findByText('Request sent')).toBeInTheDocument();
-    await flow.user.click(screen.getByRole('button', { name: 'Get a quote' }));
+    expect(await screen.findByText('Queued for settlement')).toBeInTheDocument();
+    await openDeposit(flow.user);
+    await flow.user.click(screen.getByRole('button', { name: 'Review deposit' }));
     await flow.show([deposit({ status: 'SETTLED' })]);
     await act(async () => finish(DEPOSIT_QUOTE));
-    expect(screen.getByLabelText('Maximum BTC')).toHaveValue('');
-    expect(screen.getByLabelText('Maximum USDC')).toHaveValue('');
-    expect(screen.queryByRole('button', { name: 'Request deposit' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Request deposit' })).toBeEnabled();
+    await openDeposit(flow.user);
+    expect(screen.getByLabelText('Maximum BTC')).toHaveValue('0.05');
+    expect(screen.getByLabelText('Maximum USDC')).toHaveValue('3000');
   });
 });
 
@@ -656,11 +713,11 @@ describe('positions and redemption', () => {
   const HELD: LpPositions = { items: [position()], asOfOffset: 4821 };
   const REDEEM = `Remove liquidity · ${POOL.name}`;
 
-  it('shows LP precision before entering a withdrawal amount', async () => {
+  it('describes LP precision before entering a withdrawal amount', async () => {
     const user = desk({ lp: { positions: () => Promise.resolve(HELD) } });
-    await user.click(await screen.findByRole('button', { name: 'Withdraw' }));
-    expect(await screen.findByLabelText('LP to redeem')).toHaveAccessibleDescription(/Up to 10 decimal places/);
-    expect(screen.getByLabelText('LP to redeem')).toHaveAccessibleDescription(/1124\.7448713915 LP available/);
+    await openWithdrawal(user);
+    expect(screen.getByLabelText('LP to redeem')).toHaveAccessibleDescription(/Up to 10 decimal places/);
+    expect(screen.getByLabelText('LP to redeem')).toHaveAccessibleDescription(/1,124\.7448713915 LP available/);
   });
 
   it('lists what the trader owns and redeems it with current pool access, pool by pool', async () => {
@@ -695,20 +752,22 @@ describe('positions and redemption', () => {
 
     const table = await card('Your positions');
     expect(await within(table).findAllByText('91.835%')).toHaveLength(2);
-    const pausedRow = within(table).getByRole('row', { name: /ETH \/ USDC/ });
+    const pausedRow = within(table).getByRole('heading', { name: 'ETH / USDC' }).closest('article')!;
     expect(within(pausedRow).getByText('Paused')).toBeInTheDocument();
-    expect(within(pausedRow).getByRole('button', { name: 'Withdraw' })).toBeDisabled();
 
     // The deposit ticket opens on the paused pool; the withdrawal follows its own position's pool.
+    await openDeposit(user);
     const depositing = await card('Add liquidity');
     expect(within(depositing).getByText('Pool status').closest('[role="status"]')).toHaveTextContent('Paused since');
-    expect(within(depositing).getByRole('button', { name: 'Get a quote' })).toBeDisabled();
-    const openRow = within(table).getByRole('row', { name: new RegExp(POOL.name) });
-    await user.click(within(openRow).getByRole('button', { name: 'Withdraw' }));
+    expect(within(depositing).getByRole('button', { name: 'Review deposit' })).toBeDisabled();
+    await user.click(screen.getByRole('tab', { name: 'Remove liquidity' }));
+    expect(await screen.findByRole('button', { name: 'Review withdrawal' })).toBeDisabled();
+    await user.keyboard('{Escape}');
+    await openWithdrawal(user);
     const ticket = await card(REDEEM);
     expect(within(ticket).getByText('Pool status').closest('[role="status"]')).toHaveTextContent('Active');
     await user.type(within(ticket).getByLabelText('LP to redeem'), '100');
-    await user.click(within(ticket).getByRole('button', { name: 'Get a quote' }));
+    await user.click(within(ticket).getByRole('button', { name: 'Review withdrawal' }));
 
     expect(quoteWithdrawal).toHaveBeenCalledWith({ poolId: POOL_ID, lpAmount: '100', slippageBps: 50 });
     await user.click(await within(ticket).findByRole('button', { name: 'Request withdrawal' }));
@@ -737,16 +796,13 @@ describe('positions and redemption', () => {
     expect(await screen.findByText('No pools are open to you')).toBeInTheDocument();
     const table = await card('Your positions');
     expect(await within(table).findByText('91.835%')).toBeInTheDocument();
-    const withdraw = within(table).getByRole('button', { name: 'Withdraw' });
-    expect(withdraw).toBeDisabled();
-
-    await user.click(withdraw);
-    expect(screen.queryByRole('heading', { name: REDEEM })).not.toBeInTheDocument();
+    await openWithdrawal(user);
+    expect(await screen.findByRole('button', { name: 'Review withdrawal' })).toBeDisabled();
     expect(quoteWithdrawal).not.toHaveBeenCalled();
     expect(signTransaction).not.toHaveBeenCalled();
   });
 
-  it('closes an open withdrawal and ignores a late preparation after access disappears', async () => {
+  it('blocks an open withdrawal and ignores a late preparation after access disappears', async () => {
     let finish!: (value: typeof WITHDRAWAL_PREPARATION) => void;
     const prepareWithdrawal = vi.fn(() =>
       new Promise<typeof WITHDRAWAL_PREPARATION>((resolve) => { finish = resolve; }),
@@ -768,10 +824,10 @@ describe('positions and redemption', () => {
     );
     const view = render(show(liquidityClient({ lp })));
     const user = userEvent.setup();
-    await user.click(await within(await card('Your positions')).findByRole('button', { name: 'Withdraw' }));
+    await openWithdrawal(user);
     const ticket = await card(REDEEM);
     await user.type(within(ticket).getByLabelText('LP to redeem'), '100');
-    await user.click(within(ticket).getByRole('button', { name: 'Get a quote' }));
+    await user.click(within(ticket).getByRole('button', { name: 'Review withdrawal' }));
     await user.click(await within(ticket).findByRole('button', { name: 'Request withdrawal' }));
     await waitFor(() => expect(prepareWithdrawal).toHaveBeenCalledOnce());
 
@@ -780,10 +836,12 @@ describe('positions and redemption', () => {
       onboarding: { mine: () => Promise.resolve(withoutAccess()) },
         pools: { access: () => Promise.resolve([{poolId: POOL_ID, hasAccess: false, request: null}]) },
     })));
-    await waitFor(() => expect(screen.queryByRole('heading', { name: REDEEM })).not.toBeInTheDocument());
+    expect(await screen.findByText('Pool access is required.')).toBeInTheDocument();
     await act(async () => finish(WITHDRAWAL_PREPARATION));
     expect(signTransaction).not.toHaveBeenCalled();
     expect(submitWithdrawal).not.toHaveBeenCalled();
+    if (!screen.queryByRole('dialog', { name: /^Manage position/ })) await openWithdrawal(user);
+    expect(screen.getByRole('button', { name: /^(Review|Request) withdrawal$/ })).toBeDisabled();
   });
 
   it('signs no withdrawal once the venue refuses the trader’s pool access', async () => {
@@ -801,10 +859,10 @@ describe('positions and redemption', () => {
       signingWallet({ signTransaction }),
     );
 
-    await user.click(await screen.findByRole('button', { name: 'Withdraw' }));
+    await openWithdrawal(user);
     const ticket = await card(REDEEM);
     await user.type(within(ticket).getByLabelText('LP to redeem'), '100');
-    await user.click(within(ticket).getByRole('button', { name: 'Get a quote' }));
+    await user.click(within(ticket).getByRole('button', { name: 'Review withdrawal' }));
     await user.click(await within(ticket).findByRole('button', { name: 'Request withdrawal' }));
 
     expect(await within(ticket).findByText(ACCESS_REFUSED.message)).toBeInTheDocument();
@@ -823,21 +881,21 @@ describe('positions and redemption', () => {
       },
     });
 
-    await user.click(await screen.findByRole('button', { name: 'Withdraw' }));
+    await openWithdrawal(user);
     const ticket = await card(REDEEM);
     await user.type(within(ticket).getByLabelText('LP to redeem'), '11');
-    await user.click(within(ticket).getByRole('button', { name: 'Get a quote' }));
+    await user.click(within(ticket).getByRole('button', { name: 'Review withdrawal' }));
 
     expect(await within(ticket).findByText('You have 10.00 LP available.')).toBeInTheDocument();
     expect(quoteWithdrawal).not.toHaveBeenCalled();
   });
 
-  it('reads holdings, positions and the pool again once a request settles, even if the other history fails', async () => {
+  it('refreshes settled holdings and positions, then reads the pool when managed, even if the other history fails', async () => {
     let history: DepositRequest[] = [deposit({ status: 'READY' })];
     const positions = vi.fn(() => Promise.resolve(HELD));
     const balances = vi.fn(() => Promise.resolve(BALANCES));
     const get = vi.fn(() => Promise.resolve(EMPTY_POOL));
-    desk({
+    const user = desk({
       pools: { get },
       tokens: { balances, faucetStatus: () => Promise.resolve(CLAIMED) },
       lp: {
@@ -869,18 +927,22 @@ describe('positions and redemption', () => {
 
     expect(await within(await card('Your deposits')).findByText('Settled', {}, { timeout: 10_000 })).toBeInTheDocument();
     expect(screen.getByText('12.2474486745 LP minted')).toBeInTheDocument();
-    await waitFor(() => expect(positions.mock.calls.length).toBeGreaterThan(reads.positions));
-    expect(balances.mock.calls.length).toBeGreaterThan(reads.balances);
-    expect(get.mock.calls.length).toBeGreaterThan(reads.pool);
+    await waitFor(() => {
+      expect(positions.mock.calls.length).toBeGreaterThan(reads.positions);
+      expect(balances.mock.calls.length).toBeGreaterThan(reads.balances);
+    });
+    await openDeposit(user);
+    await waitFor(() => expect(get.mock.calls.length).toBeGreaterThan(reads.pool));
   });
 
   it('reads the pool again once the initial deposit settles, so it is no longer empty', async () => {
     let history: DepositRequest[] = [deposit({ status: 'READY' })];
     let detail = EMPTY_POOL;
-    desk({
+    const user = desk({
       pools: { get: () => Promise.resolve(detail) },
       lp: { deposits: () => Promise.resolve({ items: history, nextCursor: null }) },
     });
+    await openDeposit(user);
 
     expect(await screen.findByText(/^Empty pool/)).toBeInTheDocument();
 
@@ -1010,7 +1072,7 @@ describe('recovering an expired request', () => {
       signingWallet({ signTransaction }),
     );
 
-    await user.click(await screen.findByRole('button', { name: 'Recover funds' }));
+    await user.click(await within(await card('Your deposits')).findByRole('button', { name: 'Recover funds' }));
 
     const effects = await screen.findByRole('list', { name: 'What this recovery releases' });
     expect(within(effects).getByText('Returns 0.05 BTC')).toBeInTheDocument();

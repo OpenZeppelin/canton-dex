@@ -5,9 +5,7 @@ import { TextLink } from '../../ui/Link';
 /**
  * Runs the batch the preview shows, and no other.
  *
- * It sits in the queue's own panel, away from the steps it would send. It says
- * how many requests it would send, or why it cannot, and that status leads
- * back to the preview.
+ * The queue's action names the count or blocker and links to its preview.
  */
 export function RunBatch({
   blocker,
@@ -30,7 +28,7 @@ export function RunBatch({
   const status = pending ? null : (blocker ?? `${size} in the next batch`);
 
   return (
-    <>
+    <div className="settlement-run">
       {status ? (
         <span id={statusId}>
           <TextLink
@@ -50,6 +48,6 @@ export function RunBatch({
       >
         Run batch
       </Button>
-    </>
+    </div>
   );
 }

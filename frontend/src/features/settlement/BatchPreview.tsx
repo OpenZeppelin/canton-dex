@@ -140,7 +140,7 @@ export function BatchPreview({
   const pin = (id: string) => setPinned((current) => (current === id ? null : id));
 
   return (
-    <Card id={regionId} tabIndex={-1} role="region" aria-labelledby={headingId} className="outline-none">
+    <Card id={regionId} tabIndex={-1} role="region" aria-labelledby={headingId} className="settlement-preview outline-none">
       <CardHeader
         titleId={headingId}
         title={`${family.noun} · next batch`}
@@ -182,11 +182,11 @@ export function BatchPreview({
             <SkeletonRows rows={3} label="Loading the next batch" />
           )
         ) : (
-          <div className="grid gap-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
+          <div className="settlement-preview-grid grid gap-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
             {joined.length === 0 ? (
               <EmptyState title={NOTHING_TO_SETTLE} />
             ) : (
-              <ol aria-label={`${family.noun}: requests in the next batch`} className="flex min-w-0 flex-col gap-1.5">
+              <ol aria-label={`${family.noun}: requests in the next batch`} className="settlement-step-list flex min-w-0 flex-col gap-2">
                 {joined.map((item) => (
                   <StepRow
                     key={item.step.request.requestId}
@@ -206,7 +206,7 @@ export function BatchPreview({
                 ))}
               </ol>
             )}
-            <div className="flex min-w-0 flex-col gap-4">
+            <div className="settlement-projection flex min-w-0 flex-col gap-4">
               <TrajectoryChart
                 points={trajectory(data)}
                 family={family.type}
@@ -397,7 +397,7 @@ function StepRow({
       onMouseEnter={() => onHover(id)}
       onMouseLeave={() => onHover(null)}
       className={cn(
-        'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-md border border-l-4 transition-colors',
+        'settlement-step grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-md border border-l-4 transition-colors',
         EDGE[state],
         active && 'bg-surface',
         pinned && 'bg-primary-soft',
@@ -413,7 +413,7 @@ function StepRow({
         className="h-auto min-w-0 flex-col items-stretch justify-start gap-1 rounded-md px-3 py-2 text-left font-normal whitespace-normal hover:bg-transparent"
       >
         <span className="flex flex-wrap items-center gap-2">
-          <span className="text-muted-foreground w-5 text-xs font-semibold tabular-nums">{number}</span>
+          <span className="settlement-step-number text-muted-foreground w-5 text-xs font-semibold tabular-nums">{number}</span>
           <span className="font-mono text-xs">{short}</span>
           <StatusBadge tone={stepStateTones[state]} label={stepStateLabels[state]} />
         </span>

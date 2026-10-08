@@ -26,12 +26,12 @@ export function refusedAsPaused(error: unknown): boolean {
  * Active or paused, with the time the pause began. It is the venue's switch,
  * and never the pool's health.
  */
-export function PoolPauseStatus({ pause }: { pause: PoolPause }) {
+export function PoolPauseStatus({ pause, compact = false }: { pause: PoolPause; compact?: boolean }) {
   if (!pause.paused) return <StatusBadge tone="success" label="Active" />;
   return (
     <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
       <StatusBadge tone="warning" dot label="Paused" />{' '}
-      {pause.pausedAt ? (
+      {!compact && pause.pausedAt ? (
         <span className="text-muted-foreground text-xs text-balance">
           since <time dateTime={pause.pausedAt}>{formatZonedDateTime(pause.pausedAt)}</time>
         </span>

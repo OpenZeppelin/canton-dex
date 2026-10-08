@@ -6,21 +6,18 @@ import { formatExact } from '../../lib/decimal';
 import { formatAge, formatFeeBps, poolHealthLabels, poolHealthTones } from '../../lib/labels';
 import { StatusBadge } from '../../ui/Badge';
 import { Card } from '../../ui/Card';
+import { Disclosure } from '../../ui/Disclosure';
 import { PoolPauseStatus } from '../pools/PoolStatus';
-import {
-  invariantMatchesReserves,
-  observationAgeSeconds,
-  STALE_OBSERVATION_SECONDS,
-} from './reserves';
+import { invariantMatchesReserves, observationAgeSeconds, STALE_OBSERVATION_SECONDS } from './reserves';
 import type { PoolPauseControl } from './usePoolPause';
 
-const LABEL = 'text-muted-foreground text-[0.6875rem] font-medium tracking-[0.04em] uppercase';
+const LABEL = 'text-muted-foreground text-xs font-medium';
 
 function Stat({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="flex min-w-0 flex-col">
       <dt className={LABEL}>{label}</dt>
-      <dd className="text-sm font-medium tabular-nums">{value}</dd>
+      <dd className="settlement-stat-value text-sm font-medium tabular-nums">{value}</dd>
     </div>
   );
 }
@@ -31,7 +28,7 @@ function Stat({ label, value }: { label: string; value: ReactNode }) {
  */
 function Trading({ pool, pausing }: { pool: PoolDetail; pausing: PoolPauseControl }) {
   return (
-    <div className="flex flex-col gap-2.5 border-t px-5 py-3">
+    <div className="settlement-trading flex flex-col gap-2.5 border-t px-5 py-3">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
           <span className={LABEL}>Trading</span>
@@ -62,9 +59,8 @@ function Trading({ pool, pausing }: { pool: PoolDetail; pausing: PoolPauseContro
 }
 
 /**
- * What the venue last observed about this pool, on one line: its reserves, its
- * supply, its health and how old the observation is. An old one says so. The
- * operator's pause sits under it.
+ * Reserves and health from the venue's latest observation, with its age.
+ * The operator's pause is a separate venue record below the observation.
  */
 export function PoolState({
   pool,
@@ -108,39 +104,50 @@ export function PoolState({
 
   return (
     <Card>
-      <div className="flex flex-wrap items-center gap-x-8 gap-y-3 px-5 py-4">
-        <div className="flex items-center gap-2.5">
+      <div className="settlement-pool-observation flex flex-col gap-5 px-5 py-4">
+        <div className="flex flex-wrap items-center gap-3">
           <h2 className="text-[0.9375rem] font-semibold">Pool state</h2>
           <StatusBadge
             tone={poolHealthTones[snapshot.health]}
             dot={snapshot.health !== 'READY'}
             label={poolHealthLabels[snapshot.health]}
           />
+          <span
+            className={cn(
+              'ml-auto text-xs tabular-nums',
+              stale ? 'font-semibold text-[color:var(--warning)]' : 'text-muted-foreground',
+            )}
+          >
+            {age === null
+              ? 'Timestamp unavailable'
+              : stale
+                ? `Stale data · ${formatAge(snapshot.observedAt, now)}`
+                : `Observed ${formatAge(snapshot.observedAt, now)} ago`}
+          </span>
         </div>
-        <dl className="flex flex-wrap gap-x-7 gap-y-2">
-          <Stat label={`${baseLabel} reserve`} value={formatExact(snapshot.reserves.baseReserve)} />
-          <Stat label={`${quoteLabel} reserve`} value={formatExact(snapshot.reserves.quoteReserve)} />
-          <Stat label="LP supply" value={formatExact(snapshot.lpTokenSupply)} />
-          <Stat
-            label="Spot price"
-            value={empty ? 'None until the first deposit' : ratio(snapshot.reserves.spotPrice!)}
-          />
-          {empty ? <Stat label="Initial ratio" value={ratio(snapshot.initialRatio)} /> : null}
-          <Stat label="Fee" value={formatFeeBps(snapshot.feeBps)} />
-        </dl>
-        <span
-          className={cn(
-            'ml-auto text-xs tabular-nums',
-            stale ? 'font-semibold text-[color:var(--warning)]' : 'text-muted-foreground',
-          )}
-        >
-          {age === null
-            ? 'Timestamp unavailable'
-            : stale
-              ? `Stale data · ${formatAge(snapshot.observedAt, now)}`
-              : `Observed ${formatAge(snapshot.observedAt, now)} ago`}
-          <span className="text-muted-foreground font-normal"> · offset {snapshot.ledgerOffset}</span>
-        </span>
+        <div className="settlement-pool-metrics">
+          <dl className="settlement-reserves">
+            <Stat label={`${baseLabel} reserve`} value={formatExact(snapshot.reserves.baseReserve)} />
+            <Stat label={`${quoteLabel} reserve`} value={formatExact(snapshot.reserves.quoteReserve)} />
+          </dl>
+          <dl className="settlement-pool-facts">
+            <Stat label="LP supply" value={formatExact(snapshot.lpTokenSupply)} />
+            <Stat
+              label="Spot price"
+              value={empty ? 'None until the first deposit' : ratio(snapshot.reserves.spotPrice!)}
+            />
+            {empty ? <Stat label="Initial ratio" value={ratio(snapshot.initialRatio)} /> : null}
+            <Stat label="Fee" value={formatFeeBps(snapshot.feeBps)} />
+          </dl>
+        </div>
+        <Disclosure summary="Observation details">
+          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2">
+            <dt className="text-muted-foreground">Ledger offset</dt>
+            <dd className="font-mono tabular-nums">{snapshot.ledgerOffset}</dd>
+            <dt className="text-muted-foreground">State ID</dt>
+            <dd className="break-all font-mono">{snapshot.reserves.stateId ?? 'Not observed'}</dd>
+          </dl>
+        </Disclosure>
       </div>
 
       {snapshot.reason || invariantHolds === false || dispatchReason ? (
