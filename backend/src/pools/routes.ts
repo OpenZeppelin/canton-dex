@@ -39,7 +39,9 @@ export function registerPoolRoutes(
     sendJson(reply, 200, await workflow(request).options()),
   );
 
-  app.get('/v1/admin/pool-proposals', async (request, reply) => sendJson(reply, 200, await workflow(request).proposals()));
+  app.get('/v1/admin/pool-proposals', async (request, reply) =>
+    sendJson(reply, 200, await workflow(request).proposals()),
+  );
 
   app.post('/v1/admin/pool-proposals', async (request, reply) => {
     const input = createProposal(readJsonObject(request));
