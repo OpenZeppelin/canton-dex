@@ -25,7 +25,7 @@ const LEDGER: SettlementLedger = {
   recover: unused,
 };
 
-/** A store whose queue is fixed, counting its reads. */
+/** Returns a fixed queue and counts reads. */
 class QueueStore extends SettlementStore {
   reads = 0;
 

@@ -131,12 +131,12 @@ export function poolReserves(
   };
 }
 
-/** Settlement freezes the current state, configuration and operator delegation. */
+/** Identifies the state, configuration and operator delegation used by a settlement snapshot. */
 export function snapshotVersion(snapshot: PoolSnapshot): string {
   return `${snapshot.stateEvent.contractId}:${snapshot.configEvent.contractId}:${snapshot.delegationEvent?.contractId ?? ''}`;
 }
 
-/** Deposits may initialize an empty pool; every other request needs a funded one. */
+/** Allows READY and EMPTY pool health so deposits can initialize an empty pool. */
 export function requireLiquidityReady(snapshot: PoolSnapshot): void {
   if (snapshot.health !== 'READY' && snapshot.health !== 'EMPTY') {
     throw new Conflict(snapshot.reason ?? '', snapshot.health);
@@ -153,8 +153,8 @@ export function basicAccount(party: string): DamlAccount {
 }
 
 /**
- * The fewest holdings that cover `amount`: unlocked ones first, then the largest, with the
- * contract id breaking ties. Lock policy is the token factory's to enforce.
+ * Selects holdings that cover `amount`, prioritizing unlocked holdings and then larger amounts.
+ * Contract IDs break ties. The token factory enforces lock policy.
  */
 export function selectInputs(
   candidates: readonly CreatedEvent[],
@@ -232,7 +232,10 @@ function backed(
   return count === ids.length && total === numericUnits(reserve);
 }
 
-/** Coherent pool reads, using the operator's read-only view of the reserve accounts. */
+/**
+ * Reads pool components and DVV reserve holdings at one ledger offset through the operator's
+ * read-only access to the DVV party.
+ */
 export class CantonPools {
   constructor(
     private readonly ledger: Ledger,
@@ -244,7 +247,7 @@ export class CantonPools {
     return this.catalog.dvv();
   }
 
-  /** The pool, its one current config and state, its delegation and its health, all at one offset. */
+  /** Reads pool components and delegation at one offset, then adds catalog metadata and health. */
   async read(poolId: string, offset?: bigint): Promise<PoolSnapshot> {
     const at = offset ?? (await this.ledger.ledgerEnd());
     const entry = await this.catalog.pool(poolId, DEX_PACKAGE_ID);
@@ -364,7 +367,10 @@ export class CantonPools {
     return selectInputs(candidates, trader, instrument, amount);
   }
 
-  /** Requests and recovery authenticate the operator against the current configuration. */
+  /**
+   * Adds the pool and current configuration to the token disclosures so request and recovery
+   * choices can check the trader's access against the current operator.
+   */
   async requestDisclosures(
     poolEvent: CreatedEvent,
     configEvent: CreatedEvent,

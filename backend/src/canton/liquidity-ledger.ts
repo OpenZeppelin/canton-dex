@@ -65,7 +65,7 @@ const BURN_ACCOUNT = { owner: null, provider: null, id: 'cip-112/burn' };
 const DEPOSITED = 'LiquidityDeposited';
 const WITHDRAWN_LIQUIDITY = 'LiquidityWithdrawn';
 
-/** A liquidity request as the ledger records it, with exact amounts. */
+/** A ledger liquidity request with raw terms that comparisons decode on demand. */
 interface LedgerRequest {
   readonly poolCid: string;
   readonly trader: string;
@@ -91,7 +91,9 @@ function ledgerRequest(value: unknown, what: string): LedgerRequest {
   };
 }
 
-/** Ordered signed Numeric 10 columns: wire comparisons stay lazy; trusted encodes use exact units. */
+/**
+ * Numeric 10 fields in settlement-ID order. Comparisons decode fields on demand; encoders use exact units.
+ */
 const DEPOSIT_AMOUNTS = ['maxBaseAmount', 'maxQuoteAmount', 'minLpOut', 'minRatio', 'maxRatio'] as const;
 const WITHDRAWAL_AMOUNTS = ['lpAmount', 'minBaseOut', 'minQuoteOut'] as const;
 
@@ -107,7 +109,7 @@ function sameTime(value: unknown, expected: string, what: string): boolean {
   return epochNanos(string(value, what)) === epochNanos(expected);
 }
 
-/** Signed ledger terms equal the request's approved terms. */
+/** Compares signed ledger terms with the request's approved terms. */
 function matchesTerms(signed: Readonly<Record<string, unknown>>, expected: Request): boolean {
   const terms = expected.terms;
   const common =
@@ -126,7 +128,7 @@ function matchesTerms(signed: Readonly<Record<string, unknown>>, expected: Reque
   );
 }
 
-/** A ledger request of this pool and trader with the request's approved terms. */
+/** Matches the request's pool, trader and approved terms. */
 function matches(actual: LedgerRequest, expected: Request): boolean {
   return (
     actual.poolCid === expected.terms.poolId &&
@@ -161,7 +163,7 @@ export function instrumentOf(token: Token): Instrument {
   return { admin: token.instrument.admin, id: token.instrument.id };
 }
 
-/** `Lib.Liquidity.depositId` or `withdrawalId`: integer units and epoch microseconds. */
+/** Builds the same ID as `Lib.Liquidity.depositId` or `withdrawalId`, from Numeric 10 units and epoch microseconds. */
 export function liquiditySettlementId(request: Request): string {
   const terms = request.terms;
   const atoms = (value: string) => String(numericUnits(value));
@@ -181,8 +183,8 @@ export function liquiditySettlementId(request: Request): string {
 }
 
 /**
- * One of a request's three allocations matches its signed terms: funding for deposited inputs,
- * the signed minimum as metadata for each output, and the LP burn leg of a withdrawal.
+ * Checks the allocation at `index` against the signed request's pool, settlement, trader account,
+ * issuer, DVV executor and deadline, including funding, output minimums and LP burn terms.
  */
 export function validateAllocation(event: CreatedEvent, request: Request, pool: PoolContract, index: number): void {
   if (!matchesAllocation(event, request, pool, index)) {
@@ -238,7 +240,7 @@ function matchesAllocation(event: CreatedEvent, request: Request, pool: PoolCont
   );
 }
 
-/** Complete allocation evidence is sufficient even when the former operator's access choice is private. */
+/** Confirms the three allocations even when the former operator's access choice is private. */
 export function allocationRequestConfirmation(
   tx: Transaction,
   request: Request,
@@ -305,7 +307,7 @@ export function recoveryConfirmation(
   };
 }
 
-/** The receipt that the pool's batch choice returned for this request, when it settled it. */
+/** Finds this request's receipt ID in the matching pool settlement batch. */
 function settlementReceipt(event: ExercisedEvent, request: Request): string | undefined {
   const deposit = isDepositTerms(request.terms);
   if (event.choice !== POOL_SETTLE) return undefined;
@@ -389,7 +391,7 @@ function receiptResult(value: unknown, request: Request): Result {
   throw new Error('Liquidity receipt kind differs from request');
 }
 
-/** The request's settled amounts, when this transaction's pool batch choice settled it. */
+/** Reads settled amounts from the receipt returned by this transaction's pool batch choice. */
 export function settlementResult(tx: Transaction, request: Request): Result | undefined {
   requireAllocations(request);
   for (const event of exercisedEvents(tx)) {
@@ -422,7 +424,7 @@ export function encodeWithdrawalTerms(requestId: string, terms: WithdrawalTerms)
   };
 }
 
-/** The signed `DepositRequest` or `WithdrawalRequest` record of a confirmed request. */
+/** Encodes a confirmed request as a signed `DepositRequest` or `WithdrawalRequest` record. */
 export function liquidityRequestOf(request: Request): Record<string, unknown> {
   const [baseAllocation, quoteAllocation, lpAllocation] = requireAllocations(request);
   const terms = request.terms;
@@ -448,7 +450,7 @@ export function requireInstruments(terms: Terms, pool: PoolContract): void {
   }
 }
 
-/** The deposit at the given reserves, checked against the signed limits. */
+/** Calculates a deposit at the given reserves and checks its signed limits. */
 export function validateDeposit(
   snapshot: PoolSnapshot,
   terms: DepositTerms,
@@ -484,7 +486,7 @@ export function validateDeposit(
   return result;
 }
 
-/** The withdrawal at the given reserves, checked against the signed minimum outputs. */
+/** Calculates a withdrawal at the given reserves and checks its signed minimum outputs. */
 export function validateWithdrawal(
   snapshot: PoolSnapshot,
   terms: WithdrawalTerms,
@@ -560,7 +562,7 @@ export async function liquidityConfirmation(
     const request = ledgerRequest(event.exerciseResult, deposit ? 'DepositRequest' : 'WithdrawalRequest');
     if (string(request.terms.requestId, 'terms.requestId') !== expected.requestId) continue;
     const signed = record(record(event.choiceArgument, choice).terms, `${choice}.terms`);
-    // The request equals the approved terms, so the choice's own terms must equal them too.
+    // Check both the choice's submitted terms and its returned request against the approved terms.
     if (!matches(request, expected) || !matchesTerms(signed, expected)) {
       throw new Error(`Confirmed ${deposit ? 'deposit' : 'withdrawal'} differs from the signed request`);
     }

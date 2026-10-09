@@ -5,7 +5,7 @@ import { record, string } from './decode.js';
 import { isExactly, VenueDelegation } from './packages.js';
 import { exercisedEvents, parseStoredCommands, type Ledger, type StoredCommands, type Transaction } from './ledger.js';
 
-/** A durable preparation failure excludes every attempt, including concurrent replays. */
+/** A stored preparation failure prevents submission, including concurrent replays. */
 export class PreparationFailed extends Error {}
 
 const NOT_PREPARED = 'The operator command could not be prepared; no transaction was sent';
@@ -35,7 +35,7 @@ export class OperatorCommands {
     return parseStoredCommands(prepared.payload);
   }
 
-  /** Recovery stays with the actor that built the immutable command before dispatch. */
+  /** Returns the stored command's sole actor so recovery uses the original submission identity. */
   async actor(id: string, kind: string): Promise<string | undefined> {
     const prepared = await this.store.find(id, kind);
     if (!prepared || 'error' in prepared) return undefined;
@@ -57,7 +57,10 @@ export class OperatorCommands {
   }
 }
 
-/** Consuming the exact grant fences every replay of the immutable command. */
+/**
+ * Detects a consumed delegation referenced by the stored command. Consuming that contract prevents
+ * further execution of the stored command.
+ */
 export function delegationConsumed(history: readonly Transaction[], command: StoredCommands | undefined): boolean {
   if (!command) return false;
   const grants = command.commands.map((command) =>

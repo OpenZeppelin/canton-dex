@@ -6,7 +6,10 @@ function base64(value: string): string {
   return Buffer.from(value, 'base64').toString('base64');
 }
 
-/** The test-token and fixture-pool rows; bootstrap preserves pools and updates the current faucet. */
+/**
+ * Stores test-token configuration and fixture pools. Configuration updates change only the
+ * faucet factory.
+ */
 export class SqlFixtureStore implements FixtureStore {
   constructor(private readonly db: Db) {}
 

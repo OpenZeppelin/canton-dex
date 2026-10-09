@@ -11,7 +11,11 @@ interface OnboardingParams {
   readonly onboardingId: string;
 }
 
-/** The onboarding routes and the public pool list. Handlers parse the path before the body. */
+/**
+ * Registers onboarding, operator review and pool-list routes. Pool lists require authentication;
+ * operators see their own pools. Handlers with path parameters validate them before parsing
+ * the body.
+ */
 export function registerOnboardingRoutes(
   app: FastifyInstance,
   store: OnboardingStore,

@@ -1,9 +1,5 @@
 /**
- * Reads balances and serves the development faucet.
- *
- * @remarks
- * Reading token material from an adapter does not imply invoking this business workflow. The
- * faucet is local development support.
+ * Reads trader balances and manages claims from the local development faucet.
  *
  * @packageDocumentation
  */
@@ -35,9 +31,10 @@ function present(claim: Claim | undefined): Claim {
 }
 
 /**
- * The one-time development token claim: the operator grants the bundle once per party, and the
- * trader's wallet signs the claim that mints it. A lost grant or claim response is reconciled
- * from ledger evidence, never issued or signed again.
+ * The operator grants a development token bundle once per party, and the trader's wallet signs
+ * the claim that mints it. Grant recovery checks the issuer's history before retrying the
+ * stored operator command. Claim recovery checks ledger receipts and the record-time deadline
+ * before allowing a new preparation.
  */
 export class TokenWorkflow {
   constructor(

@@ -31,7 +31,7 @@ const BASE = { admin: 'issuer', id: 'BASE' },
   LP = { admin: 'dvv', id: 'LP' };
 type Domain = 'swap' | 'liquidity';
 
-/** One in-memory journal exercises the same canonical interface as the SQL journal. */
+/** In-memory wallet journal for swap and liquidity workflow tests. */
 export class WalletJournalFixture<D extends Domain = Domain> implements WalletProgress {
   paused = false;
   readonly quotes = new Map<string, WalletQuote>();
@@ -273,7 +273,7 @@ export class WalletJournalFixture<D extends Domain = Domain> implements WalletPr
   }
 }
 
-/** The external participant mock supports all families through the production ledger interface. */
+/** Wallet ledger stub for swap, deposit and withdrawal workflows. */
 export class WalletLedgerFixture implements WalletLedger {
   signingParty: string;
   feeOverride: string | undefined;

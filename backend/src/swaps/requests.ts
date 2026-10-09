@@ -2,14 +2,14 @@ import { invalidBody } from '../platform/errors.js';
 import { enumeration, instant, int, notBlank, text, uuid, type JsonObject } from '../platform/request.js';
 import { DIRECTIONS, MAX_SLIPPAGE_BPS, type PrepareInput, type QuoteInput, type Submission } from './model.js';
 
-/** A primitive `int` field: missing or null is 0. */
+/** Parses slippage basis points within the allowed range; missing or null defaults to zero. */
 export function slippage(value: unknown): number {
   const bps = int(value) ?? 0;
   if (bps < 0 || bps > MAX_SLIPPAGE_BPS) throw invalidBody();
   return bps;
 }
 
-/** POST /v1/swaps/quote. */
+/** Parses the POST /v1/swaps/quote body. */
 export function quoteInput(body: JsonObject): QuoteInput {
   const poolId = text(body.poolId);
   const direction = enumeration(body.direction, DIRECTIONS);
@@ -19,7 +19,7 @@ export function quoteInput(body: JsonObject): QuoteInput {
   return { poolId, direction, amountIn, slippageBps };
 }
 
-/** POST /v1/swaps/prepare. */
+/** Parses the POST /v1/swaps/prepare body. */
 export function prepareInput(body: JsonObject): PrepareInput {
   const quoteId = uuid(body.quoteId);
   const minOut = text(body.minOut);
@@ -28,7 +28,7 @@ export function prepareInput(body: JsonObject): PrepareInput {
   return { quoteId, minOut, settlementDeadline };
 }
 
-/** The signed-preparation bodies of every submit and cancel route. */
+/** Parses a preparation ID and wallet signature for swap and liquidity submission or recovery. */
 export function submission(body: JsonObject): Submission {
   const preparationId = uuid(body.preparationId);
   const signature = text(body.signature);

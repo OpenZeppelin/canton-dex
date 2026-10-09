@@ -77,7 +77,7 @@ export const LedgerStep = storedObject({
 });
 export type LedgerStep = StaticDecode<typeof LedgerStep>;
 
-/** The public onboarding record; the field order is the JSON order of the API. */
+/** The onboarding record returned by the API. */
 export interface Onboarding {
   readonly id: string;
   readonly accountId: string;
@@ -105,7 +105,7 @@ export interface Confirmation {
   readonly issuer: string;
 }
 
-/** A definitive registration conflict, not an uncertain submission to reconcile. */
+/** A definitive registration conflict that stops onboarding. */
 export class PartyAlreadyExists extends Conflict {
   constructor() {
     super('This party already exists. Registration was stopped.', 'PARTY_ALREADY_EXISTS');

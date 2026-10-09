@@ -1,13 +1,13 @@
 /**
- * Daml `Numeric 10` values as exact bigint units of 10^-10. No floating point is involved; a
- * value with more than ten fraction digits is rejected, never rounded.
+ * Converts Daml `Numeric 10` text to exact bigint units of 10^-10. Conversion rejects more than
+ * ten fractional digits without rounding.
  */
 import { InvalidRequest } from './errors.js';
 
 export const NUMERIC_SCALE = 10;
 const UNIT = 10n ** BigInt(NUMERIC_SCALE);
 const DECIMAL = /^(-)?(\d+)(?:\.(\d+))?$/;
-/** A plain token amount without a leading zero, at most 28 integer and ten fraction digits. */
+/** A token amount with no redundant leading zeros and at most 28 integer and ten fractional digits. */
 export const PLAIN_AMOUNT = /^(?:0|[1-9][0-9]{0,27})(?:\.[0-9]{1,10})?$/;
 
 /** A plain decimal amount in units; positive unless zero is allowed. */
@@ -26,7 +26,7 @@ export function numericUnits(text: string): bigint {
   return match[1] ? -units : units;
 }
 
-/** The plain scale-10 text of the API, for example `5.0000000000`. */
+/** Formats units as scale-10 decimal text, for example `5.0000000000`. */
 export function numericText(units: bigint): string {
   const sign = units < 0n ? '-' : '';
   const magnitude = units < 0n ? -units : units;
@@ -46,7 +46,7 @@ export function trimmedText(units: bigint): string {
   return plainText(units, NUMERIC_SCALE);
 }
 
-/** Exact value equality of two Numeric 10 texts, whatever their number of fraction digits. */
+/** Compares Numeric 10 values exactly, allowing different numbers of fractional digits. */
 export function sameNumeric(left: string, right: string): boolean {
   return numericUnits(left) === numericUnits(right);
 }
@@ -58,7 +58,7 @@ function scaledUnits(text: string, scale: number): bigint {
   return match[1] ? -units : units;
 }
 
-/** The exact order of two plain decimal texts of any scale, such as invariants. */
+/** Compares plain decimals exactly at any scale, including pool invariants. */
 export function compareDecimal(left: string, right: string): number {
   const scale = Math.max(DECIMAL.exec(left)?.[3]?.length ?? 0, DECIMAL.exec(right)?.[3]?.length ?? 0);
   const difference = scaledUnits(left, scale) - scaledUnits(right, scale);
@@ -83,8 +83,8 @@ export function divideHalfUp(left: bigint, right: bigint): bigint {
 }
 
 /**
- * A decimal literal: an optional sign, integer digits, a fraction after `.` and an exponent after
- * `e` or `E`, with digits of any Unicode script.
+ * A decimal literal with an optional sign, fraction after `.` and exponent after `e` or `E`.
+ * Decimal digits may come from any Unicode script.
  */
 const DECIMAL_LITERAL = /^([+-]?)(\p{Nd}*)(?:\.(\p{Nd}*))?(?:[eE]([+-]?)(\p{Nd}+))?$/u;
 const INT32_MIN = -(2n ** 31n);

@@ -221,7 +221,10 @@ function tokenOperation(admin: string, operation: 'allocation' | 'settlement'): 
   };
 }
 
-/** A settlement ledger whose participant and pool reads fail, so a test cannot reach them. */
+/**
+ * Supplies fixed transaction history and injected operator commands for recovery tests.
+ * Operator and DVV identity lookups also resolve; all other dependency calls fail.
+ */
 function settlementLedger(
   commands: Pick<OperatorCommands, 'submit' | 'find'>,
   history: readonly Transaction[] = [],

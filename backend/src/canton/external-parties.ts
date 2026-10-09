@@ -42,8 +42,8 @@ function authorizationRejected(failure: LedgerRejected): boolean {
 }
 
 /**
- * External-party registration with the caller's own token. The backend has no registration
- * credentials: every call relays the validated caller token, and nothing is cached.
+ * Registers external parties with each request's validated caller token. The adapter has no
+ * registration credentials of its own and stores no caller token.
  */
 export class CantonExternalParties implements ExternalParties {
   constructor(
@@ -166,8 +166,8 @@ export class CantonExternalParties implements ExternalParties {
   }
 
   /**
-   * The party is usable once this participant hosts it locally with confirmation rights on the
-   * prepared synchronizer, and the DEX package is uploaded and vetted there now.
+   * Returns true when the prepared participant hosts the party locally with confirmation rights
+   * on the prepared synchronizer and the DEX package is registered and currently vetted there.
    */
   async confirmed(accessToken: string, party: PartyPreparation): Promise<boolean> {
     const participant = string(

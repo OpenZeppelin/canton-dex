@@ -58,7 +58,7 @@ const micros = (iso: string) =>
   BigInt(Date.parse(iso.replace(/\.\d+Z$/, 'Z'))) * 1_000n +
   BigInt((/\.(\d+)Z$/.exec(iso)?.[1] ?? '').padEnd(9, '0')) / 1_000n;
 
-/** A PreparedTransaction with its signed metadata and an unknown field the adapter must keep. */
+/** Encodes a PreparedTransaction with metadata and an unknown field the adapter must preserve. */
 function prepared(party: string, expiresAt: string, synchronizer = 'synchronizer'): Uint8Array {
   const submitter = new BinaryWriter()
     .tag(1, WireType.LengthDelimited)
@@ -82,7 +82,7 @@ function prepared(party: string, expiresAt: string, synchronizer = 'synchronizer
     .finish();
 }
 
-/** Now plus `seconds`, with nanosecond digits. */
+/** Returns the current whole second plus `seconds` and a fixed nanosecond fraction. */
 function futureWithNanos(seconds: number): string {
   return new Date((Math.floor(Date.now() / 1_000) + seconds) * 1_000).toISOString().replace('.000Z', '.123456789Z');
 }

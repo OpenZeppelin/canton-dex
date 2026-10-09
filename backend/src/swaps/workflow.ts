@@ -1,10 +1,10 @@
 /**
- * Coordinates wallet-authorized swap quotes, submissions and withdrawals.
+ * Exposes swap quotes, signed requests, withdrawals and activity through WalletWorkflow.
  *
  * @remarks
- * This facade preserves the public swap response shapes. The shared WalletWorkflow validates
- * ownership, fresh wallet authorization, signed preparations and evidence-based recovery.
- * Swap-specific ledger calls and exact pricing remain behind their dedicated ports.
+ * Converts shared wallet responses to the swap API shapes. WalletWorkflow checks ownership and
+ * signed preparations, rechecks pool access and reconciles submissions from ledger evidence.
+ * Its ledger port supplies pricing and transaction preparation.
  *
  * @packageDocumentation
  */
@@ -18,7 +18,7 @@ function view(prepared: WalletPreparation<'swap'>): Preparation {
   return { ...fields, swapId: requestId, action: action === 'SUBMIT' ? 'SUBMIT' : 'WITHDRAW' };
 }
 
-/** Public swap DTOs over the wallet request protocol. */
+/** Maps shared request IDs and recovery actions to the swap API fields. */
 export class SwapWorkflow {
   constructor(private readonly requests: WalletWorkflow) {}
   quote(caller: Account, token: string, input: QuoteInput) {

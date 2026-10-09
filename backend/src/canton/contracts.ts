@@ -1,7 +1,6 @@
 /**
- * The JSON encoding of the Daml records that the adapter reads and writes. Values use the JSON
- * Ledger API encoding: parties, contract ids and text as strings, Numeric and Int64 as strings,
- * Optional as null or the value, and records as objects with field names.
+ * Decodes and encodes Daml records in Ledger API JSON. Parties, contract ids, text, Numeric and
+ * Int64 values use strings. Optional values use null or the value, and records use named fields.
  */
 import type { Instrument } from '../tokens/model.js';
 import { numericText, numericUnits } from '../platform/decimal.js';
@@ -56,7 +55,7 @@ export type Attestation = ReturnType<typeof attestation>;
 
 export type Access = ReturnType<typeof access>;
 
-/** A Numeric 10 value in the plain scale-10 text of the API, whatever form the participant wrote. */
+/** Normalizes a Daml `Numeric 10` string to ten fractional digits. */
 export function numeric(value: unknown, what: string): string {
   return numericText(numericUnits(string(value, what)));
 }

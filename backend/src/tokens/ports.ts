@@ -7,11 +7,15 @@ export class TokenRejected extends Error {}
 /** Ledger evidence or a durable preparation failure proves the grant command cannot commit. */
 export class GrantNotSubmitted extends Error {}
 
-/** The operator's grant command and the trader's signed claim. */
+/** Reads balances and executes the operator's grant and the trader's signed claim. */
 export interface TokenLedger {
   ledgerEnd(): Promise<bigint>;
   issueGrant(claim: Claim, signer: Signer): Promise<Confirmation>;
-  /** The grant's committed effect, or undefined while the outcome stays unknown. */
+  /**
+   * Finds the committed grant or retries its stored command. Throws GrantNotSubmitted when
+   * ledger evidence or a durable preparation failure proves the command cannot commit;
+   * returns undefined while the outcome is unknown.
+   */
   recoverGrant(claim: Claim, signer: Signer): Promise<Confirmation | undefined>;
   prepareClaim(claim: Claim, signer: Signer, callerToken: string, expiresAt: string): Promise<Prepared>;
   claim(claim: Claim, signer: Signer, callerToken: string, signature: string): Promise<Confirmation>;
@@ -22,7 +26,7 @@ export interface TokenLedger {
   verify(claim: Claim, signer: Signer, signature: string): void;
 }
 
-/** The durable faucet claims; every transition is a compare-and-set on the current attempt. */
+/** Stores faucet claims and conditionally updates the current grant or signing attempt. */
 export interface TokenProgress {
   registry(): Promise<Registry>;
   tokens(): Promise<readonly TestToken[]>;

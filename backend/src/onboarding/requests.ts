@@ -67,7 +67,8 @@ function onboardingDocument(value: unknown): OnboardingDocument {
 }
 
 /**
- * POST /v1/onboardings. A legal name and one to ten distinct simulated documents or historical references.
+ * Parses POST /v1/onboardings: a legal name, an uppercase two-letter country code, and one to
+ * ten simulated documents or historical references. Document IDs must be distinct.
  */
 export function onboardingApplication(body: JsonObject): OnboardingApplication {
   const legalName = text(body.legalName);

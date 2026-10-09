@@ -29,7 +29,7 @@ export function registerPoolAuthorityRoutes(app: FastifyInstance, authority: Poo
   });
 }
 
-/** The operator's pool proposals and catalog, and the pool detail that every account reads. */
+/** Registers operator proposal and catalog controls, plus authenticated pool detail reads. */
 export function registerPoolRoutes(
   app: FastifyInstance,
   workflow: (request: FastifyRequest) => PoolWorkflow,

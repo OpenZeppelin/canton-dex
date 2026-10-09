@@ -14,7 +14,7 @@ export function initialBatchSize(maxBatchSize: number): number {
   return Math.min(DEFAULT_BATCH_SIZE, maxBatchSize);
 }
 
-/** Pause and dispatch lock the pool before its queue, so their decisions have a definite order. */
+/** Locks the pool row before queue or request rows, ordering pause and dispatch decisions. */
 export async function lockPool(trx: Executor, poolId: string): Promise<string | null> {
   const {
     rows: [row],
@@ -24,7 +24,7 @@ export async function lockPool(trx: Executor, poolId: string): Promise<string | 
   return row.paused_at === null ? null : isoInstant(row.paused_at);
 }
 
-/** Locks the pool's queue row, which serializes admission, policy changes and settlement. */
+/** Locks the pool row, then its queue row, matching admission, policy changes and settlement. */
 export async function lockPoolQueue(trx: Executor, poolId: string): Promise<void> {
   await lockPool(trx, poolId);
   await lockQueueRow(trx, poolId);
@@ -39,8 +39,8 @@ async function lockQueueRow(trx: Executor, poolId: string): Promise<void> {
 }
 
 /**
- * Request admission takes the pool queue lock before the request row, the order settlement uses,
- * and creates the family queue on first use.
+ * Locks the pool and queue before admission locks the request row, matching settlement's lock
+ * order. Creates the pool queue and family queue on first use.
  */
 export async function lockForAdmission(
   trx: Executor,
@@ -56,7 +56,7 @@ export async function lockForAdmission(
   return pausedAt;
 }
 
-/** The family's next arrival sequence. */
+/** Increments and returns the family's arrival sequence. */
 export async function nextArrival(trx: Executor, poolId: string, family: Family): Promise<bigint> {
   const row = await trx
     .updateTable('pool_request_queues')
@@ -68,7 +68,7 @@ export async function nextArrival(trx: Executor, poolId: string, family: Family)
   return row.next_sequence;
 }
 
-/** A request left its family's head, so a blocked family may be selected again. */
+/** Clears the family's block so automatic selection can retry it. */
 export async function unblockFamily(trx: Executor, poolId: string, family: Family): Promise<void> {
   await sql`UPDATE pool_request_queues SET blocked_version=NULL WHERE pool_id=${poolId} AND family=${family}`.execute(
     trx,

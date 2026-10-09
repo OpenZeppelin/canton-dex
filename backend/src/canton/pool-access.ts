@@ -15,7 +15,10 @@ import { isExactly, KycAttestation, PoolAccess } from './packages.js';
 import type { CommandJournal } from '../operations/commands.js';
 import type { FastifyBaseLogger } from 'fastify';
 
-/** Current access is read from active contracts, never from the original onboarding review. */
+/**
+ * Reads current pool access from active KYC and access contracts. Approvals use the reviewing
+ * operator's command journal and require current pool ownership before new work is submitted.
+ */
 export class CantonPoolAccess implements PoolAccessLedger {
   constructor(
     private readonly authority: Ledger,
@@ -77,7 +80,7 @@ export class CantonPoolAccess implements PoolAccessLedger {
     const ledger = this.operators.get(request.operator);
     if (!ledger) throw new Error('Access reviewer has no configured ledger identity');
     const history = await ledger.transactions(request.beginOffset, request.operator);
-    // A completed grant remains completed even if it has since been revoked.
+    // The grant's creation confirms this approval even if the grant was later revoked.
     if (
       history.some(
         (tx) =>

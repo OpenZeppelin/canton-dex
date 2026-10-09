@@ -1,3 +1,3 @@
 import { WalletRejected } from '../operations/wallet-ports.js';
-/** Definite participant rejection of a swap transaction. */
+/** Ledger evidence that a swap command did not commit. */
 export class SwapRejected extends WalletRejected {}

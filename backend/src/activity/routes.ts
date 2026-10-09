@@ -1,10 +1,9 @@
 /**
- * Combines the caller's stored swap and liquidity history.
+ * Serves the trader's stored swap, deposit and withdrawal requests.
  *
  * @remarks
- * PostgreSQL history comes through the wallet journal. Filtered views delegate through each
- * workflow's read-only activity() method; the combined view uses one ordered SQL page.
- * There are no ledger calls or trade execution. Individual request-status endpoints are separate.
+ * History is read from PostgreSQL, newest first. The type filter defaults to swaps; `type=all`
+ * returns a single page across swaps, deposits and withdrawals. Callers can also filter by status.
  *
  * @packageDocumentation
  */
@@ -40,8 +39,8 @@ function activityView(request: WalletRequest): QueueRequest {
 }
 
 /**
- * Every request kind in one page. The cursor is `<type>:<requestId>` of the last item; each
- * source reads below that item's creation time and id.
+ * Returns swap and liquidity requests in one page. The cursor is `<type>:<requestId>` of the
+ * last item; the next page starts before that item's creation time and ID.
  */
 async function allActivity(
   sources: ActivitySources,

@@ -3,7 +3,7 @@ import { invalidBody } from '../platform/errors.js';
 import { slippage } from '../swaps/requests.js';
 import type { DepositQuoteInput, PrepareDepositInput, PrepareWithdrawalInput, WithdrawalQuoteInput } from './model.js';
 
-/** POST /v1/lp/deposit/quote. */
+/** Parses the POST /v1/lp/deposit/quote body. */
 export function depositQuoteInput(body: JsonObject): DepositQuoteInput {
   const poolId = text(body.poolId);
   const maxBaseAmount = text(body.maxBaseAmount);
@@ -13,7 +13,7 @@ export function depositQuoteInput(body: JsonObject): DepositQuoteInput {
   return { poolId, maxBaseAmount, maxQuoteAmount, slippageBps };
 }
 
-/** POST /v1/lp/withdraw/quote. */
+/** Parses the POST /v1/lp/withdraw/quote body. */
 export function withdrawalQuoteInput(body: JsonObject): WithdrawalQuoteInput {
   const poolId = text(body.poolId);
   const lpAmount = text(body.lpAmount);
@@ -22,7 +22,7 @@ export function withdrawalQuoteInput(body: JsonObject): WithdrawalQuoteInput {
   return { poolId, lpAmount, slippageBps };
 }
 
-/** POST /v1/lp/deposit/prepare. */
+/** Parses the POST /v1/lp/deposit/prepare body. */
 export function prepareDepositInput(body: JsonObject): PrepareDepositInput {
   const quoteId = uuid(body.quoteId);
   const minLpOut = text(body.minLpOut);
@@ -34,7 +34,7 @@ export function prepareDepositInput(body: JsonObject): PrepareDepositInput {
   return { quoteId, minLpOut, minRatio, maxRatio, settlementDeadline };
 }
 
-/** POST /v1/lp/withdraw/prepare. */
+/** Parses the POST /v1/lp/withdraw/prepare body. */
 export function prepareWithdrawalInput(body: JsonObject): PrepareWithdrawalInput {
   const quoteId = uuid(body.quoteId);
   const minBaseOut = text(body.minBaseOut);

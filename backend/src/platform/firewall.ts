@@ -2,7 +2,7 @@ import type { Duplex } from 'node:stream';
 import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { PROBLEM_JSON, TOKEN_REQUIRED } from './problems.js';
 
-/** The HTML error page for a request that the server cannot serve; the connection closes after it. */
+/** Builds the HTML error body for responses that close the connection. */
 function errorPage(status: number, reason: string): Buffer {
   const title = `HTTP Status ${String(status)} – ${reason}`;
   return Buffer.from(
@@ -10,7 +10,7 @@ function errorPage(status: number, reason: string): Buffer {
   );
 }
 
-/** A raw answer for a connection that the HTTP parser cannot continue; it always closes. */
+/** Builds a raw HTTP response with `Connection: close`. */
 function rawAnswer(status: number, headers: string, body: Buffer): Buffer {
   const head = `HTTP/1.1 ${String(status)} \r\n${headers}Content-Length: ${String(body.length)}\r\nConnection: close\r\n\r\n`;
   return Buffer.concat([Buffer.from(head), body]);
@@ -19,13 +19,13 @@ function rawAnswer(status: number, headers: string, body: Buffer): Buffer {
 type Rejection = 'malformed' | 'trace' | 'rejected';
 const HTML = 'text/html;charset=utf-8';
 const MALFORMED_PAGE = errorPage(400, 'Bad Request');
-/** The firewall answer: the anonymous problem, without the security headers. */
+/** The firewall's anonymous 401 problem body, sent without security headers. */
 const REJECTED = Buffer.from(JSON.stringify({ detail: TOKEN_REQUIRED, status: 401, title: 'Unauthorized' }));
 const ERROR_PAGE_HEADERS = `Content-Type: ${HTML}\r\nContent-Language: en\r\n`;
 const RAW_MALFORMED = rawAnswer(400, ERROR_PAGE_HEADERS, MALFORMED_PAGE);
 const RAW_REJECTED = rawAnswer(401, `Content-Type: ${PROBLEM_JSON}\r\n`, REJECTED);
 const RAW_CONNECT = rawAnswer(501, ERROR_PAGE_HEADERS, errorPage(501, 'Not Implemented'));
-/** The `Allow` header of a TRACE answer, which is otherwise the firewall answer. */
+/** The `Allow` header added to the firewall's TRACE response. */
 const TRACE_ALLOW = 'HEAD, DELETE, POST, GET, OPTIONS, PUT';
 const ALLOWED_METHODS = new Set(['DELETE', 'GET', 'HEAD', 'OPTIONS', 'PATCH', 'POST', 'PUT']);
 
@@ -50,9 +50,9 @@ function escapesRoot(decoded: string): boolean {
 }
 
 /**
- * The check of a request target before any route: a malformed target gets the HTML error page,
- * and the firewall rejects unusual methods and paths that are not normalized. The decoded path
- * excludes path parameters (`;…`).
+ * Classifies request targets before authentication and route handlers. Malformed targets receive
+ * the HTML error page; blocked methods and paths receive the anonymous 401 problem.
+ * Decoding excludes path parameters (`;…`).
  */
 function rejection(method: string, target: string): Rejection | undefined {
   const path = target.split('?', 1)[0] ?? '';
@@ -85,13 +85,13 @@ function sendRejection(reply: FastifyReply, kind: Rejection): FastifyReply {
   return reply.code(401).header('content-type', PROBLEM_JSON).send(REJECTED);
 }
 
-/** Fastify options for targets that no hook sees: undecodable URLs and parser failures. */
+/** Handles undecodable URLs and HTTP parser failures that bypass the request-target hook. */
 export const firewallOptions = {
   frameworkErrors(error: FastifyError, _request: FastifyRequest, reply: FastifyReply): void {
     if (error.code === 'FST_ERR_BAD_URL') sendRejection(reply, 'malformed');
     else reply.code(400).send(error);
   },
-  /** An unknown method gets the firewall answer; another parse failure, the error page. */
+  /** Invalid methods receive the firewall's 401; other parser errors receive the 400 HTML page. */
   clientErrorHandler(error: Error & { code?: string }, socket: Duplex): void {
     if (error.code?.startsWith('HPE_') && socket.writable) {
       socket.write(error.code === 'HPE_INVALID_METHOD' ? RAW_REJECTED : RAW_MALFORMED);
@@ -100,7 +100,10 @@ export const firewallOptions = {
   },
 };
 
-/** Registers the request-target rules first, so their answers carry no security headers. */
+/**
+ * Registers request filtering and answers CONNECT with 501. createServer installs filtering
+ * before the security-header hook, so firewall responses carry no security headers.
+ */
 export function registerFirewall(app: FastifyInstance): void {
   app.addHook('onRequest', (request, reply, done) => {
     const kind = rejection(request.raw.method ?? '', request.raw.url ?? '');

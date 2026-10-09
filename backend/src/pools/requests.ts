@@ -19,7 +19,7 @@ function instrument(value: unknown): Instrument | null {
   return { admin: bounded(text(fields.admin), MAX_ADMIN), id: bounded(text(fields.id), MAX_ID) };
 }
 
-/** POST /v1/admin/pool-proposals. Every field is decoded before the constraints apply. */
+/** Decodes the pool-proposal body and validates nonblank, bounded identifiers. */
 export function createProposal(body: JsonObject): CreateProposal {
   const name = text(body.name);
   const baseInstrumentId = instrument(body.baseInstrumentId);

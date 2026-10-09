@@ -11,7 +11,10 @@ export interface Preparation {
   readonly participantId: string;
 }
 
-/** Wallet-authorized registration: Ledger API rights belong to the caller, never the backend. */
+/**
+ * Provisions trader users with the operator's token and registers wallet-signed parties with
+ * the trader's token. Each call uses the supplied caller's Ledger API rights.
+ */
 export interface ExternalParties {
   enableUser(operator: Account, accessToken: string, account: Account): Promise<void>;
   prepare(

@@ -15,7 +15,7 @@ export interface ServiceIdentity {
   readonly clientSecret: string;
 }
 
-/** The local service-client secret shared by bootstrap and runtime fixture identities. */
+/** The default secret for local fixture service clients, shared by bootstrap and runtime. */
 export function fixtureClientSecret(name: string): string {
   return `local-fixture-${name}`;
 }
@@ -24,10 +24,10 @@ export interface Config {
   readonly database: DatabaseConfig;
   readonly ledgerApiUrl: URL;
   readonly ledgerTokenUrl: URL;
-  /** The operator identity; its primary party is the venue operator. */
+  /** The default operator identity; its ledger user supplies the initial operator party. */
   readonly operator: ServiceIdentity;
   readonly dvvClientSecret: string;
-  /** Additional, separately provisioned operator identities; bootstrap does not create them. */
+  /** Additional operator identities provisioned outside bootstrap. */
   readonly operatorIdentities: readonly ServiceIdentity[];
   readonly tokenIssuerClientSecret: string;
   readonly issuer: string;
@@ -41,7 +41,7 @@ export interface Config {
 }
 
 export interface BootstrapConfig extends Config {
-  /** Optional suffix for development actor names; SQL fixture keys remain logical names. */
+  /** Optional suffix for development actor names. SQL fixture keys keep their logical names. */
   readonly fixtureNamespace: string;
   /** Whether bootstrap creates and funds the two demo pools. */
   readonly bootstrapFixturePools: boolean;

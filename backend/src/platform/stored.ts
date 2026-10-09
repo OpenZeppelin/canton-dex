@@ -2,7 +2,7 @@ import { Type, type StaticDecode, type TProperties, type TSchema } from 'typebox
 import { Value } from 'typebox/value';
 import { bool, enumeration, int, list, long, parseJson, present, text, type JsonObject } from './request.js';
 
-/** Reads JSON that a store wrote. A value it cannot read is a server error, not a bad request. */
+/** Decodes stored JSON. Invalid or missing values throw server errors. */
 export function stored<T>(column: string, json: string, read: (value: unknown) => T | null): T {
   try {
     const value = read(parseJson(json));
@@ -13,7 +13,7 @@ export function stored<T>(column: string, json: string, read: (value: unknown) =
   throw new Error(`Stored ${column} is missing`);
 }
 
-/** A stored text field that must have a value; it has the scalar forms that `text` reads. */
+/** A required stored text field, with the scalar coercions accepted by `text`. */
 export const storedText = Type.Decode(Type.Unknown(), (value) => present(text(value), 'text'));
 
 /** Missing or null stored text stays null. */
@@ -42,8 +42,8 @@ export function storedList<Schema extends TSchema>(schema: Schema, defaultValue?
 }
 
 /**
- * A stored JSON object with readonly fields. JSONB returns keys in its own order, so the decoded
- * object has exactly these properties, in their declaration order.
+ * Decodes a readonly object with exactly the declared properties in schema key order,
+ * regardless of JSONB key order.
  */
 export function storedObject<Properties extends TProperties>(properties: Properties) {
   return Type.Decode(Type.ReadonlyObject(Type.Object(properties)), (fields) => {

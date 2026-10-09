@@ -64,7 +64,7 @@ describe('pool submission', () => {
       [409, ALREADY_EXISTS],
     ] as const) {
       answer = cantonError(status, grpcCode, 'unknown outcome');
-      // The participant's answer passes through, retryable or not, with its code intact.
+      // Transient failures and other uncertain outcomes retain the participant's gRPC code.
       const failure = await submit().catch((error: unknown) => error);
       expect(failure).not.toBeInstanceOf(PoolRejected);
       const reported = failure instanceof LedgerUnavailable ? failure.cause : failure;

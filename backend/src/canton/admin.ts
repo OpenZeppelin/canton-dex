@@ -22,11 +22,11 @@ export interface DarUpload {
   readonly packageIds: readonly string[];
 }
 
-/** Development administration with the participant administrator. Never used by the API. */
+/** Development bootstrap administration using the participant administrator. */
 export class CantonAdmin {
   constructor(private readonly admin: Ledger) {}
 
-  /** Creates a resource; false when it already exists. */
+  /** Returns true on creation and false when the resource already exists. */
   private async created(path: string, body: unknown, timeoutMs = QUICK_TIMEOUT_MS): Promise<boolean> {
     try {
       await this.admin.call('POST', path, timeoutMs, { body });
@@ -46,8 +46,9 @@ export class CantonAdmin {
   }
 
   /**
-   * The browser operator can provision ordinary users only within this identity provider. An
-   * existing operator must have exactly that right; bootstrap never changes its rights.
+   * Creates the identity provider and a browser operator with only IdentityProviderAdmin rights.
+   * The operator can manage users within that provider.
+   * Existing provider settings and operator rights must match; bootstrap leaves them unchanged.
    */
   async ensureBrowserOperator(
     id: string,
@@ -77,8 +78,8 @@ export class CantonAdmin {
       rights: [IDENTITY_PROVIDER_ADMIN],
     };
     await this.created('/v2/users', user);
-    // The JSON Ledger API lists rights without an identity provider, so the operator, a user of
-    // that provider, lists its own rights with its own token.
+    // The rights endpoint has no identity-provider selector, so the operator reads its own
+    // rights using its token.
     const path = `/v2/users/${encodeURIComponent(operatorSubject)}/rights`;
     const response = record(await this.admin.forCaller(operatorToken).call('GET', path, QUICK_TIMEOUT_MS), 'rights');
     if (!isDeepStrictEqual(repeated(response.rights, 'rights', record), [IDENTITY_PROVIDER_ADMIN])) {
@@ -86,7 +87,7 @@ export class CantonAdmin {
     }
   }
 
-  /** The local party with this hint, allocated once. A party hosted elsewhere is not reused. */
+  /** Returns a local party matching the hint, or allocates one. Parties hosted elsewhere are excluded. */
   async ensureParty(hint: string): Promise<string> {
     const prefix = `${hint}::`;
     let pageToken = '';
@@ -145,7 +146,9 @@ export class CantonAdmin {
     return new Set(strings(response.packageIds, 'packageIds'));
   }
 
-  /** Matches upload's unbounded vetting, rather than accepting a package that will expire. */
+  /**
+   * Finds packages with unbounded vetting on this participant and synchronizer, matching DAR uploads.
+   */
   private async unboundedVetting(
     packageIds: readonly string[],
     participant: string,
@@ -181,7 +184,7 @@ export class CantonAdmin {
     return packages;
   }
 
-  /** Skips only fully uploaded, indefinitely vetted DARs; verifies authoritative state after uploads. */
+  /** Uploads DARs missing packages or unbounded vetting, then verifies both on the participant. */
   async ensureDars(dars: readonly DarUpload[]): Promise<number> {
     if (dars.length === 0) return 0;
     const ids = [...new Set(dars.flatMap((dar) => [...dar.packageIds]))];

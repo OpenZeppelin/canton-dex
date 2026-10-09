@@ -92,7 +92,7 @@ describe('account authentication', () => {
     expect(
       (await app.inject({ method: 'GET', url: '/v1/admin/onboardings', headers: { authorization } })).statusCode,
     ).toBe(403);
-    // The principal that code passes around holds no credential.
+    // The account object excludes the bearer token.
     expect(JSON.stringify(seen?.account)).not.toContain(token);
     expect((await app.inject({ method: 'GET', url: '/v1/governance', headers: { authorization } })).statusCode).toBe(
       403,

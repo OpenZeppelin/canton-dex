@@ -1,5 +1,5 @@
 /**
- * Proposes pools, maintains their catalogue and controls their offchain pause.
+ * Proposes pools, maintains their catalog and controls their offchain pause.
  *
  * @packageDocumentation
  */
@@ -19,15 +19,15 @@ import {
 } from './model.js';
 import { PoolRejected, type PoolConfirmation, type PoolLedger, type PoolProgress } from './ports.js';
 
-/** The pool catalog is read from the ledger again once it is older than this. */
+/** Catalog age after which a read triggers a ledger refresh. */
 const REFRESH_INTERVAL_MS = 10_000;
 
 /**
- * Pool proposals from the operator to the DVV, and the ledger-backed pool catalog. A lost command
- * response becomes UNRESOLVED and is reconciled from ledger history, never submitted again.
+ * Manages operator proposals to the DVV and the pool catalog. Lost command responses become
+ * UNRESOLVED and are reconciled from ledger history without resubmitting the commands.
  */
 export class PoolWorkflow {
-  /** Serializes proposals, withdrawals, catalog refreshes and reconciliation in this process. */
+  /** Serializes proposals, withdrawals, catalog refreshes and reconciliation within this operator's workflow. */
   private readonly lock = new Mutex();
   private refreshedAt = 0;
 
@@ -46,7 +46,7 @@ export class PoolWorkflow {
     return this.store.get(id, await this.ledger.operator());
   }
 
-  /** What a proposal may be built from: the venue's factory, DVV and registered instruments. */
+  /** Returns the server-selected factory, DVV and operator with the venue's registered instruments. */
   async options(): Promise<Options> {
     try {
       const dvv = await this.store.dvv();
@@ -104,7 +104,7 @@ export class PoolWorkflow {
         await this.refreshIfStale();
       } catch (error) {
         if (!(error instanceof Unavailable && error.cause instanceof LedgerUnavailable)) throw error;
-        // Offchain pause controls remain available for known pools during a ledger outage.
+        // Use the stored catalog for known pools during a ledger outage.
         const pools = await this.store.pools(this.ledger.packageId);
         if (pools.length === 0) throw error;
         return pools;
@@ -133,7 +133,7 @@ export class PoolWorkflow {
     return this.store.setPaused(id, paused, this.ledger.packageId);
   }
 
-  /** One reconciliation pass over the proposals whose outcome is not final. */
+  /** Confirms unfinished proposal outcomes from ledger history. */
   async reconcile(): Promise<void> {
     await this.lock.runExclusive(async () => {
       for (const pending of await this.store.pending(await this.ledger.operator())) {
@@ -153,7 +153,6 @@ export class PoolWorkflow {
     try {
       return proposalTerms(input, options);
     } catch (error) {
-      // The API answers every invalid proposal with one fixed sentence; the reason is logged.
       this.log.info({ reason: error instanceof Error ? error.message : String(error) }, 'Pool proposal refused');
       throw error;
     }

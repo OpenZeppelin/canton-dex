@@ -25,7 +25,7 @@ import type { PoolAuthorityProgress, PoolProgress } from './ports.js';
 type Executor = Kysely<Database>;
 type ProposalRow = Selectable<PoolProposalsTable> & { display_name: string; decision_pending: boolean };
 
-/** A proposal whose command outcome or DVV decision is not yet recorded. */
+/** Statuses still eligible for command or DVV decision reconciliation. */
 const UNDECIDED: readonly ProposalStatus[] = ['SUBMITTING', 'PENDING', 'UNRESOLVED'];
 const FINAL: readonly ProposalStatus[] = ['CREATED', 'REJECTED', 'WITHDRAWN', 'FAILED'];
 const REFRESH_FAILED = 'Status could not be refreshed. Retrying.';
@@ -74,8 +74,8 @@ function toDetail(row: Selectable<PoolsTable>): PoolDetail {
 }
 
 /**
- * Pool proposals, the pool catalog and the pair claims that allow one pool or pending proposal
- * per instrument pair. Every transition is a compare-and-set on the proposal status.
+ * Stores pool proposals, the catalog and unique claims for each instrument pair.
+ * Status predicates and row locks guard proposal transitions.
  */
 export class PoolStore implements PoolProgress, PoolAuthorityProgress {
   constructor(private readonly db: Executor) {}
@@ -145,7 +145,11 @@ export class PoolStore implements PoolProgress, PoolAuthorityProgress {
     }));
   }
 
-  /** Competes atomically with withdrawal; accepted pools can repair their missing first grant. */
+  /**
+   * Claims a DVV decision atomically against withdrawal. Repeating acceptance of a CREATED proposal
+   * with the same initial ratio can create a missing first grant. Ledger recovery rejects attempts
+   * to restore revoked authority.
+   */
   async claimDecision(id: string, decision: PoolDecision): Promise<PendingDecision | undefined> {
     return this.db.transaction().execute(async (trx) => {
       const proposal = await trx
@@ -323,7 +327,7 @@ export class PoolStore implements PoolProgress, PoolAuthorityProgress {
     }
   }
 
-  /** Records a decision once; a created pool keeps the pair, any other outcome releases it. */
+  /** Records the final ledger outcome once; a created pool retains its pair claim, other outcomes release it. */
   async finish(id: string, status: ProposalStatus, updateId: string, pool: LedgerPool | null): Promise<void> {
     await this.db.transaction().execute(async (trx) => {
       const current = await trx
@@ -375,7 +379,7 @@ export class PoolStore implements PoolProgress, PoolAuthorityProgress {
     return result.numUpdatedRows === 1n;
   }
 
-  /** Upserts a ledger pool; a stored name and creation time are kept. */
+  /** Upserts a ledger pool while preserving its stored name and existing creation time. */
   async save(pool: LedgerPool, db: Executor = this.db): Promise<void> {
     await db
       .insertInto('pools')
@@ -460,7 +464,10 @@ export class PoolStore implements PoolProgress, PoolAuthorityProgress {
     return toDetail(row);
   }
 
-  /** Pause admission before the ledger proposal; keep sweeping old requests after a restart. */
+  /**
+   * Call before the ledger proposal to pause admission and persist the previous operator for
+   * cancellation recovery. Unpausing is blocked until the sweep clears the operator-change record.
+   */
   async beginOperatorChange(poolId: string, previousOperator: string): Promise<void> {
     const result = await this.db
       .updateTable('pools')

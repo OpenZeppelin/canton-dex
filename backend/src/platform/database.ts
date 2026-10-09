@@ -1,9 +1,9 @@
 /**
- * Defines PostgreSQL table types, the connection pool and schema checks.
+ * Defines PostgreSQL table types, connections and startup schema checks.
  *
  * @remarks
- * Business workflows keep persistence in their module's store.ts. IAM account helpers
- * and the Operations command journal also use this shared connection and table types.
+ * Module stores, IAM account helpers and the operator command journal share these
+ * connections and table types.
  *
  * @packageDocumentation
  */
@@ -13,7 +13,7 @@ import pg from 'pg';
 import type { DatabaseConfig } from './config.js';
 import type { Family } from './families.js';
 
-/** The application pool: eight connections and 30 s to acquire one. */
+/** The application pool allows eight connections, with 30 s to acquire one. */
 const POOL_SIZE = 8;
 const ACQUIRE_TIMEOUT_MS = 30_000;
 const READINESS_TIMEOUT_MS = 2_000;
@@ -33,8 +33,8 @@ const JSON_OID = 114;
 const JSONB_OID = 3802;
 
 /**
- * JSON and JSONB stay text, in both directions. Stores parse it with the exact-number reader, and
- * pg would send a JS array as an SQL array.
+ * JSON and JSONB are read and written as text to preserve numeric literals. Stores use the
+ * exact-number reader to decode them. Passing a JavaScript array to pg would produce an SQL array.
  */
 type Json = ColumnType<string, string, string>;
 type Defaulted<T> = ColumnType<T, T | undefined, T>;
@@ -343,9 +343,8 @@ export interface Database {
 export type Db = Kysely<Database>;
 
 /**
- * Timestamps stay PostgreSQL text in UTC, so the API keeps their microseconds (see
- * `isoInstant`); JavaScript dates would truncate them. BIGINT offsets and sequences are exact
- * bigints over the full int64 range, and NUMERIC stays exact text.
+ * Reads UTC timestamps as text so `isoInstant` can preserve their microseconds. BIGINT offsets
+ * and sequences use bigint across the full int64 range; NUMERIC, JSON and JSONB stay text.
  */
 function typeParsers(): pg.CustomTypesConfig {
   const types = new pg.TypeOverrides();
@@ -370,7 +369,7 @@ export function createDatabase(config: DatabaseConfig, onError: (error: Error) =
   return new Kysely<Database>({ dialect: new PostgresDialect({ pool }) });
 }
 
-/** Probes database connectivity on a bounded connection, independently of the application pool. */
+/** Probes connectivity outside the application pool, with connection and query timeouts. */
 export async function databaseReady(config: DatabaseConfig): Promise<void> {
   const client = new pg.Client({
     ...config,
@@ -396,7 +395,7 @@ export function schemaTables(): string[] {
   return [...schemaStatements().matchAll(/CREATE TABLE IF NOT EXISTS (\w+)/g)].map((match) => match[1] ?? '');
 }
 
-/** The API validates the schema that contract-bootstrap initialized; it never creates one. */
+/** Requires every table from the schema initialized by contract-bootstrap. */
 export async function requireSchema(db: Db): Promise<void> {
   const { rows } = await sql<{ table_name: string }>`
     SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema()`.execute(db);

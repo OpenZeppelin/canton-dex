@@ -16,7 +16,10 @@ export interface Actor {
   readonly ledger: Ledger;
 }
 
-/** A fixture actor's party and ledger identity, without its client secret. */
+/**
+ * Reads a fixture actor's party, Ledger API user ID and OAuth client ID. Callers supply the
+ * client secret from configuration.
+ */
 export async function fixtureParty(
   db: Db,
   name: string,
@@ -28,7 +31,7 @@ export async function fixtureParty(
     .executeTakeFirstOrThrow();
 }
 
-/** Development parties, their Ledger API users, and fixture accounts. Outside the runtime API. */
+/** Creates development parties, Ledger API users and fixture accounts during bootstrap. */
 export class DevelopmentFixtures {
   constructor(
     private readonly db: Db,
@@ -39,7 +42,10 @@ export class DevelopmentFixtures {
     private readonly namespace = '',
   ) {}
 
-  /** Each operator reads DVV contracts; the issuer reads its own token history. */
+  /**
+   * Creates DVV, issuer and operator actors. The operator reads DVV contracts; the issuer reads
+   * its own token history.
+   */
   async actors(
     operatorIdentity: ServiceIdentity,
     secrets: Pick<Config, 'dvvClientSecret' | 'tokenIssuerClientSecret'>,
@@ -81,7 +87,7 @@ export class DevelopmentFixtures {
     return { name, party, ledger: Ledger.service(this.http, new ServiceCredentials(this.tokenUrl, resolved)) };
   }
 
-  /** A fixture account whose role the database owns from the start. */
+  /** Sets a fixture account's role and party, rejecting an account already assigned to another party. */
   async account(name: string, issuer: string, subject: string, role: Role, party: string): Promise<void> {
     const row = await this.db
       .insertInto('accounts')

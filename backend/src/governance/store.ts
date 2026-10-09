@@ -5,7 +5,7 @@ import { Conflict } from '../platform/errors.js';
 import { PoolStore } from '../pools/store.js';
 import type { GovernancePool, GovernancePoolStatus } from './ports.js';
 
-/** Local accounts and admission controls; the ledger owns operator appointments. */
+/** Reads local accounts and manages pool admission controls; operator appointments come from the ledger. */
 export class GovernanceStore {
   constructor(private readonly db: Kysely<Database>) {}
 

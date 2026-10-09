@@ -93,7 +93,7 @@ function sameSet(left: readonly string[], right: readonly string[]): boolean {
   return new Set(left).size === expected.size && left.every((value) => expected.has(value));
 }
 
-/** The one created contract of the exact DEX template. */
+/** Requires exactly one created contract of the requested DEX template. */
 function exact(events: readonly CreatedEvent[], template: DamlName): CreatedEvent {
   const found = events.filter((event) => isExactly(event.templateId, template));
   const [only] = found;
@@ -110,7 +110,7 @@ function proposalTermsOf(settings: PoolSettings): ProposalTerms {
   };
 }
 
-/** A pool from its three current contracts, as the catalog stores it. */
+/** Builds a catalog pool from matching pool, configuration and state contracts. */
 function ledgerPool(
   poolEvent: CreatedEvent,
   configEvent: CreatedEvent,
@@ -138,9 +138,8 @@ function createPoolArgument(argument: unknown): string {
 }
 
 /**
- * The pool an acceptance created. The transaction must create the accepted approval for these
- * settings, the pool with its config and state under DVV authority, the factory call that used
- * the approval, and the approval's consumption.
+ * Verifies the accepted approval, the factory call that used it and its consumption. The created
+ * pool, configuration and state must match the approved settings and have DVV authority.
  */
 export function acceptedPool(
   tx: Transaction,
@@ -225,7 +224,7 @@ function confirmedDecision(tx: Transaction, proposal: Proposal, operator: string
   return { proposalCid, status: event.choice === REJECT ? 'REJECTED' : 'WITHDRAWN', updateId: tx.updateId, pool: null };
 }
 
-/** The disclosures of every issuer factory that a proposal's acceptance validates. */
+/** Collects disclosures for the issuer factories validated during proposal acceptance. */
 async function proposalDisclosures(terms: ProposalTerms, registry: CantonTokenRegistry): Promise<DisclosedContract[]> {
   const disclosures: DisclosedContract[] = [];
   for (const issuer of new Set([terms.baseInstrumentId.admin, terms.quoteInstrumentId.admin, terms.dvv])) {
@@ -309,9 +308,9 @@ function proposalOperator(event: CreatedEvent, stored: Proposal, party: string):
 }
 
 /**
- * The DVV's decision on a stored proposal, with the DVV's own ledger identity. An acceptance
- * that already happened is found in history and only repairs a missing delegation; it never
- * creates a second pool.
+ * Submits the DVV's decision or reads an existing decision from history. Every acceptance checks
+ * delegation. A missing first grant is created; a missing grant after revocation raises a Conflict
+ * requiring an operator successor.
  */
 async function decideProposal(
   ledger: Ledger,
@@ -391,7 +390,7 @@ async function decideProposal(
   }
 }
 
-/** The configured DVV submits decisions and verifies their outcomes independently of operator handover. */
+/** Submits and confirms decisions as the configured DVV across operator changes. */
 export class CantonPoolAuthority implements PoolAuthorityLedger {
   constructor(
     private readonly ledger: Ledger,
@@ -424,7 +423,7 @@ export class CantonPoolAuthority implements PoolAuthorityLedger {
   }
 }
 
-/** The operator's pool factory, proposals and pools, with runtime LP instrument registration. */
+/** Manages the operator's pool factory and proposals, and registers created pools' LP instruments. */
 export class CantonPoolLedger implements PoolLedger {
   readonly packageId = DEX_PACKAGE_ID;
 
@@ -442,7 +441,7 @@ export class CantonPoolLedger implements PoolLedger {
     return this.ledger.ledgerEnd();
   }
 
-  /** The lowest contract id of the DVV's factories for this operator. */
+  /** Returns the lowest contract ID among this operator's factories from the requested DVV. */
   async factory(dvv: string): Promise<string> {
     const operator = await this.operator();
     const [first] = (await this.ledger.activeContracts(operator, PoolFactory))
@@ -491,7 +490,7 @@ export class CantonPoolLedger implements PoolLedger {
     return confirmed;
   }
 
-  /** The proposal's creation, found by command id, and then its decision, from ledger history. */
+  /** Recovers proposal creation by command ID, then its decision, from ledger history. */
   async recover(pending: PendingProposal): Promise<PoolConfirmation[]> {
     const result: PoolConfirmation[] = [];
     let proposal = pending.proposal;
@@ -513,7 +512,7 @@ export class CantonPoolLedger implements PoolLedger {
     return result;
   }
 
-  /** The DVV's current pools, read at one ledger offset, and their LP instrument registrations. */
+  /** Reads this operator's current pools for the DVV at one ledger offset and registers their LP instruments. */
   async pools(names: ReadonlyMap<string, string>, dvv: string): Promise<LedgerPool[]> {
     const operator = await this.operator();
     const offset = await this.ledger.ledgerEnd();
@@ -552,7 +551,7 @@ export class CantonPoolLedger implements PoolLedger {
     await this.registry.registerInstrument(lp.admin, lp.id, `LP ${detail.name}`, LP_DECIMALS);
   }
 
-  /** The ledger settings of a proposal, with each issuer's configured factories. */
+  /** Encodes proposal settings with each issuer's configured factories. */
   private async encode(terms: ProposalTerms, proposalId: string): Promise<PoolSettings> {
     const lp = await this.registry.source(terms.dvv);
     if (!lp) throw new Error('LP issuer registry is unavailable');
@@ -582,7 +581,7 @@ export class CantonPoolLedger implements PoolLedger {
     };
   }
 
-  /** The proposal that this command created, checked against the stored settings. */
+  /** Finds the proposal created by this command and checks it against the stored settings. */
   private async proposed(tx: Transaction, pending: PendingProposal): Promise<string | undefined> {
     if (tx.commandId !== pending.commandId) return undefined;
     const events = createdEvents(tx).filter((event) => isExactly(event.templateId, PoolProposal));

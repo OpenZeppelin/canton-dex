@@ -2,10 +2,10 @@
  * Selects settlement batches from per-pool queues and family policies.
  *
  * @remarks
- * SettlementWorkflow starts manual and automatic runs; SettlementStore.claim applies planning
- * inside the pool-lock transaction. Automatic runs rotate enabled, unblocked families and wait
- * for a full swap batch. Normal selection takes a FIFO prefix, skipping deferred requests and
- * stopping at unconfirmed requests. A manual single-request selection may settle out of order.
+ * SettlementStore.claim selects requests under the pool lock. Automatic runs rotate through
+ * enabled, unblocked families and wait for a full swap batch. FIFO selection skips deferred
+ * requests and stops at other ineligible requests. A manual single-request selection may settle
+ * out of order.
  *
  * @packageDocumentation
  */
@@ -26,7 +26,7 @@ function arrival(queued: QueueRequest): bigint {
   return sequence;
 }
 
-/** Family order, then arrival order. */
+/** Sorts by family name, then arrival sequence. */
 export function queueOrder(left: QueueRequest, right: QueueRequest): number {
   if (left.type !== right.type) return left.type < right.type ? -1 : 1;
   const difference = arrival(left) - arrival(right);
@@ -34,8 +34,8 @@ export function queueOrder(left: QueueRequest, right: QueueRequest): number {
 }
 
 /**
- * The longest selectable prefix of one family's queue, up to `limit`. Deferred requests are
- * skipped; any other unselectable request stops the prefix, so later requests never jump it.
+ * Takes up to `limit` requests from one family's FIFO prefix, skipping deferred requests.
+ * Any other ineligible request stops selection. An initialization deposit settles alone.
  */
 export function prefix(queue: readonly QueueRequest[], limit: number): QueueRequest[] {
   const selected: QueueRequest[] = [];

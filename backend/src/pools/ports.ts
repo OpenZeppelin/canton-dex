@@ -11,7 +11,7 @@ import type {
 } from './model.js';
 import { Conflict } from '../platform/errors.js';
 
-/** Definite proof that the participant rejected a pool command. */
+/** A confirmed participant rejection of a pool command. */
 export class PoolRejected extends Error {
   constructor(cause: unknown) {
     super('Canton rejected the command', { cause });
@@ -25,13 +25,13 @@ export class PoolDecisionObsolete extends Conflict {
   }
 }
 
-/** Decisions run with the venue DVV's service identity, never an operator or browser JWT. */
+/** Submits and confirms decisions with the venue DVV's service identity. */
 export interface PoolAuthorityLedger {
   decide(pending: PendingDecision): Promise<void>;
   recover(pending: PendingDecision): Promise<PoolConfirmation | undefined>;
 }
 
-/** A decision claim fences operator withdrawal and survives backend restarts. */
+/** Persists decision claims that prevent operator withdrawal and survive backend restarts. */
 export interface PoolAuthorityProgress {
   dvv(): Promise<string>;
   party(accountId: string): Promise<string | null>;
@@ -45,7 +45,7 @@ export interface PoolAuthorityProgress {
   finish(id: string, status: ProposalStatus, updateId: string, pool: LedgerPool | null): Promise<void>;
 }
 
-/** A proposal's confirmed ledger state: proposed (PENDING) or decided, with the created pool. */
+/** A confirmed proposal (PENDING) or final outcome; only CREATED carries the new pool. */
 export interface PoolConfirmation {
   readonly proposalCid: string;
   readonly status: ProposalStatus;
@@ -63,11 +63,11 @@ export interface PoolLedger {
   withdraw(proposal: Proposal, commandId: string): Promise<PoolConfirmation>;
   /** The proposal's confirmed states since its begin offset, in ledger order. */
   recover(pending: PendingProposal): Promise<PoolConfirmation[]>;
-  /** The DVV's current pools, named from `names` where the venue stored a name. */
+  /** Current pools for this operator and DVV, using stored names from `names` when available. */
   pools(names: ReadonlyMap<string, string>, dvv: string): Promise<LedgerPool[]>;
 }
 
-/** The durable proposals and pool catalog that the workflow reads and advances. */
+/** Stores proposal progress and the pool catalog for the operator workflow. */
 export interface PoolProgress {
   dvv(): Promise<string>;
   get(id: string, operatorParty?: string): Promise<Proposal>;
@@ -94,7 +94,7 @@ export interface PoolProgress {
   setPaused(id: string, paused: boolean, packageId: string): Promise<PoolDetail>;
 }
 
-/** The venue's offchain gate for new trading requests. Recovery does not use this gate. */
+/** Checks the offchain pause before admitting new trading requests; recovery bypasses this check. */
 export interface PoolTrading {
   requireTrading(poolId: string): Promise<void>;
 }

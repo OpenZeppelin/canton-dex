@@ -9,7 +9,7 @@ const GROUPS = ['liveness', 'readiness'];
 const HEALTH = '/actuator/health';
 const HEALTH_PATHS = [HEALTH, `${HEALTH}/*`];
 const UNSUPPORTED_METHODS = ['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] as const;
-/** Readiness answers within the container health-check timeout, whatever a dependency does. */
+/** Gives dependency checks two seconds, below the container's three-second health timeout. */
 const INDICATOR_TIMEOUT_MS = 2_000;
 
 type Status = 'UP' | 'DOWN';
@@ -19,12 +19,11 @@ interface HealthBody {
 }
 /** A readiness check resolves when its dependency is usable. */
 export type Indicator = () => Promise<void>;
-/** The 401 or 403 answer for an unacceptable Accept header or an unsupported method. */
+/** Sends 401 or 403 for an unsupported Accept header or method. */
 export type Deny = (request: FastifyRequest, reply: FastifyReply) => FastifyReply;
 
 /**
- * The first Accept media type that the health routes produce wins over any wildcard, whatever
- * the quality values.
+ * Selects the first supported media type in Accept, ahead of wildcards and ignoring quality values.
  */
 function healthMediaType(accept: string | undefined): string | undefined {
   if (!accept) return ACTUATOR_V3;
@@ -50,9 +49,10 @@ async function withinTimeout(check: Promise<void>): Promise<void> {
 
 /**
  * Serves the public actuator health routes. `/actuator/health` and readiness are UP only when
- * every indicator succeeds; liveness does not check dependencies. Other health paths are 404
- * with an empty body, like unknown actuator components. An Accept without a produced type and
- * another method (with `Allow: GET`) get the `deny` answer, 401 or 403, not 406 or 405.
+ * every indicator succeeds; liveness reports UP without checking dependencies. Checks that time
+ * out keep running and are reused by later probes until they settle. Unknown health paths with
+ * an accepted media type return an empty 404 response. Unsupported Accept headers and methods
+ * use `deny`'s 401 or 403 response; unsupported methods also set `Allow: GET`.
  */
 export function registerHealth(
   app: FastifyInstance,

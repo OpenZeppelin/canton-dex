@@ -1,3 +1,3 @@
 import { WalletRejected } from '../operations/wallet-ports.js';
-/** Definite participant rejection of an LP transaction. */
+/** Ledger evidence that a liquidity command did not commit. */
 export class LiquidityRejected extends WalletRejected {}

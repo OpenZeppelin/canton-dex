@@ -1,9 +1,5 @@
 /**
- * Configures shared HTTP safeguards and error handling.
- *
- * @remarks
- * Platform also provides configuration in config.ts, database connections in database.ts
- * and background loops in worker.ts. Domain rules stay in the business modules.
+ * Configures Fastify request filtering, response headers, body limits and error handling.
  *
  * @packageDocumentation
  */
@@ -23,19 +19,14 @@ const SECURITY_HEADERS = {
   'x-xss-protection': '0',
 } as const;
 /**
- * Request bodies are bounded. A 3 MiB field still reaches validation, which rejects it; a body
- * over the limit gets the same 400 answer.
+ * Caps request bodies at 8 MiB. Field constraints apply below this limit; oversized bodies
+ * receive the generic 400 response.
  */
 const BODY_LIMIT_BYTES = 8 * 1024 * 1024;
 const BODY_TOO_LARGE = 'FST_ERR_CTP_BODY_TOO_LARGE';
 
 /**
- * Creates the Fastify HTTP entry point and request router.
- *
- * @remarks
- * main.ts installs the IAM onRequest hook and registers each domain's routes.ts handlers.
- * The server applies firewall rules, headers, body limits and error responses.
- * Background workers call workflows without HTTP routing.
+ * Creates the HTTP server. main.ts registers authentication and domain routes on it.
  */
 export function createServer(): FastifyInstance {
   const app = Fastify({

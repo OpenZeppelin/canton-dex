@@ -3,13 +3,13 @@ import type { RegistryDisclosure, TokenSource } from '../tokens/registry-store.j
 import type { Token } from './contracts.js';
 import { EMPTY_EXTRA_ARGS, type DisclosedContract } from './ledger.js';
 
-/** The stored issuer factories that the registry reads. */
+/** Reads stored issuer factories and their disclosures. */
 export interface TokenSources {
   source(admin: string): Promise<TokenSource | undefined>;
   disclosures(admin: string, factoryCid: string): Promise<RegistryDisclosure[]>;
 }
 
-/** A token-standard call on an issuer factory, with the contracts the command discloses. */
+/** A token-standard call target, its extra arguments and the contracts it discloses. */
 export interface TokenOperation {
   readonly factoryCid: string;
   readonly extraArgs: typeof EMPTY_EXTRA_ARGS;
@@ -35,7 +35,7 @@ export function mergeDisclosures(disclosures: readonly DisclosedContract[]): Dis
   return [...unique.values()];
 }
 
-/** The pool's approved factory must still be the issuer's configured one. */
+/** Requires the configured factory to match the factory approved by the pool. */
 export function requireFactory(expected: string, operation: TokenOperation): TokenOperation {
   if (expected !== operation.factoryCid) {
     throw new Conflict('Token registry factory differs from the factory approved by the pool', 'TOKEN_FACTORY_CHANGED');
@@ -43,7 +43,10 @@ export function requireFactory(expected: string, operation: TokenOperation): Tok
   return operation;
 }
 
-/** The token's approved factories are still its issuer's configured ones. */
+/**
+ * Resolves the issuer's configured allocation and settlement operations. A mismatch with the
+ * token's approved factories raises TOKEN_FACTORY_CHANGED.
+ */
 export async function approvedOperations(
   registry: Pick<CantonTokenRegistry, 'inlineAllocation' | 'inlineSettlement'>,
   token: Token,
@@ -66,7 +69,7 @@ function disclosure(contract: RegistryDisclosure): DisclosedContract {
   };
 }
 
-/** Configured issuer factories for synchronous operations that need no choice context. */
+/** Resolves configured issuer factories and disclosures with empty choice context and metadata. */
 export class CantonTokenRegistry {
   constructor(private readonly sources: TokenSources) {}
 

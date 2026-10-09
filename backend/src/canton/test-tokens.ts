@@ -80,7 +80,7 @@ const DEPOSIT_DEADLINE_SECONDS = 1_800;
 /** Packages of the current contract generation; older versions are not reused. */
 const CURRENT_PACKAGES = new Set([TOKEN_PACKAGE_ID, DEX_PACKAGE_ID, FAUCET_PACKAGE_ID]);
 
-/** The durable records of the fixture. Every write is idempotent. */
+/** Stores fixture configuration and pool records with idempotent writes. */
 export interface FixtureStore {
   savedConfiguration(): Promise<SavedConfiguration | undefined>;
   saveConfiguration(
@@ -108,7 +108,7 @@ export interface SavedConfiguration {
   readonly faucetFactoryId: string;
 }
 
-/** Deterministic command ids make every fixture step safe to repeat. */
+/** Keeps fixture command IDs stable across retries. */
 function command(action: string, key: string): string {
   return nameUuid(`canton-dex:${DEX_PACKAGE_ID}:${action}:${key}`);
 }
@@ -150,9 +150,10 @@ function allocation(event: CreatedEvent): AllocationSummary {
 }
 
 /**
- * Local test instruments and one-time pool funding: the issuer's token registry and faucet, the
- * DVV's LP registry, and optional funded BTC/USDC and ETH/USDC pools. A repeated run reuses every
- * contract and never replenishes reserves.
+ * Creates local test instruments, the issuer's faucet and registry, and the DVV's LP registry.
+ * Optionally initializes BTC/USDC and ETH/USDC pools. Repeated runs reuse active fixture contracts
+ * and preserve funded reserves. Changing the configured initial operator can replace the faucet;
+ * pool operator handover keeps it.
  */
 export class TestTokenFixture {
   private rules: DisclosedContract | undefined;
@@ -195,7 +196,7 @@ export class TestTokenFixture {
     await this.factory();
   }
 
-  /** Prepare a pool owner's creation permission without changing the venue's faucet identity. */
+  /** Prepares an operator's pool factory while preserving the venue's faucet identity. */
   async preparePoolOperator(): Promise<void> {
     await this.factory();
   }

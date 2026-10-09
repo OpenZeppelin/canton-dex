@@ -9,7 +9,7 @@ import type { LiquidityWorkflow } from './workflow.js';
 
 type ById = FastifyRequest<{ Params: { requestId: string } }>;
 
-/** The submit, status and recovery routes of one request kind. */
+/** Registers submission, status and recovery routes for a deposit or withdrawal request. */
 function registerRequestRoutes(
   app: FastifyInstance,
   workflow: (request: FastifyRequest) => LiquidityWorkflow,

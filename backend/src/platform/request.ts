@@ -1,7 +1,6 @@
 /**
- * Request decoding. Each reader answers a missing or null field with null, coerces the scalar
- * forms that it accepts, and throws InvalidRequest for any other shape. Route validators then
- * apply the field constraints.
+ * Decodes request fields. Field readers return null for missing or null values, coerce supported
+ * scalar forms and throw InvalidRequest for unsupported values. Routes apply field constraints.
  */
 import type { FastifyRequest } from 'fastify';
 import { asciiDigits } from './decimal.js';
@@ -90,7 +89,7 @@ export function list<T>(value: unknown, item: (element: unknown) => T): T[] | nu
   return value.map(item);
 }
 
-/** A string field. A number or a boolean is also accepted as its source text. */
+/** Reads a string field, also accepting JSON number literals and booleans as text. */
 export function text(value: unknown): string | null {
   if (value === undefined || value === null) return null;
   if (typeof value === 'string') return value;
@@ -112,7 +111,7 @@ export function long(value: unknown): bigint | null {
   return parsed;
 }
 
-/** A 32-bit integer field: a 64-bit integer field within the signed int32 range. */
+/** Reads a signed 32-bit integer with the scalar coercions accepted by `long`. */
 export function int(value: unknown): number | null {
   const parsed = long(value);
   if (parsed === null) return null;
@@ -161,8 +160,8 @@ export function parseInstant(textValue: string): bigint {
 }
 
 /**
- * A timestamp field, in nanoseconds since the epoch: ISO 8601 text with any offset, or epoch seconds
- * with up to nine fraction digits, as a number or as digit text.
+ * Reads a timestamp as nanoseconds since the epoch: ISO 8601 text with `Z`, `z` or a numeric
+ * offset, or epoch seconds with up to nine fractional digits as a JSON number or decimal string.
  */
 export function instant(value: unknown): bigint | null {
   if (value === undefined || value === null) return null;
@@ -184,7 +183,7 @@ export function parseInt32(textValue: string): number {
   return Number(parsed);
 }
 
-/** A history page holds 1 to 100 items. */
+/** Requires a history page size between 1 and 100. */
 export function requirePageSize(limit: number): void {
   if (limit < 1 || limit > MAX_PAGE_SIZE) throw new InvalidRequest('Invalid page size');
 }
@@ -195,7 +194,10 @@ export function queryParam(request: FastifyRequest, name: string): string | null
   return new URLSearchParams(start < 0 ? '' : request.url.slice(start + 1)).get(name);
 }
 
-/** A boolean field. The strings "true"/"false" and integers (0 is false) are also coerced. */
+/**
+ * Reads booleans, case-insensitive "true"/"false" strings with optional surrounding whitespace,
+ * or JSON integer literals (0 is false).
+ */
 export function bool(value: unknown): boolean | null {
   if (value === undefined || value === null) return null;
   if (typeof value === 'boolean') return value;
@@ -209,7 +211,10 @@ function formatUuid(hex: string): string {
   return `${value.slice(0, 8)}-${value.slice(8, 12)}-${value.slice(12, 16)}-${value.slice(16, 20)}-${value.slice(20)}`;
 }
 
-/** A UUID body field, in the strict 36-character form or as 24 characters of Base64. */
+/**
+ * Reads a UUID body field in the strict 36-character form or as 24 characters of Base64.
+ * Missing, null or empty values return null.
+ */
 export function uuid(value: unknown): string | null {
   if (value === undefined || value === null || value === '') return null;
   if (typeof value !== 'string') throw new InvalidRequest('Expected a UUID');
@@ -242,8 +247,8 @@ function parseHexInt64(textValue: string): bigint {
 }
 
 /**
- * A UUID path value: five dash-separated hexadecimal components,
- * each truncated to its field width. The result is the canonical lowercase form.
+ * Reads a UUID path of at most 36 characters from five dash-separated hexadecimal components,
+ * truncating each to its field width and returning the canonical lowercase form.
  */
 export function pathUuid(value: string): string {
   const parts = value.split('-');
@@ -271,8 +276,8 @@ export function strictBase64Url(value: string): Buffer | undefined {
 }
 
 /**
- * The not-blank constraint. Its trim drops the characters up to U+0020 at both ends, so a value
- * is blank unless it has a character above U+0020.
+ * Checks for at least one UTF-16 code unit above U+0020. Null, empty text and text containing
+ * only code units at or below U+0020 are blank. Whitespace above U+0020 counts as content.
  */
 export function notBlank(value: string | null): value is string {
   if (value === null) return false;

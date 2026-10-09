@@ -98,7 +98,7 @@ function unexpected(method: string): () => Promise<never> {
   return () => Promise.reject(new Error(`Unexpected ${method}`));
 }
 
-/** One proposal's durable progress and whether it holds its pair claim. */
+/** Keeps a proposal's progress and pair claim in memory. */
 class Progress implements PoolProgress, PoolAuthorityProgress {
   proposal: Proposal | undefined;
   claimed = false;

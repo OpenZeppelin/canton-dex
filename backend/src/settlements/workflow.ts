@@ -1,11 +1,10 @@
 /**
- * Runs settlement batches through claim, preflight, dispatch, confirmation and recovery.
+ * Coordinates settlement batches and their recovery.
  *
  * @remarks
- * Manual routes and the automatic loop start a run; SettlementStore applies the batch planner
- * when it claims requests. Recovery resumes stored batches without selecting new requests.
- * A PREPARING batch reruns preflight before its first submission or cancellation; confirmation
- * and replay concern an immutable stored command.
+ * SettlementStore reserves requests under the pool lock. PREPARING batches rerun preflight
+ * before dispatch. Recovery of submitted batches keeps their membership and reuses any stored
+ * command.
  *
  * @packageDocumentation
  */
@@ -94,9 +93,8 @@ function validateFills(requests: readonly QueueRequest[], fills: readonly Fill[]
 }
 
 /**
- * Per-pool settlement: family policies, previews, manual and automatic batches, deferral and
- * history. A batch's right to submit is committed before any network call; unknown outcomes are
- * recovered with the immutable stored command.
+ * Provides operator settlement controls and automatic runs. Dispatch authorization is persisted
+ * before ledger submission; recovery resolves unknown outcomes for the frozen batch.
  */
 export class SettlementWorkflow {
   constructor(
@@ -279,9 +277,9 @@ export class SettlementWorkflow {
   }
 
   /**
-   * Preflights the frozen batch and authorizes its dispatch. A blocked request keeps only the valid
-   * prefix, except for previewed selections and automatic swap batches, which settle whole or not
-   * at all.
+   * Preflights the frozen batch and authorizes dispatch. A blocked request leaves the valid prefix
+   * eligible to submit. Previewed selections and automatic swap batches reject the whole batch
+   * on a blocked request.
    */
   private async prepare(pending: Pending, snapshot: Snapshot): Promise<void> {
     const id = pending.settlement.settlementId;
@@ -334,7 +332,7 @@ export class SettlementWorkflow {
         }
       }
     } catch (error) {
-      // Nothing was sent unless authorization changed the status; the cancellation is a CAS.
+      // PREPARING has sent nothing; the status check preserves batches already authorized for dispatch.
       await this.store.cancelPreparation(
         id,
         'PREFLIGHT_UNAVAILABLE',

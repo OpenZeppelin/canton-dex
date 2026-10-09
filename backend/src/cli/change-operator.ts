@@ -1,4 +1,7 @@
-/** Development administration of operator succession, using the DVV or the acting party's signing identity. */
+/**
+ * Runs development operator-succession and pool-access commands with the DVV's or acting
+ * party's service identity.
+ */
 import { fixtureParty } from '../bootstrap/fixtures.js';
 import { ServiceCredentials } from '../canton/credentials.js';
 import { LedgerHttp } from '../canton/http.js';

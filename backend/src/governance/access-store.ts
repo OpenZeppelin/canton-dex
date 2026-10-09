@@ -82,7 +82,7 @@ export class PoolAccessStore implements AccessProgress {
 
   async request(account: Account, poolId: string, trader: string): Promise<AccessRequest> {
     return this.db.transaction().execute(async (trx) => {
-      // The account lock also serializes a new request immediately after a prior decision.
+      // Lock the account so concurrent requests for the same pool return the same open request.
       await trx.selectFrom('accounts').select('id').where('id', '=', account.id).forUpdate().executeTakeFirstOrThrow();
       const existing = await trx
         .selectFrom('pool_access_requests')

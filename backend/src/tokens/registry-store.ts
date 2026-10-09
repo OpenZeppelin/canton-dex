@@ -8,7 +8,7 @@ export interface TokenSource {
   readonly settlementFactoryId: string;
 }
 
-/** A stored factory contract that commands disclose; the blob is the participant's Base64. */
+/** Factory contract data for command disclosure, including the participant's Base64 event blob. */
 export interface RegistryDisclosure {
   readonly templateId: string;
   readonly contractId: string;
@@ -52,7 +52,7 @@ export class TokenRegistryStore implements InstrumentCatalog {
       .execute();
   }
 
-  /** Registers an instrument once; an existing registration keeps its symbol. */
+  /** Registers an instrument once; an existing registration keeps its symbol and decimals. */
   async registerInstrument(admin: string, id: string, symbol: string, decimals: number): Promise<void> {
     await this.db
       .insertInto('token_instruments')

@@ -33,7 +33,7 @@ function latch(): Latch {
   };
 }
 
-/** Signals `entered`, then waits until the test releases `released`. */
+/** Signals `entered` and waits for `released`, failing if the test does not release it in time. */
 async function pause(entered: Latch, released: Latch): Promise<void> {
   entered.release();
   let timer: NodeJS.Timeout | undefined;

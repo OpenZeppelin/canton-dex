@@ -117,7 +117,11 @@ function sameList(left: readonly string[], right: readonly string[]): boolean {
   return left.length === right.length && left.every((value, index) => value === right[index]);
 }
 
-/** Onboarding requests, reviews, party registration and ledger steps, with row locks and CAS. */
+/**
+ * Stores onboarding requests, reviews, party registration state, ledger steps and confirmation
+ * evidence. Row locks and conditional updates protect transitions from concurrent requests
+ * and worker passes.
+ */
 export class OnboardingStore implements OnboardingProgress {
   constructor(
     private readonly db: Executor,
@@ -181,8 +185,8 @@ export class OnboardingStore implements OnboardingProgress {
   async review(id: string, caller: Account, decision: ReviewDecision, accessToken: string): Promise<void> {
     validateReview(decision);
     const approvedPools = [...new Set(decision.approvedPoolIds)].sort();
-    // The caller-token user provisioning runs under the row lock, so two reviews of one
-    // onboarding never interleave; the participant call is bounded by its timeout.
+    // The row lock serializes reviews, including Ledger API user provisioning with the
+    // operator's token. The participant call is bounded by a timeout.
     await this.db.transaction().execute(async (trx) => {
       await this.lock(trx, id);
       const current = await this.get(id, trx);

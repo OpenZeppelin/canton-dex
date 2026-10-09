@@ -105,7 +105,10 @@ export function liquidity(
   });
 }
 
-/** A query builder without a connection, for stores whose tested paths never query. */
+/**
+ * Creates a PostgreSQL query builder with a dummy driver and no database connection.
+ * Queries return no rows, so use it only for store paths that do not query.
+ */
 export function withoutDatabase(): Kysely<Database> {
   return new Kysely<Database>({
     dialect: {

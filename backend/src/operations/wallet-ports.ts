@@ -23,7 +23,7 @@ export class WalletRejected extends Error {
   }
 }
 
-/** The participant controls preparation; unknown wallet commands are recovered from evidence only. */
+/** Prepares participant transactions; recovery reads evidence without resubmitting wallet commands. */
 export interface WalletLedger {
   offset(): Promise<bigint>;
   requireAccess(caller: Account, poolId: string): Promise<void>;

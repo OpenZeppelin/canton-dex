@@ -14,7 +14,7 @@ type PoolRequest = FastifyRequest<{ Params: { poolId: string } }>;
 type PolicyRequest = FastifyRequest<{ Params: { poolId: string; type: string } }>;
 type DeferredRequest = FastifyRequest<{ Params: { poolId: string; type: string; requestId: string } }>;
 
-/** The required `poolId` query value; the first one counts when it repeats. */
+/** Reads the required `poolId` query parameter, using its first value. */
 function poolParam(request: FastifyRequest): string {
   const poolId = queryParam(request, 'poolId');
   if (poolId === null || onlyWhitespace(poolId)) throw new InvalidRequest('poolId is required');

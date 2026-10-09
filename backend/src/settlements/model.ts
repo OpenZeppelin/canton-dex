@@ -157,7 +157,7 @@ export const Reserves = storedObject({
 });
 export type Reserves = StaticDecode<typeof Reserves>;
 
-/** The pool as one ledger read shows it, with its health for settlement. */
+/** A pool snapshot and its settlement health at one ledger offset. */
 export interface Snapshot {
   readonly poolId: string;
   readonly paused: boolean;
@@ -265,7 +265,7 @@ export interface Plan {
   readonly activeSettlementId: string | null;
 }
 
-/** A frozen batch and everything its submission and recovery need. */
+/** A frozen batch and the request order used for submission and recovery. */
 export interface Pending {
   readonly settlement: Settlement;
   readonly requests: readonly QueueRequest[];
@@ -288,7 +288,7 @@ export type CancellationReason = (typeof CANCELLATION_REASONS)[number];
 export const CANCELLATION_NOT_PREPARED = 'COMMAND_NOT_PREPARED';
 const CANCELLATION_STATUSES = ['PREPARING', 'SUBMITTING', 'UNRESOLVED'] as const;
 
-/** The request row reserves this immutable cancellation before leaving the rejected batch. */
+/** Request cancellation metadata; the command journal stores the payload under commandId. */
 export const CancellationIntent = storedObject({
   commandId: storedText,
   beginOffset: storedLong,
@@ -307,7 +307,7 @@ export interface CancellationConfirmation extends Pick<Confirmation, 'updateId' 
   readonly cancellationReason: CancellationReason | null;
 }
 
-/** Only these identified venue decisions release funded requests early. */
+/** Maps failures that permit venue cancellation and allocation release to their cancellation reasons. */
 export function cancellationReason(code: string, family: Family): CancellationReason | undefined {
   if (code === OPERATOR_CHANGED) return OPERATOR_CHANGED;
   if (code === 'POOL_ACCESS_REQUIRED') return 'SCREENING_FAILED';

@@ -1,10 +1,10 @@
 /**
- * Coordinates wallet-authorized liquidity deposits, withdrawals and recovery.
+ * Exposes liquidity deposits, withdrawals, recovery and positions through WalletWorkflow.
  *
  * @remarks
- * This facade preserves deposit and withdrawal response shapes. The shared WalletWorkflow
- * validates ownership, fresh wallet authorization, signed preparations and recovery evidence.
- * Liquidity-specific permissions, funding legs and LP calculations remain behind their ports.
+ * Converts shared wallet responses to the liquidity API shapes. WalletWorkflow checks ownership
+ * and signed preparations, rechecks pool access and reconciles submissions from ledger evidence.
+ * Its ledger port supplies LP calculations, allocation preparation and recovery effects.
  *
  * @packageDocumentation
  */
@@ -30,7 +30,7 @@ function view(prepared: WalletPreparation<'deposit' | 'withdraw'>): Preparation 
   return fields;
 }
 
-/** Public LP DTOs over the wallet request protocol. */
+/** Maps deposit and withdrawal request kinds to their wallet request families. */
 export class LiquidityWorkflow {
   constructor(private readonly requests: WalletWorkflow) {}
   quoteDeposit(caller: Account, token: string, input: DepositQuoteInput) {

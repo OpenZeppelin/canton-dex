@@ -1,6 +1,6 @@
 /**
- * The exact counterpart of `Lib.Math` and `Lib.Liquidity` at the ledger's ten-decimal precision.
- * Amounts are bigint units of 10^-10; every product stays within Daml's 38 significant digits.
+ * Deposit and withdrawal calculations with the rounding used by `Lib.Math` and `Lib.Liquidity`.
+ * Amounts are bigint units of 10^-10. Products outside Daml's 38-digit integer range are rejected.
  */
 import { NUMERIC_SCALE } from '../platform/decimal.js';
 import { Conflict, InvalidRequest } from '../platform/errors.js';
@@ -9,7 +9,7 @@ import { quantum } from '../swaps/math.js';
 const UNIT = 10n ** BigInt(NUMERIC_SCALE);
 const MAX_NUMERIC = 10n ** 38n - 1n;
 
-/** LP supply locked at initialization, never redeemable: 0.0000001. */
+/** LP supply permanently locked at initialization: 0.0000001. */
 export const MINIMUM_LIQUIDITY = 1_000n;
 
 export interface DepositAmounts {
@@ -63,12 +63,16 @@ export function ratio(
   return checked(result * step);
 }
 
-/** The LP supply of an empty pool's first deposit: the square root of the reserve product. */
+/** Total initial LP supply: sqrt(base * quote), rounded down to ten decimal places. */
 export function initialSupply(base: bigint, quote: bigint): bigint {
   return integerSqrt(checked(checked(base) * checked(quote)));
 }
 
-/** Initialization at the configured ratio, or proportional shares rounded down with inputs rounded up. */
+/**
+ * Computes accepted deposits, refunds and LP shares within the deposit maxima.
+ * The first deposit uses `initialRatio` and excludes `MINIMUM_LIQUIDITY` from issued shares.
+ * Later deposits round proportional shares down and required token inputs up.
+ */
 export function depositAmounts(
   maxBase: bigint,
   maxQuote: bigint,
@@ -102,7 +106,10 @@ export function depositAmounts(
   return { base, quote, baseRefund: maxBase - base, quoteRefund: maxQuote - quote, lp: shares };
 }
 
-/** A redemption rounded down to each token's precision; the permanent minimum stays in the pool. */
+/**
+ * Computes reserve payouts rounded down to each token's precision.
+ * Rejects an LP amount above the supply minus the permanently locked minimum.
+ */
 export function withdrawalAmounts(
   lp: bigint,
   baseReserve: bigint,
@@ -121,7 +128,7 @@ export function withdrawalAmounts(
   return { base, quote, lp };
 }
 
-/** The pool ratio `quote / base` lies within the signed bounds. */
+/** Requires the pool ratio `quote / base` to fit the signed inclusive bounds. */
 export function requireRatio(base: bigint, quote: bigint, min: bigint, max: bigint): void {
   const scaledQuote = checked(checked(quote) * UNIT);
   const lower = checked(checked(base) * checked(min));

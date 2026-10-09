@@ -46,8 +46,8 @@ export function problemFor(error: unknown): Problem | undefined {
 }
 
 /**
- * The problem body: `detail`, `status` and `title`, then `code` when there is one. An empty
- * detail is omitted; a pool that is not ready without a reason has one.
+ * Sends `detail`, `status` and `title`, followed by `code` when present. Omits empty details,
+ * such as pool conflicts without a reason.
  */
 export function sendProblem(reply: FastifyReply, { status, detail, code }: Problem): FastifyReply {
   const body = {

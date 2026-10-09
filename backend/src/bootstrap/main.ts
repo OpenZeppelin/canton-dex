@@ -1,9 +1,9 @@
 /**
- * Prepares schema, Daml packages, identities and development fixtures.
+ * Prepares the database schema, Daml packages and development identities and fixtures.
  *
  * @remarks
- * A separate setup process run before the API. It uploads and vets DARs and configures participant
- * identities; ordinary HTTP requests do not invoke it.
+ * Run this setup process before starting the API. It uploads and vets DARs and configures
+ * participant identities.
  *
  * @packageDocumentation
  */
@@ -34,7 +34,7 @@ const db = createDatabase(config.database, (error) => {
 });
 
 async function bootstrap(): Promise<void> {
-  // Resolve and validate the complete generation before any remote package mutation.
+  // Validate both DARs from the same generation before uploading packages.
   const dars = await loadDars(config.darDirectory);
   await initializeSchema(db);
   await requireCurrentGeneration(db);

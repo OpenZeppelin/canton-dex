@@ -203,7 +203,7 @@ function outcome(kind: Kind) {
     : { baseAmount: decimal('1'), quoteAmount: decimal('2'), lpAmount: decimal('2') };
 }
 
-/** One request of a pool batch choice, with the outcome the pool returns for it. */
+/** Builds a pool batch entry and its expected outcome. */
 function batchEntry(liquidity: Request, allocations: readonly string[], changedTerms: boolean) {
   const [baseAllocation, quoteAllocation, lpAllocation] = allocations;
   const deposit = liquidity.kind === 'DEPOSIT';
@@ -234,7 +234,7 @@ function batchEntry(liquidity: Request, allocations: readonly string[], changedT
   };
 }
 
-/** The pool's batch choice over the entries, returning `receipts` in the given order. */
+/** Builds the pool's batch exercise over the entries, returning `receipts` in the supplied order. */
 function poolBatch(kind: Kind, entries: readonly ReturnType<typeof batchEntry>[], receipts: readonly string[]) {
   const exercised = {
     contractId: 'pool',
@@ -292,7 +292,7 @@ function transaction(...events: LedgerEvent[]): Transaction {
   return ledgerTransaction(events, NOW);
 }
 
-/** One batch exercise that settles both requests, returning `receipts` in the given order. */
+/** Builds a batch exercise for two requests, returning `receipts` in the supplied order. */
 function batch(first: Request, second: Request, receipts: readonly string[]): LedgerEvent {
   return poolBatch(
     first.kind,

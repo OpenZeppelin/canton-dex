@@ -33,14 +33,14 @@ export interface LedgerCall {
   readonly body?: unknown;
 }
 
-/** A definite participant answer that is not a success, from its JsCantonError body when present. */
+/** An unsuccessful participant response, with JsCantonError fields when available. */
 export class LedgerRejected extends Error {
   constructor(
     readonly status: number,
     /** The Canton error code id, for example `EXTERNAL_PARTY_ALREADY_EXISTS`. */
     readonly code: string | undefined,
     readonly grpcCode: number | undefined,
-    /** The Canton error cause; it never contains a token. */
+    /** The participant's error cause, or the first 1,000 characters of its response. */
     readonly reason: string,
     /** Canton's own statement that the command has no effect, whatever the status code. */
     readonly definiteAnswer = false,
@@ -50,8 +50,8 @@ export class LedgerRejected extends Error {
 }
 
 /**
- * Parses participant JSON. An integer beyond the exact JavaScript range, such as a large int64
- * offset, becomes a bigint with every digit; it is never rounded.
+ * Preserves integer JSON literals outside JavaScript's safe integer range as bigint values,
+ * including large int64 offsets.
  */
 export function parseLedgerJson(text: string): unknown {
   return JSON.parse(text, (_key, value: unknown, context?: { source: string }) =>
@@ -61,7 +61,7 @@ export function parseLedgerJson(text: string): unknown {
   );
 }
 
-/** A create that found the resource already there. */
+/** Identifies an already-existing resource from gRPC ALREADY_EXISTS or HTTP 409. */
 export function alreadyExists(error: unknown): boolean {
   return error instanceof LedgerRejected && (error.grpcCode === GRPC.ALREADY_EXISTS || error.status === 409);
 }
@@ -73,10 +73,10 @@ const REFUSED_HTTP_STATUSES = new Set([400, 401, 403]);
 const CONTRACT_NOT_FOUND = 'CONTRACT_NOT_FOUND';
 
 /**
- * Whether the participant refused a submission before it could have an effect. Certainty is independent
- * of retryability: a retryable answer can still state that the command has no effect. A duplicate
- * or in-flight command is never a rejection, because the original may have committed; a missing input contract
- * is. A call without any participant answer stays uncertain.
+ * Identifies refusals that prove a submission had no effect. Retryable responses can carry that
+ * proof. Duplicate and in-flight submissions remain uncertain because an earlier attempt may
+ * have committed. Missing input contracts count as refusals; failures without a participant
+ * response remain uncertain.
  */
 export function definitelyRejected(error: unknown): boolean {
   const answer = error instanceof LedgerUnavailable ? error.cause : error;
@@ -124,9 +124,10 @@ function url(base: URL, path: string, query: Query | undefined): URL {
 }
 
 /**
- * The one HTTP client of the JSON Ledger API. It owns the base URL, the per-call bearer token,
- * the deadline and exact JSON encoding and decoding. A network failure or deadline is LedgerUnavailable;
- * callers decide whether an unknown outcome needs recovery. It never retries.
+ * Calls the JSON Ledger API with a per-request bearer token and deadline. Encodes bigint values
+ * exactly and preserves large integer literals in responses. Network failures, timeouts and transient
+ * participant responses become LedgerUnavailable. Each call sends one request; callers handle recovery
+ * and retries.
  */
 export class LedgerHttp {
   constructor(private readonly baseUrl: URL) {}

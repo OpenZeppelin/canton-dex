@@ -18,7 +18,11 @@ import { VenueDelegation } from './packages.js';
 const CANCEL_COMMAND = 'request-cancellation';
 const CANCEL_REQUEST = 'VenueDelegation_CancelRequest';
 
-/** Native cancellation needs neither settlement factories nor current KYC/pool health. */
+/**
+ * Cancels remaining request allocations through the operator's venue delegation and confirms
+ * release from history. Cancellation works after KYC or access revocation and does not require
+ * settlement factories or a healthy pool.
+ */
 export class CantonCancellationLedger implements CancellationLedger {
   constructor(
     private readonly ledger: Pick<Ledger, 'primaryParty' | 'activeContracts' | 'storedCommands' | 'transactions'>,

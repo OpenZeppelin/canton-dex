@@ -97,7 +97,7 @@ function confirmation(pending: Pending): Confirmation {
   };
 }
 
-/** A promise that resolves when the test releases it, and a signal that the operation reached it. */
+/** Signals when an operation enters and holds it until the test calls release. */
 function gate() {
   const entered = Promise.withResolvers<undefined>();
   const released = Promise.withResolvers<undefined>();
@@ -113,7 +113,7 @@ function gate() {
   };
 }
 
-/** The operation's result, or a failure when it waits longer than the 2 s bound. */
+/** Waits for an operation, rejecting if it takes longer than 2 seconds. */
 async function within<T>(operation: Promise<T>): Promise<T> {
   const timeout = Promise.withResolvers<never>();
   const timer = setTimeout(() => {

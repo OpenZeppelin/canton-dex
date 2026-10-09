@@ -1,9 +1,10 @@
 /**
- * Composes the Fastify API, module dependencies and background workers.
+ * Starts the authenticated API and background reconciliation workers.
  *
  * @remarks
- * Registers authentication and domain routes. Each operator context has a fixed ledger identity.
- * Automatic settlement runs in this process without passing through HTTP routing.
+ * Each operator context has a fixed ledger identity. Requests capture their operator context;
+ * former operators' contexts remain available for command recovery after ownership changes.
+ * Settlement workers call workflows directly.
  *
  * @packageDocumentation
  */
@@ -100,7 +101,10 @@ const interactive = new InteractiveTransactions(http);
 const settlementStore = new SettlementStore(db, config.settlementMaxBatchSize);
 const requestStore = new WalletRequestStore(db, config.settlementMaxBatchSize);
 
-/** A request keeps this identity and its workflows until it completes, including across handover. */
+/**
+ * Creates one operator's fixed ledger and workflow context. Requests retain their selected
+ * context through completion, including after pool ownership changes.
+ */
 function createOperations(ledger: Ledger, operatorParty: string) {
   const pools = new PoolWorkflow(poolStore, new CantonPoolLedger(ledger, registry, tokenRegistry), registry, app.log);
   const commands = new OperatorCommands(ledger, commandStore, app.log);
@@ -177,7 +181,7 @@ const onboarding = new OnboardingWorkflow(
 const dvv = await poolStore.dvv();
 if ((await dvvLedger.primaryParty()) !== dvv) throw new Error('DVV identity differs from the venue authority');
 const authority = new CantonOperatorSuccession(dvvLedger, dvv);
-/** Ownership comes from configurations; routing does not depend on unrelated delegation grants. */
+/** Reads pool ownership from venue configurations for request routing. */
 async function poolOperators(): Promise<ReadonlyMap<string, string>> {
   const configurations = await venueConfigurations(dvvLedger, dvv, await dvvLedger.ledgerEnd());
   return new Map(configurations.map(({ poolId, value }) => [poolId, value.venueOperator]));

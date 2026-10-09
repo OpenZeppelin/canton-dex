@@ -304,8 +304,8 @@ function requireSettleable(pool: PoolSnapshot, pending: Pending): void {
 }
 
 /**
- * Settlement's view of the ledger: coherent pool snapshots, sequential preflight at exact
- * reserves, and batch commands that the operator command journal stores before any submission.
+ * Reads pool snapshots and evaluates requests in sequence using exact reserves. The operator
+ * command journal stores each batch command before submission.
  */
 export class CantonSettlementLedger implements SettlementLedger {
   constructor(
@@ -595,9 +595,11 @@ export class CantonSettlementLedger implements SettlementLedger {
   }
 
   /**
-   * Receipts identify the batch even when a successor cannot see the old command id. Consumed inputs prove it
-   * can never commit; otherwise the immutable stored command is sent again with its original
-   * deduplication offset, and a refusal of that replay leaves the outcome unknown.
+   * Finds committed batch evidence even when a successor cannot see the original command ID.
+   * Revoked delegation, consumed inputs or a stored preparation failure exclude the batch.
+   * The command journal resubmits an immutable command with its original deduplication offset,
+   * or builds and stores the command first if missing. A rejected or unavailable submission
+   * leaves the original outcome unknown.
    */
   async recover(pending: Pending): Promise<Confirmation | undefined> {
     const history = await this.ledger.transactions(pending.beginOffset, await this.ledger.primaryParty(), [

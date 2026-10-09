@@ -1,6 +1,6 @@
 /**
- * Failures with a defined public answer. `problems.ts` maps each one to its status, detail and
- * code; any other error becomes the generic 500 answer.
+ * Defines failures that `problems.ts` maps to public statuses, details and codes.
+ * Unrecognized failures receive the generic 500 response.
  */
 
 /** Invalid request fields or body; the answer is the generic 400 detail. */

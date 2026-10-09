@@ -49,7 +49,7 @@ export function algorithm(encoded: string): Algorithm {
   return parse(encoded).algorithm;
 }
 
-/** Validates the wallet key when it is prepared. */
+/** Validates the wallet's canonical SPKI key before party preparation. */
 export function requirePublicKey(encoded: string): void {
   try {
     parse(encoded);
@@ -60,8 +60,9 @@ export function requirePublicKey(encoded: string): void {
 }
 
 /**
- * Verifies a wallet signature over the participant's exact hash, with the key bound during
- * onboarding. Ed25519 signs the hash bytes; secp256k1 signs SHA-256 of them in DER form.
+ * Verifies the wallet signature over the participant's exact hash with the public key bound
+ * during onboarding. Ed25519 signs the hash bytes directly. secp256k1 signs their SHA-256
+ * digest with a DER-encoded signature.
  */
 export function verify(party: PartyPreparation, expectedHash: string, encoded: string): void {
   const invalid = new InvalidRequest(INVALID_PREPARATION_SIGNATURE);

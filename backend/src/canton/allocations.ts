@@ -1,6 +1,5 @@
 /**
- * The standard CIP-0112 allocation interface: its view and its lifecycle results, independent of
- * the issuer's implementing template.
+ * Decodes CIP-0112 allocation views and lifecycle results across issuer templates.
  */
 import { numericUnits } from '../platform/decimal.js';
 import { CANCELLATION_REASONS, type CancellationReason } from '../settlements/model.js';
@@ -79,7 +78,7 @@ function legSide(value: unknown, what: string): TransferLegSide {
   };
 }
 
-/** A standard allocation specification, as views and implementing templates carry it. */
+/** Decodes an allocation specification from an interface view or implementing template. */
 export function allocationSpecification(value: unknown): AllocationSpecification {
   const fields: JsonRecord = record(value, 'AllocationView.allocation');
   return {
@@ -93,7 +92,7 @@ export function allocationSpecification(value: unknown): AllocationSpecification
   };
 }
 
-/** The allocation view of a contract that implements the standard interface. */
+/** Decodes a contract's standard allocation interface view. */
 export function allocationView(event: CreatedEvent): AllocationView {
   const view = record(interfaceView(event, AllocationInterface), 'AllocationView');
   const settlement = record(view.settlement, 'AllocationView.settlement');
@@ -106,7 +105,7 @@ export function allocationView(event: CreatedEvent): AllocationView {
   };
 }
 
-/** Native request evidence remains visible to DVV after replacing the operator. */
+/** Finds issuer-signed allocations for the requested pool, settlement and trader. */
 export function createdRequestAllocations(
   tx: Transaction,
   poolCid: string,
@@ -118,7 +117,8 @@ export function createdRequestAllocations(
     if (!issuers.some((issuer) => event.signatories.includes(issuer))) return false;
     if (!event.interfaceViews.some((view) => view.interfaceId === byPackageId(AllocationInterface))) return false;
     const view = allocationView(event);
-    // Without the access choice, an expected token issuer must authenticate the view.
+    // After operator handover, the original access exercise may be private.
+    // Its allocation evidence must name an expected issuer as both admin and signatory.
     return (
       issuers.includes(view.allocation.admin) &&
       event.signatories.includes(view.allocation.admin) &&
@@ -134,7 +134,7 @@ export function sameMetadata(actual: Metadata, expected: Metadata): boolean {
   return keys.length === Object.keys(expected).length && keys.every((key) => actual[key] === expected[key]);
 }
 
-/** A completed standard withdrawal: the interface's nonconsuming choice with a withdrawn result. */
+/** Recognizes the standard nonconsuming withdrawal choice with a withdrawn result. */
 export function withdrawn(event: ExercisedEvent): boolean {
   if (
     event.interfaceId !== byPackageId(AllocationInterface) ||
@@ -163,7 +163,10 @@ export function cancellationCompleted(event: ExercisedEvent): boolean {
   return output.tag === CANCELLED_OUTPUT;
 }
 
-/** A completed executor cancellation, with the venue's only coarse metadata key. */
+/**
+ * Reads the venue reason from a completed cancellation by the sole expected executor.
+ * Metadata must contain only the cancellation-reason key with a recognized value.
+ */
 export function cancelled(event: ExercisedEvent, executors: readonly string[]): CancellationReason | undefined {
   if (!cancellationCompleted(event)) return undefined;
   const args = record(event.choiceArgument, CANCEL_CHOICE);
@@ -181,7 +184,10 @@ export function cancelled(event: ExercisedEvent, executors: readonly string[]): 
   return CANCELLATION_REASONS.find((reason) => reason === meta[CANCEL_REASON_KEY]);
 }
 
-/** Positive release evidence across transactions; missing contracts never prove release. */
+/**
+ * Finds the trader's withdrawals and recognized executor cancellations of these allocations
+ * across history. Missing contracts do not prove release.
+ */
 export function allocationReleases(
   history: readonly Transaction[],
   ids: readonly string[],

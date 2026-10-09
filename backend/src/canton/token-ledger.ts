@@ -74,7 +74,7 @@ function requireOffset(offset: bigint | null, what: string): bigint {
   return offset;
 }
 
-/** Per registered instrument, the trader's unlocked and locked amounts in its own account. */
+/** Totals available and locked holdings for each registered instrument. */
 export function balances(holdings: readonly HoldingView[], instruments: readonly RegisteredInstrument[]): Balance[] {
   return instruments.map((token) => {
     let available = 0n;
@@ -96,8 +96,8 @@ export function balances(holdings: readonly HoldingView[], instruments: readonly
 }
 
 /**
- * The faucet grant, issued through the durable operator command journal, and the trader's signed
- * claim, relayed with the caller's token. The issuer's history survives an operator change.
+ * Issues faucet grants through the durable operator command journal and relays trader-signed
+ * claims with the caller's token. Recovery reads the issuer's history across operator changes.
  */
 export class CantonTokenLedger implements TokenLedger {
   constructor(
@@ -253,7 +253,7 @@ export class CantonTokenLedger implements TokenLedger {
     return { balances: balances(holdings, await this.catalog.instruments()), asOfOffset: offset };
   }
 
-  /** Finds the grant or receipt of this claim, from the configured issuer, in a transaction. */
+  /** Finds this claim's grant or receipt signed by the configured issuer in a transaction. */
   private async effects(
     template: DamlName,
     claim: Claim,

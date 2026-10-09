@@ -73,7 +73,7 @@ const DECISION_ACTIONS = new Map(
   Object.entries(DECISION_CHOICES).map(([action, choice]) => [choice, action as OperatorDecision]),
 );
 
-/** Correlate confirmed choices with their proposals, in ledger offset order. */
+/** Finds each pool's latest decision from proposal creations and consuming choices in ledger order. */
 function latestDecisions(history: readonly Transaction[], dvv: string): Map<string, GovernanceDecision> {
   const proposals = new Map<string, { poolId: string; previousOperator: string; successor: string }>();
   const decisions = new Map<string, GovernanceDecision>();
@@ -108,7 +108,7 @@ function latestDecisions(history: readonly Transaction[], dvv: string): Map<stri
   return decisions;
 }
 
-/** Exact application contracts signed only by this venue's authority. */
+/** Returns contracts from the exact template package, with this DVV as their sole signatory. */
 export async function venueContracts(ledger: Ledger, dvv: string, template: DamlName, offset: bigint) {
   const events = (await ledger.activeContracts(dvv, template, offset)).filter(
     (event) =>
@@ -138,7 +138,10 @@ export async function venueConfigurations(ledger: Ledger, dvv: string, offset: b
   });
 }
 
-/** Consume the configuration so concurrent structural changes cannot commit from the same snapshot. */
+/**
+ * Consumes and recreates the configuration with the same fee. Competing structural changes built
+ * from that configuration conflict, so only one can commit.
+ */
 export function configurationGuard(configuration: Configuration): Command {
   return exercise(PoolConfig, configuration.event.contractId, 'PoolConfig_Update', {
     newFeeBps: configuration.value.feeBps,
@@ -153,7 +156,10 @@ function sharedOperator(configurations: readonly Configuration[]): string | unde
   return operator;
 }
 
-/** Administrative handover; the backend pause and cancellation sweep are kept outside the ledger. */
+/**
+ * Ledger operations for operator handover and access approval. Governance pauses pools in PostgreSQL,
+ * and the settlement workflow cancels queued requests.
+ */
 export class CantonOperatorSuccession implements GovernanceLedger {
   constructor(
     private readonly ledger: Ledger,
@@ -194,7 +200,7 @@ export class CantonOperatorSuccession implements GovernanceLedger {
     }));
   }
 
-  /** Interpretation checks party topology without committing a proposal or changing authority. */
+  /** Checks successor topology by preparing a proposal transaction without submitting it. */
   async validateSuccessor(pool: GovernancePool, successor: string): Promise<void> {
     await this.requireAuthority();
     const request: Schemas['JsPrepareSubmissionRequest'] = {
@@ -224,7 +230,9 @@ export class CantonOperatorSuccession implements GovernanceLedger {
     }
   }
 
-  /** Replace one pool's authority without changing any operator's pool-creation permission. */
+  /**
+   * Proposes a successor for one pool, revoking any active delegation and leaving PoolFactory permissions unchanged.
+   */
   async propose(poolId: string, successor: string): Promise<void> {
     await this.requireAuthority();
     const [pool] = await this.readPools(undefined, poolId);
@@ -233,7 +241,7 @@ export class CantonOperatorSuccession implements GovernanceLedger {
     if (commands.length > 0) await this.submitChange(this.dvv, [], commands);
   }
 
-  /** Decide only this pool's offer, using the successor or the DVV's own identity. */
+  /** Accepts or rejects as the successor, or withdraws as the DVV, for one pool. */
   async decide(poolId: string, action: OperatorDecision): Promise<void> {
     if (action === 'withdraw') await this.requireAuthority();
     const [pool] = await this.readPools(undefined, poolId);
@@ -399,7 +407,10 @@ export class CantonOperatorSuccession implements GovernanceLedger {
     );
   }
 
-  /** Explicit approval by the successor; an earlier operator's KYC is never inherited. */
+  /**
+   * Reuses or creates the current operator's KYC attestation for this trader and pool, then grants
+   * access. Attestations issued by earlier operators are excluded.
+   */
   async approveAccess(poolId: string, trader: string, submission?: AccessSubmission): Promise<string> {
     const operator = await this.ledger.primaryParty();
     const { value } = await this.configuration(poolId);

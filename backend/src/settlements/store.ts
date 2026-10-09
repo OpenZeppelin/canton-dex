@@ -233,7 +233,7 @@ export class SettlementStore implements SettlementProgress, CancellationProgress
       };
     });
   }
-  /** One scan serves manual singletons, FIFO prefixes and exact rejected-batch retries. */
+  /** Selects a singleton, a FIFO prefix, or eligible requests from a rejected or cancelled batch. */
   private async candidates(
     trx: Executor,
     poolId: string,
@@ -291,6 +291,7 @@ export class SettlementStore implements SettlementProgress, CancellationProgress
       throw new Conflict('Queue changed. Refresh the preview.', QUEUE_CHANGED);
     return requests;
   }
+  /** Defers an unexpired ready or blocked request, or returns it to READY at its family queue's tail. */
   async setDeferred(poolId: string, ref: RequestRef, deferred: boolean, now: bigint): Promise<void> {
     await this.db.transaction().execute(async (trx) => {
       const state = await this.lockQueue(trx, poolId);
@@ -470,7 +471,11 @@ export class SettlementStore implements SettlementProgress, CancellationProgress
     const row = await db.selectFrom('settlement_batches').selectAll().where('id', '=', id).executeTakeFirstOrThrow();
     return this.readPending(db, row);
   }
-  /** Drops only a suffix; later requests never jump a blocked request. */
+  /**
+   * Stops this batch before the blocked request and releases its remaining settlement reservations.
+   * The blocked request becomes BLOCKED or EXPIRED, or gets a cancellation reservation. An empty
+   * prefix rejects the batch.
+   */
   async keepPrefix(
     id: string,
     kept: readonly RequestRef[],
@@ -519,7 +524,7 @@ export class SettlementStore implements SettlementProgress, CancellationProgress
       await this.finishAttempt(trx, batch, 'CANCELLED', code, reason, now);
     });
   }
-  /** Persist the right to dispatch before any network call; policy changes use the same lock. */
+  /** Persists dispatch authorization before ledger submission, under the policy and pause lock. */
   async authorizeDispatch(
     id: string,
     fills: readonly Fill[],
@@ -811,7 +816,11 @@ export class SettlementStore implements SettlementProgress, CancellationProgress
       code !== CANCELLATION_NOT_PREPARED,
     );
   }
-  /** Positive exclusion proves no commit, without inferring withdrawal. */
+  /**
+   * Rejects a batch proven unable to commit, returning its SETTLING requests to READY or EXPIRED.
+   * An operator change first reserves their cancellation. WITHDRAWN or RECOVERED requires allocation
+   * release evidence.
+   */
   async excludeSubmission(id: string, code: string, reason: string, now: bigint): Promise<void> {
     await this.db.transaction().execute(async (trx) => {
       const { batch } = await this.lockBatch(trx, id);
@@ -926,7 +935,7 @@ export class SettlementStore implements SettlementProgress, CancellationProgress
       .executeTakeFirstOrThrow();
     return { batch: toSettlement(row), row, state };
   }
-  /** One update expires all families, then clears precisely the affected family blocks. */
+  /** Expires this pool's READY and BLOCKED requests with elapsed deadlines, clearing their family blocks. */
   private async expireReady(trx: Executor, poolId: string, now: bigint): Promise<void> {
     const at = instantText(now);
     await sql`WITH expired AS (UPDATE requests SET status='EXPIRED',error_code='DEADLINE_PASSED',error=${EXPIRY_REASON},updated_at=${at}::timestamptz
@@ -980,7 +989,7 @@ export class SettlementStore implements SettlementProgress, CancellationProgress
     await sql`UPDATE pool_queues SET active_settlement_id=NULL,updated_at=${at}::timestamptz
       WHERE pool_id=${batch.poolId} AND active_settlement_id=${batch.settlementId}`.execute(trx);
   }
-  /** Load a frozen batch in one query; reconstruct its exact reference order and reject mismatches. */
+  /** Loads batch requests in one query, restoring reference order and rejecting missing or mismatched rows. */
   private async readPending(db: Executor, row: BatchRow): Promise<Pending> {
     const settlement = toSettlement(row);
     const { rows } = await sql<RequestRow>`SELECT r.* FROM requests r
@@ -1011,7 +1020,7 @@ export class SettlementStore implements SettlementProgress, CancellationProgress
       .executeTakeFirst();
     return row ? queued(row) : undefined;
   }
-  /** Confirm all fills atomically and require terminal evidence for every frozen reference. */
+  /** Applies every confirmed fill atomically, rejecting conflicting request states or membership. */
   private async confirmRequests(
     trx: Executor,
     fills: readonly Fill[],

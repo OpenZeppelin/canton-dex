@@ -86,13 +86,13 @@ export function packageOf(identifier: string): string {
   return parts(identifier)[0];
 }
 
-/** The same module and entity, from any package version. */
+/** Matches the module and entity names, ignoring the package reference. */
 export function sameEntity(identifier: string, name: DamlName): boolean {
   const [, module, entity] = parts(identifier);
   return module === name.module && entity === name.entity;
 }
 
-/** The exact template identity from the built DAR. */
+/** Matches the exact package id, module and entity from the built DAR. */
 export function isExactly(identifier: string, name: DamlName): boolean {
   return identifier === byPackageId(name);
 }

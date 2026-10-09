@@ -45,7 +45,7 @@ function toClaim(row: Selectable<DevFaucetClaimsTable>): Claim {
   };
 }
 
-/** The development faucet claims, with the test-token registry that the bootstrap configured. */
+/** Stores development faucet claims and reads the test-token registry configured by bootstrap. */
 export class TokenStore implements TokenProgress {
   constructor(private readonly db: Db) {}
 
@@ -80,7 +80,7 @@ export class TokenStore implements TokenProgress {
     }));
   }
 
-  /** The onboarded trader, once its party and every onboarding ledger step are confirmed. */
+  /** Requires an approved trader with a confirmed external party and confirmed onboarding ledger steps. */
   async signer(account: Account): Promise<Signer> {
     requireRole(account, 'TRADER');
     const { rows } = await sql<{
@@ -120,7 +120,10 @@ export class TokenStore implements TokenProgress {
     };
   }
 
-  /** The account's claim; one party receives one grant identity, whichever account asks. */
+  /**
+   * Returns the account's claim, creating it on first use with a grant ID derived from its
+   * party. Rejects another account for the same party.
+   */
   async initialize(accountId: string, partyId: string): Promise<Claim> {
     await this.db
       .insertInto('dev_faucet_claims')

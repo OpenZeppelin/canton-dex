@@ -38,7 +38,7 @@ export type PreparationRow = RequestRow &
   };
 export type PageBoundary = { readonly createdAt: string; readonly id: string };
 
-/** Common public progress fields, decoded once with exact timestamps and allocation identifiers. */
+/** Decodes the progress fields shared by all wallet request families. */
 export function requestFields(row: RequestRow) {
   return {
     quoteId: row.quote_id,
@@ -57,11 +57,7 @@ export function requestFields(row: RequestRow) {
   };
 }
 
-/**
- * One durable trader protocol for all families. Concrete SQL owns admission, immutable signatures,
- * reclaim history, confirmation fences and paging. Immutable terms are decoded by family,
- * and public DTOs are projections of the same record.
- */
+/** Reclaim statuses and terminal outcomes for swaps and liquidity requests. */
 function traits(family: WalletFamily) {
   const swap = family === 'swap';
   return {
@@ -72,7 +68,7 @@ function traits(family: WalletFamily) {
   };
 }
 
-/** The normalized request, decoded according to its immutable family discriminator. */
+/** Decodes stored terms and results according to the request family. */
 export function readWalletRequest(row: RequestRow): WalletRequest {
   const fields = requestFields(row);
   const { category, terminal } = traits(row.family);
@@ -142,7 +138,10 @@ function readWalletPending(row: PreparationRow): WalletPending {
   } as WalletPending;
 }
 
-/** One concrete journal owns the wallet protocol for every request family. */
+/**
+ * Stores wallet requests, preparations and signatures, admits signed requests to the pool queue,
+ * and records ledger confirmations and failures.
+ */
 export class WalletRequestStore implements WalletProgress {
   constructor(
     private readonly db: Db,
@@ -313,7 +312,7 @@ export class WalletRequestStore implements WalletProgress {
         );
       }
       const sequence = submit ? await nextArrival(trx, poolId, request.family) : request.arrival_sequence;
-      // Reclaim history starts at the original confirmed SUBMIT, including direct wallet releases.
+      // Reclaim evidence starts at the original confirmed SUBMIT, including direct wallet releases.
       const historyOffset = submit ? offset : await this.submissionOffset(trx, request.id, request.family);
       await sql`WITH request AS (
         UPDATE requests SET status=${submit ? 'SUBMITTING' : trait.reclaiming},arrival_sequence=${sequence},

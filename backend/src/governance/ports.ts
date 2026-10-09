@@ -20,7 +20,7 @@ export interface GovernancePoolStatus extends GovernancePool {
   readonly lastDecision: GovernanceDecision | null;
 }
 
-/** One fixed ledger identity, with pool-scoped browser actions and venue-wide CLI operations. */
+/** One service identity for browser actions on individual pools and CLI actions across the venue. */
 export interface GovernanceLedger {
   snapshot(): Promise<GovernancePool[]>;
   status(): Promise<GovernancePoolStatus[]>;

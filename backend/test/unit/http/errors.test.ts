@@ -5,7 +5,7 @@ import { AccessDenied, CodedFailure } from '../../../src/platform/errors.js';
 import { createServer } from '../../../src/platform/server.js';
 import { cantonError, fakeParticipant, type FakeParticipant } from '../support/participant.js';
 
-/** The answer of the error handler for a request whose handler throws `failure`. */
+/** Returns the API response for a handler that throws `failure`. */
 async function fail(failure: unknown) {
   const app = createServer();
   app.get('/v1/admin/monitoring', () => {
@@ -27,7 +27,7 @@ describe('API errors', () => {
     participant = undefined;
   });
 
-  /** A raw participant failure, as the adapter raises it for this gRPC status. */
+  /** Returns the ledger adapter error for the supplied HTTP and gRPC statuses. */
   async function participantFailure(grpcCode: number, status: number): Promise<unknown> {
     participant = await fakeParticipant({
       'GET /v2/state/ledger-end': () => cantonError(status, grpcCode, 'secret-access-token'),

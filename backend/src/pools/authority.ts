@@ -21,7 +21,7 @@ function matches(proposal: Proposal, decision: PoolDecision): boolean {
 
 /**
  * Approves or rejects pool proposals for the configured DVV account and Canton party.
- * The DVV service identity signs decisions; durable intent recovers both pool creation and
+ * Submits decisions with the DVV service identity. Persisted decisions recover pool creation and
  * the operator's initial settlement grant after a lost response or backend restart.
  */
 export class PoolAuthorityWorkflow {

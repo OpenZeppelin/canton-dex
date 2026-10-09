@@ -1,6 +1,6 @@
 /**
- * Module boundaries of the TypeScript source tree. The composition root, `src/main.ts`, wires
- * the stores, so it is not a dependent module.
+ * Checks module cycles, SQL imports and access to generated Ledger API types.
+ * Store ownership rules allow `src/main.ts` to wire stores from different modules.
  */
 const SQL_MODULES = '^src/(iam|onboarding|pools|swaps|liquidity|settlements|operations|tokens|bootstrap|governance)/';
 const COMPOSITION_ROOT = '^src/main\\.ts$';
@@ -17,6 +17,7 @@ export default {
     },
     {
       name: 'sql-in-store-modules',
+      // platform/database.ts owns the PostgreSQL connection pool referenced by this rule.
       comment: 'Only business modules with stores, and the pool owner, use the SQL client.',
       severity: 'error',
       from: { path: '^src/', pathNot: [SQL_MODULES, '^src/platform/database\\.ts$'] },

@@ -13,7 +13,7 @@ export interface Account {
   readonly role: Role;
 }
 
-/** The role check that workflows repeat after the route's own authorization. */
+/** Checks the caller's stored role in routes and workflows. */
 export function requireRole(account: Account, role: Role): void {
   if (account.role !== role) throw new AccessDenied(`${role} role required`);
 }
@@ -32,8 +32,9 @@ type Executor = Kysely<Database>;
 const ACCOUNT_COLUMNS = ['id', 'issuer', 'subject', 'display_name as displayName', 'role'] as const;
 
 /**
- * Provisions the account of a validated token. The database owns roles: a first login is a
- * TRADER, and token claims never change a role. Concurrent first requests create one account.
+ * Creates or loads the account for a validated token. New accounts have the TRADER role;
+ * roles come from the database and token claims cannot change them. Concurrent first requests
+ * create one account for the same issuer and subject.
  */
 export async function authenticate(
   db: Executor,

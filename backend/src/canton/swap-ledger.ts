@@ -111,7 +111,10 @@ export function swapReceipt(value: unknown): SwapReceiptValue {
   };
 }
 
-/** `Lib.Swap.settlementId`: integer token units and epoch microseconds avoid decimal formatting. */
+/**
+ * Builds the same ID as `Lib.Swap.settlementId`. Integer Numeric 10 units and epoch microseconds
+ * keep the ID independent of decimal formatting.
+ */
 export function settlementId(terms: SwapTermsValue): string {
   return [
     'swap',
@@ -143,7 +146,7 @@ export function termsOf(terms: Terms, requestId: string): SwapTermsValue {
   };
 }
 
-/** The signed request of a confirmed swap, as the settlement choice takes it. */
+/** Builds the signed request record that the settlement choice takes for a confirmed swap. */
 export function swapRequestOf(swap: Swap): SwapRequestValue {
   const [inputAllocation, outputAllocation] = swap.allocationCids;
   if (swap.allocationCids.length !== 2 || inputAllocation === undefined || outputAllocation === undefined) {
@@ -162,7 +165,7 @@ export function encodeSwapRequest(request: SwapRequestValue): Record<string, unk
   return { ...request, terms: encodeTerms(request.terms) };
 }
 
-/** An allocation matches the signed request: settlement, executors, funding, metadata and deadline. */
+/** Checks an allocation's settlement, executor, funding, metadata and deadline against the signed request. */
 export function validateAllocation(
   event: CreatedEvent,
   request: SwapRequestValue,
@@ -205,7 +208,7 @@ function matchesAllocation(event: CreatedEvent, request: SignedSwap, route: Swap
   );
 }
 
-/** Complete native allocation evidence does not depend on seeing the former operator's access choice. */
+/** Confirms both native allocations even when the former operator's access choice is private. */
 export function allocationRequestConfirmation(
   tx: Transaction,
   request: SignedSwap,
@@ -309,7 +312,7 @@ export function requestConfirmation(
   return undefined;
 }
 
-/** A participant refusal to prepare, as the API reports it. */
+/** Maps participant preparation failures to public API errors. */
 function prepareFailure(error: unknown): unknown {
   if (error instanceof LedgerUnavailable) {
     return new CodedFailure(503, 'LEDGER_UNAVAILABLE', 'The participant could not prepare this transaction; try again');
@@ -329,7 +332,7 @@ function prepareFailure(error: unknown): unknown {
   );
 }
 
-/** A wallet preparation valid for the signing window; participant refusals get their public answer. */
+/** Prepares a wallet transaction for the signing window and maps participant failures to API errors. */
 export async function prepareForWallet(
   interactive: InteractiveTransactions,
   commandId: string,

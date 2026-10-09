@@ -20,7 +20,7 @@ import type {
   UpdatePolicy,
 } from './model.js';
 
-/** Canton definitely rejected a batch; none of its token transfers committed. */
+/** A definitely rejected batch submission attempt; none of that attempt's token transfers committed. */
 export class SettlementRejected extends Error {
   constructor(
     readonly code: string,
@@ -40,7 +40,7 @@ export class SettlementExcluded extends Error {
   }
 }
 
-/** Preflight found a request that the batch cannot settle at the current reserves. */
+/** Identifies the request and failure that stopped settlement preflight. */
 export class RequestBlocked extends Error {
   constructor(
     readonly request: RequestRef,
@@ -56,12 +56,12 @@ export interface SettlementLedger {
   snapshot(poolId: string): Promise<Snapshot>;
   /** A successor has accepted and this backend can cancel the previous operator's requests. */
   operatorChangeReady(poolId: string, previousOperator: string): Promise<boolean>;
-  /** Sequential preflight: the fills in request order, or RequestBlocked for a known bad request. */
+  /** Evaluates requests sequentially; returns ordered fills or throws RequestBlocked. */
   preflight(snapshot: Snapshot, requests: readonly QueueRequest[]): Promise<Fill[]>;
-  /** The same preflight, keeping each valid state and stopping at the first blocked request. */
+  /** Records each projected state, marking requests after the first block as unevaluated. */
   preview(snapshot: Snapshot, requests: readonly QueueRequest[]): Promise<PreviewStep[]>;
   submit(pending: Pending): Promise<Confirmation>;
-  /** The committed batch, or undefined while its outcome stays unknown. */
+  /** Checks commitment or exclusion evidence before replay; undefined means the outcome is unknown. */
   recover(pending: Pending): Promise<Confirmation | undefined>;
 }
 
@@ -130,7 +130,7 @@ export interface SettlementProgress {
   queue(poolId: string): Promise<QueueRequest[]>;
 }
 
-/** A cancellation shares the request's durable queue reservation, but consumes no pool state. */
+/** Tracks allocation release through the request reservation; cancellation consumes no pool state. */
 export interface CancellationProgress {
   pendingCancellations(): Promise<PendingCancellation[]>;
   beginCancellation(pending: PendingCancellation): Promise<PendingCancellation | undefined>;

@@ -1,24 +1,23 @@
 /**
- * Persists operator commands and coordinates wallet request persistence.
+ * Stores operator commands and preparation failures in PostgreSQL.
  *
  * @remarks
- * The journal stores immutable submissions in PostgreSQL before dispatch. WalletRequestStore
- * shares admission, preparation and status transitions across swap and liquidity requests.
- * SettlementStore owns pool locks and returns deferred requests to the queue tail.
+ * Each command id retains its first payload or preparation failure. Reads verify the operation
+ * kind, and dispatch uses the stored payload.
  *
  * @packageDocumentation
  */
 import { sql } from 'kysely';
 import type { Db } from '../platform/database.js';
 
-/** The immutable outcome of building an operator command: its payload, or proof it cannot be sent. */
+/** The stored result of command preparation: a payload or a failure that prevents submission. */
 export type PreparedCommand = { readonly payload: string } | { readonly error: string };
 export interface CommandJournal {
   storeOnce(id: string, kind: string, prepared: PreparedCommand): Promise<PreparedCommand>;
   find(id: string, kind: string): Promise<PreparedCommand | undefined>;
 }
 
-/** Records the first command or preparation failure durably before any network dispatch. */
+/** Persists the first command payload or preparation failure before ledger submission. */
 export class OperatorCommandStore implements CommandJournal {
   constructor(private readonly db: Db) {}
 

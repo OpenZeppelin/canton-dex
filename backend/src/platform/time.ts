@@ -40,7 +40,7 @@ export function ledgerTime(epochMillis: number): string {
   return truncateToMicros(new Date(epochMillis).toISOString());
 }
 
-/** A database timestamp as the API writes it, with its microseconds. */
+/** Formats a UTC database timestamp for the API, preserving its microseconds. */
 export function isoInstant(postgres: string): string {
   const match = POSTGRES_UTC.exec(postgres);
   if (!match) throw new Error(`Unexpected PostgreSQL timestamp ${postgres}`);
@@ -55,9 +55,9 @@ const ORIGIN_NANOS =
   BigInt(Math.trunc(performance.timeOrigin)) * NANOS_PER_MILLI + BigInt(Math.round((performance.timeOrigin % 1) * 1e6));
 
 /**
- * The current time in nanoseconds, the resolution of the API's timestamps. `Date.now()` has
- * milliseconds only, so the high-resolution time since the process time origin supplies the rest.
- * After a clock step or a suspended host the two disagree, and then the wall clock wins.
+ * Returns Unix time in nanosecond units, using the high-resolution process clock while it agrees
+ * with `Date.now()`. Clock changes or host suspension can trigger a fallback to the wall clock's
+ * millisecond precision.
  */
 export function clockNanos(): bigint {
   const wall = BigInt(Date.now()) * NANOS_PER_MILLI;
@@ -72,7 +72,7 @@ export function instantText(nanos: bigint): string {
   return isoInstantText(seconds, String(nanos % NANOS_PER_SECOND).padStart(9, '0'));
 }
 
-/** An RFC 3339 UTC timestamp with any fraction, as the API writes it (see `isoInstantText`). */
+/** Canonicalizes an RFC 3339 UTC timestamp with up to nine fractional digits (see `isoInstantText`). */
 export function canonicalInstant(iso: string): string {
   return instantText(epochNanos(iso));
 }

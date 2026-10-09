@@ -88,13 +88,14 @@ const QUOTE_LIFETIME = 30n * NANOS_PER_SECOND;
 const QUOTE_SETTLEMENT_WINDOW = 600n * NANOS_PER_SECOND;
 const MIN_SETTLEMENT_WINDOW = 30n * NANOS_PER_SECOND;
 const MAX_SETTLEMENT_WINDOW = 1_800n * NANOS_PER_SECOND;
-/** The fee's basis points and the amount's ten decimals give the informational fee 14 decimals. */
+/** Two Numeric 10 operands and division by 10,000 give the informational fee a scale of 24. */
 const FEE_SCALE = 24;
 
 /**
- * One participant wallet protocol for all pool requests. The durable request is the same value
- * preparation, dispatch and recovery use; family-specific math and ledger evidence stay in their
- * request modules. Wallet commands are executed once and recovered only from positive evidence.
+ * Prepares and submits signed swap, deposit and withdrawal requests from durable request records.
+ * The wallet workflow dispatches each signed command once. `recover` checks uncertain outcomes in
+ * ledger history without resubmitting; expired allocations use a separate signed recovery command.
+ * Family modules provide pricing and evidence checks.
  */
 export class CantonRequestLedger implements WalletLedger {
   constructor(
@@ -427,7 +428,7 @@ export class CantonRequestLedger implements WalletLedger {
       const pool = decodePool(
         (await this.pools.poolEvent(pending.request.terms.poolId, history.endOffset)).createArgument,
       );
-      // Swap amounts are decoded once before reading candidate transactions, as signed recovery requires.
+      // Decode signed swap amounts once before matching candidate transactions.
       const swap =
         pending.request.family === 'swap'
           ? {

@@ -23,14 +23,17 @@ const PHYSICAL_SYNCHRONIZER_MIN_PROTOCOL = 35;
 const INT32_MAX = 2_147_483_647;
 const PHYSICAL_SUFFIX = /^[1-9][0-9]*-(?:0|[1-9][0-9]*)$/;
 
-/** Backend-owned preparation. HTTP callers provide its id and signature, never these bytes. */
+/** Stored transaction preparation; HTTP callers reference its id and supply a wallet signature. */
 export interface Prepared {
   readonly preparedTransaction: string;
   readonly preparedTransactionHash: string;
   readonly hashingSchemeVersion: number;
   readonly partyId: string;
   readonly publicKeyFingerprint: string;
-  /** Microsecond UTC time, as the participant binds it. */
+  /**
+   * The maximum record time in UTC at microsecond precision. The prepared transaction's V3 hash
+   * covers this value.
+   */
   readonly expiresAt: string;
 }
 
@@ -42,7 +45,7 @@ interface Metadata {
   readonly maxRecordTime: bigint | undefined;
 }
 
-/** Reads a copy of the metadata; the original bytes are what the participant executes. */
+/** Decodes metadata for validation; execution submits the original stored transaction bytes. */
 function metadata(encoded: string): Metadata | undefined {
   const bytes = strictBase64(encoded);
   if (!bytes) throw new InvalidRequest('Invalid stored transaction preparation');
@@ -109,7 +112,10 @@ function requireDeadline(prepared: Metadata, expiresAt: string): void {
   }
 }
 
-/** Validates before claiming durable submission work, so a bad signature never becomes unknown. */
+/**
+ * Validates the signature and stored preparation. Workflows call this before claiming submission
+ * work, so invalid signatures produce a definite request error.
+ */
 export function verify(stored: Prepared, signature: string, signer: PartyPreparation | null): void {
   requireSigner(signer);
   requireFuture(stored.expiresAt);
@@ -198,8 +204,8 @@ export class InteractiveTransactions {
 
   /**
    * Executes the stored preparation with the wallet signature. The `Empty` deduplication period
-   * selects the participant's configured maximum. Unknown outcomes belong to the caller's recovery
-   * workflow, never to a retry hidden in this adapter.
+   * selects the participant's configured maximum. The caller's recovery workflow handles
+   * unknown outcomes and retries.
    */
   async execute(
     submissionId: string,

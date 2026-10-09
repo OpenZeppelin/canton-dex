@@ -1,11 +1,10 @@
 /**
- * Authenticates HTTP requests and resolves callers in Fastify's onRequest hook.
+ * Validates bearer tokens and applies HTTP access rules.
  *
  * @remarks
- * Verifies bearer tokens against the configured issuer. Application roles are stored in
- * PostgreSQL. Account helpers query it through the shared database client, without a separate
- * store. Fastify dispatches domain route handlers after this hook completes; IAM does not route
- * requests to the business modules.
+ * Fastify's onRequest hook verifies tokens from the configured issuer and creates or loads
+ * the caller's PostgreSQL account. Access rules use its stored role; operator-only paths also
+ * require an active pool operator.
  *
  * @packageDocumentation
  */
@@ -61,7 +60,7 @@ function requestPath(url: string): string {
   try {
     return decodeURI(path);
   } catch {
-    // A malformed escape keeps its raw text, which no rule grants.
+    // Preserve the raw path when percent decoding fails.
     return path;
   }
 }
@@ -88,10 +87,7 @@ function isInvalidToken(error: unknown): boolean {
   );
 }
 
-/**
- * The answer for a request that no route serves: 401 for an anonymous caller and 403 for an
- * authenticated one.
- */
+/** Returns 401 for an anonymous caller and 403 for an authenticated caller. */
 export function deny(request: FastifyRequest, reply: FastifyReply): FastifyReply {
   return request.caller
     ? sendProblem(reply, { status: 403, detail: FORBIDDEN })
@@ -104,9 +100,10 @@ export function requireCaller(request: FastifyRequest): Caller {
 }
 
 /**
- * Authentication precedes authorization, which precedes body and path parsing. A bearer token
- * must pass the Keycloak signature, the exact issuer, the `backend` audience and `exp`/`nbf`
- * with 60 s tolerance. A valid token provisions or loads the account, whatever the path.
+ * Verifies RS256 signatures against the configured key set and checks path access before
+ * request parsing. Tokens must match the configured issuer and `backend` audience and include
+ * a `sub` claim. Present `exp`/`nbf` claims are checked with a 60-second clock tolerance.
+ * A valid token creates or loads the account for any path.
  */
 export function registerAuthentication(app: FastifyInstance, options: AuthenticationOptions): void {
   async function verify(token: string): Promise<JWTPayload | undefined> {

@@ -40,7 +40,7 @@ class LostResponseLedger implements OnboardingLedger {
   }
 }
 
-/** Durable ledger-step progress of one approved onboarding with a confirmed party. */
+/** In-memory ledger-step progress for an approved onboarding with a confirmed party. */
 class StoredProgress extends ProgressDouble {
   readonly id = randomUUID();
   readonly reviewer = randomUUID();

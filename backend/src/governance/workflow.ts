@@ -3,7 +3,11 @@ import { AccessDenied, CodedFailure, Conflict, NotFound, Unavailable } from '../
 import type { GovernanceLedger, GovernancePool, OperatorDecision } from './ports.js';
 import type { GovernanceStore } from './store.js';
 
-/** Retire creation authority, then include any pool created just before that ledger barrier. */
+/**
+ * Pauses known pools, then submits successor proposals and archives the operator's factories
+ * atomically. A second snapshot pauses pools created since the first read and proposes any
+ * handovers they still need.
+ */
 export async function proposeOperatorChange(
   store: GovernanceStore,
   ledger: GovernanceLedger,

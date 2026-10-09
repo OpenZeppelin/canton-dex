@@ -1,5 +1,5 @@
 /**
- * Connects approved accounts to parties and access.
+ * Coordinates external-party registration, KYC attestations and approved pool access.
  *
  * @packageDocumentation
  */
@@ -27,9 +27,13 @@ function registering(onboarding: Onboarding): onboarding is Onboarding & { party
 }
 
 /**
- * External-party registration and the operator's attestation and access commands. A lost
- * registration or command response becomes UNRESOLVED and is reconciled from ledger evidence;
- * it is never resubmitted. The reconciliation worker holds no user token.
+ * Registers a wallet-signed party, then issues the reviewing operator's attestation and pool
+ * access commands. Claimed registration failures set CONFLICT for an existing party, PREPARED
+ * for an authorization rejection (allowing a manual retry), and UNRESOLVED otherwise. Missing
+ * confirmation and failed ledger submissions also set UNRESOLVED, including definitive ledger
+ * rejections. Recovery reads confirmation evidence without resubmission, so failures with no
+ * confirming effect remain UNRESOLVED. Owner requests supply the registration token; the worker
+ * uses the reviewer's operator service identity for ledger commands and holds no user tokens.
  */
 export class OnboardingWorkflow {
   /** Registrations in flight in this process; a status poll never reconciles one of them. */
@@ -110,7 +114,7 @@ export class OnboardingWorkflow {
 
   /** A fresh owner request, with the owner's token, reconciles an interrupted registration. */
   private async refreshParty(current: Onboarding, caller: Account, accessToken: string): Promise<Onboarding> {
-    // Wait for the allocation result before reconciling a concurrent status poll.
+    // Leave in-flight registrations to the allocation path; polls return their current state.
     if (!registering(current) || this.activeRegistrations.has(current.id)) return current;
     let confirmed = false;
     try {

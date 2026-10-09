@@ -9,7 +9,7 @@ import {
   type CancellationProgress,
 } from './ports.js';
 
-/** Releases durable rejection intents even when automatic settlement is disabled. */
+/** Releases allocations reserved for cancellation, including when automatic settlement is disabled. */
 export class CancellationWorkflow {
   constructor(
     private readonly store: CancellationProgress,

@@ -5,7 +5,7 @@ import { readJsonObject } from '../platform/request.js';
 import { faucetSubmission } from './requests.js';
 import type { TokenWorkflow } from './workflow.js';
 
-/** The balance route, and the development faucet routes when development tokens are enabled. */
+/** Registers the balance route and, when enabled, the development faucet routes. */
 export function registerTokenRoutes(
   app: FastifyInstance,
   workflow: (request: FastifyRequest) => TokenWorkflow,

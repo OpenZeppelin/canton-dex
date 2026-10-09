@@ -1,6 +1,6 @@
 /**
- * Narrowing of participant JSON. A payload that does not have the documented shape fails
- * loudly; it never becomes an empty value.
+ * Validates participant JSON values and throws on unexpected shapes.
+ * Optional and repeated fields accept omitted or null values.
  */
 export type JsonRecord = Readonly<Record<string, unknown>>;
 
@@ -50,7 +50,9 @@ export function array<T>(value: unknown, what: string, item: (element: unknown, 
   return value.map((element, index) => item(element, `${what}[${String(index)}]`));
 }
 
-/** A repeated protobuf field, which the JSON API omits when it is empty. */
+/**
+ * The JSON API omits empty repeated protobuf fields. Omitted or null values decode to an empty array.
+ */
 export function repeated<T>(value: unknown, what: string, item: (element: unknown, what: string) => T): T[] {
   return value === undefined || value === null ? [] : array(value, what, item);
 }
@@ -66,7 +68,7 @@ type Decoded<Fields extends Record<string, Decoder>> = {
     : ReturnType<Fields[Key]>;
 };
 
-/** One validated record definition is also its exported TypeScript shape. */
+/** Builds a record decoder whose TypeScript result type follows its field decoders. */
 export function object<Fields extends Record<string, Decoder>>(name: string, fields: Fields) {
   return (value: unknown, what = name): Decoded<Fields> => {
     const input = record(value, what);

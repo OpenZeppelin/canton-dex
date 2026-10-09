@@ -2,13 +2,13 @@ import type { ServiceIdentity } from '../platform/config.js';
 import { integer, optionalString, record } from './decode.js';
 
 const TOKEN_TIMEOUT_MS = 10_000;
-/** Refresh this long before expiry. */
+/** Seconds before token expiry at which a refresh is due. */
 const REFRESH_MARGIN_SECONDS = 20;
 const DEFAULT_EXPIRY_SECONDS = 60;
 
 /**
- * The cached client-credentials token of one service identity. Concurrent callers share one
- * refresh. Caller tokens never pass through here.
+ * Caches a service identity's client-credentials token. Concurrent requests share one refresh;
+ * caller tokens stay outside this cache.
  */
 export class ServiceCredentials {
   private cached: { readonly token: string; readonly refreshAt: number } | undefined;

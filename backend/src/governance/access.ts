@@ -23,8 +23,12 @@ export interface AccessApproval extends AccessRequest {
   readonly beginOffset: bigint;
 }
 
-/** The current configuration and active, linked KYC/access contracts at one ledger offset. */
+/** Reads access and operator snapshots from the ledger and submits persisted access approvals. */
 export interface PoolAccessLedger {
+  /**
+   * Checks each requested active pool for the trader's access grant from its current operator and
+   * that operator's linked active KYC attestation. Reads all contracts at one ledger offset.
+   */
   current(trader: string, poolIds: readonly string[]): Promise<ReadonlyMap<string, boolean>>;
   /** Resolve every requested pool at one offset; missing pools fail the entire read. */
   poolOperators(poolIds: readonly string[]): Promise<ReadonlyMap<string, string>>;
@@ -53,7 +57,7 @@ export interface AccessProgress {
   finish(id: string, status: 'APPROVED' | 'FAILED', error?: string): Promise<void>;
 }
 
-/** A trader asks once; only a persisted operator decision can start a ledger grant. */
+/** Submits and recovers ledger grants only after persisting an operator approval of a trader request. */
 export class PoolAccessWorkflow {
   private readonly reconciliation = new Mutex();
 

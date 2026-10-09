@@ -11,11 +11,11 @@ export type ReserveAccount = StaticDecode<typeof ReserveAccount>;
 
 const PAIR = { dvv: storedText, baseInstrumentId: Instrument, quoteInstrumentId: Instrument };
 
-/** A pair and a whole-bps fee, as a proposal states them. */
+/** Proposal authority, instrument pair and fee in whole basis points. */
 export const ProposalTerms = storedObject({ ...PAIR, feeBps: storedText });
 export type ProposalTerms = StaticDecode<typeof ProposalTerms>;
 
-/** Pool settings and reserves; decimals keep the ledger's Numeric 10 text. */
+/** Pool settings and reserves, with decimals stored as ledger Numeric 10 text. */
 export const Terms = storedObject({
   ...PAIR,
   baseAccount: ReserveAccount,
@@ -34,7 +34,7 @@ export interface CreateProposal extends Omit<ProposalTerms, 'dvv'> {
   readonly name: string;
 }
 
-/** What a proposal is built against. The caller chooses none of the parties. */
+/** The server-selected factory and parties, with the venue's registered instruments. */
 export interface Options {
   readonly factoryId: string;
   readonly dvv: string;
@@ -72,14 +72,14 @@ export interface Proposal {
 /** A DVV decision. Ratios are positive Numeric 10 values in quote tokens per base token. */
 export type PoolDecision = { readonly action: 'accept'; readonly initialRatio: string } | { readonly action: 'reject' };
 
-/** Durable authority work, including an accepted pool whose first delegation still needs confirmation. */
+/** A persisted DVV decision, including an accepted pool awaiting its initial settlement grant. */
 export interface PendingDecision {
   readonly proposal: Proposal;
   readonly decision: PoolDecision;
   readonly beginOffset: bigint;
 }
 
-/** A pool with the contracts that hold it, as the API returns it. */
+/** Pool API response with the current configuration and state contract IDs. */
 export interface PoolDetail {
   readonly poolId: string;
   readonly name: string;
@@ -96,14 +96,14 @@ export interface PoolDetail {
 /** A pool as the ledger shows it; the store sets `updatedAt` when it saves the pool. */
 export type LedgerPool = Omit<PoolDetail, 'updatedAt' | 'paused' | 'pausedAt'>;
 
-/** A proposal whose command outcome or DVV decision the reconciliation still reads. */
+/** A proposal awaiting command or decision confirmation from ledger history. */
 export interface PendingProposal {
   readonly proposal: Proposal;
   readonly commandId: string;
   readonly beginOffset: bigint;
 }
 
-/** The order-independent identity of an instrument pair; one pool or pending proposal per pair. */
+/** Hashes the instrument pair independently of order for its unique pool or pending-proposal claim. */
 export function pairKey(base: Instrument, quote: Instrument): string {
   const identities = [`${base.admin}\n${base.id}`, `${quote.admin}\n${quote.id}`].sort();
   return createHash('sha256').update(identities.join('\n'), 'utf8').digest('hex');
@@ -118,7 +118,7 @@ export function proposalOf(terms: Terms): ProposalTerms {
   };
 }
 
-/** The same authority, pair and fee value, whatever the scale of the two fee texts. */
+/** Compares the DVV, ordered instruments and numeric fee, ignoring fee text scale. */
 export function sameProposalTerms(left: ProposalTerms, right: ProposalTerms): boolean {
   return (
     left.dvv === right.dvv &&
@@ -132,8 +132,8 @@ const DECIMAL = /^(?:0|[1-9][0-9]{0,27})(?:\.[0-9]{1,10})?$/;
 const UNIT = 10n ** 10n;
 const MAX_FEE_BPS = 10_000n * UNIT;
 /**
- * A valid proposal identifier: no character up to U+0020 at either end, not
- * only breaking whitespace, and no control character (U+0000 to U+001F, U+007F to U+009F).
+ * Requires a nonempty identifier containing more than breaking whitespace. Characters up to
+ * U+0020 cannot appear at either end; controls U+0000 to U+001F and U+007F to U+009F are forbidden.
  */
 function validIdentifier(value: string): boolean {
   if (value.length === 0 || value.charCodeAt(0) <= 0x20 || value.charCodeAt(value.length - 1) <= 0x20) return false;
@@ -150,15 +150,15 @@ function invalid(reason: string): never {
   throw new InvalidRequest(reason);
 }
 
-/** A Decimal with up to 28 integer and 10 fraction digits, as exact Numeric 10 units. */
+/** Parses a nonnegative decimal with up to 28 integer and 10 fractional digits into Numeric 10 units. */
 export function decimal(value: string): bigint {
   if (!DECIMAL.test(value)) invalid('Invalid decimal');
   return numericUnits(value);
 }
 
 /**
- * The terms of a new proposal. Identifiers are exact; both instruments must be registered and
- * differ; the fee is whole basis points below 10000. The venue's DVV is the authority.
+ * Validates identifiers without trimming, distinct registered instruments and whole basis points
+ * below 10000. The returned terms use the venue's DVV as their authority.
  */
 export function proposalTerms(input: CreateProposal, options: Options): ProposalTerms {
   const { baseInstrumentId: base, quoteInstrumentId: quote } = input;

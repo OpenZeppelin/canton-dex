@@ -38,7 +38,10 @@ function minimum(value: string, expected: string): string {
   return trimmedText(amount);
 }
 
-/** Project only the signed schema, so a quote's private state and expiry never enter approved terms. */
+/**
+ * Validates approved limits and the deadline, then keeps the stored terms schema's fields.
+ * Quote IDs, state IDs, slippage and quote expiry stay outside the terms.
+ */
 function approve(operation: WalletApprovalOperation, quote: WalletQuote): WalletTermsOperation {
   const { family, input } = operation;
   if (family === 'swap' && input.settlementDeadline % NANOS_PER_MICRO !== 0n) {
@@ -108,7 +111,10 @@ function preparation<F extends WalletFamily>(pending: WalletPending<F>): WalletP
   } as WalletPreparation<F>;
 }
 
-/** Quotes, approved wallet transactions and their durable evidence share one request protocol. */
+/**
+ * Quotes and prepares wallet requests. Verifies and persists signatures before submitting signed
+ * transactions, and reconciles ledger evidence.
+ */
 export class WalletWorkflow {
   constructor(
     private readonly store: WalletProgress,
@@ -327,7 +333,7 @@ export class WalletWorkflow {
     return this.ledger.positions(caller, token);
   }
 
-  /** Unknown wallet commands are read, never replayed; terminal observations remain separate. */
+  /** Recovers uncertain commands from evidence without replay, then observes funded requests for completion. */
   async reconcile(family?: 'swap' | 'liquidity'): Promise<void> {
     if (!family) {
       await Promise.all(

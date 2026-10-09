@@ -1,10 +1,10 @@
 /**
- * Implements business ledger ports in the backend's internal Canton integration library.
+ * Reads ledger snapshots and history and submits commands through the JSON Ledger API.
  *
  * @remarks
- * The Canton module contains domain adapters, interactive transactions, party setup and operator
- * submissions. This shared ledger client supplies their JSON Ledger API IO. Token registry
- * material comes from TokenRegistryStore rows in PostgreSQL.
+ * Authenticates calls with service credentials or a forwarded caller token. Handles template and
+ * interface filters, event decoding and service-user command submission. Stored commands retain
+ * their original deduplication offset across retries.
  *
  * @packageDocumentation
  */
@@ -34,7 +34,7 @@ type Filters = Schemas['Filters'];
 type CumulativeFilter = Schemas['CumulativeFilter'];
 /** A request whose int64 offset fields carry exact bigint values; the OpenAPI types say `number`. */
 type ExactOffsets<T, K extends keyof T> = Omit<T, K> & { readonly [P in K]-?: bigint };
-/** The replay envelope we read locally; other wire fields remain opaque and survive retries. */
+/** Validated fields of a stored command; other wire fields are preserved for retries. */
 export type StoredCommands = JsonRecord & {
   readonly commands: readonly JsonRecord[];
   readonly commandId: string;
@@ -50,10 +50,13 @@ const QUICK_TIMEOUT_MS = 10_000;
 const HISTORY_TIMEOUT_MS = 20_000;
 const ACS_TIMEOUT_MS = 30_000;
 const SUBMIT_TIMEOUT_MS = 60_000;
-/** The first page of a JSON list; a participant with a lower list limit halves it. */
+/** Initial page size, halved when the participant reports its list limit. */
 const LIST_PAGE_SIZE = 200;
 const LIST_LIMIT_REACHED = 'JSON_API_MAXIMUM_LIST_ELEMENTS_NUMBER_REACHED';
-/** A list stream outlives the call deadline, so a stalled stream fails and never ends a page early. */
+/**
+ * Keeps the stream idle timeout beyond the HTTP deadline. A stalled stream then fails the call;
+ * a short page would otherwise be mistaken for the end of the list.
+ */
 const STREAM_IDLE_MARGIN_MS = 5_000;
 /** Commands without a stored offset use a 30 s deduplication duration. */
 const DEDUPLICATION_SECONDS = 30;
@@ -216,7 +219,10 @@ export function created(tx: Transaction, template: DamlName): CreatedEvent {
   return event;
 }
 
-/** The decoded view of one standard interface, whatever template implements it. */
+/**
+ * Returns the view value for the exact interface package id, regardless of the implementing template.
+ * Requires exactly one matching, successful view with a value.
+ */
 export function interfaceView(event: CreatedEvent, name: DamlName): unknown {
   const interfaceId = byPackageId(name);
   const matches = event.interfaceViews.filter((candidate) => candidate.interfaceId === interfaceId);
@@ -275,8 +281,8 @@ function latest(previous: string | undefined, current: string): string {
 }
 
 /**
- * Stored commands from their persisted JSON text. Fields this version does not know are kept, so
- * a retry sends the original intent; the deduplication offset becomes an exact bigint.
+ * Parses persisted commands and preserves unknown fields for retries. The deduplication offset
+ * becomes an exact bigint.
  */
 export function parseStoredCommands(text: string): StoredCommands {
   const { commands, commandId, actAs, userId, readAs, deduplicationPeriod, ...rest } = record(
@@ -380,8 +386,9 @@ export class Ledger {
   }
 
   /**
-   * One page of a JSON list. Above its list limit the participant answers HTTP 413, never a
-   * truncated list; the page size then halves and the same page is read again.
+   * Reads one JSON list page. Above its list limit, the participant returns HTTP 413 with its
+   * maximum-list-elements error instead of truncated data. Retries that error with half the page
+   * size, and propagates it if it persists at a one-item limit.
    */
   private async page(path: string, body: unknown, timeoutMs: number, size: number) {
     for (let limit = size; ; limit = Math.floor(limit / 2)) {

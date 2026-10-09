@@ -48,7 +48,7 @@ export async function initializeSchema(db: Kysely<Database>): Promise<void> {
   });
 }
 
-/** Pools of an older contract generation cannot be served by this package. */
+/** Stops bootstrap if any stored pool uses a different DEX package. */
 export async function requireCurrentGeneration(db: Kysely<Database>): Promise<void> {
   const { count } = await db
     .selectFrom('pools')

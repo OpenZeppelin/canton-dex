@@ -1,7 +1,7 @@
 import { once } from 'node:events';
 import { createServer, type IncomingMessage } from 'node:http';
 
-/** One request that the fake participant received. */
+/** A request received by the fake participant. */
 export interface Exchange {
   readonly method: string;
   readonly path: string;
@@ -15,7 +15,7 @@ export interface Answer {
   readonly body?: unknown;
 }
 
-/** Answers a request; routes are keyed by `METHOD /path` without the query. */
+/** Handles a request; the fake participant keys routes by `METHOD /path`, excluding query parameters. */
 export type Route = (exchange: Exchange) => Answer | Promise<Answer>;
 
 export interface FakeParticipant {
@@ -24,7 +24,7 @@ export interface FakeParticipant {
   close(): Promise<void>;
 }
 
-/** A Canton error body, as the JSON Ledger API writes it. */
+/** Builds an error response in the JSON Ledger API format. */
 export function cantonError(status: number, grpcCodeValue: number, cause: string, code = 'NA'): Answer {
   return {
     status,
@@ -49,7 +49,7 @@ async function body(request: IncomingMessage): Promise<unknown> {
   return parsed;
 }
 
-/** A local HTTP server in place of the JSON Ledger API and the token endpoint. */
+/** Starts a local HTTP server for ledger and token endpoint tests. */
 export async function fakeParticipant(routes: Readonly<Record<string, Route>>): Promise<FakeParticipant> {
   const exchanges: Exchange[] = [];
   const server = createServer((request, response) => {
@@ -92,7 +92,7 @@ export async function fakeParticipant(routes: Readonly<Record<string, Route>>): 
   };
 }
 
-/** The token endpoint of a service identity. */
+/** Route map for service credential tests; `POST /token` returns a fixed service token. */
 export const TOKEN_ROUTE: Record<string, Route> = {
   'POST /token': () => ({ body: { access_token: 'service-token', expires_in: 3600 } }),
 };

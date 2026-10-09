@@ -5,7 +5,7 @@ import { onlyWhitespace, strictBase64 } from '../platform/request.js';
 import { storedInt, storedObject, storedText } from '../platform/stored.js';
 import { epochNanos } from '../platform/time.js';
 
-/** An instrument: its administrator and that administrator's own identifier for it. */
+/** Identifies an instrument by its administrator and the administrator's instrument ID. */
 export const Instrument = storedObject({ admin: storedText, id: storedText });
 export type Instrument = StaticDecode<typeof Instrument>;
 
@@ -30,15 +30,15 @@ export interface PublicSigningFields extends Omit<SigningPayload, 'preparedTrans
 }
 
 /**
- * An instrument the venue registers. The administrator and its identifier name it together: two
- * administrators may register the same symbol, and the same identifier under it.
+ * A registered instrument with its display symbol and decimals. Different administrators may
+ * use the same symbol or instrument ID.
  */
 export interface RegisteredInstrument extends Instrument {
   readonly symbol: string;
   readonly decimals: number;
 }
 
-/** Every registered instrument, for the modules that read against the whole set. */
+/** Lists all registered instruments. */
 export interface InstrumentCatalog {
   instruments(): Promise<readonly RegisteredInstrument[]>;
 }
@@ -56,7 +56,7 @@ export interface Balance extends Omit<Amount, 'amount'> {
   readonly total: string;
 }
 
-/** GET /v1/balances: every balance from one read, at the ledger offset it was taken at. */
+/** GET /v1/balances: balances for registered instruments at one ledger offset. */
 export interface Balances {
   readonly balances: readonly Balance[];
   readonly asOfOffset: bigint;
@@ -78,7 +78,7 @@ export interface TestToken extends Pick<RegisteredInstrument, 'symbol' | 'decima
   readonly initialClaimAmount: string;
 }
 
-/** An onboarded trader: its Ledger API user and confirmed external party. */
+/** An onboarded trader's Ledger API user and confirmed external party. */
 export interface Signer {
   readonly userId: string;
   readonly party: PartyPreparation;
@@ -96,7 +96,7 @@ export interface FaucetResult {
   readonly error: string | null;
 }
 
-/** The claim the wallet signs, and the exact amounts it grants. */
+/** The prepared claim's public signing fields and token amounts. */
 export interface Preparation extends PublicSigningFields {
   readonly preparationId: string;
   readonly amounts: readonly Amount[];
@@ -142,10 +142,13 @@ export const HASH_BYTES = 32;
 const MIN_SIGNATURE_BYTES = 32;
 const MAX_SIGNATURE_BYTES = 144;
 
-/** The fields of a participant preparation that a wallet signs. */
+/** Prepared transaction and signer fields, without the hashing scheme version. */
 export type WalletPreparation = Omit<SigningPayload, 'hashingSchemeVersion'>;
 
-/** A preparation that `party` can still sign; anything else is a participant or venue defect. */
+/**
+ * Checks the participant's preparation for `party`, including signing fields and expiry.
+ * Failure indicates a participant or venue defect.
+ */
 export function requireSignable(signing: WalletPreparation, party: string, now: bigint): void {
   const hash = strictBase64(signing.preparedTransactionHash);
   if (!hash) throw new InvalidRequest('Invalid prepared transaction hash');
@@ -160,7 +163,10 @@ export function requireSignable(signing: WalletPreparation, party: string, now: 
   }
 }
 
-/** A wallet signature in strict Base64 with a possible length; the participant verifies it. */
+/**
+ * Checks strict Base64 encoding and signature length. The backend wallet workflow verifies new
+ * signatures against the onboarded key before claiming submission work.
+ */
 export function requireSignatureEncoding(signature: string): void {
   const bytes = strictBase64(signature);
   if (!bytes) throw new InvalidRequest('Invalid signature encoding');

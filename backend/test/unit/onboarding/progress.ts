@@ -8,8 +8,8 @@ function unexpected(method: string): () => never {
 }
 
 /**
- * A durable-progress double for workflow tests; each test overrides the calls it expects.
- * PostgreSQL locking is exercised by the integration harness.
+ * Fails on onboarding progress operations unless a test overrides them.
+ * `initializeLedgerSteps` does nothing.
  */
 export class ProgressDouble implements OnboardingProgress {
   review: OnboardingProgress['review'] = unexpected('review');
@@ -31,7 +31,7 @@ export class ProgressDouble implements OnboardingProgress {
   unresolved: OnboardingProgress['unresolved'] = unexpected('unresolved');
 }
 
-/** External parties that a test must not provision, prepare or allocate. */
+/** Fails on external-party operations unless a test overrides them. */
 export class PartiesDouble implements ExternalParties {
   enableUser: ExternalParties['enableUser'] = unexpected('user provisioning');
   prepare: ExternalParties['prepare'] = unexpected('party preparation');
@@ -39,7 +39,7 @@ export class PartiesDouble implements ExternalParties {
   confirmed: ExternalParties['confirmed'] = unexpected('party lookup');
 }
 
-/** A ledger that registration recovery must never call. */
+/** Fails on ledger operations unless a test overrides them. */
 export class LedgerDouble implements OnboardingLedger {
   readonly packageId = 'package';
   ledgerEnd: OnboardingLedger['ledgerEnd'] = unexpected('ledger end');

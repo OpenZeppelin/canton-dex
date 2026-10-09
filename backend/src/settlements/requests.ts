@@ -39,7 +39,10 @@ export function runInput(body: JsonObject): RunInput {
   return { idempotencyKey, selection: intent };
 }
 
-/** PUT /v1/admin/pools/{poolId}/settlement-policy/{type}; the primitive fields default to zero. */
+/**
+ * PUT /v1/admin/pools/{poolId}/settlement-policy/{type}. Missing fields use false or zero;
+ * batchSize must be positive and expectedVersion must be nonnegative.
+ */
 export function updatePolicyInput(body: JsonObject): UpdatePolicy {
   const automaticEnabled = bool(body.automaticEnabled) ?? false;
   const batchSize = int(body.batchSize) ?? 0;

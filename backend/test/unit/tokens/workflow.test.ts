@@ -91,7 +91,7 @@ class Ledger implements TokenLedger {
   }
 }
 
-/** One account's claim, with the same compare-and-set rules as the SQL store. */
+/** Keeps one account's faucet claim in memory for workflow tests. */
 class MemoryStore implements TokenProgress {
   current: Claim | undefined;
   afterClaimSubmission: (() => Promise<void>) | undefined;

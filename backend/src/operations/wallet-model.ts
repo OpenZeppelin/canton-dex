@@ -23,10 +23,10 @@ export const SWAP_STATUSES = [
 ] as const;
 export type SwapStatus = (typeof SWAP_STATUSES)[number];
 
-/** The largest slippage tolerance a trader may sign, in basis points. */
+/** Maximum quote slippage tolerance, in basis points. */
 export const MAX_SLIPPAGE_BPS = 5_000;
 
-/** What a preparation authorizes: entering the queue, or reclaiming its allocations. */
+/** The signed action: request submission or allocation withdrawal after the deadline. */
 export type SwapAction = 'SUBMIT' | 'WITHDRAW';
 
 export interface SwapQuoteInput {
@@ -36,7 +36,7 @@ export interface SwapQuoteInput {
   readonly slippageBps: number;
 }
 
-/** The fields that a quote and the terms it approves share. */
+/** Fields shared by swap quotes and stored request terms. */
 const TRADE = {
   poolId: storedText,
   poolName: storedText,
@@ -63,7 +63,7 @@ export type SwapQuote = StaticDecode<typeof SwapQuote>;
 export interface PrepareSwapInput {
   readonly quoteId: string;
   readonly minOut: string;
-  /** Nanoseconds since the epoch, so a submicrosecond value can be refused. */
+  /** Nanoseconds since the epoch; preparation requires microsecond precision. */
   readonly settlementDeadline: bigint;
 }
 
@@ -72,7 +72,7 @@ export interface Submission {
   readonly signature: string;
 }
 
-/** The immutable terms a preparation binds. */
+/** Swap terms stored on the request row. */
 export const SwapTerms = storedObject({ ...TRADE, settlementDeadline: storedText });
 export type SwapTerms = StaticDecode<typeof SwapTerms>;
 
@@ -93,7 +93,7 @@ export interface SwapActivity {
   readonly nextCursor: string | null;
 }
 
-/** Persisted work, and the ledger adapter's immutable submission and recovery input. */
+/** Stored swap and signing data used for submission and recovery. */
 export type SwapPending = Omit<WalletPending<'swap'>, 'request' | 'action' | 'signing'> & {
   readonly swap: Swap;
   readonly action: SwapAction;
@@ -196,7 +196,10 @@ const QUOTE = {
   settlementDeadline: storedText,
 };
 
-/** Expected figures are estimates; the minimums and ratio bounds are what the trader signs. */
+/**
+ * Estimated deposit amounts, with an LP output minimum and ratio bounds from quote slippage.
+ * Preparation uses the trader's approved limits.
+ */
 export const DepositQuote = storedObject({ quoteId: storedText, ...DEPOSIT, ...QUOTE });
 export type DepositQuote = StaticDecode<typeof DepositQuote>;
 export const WithdrawalQuote = storedObject({ quoteId: storedText, ...WITHDRAWAL, ...QUOTE });
@@ -312,7 +315,7 @@ export type WalletQuote<F extends WalletFamily = WalletFamily> = F extends 'swap
   : F extends 'deposit'
     ? DepositQuote
     : WithdrawalQuote;
-/** Keep each operation's family and payload together across workflow, ledger and storage. */
+/** Pairs each request family with its quote input. */
 export type WalletQuoteOperation =
   | { readonly family: 'swap'; readonly input: SwapQuoteInput }
   | { readonly family: 'deposit'; readonly input: DepositQuoteInput }
