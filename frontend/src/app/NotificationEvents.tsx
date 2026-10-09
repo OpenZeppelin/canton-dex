@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TaggedRequest } from '@canton-dex/client';
 import type { DexClient } from '../lib/api/port';
-import { errorCode, type FaucetResult, type GovernanceStatus, type Onboarding, type PoolProposalRecord, type Settlement } from '../lib/api/types';
+import { errorCode, type FaucetResult, type GovernanceStatus, type Onboarding, type PoolAccessStatus, type PoolProposalRecord, type PoolSummary, type Settlement } from '../lib/api/types';
 import { noticesBetween, onboardingQueueNoticesBetween } from '../features/onboarding/notices';
 import { poolNoticesBetween } from '../features/pools/poolNotices';
 import { liquidityFinished } from '../features/liquidity/terms';
@@ -143,6 +143,33 @@ export function faucetNotificationsBetween(previous: FaucetResult | null, curren
   return [];
 }
 
+export interface PoolAccessView {
+  access: readonly PoolAccessStatus[];
+  pools: readonly PoolSummary[];
+}
+
+export function poolAccessNotificationsBetween(previous: PoolAccessView, current: PoolAccessView): NotificationInput[] {
+  const before = new Map(previous.access.map((status) => [status.poolId, status]));
+  const names = new Map([...previous.pools, ...current.pools].map((pool) => [pool.poolId, pool.name]));
+  const destination = 'trader-pools' as const;
+  return current.access.flatMap((status): NotificationInput[] => {
+    const was = before.get(status.poolId);
+    const detail = names.get(status.poolId) ?? status.poolId;
+    if (status.hasAccess) {
+      return was?.hasAccess ? [] : [{ id: `pool-access:${status.poolId}:granted`, title: 'Pool access granted', detail, tone: 'success', destination }];
+    }
+    const request = status.request;
+    if (!request || (was?.request?.id === request.id && was.request.status === request.status)) return [];
+    const id = `pool-access:${status.poolId}:${request.id}:${request.status}`;
+    switch (request.status) {
+      case 'PENDING': return [{ id, title: 'Pool access requested', detail: `${detail}. Waiting for the operator decision.`, destination }];
+      case 'REJECTED': return [{ id, title: 'Pool access rejected', detail, tone: 'warning', destination }];
+      case 'FAILED': return [{ id, title: 'Pool access approval failed', detail: request.error ?? detail, tone: 'error', destination }];
+      default: return [];
+    }
+  });
+}
+
 export function poolNotificationsBetween(previous: readonly PoolProposalRecord[], current: readonly PoolProposalRecord[], authority = false): NotificationInput[] {
   const destination = authority ? 'new-pool-proposals' : 'operator-pools';
   return poolNoticesBetween(previous, current, authority).map((notice) => notification(notice, 'pool', destination));
@@ -256,9 +283,20 @@ function TraderEvents({ activity, faucet }: { activity: boolean; faucet: boolean
   useObserved(onboarding.data, onboardingNotificationsBetween);
   const partyConfirmed = onboarding.data?.party?.confirmed === true;
   return <>
+    {partyConfirmed ? <PoolAccessEvents /> : null}
     {activity && (partyConfirmed || current?.partyId) ? <ActivityEvents /> : null}
     {faucet && partyConfirmed && !faucetAbsent ? <FaucetEvents onUnavailable={() => setFaucetAbsent(true)} /> : null}
   </>;
+}
+
+function PoolAccessEvents() {
+  const client = useDexClient();
+  const result = useSource(async (signal): Promise<PoolAccessView> => {
+    const [access, pools] = await Promise.all([client.pools.access({ signal }), client.pools.list({ signal })]);
+    return { access, pools };
+  }, [client]);
+  useObserved(result.data, poolAccessNotificationsBetween);
+  return null;
 }
 
 function ActivityEvents() {
@@ -342,7 +380,7 @@ function SuccessorEvents({ governance, partyId }: { governance: AsyncResult<Gove
 /** The session provider remounts these sources whenever the account, role or client changes. */
 export function NotificationEvents({ governance, sections }: {
   governance: AsyncResult<GovernanceStatus>;
-  sections: readonly (NotificationDestination | 'trader-dashboard' | 'trader-pools')[];
+  sections: readonly (NotificationDestination | 'trader-dashboard')[];
 }) {
   const demo = useDemoApi();
   const { current } = useSession();

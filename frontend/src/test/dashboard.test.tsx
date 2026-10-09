@@ -34,17 +34,17 @@ describe('the trader dashboard', () => {
     expect(screen.getByRole('button', { name: 'Start onboarding' })).toBeInTheDocument();
   });
 
-  it('shows the full catalogue before onboarding without allowing requests', async () => {
+  it('lists no pools before the ledger grants access', async () => {
     renderApp();
 
     await screen.findByText('Start your onboarding');
-    expect(within(card('Pool access')).getByText('USDC / EURC')).toBeInTheDocument();
-    expect(within(card('Pool access')).getByText('CC / USDC')).toBeInTheDocument();
-    expect(within(card('Pool access')).getAllByRole('button').every((button) => button.hasAttribute('disabled'))).toBe(true);
+    expect(await within(card('Pool access')).findByText('No pool access yet')).toBeInTheDocument();
+    expect(within(card('Pool access')).queryByText('USDC / EURC')).not.toBeInTheDocument();
+    expect(within(card('Pool access')).getByRole('button', { name: 'Browse pools' })).toBeInTheDocument();
     expect(within(card('Your swap requests')).getByText('No requests yet')).toBeInTheDocument();
   });
 
-  it('sends the trader to onboarding, and back once they can trade', async () => {
+  it('sends the trader to onboarding, then lists their pools once they can trade', async () => {
     const { user, actAs } = renderApp();
 
     await user.click(await screen.findByRole('button', { name: 'Start onboarding' }));
@@ -53,10 +53,9 @@ describe('the trader dashboard', () => {
     await onboardAlice(user, actAs);
     await goTo(user, 'Portfolio');
 
-    expect(await screen.findByText('You can trade')).toBeInTheDocument();
-    expect(screen.getByText('1 pool open')).toBeInTheDocument();
-    expect(within(card('Pool access')).getByText('USDC / EURC')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Request swap' })).toBeInTheDocument();
+    expect(await within(card('Pool access')).findByRole('button', { name: 'Trade USDC / EURC' })).toBeInTheDocument();
+    // A completed onboarding is news for the notification center, not a standing banner.
+    expect(screen.queryByText('You can trade')).not.toBeInTheDocument();
   });
 
   it('opens the swap screen on the pool the trader picked, not on the first one', async () => {
@@ -88,7 +87,7 @@ describe('the trader dashboard', () => {
     await goTo(user, 'Portfolio');
     expect(within(card('Your swap requests')).getByText('No requests yet')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Request swap' }));
+    await user.click(await screen.findByRole('button', { name: 'Trade USDC / EURC' }));
     await user.type(await screen.findByLabelText('Amount in (USDC)'), '25000');
     await user.click(screen.getByRole('button', { name: 'Request quote' }));
     await user.click(await screen.findByRole('button', { name: 'Confirm these details' }));
@@ -119,11 +118,9 @@ describe('the trader dashboard', () => {
 
     // The poll completes the onboarding; the pool list has to follow it, on
     // this screen, without the reader navigating away and back.
-    expect(await screen.findByText('You can trade', {}, LEDGER_WAIT)).toBeInTheDocument();
     expect(
-      await within(card('Pool access')).findByText('USDC / EURC', {}, LEDGER_WAIT),
+      await within(card('Pool access')).findByRole('button', { name: 'Trade USDC / EURC' }, LEDGER_WAIT),
     ).toBeInTheDocument();
-    expect(screen.getByText('1 pool open')).toBeInTheDocument();
   });
 
   it('never carries one trader’s requests onto another’s dashboard', async () => {
@@ -131,7 +128,7 @@ describe('the trader dashboard', () => {
     await onboardAlice(user, actAs);
 
     await goTo(user, 'Portfolio');
-    await user.click(screen.getByRole('button', { name: 'Request swap' }));
+    await user.click(await screen.findByRole('button', { name: 'Trade USDC / EURC' }));
     await user.type(await screen.findByLabelText('Amount in (USDC)'), '25000');
     await user.click(screen.getByRole('button', { name: 'Request quote' }));
     await user.click(await screen.findByRole('button', { name: 'Confirm these details' }));
@@ -149,9 +146,8 @@ describe('the trader dashboard', () => {
     // Bob has his own request and none of Alice's grants.
     expect(await screen.findByText('Waiting for the venue operator')).toBeInTheDocument();
     expect(within(card('Your swap requests')).getByText('No requests yet')).toBeInTheDocument();
-    expect(within(card('Pool access')).getByText('USDC / EURC')).toBeInTheDocument();
-    expect(within(card('Pool access')).getByText('CC / USDC')).toBeInTheDocument();
-    expect(within(card('Pool access')).getAllByRole('button').every((button) => button.hasAttribute('disabled'))).toBe(true);
+    expect(await within(card('Pool access')).findByText('No pool access yet')).toBeInTheDocument();
+    expect(within(card('Pool access')).queryByText('USDC / EURC')).not.toBeInTheDocument();
   });
 });
 

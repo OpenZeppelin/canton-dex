@@ -64,6 +64,32 @@
   justify-content: space-between;
   margin-top: auto;
 }
+.pool-catalogue-card[data-locked] > * {
+  transition:
+    opacity 160ms ease,
+    filter 160ms ease;
+}
+.pool-catalogue-card[data-locked] > :not(.pool-open-button, .pool-card-error) {
+  opacity: 0.45;
+  filter: grayscale(1);
+}
+.pool-catalogue-card[data-locked] > .pool-open-button {
+  opacity: 0.4;
+  filter: grayscale(1);
+}
+.pool-catalogue-card[data-locked]:is(:hover, :focus-within) > :not(.pool-open-button, .pool-card-error) {
+  opacity: 0.7;
+}
+.pool-catalogue-card[data-locked]:is(:hover, :focus-within) > .pool-open-button:not(:disabled) {
+  opacity: 1;
+  filter: none;
+}
+@media (hover: none) {
+  .pool-catalogue-card[data-locked] > .pool-open-button:not(:disabled) {
+    opacity: 1;
+    filter: none;
+  }
+}
 .pool-card-heading > .inline-flex:first-child > span {
   width: 42px;
   height: 42px;

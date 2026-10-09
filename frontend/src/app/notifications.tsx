@@ -8,6 +8,7 @@ export type NotificationDestination =
   | 'trader-swap'
   | 'trader-liquidity'
   | 'trader-faucet'
+  | 'trader-pools'
   | 'operator-settlement'
   | 'operator-access'
   | 'succession-invitation'

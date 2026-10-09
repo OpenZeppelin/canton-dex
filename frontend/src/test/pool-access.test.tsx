@@ -7,6 +7,7 @@ import { SwapDesk } from '../features/swap/SwapDesk';
 import { LiquidityDesk } from '../features/liquidity/LiquidityDesk';
 import { PoolAccessRequests } from '../features/onboarding/PoolAccessRequests';
 import { TraderDashboard } from '../features/dashboard/TraderDashboard';
+import { TraderPools } from '../features/pools/TraderPools';
 import { createFixtureBackend } from '../mocks/client';
 import { ACCOUNT_ALICE, ACCOUNT_OPERATOR } from '../mocks/data';
 import { createDemoState } from '../mocks/store';
@@ -43,6 +44,13 @@ async function readyDemo() {
   return { user, actAs, alice, history };
 }
 
+async function requestAccess(user: ReturnType<typeof userEvent.setup>, pool: string) {
+  await goTo(user, 'Pools');
+  const request = await screen.findByRole('button', { name: `Request access to ${pool}` });
+  await waitFor(() => expect(request).toBeEnabled());
+  await user.click(request);
+}
+
 function accessRow() {
   return within(screen.getByRole('table', { name: 'Pool access requests' })).getByText('CC / USDC').closest('tr')!;
 }
@@ -50,8 +58,8 @@ function accessRow() {
 describe('pool access requests', () => {
   it('opens another pool after manual operator approval without rewriting onboarding history', async () => {
     const { user, actAs, alice, history } = await readyDemo();
-    await user.click(await screen.findByRole('button', { name: 'Request access to CC / USDC' }));
-    expect(await screen.findByText('Waiting for operator approval.')).toBeInTheDocument();
+    await requestAccess(user, 'CC / USDC');
+    expect(await screen.findByText('Access pending')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Request access to CC / USDC' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Trade CC / USDC' })).not.toBeInTheDocument();
 
@@ -70,18 +78,18 @@ describe('pool access requests', () => {
 
   it('shows rejection and lets the trader submit a new request', async () => {
     const { user, actAs } = await readyDemo();
-    await user.click(await screen.findByRole('button', { name: 'Request access to CC / USDC' }));
-    await screen.findByText('Waiting for operator approval.');
+    await requestAccess(user, 'CC / USDC');
+    await screen.findByText('Access pending');
     await actAs('Venue Operations');
     await goTo(user, 'Pool access');
     await screen.findByRole('table', { name: 'Pool access requests' });
     await user.click(within(accessRow()).getByRole('button', { name: 'Reject' }));
     await within(accessRow()).findByText('Rejected');
     await actAs('Alice Carter');
-    await goTo(user, 'Portfolio');
+    await goTo(user, 'Pools');
     expect(await screen.findByText('Request rejected')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Request access to CC / USDC' }));
-    expect(await screen.findByText('Waiting for operator approval.')).toBeInTheDocument();
+    await requestAccess(user, 'CC / USDC');
+    expect(await screen.findByText('Access pending')).toBeInTheDocument();
     expect(screen.queryByText('Request rejected')).not.toBeInTheDocument();
     await goTo(user, 'Swap');
     expect(await screen.findByLabelText('Pool')).toHaveTextContent('USDC / EURC');
@@ -108,7 +116,7 @@ describe('pool access requests', () => {
 
     access.mockResolvedValue([{ poolId: POOL_ID, hasAccess: false, request: null }]);
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    expect(await screen.findByRole('button', { name: 'Request access to BTC / USDC' })).toBeEnabled();
+    expect(await screen.findByText('No pool access yet')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Trade BTC / USDC' })).not.toBeInTheDocument();
   });
 });
@@ -161,13 +169,13 @@ describe('pool access failures', () => {
       },
       tokens: { balances: () => Promise.resolve(BALANCES) },
     });
-    render(<DexProvider client={client} session={keycloakSession(TRADER)}><TraderDashboard onGo={() => {}} /></DexProvider>);
+    render(<DexProvider client={client} session={keycloakSession(TRADER)}><TraderPools onSwap={() => {}} onGoToOnboarding={() => {}} /></DexProvider>);
     const user = userEvent.setup();
     const request = await screen.findByRole('button', { name: 'Request access to BTC / USDC' });
     await waitFor(() => expect(request).toBeEnabled());
     await user.click(request);
     expect(await screen.findByText('Request could not be saved')).toBeInTheDocument();
-    expect(screen.queryByText('Waiting for operator approval.')).not.toBeInTheDocument();
+    expect(screen.queryByText('Access pending')).not.toBeInTheDocument();
     expect(request).toBeEnabled();
   });
 

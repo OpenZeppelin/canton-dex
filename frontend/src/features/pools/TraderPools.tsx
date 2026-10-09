@@ -37,7 +37,7 @@ function AccessBadge({
 }) {
   if (unavailable) return <StatusBadge tone="warning" label="Access unavailable" />;
   if (checking) return <StatusBadge tone="progress" label="Checking access" />;
-  if (status?.hasAccess) return <StatusBadge tone="success" label="Access confirmed" />;
+  if (status?.hasAccess) return null;
   if (status?.request?.status === 'APPROVING') return <StatusBadge tone="progress" label="Confirming access" />;
   if (status?.request?.status === 'PENDING') return <StatusBadge tone="progress" label="Access pending" />;
   if (status?.request?.status === 'REJECTED') return <StatusBadge tone="warning" label="Request rejected" />;
@@ -110,29 +110,17 @@ export function TraderPools({ onSwap, onLiquidity, onGoToOnboarding }: TraderPoo
           ) : (
             <div className="pool-catalogue-grid">
               {shown.map((item) => (
-                <Card className="pool-catalogue-card" key={item.poolId}>
-                  <div className="pool-card-heading">
-                    <TokenPair tokens={pairSymbols(item.name).map((symbol) => ({ symbol }))} />
-                    <PoolPauseStatus pause={item} compact />
-                  </div>
-                  <h2>{item.name}</h2>
-                  <AccessBadge
-                    status={access.data?.find((entry) => entry.poolId === item.poolId)}
-                    unavailable={access.error !== undefined}
-                    checking={access.data === undefined}
-                  />
-                  <Button
-                    variant="secondary"
-                    className="pool-open-button"
-                    onClick={(event) => {
-                      poolTrigger.current = event.currentTarget;
-                      setSelected(item.poolId);
-                    }}
-                    aria-label={`View pool ${item.name}`}
-                  >
-                    View pool <span aria-hidden="true">↗</span>
-                  </Button>
-                </Card>
+                <PoolCatalogueCard
+                  key={item.poolId}
+                  pool={item}
+                  access={access}
+                  onboarding={onboarding}
+                  onGoToOnboarding={onGoToOnboarding}
+                  onView={(trigger) => {
+                    poolTrigger.current = trigger;
+                    setSelected(item.poolId);
+                  }}
+                />
               ))}
             </div>
           );
@@ -181,6 +169,76 @@ export function TraderPools({ onSwap, onLiquidity, onGoToOnboarding }: TraderPoo
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+function onboardingComplete(onboarding: AsyncResult<Onboarding | null>): boolean {
+  return !onboarding.error && onboarding.data?.status === 'COMPLETED' && onboarding.data.party?.confirmed === true;
+}
+
+/** A pool without access stays visible but dimmed; hover or focus brings its request action forward. */
+function PoolCatalogueCard({
+  pool,
+  access,
+  onboarding,
+  onGoToOnboarding,
+  onView,
+}: {
+  pool: PoolSummary;
+  access: AsyncResult<PoolAccessStatus[]>;
+  onboarding: AsyncResult<Onboarding | null>;
+  onGoToOnboarding: () => void;
+  onView: (trigger: HTMLButtonElement) => void;
+}) {
+  const client = useDexClient();
+  const request = useAction(() => client.pools.requestAccess(pool.poolId));
+  const status = access.data?.find((entry) => entry.poolId === pool.poolId);
+  const unavailable = access.error !== undefined;
+  const checking = access.data === undefined;
+  const locked = !unavailable && !checking && status?.hasAccess !== true;
+  const awaiting = status?.request?.status === 'PENDING' || status?.request?.status === 'APPROVING';
+  const ready = onboardingComplete(onboarding);
+  const needsOnboarding = !onboarding.error && onboarding.data !== undefined && !ready;
+  return (
+    <Card className="pool-catalogue-card" data-locked={locked || undefined}>
+      <div className="pool-card-heading">
+        <TokenPair tokens={pairSymbols(pool.name).map((symbol) => ({ symbol }))} />
+        <PoolPauseStatus pause={pool} compact />
+      </div>
+      <h2>{pool.name}</h2>
+      <AccessBadge status={status} unavailable={unavailable} checking={checking} />
+      {!locked ? (
+        <Button
+          variant="secondary"
+          className="pool-open-button"
+          onClick={(event) => onView(event.currentTarget)}
+          aria-label={`View pool ${pool.name}`}
+        >
+          View pool <span aria-hidden="true">↗</span>
+        </Button>
+      ) : needsOnboarding ? (
+        <Button variant="secondary" className="pool-open-button" onClick={onGoToOnboarding}>
+          Complete onboarding <span aria-hidden="true">→</span>
+        </Button>
+      ) : (
+        <LoadingButton
+          className="pool-open-button"
+          loading={request.pending}
+          disabled={request.pending || awaiting || !ready}
+          aria-label={`Request access to ${pool.name}`}
+          onClick={async () => {
+            if (await request.perform()) access.reload();
+          }}
+        >
+          {awaiting ? 'Access requested' : 'Request access'} <span aria-hidden="true">→</span>
+        </LoadingButton>
+      )}
+      {locked && request.error ? (
+        <p className="pool-card-error text-destructive text-xs" role="alert">
+          {request.error.message}
+        </p>
+      ) : null}
+    </Card>
   );
 }
 
@@ -242,8 +300,7 @@ function PoolActions({
   const status = access.data?.find((entry) => entry.poolId === pool.poolId);
   const checking = access.data === undefined;
   const accessUnavailable = access.error !== undefined;
-  const canRequest =
-    !onboarding.error && onboarding.data?.status === 'COMPLETED' && onboarding.data.party?.confirmed === true;
+  const canRequest = onboardingComplete(onboarding);
   const onboardingChecking = onboarding.data === undefined && !onboarding.error;
   const granted = status?.hasAccess === true;
   const awaiting = status?.request?.status === 'PENDING' || status?.request?.status === 'APPROVING';

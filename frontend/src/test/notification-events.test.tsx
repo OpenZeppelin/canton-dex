@@ -3,16 +3,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TaggedRequest } from '@canton-dex/client';
 import {
   activityNotificationsBetween, faucetNotificationsBetween, loadActivityUpdates, NotificationEvents,
-  poolNotificationsBetween, settlementNotificationsBetween, successionNotificationsBetween,
+  poolAccessNotificationsBetween, poolNotificationsBetween, settlementNotificationsBetween, successionNotificationsBetween,
 } from '../app/NotificationEvents';
 import { useNotifications, type NotificationDestination } from '../app/notifications';
 import { DexProvider } from '../app/runtime';
 import type { AsyncResult } from '../app/useAsync';
 import type { DemoApi } from '../lib/api/demo';
 import type { DexClient } from '../lib/api/port';
-import { DomainError, type FaucetResult, type GovernancePool, type GovernanceStatus, type Onboarding, type PoolProposalRecord, type Profile } from '../lib/api/types';
+import { DomainError, type FaucetResult, type GovernancePool, type GovernanceStatus, type Onboarding, type PoolAccessStatus, type PoolProposalRecord, type Profile } from '../lib/api/types';
 import { testClient } from './clients';
-import { deposit, onboarded, OPERATOR, POOL, settlement, swap, TRADER, withdrawal } from './venue-fixtures';
+import { deposit, onboarded, OPERATOR, POOL, POOL_ID, POOL_SUMMARY, settlement, swap, TRADER, withdrawal } from './venue-fixtures';
 
 const AVAILABLE: FaucetResult = { status: 'AVAILABLE', updateId: null, errorCode: null, error: null };
 const GOVERNANCE: GovernanceStatus = { activeOperator: 'operator::1220op', operating: false, candidates: [], traders: [], pools: [] };
@@ -690,6 +690,31 @@ describe('notification outcome meaning', () => {
     expect(faucetNotificationsBetween(unknown, rejected)[0]).toMatchObject({ title: 'Faucet claim needs attention', tone: 'error' });
     expect(faucetNotificationsBetween(rejected, rejected)).toEqual([]);
     expect(faucetNotificationsBetween(unknown, { ...AVAILABLE, status: 'COMPLETED' })[0]).toMatchObject({ title: 'Faucet claim confirmed', tone: 'success' });
+  });
+
+  it('announces pool access requests, grants, rejections and failed approvals', () => {
+    type RequestStatus = NonNullable<PoolAccessStatus['request']>['status'];
+    const view = (hasAccess: boolean, status?: RequestStatus, error?: string) => ({
+      pools: [POOL_SUMMARY],
+      access: [{
+        poolId: POOL_ID, hasAccess, request: status ? {
+          id: 'access-1', poolId: POOL_ID, trader: TRADER.partyId!, displayName: TRADER.displayName, status,
+          createdAt: '2026-10-07T12:00:00Z', updatedAt: '2026-10-07T12:00:00Z', ...(error ? { error } : {}),
+        } : null,
+      }],
+    });
+    expect(poolAccessNotificationsBetween(view(false), view(false, 'PENDING'))).toEqual([
+      expect.objectContaining({ title: 'Pool access requested', destination: 'trader-pools' }),
+    ]);
+    expect(poolAccessNotificationsBetween(view(false, 'PENDING'), view(false, 'APPROVING'))).toEqual([]);
+    expect(poolAccessNotificationsBetween(view(false, 'PENDING'), view(false, 'REJECTED'))[0])
+      .toMatchObject({ title: 'Pool access rejected', detail: POOL_SUMMARY.name, tone: 'warning' });
+    expect(poolAccessNotificationsBetween(view(false, 'APPROVING'), view(false, 'FAILED', 'Ledger unavailable'))[0])
+      .toMatchObject({ title: 'Pool access approval failed', detail: 'Ledger unavailable', tone: 'error' });
+    expect(poolAccessNotificationsBetween(view(false, 'APPROVING'), view(true, 'APPROVED'))).toEqual([
+      expect.objectContaining({ title: 'Pool access granted', detail: POOL_SUMMARY.name, tone: 'success' }),
+    ]);
+    expect(poolAccessNotificationsBetween(view(true, 'APPROVED'), view(true, 'APPROVED'))).toEqual([]);
   });
 
   it('reports incomplete pool decisions as attention and later recovery as completion', () => {

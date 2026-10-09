@@ -1,6 +1,6 @@
 import { Button } from '@openzeppelin/ui-components';
 import { lazy, Suspense, useRef, type ReactElement } from 'react';
-import { useDemoApi, useDemoControls, useSession, type Session } from './app/runtime';
+import { useDemoApi, useDemoControls, useSession, useWallet, type Session } from './app/runtime';
 import { Sidebar } from './app/Sidebar';
 import { Mark } from './app/Mark';
 import { useDocsRoute } from './app/useDocsRoute';
@@ -30,6 +30,7 @@ import { Faucet } from './features/tokens/Faucet';
 import { FAUCET_SECTION } from './features/tokens/navigation';
 import { SwapDesk } from './features/swap/SwapDesk';
 import { SwapRequestFlow } from './features/swap/SwapRequestFlow';
+import { KeyIndexControl } from './features/wallet/KeyIndexControl';
 import type { GovernanceStatus, Role } from './lib/api/types';
 import { roleLabels } from './lib/labels';
 import { Card } from './ui/Card';
@@ -250,6 +251,7 @@ function AccountMenu({
 }) {
   // A real session shows who is signed in. Only the demo can act as someone else.
   const choosable = session.switchTo && session.identities && session.identities.length > 0;
+  const wallet = useWallet();
 
   return (
     <>
@@ -276,6 +278,8 @@ function AccountMenu({
           <span className="text-muted-foreground text-xs">{roleLabels[session.current.role]}</span>
         </div>
       ) : null}
+
+      {wallet && session.current?.role === 'TRADER' ? <KeyIndexControl /> : null}
 
       <div className="flex flex-wrap items-center gap-1.5">
         {session.logout && signedIn ? (
@@ -394,7 +398,13 @@ function ViewContent({
 }): ReactElement {
   const demo = useDemoApi();
   const goTrader = (target: NextStepTarget, poolId?: string) =>
-    navigate(target === 'swap' ? { name: 'trader-swap', poolId } : { name: 'trader-onboarding' });
+    navigate(
+      target === 'swap'
+        ? { name: 'trader-swap', poolId }
+        : target === 'pools'
+          ? { name: 'trader-pools' }
+          : { name: 'trader-onboarding' },
+    );
 
   switch (view.name) {
     case 'new-pool-proposals':

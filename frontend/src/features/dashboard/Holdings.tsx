@@ -37,7 +37,7 @@ export function Holdings() {
 
   return (
     <Card>
-      <CardHeader title="Your tokens" />
+      <CardHeader title="Holdings" />
       <AsyncSection result={balances} label="Loading your balances" rows={3}>
         {(tokens) =>
           tokens.balances.length === 0 ? (

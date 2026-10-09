@@ -24,29 +24,29 @@ function onboardingAt(status: OnboardingStatus): Onboarding {
 
 describe('the trader’s next step', () => {
   it('sends someone who has not applied to onboarding', () => {
-    const step = nextStep(null, 0);
+    const step = nextStep(null)!;
     expect(step.headline).toBe('Start your onboarding');
     expect(step.action).toEqual({ label: 'Start onboarding', target: 'onboarding' });
   });
 
   it('asks for nothing until the venue has approved', () => {
     for (const status of ['AWAITING_REVIEW_AND_PARTY', 'AWAITING_REVIEW'] as const) {
-      const step = nextStep(onboardingAt(status), 0);
+      const step = nextStep(onboardingAt(status))!;
       expect(step.headline).toBe('Waiting for the venue operator');
       expect(step.primary).toBe(false);
     }
   });
 
   it('asks the trader to register their party once approval lands', () => {
-    const step = nextStep(onboardingAt('AWAITING_PARTY'), 0);
+    const step = nextStep(onboardingAt('AWAITING_PARTY'))!;
     expect(step.headline).toBe('Register your party');
     expect(step.primary).toBe(true);
     expect(step.action).toEqual({ label: 'Register party', target: 'onboarding' });
   });
 
   it('reports party registration that is working, and one still being confirmed', () => {
-    expect(nextStep(onboardingAt('PARTY_SUBMITTING'), 0).headline).toBe('Registering your party');
-    expect(nextStep(onboardingAt('PARTY_UNRESOLVED'), 0).headline).toBe(
+    expect(nextStep(onboardingAt('PARTY_SUBMITTING'))!.headline).toBe('Registering your party');
+    expect(nextStep(onboardingAt('PARTY_UNRESOLVED'))!.headline).toBe(
       'Confirming your party registration',
     );
   });
@@ -54,7 +54,7 @@ describe('the trader’s next step', () => {
   it.each(['PARTY_UNRESOLVED', 'LEDGER_UNRESOLVED'] as const)(
     'never asks the reader to act on %s, and never promises a resubmission',
     (status) => {
-      const step = nextStep(onboardingAt(status), 0);
+      const step = nextStep(onboardingAt(status))!;
       expect(step.primary).toBe(false);
       // It promises no outcome, in either direction.
       expect(step.headline).not.toMatch(/will (be resubmitted|retry|complete)|trying again|failed/i);
@@ -63,43 +63,24 @@ describe('the trader’s next step', () => {
 
   it('offers no primary action while the ledger is still working', () => {
     for (const status of ['LEDGER_SUBMITTING', 'LEDGER_UNRESOLVED'] as const) {
-      const step = nextStep(onboardingAt(status), 0);
+      const step = nextStep(onboardingAt(status))!;
       expect(step.primary).toBe(false);
       expect(step.action?.target).toBe('onboarding');
     }
   });
 
-  it('offers a swap only once onboarding completes, and counts the open pools', () => {
-    expect(nextStep(onboardingAt('COMPLETED'), 1)).toMatchObject({
-      headline: 'You can trade',
-      detail: '1 pool open',
-      primary: true,
-      action: { label: 'Request swap', target: 'swap' },
-    });
-    expect(nextStep(onboardingAt('COMPLETED'), 3).detail).toBe('3 pools open');
-  });
-
-  it('states no pool count while the pool list is unknown', () => {
-    const step = nextStep(onboardingAt('COMPLETED'), undefined);
-    expect(step.headline).toBe('Onboarding complete');
-    expect(step.action).toBeNull();
-    expect(step.detail).toBeNull();
-  });
-
-  it('directs a completed trader without access to the pool catalogue', () => {
-    expect(nextStep(onboardingAt('COMPLETED'), 0)).toMatchObject({
-      headline: 'Onboarding complete', detail: 'Request access to a pool below.', action: null,
-    });
+  it('leaves a completed onboarding to the notification center', () => {
+    expect(nextStep(onboardingAt('COMPLETED'))).toBeNull();
   });
 
   it('offers no way to trade after a rejection', () => {
-    const step = nextStep(onboardingAt('REJECTED'), 0);
+    const step = nextStep(onboardingAt('REJECTED'))!;
     expect(step.primary).toBe(false);
     expect(step.action?.target).toBe('onboarding');
   });
 
   it('shows an existing-party conflict without offering registration or trading', () => {
-    expect(nextStep(onboardingAt('PARTY_CONFLICT'), 0)).toMatchObject({
+    expect(nextStep(onboardingAt('PARTY_CONFLICT'))!).toMatchObject({
       headline: 'Party registration stopped',
       detail: 'This party already exists',
       primary: false,
@@ -119,7 +100,7 @@ describe('the trader’s next step', () => {
       'COMPLETED',
     ];
     for (const status of [...statuses.map(onboardingAt), null]) {
-      const { headline, detail } = nextStep(status, 1);
+      const { headline, detail } = nextStep(status) ?? { headline: '', detail: null };
       expect(`${headline} ${detail ?? ''}`).not.toMatch(/balance|portfolio|yield|settled|profit/i);
     }
   });

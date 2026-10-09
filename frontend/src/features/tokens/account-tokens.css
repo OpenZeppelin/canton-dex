@@ -58,10 +58,6 @@
   letter-spacing: -0.025em;
 }
 
-.account-key-content {
-  padding: 8px 24px 20px;
-}
-
 .account-faucet-page {
   display: flex;
   flex-direction: column;

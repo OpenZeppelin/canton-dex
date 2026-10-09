@@ -1,11 +1,13 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { DexProvider, KeycloakRuntime, type Session } from '../app/runtime';
 import type { AuthAdapter, AuthState } from '../auth/types';
 import { LiquidityDesk } from '../features/liquidity/LiquidityDesk';
 import { LiquidityHistory } from '../features/liquidity/LiquidityHistory';
+import { KeyIndexControl } from '../features/wallet/KeyIndexControl';
 import { accessStep } from '../lib/api/ledger-steps';
 import type { DexClient } from '../lib/api/port';
 import {
@@ -82,10 +84,11 @@ function signingWallet(overrides: Partial<CantonWallet> = {}): CantonWallet {
   });
 }
 
-function desk(parts: Parts = {}, wallet: CantonWallet = signingWallet()) {
+function desk(parts: Parts = {}, wallet: CantonWallet = signingWallet(), beside?: ReactNode) {
   const session: Session = { mode: 'keycloak', current: TRADER, loading: false };
   render(
     <DexProvider client={liquidityClient(parts)} session={session} wallet={wallet}>
+      {beside}
       <LiquidityDesk onGoToOnboarding={() => {}} />
     </DexProvider>,
   );
@@ -213,8 +216,7 @@ describe('where liquidity lives', () => {
     await act(async () => publish!(signedIn('bob')));
     await screen.findByText('Your portfolio');
     expect(screen.queryByRole('dialog', { name: /^Manage position/ })).not.toBeInTheDocument();
-    await section('Portfolio');
-    await user.click(await screen.findByRole('button', { name: 'Key details' }));
+    await user.click(await screen.findByRole('button', { name: 'Account and settings' }));
     expect(await screen.findByLabelText('Canton key index')).toHaveValue(0);
   });
 });
@@ -452,9 +454,9 @@ describe('a first deposit', () => {
         },
       },
       signingWallet({ signTransaction }),
+      <KeyIndexControl />,
     );
 
-    await user.click(await screen.findByRole('button', { name: 'Key details' }));
     const index = screen.getByLabelText('Canton key index');
     await user.clear(index);
     await user.type(index, '3');

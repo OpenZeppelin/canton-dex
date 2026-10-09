@@ -1,32 +1,23 @@
 import type { Onboarding } from '../../lib/api/types';
 
 /** Where the action on the dashboard sends the trader. */
-export type NextStepTarget = 'onboarding' | 'swap';
+export type NextStepTarget = 'onboarding' | 'swap' | 'pools';
 
 export interface NextStep {
   headline: string;
-  /** A count worth knowing before acting. Null where there is none. */
+  /** A fact worth knowing before acting. Null where there is none. */
   detail: string | null;
   /** True only when the step is the trader's main business, not a wait. */
   primary: boolean;
   action: { label: string; target: NextStepTarget } | null;
 }
 
-/** Says nothing about a count it does not have. */
-function poolCount(eligiblePools: number | undefined): string | null {
-  if (eligiblePools === undefined) return null;
-  return eligiblePools === 1 ? '1 pool open' : `${eligiblePools} pools open`;
-}
-
 /**
  * The one thing the trader can do next, read from the onboarding the venue
- * reports. Nothing here is derived from a balance or a settlement.
+ * reports. Nothing here is derived from a balance or a settlement. A completed
+ * onboarding has no next step here: the notification center announces it.
  */
-export function nextStep(
-  onboarding: Onboarding | null,
-  /** Undefined while the pool list is unknown, so no count is stated. */
-  eligiblePools: number | undefined,
-): NextStep {
+export function nextStep(onboarding: Onboarding | null): NextStep | null {
   if (!onboarding) {
     return {
       headline: 'Start your onboarding',
@@ -106,19 +97,6 @@ export function nextStep(
       };
 
     case 'COMPLETED':
-      if (eligiblePools === undefined || eligiblePools === 0) {
-        return {
-          headline: 'Onboarding complete',
-          detail: eligiblePools === 0 ? 'Request access to a pool below.' : null,
-          primary: false,
-          action: null,
-        };
-      }
-      return {
-        headline: 'You can trade',
-        detail: poolCount(eligiblePools),
-        primary: true,
-        action: { label: 'Request swap', target: 'swap' },
-      };
+      return null;
   }
 }

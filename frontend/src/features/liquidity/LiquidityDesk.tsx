@@ -24,7 +24,6 @@ import { eligiblePools } from '../swap/terms';
 import { SwapHistory } from '../swap/SwapActivity';
 import { Balances } from '../tokens/Balances';
 import { useWalletSigner } from '../wallet/signing';
-import { SigningKey } from '../wallet/SigningKey';
 import { DepositTicket } from './DepositTicket';
 import { LiquidityHistory } from './LiquidityHistory';
 import { Positions } from './Positions';
@@ -364,7 +363,6 @@ export function LiquidityDesk({
           </Tabs>
         </DialogContent>
       </Dialog>
-      {wallet ? <SigningKey party={party} /> : null}
     </div>
   );
 }

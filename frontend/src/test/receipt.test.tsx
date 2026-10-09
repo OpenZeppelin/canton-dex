@@ -174,9 +174,7 @@ describe('the attestation receipt', () => {
     // The page and the global feed read independently. Both see the same
     // baseline before the venue confirms, and each refreshes on its interval.
     answer = onboardingWith([CONFIRMED_ATTESTATION], 'COMPLETED');
-    expect(
-      await screen.findByText('Onboarding complete', {}, { timeout: 15_000 }),
-    ).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText('Finishing on the ledger')).not.toBeInTheDocument(), { timeout: 15_000 });
     await user.click(await screen.findByRole('button', { name: 'Notifications, 2 unread' }, { timeout: 15_000 }));
     const center = screen.getByRole('dialog', { name: 'Notifications' });
     expect(within(center).getAllByText('KYC attestation confirmed')).toHaveLength(1);
@@ -203,8 +201,8 @@ describe('what the dashboard treats as tradable', () => {
     );
 
     const pools = (await screen.findByRole('heading', { name: 'Pool access' })).closest<HTMLElement>('[data-slot="card"]')!;
-    expect(within(pools).getByText('USDC / EURC')).toBeInTheDocument();
-    expect(within(pools).getByRole('button', { name: 'Request access to USDC / EURC' })).toBeDisabled();
+    expect(await within(pools).findByText('No pool access yet')).toBeInTheDocument();
+    expect(within(pools).queryByRole('button', { name: 'Trade USDC / EURC' })).not.toBeInTheDocument();
   });
 
   it('opens a pool the moment its access contract confirms, and follows the venue pausing it', async () => {

@@ -21,7 +21,6 @@ import { accessiblePoolIds, grantedPoolIds, usePoolAccess } from '../pools/usePo
 import { usePoolCatalogue } from '../pools/PoolStatus';
 import { Balances } from '../tokens/Balances';
 import { useWalletSigner } from '../wallet/signing';
-import { SigningKey } from '../wallet/SigningKey';
 import { hasOutstanding, SwapActivity } from './SwapActivity';
 import { SwapTicket } from './SwapTicket';
 import { eligiblePools, lifecycle } from './terms';
@@ -224,12 +223,6 @@ export function SwapDesk({
           }}
         />
       </div>
-
-      {wallet ? (
-        <Disclosure summary="Signing key">
-          <SigningKey party={party} />
-        </Disclosure>
-      ) : null}
     </div>
   );
 }
