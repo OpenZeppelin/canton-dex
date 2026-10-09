@@ -8,6 +8,9 @@ RUN npm run build
 WORKDIR /workspace/integration
 COPY integration/package.json integration/package-lock.json ./
 RUN npm ci --no-audit --no-fund
-COPY integration/ ./
+COPY integration/tsconfig.json integration/vitest.config.ts ./
+COPY integration/scenarios/ ./scenarios/
+COPY integration/tools/ ./tools/
+COPY integration/runtime/*.ts integration/runtime/redact.mjs ./runtime/
 RUN npm run typecheck
 CMD ["npm", "test"]

@@ -10,6 +10,19 @@ services:
   app-db:
     profiles: [development]
   postgres:
+    # Disposable databases; the suite restarts application processes, not PostgreSQL.
+    command:
+      [
+        postgres,
+        -c,
+        max_connections=1000,
+        -c,
+        fsync=off,
+        -c,
+        synchronous_commit=on,
+        -c,
+        full_page_writes=off,
+      ]
     environment:
       DEX_INTEGRATION_PROJECT: ${DEX_INTEGRATION_PROJECT:?}
     volumes:
@@ -17,21 +30,77 @@ services:
   frontend:
     ports: !reset []
   keycloak:
+    image: ${DEX_INTEGRATION_KEYCLOAK_IMAGE:?}
+    build:
+      context: ../integration/runtime
+      dockerfile: Dockerfile.keycloak
+    command:
+      [
+        start,
+        --optimized,
+        --import-realm,
+        --http-enabled=true,
+        --http-port=8082,
+        --hostname-strict=false,
+        --cache=local,
+      ]
     ports: !reset []
     mem_limit: 1g
-  # Experimental JVM caps for the shared stack; they do not guarantee a fit in 8 GB CI.
+    environment:
+      JAVA_OPTS_APPEND: "-XX:TieredStopAtLevel=1"
+    volumes: !override
+      - ../.deps/cn-localnet/quickstart/docker/modules/keycloak/conf/data/AppProvider-realm.json:/opt/keycloak/data/import/AppProvider-realm.json:ro
+      - ../.deps/cn-localnet/quickstart/docker/modules/keycloak/conf/data/AppProvider-users-0.json:/opt/keycloak/data/import/AppProvider-users-0.json:ro
+      - ./keycloak/Dex-realm.json:/opt/keycloak/data/import/Dex-realm.json:ro
   canton:
-    environment:
-      JAVA_TOOL_OPTIONS: "-Xmx1g"
+    profiles: [development]
   splice:
-    environment:
-      JAVA_TOOL_OPTIONS: "-Xmx1g"
+    profiles: [development]
   application-participant:
-    environment:
+    # Official sandbox runs participant, sequencer and mediator in one JVM.
+    entrypoint: [/usr/bin/tini, --, /app/bin/canton]
+    command:
+      [
+        sandbox,
+        --config,
+        /app/integration.conf,
+        --no-tty,
+        --log-file-appender=flat,
+        --log-file-name=/tmp/canton.log,
+        --log-truncate,
+        --log-level-stdout=INFO,
+        --log-level-canton=INFO,
+      ]
+    environment: !override
+      CANTON_PROTOCOL_VERSION: "35"
       JAVA_TOOL_OPTIONS: "-Xmx1g"
+      MALLOC_ARENA_MAX: "2"
+    volumes: !override
+      - ../integration/runtime/canton.conf:/app/integration.conf:ro
+    depends_on: !override
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test:
+        [
+          CMD-SHELL,
+          "grep -q 'Bootstrap script successfully executed.' /tmp/canton.log && grpc-health-probe -addr=localhost:5061",
+        ]
+      interval: 1s
+  contract-runtime-builder:
+    image: ${DEX_INTEGRATION_COMPILER_IMAGE:?}
   backend-dependencies:
     image: ${DEX_INTEGRATION_BACKEND_IMAGE:?}
     user: root
+    command:
+      [
+        dependencies,
+        --project,
+        /app,
+        --label,
+        backend-dependencies,
+        --probe,
+        node_modules/typescript/bin/tsc,
+      ]
     environment:
       NPM_CONFIG_CACHE: /home/node/.npm
     volumes:
@@ -42,6 +111,7 @@ services:
   backend-prepare:
     image: ${DEX_INTEGRATION_BACKEND_IMAGE:?}
     user: root
+    command: [backend, --project, /app]
     environment:
       NPM_CONFIG_CACHE: /home/node/.npm
     volumes:
@@ -51,6 +121,7 @@ services:
       - backend-generated:/app/src/canton/generated
   contract-bootstrap:
     image: ${DEX_INTEGRATION_BACKEND_IMAGE:?}
+    entrypoint: []
     user: root
     env_file:
       - path: ${DEX_INTEGRATION_STATE:?}/${DEX_INTEGRATION_CASE:?}/bootstrap.env
@@ -61,6 +132,7 @@ services:
       <<: *integration-database
       NPM_CONFIG_CACHE: /home/node/.npm
       DEX_BOOTSTRAP_FIXTURE_NAMESPACE: ${DEX_BOOTSTRAP_FIXTURE_NAMESPACE-}
+      DEX_BOOTSTRAP_POOLS_ENABLED: "false"
     volumes:
       - ${DEX_INTEGRATION_BACKEND_SOURCE:?}:/app
       - backend-node-modules:/app/node_modules:ro
@@ -73,6 +145,7 @@ services:
       backend-prepare: { condition: service_completed_successfully }
   backend:
     image: ${DEX_INTEGRATION_BACKEND_IMAGE:?}
+    entrypoint: []
     build:
       context: ${DEX_INTEGRATION_BACKEND_SOURCE:?}
       target: development
@@ -98,6 +171,7 @@ services:
     build:
       context: ..
       dockerfile: integration/runtime/Dockerfile
+      no_cache: true
     profiles: [test]
     init: true
     env_file:
@@ -109,6 +183,8 @@ services:
         required: false
     environment:
       <<: *integration-database
+      CI: "true"
+      FORCE_COLOR: "1"
       DEX_TEST_BASE_URL: ${DEX_TEST_BASE_URL:-http://backend:8080}
       DEX_BOOTSTRAP_FIXTURE_NAMESPACE: ${DEX_BOOTSTRAP_FIXTURE_NAMESPACE-}
       DEX_KEYCLOAK_URL: http://keycloak:8082
@@ -116,7 +192,6 @@ services:
       INTEGRATION_STATE_DIR: /state/${DEX_INTEGRATION_CASE:?}
     volumes:
       - ${DEX_INTEGRATION_STATE:?}:/state
-      - ${DEX_INTEGRATION_ARTIFACTS:?}:/artifacts
 volumes:
   # Preparation publishes once; bootstrap and backend reuse these outputs read-only.
   backend-node-modules:

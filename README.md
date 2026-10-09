@@ -260,7 +260,7 @@ The Docker stack runs the code in this checkout. Restart the affected services a
 | `make build-contracts`                                               | Builds contracts and refreshes backend package IDs; requires local tools.                 |
 | `make build-backend`                                                 | Builds the backend and refreshes contract package IDs; requires local tools.              |
 | `make build-frontend`                                                | Builds the HTTP client and frontend; requires Node.js 24.                                 |
-| `make test-integration`                                              | Runs the full client-to-ledger suite with shared infrastructure and a five-minute budget. |
+| `make test-integration`                                              | Runs the full client-to-ledger suite with shared infrastructure.                           |
 | `make test-integration SCENARIO=swap`                                | Runs the complete swap feature.                                                           |
 | `make test-integration SCENARIO=swap-lifecycle`                      | Runs only `integration/scenarios/swap/lifecycle.test.ts`.                                 |
 | `make test-contracts`                                                | Runs Daml tests and refreshes package IDs; requires local tools.                          |

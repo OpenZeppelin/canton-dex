@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createDexClient, type DexClient } from "@canton-dex/client";
 import {
@@ -48,8 +48,8 @@ export async function createContext(): Promise<Context> {
   const keycloak = new Keycloak();
   const baseUrl = process.env.DEX_TEST_BASE_URL ?? "http://backend:8080";
   const ledgerUrl = required("DEX_LEDGER_API_URL");
-  const namespace = process.env.DEX_BOOTSTRAP_FIXTURE_NAMESPACE;
-  const suffix = namespace ? `-${namespace}` : "";
+  const namespace = required("DEX_BOOTSTRAP_FIXTURE_NAMESPACE");
+  const suffix = `-${namespace}`;
   const user = (name: string, password: string): User => {
     const token = keycloak.userToken(name, password);
     return {
@@ -84,8 +84,24 @@ export async function createContext(): Promise<Context> {
       ledger_user_id: string;
       ledger_client_id: string;
     }>(
-      "SELECT name,party_id,ledger_user_id,ledger_client_id FROM fixture_parties WHERE name IN ('operator','dvv')",
+      "SELECT name,party_id,ledger_user_id,ledger_client_id FROM fixture_parties",
     );
+    if (
+      !fixtures.some((fixture) => fixture.name === "dvv") ||
+      !fixtures.some((fixture) => fixture.name === "operator") ||
+      fixtures.length < 3 ||
+      new Set(fixtures.map((fixture) => fixture.party_id)).size !==
+        fixtures.length
+    )
+      throw new Error(
+        "Bootstrap must provision distinct integration authorities",
+      );
+    for (const fixture of fixtures) {
+      if (!fixture.party_id.startsWith(`dex-${fixture.name}-${namespace}::`))
+        throw new Error(
+          `Bootstrap did not isolate ${fixture.name} for ${namespace}`,
+        );
+    }
     const fixture = (name: string): (typeof fixtures)[number] => {
       const row = fixtures.find((item) => item.name === name);
       if (!row) throw new Error(`Bootstrap did not provision ${name}`);
@@ -100,9 +116,7 @@ export async function createContext(): Promise<Context> {
       userId: adminIdentity.userId,
       observationParty: governance.party_id,
     });
-    const successor = JSON.parse(
-      await readFile(join(stateDirectory(), "actors.json"), "utf8"),
-    ) as ProvisionedActor;
+    let successor: Actor | undefined;
     const operator = actor({
       name: `operator${suffix}`,
       password: process.env.DEX_BOOTSTRAP_OPERATOR_PASSWORD ?? "operator",
@@ -126,7 +140,16 @@ export async function createContext(): Promise<Context> {
     return {
       operator,
       dvv,
-      successor: actor(successor),
+      get successor() {
+        const path = join(stateDirectory(), "actors.json");
+        if (!existsSync(path))
+          throw new Error(
+            "Only the operator-succession scenario provisions a successor",
+          );
+        return (successor ??= actor(
+          JSON.parse(readFileSync(path, "utf8")) as ProvisionedActor,
+        ));
+      },
       database,
       ledger,
       async user(label: string) {

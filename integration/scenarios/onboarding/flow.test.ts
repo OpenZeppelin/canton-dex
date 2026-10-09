@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   confirmRegistration,
   confirmWithInvalidSignature,
@@ -14,62 +14,66 @@ import {
   expectRejectedApplicant,
   captureRegistration,
 } from "../../tools/assertions/onboarding.js";
-import { withContext } from "../../tools/support/context.js";
+import { createContext, type Context } from "../../tools/support/context.js";
+import { createPool } from "../../tools/actions/pools.js";
 
 describe("Onboarding", () => {
-  it("registers the trader's external party and grants access to the approved pool", () =>
-    withContext(async (ctx) => {
-      const applicant = await preparedApplicant(ctx);
+  let ctx: Context;
+  let poolId: string;
+  beforeAll(async () => {
+    ctx = await createContext();
+    ({ poolId } = await createPool(ctx));
+  });
+  afterAll(async () => ctx?.close());
 
-      const completed = await confirmRegistration(applicant);
+  it("registers the trader's external party and grants access to the approved pool", async () => {
+    const applicant = await preparedApplicant(ctx, poolId);
 
-      await expectRegisteredApplicant(ctx, applicant, completed);
-    }));
+    const completed = await confirmRegistration(applicant);
 
-  it("rejects an application without creating a party or pool access", () =>
-    withContext(async (ctx) => {
-      const applicant = await pendingApplicant(ctx);
+    await expectRegisteredApplicant(ctx, applicant, completed);
+  });
 
-      const rejected = await rejectApplication(ctx, applicant);
+  it("rejects an application without creating a party or pool access", async () => {
+    const applicant = await pendingApplicant(ctx);
 
-      await expectRejectedApplicant(ctx, applicant, rejected);
-    }));
+    const rejected = await rejectApplication(ctx, applicant);
 
-  it("hides an application from another trader", () =>
-    withContext(async (ctx) => {
-      const applicant = await pendingApplicant(ctx);
-      const other = await ctx.user("other-trader");
+    await expectRejectedApplicant(ctx, applicant, rejected);
+  });
 
-      await expect(
-        other.client.onboarding.get(applicant.onboarding.id),
-      ).rejects.toThrow("HTTP 404: Resource not found");
+  it("hides an application from another trader", async () => {
+    const applicant = await pendingApplicant(ctx);
+    const other = await ctx.user("other-trader");
 
-      expect(await applicant.client.onboarding.mine()).toEqual(
-        applicant.onboarding,
-      );
-    }));
+    await expect(
+      other.client.onboarding.get(applicant.onboarding.id),
+    ).rejects.toThrow("HTTP 404: Resource not found");
 
-  it("rejects an invalid signature and accepts a valid retry", () =>
-    withContext(async (ctx) => {
-      const applicant = await preparedApplicant(ctx);
+    expect(await applicant.client.onboarding.mine()).toEqual(
+      applicant.onboarding,
+    );
+  });
 
-      await expect(confirmWithInvalidSignature(applicant)).rejects.toThrow(
-        "HTTP 400: Invalid preparation signature",
-      );
-      await expectInvalidRegistrationUnprovisioned(ctx, applicant);
+  it("rejects an invalid signature and accepts a valid retry", async () => {
+    const applicant = await preparedApplicant(ctx, poolId);
 
-      const completed = await confirmRegistration(applicant);
-      await expectRegisteredApplicant(ctx, applicant, completed);
-    }));
+    await expect(confirmWithInvalidSignature(applicant)).rejects.toThrow(
+      "HTTP 400: Invalid preparation signature",
+    );
+    await expectInvalidRegistrationUnprovisioned(ctx, applicant);
 
-  it("keeps the same party and grants when confirmation is repeated", () =>
-    withContext(async (ctx) => {
-      const applicant = await registeredApplicant(ctx);
-      const before = await captureRegistration(ctx, applicant);
+    const completed = await confirmRegistration(applicant);
+    await expectRegisteredApplicant(ctx, applicant, completed);
+  });
 
-      const repeated = await confirmRegistration(applicant);
+  it("keeps the same party and grants when confirmation is repeated", async () => {
+    const applicant = await registeredApplicant(ctx, poolId);
+    const before = await captureRegistration(ctx, applicant);
 
-      expect(repeated).toEqual(applicant.onboarding);
-      await expectRegistrationUnchanged(ctx, applicant, before);
-    }));
+    const repeated = await confirmRegistration(applicant);
+
+    expect(repeated).toEqual(applicant.onboarding);
+    await expectRegistrationUnchanged(ctx, applicant, before);
+  });
 });

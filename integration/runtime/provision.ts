@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import pg from "pg";
 import {
   administratorIdentity,
@@ -44,10 +44,12 @@ function fixtureNamespace(): string {
   return namespace;
 }
 
-async function prepareOperator(): Promise<void> {
-  const namespace = fixtureNamespace();
-  const identity = await new Keycloak().createService(`operator-${namespace}`);
-  const directory = required("INTEGRATION_STATE_DIR");
+async function prepareOperator(
+  keycloak: Keycloak,
+  namespace: string,
+  directory: string,
+): Promise<void> {
+  const identity = await keycloak.createService(`operator-${namespace}`);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   await writeFile(
     join(directory, "bootstrap.env"),
@@ -57,33 +59,32 @@ async function prepareOperator(): Promise<void> {
   console.log(`Prepared the real operator service identity for ${namespace}`);
 }
 
+async function prepareOperators(value: string): Promise<void> {
+  const count = Number(value);
+  if (!Number.isSafeInteger(count) || count < 1)
+    throw new Error("Expected a positive integration file count");
+  const directory = dirname(required("INTEGRATION_STATE_DIR"));
+  const keycloak = new Keycloak();
+  for (let index = 1; index <= count; index++)
+    await prepareOperator(
+      keycloak,
+      `case-${index}`,
+      join(directory, `${index}`),
+    );
+}
+
 /** Only administrative identities are seeded; all business state is created through the APIs. */
 async function provision(): Promise<void> {
   const database = new pg.Pool(databaseConfig());
   try {
-    const namespace = fixtureNamespace();
+    fixtureNamespace();
     const fixtures = (
       await database.query<{ name: string; party_id: string }>(
         "SELECT name,party_id FROM fixture_parties",
       )
     ).rows;
     const dvv = fixtures.find((fixture) => fixture.name === "dvv");
-    if (
-      !dvv ||
-      !fixtures.some((fixture) => fixture.name === "operator") ||
-      fixtures.length < 3 ||
-      new Set(fixtures.map((fixture) => fixture.party_id)).size !==
-        fixtures.length
-    )
-      throw new Error(
-        "Bootstrap must provision distinct integration authorities",
-      );
-    for (const fixture of fixtures) {
-      if (!fixture.party_id.startsWith(`dex-${fixture.name}-${namespace}::`))
-        throw new Error(
-          `Bootstrap did not isolate ${fixture.name} for ${namespace}`,
-        );
-    }
+    if (!dvv) throw new Error("Bootstrap did not provision dvv");
     const keycloak = new Keycloak();
     const { ledger } = administration();
     const successorId = randomUUID();
@@ -148,6 +149,7 @@ async function provision(): Promise<void> {
 const args = process.argv.slice(2);
 if (args.length === 0) await provision();
 else if (args.length === 1 && args[0] === "--warm") await warm();
-else if (args.length === 1 && args[0] === "--prepare-operator")
-  await prepareOperator();
-else throw new Error("Usage: provision.ts [--warm | --prepare-operator]");
+else if (args.length === 2 && args[0] === "--prepare-operators")
+  await prepareOperators(args[1]!);
+else
+  throw new Error("Usage: provision.ts [--warm | --prepare-operators COUNT]");

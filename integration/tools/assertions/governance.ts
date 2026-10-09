@@ -21,6 +21,7 @@ import {
   PoolConfig,
   VenueDelegation,
   VenueDelegationProposal,
+  sameTemplate,
 } from "../support/ledger.js";
 
 export interface PoolAuthority {
@@ -85,21 +86,18 @@ export async function poolAuthority(
   ctx: Context,
   poolId: string,
 ): Promise<PoolAuthority> {
-  const offset = await ctx.ledger.ledgerEnd();
-  const [configurations, delegations, proposals] = await Promise.all([
-    ctx.ledger.activeContracts(ctx.dvv.partyId, PoolConfig, offset),
-    ctx.ledger.activeContracts(ctx.dvv.partyId, VenueDelegation, offset),
-    ctx.ledger.activeContracts(
-      ctx.dvv.partyId,
-      VenueDelegationProposal,
-      offset,
-    ),
+  const contracts = await ctx.ledger.activeContracts(ctx.dvv.partyId, [
+    PoolConfig,
+    VenueDelegation,
+    VenueDelegationProposal,
   ]);
-  const forPool = <T extends { createArgument: unknown }>(
-    events: readonly T[],
-  ) =>
-    events.filter((event) => text(event.createArgument, "poolCid") === poolId);
-  const configs = forPool(configurations);
+  const forPool = (template: string) =>
+    contracts.filter(
+      (event) =>
+        sameTemplate(event.templateId, template) &&
+        text(event.createArgument, "poolCid") === poolId,
+    );
+  const configs = forPool(PoolConfig);
   expect(configs).toHaveLength(1);
   const config = configs[0]!;
   return {
@@ -108,10 +106,12 @@ export async function poolAuthority(
       argument: config.createArgument,
       operator: text(config.createArgument, "venueOperator"),
     },
-    delegationOperators: forPool(delegations).map((event) =>
+    delegationOperators: forPool(VenueDelegation).map((event) =>
       text(event.createArgument, "venueOperator"),
     ),
-    proposalIds: forPool(proposals).map((event) => event.contractId),
+    proposalIds: forPool(VenueDelegationProposal).map(
+      (event) => event.contractId,
+    ),
   };
 }
 

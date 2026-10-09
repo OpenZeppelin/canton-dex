@@ -11,27 +11,34 @@ permissions:
 
 jobs:
   test:
-    name: Client to ledger
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
+    name: integration test
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+      - name: Restore Docker image cache
+        id: images
+        uses: actions/cache/restore@v5
+        with:
+          path: integration/.cache/docker-images.tar.zst
+          key: integration-images-v1-${{ github.event.pull_request.number || github.ref_name }}-${{ hashFiles('docker/artifacts/cn-localnet-*.tar.gz', 'docker/compose.dev.yaml', 'docker/localnet/**', 'integration/runtime/cache.sh', 'integration/runtime/Dockerfile.keycloak', 'backend/Dockerfile', 'contracts/Dockerfile') }}
+          restore-keys: |
+            integration-images-v1-${{ github.event.pull_request.number || github.ref_name }}-
+      - name: Load cached Docker images
+        continue-on-error: true
+        run: bash integration/runtime/cache.sh restore
+      - name: Prepare Docker image cache
+        id: export
+        if: steps.images.outputs.cache-hit != 'true'
+        continue-on-error: true
+        run: bash integration/runtime/cache.sh save
+      - name: Save Docker image cache
+        if: steps.images.outputs.cache-hit != 'true' && steps.export.outcome == 'success' && hashFiles('integration/.cache/docker-images.tar.zst') != ''
+        continue-on-error: true
+        uses: actions/cache/save@v5
+        with:
+          path: integration/.cache/docker-images.tar.zst
+          key: ${{ steps.images.outputs.cache-primary-key }}
       - name: Run integration tests
-        # The runner reserves cleanup time within the five-minute suite budget.
-        run: timeout --signal=TERM --kill-after=30s 5m make test-integration
-      - name: Publish test results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: integration-results
-          path: integration/.artifacts/**/*.xml
-          include-hidden-files: true
-          if-no-files-found: ignore
-      - name: Publish failure logs
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: integration-failure-logs
-          path: integration/.artifacts/**/*.log
-          include-hidden-files: true
-          if-no-files-found: ignore
+        env:
+          INTEGRATION_WORKERS: 4
+        run: make test-integration

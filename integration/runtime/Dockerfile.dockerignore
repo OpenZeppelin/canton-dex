@@ -11,10 +11,13 @@
 !integration/tools
 !integration/tools/**
 !integration/runtime
-!integration/runtime/**
+!integration/runtime/*.ts
+!integration/runtime/redact.mjs
 **/node_modules
 **/dist
 integration/.artifacts
 integration/.artifacts/**
 integration/.state
 integration/.state/**
+integration/.cache
+integration/.cache/**

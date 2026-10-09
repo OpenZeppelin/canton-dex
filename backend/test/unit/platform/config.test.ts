@@ -25,6 +25,24 @@ const environment = {
 
 const actors = ['operator', 'dvv', 'test-token-issuer-cip112'];
 
+describe('bootstrap demo pools', () => {
+  it('creates the demo pools by default', () => {
+    expect(loadBootstrapConfig(environment).bootstrapFixturePools).toBe(true);
+  });
+
+  it('allows bootstrap without creating demo pools', () => {
+    expect(loadBootstrapConfig({ ...environment, DEX_BOOTSTRAP_POOLS_ENABLED: 'false' }).bootstrapFixturePools).toBe(
+      false,
+    );
+  });
+
+  it.each(['', 'yes', '0', 'TRUE'])('rejects an invalid setting %s', (value) => {
+    expect(() => loadBootstrapConfig({ ...environment, DEX_BOOTSTRAP_POOLS_ENABLED: value })).toThrow(
+      `DEX_BOOTSTRAP_POOLS_ENABLED must be true or false, not ${value}`,
+    );
+  });
+});
+
 describe('bootstrap fixture namespace', () => {
   it.each([undefined, ''])('preserves existing fixtures when the namespace is %s', (namespace) => {
     const config = loadBootstrapConfig({ ...environment, DEX_BOOTSTRAP_FIXTURE_NAMESPACE: namespace });

@@ -47,22 +47,22 @@ export async function pendingApplicant(
 
 export async function approvedApplicant(
   ctx: Context,
+  poolId: string,
 ): Promise<ApprovedApplicant> {
   const applicant = await pendingApplicant(ctx);
-  const pool = (await ctx.operator.client.pools.list())[0];
-  if (!pool) throw new Error("Bootstrap did not provide a pool for onboarding");
-  const review = approvalReview(applicant.onboarding, [pool.poolId]);
+  const review = approvalReview(applicant.onboarding, [poolId]);
   const onboarding = await ctx.operator.client.admin.reviewOnboarding(
     applicant.onboarding.id,
     review,
   );
-  return { ...applicant, onboarding, poolId: pool.poolId, review };
+  return { ...applicant, onboarding, poolId, review };
 }
 
 export async function preparedApplicant(
   ctx: Context,
+  poolId: string,
 ): Promise<PreparedApplicant> {
-  return prepareRegistration(await approvedApplicant(ctx));
+  return prepareRegistration(await approvedApplicant(ctx, poolId));
 }
 
 export async function prepareRegistration(
@@ -87,8 +87,9 @@ export async function prepareRegistration(
 
 export async function registeredApplicant(
   ctx: Context,
+  poolId: string,
 ): Promise<PreparedApplicant> {
-  const applicant = await preparedApplicant(ctx);
+  const applicant = await preparedApplicant(ctx, poolId);
   const onboarding = await confirmRegistration(applicant);
   return { ...applicant, onboarding };
 }

@@ -8,11 +8,10 @@ import {
   settleSwap,
   submitPreparedSwap,
   submitWithInvalidSignature,
-  traderWithoutPoolAccess,
   waitForSwapExpiry,
   type ExpiringSwap,
 } from "../../tools/actions/swaps.js";
-import { fundedTrader } from "../../tools/actions/traders.js";
+import { fundedTrader, type Trader } from "../../tools/actions/traders.js";
 import { expectRecoveryRecorded } from "../../tools/assertions/recovery.js";
 import {
   expectInvalidSwapSignature,
@@ -23,21 +22,24 @@ import {
   expectSwapSettlement,
 } from "../../tools/assertions/swaps.js";
 import { createContext, type Context } from "../../tools/support/context.js";
+import { createPool } from "../../tools/actions/pools.js";
 
 let ctx: Context;
 let pool: PoolDetail;
+let provider: Trader;
 let recovery: ExpiringSwap;
 
 beforeAll(async () => {
   ctx = await createContext();
-  pool = await liquidSwapPool(ctx);
+  ({ pool, provider } = await liquidSwapPool(ctx));
   recovery = await expiringSwap(ctx, pool.poolId);
 });
 afterAll(async () => ctx?.close());
 
 describe("Swaps", () => {
   it("swaps BTC for ETH at the quoted price", async () => {
-    const swap = await preparedSwap(ctx, pool.poolId, {
+    const trader = await fundedTrader(ctx, { poolIds: [pool.poolId] });
+    const swap = await preparedSwap(trader, pool.poolId, {
       direction: "BaseToQuote",
       amountIn: "0.001",
     });
@@ -55,7 +57,8 @@ describe("Swaps", () => {
   });
 
   it("swaps ETH for BTC at the quoted price", async () => {
-    const swap = await preparedSwap(ctx, pool.poolId, {
+    const trader = await fundedTrader(ctx, { poolIds: [pool.poolId] });
+    const swap = await preparedSwap(trader, pool.poolId, {
       direction: "QuoteToBase",
       amountIn: "0.02",
     });
@@ -73,7 +76,7 @@ describe("Swaps", () => {
   });
 
   it("rejects a swap when the trader has insufficient funds", async () => {
-    const trader = await fundedTrader(ctx, { poolIds: [pool.poolId] });
+    const trader = provider;
 
     await expect(
       trader.client.swaps.quote({
@@ -86,7 +89,8 @@ describe("Swaps", () => {
   });
 
   it("requires access to the pool before quoting a swap", async () => {
-    const trader = await traderWithoutPoolAccess(ctx, pool.poolId);
+    const otherPool = await createPool(ctx, { quoteSymbol: "USDC" });
+    const trader = await fundedTrader(ctx, { poolIds: [otherPool.poolId] });
 
     await expect(
       trader.client.swaps.quote({
@@ -101,7 +105,7 @@ describe("Swaps", () => {
   });
 
   it("rejects an invalid signature without locking funds", async () => {
-    const swap = await preparedSwap(ctx, pool.poolId);
+    const swap = await preparedSwap(provider, pool.poolId);
 
     await expect(submitWithInvalidSignature(swap)).rejects.toThrow(
       "HTTP 400: Invalid transaction signature",
@@ -111,7 +115,8 @@ describe("Swaps", () => {
   });
 
   it("accepts the same signed swap only once", async () => {
-    const swap = await preparedSwap(ctx, pool.poolId);
+    const trader = await fundedTrader(ctx, { poolIds: [pool.poolId] });
+    const swap = await preparedSwap(trader, pool.poolId);
     const pending = await submitPreparedSwap(swap);
 
     const repeated = await swap.trader.client.swaps.submit(swap.submission);

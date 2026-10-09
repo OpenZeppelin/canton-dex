@@ -84,7 +84,7 @@ async function bootstrap(): Promise<void> {
   }
   const store = new SqlFixtureStore(db);
   const tokens = await TestTokenFixture.create(store, issuer.ledger, dvv.ledger, operator.ledger);
-  await tokens.initialize(operators);
+  await tokens.initialize(operators, config.bootstrapFixturePools);
   for (const owner of owners) {
     if (owner === operator.party) continue;
     const ledger = operators.get(owner);
@@ -103,7 +103,11 @@ try {
       await sql`SELECT pg_advisory_unlock(${BOOTSTRAP_LOCK})`.execute(lock);
     }
   });
-  console.log('Bootstrap complete: funded BTC/USDC and ETH/USDC test pools and self-registration ready.');
+  console.log(
+    config.bootstrapFixturePools
+      ? 'Bootstrap complete: funded BTC/USDC and ETH/USDC test pools and self-registration ready.'
+      : 'Bootstrap complete: token registries, faucet, pool factory and self-registration ready.',
+  );
 } finally {
   await db.destroy();
 }

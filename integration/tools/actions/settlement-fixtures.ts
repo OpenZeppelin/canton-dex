@@ -18,7 +18,7 @@ interface SettlementFixtureOptions {
   liquidity: DepositOptions;
 }
 
-/** A real pool, funded external traders and an initial settled deposit. */
+/** Fund external traders; the first trader provides the pool's initial liquidity. */
 export async function settlementFixture(options: SettlementFixtureOptions) {
   if (options.names.length === 0)
     throw new Error("A settlement fixture needs a trader");

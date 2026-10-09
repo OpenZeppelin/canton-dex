@@ -1,7 +1,7 @@
-import { readFile, readdir, writeFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 
-// Artifact sanitation runs inside the isolated runner while its private state still exists.
+// Filter console output after shutdown while the private actor state still exists.
 const secrets = new Set();
 function collect(value, key = "") {
   if (
@@ -55,7 +55,25 @@ function redact(content) {
       "$1[REDACTED]",
     );
 }
-for (const path of await files("/artifacts")) {
-  if (/\.(log|xml|json|txt)$/.test(path))
-    await writeFile(path, redact(await readFile(path, "utf8")));
+const logs = (await files("/logs"))
+  .filter((path) => path.endsWith(".log"))
+  .sort();
+const isTestLog = (path) => /\/(test|verify)\.log$/.test(path);
+const failed = process.env.INTEGRATION_EXIT_CODE !== "0";
+if (failed) {
+  for (const path of logs.filter(isTestLog))
+    process.stdout.write(redact(await readFile(path, "utf8")));
+  const grouped = process.env.GITHUB_ACTIONS === "true";
+  console.log(
+    grouped
+      ? "::group::Infrastructure diagnostics"
+      : "\nInfrastructure diagnostics",
+  );
+  for (const path of logs.filter((path) => !isTestLog(path))) {
+    const content = redact(await readFile(path, "utf8"));
+    process.stdout.write(
+      `${path.slice(6)}:\n${content.split("\n").slice(-60).join("\n")}\n`,
+    );
+  }
+  if (grouped) console.log("::endgroup::");
 }

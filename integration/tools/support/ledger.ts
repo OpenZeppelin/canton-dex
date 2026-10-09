@@ -32,6 +32,7 @@ const PAGE_SIZE = 200;
 const MINIMUM_LIQUIDITY = units("0.0000001");
 
 export interface CreatedEvent {
+  offset: bigint;
   contractId: string;
   templateId: string;
   createArgument: unknown;
@@ -181,6 +182,7 @@ function strings(value: unknown): string[] {
 function created(value: unknown): CreatedEvent {
   const event = record(value);
   return {
+    offset: offset(event.offset),
     contractId: text(event.contractId),
     templateId: text(event.templateId),
     createArgument: event.createArgument,
@@ -239,7 +241,7 @@ function eventFormat(parties: readonly string[]): Record<string, unknown> {
                   value: {
                     interfaceId: AllocationInterface,
                     includeInterfaceView: true,
-                    includeCreatedEventBlob: true,
+                    includeCreatedEventBlob: false,
                   },
                 },
               },
@@ -321,14 +323,19 @@ export class Ledger {
 
   async activeContracts(
     party: string,
-    template: string,
+    templates: string | readonly string[],
     at?: bigint,
   ): Promise<CreatedEvent[]> {
-    const identifierFilter = {
-      TemplateFilter: {
-        value: { templateId: template, includeCreatedEventBlob: true },
+    const cumulative = (
+      typeof templates === "string" ? [templates] : templates
+    ).map((templateId) => ({
+      identifierFilter: {
+        TemplateFilter: {
+          value: { templateId, includeCreatedEventBlob: false },
+        },
       },
-    };
+    }));
+    assert(cumulative.length > 0, "Active-contract queries require a template");
     const activeAtOffset = at ?? (await this.ledgerEnd());
     const contracts: CreatedEvent[] = [];
     let continuation: string | undefined;
@@ -339,7 +346,7 @@ export class Ledger {
         {
           activeAtOffset,
           eventFormat: {
-            filtersByParty: { [party]: { cumulative: [{ identifierFilter }] } },
+            filtersByParty: { [party]: { cumulative } },
             verbose: true,
           },
           ...(continuation === undefined
@@ -396,23 +403,25 @@ export class Ledger {
   }
 
   async transaction(
-    updateId: string,
+    reference: string | bigint,
     parties: readonly string[],
   ): Promise<Transaction> {
+    const byId = typeof reference === "string";
     const response = await this.call(
       "POST",
-      "/v2/updates/update-by-id",
+      `/v2/updates/update-by-${byId ? "id" : "offset"}`,
       {
-        updateId,
+        ...(byId ? { updateId: reference } : { offset: reference }),
         updateFormat: { includeTransactions: transactionFormat(parties) },
       },
       undefined,
       20_000,
     );
-    const result = transaction(
+    const value = record(
       record(record(record(response).update).Transaction).value,
     );
-    assert.equal(result.updateId, updateId);
+    const result = transaction(value);
+    assert.equal(byId ? result.updateId : offset(value.offset), reference);
     return result;
   }
 
@@ -421,10 +430,21 @@ export class Ledger {
     allocationCids: readonly string[] = [],
   ): Promise<Snapshot> {
     const end = await this.ledgerEnd();
+    const contracts = await this.activeContracts(
+      party,
+      [TokenHolding, TokenAllocation],
+      end,
+    );
+    const holdings = contracts.filter((event) =>
+      sameTemplate(event.templateId, TokenHolding),
+    );
+    const allocations = contracts.filter((event) =>
+      sameTemplate(event.templateId, TokenAllocation),
+    );
     const available = new Map<string, bigint>();
     const locked = new Map<string, bigint>();
     const lockedHoldingIds = new Set<string>();
-    for (const event of await this.activeContracts(party, TokenHolding, end)) {
+    for (const event of holdings) {
       const holding = record(record(event.createArgument).holding);
       const account = record(holding.account);
       if (
@@ -443,11 +463,7 @@ export class Ledger {
     }
     const active = new Set<string>();
     const funded = new Set<string>();
-    for (const event of await this.activeContracts(
-      party,
-      TokenAllocation,
-      end,
-    )) {
+    for (const event of allocations) {
       if (allocationCids.length && !allocationCids.includes(event.contractId))
         continue;
       const value = record(event.createArgument);
@@ -595,17 +611,27 @@ export class Ledger {
     ).filter((event) => record(event.createArgument).poolCid === poolId);
     assert.equal(configs.length, 1, "Expected one active pool configuration");
     const dvv = text(configs[0]!.createArgument, "dvv");
-    const pools = (await this.activeContracts(dvv, Pool, end)).filter(
-      (event) => event.contractId === poolId,
+    const contracts = await this.activeContracts(
+      dvv,
+      [Pool, PoolState, TokenHolding],
+      end,
+    );
+    const pools = contracts.filter(
+      (event) =>
+        sameTemplate(event.templateId, Pool) && event.contractId === poolId,
     );
     assert.equal(pools.length, 1, "Expected one active pool");
     const pool = record(pools[0]!.createArgument);
-    const states = (await this.activeContracts(dvv, PoolState, end)).filter(
-      (event) => record(event.createArgument).poolCid === poolId,
+    const states = contracts.filter(
+      (event) =>
+        sameTemplate(event.templateId, PoolState) &&
+        record(event.createArgument).poolCid === poolId,
     );
     assert.equal(states.length, 1, "Expected one active pool state");
     const state = record(states[0]!.createArgument);
-    const holdings = await this.activeContracts(dvv, TokenHolding, end);
+    const holdings = contracts.filter((event) =>
+      sameTemplate(event.templateId, TokenHolding),
+    );
     for (const side of ["base", "quote"] as const) {
       const ids = strings(state[`${side}HoldingCids`]);
       assert.equal(

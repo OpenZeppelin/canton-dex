@@ -76,11 +76,11 @@ export async function expectCompletedOnboardingEvidence(
 }
 
 async function onboardingGrants(ctx: Context, partyId: string) {
-  const [attestations, access] = await Promise.all([
-    ctx.operator.ledger.activeContracts(ctx.operator.partyId, KycAttestation),
-    ctx.operator.ledger.activeContracts(ctx.operator.partyId, PoolAccess),
-  ]);
-  return [...attestations, ...access].filter(
+  const grants = await ctx.operator.ledger.activeContracts(
+    ctx.operator.partyId,
+    [KycAttestation, PoolAccess],
+  );
+  return grants.filter(
     (event) => at(event.createArgument, "trader") === partyId,
   );
 }
@@ -197,11 +197,11 @@ export async function captureRegistration(
     const nextPageToken = at(response, "nextPageToken");
     pageToken = nextPageToken == null ? "" : text(nextPageToken);
   } while (pageToken !== "");
-  const [attestations, accesses] = await Promise.all([
-    ctx.operator.ledger.activeContracts(ctx.operator.partyId, KycAttestation),
-    ctx.operator.ledger.activeContracts(ctx.operator.partyId, PoolAccess),
-  ]);
-  const grantIds = [...attestations, ...accesses]
+  const grants = await ctx.operator.ledger.activeContracts(
+    ctx.operator.partyId,
+    [KycAttestation, PoolAccess],
+  );
+  const grantIds = grants
     .filter((event) => text(event.createArgument, "trader").startsWith(prefix))
     .map((event) => event.contractId)
     .sort();

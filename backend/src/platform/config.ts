@@ -43,6 +43,8 @@ export interface Config {
 export interface BootstrapConfig extends Config {
   /** Optional suffix for development actor names; SQL fixture keys remain logical names. */
   readonly fixtureNamespace: string;
+  /** Whether bootstrap creates and funds the two demo pools. */
+  readonly bootstrapFixturePools: boolean;
   readonly keycloakUrl: URL;
   readonly keycloakUsername: string;
   readonly keycloakPassword: string;
@@ -156,10 +158,19 @@ function bootstrapFixtureNamespace(env: Environment): string {
   return namespace;
 }
 
+function bootstrapFixturePools(env: Environment): boolean {
+  const value = env.DEX_BOOTSTRAP_POOLS_ENABLED ?? 'true';
+  if (value !== 'true' && value !== 'false') {
+    throw new Error(`DEX_BOOTSTRAP_POOLS_ENABLED must be true or false, not ${value}`);
+  }
+  return value === 'true';
+}
+
 export function loadBootstrapConfig(env: Environment): BootstrapConfig {
   return {
     ...loadConfig(env),
     fixtureNamespace: bootstrapFixtureNamespace(env),
+    bootstrapFixturePools: bootstrapFixturePools(env),
     keycloakUrl: url(env, 'DEX_BOOTSTRAP_KEYCLOAK_URL'),
     keycloakUsername: required(env, 'DEX_BOOTSTRAP_KEYCLOAK_USERNAME'),
     keycloakPassword: required(env, 'DEX_BOOTSTRAP_KEYCLOAK_PASSWORD'),

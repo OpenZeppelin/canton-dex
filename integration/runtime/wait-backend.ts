@@ -29,5 +29,4 @@ export default async function waitForBackend(): Promise<void> {
     (state) => state.ready,
     { timeoutMs, pollMs: 250, label: "Backend readiness" },
   );
-  console.log("Backend readiness confirmed");
 }

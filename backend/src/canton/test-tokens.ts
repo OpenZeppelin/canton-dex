@@ -151,7 +151,7 @@ function allocation(event: CreatedEvent): AllocationSummary {
 
 /**
  * Local test instruments and one-time pool funding: the issuer's token registry and faucet, the
- * DVV's LP registry, and the funded BTC/USDC and ETH/USDC pools. A repeated run reuses every
+ * DVV's LP registry, and optional funded BTC/USDC and ETH/USDC pools. A repeated run reuses every
  * contract and never replenishes reserves.
  */
 export class TestTokenFixture {
@@ -182,8 +182,9 @@ export class TestTokenFixture {
     return new TestTokenFixture(store, issuerLedger, authority, operatorLedger, issuer, dvv, operator);
   }
 
-  async initialize(operators?: ReadonlyMap<string, Ledger>): Promise<void> {
+  async initialize(operators?: ReadonlyMap<string, Ledger>, poolsEnabled = true): Promise<void> {
     await completeTogether([this.prepareOperator(), this.lpRegistry()]);
+    if (!poolsEnabled) return;
     await this.pool('BTC', 8, '5', '300000', operators);
     await this.pool('ETH', 10, '100', '300000', operators);
   }

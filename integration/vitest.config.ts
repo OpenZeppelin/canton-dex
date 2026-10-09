@@ -11,11 +11,8 @@ export default defineConfig({
       ".artifacts/**",
       ".state/**",
     ],
-    reporters: ["default", "junit", "./runtime/require-executed-tests.ts"],
-    outputFile: {
-      junit:
-        process.env.INTEGRATION_REPORT_PATH ?? ".artifacts/local/junit.xml",
-    },
+    reporters: ["verbose", "./runtime/require-executed-tests.ts"],
+    silent: "passed-only",
     poolOptions: { forks: { singleFork: true } },
     fileParallelism: false,
     testTimeout: 120_000,

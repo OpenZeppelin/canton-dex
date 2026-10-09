@@ -175,7 +175,12 @@ export async function prepareDepositRecovery({
   await eventually(
     () => trader.client.lp.getDeposit(pending.requestId),
     (request) => request.canRecover,
-    { label: "deposit expiry", timeoutMs: 90_000, pollMs: 1_000 },
+    {
+      label: "deposit expiry",
+      timeoutMs: 90_000,
+      pollMs: 1_000,
+      notBefore: pending.terms.settlementDeadline,
+    },
   );
   return trader.client.lp.prepareDepositCancellation(pending.requestId);
 }
@@ -187,7 +192,12 @@ export async function prepareWithdrawalRecovery({
   await eventually(
     () => trader.client.lp.getWithdrawal(pending.requestId),
     (request) => request.canRecover,
-    { label: "withdrawal expiry", timeoutMs: 90_000, pollMs: 1_000 },
+    {
+      label: "withdrawal expiry",
+      timeoutMs: 90_000,
+      pollMs: 1_000,
+      notBefore: pending.terms.settlementDeadline,
+    },
   );
   return trader.client.lp.prepareWithdrawalCancellation(pending.requestId);
 }

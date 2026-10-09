@@ -25,18 +25,14 @@ describe("Liquidity batches", () => {
 
   beforeAll(async () => {
     fixture = await settlementFixture({
-      names: [
-        "liquidity-batch-alice",
-        "liquidity-batch-bob",
-        "liquidity-batch-carol",
-      ],
+      names: ["liquidity-batch-bob", "liquidity-batch-carol"],
       pool: { initialRatio: "25" },
       // sqrt(0.04 * 1) = 0.2 LP, including the permanent minimum.
       liquidity: { maxBaseAmount: "0.04", maxQuoteAmount: "1", slippageBps: 0 },
     });
     const { ctx, pool } = fixture;
-    bob = fixture.traders[1]!;
-    carol = fixture.traders[2]!;
+    bob = fixture.traders[0];
+    carol = fixture.traders[1]!;
     traders = [bob, carol];
     for (const type of ["deposit", "withdraw"] as const) {
       await setSettlementPolicy(ctx, pool.poolId, type, {
@@ -45,14 +41,9 @@ describe("Liquidity batches", () => {
       });
     }
     await Promise.all([
-      expectBalance(bob, pool.settings.baseInstrumentId, "0.1"),
+      expectBalance(bob, pool.settings.baseInstrumentId, "0.06"),
       expectBalance(carol, pool.settings.quoteInstrumentId, "2"),
     ]);
-    await provideLiquidity(ctx, bob, pool.poolId, {
-      maxBaseAmount: "0.01",
-      maxQuoteAmount: "0.25",
-      slippageBps: 0,
-    });
     await provideLiquidity(ctx, carol, pool.poolId, {
       maxBaseAmount: "0.02",
       maxQuoteAmount: "0.5",

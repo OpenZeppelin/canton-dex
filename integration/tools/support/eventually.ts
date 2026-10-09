@@ -4,6 +4,8 @@ export interface WaitOptions {
   timeoutMs?: number;
   pollMs?: number;
   label?: string;
+  /** Earliest read time; waiting still counts toward timeoutMs. */
+  notBefore?: string;
 }
 
 export function diagnostic(value: unknown): string {
@@ -29,6 +31,10 @@ export async function eventually<T>(
   const timeoutMs = options.timeoutMs ?? 90_000;
   const pollMs = options.pollMs ?? 250;
   const deadline = Date.now() + timeoutMs;
+  const notBefore =
+    options.notBefore === undefined ? 0 : Date.parse(options.notBefore);
+  if (!Number.isFinite(notBefore))
+    throw new Error("Polling notBefore must be a valid timestamp");
   let observed = false;
   let lastState: T | undefined;
   const timeoutError = () =>
@@ -42,6 +48,11 @@ export async function eventually<T>(
   const poll = async (): Promise<T> => {
     for (;;) {
       if (Date.now() >= deadline) throw timeoutError();
+      const waitMs = notBefore - Date.now();
+      if (waitMs > 0) {
+        await delay(Math.min(waitMs, Math.max(1, deadline - Date.now())));
+        continue;
+      }
       const value = await read();
       lastState = value;
       observed = true;

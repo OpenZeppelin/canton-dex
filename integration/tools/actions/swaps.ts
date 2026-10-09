@@ -17,7 +17,9 @@ import { settleRequests } from "./settlements.js";
 import { fundedTrader, type Trader } from "./traders.js";
 import { waitForSwap } from "./wait.js";
 
-export async function liquidSwapPool(ctx: Context): Promise<PoolDetail> {
+export async function liquidSwapPool(
+  ctx: Context,
+): Promise<{ pool: PoolDetail; provider: Trader }> {
   const pool = await createPool(ctx);
   const provider = await fundedTrader(ctx, {
     name: "swap-pool-provider",
@@ -27,15 +29,14 @@ export async function liquidSwapPool(ctx: Context): Promise<PoolDetail> {
     maxBaseAmount: "0.05",
     maxQuoteAmount: "1",
   });
-  return ctx.operator.client.pools.get(pool.poolId);
+  return { pool: await ctx.operator.client.pools.get(pool.poolId), provider };
 }
 
 export async function preparedSwap(
-  ctx: Context,
+  trader: Trader,
   poolId: string,
   options: SwapOptions = {},
 ) {
-  const trader = await fundedTrader(ctx, { poolIds: [poolId] });
   const before = await trader.client.tokens.balances();
   return {
     trader,
@@ -65,14 +66,6 @@ export async function settleSwap(ctx: Context, trader: Trader, pending: Swap) {
 
 export type SettledSwap = Awaited<ReturnType<typeof settleSwap>>;
 
-export async function traderWithoutPoolAccess(ctx: Context, poolId: string) {
-  const otherPool = (await ctx.operator.client.pools.list()).find(
-    (candidate) => candidate.poolId !== poolId,
-  );
-  if (!otherPool) throw new Error("Bootstrap did not provide a second pool");
-  return fundedTrader(ctx, { poolIds: [otherPool.poolId] });
-}
-
 export async function expiringSwap(ctx: Context, poolId: string) {
   const trader = await fundedTrader(ctx, { poolIds: [poolId] });
   const before = await trader.client.tokens.balances();
@@ -89,6 +82,11 @@ export async function waitForSwapExpiry(trader: Trader, pending: Swap) {
   return eventually(
     () => trader.client.swaps.get(pending.swapId),
     (swap) => swap.canWithdraw,
-    { label: "swap expiry", timeoutMs: 90_000, pollMs: 1_000 },
+    {
+      label: "swap expiry",
+      timeoutMs: 90_000,
+      pollMs: 1_000,
+      notBefore: pending.settlementDeadline,
+    },
   );
 }

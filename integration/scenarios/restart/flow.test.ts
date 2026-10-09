@@ -27,6 +27,7 @@ let venue: RestartVenue;
 let poolAfterRestart: PoolSnapshot;
 
 beforeAll(async () => {
+  // runtime/restart-phase.ts prepares this venue and withdraws funds while the backend is stopped.
   ctx = await createContext();
   venue = await restartingVenue(ctx);
   // Observe the restart before any test can change the pool by settling a swap.

@@ -30,7 +30,7 @@ export interface Trader extends User {
 
 export interface OnboardTraderOptions {
   name?: string;
-  poolIds?: readonly string[];
+  poolIds: readonly string[];
   application?: OnboardingApplicationInput;
   key?: KeyPair;
 }
@@ -38,21 +38,16 @@ export interface OnboardTraderOptions {
 /** Register a fresh user and its external secp256k1 party through the public client. */
 export async function onboardTrader(
   ctx: Context,
-  options: OnboardTraderOptions = {},
+  options: OnboardTraderOptions,
 ): Promise<Trader> {
   const user = await ctx.user(options.name ?? "trader");
   const key = options.key ?? secp256k1KeyPair();
-  const poolIds =
-    options.poolIds ??
-    (await ctx.operator.client.pools.list())
-      .slice(0, 1)
-      .map((pool) => pool.poolId);
   const application = await user.client.onboarding.submitApplication(
     options.application ?? onboardingApplication({ legalName: user.name }),
   );
   await ctx.operator.client.admin.reviewOnboarding(
     application.id,
-    approvalReview(application, poolIds),
+    approvalReview(application, options.poolIds),
   );
   const prepared = await user.client.onboarding.prepareParty(application.id, {
     publicKey: publicKey(key),
@@ -106,7 +101,7 @@ export async function fundTrader(trader: Trader): Promise<FaucetResult> {
 /** Onboard and fund a fresh trader through its own authenticated client and wallet. */
 export async function fundedTrader(
   ctx: Context,
-  options: OnboardTraderOptions = {},
+  options: OnboardTraderOptions,
 ): Promise<Trader> {
   const trader = await onboardTrader(ctx, options);
   await fundTrader(trader);

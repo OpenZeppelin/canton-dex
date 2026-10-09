@@ -2,7 +2,7 @@ import type { PoolProposal } from "@canton-dex/client";
 import type { Context } from "../support/context.js";
 import { diagnostic, eventually } from "../support/eventually.js";
 import { poolProposalInput } from "../support/pool-fixtures.js";
-import { onboardTrader, type Trader } from "./traders.js";
+import type { Trader } from "./traders.js";
 import { waitForPoolProposal } from "./wait.js";
 
 /** Every case releases its pending BTC/ETH proposal, including when an assertion fails. */
@@ -68,16 +68,6 @@ async function releasePendingPoolProposal(
       },
     );
   }
-}
-
-export async function poolAccessApplicant(ctx: Context) {
-  const pools = await ctx.operator.client.pools.list();
-  if (pools.length < 2)
-    throw new Error("Pool access needs two bootstrap pools");
-  const initialPoolId = pools[0]!.poolId;
-  const targetPoolId = pools[1]!.poolId;
-  const trader = await onboardTrader(ctx, { poolIds: [initialPoolId] });
-  return { trader, targetPoolId };
 }
 
 async function poolAccess(trader: Trader, poolId: string) {

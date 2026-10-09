@@ -20,6 +20,7 @@ import {
   PoolFactory,
   PoolProposal as ProposalTemplate,
   VenueDelegation,
+  archivedContractIds,
   createdEvents,
   sameTemplate,
 } from "../support/ledger.js";
@@ -176,9 +177,10 @@ async function expectCreatedPoolContracts(
     ),
   );
   expect(components).toHaveLength(3);
-  expect(components.map((event) => event.contractId).sort()).toEqual(
-    [pool.poolId, pool.configId, pool.stateId].sort(),
-  );
+  for (const template of [Pool, PoolConfig, PoolState])
+    expect(
+      components.filter((event) => sameTemplate(event.templateId, template)),
+    ).toHaveLength(1);
   for (const event of components)
     expect(event.signatories).toEqual([ctx.dvv.partyId]);
   const config = components.find((event) =>
@@ -187,6 +189,9 @@ async function expectCreatedPoolContracts(
   const state = components.find((event) =>
     sameTemplate(event.templateId, PoolState),
   )!;
+  expect(components.map((event) => event.contractId).sort()).toEqual(
+    [pool.poolId, config.contractId, pool.stateId].sort(),
+  );
   expect(config.createArgument).toMatchObject({
     poolCid: pool.poolId,
     dvv: ctx.dvv.partyId,
@@ -220,14 +225,50 @@ async function expectCreatedPoolContracts(
       )
     ).map((event) => event.contractId),
   ).toContain(pending.factoryId);
-  const grant = (
-    await ctx.dvv.ledger.activeContracts(ctx.dvv.partyId, VenueDelegation)
-  ).filter((event) => at(event.createArgument, "poolCid") === pool.poolId);
+  const active = (
+    await ctx.dvv.ledger.activeContracts(ctx.dvv.partyId, [
+      Pool,
+      PoolConfig,
+      PoolState,
+      VenueDelegation,
+    ])
+  ).filter(
+    (event) =>
+      event.contractId === pool.poolId ||
+      at(event.createArgument, "poolCid") === pool.poolId,
+  );
+  const configurations = active.filter((event) =>
+    sameTemplate(event.templateId, PoolConfig),
+  );
+  expect(configurations).toHaveLength(1);
+  const currentConfig = configurations[0]!;
+  expect(currentConfig.contractId).not.toBe(config.contractId);
+  expect(currentConfig.createArgument).toEqual(config.createArgument);
+  expect(currentConfig.signatories).toEqual(config.signatories);
+  expect(currentConfig.observers).toEqual(config.observers);
+  expect(
+    active
+      .filter((event) => !sameTemplate(event.templateId, VenueDelegation))
+      .map((event) => event.contractId)
+      .sort(),
+  ).toEqual([pool.poolId, pool.configId, pool.stateId].sort());
+  const grant = active.filter((event) =>
+    sameTemplate(event.templateId, VenueDelegation),
+  );
   expect(grant).toHaveLength(1);
+  expect(grant[0]!.signatories).toEqual([ctx.dvv.partyId]);
   expect(grant[0]!.createArgument).toMatchObject({
     dvv: ctx.dvv.partyId,
     venueOperator: ctx.operator.partyId,
   });
+  const delegation = await ctx.ledger.transaction(grant[0]!.offset, [
+    ctx.dvv.partyId,
+    ctx.operator.partyId,
+  ]);
+  expect(archivedContractIds(delegation)).toEqual(new Set([config.contractId]));
+  const delegated = createdEvents(delegation);
+  expect(delegated).toHaveLength(2);
+  expect(delegated).toEqual(expect.arrayContaining([currentConfig, grant[0]!]));
 }
 
 async function expectPoolCatalogueStored(
@@ -250,10 +291,10 @@ async function expectPoolCatalogueContracts(
   visitor: User,
   details: readonly PoolDetail[],
 ): Promise<void> {
-  const [pools, configs, states] = await Promise.all([
-    ctx.dvv.ledger.activeContracts(ctx.dvv.partyId, Pool),
-    ctx.dvv.ledger.activeContracts(ctx.dvv.partyId, PoolConfig),
-    ctx.dvv.ledger.activeContracts(ctx.dvv.partyId, PoolState),
+  const contracts = await ctx.dvv.ledger.activeContracts(ctx.dvv.partyId, [
+    Pool,
+    PoolConfig,
+    PoolState,
   ]);
   for (const listed of details) {
     const detail = await visitor.client.pools.get(listed.poolId);
@@ -261,11 +302,21 @@ async function expectPoolCatalogueContracts(
       ...listed,
       updatedAt: expect.any(String),
     });
-    const pool = pools.find((event) => event.contractId === listed.poolId);
-    const config = configs.find(
-      (event) => event.contractId === listed.configId,
+    const pool = contracts.find(
+      (event) =>
+        sameTemplate(event.templateId, Pool) &&
+        event.contractId === listed.poolId,
     );
-    const state = states.find((event) => event.contractId === listed.stateId);
+    const config = contracts.find(
+      (event) =>
+        sameTemplate(event.templateId, PoolConfig) &&
+        event.contractId === listed.configId,
+    );
+    const state = contracts.find(
+      (event) =>
+        sameTemplate(event.templateId, PoolState) &&
+        event.contractId === listed.stateId,
+    );
     expect(pool).toBeDefined();
     expect(config).toBeDefined();
     expect(state).toBeDefined();
@@ -312,20 +363,20 @@ async function expectPoolAccessGranted(
   trader: Trader,
   targetPoolId: string,
 ): Promise<void> {
-  const grants = (
-    await ctx.operator.ledger.activeContracts(ctx.operator.partyId, PoolAccess)
-  ).filter(
+  const contracts = await ctx.operator.ledger.activeContracts(
+    ctx.operator.partyId,
+    [PoolAccess, KycAttestation],
+  );
+  const grants = contracts.filter(
     (event) =>
+      sameTemplate(event.templateId, PoolAccess) &&
       at(event.createArgument, "trader") === trader.partyId &&
       at(event.createArgument, "poolCid") === targetPoolId,
   );
   expect(grants).toHaveLength(1);
-  const attestations = await ctx.operator.ledger.activeContracts(
-    ctx.operator.partyId,
-    KycAttestation,
-  );
-  const attestation = attestations.find(
+  const attestation = contracts.find(
     (event) =>
+      sameTemplate(event.templateId, KycAttestation) &&
       event.contractId === at(grants[0]!.createArgument, "attestationCid"),
   );
   expect(attestation).toBeDefined();
@@ -346,6 +397,8 @@ export async function expectConfiguredPool(
   expect(accepted.status).toBe("CREATED");
   if (!accepted.poolId || !accepted.updateId)
     throw new Error("Created proposal lacks ledger confirmation");
+  // Refresh the public catalogue before comparing its cached CIDs with active contracts.
+  await ctx.operator.client.admin.listPools();
   const pool = await ctx.operator.client.pools.get(accepted.poolId);
   expect(pool.name).toBe(expected.name);
   expect(pool.settings.baseInstrumentId).toEqual(

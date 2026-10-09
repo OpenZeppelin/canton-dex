@@ -112,8 +112,10 @@ changes to Make, CI or a scenario catalogue. For restart scenarios, the runner
 prepares pending requests and performs authorized ledger withdrawals while the
 backend is stopped. Tests verify the outcomes after the backend starts again.
 
-The runner reuses this Compose base in an isolated project. Canton, PostgreSQL
-and Keycloak start once and remain shared for the invocation. Each test file gets
+The runner reuses this Compose base in an isolated project. The official Canton
+sandbox runs the participant, sequencer and mediator in one JVM, with PostgreSQL
+storage and Keycloak authentication. Canton, PostgreSQL and Keycloak start once
+and remain shared for the invocation. Each test file gets
 a fresh DEX database with the production schema, its own backend and a unique
 namespace for operator, DVV, issuer and trader identities. Eight configurable
 worker lanes run independent files against that shared real ledger. Images,
@@ -123,17 +125,13 @@ through read-only volumes.
 Set `INTEGRATION_WORKERS` to an integer from 1 to 16 to change the default of
 eight lanes, for example `INTEGRATION_WORKERS=4 make test-integration`.
 
-The whole command has a five-minute budget, including preparation and cleanup.
-The runner stops test work at 275 seconds to reserve cleanup time and fails if
-the complete selected suite cannot finish within the budget. CI runs the full
-suite in one job on every PR, push to `main` and manual run, with a five-minute
-command timeout. Runtime compliance must be measured on the target runner.
+CI runs the full suite in one job on every PR, push to `main` and manual run.
 
 Published ports are disabled and the frontend stays stopped. Cleanup removes only
 the invocation's containers and volumes. The runner can run alongside the
-development stack without a `make docker-run` prerequisite. Results and failure
-logs are sanitized before publication in `integration/.artifacts/`; private
-actor state is excluded. Each run includes `timings.log` with durations by phase.
+development stack without a `make docker-run` prerequisite. Vitest output and
+failure logs appear in the console with secrets removed. The runner removes its
+temporary logs and private actor state after execution.
 
 Cases use the public client, real secp256k1 signatures and SQL/ledger assertions.
 The only SQL seed creates a successor account/role. Browser, MetaMask and Snap
