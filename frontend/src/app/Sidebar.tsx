@@ -18,6 +18,7 @@ import {
   CirclePlus,
   ClipboardList,
   Droplets,
+  KeyRound,
   Layers3,
   ListChecks,
   Menu,
@@ -31,13 +32,14 @@ import {
   WalletCards,
   type LucideIcon,
 } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { FAUCET_SECTION } from '../features/tokens/navigation';
 import { Mark } from './Mark';
 import { useIsCompact } from './useMediaQuery';
 
 interface SidebarProps<Id extends string> {
-  items: readonly { id: Id; label: string; group?: string }[];
+  /** A `parent` nests the item under that item's row. */
+  items: readonly { id: Id; label: string; group?: string; parent?: Id }[];
   activeId: Id | undefined;
   onSelect: (id: Id) => void;
   docs: { active: boolean; onSelect: () => void };
@@ -53,6 +55,7 @@ const ICONS: Record<string, LucideIcon> = {
   'trader-pools': Layers3,
   'trader-liquidity': WalletCards,
   'trader-dashboard': PanelsTopLeft,
+  'trader-key-index': KeyRound,
   [FAUCET_SECTION]: Droplets,
   'operator-pools': Layers3,
   'operator-access': ShieldCheck,
@@ -75,19 +78,21 @@ function NavRow({
   label,
   current,
   rail,
+  nested = false,
   onSelect,
 }: {
   id: string;
   label: string;
   current: boolean;
   rail: boolean;
+  nested?: boolean;
   onSelect: () => void;
 }) {
   const Icon = ICONS[id] ?? ClipboardList;
   const button = (
     <Button
       variant="ghost"
-      className="dx-sidebar-row"
+      className={nested ? 'dx-sidebar-row dx-sidebar-subrow' : 'dx-sidebar-row'}
       aria-current={current ? 'page' : undefined}
       onClick={onSelect}
     >
@@ -123,7 +128,7 @@ export function Sidebar<Id extends string>({
   const compactRef = useRef(compact);
   compactRef.current = compact;
   const rail = !compact && collapsed;
-  const primary = items.filter((item) => !item.group);
+  const primary = items.filter((item) => !item.group && !item.parent);
   const groups = [...new Set(items.flatMap((item) => (item.group ? [item.group] : [])))];
 
   useEffect(() => {
@@ -143,15 +148,22 @@ export function Sidebar<Id extends string>({
     action();
     setOpen(false);
   };
-  const row = (item: SidebarProps<Id>['items'][number]) => (
+  const navRow = (item: SidebarProps<Id>['items'][number], nested = false) => (
     <NavRow
       key={item.id}
       id={item.id}
       label={item.label}
       current={!docs.active && activeId === item.id}
       rail={rail}
+      nested={nested}
       onSelect={() => select(() => onSelect(item.id))}
     />
+  );
+  const row = (item: SidebarProps<Id>['items'][number]) => (
+    <Fragment key={item.id}>
+      {navRow(item)}
+      {items.filter((child) => child.parent === item.id).map((child) => navRow(child, true))}
+    </Fragment>
   );
   const brand = (
     <div className="dx-brand">
@@ -188,7 +200,7 @@ export function Sidebar<Id extends string>({
             <span className={rail ? 'dx-sidebar-divider' : 'dx-sidebar-group'} aria-hidden={rail || undefined}>
               {rail ? null : group}
             </span>
-            {items.filter((item) => item.group === group).map(row)}
+            {items.filter((item) => item.group === group && !item.parent).map(row)}
           </nav>
         ))}
         <nav aria-label="Developer">

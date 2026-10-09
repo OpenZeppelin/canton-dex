@@ -167,6 +167,11 @@
   color: var(--primary);
   background: var(--primary-soft);
 }
+.dx-sidebar-subrow {
+  min-height: 38px;
+  padding-left: 30px;
+  font-size: 13px;
+}
 .dx-sidebar-group {
   padding: 0 12px 8px;
   color: var(--muted-foreground);

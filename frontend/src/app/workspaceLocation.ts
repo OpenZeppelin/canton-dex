@@ -4,6 +4,7 @@ import { FAUCET_SECTION } from '../features/tokens/navigation';
 
 export type View =
   | { name: 'trader-dashboard' }
+  | { name: 'trader-key-index' }
   | { name: 'trader-pools' }
   | { name: 'trader-swap'; poolId?: string; requests?: boolean }
   | {
@@ -49,6 +50,7 @@ export function sectionOf(view: View): Section | undefined {
 export const sectionViews: Record<Section, View> = {
   [FAUCET_SECTION]: { name: FAUCET_SECTION },
   'trader-dashboard': { name: 'trader-dashboard' },
+  'trader-key-index': { name: 'trader-key-index' },
   'trader-pools': { name: 'trader-pools' },
   'trader-swap': { name: 'trader-swap' },
   'trader-liquidity': { name: 'trader-liquidity' },

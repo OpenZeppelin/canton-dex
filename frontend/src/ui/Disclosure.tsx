@@ -7,7 +7,7 @@ import { useId, type ReactNode } from 'react';
  * One item, collapsible, so opening it is the only state it has and closing it
  * returns the screen to what it was.
  */
-export function Disclosure({ summary, children }: { summary: string; children: ReactNode }) {
+export function Disclosure({ summary, children }: { summary: ReactNode; children: ReactNode }) {
   const value = useId();
   return (
     <Accordion type="single" collapsible variant="card" className="dx-disclosure">

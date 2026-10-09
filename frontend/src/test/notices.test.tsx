@@ -257,13 +257,14 @@ describe('onboarding news in the shared notification center', () => {
   });
 
   it('starts quietly at sign-in and still offers the existing receipt after a reload', async () => {
-    renderTrader(ATTESTED);
-    await screen.findByText('KYC attestation');
+    const first = renderTrader(ATTESTED);
+    await goTo(first.user, 'Onboarding');
+    await screen.findByRole('button', { name: /^KYC attestation/ });
     expect(screen.getByRole('status', { name: 'Updates' })).toBeEmptyDOMElement();
     cleanup();
     const { user } = renderTrader(ATTESTED);
-    await screen.findByText('KYC attestation');
-    await user.click(screen.getByRole('button', { name: /Proof and details/ }));
+    await goTo(user, 'Onboarding');
+    await user.click(await screen.findByRole('button', { name: /^KYC attestation/ }));
     expect(await screen.findByText(CONTRACT_ID)).toBeInTheDocument();
     expect(screen.queryByText('KYC attestation confirmed')).not.toBeInTheDocument();
   });

@@ -7,7 +7,7 @@ import { DexProvider, KeycloakRuntime, type Session } from '../app/runtime';
 import type { AuthAdapter, AuthState } from '../auth/types';
 import { LiquidityDesk } from '../features/liquidity/LiquidityDesk';
 import { LiquidityHistory } from '../features/liquidity/LiquidityHistory';
-import { KeyIndexControl } from '../features/wallet/KeyIndexControl';
+import { KeyIndexPage } from '../features/wallet/KeyIndexPage';
 import { accessStep } from '../lib/api/ledger-steps';
 import type { DexClient } from '../lib/api/port';
 import {
@@ -191,7 +191,7 @@ describe('where liquidity lives', () => {
     const user = userEvent.setup();
     const section = async (name: string) => {
       await user.click(await within(await screen.findByRole('navigation', {
-        name: name === 'Onboarding' ? 'Account' : 'Sections',
+        name: name === 'Onboarding' || name === 'Canton key index' ? 'Account' : 'Sections',
       })).findByRole('button', { name }));
     };
 
@@ -216,7 +216,7 @@ describe('where liquidity lives', () => {
     await act(async () => publish!(signedIn('bob')));
     await screen.findByText('Your portfolio');
     expect(screen.queryByRole('dialog', { name: /^Manage position/ })).not.toBeInTheDocument();
-    await user.click(await screen.findByRole('button', { name: 'Account and settings' }));
+    await section('Canton key index');
     expect(await screen.findByLabelText('Canton key index')).toHaveValue(0);
   });
 });
@@ -454,7 +454,7 @@ describe('a first deposit', () => {
         },
       },
       signingWallet({ signTransaction }),
-      <KeyIndexControl />,
+      <KeyIndexPage />,
     );
 
     const index = screen.getByLabelText('Canton key index');

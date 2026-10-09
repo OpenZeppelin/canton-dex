@@ -2,13 +2,10 @@ import { Banner, CardContent, Checkbox, Label, LoadingButton as Button, TextFiel
 import { useForm, type FieldErrors, type Resolver } from 'react-hook-form';
 import { useDemoApi, useDexClient, useWallet } from '../../app/runtime';
 import { useAction, useAsync } from '../../app/useAsync';
-import type { Onboarding, PoolSummary } from '../../lib/api/types';
+import type { Onboarding, PoolAccessStatus, PoolSummary } from '../../lib/api/types';
 import { applicationLimits, COUNTRY_CODE_PATTERN } from '../../lib/api/types';
 import {
   documentCategoryLabels,
-  ledgerStepLabel,
-  ledgerStepLabels,
-  ledgerStepTones,
   onboardingStatusLabels,
   onboardingStatusTones,
   poolNameOf,
@@ -16,16 +13,17 @@ import {
 import { StatusBadge } from '../../ui/Badge';
 import { Card, CardHeader, DataList } from '../../ui/Card';
 import { Disclosure } from '../../ui/Disclosure';
-import { SimulatedLedgerNotice } from '../../ui/SimulatedLedger';
 import { ErrorState, Loading, RefreshFailure } from '../../ui/States';
 import { Steps, type StepItem } from '../../ui/Steps';
-import { AttestationReceipt } from '../dashboard/AttestationReceipt';
 import { DocumentList } from './DocumentList';
+import { LedgerConfirmations } from './LedgerConfirmations';
 import { Note } from '../../ui/Note';
 import { PageHeader } from '../../ui/PageHeader';
 import { documentTemplates, formatSize, toDocument } from './documents';
 import { PartyRegistration } from './PartyRegistration';
 import { isSettling, isWorking } from './progress';
+import { usePoolCatalogue } from '../pools/PoolStatus';
+import { usePoolAccess } from '../pools/usePoolAccess';
 import './onboarding.css';
 
 export function TraderOnboarding() {
@@ -33,7 +31,9 @@ export function TraderOnboarding() {
   const onboarding = useAsync((signal) => client.onboarding.mine({ signal }), [client], {
     pollWhile: isSettling,
   });
-  const pools = useAsync((signal) => client.pools.list({ signal }), [client]);
+  // Both reads keep polling, so pools granted after onboarding still appear here.
+  const pools = usePoolCatalogue();
+  const access = usePoolAccess();
 
   // A refresh keeps the current application on screen.
   if (onboarding.loading && !onboarding.data) return <Loading label="Loading your onboarding" />;
@@ -50,7 +50,12 @@ export function TraderOnboarding() {
       ) : null}
 
       {onboarding.data ? (
-        <OnboardingProgress onboarding={onboarding.data} pools={pools.data ?? []} onChanged={onboarding.reload} />
+        <OnboardingProgress
+          onboarding={onboarding.data}
+          pools={pools.data ?? []}
+          access={access.data}
+          onChanged={onboarding.reload}
+        />
       ) : (
         <ApplicationForm onSubmitted={onboarding.reload} />
       )}
@@ -191,15 +196,15 @@ function ApplicationForm({ onSubmitted }: { onSubmitted: () => void }) {
 function OnboardingProgress({
   onboarding,
   pools,
+  access,
   onChanged,
 }: {
   onboarding: Onboarding;
   pools: PoolSummary[];
+  access: PoolAccessStatus[] | undefined;
   onChanged: () => void;
 }) {
-  // Only the demo produces its own identifiers; the venue's are real.
   const demo = useDemoApi();
-  const simulated = demo !== null;
   const wallet = useWallet();
   const party = onboarding.party;
   const review = onboarding.review;
@@ -267,46 +272,27 @@ function OnboardingProgress({
       state: onboarding.status === 'COMPLETED' ? 'done' : onboarding.ledgerSteps.length > 0 ? 'current' : 'todo',
       body:
         onboarding.ledgerSteps.length > 0 ? (
-          <div className="flex flex-col gap-2">
-            {simulated ? <SimulatedLedgerNotice /> : null}
-            <ul className="flex flex-col gap-2" aria-live="polite">
-              {onboarding.ledgerSteps.map((step) => (
-                <li key={step.key} className="flex items-center justify-between gap-3">
-                  <span>{ledgerStepLabel(step.key, (poolId) => poolNameOf(pools, poolId))}</span>
-                  <StatusBadge
-                    tone={ledgerStepTones[step.status]}
-                    dot={step.status === 'SUBMITTING'}
-                    label={ledgerStepLabels[step.status]}
-                  />
-                </li>
-              ))}
-            </ul>
-          </div>
+          <LedgerConfirmations onboarding={onboarding} pools={pools} access={access} />
         ) : null,
     },
   ];
 
   return (
-    <div className="flex flex-col gap-4">
-      <Card>
-        <CardHeader
-          title={onboarding.application.legalName}
-          description={`Reference ${onboarding.id}`}
-          actions={
-            <StatusBadge
-              tone={onboardingStatusTones[onboarding.status]}
-              dot={isWorking(onboarding)}
-              label={onboardingStatusLabels[onboarding.status]}
-            />
-          }
-        />
-        <CardContent className="onboarding-track p-6">
-          <Steps steps={steps} />
-        </CardContent>
-      </Card>
-
-      {/* The receipt belongs where the reader is waiting, not one screen away. */}
-      <AttestationReceipt onboarding={onboarding} pools={pools} simulated={simulated} />
-    </div>
+    <Card>
+      <CardHeader
+        title={onboarding.application.legalName}
+        description={`Reference ${onboarding.id}`}
+        actions={
+          <StatusBadge
+            tone={onboardingStatusTones[onboarding.status]}
+            dot={isWorking(onboarding)}
+            label={onboardingStatusLabels[onboarding.status]}
+          />
+        }
+      />
+      <CardContent className="onboarding-track p-6">
+        <Steps steps={steps} />
+      </CardContent>
+    </Card>
   );
 }

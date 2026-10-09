@@ -1,6 +1,6 @@
 import { Button } from '@openzeppelin/ui-components';
 import { lazy, Suspense, useRef, type ReactElement } from 'react';
-import { useDemoApi, useDemoControls, useSession, useWallet, type Session } from './app/runtime';
+import { useDemoApi, useDemoControls, useSession, type Session } from './app/runtime';
 import { Sidebar } from './app/Sidebar';
 import { Mark } from './app/Mark';
 import { useDocsRoute } from './app/useDocsRoute';
@@ -30,7 +30,7 @@ import { Faucet } from './features/tokens/Faucet';
 import { FAUCET_SECTION } from './features/tokens/navigation';
 import { SwapDesk } from './features/swap/SwapDesk';
 import { SwapRequestFlow } from './features/swap/SwapRequestFlow';
-import { KeyIndexControl } from './features/wallet/KeyIndexControl';
+import { KeyIndexPage } from './features/wallet/KeyIndexPage';
 import type { GovernanceStatus, Role } from './lib/api/types';
 import { roleLabels } from './lib/labels';
 import { Card } from './ui/Card';
@@ -42,7 +42,7 @@ import { NotificationBell, NotificationToast } from './ui/NotificationBell';
 /** Loaded on first visit, so the docs stay out of the trading bundle. */
 const DocsPage = lazy(() => import('./features/docs/DocsPage').then((module) => ({ default: module.DocsPage })));
 
-type NavItem = { id: Section; label: string; group?: string };
+type NavItem = { id: Section; label: string; group?: string; parent?: Section };
 
 /**
  * Successor invitations open from notifications; governance belongs to DVV.
@@ -64,17 +64,21 @@ function navFor(role: Role, simulated: boolean, operating: boolean): readonly Na
     if (!simulated) sections.push({ id: 'operator-settlement', label: 'Settlement' });
     return sections;
   }
+  if (simulated)
+    return [
+      { id: 'trader-swap', label: 'Swap' },
+      { id: 'trader-pools', label: 'Pools' },
+      { id: 'trader-dashboard', label: 'Portfolio' },
+      { id: 'trader-onboarding', label: 'Onboarding', group: 'Account' },
+    ];
   return [
     { id: 'trader-swap', label: 'Swap' },
     { id: 'trader-pools', label: 'Pools' },
-    ...(simulated
-      ? [{ id: 'trader-dashboard' as const, label: 'Portfolio' }]
-      : [
-          { id: 'trader-liquidity' as const, label: 'Portfolio' },
-          { id: 'trader-dashboard' as const, label: 'Account overview', group: 'Account' },
-        ]),
-    { id: 'trader-onboarding', label: 'Onboarding', group: 'Account' },
-    ...(simulated ? [] : [{ id: FAUCET_SECTION, label: 'Faucet', group: 'Account' } as const]),
+    { id: 'trader-liquidity', label: 'Portfolio' },
+    { id: 'trader-dashboard', label: 'Account overview', group: 'Account' },
+    { id: 'trader-onboarding', label: 'Onboarding', group: 'Account', parent: 'trader-dashboard' },
+    { id: 'trader-key-index', label: 'Canton key index', group: 'Account', parent: 'trader-dashboard' },
+    { id: FAUCET_SECTION, label: 'Faucet', group: 'Account' },
   ];
 }
 
@@ -251,7 +255,6 @@ function AccountMenu({
 }) {
   // A real session shows who is signed in. Only the demo can act as someone else.
   const choosable = session.switchTo && session.identities && session.identities.length > 0;
-  const wallet = useWallet();
 
   return (
     <>
@@ -278,8 +281,6 @@ function AccountMenu({
           <span className="text-muted-foreground text-xs">{roleLabels[session.current.role]}</span>
         </div>
       ) : null}
-
-      {wallet && session.current?.role === 'TRADER' ? <KeyIndexControl /> : null}
 
       <div className="flex flex-wrap items-center gap-1.5">
         {session.logout && signedIn ? (
@@ -411,6 +412,8 @@ function ViewContent({
       return <NewPoolProposals />;
     case 'trader-dashboard':
       return <TraderDashboard onGo={goTrader} />;
+    case 'trader-key-index':
+      return <KeyIndexPage />;
     case 'trader-pools':
       return (
         <TraderPools

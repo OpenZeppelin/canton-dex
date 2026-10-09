@@ -11,7 +11,6 @@ import { AsyncSection, EmptyState, ErrorState, Loading, RefreshFailure } from '.
 import { isSettling, isWorking } from '../onboarding/progress';
 import { usePoolCatalogue } from '../pools/PoolStatus';
 import { grantedPoolIds, usePoolAccess } from '../pools/usePoolAccess';
-import { AttestationReceipt } from './AttestationReceipt';
 import { Holdings } from './Holdings';
 import { nextStep, type NextStepTarget } from './nextStep';
 import { PoolAccess } from './PoolAccess';
@@ -109,8 +108,6 @@ export function TraderDashboard({
           </AsyncSection>
         </Card>
       </div>
-
-      <AttestationReceipt onboarding={onboarding.data ?? null} pools={catalogue.data ?? []} simulated={demo !== null} />
     </div>
   );
 }

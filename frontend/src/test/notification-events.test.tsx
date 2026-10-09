@@ -5,9 +5,10 @@ import {
   activityNotificationsBetween, faucetNotificationsBetween, loadActivityUpdates, NotificationEvents,
   poolAccessNotificationsBetween, poolNotificationsBetween, settlementNotificationsBetween, successionNotificationsBetween,
 } from '../app/NotificationEvents';
-import { useNotifications, type NotificationDestination } from '../app/notifications';
+import { useNotifications } from '../app/notifications';
 import { DexProvider } from '../app/runtime';
 import type { AsyncResult } from '../app/useAsync';
+import type { Section } from '../app/workspaceLocation';
 import type { DemoApi } from '../lib/api/demo';
 import type { DexClient } from '../lib/api/port';
 import { DomainError, type FaucetResult, type GovernancePool, type GovernanceStatus, type Onboarding, type PoolAccessStatus, type PoolProposalRecord, type Profile } from '../lib/api/types';
@@ -51,10 +52,10 @@ function Notifications() {
 
 function show(client: DexClient, profile = TRADER, options: {
   operating?: boolean; demo?: DemoApi | null; status?: AsyncResult<GovernanceStatus>; observing?: boolean;
-  sections?: readonly (NotificationDestination | 'trader-dashboard')[];
+  sections?: readonly Section[];
 } = {}) {
   const governanceSections = ['active-pools'] as const;
-  let sections: readonly (NotificationDestination | 'trader-dashboard')[] = [];
+  let sections: readonly Section[] = [];
   if (profile.role === 'TRADER') sections = ['trader-onboarding', 'trader-swap', 'trader-liquidity', 'trader-faucet'];
   if (profile.role === 'DVV') sections = ['new-pool-proposals', ...governanceSections];
   if (profile.role === 'OPERATOR' && (options.operating || options.demo)) {

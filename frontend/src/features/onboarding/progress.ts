@@ -1,4 +1,4 @@
-import { accessStepPoolId, ATTESTATION_STEP } from '../../lib/api/ledger-steps';
+import { ATTESTATION_STEP } from '../../lib/api/ledger-steps';
 import {
   venueErrorCode,
   type LedgerStep,
@@ -41,18 +41,6 @@ export function isWorking(onboarding: Onboarding | null | undefined): boolean {
 export function isReconciling(onboarding: Onboarding | null | undefined): boolean {
   const status = onboarding?.status;
   return status === 'PARTY_UNRESOLVED' || status === 'LEDGER_UNRESOLVED';
-}
-
-/**
- * Pools granted during onboarding. These historical steps do not report
- * later revocations; the venue rechecks current access before each operation.
- */
-export function confirmedPoolIds(onboarding: Onboarding | null | undefined): string[] {
-  if (!onboarding) return [];
-  return onboarding.ledgerSteps
-    .filter((step) => step.status === 'CONFIRMED')
-    .map((step) => accessStepPoolId(step.key))
-    .filter((poolId): poolId is string => poolId !== null);
 }
 
 /** True when the venue refused an action because the trader's KYC or pool access is not current. */

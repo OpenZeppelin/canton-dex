@@ -8,6 +8,7 @@ import { liquidityFinished } from '../features/liquidity/terms';
 import { swapFinished } from '../features/swap/terms';
 import { useDemoApi, useDexClient, useSession } from './runtime';
 import { useAsync, type AsyncResult } from './useAsync';
+import type { Section } from './workspaceLocation';
 import { useNotificationPublish, useNotificationRetention, useNotifications, type EventNotice, type NotificationDestination, type NotificationInput } from './notifications';
 
 function notification(notice: EventNotice, prefix: string, destination: NotificationDestination): NotificationInput {
@@ -380,7 +381,7 @@ function SuccessorEvents({ governance, partyId }: { governance: AsyncResult<Gove
 /** The session provider remounts these sources whenever the account, role or client changes. */
 export function NotificationEvents({ governance, sections }: {
   governance: AsyncResult<GovernanceStatus>;
-  sections: readonly (NotificationDestination | 'trader-dashboard')[];
+  sections: readonly Section[];
 }) {
   const demo = useDemoApi();
   const { current } = useSession();

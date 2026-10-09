@@ -7,7 +7,9 @@ import type { DemoApi } from '../lib/api/demo';
 import type { DexClient } from '../lib/api/port';
 import type { CantonWallet } from '../wallet/types';
 import { keycloakSession, testClient } from './clients';
+import { goTo } from './flows';
 import { testWallet } from './wallets';
+import { poolAccessRows } from '../features/onboarding/LedgerConfirmations';
 import { TraderOnboarding } from '../features/onboarding/TraderOnboarding';
 import type { LedgerStep, Onboarding, PoolSummary, Profile } from '../lib/api/types';
 import { formatZonedDateTime } from '../lib/labels';
@@ -99,19 +101,20 @@ function renderDashboard(
 }
 
 /**
- * The proof sits behind a disclosure, so a reader opens it before any of it is
- * on the screen. Returns the card it lives in.
+ * Ledger confirmations fold their detail, so a reader opens a row before any of
+ * it is on the screen. Returns the opened region.
  */
-async function openProof(user: UserEvent): Promise<HTMLElement> {
-  const receipt = (
-    await screen.findByRole('heading', { name: 'KYC attestation' })
-  ).closest<HTMLElement>('[data-slot="card"]')!;
-  await user.click(within(receipt).getByRole('button', { name: /Proof and details/ }));
-  await within(receipt).findByRole('region');
-  return receipt;
+async function openRow(user: UserEvent, name: string): Promise<HTMLElement> {
+  await user.click(await screen.findByRole('button', { name: new RegExp(`^${name}`) }));
+  return screen.findByRole('region', { name: new RegExp(`^${name}`) });
 }
 
+const openProof = (user: UserEvent) => openRow(user, 'KYC attestation');
+
 describe('the attestation receipt', () => {
+  // The proof folds into the onboarding page's ledger confirmations.
+  const PROOF = { name: /^KYC attestation/ };
+
   it('carries the whole contract identifier, its issuer, the party and the pools', async () => {
     const user = renderDashboard(() =>
       Promise.resolve(
@@ -122,17 +125,19 @@ describe('the attestation receipt', () => {
       ),
     );
 
-    const receipt = await openProof(user);
+    await goTo(user, 'Onboarding');
+    const proof = await openProof(user);
     // The full identifier, not a shortened one a reader could not use.
-    expect(within(receipt).getByText(CONTRACT_ID)).toBeInTheDocument();
-    expect(within(receipt).getByText('venue-operator::1220beef')).toBeInTheDocument();
-    expect(within(receipt).getByText('whitfield::1220aa')).toBeInTheDocument();
-    expect(within(receipt).getByText('USDC / EURC')).toBeInTheDocument();
-    expect(within(receipt).getByText('1220update01')).toBeInTheDocument();
+    expect(within(proof).getByText(CONTRACT_ID)).toBeInTheDocument();
+    expect(within(proof).getByText('venue-operator::1220beef')).toBeInTheDocument();
+    expect(within(proof).getByText('whitfield::1220aa')).toBeInTheDocument();
+    expect(within(proof).getByText('1220update01')).toBeInTheDocument();
+    const access = await openRow(user, 'Pool access');
+    expect(within(access).getByText('USDC / EURC')).toBeInTheDocument();
   });
 
   it('appears even while a pool access step is still unresolved', async () => {
-    renderDashboard(() =>
+    const user = renderDashboard(() =>
       Promise.resolve(
         onboardingWith(
           [CONFIRMED_ATTESTATION, step({ key: 'access:pool-usdc-eurc', status: 'UNRESOLVED' })],
@@ -141,27 +146,33 @@ describe('the attestation receipt', () => {
       ),
     );
 
-    expect(await screen.findByText('KYC attestation')).toBeInTheDocument();
     // The onboarding is not complete, and the screen does not pretend it is.
-    expect(screen.getByText('Confirming a ledger command')).toBeInTheDocument();
+    expect(await screen.findByText('Confirming a ledger command')).toBeInTheDocument();
+    await goTo(user, 'Onboarding');
+    expect(await screen.findByRole('button', PROOF)).toBeInTheDocument();
   });
 
   it('never labels a real ledger identifier simulated', async () => {
-    renderDashboard(() =>
+    const user = renderDashboard(() =>
       Promise.resolve(onboardingWith([CONFIRMED_ATTESTATION], 'LEDGER_PENDING')),
     );
 
-    const receipt = (await screen.findByText('KYC attestation')).closest<HTMLElement>('[data-slot="card"]')!;
-    expect(receipt.textContent).not.toMatch(/simulated|demo/i);
+    await goTo(user, 'Onboarding');
+    const proof = await openProof(user);
+    expect(proof.textContent).not.toMatch(/simulated|demo/i);
   });
 
   it('shows nothing before the attestation confirms', async () => {
-    renderDashboard(() =>
+    const user = renderDashboard(() =>
       Promise.resolve(onboardingWith([step({ key: 'attestation' })], 'LEDGER_PENDING')),
     );
 
     await screen.findByText('Finishing on the ledger');
-    expect(screen.queryByText('KYC attestation')).not.toBeInTheDocument();
+    await goTo(user, 'Onboarding');
+    expect(await screen.findByRole('heading', { name: 'Whitfield Capital LLC' })).toBeInTheDocument();
+    // A pending attestation is a plain row with nothing to open.
+    expect(screen.getByText('KYC attestation')).toBeInTheDocument();
+    expect(screen.queryByRole('button', PROOF)).not.toBeInTheDocument();
   });
 
   it('keeps the confirmation once in the global notification center', async () => {
@@ -182,9 +193,10 @@ describe('the attestation receipt', () => {
   });
 
   it('stays quiet when a reload already finds the attestation', async () => {
-    renderDashboard(() => Promise.resolve(onboardingWith([CONFIRMED_ATTESTATION], 'COMPLETED')));
+    const user = renderDashboard(() => Promise.resolve(onboardingWith([CONFIRMED_ATTESTATION], 'COMPLETED')));
 
-    expect(await screen.findByText('KYC attestation')).toBeInTheDocument();
+    await goTo(user, 'Onboarding');
+    expect(await screen.findByRole('button', PROOF)).toBeInTheDocument();
     expect(screen.queryByText('KYC attestation confirmed')).not.toBeInTheDocument();
   });
 });
@@ -315,13 +327,34 @@ describe('the onboarding screen a trader waits on', () => {
       ),
     );
 
-    const receipt = await openProof(user);
-    expect(within(receipt).getByText(CONTRACT_ID)).toBeInTheDocument();
-    // KYC evidence is not the same as access, and the card says which is which.
-    expect(within(receipt).getByText('USDC / EURC')).toBeInTheDocument();
-    expect(
-      within(receipt).getByText('Awaiting confirmation'),
-    ).toBeInTheDocument();
+    const proof = await openProof(user);
+    expect(within(proof).getByText(CONTRACT_ID)).toBeInTheDocument();
+    // KYC evidence is not the same as access, and each row says which is which.
+    const access = await openRow(user, 'Pool access');
+    const row = within(access).getByText('USDC / EURC').closest('li')!;
+    expect(within(row).getByText('Submitting')).toBeInTheDocument();
+  });
+
+  it('keeps pool access current with grants and requests made after onboarding', () => {
+    const onboarding = onboardingWith(
+      [CONFIRMED_ATTESTATION, step({ key: 'access:pool-usdc-eurc', status: 'CONFIRMED', contractId: '00access' })],
+      'COMPLETED',
+    );
+    const pending = {
+      id: 'access-1', poolId: 'pool-btc-usdc', trader: 'whitfield::1220aa', displayName: 'Whitfield',
+      status: 'PENDING' as const, createdAt: '2026-10-07T12:00:00Z', updatedAt: '2026-10-07T12:00:00Z',
+    };
+    const rows = poolAccessRows(onboarding, [
+      { poolId: 'pool-usdc-eurc', hasAccess: true, request: null },
+      { poolId: 'pool-cc-usdc', hasAccess: true, request: null },
+      { poolId: 'pool-btc-usdc', hasAccess: false, request: pending },
+      { poolId: 'pool-eth-usdc', hasAccess: false, request: null },
+    ]);
+    expect(rows.map(({ poolId, label }) => [poolId, label])).toEqual([
+      ['pool-usdc-eurc', 'Confirmed'],
+      ['pool-cc-usdc', 'Confirmed'],
+      ['pool-btc-usdc', 'Requested'],
+    ]);
   });
 
   it('runs the steps in the order the venue enforces', async () => {
@@ -413,7 +446,8 @@ describe('the onboarding screen a trader waits on', () => {
     const demo = { pools: {}, swaps: {} } as unknown as DemoApi;
     const user = renderOnboarding(onboardingWith([CONFIRMED_ATTESTATION], 'COMPLETED'), demo);
 
-    const receipt = await openProof(user);
-    expect(within(receipt).getByText('Simulated ledger')).toBeInTheDocument();
+    await openProof(user);
+    // One notice covers every identifier in the ledger confirmations.
+    expect(screen.getAllByText('Simulated ledger')).toHaveLength(1);
   });
 });

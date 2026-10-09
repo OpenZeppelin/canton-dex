@@ -140,7 +140,7 @@ export function useWalletSigner(
       if (signed.fingerprint !== prepared.publicKeyFingerprint) {
         throw new WalletError(
           'mismatch',
-          `MetaMask signed with the key at index ${keyIndex}, and your party is registered to another one. Open Account and settings, choose the Canton key index you registered with, then try again. Nothing was submitted.`,
+          `MetaMask signed with the key at index ${keyIndex}, and your party is registered to another one. Open Canton key index under Account overview, choose the index you registered with, then try again. Nothing was submitted.`,
         );
       }
       return signed.signature;

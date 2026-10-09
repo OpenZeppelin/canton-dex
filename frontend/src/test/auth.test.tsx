@@ -210,7 +210,7 @@ describe('real sign-in', () => {
     const sections = Array.from(nav.querySelectorAll('button')).map((button) => button.textContent);
     expect(sections).toEqual(['Swap', 'Pools', 'Portfolio']);
     const secondary = screen.getByRole('navigation', { name: 'Account' });
-    expect(within(secondary).getAllByRole('button').map((button) => button.textContent)).toEqual(['Account overview', 'Onboarding', 'Faucet']);
+    expect(within(secondary).getAllByRole('button').map((button) => button.textContent)).toEqual(['Account overview', 'Onboarding', 'Canton key index', 'Faucet']);
   });
 
   it('shows an operator and the DVV the sections the venue serves, and no trader screen', async () => {
