@@ -58,6 +58,7 @@ const STAGES: Record<string, Stage> = {
   SUBMITTING: 'inFlight',
   UNRESOLVED: 'inFlight',
   SETTLING: 'inFlight',
+  CANCELLING: 'inFlight',
   WITHDRAWING: 'inFlight',
   WITHDRAWAL_UNRESOLVED: 'inFlight',
   RECOVERING: 'inFlight',

@@ -1,16 +1,19 @@
 import { LoadingButton as Button } from '@openzeppelin/ui-components';
-import { useDemoApi, useDexClient } from '../../app/runtime';
+import type { TaggedRequest } from '@canton-dex/client';
+import { useDemoApi, useDexClient, useWallet } from '../../app/runtime';
 import { useAsync } from '../../app/useAsync';
 import type { Onboarding } from '../../lib/api/types';
-import { onboardingStatusLabels, onboardingStatusTones, shortParty } from '../../lib/labels';
+import { shortParty } from '../../lib/labels';
 import { Mono } from '../../ui/Mono';
 import { StatusBadge } from '../../ui/Badge';
 import { Card, CardHeader } from '../../ui/Card';
 import { PageHeader } from '../../ui/PageHeader';
 import { AsyncSection, EmptyState, ErrorState, Loading, RefreshFailure } from '../../ui/States';
-import { isSettling, isWorking } from '../onboarding/progress';
+import { isSettling } from '../onboarding/progress';
+import { OnboardingJourney } from '../onboarding/OnboardingJourney';
 import { usePoolCatalogue } from '../pools/PoolStatus';
-import { grantedPoolIds, usePoolAccess } from '../pools/usePoolAccess';
+import { accessiblePoolIds, grantedPoolIds, usePoolAccess } from '../pools/usePoolAccess';
+import { useWalletSigner } from '../wallet/signing';
 import { Holdings } from './Holdings';
 import { nextStep, type NextStepTarget } from './nextStep';
 import { PoolAccess } from './PoolAccess';
@@ -26,12 +29,16 @@ import './dashboard.css';
  */
 export function TraderDashboard({
   onGo,
+  onOpenActivity,
 }: {
   /** The pool is the one the trader picked, where they picked one. */
   onGo: (target: NextStepTarget, poolId?: string) => void;
+  /** Opens one request where its own history lists it. */
+  onOpenActivity: (item: TaggedRequest) => void;
 }) {
   const client = useDexClient();
   const demo = useDemoApi();
+  const wallet = useWallet();
   const onboarding = useAsync((signal) => client.onboarding.mine({ signal }), [client], {
     pollWhile: isSettling,
   });
@@ -40,6 +47,7 @@ export function TraderDashboard({
   const access = usePoolAccess();
   const granted = grantedPoolIds(access.data);
   const party = onboarding.data?.party?.partyId;
+  const signer = useWalletSigner(wallet, onboarding.data?.party ?? null);
 
   return (
     <div className="flex flex-col gap-6 fade-in">
@@ -63,15 +71,15 @@ export function TraderDashboard({
           <ErrorState error={onboarding.error} onRetry={onboarding.reload} />
         </Card>
       ) : (
-        <StatusStrip
-          onboarding={onboarding.data}
-          loading={onboarding.loading}
-          onGo={onGo}
-        />
+        <StatusStrip onboarding={onboarding.data} loading={onboarding.loading} onGo={onGo} />
       )}
 
       <div className="account-grid">
-        {demo ? <SwapRequestsCard demo={demo} /> : <Holdings />}
+        {demo ? (
+          <SwapRequestsCard demo={demo} />
+        ) : (
+          <Holdings signer={signer} openPoolIds={accessiblePoolIds(access)} onOpenActivity={onOpenActivity} />
+        )}
         <Card>
           <CardHeader
             title="Pool access"
@@ -86,7 +94,9 @@ export function TraderDashboard({
           >
             {(pools) =>
               access.data === undefined ? (
-                access.error ? null : <Loading label="Checking pool access" />
+                access.error ? null : (
+                  <Loading label="Checking pool access" />
+                )
               ) : granted.length === 0 ? (
                 <EmptyState
                   title="No pool access yet"
@@ -112,12 +122,7 @@ export function TraderDashboard({
   );
 }
 
-/**
- * The state the venue reports, and the one thing to do about it.
- *
- * It states a condition rather than opening a subject, so it is a strip and
- * not a card: a reader takes the action or reads past it in one glance.
- */
+/** The next action and the progress confirmed by the venue. */
 function StatusStrip({
   onboarding,
   loading,
@@ -134,29 +139,23 @@ function StatusStrip({
   }
 
   const step = nextStep(onboarding ?? null);
-  if (!step) return null;
+  if (!step && onboarding?.status !== 'COMPLETED') return null;
   return (
     <div className="account-next-step">
-      <div className="flex min-w-0 flex-1 flex-col gap-2">
-        <p className="account-next-title">{step.headline}</p>
-        {step.detail ? <p className="text-muted-foreground text-sm">{step.detail}</p> : null}
+      <div className="account-next-heading">
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
+          <p className="account-next-title">{step?.headline ?? 'Onboarding complete'}</p>
+          {step?.detail ? <p className="text-muted-foreground text-sm">{step.detail}</p> : null}
+        </div>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {step?.action ? (
+            <Button variant={step.primary ? 'default' : 'secondary'} onClick={() => onGo(step.action!.target)}>
+              {step.action.label}
+            </Button>
+          ) : null}
+        </div>
       </div>
-      <div className="flex flex-wrap items-center gap-2.5">
-        {onboarding ? (
-          <StatusBadge
-            tone={onboardingStatusTones[onboarding.status]}
-            dot={isWorking(onboarding)}
-            label={onboardingStatusLabels[onboarding.status]}
-          />
-        ) : (
-          <StatusBadge tone="neutral" label="Not started" />
-        )}
-        {step.action ? (
-          <Button variant={step.primary ? 'default' : 'secondary'} onClick={() => onGo(step.action!.target)}>
-            {step.action.label}
-          </Button>
-        ) : null}
-      </div>
+      <OnboardingJourney onboarding={onboarding ?? null} />
     </div>
   );
 }

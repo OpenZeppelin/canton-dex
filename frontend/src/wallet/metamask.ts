@@ -184,7 +184,7 @@ function readString(source: Record<string, unknown>, field: string): string {
 }
 
 function readObject(answer: unknown, method: string): Record<string, unknown> {
-  if (typeof answer !== 'object' || answer === null) {
+  if (typeof answer !== 'object' || answer === null || Array.isArray(answer)) {
     throw new WalletError('response', `The Canton Snap gave no answer to ${method}.`);
   }
   return answer as Record<string, unknown>;
@@ -307,6 +307,23 @@ export function createMetaMaskWallet(scope: Window = window): CantonWallet {
   }
 
   return {
+    async status() {
+      let provider: Eip1193Provider;
+      try {
+        provider = await requireProvider(scope);
+      } catch {
+        return 'missing';
+      }
+      try {
+        const connected = await connectedSnap(provider);
+        if (!connected) return 'disconnected';
+        assertUsable(connected);
+        return 'connected';
+      } catch {
+        return 'disconnected';
+      }
+    },
+
     async connect() {
       const provider = await requireProvider(scope);
       // A Snap already connected to this site is the one to use. Asking to

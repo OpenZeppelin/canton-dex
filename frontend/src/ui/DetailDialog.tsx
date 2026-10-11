@@ -12,14 +12,16 @@ export function DetailDialog({
   title,
   label,
   children,
+  defaultOpen = false,
 }: {
   title: string;
   /** The button's accessible name, which says whose detail it opens. */
   label: string;
   children: ReactNode;
+  defaultOpen?: boolean;
 }) {
   return (
-    <Dialog>
+    <Dialog defaultOpen={defaultOpen}>
       <DialogTrigger asChild>
         <Button size="sm" variant="ghost" aria-label={label}>
           Details

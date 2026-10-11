@@ -2,6 +2,7 @@ import { Button, Popover, PopoverContent, PopoverTrigger } from '@openzeppelin/u
 import { TextControl } from './Field';
 
 const PRESETS = [10, 50, 100] as const;
+export const DEFAULT_SLIPPAGE_BPS = '50';
 
 /** The UI uses percentages; the API and custom input keep whole basis points. */
 export function SlippageSettings({

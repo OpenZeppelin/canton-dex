@@ -156,6 +156,7 @@ export function OperatorOnboardingDetail({ onboardingId, onBack }: { onboardingI
         <ReviewPanel
           key={request.id}
           onboarding={request}
+          reviewUnavailable={queue.error !== undefined}
           pools={pools.data}
           poolsError={pools.error}
           onRetryPools={pools.reload}
@@ -236,12 +237,14 @@ function acceptedDetail(party: PartyPreparation | null): string {
 
 function ReviewPanel({
   onboarding,
+  reviewUnavailable,
   pools,
   poolsError,
   onRetryPools,
   onReviewed,
 }: {
   onboarding: Onboarding;
+  reviewUnavailable: boolean;
   pools: PoolSummary[] | undefined;
   poolsError: Error | undefined;
   onRetryPools: () => void;
@@ -301,6 +304,7 @@ function ReviewPanel({
     );
 
   async function decide(decision: 'APPROVED' | 'REJECTED') {
+    if (reviewUnavailable || (decision === 'APPROVED' && (poolsError || !pools))) return;
     setTouched(true);
     if (decision === 'APPROVED' && (selected.length === 0 || !hintValid)) return;
     if (await review.perform(decision)) onReviewed();
@@ -362,11 +366,15 @@ function ReviewPanel({
           }}
         >
           <div className="flex flex-col gap-3">
-            <Button loading={review.pending} disabled={review.pending} onClick={() => decide('APPROVED')}>
+            <Button
+              loading={review.pending}
+              disabled={review.pending || reviewUnavailable || poolsError !== undefined || pools === undefined}
+              onClick={() => decide('APPROVED')}
+            >
               Accept with {selected.length} pool{selected.length === 1 ? '' : 's'}
             </Button>
             <DialogTrigger asChild>
-              <Button variant="ghost" className="text-destructive" disabled={review.pending}>
+              <Button variant="ghost" className="text-destructive" disabled={review.pending || reviewUnavailable}>
                 Reject
               </Button>
             </DialogTrigger>
@@ -388,7 +396,7 @@ function ReviewPanel({
               <Button
                 variant="destructive"
                 loading={review.pending}
-                disabled={review.pending}
+                disabled={review.pending || reviewUnavailable}
                 onClick={() => decide('REJECTED')}
               >
                 Yes, reject

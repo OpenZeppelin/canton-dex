@@ -25,7 +25,7 @@ function outcome(proposal: PoolProposalRecord): EventNotice | null {
       return {
         kind: `${proposal.proposalId}:REJECTED`,
         title: `${proposal.name} rejected`,
-        detail: proposal.error ?? 'The dvv rejected this proposal.',
+        detail: proposal.error ?? 'The DVV rejected this proposal.',
         tone: 'warning',
       };
     case 'FAILED':
@@ -57,7 +57,10 @@ export function poolNoticesBetween(
     if (was?.decisionPending && !proposal.decisionPending && proposal.error !== null) {
       notices.push(failedDecision(proposal));
     } else {
-      const acceptanceCompleted = proposal.status === 'CREATED' && proposal.error === null && !proposal.decisionPending &&
+      const acceptanceCompleted =
+        proposal.status === 'CREATED' &&
+        proposal.error === null &&
+        !proposal.decisionPending &&
         (was?.error != null || was?.decisionPending);
       if (was?.status !== proposal.status || acceptanceCompleted) {
         const notice = outcome(proposal);
@@ -65,37 +68,57 @@ export function poolNoticesBetween(
       }
     }
 
-    const becamePending = proposal.status === 'PENDING' && was?.status !== 'PENDING' && !was?.decisionPending && !proposal.decisionPending;
+    const becamePending =
+      proposal.status === 'PENDING' && was?.status !== 'PENDING' && !was?.decisionPending && !proposal.decisionPending;
     const proposalConfirmed = becamePending && (!was || was.proposalCid === null);
-    if (authority && proposalConfirmed) notices.push({
-      kind: `${proposal.proposalId}:NEW`, title: 'New pool proposal', detail: proposal.name,
-    });
-    if (!authority && proposalConfirmed && proposal.error === null) notices.push({
-      kind: `${proposal.proposalId}:PENDING`, title: `${proposal.name} proposal confirmed`,
-      detail: 'Waiting for the dvv decision.', tone: 'success',
-    });
-    if (becamePending && was?.proposalCid != null && proposal.error !== null) notices.push({
-      kind: `${proposal.proposalId}:WITHDRAWAL_FAILED:${proposal.updatedAt}`, title: `${proposal.name} withdrawal needs attention`,
-      detail: proposal.error, tone: 'error',
-    });
+    if (authority && proposalConfirmed)
+      notices.push({
+        kind: `${proposal.proposalId}:NEW`,
+        title: 'New pool proposal',
+        detail: proposal.name,
+      });
+    if (!authority && proposalConfirmed && proposal.error === null)
+      notices.push({
+        kind: `${proposal.proposalId}:PENDING`,
+        title: `${proposal.name} proposal confirmed`,
+        detail: 'Waiting for the DVV decision.',
+        tone: 'success',
+      });
+    if (becamePending && was?.proposalCid != null && proposal.error !== null)
+      notices.push({
+        kind: `${proposal.proposalId}:WITHDRAWAL_FAILED:${proposal.updatedAt}`,
+        title: `${proposal.name} withdrawal needs attention`,
+        detail: proposal.error,
+        tone: 'error',
+      });
     let operation = 'proposal';
     if (proposal.decisionPending) operation = 'decision';
     else if (proposal.proposalCid !== null) operation = 'withdrawal';
-    if (was?.status !== proposal.status && proposal.status === 'SUBMITTING' && !proposal.decisionPending) notices.push({
-      kind: `${proposal.proposalId}:${operation}:SUBMITTING:${proposal.updatedAt}`, title: `${proposal.name} ${operation} sent`,
-      detail: 'Waiting for ledger confirmation.',
-    });
-    if (!was?.decisionPending && proposal.decisionPending) notices.push({
-      kind: `${proposal.proposalId}:DECISION_PENDING:${proposal.updatedAt}`, title: `${proposal.name} decision pending`,
-      detail: 'Waiting for ledger confirmation and settlement permission.',
-    });
-    if (was?.status !== proposal.status && proposal.status === 'UNRESOLVED') notices.push({
-      kind: `${proposal.proposalId}:${operation}:UNRESOLVED:${proposal.updatedAt}`, title: `${proposal.name} ${operation} outcome unknown`,
-      detail: 'The venue is checking the ledger. Confirmation is still pending.', tone: 'warning',
-    });
-    if (was?.status !== proposal.status && proposal.status === 'WITHDRAWN') notices.push({
-      kind: `${proposal.proposalId}:WITHDRAWN`, title: `${proposal.name} proposal withdrawn`, tone: 'success',
-    });
+    if (was?.status !== proposal.status && proposal.status === 'SUBMITTING' && !proposal.decisionPending)
+      notices.push({
+        kind: `${proposal.proposalId}:${operation}:SUBMITTING:${proposal.updatedAt}`,
+        title: `${proposal.name} ${operation} sent`,
+        detail: 'Waiting for ledger confirmation.',
+      });
+    if (!was?.decisionPending && proposal.decisionPending)
+      notices.push({
+        kind: `${proposal.proposalId}:DECISION_PENDING:${proposal.updatedAt}`,
+        title: `${proposal.name} decision pending`,
+        detail: 'Waiting for ledger confirmation and settlement permission.',
+      });
+    if (was?.status !== proposal.status && proposal.status === 'UNRESOLVED')
+      notices.push({
+        kind: `${proposal.proposalId}:${operation}:UNRESOLVED:${proposal.updatedAt}`,
+        title: `${proposal.name} ${operation} outcome unknown`,
+        detail: 'The venue is checking the ledger. Confirmation is still pending.',
+        tone: 'warning',
+      });
+    if (was?.status !== proposal.status && proposal.status === 'WITHDRAWN')
+      notices.push({
+        kind: `${proposal.proposalId}:WITHDRAWN`,
+        title: `${proposal.name} proposal withdrawn`,
+        tone: 'success',
+      });
   }
   return notices;
 }

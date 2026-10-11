@@ -16,6 +16,8 @@ import {
   ArrowLeftRight,
   BookOpen,
   CirclePlus,
+  ChevronDown,
+  ChevronRight,
   ClipboardList,
   Droplets,
   KeyRound,
@@ -32,14 +34,21 @@ import {
   WalletCards,
   type LucideIcon,
 } from 'lucide-react';
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { FAUCET_SECTION } from '../features/tokens/navigation';
 import { Mark } from './Mark';
 import { useIsCompact } from './useMediaQuery';
 
+interface NavItem<Id extends string> {
+  id: Id;
+  label: string;
+  group?: string;
+  parent?: Id;
+}
+
 interface SidebarProps<Id extends string> {
-  /** A `parent` nests the item under that item's row. */
-  items: readonly { id: Id; label: string; group?: string; parent?: Id }[];
+  /** A `parent` nests the item in that row's collapsible group. */
+  items: readonly NavItem<Id>[];
   activeId: Id | undefined;
   onSelect: (id: Id) => void;
   docs: { active: boolean; onSelect: () => void };
@@ -110,6 +119,72 @@ function NavRow({
   );
 }
 
+function NavBranch<Id extends string>({
+  item,
+  childItems,
+  activeId,
+  rail,
+  onSelect,
+}: {
+  item: NavItem<Id>;
+  childItems: readonly NavItem<Id>[];
+  activeId: Id | undefined;
+  rail: boolean;
+  onSelect: (id: Id) => void;
+}) {
+  const childId = childItems.find((child) => child.id === activeId)?.id;
+  const [expanded, setExpanded] = useState(childId !== undefined);
+  const childrenId = useId();
+
+  useEffect(() => {
+    if (childId !== undefined) setExpanded(true);
+  }, [childId]);
+
+  const toggleLabel = `${expanded ? 'Collapse' : 'Expand'} ${item.label}`;
+  return (
+    <div className="dx-sidebar-branch">
+      <div className="dx-sidebar-parent">
+        <NavRow
+          id={item.id}
+          label={item.label}
+          current={activeId === item.id}
+          rail={rail}
+          onSelect={() => onSelect(item.id)}
+        />
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="dx-sidebar-disclosure"
+              aria-label={toggleLabel}
+              aria-expanded={expanded}
+              aria-controls={childrenId}
+              onClick={() => setExpanded((value) => !value)}
+            >
+              {expanded ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="right">{toggleLabel}</TooltipContent>
+        </Tooltip>
+      </div>
+      <div id={childrenId} className="dx-sidebar-children" hidden={!expanded}>
+        {childItems.map((child) => (
+          <NavRow
+            key={child.id}
+            id={child.id}
+            label={child.label}
+            current={activeId === child.id}
+            rail={rail}
+            nested
+            onSelect={() => onSelect(child.id)}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function Sidebar<Id extends string>({
   items,
   activeId,
@@ -148,23 +223,31 @@ export function Sidebar<Id extends string>({
     action();
     setOpen(false);
   };
-  const navRow = (item: SidebarProps<Id>['items'][number], nested = false) => (
+  const navRow = (item: SidebarProps<Id>['items'][number]) => (
     <NavRow
       key={item.id}
       id={item.id}
       label={item.label}
       current={!docs.active && activeId === item.id}
       rail={rail}
-      nested={nested}
       onSelect={() => select(() => onSelect(item.id))}
     />
   );
-  const row = (item: SidebarProps<Id>['items'][number]) => (
-    <Fragment key={item.id}>
-      {navRow(item)}
-      {items.filter((child) => child.parent === item.id).map((child) => navRow(child, true))}
-    </Fragment>
-  );
+  const row = (item: SidebarProps<Id>['items'][number]) => {
+    const children = items.filter((child) => child.parent === item.id);
+    return children.length ? (
+      <NavBranch
+        key={item.id}
+        item={item}
+        childItems={children}
+        activeId={docs.active ? undefined : activeId}
+        rail={rail}
+        onSelect={(id) => select(() => onSelect(id))}
+      />
+    ) : (
+      navRow(item)
+    );
+  };
   const brand = (
     <div className="dx-brand">
       <Mark />

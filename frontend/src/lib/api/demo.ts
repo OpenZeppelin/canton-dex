@@ -36,8 +36,8 @@ export interface DemoControls {
 }
 
 /**
- * Pool operations no route serves. The venue's own catalogue lives on
- * `DexClient.pools`; everything richer than a name is the demo's invention.
+ * The fixture's three-approval pool flow. Real pool details, market data and
+ * proposals use `DexClient`.
  */
 export interface DemoPoolsApi {
   list(): Promise<Pool[]>;

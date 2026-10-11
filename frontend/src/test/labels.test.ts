@@ -39,6 +39,10 @@ describe('countdown', () => {
     expect(formatCountdown('2026-01-01T00:00:59Z', at('2026-01-01T00:00:00Z'))).toBe('59s');
     expect(formatCountdown('2026-01-01T00:02:05Z', at('2026-01-01T00:00:00Z'))).toBe('2m 5s');
   });
+
+  it('keeps an unreadable deadline visible instead of displaying NaN', () => {
+    expect(formatCountdown('unknown', at('2026-01-01T00:00:00Z'))).toBe('unknown');
+  });
 });
 
 describe('amounts', () => {

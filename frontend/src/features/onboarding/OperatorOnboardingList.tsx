@@ -1,12 +1,4 @@
-import {
-  Button,
-  DataTable,
-  Input,
-  Tabs,
-  TabsList,
-  TabsTrigger,
-  type DataTableColumn,
-} from '@openzeppelin/ui-components';
+import { Button, DataTable, Input, type DataTableColumn } from '@openzeppelin/ui-components';
 import { useState } from 'react';
 import { useDexClient } from '../../app/runtime';
 import { useAsync } from '../../app/useAsync';
@@ -19,6 +11,7 @@ import { PageHeader } from '../../ui/PageHeader';
 import { isWorking } from './progress';
 import './onboarding.css';
 import { DEFAULT_ORDER, nextOrder, orderQueue, type QueueColumn, type QueueOrder } from './queueOrder';
+import { REQUEST_QUEUE_EMPTY_TITLES, RequestQueueTabs, type RequestQueueView } from './RequestQueueTabs';
 
 /** Heading text back to the column it names, for the sort button's own name. */
 const COLUMN_IDS: Record<string, QueueColumn | undefined> = {
@@ -32,7 +25,7 @@ export function OperatorOnboardingList({ onOpen }: { onOpen: (onboardingId: stri
   const client = useDexClient();
   const [order, setOrder] = useState<QueueOrder>(DEFAULT_ORDER);
   const [search, setSearch] = useState('');
-  const [onlyPending, setOnlyPending] = useState(false);
+  const [view, setView] = useState<RequestQueueView>('all');
   const onboardings = useAsync((signal) => client.admin.listOnboardings({ signal }), [client], {
     // New applications arrive from other sessions, so an empty queue polls too.
     pollWhile: () => true,
@@ -116,12 +109,7 @@ export function OperatorOnboardingList({ onOpen }: { onOpen: (onboardingId: stri
           description={total === undefined ? undefined : `${pending} awaiting review · ${total} applications`}
         />
         <div className="queue-toolbar">
-          <Tabs className="w-auto" value={onlyPending ? 'pending' : 'all'} onValueChange={(value) => setOnlyPending(value === 'pending')}>
-            <TabsList>
-              <TabsTrigger value="all">All requests</TabsTrigger>
-              <TabsTrigger value="pending">Awaiting review</TabsTrigger>
-            </TabsList>
-          </Tabs>
+          <RequestQueueTabs value={view} onChange={setView} />
           <Input
             aria-label="Search onboarding requests"
             placeholder="Search applicants"
@@ -136,27 +124,29 @@ export function OperatorOnboardingList({ onOpen }: { onOpen: (onboardingId: stri
         >
           {(requests) => {
             const query = search.trim().toLocaleLowerCase();
-            const visible = requests.filter(
-              (request) =>
-                (!onlyPending || request.review === null) &&
+            const visible = requests.filter((request) => {
+              // History keeps following an accepted request through party and ledger confirmation.
+              const reviewed =
+                request.review !== null || request.status === 'COMPLETED' || request.status === 'REJECTED';
+              // New traders register their party after approval, so both waiting states need operator review.
+              const inView = view === 'history' ? reviewed : !reviewed;
+              return (
+                inView &&
                 `${request.application.legalName} ${request.application.countryCode} ${request.id}`
                   .toLocaleLowerCase()
-                  .includes(query),
-            );
+                  .includes(query)
+              );
+            });
             if (visible.length === 0)
               return (
                 <EmptyState
-                  title="No matching applications"
+                  title={query ? 'No matching applications' : REQUEST_QUEUE_EMPTY_TITLES[view]}
                   action={
-                    <Button
-                      variant="secondary"
-                      onClick={() => {
-                        setSearch('');
-                        setOnlyPending(false);
-                      }}
-                    >
-                      Clear filters
-                    </Button>
+                    query ? (
+                      <Button variant="secondary" onClick={() => setSearch('')}>
+                        Clear search
+                      </Button>
+                    ) : undefined
                   }
                 />
               );

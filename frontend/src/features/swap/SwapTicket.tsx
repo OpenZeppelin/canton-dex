@@ -1,6 +1,9 @@
+import { newestRequest } from '../../lib/requestSnapshot';
 import { Banner, CardContent, LoadingButton as Button } from '@openzeppelin/ui-components';
 import { useEffect, useRef, useState } from 'react';
 import { useDexClient } from '../../app/runtime';
+import { useSignedSubmissions } from '../../app/signedSubmissions';
+import { useWalletConnection } from '../../app/walletConnection';
 import { useAction, useAsync, useLive, type AsyncResult } from '../../app/useAsync';
 import { useNow } from '../../app/useNow';
 import { MAX_SLIPPAGE_BPS, venueErrorCode } from '../../lib/api/types';
@@ -21,13 +24,14 @@ import { Card, DataList } from '../../ui/Card';
 import { StatusBadge } from '../../ui/Badge';
 import { Disclosure } from '../../ui/Disclosure';
 import { SelectControl, TextControl } from '../../ui/Field';
-import { SlippageSettings } from '../../ui/SlippageSettings';
+import { DEFAULT_SLIPPAGE_BPS, SlippageSettings } from '../../ui/SlippageSettings';
 import { ErrorState, Loading } from '../../ui/States';
 import { TokenLogo } from '../../ui/TokenLogo';
-import { refusalTitle } from '../liquidity/TicketNotices';
+import { refusalTitle, refusedBeforeDispatch } from '../liquidity/TicketNotices';
 import { lacksPoolAccess } from '../onboarding/progress';
-import { PoolStatus, refusedAsPaused } from '../pools/PoolStatus';
-import { walletMessage, type WalletSigner } from '../wallet/signing';
+import { PoolStatus } from '../pools/PoolStatus';
+import { SigningWindowExpired, walletMessage, type WalletSigner } from '../wallet/signing';
+import { WalletAction } from '../wallet/WalletAction';
 import {
   amountFormatHelp,
   amountProblem,
@@ -37,8 +41,14 @@ import {
   slippageProblem,
   swapFinished,
 } from './terms';
-import { SwapProgress } from './SwapProgress';
+import { SwapProgress, type SwapWalletPhase } from './SwapProgress';
 import './swap.css';
+
+/** The terms of an earlier request whose signing window closed. */
+export interface SwapDraft {
+  direction: SwapDirection;
+  amountIn: string;
+}
 
 /**
  * One swap, from a price to a signed request.
@@ -62,6 +72,9 @@ export function SwapTicket({
   swaps,
   onSubmitted,
   onViewActivity,
+  draft,
+  onQuoteId,
+  onRequestId,
 }: {
   pools: readonly PoolSummary[];
   accessUnavailable: boolean;
@@ -83,31 +96,57 @@ export function SwapTicket({
   unresolvedSwapId: string | undefined;
   swaps: readonly Swap[] | undefined;
   onSubmitted: (swap: Swap) => void;
-  onViewActivity?: () => void;
+  onViewActivity?: (requestId?: string) => void;
+  /**
+   * Fills the form with the terms of a request that can no longer be signed.
+   * Nothing is quoted until the trader asks, because a quote is a new price.
+   */
+  draft?: SwapDraft;
+  /** Reports the quote this ticket holds, whose request is this ticket's to sign. */
+  onQuoteId?: (quoteId: string | undefined) => void;
+  onRequestId?: (requestId: string | undefined) => void;
 }) {
   const client = useDexClient();
+  const { swaps: signed } = useSignedSubmissions();
+  const { ready: walletReady } = useWalletConnection();
   const live = useLive();
   const accessBlocked = useRef(accessUnavailable);
   accessBlocked.current = accessUnavailable;
-  const [direction, setDirection] = useState<SwapDirection>('BaseToQuote');
-  const [amountIn, setAmountIn] = useState('');
-  const [slippageBps, setSlippageBps] = useState('50');
+  const [direction, setDirection] = useState<SwapDirection>(draft?.direction ?? 'BaseToQuote');
+  const [amountIn, setAmountIn] = useState(draft?.amountIn ?? '');
+  /** True while the form holds a closed request's terms and has no quote of its own yet. */
+  const [requoting, setRequoting] = useState(draft !== undefined);
+  const [slippageBps, setSlippageBps] = useState(DEFAULT_SLIPPAGE_BPS);
   const [touched, setTouched] = useState(false);
   const [quote, setQuote] = useState<SwapQuoteRecord>();
   const [submitted, setSubmitted] = useState<Swap>();
+  // A submitted request keeps its quote here until the venue's lists catch up.
+  const heldQuoteId = (quote ?? submitted)?.quoteId;
+  const reportQuoteId = useRef(onQuoteId);
+  reportQuoteId.current = onQuoteId;
+  useEffect(() => {
+    reportQuoteId.current?.(heldQuoteId);
+  }, [heldQuoteId]);
+  useEffect(() => () => reportQuoteId.current?.(undefined), []);
   const [preparation, setPreparation] = useState<SwapPreparationRecord>();
-  const [walletPhase, setWalletPhase] = useState<'preparing' | 'signing' | 'submitting'>('preparing');
+  const [walletPhase, setWalletPhase] = useState<SwapWalletPhase>('preparing');
   // Any edit severs this link, even when it restores the same value.
-  const [sentRequestId, setSentRequestId] = useState<string>();
+  const [sentRequestId, setSentRequestId] = useState<string | undefined>(() =>
+    Object.keys(signed.entries).find((id) => signed.entries[id]?.poolId === poolId),
+  );
+  useEffect(() => {
+    onRequestId?.(sentRequestId);
+    return () => onRequestId?.(undefined);
+  }, [sentRequestId, onRequestId]);
+  const awaitingSubmission = Object.values(signed.entries).some((entry) => entry.poolId === poolId);
   /** True once the venue has refused to prepare this quote again. */
   const [stale, setStale] = useState(false);
-  // Whether a request is still unaccounted for is the history's answer, not
-  // this form's, so it comes back down rather than being tracked twice.
+  // The desk observes dispatched requests and reports whether one is still unaccounted for.
   const unresolved = unresolvedSwapId;
   const visibleRequest = swaps?.find((swap) => swap.swapId === sentRequestId);
-  // Settlement must still clear the draft while the trader browses older history.
+  // Keep observing this request even if an older activity page reappears.
   const sentRequest = useAsync((signal) => client.swaps.get(sentRequestId!, { signal }), [client, sentRequestId], {
-    enabled: sentRequestId !== undefined && visibleRequest === undefined,
+    enabled: sentRequestId !== undefined,
     pollWhile: (swap) => !swapFinished(swap),
     retryInitialError: true,
   });
@@ -141,7 +180,7 @@ export function SwapTicket({
    * handed up for recovery rather than offered as something to sign again.
    */
   const requestSwap = useAction(async (approved: SwapQuoteRecord) => {
-    if (accessBlocked.current) return;
+    if (accessBlocked.current || !walletReady) return;
     setPreparation(undefined);
     setWalletPhase('preparing');
     let prepared;
@@ -164,35 +203,75 @@ export function SwapTicket({
     if (!live() || accessBlocked.current) return;
     setPreparation(prepared);
     setWalletPhase('signing');
-    const signature = await signer.sign(prepared, {
-      operation: 'Swap',
-      tokenSymbol: `${inSymbol} to ${outSymbol}`,
-      amount: `${prepared.terms.amountIn} ${inSymbol} for at least ${prepared.terms.minOut} ${outSymbol}`,
-      recipient: prepared.terms.poolName,
-      sender: prepared.terms.trader,
-    });
+    let signature;
+    try {
+      signature = await signer.sign(prepared, {
+        operation: 'Swap',
+        tokenSymbol: `${inSymbol} to ${outSymbol}`,
+        amount: `${prepared.terms.amountIn} ${inSymbol} for at least ${prepared.terms.minOut} ${outSymbol}`,
+        recipient: prepared.terms.poolName,
+        sender: prepared.terms.trader,
+      });
+    } catch (cause) {
+      if (cause instanceof SigningWindowExpired && live()) {
+        setQuote(undefined);
+        setPreparation(undefined);
+        setRequoting(true);
+      }
+      throw cause;
+    }
     if (!live() || accessBlocked.current) return;
     setSentRequestId(prepared.swapId);
     setWalletPhase('submitting');
     try {
-      return await client.swaps.submit({ preparationId: prepared.preparationId, signature });
+      return await signed.send(prepared.swapId, poolId, {
+        preparationId: prepared.preparationId,
+        signature,
+      });
     } catch (cause) {
-      // An access or pause refusal is the venue's own answer that nothing was sent.
-      if (lacksPoolAccess(cause) || refusedAsPaused(cause)) setSentRequestId(undefined);
-      else onDispatched(prepared.swapId);
+      if (refusedBeforeDispatch(cause)) {
+        signed.refuse(prepared.swapId, cause);
+        setSentRequestId(undefined);
+        const code = venueErrorCode(cause);
+        if (code === 'PREPARATION_EXPIRED' || code === 'DEADLINE_ELAPSED') {
+          setQuote(undefined);
+          setPreparation(undefined);
+          setRequoting(true);
+        }
+      } else onDispatched(prepared.swapId);
       throw cause;
     }
   });
 
+  const retry = useAction(async () => {
+    if (!sentRequestId || accessBlocked.current) return;
+    const result = await signed.retry(sentRequestId);
+    if (result && live()) {
+      setSubmitted(result);
+      setQuote(undefined);
+      onSubmitted(result);
+      sentRequest.reload();
+    }
+  });
+  const observedRequest = newestRequest(
+    submitted,
+    sentRequest.data?.swapId === sentRequestId ? sentRequest.data : undefined,
+    visibleRequest,
+  );
   useEffect(() => {
-    const request = visibleRequest ?? sentRequest.data;
+    if (observedRequest && observedRequest.status !== 'PREPARED') signed.forget(observedRequest.swapId);
+  }, [observedRequest, signed.forget]);
+
+  useEffect(() => {
+    const request = observedRequest;
     if (
       !sentRequestId ||
       request?.swapId !== sentRequestId ||
       request.poolId !== poolId ||
       request.status !== 'SETTLED' ||
       requestQuote.pending ||
-      requestSwap.pending
+      requestSwap.pending ||
+      retry.pending
     )
       return;
     setSentRequestId(undefined);
@@ -206,19 +285,39 @@ export function SwapTicket({
     requestSwap.clearError();
     if (!visibleRequest) balances.reload();
   }, [
+    observedRequest,
     visibleRequest,
     sentRequest.data,
     sentRequestId,
     poolId,
     requestQuote.pending,
     requestSwap.pending,
+    retry.pending,
     requestQuote.clearError,
     requestSwap.clearError,
     balances.reload,
   ]);
 
   /** Any change to the terms retires the price the venue gave for the old ones. */
+  const [submissionRefusal, setSubmissionRefusal] = useState<Error>();
+  const restoredRefusal = sentRequestId ? signed.refusals[sentRequestId] : undefined;
+  useEffect(() => {
+    if (!restoredRefusal) return;
+    setSentRequestId(undefined);
+    setQuote(undefined);
+    setSubmitted(undefined);
+    setPreparation(undefined);
+    setStale(false);
+    setSubmissionRefusal(restoredRefusal);
+    const code = venueErrorCode(restoredRefusal);
+    setRequoting(code === 'PREPARATION_EXPIRED' || code === 'DEADLINE_ELAPSED');
+    requestSwap.clearError();
+    if (unresolvedSwapId === sentRequestId) onDispatched(undefined);
+  }, [restoredRefusal, unresolvedSwapId, sentRequestId, onDispatched, requestSwap.clearError]);
+
   function retireQuote() {
+    setSubmissionRefusal(undefined);
+    setRequoting(false);
     setSentRequestId(undefined);
     setQuote(undefined);
     setSubmitted(undefined);
@@ -233,9 +332,13 @@ export function SwapTicket({
 
   const amountError = amountProblem(amountIn, inputBalance, inSymbol || 'this token');
   const slippageError = slippageProblem(slippageBps, MAX_SLIPPAGE_BPS);
-  const busy = requestQuote.pending || requestSwap.pending;
+  const busy =
+    requestQuote.pending ||
+    requestSwap.pending ||
+    retry.pending ||
+    (sentRequestId !== undefined && signed.entries[sentRequestId]?.pending === true);
 
-  const tracked = visibleRequest ?? sentRequest.data ?? submitted ?? swaps?.find((swap) => swap.swapId === unresolved);
+  const tracked = observedRequest ?? swaps?.find((swap) => swap.swapId === unresolved);
   const receiptTerms = tracked ?? preparation?.terms ?? quote;
   const receiptInputSymbol = receiptTerms ? instrumentLabel(held, receiptTerms.inputInstrument) : inSymbol;
   const receiptOutputSymbol = receiptTerms ? instrumentLabel(held, receiptTerms.outputInstrument) : outSymbol;
@@ -250,15 +353,35 @@ export function SwapTicket({
   const stage = requestSwap.pending ? 2 : tracking ? 3 : quote ? 1 : 0;
   const ticketRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const focusedDraft = useRef<SwapDraft | undefined>(undefined);
   const previousStage = useRef(stage);
   useEffect(() => {
     const previous = previousStage.current;
     previousStage.current = stage;
     if (previous === stage || (previous === 1 && stage === 0)) return;
     const returningToDraft = previous === 3 && stage === 0;
-    if (returningToDraft && document.activeElement !== document.body && !ticketRef.current?.contains(document.activeElement)) return;
+    if (
+      returningToDraft &&
+      document.activeElement !== document.body &&
+      !ticketRef.current?.contains(document.activeElement)
+    )
+      return;
     headingRef.current?.focus({ preventScroll: returningToDraft });
   }, [stage]);
+  useEffect(() => {
+    const title = headingRef.current;
+    if (
+      !draft ||
+      focusedDraft.current === draft ||
+      pool.loading ||
+      pool.data?.poolId !== poolId ||
+      !title ||
+      title.closest('[hidden], [inert], [aria-hidden="true"]')
+    )
+      return;
+    title.focus({ preventScroll: true });
+    focusedDraft.current = draft;
+  }, [draft, pool.loading, pool.data?.poolId, poolId]);
   const heading = requestSwap.pending
     ? walletPhase === 'preparing'
       ? 'Preparing your request'
@@ -279,11 +402,14 @@ export function SwapTicket({
     lacksPoolAccess(requestSwap.error);
 
   async function getQuote() {
+    if (!walletReady || awaitingSubmission) return;
     setTouched(true);
     if (amountError || slippageError || accessBlocked.current) return;
     const result = await requestQuote.perform();
     if (!result) return;
     requestSwap.clearError();
+    setSubmissionRefusal(undefined);
+    setRequoting(false);
     setStale(false);
     setSubmitted(undefined);
     setQuote(result);
@@ -293,7 +419,11 @@ export function SwapTicket({
 
   return (
     <div className="dx-swap-flow">
-      <SwapProgress stage={stage} />
+      <SwapProgress
+        stage={stage}
+        status={tracked?.status}
+        walletPhase={requestSwap.pending ? walletPhase : undefined}
+      />
       <Card ref={ticketRef} className="dx-swap-ticket">
         <div className={`dx-swap-heading${stage === 0 ? ' dx-swap-pool-heading' : ''}`}>
           <div>
@@ -311,7 +441,10 @@ export function SwapTicket({
                   retireQuote();
                   onPoolId(next);
                 }}
-                options={pools.map((candidate) => ({ value: candidate.poolId, label: candidate.name }))}
+                options={pools.map((candidate) => ({
+                  value: candidate.poolId,
+                  label: candidate.name,
+                }))}
               />
             ) : stage === 3 && !receiptTerms ? null : (
               <p>{receiptTerms?.poolName ?? pool.data?.name ?? poolId}</p>
@@ -330,8 +463,23 @@ export function SwapTicket({
           ) : null}
         </div>
         <CardContent className="dx-swap-content">
+          {submissionRefusal && !requoting ? (
+            <Banner variant="error" title={refusalTitle(submissionRefusal)} size="compact" dismissible={false}>
+              {submissionRefusal.message}
+            </Banner>
+          ) : null}
           {pool.error && !pool.data ? <ErrorState error={pool.error} onRetry={pool.reload} /> : null}
           <PoolStatus pause={pause} noun="swaps" />
+          {requoting && stage === 0 ? (
+            <Banner
+              variant="info"
+              title={refusalTitle(submissionRefusal ?? requestSwap.error) ?? 'Signing window closed'}
+              size="compact"
+              dismissible={false}
+            >
+              Nothing was sent. Get a new quote to continue with the same amount.
+            </Banner>
+          ) : null}
 
           {stage < 2 ? (
             <>
@@ -441,7 +589,7 @@ export function SwapTicket({
                     className={expired ? 'dx-swap-primary' : 'dx-swap-secondary-action'}
                     variant={expired ? 'default' : 'ghost'}
                     loading={requestQuote.pending}
-                    disabled={busy || pause.paused || accessUnavailable}
+                    disabled={busy || pause.paused || accessUnavailable || !walletReady}
                     onClick={getQuote}
                   >
                     Refresh quote
@@ -453,14 +601,20 @@ export function SwapTicket({
                     <span>Venue quote</span>
                     <span>{pool.data ? `Fee ${formatFeeBps(pool.data.settings.feeBps)}` : ''}</span>
                   </div>
-                  <Button
+                  <WalletAction
                     className="dx-swap-primary"
-                    loading={requestQuote.pending}
-                    disabled={busy || pools.length === 0 || pause.paused || accessUnavailable}
-                    onClick={getQuote}
+                    aria-label="Connect wallet to request a quote"
+                    disabled={busy}
                   >
-                    Get a quote
-                  </Button>
+                    <Button
+                      className="dx-swap-primary"
+                      loading={requestQuote.pending}
+                      disabled={busy || awaitingSubmission || pools.length === 0 || pause.paused || accessUnavailable}
+                      onClick={getQuote}
+                    >
+                      Get a quote
+                    </Button>
+                  </WalletAction>
                 </>
               )}
             </>
@@ -480,26 +634,31 @@ export function SwapTicket({
                   <path d="M4 6V4a1 1 0 0 1 1-1h13v3m3 5h-5v5h5m-3-2.5h.01" strokeLinecap="round" />
                 </svg>
               </div>
-              <p className="dx-swap-stage-caption">
-                {walletPhase === 'signing'
-                  ? 'Review the same terms before signing.'
-                  : walletPhase === 'preparing'
-                    ? 'Preparing the terms for your wallet.'
-                    : 'Checking that the venue received your signed request.'}
-              </p>
               {preparation ? (
                 <div className="dx-swap-review-details">
                   <DataList
                     variant="summary"
                     items={[
-                      { label: 'You pay', value: `${formatExact(preparation.terms.amountIn)} ${inSymbol}` },
-                      { label: 'Minimum output', value: `${formatExact(preparation.terms.minOut)} ${outSymbol}` },
+                      {
+                        label: 'You pay',
+                        value: `${formatExact(preparation.terms.amountIn)} ${inSymbol}`,
+                      },
+                      {
+                        label: 'Minimum output',
+                        value: `${formatExact(preparation.terms.minOut)} ${outSymbol}`,
+                      },
                       {
                         label: 'Fee',
                         value: `${formatDecimal(preparation.terms.feeAmount, { maxFractionDigits: 14 })} ${inSymbol}`,
                       },
-                      { label: 'Settles by', value: formatDateTime(preparation.terms.settlementDeadline) },
-                      { label: 'Sign before', value: formatDateTime(preparation.expiresAt) },
+                      {
+                        label: 'Settles by',
+                        value: formatDateTime(preparation.terms.settlementDeadline),
+                      },
+                      {
+                        label: 'Sign before',
+                        value: formatDateTime(preparation.expiresAt),
+                      },
                     ]}
                   />
                 </div>
@@ -529,24 +688,28 @@ export function SwapTicket({
                 ) : (
                   <h3>Signed request</h3>
                 )}
-                <p>
-                  {confirmationPending
-                    ? 'Checking confirmation. No new signature is needed.'
-                    : tracked.status === 'READY'
-                      ? 'Waiting for pool settlement.'
-                      : swapStatusLabels[tracked.status]}
-                </p>
               </div>
               {receiptTerms ? (
                 <div className="dx-swap-review-details">
                   <DataList
                     variant="summary"
                     items={[
-                      { label: 'Minimum output', value: `${formatExact(receiptTerms.minOut)} ${receiptOutputSymbol}` },
-                      { label: 'Settles by', value: formatDateTime(receiptTerms.settlementDeadline) },
+                      {
+                        label: 'Minimum output',
+                        value: `${formatExact(receiptTerms.minOut)} ${receiptOutputSymbol}`,
+                      },
+                      {
+                        label: 'Settles by',
+                        value: formatDateTime(receiptTerms.settlementDeadline),
+                      },
                       ...(tracked?.amountOut == null
                         ? []
-                        : [{ label: 'Paid out', value: `${formatExact(tracked.amountOut)} ${receiptOutputSymbol}` }]),
+                        : [
+                            {
+                              label: 'Paid out',
+                              value: `${formatExact(tracked.amountOut)} ${receiptOutputSymbol}`,
+                            },
+                          ]),
                     ]}
                   />
                 </div>
@@ -564,8 +727,27 @@ export function SwapTicket({
                   Confirmation is taking longer. Your request is still being checked.
                 </Banner>
               ) : null}
+              {sentRequestId && signed.entries[sentRequestId] ? (
+                <>
+                  {retry.error ? (
+                    <Banner variant="warning" size="compact" dismissible={false}>
+                      {retry.error.message}
+                    </Banner>
+                  ) : null}
+                  <Button
+                    loading={retry.pending || signed.entries[sentRequestId]?.pending}
+                    disabled={busy || accessUnavailable}
+                    onClick={() => void retry.perform()}
+                  >
+                    Retry submission
+                  </Button>
+                </>
+              ) : null}
               {onViewActivity ? (
-                <Button className="dx-swap-primary" onClick={onViewActivity}>
+                <Button
+                  className="dx-swap-primary"
+                  onClick={() => onViewActivity(tracked?.swapId ?? sentRequestId ?? unresolved)}
+                >
                   View activity
                 </Button>
               ) : null}
@@ -628,15 +810,17 @@ function QuotedTerms({
         </Banner>
       ) : null}
 
-      <Button
-        className="dx-swap-primary"
-        variant={expired ? 'outline' : 'default'}
-        loading={pending}
-        disabled={expired || blocked}
-        onClick={onRequest}
-      >
-        Request swap
-      </Button>
+      <WalletAction className="dx-swap-primary" aria-label="Connect wallet to request a swap" disabled={pending}>
+        <Button
+          className="dx-swap-primary"
+          variant={expired ? 'outline' : 'default'}
+          loading={pending}
+          disabled={expired || blocked}
+          onClick={onRequest}
+        >
+          Request swap
+        </Button>
+      </WalletAction>
     </div>
   );
 }

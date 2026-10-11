@@ -4,6 +4,7 @@ import type {
   DepositPreparation,
   DepositQuote,
   DepositRequest,
+  FaucetResult,
   LpPosition,
   Onboarding,
   PoolDetail,
@@ -35,6 +36,20 @@ export const FINGERPRINT = '1220aa55cc';
 
 export const BTC = { admin: 'issuer::1220iss', id: 'BTC' };
 export const USDC = { admin: 'issuer::1220iss', id: 'USDC' };
+
+export const FAUCET_AVAILABLE: FaucetResult = {
+  status: 'AVAILABLE',
+  claimId: null,
+  preparationId: null,
+  updateId: null,
+  amounts: [],
+  tokens: [
+    { ...USDC, symbol: 'USDC', decimals: 6 },
+    { ...BTC, symbol: 'BTC', decimals: 8 },
+  ],
+  errorCode: null,
+  error: null,
+};
 
 export const TRADER: Profile = {
   accountId: 'acc-trader-sullivan',
@@ -81,6 +96,7 @@ export const POOL_SUMMARY: PoolSummary = {
   name: POOL.name,
   paused: false,
   pausedAt: null,
+  instrumentPair: { baseInstrumentId: BTC, quoteInstrumentId: USDC },
 };
 
 /** When an operator paused the pool, in the tests that pause it. */
@@ -493,9 +509,7 @@ export function settlement(overrides: Partial<Settlement> = {}): Settlement {
     trigger: 'MANUAL',
     status: 'CONFIRMED',
     requests: [{ type: 'swap', requestId: 'swap-0001' }],
-    fills: [
-      { type: 'swap', requestId: 'swap-0001', amountOut: '2941.176470', outputInstrument: USDC },
-    ],
+    fills: [{ type: 'swap', requestId: 'swap-0001', amountOut: '2941.176470', outputInstrument: USDC }],
     before: {
       stateId: '00state0001',
       baseReserve: '5',

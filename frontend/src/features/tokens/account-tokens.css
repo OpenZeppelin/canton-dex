@@ -82,8 +82,7 @@
   padding: 28px;
 }
 
-.account-faucet-step,
-.account-faucet-complete {
+.account-faucet-step {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -92,24 +91,18 @@
   text-align: center;
 }
 
-.account-faucet-step h3,
-.account-faucet-complete h3 {
+.account-faucet-step h3 {
   margin: 6px 0 0;
   font-size: 21px;
   font-weight: 600;
   letter-spacing: -0.035em;
 }
 
-.account-faucet-step p,
-.account-faucet-complete p {
+.account-faucet-step p {
   margin: 0;
   color: var(--muted-foreground);
   font-size: 13px;
   line-height: 1.6;
-}
-
-.account-faucet-complete {
-  padding: 36px 28px;
 }
 
 .account-faucet-icon {
@@ -128,9 +121,25 @@
   stroke-width: 1.5;
 }
 
-.account-faucet-icon-complete {
-  color: var(--success);
-  background: color-mix(in oklch, var(--success), transparent 90%);
+.account-faucet-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.account-faucet-amount-field {
+  display: grid;
+  gap: 14px;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--secondary);
+}
+
+.account-faucet-amount-field input {
+  min-height: 52px;
+  font-size: 23px;
+  font-variant-numeric: tabular-nums;
 }
 
 .account-faucet-review,

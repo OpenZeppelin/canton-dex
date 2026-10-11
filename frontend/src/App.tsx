@@ -1,10 +1,18 @@
-import { Button } from '@openzeppelin/ui-components';
-import { lazy, Suspense, useRef, type ReactElement } from 'react';
+import { Banner, Button } from '@openzeppelin/ui-components';
+import { lazy, Suspense, useRef, useState, type ReactElement } from 'react';
 import { useDemoApi, useDemoControls, useSession, type Session } from './app/runtime';
 import { Sidebar } from './app/Sidebar';
 import { Mark } from './app/Mark';
 import { useDocsRoute } from './app/useDocsRoute';
-import { sectionOf, sectionViews, useWorkspaceLocation, type Section, type View } from './app/workspaceLocation';
+import {
+  POSITIONS_SECTION_LABEL,
+  TRADE_SECTION_LABEL,
+  sectionOf,
+  sectionViews,
+  useWorkspaceLocation,
+  type Section,
+  type View,
+} from './app/workspaceLocation';
 import type { AsyncResult } from './app/useAsync';
 import { useTheme } from './app/useTheme';
 import { NotificationEvents } from './app/NotificationEvents';
@@ -23,7 +31,9 @@ import { TraderOnboarding } from './features/onboarding/TraderOnboarding';
 import { OperatorPools } from './features/pools/OperatorPools';
 import { VenuePools } from './features/pools/VenuePools';
 import { TraderPools } from './features/pools/TraderPools';
+import { TraderPoolPage } from './features/pools/TraderPoolPage';
 import { NewPoolProposals } from './features/pools/NewPoolProposals';
+import { PoolMarket } from './features/market/PoolMarket';
 import { ProposalDetail } from './features/pools/ProposalDetail';
 import { OperatorSettlement } from './features/settlement/OperatorSettlement';
 import { Faucet } from './features/tokens/Faucet';
@@ -40,7 +50,11 @@ import { AsyncSection, EmptyState, Loading } from './ui/States';
 import { NotificationBell, NotificationToast } from './ui/NotificationBell';
 
 /** Loaded on first visit, so the docs stay out of the trading bundle. */
-const DocsPage = lazy(() => import('./features/docs/DocsPage').then((module) => ({ default: module.DocsPage })));
+const DocsPage = lazy(() =>
+  import('./features/docs/DocsPage').then((module) => ({
+    default: module.DocsPage,
+  })),
+);
 
 type NavItem = { id: Section; label: string; group?: string; parent?: Section };
 
@@ -66,19 +80,29 @@ function navFor(role: Role, simulated: boolean, operating: boolean): readonly Na
   }
   if (simulated)
     return [
-      { id: 'trader-swap', label: 'Swap' },
+      { id: 'trader-swap', label: TRADE_SECTION_LABEL },
       { id: 'trader-pools', label: 'Pools' },
       { id: 'trader-dashboard', label: 'Portfolio' },
       { id: 'trader-onboarding', label: 'Onboarding', group: 'Account' },
     ];
   return [
-    { id: 'trader-swap', label: 'Swap' },
+    { id: 'trader-swap', label: TRADE_SECTION_LABEL },
     { id: 'trader-pools', label: 'Pools' },
-    { id: 'trader-liquidity', label: 'Portfolio' },
+    { id: 'trader-liquidity', label: POSITIONS_SECTION_LABEL },
+    { id: FAUCET_SECTION, label: 'Faucet' },
     { id: 'trader-dashboard', label: 'Account overview', group: 'Account' },
-    { id: 'trader-onboarding', label: 'Onboarding', group: 'Account', parent: 'trader-dashboard' },
-    { id: 'trader-key-index', label: 'Canton key index', group: 'Account', parent: 'trader-dashboard' },
-    { id: FAUCET_SECTION, label: 'Faucet', group: 'Account' },
+    {
+      id: 'trader-onboarding',
+      label: 'Onboarding',
+      group: 'Account',
+      parent: 'trader-dashboard',
+    },
+    {
+      id: 'trader-key-index',
+      label: 'Canton key index',
+      group: 'Account',
+      parent: 'trader-dashboard',
+    },
   ];
 }
 
@@ -88,6 +112,7 @@ export function App() {
   const controls = useDemoControls();
   const { dark, toggle } = useTheme();
   const notificationTrigger = useRef<HTMLButtonElement>(null);
+  const [requestNoticeRevision, setRequestNoticeRevision] = useState(0);
   const { requested, navigate: setView } = useWorkspaceLocation(session);
   const { docs, open: openDocs, leave: leaveDocs } = useDocsRoute();
   const role = session.current?.role;
@@ -113,9 +138,42 @@ export function App() {
   const view: View = reachable ? requested : items[0] ? sectionViews[items[0].id] : { name: 'operator-home' };
   const selectSection = (id: Section) => {
     leaveDocs();
-    if (view.name !== id) setView(sectionViews[id]);
+    if (view.name === 'trader-pool' && id === 'trader-pools') {
+      setView({ name: id, search: view.search, yours: view.yours });
+    } else if (view.name === 'operator-settlement' && id === 'operator-settlement' && view.poolId) {
+      setView({ name: id });
+    } else if (view.name !== id) setView(sectionViews[id]);
   };
   const navigateNotification = (destination: NotificationDestination) => {
+    if (typeof destination === 'object') {
+      if (destination.kind === 'settlement') {
+        if (items.some((item) => item.id === 'operator-settlement')) {
+          leaveDocs();
+          setView({ name: 'operator-settlement', poolId: destination.poolId });
+        }
+        return;
+      }
+      if (items.some((item) => item.id === 'trader-liquidity')) {
+        leaveDocs();
+        setView({
+          name: 'trader-liquidity',
+          poolId: destination.poolId,
+          requests: true,
+          requestId: destination.requestId,
+          activity: destination.type === 'swap' ? 'swaps' : destination.type === 'deposit' ? 'deposits' : 'withdrawals',
+        });
+        // Reopen the detail even if this request's dialog was already closed.
+        setRequestNoticeRevision((revision) => revision + 1);
+      }
+      return;
+    }
+    if (destination === 'swap-activity') {
+      if (items.some((item) => item.id === 'trader-liquidity')) {
+        leaveDocs();
+        setView({ name: 'trader-liquidity', requests: true, activity: 'swaps' });
+      }
+      return;
+    }
     if (destination === 'succession-invitation') {
       if (invited) {
         leaveDocs();
@@ -124,10 +182,26 @@ export function App() {
       return;
     }
     if (!items.some((item) => item.id === destination)) return;
+    if (destination === 'operator-settlement' && view.name === destination) {
+      leaveDocs();
+      return;
+    }
     selectSection(destination);
   };
   const canNavigateNotification = (destination: NotificationDestination) =>
-    destination === 'succession-invitation' ? invited : items.some((item) => item.id === destination);
+    destination === 'succession-invitation'
+      ? invited
+      : items.some(
+          (item) =>
+            item.id ===
+            (typeof destination === 'object'
+              ? destination.kind === 'settlement'
+                ? 'operator-settlement'
+                : 'trader-liquidity'
+              : destination === 'swap-activity'
+                ? 'trader-liquidity'
+                : destination),
+        );
   const notificationBell =
     session.current && signedIn ? (
       <NotificationBell
@@ -213,6 +287,11 @@ export function App() {
             tabIndex={-1}
           >
             {/* Read-only and account-free, so no sign-in gate stands in front of it. */}
+            {session.authActionError ? (
+              <Banner variant="error" dismissible={false}>
+                {session.authActionError.message}
+              </Banner>
+            ) : null}
             {docs ? (
               <Suspense fallback={<Loading label="Loading docs" />}>
                 <DocsPage />
@@ -220,7 +299,7 @@ export function App() {
             ) : (
               // Keyed on the actor, so one trader's data never lands on another's screen.
               <AppBody
-                key={session.current?.accountId ?? 'anonymous'}
+                key={`${session.current?.accountId ?? 'anonymous'}:${requestNoticeRevision}`}
                 session={session}
                 view={view}
                 navigate={setView}
@@ -284,12 +363,12 @@ function AccountMenu({
 
       <div className="flex flex-wrap items-center gap-1.5">
         {session.logout && signedIn ? (
-          <Button size="sm" variant="secondary" onClick={session.logout}>
+          <Button size="sm" variant="secondary" onClick={session.logout} disabled={session.authActionPending}>
             Sign out
           </Button>
         ) : null}
         {onSignIn ? (
-          <Button size="sm" variant="secondary" onClick={onSignIn}>
+          <Button size="sm" variant="secondary" onClick={onSignIn} disabled={session.authActionPending}>
             Sign in
           </Button>
         ) : null}
@@ -325,7 +404,11 @@ function AppBody({
           icon="!"
           title="Cannot reach the identity provider"
           description={auth.error?.message ?? 'Check your connection, then try again.'}
-          action={<Button onClick={session.login}>Try again</Button>}
+          action={
+            <Button onClick={session.login} disabled={session.authActionPending}>
+              Try again
+            </Button>
+          }
         />
       </Card>
     );
@@ -348,10 +431,15 @@ function AppBody({
             Access your account, pools, swaps and liquidity.
           </p>
           <div className="mt-7 grid gap-3">
-            <Button className="w-full" onClick={session.login}>
+            <Button className="w-full" onClick={session.login} disabled={session.authActionPending}>
               Sign in <span aria-hidden="true">→</span>
             </Button>
-            <Button className="w-full" variant="secondary" onClick={session.register}>
+            <Button
+              className="w-full"
+              variant="secondary"
+              onClick={session.register}
+              disabled={session.authActionPending}
+            >
               Create an account
             </Button>
           </div>
@@ -364,7 +452,7 @@ function AppBody({
     );
   }
 
-  if (session.profileError && !session.loading) {
+  if (session.profileError && !session.current && !session.loading) {
     return (
       <Card padded>
         <EmptyState
@@ -385,7 +473,19 @@ function AppBody({
 
   if (session.loading || !session.current) return <Loading label="Starting" />;
 
-  return <ViewContent view={view} navigate={navigate} governance={governance} />;
+  return (
+    <>
+      {session.profileError ? (
+        <Banner variant="warning" dismissible={false}>
+          {session.profileError.message}
+          <Button variant="ghost" onClick={session.retryProfile}>
+            Retry account refresh
+          </Button>
+        </Banner>
+      ) : null}
+      <ViewContent view={view} navigate={navigate} governance={governance} />
+    </>
+  );
 }
 
 function ViewContent({
@@ -411,14 +511,53 @@ function ViewContent({
     case 'new-pool-proposals':
       return <NewPoolProposals />;
     case 'trader-dashboard':
-      return <TraderDashboard onGo={goTrader} />;
+      return (
+        <TraderDashboard
+          onGo={goTrader}
+          onOpenActivity={(item) =>
+            navigate(
+              item.type === 'swap'
+                ? {
+                    name: 'trader-liquidity',
+                    poolId: item.request.poolId,
+                    requests: true,
+                    requestId: item.request.swapId,
+                    activity: 'swaps',
+                  }
+                : {
+                    name: 'trader-liquidity',
+                    poolId: item.request.terms.poolId,
+                    requests: true,
+                    requestId: item.request.requestId,
+                    activity: item.type === 'deposit' ? 'deposits' : 'withdrawals',
+                  },
+            )
+          }
+        />
+      );
     case 'trader-key-index':
       return <KeyIndexPage />;
     case 'trader-pools':
       return (
         <TraderPools
+          initialSearch={view.search}
+          initialYours={view.yours}
+          onFiltersChange={(filters) => navigate({ name: 'trader-pools', ...filters })}
+          onOpenPool={(poolId, filters) => navigate({ name: 'trader-pool', poolId, ...filters })}
+          onGoToOnboarding={() => navigate({ name: 'trader-onboarding' })}
+        />
+      );
+    case 'trader-pool':
+      return (
+        <TraderPoolPage
+          key={view.poolId}
+          poolId={view.poolId}
+          onBack={() => navigate({ name: 'trader-pools', search: view.search, yours: view.yours })}
           onSwap={(poolId) => navigate({ name: 'trader-swap', poolId })}
           onLiquidity={demo ? undefined : (poolId) => navigate({ name: 'trader-liquidity', poolId, manage: true })}
+          renderPoolMarket={
+            demo ? undefined : (poolId, initialPrice) => <PoolMarket poolId={poolId} initialPrice={initialPrice} />
+          }
           onGoToOnboarding={() => navigate({ name: 'trader-onboarding' })}
         />
       );
@@ -440,9 +579,10 @@ function ViewContent({
         <SwapDesk
           onGoToPools={() => navigate({ name: 'trader-pools' })}
           initialPoolId={view.poolId}
-          restoreRequests={view.requests}
           onPoolId={(poolId) => navigate({ ...view, poolId })}
-          onRequestsChange={(requests) => navigate({ ...view, requests })}
+          onViewActivity={(requestId) =>
+            navigate({ name: 'trader-liquidity', requests: true, activity: 'swaps', requestId })
+          }
           onGoToOnboarding={() => navigate({ name: 'trader-onboarding' })}
         />
       );
@@ -452,9 +592,40 @@ function ViewContent({
           onExplorePools={() => navigate({ name: 'trader-pools' })}
           initialManage={view.manage}
           initialActivity={view.activity}
-          onActivityChange={(activity) => navigate({ ...view, activity, requests: true })}
+          onActivityChange={(activity, requestId) =>
+            navigate({
+              ...view,
+              activity,
+              requests: true,
+              requestId,
+              manage: false,
+            })
+          }
+          onManageChange={(manage, poolId) =>
+            navigate({
+              ...view,
+              manage,
+              poolId,
+              requests: false,
+              requestId: undefined,
+            })
+          }
+          renderMarket={(pool, changePool, busy, status) => (
+            <PoolMarket
+              poolId={pool.poolId}
+              initialPrice={pool.settings.initialRatio}
+              title="Selected pool"
+              status={status}
+              actions={
+                <Button variant="ghost" disabled={busy} onClick={changePool}>
+                  Change pool
+                </Button>
+              }
+            />
+          )}
           initialPoolId={view.poolId}
           restoreRequests={view.requests}
+          requestId={view.requestId}
           onPoolId={(poolId) => navigate({ ...view, poolId })}
           onRequestsChange={(requests) => navigate({ ...view, requests })}
           onGoToOnboarding={() => navigate({ name: 'trader-onboarding' })}
@@ -476,10 +647,17 @@ function ViewContent({
       return demo ? (
         <OperatorPools onOpenProposal={(proposalId) => navigate({ name: 'operator-proposal', proposalId })} />
       ) : (
-        <VenuePools />
+        <VenuePools
+          renderPoolMarket={(poolId, initialPrice) => <PoolMarket poolId={poolId} initialPrice={initialPrice} />}
+        />
       );
     case 'operator-settlement':
-      return <OperatorSettlement />;
+      return (
+        <OperatorSettlement
+          poolId={view.poolId}
+          onSelectPool={(poolId) => navigate({ name: 'operator-settlement', poolId })}
+        />
+      );
     case 'operator-access':
       return <OperatorAccess status={governance} />;
     case 'succession-invitation':

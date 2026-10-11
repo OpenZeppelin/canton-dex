@@ -224,6 +224,7 @@ export function useChange(token: string | undefined, effect: () => void): void {
 }
 
 export interface ActionResult<A extends unknown[], T> {
+  /** Returns undefined on failure or while an earlier call is running. */
   perform: (...args: A) => Promise<T | undefined>;
   pending: boolean;
   error: Error | undefined;
@@ -238,22 +239,29 @@ export function useAction<A extends unknown[], T>(
   const refreshNotifications = useNotificationRefresh();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<Error>();
+  const inFlight = useRef(false);
   const runRef = useRef(run);
   runRef.current = run;
 
-  const perform = useCallback(async (...args: A) => {
-    setPending(true);
-    setError(undefined);
-    try {
-      return await runRef.current(...args);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause : new Error(String(cause)));
-      return undefined;
-    } finally {
-      setPending(false);
-      if (observe) refreshNotifications();
-    }
-  }, [observe, refreshNotifications]);
+  const perform = useCallback(
+    async (...args: A) => {
+      if (inFlight.current) return undefined;
+      inFlight.current = true;
+      setPending(true);
+      setError(undefined);
+      try {
+        return await runRef.current(...args);
+      } catch (cause) {
+        setError(cause instanceof Error ? cause : new Error(String(cause)));
+        return undefined;
+      } finally {
+        inFlight.current = false;
+        setPending(false);
+        if (observe) refreshNotifications();
+      }
+    },
+    [observe, refreshNotifications],
+  );
 
   return { perform, pending, error, clearError: useCallback(() => setError(undefined), []) };
 }

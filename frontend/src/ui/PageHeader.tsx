@@ -1,17 +1,16 @@
 import { Button } from '@openzeppelin/ui-components';
 import type { ReactNode } from 'react';
+import { usePageHeadingFocus } from './usePageHeadingFocus';
 
-/**
- * The top of a screen: what it is, what it is for, and what can be done from
- * here. Every screen uses the same one, so a reader always finds the title in
- * the same place and the actions in the same corner.
- */
+/** Page title, description, navigation and actions. */
 export function PageHeader({
   title,
   description,
   actions,
   eyebrow,
   back,
+  autoFocus = true,
+  focusKey,
 }: {
   title: string;
   description?: ReactNode;
@@ -20,7 +19,13 @@ export function PageHeader({
   eyebrow?: string;
   /** The way out of a detail screen, back to the list it came from. */
   back?: { label: string; onClick: () => void };
+  /** Focus the title when this page opens. Set false to keep the current focus. */
+  autoFocus?: boolean;
+  /** Change this with navigation when the header stays mounted. */
+  focusKey?: string | number;
 }) {
+  const heading = usePageHeadingFocus(autoFocus, focusKey);
+
   return (
     <header className="dx-page-header mb-1">
       {back ? (
@@ -41,7 +46,9 @@ export function PageHeader({
               {eyebrow}
             </span>
           ) : null}
-          <h1 className="tracking-[-0.02em]">{title}</h1>
+          <h1 ref={heading} tabIndex={-1} className="tracking-[-0.02em]">
+            {title}
+          </h1>
           {description ? <p className="text-muted-foreground mt-1 max-w-[46rem] text-sm">{description}</p> : null}
         </div>
         {actions ? <div className="flex flex-wrap items-center gap-2.5">{actions}</div> : null}

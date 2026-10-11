@@ -15,13 +15,14 @@ import { StatusBadge } from '../../ui/Badge';
 import { Card, CardHeader, DataList } from '../../ui/Card';
 import { SelectControl, TextControl } from '../../ui/Field';
 import { AsyncSection, EmptyState, ErrorState, Loading } from '../../ui/States';
-import { SlippageSettings } from '../../ui/SlippageSettings';
+import { DEFAULT_SLIPPAGE_BPS, SlippageSettings } from '../../ui/SlippageSettings';
 import { Disclosure } from '../../ui/Disclosure';
 import { SwapProgress } from './SwapProgress';
 import './swap.css';
 import { TokenLogo } from '../../ui/TokenLogo';
 import { Note } from '../../ui/Note';
 import { PageHeader } from '../../ui/PageHeader';
+import { TRADE_SECTION_LABEL } from '../../app/workspaceLocation';
 
 type Stage = 'compose' | 'review' | 'approve' | 'submitted';
 
@@ -62,7 +63,7 @@ export function SwapRequestFlow({
 
   return (
     <div className="dx-swap-desk fade-in">
-      <PageHeader title="Swap" />
+      <PageHeader title={TRADE_SECTION_LABEL} />
 
       {instruments.error ? (
         <Banner variant="warning" title="Instrument names unavailable" size="compact" dismissible={false}>
@@ -110,7 +111,11 @@ export function SwapRequestFlow({
                     cellClassName: 'font-mono text-xs',
                     cell: (request) => request.requestId,
                   },
-                  { id: 'pool', header: 'Pool', cell: (request) => request.poolName },
+                  {
+                    id: 'pool',
+                    header: 'Pool',
+                    cell: (request) => request.poolName,
+                  },
                   {
                     ...NUMERIC,
                     id: 'amount-in',
@@ -209,7 +214,7 @@ function SwapComposer({
     setQuote(undefined);
     setPreparation(undefined);
     setRequest(undefined);
-    // F1: a callout from the abandoned attempt must not greet the next one.
+    // Clear errors from the abandoned attempt before starting again.
     prepare.clearError();
     submit.clearError();
   }
@@ -217,7 +222,7 @@ function SwapComposer({
   const stageIndex = stage === 'compose' ? 0 : stage === 'review' ? 1 : stage === 'approve' ? 2 : 3;
   return (
     <div className="dx-swap-center">
-      <SwapProgress stage={stageIndex} />
+      <SwapProgress stage={stageIndex} simulated />
       <Card className="dx-swap-ticket">
         <div className="dx-swap-heading">
           <div>
@@ -243,8 +248,14 @@ function SwapComposer({
               variant="summary"
               items={[
                 { label: 'Pool', value: quotedPool?.name ?? quote.poolId },
-                { label: 'Direction', value: directionLabel(quote.direction, base, quoteSymbol) },
-                { label: 'Amount in', value: `${formatAmount(quote.amountIn)} ${inSymbol}` },
+                {
+                  label: 'Direction',
+                  value: directionLabel(quote.direction, base, quoteSymbol),
+                },
+                {
+                  label: 'Amount in',
+                  value: `${formatAmount(quote.amountIn)} ${inSymbol}`,
+                },
               ]}
             />
           ) : null}
@@ -327,7 +338,7 @@ function ComposeStage({
 }) {
   const demo = requireDemoApi();
   const [amountIn, setAmountIn] = useState('');
-  const [slippageBps, setSlippageBps] = useState('50');
+  const [slippageBps, setSlippageBps] = useState(DEFAULT_SLIPPAGE_BPS);
   const [touched, setTouched] = useState(false);
 
   /*
@@ -381,8 +392,14 @@ function ComposeStage({
           disabled={locked}
           onValueChange={(next) => onDirection(next as SwapDirection)}
           options={[
-            { value: 'BaseToQuote', label: directionLabel('BaseToQuote', base, quote) },
-            { value: 'QuoteToBase', label: directionLabel('QuoteToBase', base, quote) },
+            {
+              value: 'BaseToQuote',
+              label: directionLabel('BaseToQuote', base, quote),
+            },
+            {
+              value: 'QuoteToBase',
+              label: directionLabel('QuoteToBase', base, quote),
+            },
           ]}
         />
       </div>
@@ -515,7 +532,10 @@ function QuoteStage({
               </span>
             ),
           },
-          { label: 'Settlement deadline', value: formatDateTime(quote.settlementDeadline) },
+          {
+            label: 'Settlement deadline',
+            value: formatDateTime(quote.settlementDeadline),
+          },
         ]}
       />
       {prepare.error ? (
@@ -573,16 +593,28 @@ function ApproveStage({
         <DataList
           variant="summary"
           items={[
-            { label: 'Minimum output', value: `${formatAmount(quote.minOut)} ${outSymbol}` },
-            { label: 'Fee', value: `${formatAmount(quote.feeAmount)} ${inSymbol}` },
-            { label: 'Settlement deadline', value: formatDateTime(quote.settlementDeadline) },
+            {
+              label: 'Minimum output',
+              value: `${formatAmount(quote.minOut)} ${outSymbol}`,
+            },
+            {
+              label: 'Fee',
+              value: `${formatAmount(quote.feeAmount)} ${inSymbol}`,
+            },
+            {
+              label: 'Settlement deadline',
+              value: formatDateTime(quote.settlementDeadline),
+            },
           ]}
         />
       </div>
       <Disclosure summary="Request details">
         <DataList
           items={[
-            { label: 'Preparation', value: <Mono>{preparation.preparationId}</Mono> },
+            {
+              label: 'Preparation',
+              value: <Mono>{preparation.preparationId}</Mono>,
+            },
             {
               label: 'Command digest',
               value: <Mono>{shortDigest(preparation.commandDigest)}</Mono>,
@@ -625,7 +657,10 @@ function SubmittedStage({ request, onRestart }: { request: SwapRequest; onRestar
             value: <StatusBadge tone="progress" dot label="Awaiting settlement" />,
           },
           { label: 'Submitted', value: formatDateTime(request.submittedAt) },
-          { label: 'Settles by', value: formatDateTime(request.settlementDeadline) },
+          {
+            label: 'Settles by',
+            value: formatDateTime(request.settlementDeadline),
+          },
         ]}
       />
       <div>

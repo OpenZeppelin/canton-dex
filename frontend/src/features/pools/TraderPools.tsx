@@ -1,18 +1,7 @@
-import {
-  Banner,
-  Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  Input,
-  Label,
-  LoadingButton,
-} from '@openzeppelin/ui-components';
-import { useId, useRef, useState } from 'react';
+import { Button, Input, Label } from '@openzeppelin/ui-components';
+import { useId, useState } from 'react';
 import { requireDemoApi, useDemoApi, useDexClient } from '../../app/runtime';
-import { useAction, useAsync, type AsyncResult } from '../../app/useAsync';
+import { useAsync, type AsyncResult } from '../../app/useAsync';
 import type { Onboarding, PoolAccessStatus, PoolSummary } from '../../lib/api/types';
 import { pairSymbols, symbolOf } from '../../lib/labels';
 import { StatusBadge } from '../../ui/Badge';
@@ -20,13 +9,18 @@ import { Card } from '../../ui/Card';
 import { PageHeader } from '../../ui/PageHeader';
 import { AsyncSection, EmptyState, RefreshFailure } from '../../ui/States';
 import { TokenPair } from '../../ui/TokenLogo';
+import { PoolMarketPreview } from '../market/PoolMarketPreview';
+import { WalletAction } from '../wallet/WalletAction';
 import { isSettling } from '../onboarding/progress';
-import { PoolDetails, PoolReserves } from './PoolDetails';
+import { PoolReserves } from './PoolDetails';
 import { PoolPauseStatus, usePoolCatalogue } from './PoolStatus';
+import { RequestPoolAccessButton } from './RequestPoolAccessButton';
 import { usePoolAccess } from './usePoolAccess';
 import './pools.css';
 
-function AccessBadge({
+const NEEDS_LIQUIDITY = 'This pool needs liquidity before trading.';
+
+export function AccessBadge({
   status,
   unavailable,
   checking,
@@ -44,25 +38,39 @@ function AccessBadge({
   return <StatusBadge tone="neutral" label="Access required" />;
 }
 
-interface TraderPoolsProps {
+interface PoolActionCallbacks {
   onSwap: (poolId: string) => void;
   onLiquidity?: (poolId: string) => void;
   onGoToOnboarding: () => void;
 }
 
-export function TraderPools({ onSwap, onLiquidity, onGoToOnboarding }: TraderPoolsProps) {
+interface TraderPoolsProps {
+  onGoToOnboarding: () => void;
+  onOpenPool: (poolId: string, filters: { search: string; yours: boolean }) => void;
+  initialSearch?: string;
+  initialYours?: boolean;
+  onFiltersChange?: (filters: { search: string; yours: boolean }) => void;
+}
+
+export function TraderPools({
+  onGoToOnboarding,
+  onOpenPool,
+  initialSearch = '',
+  initialYours = false,
+  onFiltersChange,
+}: TraderPoolsProps) {
   const client = useDexClient();
-  const demo = useDemoApi();
   const catalogue = usePoolCatalogue();
   const access = usePoolAccess();
   const onboarding = useAsync((signal) => client.onboarding.mine({ signal }), [client], { pollWhile: isSettling });
-  const [search, setSearch] = useState('');
-  const [yours, setYours] = useState(false);
-  const [selected, setSelected] = useState<string>();
-  const poolTrigger = useRef<HTMLButtonElement | null>(null);
+  const [search, setSearch] = useState(initialSearch);
+  const [yours, setYours] = useState(initialYours);
   const searchId = useId();
-  const pool = catalogue.data?.find((item) => item.poolId === selected);
   const granted = (id: string) => access.data?.find((item) => item.poolId === id)?.hasAccess === true;
+  const selectFilter = (nextYours: boolean) => {
+    setYours(nextYours);
+    onFiltersChange?.({ search, yours: nextYours });
+  };
 
   return (
     <div className="pools-page fade-in">
@@ -78,25 +86,31 @@ export function TraderPools({ onSwap, onLiquidity, onGoToOnboarding }: TraderPoo
               type="search"
               placeholder="Search pools"
               value={search}
-              onChange={(event) => setSearch(event.target.value)}
+              onChange={(event) => {
+                setSearch(event.target.value);
+                onFiltersChange?.({ search: event.target.value, yours });
+              }}
             />
           </div>
         }
       />
       <div className="pool-collection-toolbar">
         <div className="pool-segments" role="group" aria-label="Pool filter">
-          <Button variant="ghost" size="sm" aria-pressed={!yours} onClick={() => setYours(false)}>
+          <Button variant="ghost" size="sm" aria-pressed={!yours} onClick={() => selectFilter(false)}>
             All pools
           </Button>
-          <Button variant="ghost" size="sm" aria-pressed={yours} onClick={() => setYours(true)}>
-            Your access
+          <Button variant="ghost" size="sm" aria-pressed={yours} onClick={() => selectFilter(true)}>
+            Accessible pools
           </Button>
         </div>
         <span className="text-muted-foreground text-xs">
-          {catalogue.data ? `${catalogue.data.length} pools` : 'Pool catalogue'}
+          {catalogue.data
+            ? `${catalogue.data.length} ${catalogue.data.length === 1 ? 'pool' : 'pools'}`
+            : 'Pool catalogue'}
         </span>
       </div>
       {access.error ? <RefreshFailure error={access.error} onRetry={access.reload} /> : null}
+      {onboarding.error ? <RefreshFailure error={onboarding.error} onRetry={onboarding.reload} /> : null}
       <AsyncSection result={catalogue} label="Loading pools" rows={3} empty={<EmptyState title="No pools yet" />}>
         {(list) => {
           const needle = search.trim().toLowerCase();
@@ -116,58 +130,13 @@ export function TraderPools({ onSwap, onLiquidity, onGoToOnboarding }: TraderPoo
                   access={access}
                   onboarding={onboarding}
                   onGoToOnboarding={onGoToOnboarding}
-                  onView={(trigger) => {
-                    poolTrigger.current = trigger;
-                    setSelected(item.poolId);
-                  }}
+                  onView={() => onOpenPool(item.poolId, { search, yours })}
                 />
               ))}
             </div>
           );
         }}
       </AsyncSection>
-      <Dialog
-        open={pool !== undefined}
-        onOpenChange={(open) => {
-          if (!open) setSelected(undefined);
-        }}
-      >
-        <DialogContent
-          className="dx-flow-dialog pool-detail-dialog"
-          onCloseAutoFocus={(event) => {
-            if (poolTrigger.current?.isConnected) {
-              event.preventDefault();
-              poolTrigger.current.focus();
-            }
-          }}
-        >
-          {pool ? (
-            <>
-              <DialogHeader>
-                <DialogTitle>{pool.name}</DialogTitle>
-                <DialogDescription>Pool details and your access</DialogDescription>
-              </DialogHeader>
-              <div className="pool-detail-status">
-                <PoolPauseStatus pause={pool} />
-                <AccessBadge
-                  status={access.data?.find((entry) => entry.poolId === pool.poolId)}
-                  unavailable={access.error !== undefined}
-                  checking={access.data === undefined}
-                />
-              </div>
-              {demo ? <DemoPoolDetails poolId={pool.poolId} /> : <VenuePoolDetails poolId={pool.poolId} />}
-              <PoolActions
-                pool={pool}
-                access={access}
-                onboarding={onboarding}
-                onSwap={onSwap}
-                onLiquidity={onLiquidity}
-                onGoToOnboarding={onGoToOnboarding}
-              />
-            </>
-          ) : null}
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }
@@ -176,7 +145,6 @@ function onboardingComplete(onboarding: AsyncResult<Onboarding | null>): boolean
   return !onboarding.error && onboarding.data?.status === 'COMPLETED' && onboarding.data.party?.confirmed === true;
 }
 
-/** A pool without access stays visible but dimmed; hover or focus brings its request action forward. */
 function PoolCatalogueCard({
   pool,
   access,
@@ -188,10 +156,9 @@ function PoolCatalogueCard({
   access: AsyncResult<PoolAccessStatus[]>;
   onboarding: AsyncResult<Onboarding | null>;
   onGoToOnboarding: () => void;
-  onView: (trigger: HTMLButtonElement) => void;
+  onView: () => void;
 }) {
-  const client = useDexClient();
-  const request = useAction(() => client.pools.requestAccess(pool.poolId));
+  const demo = useDemoApi();
   const status = access.data?.find((entry) => entry.poolId === pool.poolId);
   const unavailable = access.error !== undefined;
   const checking = access.data === undefined;
@@ -201,60 +168,62 @@ function PoolCatalogueCard({
   const needsOnboarding = !onboarding.error && onboarding.data !== undefined && !ready;
   return (
     <Card className="pool-catalogue-card" data-locked={locked || undefined}>
-      <div className="pool-card-heading">
-        <TokenPair tokens={pairSymbols(pool.name).map((symbol) => ({ symbol }))} />
-        <PoolPauseStatus pause={pool} compact />
+      <PoolMarketPreview
+        poolId={pool.poolId}
+        renderHeader={(summary) => (
+          <>
+            <div className="pool-card-heading">
+              {summary ? (
+                <TokenPair
+                  tokens={[summary.baseInstrument, summary.quoteInstrument].map((instrument) => ({
+                    symbol: instrument.id,
+                    seed: `${instrument.admin}:${instrument.id}`,
+                  }))}
+                />
+              ) : demo ? (
+                <TokenPair tokens={pairSymbols(pool.name).map((symbol) => ({ symbol }))} />
+              ) : (
+                <span className="pool-token-placeholder" aria-hidden="true">
+                  <span />
+                  <span />
+                </span>
+              )}
+              <PoolPauseStatus pause={pool} compact />
+            </div>
+            <h2>{pool.name}</h2>
+          </>
+        )}
+      />
+      <div className="pool-access-actions">
+        <AccessBadge status={status} unavailable={unavailable} checking={checking} />
+        {locked ? (
+          needsOnboarding ? (
+            <Button variant="secondary" className="pool-request-button" onClick={onGoToOnboarding}>
+              Complete onboarding <span aria-hidden="true">→</span>
+            </Button>
+          ) : (
+            <RequestPoolAccessButton
+              pool={pool}
+              variant="outline"
+              className="pool-request-button"
+              disabled={unavailable || checking || !ready}
+              requested={awaiting}
+              aria-label={`Request access to ${pool.name}`}
+              onRequested={access.reload}
+            />
+          )
+        ) : null}
       </div>
-      <h2>{pool.name}</h2>
-      <AccessBadge status={status} unavailable={unavailable} checking={checking} />
-      {!locked ? (
-        <Button
-          variant="secondary"
-          className="pool-open-button"
-          onClick={(event) => onView(event.currentTarget)}
-          aria-label={`View pool ${pool.name}`}
-        >
-          View pool <span aria-hidden="true">↗</span>
+      <div className="pool-card-actions">
+        <Button variant="ghost" className="pool-open-button" onClick={onView} aria-label={`View pool ${pool.name}`}>
+          View pool <span aria-hidden="true">→</span>
         </Button>
-      ) : needsOnboarding ? (
-        <Button variant="secondary" className="pool-open-button" onClick={onGoToOnboarding}>
-          Complete onboarding <span aria-hidden="true">→</span>
-        </Button>
-      ) : (
-        <LoadingButton
-          className="pool-open-button"
-          loading={request.pending}
-          disabled={request.pending || awaiting || !ready}
-          aria-label={`Request access to ${pool.name}`}
-          onClick={async () => {
-            if (await request.perform()) access.reload();
-          }}
-        >
-          {awaiting ? 'Access requested' : 'Request access'} <span aria-hidden="true">→</span>
-        </LoadingButton>
-      )}
-      {locked && request.error ? (
-        <p className="pool-card-error text-destructive text-xs" role="alert">
-          {request.error.message}
-        </p>
-      ) : null}
+      </div>
     </Card>
   );
 }
 
-function VenuePoolDetails({ poolId }: { poolId: string }) {
-  const client = useDexClient();
-  const details = useAsync((signal) => client.pools.get(poolId, { signal }), [client, poolId], {
-    pollWhile: () => true,
-  });
-  return (
-    <AsyncSection result={details} label="Loading pool details" rows={3}>
-      {(pool) => <PoolDetails pool={pool} />}
-    </AsyncSection>
-  );
-}
-
-function DemoPoolDetails({ poolId }: { poolId: string }) {
+export function DemoPoolDetails({ poolId }: { poolId: string }) {
   const demo = requireDemoApi();
   const pools = useAsync(() => demo.pools.list(), [demo]);
   const instruments = useAsync(() => demo.pools.listInstruments(), [demo]);
@@ -283,20 +252,23 @@ function DemoPoolDetails({ poolId }: { poolId: string }) {
   );
 }
 
-function PoolActions({
+export function PoolActions({
   pool,
+  poolUnavailable = false,
+  empty,
   access,
   onboarding,
   onSwap,
   onLiquidity,
   onGoToOnboarding,
-}: TraderPoolsProps & {
+}: PoolActionCallbacks & {
   pool: PoolSummary;
+  poolUnavailable?: boolean;
+  empty: boolean;
   access: AsyncResult<PoolAccessStatus[]>;
   onboarding: AsyncResult<Onboarding | null>;
 }) {
-  const client = useDexClient();
-  const request = useAction(() => client.pools.requestAccess(pool.poolId));
+  const emptyNoteId = useId();
   const status = access.data?.find((entry) => entry.poolId === pool.poolId);
   const checking = access.data === undefined;
   const accessUnavailable = access.error !== undefined;
@@ -306,39 +278,46 @@ function PoolActions({
   const awaiting = status?.request?.status === 'PENDING' || status?.request?.status === 'APPROVING';
   return (
     <div className="pool-context-actions">
-      {request.error ? (
-        <Banner variant="error" size="compact" dismissible={false}>
-          {request.error.message}
-        </Banner>
-      ) : null}
       {onboarding.error && !granted ? <RefreshFailure error={onboarding.error} onRetry={onboarding.reload} /> : null}
       {pool.paused ? (
         <p className="pool-context-note" role="status">
           New swaps and liquidity requests are on hold. Your positions and history remain available.
         </p>
       ) : null}
+      {empty ? (
+        <p id={emptyNoteId} className="pool-context-note" role="status">
+          {NEEDS_LIQUIDITY}
+        </p>
+      ) : null}
       {granted ? (
-        <div className="pool-action-pair">
-          <Button disabled={pool.paused || accessUnavailable || checking} onClick={() => onSwap(pool.poolId)}>
-            Swap <span aria-hidden="true">→</span>
-          </Button>
-          {onLiquidity ? (
+        <WalletAction aria-label={`Connect wallet to trade or create a position in ${pool.name}`}>
+          <div className="pool-action-pair">
             <Button
-              variant="outline"
-              disabled={pool.paused || accessUnavailable || checking}
-              onClick={() => onLiquidity(pool.poolId)}
+              variant={empty ? 'outline' : 'default'}
+              disabled={empty || pool.paused || poolUnavailable || accessUnavailable || checking}
+              aria-describedby={empty ? emptyNoteId : undefined}
+              onClick={() => onSwap(pool.poolId)}
             >
-              Add liquidity
+              Trade <span aria-hidden="true">→</span>
             </Button>
-          ) : null}
-        </div>
+            {onLiquidity ? (
+              <Button
+                variant={empty ? 'default' : 'outline'}
+                disabled={pool.paused || poolUnavailable || accessUnavailable || checking}
+                onClick={() => onLiquidity(pool.poolId)}
+              >
+                Create position
+              </Button>
+            ) : null}
+          </div>
+        </WalletAction>
       ) : checking || accessUnavailable ? (
         <p className="pool-context-note" role="status">
           {accessUnavailable ? 'Pool access could not be checked.' : 'Checking pool access…'}
         </p>
       ) : awaiting ? (
         <p className="pool-context-note" role="status">
-          {status?.request?.status === 'APPROVING' ? 'Confirming pool access…' : 'Waiting for the operator’s decision.'}
+          {status?.request?.status === 'APPROVING' ? 'Confirming pool access…' : "Waiting for the operator's decision."}
         </p>
       ) : canRequest ? (
         <>
@@ -347,15 +326,11 @@ function PoolActions({
               {status.request.error ?? 'Access approval failed. Request access again.'}
             </p>
           ) : null}
-          <LoadingButton
-            loading={request.pending}
-            disabled={request.pending}
-            onClick={async () => {
-              if (await request.perform()) access.reload();
-            }}
-          >
-            Request access <span aria-hidden="true">→</span>
-          </LoadingButton>
+          <RequestPoolAccessButton
+            pool={pool}
+            disabled={accessUnavailable || checking || !canRequest || granted || awaiting}
+            onRequested={access.reload}
+          />
         </>
       ) : (
         <>

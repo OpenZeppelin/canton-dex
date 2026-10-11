@@ -1,0 +1,85 @@
+.onboarding-journey {
+  --selected: var(--success);
+  --selected-foreground: var(--primary-foreground);
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.onboarding-journey-description {
+  max-width: 58rem;
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+  line-height: 1.6;
+}
+
+.onboarding-journey .onboarding-journey-steps {
+  --muted-foreground: color-mix(in oklab, var(--foreground) 78%, var(--card));
+  --muted: color-mix(in oklab, var(--foreground) 8%, var(--card));
+  --border: color-mix(in oklab, var(--foreground) 40%, var(--card));
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.onboarding-journey-steps button:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+.onboarding-journey-steps button:disabled:hover {
+  background: transparent;
+}
+
+.onboarding-journey-steps button {
+  flex: 1;
+  justify-content: center;
+  min-width: 0;
+  padding-inline: 0.5rem;
+  background: transparent;
+}
+
+.onboarding-journey-steps > div > div {
+  flex: 0 0 1.5rem;
+  height: 2px;
+  border-radius: 999px;
+}
+
+.onboarding-journey-steps button > span[class~='bg-muted'] {
+  border: 1px solid color-mix(in oklab, var(--foreground) 32%, var(--card));
+}
+
+.onboarding-journey[data-confirming] button[aria-current='step'] {
+  --selected: #8a4b00;
+  --selected-foreground: white;
+}
+
+.dark .onboarding-journey[data-confirming] button[aria-current='step'] {
+  --selected: var(--warning);
+  --selected-foreground: var(--primary-foreground);
+}
+
+.onboarding-journey[data-stopped] .onboarding-journey-steps > div > div:first-of-type,
+.onboarding-journey[data-stopped][data-approved] .onboarding-journey-steps > div > div:nth-of-type(2) {
+  background: var(--success);
+}
+
+:root:not(.dark) .onboarding-journey[data-stopped] {
+  --destructive: #b91c1c;
+}
+
+.onboarding-journey-panel {
+  padding: 1.5rem;
+  border: 1px solid color-mix(in oklab, var(--success) 35%, var(--border));
+  border-radius: var(--radius-xl);
+  background: color-mix(in oklab, var(--success) 8%, var(--card));
+}
+
+.account-next-step:has(.onboarding-journey[data-stopped]),
+.onboarding-journey-panel:has(.onboarding-journey[data-stopped]) {
+  --primary: var(--destructive);
+  --ring: var(--destructive);
+  border-color: color-mix(in oklab, var(--destructive) 35%, var(--border));
+  background: color-mix(in oklab, var(--destructive) 8%, var(--card));
+}

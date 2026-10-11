@@ -40,6 +40,17 @@ const glyphs: Record<string, string> = {
   workflow: 'M3 3h7v7H3z M14 14h7v7h-7z M10 6h7v8 M3 17h7 M7 14l3 3-3 3',
 };
 
+function fallbackGlyph(identity: string, kind: DiagramNodeData['kind']): string {
+  if (/wallet/.test(identity)) return 'key';
+  if (/keycloak|party-hosting/.test(identity)) return 'identity';
+  if (/stores|postgres|state/.test(identity)) return 'database';
+  if (/frontend/.test(identity)) return 'browser';
+  if (/client/.test(identity)) return 'code';
+  if (/contracts/.test(identity)) return 'document';
+  if (/canton/.test(identity)) return 'network';
+  return kind === KINDS.layer ? 'server' : 'workflow';
+}
+
 function Glyph({ data }: { data: DiagramNodeData }) {
   // The official Canton symbol, in the variant the brand kit gives for each theme.
   if (data.icon === CANTON_ICON) {
@@ -49,14 +60,7 @@ function Glyph({ data }: { data: DiagramNodeData }) {
     </span>;
   }
   const identity = data.entityId ?? data.layerId ?? '';
-  const fallback = /wallet/.test(identity) ? 'key'
-    : /keycloak|party-hosting/.test(identity) ? 'identity'
-    : /stores|postgres|state/.test(identity) ? 'database'
-      : /frontend/.test(identity) ? 'browser'
-        : /client/.test(identity) ? 'code'
-          : /contracts/.test(identity) ? 'document'
-            : /canton/.test(identity) ? 'network'
-              : data.kind === KINDS.layer ? 'server' : 'workflow';
+  const fallback = fallbackGlyph(identity, data.kind);
   return <svg className="atlas-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor"
     strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d={glyphs[data.icon ?? ''] ?? glyphs[fallback]} />

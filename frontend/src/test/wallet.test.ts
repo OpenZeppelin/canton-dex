@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  base64ToHex,
-  bytesToBase64,
-  hexToBase64,
-  hexToBytes,
-  keyAlgorithm,
-} from '../wallet/encoding';
+import { base64ToHex, bytesToBase64, hexToBase64, hexToBytes, keyAlgorithm } from '../wallet/encoding';
 import { createMetaMaskWallet, injectedMetaMask } from '../wallet/metamask';
 import { SNAP_ID, MIN_SNAP_VERSION } from '../wallet/snap';
 import { WalletError } from '../wallet/types';
@@ -123,6 +117,123 @@ function answersFor(clientVersion: string) {
 
 const FLASK_VERSION = 'MetaMask/v12.14.2-flask.0';
 
+describe('checking the wallet connection without prompts', () => {
+  it('reports a missing Flask provider', async () => {
+    expect(await createMetaMaskWallet(browser({})).status()).toBe('missing');
+  });
+
+  it('does not treat stable MetaMask as Flask', async () => {
+    const stable = recorder(answersFor('MetaMask/v13.49.0'));
+    const wallet = createMetaMaskWallet(browser({ ethereum: stable.provider }));
+
+    expect(await wallet.status()).toBe('missing');
+    expect(stable.calls).toEqual([{ method: 'web3_clientVersion' }]);
+  });
+
+  it('ignores another wallet that claims to be MetaMask', async () => {
+    const other = recorder(answersFor(FLASK_VERSION));
+    const wallet = createMetaMaskWallet(browser({ ethereum: { ...other.provider, isBraveWallet: true } }));
+
+    expect(await wallet.status()).toBe('missing');
+    expect(other.calls).toEqual([]);
+  });
+
+  it('reports disconnected without installing or exporting a Canton key', async () => {
+    const { scope, calls } = metamask(snapAnswers);
+
+    expect(await createMetaMaskWallet(scope).status()).toBe('disconnected');
+    expect(calls).toEqual([{ method: 'wallet_getSnaps' }]);
+  });
+
+  it('recognizes an authorized supported Snap with no account or signing requests', async () => {
+    const flask = recorder((request) => {
+      if (request.method === 'web3_clientVersion') return FLASK_VERSION;
+      if (request.method === 'wallet_getSnaps') return { [SNAP_ID]: installedSnap() };
+      throw new Error(`Probe asked for ${request.method}`);
+    });
+    const wallet = createMetaMaskWallet(browser({ ethereum: flask.provider }));
+
+    expect(await wallet.status()).toBe('connected');
+    expect(flask.calls).toEqual([{ method: 'web3_clientVersion' }, { method: 'wallet_getSnaps' }]);
+  });
+
+  it.each([
+    ['unsupported version', installedSnap({ version: '1.0.0' })],
+    ['prerelease version', installedSnap({ version: '2.0.0-beta.1' })],
+    ['malformed version', installedSnap({ version: 'invalid' })],
+    ['blocked Snap', installedSnap({ blocked: true })],
+    ['disabled Snap', installedSnap({ enabled: false })],
+    ['missing blocked flag', installedSnap({ blocked: undefined })],
+    ['missing enabled flag', installedSnap({ enabled: undefined })],
+    ['different Snap', installedSnap({ id: 'npm:@someone/other' })],
+    ['refused Snap', installedSnap({ error: { message: 'Permission revoked' } })],
+  ])('reports disconnected for an %s', async (_name, entry) => {
+    const { scope, calls } = metamask(() => ({ [SNAP_ID]: entry }));
+
+    expect(await createMetaMaskWallet(scope).status()).toBe('disconnected');
+    expect(calls).toEqual([{ method: 'wallet_getSnaps' }]);
+  });
+
+  it.each([null, [], 'snaps', { [SNAP_ID]: null }, { [SNAP_ID]: 'installed' }])(
+    'reports disconnected when the Snap response is unreadable: %j',
+    async (answer) => {
+      const { scope, calls } = metamask(() => answer);
+
+      expect(await createMetaMaskWallet(scope).status()).toBe('disconnected');
+      expect(calls).toEqual([{ method: 'wallet_getSnaps' }]);
+    },
+  );
+
+  it.each([
+    new Error('MetaMask is locked'),
+    { code: 4001, message: 'User rejected request' },
+    { code: 4100, message: 'Unauthorized' },
+  ])('reports disconnected when the provider refuses the probe: %j', async (cause) => {
+    const { scope, calls } = metamask(() => {
+      throw cause;
+    });
+
+    expect(await createMetaMaskWallet(scope).status()).toBe('disconnected');
+    expect(calls).toEqual([{ method: 'wallet_getSnaps' }]);
+  });
+
+  it('does not use provider transport connectivity as Snap permission', async () => {
+    const flask = recorder(() => ({}));
+    const provider = { ...flask.provider, isConnected: () => true };
+    const scope = browser({ announced: [{ rdns: 'io.metamask.flask', provider }] });
+
+    expect(await createMetaMaskWallet(scope).status()).toBe('disconnected');
+    expect(flask.calls).toEqual([{ method: 'wallet_getSnaps' }]);
+  });
+
+  it('rechecks permission after connection instead of retaining an earlier success', async () => {
+    let permitted = true;
+    const { scope, calls } = metamask(() => (permitted ? { [SNAP_ID]: installedSnap() } : {}));
+    const wallet = createMetaMaskWallet(scope);
+
+    await wallet.connect();
+    expect(await wallet.status()).toBe('connected');
+    permitted = false;
+    expect(await wallet.status()).toBe('disconnected');
+    expect(calls.map((call) => call.method)).toEqual(['wallet_getSnaps', 'wallet_getSnaps', 'wallet_getSnaps']);
+  });
+
+  it('rediscovers a provider injected after the wallet adapter was created', async () => {
+    const scope = browser({});
+    const wallet = createMetaMaskWallet(scope);
+    const flask = recorder((request) =>
+      request.method === 'web3_clientVersion' ? FLASK_VERSION : { [SNAP_ID]: installedSnap() },
+    );
+
+    expect(await wallet.status()).toBe('missing');
+    (scope as Window & { ethereum?: FakeProvider }).ethereum = flask.provider;
+    expect(await wallet.status()).toBe('connected');
+    delete (scope as Window & { ethereum?: FakeProvider }).ethereum;
+    expect(await wallet.status()).toBe('missing');
+    expect(flask.calls.map((call) => call.method)).toEqual(['web3_clientVersion', 'wallet_getSnaps']);
+  });
+});
+
 describe('choosing MetaMask Flask', () => {
   it('selects Flask when stable MetaMask and another wallet are also present', async () => {
     const flask = recorder(snapAnswers);
@@ -139,10 +250,7 @@ describe('choosing MetaMask Flask', () => {
 
     await createMetaMaskWallet(scope).connect();
 
-    expect(flask.calls.map((call) => call.method)).toEqual([
-      'wallet_getSnaps',
-      'wallet_requestSnaps',
-    ]);
+    expect(flask.calls.map((call) => call.method)).toEqual(['wallet_getSnaps', 'wallet_requestSnaps']);
     expect(stable.calls).toHaveLength(0);
     expect(other.calls).toHaveLength(0);
   });
@@ -181,8 +289,9 @@ describe('choosing MetaMask Flask', () => {
       throw new Error('Method unavailable');
     });
 
-    await expect(createMetaMaskWallet(browser({ ethereum: unknown.provider })).connect())
-      .rejects.toMatchObject({ kind: 'missing' });
+    await expect(createMetaMaskWallet(browser({ ethereum: unknown.provider })).connect()).rejects.toMatchObject({
+      kind: 'missing',
+    });
     expect(unknown.calls.map((call) => call.method)).toEqual(['web3_clientVersion']);
   });
 });
@@ -194,19 +303,16 @@ describe('a snap the wallet already has', () => {
       request.method === 'wallet_getSnaps' ? { [SNAP_ID]: entry } : snapAnswers(request);
   }
 
-  it.each(['1.0.1', '1.0.2', '1.1.0', '2.0.0'])(
-    'reuses stable version %s without reinstalling',
-    async (version) => {
-      const { scope, calls } = metamask(connected(installedSnap({ version })));
-      const wallet = createMetaMaskWallet(scope);
+  it.each(['1.0.1', '1.0.2', '1.1.0', '2.0.0'])('reuses stable version %s without reinstalling', async (version) => {
+    const { scope, calls } = metamask(connected(installedSnap({ version })));
+    const wallet = createMetaMaskWallet(scope);
 
-      await wallet.connect();
-      const key = await wallet.publicKey(0);
+    await wallet.connect();
+    const key = await wallet.publicKey(0);
 
-      expect(calls.map((call) => call.method)).toEqual(['wallet_getSnaps', 'wallet_invokeSnap']);
-      expect(key.fingerprint).toBe('1220aa');
-    },
-  );
+    expect(calls.map((call) => call.method)).toEqual(['wallet_getSnaps', 'wallet_invokeSnap']);
+    expect(key.fingerprint).toBe('1220aa');
+  });
 
   it.each(['0.2.0', '1.0.0', '1.0.1-rc.1', '2.0.0-alpha', 'malformed', undefined])(
     'refuses unsupported version %s without invoking or replacing it',
@@ -228,11 +334,7 @@ describe('a snap the wallet already has', () => {
     await wallet.connect();
     await wallet.publicKey(0);
 
-    expect(calls.map((call) => call.method)).toEqual([
-      'wallet_getSnaps',
-      'wallet_requestSnaps',
-      'wallet_invokeSnap',
-    ]);
+    expect(calls.map((call) => call.method)).toEqual(['wallet_getSnaps', 'wallet_requestSnaps', 'wallet_invokeSnap']);
   });
 
   it.each([
@@ -240,7 +342,11 @@ describe('a snap the wallet already has', () => {
     ['one turned off', installedSnap({ enabled: false }), /turned off/i],
     ['another snap under this id', installedSnap({ id: 'npm:@someone/other' }), /asked for/i],
     ['an entry that names nothing', {}, /asked for/i],
-    ['an entry that hides whether it is blocked', { id: SNAP_ID, version: MIN_SNAP_VERSION, enabled: true }, /blocked/i],
+    [
+      'an entry that hides whether it is blocked',
+      { id: SNAP_ID, version: MIN_SNAP_VERSION, enabled: true },
+      /blocked/i,
+    ],
     ['an entry that hides whether it is on', { id: SNAP_ID, version: MIN_SNAP_VERSION, blocked: false }, /turned on/i],
   ])('refuses %s, and invokes nothing', async (_name, entry, expected) => {
     const { scope, calls } = metamask(connected(entry));
@@ -377,10 +483,7 @@ describe('the snap it asks for', () => {
 
     const invoked = calls.map((call) => call.params as { snapId: string; request: { method: string } });
     expect(invoked.map((one) => one.snapId)).toEqual([SNAP_ID, SNAP_ID]);
-    expect(invoked.map((one) => one.request.method)).toEqual([
-      'canton_getPublicKey',
-      'canton_signTopology',
-    ]);
+    expect(invoked.map((one) => one.request.method)).toEqual(['canton_getPublicKey', 'canton_signTopology']);
   });
 
   it('never reaches for an account, a transaction or a network', async () => {
@@ -410,8 +513,7 @@ describe('what crosses between the snap and the venue', () => {
     const { scope, calls } = metamask(snapAnswers);
     await createMetaMaskWallet(scope).signTopology(MULTIHASH_BASE64, 3);
 
-    const sent = (calls[0]!.params as { request: { params: { hash: string; keyIndex: number } } })
-      .request.params;
+    const sent = (calls[0]!.params as { request: { params: { hash: string; keyIndex: number } } }).request.params;
     expect(sent.hash).toBe(`0x${MULTIHASH_HEX}`);
     expect(hexToBytes(sent.hash)).toHaveLength(34);
     expect(sent.keyIndex).toBe(3);
@@ -448,9 +550,7 @@ describe('what crosses between the snap and the venue', () => {
     ['a key that is not hex', { spkiDer: 'not-hex', fingerprint: '1220aa' }],
     ['no fingerprint', { spkiDer: `0x${SECP_SPKI_HEX}` }],
   ])('refuses %s from the snap', async (_name, answer) => {
-    const { scope } = metamask((request) =>
-      request.method === 'wallet_requestSnaps' ? {} : answer,
-    );
+    const { scope } = metamask((request) => (request.method === 'wallet_requestSnaps' ? {} : answer));
 
     await expect(createMetaMaskWallet(scope).publicKey(0)).rejects.toMatchObject({
       kind: 'response',
@@ -459,22 +559,20 @@ describe('what crosses between the snap and the venue', () => {
 
   it('refuses a signature that is not hex', async () => {
     const { scope } = metamask((request) =>
-      request.method === 'wallet_requestSnaps'
-        ? {}
-        : { derSignature: 'zzzz', fingerprint: '1220aa' },
+      request.method === 'wallet_requestSnaps' ? {} : { derSignature: 'zzzz', fingerprint: '1220aa' },
     );
 
-    await expect(
-      createMetaMaskWallet(scope).signTopology(MULTIHASH_BASE64, 0),
-    ).rejects.toMatchObject({ kind: 'response' });
+    await expect(createMetaMaskWallet(scope).signTopology(MULTIHASH_BASE64, 0)).rejects.toMatchObject({
+      kind: 'response',
+    });
   });
 
   it('refuses a hash the venue sent in a form it cannot read', async () => {
     const { scope, calls } = metamask(snapAnswers);
 
-    await expect(createMetaMaskWallet(scope).signTopology('not base64!!', 0)).rejects.toMatchObject(
-      { kind: 'response' },
-    );
+    await expect(createMetaMaskWallet(scope).signTopology('not base64!!', 0)).rejects.toMatchObject({
+      kind: 'response',
+    });
     expect(calls).toHaveLength(0);
   });
 });
@@ -485,8 +583,7 @@ describe('signing a prepared transaction', () => {
 
     await createMetaMaskWallet(scope).signTransaction(PREPARED_HASH_BASE64, 2);
 
-    const request = (calls[0]!.params as { request: { method: string; params: SignHashParams } })
-      .request;
+    const request = (calls[0]!.params as { request: { method: string; params: SignHashParams } }).request;
     expect(request.method).toBe('canton_signHash');
     expect(request.params.hash).toBe(`0x${PREPARED_HASH_HEX}`);
     expect(hexToBytes(request.params.hash)).toHaveLength(32);
@@ -524,9 +621,9 @@ describe('signing a prepared transaction', () => {
   it('refuses a topology multihash here, because it is a different 34 bytes', async () => {
     const { scope, calls } = metamask(snapAnswers);
 
-    await expect(
-      createMetaMaskWallet(scope).signTransaction(MULTIHASH_BASE64, 0),
-    ).rejects.toMatchObject({ kind: 'response' });
+    await expect(createMetaMaskWallet(scope).signTransaction(MULTIHASH_BASE64, 0)).rejects.toMatchObject({
+      kind: 'response',
+    });
     expect(calls).toHaveLength(0);
   });
 
@@ -545,9 +642,9 @@ describe('signing a prepared transaction', () => {
       throw Object.assign(new Error('User rejected the request.'), { code: 4001 });
     });
 
-    await expect(
-      createMetaMaskWallet(scope).signTransaction(PREPARED_HASH_BASE64, 0),
-    ).rejects.toMatchObject({ kind: 'rejected' });
+    await expect(createMetaMaskWallet(scope).signTransaction(PREPARED_HASH_BASE64, 0)).rejects.toMatchObject({
+      kind: 'rejected',
+    });
   });
 });
 
@@ -588,8 +685,7 @@ describe('when MetaMask refuses the snap', () => {
         message: 'Internal JSON-RPC error.',
         data: {
           cause: {
-            message:
-              'Failed to fetch snap "npm:@chainsafe/canton-snap": Package download failed.',
+            message: 'Failed to fetch snap "npm:@chainsafe/canton-snap": Package download failed.',
           },
         },
       };
@@ -681,6 +777,41 @@ describe('telling one prepared key from another', () => {
     expect(keyAlgorithm(hexToBase64(ED_SPKI_HEX))).toBe('ed25519');
   });
 
+  it('recognizes canonical uncompressed secp256k1 and both compressed point forms', () => {
+    const uncompressed = `3056301006072a8648ce3d020106052b8104000a03420004${'11'.repeat(64)}`;
+    const compressedOdd = SECP_SPKI_HEX.replace('03220002', '03220003');
+    expect(keyAlgorithm(hexToBase64(uncompressed))).toBe('secp256k1');
+    expect(keyAlgorithm(hexToBase64(compressedOdd))).toBe('secp256k1');
+  });
+
+  it('refuses a different EC curve instead of treating all EC keys as secp256k1', () => {
+    const p256 = `3059301306072a8648ce3d020106082a8648ce3d03010703420004${'11'.repeat(64)}`;
+    const noCurve = `302f300906072a8648ce3d020103220002${'11'.repeat(32)}`;
+    expect(keyAlgorithm(hexToBase64(p256))).toBe('unknown');
+    expect(keyAlgorithm(hexToBase64(noCurve))).toBe('unknown');
+  });
+
+  it('reads the algorithm field rather than OIDs embedded in the public key', () => {
+    const secpWithEdOid = `3036301006072a8648ce3d020106052b8104000a0322000206032b6570${'11'.repeat(27)}`;
+    const unknownWithEcOid = `302a300506032b657103210006072a8648ce3d0201${'11'.repeat(23)}`;
+    expect(keyAlgorithm(hexToBase64(secpWithEdOid))).toBe('secp256k1');
+    expect(keyAlgorithm(hexToBase64(unknownWithEcOid))).toBe('unknown');
+  });
+
+  it.each([
+    '06032b6570',
+    SECP_SPKI_HEX.slice(0, -2),
+    `${SECP_SPKI_HEX}00`,
+    SECP_SPKI_HEX.replace('3036', '3035'),
+    SECP_SPKI_HEX.replace('3036', '308136'),
+    SECP_SPKI_HEX.replace('3010', '3110'),
+    SECP_SPKI_HEX.replace('03220002', '03220102'),
+    SECP_SPKI_HEX.replace('03220002', '03220004'),
+    ED_SPKI_HEX.replace('032100', '032101'),
+  ])('refuses malformed DER or an invalid key encoding: %s', (hex) => {
+    expect(keyAlgorithm(hexToBase64(hex))).toBe('unknown');
+  });
+
   it('says so rather than guessing when it cannot tell', () => {
     expect(keyAlgorithm('not base64!!')).toBe('unknown');
     expect(keyAlgorithm(bytesToBase64(new Uint8Array([1, 2, 3])))).toBe('unknown');
@@ -750,9 +881,9 @@ describe('when the reader dismisses the snap’s own dialog', () => {
       throw new Error('User rejected signing');
     });
 
-    await expect(
-      createMetaMaskWallet(scope).signTransaction(PREPARED_HASH_BASE64, 0),
-    ).rejects.toMatchObject({ kind: 'rejected' });
+    await expect(createMetaMaskWallet(scope).signTransaction(PREPARED_HASH_BASE64, 0)).rejects.toMatchObject({
+      kind: 'rejected',
+    });
   });
 
   it('reads it through a prefix the wallet may add', async () => {
@@ -761,9 +892,9 @@ describe('when the reader dismisses the snap’s own dialog', () => {
       throw new Error('Snap Error: User rejected signing');
     });
 
-    await expect(
-      createMetaMaskWallet(scope).signTransaction(PREPARED_HASH_BASE64, 0),
-    ).rejects.toMatchObject({ kind: 'rejected' });
+    await expect(createMetaMaskWallet(scope).signTransaction(PREPARED_HASH_BASE64, 0)).rejects.toMatchObject({
+      kind: 'rejected',
+    });
   });
 
   it('still reports a snap that actually broke as a snap failure', async () => {
@@ -786,8 +917,8 @@ describe('when the reader dismisses the snap’s own dialog', () => {
       throw new Error('User rejected signing is not what happened here');
     });
 
-    await expect(
-      createMetaMaskWallet(scope).signTransaction(PREPARED_HASH_BASE64, 0),
-    ).rejects.toMatchObject({ kind: 'snap' });
+    await expect(createMetaMaskWallet(scope).signTransaction(PREPARED_HASH_BASE64, 0)).rejects.toMatchObject({
+      kind: 'snap',
+    });
   });
 });

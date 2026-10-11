@@ -42,6 +42,9 @@ export interface WalletSignature {
   fingerprint: string;
 }
 
+/** Flask availability and Snap permission for this site; wallet unlock is separate. */
+export type WalletConnectionStatus = 'missing' | 'disconnected' | 'connected';
+
 /**
  * What the wallet dialog tells the reader a hash stands for.
  *
@@ -70,6 +73,8 @@ export const PREPARED_HASH_BYTES = 32;
  * them.
  */
 export interface CantonWallet {
+  /** Checks the supported Snap connection without opening wallet prompts. */
+  status(): Promise<WalletConnectionStatus>;
   /** Connects MetaMask Flask and installs a supported Canton Snap. */
   connect(): Promise<void>;
   /** The Canton identity at this key index. Asks the reader to confirm. */

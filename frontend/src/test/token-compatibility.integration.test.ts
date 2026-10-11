@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 /**
  * Checks that a token this webapp obtains is one the business API accepts.
  *
- * It lives apart from the flow tests on purpose: no screen and no hook ever
- * calls the business API. Only the future TypeScript SDK will.
+ * This opt-in test checks a browser-issued token directly against the backend,
+ * independently of UI flow tests.
  *
  * Opt in with a token captured from a real browser sign-in:
  *   DEX_WEB_ACCESS_TOKEN=... npx vitest run token-compatibility

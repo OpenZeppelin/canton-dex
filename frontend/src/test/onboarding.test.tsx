@@ -1,14 +1,6 @@
 import { screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import {
-  approveForPool,
-  goTo,
-  LEDGER_WAIT,
-  openRow,
-  registerParty,
-  rejectRequest,
-  submitApplication,
-} from './flows';
+import { approveForPool, goTo, LEDGER_WAIT, openRow, registerParty, rejectRequest, submitApplication } from './flows';
 import { renderApp } from './harness';
 
 /**
@@ -21,6 +13,9 @@ describe('onboarding', () => {
 
     await submitApplication(user);
     expect(await screen.findByText('Awaiting review and party')).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('list', { name: 'Onboarding steps' })).getByText('Venue review: current'),
+    ).toHaveAttribute('aria-current', 'step');
 
     await actAs('Venue Operations');
     await openRow(user, 'Acme Trading Ltd');
@@ -29,9 +24,13 @@ describe('onboarding', () => {
 
     await actAs('Alice Carter');
     await goTo(user, 'Onboarding');
+    expect(await screen.findByText('Register party: current')).toHaveAttribute('aria-current', 'step');
     await registerParty(user);
 
     expect(await screen.findByText('Completed', {}, LEDGER_WAIT)).toBeInTheDocument();
+    const steps = within(screen.getByRole('list', { name: 'Onboarding steps' }));
+    expect(steps.getByText('Access confirmed: complete')).toBeInTheDocument();
+    for (const step of steps.getAllByRole('listitem')) expect(step).not.toHaveAttribute('aria-current');
   });
 
   it('opens party registration only once the venue has named the party', async () => {
@@ -40,9 +39,7 @@ describe('onboarding', () => {
     await submitApplication(user);
 
     // Nothing to sign yet: the venue names the party when it approves.
-    expect(
-      screen.queryByRole('button', { name: 'Simulate registration' }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Simulate registration' })).not.toBeInTheDocument();
     expect(await screen.findByText('Awaiting approval')).toBeInTheDocument();
 
     await actAs('Venue Operations');
@@ -51,9 +48,7 @@ describe('onboarding', () => {
     await actAs('Alice Carter');
     await goTo(user, 'Onboarding');
 
-    expect(
-      await screen.findByRole('button', { name: 'Simulate registration' }),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Simulate registration' })).toBeInTheDocument();
   });
 
   it('shows the operator the ledger steps that approval produced', async () => {
@@ -67,6 +62,7 @@ describe('onboarding', () => {
     await goTo(user, 'Onboarding');
     await registerParty(user);
     await actAs('Venue Operations');
+    await user.click(await screen.findByRole('tab', { name: 'History' }));
     await openRow(user, 'Acme Trading Ltd');
 
     const progress = await screen.findByText('Onboarding progress');
@@ -84,9 +80,7 @@ describe('onboarding', () => {
     await openRow(user, 'Acme Trading Ltd');
 
     await user.click(await screen.findByRole('button', { name: /Accept with 0 pools/ }));
-    expect(
-      await screen.findByText('Select at least one pool'),
-    ).toBeInTheDocument();
+    expect(await screen.findByText('Select at least one pool')).toBeInTheDocument();
 
     await user.click(screen.getByRole('checkbox', { name: /USDC \/ EURC/ }));
     expect(screen.getByRole('button', { name: /Accept with 1 pool/ })).toBeInTheDocument();
@@ -120,15 +114,25 @@ describe('onboarding', () => {
     // Returning to Alice restores her onboarding screen, including its rejection.
     expect(await screen.findByRole('heading', { name: 'Onboarding' })).toBeInTheDocument();
     const denied = await screen.findByText('No pool access granted');
-    expect(within(denied.closest('li')!).getByText('Rejected')).toBeInTheDocument();
+    const review = within(denied.closest('li')!);
+    expect(review.getByText('Rejected')).toBeInTheDocument();
+    expect(review.getByRole('heading', { name: 'Venue review' })).toBeInTheDocument();
+    expect(review.queryByText('✓')).not.toBeInTheDocument();
+    expect(screen.getByText('Party registration is unavailable after rejection.')).toBeInTheDocument();
+    expect(screen.queryByText('Awaiting approval')).not.toBeInTheDocument();
+    const progress = screen.getByRole('group', { name: 'Onboarding progress' });
+    expect(progress).toHaveAttribute('data-stopped', 'true');
+    const steps = within(within(progress).getByRole('list', { name: 'Onboarding steps' }));
+    expect(steps.getByText('Application rejected: stopped')).not.toHaveAttribute('aria-current');
+    expect(steps.queryByText('Application rejected: complete')).not.toBeInTheDocument();
 
     // The dashboard leads with the rejection and offers no way to trade.
     await goTo(user, 'Portfolio');
     expect(await screen.findByText('Your application was rejected')).toBeInTheDocument();
-    expect(await screen.findByText('Rejected')).toBeInTheDocument();
+    expect(screen.getByText('Application rejected: stopped')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Request swap' })).not.toBeInTheDocument();
 
-    await goTo(user, 'Swap');
+    await goTo(user, 'Trade');
     expect(await screen.findByText('No pools available to you')).toBeInTheDocument();
   });
 
@@ -140,12 +144,8 @@ describe('onboarding', () => {
     await user.type(screen.getByLabelText('Country of incorporation'), 'P');
     await user.click(screen.getByRole('button', { name: 'Submit application' }));
 
-    expect(
-      await screen.findByText('Use a two-letter ISO country code, such as PT'),
-    ).toBeInTheDocument();
-    expect(
-      await screen.findByText('Attach between 1 and 10 documents'),
-    ).toBeInTheDocument();
+    expect(await screen.findByText('Use a two-letter ISO country code, such as PT')).toBeInTheDocument();
+    expect(await screen.findByText('Attach between 1 and 10 documents')).toBeInTheDocument();
   });
 
   it('keeps each trader to their own onboarding', async () => {
@@ -223,6 +223,7 @@ describe('what the operator is told after accepting', () => {
     await registerParty(user);
 
     await actAs('Venue Operations');
+    await user.click(await screen.findByRole('tab', { name: 'History' }));
     await openRow(user, 'Acme Trading Ltd');
 
     expect(await screen.findByText('Accepted')).toBeInTheDocument();
@@ -253,10 +254,7 @@ describe('the operator queue on screen', () => {
     await twoRequests(user, actAs);
 
     expect(rows()).toEqual(['Acme Trading Ltd', 'Sullivan Capital Partners LLC']);
-    expect(screen.getByRole('columnheader', { name: /Submitted/ })).toHaveAttribute(
-      'aria-sort',
-      'descending',
-    );
+    expect(screen.getByRole('columnheader', { name: /Submitted/ })).toHaveAttribute('aria-sort', 'descending');
   });
 
   it('sorts by any column the operator picks, and reverses on a second click', async () => {
@@ -265,17 +263,11 @@ describe('the operator queue on screen', () => {
 
     await user.click(screen.getByRole('button', { name: /^Applicant, sort/ }));
     expect(rows()).toEqual(['Acme Trading Ltd', 'Sullivan Capital Partners LLC']);
-    expect(screen.getByRole('columnheader', { name: /Applicant/ })).toHaveAttribute(
-      'aria-sort',
-      'ascending',
-    );
+    expect(screen.getByRole('columnheader', { name: /Applicant/ })).toHaveAttribute('aria-sort', 'ascending');
 
     await user.click(screen.getByRole('button', { name: /^Applicant, sort/ }));
     expect(rows()).toEqual(['Sullivan Capital Partners LLC', 'Acme Trading Ltd']);
-    expect(screen.getByRole('columnheader', { name: /Applicant/ })).toHaveAttribute(
-      'aria-sort',
-      'descending',
-    );
+    expect(screen.getByRole('columnheader', { name: /Applicant/ })).toHaveAttribute('aria-sort', 'descending');
   });
 
   it('marks only the column that is ordering the table', async () => {

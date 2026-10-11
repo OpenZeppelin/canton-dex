@@ -26,6 +26,7 @@ import { PageHeader } from '../../ui/PageHeader';
 import { TokenPair } from '../../ui/TokenLogo';
 import { approvalCount } from './approvals';
 import { PoolReserves } from './PoolDetails';
+import { PoolSetupSummary } from './PoolSetupSummary';
 import './pools.css';
 
 export function OperatorPools({ onOpenProposal }: { onOpenProposal: (proposalId: string) => void }) {
@@ -45,7 +46,7 @@ export function OperatorPools({ onOpenProposal }: { onOpenProposal: (proposalId:
         title="Pools"
         actions={
           <Button ref={proposalTrigger} onClick={() => setCreating(true)}>
-            New proposal <span aria-hidden="true">+</span>
+            Create pool <span aria-hidden="true">+</span>
           </Button>
         }
       />
@@ -77,7 +78,11 @@ export function OperatorPools({ onOpenProposal }: { onOpenProposal: (proposalId:
                 {shown.map((pool) => (
                   <Card className="pool-catalogue-card" key={pool.poolId}>
                     <div className="pool-card-heading">
-                      <TokenPair tokens={pairSymbols(pool.name).map((value) => ({ symbol: value }))} />
+                      <TokenPair
+                        tokens={pairSymbols(pool.name).map((value) => ({
+                          symbol: value,
+                        }))}
+                      />
                       <StatusBadge tone="neutral" label="Demo pool" />
                     </div>
                     <h2>{pool.name}</h2>
@@ -112,7 +117,11 @@ export function OperatorPools({ onOpenProposal }: { onOpenProposal: (proposalId:
                 const { approved, required } = approvalCount(proposal);
                 return (
                   <Card className="pool-demo-proposal" key={proposal.proposalId}>
-                    <TokenPair tokens={pairSymbols(proposal.name).map((value) => ({ symbol: value }))} />
+                    <TokenPair
+                      tokens={pairSymbols(proposal.name).map((value) => ({
+                        symbol: value,
+                      }))}
+                    />
                     <div>
                       <h3>{proposal.name}</h3>
                       <p>
@@ -149,7 +158,7 @@ export function OperatorPools({ onOpenProposal }: { onOpenProposal: (proposalId:
           }}
         >
           <DialogHeader>
-            <DialogTitle>New proposal</DialogTitle>
+            <DialogTitle>New pool proposal</DialogTitle>
             <DialogDescription>Choose a pair and its initial demo reserves.</DialogDescription>
           </DialogHeader>
           {instruments.error ? (
@@ -213,69 +222,79 @@ function ProposalForm({ instruments, onCreated }: { instruments: Instrument[]; o
   }));
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-        <SelectControl
-          label="Base instrument"
-          placeholder="Select…"
-          value={base}
-          error={touched ? errors.base : undefined}
-          onValueChange={setBase}
-          options={instrumentOptions}
-        />
-        <SelectControl
-          label="Quote instrument"
-          placeholder="Select…"
-          value={quote}
-          error={touched ? errors.quote : undefined}
-          onValueChange={setQuote}
-          options={instrumentOptions}
-        />
-        <TextControl
-          label="Fee (bps)"
-          value={feeBps}
-          inputMode="numeric"
-          hint={`Below ${BPS_SCALE}`}
-          error={touched ? errors.feeBps : undefined}
-          onChange={(event) => setFeeBps(event.target.value)}
-        />
-      </div>
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <TextControl
-          label="Initial base reserve"
-          value={baseReserve}
-          inputMode="decimal"
-          placeholder="1000000"
-          error={touched ? errors.baseReserve : undefined}
-          onChange={(event) => setBaseReserve(event.target.value)}
-        />
-        <TextControl
-          label="Initial quote reserve"
-          value={quoteReserve}
-          inputMode="decimal"
-          placeholder="995000"
-          error={touched ? errors.quoteReserve : undefined}
-          onChange={(event) => setQuoteReserve(event.target.value)}
-        />
-      </div>
-      <Note tone="demo">Reserves and instruments are fixtures</Note>
-      {create.error ? (
-        <Banner variant="error" size="compact" dismissible={false}>
-          {create.error.message}
-        </Banner>
-      ) : null}
-      <div>
-        <LoadingButton
-          loading={create.pending}
-          disabled={create.pending}
-          onClick={async () => {
-            setTouched(true);
-            if (!valid) return;
-            if (await create.perform()) onCreated();
-          }}
-        >
-          Create proposal
-        </LoadingButton>
+    <div className="pool-demo-creation-layout">
+      <PoolSetupSummary
+        name={base && quote ? `${symbolOf(instruments, base)} / ${symbolOf(instruments, quote)}` : ''}
+        base={instruments.find((instrument) => instrument.id === base)}
+        quote={instruments.find((instrument) => instrument.id === quote)}
+        feeBps={feeBps}
+      >
+        <p>Demo pool reserves and approvals use fixtures.</p>
+      </PoolSetupSummary>
+      <div className="flex flex-col gap-4">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <SelectControl
+            label="Base instrument"
+            placeholder="Select…"
+            value={base}
+            error={touched ? errors.base : undefined}
+            onValueChange={setBase}
+            options={instrumentOptions}
+          />
+          <SelectControl
+            label="Quote instrument"
+            placeholder="Select…"
+            value={quote}
+            error={touched ? errors.quote : undefined}
+            onValueChange={setQuote}
+            options={instrumentOptions}
+          />
+          <TextControl
+            label="Fee (bps)"
+            value={feeBps}
+            inputMode="numeric"
+            hint={`Below ${BPS_SCALE}`}
+            error={touched ? errors.feeBps : undefined}
+            onChange={(event) => setFeeBps(event.target.value)}
+          />
+        </div>
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <TextControl
+            label="Initial base reserve"
+            value={baseReserve}
+            inputMode="decimal"
+            placeholder="1000000"
+            error={touched ? errors.baseReserve : undefined}
+            onChange={(event) => setBaseReserve(event.target.value)}
+          />
+          <TextControl
+            label="Initial quote reserve"
+            value={quoteReserve}
+            inputMode="decimal"
+            placeholder="995000"
+            error={touched ? errors.quoteReserve : undefined}
+            onChange={(event) => setQuoteReserve(event.target.value)}
+          />
+        </div>
+        <Note tone="demo">Reserves and instruments are fixtures</Note>
+        {create.error ? (
+          <Banner variant="error" size="compact" dismissible={false}>
+            {create.error.message}
+          </Banner>
+        ) : null}
+        <div>
+          <LoadingButton
+            loading={create.pending}
+            disabled={create.pending}
+            onClick={async () => {
+              setTouched(true);
+              if (!valid) return;
+              if (await create.perform()) onCreated();
+            }}
+          >
+            Create proposal
+          </LoadingButton>
+        </div>
       </div>
     </div>
   );

@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import type { UserEvent } from '@testing-library/user-event';
 
 /** Ledger confirmations arrive over several polls. */
@@ -9,15 +9,22 @@ export async function goTo(user: UserEvent, label: string): Promise<void> {
   if (screen.queryByRole('button', { name: 'Menu' }) && !screen.queryByRole('dialog', { name: 'Navigation' })) {
     await user.click(screen.getByRole('button', { name: 'Menu' }));
   }
-  await screen.findByRole('navigation', { name: 'Sections' });
-  await user.click(screen.getByRole('button', { name: label }));
+  const navigation = () =>
+    within(
+      screen.queryByRole('dialog', { name: 'Navigation' }) ??
+        screen.getByRole('complementary', { name: 'Workspace navigation' }),
+    );
+  const entry = await waitFor(
+    () =>
+      navigation().queryByRole('button', { name: label }) ??
+      navigation().getByRole('button', { name: 'Expand Account overview' }),
+  );
+  if (entry.getAttribute('aria-label') === 'Expand Account overview') await user.click(entry);
+  await user.click(await waitFor(() => navigation().getByRole('button', { name: label })));
 }
 
 /** Fills and submits the trader application form. */
-export async function submitApplication(
-  user: UserEvent,
-  legalName = 'Acme Trading Ltd',
-): Promise<void> {
+export async function submitApplication(user: UserEvent, legalName = 'Acme Trading Ltd'): Promise<void> {
   await goTo(user, 'Onboarding');
   await user.type(await screen.findByLabelText('Legal name'), legalName);
   await user.type(screen.getByLabelText('Country of incorporation'), 'PT');

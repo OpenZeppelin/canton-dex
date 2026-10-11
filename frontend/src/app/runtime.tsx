@@ -15,8 +15,10 @@ import type { DemoApi, DemoControls, DexBackend, Identity } from '../lib/api/dem
 import type { DexClient } from '../lib/api/port';
 import type { Profile } from '../lib/api/types';
 import type { CantonWallet } from '../wallet/types';
-import { useAsync } from './useAsync';
+import { useAction, useAsync } from './useAsync';
+import { SignedSubmissionsProvider } from './signedSubmissions';
 import { NotificationProvider } from './notifications';
+import { WalletConnectionProvider } from './walletConnection';
 
 const ClientContext = createContext<DexClient | null>(null);
 const WalletContext = createContext<CantonWallet | null>(null);
@@ -39,6 +41,8 @@ export interface Session {
   login?: () => void;
   register?: () => void;
   logout?: () => void;
+  authActionError?: Error;
+  authActionPending?: boolean;
   /** The client could not say who the caller is. */
   profileError?: Error;
   retryProfile?: () => void;
@@ -78,7 +82,7 @@ export function useDemoApi(): DemoApi | null {
  */
 export function requireDemoApi(): DemoApi {
   const demo = useContext(DemoApiContext);
-  if (!demo) throw new Error('useSimulatedApi is only available in demo mode');
+  if (!demo) throw new Error('requireDemoApi is only available in demo mode');
   return demo;
 }
 
@@ -137,8 +141,15 @@ export function DexProvider({
               <ClientContext.Provider value={client}>
                 {/* Session changes intentionally remount pages and feeds: forms,
                     baselines and notification history belong to that session. */}
-                <NotificationProvider key={`${session.mode}:${session.current?.accountId ?? 'anonymous'}:${session.current?.role ?? ''}:${connection.generation}`}>
-                  {children}
+                <NotificationProvider
+                  key={`${session.mode}:${session.current?.accountId ?? 'anonymous'}:${session.current?.role ?? ''}:${connection.generation}`}
+                >
+                  <WalletConnectionProvider
+                    wallet={wallet}
+                    enabled={session.mode === 'keycloak' && session.current?.role === 'TRADER'}
+                  >
+                    <SignedSubmissionsProvider client={client}>{children}</SignedSubmissionsProvider>
+                  </WalletConnectionProvider>
                 </NotificationProvider>
               </ClientContext.Provider>
             </KeyIndexContext.Provider>
@@ -151,11 +162,9 @@ export function DexProvider({
 
 /** The caller's profile always comes from the client, never from a token claim. */
 function useProfile(client: DexClient | null) {
-  return useAsync(
-    (signal) => (client ? client.me({ signal }) : Promise.resolve(undefined)),
-    [client],
-    { enabled: client !== null },
-  );
+  return useAsync((signal) => (client ? client.me({ signal }) : Promise.resolve(undefined)), [client], {
+    enabled: client !== null,
+  });
 }
 
 /**
@@ -168,9 +177,10 @@ export function DemoRuntime({ backend, children }: { backend: DexBackend; childr
 
   const available = useMemo(() => identities.data ?? [], [identities.data]);
   const active = available.find((identity) => identity.accountId === accountId) ?? available[0];
+  const activeAccountId = active?.accountId;
   const bound = useMemo(
-    () => (active ? backend.clientFor(active.accountId) : null),
-    [backend, active],
+    () => (activeAccountId !== undefined ? backend.clientFor(activeAccountId) : null),
+    [backend, activeAccountId],
   );
   const profile = useProfile(bound?.client ?? null);
 
@@ -240,9 +250,7 @@ export function KeycloakRuntime({
   // A session the provider calls authenticated but cannot name is nobody: it
   // could not be told apart from the next one, so it is not signed in.
   const usable: AuthState =
-    state.status === 'authenticated' && !principal
-      ? { status: 'anonymous', principal: null, error: null }
-      : state;
+    state.status === 'authenticated' && !principal ? { status: 'anonymous', principal: null, error: null } : state;
 
   return (
     <SignedInSession
@@ -275,20 +283,38 @@ function SignedInSession({
   children: ReactNode;
 }) {
   const profile = useProfile(signedIn ? client : null);
+  const authAction = useAction(
+    async (kind: 'login' | 'register' | 'logout') => {
+      await auth[kind]();
+    },
+    { observe: false },
+  );
 
   const session = useMemo<Session>(
     () => ({
       mode: 'keycloak',
       current: profile.data,
-      loading: state.status === 'starting' || (signedIn && profile.loading),
+      loading: state.status === 'starting' || (signedIn && profile.loading && profile.data === undefined),
       auth: state,
-      login: () => void auth.login(),
-      register: () => void auth.register(),
-      logout: () => void auth.logout(),
+      login: () => void authAction.perform('login'),
+      register: () => void authAction.perform('register'),
+      logout: () => void authAction.perform('logout'),
+      authActionError: authAction.error,
+      authActionPending: authAction.pending,
       profileError: profile.error,
       retryProfile: profile.reload,
     }),
-    [auth, state, signedIn, profile.data, profile.loading, profile.error, profile.reload],
+    [
+      authAction.perform,
+      authAction.error,
+      authAction.pending,
+      state,
+      signedIn,
+      profile.data,
+      profile.loading,
+      profile.error,
+      profile.reload,
+    ],
   );
 
   return (

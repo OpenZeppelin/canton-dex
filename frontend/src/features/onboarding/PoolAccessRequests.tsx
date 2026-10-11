@@ -3,9 +3,6 @@ import {
   Button,
   DataTable,
   Input,
-  Tabs,
-  TabsList,
-  TabsTrigger,
   type DataTableColumn,
 } from '@openzeppelin/ui-components';
 import { useState } from 'react';
@@ -18,12 +15,13 @@ import { Card, CardHeader } from '../../ui/Card';
 import { Mono } from '../../ui/Mono';
 import { AsyncSection, EmptyState } from '../../ui/States';
 import { usePoolCatalogue } from '../pools/PoolStatus';
+import { REQUEST_QUEUE_EMPTY_TITLES, RequestQueueTabs, type RequestQueueView } from './RequestQueueTabs';
 import './onboarding.css';
 
 export function PoolAccessRequests() {
   const client = useDexClient();
   const [search, setSearch] = useState('');
-  const [onlyPending, setOnlyPending] = useState(false);
+  const [view, setView] = useState<RequestQueueView>('all');
   const catalogue = usePoolCatalogue();
   const requests = useAsync((signal) => client.governance.listAccessRequests({ signal }), [client], {
     pollWhile: () => true,
@@ -110,12 +108,7 @@ export function PoolAccessRequests() {
         }
       />
       <div className="queue-toolbar">
-        <Tabs className="w-auto" value={onlyPending ? 'pending' : 'all'} onValueChange={(value) => setOnlyPending(value === 'pending')}>
-          <TabsList>
-            <TabsTrigger value="all">All requests</TabsTrigger>
-            <TabsTrigger value="pending">Needs review</TabsTrigger>
-          </TabsList>
-        </Tabs>
+        <RequestQueueTabs value={view} onChange={setView} />
         <Input
           aria-label="Search pool access requests"
           placeholder="Search traders or pools"
@@ -135,26 +128,25 @@ export function PoolAccessRequests() {
       >
         {(rows) => {
           const query = search.trim().toLocaleLowerCase();
-          const visible = rows.filter(
-            (request) =>
-              (!onlyPending || request.status === 'PENDING') &&
+          const visible = rows.filter((request) => {
+            const active = request.status === 'PENDING' || request.status === 'APPROVING';
+            const inView = view === 'history' ? !active : view === 'pending' ? request.status === 'PENDING' : active;
+            return (
+              inView &&
               `${request.displayName} ${request.trader} ${poolNameOf(catalogue.data ?? [], request.poolId)}`
                 .toLocaleLowerCase()
-                .includes(query),
-          );
+                .includes(query)
+            );
+          });
           return visible.length === 0 ? (
             <EmptyState
-              title="No matching requests"
+              title={query ? 'No matching requests' : REQUEST_QUEUE_EMPTY_TITLES[view]}
               action={
-                <Button
-                  variant="secondary"
-                  onClick={() => {
-                    setSearch('');
-                    setOnlyPending(false);
-                  }}
-                >
-                  Clear filters
-                </Button>
+                query ? (
+                  <Button variant="secondary" onClick={() => setSearch('')}>
+                    Clear search
+                  </Button>
+                ) : undefined
               }
             />
           ) : (

@@ -26,7 +26,14 @@ function unused(name: string) {
 
 /** An operator workspace authorized by the venue, including before its first pool exists. */
 export function operatedBy(partyId: string): DexClient['governance']['status'] {
-  return () => Promise.resolve({ activeOperator: partyId, operating: true, candidates: [], traders: [], pools: [] });
+  return () =>
+    Promise.resolve({
+      activeOperator: partyId,
+      operating: true,
+      candidates: [],
+      traders: [],
+      pools: [],
+    });
 }
 
 /**
@@ -65,6 +72,10 @@ export function testClient(parts: {
       requestAccess: unused('pools.requestAccess'),
       list: unused('pools.list'),
       get: unused('pools.get'),
+      market: unused('pools.market'),
+      marketPreview: unused('pools.marketPreview'),
+      marketHistory: unused('pools.marketHistory'),
+      marketSparkline: unused('pools.marketSparkline'),
       ...parts.pools,
     },
     swaps: {

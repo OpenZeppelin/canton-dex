@@ -47,8 +47,8 @@ export const onboardingStatusLabels: Record<OnboardingStatus, string> = {
 };
 
 export const onboardingStatusTones: Record<OnboardingStatus, Tone> = {
-  AWAITING_REVIEW_AND_PARTY: 'neutral',
-  AWAITING_REVIEW: 'neutral',
+  AWAITING_REVIEW_AND_PARTY: 'progress',
+  AWAITING_REVIEW: 'progress',
   AWAITING_PARTY: 'neutral',
   REJECTED: 'danger',
   PARTY_SUBMITTING: 'progress',
@@ -95,9 +95,9 @@ export const proposalStatusTones: Record<ProposalStatus, Tone> = {
 /** Where a venue pool proposal stands, in the operator's words. */
 export const poolProposalStatusLabels: Record<PoolProposalStatus, string> = {
   SUBMITTING: 'Submitting',
-  PENDING: 'Awaiting dvv',
+  PENDING: 'Awaiting DVV',
   CREATED: 'Created',
-  REJECTED: 'Rejected by dvv',
+  REJECTED: 'Rejected by DVV',
   WITHDRAWN: 'Withdrawn',
   UNRESOLVED: 'Confirming',
   FAILED: 'Failed',
@@ -321,23 +321,14 @@ export function pairSymbols(poolName: string): string[] {
 }
 
 /** The instrument a request pays in, or blank when its pool is unknown here. */
-export function inputSymbolOf(
-  request: SwapRequest,
-  pools: Pool[],
-  instruments: Instrument[],
-): string {
+export function inputSymbolOf(request: SwapRequest, pools: Pool[], instruments: Instrument[]): string {
   const pool = pools.find((candidate) => candidate.poolId === request.poolId);
   if (!pool) return '';
-  const instrumentId =
-    request.direction === 'BaseToQuote' ? pool.baseInstrumentId : pool.quoteInstrumentId;
+  const instrumentId = request.direction === 'BaseToQuote' ? pool.baseInstrumentId : pool.quoteInstrumentId;
   return symbolOf(instruments, instrumentId);
 }
 
-export function directionLabel(
-  direction: SwapDirection,
-  base: string,
-  quote: string,
-): string {
+export function directionLabel(direction: SwapDirection, base: string, quote: string): string {
   return direction === 'BaseToQuote' ? `${base} to ${quote}` : `${quote} to ${base}`;
 }
 
@@ -400,7 +391,9 @@ export function formatAge(since: string, from: number): string {
 }
 
 export function formatCountdown(target: string, from: number): string {
-  const seconds = Math.max(0, Math.round((Date.parse(target) - from) / 1000));
+  const deadline = Date.parse(target);
+  if (!Number.isFinite(deadline)) return target;
+  const seconds = Math.max(0, Math.round((deadline - from) / 1000));
   if (seconds === 0) return 'expired';
   const minutes = Math.floor(seconds / 60);
   return minutes > 0 ? `${minutes}m ${seconds % 60}s` : `${seconds}s`;

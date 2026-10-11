@@ -19,43 +19,6 @@
 .dx-swap-flow {
   width: 100%;
 }
-.dx-swap-progress {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  list-style: none;
-  margin: 0 14px 22px;
-  padding: 0;
-  color: var(--muted-foreground);
-}
-.dx-swap-progress li {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 12px;
-}
-.dx-swap-progress li > span:first-child {
-  display: grid;
-  place-items: center;
-  width: 21px;
-  height: 21px;
-  border-radius: 50%;
-  background: var(--secondary);
-  font-size: 10px;
-}
-.dx-swap-progress .current {
-  color: var(--primary);
-  font-weight: 600;
-}
-.dx-swap-progress .current > span:first-child {
-  background: var(--primary);
-  color: var(--primary-foreground);
-}
-.dx-swap-progress .complete > span:first-child {
-  background: var(--primary-soft);
-  color: var(--primary);
-}
 .dx-swap-ticket {
   padding: 28px;
   border-radius: 28px;
@@ -272,7 +235,7 @@
 }
 .dx-swap-review-details dl {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
-  gap-block: 13px;
+  row-gap: 13px;
 }
 .dx-swap-review-details dd {
   overflow-wrap: anywhere;
@@ -282,11 +245,6 @@
   flex-direction: column;
   gap: 20px;
   animation: dx-swap-enter 180ms ease-out;
-}
-.dx-swap-stage-caption {
-  text-align: center;
-  color: var(--muted-foreground);
-  font-size: 12px;
 }
 .dx-swap-wallet-mark {
   display: grid;
@@ -348,14 +306,6 @@
   }
   .dx-swap-heading h2 {
     font-size: 21px;
-  }
-  .dx-swap-progress {
-    margin-inline: 6px;
-    gap: 6px;
-  }
-  .dx-swap-progress li {
-    font-size: 10px;
-    gap: 5px;
   }
   .dx-swap-amount-panel {
     padding: 16px 14px;

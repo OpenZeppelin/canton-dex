@@ -11,7 +11,6 @@ import {
 } from '@openzeppelin/ui-components';
 import { useId, useState } from 'react';
 import { errorCode, type SettlementPolicy, type UpdateSettlementPolicy } from '../../lib/api/types';
-import { StatusBadge } from '../../ui/Badge';
 import { TextLink } from '../../ui/Link';
 import { AsyncSection } from '../../ui/States';
 import type { Family, FamilyInfo } from './queueRows';
@@ -43,11 +42,6 @@ function modeLabel(automatic: boolean): string {
   return automatic ? 'Automatic' : 'Manual';
 }
 
-/** A queue's saved dispatch mode, never the draft being edited. */
-export function ModeBadge({ automatic }: { automatic: boolean }) {
-  return <StatusBadge tone={automatic ? 'progress' : 'neutral'} label={modeLabel(automatic)} />;
-}
-
 /**
  * One queue's saved mode and batch size, and the form that changes them.
  *
@@ -58,11 +52,13 @@ export function QueueSettings({
   family,
   settings,
   busy,
+  compact = false,
 }: {
   family: FamilyInfo;
   settings: QueuePolicy;
   /** A run or a hold is waiting for its answer. */
   busy: boolean;
+  compact?: boolean;
 }) {
   const saved = settings.current.data;
   const summary = saved ? `${modeLabel(saved.automaticEnabled)} · ${saved.batchSize} per batch` : undefined;
@@ -70,8 +66,19 @@ export function QueueSettings({
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant="outline" size="sm" aria-label={summary ? `${SETTINGS}: ${summary}` : SETTINGS}>
-          {summary ?? SETTINGS}
+        <Button
+          variant={compact ? 'link' : 'outline'}
+          size="sm"
+          className={compact ? 'settlement-settings-link' : undefined}
+          aria-label={summary ? `${family.noun} settings: ${summary}` : `${family.noun} settings`}
+        >
+          {compact ? (
+            <>
+              {SETTINGS} <span aria-hidden="true">→</span>
+            </>
+          ) : (
+            (summary ?? SETTINGS)
+          )}
         </Button>
       </PopoverTrigger>
       <PopoverContent
@@ -83,9 +90,8 @@ export function QueueSettings({
         <AsyncSection result={settings.current} label="Loading this queue's settings" rows={2}>
           {(current) => (
             <SettingsForm
-              // A new version replaces the draft, so a saved change or another
-              // operator's change is what the form starts from.
-              key={`${current.type}:${current.version}`}
+              // A new version or runtime limit replaces the draft with current bounds.
+              key={`${current.type}:${current.version}:${current.maxBatchSize}`}
               saved={current}
               busy={busy || settings.saving}
               saving={settings.saving}
@@ -117,14 +123,15 @@ function SettingsForm({
   onReload: () => void;
 }) {
   const id = useId();
-  const [batchSize, setBatchSize] = useState(saved.batchSize);
+  const initialBatchSize = Math.min(saved.batchSize, saved.maxBatchSize);
+  const [batchSize, setBatchSize] = useState(initialBatchSize);
   const [automaticEnabled, setAutomaticEnabled] = useState(saved.automaticEnabled);
   /**
    * What the exact field shows while it is being typed in. It can hold what a
    * batch size cannot, such as nothing at all, so the field can be cleared and
    * retyped; only a whole number within the venue's bounds becomes the batch size.
    */
-  const [typed, setTyped] = useState(String(saved.batchSize));
+  const [typed, setTyped] = useState(String(initialBatchSize));
 
   function proposeBatchSize(next: number) {
     const bounded = Math.min(Math.max(Math.round(next), 1), saved.maxBatchSize);
@@ -207,7 +214,13 @@ function SettingsForm({
           size="sm"
           loading={saving}
           disabled={busy || !changed}
-          onClick={() => onSave({ automaticEnabled, batchSize, expectedVersion: saved.version })}
+          onClick={() =>
+            onSave({
+              automaticEnabled,
+              batchSize,
+              expectedVersion: saved.version,
+            })
+          }
         >
           Save settings
         </LoadingButton>

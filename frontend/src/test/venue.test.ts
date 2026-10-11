@@ -1,7 +1,9 @@
 import { DexClientError as ApiError, type DexClient as ApiClient } from '@canton-dex/client';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { errorCode, type PoolAccessRequest } from '../lib/api/types';
 import { venueClient } from '../lib/api/venue';
+import { createFixtureBackend } from '../mocks/client';
+import { ACCOUNT_ALICE } from '../mocks/data';
 import { testClient } from './clients';
 import {
   deposit,
@@ -88,7 +90,10 @@ describe('a failure with no rule to name', () => {
       refusing(
         new ApiError('http', 'HTTP 500', {
           status: 500,
-          problem: { status: 500, detail: 'The request could not be completed' },
+          problem: {
+            status: 500,
+            detail: 'The request could not be completed',
+          },
         }),
       ),
     );
@@ -115,6 +120,67 @@ describe('a failure with no rule to name', () => {
 });
 
 describe('what the adapter forwards', () => {
+  it('forwards pool market identifiers, history queries and signals through the error adapter', async () => {
+    const sdkError = new ApiError('http', 'HTTP 503', {
+      status: 503,
+      problem: { status: 503, detail: 'Price source unavailable' },
+    });
+    const market = vi.fn<ApiClient['pools']['market']>().mockRejectedValue(sdkError);
+    const preview = {
+      poolId: POOL.poolId,
+      baseInstrument: POOL.settings.baseInstrumentId,
+      quoteInstrument: POOL.settings.quoteInstrumentId,
+      feeBps: POOL.settings.feeBps,
+      tvlUsd: null,
+      asOf: null,
+    };
+    const marketPreview = vi.fn<ApiClient['pools']['marketPreview']>().mockResolvedValue(preview);
+    const history = { poolId: POOL.poolId, items: [], nextCursor: null };
+    const marketHistory = vi.fn<ApiClient['pools']['marketHistory']>().mockResolvedValue(history);
+    const sparkline = {
+      poolId: POOL.poolId,
+      from: '2026-10-01T00:00:00Z',
+      to: '2026-10-08T00:00:00Z',
+      items: [{ at: '2026-10-07T12:00:00Z', spotPrice: '60000' }],
+    };
+    const marketSparkline = vi.fn<ApiClient['pools']['marketSparkline']>().mockResolvedValue(sparkline);
+    const client = venueClient(testClient({ pools: { market, marketPreview, marketHistory, marketSparkline } }));
+    const signal = new AbortController().signal;
+    await expect(client.pools.market(POOL.poolId, { signal })).rejects.toMatchObject({
+      code: 'UNAVAILABLE',
+      message: 'Price source unavailable',
+      cause: sdkError,
+    });
+    const query = { before: 'opaque-cursor', limit: 25 };
+    await expect(client.pools.marketPreview(POOL.poolId, { signal })).resolves.toBe(preview);
+    await expect(client.pools.marketHistory(POOL.poolId, query, { signal })).resolves.toBe(history);
+    await expect(client.pools.marketSparkline(POOL.poolId, { signal })).resolves.toBe(sparkline);
+    expect(market).toHaveBeenCalledWith(POOL.poolId, { signal });
+    expect(marketPreview).toHaveBeenCalledWith(POOL.poolId, { signal });
+    expect(marketHistory).toHaveBeenCalledWith(POOL.poolId, query, { signal });
+    expect(marketSparkline).toHaveBeenCalledWith(POOL.poolId, { signal });
+  });
+
+  it('keeps venue market data explicitly unavailable in the browser-only demo', async () => {
+    const client = createFixtureBackend({ latencyMs: 0 }).clientFor(ACCOUNT_ALICE)!.client;
+    await expect(client.pools.market('pool')).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+      message: 'The demo does not serve venue market data',
+    });
+    await expect(client.pools.marketPreview('pool')).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+      message: 'The demo does not serve venue market preview',
+    });
+    await expect(client.pools.marketHistory('pool')).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+      message: 'The demo does not serve venue market history',
+    });
+    await expect(client.pools.marketSparkline('pool')).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+      message: 'The demo does not serve venue price sparkline',
+    });
+  });
+
   it('passes every argument and the abort signal straight through', async () => {
     const calls: unknown[][] = [];
     const record =
@@ -179,11 +245,7 @@ describe('what the adapter forwards', () => {
     await client.pools.access({ signal });
     await client.pools.requestAccess(ID, { signal });
     await client.admin.listOnboardings({ signal });
-    await client.admin.reviewOnboarding(
-      ID,
-      { decision: 'REJECTED', approvedPoolIds: [], partyHint: null },
-      { signal },
-    );
+    await client.admin.reviewOnboarding(ID, { decision: 'REJECTED', approvedPoolIds: [], partyHint: null }, { signal });
     await client.admin.setPoolPaused(ID, true, { signal });
     await client.governance.status({ signal });
     await client.governance.propose(ID, 'operator-b::1220b', { signal });
@@ -202,12 +264,7 @@ describe('what the adapter forwards', () => {
       ['pools.access', { signal }],
       ['pools.requestAccess', ID, { signal }],
       ['listOnboardings', { signal }],
-      [
-        'reviewOnboarding',
-        ID,
-        { decision: 'REJECTED', approvedPoolIds: [], partyHint: null },
-        { signal },
-      ],
+      ['reviewOnboarding', ID, { decision: 'REJECTED', approvedPoolIds: [], partyHint: null }, { signal }],
       ['setPoolPaused', ID, true, { signal }],
       ['governance.status', { signal }],
       ['propose', ID, 'operator-b::1220b', { signal }],
@@ -230,10 +287,7 @@ describe('what the adapter forwards', () => {
       testClient({
         lp: {
           submitDeposit: record('submitDeposit', deposit()),
-          prepareWithdrawalCancellation: record(
-            'prepareWithdrawalCancellation',
-            WITHDRAWAL_PREPARATION,
-          ),
+          prepareWithdrawalCancellation: record('prepareWithdrawalCancellation', WITHDRAWAL_PREPARATION),
           deposits: record('deposits', { items: [], nextCursor: null }),
         },
       }),
@@ -273,14 +327,24 @@ describe('what the adapter forwards', () => {
     );
     const signal = new AbortController().signal;
     const request = { type: 'withdraw', requestId: ID } as const;
-    const settings = { automaticEnabled: true, batchSize: 3, expectedVersion: 2 };
+    const settings = {
+      automaticEnabled: true,
+      batchSize: 3,
+      expectedVersion: 2,
+    };
 
-    await client.admin.settlements.preview('pool', 'withdraw', 'batch-0001', { signal });
+    await client.admin.settlements.preview('pool', 'withdraw', 'batch-0001', {
+      signal,
+    });
     await client.admin.settlements.previewRequest('pool', request, { signal });
-    await client.admin.settlements.setDeferred('pool', request, false, { signal });
+    await client.admin.settlements.setDeferred('pool', request, false, {
+      signal,
+    });
     await client.admin.settlements.history('pool', { status: 'REJECTED', before: 'cursor' }, { signal });
     await client.admin.settlements.policy('pool', 'deposit', { signal });
-    await client.admin.settlements.updatePolicy('pool', 'deposit', settings, { signal });
+    await client.admin.settlements.updatePolicy('pool', 'deposit', settings, {
+      signal,
+    });
 
     expect(calls).toEqual([
       ['preview', 'pool', 'withdraw', 'batch-0001', { signal }],

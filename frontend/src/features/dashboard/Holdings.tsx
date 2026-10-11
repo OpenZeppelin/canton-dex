@@ -1,3 +1,5 @@
+import type { TaggedRequest } from '@canton-dex/client';
+import { useRef, type ReactNode } from 'react';
 import { useDexClient } from '../../app/runtime';
 import { useAsync } from '../../app/useAsync';
 import { errorCode, type TokenBalance } from '../../lib/api/types';
@@ -5,6 +7,8 @@ import { formatExact, isZeroAmount } from '../../lib/decimal';
 import { Card, CardHeader } from '../../ui/Card';
 import { AsyncSection, EmptyState } from '../../ui/States';
 import { TokenLogo } from '../../ui/TokenLogo';
+import type { WalletSigner } from '../wallet/signing';
+import { LockedFunds } from './LockedFunds';
 
 /** One instrument is its administrator and that administrator's own id for it. */
 function keyOf(balance: TokenBalance): string {
@@ -24,12 +28,25 @@ function held(balances: readonly TokenBalance[]): TokenBalance[] {
  *
  * Available is what a swap can be signed for now. Locked is not gone: an
  * allocation a request made reserves it, and it returns if that request is
- * reclaimed. Nothing here is priced, converted or totalled across
- * instruments, because the venue reports no price for any of them.
+ * reclaimed. The locked part opens pending requests for that instrument. Nothing here
+ * is priced, converted or totalled across instruments, because the venue
+ * reports no price for any of them.
  */
-export function Holdings() {
+export function Holdings({
+  signer,
+  openPoolIds,
+  onOpenActivity,
+}: {
+  signer: WalletSigner;
+  openPoolIds: readonly string[];
+  onOpenActivity: (item: TaggedRequest) => void;
+}) {
   const client = useDexClient();
-  const balances = useAsync((signal) => client.tokens.balances({ signal }), [client]);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const balances = useAsync((signal) => client.tokens.balances({ signal }), [client], {
+    pollWhile: () => true,
+    intervalMs: 10_000,
+  });
 
   // A deployment that serves no balances has none to show, so this says
   // nothing rather than reporting a route as a failure.
@@ -37,7 +54,7 @@ export function Holdings() {
 
   return (
     <Card>
-      <CardHeader title="Holdings" />
+      <CardHeader title="Holdings" titleRef={heading} titleTabIndex={-1} />
       <AsyncSection result={balances} label="Loading your balances" rows={3}>
         {(tokens) =>
           tokens.balances.length === 0 ? (
@@ -45,7 +62,21 @@ export function Holdings() {
           ) : (
             <ul className="flex flex-col">
               {held(tokens.balances).map((balance) => (
-                <Holding key={keyOf(balance)} balance={balance} />
+                <Holding
+                  key={keyOf(balance)}
+                  balance={balance}
+                  locked={
+                    <LockedFunds
+                      balance={balance}
+                      balances={tokens.balances}
+                      signer={signer}
+                      openPoolIds={openPoolIds}
+                      onReclaimed={balances.reload}
+                      onOpenActivity={onOpenActivity}
+                      fallbackFocus={heading}
+                    />
+                  }
+                />
               ))}
             </ul>
           )
@@ -55,8 +86,7 @@ export function Holdings() {
   );
 }
 
-function Holding({ balance }: { balance: TokenBalance }) {
-  const locked = !isZeroAmount(balance.locked);
+function Holding({ balance, locked: lockedFunds }: { balance: TokenBalance; locked: ReactNode }) {
   return (
     <li className="flex flex-col gap-2 border-b px-6 py-5 last:border-b-0">
       <div className="flex items-center gap-3">
@@ -76,13 +106,7 @@ function Holding({ balance }: { balance: TokenBalance }) {
           <span className="text-muted-foreground text-xs">available</span>
         </div>
       </div>
-      {/* A request's allocation reserves this. It returns if that request is
-          reclaimed, so it is said beside the total rather than subtracted. */}
-      {locked ? (
-        <p className="text-muted-foreground text-right text-xs tabular-nums [overflow-wrap:anywhere]">
-          {formatExact(balance.locked, balance.decimals)} locked · {formatExact(balance.total, balance.decimals)} total
-        </p>
-      ) : null}
+      {lockedFunds}
     </li>
   );
 }

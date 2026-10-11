@@ -10,22 +10,9 @@ import type {
   PoolSummary,
   ReviewDecisionInput,
 } from '../../lib/api/types';
-import {
-  applicationLimits,
-  COUNTRY_CODE_PATTERN,
-  DomainError,
-  PARTY_HINT_PATTERN,
-} from '../../lib/api/types';
+import { applicationLimits, COUNTRY_CODE_PATTERN, DomainError, PARTY_HINT_PATTERN } from '../../lib/api/types';
 import { seedOnboardingApplication } from '../data';
-import {
-  createDemoState,
-  locate,
-  nextId,
-  now,
-  requireIdentity,
-  requireRole,
-  type DemoState,
-} from './state';
+import { createDemoState, locate, nextId, now, requireIdentity, requireRole, type DemoState } from './state';
 
 // ---------------------------------------------------------------- onboarding
 
@@ -90,11 +77,7 @@ export function tickLedger(state: DemoState, onboarding: Onboarding): void {
 }
 
 /** Traders reach only their own onboarding; an operator's read is separate. */
-export function findOwnedOnboarding(
-  state: DemoState,
-  accountId: string,
-  onboardingId: string,
-): Onboarding {
+export function findOwnedOnboarding(state: DemoState, accountId: string, onboardingId: string): Onboarding {
   requireRole(state, accountId, 'TRADER');
   const onboarding = locate(state, onboardingId);
   // Another account's onboarding must look exactly like one that never existed.
@@ -104,11 +87,7 @@ export function findOwnedOnboarding(
   return refresh(state, onboarding);
 }
 
-export function findOnboardingAsOperator(
-  state: DemoState,
-  accountId: string,
-  onboardingId: string,
-): Onboarding {
+export function findOnboardingAsOperator(state: DemoState, accountId: string, onboardingId: string): Onboarding {
   requireRole(state, accountId, 'OPERATOR');
   return refresh(state, locate(state, onboardingId));
 }
@@ -118,10 +97,7 @@ export function listOnboardings(state: DemoState, accountId: string): Onboarding
   return state.onboardings.map((onboarding) => refresh(state, onboarding));
 }
 
-export function findOnboardingForAccount(
-  state: DemoState,
-  accountId: string,
-): Onboarding | null {
+export function findOnboardingForAccount(state: DemoState, accountId: string): Onboarding | null {
   requireRole(state, accountId, 'TRADER');
   const found = state.onboardings.find((candidate) => candidate.accountId === accountId);
   return found ? refresh(state, found) : null;
@@ -167,11 +143,7 @@ export function submitApplication(
   if (state.onboardings.some((candidate) => candidate.accountId === accountId)) {
     throw new DomainError('This account already has an onboarding', 'CONFLICT');
   }
-  const legalName = requireText(
-    application.legalName,
-    'Legal name',
-    applicationLimits.legalNameMaxLength,
-  );
+  const legalName = requireText(application.legalName, 'Legal name', applicationLimits.legalNameMaxLength);
   if (!COUNTRY_CODE_PATTERN.test(application.countryCode)) {
     throw new DomainError('Country must be a two-letter ISO code', 'VALIDATION');
   }
@@ -180,8 +152,7 @@ export function submitApplication(
   const documentReferences = (application.documentReferences ?? []).map((reference) =>
     requireText(reference, 'Document reference', applicationLimits.documentMaxLength),
   );
-  const documents =
-    application.documents === undefined ? [] : readDocuments(application.documents);
+  const documents = application.documents === undefined ? [] : readDocuments(application.documents);
   const attached = documents.length + documentReferences.length;
   if (attached < applicationLimits.documentsMin || attached > applicationLimits.documentsMax) {
     throw new DomainError(
@@ -264,11 +235,7 @@ const SIMULATED_PUBLIC_KEY = 'MCowBQYDK2VwAyEAZGVtby1wdWJsaWMta2V5LWJ5dGVzLWZvci
 const SIMULATED_SIGNATURE = 'c2ltdWxhdGVkLXNpZ25hdHVyZS1mb3ItdGhpcy1wcmVwYXJhdGlvbg==';
 
 /** What a wallet would do, in one step, for a demo that has none. */
-export function simulatePartyRegistration(
-  state: DemoState,
-  accountId: string,
-  onboardingId: string,
-): Onboarding {
+export function simulatePartyRegistration(state: DemoState, accountId: string, onboardingId: string): Onboarding {
   const prepared = prepareParty(state, accountId, onboardingId, {
     publicKey: SIMULATED_PUBLIC_KEY,
   });
@@ -305,12 +272,17 @@ export function confirmParty(
  */
 export function poolCatalogue(state: DemoState, accountId: string): PoolSummary[] {
   requireIdentity(state, accountId);
-  return state.pools.map((pool) => ({
-    poolId: pool.poolId,
-    name: pool.name,
-    paused: false,
-    pausedAt: null,
-  }));
+  return state.pools.map((pool) => {
+    const base = state.instruments.find((instrument) => instrument.id === pool.baseInstrumentId);
+    const quote = state.instruments.find((instrument) => instrument.id === pool.quoteInstrumentId);
+    return {
+      poolId: pool.poolId,
+      name: pool.name,
+      paused: false,
+      pausedAt: null,
+      instrumentPair: base && quote ? { baseInstrumentId: base, quoteInstrumentId: quote } : null,
+    };
+  });
 }
 
 /** Repeating the identical decision succeeds; a conflicting one does not. */
@@ -330,10 +302,7 @@ export function reviewOnboarding(
     throw new DomainError('Rejection cannot approve pools', 'VALIDATION');
   }
   if (pools.length > applicationLimits.approvedPoolsMax) {
-    throw new DomainError(
-      `Approve at most ${applicationLimits.approvedPoolsMax} pools`,
-      'VALIDATION',
-    );
+    throw new DomainError(`Approve at most ${applicationLimits.approvedPoolsMax} pools`, 'VALIDATION');
   }
   for (const poolId of pools) {
     if (!state.pools.some((pool) => pool.poolId === poolId)) {
@@ -369,7 +338,6 @@ export function reviewOnboarding(
   };
   return refresh(state, onboarding);
 }
-
 
 /**
  * A world with one request already waiting, so the operator queue is never

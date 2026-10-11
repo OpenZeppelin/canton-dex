@@ -41,14 +41,12 @@ describe('reading a decimal', () => {
 describe('what the ledger can carry', () => {
   // 28 integer digits and 10 fractional ones are the representation itself,
   // so nothing between zero and that bound is refused for being large.
-  it.each([
-    '1',
-    '1000001',
-    '9999999999999999999999999999',
-    '9999999999999999999999999999.0000000001',
-  ])('carries %s', (text) => {
-    expect(isLedgerDecimal(text)).toBe(true);
-  });
+  it.each(['1', '1000001', '9999999999999999999999999999', '9999999999999999999999999999.0000000001'])(
+    'carries %s',
+    (text) => {
+      expect(isLedgerDecimal(text)).toBe(true);
+    },
+  );
 
   it.each([
     ['a 29th integer digit', '10000000000000000000000000000'],
@@ -80,9 +78,7 @@ describe('comparing amounts', () => {
 describe('the arithmetic a dashboard shows', () => {
   it('subtracts exactly, and keeps the sign a reserve moved in', () => {
     expect(decimalText(subtractDecimals(decimal('5.05'), decimal('5')))).toBe('0.05');
-    expect(decimalText(subtractDecimals(decimal('297058.8235294118'), decimal('300000')))).toBe(
-      '-2941.1764705882',
-    );
+    expect(decimalText(subtractDecimals(decimal('297058.8235294118'), decimal('300000')))).toBe('-2941.1764705882');
   });
 
   it('multiplies exactly, so the invariant check is a check and not an estimate', () => {
@@ -162,8 +158,8 @@ describe('showing an amount to its last digit', () => {
 
 describe('a ratio far below one', () => {
   it('survives the division rather than flooring to zero', () => {
-    const tiny = decimalRatio(decimal('0.0000000001'), decimal('1000000'));
+    const tiny = decimalRatio(decimal('0.0000000001'), decimal('10000000000000'));
     expect(tiny).toBeGreaterThan(0);
-    expect(tiny).toBeCloseTo(1e-16, 20);
+    expect(tiny).toBeCloseTo(1e-23, 30);
   });
 });

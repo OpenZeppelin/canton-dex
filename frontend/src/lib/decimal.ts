@@ -113,9 +113,7 @@ function roundedFraction(fraction: string, digits: number): { fraction: string; 
   if (!roundUp) return { fraction: kept, carry: false };
   if (digits === 0) return { fraction: '', carry: true };
   const raised = (BigInt(kept) + 1n).toString().padStart(digits, '0');
-  return raised.length > digits
-    ? { fraction: raised.slice(1), carry: true }
-    : { fraction: raised, carry: false };
+  return raised.length > digits ? { fraction: raised.slice(1), carry: true } : { fraction: raised, carry: false };
 }
 
 function grouped(whole: string): string {
@@ -177,15 +175,13 @@ export function formatUnrounded(text: string): string {
  *
  * The result is a coordinate, never an amount a reader is asked to approve.
  * The division happens on scaled integers so that a ratio far below one
- * survives it: two reserves can be orders of magnitude apart, and flooring
- * such a ratio to zero would drop the point off the chart. `10 ** 22` is the
- * largest power of ten a double holds exactly, which keeps simple ratios
- * exact. Null when the denominator is zero.
+ * survives it. Tiny ratios retain sixteen significant digits before becoming
+ * drawing coordinates. Null when the denominator is zero.
  */
-const RATIO_SCALE = 10n ** 22n;
-
 export function decimalRatio(value: Decimal, of: Decimal): number | null {
   if (of.units === 0n) return null;
   const pair = aligned(value, of);
-  return Number((pair.a * RATIO_SCALE) / pair.b) / Number(RATIO_SCALE);
+  const places = Math.max(22, pair.b.toString().length - pair.a.toString().length + 16);
+  const quotient = (pair.a * 10n ** BigInt(places)) / pair.b;
+  return Number(`${quotient}e-${places}`);
 }

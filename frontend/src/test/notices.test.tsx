@@ -7,6 +7,7 @@ import { noticesBetween } from '../features/onboarding/notices';
 import { keycloakSession, testClient } from './clients';
 import { goTo } from './flows';
 import type { LedgerStep, Onboarding, Profile } from '../lib/api/types';
+import { FAUCET_AVAILABLE } from './venue-fixtures';
 
 const DAVID: Profile = {
   accountId: 'david',
@@ -88,11 +89,13 @@ const ATTESTED = record({
 
 describe('what counts as news', () => {
   it('announces an application arriving after a successful empty reading', () => {
-    expect(noticesBetween(null, record())).toEqual([{
-      kind: `${REGISTERED.id}:application`,
-      title: 'Application submitted',
-      detail: 'Waiting for the operator review.',
-    }]);
+    expect(noticesBetween(null, record())).toEqual([
+      {
+        kind: `${REGISTERED.id}:application`,
+        title: 'Application submitted',
+        detail: 'Waiting for the operator review.',
+      },
+    ]);
     expect(noticesBetween(record({ id: 'other' }), ATTESTED)).toEqual([]);
   });
 
@@ -139,11 +142,10 @@ describe('what counts as news', () => {
 
   it('carries every change that landed between two readings', () => {
     const kinds = noticesBetween(record(), ATTESTED).map((notice) => notice.kind);
-    expect(kinds).toEqual([
-      `${REGISTERED.id}:approved`, `${REGISTERED.id}:party`, `${REGISTERED.id}:attestation`,
-    ]);
+    expect(kinds).toEqual([`${REGISTERED.id}:approved`, `${REGISTERED.id}:party`, `${REGISTERED.id}:attestation`]);
     expect(noticesBetween(null, ATTESTED).map((notice) => notice.kind)).toEqual([
-      `${REGISTERED.id}:application`, ...kinds,
+      `${REGISTERED.id}:application`,
+      ...kinds,
     ]);
   });
 
@@ -151,10 +153,7 @@ describe('what counts as news', () => {
     const attestationUnknown = record({
       ...REGISTERED,
       status: 'LEDGER_UNRESOLVED',
-      ledgerSteps: [
-        step({ key: 'attestation', status: 'UNRESOLVED' }),
-        step({ key: 'access:pool-usdc-eurc' }),
-      ],
+      ledgerSteps: [step({ key: 'attestation', status: 'UNRESOLVED' }), step({ key: 'access:pool-usdc-eurc' })],
     });
     const accessUnknown = record({
       ...attestationUnknown,
@@ -166,14 +165,18 @@ describe('what counts as news', () => {
 
     const first = noticesBetween(REGISTERED, attestationUnknown).filter((notice) => notice.tone === 'warning');
     const second = noticesBetween(attestationUnknown, accessUnknown).filter((notice) => notice.tone === 'warning');
-    expect(first).toEqual([expect.objectContaining({
-      kind: `${REGISTERED.id}:ledger:attestation:UNRESOLVED`,
-      title: 'Onboarding ledger outcome unknown',
-    })]);
-    expect(second).toEqual([expect.objectContaining({
-      kind: `${REGISTERED.id}:ledger:access:pool-usdc-eurc:UNRESOLVED`,
-      title: 'Onboarding ledger outcome unknown',
-    })]);
+    expect(first).toEqual([
+      expect.objectContaining({
+        kind: `${REGISTERED.id}:ledger:attestation:UNRESOLVED`,
+        title: 'Onboarding ledger outcome unknown',
+      }),
+    ]);
+    expect(second).toEqual([
+      expect.objectContaining({
+        kind: `${REGISTERED.id}:ledger:access:pool-usdc-eurc:UNRESOLVED`,
+        title: 'Onboarding ledger outcome unknown',
+      }),
+    ]);
     expect(noticesBetween(accessUnknown, accessUnknown)).toEqual([]);
   });
 });
@@ -183,12 +186,21 @@ function renderTrader(initial: Onboarding) {
   const client = testClient({
     me: () => Promise.resolve(DAVID),
     onboarding: { mine: () => Promise.resolve(answer) },
-    pools: { list: () => Promise.resolve([{ poolId: 'pool-usdc-eurc', name: 'USDC / EURC', paused: false, pausedAt: null }]) },
+    pools: {
+      list: () => Promise.resolve([{ poolId: 'pool-usdc-eurc', name: 'USDC / EURC', paused: false, pausedAt: null }]),
+    },
     activity: () => Promise.resolve({ items: [], nextCursor: null }),
-    tokens: { faucetStatus: () => Promise.resolve({ status: 'AVAILABLE', updateId: null, errorCode: null, error: null }) },
+    tokens: {
+      faucetStatus: () =>
+        Promise.resolve({ ...FAUCET_AVAILABLE, status: 'AVAILABLE', updateId: null, errorCode: null, error: null }),
+    },
   });
   const session = keycloakSession(DAVID);
-  render(<DexProvider client={client} session={session}><App /></DexProvider>);
+  render(
+    <DexProvider client={client} session={session}>
+      <App />
+    </DexProvider>,
+  );
   const user = userEvent.setup();
   return {
     user,
@@ -196,7 +208,9 @@ function renderTrader(initial: Onboarding) {
       answer = next;
       // Returning to a visible tab asks each global feed once, independently
       // of the currently selected page.
-      await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
     },
   };
 }
@@ -210,10 +224,17 @@ describe('onboarding news in the shared notification center', () => {
   it('announces a confirmed approval once through the global polite live region', async () => {
     const { update } = renderTrader(record());
     await screen.findByText('Waiting for the venue operator');
+    const steps = within(screen.getByRole('list', { name: 'Onboarding steps' }));
+    expect(steps.getByText('Venue review: current')).toHaveAttribute('aria-current', 'step');
     await update(APPROVED);
     const live = screen.getByRole('status', { name: 'Updates' });
     expect(live).toHaveAttribute('aria-live', 'polite');
     expect(await within(live).findByText('Application approved')).toBeInTheDocument();
+    expect(await screen.findByText('Register your party')).toBeInTheDocument();
+    expect(screen.queryByText('Waiting for the venue operator')).not.toBeInTheDocument();
+    expect(steps.getByText('Register party: current')).toHaveAttribute('aria-current', 'step');
+    expect(steps.getByText('Venue approved: complete')).not.toHaveAttribute('aria-current');
+    expect(steps.getByText('Confirm access: pending')).not.toHaveAttribute('aria-current');
     expect(screen.getByRole('button', { name: 'Notifications, 1 unread' })).toBeInTheDocument();
     await update(APPROVED);
     expect(within(live).getAllByText('Application approved')).toHaveLength(1);

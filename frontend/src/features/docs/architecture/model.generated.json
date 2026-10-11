@@ -85,11 +85,11 @@
       "title": "Trader workspace",
       "purpose": "Shows pools, swap requests, positions and activity.",
       "chips": [
-        "Swap",
+        "Trade",
         "Pools",
-        "Portfolio"
+        "Positions"
       ],
-      "note": "Portfolio groups liquidity positions, requests and holdings; Pools handles discovery and access. Account actions remain in the sidebar."
+      "note": "Positions groups liquidity positions and trading activity. Pools handles discovery and access. Account overview shows holdings and account actions."
     },
     "frontend.operator": {
       "id": "frontend.operator",

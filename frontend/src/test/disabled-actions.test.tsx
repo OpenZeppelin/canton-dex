@@ -12,7 +12,18 @@ import { SwapActivity } from '../features/swap/SwapActivity';
 import type { GovernanceStatus, PoolProposalRecord } from '../lib/api/types';
 import { keycloakSession, testClient } from './clients';
 import { pick } from './listbox';
-import { BALANCES, DEPOSIT_PREPARATION, POOL, POOL_ID, POOL_SUMMARY, TRADER, deposit, position, swap } from './venue-fixtures';
+import { testWallet } from './wallets';
+import {
+  BALANCES,
+  DEPOSIT_PREPARATION,
+  POOL,
+  POOL_ID,
+  POOL_SUMMARY,
+  TRADER,
+  deposit,
+  position,
+  swap,
+} from './venue-fixtures';
 
 function loaded<T>(data: T): AsyncResult<T> {
   return { data, loading: false, error: undefined, reload: vi.fn() };
@@ -24,38 +35,84 @@ const venue: GovernanceStatus = {
   operating: true,
   candidates: [],
   traders: [{ partyId: TRADER.partyId!, displayName: TRADER.displayName }],
-  pools: [{
-    poolId: POOL_ID, name: POOL.name, currentOperator: 'operator::1', paused: false,
-    operatorChangePending: false, operatorReady: true, proposal: null, delegated: true, lastDecision: null,
-  }],
+  pools: [
+    {
+      poolId: POOL_ID,
+      name: POOL.name,
+      currentOperator: 'operator::1',
+      paused: false,
+      operatorChangePending: false,
+      operatorReady: true,
+      proposal: null,
+      delegated: true,
+      lastDecision: null,
+    },
+  ],
 };
 
 describe('disabled business actions', () => {
   it.each([
-    { name: 'access', openPoolIds: [], availableLp: '1', allocatedLp: '0', paused: false, reason: 'Pool access is required.' },
-    { name: 'pause', openPoolIds: [POOL_ID], availableLp: '1', allocatedLp: '0', paused: true, reason: 'Pool is paused.' },
-    { name: 'balance', openPoolIds: [POOL_ID], availableLp: '0', allocatedLp: '0', paused: false, reason: 'LP available' },
-    { name: 'open withdrawal', openPoolIds: [POOL_ID], availableLp: '0', allocatedLp: '1', paused: false, reason: 'LP in withdrawals' },
-  ])('keeps $name position details available before a transactional action', async ({ openPoolIds, availableLp, allocatedLp, paused, reason }) => {
-    const onManage = vi.fn();
-    const held = position({ availableLp, allocatedLp });
-    render(<Positions
-      positions={loaded({ items: [held], asOfOffset: 1 })}
-      balances={BALANCES.balances}
-      catalogue={[{ ...POOL_SUMMARY, paused }]}
-      openPoolIds={openPoolIds}
-      onManage={onManage}
-    />);
-    const button = screen.getByRole('button', { name: `Manage position · ${POOL.name}` });
-    expect(button).toBeEnabled();
-    expect(screen.getByText(reason)).toBeVisible();
-    await userEvent.click(button);
-    expect(onManage).toHaveBeenCalledExactlyOnceWith(held, button);
-  });
+    {
+      name: 'access',
+      openPoolIds: [],
+      availableLp: '1',
+      allocatedLp: '0',
+      paused: false,
+      reason: 'Pool access is required',
+    },
+    {
+      name: 'pause',
+      openPoolIds: [POOL_ID],
+      availableLp: '1',
+      allocatedLp: '0',
+      paused: true,
+      reason: 'Pool is paused',
+    },
+    {
+      name: 'balance',
+      openPoolIds: [POOL_ID],
+      availableLp: '0',
+      allocatedLp: '0',
+      paused: false,
+      reason: 'LP available',
+    },
+    {
+      name: 'open withdrawal',
+      openPoolIds: [POOL_ID],
+      availableLp: '0',
+      allocatedLp: '1',
+      paused: false,
+      reason: 'LP in withdrawals',
+    },
+  ])(
+    'keeps $name position details available before a transactional action',
+    async ({ openPoolIds, availableLp, allocatedLp, paused, reason }) => {
+      const onManage = vi.fn();
+      const held = position({ availableLp, allocatedLp });
+      render(
+        <DexProvider client={testClient({})} session={keycloakSession(TRADER)} wallet={testWallet()}>
+          <Positions
+            positions={loaded({ items: [held], asOfOffset: 1 })}
+            balances={BALANCES.balances}
+            catalogue={[{ ...POOL_SUMMARY, paused }]}
+            openPoolIds={openPoolIds}
+            onManage={onManage}
+          />
+        </DexProvider>,
+      );
+      const button = await screen.findByRole('button', { name: `Manage position · ${POOL.name}` });
+      expect(button).toBeEnabled();
+      expect(screen.getByText(reason)).toBeVisible();
+      await userEvent.click(button);
+      expect(onManage).toHaveBeenCalledExactlyOnceWith(held, button);
+    },
+  );
 
-  it('explains reclaim access and removes the reason when access returns', () => {
+  it('explains reclaim access and removes the reason when access returns', async () => {
+    const client = testClient({});
+    const wallet = testWallet();
     const view = (openPoolIds: string[]) => (
-      <DexProvider client={testClient({})} session={keycloakSession(TRADER)}>
+      <DexProvider client={client} session={keycloakSession(TRADER)} wallet={wallet}>
         <SwapActivity
           activity={loaded({ items: [swap({ status: 'EXPIRED', canWithdraw: true })], nextCursor: null })}
           balances={BALANCES.balances}
@@ -71,7 +128,9 @@ describe('disabled business actions', () => {
       </DexProvider>
     );
     const { rerender } = render(view([]));
-    expect(screen.getByRole('button', { name: 'Reclaim' })).toHaveAccessibleDescription('Pool access is required.');
+    expect(await screen.findByRole('button', { name: 'Reclaim' })).toHaveAccessibleDescription(
+      'Pool access is required.',
+    );
     rerender(view([POOL_ID]));
     expect(screen.getByRole('button', { name: 'Reclaim' })).toBeEnabled();
     expect(screen.queryByText('Pool access is required.')).not.toBeInTheDocument();
@@ -79,25 +138,38 @@ describe('disabled business actions', () => {
 
   it('explains recovery access and an open recovery without sending another request', async () => {
     const request = deposit({ status: 'EXPIRED', canRecover: true });
-    const prepareRecovery = vi.fn(async () => ({ ...DEPOSIT_PREPARATION, action: 'RECOVER' as const, recoveryEffects: [] }));
+    const prepareRecovery = vi.fn(async () => ({
+      ...DEPOSIT_PREPARATION,
+      action: 'RECOVER' as const,
+      recoveryEffects: [],
+    }));
+    const client = testClient({});
+    const wallet = testWallet();
     const view = (openPoolIds: string[]) => (
-      <LiquidityHistory
-        title="Your deposits"
-        history={{
-          activity: loaded({ items: [request], nextCursor: null }),
-          recovering: undefined, dispatched: vi.fn(), olderCursor: undefined,
-          canShowNewer: false, showOlder: vi.fn(), showNewer: vi.fn(),
-        }}
-        balances={BALANCES.balances}
-        signer={signer}
-        openPoolIds={openPoolIds}
-        prepareRecovery={prepareRecovery}
-        submitRecovery={async () => request}
-        onRecovered={vi.fn()}
-      />
+      <DexProvider client={client} session={keycloakSession(TRADER)} wallet={wallet}>
+        <LiquidityHistory
+          title="Your deposits"
+          history={{
+            activity: loaded({ items: [request], nextCursor: null }),
+            recovering: undefined,
+            dispatched: vi.fn(),
+            recoverySubmissions: {},
+            submitRecovery: async () => request,
+            olderCursor: undefined,
+            canShowNewer: false,
+            showOlder: vi.fn(),
+            showNewer: vi.fn(),
+          }}
+          balances={BALANCES.balances}
+          signer={signer}
+          openPoolIds={openPoolIds}
+          prepareRecovery={prepareRecovery}
+          onRecovered={vi.fn()}
+        />
+      </DexProvider>
     );
     const { rerender } = render(view([]));
-    const button = screen.getByRole('button', { name: 'Recover funds' });
+    const button = await screen.findByRole('button', { name: 'Recover funds' });
     expect(button).toHaveAccessibleDescription('Pool access is required.');
     expect(button).toBeDisabled();
     rerender(view([POOL_ID]));
@@ -108,9 +180,11 @@ describe('disabled business actions', () => {
   });
 
   it('explains the successor requirement until a party is entered', async () => {
-    render(<DexProvider client={testClient({})} session={keycloakSession({ ...TRADER, role: 'DVV' })}>
-      <ActivePools status={loaded(venue)} />
-    </DexProvider>);
+    render(
+      <DexProvider client={testClient({})} session={keycloakSession({ ...TRADER, role: 'DVV' })}>
+        <ActivePools status={loaded(venue)} />
+      </DexProvider>,
+    );
     await userEvent.click(screen.getByRole('button', { name: /^Propose successor/ }));
     const dialog = within(await screen.findByRole('dialog', { name: 'Propose successor' }));
     const button = dialog.getByRole('button', { name: 'Propose successor' });
@@ -121,9 +195,14 @@ describe('disabled business actions', () => {
   });
 
   it('explains access approval selections until both are chosen', async () => {
-    render(<DexProvider client={testClient({})} session={keycloakSession({ ...TRADER, role: 'OPERATOR', partyId: venue.activeOperator })}>
-      <OperatorAccess status={loaded(venue)} />
-    </DexProvider>);
+    render(
+      <DexProvider
+        client={testClient({})}
+        session={keycloakSession({ ...TRADER, role: 'OPERATOR', partyId: venue.activeOperator })}
+      >
+        <OperatorAccess status={loaded(venue)} />
+      </DexProvider>,
+    );
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Approve access' }));
     const dialog = within(screen.getByRole('dialog', { name: 'Approve access' }));
@@ -137,14 +216,28 @@ describe('disabled business actions', () => {
 
   it('explains why an unpriced pool proposal cannot be accepted', async () => {
     const proposal: PoolProposalRecord = {
-      proposalId: 'proposal-1', name: POOL.name, settings: POOL.settings, status: 'PENDING',
-      decisionPending: false, createdAt: '2026-09-19T08:00:00Z', updatedAt: POOL.updatedAt,
-      proposedBy: venue.activeOperator, proposalCid: 'proposal-cid', factoryId: 'factory-1',
-      poolId: null, updateId: null, error: null,
+      proposalId: 'proposal-1',
+      name: POOL.name,
+      settings: POOL.settings,
+      status: 'PENDING',
+      decisionPending: false,
+      createdAt: '2026-09-19T08:00:00Z',
+      updatedAt: POOL.updatedAt,
+      proposedBy: venue.activeOperator,
+      proposalCid: 'proposal-cid',
+      factoryId: 'factory-1',
+      poolId: null,
+      updateId: null,
+      error: null,
     };
-    render(<DexProvider client={testClient({ governance: { listPoolProposals: async () => [proposal] } })} session={keycloakSession({ ...TRADER, role: 'DVV' })}>
-      <NewPoolProposals />
-    </DexProvider>);
+    render(
+      <DexProvider
+        client={testClient({ governance: { listPoolProposals: async () => [proposal] } })}
+        session={keycloakSession({ ...TRADER, role: 'DVV' })}
+      >
+        <NewPoolProposals />
+      </DexProvider>,
+    );
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: new RegExp(POOL.name) }));
     const button = await screen.findByRole('button', { name: 'Accept' });

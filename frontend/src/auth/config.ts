@@ -13,7 +13,7 @@ export interface KeycloakConfig {
 export type AuthMode = 'demo' | 'keycloak';
 
 export function authMode(): AuthMode {
-  return import.meta.env.VITE_AUTH_MODE === 'keycloak' ? 'keycloak' : 'demo';
+  return import.meta.env.VITE_AUTH_MODE === 'demo' ? 'demo' : 'keycloak';
 }
 
 /**

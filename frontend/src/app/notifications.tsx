@@ -1,3 +1,4 @@
+import type { RequestType } from '@canton-dex/client';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 export type NotificationDestination =
@@ -6,13 +7,16 @@ export type NotificationDestination =
   | 'operator-onboardings'
   | 'trader-onboarding'
   | 'trader-swap'
+  | 'swap-activity'
   | 'trader-liquidity'
   | 'trader-faucet'
   | 'trader-pools'
   | 'operator-settlement'
   | 'operator-access'
   | 'succession-invitation'
-  | 'active-pools';
+  | 'active-pools'
+  | { kind: 'settlement'; poolId: string }
+  | { kind: 'request'; type: RequestType; requestId: string; poolId: string };
 
 export type NotificationTone = 'info' | 'success' | 'warning' | 'error';
 
@@ -84,7 +88,9 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     active.current = true;
-    return () => { active.current = false; };
+    return () => {
+      active.current = false;
+    };
   }, []);
 
   // Inputs arrive oldest first; the newest becomes the toast and heads the history.
@@ -94,7 +100,13 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     for (const input of inputs) {
       if (seen.current.has(input.id)) continue;
       seen.current.add(input.id);
-      fresh.push({ ...input, tone: input.tone ?? 'info', createdAt: Date.now(), read: false, retained: retainedIds.current.has(input.id) });
+      fresh.push({
+        ...input,
+        tone: input.tone ?? 'info',
+        createdAt: Date.now(),
+        read: false,
+        retained: retainedIds.current.has(input.id),
+      });
     }
     if (fresh.length === 0) return;
     for (const id of seen.current) {
@@ -110,14 +122,18 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   const retain = useCallback((ids: readonly string[]) => {
     if (!active.current) return;
     retainedIds.current = new Set(ids);
-    setNotifications((current) => boundedHistory(current.map((notice) => {
-      const retained = retainedIds.current.has(notice.id);
-      return notice.retained === retained ? notice : { ...notice, retained };
-    })));
+    setNotifications((current) =>
+      boundedHistory(
+        current.map((notice) => {
+          const retained = retainedIds.current.has(notice.id);
+          return notice.retained === retained ? notice : { ...notice, retained };
+        }),
+      ),
+    );
   }, []);
 
   const markRead = useCallback((id: string) => {
-    setNotifications((current) => current.map((notice) => notice.id === id ? { ...notice, read: true } : notice));
+    setNotifications((current) => current.map((notice) => (notice.id === id ? { ...notice, read: true } : notice)));
   }, []);
   const markAllRead = useCallback(() => {
     setNotifications((current) => current.map((notice) => ({ ...notice, read: true })));
@@ -125,14 +141,14 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   const dismiss = useCallback((id: string) => {
     if (retainedIds.current.has(id)) return;
     setNotifications((current) => current.filter((notice) => notice.id !== id));
-    setLatestId((current) => current === id ? null : current);
+    setLatestId((current) => (current === id ? null : current));
   }, []);
   const clear = useCallback(() => {
     setNotifications((current) => current.filter((notice) => retainedIds.current.has(notice.id)));
     setLatestId(null);
   }, []);
   const dismissToast = useCallback((id?: string) => {
-    setLatestId((current) => id === undefined || current === id ? null : current);
+    setLatestId((current) => (id === undefined || current === id ? null : current));
   }, []);
   const refresh = useCallback(() => {
     if (active.current) setRevision((current) => current + 1);
@@ -144,12 +160,24 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(timer);
   }, [latestId, toastPaused, dismissToast]);
 
-  const value = useMemo<Notifications>(() => ({
-    notifications,
-    unread: notifications.filter((notice) => !notice.read).length,
-    latest: notifications.find((notice) => notice.id === latestId) ?? null,
-    publish, retain, markRead, markAllRead, dismiss, clear, dismissToast, setToastPaused, revision, refresh,
-  }), [notifications, latestId, publish, retain, markRead, markAllRead, dismiss, clear, dismissToast, revision, refresh]);
+  const value = useMemo<Notifications>(
+    () => ({
+      notifications,
+      unread: notifications.filter((notice) => !notice.read).length,
+      latest: notifications.find((notice) => notice.id === latestId) ?? null,
+      publish,
+      retain,
+      markRead,
+      markAllRead,
+      dismiss,
+      clear,
+      dismissToast,
+      setToastPaused,
+      revision,
+      refresh,
+    }),
+    [notifications, latestId, publish, retain, markRead, markAllRead, dismiss, clear, dismissToast, revision, refresh],
+  );
   const commands = useMemo<NotificationCommands>(() => ({ publish, retain, refresh }), [publish, retain, refresh]);
 
   return (

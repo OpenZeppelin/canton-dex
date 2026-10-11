@@ -1,26 +1,21 @@
 import { Banner, CardContent, Checkbox, Label, LoadingButton as Button, TextField } from '@openzeppelin/ui-components';
 import { useForm, type FieldErrors, type Resolver } from 'react-hook-form';
 import { useDemoApi, useDexClient, useWallet } from '../../app/runtime';
-import { useAction, useAsync } from '../../app/useAsync';
+import { useAction, useAsync, useLive } from '../../app/useAsync';
 import type { Onboarding, PoolAccessStatus, PoolSummary } from '../../lib/api/types';
 import { applicationLimits, COUNTRY_CODE_PATTERN } from '../../lib/api/types';
-import {
-  documentCategoryLabels,
-  onboardingStatusLabels,
-  onboardingStatusTones,
-  poolNameOf,
-} from '../../lib/labels';
+import { documentCategoryLabels, onboardingStatusLabels, onboardingStatusTones, poolNameOf } from '../../lib/labels';
 import { StatusBadge } from '../../ui/Badge';
 import { Card, CardHeader, DataList } from '../../ui/Card';
 import { Disclosure } from '../../ui/Disclosure';
 import { ErrorState, Loading, RefreshFailure } from '../../ui/States';
-import { Steps, type StepItem } from '../../ui/Steps';
 import { DocumentList } from './DocumentList';
 import { LedgerConfirmations } from './LedgerConfirmations';
 import { Note } from '../../ui/Note';
 import { PageHeader } from '../../ui/PageHeader';
 import { documentTemplates, formatSize, toDocument } from './documents';
 import { PartyRegistration } from './PartyRegistration';
+import { OnboardingJourney } from './OnboardingJourney';
 import { isSettling, isWorking } from './progress';
 import { usePoolCatalogue } from '../pools/PoolStatus';
 import { usePoolAccess } from '../pools/usePoolAccess';
@@ -36,8 +31,8 @@ export function TraderOnboarding() {
   const access = usePoolAccess();
 
   // A refresh keeps the current application on screen.
-  if (onboarding.loading && !onboarding.data) return <Loading label="Loading your onboarding" />;
-  if (onboarding.error && !onboarding.data) {
+  if (onboarding.loading && onboarding.data === undefined) return <Loading label="Loading your onboarding" />;
+  if (onboarding.error && onboarding.data === undefined) {
     return <ErrorState error={onboarding.error} onRetry={onboarding.reload} />;
   }
 
@@ -48,6 +43,12 @@ export function TraderOnboarding() {
       {onboarding.error && onboarding.data !== undefined ? (
         <RefreshFailure error={onboarding.error} onRetry={onboarding.reload} />
       ) : null}
+      {pools.error ? <RefreshFailure error={pools.error} onRetry={pools.reload} /> : null}
+      {access.error ? <RefreshFailure error={access.error} onRetry={access.reload} /> : null}
+
+      <div className="onboarding-journey-panel">
+        <OnboardingJourney onboarding={onboarding.data ?? null} />
+      </div>
 
       {onboarding.data ? (
         <OnboardingProgress
@@ -100,6 +101,7 @@ const applicationResolver: Resolver<Application> = (values) => {
 
 function ApplicationForm({ onSubmitted }: { onSubmitted: () => void }) {
   const client = useDexClient();
+  const live = useLive();
   const {
     control,
     getValues,
@@ -130,7 +132,8 @@ function ApplicationForm({ onSubmitted }: { onSubmitted: () => void }) {
     });
 
   async function send() {
-    if (await submit.perform()) onSubmitted();
+    await submit.perform();
+    if (live()) onSubmitted();
   }
 
   return (
@@ -151,7 +154,11 @@ function ApplicationForm({ onSubmitted }: { onSubmitted: () => void }) {
             name="countryCode"
             label="Country of incorporation"
             placeholder="PT"
-            onUserEdit={(value) => setValue('countryCode', value.toUpperCase(), { shouldValidate: false })}
+            onUserEdit={(value) =>
+              setValue('countryCode', value.toUpperCase(), {
+                shouldValidate: false,
+              })
+            }
           />
         </div>
         <fieldset className="flex flex-col gap-2">
@@ -206,15 +213,13 @@ function OnboardingProgress({
 }) {
   const demo = useDemoApi();
   const wallet = useWallet();
-  const party = onboarding.party;
   const review = onboarding.review;
   const rejected = review?.decision === 'REJECTED';
   const approvedNames = (review?.approvedPoolIds ?? []).map((poolId) => poolNameOf(pools, poolId));
 
-  const steps: StepItem[] = [
+  const sections = [
     {
-      title: 'Application submitted',
-      state: 'done',
+      title: 'Your details',
       body: (
         <Disclosure summary="Application details">
           <DataList
@@ -231,8 +236,7 @@ function OnboardingProgress({
       ),
     },
     {
-      title: 'Compliance review',
-      state: review ? 'done' : 'current',
+      title: 'Venue review',
       body: review ? (
         <div className="flex flex-col gap-2">
           {/* A badge states one thing, so it hugs its own words rather than
@@ -257,7 +261,6 @@ function OnboardingProgress({
     },
     {
       title: 'Party registration',
-      state: party?.confirmed ? 'done' : review?.decision === 'APPROVED' ? 'current' : 'todo',
       body: (
         <PartyRegistration
           onboarding={onboarding}
@@ -268,8 +271,7 @@ function OnboardingProgress({
       ),
     },
     {
-      title: 'Ledger confirmations',
-      state: onboarding.status === 'COMPLETED' ? 'done' : onboarding.ledgerSteps.length > 0 ? 'current' : 'todo',
+      title: 'Pool access',
       body:
         onboarding.ledgerSteps.length > 0 ? (
           <LedgerConfirmations onboarding={onboarding} pools={pools} access={access} />
@@ -291,7 +293,16 @@ function OnboardingProgress({
         }
       />
       <CardContent className="onboarding-track p-6">
-        <Steps steps={steps} />
+        <ol className="onboarding-details" aria-label="Onboarding details">
+          {sections
+            .filter((section) => section.body !== null)
+            .map((section) => (
+              <li key={section.title}>
+                <h3 className="text-sm font-medium">{section.title}</h3>
+                <div className="mt-3">{section.body}</div>
+              </li>
+            ))}
+        </ol>
       </CardContent>
     </Card>
   );

@@ -46,9 +46,7 @@ describe('the trader’s next step', () => {
 
   it('reports party registration that is working, and one still being confirmed', () => {
     expect(nextStep(onboardingAt('PARTY_SUBMITTING'))!.headline).toBe('Registering your party');
-    expect(nextStep(onboardingAt('PARTY_UNRESOLVED'))!.headline).toBe(
-      'Confirming your party registration',
-    );
+    expect(nextStep(onboardingAt('PARTY_UNRESOLVED'))!.headline).toBe('Confirming your party registration');
   });
 
   it.each(['PARTY_UNRESOLVED', 'LEDGER_UNRESOLVED'] as const)(

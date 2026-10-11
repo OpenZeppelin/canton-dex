@@ -1,0 +1,64 @@
+.pool-market-preview {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+.pool-market-preview-metrics {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+  gap: 0.75rem;
+  margin: 0;
+}
+.pool-market-preview-metrics dt {
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+}
+.pool-market-preview-metrics dd {
+  margin: 0.375rem 0 0;
+  font-size: 0.95rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.pool-market-preview-chart {
+  height: 4.25rem;
+  margin-top: 0.75rem;
+}
+.pool-market-preview-caption {
+  display: block;
+  margin-bottom: 0.25rem;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+}
+.pool-market-preview-chart svg {
+  display: block;
+  width: 100%;
+  height: 3rem;
+  overflow: visible;
+}
+.pool-market-preview-retry {
+  position: absolute;
+  top: -0.25rem;
+  right: -0.25rem;
+  display: grid;
+  width: 1.5rem;
+  height: 1.5rem;
+  place-items: center;
+  border: 0;
+  border-radius: 0.375rem;
+  background: var(--card);
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+.pool-market-preview-retry:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.pool-market-preview-retry:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.pool-market-preview-retry:disabled {
+  cursor: default;
+  opacity: 0.5;
+}

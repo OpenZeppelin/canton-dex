@@ -1,5 +1,16 @@
-import { CardContent, DataTable, LoadingButton as Button } from '@openzeppelin/ui-components';
-import { useId } from 'react';
+import {
+  CardContent,
+  DataTable,
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  LoadingButton as Button,
+} from '@openzeppelin/ui-components';
+import { useEffect, useId, useRef, useState } from 'react';
+import { useDexClient } from '../../app/runtime';
+import { useAsync } from '../../app/useAsync';
+import { newestBatch } from './newestBatch';
 import type { RequestType, Settlement, SettlementStatus } from '../../lib/api/types';
 import {
   batchSizeLabel,
@@ -14,13 +25,12 @@ import { NUMERIC } from '../../ui/table';
 import { Mono } from '../../ui/Mono';
 import { StatusBadge } from '../../ui/Badge';
 import { Card, CardHeader, DataList } from '../../ui/Card';
-import { DetailDialog } from '../../ui/DetailDialog';
 import { SelectControl } from '../../ui/Field';
-import { AsyncSection, EmptyState } from '../../ui/States';
+import { AsyncSection, EmptyState, RefreshFailure } from '../../ui/States';
 import { FillAmounts, type PoolLabels } from './FillAmounts';
 import { FAMILIES, familyInfo } from './queueRows';
 import { ReserveChart } from './ReserveChart';
-import type { BatchHistoryRead } from './useBatchHistory';
+import { IN_FLIGHT_STATUSES, type BatchHistoryRead } from './useBatchHistory';
 
 /**
  * The attempts a retry can follow. Every other status is either still moving
@@ -65,6 +75,9 @@ export function BatchHistory({
   now: number;
 }) {
   const titleId = useId();
+  const [selected, setSelected] = useState<Settlement>();
+  const trigger = useRef<HTMLElement | null>(null);
+  const heading = useRef<HTMLHeadingElement | null>(null);
   const { page, filter, setFilter } = history;
   const filtered = filter.type !== null || filter.status !== null;
 
@@ -73,6 +86,8 @@ export function BatchHistory({
       <CardHeader
         title="Batch history"
         titleId={titleId}
+        titleRef={heading}
+        titleTabIndex={-1}
         actions={
           <>
             <div className="w-48">
@@ -80,10 +95,18 @@ export function BatchHistory({
                 label="Batch queue"
                 hideLabel
                 value={filter.type ?? ANY}
-                onValueChange={(value) => setFilter({ ...filter, type: value === ANY ? null : (value as RequestType) })}
+                onValueChange={(value) =>
+                  setFilter({
+                    ...filter,
+                    type: value === ANY ? null : (value as RequestType),
+                  })
+                }
                 options={[
                   { value: ANY, label: 'All queues' },
-                  ...FAMILIES.map((family) => ({ value: family.type, label: family.noun })),
+                  ...FAMILIES.map((family) => ({
+                    value: family.type,
+                    label: family.noun,
+                  })),
                 ]}
               />
             </div>
@@ -93,11 +116,17 @@ export function BatchHistory({
                 hideLabel
                 value={filter.status ?? ANY}
                 onValueChange={(value) =>
-                  setFilter({ ...filter, status: value === ANY ? null : (value as SettlementStatus) })
+                  setFilter({
+                    ...filter,
+                    status: value === ANY ? null : (value as SettlementStatus),
+                  })
                 }
                 options={[
                   { value: ANY, label: 'All statuses' },
-                  ...STATUSES.map((status) => ({ value: status, label: settlementStatusLabels[status] })),
+                  ...STATUSES.map((status) => ({
+                    value: status,
+                    label: settlementStatusLabels[status],
+                  })),
                 ]}
               />
             </div>
@@ -158,12 +187,17 @@ export function BatchHistory({
                           Review retry
                         </Button>
                       ) : null}
-                      <DetailDialog
-                        title={`Batch ${shortContract(batch.settlementId)}`}
-                        label={`Details for batch ${shortContract(batch.settlementId)}`}
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`Details for batch ${shortContract(batch.settlementId)}`}
+                        onClick={(event) => {
+                          trigger.current = event.currentTarget;
+                          setSelected(batch);
+                        }}
                       >
-                        <BatchDetail batch={batch} labels={labels} currentStateId={currentStateId} now={now} />
-                      </DetailDialog>
+                        Details
+                      </Button>
                     </div>
                   ),
                 },
@@ -175,6 +209,20 @@ export function BatchHistory({
           )
         }
       </AsyncSection>
+      {selected ? (
+        <BatchDialog
+          key={selected.settlementId}
+          batch={page.data?.items.find((batch) => batch.settlementId === selected.settlementId) ?? selected}
+          labels={labels}
+          currentStateId={currentStateId}
+          now={now}
+          onClose={() => setSelected(undefined)}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            (trigger.current?.isConnected ? trigger.current : heading.current)?.focus();
+          }}
+        />
+      ) : null}
 
       {history.olderCursor || history.canShowNewer ? (
         <CardContent className="p-5">
@@ -197,7 +245,57 @@ export function BatchHistory({
   );
 }
 
-function BatchDetail({
+/** An open batch remains observable even after it leaves a filtered or bounded list. */
+export function BatchDialog({
+  batch,
+  labels,
+  currentStateId,
+  now,
+  onClose,
+  onCloseAutoFocus,
+}: {
+  batch: Settlement;
+  labels: PoolLabels;
+  currentStateId: string | null;
+  now: number;
+  onClose: () => void;
+  onCloseAutoFocus: (event: Event) => void;
+}) {
+  const client = useDexClient();
+  const [retained, setRetained] = useState(batch);
+  const detail = useAsync(
+    (signal) => client.admin.settlements.get(batch.settlementId, { signal }),
+    [client, batch.settlementId],
+    {
+      pollWhile: (value) => IN_FLIGHT_STATUSES.has(value.status),
+      retryInitialError: true,
+    },
+  );
+  const newest = [batch, detail.data].reduce<Settlement>(newestBatch, retained);
+  useEffect(() => setRetained(newest), [newest]);
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogContent
+        aria-describedby={undefined}
+        className="detail-dialog dx-flow-dialog sm:max-w-2xl"
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
+        <DialogHeader>
+          <DialogTitle>Batch {shortContract(newest.settlementId)}</DialogTitle>
+        </DialogHeader>
+        {detail.error ? <RefreshFailure error={detail.error} onRetry={detail.reload} /> : null}
+        <BatchDetail batch={newest} labels={labels} currentStateId={currentStateId} now={now} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function BatchDetail({
   batch,
   labels,
   currentStateId,
@@ -223,6 +321,12 @@ function BatchDetail({
       <DataList
         items={[
           { label: 'Batch', value: <Mono>{batch.settlementId}</Mono> },
+          {
+            label: 'Status',
+            value: (
+              <StatusBadge tone={settlementStatusTones[batch.status]} label={settlementStatusLabels[batch.status]} />
+            ),
+          },
           { label: 'Queue', value: queueOf(batch) },
           { label: 'Policy version', value: String(batch.policyVersion) },
           {
@@ -231,7 +335,12 @@ function BatchDetail({
           },
           ...(batch.retryOf ? [{ label: RETRY_OF, value: <Mono>{batch.retryOf}</Mono> }] : []),
           ...(batch.error
-            ? [{ label: 'Reported problem', value: `${batch.errorCode ?? ''} ${batch.error}`.trim() }]
+            ? [
+                {
+                  label: 'Reported problem',
+                  value: `${batch.errorCode ?? ''} ${batch.error}`.trim(),
+                },
+              ]
             : []),
         ]}
       />
@@ -244,7 +353,11 @@ function BatchDetail({
             cellClassName: 'tabular-nums text-muted-foreground',
             cell: (member) => member.position,
           },
-          { id: 'type', header: 'Type', cell: (member) => requestTypeLabels[member.request.type] },
+          {
+            id: 'type',
+            header: 'Type',
+            cell: (member) => requestTypeLabels[member.request.type],
+          },
           {
             id: 'request',
             header: 'Request',

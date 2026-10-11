@@ -7,7 +7,7 @@
  *
  * @packageDocumentation
  */
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 import { useKeyIndex } from '../../app/runtime';
 import { useLive } from '../../app/useAsync';
 import type { PartyPreparation } from '../../lib/api/types';
@@ -36,9 +36,25 @@ interface PreparedSigning {
 /** The Snap refuses a dialog line longer than this, so every caller is held to it here. */
 const CONTEXT_LIMIT = 200;
 
+/** No signature was requested after the signing window closed. */
+export class SigningWindowExpired extends WalletError {
+  constructor() {
+    super('response', 'The signing window has closed. Try again.');
+  }
+}
+
+function requireSigningDeadline(expiresAt: string): void {
+  const deadline = Date.parse(expiresAt);
+  if (!Number.isFinite(deadline)) {
+    throw new WalletError('response', 'The venue sent an invalid signing deadline.');
+  }
+  if (deadline <= Date.now()) {
+    throw new SigningWindowExpired();
+  }
+}
+
 function bounded(context: SigningContext): SigningContext {
-  const cut = (value: string | undefined) =>
-    value === undefined ? undefined : value.slice(0, CONTEXT_LIMIT);
+  const cut = (value: string | undefined) => (value === undefined ? undefined : value.slice(0, CONTEXT_LIMIT));
   return {
     operation: context.operation.slice(0, CONTEXT_LIMIT),
     tokenSymbol: context.tokenSymbol.slice(0, CONTEXT_LIMIT),
@@ -52,9 +68,7 @@ function bounded(context: SigningContext): SigningContext {
 export function walletMessage(error: Error): string {
   if (!(error instanceof WalletError)) return error.message;
   // A rejection is the one case where saying what did not happen helps.
-  return error.kind === 'rejected'
-    ? `${error.message} Nothing was sent to the venue.`
-    : error.message;
+  return error.kind === 'rejected' ? `${error.message} Nothing was sent to the venue.` : error.message;
 }
 
 export interface WalletSigner {
@@ -77,15 +91,35 @@ export interface WalletSigner {
  * re-hashes a Daml transaction, and there is no path through it that produces
  * a signature without the wallet.
  */
-export function useWalletSigner(
-  wallet: CantonWallet | null,
-  party: PartyPreparation | null | undefined,
-): WalletSigner {
+export function useWalletSigner(wallet: CantonWallet | null, party: PartyPreparation | null | undefined): WalletSigner {
   const [keyIndex] = useKeyIndex();
   const live = useLive();
+  const identity = {
+    wallet,
+    partyId: party?.partyId,
+    fingerprint: party?.publicKeyFingerprint,
+    confirmed: party?.confirmed,
+    keyIndex,
+  };
+  const current = useRef(identity);
+  if (
+    current.current.wallet !== wallet ||
+    current.current.partyId !== identity.partyId ||
+    current.current.fingerprint !== identity.fingerprint ||
+    current.current.confirmed !== identity.confirmed ||
+    current.current.keyIndex !== keyIndex
+  )
+    current.current = identity;
+  const scope = current.current;
 
   const sign = useCallback(
     async (prepared: PreparedSigning, context: SigningContext): Promise<string> => {
+      const requireCurrentSession = () => {
+        if (!live()) throw new WalletError('rejected', 'The session ended before this was submitted.');
+        if (current.current !== scope)
+          throw new WalletError('rejected', 'The wallet or signing key changed. Try again.');
+      };
+      requireCurrentSession();
       if (!wallet) {
         throw new WalletError('missing', 'This build has no wallet, so nothing can be signed.');
       }
@@ -120,23 +154,14 @@ export function useWalletSigner(
         );
       }
 
+      requireSigningDeadline(prepared.expiresAt);
       await wallet.connect();
-      // An install can outlast the screen that asked for it. Opening a signing
-      // prompt for a reader who has left is worse than stopping here.
-      if (!live()) {
-        throw new WalletError('rejected', 'The session ended before this was signed.');
-      }
+      requireCurrentSession();
+      requireSigningDeadline(prepared.expiresAt);
 
-      const signed = await wallet.signTransaction(
-        prepared.preparedTransactionHash,
-        keyIndex,
-        bounded(context),
-      );
-      // MetaMask holds its dialog open across a logout, and what comes back
-      // after one belongs to a reader who is gone.
-      if (!live()) {
-        throw new WalletError('rejected', 'The session ended before this was submitted.');
-      }
+      const signed = await wallet.signTransaction(prepared.preparedTransactionHash, keyIndex, bounded(context));
+      requireCurrentSession();
+      requireSigningDeadline(prepared.expiresAt);
       if (signed.fingerprint !== prepared.publicKeyFingerprint) {
         throw new WalletError(
           'mismatch',
@@ -145,7 +170,7 @@ export function useWalletSigner(
       }
       return signed.signature;
     },
-    [wallet, party, keyIndex, live],
+    [wallet, party, keyIndex, live, scope],
   );
 
   return { sign };

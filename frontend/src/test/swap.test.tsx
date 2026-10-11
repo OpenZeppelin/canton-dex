@@ -10,7 +10,7 @@ describe('swap request', () => {
     const { user, actAs } = renderApp();
     await onboardAlice(user, actAs);
 
-    await user.click(screen.getByRole('button', { name: 'Swap' }));
+    await user.click(screen.getByRole('button', { name: 'Trade' }));
     await user.type(await screen.findByLabelText('Amount in (USDC)'), '25000');
     await user.click(screen.getByRole('button', { name: 'Request quote' }));
 
@@ -39,15 +39,15 @@ describe('swap request', () => {
     await user.click(await screen.findByRole('button', { name: 'Pools' }));
     const live = await screen.findByRole('region', { name: 'Live pools' });
     const pool = within(live).getByRole('heading', { name: 'USDC / EURC' }).closest<HTMLElement>('[data-slot="card"]')!;
-    expect(within(pool).getByText('4,200,000.00')).toHaveTextContent('USDC');
-    expect(within(pool).getByText('3,885,000.00')).toHaveTextContent('EURC');
+    expect(within(pool).getByText('4,200,000.00').closest('strong')).toHaveTextContent(/^4,200,000\.00\s*USDC$/);
+    expect(within(pool).getByText('3,885,000.00').closest('strong')).toHaveTextContent(/^3,885,000\.00\s*EURC$/);
   });
 
   it('offers only the pools the operator approved', async () => {
     const { user, actAs } = renderApp();
     await onboardAlice(user, actAs);
 
-    await user.click(screen.getByRole('button', { name: 'Swap' }));
+    await user.click(screen.getByRole('button', { name: 'Trade' }));
     // The listbox builds its rows when it opens, so the offer is read there.
     const options = await optionsOf(user, 'Pool');
     expect(options).toHaveLength(1);
@@ -58,7 +58,7 @@ describe('swap request', () => {
     const { user, actAs } = renderApp();
     await onboardAlice(user, actAs);
 
-    await user.click(screen.getByRole('button', { name: 'Swap' }));
+    await user.click(screen.getByRole('button', { name: 'Trade' }));
     await pick(user, 'Direction', /^EURC to USDC/);
 
     expect(await screen.findByLabelText('Amount in (EURC)')).toBeInTheDocument();
@@ -73,7 +73,7 @@ describe('swap request', () => {
   it('offers no pools before onboarding completes', async () => {
     const { user } = renderApp();
 
-    await user.click(await screen.findByRole('button', { name: 'Swap' }));
+    await user.click(await screen.findByRole('button', { name: 'Trade' }));
 
     expect(await screen.findByText('No pools available to you')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Request quote' })).not.toBeInTheDocument();
@@ -83,37 +83,33 @@ describe('swap request', () => {
     const { user, actAs } = renderApp();
     await onboardAlice(user, actAs);
 
-    await user.click(screen.getByRole('button', { name: 'Swap' }));
+    await user.click(screen.getByRole('button', { name: 'Trade' }));
     await user.click(await screen.findByRole('button', { name: /^Request settings/ }));
     await user.clear(await screen.findByLabelText('Maximum slippage'));
     await user.click(screen.getByRole('button', { name: 'Request quote' }));
 
     expect(await screen.findByText('Enter an amount above zero')).toBeInTheDocument();
-    expect(
-      screen.getByText('Enter a slippage between 0 and 5000 bps'),
-    ).toBeInTheDocument();
+    expect(screen.getByText('Enter a slippage between 0 and 5000 bps')).toBeInTheDocument();
   });
 
   it('refuses a slippage beyond the ceiling', async () => {
     const { user, actAs } = renderApp();
     await onboardAlice(user, actAs);
 
-    await user.click(screen.getByRole('button', { name: 'Swap' }));
+    await user.click(screen.getByRole('button', { name: 'Trade' }));
     await user.type(await screen.findByLabelText('Amount in (USDC)'), '1000');
     await user.click(screen.getByRole('button', { name: /^Request settings/ }));
     await user.clear(screen.getByLabelText('Maximum slippage'));
     await user.type(screen.getByLabelText('Maximum slippage'), '9000');
     await user.click(screen.getByRole('button', { name: 'Request quote' }));
 
-    expect(
-      await screen.findByText('Enter a slippage between 0 and 5000 bps'),
-    ).toBeInTheDocument();
+    expect(await screen.findByText('Enter a slippage between 0 and 5000 bps')).toBeInTheDocument();
   });
 
   it('explains the decimal format before quoting and rejects shorthand amounts', async () => {
     const { user, actAs } = renderApp();
     await onboardAlice(user, actAs);
-    await user.click(screen.getByRole('button', { name: 'Swap' }));
+    await user.click(screen.getByRole('button', { name: 'Trade' }));
     const amount = await screen.findByLabelText('Amount in (USDC)');
     expect(amount).toHaveAccessibleDescription('Use 0.05 or 1000.5. No commas, signs or exponents.');
     await user.type(amount, '.05');

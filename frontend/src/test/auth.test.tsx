@@ -9,6 +9,7 @@ import type { AuthAdapter, AuthState } from '../auth/types';
 import type { DexClient } from '../lib/api/port';
 import type { CantonWallet } from '../wallet/types';
 import { keycloakSession, operatedBy, testClient } from './clients';
+import { goTo } from './flows';
 import { pick } from './listbox';
 import { testWallet } from './wallets';
 import type { GovernanceDecision, GovernancePool, Profile } from '../lib/api/types';
@@ -86,7 +87,11 @@ const IDLE_WALLET: CantonWallet = testWallet();
 function authenticated(subject: string): AuthState {
   return {
     status: 'authenticated',
-    principal: { issuer: 'http://localhost:18082/realms/Dex', subject, username: subject },
+    principal: {
+      issuer: 'http://localhost:18082/realms/Dex',
+      subject,
+      username: subject,
+    },
     error: null,
   };
 }
@@ -111,23 +116,41 @@ async function openAccount() {
 
 describe('real sign-in', () => {
   it('asks an anonymous visitor to sign in and offers no simulated identities', async () => {
-    const auth = stubAuth({ status: 'anonymous', principal: null, error: null });
+    const auth = stubAuth({
+      status: 'anonymous',
+      principal: null,
+      error: null,
+    });
     const user = renderWithAuth(auth);
 
     expect(await screen.findByText('Sign in to continue')).toBeInTheDocument();
     expect(screen.queryByLabelText('Demo identity')).not.toBeInTheDocument();
 
+    vi.mocked(auth.login).mockRejectedValueOnce(new Error('Sign-in unavailable'));
     await user.click(screen.getByRole('button', { name: 'Sign in' }));
     expect(auth.login).toHaveBeenCalledOnce();
+    expect(await screen.findByText('Sign-in unavailable')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(auth.login).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(screen.queryByText('Sign-in unavailable')).not.toBeInTheDocument());
   });
 
   it('sends a new visitor to the provider to create their own account', async () => {
-    const auth = stubAuth({ status: 'anonymous', principal: null, error: null });
+    const auth = stubAuth({
+      status: 'anonymous',
+      principal: null,
+      error: null,
+    });
     const user = renderWithAuth(auth);
 
+    vi.mocked(auth.register).mockRejectedValueOnce(new Error('Registration unavailable'));
     await user.click(await screen.findByRole('button', { name: 'Create an account' }));
 
     expect(auth.register).toHaveBeenCalledOnce();
+    expect(await screen.findByText('Registration unavailable')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Create an account' }));
+    expect(auth.register).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(screen.queryByText('Registration unavailable')).not.toBeInTheDocument());
     // The webapp collects no password of its own.
     expect(screen.queryByLabelText(/password/i)).not.toBeInTheDocument();
   });
@@ -145,14 +168,23 @@ describe('real sign-in', () => {
     const mine = vi.fn(() => Promise.resolve(null));
     const client = stubClient({ onboarding: { mine } });
     const session = keycloakSession(DAVID);
-    const show = (current: Session) => <DexProvider client={client} session={current}><App /></DexProvider>;
+    const show = (current: Session) => (
+      <DexProvider client={client} session={current}>
+        <App />
+      </DexProvider>
+    );
     const view = render(show(session));
     await act(async () => {});
 
     expect(screen.getByRole('button', { name: 'Notifications' })).toBeInTheDocument();
     expect(mine).toHaveBeenCalled();
 
-    view.rerender(show({ ...session, auth: { status: 'anonymous', principal: null, error: null } }));
+    view.rerender(
+      show({
+        ...session,
+        auth: { status: 'anonymous', principal: null, error: null },
+      }),
+    );
     const reads = mine.mock.calls.length;
     await act(async () => vi.advanceTimersByTimeAsync(20_000));
 
@@ -204,13 +236,35 @@ describe('real sign-in', () => {
   });
 
   it('shows a trader only the sections the venue can serve', async () => {
-    renderWithAuth(stubAuth(authenticated('david')));
+    const user = renderWithAuth(stubAuth(authenticated('david')));
 
     const nav = await screen.findByRole('navigation', { name: 'Sections' });
     const sections = Array.from(nav.querySelectorAll('button')).map((button) => button.textContent);
-    expect(sections).toEqual(['Swap', 'Pools', 'Portfolio']);
+    expect(sections).toEqual(['Trade', 'Pools', 'Positions', 'Faucet']);
     const secondary = screen.getByRole('navigation', { name: 'Account' });
-    expect(within(secondary).getAllByRole('button').map((button) => button.textContent)).toEqual(['Account overview', 'Onboarding', 'Canton key index', 'Faucet']);
+    const accountButtons = () =>
+      within(secondary)
+        .getAllByRole('button')
+        .map((button) => button.getAttribute('aria-label') ?? button.textContent);
+    const expand = within(secondary).getByRole('button', {
+      name: 'Expand Account overview',
+    });
+    expect(expand).toHaveAttribute('aria-expanded', 'false');
+    expect(accountButtons()).toEqual(['Account overview', 'Expand Account overview']);
+
+    await user.click(expand);
+
+    expect(
+      within(secondary).getByRole('button', {
+        name: 'Collapse Account overview',
+      }),
+    ).toHaveAttribute('aria-expanded', 'true');
+    expect(accountButtons()).toEqual([
+      'Account overview',
+      'Collapse Account overview',
+      'Onboarding',
+      'Canton key index',
+    ]);
   });
 
   it('shows an operator and the DVV the sections the venue serves, and no trader screen', async () => {
@@ -222,7 +276,12 @@ describe('real sign-in', () => {
     renderWithAuth(
       stubAuth(authenticated('david')),
       stubClient({
-        me: () => Promise.resolve({ ...DAVID, role: 'OPERATOR', partyId: 'operator-a::1220a' }),
+        me: () =>
+          Promise.resolve({
+            ...DAVID,
+            role: 'OPERATOR',
+            partyId: 'operator-a::1220a',
+          }),
         admin: {
           listOnboardings: () => Promise.resolve([]),
           listPoolProposals: () => Promise.resolve([]),
@@ -231,7 +290,9 @@ describe('real sign-in', () => {
         governance: { status: operatedBy('operator-a::1220a') },
       }),
     );
-    await waitFor(() => expect(buttonsOf('Sections')).toEqual(['Onboarding requests', 'Pools', 'Pool access', 'Settlement']));
+    await waitFor(() =>
+      expect(buttonsOf('Sections')).toEqual(['Onboarding requests', 'Pools', 'Pool access', 'Settlement']),
+    );
     expect(screen.queryByRole('navigation', { name: 'Governance' })).not.toBeInTheDocument();
     cleanup();
 
@@ -239,7 +300,11 @@ describe('real sign-in', () => {
     // One pool rejected its offer while another still waits for its successor.
     const operatorA = 'operator-a::1220a';
     const operatorB = 'operator-b::1220b';
-    const offer = { proposalId: 'op-0003', previousOperator: operatorA, successor: operatorB };
+    const offer = {
+      proposalId: 'op-0003',
+      previousOperator: operatorA,
+      successor: operatorB,
+    };
     const pool = (
       poolId: string,
       name: string,
@@ -279,7 +344,13 @@ describe('real sign-in', () => {
     const user = renderWithAuth(
       stubAuth(authenticated('dvv')),
       stubClient({
-        me: () => Promise.resolve({ ...DAVID, displayName: 'Venue authority', role: 'DVV', partyId: 'dvv::1220' }),
+        me: () =>
+          Promise.resolve({
+            ...DAVID,
+            displayName: 'Venue authority',
+            role: 'DVV',
+            partyId: 'dvv::1220',
+          }),
         governance: {
           listPoolProposals: () => Promise.resolve([]),
           status: () =>
@@ -306,7 +377,7 @@ describe('real sign-in', () => {
       }),
     );
     await waitFor(() => expect(buttonsOf('Sections')).toEqual(['New pool proposals', 'Active pools']));
-    expect(screen.queryByRole('button', { name: 'Swap' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Trade' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Onboarding requests' })).not.toBeInTheDocument();
 
     // A rejected pool leaves the others as they are, and a waiting pool keeps its previous result.
@@ -335,7 +406,9 @@ describe('real sign-in', () => {
     expect(screen.getByRole('row', { name: /USDC \/ EURC/ })).toBeInTheDocument();
 
     // Withdrawing one pool leaves the other pool's rejected result intact.
-    await user.click(within(screen.getByRole('row', { name: /USDC \/ EURC/ })).getByRole('button', { name: /^Withdraw proposal/ }));
+    await user.click(
+      within(screen.getByRole('row', { name: /USDC \/ EURC/ })).getByRole('button', { name: /^Withdraw proposal/ }),
+    );
     expect(decide).toHaveBeenCalledWith('00pool0002', 'withdraw');
     const withdrawnRow = within(await screen.findByRole('row', { name: /USDC \/ EURC/ }));
     await user.click(await withdrawnRow.findByRole('button', { name: /^Propose successor/ }));
@@ -343,7 +416,9 @@ describe('real sign-in', () => {
     const successor = dialog.getByRole('textbox', { name: 'Successor party' });
     expect(successor).toHaveValue('');
     expect(screen.queryByRole('button', { name: /^Withdraw proposal/ })).not.toBeInTheDocument();
-    const proposeButton = dialog.getByRole('button', { name: 'Propose successor' });
+    const proposeButton = dialog.getByRole('button', {
+      name: 'Propose successor',
+    });
     expect(proposeButton).toBeDisabled();
     await user.type(successor, '   ');
     expect(proposeButton).toBeDisabled();
@@ -354,17 +429,59 @@ describe('real sign-in', () => {
   });
 
   it('reports a profile the client cannot load, instead of waiting forever', async () => {
-    const me = vi.fn(() => Promise.reject(new Error('The venue is unreachable')));
-    const user = renderWithAuth(
-      stubAuth(authenticated('david')),
-      stubClient({ me }),
-    );
+    const me = vi.fn<DexClient['me']>().mockRejectedValue(new Error('The venue is unreachable'));
+    const user = renderWithAuth(stubAuth(authenticated('david')), stubClient({ me }));
 
     expect(await screen.findByText('Could not load your account')).toBeInTheDocument();
     expect(screen.getByText('The venue is unreachable')).toBeInTheDocument();
 
+    me.mockResolvedValue(DAVID);
     await user.click(screen.getByRole('button', { name: 'Try again' }));
-    await waitFor(() => expect(me.mock.calls.length).toBeGreaterThan(1));
+    await goTo(user, 'Onboarding');
+    const legalName = await screen.findByLabelText('Legal name');
+    await user.type(legalName, 'Acme Trading Ltd');
+    await user.type(screen.getByLabelText('Country of incorporation'), 'PT');
+    await user.click(screen.getByRole('checkbox', { name: /passport\.pdf/ }));
+
+    const visibility = vi.spyOn(document, 'visibilityState', 'get');
+    try {
+      visibility.mockReturnValue('hidden');
+      act(() => document.dispatchEvent(new Event('visibilitychange')));
+      me.mockRejectedValueOnce(new Error('Account refresh unavailable'));
+      visibility.mockReturnValue('visible');
+      act(() => document.dispatchEvent(new Event('visibilitychange')));
+
+      const retry = await screen.findByRole('button', {
+        name: 'Retry account refresh',
+      });
+      expect(screen.getByText('Account refresh unavailable')).toBeInTheDocument();
+      expect(screen.queryByText('Could not load your account')).not.toBeInTheDocument();
+      expect(screen.getByLabelText('Legal name')).toBe(legalName);
+      expect(legalName).toHaveValue('Acme Trading Ltd');
+
+      let complete: ((profile: Profile) => void) | undefined;
+      me.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            complete = resolve;
+          }),
+      );
+      await user.click(retry);
+      await waitFor(() => expect(complete).toBeDefined());
+      expect(screen.getByLabelText('Legal name')).toBe(legalName);
+      expect(legalName).toHaveValue('Acme Trading Ltd');
+
+      await act(async () => complete!(DAVID));
+      await waitFor(() =>
+        expect(screen.queryByRole('button', { name: 'Retry account refresh' })).not.toBeInTheDocument(),
+      );
+      expect(screen.getByLabelText('Legal name')).toBe(legalName);
+      expect(legalName).toHaveValue('Acme Trading Ltd');
+      expect(screen.getByLabelText('Country of incorporation')).toHaveValue('PT');
+      expect(screen.getByRole('checkbox', { name: /passport\.pdf/ })).toBeChecked();
+    } finally {
+      visibility.mockRestore();
+    }
   });
 
   it('drops the previous caller the moment a different principal signs in', async () => {
@@ -446,14 +563,24 @@ describe('real sign-in', () => {
     const auth = stubAuth(authenticated('david'));
     const user = renderWithAuth(auth);
 
+    vi.mocked(auth.logout).mockRejectedValueOnce(new Error('Sign-out unavailable'));
     await openAccount();
     await user.click(await screen.findByRole('button', { name: 'Sign out' }));
     expect(auth.logout).toHaveBeenCalledOnce();
+    expect(await screen.findByText('Sign-out unavailable')).toBeInTheDocument();
+    expect(screen.getByText('David Whitfield')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Sign out' }));
+    expect(auth.logout).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(screen.queryByText('Sign-out unavailable')).not.toBeInTheDocument());
   });
 });
 
 describe('the Keycloak adapter, when the runtime mounts again', () => {
-  const CONFIG = { url: 'http://localhost:18082', realm: 'Dex', clientId: 'dex-web' };
+  const CONFIG = {
+    url: 'http://localhost:18082',
+    realm: 'Dex',
+    clientId: 'dex-web',
+  };
 
   /** An init that finds a session, as check-sso does for a caller already signed in. */
   async function findsDavid(keycloak: FakeKeycloak) {
@@ -501,10 +628,7 @@ describe('the Keycloak adapter, when the runtime mounts again', () => {
     mount(createKeycloakAuth(CONFIG, { checkSso: false }));
     expect(await screen.findByText('Sign in to continue')).toBeInTheDocument();
 
-    expect(provider.init.mock.calls.map(([, options]) => options?.onLoad)).toEqual([
-      'check-sso',
-      undefined,
-    ]);
+    expect(provider.init.mock.calls.map(([, options]) => options?.onLoad)).toEqual(['check-sso', undefined]);
   });
 
   it('answers the runtime mounted while the first start still runs', async () => {

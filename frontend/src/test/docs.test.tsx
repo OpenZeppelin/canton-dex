@@ -12,7 +12,9 @@ import { renderApp } from './harness';
 import { testWallet } from './wallets';
 
 // jsdom cannot load the WebAssembly router; these tests cover navigation on the authored wires.
-vi.mock('../features/docs/architecture/useRoutes', () => ({ useRoutes: () => null }));
+vi.mock('../features/docs/architecture/useRoutes', () => ({
+  useRoutes: () => null,
+}));
 
 /** The first visit loads the diagram chunk, which takes longer than a screen. */
 const LOADED = { timeout: 15_000 };
@@ -50,7 +52,8 @@ function currentLayer() {
 /** The Atlas is structural only: flows live on the Daml flows page. */
 function expectNoFlowControls() {
   expect(screen.queryByRole('heading', { name: 'Flows' })).not.toBeInTheDocument();
-  for (const name of ['Phase', 'Settlement', 'Deposit']) expect(screen.queryByRole('group', { name })).not.toBeInTheDocument();
+  for (const name of ['Phase', 'Settlement', 'Deposit'])
+    expect(screen.queryByRole('group', { name })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Trace' })).not.toBeInTheDocument();
   expect(screen.queryByRole('complementary', { name: 'Flows and details' })).not.toBeInTheDocument();
 }
@@ -80,15 +83,12 @@ describe('the developer docs', () => {
     expect(atlasEntry()).toHaveAttribute('href', ARCHITECTURE_HOME);
     // The index loads no diagram.
     expect(screen.queryByRole('navigation', { name: 'Layers' })).not.toBeInTheDocument();
-    expect(within(developerNav()).getByRole('button', { name: 'Docs' })).toHaveAttribute(
-      'aria-current',
-      'page',
-    );
+    expect(within(developerNav()).getByRole('button', { name: 'Docs' })).toHaveAttribute('aria-current', 'page');
     expect(screen.getAllByRole('main')).toHaveLength(1);
 
-    await goTo(user, 'Swap');
+    await goTo(user, 'Trade');
 
-    expect(await screen.findByRole('heading', { name: 'Swap', level: 1 })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Trade', level: 1 })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Docs', level: 1 })).not.toBeInTheDocument();
     expect(window.location.hash).toBe('');
   });
@@ -97,24 +97,29 @@ describe('the developer docs', () => {
     const { user } = renderApp();
     await screen.findByRole('navigation', { name: 'Sections' });
     await openDocsFromNavigation(user);
-    await docsIndex();
+    expect(await docsIndex()).toHaveFocus();
 
     await user.click(atlasEntry());
-    expect(await atlasHeading()).toBeInTheDocument();
+    const heading = await atlasHeading();
+    expect(heading).toHaveFocus();
+    expect(heading).toHaveAttribute('tabindex', '-1');
     expect(window.location.hash).toBe(ARCHITECTURE_HOME);
-    await user.click(within(layers()).getByRole('button', { name: 'Backend' }));
+    const backend = within(layers()).getByRole('button', { name: 'Backend' });
+    await user.click(backend);
+    await waitFor(() => expect(currentLayer()).toBe('Backend'));
+    expect(backend).toHaveFocus();
 
     const breadcrumb = screen.getByRole('navigation', { name: 'Breadcrumb' });
     await user.click(within(breadcrumb).getByRole('link', { name: 'Docs' }));
-    expect(await docsIndex()).toBeInTheDocument();
+    expect(await docsIndex()).toHaveFocus();
     expect(window.location.hash).toBe(DOCS_HOME);
 
     await act(async () => window.history.back());
-    expect(await atlasHeading()).toBeInTheDocument();
+    expect(await atlasHeading()).toHaveFocus();
     expect(currentLayer()).toBe('Backend');
 
     await openDocsFromNavigation(user);
-    expect(await docsIndex()).toBeInTheDocument();
+    expect(await docsIndex()).toHaveFocus();
     expect(window.location.hash).toBe(DOCS_HOME);
   });
 
@@ -130,7 +135,9 @@ describe('the developer docs', () => {
     await waitFor(() => expect(currentLayer()).toBe('All Layers'));
     // Routing is unavailable here, so the System layer waits, then shows its authored wires.
     expect(stage()).not.toHaveClass('is-shown');
-    await waitFor(() => expect(stage()).toHaveClass('is-shown'), { timeout: 3000 });
+    await waitFor(() => expect(stage()).toHaveClass('is-shown'), {
+      timeout: 3000,
+    });
   });
 
   it('open the Frontend layer from its container in the System diagram', async () => {
@@ -139,7 +146,9 @@ describe('the developer docs', () => {
     await screen.findByRole('navigation', { name: 'Sections' });
     await atlasHeading();
 
-    const diagram = screen.getByRole('region', { name: 'Architecture diagram' });
+    const diagram = screen.getByRole('region', {
+      name: 'Architecture diagram',
+    });
     const frontend = within(diagram).getByRole('group', { name: 'Frontend' });
     // user-event refuses a click that pointer-events: none would drop, as a real pointer does.
     await user.click(within(frontend).getByRole('button', { name: 'Frontend' }));
@@ -148,19 +157,26 @@ describe('the developer docs', () => {
   });
 
   it('offer no Canton view, and open System for an old Canton link', async () => {
-    window.history.replaceState(null, '', '/#/dev/docs/architecture/canton?flow=pool-swap&branch=normal&phase=settle&settlementTrigger=manual&depositMode=proportional');
+    window.history.replaceState(
+      null,
+      '',
+      '/#/dev/docs/architecture/canton?flow=pool-swap&branch=normal&phase=settle&settlementTrigger=manual&depositMode=proportional',
+    );
     renderApp();
     await screen.findByRole('navigation', { name: 'Sections' });
     await atlasHeading();
 
-    expect(within(layers()).getAllByRole('button').map((button) => button.textContent)).toEqual([
-      'All Layers', 'Frontend', 'Client', 'Backend', 'Contracts',
-    ]);
+    expect(
+      within(layers())
+        .getAllByRole('button')
+        .map((button) => button.textContent),
+    ).toEqual(['All Layers', 'Frontend', 'Client', 'Backend', 'Contracts']);
     expect(currentLayer()).toBe('All Layers');
     expect(window.location.hash).toBe(ARCHITECTURE_HOME);
     expectNoFlowControls();
-    const runtime = within(screen.getByRole('region', { name: 'Architecture diagram' }))
-      .getByRole('group', { name: 'Ledger runtime' });
+    const runtime = within(screen.getByRole('region', { name: 'Architecture diagram' })).getByRole('group', {
+      name: 'Ledger runtime',
+    });
     expect(within(runtime).queryByRole('button')).not.toBeInTheDocument();
   });
 
@@ -226,9 +242,7 @@ describe('the developer docs', () => {
     expect(await docsIndex()).toBeInTheDocument();
 
     await act(async () => window.history.back());
-    await waitFor(() =>
-      expect(screen.queryByRole('heading', { name: 'Docs', level: 1 })).not.toBeInTheDocument(),
-    );
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Docs', level: 1 })).not.toBeInTheDocument());
     expect(screen.getByRole('navigation', { name: 'Sections' })).toBeInTheDocument();
 
     await act(async () => window.history.forward());
@@ -269,8 +283,10 @@ describe('the developer docs', () => {
 
 describe('the Daml flows', () => {
   const flowsNav = () => screen.getByRole('navigation', { name: 'Flows' });
-  const current = () => within(flowsNav()).getAllByRole('button')
-    .find((button) => button.getAttribute('aria-current') === 'page')?.textContent;
+  const current = () =>
+    within(flowsNav())
+      .getAllByRole('button')
+      .find((button) => button.getAttribute('aria-current') === 'page')?.textContent;
   const diagram = (title: string) => screen.findByRole('region', { name: `${title} diagram` }, LOADED);
 
   afterEach(() => {
@@ -285,15 +301,26 @@ describe('the Daml flows', () => {
 
     await user.click(screen.getByRole('link', { name: /Daml flows/ }));
 
-    expect(await screen.findByRole('heading', { name: 'Daml flows' }, LOADED)).toBeInTheDocument();
+    const heading = await screen.findByRole('heading', { name: 'Daml flows' }, LOADED);
+    expect(heading).toHaveFocus();
+    expect(heading).toHaveAttribute('tabindex', '-1');
     expect(window.location.hash).toBe(FLOWS_HOME);
-    expect(within(flowsNav()).getAllByRole('button').map((button) => button.textContent)).toEqual([
-      'Onboarding', 'Pool creation', 'Pool swap', 'Provide liquidity', 'Withdraw Liquidity',
-    ]);
+    expect(
+      within(flowsNav())
+        .getAllByRole('button')
+        .map((button) => button.textContent),
+    ).toEqual(['Onboarding', 'Pool creation', 'Pool swap', 'Provide liquidity', 'Withdraw Liquidity']);
     expect(current()).toBe('Onboarding');
     expect((await diagram('Onboarding')).querySelector('.flow-step')).toBeInTheDocument();
     expect(await diagram('Onboarding')).toHaveTextContent('Submit KYC documents');
     expect(screen.getByRole('button', { name: 'Reading view' })).toBeInTheDocument();
+
+    await user.click(
+      within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getByRole('link', { name: 'Docs' }),
+    );
+    expect(await docsIndex()).toHaveFocus();
+    await act(async () => window.history.back());
+    expect(await screen.findByRole('heading', { name: 'Daml flows' }, LOADED)).toHaveFocus();
   });
 
   it('switch flows through the URL, and follow a direct link and Back', async () => {
@@ -303,15 +330,19 @@ describe('the Daml flows', () => {
     expect(await diagram('Provide liquidity')).toBeInTheDocument();
     expect(current()).toBe('Provide liquidity');
 
-    await user.click(within(flowsNav()).getByRole('button', { name: 'Pool swap' }));
+    const swapButton = within(flowsNav()).getByRole('button', { name: 'Pool swap' });
+    await user.click(swapButton);
     expect(window.location.hash).toBe(flowHash('pool-swap'));
     expect(await diagram('Pool swap')).toBeInTheDocument();
+    expect(swapButton).toHaveFocus();
 
     await act(async () => window.history.back());
     expect(await diagram('Provide liquidity')).toBeInTheDocument();
+    expect(swapButton).toHaveFocus();
 
     await act(async () => window.history.forward());
     expect(await diagram('Pool swap')).toBeInTheDocument();
+    expect(swapButton).toHaveFocus();
     const swap = await diagram('Pool swap');
     await waitFor(() => {
       expect(swap).toHaveTextContent('PoolAccess_RequestSwap');
@@ -319,11 +350,17 @@ describe('the Daml flows', () => {
       expect(swap).toHaveTextContent('VenueDelegation_Settle');
     });
     expect(screen.queryByRole('navigation', { name: 'Flow sections' })).not.toBeInTheDocument();
-    await act(async () => { window.location.hash = flowHash('pool-creation'); });
+    await act(async () => {
+      window.location.hash = flowHash('pool-creation');
+    });
     expect(await diagram('Pool creation')).toBeInTheDocument();
     expect(screen.queryByRole('navigation', { name: 'Flow sections' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Withdraw proposal/ })).not.toBeInTheDocument();
-    expect(await screen.findByRole('group', { name: /Optional withdrawal.*While pending/ })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('group', {
+        name: /Optional withdrawal.*While pending/,
+      }),
+    ).toBeInTheDocument();
   });
 
   it('keep native cards when the app theme changes', async () => {
@@ -387,7 +424,10 @@ describe('the developer docs, signed out', () => {
 
   it('open a direct link before the provider answers', async () => {
     window.history.replaceState(null, '', `/${ARCHITECTURE_HOME}`);
-    const pending: AuthAdapter = { ...anonymousAuth(), start: () => new Promise(() => {}) };
+    const pending: AuthAdapter = {
+      ...anonymousAuth(),
+      start: () => new Promise(() => {}),
+    };
     render(
       <KeycloakRuntime auth={pending} client={testClient({})} wallet={testWallet()}>
         <App />

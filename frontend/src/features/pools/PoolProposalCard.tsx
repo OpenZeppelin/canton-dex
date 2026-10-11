@@ -32,17 +32,24 @@ export function PoolPair({ terms, name }: { terms: PoolProposalTerms; name: stri
 export function poolAuthorities(terms: PoolProposalTerms) {
   return [
     { label: 'Base admin', value: <Mono>{terms.baseInstrumentId.admin}</Mono> },
-    { label: 'Quote admin', value: <Mono>{terms.quoteInstrumentId.admin}</Mono> },
+    {
+      label: 'Quote admin',
+      value: <Mono>{terms.quoteInstrumentId.admin}</Mono>,
+    },
     { label: 'DVV', value: <Mono>{terms.dvv}</Mono> },
   ];
 }
 
 export function PoolProposalCard({
   proposal,
+  authority = false,
+  summary,
   actions,
   children,
 }: {
   proposal: PoolProposalRecord;
+  authority?: boolean;
+  summary?: ReactNode;
   actions?: ReactNode;
   children?: ReactNode;
 }) {
@@ -50,6 +57,8 @@ export function PoolProposalCard({
   const pending = proposal.decisionPending || proposal.status === 'SUBMITTING' || proposal.status === 'UNRESOLVED';
   const needsAttention = proposal.error !== null && !pending && proposal.status !== 'FAILED';
   let label = poolProposalStatusLabels[proposal.status];
+  if (authority && proposal.status === 'PENDING') label = 'Awaiting your decision';
+  if (authority && proposal.status === 'REJECTED') label = 'Rejected';
   if (finishing) {
     label = 'Finishing acceptance';
   } else if (needsAttention) {
@@ -67,7 +76,10 @@ export function PoolProposalCard({
               <span>
                 <TokenPair
                   tokens={[proposal.settings.baseInstrumentId, proposal.settings.quoteInstrumentId].map(
-                    (instrument) => ({ symbol: instrument.id, seed: `${instrument.admin}:${instrument.id}` }),
+                    (instrument) => ({
+                      symbol: instrument.id,
+                      seed: `${instrument.admin}:${instrument.id}`,
+                    }),
                   )}
                 />
                 <span className="min-w-0">
@@ -87,14 +99,21 @@ export function PoolProposalCard({
           </AccordionTrigger>
           <AccordionContent>
             <div className="pool-proposal-content">
-              <DataList
-                variant="summary"
-                items={[
-                  { label: 'Proposer', value: proposal.proposedBy },
-                  { label: 'Pool type', value: 'Constant product' },
-                  { label: 'Fee', value: formatFeeBps(proposal.settings.feeBps) },
-                ]}
-              />
+              {summary === undefined ? (
+                <DataList
+                  variant="summary"
+                  items={[
+                    { label: 'Proposer', value: proposal.proposedBy },
+                    { label: 'Pool type', value: 'Constant product' },
+                    {
+                      label: 'Fee',
+                      value: formatFeeBps(proposal.settings.feeBps),
+                    },
+                  ]}
+                />
+              ) : (
+                summary
+              )}
               {proposal.error ? (
                 <Banner variant={proposal.status === 'FAILED' ? 'error' : 'warning'} size="compact" dismissible={false}>
                   {proposal.error}
@@ -105,9 +124,18 @@ export function PoolProposalCard({
               <Disclosure summary="Proposal details">
                 <DataList
                   items={[
-                    { label: 'Proposed', value: formatDateTime(proposal.createdAt) },
-                    { label: 'Updated', value: formatDateTime(proposal.updatedAt) },
-                    { label: 'Factory', value: <Mono>{proposal.factoryId}</Mono> },
+                    {
+                      label: 'Proposed',
+                      value: formatDateTime(proposal.createdAt),
+                    },
+                    {
+                      label: 'Updated',
+                      value: formatDateTime(proposal.updatedAt),
+                    },
+                    {
+                      label: 'Factory',
+                      value: <Mono>{proposal.factoryId}</Mono>,
+                    },
                     ...poolAuthorities(proposal.settings),
                   ]}
                 />

@@ -62,19 +62,38 @@ export function base64ToHex(value: string): string {
  */
 export type KeyAlgorithm = 'ed25519' | 'secp256k1' | 'unknown';
 
-/** 1.3.101.112, the Ed25519 algorithm identifier. */
-const ED25519_OID = '06032b6570';
-/** 1.2.840.10045.2.1, id-ecPublicKey, which the Snap pairs with secp256k1. */
-const EC_PUBLIC_KEY_OID = '06072a8648ce3d0201';
+/** AlgorithmIdentifier contents for Ed25519 and id-ecPublicKey with secp256k1. */
+const ED25519_ALGORITHM_ID = '06032b6570';
+const SECP256K1_ALGORITHM_ID = '06072a8648ce3d020106052b8104000a';
+
+function readDerField(bytes: Uint8Array, offset: number, tag: number) {
+  const length = bytes[offset + 1];
+  // Both supported SPKI forms fit DER's short length encoding; longer values cannot be these keys.
+  if (bytes[offset] !== tag || length === undefined || length >= 0x80) return null;
+  const next = offset + 2 + length;
+  if (next > bytes.length) return null;
+  return { value: bytes.subarray(offset + 2, next), next };
+}
 
 export function keyAlgorithm(publicKeyBase64: string): KeyAlgorithm {
-  let hex: string;
+  let bytes: Uint8Array;
   try {
-    hex = bytesToHex(base64ToBytes(publicKeyBase64));
+    bytes = base64ToBytes(publicKeyBase64);
   } catch {
     return 'unknown';
   }
-  if (hex.includes(ED25519_OID)) return 'ed25519';
-  if (hex.includes(EC_PUBLIC_KEY_OID)) return 'secp256k1';
+  const spki = readDerField(bytes, 0, 0x30);
+  if (!spki || spki.next !== bytes.length) return 'unknown';
+  const algorithm = readDerField(spki.value, 0, 0x30);
+  if (!algorithm) return 'unknown';
+  const key = readDerField(spki.value, algorithm.next, 0x03);
+  if (!key || key.next !== spki.value.length || key.value[0] !== 0) return 'unknown';
+  const identifier = bytesToHex(algorithm.value);
+  if (identifier === ED25519_ALGORITHM_ID && key.value.length === 33) return 'ed25519';
+  if (identifier === SECP256K1_ALGORITHM_ID) {
+    const compressed = key.value.length === 34 && (key.value[1] === 0x02 || key.value[1] === 0x03);
+    const uncompressed = key.value.length === 66 && key.value[1] === 0x04;
+    if (compressed || uncompressed) return 'secp256k1';
+  }
   return 'unknown';
 }

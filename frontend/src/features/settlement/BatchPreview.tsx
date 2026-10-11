@@ -140,7 +140,13 @@ export function BatchPreview({
   const pin = (id: string) => setPinned((current) => (current === id ? null : id));
 
   return (
-    <Card id={regionId} tabIndex={-1} role="region" aria-labelledby={headingId} className="settlement-preview outline-none">
+    <Card
+      id={regionId}
+      tabIndex={-1}
+      role="region"
+      aria-labelledby={headingId}
+      className="settlement-preview outline-none"
+    >
       <CardHeader
         titleId={headingId}
         title={`${family.noun} · next batch`}
@@ -155,24 +161,13 @@ export function BatchPreview({
           />
         }
         actions={
-          <Button
-            variant="ghost"
-            size="sm"
-            loading={preview.loading && data !== undefined}
-            onClick={preview.reload}
-          >
+          <Button variant="ghost" size="sm" loading={preview.loading && data !== undefined} onClick={preview.reload}>
             Refresh
           </Button>
         }
       />
 
-      <Notices
-        run={run}
-        inFlight={inFlight}
-        holdError={holdError}
-        preview={preview}
-        now={now}
-      />
+      <Notices run={run} inFlight={inFlight} holdError={holdError} preview={preview} now={now} />
 
       <CardContent className="p-5">
         {!data ? (
@@ -186,7 +181,10 @@ export function BatchPreview({
             {joined.length === 0 ? (
               <EmptyState title={NOTHING_TO_SETTLE} />
             ) : (
-              <ol aria-label={`${family.noun}: requests in the next batch`} className="settlement-step-list flex min-w-0 flex-col gap-2">
+              <ol
+                aria-label={`${family.noun}: requests in the next batch`}
+                className="settlement-step-list flex min-w-0 flex-col gap-2"
+              >
                 {joined.map((item) => (
                   <StepRow
                     key={item.step.request.requestId}
@@ -308,20 +306,22 @@ function Notices({
  * What the pool's manual runs report, whichever panel started one: a run with
  * no answer yet and its retry, a refused run, and the batch in flight.
  */
-export function RunNotices({
-  run,
-  inFlight,
-  now,
-}: {
-  run: RunIntentState;
-  inFlight: Settlement | null;
-  now: number;
-}) {
+export function RunNotices({ run, inFlight, now }: { run: RunIntentState; inFlight: Settlement | null; now: number }) {
   const unanswered = run.intent !== undefined && !run.pending ? run.intent : undefined;
-  const refusal = run.intent === undefined ? run.error : undefined;
+  const refusal = run.intent === undefined && !run.storageError ? run.error : undefined;
 
   return (
     <>
+      {run.storageError ? (
+        <Banner variant="error" title="Saved run unavailable" size="compact" dismissible={false}>
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <span>{run.storageError.message}</span>
+            <Button size="sm" variant="secondary" onClick={run.reread}>
+              Retry saved run
+            </Button>
+          </span>
+        </Banner>
+      ) : null}
       {unanswered ? (
         <Banner variant="warning" title="Batch status unknown" size="compact" dismissible={false}>
           <span className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -350,8 +350,8 @@ export function RunNotices({
             label={settlementStatusLabels[inFlight.status]}
           />
           <span>
-            Batch in flight <Mono>{shortContract(inFlight.settlementId)}</Mono> · {batchSizeLabel(inFlight)} ·
-            started {formatAge(inFlight.createdAt, now)} ago
+            Batch in flight <Mono>{shortContract(inFlight.settlementId)}</Mono> · {batchSizeLabel(inFlight)} · started{' '}
+            {formatAge(inFlight.createdAt, now)} ago
           </span>
         </p>
       ) : null}
@@ -413,7 +413,9 @@ function StepRow({
         className="h-auto min-w-0 flex-col items-stretch justify-start gap-1 rounded-md px-3 py-2 text-left font-normal whitespace-normal hover:bg-transparent"
       >
         <span className="flex flex-wrap items-center gap-2">
-          <span className="settlement-step-number text-muted-foreground w-5 text-xs font-semibold tabular-nums">{number}</span>
+          <span className="settlement-step-number text-muted-foreground w-5 text-xs font-semibold tabular-nums">
+            {number}
+          </span>
           <span className="font-mono text-xs">{short}</span>
           <StatusBadge tone={stepStateTones[state]} label={stepStateLabels[state]} />
         </span>
@@ -423,7 +425,12 @@ function StepRow({
               {row ? <span className="text-muted-foreground">{row.offered} →</span> : null}
               <span className="flex flex-col">
                 {step.outputs.map((check) => (
-                  <ProjectedOutput key={`${check.instrument.admin}:${check.instrument.id}`} check={check} state={state} lp={lp} />
+                  <ProjectedOutput
+                    key={`${check.instrument.admin}:${check.instrument.id}`}
+                    check={check}
+                    state={state}
+                    lp={lp}
+                  />
                 ))}
               </span>
             </span>
@@ -448,7 +455,15 @@ function StepRow({
 }
 
 /** One projected output: what it would pay, the minimum it was signed for, and the room between. */
-export function ProjectedOutput({ check, state, lp }: { check: SettlementOutputCheck; state: StepState; lp: InstrumentId }) {
+export function ProjectedOutput({
+  check,
+  state,
+  lp,
+}: {
+  check: SettlementOutputCheck;
+  state: StepState;
+  lp: InstrumentId;
+}) {
   const unit = sameInstrument(check.instrument, lp) ? 'LP' : check.instrument;
   return (
     <span className="flex flex-wrap gap-x-2">
@@ -484,8 +499,7 @@ function StepKey({
   active: Joined | undefined;
   labels: Labels;
 }) {
-  const reserves = (pair: Parameters<typeof reserveText>[0]) =>
-    reserveText(pair, labels.baseLabel, labels.quoteLabel);
+  const reserves = (pair: Parameters<typeof reserveText>[0]) => reserveText(pair, labels.baseLabel, labels.quoteLabel);
 
   if (!active) {
     const end = preview.steps.filter((step) => step.status === 'VALID' && step.after).at(-1)?.after;
@@ -493,9 +507,7 @@ function StepKey({
     const title = halted ? 'Projected prefix' : 'Whole batch';
     return (
       <section aria-label={title} className="flex flex-col gap-2">
-        <h3 className="text-muted-foreground text-[0.6875rem] font-semibold tracking-[0.05em] uppercase">
-          {title}
-        </h3>
+        <h3 className="text-muted-foreground text-[0.6875rem] font-semibold tracking-[0.05em] uppercase">{title}</h3>
         <DataList
           items={[
             { label: OBSERVED, value: <span className="tabular-nums">{reserves(preview.pool.reserves)}</span> },
@@ -528,9 +540,7 @@ function StepKey({
               ? [
                   {
                     label: 'Projected fill',
-                    value: (
-                      <FillAmounts fill={step.fill} baseLabel={labels.baseLabel} quoteLabel={labels.quoteLabel} />
-                    ),
+                    value: <FillAmounts fill={step.fill} baseLabel={labels.baseLabel} quoteLabel={labels.quoteLabel} />,
                   },
                 ]
               : []),

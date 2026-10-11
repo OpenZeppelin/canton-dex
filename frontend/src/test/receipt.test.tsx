@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
@@ -79,21 +79,30 @@ const CONFIRMED_ATTESTATION = step({
   issuer: 'venue-operator::1220beef',
 });
 
-const USDC_EURC: PoolSummary = { poolId: 'pool-usdc-eurc', name: 'USDC / EURC', paused: false, pausedAt: null };
+const USDC_EURC: PoolSummary = {
+  poolId: 'pool-usdc-eurc',
+  name: 'USDC / EURC',
+  paused: false,
+  pausedAt: null,
+};
 
 function renderDashboard(
   mine: () => Promise<Onboarding | null>,
   list: () => Promise<PoolSummary[]> = () => Promise.resolve([USDC_EURC]),
   access = false,
+  wallet: CantonWallet | null = null,
 ) {
   const client = testClient({
     me: () => Promise.resolve(DAVID),
     onboarding: { mine },
-    pools: { list, access: () => Promise.resolve([{poolId: USDC_EURC.poolId, hasAccess: access, request: null}]) },
+    pools: {
+      list,
+      access: () => Promise.resolve([{ poolId: USDC_EURC.poolId, hasAccess: access, request: null }]),
+    },
   });
   const session = keycloakSession(DAVID);
   render(
-    <DexProvider client={client} session={session}>
+    <DexProvider client={client} session={session} wallet={wallet}>
       <App />
     </DexProvider>,
   );
@@ -153,9 +162,7 @@ describe('the attestation receipt', () => {
   });
 
   it('never labels a real ledger identifier simulated', async () => {
-    const user = renderDashboard(() =>
-      Promise.resolve(onboardingWith([CONFIRMED_ATTESTATION], 'LEDGER_PENDING')),
-    );
+    const user = renderDashboard(() => Promise.resolve(onboardingWith([CONFIRMED_ATTESTATION], 'LEDGER_PENDING')));
 
     await goTo(user, 'Onboarding');
     const proof = await openProof(user);
@@ -185,7 +192,9 @@ describe('the attestation receipt', () => {
     // The page and the global feed read independently. Both see the same
     // baseline before the venue confirms, and each refreshes on its interval.
     answer = onboardingWith([CONFIRMED_ATTESTATION], 'COMPLETED');
-    await waitFor(() => expect(screen.queryByText('Finishing on the ledger')).not.toBeInTheDocument(), { timeout: 15_000 });
+    await waitFor(() => expect(screen.queryByText('Finishing on the ledger')).not.toBeInTheDocument(), {
+      timeout: 15_000,
+    });
     await user.click(await screen.findByRole('button', { name: 'Notifications, 2 unread' }, { timeout: 15_000 }));
     const center = screen.getByRole('dialog', { name: 'Notifications' });
     expect(within(center).getAllByText('KYC attestation confirmed')).toHaveLength(1);
@@ -212,7 +221,9 @@ describe('what the dashboard treats as tradable', () => {
       ),
     );
 
-    const pools = (await screen.findByRole('heading', { name: 'Pool access' })).closest<HTMLElement>('[data-slot="card"]')!;
+    const pools = (await screen.findByRole('heading', { name: 'Pool access' })).closest<HTMLElement>(
+      '[data-slot="card"]',
+    )!;
     expect(await within(pools).findByText('No pool access yet')).toBeInTheDocument();
     expect(within(pools).queryByRole('button', { name: 'Trade USDC / EURC' })).not.toBeInTheDocument();
   });
@@ -226,18 +237,27 @@ describe('what the dashboard treats as tradable', () => {
           onboardingWith(
             [
               CONFIRMED_ATTESTATION,
-              step({ key: 'access:pool-usdc-eurc', status: 'CONFIRMED', contractId: '00access' }),
+              step({
+                key: 'access:pool-usdc-eurc',
+                status: 'CONFIRMED',
+                contractId: '00access',
+              }),
             ],
             'COMPLETED',
           ),
         ),
       () => Promise.resolve(catalogue),
       true,
+      testWallet(),
     );
 
-    const pools = (await screen.findByRole('heading', { name: 'Pool access' })).closest<HTMLElement>('[data-slot="card"]')!;
+    const pools = (await screen.findByRole('heading', { name: 'Pool access' })).closest<HTMLElement>(
+      '[data-slot="card"]',
+    )!;
     expect(within(pools).getByText('USDC / EURC')).toBeInTheDocument();
-    const trade = within(pools).getByRole('button', { name: 'Trade USDC / EURC' });
+    const trade = within(pools).getByRole('button', {
+      name: 'Trade USDC / EURC',
+    });
     expect(trade).toHaveAccessibleDescription('Active');
 
     // The catalogue is read again while the dashboard is on screen.
@@ -300,9 +320,23 @@ describe('the onboarding screen a trader waits on', () => {
     const client = testClient({
       me: () => Promise.resolve(DAVID),
       onboarding: { mine: () => Promise.resolve(current()), ...overrides },
-      pools: { list: () => Promise.resolve([{ poolId: 'pool-usdc-eurc', name: 'USDC / EURC', paused: false, pausedAt: null }]) },
+      pools: {
+        list: () =>
+          Promise.resolve([
+            {
+              poolId: 'pool-usdc-eurc',
+              name: 'USDC / EURC',
+              paused: false,
+              pausedAt: null,
+            },
+          ]),
+      },
     });
-    const session: Session = { mode: 'keycloak', current: DAVID, loading: false };
+    const session: Session = {
+      mode: 'keycloak',
+      current: DAVID,
+      loading: false,
+    };
     render(
       <DexProvider client={client} session={session} demo={demo} wallet={wallet}>
         <TraderOnboarding />
@@ -337,12 +371,24 @@ describe('the onboarding screen a trader waits on', () => {
 
   it('keeps pool access current with grants and requests made after onboarding', () => {
     const onboarding = onboardingWith(
-      [CONFIRMED_ATTESTATION, step({ key: 'access:pool-usdc-eurc', status: 'CONFIRMED', contractId: '00access' })],
+      [
+        CONFIRMED_ATTESTATION,
+        step({
+          key: 'access:pool-usdc-eurc',
+          status: 'CONFIRMED',
+          contractId: '00access',
+        }),
+      ],
       'COMPLETED',
     );
     const pending = {
-      id: 'access-1', poolId: 'pool-btc-usdc', trader: 'whitfield::1220aa', displayName: 'Whitfield',
-      status: 'PENDING' as const, createdAt: '2026-10-07T12:00:00Z', updatedAt: '2026-10-07T12:00:00Z',
+      id: 'access-1',
+      poolId: 'pool-btc-usdc',
+      trader: 'whitfield::1220aa',
+      displayName: 'Whitfield',
+      status: 'PENDING' as const,
+      createdAt: '2026-10-07T12:00:00Z',
+      updatedAt: '2026-10-07T12:00:00Z',
     };
     const rows = poolAccessRows(onboarding, [
       { poolId: 'pool-usdc-eurc', hasAccess: true, request: null },
@@ -355,23 +401,109 @@ describe('the onboarding screen a trader waits on', () => {
       ['pool-cc-usdc', 'Confirmed'],
       ['pool-btc-usdc', 'Requested'],
     ]);
+    for (const status of ['REJECTED', 'FAILED'] as const) {
+      expect(
+        poolAccessRows(onboarding, [
+          {
+            poolId: pending.poolId,
+            hasAccess: false,
+            request: { ...pending, status },
+          },
+        ]),
+      ).toContainEqual({
+        poolId: pending.poolId,
+        label: status === 'REJECTED' ? 'Rejected' : 'Failed',
+        tone: 'danger',
+        working: false,
+      });
+    }
+  });
+
+  it('shows current access loss instead of the earlier onboarding confirmation', () => {
+    const onboarding = onboardingWith(
+      [
+        step({
+          key: 'access:pool-usdc-eurc',
+          status: 'CONFIRMED',
+          contractId: '00access',
+        }),
+      ],
+      'COMPLETED',
+    );
+    expect(poolAccessRows(onboarding, [{ poolId: 'pool-usdc-eurc', hasAccess: false, request: null }])).toEqual([
+      {
+        poolId: 'pool-usdc-eurc',
+        label: 'Access required',
+        tone: 'warning',
+        working: false,
+      },
+    ]);
+    expect(poolAccessRows(onboarding, undefined)).toEqual([
+      {
+        poolId: 'pool-usdc-eurc',
+        label: 'Confirmed',
+        tone: 'success',
+        working: false,
+      },
+    ]);
+  });
+
+  it.each([
+    ['PENDING', 'Requested', false],
+    ['APPROVING', 'Confirming', true],
+  ] as const)(
+    'shows a later %s request for a pool originally confirmed during onboarding',
+    (status, label, working) => {
+      const onboarding = onboardingWith(
+        [
+          step({
+            key: 'access:pool-usdc-eurc',
+            status: 'CONFIRMED',
+            contractId: '00access',
+          }),
+        ],
+        'COMPLETED',
+      );
+      const request = {
+        id: 'new-access-request',
+        poolId: 'pool-usdc-eurc',
+        trader: DAVID.partyId!,
+        displayName: DAVID.displayName,
+        status,
+        createdAt: '2026-10-10T12:00:00Z',
+        updatedAt: '2026-10-10T12:00:00Z',
+      };
+      expect(poolAccessRows(onboarding, [{ poolId: request.poolId, hasAccess: false, request }])).toEqual([
+        { poolId: request.poolId, label, tone: 'progress', working },
+      ]);
+    },
+  );
+
+  it('keeps an unfinished onboarding step when the access read has no newer request', () => {
+    const onboarding = onboardingWith(
+      [step({ key: 'access:pool-usdc-eurc', status: 'SUBMITTING' })],
+      'LEDGER_SUBMITTING',
+    );
+    expect(poolAccessRows(onboarding, [{ poolId: 'pool-usdc-eurc', hasAccess: false, request: null }])).toEqual([
+      {
+        poolId: 'pool-usdc-eurc',
+        label: 'Submitting',
+        tone: 'progress',
+        working: true,
+      },
+    ]);
   });
 
   it('runs the steps in the order the venue enforces', async () => {
     renderOnboarding(onboardingWith([CONFIRMED_ATTESTATION], 'COMPLETED'));
 
     await screen.findByText('Completed');
-    const titles = Array.from(document.querySelectorAll('[data-slot="step-title"]')).map((node) => {
-      const title = node.firstChild;
-      if (!title) throw new Error('A step has no title node; the step markup changed.');
-      return title.textContent;
-    });
-    expect(titles).toEqual([
-      'Application submitted',
-      'Compliance review',
-      'Party registration',
-      'Ledger confirmations',
-    ]);
+    const details = screen.getByRole('list', { name: 'Onboarding details' });
+    const titles = within(details)
+      .getAllByRole('listitem')
+      .filter((item) => item.parentElement === details)
+      .map((item) => within(item).getAllByRole('heading', { level: 3 })[0]?.textContent);
+    expect(titles).toEqual(['Your details', 'Venue review', 'Party registration', 'Pool access']);
   });
 
   it('offers a way back when a refresh fails, without losing what is on screen', async () => {
@@ -380,16 +512,49 @@ describe('the onboarding screen a trader waits on', () => {
       new Error('The venue is unreachable'),
     ];
     let call = 0;
-    const mine = vi.fn(() => {
+    let submitted = false;
+    let attempts = 0;
+    let checkingDraft = false;
+    let draftReadUnavailable = false;
+    let completeDraftRead: ((value: Onboarding | null) => void) | undefined;
+    let accessUnavailable = false;
+    const mine = vi.fn<DexClient['onboarding']['mine']>(() => {
+      if (!submitted) {
+        if (draftReadUnavailable) return Promise.reject(new Error('Application refresh unavailable'));
+        if (checkingDraft)
+          return new Promise((resolve) => {
+            completeDraftRead = resolve;
+          });
+        return Promise.resolve(null);
+      }
       const answer = answers[Math.min(call++, answers.length - 1)]!;
       return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
     });
     const client = testClient({
       me: () => Promise.resolve(DAVID),
-      onboarding: { mine },
-      pools: { list: () => Promise.resolve([]) },
+      onboarding: {
+        mine,
+        submitApplication: async () => {
+          if (++attempts === 1) {
+            checkingDraft = true;
+            throw new Error('Application could not be sent');
+          }
+          submitted = true;
+          throw new Error('Application response lost');
+        },
+      },
+      pools: {
+        list: () =>
+          accessUnavailable ? Promise.reject(new Error('Catalogue refresh unavailable')) : Promise.resolve([]),
+        access: () =>
+          accessUnavailable ? Promise.reject(new Error('Access refresh unavailable')) : Promise.resolve([]),
+      },
     });
-    const session: Session = { mode: 'keycloak', current: DAVID, loading: false };
+    const session: Session = {
+      mode: 'keycloak',
+      current: DAVID,
+      loading: false,
+    };
     render(
       <DexProvider client={client} session={session}>
         <TraderOnboarding />
@@ -397,14 +562,52 @@ describe('the onboarding screen a trader waits on', () => {
     );
     const user = userEvent.setup();
 
+    const legalName = await screen.findByLabelText('Legal name');
+    await user.type(legalName, 'Whitfield Capital LLC');
+    await user.type(screen.getByLabelText('Country of incorporation'), 'US');
+    await user.click(screen.getByRole('checkbox', { name: /passport\.pdf/ }));
+    await user.click(screen.getByRole('button', { name: 'Submit application' }));
+    await waitFor(() => expect(completeDraftRead).toBeDefined());
+    expect(screen.getByLabelText('Legal name')).toBe(legalName);
+    expect(legalName).toHaveValue('Whitfield Capital LLC');
+    expect(screen.getByText('Application could not be sent')).toBeInTheDocument();
+    checkingDraft = false;
+    await act(async () => completeDraftRead!(null));
+    expect(screen.getByLabelText('Country of incorporation')).toHaveValue('US');
+    expect(screen.getByRole('checkbox', { name: /passport\.pdf/ })).toBeChecked();
+
+    draftReadUnavailable = true;
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    expect(await screen.findByText('Application refresh unavailable')).toBeInTheDocument();
+    expect(screen.getByLabelText('Legal name')).toBe(legalName);
+    expect(screen.getByText('Application could not be sent')).toBeInTheDocument();
+    draftReadUnavailable = false;
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByText('Application refresh unavailable')).not.toBeInTheDocument());
+    expect(screen.getByLabelText('Legal name')).toBe(legalName);
+    expect(legalName).toHaveValue('Whitfield Capital LLC');
+
+    await user.click(screen.getByRole('button', { name: 'Submit application' }));
     expect(await screen.findByRole('heading', { name: 'Whitfield Capital LLC' })).toBeInTheDocument();
+    expect(screen.queryByText('Application response lost')).not.toBeInTheDocument();
+    const accessHeading = screen.getByRole('heading', { name: 'Pool access' });
     expect(await screen.findByText('Could not refresh', {}, { timeout: 8_000 })).toBeInTheDocument();
     // The progress the reader was watching is still there.
-    expect(screen.getByText('Ledger confirmations')).toBeInTheDocument();
+    expect(accessHeading).toBeInTheDocument();
+    expect(screen.getByText('KYC attestation')).toBeInTheDocument();
 
     const before = mine.mock.calls.length;
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     expect(mine.mock.calls.length).toBeGreaterThan(before);
+    accessUnavailable = true;
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    expect(await screen.findByText('Catalogue refresh unavailable')).toBeInTheDocument();
+    expect(await screen.findByText('Access refresh unavailable')).toBeInTheDocument();
+    expect(accessHeading).toBeInTheDocument();
+    accessUnavailable = false;
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    await waitFor(() => expect(screen.queryByText('Access refresh unavailable')).not.toBeInTheDocument());
+    expect(screen.queryByText('Catalogue refresh unavailable')).not.toBeInTheDocument();
   });
 
   const PREPARED_PARTY = {
@@ -429,12 +632,7 @@ describe('the onboarding screen a trader waits on', () => {
   });
 
   it('says an Ed25519 preparation cannot be signed here, and changes nothing', async () => {
-    renderOnboarding(
-      { ...onboardingWith([], 'AWAITING_PARTY'), party: PREPARED_PARTY },
-      null,
-      {},
-      testWallet(),
-    );
+    renderOnboarding({ ...onboardingWith([], 'AWAITING_PARTY'), party: PREPARED_PARTY }, null, {}, testWallet());
 
     expect(await screen.findByText('Prepared with a key MetaMask cannot sign')).toBeInTheDocument();
     expect(screen.getByText(/start a new request/)).toBeInTheDocument();

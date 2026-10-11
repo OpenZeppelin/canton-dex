@@ -4,16 +4,7 @@ import { compareDecimals, formatExact, formatUnrounded, parseDecimal } from '../
 import { formatAge, formatDateTime, shortContract } from '../../lib/labels';
 import { Mono } from '../../ui/Mono';
 import { StatusBadge } from '../../ui/Badge';
-import {
-  curveInWindow,
-  place,
-  plotWindow,
-  polyline,
-  realSpan,
-  tick,
-  type Frame,
-  type PlotWindow,
-} from './curvePlot';
+import { curveInWindow, place, plotWindow, polyline, realSpan, tick, type Frame, type PlotWindow } from './curvePlot';
 import { reserveText } from './preview';
 import { reserveDelta, reserveGeometry, type CurvePoint } from './reserves';
 
@@ -41,10 +32,7 @@ function area(points: CurvePoint[], window: PlotWindow): string {
 }
 
 /** The connector between the two markers, trimmed clear of both. Null when they touch. */
-function connector(
-  from: CurvePoint,
-  to: CurvePoint,
-): { x1: number; y1: number; x2: number; y2: number } | null {
+function connector(from: CurvePoint, to: CurvePoint): { x1: number; y1: number; x2: number; y2: number } | null {
   const dx = to.x - from.x;
   const dy = to.y - from.y;
   const length = Math.hypot(dx, dy);
@@ -146,12 +134,16 @@ export function ReserveChart({
         <div>
           <span className="text-sm font-semibold">Reserves across this batch</span>
           <p className="text-muted-foreground text-xs">
-            <Mono>{shortContract(settlement.settlementId)}</Mono> ·{' '}
-            {settlement.requests.length} request{settlement.requests.length === 1 ? '' : 's'} ·
-            confirmed {formatAge(settlement.updatedAt, now)} ago
+            <Mono>{shortContract(settlement.settlementId)}</Mono> · {settlement.requests.length} request
+            {settlement.requests.length === 1 ? '' : 's'} · confirmed {formatAge(settlement.updatedAt, now)} ago
           </p>
         </div>
-        <StatusBadge tone={current ? 'success' : 'neutral'} label={current ? 'Still the current state' : 'Superseded'} />
+        {currentStateId !== null ? (
+          <StatusBadge
+            tone={current ? 'success' : 'neutral'}
+            label={current ? 'Still the current state' : 'Superseded'}
+          />
+        ) : null}
       </figcaption>
 
       <div className="flex flex-wrap items-center gap-5">
@@ -267,7 +259,10 @@ export function ReserveChart({
           </div>
           <div className="flex min-w-0 flex-col gap-0.5">
             <dt>
-              <span className="size-2.5 flex-none rounded-full shadow-[inset_0_0_0_1.5px_var(--muted-foreground)]" aria-hidden="true" />
+              <span
+                className="size-2.5 flex-none rounded-full shadow-[inset_0_0_0_1.5px_var(--muted-foreground)]"
+                aria-hidden="true"
+              />
               Before · <Mono>{shortContract(before.stateId)}</Mono>
             </dt>
             <dd className="tabular-nums">{beforeText}</dd>

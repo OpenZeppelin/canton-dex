@@ -1,0 +1,141 @@
+.market-panel {
+  min-width: 0;
+}
+.market-status {
+  padding: 1.25rem 1.5rem 0;
+}
+.market-body {
+  display: grid;
+  gap: 1.25rem;
+  padding: 1.5rem;
+}
+.market-pair {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.market-pair > div {
+  display: grid;
+  gap: 0.25rem;
+}
+.market-pair strong {
+  font-size: 1.1rem;
+}
+.market-pair > div > span,
+.market-price > span,
+.market-metrics dt,
+.market-reserves dt,
+.market-chart-heading > span {
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+}
+.market-price {
+  display: grid;
+  gap: 0.35rem;
+}
+.market-price strong {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  font-size: 1.5rem;
+  font-variant-numeric: tabular-nums;
+}
+.market-price small,
+.market-reserves small {
+  font-size: 0.75rem;
+  font-weight: 400;
+  color: var(--muted-foreground);
+}
+.market-metrics,
+.market-reserves {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin: 0;
+  padding-block: 1.25rem;
+  border-block: 1px solid var(--border);
+}
+.market-metrics dd,
+.market-reserves dd {
+  margin: 0.35rem 0 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.market-reserves {
+  grid-template-columns: repeat(3, minmax(max-content, 1fr));
+  padding-block: 1rem 0;
+  border-bottom: 0;
+  overflow-x: auto;
+}
+.market-reserves dd {
+  font-size: 0.875rem;
+}
+.market-chart {
+  min-width: 0;
+}
+.market-chart-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+.market-chart h3 {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.market-chart-plot {
+  display: grid;
+  grid-template-columns: max-content minmax(160px, 1fr);
+  gap: 1rem;
+  overflow-x: auto;
+}
+.market-chart-scale {
+  display: grid;
+  position: relative;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+.market-chart-scale > span {
+  grid-area: 1 / 1;
+  align-self: start;
+  position: relative;
+  white-space: nowrap;
+  transform: translateY(-50%);
+}
+/* priceChart reserves 12 of its 200 vertical units at each end. */
+.market-chart-scale > span:first-child {
+  top: 6%;
+}
+.market-chart-scale > span:last-child {
+  top: 94%;
+}
+.market-chart-scale[data-flat='true'] > span {
+  top: 50%;
+}
+.market-chart-plot > svg {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: 180px;
+}
+.market-chart-dates {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 0.5rem;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+.market-chart p {
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  margin: 0;
+}

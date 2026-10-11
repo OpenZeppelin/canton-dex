@@ -1,16 +1,19 @@
 import { Banner, Button, LoadingButton, TextField } from '@openzeppelin/ui-components';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { useDexClient } from '../../app/runtime';
-import { useAction, useAsync } from '../../app/useAsync';
+import { useAction, useAsync, useLive } from '../../app/useAsync';
 import type { PoolProposalRecord, RegisteredInstrument } from '../../lib/api/types';
 import { errorCode } from '../../lib/api/types';
+import { formatFeeBps } from '../../lib/labels';
 import { Mono } from '../../ui/Mono';
 import { TextLink } from '../../ui/Link';
 import { Card, CardHeader, DataList } from '../../ui/Card';
 import { Disclosure } from '../../ui/Disclosure';
 import { SelectControl } from '../../ui/Field';
+import { FlowSteps } from '../../ui/FlowSteps';
 import { SkeletonRows } from '../../ui/States';
+import { PoolSetupSummary } from './PoolSetupSummary';
 import './pools.css';
 import {
   emptyDraft,
@@ -37,6 +40,7 @@ export function PoolProposalForm({
   onProposed: (proposal: PoolProposalRecord) => void;
 }) {
   const client = useDexClient();
+  const live = useLive();
   const options = useAsync((signal) => client.admin.poolCreationOptions({ signal }), [client]);
   /**
    * The pair the operator last put through the venue's rules, with the draft it
@@ -57,10 +61,20 @@ export function PoolProposalForm({
     resolver,
     mode: 'onTouched',
   });
-  const { control, getValues, setValue, handleSubmit } = form;
+  const { control, getValues, setValue, handleSubmit, watch } = form;
+  const draft = watch();
+  const previewBase = reviewed?.base ?? registeredInstrument(instruments, draft.base);
+  const previewQuote = reviewed?.quote ?? registeredInstrument(instruments, draft.quote);
 
   const submit = useAction((proposed: ProposedPool) => client.admin.createPoolProposal(toProposal(proposed)));
   const reviewing = reviewed !== null;
+  const heading = useRef<HTMLHeadingElement>(null);
+  const previousReviewing = useRef(reviewing);
+  useEffect(() => {
+    if (previousReviewing.current === reviewing) return;
+    previousReviewing.current = reviewing;
+    heading.current?.focus();
+  }, [reviewing]);
   const nothingToChoose = instruments.length === 0;
   const empty = options.data !== undefined && nothingToChoose;
 
@@ -145,24 +159,19 @@ export function PoolProposalForm({
 
   const conflict = errorCode(submit.error) === 'CONFLICT';
 
-  /**
-   * Sends the proposal.
-   *
-   * Both steps run behind `handleSubmit`, so the rules decide again on the
-   * values as they stand, against the catalogue the venue last answered with. A
-   * draft that no longer passes them never reaches the venue, and the operator
-   * is put back in the form with the errors on the fields.
-   */
+  // Store validated values so the review matches the proposed instrument pair.
   const startReview = handleSubmit((draft) => setReviewed(proposedPool(draft, instruments)));
 
   /** The pair as the operator picked it, named the way the rows named it. */
-  function summary({ draft, base, quote }: ProposedPool) {
+  function summary({ base, quote, draft }: ProposedPool) {
     return [
-      { label: 'Pair', value: `${instrumentReading(base)} / ${instrumentReading(quote)}` },
+      { label: 'Pool name', value: draft.name },
+      { label: 'Fee', value: formatFeeBps(draft.feeBps) },
+      { label: 'DVV', value: options.data ? <Mono>{options.data.dvv}</Mono> : 'Unavailable' },
+      { label: 'Base instrument', value: instrumentReading(base) },
       { label: 'Base admin', value: <Mono>{base.admin}</Mono> },
+      { label: 'Quote instrument', value: instrumentReading(quote) },
       { label: 'Quote admin', value: <Mono>{quote.admin}</Mono> },
-      { label: 'Name', value: draft.name },
-      { label: 'Fee', value: `${draft.feeBps} bps` },
     ];
   }
 
@@ -175,112 +184,126 @@ export function PoolProposalForm({
       setReviewed(proposed);
       if (!proposed) return;
       const created = await submit.perform(proposed);
-      if (created) onProposed(created);
+      if (created && live()) onProposed(created);
     },
     () => setReviewed(null),
   );
 
   return (
-    <Card className="pool-proposal-form">
-      <CardHeader
-        title="New proposal"
-        actions={
-          <Button type="button" size="sm" variant="ghost" onClick={onClose} disabled={submit.pending}>
-            Cancel
-          </Button>
-        }
-      />
-      <form className="flex flex-col" onSubmit={startReview}>
-        <div className="pool-proposal-steps" aria-label="Proposal progress">
-          <span aria-current={reviewing ? undefined : 'step'}>1. Pool settings</span>
-          <span aria-hidden="true">→</span>
-          <span aria-current={reviewing ? 'step' : undefined}>2. Review</span>
-        </div>
-        {options.error ? (
-          <Banner
-            variant="warning"
-            title="Could not load the registered instruments"
-            size="compact"
-            dismissible={false}
-          >
-            {options.error.message} <TextLink onClick={options.reload}>Try again</TextLink>
-          </Banner>
-        ) : options.loading && !options.data ? (
-          <SkeletonRows rows={2} label="Loading pool settings" />
-        ) : empty ? (
-          <Banner variant="warning" title="No registered instruments" size="compact" dismissible={false}>
-            The venue registers no instrument yet, so a pool has nothing to hold. Register a token first.
-          </Banner>
-        ) : null}
+    <div className="pool-flow-layout">
+      <PoolSetupSummary
+        name={reviewed?.draft.name ?? draft.name}
+        base={previewBase}
+        quote={previewQuote}
+        feeBps={reviewed?.draft.feeBps ?? draft.feeBps}
+      >
+        <p>The DVV sets the initial price and creates the pool after reviewing your proposal.</p>
+      </PoolSetupSummary>
+      <Card className="pool-proposal-form">
+        <CardHeader
+          title={reviewing ? 'Review pool proposal' : 'Pool settings'}
+          titleRef={heading}
+          titleTabIndex={-1}
+          actions={
+            <Button type="button" size="sm" variant="ghost" onClick={onClose} disabled={submit.pending}>
+              Cancel
+            </Button>
+          }
+        />
+        <form className="flex flex-col" onSubmit={startReview}>
+          <FlowSteps label="Proposal progress" steps={['Configure', 'Review']} stage={reviewing ? 1 : 0} />
+          {options.error ? (
+            <Banner
+              variant="warning"
+              title="Could not load the registered instruments"
+              size="compact"
+              dismissible={false}
+            >
+              {options.error.message} <TextLink onClick={options.reload}>Try again</TextLink>
+            </Banner>
+          ) : options.loading && !options.data ? (
+            <SkeletonRows rows={2} label="Loading pool settings" />
+          ) : empty ? (
+            <Banner variant="warning" title="No registered instruments" size="compact" dismissible={false}>
+              The venue registers no instrument yet, so a pool has nothing to hold. Register a token first.
+            </Banner>
+          ) : null}
 
-        {/*
+          {/*
           A reviewed draft is frozen where the browser freezes it, not through
           the form library: React Hook Form drops a disabled field from the
           values it hands `handleSubmit`, so routing the freeze through the
           kit's `readOnly` would have the submission receive an empty draft.
           `contents` keeps the grids below laying themselves out.
 
-          The dvv configures the accounts, the LP token and the initial ratio
+          The DVV configures the accounts, the LP token and the initial ratio
           when they accept, so the form asks for none of them.
         */}
-        <fieldset disabled={reviewing} className={reviewing ? 'hidden' : 'contents'}>
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            {instrumentField('base', 'Base instrument')}
-            {instrumentField('quote', 'Quote instrument')}
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            {text('name', 'Pool name')}
-            {text('feeBps', 'Fee, bps')}
-          </div>
-        </fieldset>
-
-        {options.data && !reviewing ? (
-          <Disclosure summary="dvv and factory">
-            <DataList
-              items={[
-                {
-                  label: 'dvv',
-                  value: <Mono>{options.data.dvv}</Mono>,
-                },
-                {
-                  label: 'Factory',
-                  value: <Mono>{options.data.factoryId}</Mono>,
-                },
-              ]}
-            />
-          </Disclosure>
-        ) : null}
-
-        {submit.error ? (
-          <Banner
-            variant={conflict ? 'warning' : 'error'}
-            title={conflict ? 'Already taken' : undefined}
-            size="compact"
-            dismissible={false}
-          >
-            {submit.error.message}
-          </Banner>
-        ) : null}
-
-        {reviewed ? (
-          <div className="flex flex-col gap-6">
-            <DataList items={summary(reviewed)} />
-            <div className="mt-3 flex items-center gap-3">
-              <LoadingButton type="button" loading={submit.pending} disabled={submit.pending} onClick={submitProposal}>
-                Submit proposal
-              </LoadingButton>
-              <Button type="button" variant="ghost" disabled={submit.pending} onClick={() => setReviewed(null)}>
-                Edit
-              </Button>
+          <fieldset disabled={reviewing} className={reviewing ? 'hidden' : 'contents'}>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              {instrumentField('base', 'Base instrument')}
+              {instrumentField('quote', 'Quote instrument')}
             </div>
-          </div>
-        ) : (
-          <div className="flex items-center gap-3">
-            <Button type="submit">Review</Button>
-          </div>
-        )}
-      </form>
-    </Card>
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              {text('name', 'Pool name')}
+              {text('feeBps', 'Fee, bps')}
+            </div>
+          </fieldset>
+
+          {options.data && !reviewing ? (
+            <Disclosure summary="DVV and factory">
+              <DataList
+                items={[
+                  {
+                    label: 'DVV',
+                    value: <Mono>{options.data.dvv}</Mono>,
+                  },
+                  {
+                    label: 'Factory',
+                    value: <Mono>{options.data.factoryId}</Mono>,
+                  },
+                ]}
+              />
+            </Disclosure>
+          ) : null}
+
+          {submit.error ? (
+            <Banner
+              variant={conflict ? 'warning' : 'error'}
+              title={conflict ? 'Already taken' : undefined}
+              size="compact"
+              dismissible={false}
+            >
+              {submit.error.message}
+            </Banner>
+          ) : null}
+
+          {reviewed ? (
+            <div className="flex flex-col gap-6">
+              <p className="pool-context-note">Check the pool name, token pair, fee and DVV before submitting.</p>
+              <DataList items={summary(reviewed)} />
+              <div className="mt-3 flex items-center gap-3">
+                <LoadingButton
+                  type="button"
+                  loading={submit.pending}
+                  disabled={submit.pending}
+                  onClick={submitProposal}
+                >
+                  Submit proposal
+                </LoadingButton>
+                <Button type="button" variant="ghost" disabled={submit.pending} onClick={() => setReviewed(null)}>
+                  Edit
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center gap-3">
+              <Button type="submit">Review</Button>
+            </div>
+          )}
+        </form>
+      </Card>
+    </div>
   );
 }

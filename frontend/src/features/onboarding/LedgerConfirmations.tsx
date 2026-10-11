@@ -39,9 +39,20 @@ export function poolAccessRows(
   for (const status of access ?? []) {
     const { poolId, request } = status;
     if (status.hasAccess) rows.set(poolId, { poolId, label: 'Confirmed', tone: 'success', working: false });
-    else if (rows.has(poolId)) continue;
-    else if (request?.status === 'PENDING') rows.set(poolId, { poolId, label: 'Requested', tone: 'progress', working: false });
-    else if (request?.status === 'APPROVING') rows.set(poolId, { poolId, label: 'Confirming', tone: 'progress', working: true });
+    else if (request?.status === 'PENDING')
+      rows.set(poolId, { poolId, label: 'Requested', tone: 'progress', working: false });
+    else if (request?.status === 'APPROVING')
+      rows.set(poolId, { poolId, label: 'Confirming', tone: 'progress', working: true });
+    else if (request?.status === 'REJECTED' || request?.status === 'FAILED')
+      rows.set(poolId, {
+        poolId,
+        label: request.status === 'REJECTED' ? 'Rejected' : 'Failed',
+        tone: 'danger',
+        working: false,
+      });
+    else if (rows.get(poolId)?.label === ledgerStepLabels.CONFIRMED) {
+      rows.set(poolId, { poolId, label: 'Access required', tone: 'warning', working: false });
+    }
   }
   return [...rows.values()];
 }

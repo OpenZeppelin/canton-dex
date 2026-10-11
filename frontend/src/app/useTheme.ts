@@ -3,9 +3,8 @@ import { useCallback, useEffect, useState } from 'react';
 /**
  * Where the reader's choice of theme is kept.
  *
- * A theme is a preference, not a credential: it is the one thing this webapp
- * stores, and it holds nothing about who the reader is. Sign-in and sign-out
- * reload the page, so without this their choice would be lost every time.
+ * The theme preference survives sign-in redirects and page reloads. It
+ * contains no credentials or account details.
  */
 const STORAGE_KEY = 'canton-dex.theme';
 

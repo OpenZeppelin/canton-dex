@@ -1,0 +1,189 @@
+.settlement-pool-ribbon {
+  padding: 1rem 1.5rem;
+  border-radius: 1rem;
+}
+
+.settlement-ribbon-grid {
+  display: grid;
+  grid-template-columns:
+    minmax(0, 1fr) minmax(0, 1.45fr) minmax(0, 1.2fr)
+    minmax(0, 1.6fr);
+  align-items: stretch;
+}
+
+.settlement-ribbon-column {
+  min-width: 0;
+  padding-inline: 1.5rem;
+  border-left: 1px solid var(--border);
+}
+
+.settlement-ribbon-column:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+
+.settlement-ribbon-column:last-child {
+  padding-right: 0;
+}
+
+.settlement-ribbon-column dt,
+.settlement-ribbon-unit,
+.settlement-ribbon-observed {
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
+.settlement-ribbon-number {
+  margin-top: 0.375rem;
+  font-size: clamp(1.625rem, 2.2vw, 2rem);
+  line-height: 1.25;
+  font-weight: 650;
+  letter-spacing: -0.035em;
+}
+
+.settlement-ribbon-unit {
+  margin-top: 0.25rem;
+}
+
+.settlement-ribbon-price-number {
+  margin-top: 0.375rem;
+  font-size: 1.25rem;
+  line-height: 1.35;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+
+.settlement-ribbon-facts {
+  display: flex;
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+  color: var(--muted-foreground);
+  font-size: 0.6875rem;
+}
+
+.settlement-ribbon-facts > div {
+  display: flex;
+  align-items: baseline;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.settlement-ribbon-facts > div + div {
+  flex: 1;
+}
+
+.settlement-ribbon-facts dt {
+  font-size: inherit;
+}
+
+.settlement-ribbon-facts dd {
+  min-width: 0;
+  flex: 1;
+  white-space: nowrap;
+}
+
+.settlement-ribbon-initial {
+  margin-top: 0.375rem;
+  font-size: 0.75rem;
+}
+
+.settlement-ribbon-health {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.settlement-ribbon-trading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.settlement-ribbon-trading > button {
+  min-height: 2.25rem;
+  padding-inline: 1.125rem;
+  border-radius: 0.75rem;
+  white-space: nowrap;
+}
+
+.settlement-ribbon-health-label {
+  font-size: 0.9375rem;
+  line-height: 1.4;
+  font-weight: 600;
+}
+
+.settlement-ribbon-health-success {
+  color: var(--success);
+}
+
+.settlement-ribbon-health-danger {
+  color: var(--destructive);
+}
+
+.settlement-ribbon-health-warning {
+  color: var(--settlement-warning);
+}
+
+.settlement-ribbon-health-neutral {
+  color: var(--muted-foreground);
+}
+
+.settlement-ribbon-observed {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.settlement-ribbon-stale {
+  color: var(--settlement-warning);
+  font-weight: 600;
+}
+
+.settlement-ribbon-details {
+  width: 1.25rem;
+  height: 1.25rem;
+  min-height: 0;
+  color: var(--muted-foreground);
+}
+
+.settlement-ribbon-details > svg {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+
+.settlement-ribbon-warnings {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+@media (max-width: 70rem) {
+  .settlement-ribbon-column {
+    padding-inline: 1rem;
+  }
+
+  .settlement-ribbon-grid {
+    grid-template-columns:
+      minmax(0, 1fr) minmax(0, 1.35fr) minmax(0, 1.25fr)
+      minmax(0, 1.75fr);
+  }
+}
+
+@media (max-width: 55rem) {
+  .settlement-ribbon-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.25rem 0;
+  }
+
+  .settlement-ribbon-column:nth-child(3) {
+    border-left: 0;
+    padding-left: 0;
+  }
+
+  .settlement-ribbon-column:nth-child(2) {
+    padding-right: 0;
+  }
+}

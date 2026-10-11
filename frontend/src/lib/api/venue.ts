@@ -67,8 +67,7 @@ export function venueClient(api: DexClient): DexClient {
     activity: (query, options) => translate(api.activity(query, options)),
     onboarding: {
       mine: (options) => translate(api.onboarding.mine(options)),
-      submitApplication: (input, options) =>
-        translate(api.onboarding.submitApplication(input, options)),
+      submitApplication: (input, options) => translate(api.onboarding.submitApplication(input, options)),
       get: (onboardingId, options) => translate(api.onboarding.get(onboardingId, options)),
       prepareParty: (onboardingId, input, options) =>
         translate(api.onboarding.prepareParty(onboardingId, input, options)),
@@ -80,16 +79,18 @@ export function venueClient(api: DexClient): DexClient {
       requestAccess: (poolId, options) => translate(api.pools.requestAccess(poolId, options)),
       list: (options) => translate(api.pools.list(options)),
       get: (poolId, options) => translate(api.pools.get(poolId, options)),
+      market: (poolId, options) => translate(api.pools.market(poolId, options)),
+      marketPreview: (poolId, options) => translate(api.pools.marketPreview(poolId, options)),
+      marketHistory: (poolId, query, options) => translate(api.pools.marketHistory(poolId, query, options)),
+      marketSparkline: (poolId, options) => translate(api.pools.marketSparkline(poolId, options)),
     },
     swaps: {
       quote: (input, options) => translate(api.swaps.quote(input, options)),
       prepare: (input, options) => translate(api.swaps.prepare(input, options)),
       submit: (input, options) => translate(api.swaps.submit(input, options)),
       get: (swapId, options) => translate(api.swaps.get(swapId, options)),
-      prepareCancellation: (swapId, options) =>
-        translate(api.swaps.prepareCancellation(swapId, options)),
-      submitCancellation: (swapId, input, options) =>
-        translate(api.swaps.submitCancellation(swapId, input, options)),
+      prepareCancellation: (swapId, options) => translate(api.swaps.prepareCancellation(swapId, options)),
+      submitCancellation: (swapId, input, options) => translate(api.swaps.submitCancellation(swapId, input, options)),
       activity: (query, options) => translate(api.swaps.activity(query, options)),
     },
     lp: {
@@ -100,8 +101,7 @@ export function venueClient(api: DexClient): DexClient {
       quoteWithdrawal: (input, options) => translate(api.lp.quoteWithdrawal(input, options)),
       prepareWithdrawal: (input, options) => translate(api.lp.prepareWithdrawal(input, options)),
       submitWithdrawal: (input, options) => translate(api.lp.submitWithdrawal(input, options)),
-      getWithdrawal: (withdrawalId, options) =>
-        translate(api.lp.getWithdrawal(withdrawalId, options)),
+      getWithdrawal: (withdrawalId, options) => translate(api.lp.getWithdrawal(withdrawalId, options)),
       positions: (options) => translate(api.lp.positions(options)),
       deposits: (query, options) => translate(api.lp.deposits(query, options)),
       withdrawals: (query, options) => translate(api.lp.withdrawals(query, options)),
@@ -116,10 +116,9 @@ export function venueClient(api: DexClient): DexClient {
     },
     tokens: {
       balances: (options) => translate(api.tokens.balances(options)),
-      faucetStatus: (options) => translate(api.tokens.faucetStatus(options)),
-      prepareFaucetClaim: (options) => translate(api.tokens.prepareFaucetClaim(options)),
-      submitFaucetClaim: (input, options) =>
-        translate(api.tokens.submitFaucetClaim(input, options)),
+      faucetStatus: (query, options) => translate(api.tokens.faucetStatus(query, options)),
+      prepareFaucetClaim: (input, options) => translate(api.tokens.prepareFaucetClaim(input, options)),
+      submitFaucetClaim: (input, options) => translate(api.tokens.submitFaucetClaim(input, options)),
     },
     admin: {
       listOnboardings: (options) => translate(api.admin.listOnboardings(options)),
@@ -128,16 +127,12 @@ export function venueClient(api: DexClient): DexClient {
       poolCreationOptions: (options) => translate(api.admin.poolCreationOptions(options)),
       listPoolProposals: (options) => translate(api.admin.listPoolProposals(options)),
       createPoolProposal: (input, options) => translate(api.admin.createPoolProposal(input, options)),
-      getPoolProposal: (proposalId, options) =>
-        translate(api.admin.getPoolProposal(proposalId, options)),
-      withdrawPoolProposal: (proposalId, options) =>
-        translate(api.admin.withdrawPoolProposal(proposalId, options)),
+      getPoolProposal: (proposalId, options) => translate(api.admin.getPoolProposal(proposalId, options)),
+      withdrawPoolProposal: (proposalId, options) => translate(api.admin.withdrawPoolProposal(proposalId, options)),
       listPools: (options) => translate(api.admin.listPools(options)),
-      setPoolPaused: (poolId, paused, options) =>
-        translate(api.admin.setPoolPaused(poolId, paused, options)),
+      setPoolPaused: (poolId, paused, options) => translate(api.admin.setPoolPaused(poolId, paused, options)),
       settlements: {
-        requests: (poolId, status, options) =>
-          translate(api.admin.settlements.requests(poolId, status, options)),
+        requests: (poolId, status, options) => translate(api.admin.settlements.requests(poolId, status, options)),
         setDeferred: (poolId, request, deferred, options) =>
           translate(api.admin.settlements.setDeferred(poolId, request, deferred, options)),
         preview: (poolId, type, retryOf, options) =>
@@ -145,18 +140,13 @@ export function venueClient(api: DexClient): DexClient {
         previewRequest: (poolId, request, options) =>
           translate(api.admin.settlements.previewRequest(poolId, request, options)),
         list: (poolId, options) => translate(api.admin.settlements.list(poolId, options)),
-        history: (poolId, query, options) =>
-          translate(api.admin.settlements.history(poolId, query, options)),
-        get: (settlementId, options) =>
-          translate(api.admin.settlements.get(settlementId, options)),
-        run: (poolId, input, options) =>
-          translate(api.admin.settlements.run(poolId, input, options)),
-        policy: (poolId, type, options) =>
-          translate(api.admin.settlements.policy(poolId, type, options)),
+        history: (poolId, query, options) => translate(api.admin.settlements.history(poolId, query, options)),
+        get: (settlementId, options) => translate(api.admin.settlements.get(settlementId, options)),
+        run: (poolId, input, options) => translate(api.admin.settlements.run(poolId, input, options)),
+        policy: (poolId, type, options) => translate(api.admin.settlements.policy(poolId, type, options)),
         updatePolicy: (poolId, type, input, options) =>
           translate(api.admin.settlements.updatePolicy(poolId, type, input, options)),
-        monitoring: (poolId, options) =>
-          translate(api.admin.settlements.monitoring(poolId, options)),
+        monitoring: (poolId, options) => translate(api.admin.settlements.monitoring(poolId, options)),
       },
     },
     governance: {
@@ -169,8 +159,7 @@ export function venueClient(api: DexClient): DexClient {
       status: (options) => translate(api.governance.status(options)),
       propose: (poolId, successor, options) => translate(api.governance.propose(poolId, successor, options)),
       decide: (poolId, action, options) => translate(api.governance.decide(poolId, action, options)),
-      approveAccess: (poolId, trader, options) =>
-        translate(api.governance.approveAccess(poolId, trader, options)),
+      approveAccess: (poolId, trader, options) => translate(api.governance.approveAccess(poolId, trader, options)),
     },
   };
 }

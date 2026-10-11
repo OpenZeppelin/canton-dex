@@ -10,16 +10,15 @@ import {
   Label,
   LoadingButton,
 } from '@openzeppelin/ui-components';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useDexClient } from '../../app/runtime';
 import { useAction, useAsync } from '../../app/useAsync';
 import type { PoolDetail, PoolProposalRecord } from '../../lib/api/types';
-import { pairSymbols } from '../../lib/labels';
 import { Card } from '../../ui/Card';
 import { AsyncSection, EmptyState } from '../../ui/States';
 import { PageHeader } from '../../ui/PageHeader';
 import { TokenPair } from '../../ui/TokenLogo';
-import { PoolDetails, PoolReserves } from './PoolDetails';
+import { PoolContracts, PoolDetails, PoolReserves } from './PoolDetails';
 import { PoolProposalForm } from './PoolProposalForm';
 import { PoolPauseStatus } from './PoolStatus';
 import { isOpenPoolProposal, PoolPair, PoolProposalCard, poolProposalNeedsAttention } from './PoolProposalCard';
@@ -40,7 +39,11 @@ function matchesFilter(proposal: PoolProposalRecord, filter: Filter): boolean {
   return isOpenPoolProposal(proposal);
 }
 
-export function VenuePools() {
+export function VenuePools({
+  renderPoolMarket,
+}: {
+  renderPoolMarket?: (poolId: string, initialPrice?: string) => ReactNode;
+}) {
   const client = useDexClient();
   const proposals = useAsync((signal) => client.admin.listPoolProposals({ signal }), [client], {
     pollWhile: () => true,
@@ -75,7 +78,13 @@ export function VenuePools() {
   if (creating)
     return (
       <div className="pools-page fade-in">
-        <PageHeader title="New pool" />
+        <PageHeader
+          autoFocus
+          focusKey={creating ? 'create-pool' : 'pools'}
+          title="New pool proposal"
+          back={{ label: 'Pools', onClick: () => setCreating(false) }}
+          description="Propose a token pair and fee for the DVV to review."
+        />
         <PoolProposalForm
           onClose={() => setCreating(false)}
           onProposed={() => {
@@ -89,10 +98,12 @@ export function VenuePools() {
   return (
     <div className="pools-page fade-in">
       <PageHeader
+        autoFocus
+        focusKey={creating ? 'create-pool' : 'pools'}
         title="Pools"
         actions={
           <Button onClick={() => setCreating(true)}>
-            New pool <span aria-hidden="true">+</span>
+            Create pool <span aria-hidden="true">+</span>
           </Button>
         }
       />
@@ -115,6 +126,7 @@ export function VenuePools() {
         <AsyncSection result={pools} label="Loading pools" rows={2} empty={<EmptyState title="No pools yet" />}>
           {(list) => (
             <PoolGrid
+              renderPoolMarket={renderPoolMarket}
               pools={list.filter((pool) => {
                 const needle = search.trim().toLowerCase();
                 return (
@@ -169,7 +181,13 @@ export function VenuePools() {
   );
 }
 
-function PoolGrid({ pools }: { pools: PoolDetail[] }) {
+function PoolGrid({
+  pools,
+  renderPoolMarket,
+}: {
+  pools: PoolDetail[];
+  renderPoolMarket?: (poolId: string, initialPrice?: string) => ReactNode;
+}) {
   const [selected, setSelected] = useState<string>();
   const poolTrigger = useRef<HTMLButtonElement | null>(null);
   const pool = pools.find((item) => item.poolId === selected);
@@ -180,7 +198,12 @@ function PoolGrid({ pools }: { pools: PoolDetail[] }) {
         {pools.map((item) => (
           <Card key={item.poolId} className="pool-catalogue-card">
             <div className="pool-card-heading">
-              <TokenPair tokens={pairSymbols(item.name).map((symbol) => ({ symbol }))} />
+              <TokenPair
+                tokens={[item.settings.baseInstrumentId, item.settings.quoteInstrumentId].map((instrument) => ({
+                  symbol: instrument.id,
+                  seed: `${instrument.admin}:${instrument.id}`,
+                }))}
+              />
               <PoolPauseStatus pause={item} compact />
             </div>
             <div>
@@ -216,7 +239,7 @@ function PoolGrid({ pools }: { pools: PoolDetail[] }) {
         }}
       >
         <DialogContent
-          className="dx-flow-dialog pool-detail-dialog"
+          className={`dx-flow-dialog pool-detail-dialog${renderPoolMarket ? ' pool-detail-market-dialog' : ''}`}
           onCloseAutoFocus={(event) => {
             if (poolTrigger.current?.isConnected) {
               event.preventDefault();
@@ -231,7 +254,14 @@ function PoolGrid({ pools }: { pools: PoolDetail[] }) {
                 <DialogDescription>Pool details and configuration</DialogDescription>
               </DialogHeader>
               <PoolPauseStatus pause={pool} />
-              <PoolDetails pool={pool} />
+              <div className={renderPoolMarket ? 'pool-detail-layout' : undefined}>
+                <div className="pool-detail-summary">
+                  {renderPoolMarket ? <PoolContracts pool={pool} /> : <PoolDetails pool={pool} />}
+                </div>
+                {renderPoolMarket ? (
+                  <div className="pool-detail-market">{renderPoolMarket(pool.poolId, pool.settings.initialRatio)}</div>
+                ) : null}
+              </div>
             </>
           ) : null}
         </DialogContent>

@@ -49,10 +49,14 @@ export function nextStep(onboarding: Onboarding | null): NextStep | null {
 
     case 'AWAITING_PARTY':
       return {
-        headline: 'Register your party',
+        headline:
+          onboarding.partyMode === 'participant-test' ? 'Party held by the venue participant' : 'Register your party',
         detail: null,
-        primary: true,
-        action: { label: 'Register party', target: 'onboarding' },
+        primary: onboarding.partyMode === 'external',
+        action: {
+          label: onboarding.partyMode === 'participant-test' ? 'View onboarding' : 'Register party',
+          target: 'onboarding',
+        },
       };
 
     case 'PARTY_SUBMITTING':

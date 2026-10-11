@@ -33,8 +33,8 @@ describe('the points a pool moves between', () => {
 
   it('keeps a point orders of magnitude below the other one above zero', () => {
     const geometry = reserveGeometry([
-      reserves('1000000', '0.0000000001'),
-      reserves('0.0000000001', '1000000'),
+      reserves('10000000000000', '0.0000000001'),
+      reserves('0.0000000001', '10000000000000'),
     ])!;
 
     expect(geometry.points[1]!.x).toBeGreaterThan(0);
@@ -74,14 +74,14 @@ describe('what a batch actually changed', () => {
 
 describe('the invariant check', () => {
   it('holds when the venue’s figure is the product of its own reserves', () => {
-    expect(
-      invariantMatchesReserves({ ...reserves('5.05', '297038.525897'), invariant: '1500044.55577985' }),
-    ).toBe(true);
+    expect(invariantMatchesReserves({ ...reserves('5.05', '297038.525897'), invariant: '1500044.55577985' })).toBe(
+      true,
+    );
   });
 
   it('fails when it is not, rather than rounding the difference away', () => {
-    expect(
-      invariantMatchesReserves({ ...reserves('5.05', '297038.525897'), invariant: '1500044.5557798' }),
-    ).toBe(false);
+    expect(invariantMatchesReserves({ ...reserves('5.05', '297038.525897'), invariant: '1500044.5557798' })).toBe(
+      false,
+    );
   });
 });

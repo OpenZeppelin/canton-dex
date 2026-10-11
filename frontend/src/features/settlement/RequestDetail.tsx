@@ -6,15 +6,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@openzeppelin/ui-components';
-import type { ReactNode } from 'react';
-import type {
-  DepositResult,
-  InstrumentId,
-  Settlement,
-  SettlementFill,
-  WithdrawalResult,
-} from '../../lib/api/types';
+import { useEffect, useState, type ReactNode } from 'react';
+import type { DepositResult, InstrumentId, Settlement, SettlementFill, WithdrawalResult } from '../../lib/api/types';
 import { formatExact } from '../../lib/decimal';
+import { compareInstants } from '../../lib/instant';
 import {
   formatCountdown,
   formatDateTime,
@@ -89,9 +84,7 @@ function sections(row: QueueRow): {
         { label: 'Fee', value: amount(swap.feeAmount, swap.inputInstrument) },
       ],
       result:
-        swap.amountOut === null
-          ? null
-          : [{ label: 'Paid out', value: amount(swap.amountOut, swap.outputInstrument) }],
+        swap.amountOut === null ? null : [{ label: 'Paid out', value: amount(swap.amountOut, swap.outputInstrument) }],
     };
   }
   if (entry.type === 'deposit') {
@@ -100,10 +93,16 @@ function sections(row: QueueRow): {
     return {
       instruments: [instrument('Base', base), instrument('Quote', quote), instrument('LP', terms.lpInstrument)],
       signed: [
-        { label: 'Mode', value: terms.mode === 'INITIAL' ? 'Initial, at the configured ratio' : 'Proportional to reserves' },
+        {
+          label: 'Mode',
+          value: terms.mode === 'INITIAL' ? 'Initial, at the configured ratio' : 'Proportional to reserves',
+        },
         { label: 'Maximum in', value: both(terms.maxBaseAmount, terms.maxQuoteAmount, base, quote) },
         { label: 'Minimum LP', value: amount(terms.minLpOut, 'LP') },
-        { label: 'Ratio bounds', value: `${formatExact(terms.minRatio)} – ${formatExact(terms.maxRatio)} ${quote.id} per ${base.id}` },
+        {
+          label: 'Ratio bounds',
+          value: `${formatExact(terms.minRatio)} – ${formatExact(terms.maxRatio)} ${quote.id} per ${base.id}`,
+        },
         ...(terms.initialMinimumLp === null
           ? []
           : [{ label: 'Locked minimum LP', value: amount(terms.initialMinimumLp, 'LP') }]),
@@ -147,7 +146,8 @@ export function requestEvidence(row: QueueRow, batches: readonly Settlement[] | 
   const batch =
     matching.find((candidate) => candidate.status === 'CONFIRMED') ??
     matching.reduce<Settlement | undefined>(
-      (latest, candidate) => !latest || Date.parse(candidate.updatedAt) > Date.parse(latest.updatedAt) ? candidate : latest,
+      (latest, candidate) =>
+        !latest || compareInstants(candidate.updatedAt, latest.updatedAt) > 0 ? candidate : latest,
       undefined,
     );
   const fill = batch?.fills.find((one) => one.type === row.family && one.requestId === row.requestId);
@@ -199,7 +199,17 @@ export function RequestDetail({
           onCloseAutoFocus();
         }}
       >
-        {row ? <Body row={row} left={left} batches={batches} now={now} action={action} notices={notices} /> : null}
+        {row ? (
+          <Body
+            key={`${row.family}:${row.requestId}`}
+            row={row}
+            left={left}
+            batches={batches}
+            now={now}
+            action={action}
+            notices={notices}
+          />
+        ) : null}
       </DialogContent>
     </Dialog>
   );
@@ -222,7 +232,11 @@ function Body({
 }) {
   const request = row.entry.request;
   const facts = sections(row);
-  const { batch, fill } = requestEvidence(row, batches);
+  const [retained, setRetained] = useState<Settlement>();
+  const { batch, fill } = requestEvidence(row, [...(batches ?? []), ...(retained ? [retained] : [])]);
+  useEffect(() => {
+    if (batch) setRetained(batch);
+  }, [batch]);
   const confirmed = batch?.status === 'CONFIRMED';
   const result = facts.result ?? (confirmed && fill ? fillItems(row, fill) : null);
   // A confirmed outcome outranks whatever status or error the last queue read carried.
@@ -298,7 +312,10 @@ function Body({
           <DataList
             items={[
               { label: 'Created', value: formatDateTime(request.createdAt) },
-              { label: 'Submitted', value: request.submittedAt ? formatDateTime(request.submittedAt) : 'Not submitted' },
+              {
+                label: 'Submitted',
+                value: request.submittedAt ? formatDateTime(request.submittedAt) : 'Not submitted',
+              },
               { label: 'Updated', value: formatDateTime(request.updatedAt) },
               ...(batch
                 ? [

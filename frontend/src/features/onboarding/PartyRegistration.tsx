@@ -51,9 +51,7 @@ export function PartyRegistration({
           { label: 'Party', value: <Mono>{shortParty(party.partyId)}</Mono> },
           {
             label: 'Registration',
-            value: (
-              <StatusBadge tone={partyStatusTones[party.status]} label={partyStatusLabels[party.status]} />
-            ),
+            value: <StatusBadge tone={partyStatusTones[party.status]} label={partyStatusLabels[party.status]} />,
           },
         ]}
       />
@@ -61,14 +59,16 @@ export function PartyRegistration({
   }
 
   if (onboarding.partyMode !== 'external') {
-    return (
-      <p className="text-muted-foreground text-xs">Party held by the venue participant</p>
-    );
+    return <p className="text-muted-foreground text-xs">Party held by the venue participant</p>;
   }
 
   if (onboarding.review?.decision !== 'APPROVED') {
     return (
-      <p className="text-muted-foreground text-xs">Awaiting approval</p>
+      <p className="text-muted-foreground text-xs">
+        {onboarding.review?.decision === 'REJECTED'
+          ? 'Party registration is unavailable after rejection.'
+          : 'Awaiting approval'}
+      </p>
     );
   }
 
@@ -90,7 +90,11 @@ export function PartyRegistration({
   }
 
   if (!wallet) {
-    return <Banner variant="warning" size="compact" dismissible={false}>No wallet configured</Banner>;
+    return (
+      <Banner variant="warning" size="compact" dismissible={false}>
+        No wallet configured
+      </Banner>
+    );
   }
 
   // A key prepared before wallets is the trader's, and nothing here replaces it.
@@ -121,7 +125,11 @@ function SimulatedRegistration({
   return (
     <div className="flex flex-col gap-4">
       <SimulatedLedgerNotice />
-      {register.error ? <Banner variant="error" size="compact" dismissible={false}>{register.error.message}</Banner> : null}
+      {register.error ? (
+        <Banner variant="error" size="compact" dismissible={false}>
+          {register.error.message}
+        </Banner>
+      ) : null}
       <div>
         <Button
           loading={register.pending}

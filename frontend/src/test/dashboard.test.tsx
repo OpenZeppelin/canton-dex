@@ -7,15 +7,7 @@ import type { DemoApi } from '../lib/api/demo';
 import type { DexClient } from '../lib/api/port';
 import type { Profile } from '../lib/api/types';
 import { createFixtureBackend } from '../mocks/client';
-import {
-  approveForPool,
-  goTo,
-  LEDGER_WAIT,
-  onboardAlice,
-  openRow,
-  registerParty,
-  submitApplication,
-} from './flows';
+import { approveForPool, goTo, LEDGER_WAIT, onboardAlice, openRow, registerParty, submitApplication } from './flows';
 import { renderApp } from './harness';
 
 const ALICE: Profile = { accountId: 'acc-trader-alice', displayName: 'Alice Carter', role: 'TRADER', partyId: null };
@@ -30,8 +22,13 @@ describe('the trader dashboard', () => {
 
     expect(await screen.findByRole('heading', { name: 'Portfolio' })).toBeInTheDocument();
     expect(await screen.findByText('Start your onboarding')).toBeInTheDocument();
-    expect(screen.getByText('Not started')).toBeInTheDocument();
+    expect(screen.queryByText('Not started')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Start onboarding' })).toBeInTheDocument();
+    const progress = within(screen.getByRole('group', { name: 'Onboarding progress' }));
+    const steps = within(progress.getByRole('list', { name: 'Onboarding steps' }));
+    expect(steps.getByText('Your details: current')).toHaveAttribute('aria-current', 'step');
+    expect(steps.getAllByRole('listitem')).toHaveLength(4);
+    expect(progress.queryAllByRole('button')).toHaveLength(0);
   });
 
   it('lists no pools before the ledger grants access', async () => {
@@ -54,7 +51,15 @@ describe('the trader dashboard', () => {
     await goTo(user, 'Portfolio');
 
     expect(await within(card('Pool access')).findByRole('button', { name: 'Trade USDC / EURC' })).toBeInTheDocument();
-    // A completed onboarding is news for the notification center, not a standing banner.
+    expect(screen.getByText('Onboarding complete')).toBeInTheDocument();
+    const progress = within(screen.getByRole('group', { name: 'Onboarding progress' }));
+    const steps = within(progress.getByRole('list', { name: 'Onboarding steps' }));
+    expect(steps.getByText('Details sent: complete')).toBeInTheDocument();
+    expect(steps.getByText('Venue approved: complete')).toBeInTheDocument();
+    expect(steps.getByText('Party ready: complete')).toBeInTheDocument();
+    expect(steps.getByText('Access confirmed: complete')).toBeInTheDocument();
+    for (const step of steps.getAllByRole('listitem')) expect(step).not.toHaveAttribute('aria-current');
+    expect(progress.queryAllByRole('button')).toHaveLength(0);
     expect(screen.queryByText('You can trade')).not.toBeInTheDocument();
   });
 
@@ -199,7 +204,9 @@ describe('a dashboard the venue cannot serve', () => {
     });
 
     const failed = (await screen.findAllByText('Something went wrong'))[0]!;
-    await user.click(within(failed.closest<HTMLElement>('[data-slot="card"]')!).getByRole('button', { name: 'Try again' }));
+    await user.click(
+      within(failed.closest<HTMLElement>('[data-slot="card"]')!).getByRole('button', { name: 'Try again' }),
+    );
     expect(attempts).toBeGreaterThan(1);
     expect(screen.queryByText('No requests yet')).not.toBeInTheDocument();
   });

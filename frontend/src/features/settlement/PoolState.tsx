@@ -1,67 +1,41 @@
-import { Banner, CardContent, LoadingButton as Button } from '@openzeppelin/ui-components';
+import { Banner, Button, LoadingButton, Popover, PopoverContent, PopoverTrigger } from '@openzeppelin/ui-components';
 import { cn } from '@openzeppelin/ui-utils';
+import { Info } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { PoolDetail, SettlementMonitoring } from '../../lib/api/types';
-import { formatExact } from '../../lib/decimal';
 import { formatAge, formatFeeBps, poolHealthLabels, poolHealthTones } from '../../lib/labels';
-import { StatusBadge } from '../../ui/Badge';
 import { Card } from '../../ui/Card';
-import { Disclosure } from '../../ui/Disclosure';
+import { MetricNumber } from '../../ui/MetricNumber';
 import { PoolPauseStatus } from '../pools/PoolStatus';
 import { invariantMatchesReserves, observationAgeSeconds, STALE_OBSERVATION_SECONDS } from './reserves';
 import type { PoolPauseControl } from './usePoolPause';
+import './PoolState.css';
 
-const LABEL = 'text-muted-foreground text-xs font-medium';
-
-function Stat({ label, value }: { label: string; value: ReactNode }) {
+function Reserve({ instrument, value }: { instrument: string; value: string | undefined }) {
   return (
-    <div className="flex min-w-0 flex-col">
-      <dt className={LABEL}>{label}</dt>
-      <dd className="settlement-stat-value text-sm font-medium tabular-nums">{value}</dd>
+    <div className="settlement-ribbon-reserve">
+      <dt>{instrument} reserve</dt>
+      <dd className="settlement-ribbon-number">{value === undefined ? '—' : <MetricNumber value={value} />}</dd>
+      <dd className="settlement-ribbon-unit">{instrument}</dd>
     </div>
   );
 }
 
-/**
- * Whether the venue takes new work for this pool, and the switch that stops
- * it. It sits apart from the health, which is the ledger's answer.
- */
-function Trading({ pool, pausing }: { pool: PoolDetail; pausing: PoolPauseControl }) {
+function PauseButton({ pool, pausing }: { pool: PoolDetail; pausing: PoolPauseControl }) {
   return (
-    <div className="settlement-trading flex flex-col gap-2.5 border-t px-5 py-3">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
-          <span className={LABEL}>Trading</span>
-          <PoolPauseStatus pause={pool} />
-          <span className="text-muted-foreground text-xs">
-            {pool.paused
-              ? 'New quotes, requests and batches are on hold.'
-              : 'Open to new quotes, requests and batches.'}
-          </span>
-        </div>
-        <Button
-          size="sm"
-          variant={pool.paused ? 'default' : 'outline'}
-          loading={pausing.pending}
-          disabled={pausing.pending}
-          onClick={() => pausing.set(!pool.paused)}
-        >
-          {pool.paused ? 'Resume pool' : 'Pause pool'}
-        </Button>
-      </div>
-      {pausing.error ? (
-        <Banner variant="error" size="compact" dismissible={false}>
-          {pausing.error.message}
-        </Banner>
-      ) : null}
-    </div>
+    <LoadingButton
+      size="sm"
+      variant={pool.paused ? 'default' : 'outline'}
+      loading={pausing.pending}
+      disabled={pausing.pending}
+      onClick={() => pausing.set(!pool.paused)}
+    >
+      {pool.paused ? 'Resume pool' : 'Pause pool'}
+    </LoadingButton>
   );
 }
 
-/**
- * Reserves and health from the venue's latest observation, with its age.
- * The operator's pause is a separate venue record below the observation.
- */
+/** Reserves, observation health and the venue's separate trading switch. */
 export function PoolState({
   pool,
   monitoring,
@@ -76,101 +50,158 @@ export function PoolState({
   const snapshot = monitoring?.pool;
   const baseLabel = pool.settings.baseInstrumentId.id;
   const quoteLabel = pool.settings.quoteInstrumentId.id;
-
-  // The venue takes an observation to answer at all, so there is none only
-  // while this screen is still waiting for its first answer. The pause needs
-  // none: it is the venue's own record.
-  if (!snapshot) {
-    return (
-      <Card>
-        <div className="flex items-center gap-3 px-5 py-4">
-          <h2 className="text-[0.9375rem] font-semibold">Pool state</h2>
-          <span className="text-muted-foreground text-xs">No observation yet</span>
-        </div>
-        <Trading pool={pool} pausing={pausing} />
-      </Card>
-    );
-  }
-
-  const age = observationAgeSeconds(snapshot.observedAt, now);
-  const stale = age === null || age > STALE_OBSERVATION_SECONDS;
-  const invariantHolds = invariantMatchesReserves(snapshot.reserves);
-  const ratio = (value: string) => `${formatExact(value)} ${quoteLabel} per ${baseLabel}`;
-  // An empty pool has no ratio to divide, so the venue sends no price, and the
-  // configured ratio is what prices its first deposit.
-  const empty = snapshot.reserves.spotPrice === null;
-  // A reason with no request behind it is a pool setting that stops dispatch.
+  const age = snapshot ? observationAgeSeconds(snapshot.observedAt, now) : null;
+  const stale = snapshot !== undefined && (age === null || age > STALE_OBSERVATION_SECONDS);
+  const invariantHolds = snapshot ? invariantMatchesReserves(snapshot.reserves) : null;
+  const empty = snapshot?.reserves.spotPrice === null;
   const dispatchReason = monitoring?.blockedRequest === null ? monitoring.blockedReason : null;
+  const healthTone = invariantHolds === false ? 'danger' : snapshot ? poolHealthTones[snapshot.health] : 'neutral';
+  const healthLabel =
+    invariantHolds === false
+      ? 'Reserve invariant mismatch'
+      : snapshot?.health === 'READY'
+        ? 'Pool healthy'
+        : snapshot?.health === 'EMPTY'
+          ? 'Waiting for initial liquidity'
+          : snapshot
+            ? poolHealthLabels[snapshot.health]
+            : null;
+  const observed = !snapshot
+    ? 'No observation yet'
+    : age === null
+      ? 'Timestamp unavailable'
+      : stale
+        ? `Observation out of date · ${formatAge(snapshot.observedAt, now)}`
+        : `Observed ${formatAge(snapshot.observedAt, now)} ago`;
 
   return (
-    <Card>
-      <div className="settlement-pool-observation flex flex-col gap-5 px-5 py-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <h2 className="text-[0.9375rem] font-semibold">Pool state</h2>
-          <StatusBadge
-            tone={poolHealthTones[snapshot.health]}
-            dot={snapshot.health !== 'READY'}
-            label={poolHealthLabels[snapshot.health]}
-          />
-          <span
-            className={cn(
-              'ml-auto text-xs tabular-nums',
-              stale ? 'font-semibold text-[color:var(--warning)]' : 'text-muted-foreground',
-            )}
-          >
-            {age === null
-              ? 'Timestamp unavailable'
-              : stale
-                ? `Stale data · ${formatAge(snapshot.observedAt, now)}`
-                : `Observed ${formatAge(snapshot.observedAt, now)} ago`}
-          </span>
-        </div>
-        <div className="settlement-pool-metrics">
-          <dl className="settlement-reserves">
-            <Stat label={`${baseLabel} reserve`} value={formatExact(snapshot.reserves.baseReserve)} />
-            <Stat label={`${quoteLabel} reserve`} value={formatExact(snapshot.reserves.quoteReserve)} />
+    <Card className="settlement-pool-ribbon">
+      <h2 className="sr-only">Pool state</h2>
+      <div className="settlement-ribbon-grid">
+        <dl className="settlement-ribbon-column">
+          <Reserve instrument={baseLabel} value={snapshot?.reserves.baseReserve} />
+        </dl>
+        <dl className="settlement-ribbon-column">
+          <Reserve instrument={quoteLabel} value={snapshot?.reserves.quoteReserve} />
+        </dl>
+        <div className="settlement-ribbon-column settlement-ribbon-price">
+          <dl>
+            <dt>Spot price</dt>
+            <dd className="settlement-ribbon-price-number">
+              {!snapshot ? (
+                '—'
+              ) : empty ? (
+                'None until the first deposit'
+              ) : (
+                <MetricNumber value={snapshot.reserves.spotPrice!} />
+              )}
+            </dd>
+            {!empty && snapshot ? (
+              <dd className="settlement-ribbon-unit">
+                {quoteLabel} per {baseLabel}
+              </dd>
+            ) : null}
           </dl>
-          <dl className="settlement-pool-facts">
-            <Stat label="LP supply" value={formatExact(snapshot.lpTokenSupply)} />
-            <Stat
-              label="Spot price"
-              value={empty ? 'None until the first deposit' : ratio(snapshot.reserves.spotPrice!)}
-            />
-            {empty ? <Stat label="Initial ratio" value={ratio(snapshot.initialRatio)} /> : null}
-            <Stat label="Fee" value={formatFeeBps(snapshot.feeBps)} />
-          </dl>
-        </div>
-        <Disclosure summary="Observation details">
-          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2">
-            <dt className="text-muted-foreground">Ledger offset</dt>
-            <dd className="font-mono tabular-nums">{snapshot.ledgerOffset}</dd>
-            <dt className="text-muted-foreground">State ID</dt>
-            <dd className="break-all font-mono">{snapshot.reserves.stateId ?? 'Not observed'}</dd>
-          </dl>
-        </Disclosure>
-      </div>
-
-      {snapshot.reason || invariantHolds === false || dispatchReason ? (
-        <CardContent className="flex flex-col gap-2 px-5 pt-0 pb-4">
-          {snapshot.reason ? (
-            <Banner variant="warning" size="compact" dismissible={false}>
-              {snapshot.reason}
-            </Banner>
+          {empty && snapshot ? (
+            <dl className="settlement-ribbon-initial">
+              <dt>Initial ratio</dt>
+              <dd>
+                <MetricNumber value={snapshot.initialRatio} suffix={`${quoteLabel} per ${baseLabel}`} />
+              </dd>
+            </dl>
           ) : null}
+          <dl className="settlement-ribbon-facts">
+            <div>
+              <dt>Fee</dt>
+              <dd>{formatFeeBps(snapshot?.feeBps ?? pool.settings.feeBps)}</dd>
+            </div>
+            <div>
+              <dt>
+                LP <span className="sr-only">supply</span>
+              </dt>
+              <dd>{snapshot ? <MetricNumber value={snapshot.lpTokenSupply} /> : '—'}</dd>
+            </div>
+          </dl>
+        </div>
+        <div className="settlement-ribbon-column settlement-ribbon-health">
+          <div className="settlement-ribbon-trading">
+            <PoolPauseStatus pause={pool} compact />
+            <PauseButton pool={pool} pausing={pausing} />
+          </div>
+          {snapshot ? (
+            <p className={cn('settlement-ribbon-health-label', `settlement-ribbon-health-${healthTone}`)}>
+              {healthLabel}
+            </p>
+          ) : null}
+          <div className="settlement-ribbon-observed">
+            <span className={cn(stale && 'settlement-ribbon-stale')}>{observed}</span>
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="settlement-ribbon-details"
+                  aria-label="Observation details"
+                >
+                  <Info aria-hidden="true" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-80 max-w-[calc(100vw-2rem)]">
+                <h3 className="mb-3 text-sm font-semibold">Observation details</h3>
+                <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-xs">
+                  <dt className="text-muted-foreground">Ledger offset</dt>
+                  <dd className="font-mono tabular-nums">{snapshot?.ledgerOffset ?? 'Not observed'}</dd>
+                  <dt className="text-muted-foreground">State ID</dt>
+                  <dd className="break-all font-mono">{snapshot?.reserves.stateId ?? 'Not observed'}</dd>
+                  <dt className="text-muted-foreground">Health</dt>
+                  <dd>{healthLabel ?? 'Not observed'}</dd>
+                  <dt className="text-muted-foreground">Trading</dt>
+                  <dd>
+                    <PoolPauseStatus pause={pool} />
+                  </dd>
+                </dl>
+                <p className="text-muted-foreground mt-3 text-xs">
+                  {pool.paused
+                    ? 'New quotes, requests and batches are on hold.'
+                    : 'Open to new quotes, requests and batches.'}
+                </p>
+              </PopoverContent>
+            </Popover>
+          </div>
+        </div>
+      </div>
+      {snapshot?.reason || invariantHolds === false || dispatchReason || pausing.error ? (
+        <div className="settlement-ribbon-warnings">
+          {snapshot?.reason ? <PoolWarning>{snapshot.reason}</PoolWarning> : null}
           {invariantHolds === false ? (
-            <Banner variant="warning" size="compact" dismissible={false}>
-              The reported invariant does not match the reserves.
-            </Banner>
+            <PoolWarning variant="error">The reported invariant does not match the reserves.</PoolWarning>
           ) : null}
           {dispatchReason ? (
-            <Banner variant="warning" title="This pool cannot dispatch a batch" size="compact" dismissible={false}>
-              {dispatchReason}
+            <PoolWarning title="This pool cannot dispatch a batch">{dispatchReason}</PoolWarning>
+          ) : null}
+          {pausing.error ? (
+            <Banner variant="error" size="compact" dismissible={false}>
+              {pausing.error.message}
             </Banner>
           ) : null}
-        </CardContent>
+        </div>
       ) : null}
-
-      <Trading pool={pool} pausing={pausing} />
     </Card>
+  );
+}
+
+function PoolWarning({
+  title,
+  children,
+  variant = 'warning',
+}: {
+  title?: string;
+  children: ReactNode;
+  variant?: 'warning' | 'error';
+}) {
+  return (
+    <Banner variant={variant} title={title} size="compact" dismissible={false}>
+      {children}
+    </Banner>
   );
 }

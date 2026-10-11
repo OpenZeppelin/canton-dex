@@ -1,0 +1,65 @@
+.trader-pool-page {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+.trader-pool-page > .dx-page-header > div {
+  align-items: center;
+  justify-content: flex-start;
+  gap: 1rem;
+}
+.pool-page-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 24px;
+}
+.pool-page-market,
+.pool-page-access {
+  min-width: 0;
+}
+.pool-page-access-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 24px;
+}
+.pool-page-access .pool-context-actions {
+  width: 100%;
+  border-top: 0;
+  padding-top: 0;
+}
+.pool-page-access .pool-action-pair {
+  width: 100%;
+}
+.pool-page-access-body > [role='alert'],
+.pool-page-access-body > [role='status'] {
+  align-self: stretch;
+}
+.pool-page-reserves {
+  padding: 24px;
+}
+.pool-page-contracts {
+  width: 100%;
+  min-width: 0;
+}
+.pool-page-contracts .dx-disclosure {
+  margin: 0;
+}
+@media (min-width: 1024px) {
+  .pool-page-layout {
+    grid-template-columns: minmax(0, 1fr) 280px;
+  }
+  .trader-pool-page .market-chart-plot > svg {
+    height: 280px;
+  }
+}
+@media (min-width: 1200px) {
+  .trader-pool-page .market-metrics {
+    grid-template-columns: repeat(4, minmax(max-content, 1fr));
+    gap: 20px;
+    overflow-x: auto;
+  }
+}

@@ -6,14 +6,22 @@
 }
 
 .account-next-step {
+  --primary: var(--success);
+  --ring: var(--success);
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 1.75rem;
+  border: 1px solid color-mix(in oklab, var(--success) 35%, var(--border));
+  border-radius: var(--radius-xl);
+  background: color-mix(in oklab, var(--success) 10%, var(--card));
+}
+
+.account-next-heading {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 1.5rem;
-  padding: 1.75rem;
-  border: 1px solid var(--primary-border);
-  border-radius: var(--radius-xl);
-  background: var(--primary-soft);
 }
 
 .account-next-title {
@@ -43,6 +51,15 @@
 .account-pool-status,
 .account-pool-message {
   grid-column: 1 / -1;
+}
+
+.account-pool > .wallet-action {
+  display: contents;
+}
+
+.account-pool > .wallet-action > div {
+  grid-column: 1 / -1;
+  min-width: 0;
 }
 
 .account-pool-status {

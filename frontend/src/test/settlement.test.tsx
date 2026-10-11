@@ -1,8 +1,10 @@
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import { useState } from 'react';
 import { DexProvider, type Session } from '../app/runtime';
 import { OperatorSettlement } from '../features/settlement/OperatorSettlement';
+import { ReserveChart } from '../features/settlement/ReserveChart';
 import {
   DomainError,
   type DepositRequest,
@@ -65,7 +67,14 @@ function page(...items: Settlement[]): Promise<SettlementHistory> {
 /** A queue with nothing to settle, observed where monitoring says the pool and that queue are. */
 function nothingToSettle(type: RequestType = 'swap'): SettlementPreview {
   const empty = preview({ steps: [] });
-  return { ...empty, selection: { ...empty.selection, type, policyVersion: POLICIES[type].version } };
+  return {
+    ...empty,
+    selection: {
+      ...empty.selection,
+      type,
+      policyVersion: POLICIES[type].version,
+    },
+  };
 }
 
 /** One request previewed alone: a batch of one, wherever that request waits in its queue. */
@@ -128,7 +137,9 @@ const DEPOSIT_STEP = previewStep({
     },
   ],
 });
-const PROPORTIONAL_DEPOSIT = deposit({ terms: { ...deposit().terms, mode: 'PROPORTIONAL' } });
+const PROPORTIONAL_DEPOSIT = deposit({
+  terms: { ...deposit().terms, mode: 'PROPORTIONAL' },
+});
 
 const FIRST_WITHDRAWAL = withdrawal();
 const SECOND_WITHDRAWAL = withdrawal({
@@ -177,8 +188,14 @@ const WITHDRAWAL_BATCH = settlement({
   },
 });
 
-const FIRST_OUTCOME = { burned: '100.00 LP', paid: '0.408 BTC + 24,480.00 USDC' };
-const SECOND_OUTCOME = { burned: '40.00 LP', paid: '0.1632 BTC + 9,792.00 USDC' };
+const FIRST_OUTCOME = {
+  burned: '100.00 LP',
+  paid: '0.408 BTC + 24,480.00 USDC',
+};
+const SECOND_OUTCOME = {
+  burned: '40.00 LP',
+  paid: '0.1632 BTC + 9,792.00 USDC',
+};
 
 /** Three queued swaps, and the preview that stops at the second. */
 const SECOND_SWAP = swap({ swapId: 'swap-0002', arrivalSequence: 2 });
@@ -190,7 +207,14 @@ const BLOCKED_STEP = previewStep({
   fill: null,
   before: AFTER_FIRST,
   after: null,
-  outputs: [{ instrument: USDC, amount: '2890.1', minimum: '2926.470588', headroomBps: '-125.8' }],
+  outputs: [
+    {
+      instrument: USDC,
+      amount: '2890.1',
+      minimum: '2926.470588',
+      headroomBps: '-125.8',
+    },
+  ],
   errorCode: 'MIN_OUT_NOT_MET',
   error: 'Output is below the signed minimum at the projected reserves',
 });
@@ -202,7 +226,9 @@ const UNCHECKED_STEP = previewStep({
   after: null,
   outputs: [],
 });
-const STOPPED = preview({ steps: [previewStep(), BLOCKED_STEP, UNCHECKED_STEP] });
+const STOPPED = preview({
+  steps: [previewStep(), BLOCKED_STEP, UNCHECKED_STEP],
+});
 
 /** Where the venue keeps this operator's unanswered run on the first pool. */
 const INTENT_NAME = `dex.settlement-intent.${OPERATOR.accountId}.${POOL_ID}`;
@@ -216,7 +242,16 @@ const RUNNABLE: NonNullable<Parts['settlements']> = {
   preview: () => Promise.resolve(preview()),
 };
 
-function dashboard(parts: Parts = {}, pools: PoolDetail[] = [POOL]) {
+function SettlementScreen() {
+  const [poolId, selectPool] = useState<string>();
+  return <OperatorSettlement poolId={poolId} onSelectPool={selectPool} />;
+}
+
+async function dashboard(
+  parts: Parts = {},
+  pools: PoolDetail[] = [POOL],
+  inspectOverview?: () => void | Promise<void>,
+) {
   const client = testClient({
     me: () => Promise.resolve(OPERATOR),
     ...parts,
@@ -235,13 +270,22 @@ function dashboard(parts: Parts = {}, pools: PoolDetail[] = [POOL]) {
       ...parts.settlements,
     },
   });
-  const session: Session = { mode: 'keycloak', current: OPERATOR, loading: false };
+  const session: Session = {
+    mode: 'keycloak',
+    current: OPERATOR,
+    loading: false,
+  };
   render(
     <DexProvider client={client} session={session}>
-      <OperatorSettlement />
+      <SettlementScreen />
     </DexProvider>,
   );
-  return userEvent.setup();
+  const user = userEvent.setup();
+  await screen.findByRole('button', { name: `View settlement, ${pools[0]!.name}` });
+  await inspectOverview?.();
+  await user.click(screen.getByRole('button', { name: `View settlement, ${pools[0]!.name}` }));
+  await showFamily(user, /^Swaps/);
+  return user;
 }
 
 const RUN_BATCH = 'Run batch';
@@ -253,7 +297,14 @@ const CHANGED_ELSEWHERE = 'These settings changed elsewhere';
 
 /** The queue on screen's settings trigger, which names its saved mode and batch size. */
 function settingsButton(summary?: string, timeout?: number): Promise<HTMLElement> {
-  return screen.findByRole('button', { name: summary ? `Settings: ${summary}` : /^Settings/ }, { timeout });
+  const selected = screen.queryAllByRole('article').find((card) => card.getAttribute('data-selected') === 'true');
+  return (selected ? within(selected) : screen).findByRole(
+    'button',
+    {
+      name: summary ? new RegExp(`settings: ${summary}$`) : /settings(?:[:]|$)/,
+    },
+    { timeout },
+  );
 }
 
 /** Each queue's settings open over its own panel; each pool and queue opens them anew. */
@@ -273,7 +324,10 @@ function cardOf(element: HTMLElement): HTMLElement {
   return element.closest<HTMLElement>('[data-slot="card"]')!;
 }
 
-function batchHistory(): Promise<HTMLElement> {
+async function batchHistory(): Promise<HTMLElement> {
+  if (!screen.queryByRole('heading', { name: 'Batch history' })) {
+    await userEvent.click(await screen.findByRole('button', { name: 'History' }));
+  }
   return screen.findByRole('heading', { name: 'Batch history' }).then(cardOf);
 }
 
@@ -286,6 +340,7 @@ async function openBatch(user: ReturnType<typeof userEvent.setup>): Promise<HTML
 
 /** The workspace's Run batch, once the venue's preview allows it. */
 async function runButton(): Promise<HTMLElement> {
+  await showCurrentQueue();
   const button = await screen.findByRole('button', { name: RUN_BATCH });
   await waitFor(() => expect(button).toBeEnabled());
   return button;
@@ -293,7 +348,10 @@ async function runButton(): Promise<HTMLElement> {
 
 /** The requests of the previewed batch, in order. */
 async function batchSteps(): Promise<HTMLElement[]> {
-  const list = await screen.findByRole('list', { name: /requests in the next batch/ });
+  await showCurrentQueue();
+  const list = await screen.findByRole('list', {
+    name: /requests in the next batch/,
+  });
   return within(list).getAllByRole('listitem');
 }
 
@@ -302,7 +360,9 @@ function chart(): HTMLElement {
 }
 
 function marker(step: number): HTMLElement {
-  return within(chart()).getByRole('button', { name: new RegExp(`^Step ${step},`) });
+  return within(chart()).getByRole('button', {
+    name: new RegExp(`^Step ${step},`),
+  });
 }
 
 /** Where a marker is drawn, which is where its step leaves the pool. */
@@ -312,16 +372,64 @@ function position(element: HTMLElement): [string | null, string | null] {
 }
 
 async function showFamily(user: ReturnType<typeof userEvent.setup>, name: RegExp) {
-  await user.click(await screen.findByRole('button', { name }));
+  await showBoard(user);
+  const noun = ['Swaps', 'Add liquidity', 'Withdraw liquidity'].find((item) => name.test(item))!;
+  await user.click(
+    await screen.findByRole('button', {
+      name: `Open queue, ${noun}`,
+    }),
+  );
+}
+
+async function showBoard(user = userEvent.setup()) {
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('heading', { name: 'Queues' }) ?? screen.queryByRole('button', { name: 'Queues' }),
+    ).toBeInTheDocument(),
+  );
+  if (!screen.queryByRole('heading', { name: 'Queues' })) {
+    await user.click(await screen.findByRole('button', { name: 'Queues' }));
+  }
+}
+
+async function summaryCard(noun: string): Promise<HTMLElement> {
+  await showBoard();
+  return screen.findByRole('article', { name: noun });
+}
+
+async function showCurrentQueue() {
+  if (
+    screen.queryByRole('heading', {
+      name: /^(Swap|Add liquidity|Withdraw liquidity) queue$/,
+    })
+  )
+    return;
+  await showBoard();
+  const selected = screen.getAllByRole('article').find((card) => card.getAttribute('data-selected') === 'true');
+  const noun = within(selected!).getByRole('heading').textContent!;
+  await showFamily(userEvent.setup(), new RegExp(`^${noun}`));
 }
 
 async function queueCard(title: string): Promise<HTMLElement> {
+  if (!screen.queryByRole('heading', { name: title })) {
+    const noun = title.includes('Add liquidity')
+      ? 'Add liquidity'
+      : title.includes('Withdraw liquidity')
+        ? 'Withdraw liquidity'
+        : 'Swaps';
+    await showFamily(userEvent.setup(), new RegExp(`^${noun}`));
+  }
   return cardOf(await screen.findByRole('heading', { name: title }));
 }
 
 /** Opens one queued request's detail, which is a dialog of its own. */
 async function openRequest(user: ReturnType<typeof userEvent.setup>, requestId: string): Promise<HTMLElement> {
-  await user.click(await screen.findByRole('button', { name: `Details for request ${requestId}` }));
+  await showCurrentQueue();
+  await user.click(
+    await screen.findByRole('button', {
+      name: `Details for request ${requestId}`,
+    }),
+  );
   return screen.findByRole('dialog');
 }
 
@@ -333,11 +441,64 @@ function rowTexts(card: HTMLElement): string[] {
 }
 
 describe('what the dashboard reads', () => {
-  it('asks for the whole outstanding queue, not the ready part alone', async () => {
-    const requests = vi.fn((_poolId: string, _status?: SettlementQueueFilter) =>
-      Promise.resolve([queued(swap())]),
+  it('shows a failed first pool observation and lets the operator retry it', async () => {
+    let reachable = false;
+    const user = await dashboard({
+      settlements: {
+        monitoring: () =>
+          reachable ? Promise.resolve(monitoring()) : Promise.reject(new Error('Pool observation unavailable')),
+        history: () => (reachable ? page() : Promise.reject(new Error('Batch history unavailable'))),
+      },
+    });
+
+    const failure = (await screen.findByText('Pool observation unavailable')).closest<HTMLElement>('[role="alert"]')!;
+    expect(screen.getByText('No observation yet')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Pause pool' })).toBeEnabled();
+    expect(await summaryCard('Swaps')).toHaveTextContent('State unavailable');
+    expect(await summaryCard('Swaps')).toHaveTextContent('Batches unavailable');
+    expect(screen.queryByText('Reading pool state')).not.toBeInTheDocument();
+    expect(screen.queryByText('Reading batches…')).not.toBeInTheDocument();
+    reachable = true;
+    await user.click(within(failure).getByRole('button', { name: 'Try again' }));
+
+    expect(await screen.findByText('Pool healthy')).toBeInTheDocument();
+    expect(screen.queryByText('Pool observation unavailable')).not.toBeInTheDocument();
+  });
+
+  it('recovers failed first monitoring and recent-batch reads without another action', async () => {
+    const observe = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Pool observation unavailable'))
+      .mockRejectedValueOnce(new Error('Pool observation unavailable'))
+      .mockResolvedValue(monitoring());
+    const list = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Recent batches unavailable'))
+      .mockResolvedValue([settlement()]);
+    const user = await dashboard({
+      settlements: { ...RUNNABLE, monitoring: observe, list },
+    });
+
+    await screen.findByText('Pool observation unavailable');
+    await screen.findByText('Recent batches unavailable');
+    const queue = await screen.findByRole('table', { name: 'Swap queue' });
+    await user.click(
+      within(queue).getByRole('button', {
+        name: 'Details for request swap-0001',
+      }),
     );
-    dashboard({ settlements: { requests } });
+    const detail = await screen.findByRole('dialog');
+    expect(within(detail).getByText('Not settled yet.')).toBeInTheDocument();
+
+    expect(await within(detail).findByText('Settled', {}, { timeout: 10_000 })).toBeInTheDocument();
+    expect(screen.getByText('Pool healthy')).toBeInTheDocument();
+    expect(screen.queryByText('Pool observation unavailable')).not.toBeInTheDocument();
+    expect(screen.queryByText('Recent batches unavailable')).not.toBeInTheDocument();
+  });
+
+  it('asks for the whole outstanding queue, not the ready part alone', async () => {
+    const requests = vi.fn((_poolId: string, _status?: SettlementQueueFilter) => Promise.resolve([queued(swap())]));
+    await dashboard({ settlements: { requests } });
 
     await screen.findByText('Swap queue');
     await waitFor(() => expect(requests).toHaveBeenCalled());
@@ -346,7 +507,7 @@ describe('what the dashboard reads', () => {
     expect(requests.mock.calls[0]?.[1]).toBe('active');
   });
 
-  it('scopes every read to the chosen pool', async () => {
+  it('scopes overview reads to each pool and detail reads to the chosen pool', async () => {
     const policy = vi.fn((poolId: string, _type: RequestType) =>
       Promise.resolve(poolId === POOL_ID ? POLICIES.swap : OTHER_POLICY),
     );
@@ -354,20 +515,28 @@ describe('what the dashboard reads', () => {
     const previewed = vi.fn((_poolId: string, type: RequestType) => Promise.resolve(nothingToSettle(type)));
     const history = vi.fn((_poolId: string) => page());
 
-    const user = dashboard(
+    const user = await dashboard(
       { settlements: { policy, requests, preview: previewed, history } },
       [POOL, OTHER],
+      async () => {
+        await waitFor(() =>
+          expect(new Set(requests.mock.calls.map(([poolId]) => poolId))).toEqual(new Set([POOL_ID, OTHER_ID])),
+        );
+        expect(screen.getByRole('button', { name: `View settlement, ${POOL.name}` })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: `View settlement, ${OTHER.name}` })).toBeInTheDocument();
+        expect(previewed).not.toHaveBeenCalled();
+        expect(history).not.toHaveBeenCalled();
+      },
     );
-    await screen.findByRole('button', { name: /^Swaps/ });
+    await summaryCard('Swaps');
 
     await pick(user, 'Pool', OTHER.name);
 
     await waitFor(() => expect(policy).toHaveBeenLastCalledWith(OTHER_ID, 'swap', expect.anything()));
     await waitFor(() => expect(previewed.mock.calls.at(-1)?.[0]).toBe(OTHER_ID));
 
-    // The screen polls while it is open, so what matters is not how many reads
-    // it made but that every one names a pool the reader chose, starting on the
-    // first and ending on the second.
+    // Overview queues name each pool; previews and history start only after
+    // selection. Polling never crosses out of the catalogue or selected detail.
     function expectChosenPools(calls: readonly (readonly unknown[])[]) {
       const asked = calls.map((call) => call[0]);
       expect(new Set(asked)).toEqual(new Set([POOL_ID, OTHER_ID]));
@@ -380,7 +549,7 @@ describe('what the dashboard reads', () => {
   });
 
   it('shows the settings the venue saved for this pool, not the previous pool’s', async () => {
-    const user = dashboard(
+    const user = await dashboard(
       {
         settlements: {
           policy: (poolId) => Promise.resolve(poolId === POOL_ID ? POLICIES.swap : OTHER_POLICY),
@@ -401,11 +570,10 @@ describe('what the dashboard reads', () => {
   });
 
   it('shows no settings at all while the newly chosen pool’s are still being read', async () => {
-    const user = dashboard(
+    const user = await dashboard(
       {
         settlements: {
-          policy: (poolId) =>
-            poolId === POOL_ID ? Promise.resolve(POLICIES.swap) : new Promise(() => {}),
+          policy: (poolId) => (poolId === POOL_ID ? Promise.resolve(POLICIES.swap) : new Promise(() => {})),
         },
       },
       [POOL, OTHER],
@@ -419,9 +587,7 @@ describe('what the dashboard reads', () => {
 
     // The previous pool's batch size must not sit under the new pool's name while
     // the venue is still answering for it.
-    await waitFor(() =>
-      expect(screen.queryByLabelText(BATCH_SIZE_EXACT)).not.toBeInTheDocument(),
-    );
+    await waitFor(() => expect(screen.queryByLabelText(BATCH_SIZE_EXACT)).not.toBeInTheDocument());
     expect(screen.getByText("Loading this queue's settings…")).toBeInTheDocument();
   });
 });
@@ -429,9 +595,14 @@ describe('what the dashboard reads', () => {
 describe('saving one queue’s settings', () => {
   it('sends the queue and the version it read, so a stale form cannot restore an old setting', async () => {
     const updatePolicy = vi.fn(() =>
-      Promise.resolve({ ...POLICIES.swap, automaticEnabled: true, batchSize: 3, version: 5 }),
+      Promise.resolve({
+        ...POLICIES.swap,
+        automaticEnabled: true,
+        batchSize: 3,
+        version: 5,
+      }),
     );
-    const user = dashboard({ settlements: { updatePolicy } });
+    const user = await dashboard({ settlements: { updatePolicy } });
 
     await openSettings(user);
     await user.click(await screen.findByLabelText(AUTOMATIC));
@@ -447,7 +618,7 @@ describe('saving one queue’s settings', () => {
   });
 
   it('keeps the slider and the exact field on one value', async () => {
-    const user = dashboard();
+    const user = await dashboard();
 
     await openSettings(user);
     const slider = await screen.findByLabelText(BATCH_SIZE);
@@ -461,7 +632,16 @@ describe('saving one queue’s settings', () => {
   });
 
   it('never carries a batch size above the maximum the venue published', async () => {
-    const user = dashboard();
+    let maximum = POLICIES.swap.maxBatchSize;
+    const user = await dashboard({
+      settlements: {
+        policy: (_poolId, type) => Promise.resolve({ ...POLICIES[type], maxBatchSize: maximum }),
+        monitoring: () =>
+          maximum === POLICIES.swap.maxBatchSize
+            ? Promise.resolve(monitoring())
+            : Promise.reject(new Error('Pool observation unavailable')),
+      },
+    });
 
     await openSettings(user);
     const exact = await screen.findByLabelText(BATCH_SIZE_EXACT);
@@ -471,13 +651,23 @@ describe('saving one queue’s settings', () => {
 
     expect(exact).toHaveValue(10);
     expect(screen.getByLabelText(BATCH_SIZE)).toHaveValue('10');
+
+    // Runtime bounds can change without changing this queue's policy version.
+    await user.keyboard('{Escape}');
+    maximum = 3;
+    await showFamily(user, /^Add liquidity/);
+    await showFamily(user, /^Swaps/);
+    await openSettings(user);
+    const refreshed = await screen.findByLabelText(BATCH_SIZE_EXACT);
+    await waitFor(() => expect(refreshed).toHaveAttribute('max', '3'));
+    expect(refreshed).toHaveValue(3);
+    expect(screen.getByLabelText(BATCH_SIZE)).toHaveValue('3');
   });
 
   it('says a conflicting save changed nothing, rather than showing it as saved', async () => {
-    const user = dashboard({
+    const user = await dashboard({
       settlements: {
-        updatePolicy: () =>
-          Promise.reject(new DomainError('Settings changed elsewhere', 'CONFLICT')),
+        updatePolicy: () => Promise.reject(new DomainError('Settings changed elsewhere', 'CONFLICT')),
       },
     });
 
@@ -500,8 +690,12 @@ describe('saving one queue’s settings', () => {
           };
         }),
     );
-    const user = dashboard({
-      settlements: { ...RUNNABLE, preview: () => Promise.resolve(previewAt(policyVersion)), updatePolicy },
+    const user = await dashboard({
+      settlements: {
+        ...RUNNABLE,
+        preview: () => Promise.resolve(previewAt(policyVersion)),
+        updatePolicy,
+      },
     });
 
     const run = await runButton();
@@ -523,7 +717,7 @@ describe('saving one queue’s settings', () => {
     let observe = () => Promise.resolve(monitoring());
     let review = () => Promise.resolve(previewAt(POLICIES.swap.version));
     let release = (_shown: SettlementPreview) => {};
-    const user = dashboard({
+    const user = await dashboard({
       settlements: {
         ...RUNNABLE,
         preview: () => review(),
@@ -556,21 +750,29 @@ describe('saving one queue’s settings', () => {
     const updatePolicy = vi.fn((_poolId: string, _type: RequestType, input: UpdateSettlementPolicy) =>
       Promise.resolve({ ...POLICIES.swap, ...input, version: 6 }),
     );
-    const user = dashboard({
-      settlements: { ...RUNNABLE, monitoring: () => Promise.resolve(observed), updatePolicy },
+    const user = await dashboard({
+      settlements: {
+        ...RUNNABLE,
+        monitoring: () => Promise.resolve(observed),
+        updatePolicy,
+      },
     });
 
     const run = await runButton();
     await openSettings(user);
     expect(await screen.findByLabelText(BATCH_SIZE_EXACT)).toHaveValue(5);
 
-    observed = withPolicy({ ...POLICIES.swap, automaticEnabled: true, batchSize: 7, version: 5 });
+    observed = withPolicy({
+      ...POLICIES.swap,
+      automaticEnabled: true,
+      batchSize: 7,
+      version: 5,
+    });
 
     // The trigger, the open form, the overview and the preview all move to version 5.
     expect(await settingsButton('Automatic · 7 per batch', 10_000)).toBeInTheDocument();
     expect(screen.getByLabelText(BATCH_SIZE_EXACT)).toHaveValue(7);
     expect(screen.getByLabelText(AUTOMATIC)).toBeChecked();
-    expect(screen.getByRole('button', { name: /^Swaps/ })).toHaveTextContent('Automatic');
     await waitFor(() => expect(run).toHaveAccessibleDescription('Refreshing the preview'));
 
     await saveBatchSize(user, '8');
@@ -581,10 +783,12 @@ describe('saving one queue’s settings', () => {
         expectedVersion: 5,
       }),
     );
+    await user.keyboard('{Escape}');
+    expect(await summaryCard('Swaps')).toHaveAttribute('data-automatic', 'true');
   });
 
   it('offers no save until something has actually changed', async () => {
-    await openSettings(dashboard());
+    await openSettings(await dashboard());
 
     expect(await screen.findByRole('button', { name: SAVE })).toBeDisabled();
   });
@@ -592,16 +796,21 @@ describe('saving one queue’s settings', () => {
 
 describe('each queue on its own settings', () => {
   it('keeps a newer direct read across queue switches while monitoring is behind', async () => {
-    const latest = { ...POLICIES.swap, automaticEnabled: true, batchSize: 2, version: 5 };
+    const latest = {
+      ...POLICIES.swap,
+      automaticEnabled: true,
+      batchSize: 2,
+      version: 5,
+    };
     const policy = vi.fn((_poolId: string, type: RequestType) =>
       Promise.resolve(type === 'swap' ? latest : POLICIES[type]),
     );
-    const user = dashboard({ settlements: { policy } });
+    const user = await dashboard({ settlements: { policy } });
     const summary = 'Automatic · 2 per batch';
 
     expect(await settingsButton(summary)).toBeInTheDocument();
     await showFamily(user, /^Add liquidity/);
-    expect(screen.getByRole('button', { name: /^Swaps/ })).toHaveTextContent('Automatic');
+    expect(await summaryCard('Swaps')).toHaveAttribute('data-automatic', 'true');
 
     policy.mockImplementation(() => new Promise<SettlementPolicy>(() => {}));
     await showFamily(user, /^Swaps/);
@@ -611,18 +820,26 @@ describe('each queue on its own settings', () => {
   it('reads, shows and saves every queue’s own mode, batch size and version', async () => {
     const policy = vi.fn((_poolId: string, type: RequestType) => Promise.resolve(POLICIES[type]));
     const updatePolicy = vi.fn((_poolId: string, type: RequestType, input: UpdateSettlementPolicy) =>
-      Promise.resolve({ ...POLICIES[type], ...input, version: POLICIES[type].version + 1 }),
+      Promise.resolve({
+        ...POLICIES[type],
+        ...input,
+        version: POLICIES[type].version + 1,
+      }),
     );
-    const user = dashboard({ settlements: { policy, updatePolicy } });
+    const user = await dashboard({ settlements: { policy, updatePolicy } });
 
     // Every queue's saved mode at a glance, from monitoring's own entry for it.
-    const deposits = await screen.findByRole('button', { name: /^Add liquidity/ });
-    await waitFor(() => expect(deposits).toHaveTextContent('Automatic'));
-    expect(screen.getByRole('button', { name: /^Swaps/ })).toHaveTextContent('Manual');
-    expect(screen.getByRole('button', { name: /^Withdraw liquidity/ })).toHaveTextContent('Manual');
+    const deposits = await summaryCard('Add liquidity');
+    await waitFor(() => expect(deposits).toHaveAttribute('data-automatic', 'true'));
+    expect(await summaryCard('Swaps')).toHaveAttribute('data-automatic', 'false');
+    expect(await summaryCard('Withdraw liquidity')).toHaveAttribute('data-automatic', 'false');
     expect(await settingsButton('Manual · 5 per batch')).toBeInTheDocument();
 
-    await user.click(deposits);
+    await user.click(
+      within(deposits).getByRole('button', {
+        name: 'Open queue, Add liquidity',
+      }),
+    );
     await openSettings(user);
     expect(await screen.findByLabelText(BATCH_SIZE_EXACT)).toHaveValue(3);
     expect(screen.getByLabelText(AUTOMATIC)).toBeChecked();
@@ -650,7 +867,7 @@ describe('each queue on its own settings', () => {
           refuse = () => reject(new DomainError('Settings changed elsewhere', 'CONFLICT'));
         }),
     );
-    const user = dashboard({ settlements: { updatePolicy } });
+    const user = await dashboard({ settlements: { updatePolicy } });
 
     await openSettings(user);
     await saveBatchSize(user, '2');
@@ -687,10 +904,15 @@ describe('each queue on its own settings', () => {
     const updatePolicy = vi.fn(
       (_poolId: string, _type: RequestType, input: UpdateSettlementPolicy) =>
         new Promise<SettlementPolicy>((resolve) => {
-          acknowledge = () => resolve({ ...POLICIES.swap, ...input, version: POLICIES.swap.version + 1 });
+          acknowledge = () =>
+            resolve({
+              ...POLICIES.swap,
+              ...input,
+              version: POLICIES.swap.version + 1,
+            });
         }),
     );
-    const user = dashboard({ settlements: { updatePolicy } });
+    const user = await dashboard({ settlements: { updatePolicy } });
 
     await openSettings(user);
     await saveBatchSize(user, '2');
@@ -705,13 +927,13 @@ describe('each queue on its own settings', () => {
     // This screen's read and monitoring still report the old swap version; the answer is newer.
     await showFamily(user, /^Swaps/);
     expect(await settingsButton('Manual · 2 per batch')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^Swaps/ })).toHaveTextContent('Manual');
+    expect(await summaryCard('Swaps')).toHaveAttribute('data-automatic', 'false');
   });
 });
 
 describe('the next batch, before it runs', () => {
   it('checks each request in order, stops at the first blocker and evaluates nothing after it', async () => {
-    dashboard({
+    await dashboard({
       settlements: {
         requests: () => Promise.resolve([queued(swap()), queued(SECOND_SWAP), queued(THIRD_SWAP)]),
         preview: () => Promise.resolve(STOPPED),
@@ -742,7 +964,7 @@ describe('the next batch, before it runs', () => {
   });
 
   it('marks an output at or under ten basis points of headroom as a thin margin', async () => {
-    dashboard({
+    await dashboard({
       settlements: {
         requests: () => Promise.resolve([queued(swap()), queued(SECOND_SWAP)]),
         preview: () =>
@@ -751,11 +973,25 @@ describe('the next batch, before it runs', () => {
               steps: [
                 // The usual quote slippage leaves this much room, which is no warning.
                 previewStep({
-                  outputs: [{ instrument: USDC, amount: '2941.17647', minimum: '2926.470588', headroomBps: '50' }],
+                  outputs: [
+                    {
+                      instrument: USDC,
+                      amount: '2941.17647',
+                      minimum: '2926.470588',
+                      headroomBps: '50',
+                    },
+                  ],
                 }),
                 previewStep({
                   request: { type: 'swap', requestId: 'swap-0002' },
-                  outputs: [{ instrument: USDC, amount: '2929.4', minimum: '2926.470588', headroomBps: '10' }],
+                  outputs: [
+                    {
+                      instrument: USDC,
+                      amount: '2929.4',
+                      minimum: '2926.470588',
+                      headroomBps: '10',
+                    },
+                  ],
                 }),
               ],
             }),
@@ -772,11 +1008,10 @@ describe('the next batch, before it runs', () => {
   });
 
   it('draws the constant-product guide for swaps and none for liquidity', async () => {
-    const user = dashboard({
+    const user = await dashboard({
       settlements: {
         requests: () => Promise.resolve([queued(swap()), queuedDeposit(PROPORTIONAL_DEPOSIT)]),
-        preview: (_poolId, type) =>
-          Promise.resolve(type === 'swap' ? preview() : preview({ steps: [DEPOSIT_STEP] })),
+        preview: (_poolId, type) => Promise.resolve(type === 'swap' ? preview() : preview({ steps: [DEPOSIT_STEP] })),
       },
     });
 
@@ -791,7 +1026,7 @@ describe('the next batch, before it runs', () => {
   });
 
   it('shows a queue with nothing to settle as the observed state alone, with no move', async () => {
-    dashboard();
+    await dashboard();
 
     const run = await screen.findByRole('button', { name: RUN_BATCH });
     await waitFor(() => expect(run).toHaveAccessibleDescription('Nothing to settle'));
@@ -804,12 +1039,18 @@ describe('the next batch, before it runs', () => {
     const empty = monitoring({
       pool: {
         ...monitoring().pool,
-        reserves: { stateId: '00state0001', baseReserve: '0', quoteReserve: '0', spotPrice: null, invariant: '0' },
+        reserves: {
+          stateId: '00state0001',
+          baseReserve: '0',
+          quoteReserve: '0',
+          spotPrice: null,
+          invariant: '0',
+        },
         lpTokenSupply: '0',
         health: 'EMPTY',
       },
     });
-    dashboard({
+    await dashboard({
       settlements: {
         monitoring: () => Promise.resolve(empty),
         preview: () => Promise.resolve({ ...nothingToSettle(), pool: empty.pool }),
@@ -821,7 +1062,7 @@ describe('the next batch, before it runs', () => {
   });
 
   it('links the chart and the list for hover, focus and a pinned step, from the keyboard too', async () => {
-    const user = dashboard({
+    const user = await dashboard({
       settlements: {
         requests: () => Promise.resolve([queued(swap()), queued(SECOND_SWAP), queued(THIRD_SWAP)]),
         preview: () => Promise.resolve(STOPPED),
@@ -859,6 +1100,11 @@ describe('the next batch, before it runs', () => {
   it('reads the preview again once the pool moves on, and holds the run until it has', async () => {
     let version = monitoring().pool.version;
     const later = '00state0002:00config0001';
+    let release = (_observation: SettlementMonitoring) => {};
+    const initial = new Promise<SettlementMonitoring>((resolve) => {
+      release = resolve;
+    });
+    const observe = vi.fn(() => initial).mockResolvedValueOnce(monitoring());
     const previewed = vi.fn(() => {
       const current = preview();
       return Promise.resolve({
@@ -867,19 +1113,27 @@ describe('the next batch, before it runs', () => {
         selection: { ...current.selection, stateVersion: version },
       });
     });
-    dashboard({
+    await dashboard({
       settlements: {
         requests: RUNNABLE.requests,
         preview: previewed,
-        monitoring: () => Promise.resolve(monitoring({ pool: { ...monitoring().pool, version } })),
+        monitoring: observe,
       },
     });
 
     await runButton();
     const reads = previewed.mock.calls.length;
     version = later;
+    // The first detail observation itself may arrive after an older preview.
+    await act(async () => release(monitoring({ pool: { ...monitoring().pool, version } })));
 
     await waitFor(() => expect(previewed.mock.calls.length).toBeGreaterThan(reads), { timeout: 10_000 });
+    await runButton();
+
+    const refreshed = previewed.mock.calls.length;
+    version = '00state0003:00config0001';
+    observe.mockImplementation(() => Promise.resolve(monitoring({ pool: { ...monitoring().pool, version } })));
+    await waitFor(() => expect(previewed.mock.calls.length).toBeGreaterThan(refreshed), { timeout: 10_000 });
     await runButton();
   });
 
@@ -888,19 +1142,30 @@ describe('the next batch, before it runs', () => {
     let swapVersion = POLICIES.swap.version;
     const observe = vi.fn(() => Promise.resolve(observed));
     const previewed = vi.fn(() => Promise.resolve(previewAt(swapVersion)));
-    dashboard({ settlements: { requests: RUNNABLE.requests, preview: previewed, monitoring: observe } });
+    await dashboard({
+      settlements: {
+        requests: RUNNABLE.requests,
+        preview: previewed,
+        monitoring: observe,
+      },
+    });
 
-    const run = await runButton();
+    await runButton();
     const reads = previewed.mock.calls.length;
 
     // Another operator switches the deposit queue to manual: the swap batch stays reviewed and runnable.
-    observed = withPolicy({ ...POLICIES.deposit, automaticEnabled: false, version: POLICIES.deposit.version + 1 });
-    const deposits = screen.getByRole('button', { name: /^Add liquidity/ });
-    await waitFor(() => expect(deposits).toHaveTextContent('Manual'), { timeout: 10_000 });
+    observed = withPolicy({
+      ...POLICIES.deposit,
+      automaticEnabled: false,
+      version: POLICIES.deposit.version + 1,
+    });
+    const deposits = await summaryCard('Add liquidity');
+    await waitFor(() => expect(deposits).toHaveAttribute('data-automatic', 'false'), { timeout: 10_000 });
     const polls = observe.mock.calls.length;
     await waitFor(() => expect(observe.mock.calls.length).toBeGreaterThan(polls), { timeout: 10_000 });
     expect(previewed).toHaveBeenCalledTimes(reads);
-    expect(run).toBeEnabled();
+    await showFamily(userEvent.setup(), /^Swaps/);
+    expect(await runButton()).toBeEnabled();
 
     // The swap queue's own settings move on, so its preview is read again before it can run.
     swapVersion += 1;
@@ -911,7 +1176,7 @@ describe('the next batch, before it runs', () => {
 
   it('holds the run on a preview it could not read again, and keeps that preview in view', async () => {
     let reachable = true;
-    const user = dashboard({
+    const user = await dashboard({
       settlements: {
         ...RUNNABLE,
         preview: () =>
@@ -921,7 +1186,8 @@ describe('the next batch, before it runs', () => {
 
     const run = await runButton();
     reachable = false;
-    await user.click(screen.getByRole('button', { name: 'Refresh' }));
+    const nextBatch = screen.getByRole('region', { name: /next batch/ });
+    await user.click(within(nextBatch).getByRole('button', { name: 'Refresh' }));
 
     await waitFor(() => expect(run).toHaveAccessibleDescription('Could not refresh the preview'));
     expect(run).toBeDisabled();
@@ -933,11 +1199,18 @@ describe('the next batch, before it runs', () => {
   });
 
   it('holds every queue’s run while the pool has a batch in flight or is paused, and a run past a deadline', async () => {
-    const user = dashboard({
+    const user = await dashboard({
       settlements: {
         ...RUNNABLE,
         monitoring: () =>
-          Promise.resolve(monitoring({ activeSettlement: settlement({ settlementId: 'settle-live', status: 'SUBMITTING' }) })),
+          Promise.resolve(
+            monitoring({
+              activeSettlement: settlement({
+                settlementId: 'settle-live',
+                status: 'SUBMITTING',
+              }),
+            }),
+          ),
       },
     });
 
@@ -952,11 +1225,17 @@ describe('the next batch, before it runs', () => {
     expect(deposits).toBeDisabled();
     cleanup();
 
-    dashboard({
+    await dashboard({
       settlements: {
         ...RUNNABLE,
         requests: () =>
-          Promise.resolve([queued(swap({ settlementDeadline: new Date(Date.now() - 1000).toISOString() }))]),
+          Promise.resolve([
+            queued(
+              swap({
+                settlementDeadline: new Date(Date.now() - 1000).toISOString(),
+              }),
+            ),
+          ]),
       },
     });
 
@@ -966,11 +1245,12 @@ describe('the next batch, before it runs', () => {
     cleanup();
 
     // The pause is the venue's own record, so it changes while monitoring cannot
-    // read the ledger. A catalogue read that started before an answer, here one
-    // held across three changes, never brings an older pause back.
+    // read the ledger. Reads started before an answer, held across three changes,
+    // cannot restore an older pause from either the catalogue or monitoring.
     const pauses = ['2026-10-03T14:05:00Z', '2026-10-03T14:07:00Z'];
     let record: PoolDetail = POOL;
     let late: ((pools: PoolDetail[]) => void) | undefined;
+    let lateMonitoring: ((value: SettlementMonitoring) => void) | undefined;
     let holding = false;
     const listPools = vi.fn(() =>
       holding
@@ -983,11 +1263,16 @@ describe('the next batch, before it runs', () => {
       record = { ...POOL, paused, pausedAt: paused ? pauses.shift()! : null };
       return Promise.resolve(record);
     });
-    const operator = dashboard({
+    const operator = await dashboard({
       admin: { listPools, setPoolPaused },
       settlements: {
         ...RUNNABLE,
-        monitoring: () => Promise.reject(new DomainError('The ledger is unavailable', 'UNAVAILABLE')),
+        monitoring: () =>
+          holding
+            ? new Promise<SettlementMonitoring>((resolve) => {
+                lateMonitoring = resolve;
+              })
+            : Promise.reject(new DomainError('The ledger is unavailable', 'UNAVAILABLE')),
       },
     });
 
@@ -995,19 +1280,40 @@ describe('the next batch, before it runs', () => {
     expect(within(trading).getByText('Active')).toBeInTheDocument();
     holding = true;
     const before = listPools.mock.calls.length;
+    await operator.click(
+      within(screen.getByRole('heading', { name: 'Settlement' }).closest('header')!).getByRole('button', {
+        name: 'Refresh',
+      }),
+    );
     await waitFor(() => expect(listPools.mock.calls.length).toBeGreaterThan(before), { timeout: 5_000 });
+    await waitFor(() => expect(lateMonitoring).toBeDefined());
 
     await operator.click(within(trading).getByRole('button', { name: 'Pause pool' }));
     const first = record;
     await operator.click(await within(trading).findByRole('button', { name: 'Resume pool' }));
     await operator.click(await within(trading).findByRole('button', { name: 'Pause pool' }));
-    expect(setPoolPaused.mock.calls).toEqual([[POOL_ID, true], [POOL_ID, false], [POOL_ID, true]]);
+    expect(setPoolPaused.mock.calls).toEqual([
+      [POOL_ID, true],
+      [POOL_ID, false],
+      [POOL_ID, true],
+    ]);
 
     holding = false;
-    await act(async () => late?.([first]));
+    await act(async () => {
+      late?.([first]);
+      lateMonitoring?.(monitoring({ pool: { ...monitoring().pool, paused: first.paused, pausedAt: first.pausedAt } }));
+    });
     expect(within(trading).getByRole('button', { name: 'Resume pool' })).toBeEnabled();
-    expect(within(trading).getByText(formatZonedDateTime(record.pausedAt!))).toHaveAttribute('datetime', record.pausedAt);
-    expect(within(trading).queryByText(formatZonedDateTime(first.pausedAt!))).not.toBeInTheDocument();
+    await operator.click(screen.getByRole('button', { name: 'Observation details' }));
+    const observation = screen.getByRole('heading', {
+      name: 'Observation details',
+    }).parentElement!;
+    expect(within(observation).getByText(formatZonedDateTime(record.pausedAt!))).toHaveAttribute(
+      'datetime',
+      record.pausedAt,
+    );
+    expect(within(observation).queryByText(formatZonedDateTime(first.pausedAt!))).not.toBeInTheDocument();
+    await operator.keyboard('{Escape}');
     const held = screen.getByRole('button', { name: RUN_BATCH });
     await waitFor(() => expect(held).toHaveAccessibleDescription('The pool is paused'));
     expect(held).toBeDisabled();
@@ -1022,10 +1328,10 @@ describe('the next batch, before it runs', () => {
           refuse = reject;
         }),
     );
-    const switching = dashboard({ admin: { setPoolPaused: slow } }, [POOL, OTHER]);
+    const switching = await dashboard({ admin: { setPoolPaused: slow } }, [POOL, OTHER]);
     // Each pool's control is read once that pool's observation is on screen.
     const control = async () => {
-      await screen.findByText('Ready to settle');
+      await screen.findByText('Pool healthy');
       return screen.getByRole('button', { name: 'Pause pool' });
     };
     await switching.click(await control());
@@ -1043,22 +1349,47 @@ describe('the next batch, before it runs', () => {
 
     // Another operator paused the pool. A failed refresh keeps that pause, and a
     // resume is previewed again before the batch can run.
-    let observed: PoolDetail | null = { ...POOL, paused: true, pausedAt: PAUSED_AT };
+    let observed: PoolDetail | null = {
+      ...POOL,
+      paused: true,
+      pausedAt: PAUSED_AT,
+    };
     const previewed = vi.fn(() =>
-      Promise.resolve(preview({ pool: { ...monitoring().pool, paused: observed?.paused ?? true } })),
+      Promise.resolve(
+        preview({
+          pool: { ...monitoring().pool, paused: observed?.paused ?? true },
+        }),
+      ),
     );
-    const watcher = dashboard({
+    const watcher = await dashboard({
       admin: {
         listPools: () =>
-          observed ? Promise.resolve([observed]) : Promise.reject(new DomainError('The venue is unreachable', 'UNAVAILABLE')),
+          observed
+            ? Promise.resolve([observed])
+            : Promise.reject(new DomainError('The venue is unreachable', 'UNAVAILABLE')),
       },
-      settlements: { ...RUNNABLE, preview: previewed },
+      settlements: {
+        ...RUNNABLE,
+        preview: previewed,
+        monitoring: () =>
+          Promise.resolve(
+            monitoring({
+              pool: {
+                ...monitoring().pool,
+                paused: observed?.paused ?? true,
+                pausedAt: observed ? observed.pausedAt : PAUSED_AT,
+              },
+            }),
+          ),
+      },
     });
 
     const waiting = await screen.findByRole('button', { name: RUN_BATCH });
     await waitFor(() => expect(waiting).toHaveAccessibleDescription('The pool is paused'));
     observed = null;
-    const failure = (await screen.findByText('Could not refresh', {}, { timeout: 5_000 })).closest<HTMLElement>('[role="alert"]')!;
+    const failure = (await screen.findByText('Could not refresh', {}, { timeout: 5_000 })).closest<HTMLElement>(
+      '[role="alert"]',
+    )!;
     expect(screen.getByRole('button', { name: 'Resume pool' })).toBeEnabled();
     const reads = previewed.mock.calls.length;
     observed = POOL;
@@ -1066,24 +1397,192 @@ describe('the next batch, before it runs', () => {
     await screen.findByRole('button', { name: 'Pause pool' });
     await runButton();
     expect(previewed.mock.calls.length).toBeGreaterThan(reads);
+
+    cleanup();
+    let catalogueFails = false;
+    let monitoringPaused = false;
+    const currentPool = () => ({
+      ...monitoring().pool,
+      paused: monitoringPaused,
+      pausedAt: monitoringPaused ? PAUSED_AT : null,
+    });
+    const monitoredPreview = vi.fn(() => Promise.resolve(preview({ pool: currentPool() })));
+    const monitored = await dashboard({
+      admin: {
+        listPools: () =>
+          catalogueFails
+            ? Promise.reject(new DomainError('Catalogue unavailable', 'UNAVAILABLE'))
+            : Promise.resolve([POOL]),
+      },
+      settlements: {
+        ...RUNNABLE,
+        monitoring: () => Promise.resolve(monitoring({ pool: currentPool() })),
+        preview: monitoredPreview,
+      },
+    });
+    await runButton();
+    catalogueFails = true;
+    monitoringPaused = true;
+    const refresh = within(screen.getByRole('heading', { name: 'Settlement' }).closest('header')!).getByRole('button', {
+      name: 'Refresh',
+    });
+    await monitored.click(refresh);
+    const resume = await screen.findByRole('button', { name: 'Resume pool' });
+    expect(within(cardOf(resume)).getByText('Paused')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: RUN_BATCH })).toHaveAccessibleDescription('The pool is paused'),
+    );
+    expect(screen.getByRole('button', { name: RUN_BATCH })).toBeDisabled();
+
+    await monitored.click(screen.getByRole('button', { name: 'All pools' }));
+    const poolCard = await screen.findByRole('article', { name: POOL.name });
+    expect(within(poolCard).getByText('Paused')).toBeInTheDocument();
+    await monitored.click(within(poolCard).getByRole('button', { name: `View settlement, ${POOL.name}` }));
+    await showCurrentQueue();
+
+    const previewReads = monitoredPreview.mock.calls.length;
+    monitoringPaused = false;
+    await monitored.click(refresh);
+    const pause = await screen.findByRole('button', { name: 'Pause pool' });
+    expect(within(cardOf(pause)).getByText('Active')).toBeInTheDocument();
+    await runButton();
+    expect(monitoredPreview.mock.calls.length).toBeGreaterThan(previewReads);
+    expect(screen.getByText('Catalogue unavailable')).toBeInTheDocument();
   });
 });
 
 describe('running the previewed batch', () => {
+  it('blocks a silently retained answered key once and retries clearing it without a render loop', async () => {
+    const intent = {
+      idempotencyKey: '11111111-0000-4000-8000-000000000042',
+      selection: preview().selection,
+    };
+    window.localStorage.setItem(INTENT_NAME, JSON.stringify(intent));
+    const remove = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {});
+    const get = vi.fn((settlementId: string) => Promise.resolve(settlement({ settlementId })));
+    const run = vi.fn<Run>();
+    const user = await dashboard({ settlements: { ...RUNNABLE, get, run } });
+
+    await screen.findByText('This browser could not clear the answered manual run. Allow site storage, then retry.');
+    expect(screen.getByRole('button', { name: RUN_BATCH })).toBeDisabled();
+    expect(window.localStorage.getItem(INTENT_NAME)).toBe(JSON.stringify(intent));
+    expect(remove.mock.calls.filter(([name]) => name === INTENT_NAME)).toHaveLength(1);
+    expect(run).not.toHaveBeenCalled();
+
+    remove.mockRestore();
+    await user.click(screen.getByRole('button', { name: 'Retry saved run' }));
+    await waitFor(() => expect(window.localStorage.getItem(INTENT_NAME)).toBeNull());
+    expect(screen.queryByRole('button', { name: 'Retry saved run' })).not.toBeInTheDocument();
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['malformed JSON', '{'],
+    [
+      'invalid selection',
+      JSON.stringify({
+        idempotencyKey: '11111111-0000-4000-8000-000000000042',
+        selection: true,
+      }),
+    ],
+  ])('keeps %s visible and blocks every new run without overwriting it', async (_label, raw) => {
+    window.localStorage.setItem(INTENT_NAME, raw);
+    const run = vi.fn<Run>();
+    const write = vi.spyOn(Storage.prototype, 'setItem');
+    const user = await dashboard({ settlements: { ...RUNNABLE, run } });
+
+    expect((await screen.findAllByText('Saved run unavailable')).length).toBeGreaterThan(0);
+    const batch = screen.getByRole('button', { name: RUN_BATCH });
+    expect(batch).toBeDisabled();
+    expect(batch).toHaveAccessibleDescription('Saved run unavailable');
+    await user.click(screen.getByRole('button', { name: 'Retry saved run' }));
+    expect(window.localStorage.getItem(INTENT_NAME)).toBe(raw);
+    expect(run).not.toHaveBeenCalled();
+    expect(write.mock.calls.filter(([name]) => name === INTENT_NAME)).toHaveLength(0);
+
+    const restored = {
+      idempotencyKey: '11111111-0000-4000-8000-000000000042',
+      selection: preview().selection,
+    };
+    window.localStorage.setItem(INTENT_NAME, JSON.stringify(restored));
+    await user.click(screen.getByRole('button', { name: 'Retry saved run' }));
+
+    expect(await screen.findByText('Batch status unknown')).toBeInTheDocument();
+    expect(screen.queryByText('Saved run unavailable')).not.toBeInTheDocument();
+    expect(run).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem(INTENT_NAME)).toBe(JSON.stringify(restored));
+  });
+
+  it('keeps the page readable during a storage read failure and recovers the original key on retry', async () => {
+    const intent = {
+      idempotencyKey: '11111111-0000-4000-8000-000000000042',
+      selection: preview().selection,
+    };
+    window.localStorage.setItem(INTENT_NAME, JSON.stringify(intent));
+    const actualRead = Storage.prototype.getItem;
+    const read = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (this: Storage, name: string) {
+      if (name === INTENT_NAME) throw new DOMException('Storage blocked', 'SecurityError');
+      return actualRead.call(this, name);
+    });
+    const write = vi.spyOn(Storage.prototype, 'setItem');
+    const run = vi.fn<Run>().mockResolvedValue(settlement({ status: 'SUBMITTING' }));
+    const user = await dashboard({ settlements: { ...RUNNABLE, run } });
+
+    expect((await screen.findAllByText('Saved run unavailable')).length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: RUN_BATCH })).toBeDisabled();
+    expect(await batchHistory()).toBeInTheDocument();
+    expect(run).not.toHaveBeenCalled();
+    expect(write.mock.calls.filter(([name]) => name === INTENT_NAME)).toHaveLength(0);
+
+    read.mockRestore();
+    await user.click(screen.getByRole('button', { name: 'Retry saved run' }));
+    await user.click(await screen.findByRole('button', { name: 'Retry this run' }));
+
+    await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+    expect(run.mock.calls[0]![1]).toEqual(intent);
+  });
+
+  it('detects a storage read failure that starts after the first render and sends no new run', async () => {
+    const run = vi.fn<Run>();
+    const user = await dashboard({ settlements: { ...RUNNABLE, run } });
+    const button = await runButton();
+    const actualRead = Storage.prototype.getItem;
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (this: Storage, name: string) {
+      if (name === INTENT_NAME) throw new DOMException('Storage blocked', 'SecurityError');
+      return actualRead.call(this, name);
+    });
+    const write = vi.spyOn(Storage.prototype, 'setItem');
+
+    await user.click(button);
+
+    expect((await screen.findAllByText('Saved run unavailable')).length).toBeGreaterThan(0);
+    expect(button).toBeDisabled();
+    expect(run).not.toHaveBeenCalled();
+    expect(write.mock.calls.filter(([name]) => name === INTENT_NAME)).toHaveLength(0);
+  });
+
   it('sends exactly the previewed selection under one key, and nothing more on a double click', async () => {
     let release = () => {};
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
     let recent: Settlement[] = [];
+    let answered = settlement({ status: 'UNRESOLVED', updatedAt: '2026-09-19T12:01:09.123100Z' });
     const list = vi.fn(() => Promise.resolve(recent));
+    const get = vi.fn(() => Promise.resolve(answered));
+    const history = vi.fn((_poolId: string, query?: SettlementHistoryQuery) =>
+      Promise.resolve<SettlementHistory>(
+        query?.before === 'older-batches'
+          ? { items: [settlement({ settlementId: 'settle-old' })], nextCursor: null }
+          : { items: recent, nextCursor: 'older-batches' },
+      ),
+    );
     const run = vi.fn(async (_poolId: string, _input: RunSettlementInput) => {
       await held;
-      // The venue's worker takes the batch on as soon as it exists.
-      recent = [settlement({ status: 'CONFIRMED', updatedAt: '2026-09-19T12:01:09Z' })];
-      return settlement({ status: 'PREPARING' });
+      recent = [answered];
+      return answered;
     });
-    const user = dashboard({ settlements: { ...RUNNABLE, run, list } });
+    const user = await dashboard({ settlements: { ...RUNNABLE, run, list, get, history } });
 
     const button = await runButton();
     await user.click(button);
@@ -1097,14 +1596,25 @@ describe('running the previewed batch', () => {
     expect(input.selection).toEqual(preview().selection);
     // Answered, so nothing is left outstanding for a reload to find.
     await waitFor(() => expect(window.localStorage.getItem(INTENT_NAME)).toBeNull());
-    // The last run follows its batch as the venue moves it on, not the answer it came with.
-    await waitFor(() => expect(screen.getByText(/Last run/)).toHaveTextContent('Confirmed'));
+    await waitFor(() => expect(screen.getByText(/Last run/)).toHaveTextContent('Confirming'));
 
-    // Newer batches push it out of the bounded list, and it keeps the state it reached. A
-    // second read after the change means the first one is already on screen.
+    // It leaves the recent page while still unresolved and the operator reads older history.
     recent = [settlement({ settlementId: 'settle-0002' })];
-    const reads = list.mock.calls.length;
-    await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(reads + 1), { timeout: 10_000 });
+    const historyCard = await batchHistory();
+    await user.click(await within(historyCard).findByRole('button', { name: 'Older' }));
+    await within(historyCard).findByRole('button', { name: 'Details for batch settle-old' });
+    const reads = get.mock.calls.length;
+    // Ledger effective time precedes the unresolved observation; terminal evidence still wins.
+    answered = settlement({ status: 'CONFIRMED', updatedAt: '2026-09-19T12:01:08.123900Z' });
+    await waitFor(() => expect(get.mock.calls.length).toBeGreaterThan(reads), { timeout: 5_000 });
+    await showCurrentQueue();
+    await waitFor(() => expect(screen.getByText(/Last run/)).toHaveTextContent('Confirmed'));
+    expect(get).toHaveBeenCalledWith(
+      answered.settlementId,
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    const listReads = list.mock.calls.length;
+    await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(listReads), { timeout: 5_000 });
     expect(screen.getByText(/Last run/)).toHaveTextContent('Confirmed');
   });
 
@@ -1115,19 +1625,15 @@ describe('running the previewed batch', () => {
       // Refused before the venue looked the key up, so the first send may still have made a batch.
       .mockRejectedValueOnce(new DomainError('Operator access required', 'FORBIDDEN'))
       .mockResolvedValue(settlement({ status: 'SUBMITTING' }));
-    const user = dashboard({ settlements: { ...RUNNABLE, run } });
+    const user = await dashboard({ settlements: { ...RUNNABLE, run } });
 
     await user.click(await runButton());
     await screen.findByText('Batch status unknown');
     // No new run starts on any queue of the pool while this one has no answer.
-    expect(screen.getByRole('button', { name: RUN_BATCH })).toHaveAccessibleDescription(
-      'The last run is unresolved',
-    );
+    expect(screen.getByRole('button', { name: RUN_BATCH })).toHaveAccessibleDescription('The last run is unresolved');
     await showFamily(user, /^Add liquidity/);
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: RUN_BATCH })).toHaveAccessibleDescription(
-        'The last run is unresolved',
-      ),
+      expect(screen.getByRole('button', { name: RUN_BATCH })).toHaveAccessibleDescription('The last run is unresolved'),
     );
     expect(screen.getByText('Batch status unknown')).toBeInTheDocument();
     await showFamily(user, /^Swaps/);
@@ -1148,8 +1654,11 @@ describe('running the previewed batch', () => {
     const run = vi
       .fn<Run>()
       .mockRejectedValueOnce(new DomainError('Queue changed. Refresh the preview.', 'CONFLICT', 'QUEUE_CHANGED'))
+      .mockRejectedValueOnce(new DomainError('Pool is paused', 'CONFLICT', 'POOL_PAUSED'))
       .mockResolvedValue(settlement({ status: 'SUBMITTING' }));
-    const user = dashboard({ settlements: { ...RUNNABLE, preview: previewed, run } });
+    const user = await dashboard({
+      settlements: { ...RUNNABLE, preview: previewed, run },
+    });
 
     await user.click(await runButton());
 
@@ -1162,6 +1671,12 @@ describe('running the previewed batch', () => {
     await user.click(await runButton());
     await waitFor(() => expect(run).toHaveBeenCalledTimes(2));
     expect(run.mock.calls[1]![1].idempotencyKey).not.toBe(run.mock.calls[0]![1].idempotencyKey);
+    expect(await screen.findByText('Pool is paused')).toBeInTheDocument();
+    expect(screen.queryByText('Batch status unknown')).not.toBeInTheDocument();
+    expect(window.localStorage.getItem(INTENT_NAME)).toBeNull();
+    await user.click(await runButton());
+    await waitFor(() => expect(run).toHaveBeenCalledTimes(3));
+    expect(run.mock.calls[2]![1].idempotencyKey).not.toBe(run.mock.calls[1]![1].idempotencyKey);
   });
 
   it('keeps the unanswered key with its own selection across a newer preview and a policy save', async () => {
@@ -1170,7 +1685,7 @@ describe('running the previewed batch', () => {
       .fn<Run>()
       .mockRejectedValueOnce(new Error('The venue could not be reached.'))
       .mockResolvedValue(settlement({ status: 'SUBMITTING' }));
-    const user = dashboard({
+    const user = await dashboard({
       settlements: {
         requests: () => Promise.resolve([queued(swap()), queued(SECOND_SWAP)]),
         preview: () => Promise.resolve(shown),
@@ -1183,10 +1698,14 @@ describe('running the previewed batch', () => {
     await screen.findByText('Batch status unknown');
 
     // The queue moves on and its policy is saved, which reads a new preview.
-    shown = preview({ steps: [previewStep({ request: { type: 'swap', requestId: 'swap-0002' } })] });
+    shown = preview({
+      steps: [previewStep({ request: { type: 'swap', requestId: 'swap-0002' } })],
+    });
     await openSettings(user);
     await saveBatchSize(user, '3');
-    const steps = await screen.findByRole('list', { name: /requests in the next batch/ });
+    const steps = await screen.findByRole('list', {
+      name: /requests in the next batch/,
+    });
     await within(steps).findByText('swap-0002');
 
     await user.click(screen.getByRole('button', { name: 'Retry this run' }));
@@ -1198,7 +1717,7 @@ describe('running the previewed batch', () => {
 
   it('keeps the key across a pool switch and a fresh page, and resends the same intent', async () => {
     const run = vi.fn<Run>().mockRejectedValue(new Error('The venue could not be reached.'));
-    const user = dashboard({ settlements: { ...RUNNABLE, run } }, [POOL, OTHER]);
+    const user = await dashboard({ settlements: { ...RUNNABLE, run } }, [POOL, OTHER]);
 
     await user.click(await runButton());
     await screen.findByText('Batch status unknown');
@@ -1211,7 +1730,7 @@ describe('running the previewed batch', () => {
     // A whole new page, as after a reload: the intent is still the venue's to
     // resolve, so it is read back rather than replaced.
     cleanup();
-    const second = dashboard({ settlements: { ...RUNNABLE, run } }, [POOL, OTHER]);
+    const second = await dashboard({ settlements: { ...RUNNABLE, run } }, [POOL, OTHER]);
     expect(await screen.findByText('Batch status unknown')).toBeInTheDocument();
     await second.click(screen.getByRole('button', { name: 'Retry this run' }));
 
@@ -1222,30 +1741,34 @@ describe('running the previewed batch', () => {
   });
 
   it('settles an unanswered run from the batch its key made, before offering a new one', async () => {
-    const intent = { idempotencyKey: '11111111-0000-4000-8000-000000000042', selection: preview().selection };
-    window.localStorage.setItem(INTENT_NAME, JSON.stringify(intent));
-    const get = vi.fn((settlementId: string) =>
-      Promise.resolve(settlement({ settlementId, status: 'SUBMITTING' })),
+    let answer!: (value: Settlement) => void;
+    const get = vi.fn(
+      (_id: string) =>
+        new Promise<Settlement>((resolve) => {
+          answer = resolve;
+        }),
     );
-    const run = vi.fn<Run>();
-    dashboard({ settlements: { ...RUNNABLE, get, run } });
-
+    const run = vi.fn<Run>().mockRejectedValue(new Error('Run response lost'));
+    const user = await dashboard({ settlements: { ...RUNNABLE, get, run } });
+    await user.click(await runButton());
+    expect(await screen.findByText('Batch status unknown')).toBeInTheDocument();
+    const intent = run.mock.calls[0]![1];
     await waitFor(() => expect(get).toHaveBeenCalledWith(intent.idempotencyKey, expect.anything()));
+    await act(async () => answer(settlement({ settlementId: intent.idempotencyKey, status: 'SUBMITTING' })));
     await waitFor(() => expect(window.localStorage.getItem(INTENT_NAME)).toBeNull());
     expect(screen.queryByText('Batch status unknown')).not.toBeInTheDocument();
     await runButton();
-    expect(run).not.toHaveBeenCalled();
+    expect(screen.queryByText('Run response lost')).not.toBeInTheDocument();
+    expect(run).toHaveBeenCalledOnce();
   });
 
   it('sends nothing when the key cannot be made to survive a reload', async () => {
     const run = vi.fn<Run>();
-    const user = dashboard({ settlements: { ...RUNNABLE, run } });
+    const user = await dashboard({ settlements: { ...RUNNABLE, run } });
     const button = await runButton();
-    const setItem = vi
-      .spyOn(Storage.prototype, 'setItem')
-      .mockImplementation(() => {
-        throw new DOMException('QuotaExceededError');
-      });
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('QuotaExceededError');
+    });
 
     try {
       await user.click(button);
@@ -1259,8 +1782,10 @@ describe('running the previewed batch', () => {
 
   it('never runs the previous pool’s preview on the pool now chosen', async () => {
     const run = vi.fn<Run>((poolId) => Promise.resolve(settlement({ poolId, status: 'SUBMITTING' })));
-    const otherStep = previewStep({ request: { type: 'swap', requestId: 'swap-eth-0001' } });
-    const user = dashboard(
+    const otherStep = previewStep({
+      request: { type: 'swap', requestId: 'swap-eth-0001' },
+    });
+    const user = await dashboard(
       {
         settlements: {
           requests: (poolId) =>
@@ -1268,7 +1793,10 @@ describe('running the previewed batch', () => {
           preview: (poolId) => {
             if (poolId === POOL_ID) return Promise.resolve(preview());
             const other = preview({ steps: [otherStep] });
-            return Promise.resolve({ ...other, pool: { ...other.pool, poolId: OTHER_ID } });
+            return Promise.resolve({
+              ...other,
+              pool: { ...other.pool, poolId: OTHER_ID },
+            });
           },
           run,
         },
@@ -1292,7 +1820,7 @@ describe('running the previewed batch', () => {
       release = resolve;
     });
     const run = vi.fn<Run>(() => Promise.resolve(settlement({ status: 'SUBMITTING' })));
-    const user = dashboard({
+    const user = await dashboard({
       settlements: {
         requests: () => Promise.resolve([queued(swap()), queuedDeposit(PROPORTIONAL_DEPOSIT)]),
         preview: (_poolId, type) => (type === 'swap' ? Promise.resolve(preview()) : deposits),
@@ -1345,52 +1873,75 @@ describe('running one request alone', () => {
       queue: [queuedWithdrawal(withdrawal({ status: 'BLOCKED' })), queuedWithdrawal(SECOND_WITHDRAWAL)],
       requestId: SECOND_WITHDRAWAL.requestId,
     },
-  ] as const)('runs a $type request alone from its detail, past a blocked head, exactly as previewed', async ({
-    type,
-    family,
-    queue,
-    requestId,
-  }) => {
-    const previewRequest = vi.fn((_poolId: string, request: SettlementRequestRef) =>
-      Promise.resolve(alonePreview(request)),
-    );
-    const run = vi.fn<Run>((_poolId, input) =>
-      Promise.resolve(settlement({ status: 'SUBMITTING', requests: input.selection!.requests })),
-    );
-    const user = dashboard({ settlements: { requests: () => Promise.resolve([...queue]), previewRequest, run } });
+  ] as const)(
+    'runs a $type request alone from its detail, past a blocked head, exactly as previewed',
+    async ({ type, family, queue, requestId }) => {
+      const previewRequest = vi.fn((_poolId: string, request: SettlementRequestRef) =>
+        Promise.resolve(alonePreview(request)),
+      );
+      const run = vi.fn<Run>((_poolId, input) =>
+        Promise.resolve(
+          settlement({
+            status: 'SUBMITTING',
+            requests: input.selection!.requests,
+          }),
+        ),
+      );
+      const user = await dashboard({
+        settlements: {
+          requests: () => Promise.resolve([...queue]),
+          previewRequest,
+          run,
+        },
+      });
 
-    await showFamily(user, family);
-    const dialog = await openRequest(user, requestId);
-    // Opening the detail previews the request alone, and sends nothing.
-    const button = within(dialog).getByRole('button', { name: RUN_REQUEST });
-    await waitFor(() => expect(button).toBeEnabled());
-    expect(previewRequest).toHaveBeenCalledWith(POOL_ID, { type, requestId }, expect.anything());
-    expect(within(dialog).getByText('Projected')).toBeInTheDocument();
-    expect(run).not.toHaveBeenCalled();
+      await showFamily(user, family);
+      const dialog = await openRequest(user, requestId);
+      // Opening the detail previews the request alone, and sends nothing.
+      const button = within(dialog).getByRole('button', { name: RUN_REQUEST });
+      await waitFor(() => expect(button).toBeEnabled());
+      expect(previewRequest).toHaveBeenCalledWith(POOL_ID, { type, requestId }, expect.anything());
+      expect(within(dialog).getByText('Projected')).toBeInTheDocument();
+      expect(run).not.toHaveBeenCalled();
 
-    await user.click(button);
+      await user.click(button);
 
-    await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
-    expect(run.mock.calls[0]![1].selection).toEqual({
-      type,
-      retryOf: null,
-      stateVersion: monitoring().pool.version,
-      policyVersion: POLICIES[type].version,
-      requests: [{ type, requestId }],
-    });
-    // Sent is not settled: only a confirmed batch is.
-    expect(within(dialog).getByText('Not settled yet.')).toBeInTheDocument();
-    expect(within(dialog).queryByRole('button', { name: RUN_REQUEST })).not.toBeInTheDocument();
-    expect(within(dialog).getByText(/Batch in flight/)).toBeInTheDocument();
-  });
+      await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+      expect(run.mock.calls[0]![1].selection).toEqual({
+        type,
+        retryOf: null,
+        stateVersion: monitoring().pool.version,
+        policyVersion: POLICIES[type].version,
+        requests: [{ type, requestId }],
+      });
+      // Sent is not settled: only a confirmed batch is.
+      expect(within(dialog).getByText('Not settled yet.')).toBeInTheDocument();
+      expect(within(dialog).queryByRole('button', { name: RUN_REQUEST })).not.toBeInTheDocument();
+      expect(within(dialog).getByText(/Batch in flight/)).toBeInTheDocument();
+    },
+  );
 
   it('shows a confirmed response immediately while the queue and batch list are still behind', async () => {
-    const run = vi.fn<Run>((_poolId, input) => Promise.resolve(settlement({
-      requests: input.selection!.requests,
-      fills: [{ type: 'swap', requestId: SECOND_SWAP.swapId, amountOut: '42', outputInstrument: USDC }],
-    })));
-    const user = dashboard({
-      settlements: { requests: () => Promise.resolve([queued(swap()), queued(SECOND_SWAP)]), run },
+    const run = vi.fn<Run>((_poolId, input) =>
+      Promise.resolve(
+        settlement({
+          requests: input.selection!.requests,
+          fills: [
+            {
+              type: 'swap',
+              requestId: SECOND_SWAP.swapId,
+              amountOut: '42',
+              outputInstrument: USDC,
+            },
+          ],
+        }),
+      ),
+    );
+    const user = await dashboard({
+      settlements: {
+        requests: () => Promise.resolve([queued(swap()), queued(SECOND_SWAP)]),
+        run,
+      },
     });
     const dialog = await openRequest(user, SECOND_SWAP.swapId);
     const button = within(dialog).getByRole('button', { name: RUN_REQUEST });
@@ -1416,7 +1967,7 @@ describe('running one request alone', () => {
       arrivalSequence: 3,
       settlementDeadline: new Date(Date.now() - 60_000).toISOString(),
     });
-    const user = dashboard({
+    const user = await dashboard({
       settlements: {
         requests: () => Promise.resolve([queued(swap()), queued(SECOND_SWAP, true), queued(lapsed)]),
         previewRequest,
@@ -1441,10 +1992,13 @@ describe('running one request alone', () => {
         ? new Promise<SettlementPreview>((resolve) => {
             answerFirst = resolve;
           })
-        : Promise.resolve({ ...alonePreview(request), pool: { ...monitoring().pool, poolId } }),
+        : Promise.resolve({
+            ...alonePreview(request),
+            pool: { ...monitoring().pool, poolId },
+          }),
     );
     const run = vi.fn<Run>((poolId) => Promise.resolve(settlement({ poolId, status: 'SUBMITTING' })));
-    const user = dashboard(
+    const user = await dashboard(
       {
         settlements: {
           requests: (poolId) =>
@@ -1489,7 +2043,7 @@ describe('running one request alone', () => {
       .fn<Run>()
       .mockRejectedValueOnce(new Error('The venue could not be reached.'))
       .mockResolvedValue(settlement({ status: 'SUBMITTING' }));
-    const user = dashboard({
+    const user = await dashboard({
       settlements: {
         requests: () => Promise.resolve([queued(swap({ status: 'BLOCKED' })), queued(SECOND_SWAP)]),
         run,
@@ -1521,10 +2075,21 @@ describe('holding a request back', () => {
       return Promise.resolve();
     });
     const previewed = vi.fn(() =>
-      Promise.resolve(deferred ? preview({ steps: [previewStep(), previewStep({ request: { type: 'swap', requestId: 'swap-0003' } })] }) : STOPPED),
+      Promise.resolve(
+        deferred
+          ? preview({
+              steps: [
+                previewStep(),
+                previewStep({
+                  request: { type: 'swap', requestId: 'swap-0003' },
+                }),
+              ],
+            })
+          : STOPPED,
+      ),
     );
     const run = vi.fn<Run>(() => Promise.resolve(settlement({ status: 'SUBMITTING' })));
-    const user = dashboard({
+    const user = await dashboard({
       settlements: {
         requests: () => Promise.resolve([queued(swap()), queued(SECOND_SWAP, deferred), queued(THIRD_SWAP)]),
         preview: previewed,
@@ -1554,19 +2119,23 @@ describe('holding a request back', () => {
 
   it('returns a deferred request to its queue, and counts it apart from the ready ones', async () => {
     const setDeferred = vi.fn(() => Promise.resolve());
-    const user = dashboard({
+    const user = await dashboard({
       settlements: {
         requests: () => Promise.resolve([queued(swap()), queued(SECOND_SWAP, true)]),
         setDeferred,
       },
     });
 
-    const swaps = await screen.findByRole('button', { name: /^Swaps/ });
-    await waitFor(() => expect(swaps).toHaveTextContent('1 ready'));
-    expect(swaps).toHaveTextContent('Deferred 1');
+    const swaps = await summaryCard('Swaps');
+    await waitFor(() => expect(swaps).toHaveTextContent(/1\s*ready/));
+    expect(swaps).toHaveTextContent(/Deferred\s*1/);
 
     const held = await queueCard('Deferred · Swaps');
-    await user.click(within(held).getByRole('button', { name: 'Return to queue: request swap-0002' }));
+    await user.click(
+      within(held).getByRole('button', {
+        name: 'Return to queue: request swap-0002',
+      }),
+    );
 
     await waitFor(() =>
       expect(setDeferred).toHaveBeenCalledWith(POOL_ID, { type: 'swap', requestId: 'swap-0002' }, false),
@@ -1579,27 +2148,40 @@ describe('holding a request back', () => {
       arrivalSequence: 2,
       settlementDeadline: new Date(Date.now() - 60_000).toISOString(),
     });
-    dashboard({ settlements: { requests: () => Promise.resolve([queued(lapsed, true)]) } });
+    await dashboard({
+      settlements: { requests: () => Promise.resolve([queued(lapsed, true)]) },
+    });
 
     const held = await queueCard('Deferred · Swaps');
     expect(within(held).getByText('Elapsed')).toBeInTheDocument();
-    expect(within(held).getByRole('button', { name: 'Return to queue: request swap-0002' })).toBeDisabled();
+    expect(
+      within(held).getByRole('button', {
+        name: 'Return to queue: request swap-0002',
+      }),
+    ).toBeDisabled();
   });
 
   it('changes no hold while the pool has a batch in flight', async () => {
-    dashboard({
+    await dashboard({
       settlements: {
         requests: () => Promise.resolve([queued(swap()), queued(SECOND_SWAP, true)]),
-        monitoring: () => Promise.resolve(monitoring({ activeSettlement: settlement({ status: 'SUBMITTING' }) })),
+        monitoring: () =>
+          Promise.resolve(
+            monitoring({
+              activeSettlement: settlement({ status: 'SUBMITTING' }),
+            }),
+          ),
       },
     });
 
     const queue = await queueCard('Swap queue');
-    await waitFor(() =>
-      expect(within(queue).getByRole('button', { name: 'Defer request swap-0001' })).toBeDisabled(),
-    );
+    await waitFor(() => expect(within(queue).getByRole('button', { name: 'Defer request swap-0001' })).toBeDisabled());
     const held = await queueCard('Deferred · Swaps');
-    expect(within(held).getByRole('button', { name: 'Return to queue: request swap-0002' })).toBeDisabled();
+    expect(
+      within(held).getByRole('button', {
+        name: 'Return to queue: request swap-0002',
+      }),
+    ).toBeDisabled();
   });
 });
 
@@ -1620,12 +2202,21 @@ describe('reviewing a retry', () => {
   it('previews what the attempt still has eligible, and runs it as a new batch that names it', async () => {
     const previewed = vi.fn((_poolId: string, type: RequestType, retryOf?: string) => {
       const shown = retryOf ? preview() : nothingToSettle(type);
-      return Promise.resolve({ ...shown, selection: { ...shown.selection, retryOf: retryOf ?? null } });
+      return Promise.resolve({
+        ...shown,
+        selection: { ...shown.selection, retryOf: retryOf ?? null },
+      });
     });
     const run = vi.fn<Run>(() =>
-      Promise.resolve(settlement({ settlementId: 'settle-new', status: 'SUBMITTING', retryOf: 'settle-old' })),
+      Promise.resolve(
+        settlement({
+          settlementId: 'settle-new',
+          status: 'SUBMITTING',
+          retryOf: 'settle-old',
+        }),
+      ),
     );
-    const user = dashboard({
+    const user = await dashboard({
       settlements: {
         requests: () => Promise.resolve([queued(swap())]),
         preview: previewed,
@@ -1635,7 +2226,11 @@ describe('reviewing a retry', () => {
     });
 
     const history = await batchHistory();
-    await user.click(await within(history).findByRole('button', { name: 'Review retry of batch settle-old' }));
+    await user.click(
+      await within(history).findByRole('button', {
+        name: 'Review retry of batch settle-old',
+      }),
+    );
 
     await waitFor(() => expect(previewed).toHaveBeenLastCalledWith(POOL_ID, 'swap', 'settle-old', expect.anything()));
     const workspace = screen.getByRole('region', { name: /next batch/ });
@@ -1652,7 +2247,7 @@ describe('reviewing a retry', () => {
   });
 
   it('offers a retry for rejected and cancelled attempts only', async () => {
-    dashboard({
+    await dashboard({
       settlements: {
         history: () =>
           page(
@@ -1661,13 +2256,19 @@ describe('reviewing a retry', () => {
             settlement({ settlementId: 'settle-c', status: 'UNRESOLVED' }),
             settlement({ settlementId: 'settle-d' }),
             settlement({ settlementId: 'settle-e', status: 'CANCELLED' }),
-            settlement({ settlementId: 'settle-f', status: 'REJECTED', retryOf: 'settle-e' }),
+            settlement({
+              settlementId: 'settle-f',
+              status: 'REJECTED',
+              retryOf: 'settle-e',
+            }),
           ),
       },
     });
 
     const history = await batchHistory();
-    const offered = await within(history).findAllByRole('button', { name: /^Review retry of batch/ });
+    const offered = await within(history).findAllByRole('button', {
+      name: /^Review retry of batch/,
+    });
     expect(offered.map((button) => button.getAttribute('aria-label'))).toEqual([
       'Review retry of batch settle-e',
       'Review retry of batch settle-f',
@@ -1680,46 +2281,65 @@ describe('reviewing a retry', () => {
 describe('the batch history', () => {
   it('pages back through older batches and forward again', async () => {
     const newest = settlement({ settlementId: 'settle-new' });
-    const oldest = settlement({ settlementId: 'settle-old', status: 'CANCELLED' });
+    const oldest = settlement({
+      settlementId: 'settle-old',
+      status: 'CANCELLED',
+    });
     const history = vi.fn((_poolId: string, query?: SettlementHistoryQuery) =>
       Promise.resolve<SettlementHistory>(
-        query?.before === 'cursor-2' ? { items: [oldest], nextCursor: null } : { items: [newest], nextCursor: 'cursor-2' },
+        query?.before === 'cursor-2'
+          ? { items: [oldest], nextCursor: null }
+          : { items: [newest], nextCursor: 'cursor-2' },
       ),
     );
-    const user = dashboard({ settlements: { history } });
+    const user = await dashboard({ settlements: { history } });
 
     const card = await batchHistory();
-    await within(card).findByRole('button', { name: 'Details for batch settle-new' });
+    await within(card).findByRole('button', {
+      name: 'Details for batch settle-new',
+    });
     await user.click(within(card).getByRole('button', { name: 'Older' }));
 
-    await within(card).findByRole('button', { name: 'Details for batch settle-old' });
-    expect(history).toHaveBeenLastCalledWith(POOL_ID, expect.objectContaining({ before: 'cursor-2', limit: 25 }), expect.anything());
+    await within(card).findByRole('button', {
+      name: 'Details for batch settle-old',
+    });
+    expect(history.mock.calls.filter(([, query]) => query?.limit === 25).at(-1)).toEqual([
+      POOL_ID,
+      expect.objectContaining({ before: 'cursor-2', limit: 25 }),
+      expect.anything(),
+    ]);
     expect(within(card).getByRole('button', { name: 'Older' })).toBeDisabled();
 
     await user.click(within(card).getByRole('button', { name: 'Newer' }));
-    await within(card).findByRole('button', { name: 'Details for batch settle-new' });
+    await within(card).findByRole('button', {
+      name: 'Details for batch settle-new',
+    });
   });
 
   it('asks the venue for the queue and status it filters on, from the newest page', async () => {
     const history = vi.fn((_poolId: string, _query?: SettlementHistoryQuery) => page());
-    const user = dashboard({ settlements: { history } });
+    const user = await dashboard({ settlements: { history } });
 
     await batchHistory();
     await pick(user, 'Batch status', 'Rejected');
     await pick(user, 'Batch queue', 'Withdraw liquidity');
 
     await waitFor(() =>
-      expect(history).toHaveBeenLastCalledWith(
+      expect(history.mock.calls.filter(([, query]) => query?.limit === 25).at(-1)).toEqual([
         POOL_ID,
         { type: 'withdraw', status: 'REJECTED', before: undefined, limit: 25 },
         expect.anything(),
-      ),
+      ]),
     );
     expect(await screen.findByText('No batch matches')).toBeInTheDocument();
   });
 
   it('keeps the identifiers and the fills in a detail the reader opens, and returns focus', async () => {
-    const user = dashboard({ settlements: { history: () => page(settlement()) } });
+    let listed = true;
+    let current = settlement();
+    const user = await dashboard({
+      settlements: { history: () => (listed ? page(current) : page()), get: async () => current },
+    });
 
     const history = await batchHistory();
     // The row says what happened; the contract identifiers wait for the reader.
@@ -1727,7 +2347,9 @@ describe('the batch history', () => {
     expect(within(history).getByText('1 swap')).toBeInTheDocument();
     expect(within(history).queryByText('settle-0001')).not.toBeInTheDocument();
 
-    const details = within(history).getByRole('button', { name: 'Details for batch settle-0001' });
+    const details = within(history).getByRole('button', {
+      name: 'Details for batch settle-0001',
+    });
     await user.click(details);
 
     const dialog = await screen.findByRole('dialog');
@@ -1737,10 +2359,27 @@ describe('the batch history', () => {
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(details).toHaveFocus();
+    current = settlement({ status: 'UNRESOLVED', updatedAt: '2026-09-19T12:01:09.123100Z' });
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    await within(history).findByText('Confirming');
+    await user.click(details);
+    const open = await screen.findByRole('dialog');
+    expect(within(open).getByText('Confirming')).toBeInTheDocument();
+    current = { ...current, error: 'Latest ledger observation', updatedAt: '2026-09-19T12:01:09.123900Z' };
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    expect(await within(open).findByText(/Latest ledger observation/)).toBeInTheDocument();
+    current = settlement({ updatedAt: '2026-09-19T12:01:08.123900Z' });
+    listed = false;
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+    expect(await within(open).findByText('Confirmed')).toBeInTheDocument();
+    expect(await within(history).findByText('No batches yet')).toBeInTheDocument();
+    expect(open).toBeVisible();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Batch history' })).toHaveFocus());
   });
 
   it('says an unconfirmed batch filled nothing, rather than showing it as empty', async () => {
-    const user = dashboard({
+    const user = await dashboard({
       settlements: {
         history: () => page(settlement({ status: 'UNRESOLVED', fills: [], updateId: null })),
       },
@@ -1754,7 +2393,9 @@ describe('the batch history', () => {
   });
 
   it('shows the reserve change a confirmed batch made, signed both ways', async () => {
-    const user = dashboard({ settlements: { history: () => page(settlement()) } });
+    const user = await dashboard({
+      settlements: { history: () => page(settlement()) },
+    });
 
     const dialog = await openBatch(user);
 
@@ -1771,7 +2412,7 @@ describe('an operator watching an idle pool', () => {
     let batches: Settlement[] = [];
     let counts = monitoring({ readyCount: 0, pendingCount: 0 });
 
-    dashboard({
+    await dashboard({
       settlements: {
         requests: () => Promise.resolve(queue),
         history: () => page(...batches),
@@ -1786,10 +2427,9 @@ describe('an operator watching an idle pool', () => {
     queue = [queued(swap({ status: 'READY' }))];
     counts = monitoring({ readyCount: 1, pendingCount: 0 });
 
-    expect(
-      await screen.findByText('Queued for settlement', {}, { timeout: 10_000 }),
-    ).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole('button', { name: /^Swaps/ })).toHaveTextContent('1 ready'));
+    expect(await screen.findByText('Queued for settlement', {}, { timeout: 10_000 })).toBeInTheDocument();
+    const swaps = await summaryCard('Swaps');
+    await waitFor(() => expect(swaps).toHaveTextContent(/1\s*ready/));
 
     queue = [];
     batches = [settlement()];
@@ -1801,26 +2441,26 @@ describe('an operator watching an idle pool', () => {
 
 describe('what the counts mean', () => {
   it('never shows a queue of requests as nothing outstanding', async () => {
-    dashboard({
+    await dashboard({
       settlements: {
-        requests: () =>
-          Promise.resolve([queued(swap()), queued(swap({ swapId: 'swap-0002' }))]),
+        requests: () => Promise.resolve([queued(swap()), queued(swap({ swapId: 'swap-0002' }))]),
         // The venue counts only the requests whose own command is in flight,
         // which is none of these.
         monitoring: () => Promise.resolve(monitoring({ readyCount: 2, pendingCount: 0 })),
       },
     });
 
-    const swaps = await screen.findByRole('button', { name: /^Swaps/ });
-    await waitFor(() => expect(swaps).toHaveTextContent('2 ready'));
-    expect(swaps).toHaveTextContent('In flight 0');
+    const swaps = await summaryCard('Swaps');
+    await waitFor(() => expect(swaps).toHaveTextContent(/2\s*ready/));
+    expect(swaps).toHaveTextContent(/In flight\s*0/);
+    await showFamily(userEvent.setup(), /^Swaps/);
     expect(await screen.findByText('2 queued')).toBeInTheDocument();
   });
 });
 
 describe('a batch that has not been confirmed', () => {
   it('shows its fills as a projection rather than as money paid', async () => {
-    const user = dashboard({
+    const user = await dashboard({
       settlements: {
         history: () => page(settlement({ status: 'SUBMITTING', after: null })),
       },
@@ -1835,7 +2475,9 @@ describe('a batch that has not been confirmed', () => {
   });
 
   it('shows a confirmed batch as paid', async () => {
-    const user = dashboard({ settlements: { history: () => page(settlement()) } });
+    const user = await dashboard({
+      settlements: { history: () => page(settlement()) },
+    });
 
     const dialog = await openBatch(user);
 
@@ -1848,31 +2490,30 @@ describe('the mode an operator reads', () => {
   const AUTOMATIC_SWAPS = { ...POLICIES.swap, automaticEnabled: true };
 
   it('describes the saved settings, not the switch being edited', async () => {
-    const user = dashboard({
+    const user = await dashboard({
       settlements: {
         policy: (_poolId, type) => Promise.resolve(type === 'swap' ? AUTOMATIC_SWAPS : POLICIES[type]),
         monitoring: () => Promise.resolve(withPolicy(AUTOMATIC_SWAPS)),
       },
     });
 
-    const swaps = await screen.findByRole('button', { name: /^Swaps/ });
-    await waitFor(() => expect(swaps).toHaveTextContent('Automatic'));
+    const swaps = await summaryCard('Swaps');
+    await waitFor(() => expect(swaps).toHaveAttribute('data-automatic', 'true'));
     await openSettings(user);
     await user.click(await screen.findByLabelText(AUTOMATIC));
 
     // Unticking a box changes nothing at the venue until it is saved.
     expect(screen.getByLabelText(AUTOMATIC)).not.toBeChecked();
     expect(await settingsButton('Automatic · 5 per batch')).toBeInTheDocument();
-    expect(swaps).toHaveTextContent('Automatic');
+    expect(swaps).toHaveAttribute('data-automatic', 'true');
   });
 
   it('keeps describing the saved settings after a save is refused', async () => {
-    const user = dashboard({
+    const user = await dashboard({
       settlements: {
         policy: () => Promise.resolve(AUTOMATIC_SWAPS),
         monitoring: () => Promise.resolve(withPolicy(AUTOMATIC_SWAPS)),
-        updatePolicy: () =>
-          Promise.reject(new DomainError('Settings changed elsewhere', 'CONFLICT')),
+        updatePolicy: () => Promise.reject(new DomainError('Settings changed elsewhere', 'CONFLICT')),
       },
     });
 
@@ -1885,17 +2526,17 @@ describe('the mode an operator reads', () => {
   });
 
   it('keeps the settings closed in the queue’s own panel, with the mode in view', async () => {
-    dashboard();
+    await dashboard();
 
     const queue = await queueCard('Swap queue');
-    const trigger = within(queue).getByRole('button', { name: /^Settings/ });
-    await waitFor(() => expect(trigger).toHaveAccessibleName('Settings: Manual · 5 per batch'));
+    const trigger = within(queue).getByRole('button', { name: /settings:/ });
+    await waitFor(() => expect(trigger).toHaveAccessibleName('Swaps settings: Manual · 5 per batch'));
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByLabelText(BATCH_SIZE_EXACT)).not.toBeInTheDocument();
   });
 
   it('says what each queue’s batch size means, and claims no wait for liquidity', async () => {
-    const user = dashboard();
+    const user = await dashboard();
     const note = () => screen.getByText(/^1 to 10\./);
 
     await openSettings(user);
@@ -1914,9 +2555,39 @@ describe('the mode an operator reads', () => {
 });
 
 describe('what the pool state says', () => {
+  it.each([
+    { currentStateId: null, label: null },
+    {
+      currentStateId: settlement().after!.stateId,
+      label: 'Still the current state',
+    },
+    { currentStateId: 'another-state', label: 'Superseded' },
+  ])('compares batch reserves only with an observed current state: $currentStateId', ({ currentStateId, label }) => {
+    const batch = settlement();
+    render(
+      <ReserveChart
+        settlement={batch}
+        before={batch.before!}
+        after={batch.after!}
+        baseLabel="BTC"
+        quoteLabel="USDC"
+        currentStateId={currentStateId}
+        now={Date.now()}
+      />,
+    );
+
+    if (label === null) {
+      expect(screen.queryByText('Superseded')).not.toBeInTheDocument();
+      expect(screen.queryByText('Still the current state')).not.toBeInTheDocument();
+    } else {
+      expect(screen.getByText(label)).toBeInTheDocument();
+    }
+    expect(screen.getByText('Reserves across this batch')).toBeInTheDocument();
+  });
+
   it('names the blocked head instead of quietly leaving it out', async () => {
     const blocked = swap({ status: 'BLOCKED' });
-    dashboard({
+    await dashboard({
       settlements: {
         requests: () => Promise.resolve([queued(blocked)]),
         monitoring: () =>
@@ -1931,13 +2602,11 @@ describe('what the pool state says', () => {
     });
 
     expect(await screen.findByText('The head of this queue cannot settle')).toBeInTheDocument();
-    expect(
-      screen.getByText(/Output is below the signed minimum at the current reserves\./),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/Output is below the signed minimum at the current reserves\./)).toBeInTheDocument();
   });
 
   it('reports a setting that stops dispatch, which names no request at all', async () => {
-    dashboard({
+    await dashboard({
       settlements: {
         monitoring: () =>
           Promise.resolve(
@@ -1955,7 +2624,7 @@ describe('what the pool state says', () => {
   });
 
   it('reports an old observation as old, rather than as the current state', async () => {
-    dashboard({
+    await dashboard({
       settlements: {
         monitoring: () =>
           Promise.resolve(
@@ -1969,11 +2638,11 @@ describe('what the pool state says', () => {
       },
     });
 
-    expect(await screen.findByText(/^Stale data · /)).toBeInTheDocument();
+    expect(await screen.findByText(/^Observation out of date · /)).toBeInTheDocument();
   });
 
   it('checks the reported invariant against the reserves instead of scoring them', async () => {
-    dashboard({
+    await dashboard({
       settlements: {
         monitoring: () =>
           Promise.resolve(
@@ -1997,7 +2666,7 @@ describe('what the pool state says', () => {
   });
 
   it('reads an empty pool as awaiting its first deposit, with no price to divide', async () => {
-    dashboard({
+    await dashboard({
       settlements: {
         monitoring: () =>
           Promise.resolve(
@@ -2022,7 +2691,7 @@ describe('what the pool state says', () => {
     // The card is found once the observation is on it, not while it waits for one.
     const state = cardOf(await screen.findByText('None until the first deposit'));
     expect(within(state).getByRole('heading', { name: 'Pool state' })).toBeInTheDocument();
-    expect(within(state).getByText('Awaiting initial liquidity')).toBeInTheDocument();
+    expect(within(state).getByText('Waiting for initial liquidity')).toBeInTheDocument();
     expect(within(state).getByText('60,000.00 USDC per BTC')).toBeInTheDocument();
     expect(state.textContent).not.toMatch(/NaN|Infinity/);
   });
@@ -2030,7 +2699,7 @@ describe('what the pool state says', () => {
 
 describe('what a payout is denominated in', () => {
   it('names the instrument the venue recorded for each fill', async () => {
-    const user = dashboard({
+    const user = await dashboard({
       settlements: {
         history: () =>
           page(
@@ -2040,8 +2709,18 @@ describe('what a payout is denominated in', () => {
                 { type: 'swap', requestId: 'swap-0002' },
               ],
               fills: [
-                { type: 'swap', requestId: 'swap-0001', amountOut: '2941.176470', outputInstrument: USDC },
-                { type: 'swap', requestId: 'swap-0002', amountOut: '0.048', outputInstrument: BTC },
+                {
+                  type: 'swap',
+                  requestId: 'swap-0001',
+                  amountOut: '2941.176470',
+                  outputInstrument: USDC,
+                },
+                {
+                  type: 'swap',
+                  requestId: 'swap-0002',
+                  amountOut: '0.048',
+                  outputInstrument: BTC,
+                },
               ],
             }),
           ),
@@ -2059,7 +2738,7 @@ describe('what a payout is denominated in', () => {
 
 describe('one queue per request family', () => {
   it('shows each family’s queue in its own arrival order, with its own bounds', async () => {
-    const user = dashboard({
+    const user = await dashboard({
       settlements: {
         requests: () =>
           Promise.resolve([
@@ -2092,8 +2771,11 @@ describe('one queue per request family', () => {
   });
 
   it('holds only the blocked family, and names why', async () => {
-    const blocked = deposit({ status: 'BLOCKED', error: 'Ratio outside signed bounds' });
-    const user = dashboard({
+    const blocked = deposit({
+      status: 'BLOCKED',
+      error: 'Ratio outside signed bounds',
+    });
+    const user = await dashboard({
       settlements: {
         requests: () => Promise.resolve([queued(swap()), queuedDeposit(blocked)]),
         monitoring: () =>
@@ -2118,40 +2800,66 @@ describe('one queue per request family', () => {
   });
 
   it('counts each family from its own requests, and opens one workspace at a time', async () => {
-    const user = dashboard({
+    const user = await dashboard({
       settlements: {
         requests: () =>
           Promise.resolve([
             queued(swap()),
-            queued(swap({ swapId: 'swap-0002', status: 'SUBMITTING', arrivalSequence: 2 })),
+            queued(
+              swap({
+                swapId: 'swap-0002',
+                status: 'SUBMITTING',
+                arrivalSequence: 2,
+              }),
+            ),
             queuedDeposit(deposit({ status: 'BLOCKED' })),
+            queued(swap({ swapId: 'swap-0003', status: 'CANCELLING', arrivalSequence: 3 })),
+            queuedWithdrawal(withdrawal({ status: 'CANCELLING' })),
           ]),
       },
     });
 
-    const swaps = await screen.findByRole('button', { name: /^Swaps/ });
-    await waitFor(() => expect(swaps).toHaveTextContent('1 ready'));
-    expect(swaps).toHaveTextContent('In flight 1');
-    expect(swaps).toHaveAttribute('aria-pressed', 'true');
-    const deposits = screen.getByRole('button', { name: /^Add liquidity/ });
-    expect(deposits).toHaveTextContent('Attention 1');
+    const swaps = await summaryCard('Swaps');
+    await waitFor(() => expect(swaps).toHaveTextContent(/1\s*ready/));
+    expect(swaps).toHaveTextContent(/In flight\s*2/);
+    expect(await summaryCard('Withdraw liquidity')).toHaveTextContent(/In flight\s*1/);
+    expect(swaps).toHaveAttribute('data-selected', 'true');
+    const deposits = await summaryCard('Add liquidity');
+    expect(deposits).toHaveTextContent(/Attention\s*1/);
 
-    await user.click(deposits);
-    expect(deposits).toHaveAttribute('aria-pressed', 'true');
-    expect(swaps).toHaveAttribute('aria-pressed', 'false');
+    await user.click(
+      within(deposits).getByRole('button', {
+        name: 'Open queue, Add liquidity',
+      }),
+    );
+    expect(await summaryCard('Add liquidity')).toHaveAttribute('data-selected', 'true');
+    expect(await summaryCard('Swaps')).toHaveAttribute('data-selected', 'false');
+    await showFamily(user, /^Add liquidity/);
     expect(screen.queryByRole('heading', { name: 'Swap queue' })).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Add liquidity queue' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Add liquidity · next batch' })).toBeInTheDocument();
   });
 
   it('narrows by attention and by identifier, keeping the queue in order', async () => {
-    const user = dashboard({
+    const user = await dashboard({
       settlements: {
         requests: () =>
           Promise.resolve([
-            queued(swap({ swapId: 'swap-0003', arrivalSequence: 3, trader: 'other::1220bb' })),
+            queued(
+              swap({
+                swapId: 'swap-0003',
+                arrivalSequence: 3,
+                trader: 'other::1220bb',
+              }),
+            ),
             queued(swap()),
-            queued(swap({ swapId: 'swap-0002', arrivalSequence: 2, status: 'BLOCKED' })),
+            queued(
+              swap({
+                swapId: 'swap-0002',
+                arrivalSequence: 2,
+                status: 'BLOCKED',
+              }),
+            ),
           ]),
       },
     });
@@ -2175,23 +2883,24 @@ describe('one queue per request family', () => {
 
   it('shows empty queues, and a failed first read with a way back', async () => {
     let fail = true;
-    dashboard({
+    await dashboard({
       settlements: {
-        requests: () =>
-          fail ? Promise.reject(new Error('The venue could not be reached.')) : Promise.resolve([]),
+        requests: () => (fail ? Promise.reject(new Error('The venue could not be reached.')) : Promise.resolve([])),
       },
     });
 
+    expect(await summaryCard('Swaps')).toHaveTextContent('Queue unavailable');
+    expect(screen.queryByText('Reading queue')).not.toBeInTheDocument();
     const queue = await queueCard('Swap queue');
     expect(await within(queue).findByText('The venue could not be reached.')).toBeInTheDocument();
     fail = false;
     await userEvent.click(within(queue).getByRole('button', { name: 'Try again' }));
     expect(await within(queue).findByText('Nothing queued')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^Withdraw liquidity/ })).toHaveTextContent('Empty');
+    expect(await summaryCard('Withdraw liquidity')).toHaveTextContent('No requests waiting');
   });
 
   it('shows what each deposit in a confirmed batch minted, took and refunded', async () => {
-    const user = dashboard({
+    const user = await dashboard({
       settlements: {
         history: () =>
           page(
@@ -2228,17 +2937,23 @@ describe('one queue per request family', () => {
     expect(await within(await batchHistory()).findByText('2 deposits')).toBeInTheDocument();
     const dialog = await openBatch(user);
 
-    const first = within(dialog).getByText(/12.227 LP for/).closest('td')!;
+    const first = within(dialog)
+      .getByText(/12.227 LP for/)
+      .closest('td')!;
     expect(first.textContent).toContain('for 0.05 BTC + 2,990.00 USDC');
     expect(first.textContent).toContain('refunded 0.00 BTC + 10.00 USDC');
-    const second = within(dialog).getByText(/4.8989 LP for/).closest('td')!;
+    const second = within(dialog)
+      .getByText(/4.8989 LP for/)
+      .closest('td')!;
     expect(second.textContent).toContain('for 0.02 BTC + 1,200.00 USDC');
     expect(second.textContent).toContain('refunded 0.01 BTC + 0.00 USDC');
     expect(within(dialog).getAllByText('Deposit')).toHaveLength(2);
   });
 
   it('shows what each withdrawal in a confirmed batch burned and paid out', async () => {
-    const user = dashboard({ settlements: { history: () => page(WITHDRAWAL_BATCH) } });
+    const user = await dashboard({
+      settlements: { history: () => page(WITHDRAWAL_BATCH) },
+    });
 
     expect(await within(await batchHistory()).findByText('2 withdrawals')).toBeInTheDocument();
     const dialog = await openBatch(user);
@@ -2269,13 +2984,17 @@ describe('a queued request in full', () => {
 
   async function openEvidence(user: ReturnType<typeof userEvent.setup>, dialog: HTMLElement) {
     await user.click(
-      within(dialog).getByRole('button', { name: 'Identifiers, instruments and ledger evidence' }),
+      within(dialog).getByRole('button', {
+        name: 'Identifiers, instruments and ledger evidence',
+      }),
     );
   }
 
   it('leads a deposit with its bounds and result, and keeps full identities one step away', async () => {
-    const user = dashboard({
-      settlements: { requests: () => Promise.resolve([queuedDeposit(deposit())]) },
+    const user = await dashboard({
+      settlements: {
+        requests: () => Promise.resolve([queuedDeposit(deposit())]),
+      },
     });
 
     await showFamily(user, /^Add liquidity/);
@@ -2302,8 +3021,10 @@ describe('a queued request in full', () => {
   });
 
   it('marks a deferred request as held, apart from its status', async () => {
-    const user = dashboard({
-      settlements: { requests: () => Promise.resolve([queued(swap({ status: 'BLOCKED' }), true)]) },
+    const user = await dashboard({
+      settlements: {
+        requests: () => Promise.resolve([queued(swap({ status: 'BLOCKED' }), true)]),
+      },
     });
 
     const dialog = await openRequest(user, 'swap-0001');
@@ -2313,7 +3034,7 @@ describe('a queued request in full', () => {
   });
 
   it('shows a withdrawal’s burn and both payout floors, and a swap’s minimum and actual output', async () => {
-    const user = dashboard({
+    const user = await dashboard({
       settlements: {
         requests: () =>
           Promise.resolve([
@@ -2346,7 +3067,8 @@ describe('a queued request in full', () => {
     });
     let queueFails = false;
     let batches: Settlement[] = [earlier];
-    const user = dashboard({
+    const list = vi.fn(() => Promise.resolve(batches));
+    const user = await dashboard({
       settlements: {
         requests: () =>
           queueFails
@@ -2360,7 +3082,7 @@ describe('a queued request in full', () => {
                   }),
                 ),
               ]),
-        list: () => Promise.resolve(batches),
+        list,
       },
     });
 
@@ -2378,7 +3100,12 @@ describe('a queued request in full', () => {
         ],
         fills: [
           // Same id, other family: never this request's fill.
-          { type: 'swap', requestId: 'deposit-0001', amountOut: '1', outputInstrument: USDC },
+          {
+            type: 'swap',
+            requestId: 'deposit-0001',
+            amountOut: '1',
+            outputInstrument: USDC,
+          },
           // Same family and batch, another deposit: never this request's fill either.
           {
             type: 'deposit',
@@ -2413,13 +3140,23 @@ describe('a queued request in full', () => {
     await openEvidence(user, dialog);
     expect(copied(dialog, 'Settlement')).toBe('settle-0001');
     expect(copied(dialog, 'Batch ledger update')).toBe('1220update21');
+
+    // A later page no longer includes the confirmation; its outcome stays in the open detail.
+    batches = [earlier];
+    const reads = list.mock.calls.length;
+    await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(reads + 1), { timeout: 10_000 });
+    expect(within(dialog).getByText('Settled')).toBeInTheDocument();
+    expect(valueOf(dialog, 'LP minted')).toBe('12.227 LP');
+    expect(valueOf(dialog, 'Refunded')).toBe('0.00 BTC + 10.00 USDC');
+    expect(within(dialog).queryByText('Ratio outside signed bounds')).not.toBeInTheDocument();
+    expect(copied(dialog, 'Settlement')).toBe('settle-0001');
+    expect(copied(dialog, 'Batch ledger update')).toBe('1220update21');
   });
 
   it('matches each withdrawal to its own burn and payout in the batch they share', async () => {
-    const user = dashboard({
+    const user = await dashboard({
       settlements: {
-        requests: () =>
-          Promise.resolve([queuedWithdrawal(FIRST_WITHDRAWAL), queuedWithdrawal(SECOND_WITHDRAWAL)]),
+        requests: () => Promise.resolve([queuedWithdrawal(FIRST_WITHDRAWAL), queuedWithdrawal(SECOND_WITHDRAWAL)]),
         list: () => Promise.resolve([WITHDRAWAL_BATCH]),
       },
     });
@@ -2427,7 +3164,10 @@ describe('a queued request in full', () => {
     async function readOutcome(requestId: string) {
       const dialog = await openRequest(user, requestId);
       await within(dialog).findByText('Settled');
-      const read = { burned: valueOf(dialog, 'LP burned'), paid: valueOf(dialog, 'Paid out') };
+      const read = {
+        burned: valueOf(dialog, 'LP burned'),
+        paid: valueOf(dialog, 'Paid out'),
+      };
       await user.keyboard('{Escape}');
       return read;
     }
@@ -2440,24 +3180,34 @@ describe('a queued request in full', () => {
 
   it('says an outcome was not observed when a request vanishes without a batch', async () => {
     let queue: SettlementRequest[] = [queuedWithdrawal(withdrawal())];
-    const user = dashboard({ settlements: { requests: () => Promise.resolve(queue) } });
+    const user = await dashboard({
+      settlements: { requests: () => Promise.resolve(queue) },
+    });
 
     await showFamily(user, /^Withdraw liquidity/);
     const dialog = await openRequest(user, 'withdraw-0001');
     queue = [];
 
     expect(
-      await within(dialog).findByText(/Outcome not observed\. Last known status: Queued for settlement/, {}, {
-        timeout: 10_000,
-      }),
+      await within(dialog).findByText(
+        /Outcome not observed\. Last known status: Queued for settlement/,
+        {},
+        {
+          timeout: 10_000,
+        },
+      ),
     ).toBeInTheDocument();
     expect(within(dialog).queryByText('Not settled yet.')).not.toBeInTheDocument();
   });
 
   it('returns keyboard focus to the Details button that opened it', async () => {
-    const user = dashboard({ settlements: { requests: () => Promise.resolve([queued(swap())]) } });
+    const user = await dashboard({
+      settlements: { requests: () => Promise.resolve([queued(swap())]) },
+    });
 
-    const details = await screen.findByRole('button', { name: 'Details for request swap-0001' });
+    const details = await screen.findByRole('button', {
+      name: 'Details for request swap-0001',
+    });
     details.focus();
     await user.keyboard('{Enter}');
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
@@ -2470,7 +3220,9 @@ describe('a queued request in full', () => {
 
   it('returns focus to the search field when the request left the queue', async () => {
     let queue: SettlementRequest[] = [queued(swap())];
-    const user = dashboard({ settlements: { requests: () => Promise.resolve(queue) } });
+    const user = await dashboard({
+      settlements: { requests: () => Promise.resolve(queue) },
+    });
 
     const dialog = await openRequest(user, 'swap-0001');
     queue = [];
@@ -2482,13 +3234,11 @@ describe('a queued request in full', () => {
   });
 
   it('drops the open request, the filters and the preview when the operator changes pool', async () => {
-    const user = dashboard(
+    const user = await dashboard(
       {
         settlements: {
           requests: (poolId) =>
-            Promise.resolve(
-              poolId === POOL_ID ? [queued(swap())] : [queued(swap({ swapId: 'swap-eth-0001' }))],
-            ),
+            Promise.resolve(poolId === POOL_ID ? [queued(swap())] : [queued(swap({ swapId: 'swap-eth-0001' }))]),
         },
       },
       [POOL, OTHER],
@@ -2496,9 +3246,14 @@ describe('a queued request in full', () => {
 
     await user.type(await screen.findByLabelText('Search requests'), 'swap-0001');
     await pick(user, 'Pool', OTHER.name);
+    await showCurrentQueue();
 
     expect(await screen.findByLabelText('Search requests')).toHaveValue('');
-    expect(await screen.findByRole('button', { name: 'Details for request swap-eth-0001' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', {
+        name: 'Details for request swap-eth-0001',
+      }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Details for request swap-0001' })).not.toBeInTheDocument();
   });
 });

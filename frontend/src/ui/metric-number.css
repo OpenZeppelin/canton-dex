@@ -1,0 +1,12 @@
+.metric-number {
+  display: block;
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.metric-number-value {
+  display: inline-block;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-size: min(1em, calc(100cqi / var(--metric-character-width)));
+}

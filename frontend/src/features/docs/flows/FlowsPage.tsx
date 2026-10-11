@@ -2,6 +2,7 @@ import { Button } from '@openzeppelin/ui-components';
 import { useEffect, useMemo, useState } from 'react';
 import { Card } from '../../../ui/Card';
 import { ErrorState } from '../../../ui/States';
+import { usePageHeadingFocus } from '../../../ui/usePageHeadingFocus';
 import { DOCS_HOME, flowHash, flowIdOf, isFlowsHash } from '../routes';
 import { flows, type DamlFlow } from './catalog';
 import { Diagram } from './Diagram';
@@ -26,32 +27,38 @@ function useFlow(): DamlFlow {
   useEffect(() => {
     const { hash, pathname, search } = window.location;
     const named = flowIdOf(hash);
-    if (isFlowsHash(hash) && named && named !== flow.id) window.history.replaceState(null, '', pathname + search + flowHash(flow.id));
+    if (isFlowsHash(hash) && named && named !== flow.id)
+      window.history.replaceState(null, '', pathname + search + flowHash(flow.id));
   }, [flow.id, id]);
   return flow;
 }
 
 /** The Daml flow diagrams, rendered in the browser from `docs/flows/*.puml`. */
 export function FlowsPage() {
+  const heading = usePageHeadingFocus();
   const flow = useFlow();
   const parsed = useMemo(() => {
-    try { return { document: parseFlow(flow) }; }
-    catch (error) { return { error: error instanceof Error ? error : new Error(String(error)) }; }
+    try {
+      return { document: parseFlow(flow) };
+    } catch (error) {
+      return { error: error instanceof Error ? error : new Error(String(error)) };
+    }
   }, [flow]);
   return (
     <div className="daml-flows flex min-h-0 flex-1 flex-col">
       <header className="docs-diagram-header">
         <div className="docs-heading">
           <nav aria-label="Breadcrumb">
-            <a
-              href={DOCS_HOME}
-              className="docs-back-link"
-            >
+            <a href={DOCS_HOME} className="docs-back-link">
               Docs
             </a>
           </nav>
-          <span className="text-muted-foreground" aria-hidden="true">/</span>
-          <h1>Daml flows</h1>
+          <span className="text-muted-foreground" aria-hidden="true">
+            /
+          </span>
+          <h1 ref={heading} tabIndex={-1}>
+            Daml flows
+          </h1>
         </div>
         <nav className="docs-diagram-nav" aria-label="Flows">
           {flows.map((item) => (
@@ -60,7 +67,9 @@ export function FlowsPage() {
               size="sm"
               variant={item.id === flow.id ? 'default' : 'ghost'}
               aria-current={item.id === flow.id ? 'page' : undefined}
-              onClick={() => { window.location.hash = flowHash(item.id); }}
+              onClick={() => {
+                window.location.hash = flowHash(item.id);
+              }}
             >
               {item.title}
             </Button>

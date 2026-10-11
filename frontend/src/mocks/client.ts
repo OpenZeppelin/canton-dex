@@ -24,8 +24,7 @@ export interface FixtureBackendOptions {
  * rather than answer with something invented.
  */
 function absent<T>(operation: string): () => Promise<T> {
-  return () =>
-    Promise.reject(new DomainError(`The demo does not serve ${operation}`, 'NOT_FOUND'));
+  return () => Promise.reject(new DomainError(`The demo does not serve ${operation}`, 'NOT_FOUND'));
 }
 
 /** Returned values are copies, so screens can never mutate demo state in place. */
@@ -34,13 +33,12 @@ function copy<T>(value: T): T {
 }
 
 /**
- * The only implementation behind the port today. Everything it returns is
- * simulated, and the screens label it as such.
+ * Browser-only fixture backend, with simulated state shared by its demo identities.
  *
  * `clientFor` binds the domain surface to one actor, the way a token binds the
  * real backend. Every client shares one demo world, so switching identity
- * keeps requests, proposals and pools coherent. Ownership and role checks live
- * in the store, so the fixture refuses anything the real backend refuses.
+ * keeps requests, proposals and pools coherent. Store functions check each
+ * fixture actor's role and ownership.
  */
 export function createFixtureBackend(options: FixtureBackendOptions = {}): DexBackend {
   const latencyMs = options.latencyMs ?? 260;
@@ -60,8 +58,7 @@ export function createFixtureBackend(options: FixtureBackendOptions = {}): DexBa
 
   const controls: DemoControls = {
     listIdentities: () => settle(() => state.identities),
-    approveAsCounterparty: (proposalId, approver) =>
-      settle(() => demo.approveProposal(state, proposalId, approver)),
+    approveAsCounterparty: (proposalId, approver) => settle(() => demo.approveProposal(state, proposalId, approver)),
     reset: async () => {
       state = demo.seededDemoState();
     },
@@ -81,19 +78,19 @@ export function createFixtureBackend(options: FixtureBackendOptions = {}): DexBa
               const found = demo.findOnboardingForAccount(state, accountId);
               return found ? advanced(found) : null;
             }),
-          submitApplication: (application) =>
-            settle(() => demo.submitApplication(state, accountId, application)),
-          get: (onboardingId) =>
-            settle(() => advanced(demo.findOwnedOnboarding(state, accountId, onboardingId))),
-          prepareParty: (onboardingId, input) =>
-            settle(() => demo.prepareParty(state, accountId, onboardingId, input)),
-          confirmParty: (onboardingId, input) =>
-            settle(() => demo.confirmParty(state, accountId, onboardingId, input)),
+          submitApplication: (application) => settle(() => demo.submitApplication(state, accountId, application)),
+          get: (onboardingId) => settle(() => advanced(demo.findOwnedOnboarding(state, accountId, onboardingId))),
+          prepareParty: (onboardingId, input) => settle(() => demo.prepareParty(state, accountId, onboardingId, input)),
+          confirmParty: (onboardingId, input) => settle(() => demo.confirmParty(state, accountId, onboardingId, input)),
         },
 
         pools: {
           list: () => settle(() => demo.poolCatalogue(state, accountId)),
           get: absent('a pool of its own'),
+          market: absent('venue market data'),
+          marketPreview: absent('venue market preview'),
+          marketHistory: absent('venue market history'),
+          marketSparkline: absent('venue price sparkline'),
           access: () => settle(() => demo.poolAccess(state, accountId)),
           requestAccess: (poolId) => settle(() => demo.requestPoolAccess(state, accountId, poolId)),
         },
@@ -178,8 +175,7 @@ export function createFixtureBackend(options: FixtureBackendOptions = {}): DexBa
 
       demo: {
         onboarding: {
-          registerParty: (onboardingId) =>
-            settle(() => demo.simulatePartyRegistration(state, accountId, onboardingId)),
+          registerParty: (onboardingId) => settle(() => demo.simulatePartyRegistration(state, accountId, onboardingId)),
         },
 
         pools: {
@@ -188,8 +184,7 @@ export function createFixtureBackend(options: FixtureBackendOptions = {}): DexBa
           listProposals: () => settle(() => state.proposals),
           getProposal: (proposalId) => settle(() => demo.findProposal(state, proposalId)),
           createProposal: (input) => settle(() => demo.createProposal(state, accountId, input)),
-          requestCreation: (proposalId) =>
-            settle(() => demo.requestPoolCreation(state, accountId, proposalId)),
+          requestCreation: (proposalId) => settle(() => demo.requestPoolCreation(state, accountId, proposalId)),
         },
 
         swaps: {

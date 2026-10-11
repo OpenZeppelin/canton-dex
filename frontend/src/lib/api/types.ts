@@ -47,6 +47,7 @@ export type {
   FaucetPreparation,
   FaucetResult,
   FaucetStatus,
+  FaucetStatusQuery,
   GovernanceDecision,
   GovernancePool,
   GovernanceStatus,
@@ -77,6 +78,16 @@ export type {
   PoolCreationOptions,
   PoolDetail,
   PoolHealth,
+  PoolMarketCoverage,
+  PoolMarketHistory,
+  PoolMarketHistoryPoint,
+  PoolMarketHistoryQuery,
+  PoolMarketPriceStatus,
+  PoolMarketPriceView,
+  PoolMarketSummary,
+  PoolMarketUsdPrice,
+  PoolMarketWindow24h,
+  PoolMarketWindowTotals,
   PoolPause,
   PoolProposal as PoolProposalRecord,
   PoolProposalDecision,
@@ -87,6 +98,7 @@ export type {
   PoolSummary,
   PoolTerms,
   PrepareSwapInput,
+  PrepareFaucetClaimInput,
   Profile,
   ProjectedPoolState,
   RecoveryEffect,
@@ -251,13 +263,7 @@ export interface QuoteInput {
   slippageBps: number;
 }
 
-export type DexErrorCode =
-  | 'VALIDATION'
-  | 'CONFLICT'
-  | 'NOT_FOUND'
-  | 'EXPIRED'
-  | 'FORBIDDEN'
-  | 'UNAVAILABLE';
+export type DexErrorCode = 'VALIDATION' | 'CONFLICT' | 'NOT_FOUND' | 'EXPIRED' | 'FORBIDDEN' | 'UNAVAILABLE';
 
 /**
  * A rule the venue enforced, named so a screen can offer the right recovery.

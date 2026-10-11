@@ -1,0 +1,17 @@
+.wallet-action {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.wallet-action > button {
+  width: 100%;
+}
+
+.wallet-action-error {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}

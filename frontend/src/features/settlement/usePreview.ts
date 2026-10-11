@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useDexClient } from '../../app/runtime';
-import { useAsync, useChange, type AsyncResult } from '../../app/useAsync';
+import { useAsync, type AsyncResult } from '../../app/useAsync';
 import type { SettlementPreview, SettlementRequestRef } from '../../lib/api/types';
 import type { Family } from './queueRows';
 import { STALE_OBSERVATION_SECONDS } from './reserves';
@@ -63,12 +63,29 @@ export function usePreview({
   const client = useDexClient();
   const queueRef = useRef(queue);
   queueRef.current = queue;
+  const basis = JSON.stringify([
+    poolId,
+    family,
+    retryOf,
+    request?.type,
+    request?.requestId,
+    poolVersion,
+    policyVersion,
+    queue,
+    paused,
+  ]);
+  const basisRef = useRef(basis);
+  basisRef.current = basis;
+  const requestedBasis = useRef<string | undefined>(undefined);
 
   const read = useAsync(
     async (signal): Promise<Received> => {
+      requestedBasis.current = basisRef.current;
       const basis = queueRef.current;
       const preview = request
-        ? await client.admin.settlements.previewRequest(poolId, request, { signal })
+        ? await client.admin.settlements.previewRequest(poolId, request, {
+            signal,
+          })
         : await client.admin.settlements.preview(poolId, family, retryOf ?? undefined, { signal });
       return { preview, queue: basis, receivedAt: Date.now() };
     },
@@ -77,24 +94,39 @@ export function usePreview({
   );
   const { data, reload } = read;
 
-  useChange(poolVersion, reload);
-  useChange(policyVersion === undefined ? undefined : String(policyVersion), reload);
-  useChange(queue, reload);
-  useChange(String(paused), reload);
+  const selection = data?.preview.selection;
+  const moved =
+    selection !== undefined &&
+    ((poolVersion !== undefined && selection.stateVersion !== poolVersion) ||
+      (policyVersion !== undefined && selection.policyVersion !== policyVersion) ||
+      data?.preview.pool.paused !== paused ||
+      (queue !== undefined && data?.queue !== queue));
+  const refreshedBasis = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!enabled || (data !== undefined && !moved && read.error === undefined)) {
+      refreshedBasis.current = undefined;
+      return;
+    }
+    if (read.loading || refreshedBasis.current === basis) return;
+    if (!moved && !(read.error !== undefined && requestedBasis.current !== basis)) return;
+    // The first observation can already be newer than the preview. Refresh once
+    // per basis, so an older venue response cannot create an immediate retry loop.
+    refreshedBasis.current = basis;
+    reload();
+  }, [basis, data, enabled, moved, read.error, read.loading, reload]);
 
   const aged = data !== undefined && now - data.receivedAt > STALE_OBSERVATION_SECONDS * 1000;
   useEffect(() => {
     if (aged) reload();
   }, [aged, reload]);
 
-  const selection = data?.preview.selection;
-  const stale =
-    selection !== undefined &&
-    (aged ||
-      (poolVersion !== undefined && selection.stateVersion !== poolVersion) ||
-      (policyVersion !== undefined && selection.policyVersion !== policyVersion) ||
-      data?.preview.pool.paused !== paused ||
-      (data?.queue !== undefined && queue !== undefined && data.queue !== queue));
+  const stale = selection !== undefined && (aged || moved);
 
-  return { data: data?.preview, error: read.error, loading: read.loading, reload, stale };
+  return {
+    data: data?.preview,
+    error: read.error,
+    loading: read.loading,
+    reload,
+    stale,
+  };
 }

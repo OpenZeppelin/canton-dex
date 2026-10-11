@@ -2,7 +2,12 @@ import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createRef, StrictMode, useEffect } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { NotificationProvider, useNotifications, type NotificationDestination, type NotificationInput } from '../app/notifications';
+import {
+  NotificationProvider,
+  useNotifications,
+  type NotificationDestination,
+  type NotificationInput,
+} from '../app/notifications';
 import { NotificationBell, NotificationToast } from '../ui/NotificationBell';
 
 const CONTRACT_ID = '00a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f6071829';
@@ -25,6 +30,12 @@ const COMPLETED: NotificationInput = {
   tone: 'success',
   destination: 'trader-onboarding',
 };
+const SETTLED_SWAP: NotificationInput = {
+  id: 'activity:swap:older-swap:SETTLED',
+  title: 'Swap settled',
+  tone: 'success',
+  destination: { kind: 'request', type: 'swap', requestId: 'older-swap', poolId: 'pool-btc-usdc' },
+};
 
 function Publisher({ notices }: { notices: readonly NotificationInput[] }) {
   const { publish } = useNotifications();
@@ -32,7 +43,12 @@ function Publisher({ notices }: { notices: readonly NotificationInput[] }) {
   return null;
 }
 
-function center(notices: readonly NotificationInput[], onNavigate = vi.fn(), scope = 'trader', canNavigate?: (destination: NotificationDestination) => boolean) {
+function center(
+  notices: readonly NotificationInput[],
+  onNavigate = vi.fn(),
+  scope = 'trader',
+  canNavigate?: (destination: NotificationDestination) => boolean,
+) {
   const triggerRef = createRef<HTMLButtonElement>();
   return (
     <NotificationProvider key={scope}>
@@ -82,7 +98,8 @@ describe('the notification center', () => {
     render(center([APPROVED, ATTESTED]));
     const user = userEvent.setup();
 
-    expect(screen.getByRole('button', { name: 'Notifications, 2 unread' })).toBeInTheDocument();
+    const bell = screen.getByRole('button', { name: 'Notifications, 2 unread' });
+    expect(within(bell).getByText('2')).toBeVisible();
     const toast = screen.getByRole('status', { name: 'Updates' });
     expect(within(toast).getByText(ATTESTED.title)).toBeInTheDocument();
     expect(within(toast).queryByText(APPROVED.title)).not.toBeInTheDocument();
@@ -104,7 +121,7 @@ describe('the notification center', () => {
     const panel = await openCenter(user);
 
     await user.click(within(panel).getByRole('button', { name: `Mark read: ${APPROVED.title}` }));
-    expect(screen.getByRole('button', { name: 'Notifications, 1 unread' })).toBeInTheDocument();
+    expect(within(screen.getByRole('button', { name: 'Notifications, 1 unread' })).getByText('1')).toBeVisible();
     await user.click(within(panel).getByRole('button', { name: 'Unread' }));
     expect(within(panel).getByRole('button', { name: 'Unread' })).toHaveAttribute('aria-pressed', 'true');
     expect(within(panel).queryByText(APPROVED.title)).not.toBeInTheDocument();
@@ -112,7 +129,7 @@ describe('the notification center', () => {
 
     await user.click(within(panel).getByRole('button', { name: 'Mark all read' }));
     expect(within(panel).getByText('No unread notifications')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Notifications' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Notifications' })).not.toHaveTextContent(/\d/);
     await user.click(within(panel).getByRole('button', { name: 'All' }));
     expect(within(panel).getAllByRole('listitem')).toHaveLength(2);
     expect(within(panel).getByRole('button', { name: 'Mark all read' })).toBeDisabled();
@@ -120,19 +137,21 @@ describe('the notification center', () => {
 
   it('opens the relevant section, marks the notification read and closes the center', async () => {
     const navigate = vi.fn();
-    render(center([APPROVED], navigate));
+    render(center([SETTLED_SWAP], navigate));
     const user = userEvent.setup();
     const panel = await openCenter(user);
 
-    await user.click(within(panel).getByRole('button', { name: `View: ${APPROVED.title}` }));
+    await user.click(within(panel).getByRole('button', { name: `View: ${SETTLED_SWAP.title}` }));
 
-    expect(navigate).toHaveBeenCalledExactlyOnceWith('trader-onboarding');
+    expect(navigate).toHaveBeenCalledExactlyOnceWith(SETTLED_SWAP.destination);
     expect(screen.queryByRole('dialog', { name: 'Notifications' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Notifications' })).toBeInTheDocument();
     expect(screen.getByRole('status', { name: 'Updates' })).toBeEmptyDOMElement();
     const reopened = await openCenter(user);
-    expect(within(reopened).getByText(APPROVED.title)).toBeInTheDocument();
-    expect(within(reopened).queryByRole('button', { name: `Mark read: ${APPROVED.title}` })).not.toBeInTheDocument();
+    expect(within(reopened).getByText(SETTLED_SWAP.title)).toBeInTheDocument();
+    expect(
+      within(reopened).queryByRole('button', { name: `Mark read: ${SETTLED_SWAP.title}` }),
+    ).not.toBeInTheDocument();
   });
 
   it('keeps exact contract identifiers behind Details, with a working copy action', async () => {
@@ -184,7 +203,9 @@ describe('the notification center', () => {
       </NotificationProvider>,
     );
     const user = userEvent.setup();
-    expect(within(screen.getByRole('status', { name: 'Updates' })).queryByRole('button', { name: /^View:/ })).not.toBeInTheDocument();
+    expect(
+      within(screen.getByRole('status', { name: 'Updates' })).queryByRole('button', { name: /^View:/ }),
+    ).not.toBeInTheDocument();
 
     const panel = await openCenter(user);
     expect(within(panel).getByText(APPROVED.title)).toBeInTheDocument();
@@ -280,20 +301,23 @@ describe('the notification center', () => {
     expect(within(panel).getByRole('button', { name: 'Mark all read' })).toBeDisabled();
   });
 
-  it.each(['one', 'all'] as const)('does not dismiss history when Enter is repeated after marking %s read', async (selection) => {
-    render(center([APPROVED, ATTESTED]));
-    const user = userEvent.setup();
-    const panel = await openCenter(user);
-    const action = selection === 'one' ? `Mark read: ${ATTESTED.title}` : 'Mark all read';
+  it.each(['one', 'all'] as const)(
+    'does not dismiss history when Enter is repeated after marking %s read',
+    async (selection) => {
+      render(center([APPROVED, ATTESTED]));
+      const user = userEvent.setup();
+      const panel = await openCenter(user);
+      const action = selection === 'one' ? `Mark read: ${ATTESTED.title}` : 'Mark all read';
 
-    await activateWithKeyboard(user, within(panel).getByRole('button', { name: action }));
-    await user.keyboard('{Enter}{Enter}');
+      await activateWithKeyboard(user, within(panel).getByRole('button', { name: action }));
+      await user.keyboard('{Enter}{Enter}');
 
-    expect(within(panel).getByRole('heading', { name: 'Notifications' })).toHaveFocus();
-    expect(within(panel).getAllByRole('listitem')).toHaveLength(2);
-    expect(within(panel).getByText(APPROVED.title)).toBeInTheDocument();
-    expect(within(panel).getByText(ATTESTED.title)).toBeInTheDocument();
-  });
+      expect(within(panel).getByRole('heading', { name: 'Notifications' })).toHaveFocus();
+      expect(within(panel).getAllByRole('listitem')).toHaveLength(2);
+      expect(within(panel).getByText(APPROVED.title)).toBeInTheDocument();
+      expect(within(panel).getByText(ATTESTED.title)).toBeInTheDocument();
+    },
+  );
 
   it('keeps keyboard focus inside the center after Clear and resets its filter for new notifications', async () => {
     const result = render(center([APPROVED, ATTESTED]));
@@ -328,27 +352,31 @@ describe('the notification center', () => {
     expect(within(panel).queryByText('Event 0')).not.toBeInTheDocument();
   });
 
-  it.each(['history trimming', 'section access changes'] as const)('returns focus to the heading when %s removes the focused control', async (change) => {
-    const result = render(center([APPROVED]));
-    const panel = await openCenter(userEvent.setup());
-    const focused = within(panel).getByRole('button', {
-      name: change === 'history trimming' ? `Dismiss: ${APPROVED.title}` : `View: ${APPROVED.title}`,
-    });
-    await act(async () => focused.focus());
+  it.each(['history trimming', 'section access changes'] as const)(
+    'returns focus to the heading when %s removes the focused control',
+    async (change) => {
+      const result = render(center([APPROVED]));
+      const panel = await openCenter(userEvent.setup());
+      const focused = within(panel).getByRole('button', {
+        name: change === 'history trimming' ? `Dismiss: ${APPROVED.title}` : `View: ${APPROVED.title}`,
+      });
+      await act(async () => focused.focus());
 
-    if (change === 'history trimming') {
-      const notices = Array.from({ length: 50 }, (_, index): NotificationInput => ({
-        id: `new-event-${index}`, title: `New event ${index}`,
-      }));
-      result.rerender(center(notices));
-    } else {
-      result.rerender(center([APPROVED], vi.fn(), 'trader', () => false));
-    }
+      if (change === 'history trimming') {
+        const notices = Array.from({ length: 50 }, (_, index): NotificationInput => ({
+          id: `new-event-${index}`,
+          title: `New event ${index}`,
+        }));
+        result.rerender(center(notices));
+      } else {
+        result.rerender(center([APPROVED], vi.fn(), 'trader', () => false));
+      }
 
-    expect(focused).not.toBeInTheDocument();
-    expect(within(panel).getByRole('heading', { name: 'Notifications' })).toHaveFocus();
-    expect(screen.getByRole('dialog', { name: 'Notifications' })).toBeInTheDocument();
-  });
+      expect(focused).not.toBeInTheDocument();
+      expect(within(panel).getByRole('heading', { name: 'Notifications' })).toHaveFocus();
+      expect(screen.getByRole('dialog', { name: 'Notifications' })).toBeInTheDocument();
+    },
+  );
 });
 
 describe('the compact notification toast', () => {
@@ -374,10 +402,19 @@ describe('the compact notification toast', () => {
   });
 
   it('keeps focus outside the toast after the reader leaves it and section access changes', async () => {
-    const content = (available: boolean) => <><input aria-label="Outside the toast" />{center([APPROVED], vi.fn(), 'trader', () => available)}</>;
+    const content = (available: boolean) => (
+      <>
+        <input aria-label="Outside the toast" />
+        {center([APPROVED], vi.fn(), 'trader', () => available)}
+      </>
+    );
     const result = render(content(true));
     const toast = screen.getByRole('status', { name: 'Updates' });
-    await act(async () => within(toast).getByRole('button', { name: `View: ${APPROVED.title}` }).focus());
+    await act(async () =>
+      within(toast)
+        .getByRole('button', { name: `View: ${APPROVED.title}` })
+        .focus(),
+    );
     const outside = screen.getByRole('textbox', { name: 'Outside the toast' });
     await act(async () => outside.focus());
 
@@ -393,7 +430,11 @@ describe('the compact notification toast', () => {
     const toast = screen.getByRole('status', { name: 'Updates' });
     const countBeforeFocus = within(toast).queryByText(/more in Notifications/)?.textContent;
 
-    await act(async () => within(toast).getByRole('button', { name: `View: ${ATTESTED.title}` }).focus());
+    await act(async () =>
+      within(toast)
+        .getByRole('button', { name: `View: ${ATTESTED.title}` })
+        .focus(),
+    );
 
     expect(within(toast).queryByText(/more in Notifications/)?.textContent).toBe(countBeforeFocus);
     expect(within(toast).getByText('1 more in Notifications')).toBeInTheDocument();
@@ -406,41 +447,44 @@ describe('the compact notification toast', () => {
     expect(within(toast).queryByText(/more in Notifications/)).not.toBeInTheDocument();
   });
 
-  it.each(['dismiss', 'view'] as const)('keeps its focused %s control stable across expiry and new arrivals, then restores bell focus', async (action) => {
-    vi.useFakeTimers();
-    const navigate = vi.fn();
-    const result = render(center([APPROVED], navigate));
-    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    const toast = screen.getByRole('status', { name: 'Updates' });
-    const control = within(toast).getByRole('button', {
-      name: action === 'view' ? `View: ${APPROVED.title}` : `Dismiss notification: ${APPROVED.title}`,
-    });
-    await act(async () => control.focus());
-    await act(async () => vi.advanceTimersByTime(7_000));
-    expect(control).toHaveFocus();
+  it.each(['dismiss', 'view'] as const)(
+    'keeps its focused %s control stable across expiry and new arrivals, then restores bell focus',
+    async (action) => {
+      vi.useFakeTimers();
+      const navigate = vi.fn();
+      const result = render(center([APPROVED], navigate));
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const toast = screen.getByRole('status', { name: 'Updates' });
+      const control = within(toast).getByRole('button', {
+        name: action === 'view' ? `View: ${APPROVED.title}` : `Dismiss notification: ${APPROVED.title}`,
+      });
+      await act(async () => control.focus());
+      await act(async () => vi.advanceTimersByTime(7_000));
+      expect(control).toHaveFocus();
 
-    result.rerender(center([{ ...ATTESTED, destination: 'trader-liquidity' }], navigate));
-    await act(async () => vi.advanceTimersByTime(14_000));
-    expect(control).toHaveFocus();
-    expect(toast).toContainElement(control);
-    expect(within(toast).getByText('1 more in Notifications')).toBeInTheDocument();
-    expect(within(toast).queryByText(ATTESTED.title)).not.toBeInTheDocument();
+      result.rerender(center([{ ...ATTESTED, destination: 'trader-liquidity' }], navigate));
+      await act(async () => vi.advanceTimersByTime(14_000));
+      expect(control).toHaveFocus();
+      expect(toast).toContainElement(control);
+      expect(within(toast).getByText('1 more in Notifications')).toBeInTheDocument();
+      expect(within(toast).queryByText(ATTESTED.title)).not.toBeInTheDocument();
 
-    await act(async () => {
-      const activation = user.keyboard('{Enter}');
-      await vi.advanceTimersByTimeAsync(0);
-      await activation;
-    });
-    expect(screen.getByRole('button', { name: /^Notifications/ })).toHaveFocus();
-    if (action === 'view') expect(navigate).toHaveBeenCalledExactlyOnceWith('trader-onboarding');
-    else expect(navigate).not.toHaveBeenCalled();
-    expect(within(toast).getByText(ATTESTED.title)).toBeInTheDocument();
-    await act(async () => vi.advanceTimersByTime(6_999));
-    expect(within(toast).getByText(ATTESTED.title)).toBeInTheDocument();
-    await act(async () => vi.advanceTimersByTime(1));
-    expect(toast).toBeEmptyDOMElement();
-    expect(screen.getByRole('button', { name: /^Notifications/ })).toHaveFocus();
-  });
+      await act(async () => {
+        const activation = user.keyboard('{Enter}');
+        await vi.advanceTimersByTimeAsync(0);
+        await activation;
+      });
+      expect(screen.getByRole('button', { name: /^Notifications/ })).toHaveFocus();
+      if (action === 'view') expect(navigate).toHaveBeenCalledExactlyOnceWith('trader-onboarding');
+      else expect(navigate).not.toHaveBeenCalled();
+      expect(within(toast).getByText(ATTESTED.title)).toBeInTheDocument();
+      await act(async () => vi.advanceTimersByTime(6_999));
+      expect(within(toast).getByText(ATTESTED.title)).toBeInTheDocument();
+      await act(async () => vi.advanceTimersByTime(1));
+      expect(toast).toBeEmptyDOMElement();
+      expect(screen.getByRole('button', { name: /^Notifications/ })).toHaveFocus();
+    },
+  );
 
   it('expires after seven seconds while retaining unread history', async () => {
     vi.useFakeTimers();
@@ -466,12 +510,12 @@ describe('the compact notification toast', () => {
     await user.click(screen.getByRole('button', { name: `Dismiss notification: ${APPROVED.title}` }));
     expect(screen.getByRole('status', { name: 'Updates' })).toBeEmptyDOMElement();
     expect(screen.getByRole('button', { name: 'Notifications, 1 unread' })).toBeInTheDocument();
-    result.rerender(center([ATTESTED], navigate));
+    result.rerender(center([SETTLED_SWAP], navigate));
     const toast = screen.getByRole('status', { name: 'Updates' });
     expect(within(toast).queryByText(CONTRACT_ID)).not.toBeInTheDocument();
-    await user.click(within(toast).getByRole('button', { name: `View: ${ATTESTED.title}` }));
+    await user.click(within(toast).getByRole('button', { name: `View: ${SETTLED_SWAP.title}` }));
 
-    expect(navigate).toHaveBeenCalledExactlyOnceWith('trader-onboarding');
+    expect(navigate).toHaveBeenCalledExactlyOnceWith(SETTLED_SWAP.destination);
     expect(toast).toBeEmptyDOMElement();
     expect(screen.getByRole('button', { name: 'Notifications, 1 unread' })).toBeInTheDocument();
   });
