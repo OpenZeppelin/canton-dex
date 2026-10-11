@@ -1,17 +1,19 @@
+import type { TransactionPreparation } from './common.js';
 import type { InstrumentId } from './pool.js';
 
 export type LiquidityKind = 'DEPOSIT' | 'WITHDRAW';
 
-/** `INITIAL` seeds an empty pool at its configured ratio; `PROPORTIONAL` joins at the reserves. */
+/** `INITIAL` seeds an empty pool at its configured ratio; `PROPORTIONAL` uses the current reserve ratio. */
 export type DepositMode = 'INITIAL' | 'PROPORTIONAL';
 
 export type LiquidityAction = 'SUBMIT' | 'RECOVER';
 
 /**
- * `EXPIRED` means the deadline passed and nothing is recovered yet.
- * `CANCELLING` awaits the venue release; `CANCELLED` confirms all allocations
- * were released, with the coarse venue reason in `errorCode`.
- * `RECOVERED` confirms trader recovery. `FAILED` requests created none.
+ * `EXPIRED` means the settlement deadline elapsed and full allocation release is
+ * unconfirmed. `CANCELLING` means venue cancellation is in progress; `CANCELLED`
+ * confirms release of all allocations, with the venue reason in `errorCode`.
+ * `RECOVERED` confirms full release through trader recovery. `FAILED` means the
+ * submission failed without creating allocations.
  */
 export type LiquidityStatus =
   | 'PREPARED'
@@ -65,7 +67,7 @@ export interface DepositTerms extends SharedTerms {
   minLpOut: string;
   minRatio: string;
   maxRatio: string;
-  /** LP locked in the pool and never minted; null on a proportional deposit. */
+  /** Permanently locked LP supply that is never minted; null for a proportional deposit. */
   initialMinimumLp: string | null;
 }
 
@@ -84,7 +86,7 @@ interface QuoteFields {
   slippageBps: number;
 }
 
-/** Expected figures are estimates; the minimums and ratio bounds are what the trader signs. */
+/** Expected amounts are estimates; minimums and ratio bounds are proposed limits for preparation. */
 export type DepositQuote = DepositTerms & QuoteFields;
 export type WithdrawalQuote = WithdrawalTerms & QuoteFields;
 
@@ -103,7 +105,7 @@ export interface PrepareWithdrawalInput {
   settlementDeadline: string;
 }
 
-/** `RELEASE_PERMISSION` withdraws a receipt authorization and returns no funds. */
+/** `RELEASE_PERMISSION` withdraws an authorization to receive tokens and returns no funds. */
 export type RecoveryKind = 'RETURN_FUNDS' | 'RELEASE_PERMISSION';
 
 export interface RecoveryEffect {
@@ -113,18 +115,14 @@ export interface RecoveryEffect {
   kind: RecoveryKind;
 }
 
-/** One hash covering all three allocations, signed by the wallet unchanged. */
-export interface LiquidityPreparation<Terms> {
-  preparationId: string;
+/**
+ * Signing details for a transaction that creates the request's three allocations
+ * or recovers its remaining allocations. The caller passes the hash to the wallet unchanged.
+ */
+export interface LiquidityPreparation<Terms> extends TransactionPreparation {
   requestId: string;
   action: LiquidityAction;
   terms: Terms;
-  preparedTransactionHash: string;
-  hashEncoding: string;
-  hashingSchemeVersion: number;
-  partyId: string;
-  publicKeyFingerprint: string;
-  expiresAt: string;
   /** Empty unless `action` is `RECOVER`. */
   recoveryEffects: readonly RecoveryEffect[];
 }
@@ -181,7 +179,7 @@ export interface LiquidityActivityQuery {
   cursor?: string;
 }
 
-/** `allocatedLp` is locked in unsettled withdrawals; values are computed by the venue. */
+/** `allocatedLp` counts locked LP holdings; the backend computes all values at one ledger offset. */
 export interface LpPosition {
   poolId: string;
   poolName: string;

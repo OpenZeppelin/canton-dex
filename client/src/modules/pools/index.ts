@@ -1,21 +1,38 @@
-import type { Send } from '../../core/http.js';
-import { getPoolAccess, requestPoolAccess } from './access.js';
-import { getPool } from './get.js';
-import { listPools } from './list.js';
-import { getPoolMarket, poolMarketHistory, poolMarketPreview, poolMarketSparkline } from './market.js';
-import type { PoolsApi } from './types.js';
+import { get, post, segment, type Send } from '../../core/http.js';
+import type { RequestOptions } from '../../types/common.js';
+import type {
+  PoolMarketHistory,
+  PoolMarketHistoryQuery,
+  PoolMarketPreview,
+  PoolMarketSparkline,
+  PoolMarketSummary,
+} from '../../types/market.js';
+import type { PoolAccessRequest, PoolAccessStatus, PoolDetail, PoolSummary } from '../../types/pool.js';
+
+/** Pool catalogue, access requests and aggregate market data. */
+export interface PoolsApi {
+  /** Active pools, restricted to assigned pools for operators. Listing does not grant trader access. */
+  list(options?: RequestOptions): Promise<PoolSummary[]>;
+  /** One pool, available to any authenticated caller. */
+  get(poolId: string, options?: RequestOptions): Promise<PoolDetail>;
+  market(poolId: string, options?: RequestOptions): Promise<PoolMarketSummary>;
+  marketHistory(poolId: string, query?: PoolMarketHistoryQuery, options?: RequestOptions): Promise<PoolMarketHistory>;
+  marketSparkline(poolId: string, options?: RequestOptions): Promise<PoolMarketSparkline>;
+  marketPreview(poolId: string, options?: RequestOptions): Promise<PoolMarketPreview>;
+  access(options?: RequestOptions): Promise<PoolAccessStatus[]>;
+  requestAccess(poolId: string, options?: RequestOptions): Promise<PoolAccessRequest>;
+}
 
 export function createPoolsApi(send: Send): PoolsApi {
   return {
-    list: (options) => listPools(send, options),
-    get: (poolId, options) => getPool(send, poolId, options),
-    market: (poolId, options) => getPoolMarket(send, poolId, options),
-    marketHistory: (poolId, query, options) => poolMarketHistory(send, poolId, query, options),
-    marketSparkline: (poolId, options) => poolMarketSparkline(send, poolId, options),
-    marketPreview: (poolId, options) => poolMarketPreview(send, poolId, options),
-    access: (options) => getPoolAccess(send, options),
-    requestAccess: (poolId, options) => requestPoolAccess(send, poolId, options),
+    list: async (options) => get(send, '/v1/pools', options),
+    get: async (poolId, options) => get(send, `/v1/pools/${segment(poolId)}`, options),
+    market: async (poolId, options) => get(send, `/v1/pools/${segment(poolId)}/market`, options),
+    marketHistory: async (poolId, query = {}, options) =>
+      get(send, `/v1/pools/${segment(poolId)}/market/history`, options, { before: query.before, limit: query.limit }),
+    marketSparkline: async (poolId, options) => get(send, `/v1/pools/${segment(poolId)}/market/sparkline`, options),
+    marketPreview: async (poolId, options) => get(send, `/v1/pools/${segment(poolId)}/market/preview`, options),
+    access: (options) => get(send, '/v1/pool-access', options),
+    requestAccess: (poolId, options) => post(send, `/v1/pools/${segment(poolId)}/access-requests`, {}, options),
   };
 }
-
-export type { PoolsApi } from './types.js';

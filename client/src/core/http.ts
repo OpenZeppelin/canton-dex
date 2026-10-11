@@ -1,12 +1,12 @@
 /**
- * Sends typed requests and returns results or errors.
+ * Sends API requests and parses JSON responses.
  *
  * @remarks
- * Stateless library transport. It does not sign, settle, poll, cache or retry requests.
+ * Stateless HTTP transport. It does not sign, settle, poll, cache, or retry requests.
  *
  * @packageDocumentation
  */
-import { DexClientError, readProblem, type ProblemDetails } from '../errors.js';
+import { DexClientError, readProblem } from '../errors.js';
 import type { DexClientConfig, RequestOptions } from '../types/common.js';
 
 export interface HttpRequest {
@@ -14,36 +14,35 @@ export interface HttpRequest {
   /** An API path with every dynamic segment already encoded. */
   path: string;
   /**
-   * Appended as a query string. A parameter whose value is undefined is left
-   * out, so the route applies its own default rather than being sent a blank.
+   * Appends encoded query parameters. Undefined values are omitted so the
+   * backend can apply its defaults.
    */
   query?: Readonly<Record<string, string | number | undefined>>;
-  /** Serialized only when present, so a bodyless request stays bodyless. */
+  /** Serialized as JSON when defined. */
   body?: unknown;
   /**
-   * True where a JSON `null` is an answer the route gives on purpose, as
-   * `GET /v1/onboardings/mine` does before the caller has applied. Everywhere
-   * else a null body stays a protocol error.
+   * Allows JSON `null` as a successful result, as on
+   * `GET /v1/onboardings/mine` before the caller applies.
    */
   nullable?: boolean;
   /**
-   * True where the route answers `204 No Content` on purpose, as a deferral
-   * does. Success then resolves with nothing, and no body is read as a record.
+   * Returns undefined for successful responses, including `204 No Content`
+   * from deferral routes. The response body is read and then discarded.
    */
   empty?: boolean;
 }
 
-/** The transport each module is handed. `index.ts` does not re-export it. */
+/** Shared transport for API operations; `index.ts` does not re-export it. */
 export type Send = <T>(request: HttpRequest, options?: RequestOptions) => Promise<T>;
 
 const ACCEPT = 'application/json, application/problem+json';
 
-/** Encodes one dynamic segment. Every identifier in a path goes through this. */
+/** Encodes each dynamic path identifier as one segment. */
 export function segment(value: string): string {
   return encodeURIComponent(value);
 }
 
-/** The one place a query is encoded, so no caller builds a string by hand. */
+/** Encodes query parameters and omits undefined values. */
 function queryString(query: HttpRequest['query']): string {
   if (query === undefined) return '';
   const params = new URLSearchParams();
@@ -57,68 +56,43 @@ function queryString(query: HttpRequest['query']): string {
 const BASE_URL_RULE =
   'baseUrl must be an absolute http(s) URL with a host, or a root-relative path such as "/api", and carry no query, fragment, backslash or control character';
 
-/**
- * Characters a base URL may never carry: a backslash reads as a separator, a
- * control character is dropped by URL parsing rather than refused, and a query
- * or fragment cuts the path short once an API path is appended to it.
- */
+/** Block backslashes, query/fragment delimiters, and controls discarded by URL parsing. */
 const FORBIDDEN = /[\\?#\u0000-\u001f\u007f]/;
 
-/** Exactly one leading slash, so `//host` and `///host` never qualify. */
+/** Requires exactly one leading slash; rejects `//host` and `///host`. */
 const ROOT_RELATIVE = /^\/(?!\/)/;
 
-/** Stands in for the page origin, so a root-relative base can be tested against it. */
-const PROBE_ORIGIN = 'http://base.invalid';
-
 /**
- * An absolute `http(s)` URL with a host, or a root-relative path.
- *
- * Anything that could move the origin is refused, because the bearer token
- * would then reach a host the operator never configured. Two rules do that,
- * and neither covers the other:
- *
- * - A base must have exactly one leading slash. This is a rule about shape, not
- *   about where it happens to resolve, because a protocol-relative base naming
- *   the probe host would otherwise resolve to the probe origin and pass.
- * - What is left must still resolve to the probe origin, which is what catches
- *   `/\evil.test`, where the backslash reads as a separator.
- *
- * `FORBIDDEN` covers the rest.
+ * Checks the base URL before appending an API path and sending a bearer token.
+ * The character and slash guards keep root-relative paths on the page origin.
  */
 function resolveBase(baseUrl: string): string {
   const trimmed = baseUrl.trim();
   if (trimmed === '') return '';
   if (FORBIDDEN.test(trimmed)) throw new TypeError(BASE_URL_RULE);
 
-  let url: URL;
-  try {
-    url = new URL(trimmed, PROBE_ORIGIN);
-  } catch {
-    throw new TypeError(BASE_URL_RULE);
-  }
-
-  if (/^https?:\/\//i.test(trimmed)) {
-    if (url.host === '') throw new TypeError(BASE_URL_RULE);
-  } else if (!ROOT_RELATIVE.test(trimmed) || url.origin !== PROBE_ORIGIN) {
-    throw new TypeError(BASE_URL_RULE);
+  if (!ROOT_RELATIVE.test(trimmed)) {
+    try {
+      if (!/^https?:\/\//i.test(trimmed) || new URL(trimmed).host === '') {
+        throw new TypeError(BASE_URL_RULE);
+      }
+    } catch {
+      throw new TypeError(BASE_URL_RULE);
+    }
   }
   return trimmed.replace(/\/+$/, '');
 }
 
-async function bearerToken(
-  config: DexClientConfig,
-  signal: AbortSignal | undefined,
-): Promise<string> {
+async function bearerToken(config: DexClientConfig, signal: AbortSignal | undefined): Promise<string> {
   let token: string | null;
   try {
     token = await config.getAccessToken();
   } catch (cause) {
-    // A provider that rejects because the caller gave up reports the abort.
+    // An aborted signal takes precedence over a provider failure.
     signal?.throwIfAborted();
     throw new DexClientError('authentication', 'The access token provider failed', { cause });
   }
-  // The provider may have taken a while. A caller who gave up in the meantime
-  // gets their own AbortError, whatever the provider ended up answering.
+  // Honor cancellation before validating the provider's result.
   signal?.throwIfAborted();
   if (typeof token !== 'string' || token.trim() === '') {
     throw new DexClientError('authentication', 'No access token is available');
@@ -126,7 +100,7 @@ async function bearerToken(
   return token;
 }
 
-/** Parsed JSON, or undefined when the body is empty or not JSON at all. */
+/** Parses JSON; returns undefined for empty or malformed input. */
 function parseJson(text: string): unknown {
   if (text === '') return undefined;
   try {
@@ -136,17 +110,12 @@ function parseJson(text: string): unknown {
   }
 }
 
-function httpMessage(status: number, problem: ProblemDetails | undefined): string {
-  const detail = problem?.detail ?? problem?.title;
-  return detail === undefined ? `HTTP ${status}` : `HTTP ${status}: ${detail}`;
-}
-
 /**
- * Builds the one request function every operation goes through.
+ * Creates the HTTP transport shared by API operations.
  *
- * It sends exactly one attempt: there is no retry, no idempotency key and no
- * cache, because a POST that fails after leaving has an unknown outcome on the
- * server and replaying it is not this client's decision to make.
+ * Fetch runs at most once per call. A lost POST response leaves the server's
+ * outcome unknown, so the caller decides whether to retry. The transport adds
+ * no idempotency header and does not cache responses.
  */
 export function createSend(config: DexClientConfig): Send {
   const base = resolveBase(config.baseUrl);
@@ -175,30 +144,29 @@ export function createSend(config: DexClientConfig): Send {
         headers,
         body: hasBody ? JSON.stringify(request.body) : undefined,
         signal,
-        // No cookie ever rides along with the bearer token, and a redirect is
-        // refused rather than carrying the Authorization header somewhere else.
+        // Omit cookies and reject redirects to keep Authorization on this request.
         credentials: 'omit',
         redirect: 'error',
       });
     } catch (cause) {
-      // A cancelled request is the caller's own AbortError, not a failure.
+      // Preserve the caller's cancellation reason when the signal is aborted.
       signal?.throwIfAborted();
       throw new DexClientError('network', 'The request did not complete', { cause });
     }
 
-    // Read separately: once a response exists, its status outranks a body the
-    // connection failed to deliver.
+    // Keep the HTTP status if reading the body fails without cancellation.
     let body: unknown;
     try {
       body = parseJson(await response.text());
     } catch {
       signal?.throwIfAborted();
-      body = undefined;
     }
 
     if (!response.ok) {
       const problem = readProblem(body);
-      throw new DexClientError('http', httpMessage(response.status, problem), {
+      const detail = problem?.detail ?? problem?.title;
+      const message = detail === undefined ? `HTTP ${response.status}` : `HTTP ${response.status}: ${detail}`;
+      throw new DexClientError('http', message, {
         status: response.status,
         problem,
       });
@@ -211,4 +179,12 @@ export function createSend(config: DexClientConfig): Send {
     }
     return body as T;
   };
+}
+
+export function get<T>(send: Send, path: string, options?: RequestOptions, query?: HttpRequest['query']): Promise<T> {
+  return send<T>({ method: 'GET', path, query }, options);
+}
+
+export function post<T>(send: Send, path: string, body: unknown, options?: RequestOptions): Promise<T> {
+  return send<T>({ method: 'POST', path, body }, options);
 }

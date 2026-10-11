@@ -1,10 +1,14 @@
+import { createDexClient } from './client.js';
+import type { DexClientConfig } from './types/common.js';
 import type {
   DepositPreparation,
   DepositQuote,
+  DepositTerms,
   DepositRequest,
   LpPositions,
   WithdrawalPreparation,
   WithdrawalQuote,
+  WithdrawalTerms,
   WithdrawalRequest,
 } from './types/liquidity.js';
 import type { Onboarding, OnboardingDocument } from './types/onboarding.js';
@@ -16,10 +20,10 @@ import type {
   SettlementPolicy,
   SettlementPreview,
 } from './types/settlement.js';
-import type { Swap, SwapPreparation, SwapQuote } from './types/swap.js';
+import type { Swap, SwapPreparation, SwapQuote, SwapTerms } from './types/swap.js';
 import type { TokenBalances, FaucetPreparation } from './types/token.js';
 
-/** What the client actually put on the wire, as the injected fetch saw it. */
+/** Request arguments captured by the injected fetch. */
 export interface RecordedCall {
   url: string;
   method: string;
@@ -30,30 +34,14 @@ export interface RecordedCall {
   signal: AbortSignal | undefined;
 }
 
-export interface Recorder {
-  calls: RecordedCall[];
-  fetchImpl: typeof fetch;
-}
-
-/** Reads a plain object, an array of pairs or a `Headers`, as fetch itself would. */
-function headersOf(init: RequestInit | undefined): Record<string, string> {
-  if (!init?.headers) return {};
-  const headers: Record<string, string> = {};
-  // Headers lowercases every name itself, which is what the assertions expect.
-  new Headers(init.headers).forEach((value, name) => {
-    headers[name] = value;
-  });
-  return headers;
-}
-
 /** An injected fetch that records every call and answers with `reply`. */
-export function recordFetch(reply: (call: RecordedCall) => Response | Promise<Response>): Recorder {
+export function recordFetch(reply: (call: RecordedCall) => Response | Promise<Response>) {
   const calls: RecordedCall[] = [];
-  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const fetchImpl: typeof fetch = async (input, init) => {
     const call: RecordedCall = {
       url: String(input),
       method: init?.method ?? 'GET',
-      headers: headersOf(init),
+      headers: Object.fromEntries(new Headers(init?.headers)),
       body: init?.body === undefined || init.body === null ? undefined : String(init.body),
       credentials: init?.credentials,
       redirect: init?.redirect,
@@ -61,19 +49,30 @@ export function recordFetch(reply: (call: RecordedCall) => Response | Promise<Re
     };
     calls.push(call);
     return reply(call);
-  }) as unknown as typeof fetch;
+  };
   return { calls, fetchImpl };
 }
 
-export function jsonResponse(
-  status: number,
-  body: unknown,
-  contentType = 'application/json',
-): Response {
+export function jsonResponse(status: number, body: unknown, contentType = 'application/json'): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { 'content-type': contentType },
   });
+}
+
+export function clientAnswering(reply: Parameters<typeof recordFetch>[0], config: Partial<DexClientConfig> = {}) {
+  const { calls, fetchImpl } = recordFetch(reply);
+  const client = createDexClient({
+    baseUrl: 'https://venue.example.com',
+    getAccessToken: () => 'token',
+    ...config,
+    fetchImpl,
+  });
+  return { client, calls };
+}
+
+export function clientWith(body: unknown, status = 200, contentType = 'application/json') {
+  return clientAnswering(() => jsonResponse(status, body, contentType));
 }
 
 export const PASSPORT: OnboardingDocument = {
@@ -85,7 +84,7 @@ export const PASSPORT: OnboardingDocument = {
   simulated: true,
 };
 
-/** A complete record with every nullable field filled, as a settled onboarding looks. */
+/** Completed onboarding fixture with all nullable fields populated. */
 export const COMPLETED_ONBOARDING: Onboarding = {
   id: '7f1c3d9e-0000-4000-8000-000000000001',
   accountId: 'b2e4f6a8-0000-4000-8000-000000000002',
@@ -138,7 +137,7 @@ export const COMPLETED_ONBOARDING: Onboarding = {
   suggestedPartyHint: 'sullivan_capital',
 };
 
-/** A fresh record: nothing reviewed, no party, no ledger work. */
+/** New application with no review, party preparation, or ledger steps. */
 export const NEW_ONBOARDING: Onboarding = {
   id: '7f1c3d9e-0000-4000-8000-000000000007',
   accountId: 'b2e4f6a8-0000-4000-8000-000000000002',
@@ -157,7 +156,7 @@ export const NEW_ONBOARDING: Onboarding = {
   suggestedPartyHint: 'acme_trading',
 };
 
-/** A pool the dvv configured and nobody has deposited into yet. */
+/** Empty pool terms configured by the DVV. */
 export const POOL_TERMS: PoolTerms = {
   dvv: 'dvv::1220dvv',
   baseInstrumentId: { admin: 'issuer-usdc::1220usdc', id: 'USDC' },
@@ -172,7 +171,7 @@ export const POOL_TERMS: PoolTerms = {
   initialRatio: '0.9200000000',
 };
 
-/** A proposal the venue is still holding, waiting for the dvv to act. */
+/** Pending pool proposal awaiting a DVV decision. */
 export const PENDING_PROPOSAL: PoolProposal = {
   proposalId: 'a7c9e1f3-0000-4000-8000-00000000000b',
   name: 'USDC / EURC',
@@ -194,7 +193,7 @@ export const PENDING_PROPOSAL: PoolProposal = {
   error: null,
 };
 
-/** The same proposal once the dvv accepted it and the pool exists. */
+/** Pool proposal after DVV acceptance and pool creation. */
 export const CREATED_PROPOSAL: PoolProposal = {
   ...PENDING_PROPOSAL,
   status: 'CREATED',
@@ -219,9 +218,7 @@ export const POOL_DETAIL: PoolDetail = {
 const BTC = { admin: 'issuer::1220iss', id: 'BTC' };
 const USDC = { admin: 'issuer::1220iss', id: 'USDC' };
 
-/** A live price, with the minimum the signed request would bind. */
-export const SWAP_QUOTE: SwapQuote = {
-  quoteId: 'bb111111-0000-4000-8000-00000000000c',
+const SWAP_TERMS: SwapTerms = {
   poolId: '00pool0001',
   poolName: 'BTC / USDC',
   trader: 'sullivan_capital::1220f4c1a977a',
@@ -232,30 +229,24 @@ export const SWAP_QUOTE: SwapQuote = {
   expectedOut: '2961.474103',
   feeAmount: '0.00015',
   minOut: '2946.666732',
-  slippageBps: 50,
-  stateId: '00state0001',
-  quoteExpiresAt: '2026-09-19T12:00:30Z',
   settlementDeadline: '2026-09-19T12:10:00Z',
 };
 
-/** What the wallet is asked to sign: a 32-byte hash, base64, under scheme V3. */
+/** Swap quote fixture with the minimum output the trader signs. */
+export const SWAP_QUOTE: SwapQuote = {
+  quoteId: 'bb111111-0000-4000-8000-00000000000c',
+  ...SWAP_TERMS,
+  slippageBps: 50,
+  stateId: '00state0001',
+  quoteExpiresAt: '2026-09-19T12:00:30Z',
+};
+
+/** Wallet preparation with a 32-byte base64 hash under scheme V3. */
 export const SWAP_PREPARATION: SwapPreparation = {
   preparationId: 'cc222222-0000-4000-8000-00000000000d',
   swapId: 'dd333333-0000-4000-8000-00000000000e',
   action: 'SUBMIT',
-  terms: {
-    poolId: SWAP_QUOTE.poolId,
-    poolName: SWAP_QUOTE.poolName,
-    trader: SWAP_QUOTE.trader,
-    direction: SWAP_QUOTE.direction,
-    inputInstrument: BTC,
-    outputInstrument: USDC,
-    amountIn: SWAP_QUOTE.amountIn,
-    expectedOut: SWAP_QUOTE.expectedOut,
-    feeAmount: SWAP_QUOTE.feeAmount,
-    minOut: SWAP_QUOTE.minOut,
-    settlementDeadline: SWAP_QUOTE.settlementDeadline,
-  },
+  terms: { ...SWAP_TERMS },
   preparedTransactionHash: 'ESIzRFVmd4iZqrvM3e7/ABEiM0RVZneImaq7zN3u/wA=',
   hashEncoding: 'base64',
   hashingSchemeVersion: 3,
@@ -264,21 +255,11 @@ export const SWAP_PREPARATION: SwapPreparation = {
   expiresAt: '2026-09-19T12:00:45Z',
 };
 
-/** A request the ledger confirmed and the pool has queued, not yet settled. */
+/** Swap with confirmed allocations, queued for settlement. */
 export const QUEUED_SWAP: Swap = {
   swapId: SWAP_PREPARATION.swapId,
   quoteId: SWAP_QUOTE.quoteId,
-  poolId: SWAP_QUOTE.poolId,
-  poolName: SWAP_QUOTE.poolName,
-  trader: SWAP_QUOTE.trader,
-  direction: 'BaseToQuote',
-  inputInstrument: BTC,
-  outputInstrument: USDC,
-  amountIn: SWAP_QUOTE.amountIn,
-  expectedOut: SWAP_QUOTE.expectedOut,
-  feeAmount: SWAP_QUOTE.feeAmount,
-  minOut: SWAP_QUOTE.minOut,
-  settlementDeadline: SWAP_QUOTE.settlementDeadline,
+  ...SWAP_TERMS,
   status: 'READY',
   arrivalSequence: 7,
   createdAt: '2026-09-19T12:00:10Z',
@@ -295,9 +276,7 @@ export const QUEUED_SWAP: Swap = {
 
 const LP = { admin: 'dvv::1220dvv', id: 'LP-BTC-USDC' };
 
-/** The first deposit into an empty pool, at the ratio its dvv configured. */
-export const DEPOSIT_QUOTE: DepositQuote = {
-  quoteId: 'aa666666-0000-4000-8000-000000000011',
+const DEPOSIT_TERMS: DepositTerms = {
   poolId: '00pool0001',
   poolName: 'BTC / USDC',
   trader: SWAP_QUOTE.trader,
@@ -316,10 +295,16 @@ export const DEPOSIT_QUOTE: DepositQuote = {
   minRatio: '59700',
   maxRatio: '60300',
   initialMinimumLp: '0.0000001',
+  settlementDeadline: '2026-09-19T12:10:00Z',
+};
+
+/** Initial deposit quote at the configured pool ratio. */
+export const DEPOSIT_QUOTE: DepositQuote = {
+  quoteId: 'aa666666-0000-4000-8000-000000000011',
+  ...DEPOSIT_TERMS,
   slippageBps: 50,
   stateId: '00state0001',
   quoteExpiresAt: '2026-09-19T12:00:30Z',
-  settlementDeadline: '2026-09-19T12:10:00Z',
 };
 
 /** One hash for the three allocations a deposit makes. */
@@ -327,27 +312,7 @@ export const DEPOSIT_PREPARATION: DepositPreparation = {
   preparationId: 'bb777777-0000-4000-8000-000000000012',
   requestId: 'cc888888-0000-4000-8000-000000000013',
   action: 'SUBMIT',
-  terms: {
-    poolId: DEPOSIT_QUOTE.poolId,
-    poolName: DEPOSIT_QUOTE.poolName,
-    trader: DEPOSIT_QUOTE.trader,
-    baseInstrument: BTC,
-    quoteInstrument: USDC,
-    lpInstrument: LP,
-    mode: DEPOSIT_QUOTE.mode,
-    maxBaseAmount: DEPOSIT_QUOTE.maxBaseAmount,
-    maxQuoteAmount: DEPOSIT_QUOTE.maxQuoteAmount,
-    expectedBaseAmount: DEPOSIT_QUOTE.expectedBaseAmount,
-    expectedQuoteAmount: DEPOSIT_QUOTE.expectedQuoteAmount,
-    expectedBaseRefund: DEPOSIT_QUOTE.expectedBaseRefund,
-    expectedQuoteRefund: DEPOSIT_QUOTE.expectedQuoteRefund,
-    expectedLpOut: DEPOSIT_QUOTE.expectedLpOut,
-    minLpOut: DEPOSIT_QUOTE.minLpOut,
-    minRatio: DEPOSIT_QUOTE.minRatio,
-    maxRatio: DEPOSIT_QUOTE.maxRatio,
-    initialMinimumLp: DEPOSIT_QUOTE.initialMinimumLp,
-    settlementDeadline: DEPOSIT_QUOTE.settlementDeadline,
-  },
+  terms: { ...DEPOSIT_TERMS },
   preparedTransactionHash: 'ESIzRFVmd4iZqrvM3e7/ABEiM0RVZneImaq7zN3u/wA=',
   hashEncoding: 'base64',
   hashingSchemeVersion: 3,
@@ -357,7 +322,7 @@ export const DEPOSIT_PREPARATION: DepositPreparation = {
   recoveryEffects: [],
 };
 
-/** The deposit, confirmed and queued, with nothing settled yet. */
+/** Deposit with confirmed allocations, queued for settlement. */
 export const QUEUED_DEPOSIT: DepositRequest = {
   requestId: DEPOSIT_PREPARATION.requestId,
   quoteId: DEPOSIT_QUOTE.quoteId,
@@ -377,8 +342,7 @@ export const QUEUED_DEPOSIT: DepositRequest = {
   canRecover: false,
 };
 
-export const WITHDRAWAL_QUOTE: WithdrawalQuote = {
-  quoteId: 'dd999999-0000-4000-8000-000000000014',
+const WITHDRAWAL_TERMS: WithdrawalTerms = {
   poolId: '00pool0001',
   poolName: 'BTC / USDC',
   trader: SWAP_QUOTE.trader,
@@ -390,30 +354,22 @@ export const WITHDRAWAL_QUOTE: WithdrawalQuote = {
   expectedQuoteOut: '24494.8974278318',
   minBaseOut: '0.4062070490',
   minQuoteOut: '24372.4229406926',
+  settlementDeadline: '2026-09-19T13:10:00Z',
+};
+
+export const WITHDRAWAL_QUOTE: WithdrawalQuote = {
+  quoteId: 'dd999999-0000-4000-8000-000000000014',
+  ...WITHDRAWAL_TERMS,
   slippageBps: 50,
   stateId: '00state0002',
   quoteExpiresAt: '2026-09-19T13:00:30Z',
-  settlementDeadline: '2026-09-19T13:10:00Z',
 };
 
 export const WITHDRAWAL_PREPARATION: WithdrawalPreparation = {
   preparationId: 'ee000000-0000-4000-8000-000000000015',
   requestId: 'ff000000-0000-4000-8000-000000000016',
   action: 'SUBMIT',
-  terms: {
-    poolId: WITHDRAWAL_QUOTE.poolId,
-    poolName: WITHDRAWAL_QUOTE.poolName,
-    trader: WITHDRAWAL_QUOTE.trader,
-    baseInstrument: BTC,
-    quoteInstrument: USDC,
-    lpInstrument: LP,
-    lpAmount: WITHDRAWAL_QUOTE.lpAmount,
-    expectedBaseOut: WITHDRAWAL_QUOTE.expectedBaseOut,
-    expectedQuoteOut: WITHDRAWAL_QUOTE.expectedQuoteOut,
-    minBaseOut: WITHDRAWAL_QUOTE.minBaseOut,
-    minQuoteOut: WITHDRAWAL_QUOTE.minQuoteOut,
-    settlementDeadline: WITHDRAWAL_QUOTE.settlementDeadline,
-  },
+  terms: { ...WITHDRAWAL_TERMS },
   preparedTransactionHash: 'ESIzRFVmd4iZqrvM3e7/ABEiM0RVZneImaq7zN3u/wA=',
   hashEncoding: 'base64',
   hashingSchemeVersion: 3,
@@ -423,7 +379,7 @@ export const WITHDRAWAL_PREPARATION: WithdrawalPreparation = {
   recoveryEffects: [],
 };
 
-/** A withdrawal a batch settled, with what it actually burned and paid. */
+/** Settled withdrawal with the LP burned and token amounts paid. */
 export const SETTLED_WITHDRAWAL: WithdrawalRequest = {
   requestId: WITHDRAWAL_PREPARATION.requestId,
   quoteId: WITHDRAWAL_QUOTE.quoteId,
@@ -530,7 +486,7 @@ export const WITHDRAW_POLICY: SettlementPolicy = { ...SWAP_POLICY, type: 'withdr
 
 export const MONITORING: SettlementMonitoring = {
   poolId: '00pool0001',
-  // The venue lists the queues by name, which is not the order a screen shows them in.
+  // Policy order follows queue names independently of the UI's display order.
   policies: [DEPOSIT_POLICY, SWAP_POLICY, WITHDRAW_POLICY],
   readyCount: 3,
   pendingCount: 4,
@@ -571,7 +527,7 @@ const PROJECTED_AFTER = {
   invariant: RESERVES_AFTER.invariant,
 };
 
-/** The queued swap projected to settle, and the next one stopped at its signed minimum. */
+/** Preview with a valid swap followed by a swap below its signed minimum. */
 export const SETTLEMENT_PREVIEW: SettlementPreview = {
   selection: {
     type: 'swap',
@@ -591,9 +547,7 @@ export const SETTLEMENT_PREVIEW: SettlementPreview = {
       fill: { type: 'swap', requestId: QUEUED_SWAP.swapId, amountOut: '2961.474103', outputInstrument: USDC },
       before: PROJECTED_BEFORE,
       after: PROJECTED_AFTER,
-      outputs: [
-        { instrument: USDC, amount: '2961.474103', minimum: '2946.666732', headroomBps: '50' },
-      ],
+      outputs: [{ instrument: USDC, amount: '2961.474103', minimum: '2946.666732', headroomBps: '50' }],
       errorCode: null,
       error: null,
     },

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createDexClient } from '../../client.js';
-import { jsonResponse, recordFetch } from '../../test-support.js';
+import { clientAnswering, jsonResponse, recordFetch } from '../../test-support.js';
 import type { PoolAccessRequest, PoolAccessStatus, PoolSummary } from '../../types/pool.js';
 
 const REQUEST: PoolAccessRequest = {
@@ -14,13 +14,7 @@ const REQUEST: PoolAccessRequest = {
 };
 
 function clientWith(body: unknown, token: string | null = 'trader-token') {
-  const recorder = recordFetch(() => jsonResponse(200, body));
-  const client = createDexClient({
-    baseUrl: '/api',
-    getAccessToken: () => token,
-    fetchImpl: recorder.fetchImpl,
-  });
-  return { client, calls: recorder.calls };
+  return clientAnswering(() => jsonResponse(200, body), { baseUrl: '/api', getAccessToken: () => token });
 }
 
 describe('pool access', () => {

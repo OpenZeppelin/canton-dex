@@ -58,7 +58,7 @@ export interface PoolMarketSparkline {
   items: readonly PoolMarketSparklinePoint[];
 }
 
-/** Saved pool metadata and a TVL whose cached USD observations are still valid. */
+/** Pool metadata and optional cached TVL. TVL is null if the saved pool state or USD prices are no longer current. */
 export interface PoolMarketPreview {
   poolId: string;
   baseInstrument: InstrumentId;

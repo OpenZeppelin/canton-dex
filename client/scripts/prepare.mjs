@@ -1,8 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-// Docker's frontend reads client/src directly. Its dependency installation still
-// runs every other lifecycle script, including native tool setup.
+// Docker's frontend reads client/src directly and skips this build during install.
+// Other dependency lifecycle scripts still run, including native tool setup.
 if (process.env.DEX_CLIENT_SKIP_PREPARE !== '1') {
   const npmCli = process.env.npm_execpath;
   const result = spawnSync(

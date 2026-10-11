@@ -1,14 +1,14 @@
 /**
- * What went wrong, at the level a caller can act on.
+ * Failure categories available to callers.
  *
  * - `authentication`: no usable token, so nothing was sent.
  * - `http`: the server answered with a non-2xx status.
- * - `network`: the request produced no readable response.
- * - `response`: a 2xx answer the client could not read as JSON.
+ * - `network`: the request failed before a response was returned.
+ * - `response`: a 2xx body was unreadable or had an unsupported JSON shape.
  */
 export type DexClientErrorKind = 'authentication' | 'http' | 'network' | 'response';
 
-/** RFC 7807, as the backend's `ApiErrors` filter writes it. */
+/** Problem Details fields accepted from error responses. */
 export interface ProblemDetails {
   type?: string;
   title?: string;
@@ -16,27 +16,28 @@ export interface ProblemDetails {
   detail?: string;
   instance?: string;
   /**
-   * The venue's own name for the rule that refused, such as `QUOTE_EXPIRED` or
-   * `PARTY_ALREADY_EXISTS` or `LEDGER_UNAVAILABLE`. Present when callers need
-   * to distinguish rules that share an HTTP status.
+   * Backend error code, such as `QUOTE_EXPIRED`, `PARTY_ALREADY_EXISTS`, or
+   * `LEDGER_UNAVAILABLE`. Distinguishes failures that share an HTTP status.
    */
   code?: string;
 }
 
 export interface DexClientErrorOptions {
-  /** Present on `http` errors, and authoritative even when the body is unreadable. */
+  /** HTTP response status on `http` errors, available even when the body is unreadable. */
   status?: number;
   problem?: ProblemDetails;
   cause?: unknown;
 }
 
 /**
- * The only error this client throws, apart from a caller's own `AbortError`,
- * which is re-thrown untouched so cancellation never reads as a failure.
+ * Request failures use this error. Cancellation checks rethrow the caller's
+ * signal reason unchanged. Invalid client configuration throws `TypeError`
+ * at construction.
  *
- * Nothing this client puts on it carries an access token, an Authorization
- * header or the request options it was built from. A `cause` is whatever the
- * caller's own fetch or token provider threw, and is passed through unread.
+ * Authentication and network failures use local messages. The client does not
+ * attach request tokens, Authorization headers, or request options.
+ * Accepted server Problem Details fields and the fetch or token provider's
+ * `cause` are copied without redaction.
  */
 export class DexClientError extends Error {
   readonly kind: DexClientErrorKind;
@@ -52,7 +53,7 @@ export class DexClientError extends Error {
   }
 }
 
-/** Reads the Problem Details fields the backend sends, and ignores anything else. */
+/** Reads recognized Problem Details fields and ignores unknown or incorrectly typed fields. */
 export function readProblem(body: unknown): ProblemDetails | undefined {
   if (typeof body !== 'object' || body === null) return undefined;
   const source = body as Record<string, unknown>;

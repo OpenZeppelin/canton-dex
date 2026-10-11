@@ -1,9 +1,8 @@
 /**
- * The onboarding JSON contract, as the backend serializes it.
+ * Onboarding requests and responses.
  *
- * These are compile-time API types. They describe what the backend sends; they
- * do not validate a response at runtime, and the client does not repeat the
- * backend's own field validation.
+ * These compile-time API types do not validate responses at runtime. The
+ * backend validates request fields.
  *
  * UUIDs, party identifiers, contract IDs and keys stay opaque strings.
  * Timestamps stay ISO-8601 strings, never `Date`.
@@ -25,13 +24,13 @@ export type OnboardingStatus =
 
 export type LedgerStepStatus = 'PENDING' | 'SUBMITTING' | 'CONFIRMED' | 'UNRESOLVED';
 
-/** How far the external party registration has travelled. */
+/** External party registration status. */
 export type PartyStatus = 'PREPARED' | 'SUBMITTING' | 'CONFIRMED' | 'UNRESOLVED' | 'CONFLICT';
 
 export type ReviewDecisionValue = 'APPROVED' | 'REJECTED';
 
 /**
- * How the account's party is held.
+ * The account's party registration mode.
  *
  * `external` is a party the trader owns, registered from a key they hold and a
  * signature they produced. `participant-test` is the historical mode, where the
@@ -40,14 +39,14 @@ export type ReviewDecisionValue = 'APPROVED' | 'REJECTED';
  */
 export type PartyMode = 'external' | 'participant-test';
 
-/** What a document stands for. The backend accepts no other category. */
+/** Supporting document category. The backend accepts only these values. */
 export type DocumentCategory = 'IDENTITY' | 'ADDRESS' | 'OTHER';
 
 /**
  * Metadata for one supporting document.
  *
- * `simulated` is always true: there is no upload route and no file bytes ever
- * leave the browser. The entry describes a document the venue would ask for.
+ * `simulated` is always true. The API accepts metadata without uploading file
+ * contents. The entry describes a document the venue would ask for.
  */
 export interface OnboardingDocument {
   id: string;
@@ -59,10 +58,10 @@ export interface OnboardingDocument {
 }
 
 /**
- * What an applicant sends.
+ * Application details supplied by the trader.
  *
- * `documents` is what a new application carries. `documentReferences` is the
- * historical field, still accepted so older rows and the demo keep working.
+ * New applications use `documents`. The backend also accepts the legacy
+ * `documentReferences` field used by older rows and the demo.
  */
 export interface OnboardingApplicationInput {
   legalName: string;
@@ -71,7 +70,7 @@ export interface OnboardingApplicationInput {
   documentReferences?: string[];
 }
 
-/** What a stored application echoes back. Both lists are present, never null. */
+/** Stored application details. Both lists are present and non-null. */
 export interface OnboardingApplication {
   legalName: string;
   countryCode: string;
@@ -97,7 +96,7 @@ export interface OnboardingReview {
   approvedPoolIds: string[];
   reviewedBy: string;
   reviewedAt: string;
-  /** The hint the operator approved with. Null on a rejection. */
+  /** The party hint approved by the operator. Null on a rejection. */
   partyHint: string | null;
 }
 
@@ -105,7 +104,7 @@ export interface OnboardingReview {
  * The external party being registered for this onboarding.
  *
  * No private key appears here or anywhere else in this client. `multiHash` is
- * what the trader's own signer signs.
+ * supplied to the trader's signer, which applies the key's signing algorithm.
  */
 export interface PartyPreparation {
   preparationId: string;
@@ -114,16 +113,16 @@ export interface PartyPreparation {
   /** Base64 canonical DER SPKI, Ed25519 or secp256k1. */
   publicKey: string | null;
   publicKeyFingerprint: string | null;
-  /** Base64 of the original 34-byte SHA-256 multihash the signer signs. */
+  /** Base64 of the original 34-byte SHA-256 multihash supplied to the signer. */
   multiHash: string | null;
   synchronizerId: string | null;
   status: PartyStatus;
-  /** The participant that will host the party. Null on a historical row. */
+  /** The participant that hosts the external party. */
   participantId: string | null;
   /**
    * The original participant-generated topology transactions, base64 encoded.
    * The current wallet flow signs `multiHash` without inspecting these
-   * transactions. Empty on a historical row.
+   * transactions.
    */
   topologyTransactions: readonly string[];
 }
@@ -139,7 +138,10 @@ export interface Onboarding {
   review: OnboardingReview | null;
   /** Null until the trader prepares their party. */
   party: PartyPreparation | null;
-  /** Empty until an approved review and a registered party open the ledger work. */
+  /**
+   * New external onboardings have no ledger steps until review approval and
+   * confirmed party registration.
+   */
   ledgerSteps: LedgerStep[];
   /** The backend proposes dex_<normalized legal name>; edits must keep the dex_ prefix. */
   suggestedPartyHint: string;
@@ -148,9 +150,9 @@ export interface Onboarding {
 /**
  * An operator's decision.
  *
- * An approval carries at least one real pool and a party hint; a rejection
- * carries no pools and no hint. The hint names the party, and is not the
- * party identifier the ledger ends up with.
+ * An approval requires at least one registered pool and a party hint; a
+ * rejection carries no pools and no hint. The hint is the name component of
+ * the ledger's full party identifier.
  */
 export interface ReviewDecisionInput {
   decision: ReviewDecisionValue;
@@ -159,11 +161,10 @@ export interface ReviewDecisionInput {
 }
 
 /**
- * The public half of the key pair the trader's own signer holds.
+ * The public key held by the trader's signer.
  *
- * The venue reads the algorithm from the key itself and accepts two: Ed25519,
- * which the offline development script produces, and secp256k1, which a wallet
- * produces. There is no field asserting which, and this client sends none.
+ * The venue infers the algorithm from the key and accepts Ed25519 or secp256k1.
+ * The algorithm does not need a separate field.
  */
 export interface PartyPreparationInput {
   /** Base64 canonical DER X.509 SubjectPublicKeyInfo. */
@@ -171,11 +172,11 @@ export interface PartyPreparationInput {
 }
 
 /**
- * What the trader's signer produced for the preparation it was given.
+ * The trader's signature for a party preparation.
  *
- * The signature is over the preparation's own multihash, in whichever form the
- * key's algorithm calls for: a raw 64-byte Ed25519 signature, or an ASN.1 DER
- * ECDSA signature for secp256k1. Both arrive base64.
+ * Ed25519 signs the preparation's multihash bytes directly and returns a raw
+ * 64-byte signature. secp256k1 signs their SHA-256 digest and returns an ASN.1
+ * DER ECDSA signature. Both signatures are base64 encoded.
  */
 export interface PartySubmissionInput {
   preparationId: string;

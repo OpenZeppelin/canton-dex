@@ -1,18 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { createDexClient } from '../../client.js';
-import { COMPLETED_ONBOARDING, NEW_ONBOARDING, jsonResponse, recordFetch } from '../../test-support.js';
+import { COMPLETED_ONBOARDING, NEW_ONBOARDING, clientWith } from '../../test-support.js';
 
 const ID = '7f1c3d9e-0000-4000-8000-000000000007';
-
-function clientWith(body: unknown, status = 200) {
-  const recorder = recordFetch(() => jsonResponse(status, body));
-  const client = createDexClient({
-    baseUrl: 'https://venue.example.com',
-    getAccessToken: () => 'token',
-    fetchImpl: recorder.fetchImpl,
-  });
-  return { client, calls: recorder.calls };
-}
 
 describe('the operator queue', () => {
   it('reads every request as a bare array, not a paged envelope', async () => {

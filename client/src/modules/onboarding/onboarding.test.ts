@@ -4,7 +4,7 @@ import {
   COMPLETED_ONBOARDING,
   NEW_ONBOARDING,
   PASSPORT,
-  jsonResponse,
+  clientWith,
   recordFetch,
   type RecordedCall,
 } from '../../test-support.js';
@@ -14,16 +14,6 @@ const ID = '7f1c3d9e-0000-4000-8000-000000000001';
 const PREPARATION = 'd4e6f8a0-0000-4000-8000-000000000004';
 const PUBLIC_KEY = 'MCowBQYDK2VwAyEAdGVzdC1wdWJsaWMta2V5LWJ5dGVzLWZvci1maXh0dXJl';
 const SIGNATURE = 'c2lnbmF0dXJlLWJ5dGVz';
-
-function clientWith(body: unknown, status = 200) {
-  const recorder = recordFetch(() => jsonResponse(status, body));
-  const client = createDexClient({
-    baseUrl: 'https://venue.example.com',
-    getAccessToken: () => 'token',
-    fetchImpl: recorder.fetchImpl,
-  });
-  return { client, calls: recorder.calls };
-}
 
 /** Each case is: what the caller does, and what must appear on the wire. */
 const routes: [
@@ -145,7 +135,7 @@ describe('the caller’s own onboarding', () => {
     await expect(client.onboarding.mine()).rejects.toMatchObject({ kind: 'response' });
   });
 
-  it('keeps that tolerance to itself: no other route accepts a null', async () => {
+  it('rejects null on non-nullable record and list routes', async () => {
     const { client } = clientWith(null);
     await expect(client.onboarding.get(ID)).rejects.toMatchObject({ kind: 'response' });
     await expect(client.me()).rejects.toMatchObject({ kind: 'response' });
@@ -173,13 +163,12 @@ describe('what the venue answers', () => {
     };
     const { client } = clientWith(prepared);
 
-    // Typed as Onboarding, so narrowing the route back to a bare preparation
-    // fails the build rather than only the assertion below.
+    // The return type includes the full onboarding record.
     const answer: Onboarding = await client.onboarding.prepareParty(ID, { publicKey: PUBLIC_KEY });
     expect(answer).toEqual(prepared);
     expect(answer.party?.status).toBe('PREPARED');
     expect(answer.party?.multiHash).toBe('1220ffee01');
-    // The signer needs these verbatim to check what it is about to sign.
+    // Participant metadata is returned unchanged alongside the signing hash.
     expect(answer.party?.participantId).toBe('venue-participant::1220a13');
     expect(answer.party?.topologyTransactions).toEqual(['CgUKA2Fh', 'CgUKA2Ji']);
   });
@@ -249,7 +238,7 @@ describe('what the venue answers', () => {
 
     const onboarding = await client.onboarding.get(ID);
     expect(onboarding).toEqual(stuck);
-    // It is business progress, not a failure, so nothing was retried.
+    // Unresolved progress is returned without retrying.
     expect(calls).toHaveLength(1);
   });
 });

@@ -1,15 +1,10 @@
 /**
- * Builds a typed client for account, catalogue and domain APIs.
- *
- * @remarks
- * me, pools and activity expose profile, catalogue and caller-history reads.
- * Onboarding, swaps, lp, tokens, admin and governance are separate facets of the same client.
+ * Creates a typed HTTP client for account, pool and request workflows.
  *
  * @packageDocumentation
  */
 import { listActivity } from './activity.js';
-import { createSend } from './core/http.js';
-import { getProfile } from './me.js';
+import { createSend, get } from './core/http.js';
 import { createAdminApi, type AdminApi } from './modules/admin/index.js';
 import { createGovernanceApi, type GovernanceApi } from './modules/governance/index.js';
 import { createLpApi, type LpApi } from './modules/lp/index.js';
@@ -22,16 +17,18 @@ import type { DexClientConfig, RequestOptions } from './types/common.js';
 import type { Profile } from './types/profile.js';
 
 /**
- * The typed surface of the Canton DEX API.
+ * The typed HTTP interface to the Canton DEX backend.
  *
- * It covers the routes the backend serves and nothing else. No method here
- * prices, signs or settles anything itself: the venue quotes, the trader's
- * wallet signs, and the ledger decides.
+ * The backend provides quotes and transaction preparations. Callers supply
+ * wallet signatures for submissions; the backend coordinates ledger execution.
  */
 export interface DexClient {
-  /** Who the venue says the caller is. Roles live in its database, not in a token. */
+  /**
+   * Returns the caller's profile and stored role. The backend creates a trader
+   * account when it first authenticates a new identity.
+   */
   me(options?: RequestOptions): Promise<Profile>;
-  /** Every kind of request the caller made. `swaps` and `lp` read one kind each. */
+  /** Returns one page of the caller's swaps, deposits and withdrawals. */
   activity(query?: ActivityQuery, options?: RequestOptions): Promise<Activity>;
   readonly onboarding: OnboardingApi;
   readonly pools: PoolsApi;
@@ -45,15 +42,15 @@ export interface DexClient {
 /**
  * Builds a client bound to one base URL and one token provider.
  *
- * Nothing is shared between clients: two of them authenticate independently,
- * and neither keeps a session, a cached token or any other global state. Who
- * the caller is stays a server-side decision, read from the token.
+ * Each client requests a token independently for every HTTP call and keeps no
+ * session or token cache. The backend resolves the token's identity to an account
+ * and uses that account's stored role and party.
  */
 export function createDexClient(config: DexClientConfig): DexClient {
   const send = createSend(config);
   return {
-    me: (options) => getProfile(send, options),
-    activity: (query, options) => listActivity(send, query, options),
+    me: async (options) => get(send, '/v1/me', options),
+    activity: (query, options) => listActivity(send, 'all', query, options),
     onboarding: createOnboardingApi(send),
     pools: createPoolsApi(send),
     swaps: createSwapsApi(send),

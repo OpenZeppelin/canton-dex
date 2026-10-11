@@ -1,11 +1,11 @@
 /**
  * Whether an operator has paused the pool at the venue.
  *
- * A paused pool takes no new quotes, preparations or submissions, and the
- * venue starts no batch for it. History, positions, recovery and confirmation
- * stay available. The pause belongs to the venue's database, not to the
- * ledger, and it is separate from the pool's health. `pausedAt` is null while
- * the pool is active, and keeps the first pause time when a pause repeats.
+ * The venue blocks new quotes, preparations, submissions and batch dispatch
+ * while paused. Work already authorized may finish. History, positions,
+ * recovery and confirmation stay available. The pause is stored in the venue's
+ * database and is independent of ledger state and pool health. `pausedAt` is
+ * null while active and keeps the first pause time when a pause repeats.
  */
 export interface PoolPause {
   paused: boolean;
@@ -15,20 +15,19 @@ export interface PoolPause {
 /**
  * A pool in the venue's current catalogue.
  *
- * Presence here means the pool exists and an operator may approve access to
- * it. It says nothing about whether a given trader may trade it: that follows
- * from their own confirmed access on the ledger.
+ * An operator may approve access to a listed pool. Trading requires the
+ * trader's own confirmed access on the ledger.
  */
 export interface PoolSummary extends PoolPause {
   poolId: string;
   name: string;
   /**
    * Whether the latest saved snapshot has positive LP supply. Null means no
-   * snapshot is available; older servers may omit this field. This is a
-   * catalogue hint: trading still requires access and a healthy live pool.
+   * snapshot is available; the field may be omitted. Trading still requires
+   * access and a healthy live pool.
    */
   hasLiquidity?: boolean | null;
-  /** Ledger-confirmed identities, independent of the pool's editable name. Older servers may omit this field. */
+  /** Ledger-confirmed identities, independent of the pool's editable name. The field may be omitted. */
   instrumentPair?: {
     baseInstrumentId: InstrumentId & Partial<Pick<RegisteredInstrument, 'symbol'>>;
     quoteInstrumentId: InstrumentId & Partial<Pick<RegisteredInstrument, 'symbol'>>;
@@ -56,7 +55,7 @@ export interface PoolAccessStatus {
   request: PoolAccessRequest | null;
 }
 
-/** A Canton instrument: the admin that issues it, and that admin's own id for it. */
+/** A Canton instrument identified by its issuing admin and that admin's instrument id. */
 export interface InstrumentId {
   admin: string;
   id: string;
@@ -69,7 +68,7 @@ export interface PoolAccount {
   id: string;
 }
 
-/** A pair and a whole-bps fee. The dvv configures the rest on acceptance. */
+/** An instrument pair and a fee in whole basis points. The dvv configures the remaining terms on acceptance. */
 export interface PoolProposalTerms {
   dvv: string;
   baseInstrumentId: InstrumentId;
@@ -78,11 +77,10 @@ export interface PoolProposalTerms {
 }
 
 /**
- * What a pool is made of, as the ledger confirmed it.
+ * Ledger-confirmed pool terms and balances.
  *
- * Every amount is a decimal string, as the ledger stores it. None of them is
- * parsed into a JavaScript number anywhere in this client: a `Decimal` carries
- * 28 integer and 10 fractional digits, which a double cannot hold. A pool
+ * Amounts remain decimal strings in this client. A `Decimal` supports 28
+ * integer and 10 fractional digits, beyond JavaScript number precision. A pool
  * starts empty; `initialRatio` is the quote per base its first deposit uses.
  */
 export interface PoolTerms extends PoolProposalTerms {
@@ -96,7 +94,7 @@ export interface PoolTerms extends PoolProposalTerms {
 }
 
 /**
- * What an operator proposes. The venue assigns the authority, the factory and
+ * An operator's pool proposal. The venue assigns the authority, the factory and
  * the owners, so none of them is a parameter here.
  */
 export interface CreatePoolProposal {
@@ -110,12 +108,11 @@ export interface CreatePoolProposal {
 export type PoolProposalDecision = { action: 'accept'; initialRatio: string } | { action: 'reject' };
 
 /**
- * Where a proposal stands.
+ * Pool proposal status.
  *
- * `UNRESOLVED` is not a failure: the venue has not seen the outcome yet.
- * `FAILED` is, and it is final: the command was rejected, and `error` says
- * why. A `PENDING` proposal can carry an error too, from a reconciliation or a
- * refused withdrawal, without losing anything it already holds.
+ * `UNRESOLVED` awaits a ledger outcome. `FAILED` is final: the command was
+ * rejected and `error` gives the reason. A `PENDING` proposal can also carry a
+ * reconciliation or withdrawal error while retaining its ledger contract.
  */
 export type PoolProposalStatus =
   'SUBMITTING' | 'PENDING' | 'CREATED' | 'REJECTED' | 'WITHDRAWN' | 'UNRESOLVED' | 'FAILED';
@@ -150,11 +147,10 @@ export interface PoolDetail extends PoolPause {
 }
 
 /**
- * An instrument the venue registers, as a proposal may choose it.
+ * A registered instrument available for pool proposals.
  *
- * `admin` and `id` name it together: two administrators may register the same
- * `symbol`, and the same `id` under it. `decimals` is the precision the
- * instrument accepts.
+ * `admin` and `id` identify it together. Different administrators may reuse
+ * the same `symbol` and `id`. `decimals` is the instrument's accepted precision.
  */
 export interface RegisteredInstrument {
   admin: string;
@@ -164,10 +160,10 @@ export interface RegisteredInstrument {
 }
 
 /**
- * What a proposal is built against.
+ * Venue configuration for a new pool proposal.
  *
- * The caller chooses none of the parties, and takes its pair out of
- * `instruments`. An instrument outside that catalogue is refused.
+ * The venue supplies the parties. The caller chooses a pair from
+ * `instruments`; the backend rejects instruments outside that catalogue.
  */
 export interface PoolCreationOptions {
   factoryId: string;

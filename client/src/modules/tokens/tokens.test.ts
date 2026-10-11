@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createDexClient } from '../../client.js';
-import { BALANCES, FAUCET_PREPARATION, jsonResponse, recordFetch } from '../../test-support.js';
+import { BALANCES, FAUCET_PREPARATION, clientWith } from '../../test-support.js';
 import type { FaucetResult, PrepareFaucetClaimInput } from '../../types/token.js';
 
 const BASE = 'https://venue.example.com';
@@ -22,16 +21,6 @@ const AVAILABLE: FaucetResult = {
   errorCode: null,
   error: null,
 };
-
-function clientWith(body: unknown, status = 200) {
-  const recorder = recordFetch(() => jsonResponse(status, body));
-  const client = createDexClient({
-    baseUrl: BASE,
-    getAccessToken: () => 'token',
-    fetchImpl: recorder.fetchImpl,
-  });
-  return { client, calls: recorder.calls };
-}
 
 describe('balances', () => {
   it('reads the caller’s own holdings, with locked funds kept apart from available', async () => {

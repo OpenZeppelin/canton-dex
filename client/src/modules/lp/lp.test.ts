@@ -9,7 +9,7 @@ import {
   SETTLED_WITHDRAWAL,
   WITHDRAWAL_PREPARATION,
   WITHDRAWAL_QUOTE,
-  jsonResponse,
+  clientWith as dexClientWith,
   recordFetch,
 } from '../../test-support.js';
 
@@ -17,13 +17,8 @@ const BASE = 'https://venue.example.com';
 const SIGNATURE = 'MEQCIBEiM0RVZneImaq7zN3u/wACIDNEVWZ3iJmqu8zd7v8AESIz';
 
 function clientWith(body: unknown, status = 200) {
-  const recorder = recordFetch(() => jsonResponse(status, body));
-  const client = createDexClient({
-    baseUrl: BASE,
-    getAccessToken: () => 'token',
-    fetchImpl: recorder.fetchImpl,
-  });
-  return { lp: client.lp, calls: recorder.calls };
+  const { client, calls } = dexClientWith(body, status);
+  return { lp: client.lp, calls };
 }
 
 function sent(calls: ReturnType<typeof clientWith>['calls']) {
@@ -46,7 +41,7 @@ describe('a deposit, from quote to signed request', () => {
       url: `${BASE}/v1/lp/deposit/quote`,
       body: { poolId: '00pool0001', maxBaseAmount: '5', maxQuoteAmount: '300000', slippageBps: 50 },
     });
-    // The venue's figures pass through untouched, including the locked minimum.
+    // The client preserves the quoted amounts, including the locked minimum LP supply.
     expect(quote).toEqual(DEPOSIT_QUOTE);
     expect(quote.initialMinimumLp).toBe('0.0000001');
   });
@@ -199,7 +194,7 @@ describe('recovering an expired request', () => {
       url: `${BASE}/v1/lp/${path}/a%20b%2Fc/cancel/submit`,
       body: { preparationId: 'p', signature: SIGNATURE },
     });
-    // Recovering is not recovered: only the ledger's confirmation releases funds.
+    // Recovery is still in progress; release of all allocations is not yet confirmed.
     expect(answer.status).toBe('RECOVERING');
   });
 

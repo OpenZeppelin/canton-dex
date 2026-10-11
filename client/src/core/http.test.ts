@@ -38,13 +38,12 @@ describe('where the request goes', () => {
   it.each([
     ['a bare host and port', 'venue.example.com:8080'],
     ['a protocol-relative host', '//venue.example.com'],
-    // Rejected by shape, not by where it resolves: this one names the probe host
-    // the origin check itself uses, so only the leading-slash rule catches it.
-    ['a protocol-relative probe host', '//base.invalid'],
-    ['a protocol-relative probe host with a path', '//base.invalid/dex'],
+    // The leading-slash rule rejects protocol-relative URLs for any host.
+    ['a protocol-relative .invalid host', '//base.invalid'],
+    ['a protocol-relative host with a path', '//base.invalid/dex'],
     ['three leading slashes', '///base.invalid'],
     ['four leading slashes', '////base.invalid'],
-    // A backslash reads as a separator, so this resolves to http://unexpected.test.
+    // With an HTTP base, a backslash separator resolves to http://unexpected.test.
     ['a backslash separator', `/${String.fromCharCode(92)}unexpected.test`],
     ['a backslash after a prefix', `/api/${String.fromCharCode(92)}unexpected.test`],
     ['a stripped newline', '/api\nx'],
@@ -58,7 +57,7 @@ describe('where the request goes', () => {
 
   it.each([
     ['a backslash separator', `/${String.fromCharCode(92)}unexpected.test`],
-    ['a host that matches the origin check itself', '//base.invalid'],
+    ['a protocol-relative .invalid host', '//base.invalid'],
   ])('refuses %s before a client exists, so nothing is ever sent', (_name, baseUrl) => {
     const recorder = recordFetch(() => jsonResponse(200, COMPLETED_ONBOARDING));
 
@@ -70,7 +69,7 @@ describe('where the request goes', () => {
 
   it('refuses a runtime with no fetch at construction, not at the first request', () => {
     const original = globalThis.fetch;
-    // @ts-expect-error a runtime without fetch is exactly what this guards.
+    // @ts-expect-error Simulate a runtime without global fetch.
     delete globalThis.fetch;
     try {
       expect(() => createSend({ baseUrl: '/api', getAccessToken: () => TOKEN })).toThrow(TypeError);
@@ -151,7 +150,7 @@ describe('what the request carries', () => {
     expect(call.headers['content-type']).toBe('application/json');
   });
 
-  it('sends no idempotency key, because the backend implements none', async () => {
+  it('adds no idempotency header to requests', async () => {
     const { send, recorder } = sendWith(() => jsonResponse(200, COMPLETED_ONBOARDING));
     await send({ method: 'POST', path: '/v1/onboardings', body: {} });
 
@@ -211,7 +210,7 @@ describe('the access token', () => {
     expect(recorder.calls).toHaveLength(0);
   });
 
-  it('never repeats the token in the error it throws', async () => {
+  it('does not add the bearer token to the HTTP error', async () => {
     const { send } = sendWith(() =>
       jsonResponse(401, { status: 401, detail: 'A valid access token is required' }, 'application/problem+json'),
     );
@@ -263,7 +262,7 @@ describe('an answer that is not a success', () => {
     expect(error.kind).toBe('http');
     expect(error.status).toBe(status);
     expect(error.problem).toBeUndefined();
-    // HTML is never repeated back as if it were a message from the venue.
+    // HTML bodies do not supply a Problem Details message.
     expect(error.message).toBe(`HTTP ${status}`);
   });
 
@@ -432,7 +431,7 @@ describe('cancellation', () => {
     expect(error.name).toBe('AbortError');
   });
 
-  it('reports an abort raised by the token provider as an abort', async () => {
+  it('reports the aborted signal when the token provider rejects', async () => {
     const controller = new AbortController();
     const { send, recorder } = sendWith(() => jsonResponse(200, COMPLETED_ONBOARDING), {
       getAccessToken: () => {

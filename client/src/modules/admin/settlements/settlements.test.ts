@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { createDexClient } from '../../../client.js';
 import { DexClientError } from '../../../errors.js';
 import {
   CONFIRMED_SETTLEMENT,
@@ -10,21 +9,16 @@ import {
   SETTLED_WITHDRAWAL,
   SETTLEMENT_PREVIEW,
   SWAP_POLICY,
+  clientAnswering as dexClientAnswering,
   jsonResponse,
-  recordFetch,
 } from '../../../test-support.js';
 
 const BASE = 'https://venue.example.com';
 const POOL = '00pool0001';
 
 function clientAnswering(reply: () => Response) {
-  const recorder = recordFetch(reply);
-  const client = createDexClient({
-    baseUrl: BASE,
-    getAccessToken: () => 'token',
-    fetchImpl: recorder.fetchImpl,
-  });
-  return { client: client.admin.settlements, calls: recorder.calls };
+  const { client, calls } = dexClientAnswering(reply);
+  return { client: client.admin.settlements, calls };
 }
 
 function clientWith(body: unknown, status = 200) {
@@ -44,7 +38,7 @@ describe('one pool’s queue', () => {
     const url = new URL(calls[0]!.url);
     expect(url.pathname).toBe('/v1/admin/settlement-requests');
     expect(Object.fromEntries(url.searchParams)).toEqual({ poolId: POOL });
-    // Each entry carries its kind, and the record the trader sees under it.
+    // Each entry includes its request type and the trader's request record.
     expect(queue).toEqual(entries);
   });
 
@@ -57,7 +51,7 @@ describe('one pool’s queue', () => {
     expect(Object.fromEntries(url.searchParams)).toEqual({ poolId: POOL, status: 'active' });
   });
 
-  it('reports the counts, the wait and the blocked head the venue observed', async () => {
+  it('reports queue counts, wait timestamps and the first blocked request', async () => {
     const blockedRequest = { type: 'deposit', requestId: QUEUED_DEPOSIT.requestId };
     const { client, calls } = clientWith({
       ...MONITORING,
@@ -75,7 +69,7 @@ describe('one pool’s queue', () => {
     expect(monitoring.blockedRequest).toEqual(blockedRequest);
     expect(monitoring.pool.health).toBe('READY');
     expect(monitoring.pool.ledgerOffset).toBe(4821);
-    // Every queue carries its own settings and version; there is no pool-wide one.
+    // Each queue has separate settings and a policy version.
     const queues = monitoring.policies.map(({ type, automaticEnabled, version }) => [type, automaticEnabled, version]);
     expect(queues).toEqual([
       ['deposit', true, 2],
@@ -102,7 +96,7 @@ describe('one pool’s queue', () => {
     expect(pool.health).toBe('EMPTY');
     expect(pool.reserves.spotPrice).toBeNull();
     expect(pool.initialRatio).toBe('60000');
-    // The pause sits beside the health and changes none of it.
+    // Pause status is separate from ledger health.
     expect(pool).toMatchObject({ paused: true, pausedAt: '2026-10-03T12:00:00Z' });
   });
 
@@ -172,7 +166,7 @@ describe('the next batch of one queue', () => {
     expect(calls[0]?.method).toBe('GET');
     expect(url.pathname).toBe(`/v1/admin/pools/${POOL}/settlement-preview`);
     expect(Object.fromEntries(url.searchParams)).toEqual({ type: 'swap' });
-    // A blocked step moves nothing, so it has no state after it.
+    // A blocked preview step has no projected output state.
     expect(preview.steps.map((step) => step.status)).toEqual(['VALID', 'BLOCKED']);
     expect(preview.steps[1]?.after).toBeNull();
     expect(preview.steps[0]?.outputs[0]?.headroomBps).toBe('50');
@@ -205,7 +199,7 @@ describe('the next batch of one queue', () => {
     const url = new URL(calls[0]!.url);
     expect(url.pathname).toBe(`/v1/admin/pools/${POOL}/settlement-preview`);
     expect(Object.fromEntries(url.searchParams)).toEqual({ type: 'withdraw', requestId: request.requestId });
-    // A batch of one, which is exactly what a run of that request sends.
+    // The selection contains only the requested member.
     expect(preview.selection.requests).toEqual([request]);
     expect(preview.selection.retryOf).toBeNull();
   });
@@ -262,7 +256,7 @@ describe('every batch a pool ran', () => {
       limit: '25',
     });
     expect(history.nextCursor).toBe('cursor-2');
-    // A retry names the attempt it followed; that attempt is not rewritten.
+    // A retry references the prior batch without changing its record.
     expect(history.items[0]?.retryOf).toBe('ee444444-0000-4000-8000-000000000001');
   });
 
@@ -303,7 +297,7 @@ describe('one queue’s settings', () => {
       batchSize: 4,
       expectedVersion: DEPOSIT_POLICY.version,
     });
-    // What the venue committed for that queue, not what the form hoped for.
+    // The response contains the policy committed by the backend.
     expect(saved).toMatchObject({ type: 'deposit', batchSize: 4, version: 3 });
   });
 
@@ -341,7 +335,7 @@ describe('batches', () => {
     expect(batches[0]?.after?.baseReserve).toBe('5.05');
   });
 
-  it('lists every pool’s batches when no pool is named', async () => {
+  it('omits the pool filter when listing batches', async () => {
     const { client, calls } = clientWith([]);
 
     await client.list();

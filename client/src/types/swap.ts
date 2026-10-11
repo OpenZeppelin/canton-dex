@@ -1,25 +1,25 @@
+import type { TransactionPreparation } from './common.js';
 import type { InstrumentId } from './pool.js';
 
-/** Which side of the pair the trader pays in. */
+/** The instrument the trader supplies. */
 export type SwapDirection = 'BaseToQuote' | 'QuoteToBase';
 
 /**
- * Where one request stands. Each value is a distinct fact, and none of them is
- * derived from another:
+ * The request's current submission, settlement or withdrawal status.
  *
- * - `PREPARED`: terms are approved by the venue and await the trader's signature.
- * - `SUBMITTING`: the signature was accepted and the transaction is on its way.
+ * - `PREPARED`: a transaction is prepared and awaits the trader's signature.
+ * - `SUBMITTING`: the signature was accepted and submission is in progress.
  * - `UNRESOLVED`: the submission's outcome is unknown and is being reconciled.
- * - `READY`: the ledger confirmed both allocations. It is queued.
- * - `BLOCKED`: it is still first in line but cannot settle at the current reserves.
- * - `SETTLING`: a batch carrying it has been submitted.
- * - `SETTLED`: the batch committed, and `amountOut` is what was paid.
- * - `EXPIRED`: the settlement deadline elapsed. The input stays locked.
- * - `WITHDRAWING`, `WITHDRAWAL_UNRESOLVED`, `WITHDRAWN`: the reclaim's three steps.
- *   Only `WITHDRAWN` means the allocations are released.
- * - `FAILED`: the ledger refused the request, and `errorCode` says why.
- * - `CANCELLING`: the venue rejected it, or its pool operator changed, and is confirming allocation release.
- * - `CANCELLED`: all allocations were released; `errorCode` is the coarse venue reason.
+ * - `READY`: the ledger confirmed both allocations and the request is queued.
+ * - `BLOCKED`: a settlement attempt failed; the request remains queued.
+ * - `SETTLING`: a batch reserved the request for preparation or submission.
+ * - `SETTLED`: the batch committed; `amountOut` records the amount paid.
+ * - `EXPIRED`: the settlement deadline elapsed; full allocation release is unconfirmed.
+ * - `WITHDRAWING`, `WITHDRAWAL_UNRESOLVED`, `WITHDRAWN`: withdrawal is in progress,
+ *   its outcome is unknown, or release of all allocations is confirmed.
+ * - `FAILED`: submission definitely failed; `errorCode` gives the reason.
+ * - `CANCELLING`: the venue is releasing allocations after rejection or a pool operator change.
+ * - `CANCELLED`: release of all allocations is confirmed; `errorCode` gives the venue reason.
  */
 export type SwapStatus =
   | 'PREPARED'
@@ -37,14 +37,14 @@ export type SwapStatus =
   | 'CANCELLING'
   | 'CANCELLED';
 
-/** What a preparation authorizes: entering the queue, or leaving it. */
+/** Whether a preparation submits a swap or withdraws its allocations. */
 export type SwapAction = 'SUBMIT' | 'WITHDRAW';
 
 /**
- * What to price. Every amount is a decimal string, as the ledger stores it.
+ * The pool, direction and amount to quote. Amounts are decimal strings.
  *
- * `slippageBps` is basis points between 0 and 5000, and it is what turns the
- * quoted output into the minimum the trader will sign for.
+ * `slippageBps` ranges from 0 to 5000 basis points and determines the quoted
+ * minimum output.
  */
 export interface SwapQuoteInput {
   poolId: string;
@@ -54,38 +54,25 @@ export interface SwapQuoteInput {
 }
 
 /**
- * An estimate, taken against one observed pool state.
+ * An estimate based on one observed pool state.
  *
- * `expectedOut` is what that state would pay; a batch prices each request
- * again, in order, against the reserves that hold when it runs, so the amount
- * actually paid differs. `minOut` is the one figure the trader signs and the
- * pool must honour. `quoteExpiresAt` bounds how long this quote can still be
- * prepared from, and `stateId` names the state it was taken against.
+ * `expectedOut` is the output at that state. A batch reprices requests in order
+ * against its evolving reserves, so actual output may differ. `minOut` is a
+ * proposed minimum; settlement enforces the minimum approved during preparation.
+ * `quoteExpiresAt` limits when a new preparation can be created; an existing
+ * preparation has its own signing expiry. `stateId` identifies the quoted state.
  */
-export interface SwapQuote {
+export interface SwapQuote extends SwapTerms {
   quoteId: string;
-  poolId: string;
-  poolName: string;
-  trader: string;
-  direction: SwapDirection;
-  inputInstrument: InstrumentId;
-  outputInstrument: InstrumentId;
-  amountIn: string;
-  /** What the observed state would pay. The batch decides the real amount. */
-  expectedOut: string;
-  /** Informational: it is taken from the input, not transferred separately. */
-  feeAmount: string;
-  minOut: string;
   slippageBps: number;
   stateId: string;
   quoteExpiresAt: string;
-  settlementDeadline: string;
 }
 
 /**
- * The terms the trader approves. `minOut` may be no larger than the quote's
- * expected output, and `settlementDeadline` no later than the quote's, so both
- * are normally sent back exactly as the quote gave them.
+ * The limits the trader approves. `minOut` cannot exceed the quoted output, and
+ * `settlementDeadline` cannot exceed the quote's supported window. Callers can
+ * use the quote's values or choose a lower minimum and an earlier deadline.
  */
 export interface PrepareSwapInput {
   quoteId: string;
@@ -93,14 +80,14 @@ export interface PrepareSwapInput {
   settlementDeadline: string;
 }
 
-/** One signature over one preparation, both as the venue produced them. */
+/** A preparation identifier and the wallet's signature over its transaction hash. */
 export interface SubmitSignatureInput {
   preparationId: string;
-  /** ASN.1 DER ECDSA or Ed25519, base64. */
+  /** Base64-encoded ASN.1 DER secp256k1 ECDSA or raw Ed25519 signature. */
   signature: string;
 }
 
-/** The immutable terms a preparation binds, repeated back for confirmation. */
+/** Approved request terms and informational quote estimates returned with the preparation. */
 export interface SwapTerms {
   poolId: string;
   poolName: string;
@@ -109,55 +96,38 @@ export interface SwapTerms {
   inputInstrument: InstrumentId;
   outputInstrument: InstrumentId;
   amountIn: string;
+  /** Estimated output at the quoted state; settlement computes the actual output. */
   expectedOut: string;
+  /** Estimated fee included in the input amount, with no separate fee transfer. */
   feeAmount: string;
   minOut: string;
   settlementDeadline: string;
 }
 
 /**
- * What the wallet is asked to sign.
+ * Signing details for a prepared swap submission or withdrawal.
  *
- * The transaction itself stays in the backend: only its hash crosses this
- * boundary, and the wallet signs those exact bytes without rebuilding or
- * re-hashing anything. `hashingSchemeVersion` says what the hash covers, and
- * `publicKeyFingerprint` says which registered key must produce the signature.
+ * Transaction bytes stay in the backend. The caller passes the participant's
+ * hash to the wallet unchanged. `hashingSchemeVersion` identifies the transaction
+ * hashing scheme, and `publicKeyFingerprint` identifies the registered signing key.
  */
-export interface SwapPreparation {
-  preparationId: string;
+export interface SwapPreparation extends TransactionPreparation {
   swapId: string;
   action: SwapAction;
   terms: SwapTerms;
-  preparedTransactionHash: string;
-  /** `base64`, as every venue preparation encodes its hash today. */
-  hashEncoding: string;
-  hashingSchemeVersion: number;
-  partyId: string;
-  publicKeyFingerprint: string;
-  expiresAt: string;
 }
 
 /**
- * One request and everything the venue knows about it.
+ * Approved terms, quoted estimates and the request's current progress.
  *
- * `arrivalSequence` is the position in the pool's swap queue, assigned when the request
- * was accepted. `amountOut` is null until a batch settles it, and is then the
- * amount actually paid, which can exceed `minOut`.
+ * `arrivalSequence` orders the pool's swap queue. It is assigned when the signature
+ * is admitted and changes when a deferred request is returned to the queue's tail.
+ * `amountOut` is null until settlement is confirmed, then records the amount paid,
+ * which can exceed `minOut`.
  */
-export interface Swap {
+export interface Swap extends SwapTerms {
   swapId: string;
   quoteId: string;
-  poolId: string;
-  poolName: string;
-  trader: string;
-  direction: SwapDirection;
-  inputInstrument: InstrumentId;
-  outputInstrument: InstrumentId;
-  amountIn: string;
-  expectedOut: string;
-  feeAmount: string;
-  minOut: string;
-  settlementDeadline: string;
   status: SwapStatus;
   arrivalSequence: number | null;
   createdAt: string;
@@ -169,21 +139,21 @@ export interface Swap {
   updateId: string | null;
   errorCode: string | null;
   error: string | null;
-  /** The venue's own answer on whether a reclaim can be prepared right now. */
+  /** Whether status, confirmed allocations and the elapsed deadline permit withdrawal. */
   canWithdraw: boolean;
 }
 
-/** One page of the caller's own requests, newest first. */
+/** One page of the caller's requests, newest first. */
 export interface SwapActivity {
   items: readonly Swap[];
-  /** Null on the last page. Pass it back as `cursor` for the next one. */
+  /** Null on the last page; otherwise pass it as `cursor` to request the next page. */
   nextCursor: string | null;
 }
 
-/** Narrows the caller's history. An omitted field is not sent at all. */
+/** Filters the caller's history. Omitted fields are not sent. */
 export interface SwapActivityQuery {
   status?: SwapStatus;
-  /** Between 1 and 100. The route's own default applies when omitted. */
+  /** Between 1 and 100. The server's default applies when omitted. */
   limit?: number;
   cursor?: string;
 }

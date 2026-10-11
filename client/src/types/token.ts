@@ -1,12 +1,12 @@
+import type { TransactionPreparation } from './common.js';
 import type { InstrumentId, RegisteredInstrument } from './pool.js';
 
 /**
- * What the caller holds of one instrument, at one ledger observation.
+ * The caller's default-account balance for one instrument at one ledger offset.
  *
- * `locked` is not gone: it is reserved by an allocation a swap request made,
- * and it comes back if that request is reclaimed. `decimals` is the precision
- * the instrument accepts, and an amount with more fractional digits than that
- * is refused by the venue.
+ * `locked` sums all locked holdings, including allocations for swaps and
+ * liquidity operations. `decimals` is the instrument's accepted precision;
+ * the venue rejects requested amounts with more fractional digits.
  */
 export interface TokenBalance {
   instrument: InstrumentId;
@@ -17,13 +17,13 @@ export interface TokenBalance {
   total: string;
 }
 
-/** Every balance from one read, with the ledger offset they were taken at. */
+/** All balances from one read and the ledger offset used for that read. */
 export interface TokenBalances {
   balances: readonly TokenBalance[];
   asOfOffset: number;
 }
 
-/** One amount of one instrument, carrying the instrument's own precision. */
+/** An instrument amount with its symbol and precision. */
 export interface TokenAmount {
   instrument: InstrumentId;
   symbol: string;
@@ -32,7 +32,7 @@ export interface TokenAmount {
 }
 
 /**
- * Where a development claim stands.
+ * Development faucet claim status.
  *
  * `AVAILABLE` means the caller can prepare a claim. A completed claim does
  * not prevent another one. `UNRESOLVED` means the venue has not seen this
@@ -67,17 +67,9 @@ export interface FaucetStatusQuery {
 /**
  * The claim the wallet is asked to sign, and the exact amounts it grants.
  *
- * As with a swap, only the hash crosses this boundary. The wallet signs those
- * bytes unchanged and never rebuilds the transaction behind them.
+ * The wallet receives the transaction hash and signs it according to the key's
+ * algorithm. The backend retains the prepared transaction bytes.
  */
-export interface FaucetPreparation {
-  preparationId: string;
-  preparedTransactionHash: string;
-  /** `base64`, as every venue preparation encodes its hash today. */
-  hashEncoding: string;
-  hashingSchemeVersion: number;
-  partyId: string;
-  publicKeyFingerprint: string;
-  expiresAt: string;
+export interface FaucetPreparation extends TransactionPreparation {
   amounts: readonly TokenAmount[];
 }

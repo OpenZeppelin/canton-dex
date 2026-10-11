@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createDexClient } from '../../client.js';
-import { jsonResponse, recordFetch } from '../../test-support.js';
+import { clientAnswering, jsonResponse, recordFetch } from '../../test-support.js';
 import type {
   PoolMarketHistory,
   PoolMarketPreview,
@@ -92,13 +92,7 @@ const HISTORY: PoolMarketHistory = {
 };
 
 function clientWith(body: unknown, token: string | null = 'caller-token') {
-  const recorder = recordFetch(() => jsonResponse(200, body));
-  const client = createDexClient({
-    baseUrl: '/api',
-    getAccessToken: () => token,
-    fetchImpl: recorder.fetchImpl,
-  });
-  return { client, calls: recorder.calls };
+  return clientAnswering(() => jsonResponse(200, body), { baseUrl: '/api', getAccessToken: () => token });
 }
 
 describe('pool market data', () => {

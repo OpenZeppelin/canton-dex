@@ -6,22 +6,12 @@ import {
   QUEUED_SWAP,
   SWAP_PREPARATION,
   SWAP_QUOTE,
-  jsonResponse,
+  clientWith,
   recordFetch,
 } from '../../test-support.js';
 
 const BASE = 'https://venue.example.com';
 const SIGNATURE = 'MEQCIBEiM0RVZneImaq7zN3u/wACIDNEVWZ3iJmqu8zd7v8AESIz';
-
-function clientWith(body: unknown, status = 200) {
-  const recorder = recordFetch(() => jsonResponse(status, body));
-  const client = createDexClient({
-    baseUrl: BASE,
-    getAccessToken: () => 'token',
-    fetchImpl: recorder.fetchImpl,
-  });
-  return { client, calls: recorder.calls };
-}
 
 describe('quoting a swap', () => {
   it('sends the exact terms to price, with amounts as decimal strings', async () => {
@@ -94,7 +84,7 @@ describe('preparing and submitting a swap', () => {
       minOut: SWAP_QUOTE.minOut,
       settlementDeadline: SWAP_QUOTE.settlementDeadline,
     });
-    // The wallet needs the hash, its encoding and the key that must sign it.
+    // The response includes the hash, encoding, hashing scheme and signing key.
     expect(prepared.preparedTransactionHash).toBe(SWAP_PREPARATION.preparedTransactionHash);
     expect(prepared.hashEncoding).toBe('base64');
     expect(prepared.hashingSchemeVersion).toBe(3);
@@ -118,14 +108,13 @@ describe('preparing and submitting a swap', () => {
       preparationId: SWAP_PREPARATION.preparationId,
       signature: SIGNATURE,
     });
-    // Accepting a signature is not settling: the request is on its way.
+    // Submission is still in progress, so no settlement output is confirmed.
     expect(swap.status).toBe('SUBMITTING');
     expect(swap.amountOut).toBeNull();
   });
 
   it('passes a status the ledger already confirmed straight through', async () => {
-    // The participant can confirm within the call, so the answer is not always
-    // SUBMITTING and the client must not decide otherwise.
+    // The ledger may confirm during the call. The client preserves the returned status.
     const { client } = clientWith({ ...QUEUED_SWAP, status: 'READY' });
 
     expect((await client.swaps.submit({ preparationId: 'p', signature: SIGNATURE })).status).toBe('READY');

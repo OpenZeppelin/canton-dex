@@ -1,4 +1,5 @@
 import type { RequestType, TaggedRequest } from './activity.js';
+import type { DepositResult, WithdrawalResult } from './liquidity.js';
 import type { InstrumentId, PoolPause } from './pool.js';
 
 /** Names one request in a batch or at the head of its queue. */
@@ -8,24 +9,22 @@ export interface SettlementRequestRef {
 }
 
 /**
- * Where one batch stands. `UNRESOLVED` is not a failure: the venue has not seen
- * the outcome yet and is reconciling it. `REJECTED` is final and means no
- * request in the batch was filled.
+ * Batch status. `UNRESOLVED` means the ledger outcome is still unknown and the
+ * backend is reconciling it. `REJECTED` is terminal and means no request in the
+ * batch was filled.
  */
 export type SettlementStatus = 'PREPARING' | 'SUBMITTING' | 'UNRESOLVED' | 'CONFIRMED' | 'REJECTED' | 'CANCELLED';
 
-/** Who started the batch: an operator, or the venue's own worker. */
+/** Whether an operator or the backend worker started the batch. */
 export type SettlementTrigger = 'MANUAL' | 'AUTOMATIC';
 
 /**
- * One queue's own batching settings, as the venue's database holds them.
+ * Stored batching settings for one request type in one pool.
  *
- * Every field belongs to this queue of this pool alone: there is no pool-wide
- * or venue-wide target, and no shared switch. `version` rises on every
- * accepted update of this queue, and is what an update must quote so a stale
- * form cannot restore an old setting.
+ * Each queue has separate settings. `version` increments on every accepted
+ * update and must match the version supplied by the next update.
  *
- * Automatic dispatch takes only enabled queues, each up to its own
+ * Automatic dispatch selects only enabled queues, up to their configured
  * `batchSize`. An automatic swap batch waits until the queue can fill it. An
  * automatic deposit or withdrawal batch can start with fewer requests.
  */
@@ -34,13 +33,13 @@ export interface SettlementPolicy {
   type: RequestType;
   automaticEnabled: boolean;
   batchSize: number;
-  /** The largest target the venue has tested for this pool. */
+  /** The server-configured maximum batch size. */
   maxBatchSize: number;
   version: number;
   updatedAt: string;
 }
 
-/** A settings change. It is refused when `expectedVersion` is not the current one. */
+/** A policy update. A stale `expectedVersion` causes a conflict. */
 export interface UpdateSettlementPolicy {
   automaticEnabled: boolean;
   batchSize: number;
@@ -48,15 +47,14 @@ export interface UpdateSettlementPolicy {
 }
 
 /**
- * The batch one preview proposed, which is what the venue checks again before
- * it runs it.
+ * A preview's proposed batch, checked again before settlement starts.
  *
- * `type` is the queue it comes from. `stateVersion` is the pool the preview
- * observed, and `policyVersion` is the version of that queue's policy alone,
- * so a change to another queue's settings leaves it current. `requests` is the
- * membership in queue order. `retryOf` names the rejected or cancelled batch
- * whose remaining members this proposes again. One request and no `retryOf`
- * can name any eligible request of its queue, which is how a request runs alone.
+ * `type` identifies the queue. `stateVersion` identifies the observed pool
+ * state; `policyVersion` identifies that queue's policy. Updating another
+ * queue's policy leaves this policy version unchanged. `requests` lists the
+ * batch members in settlement order. `retryOf` names a rejected or cancelled batch
+ * whose eligible members are selected again. One request with no `retryOf`
+ * can select any eligible request in its queue.
  */
 export interface SettlementSelection {
   type: RequestType;
@@ -67,12 +65,13 @@ export interface SettlementSelection {
 }
 
 /**
- * Starts one manual batch. Repeating the same key never starts a second.
+ * Starts a manual batch. Reusing the key with the same pool and selection
+ * returns the existing batch; changing either causes a conflict.
  *
- * With a `selection`, the venue runs exactly that membership, and refuses it
- * with a conflict once the pool, that queue's policy or the queue itself has
- * moved on from what the preview observed. Without one, the venue selects the
- * batch itself.
+ * With a `selection`, the backend claims exactly those members. Changed pool
+ * state, queue policy or selected membership causes a conflict at claim time.
+ * Changes before dispatch can cancel the claimed batch. Without a selection,
+ * the backend selects the next eligible queue prefix.
  */
 export interface RunSettlementInput {
   idempotencyKey: string;
@@ -82,8 +81,8 @@ export interface RunSettlementInput {
 /**
  * A pool's confirmed reserves at one ledger state.
  *
- * `invariant` is the product of the two reserves and `spotPrice` is their
- * ratio, both computed by the venue; an empty pool has no `spotPrice`.
+ * `invariant` is the product of the reserves; `spotPrice` is quote reserve
+ * divided by base reserve. An empty pool has no `spotPrice`.
  */
 export interface PoolReserves {
   stateId: string;
@@ -96,12 +95,11 @@ export interface PoolReserves {
 }
 
 /**
- * What one request in a batch is due, or was paid.
+ * Projected or confirmed settlement amounts for one request.
  *
- * The venue writes a projection of these at `SUBMITTING`, from its own
- * preflight against the reserves it observed. Only a `CONFIRMED` batch's fills
- * are amounts the ledger actually paid; every other status carries an estimate
- * that may never happen.
+ * At `SUBMITTING`, the backend records preflight estimates against observed
+ * reserves. A `CONFIRMED` batch contains the amounts paid on the ledger.
+ * Fills recorded under other statuses remain estimates.
  */
 export type SettlementFill =
   | {
@@ -113,30 +111,16 @@ export type SettlementFill =
       feeBps?: string | null;
       actualFeeAmount?: string | null;
     }
-  | {
-      type: 'deposit';
-      requestId: string;
-      actualBaseIn: string;
-      actualQuoteIn: string;
-      actualBaseRefund: string;
-      actualQuoteRefund: string;
-      actualLpOut: string;
-    }
-  | {
-      type: 'withdraw';
-      requestId: string;
-      actualLpBurned: string;
-      actualBaseOut: string;
-      actualQuoteOut: string;
-    };
+  | ({ type: 'deposit'; requestId: string } & DepositResult)
+  | ({ type: 'withdraw'; requestId: string } & WithdrawalResult);
 
 /**
- * One batch.
+ * A settlement batch and its recorded outcome.
  *
- * `before` is the state the venue selected against, recorded from the moment
- * the batch is created, so it exists long before anything settles. `after` is
- * written only when the ledger confirms the transaction. `status` is therefore
- * what says whether this batch did anything: only `CONFIRMED` proves it did.
+ * `before` is recorded when the batch is created and refreshed at dispatch and
+ * confirmation. `after` is recorded only on ledger confirmation. Use `status`
+ * to interpret the outcome: `CONFIRMED` proves settlement, while an unresolved
+ * outcome may still have settled on the ledger.
  */
 export interface Settlement {
   settlementId: string;
@@ -154,27 +138,27 @@ export interface Settlement {
   updateId: string | null;
   errorCode: string | null;
   error: string | null;
-  /** The rejected or cancelled batch this one retries. That batch stays as it was. */
+  /** The rejected or cancelled batch retried by this batch; its record is unchanged. */
   retryOf: string | null;
 }
 
 /** One page of a pool's batches, newest first. */
 export interface SettlementHistory {
   items: readonly Settlement[];
-  /** Null on the oldest page. Pass it back as `before` for the next one. */
+  /** Pass as `before` to read older batches; null when no older page remains. */
   nextCursor: string | null;
 }
 
-/** Which of a pool's batches to page through. The venue applies every filter. */
+/** Server-side filters and pagination for one pool's batches. */
 export interface SettlementHistoryQuery {
   type?: RequestType;
   status?: SettlementStatus;
   before?: string;
-  /** Between 1 and 100. The venue answers 25 when none is given. */
+  /** Page size from 1 to 100; defaults to 25. */
   limit?: number;
 }
 
-/** A pool's reserves as a preview projects them. Nothing here has settled. */
+/** Projected reserves and LP supply from settlement preflight. */
 export interface ProjectedPoolState {
   baseReserve: string;
   quoteReserve: string;
@@ -184,10 +168,10 @@ export interface ProjectedPoolState {
 }
 
 /**
- * One projected output against the minimum its request signed.
+ * A projected output compared with the request's signed minimum.
  *
- * `headroomBps` is how far the amount sits above the minimum, in basis points
- * of the amount, as the venue computed it. It is null where the amount is zero.
+ * `headroomBps` is the margin above the minimum, in basis points of the output
+ * amount, rounded toward zero. It is null when the output amount is zero.
  */
 export interface SettlementOutputCheck {
   instrument: InstrumentId;
@@ -197,17 +181,16 @@ export interface SettlementOutputCheck {
 }
 
 /**
- * One request of a preview, checked in queue order against the state the
- * requests before it would leave.
+ * One preview request, checked against the state projected after earlier members.
  *
- * - `VALID`: the request would settle at `after`. This is a projection: the
- *   ledger decides when the batch runs.
- * - `BLOCKED`: the first request that would fail. It moves nothing, so `after`
- *   is null, and `error` says why.
- * - `NOT_EVALUATED`: a request after a blocked one. Nothing checked it.
+ * - `VALID`: preflight projects settlement at `after`; the ledger checks the
+ *   request again when the batch runs.
+ * - `BLOCKED`: the first request that fails preflight. `after` is null and
+ *   `error` explains the failure.
+ * - `NOT_EVALUATED`: a request after a blocked member, skipped by preflight.
  *
- * `fill` is the estimate for a valid request. It has the shape of a settled
- * fill, so its `actual*` names do not mean that anything was paid.
+ * `fill` is an estimate with the same shape as a confirmed fill. Its `actual*`
+ * field names do not indicate a ledger payment.
  */
 export interface SettlementPreviewStep {
   request: SettlementRequestRef;
@@ -221,11 +204,11 @@ export interface SettlementPreviewStep {
 }
 
 /**
- * The next batch of one queue, projected from one observation of the pool.
+ * A queue batch projected from one observed pool state.
  *
- * `selection` is what `run` takes to execute exactly this batch. `executable`
- * is the venue's own answer to whether it would start now. A preview of one
- * queue says nothing about the order the other queues settle in.
+ * Pass `selection` to `run` to claim this batch's exact membership. `executable`
+ * indicates whether the observed pause, active batch and preflight results allow
+ * dispatch. It does not determine the order in which other queues settle.
  */
 export interface SettlementPreview {
   selection: SettlementSelection;
@@ -236,90 +219,83 @@ export interface SettlementPreview {
 }
 
 /**
- * Why a pool can or cannot settle right now, read from the ledger rather than
- * from a score:
+ * Settlement health derived from the pool's ledger state:
  *
  * - `READY`: backed, and the settlement delegation is in place.
- * - `EMPTY`: configured with no reserves, and ready for its initial deposit.
+ * - `EMPTY`: no reserves or LP supply, with delegation in place for an initial deposit.
  * - `BACKING_MISMATCH`: its holdings do not match its reserves.
  * - `DELEGATION_MISSING`: the settlement authority is gone.
  */
 export type PoolHealth = 'READY' | 'EMPTY' | 'BACKING_MISMATCH' | 'DELEGATION_MISSING';
 
 /**
- * One observation of a pool, taken at `ledgerOffset` and timed at `observedAt`.
- * Both are what tell a reader whether they are looking at current facts. The
- * pause comes from the venue's database at the same read, and `health` does
- * not include it.
+ * Ledger state observed at `ledgerOffset` and `observedAt`, with pause status
+ * read from the database. Use the offset and time to assess snapshot freshness.
+ * `health` describes ledger conditions independently of the pause.
  */
 export interface PoolSnapshot extends PoolPause {
   poolId: string;
-  /** The observed lineage: the state, config and delegation contracts, as `state:config:delegation`. */
+  /** Observed state, configuration and delegation contract IDs, as `state:config:delegation`. */
   version: string;
   reserves: PoolReserves;
   lpTokenSupply: string;
-  /** The quote per base the dvv configured, which prices the first deposit. */
+  /** Quote per base configured by the DVV to price the initial deposit. */
   initialRatio: string;
   feeBps: string;
   health: PoolHealth;
-  /** What the venue says about a health other than `READY`, and null at `READY`. */
+  /** Health problem details; null at `READY` and for an empty pool. */
   reason: string | null;
   observedAt: string;
   ledgerOffset: number;
 }
 
 /**
- * One pool's queues and state together, which is what an operator decides from.
+ * Stored queue data and an observed ledger snapshot for one pool.
  *
- * `policies` holds the settings of every queue, one entry per `type`; find a
- * queue's own by its type rather than by position. The pool still runs one
- * batch at a time across all three queues.
+ * `policies` contains one entry per request `type`. Identify policies by type.
+ * A pool runs one batch at a time across all three queues.
  *
- * The two counts do not add up to the queue, and neither is the queue's
- * length:
+ * The counts cover specific statuses, not the full queue:
  *
- * - `readyCount` is how many requests the venue has recorded as `READY`, less
- *   the deferred ones. It is not a promise that a batch of that size would
- *   settle: the pool reprices every request when a batch runs.
- * - `pendingCount` counts only the requests whose own ledger command is still
- *   in flight: submitting, unresolved, or being withdrawn or recovered.
- *   Blocked and settling requests are in neither count; read the queue itself
- *   for those.
+ * - `readyCount` counts non-deferred requests recorded as `READY`. Preflight
+ *   reprices each request before settlement, so readiness does not guarantee
+ *   that a request can settle.
+ * - `pendingCount` counts requests whose ledger command is pending: submission,
+ *   withdrawal, recovery or cancellation, including unresolved outcomes.
+ *   Blocked and settling requests are excluded from both counts.
  */
 export interface SettlementMonitoring {
   poolId: string;
   policies: readonly SettlementPolicy[];
   readyCount: number;
   pendingCount: number;
-  /** A request that cannot settle at the head of its own family's queue. */
+  /** The first non-deferred blocked request in queue order. */
   blockedRequest: SettlementRequestRef | null;
   blockedReason: string | null;
   oldestSubmittedAt: string | null;
   nearestDeadline: string | null;
   activeSettlement: Settlement | null;
-  /** The observation the venue took to answer this call. A read it cannot
-   * take fails the whole call rather than answering without one. */
+  /** The ledger snapshot for this call. If the snapshot read fails, the call fails. */
   pool: PoolSnapshot;
 }
 
 /**
- * Which part of a pool's queue to read.
+ * Which requests to include in a pool queue read.
  *
- * `READY` is the route's own default. It lists the requests the venue has
- * recorded as ready, less the deferred ones. `active` is the operational
- * queue: every queued request that is ready, blocked or has a command in
- * flight, deferred or not, and every deferred request that has expired. It
- * omits a prepared request that nobody submitted and an expired request that
- * nobody deferred. Neither answer says a batch would succeed: the pool decides
- * that when one runs.
+ * `READY` is the default and includes non-deferred requests recorded as ready.
+ * `active` includes queued requests being submitted, reconciled, settled,
+ * cancelled, withdrawn or recovered, plus ready and blocked requests regardless
+ * of deferral, and deferred requests that have expired. Prepared requests and
+ * non-deferred expired requests are excluded. Settlement still requires preflight
+ * and ledger validation.
  */
 export type SettlementQueueFilter = 'READY' | 'active';
 
 /**
  * One queued request. Swaps, deposits and withdrawals each queue in their own FIFO.
  *
- * `deferred` is an operator's hold, and independent of the request's status:
- * batches pass over the request until it returns to the tail of its queue. It
- * keeps its allocations locked and its original deadline, so it can expire.
+ * `deferred` is an operator's scheduling hold, independent of request status.
+ * Batches skip held requests. Releasing the hold moves a request to the tail of
+ * its queue. Allocations remain locked and the original deadline still applies.
  */
 export type SettlementRequest = TaggedRequest & { deferred: boolean };

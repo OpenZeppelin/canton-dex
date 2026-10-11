@@ -6,6 +6,7 @@ import {
   PENDING_PROPOSAL,
   POOL_DETAIL,
   POOL_TERMS,
+  clientWith,
   jsonResponse,
   recordFetch,
 } from '../../test-support.js';
@@ -13,16 +14,6 @@ import type { CreatePoolProposal } from '../../types/pool.js';
 
 const PROPOSAL_ID = 'a7c9e1f3-0000-4000-8000-00000000000b';
 const BASE = 'https://venue.example.com';
-
-function clientWith(body: unknown, status = 200, contentType = 'application/json') {
-  const recorder = recordFetch(() => jsonResponse(status, body, contentType));
-  const client = createDexClient({
-    baseUrl: BASE,
-    getAccessToken: () => 'token',
-    fetchImpl: recorder.fetchImpl,
-  });
-  return { client, calls: recorder.calls };
-}
 
 const PROPOSED: CreatePoolProposal = {
   name: 'USDC / EURC',
@@ -75,7 +66,7 @@ describe('the pool proposal queue', () => {
     expect(calls[0]?.method).toBe('POST');
     expect(calls[0]?.url).toBe(`${BASE}/v1/admin/pool-proposals`);
     expect(JSON.parse(calls[0]!.body!)).toEqual(PROPOSED);
-    // The fee stays a string on the wire, and the dvv configures what the pool holds.
+    // The client sends the fee as text and omits server-assigned pool fields.
     expect(JSON.parse(calls[0]!.body!).feeBps).toBe('30');
     expect(calls[0]!.body).not.toMatch(
       /"(dvv|factoryId|proposedBy|actAs|baseReserve|lpTokenSupply|lpTokenId|initialRatio)"/,
@@ -145,7 +136,7 @@ describe('the pools an operator sees', () => {
 
     const [read, pause, resume, status, ...handover] = recorder.calls;
     expect(status?.url).toBe(`${BASE}/v1/governance`);
-    // Every succession action names the pool whose authority may change.
+    // Each governance command identifies the pool it affects.
     expect(handover.map((call) => [call.method, call.url, JSON.parse(call.body!)])).toEqual([
       ['POST', `${BASE}/v1/governance/propose`, { poolId: '00pool0001', successor: 'operator-b::1220b' }],
       ['POST', `${BASE}/v1/governance/decide`, { poolId: '00pool0001', action: 'accept' }],
@@ -156,7 +147,7 @@ describe('the pools an operator sees', () => {
     expect(pools[0]?.stateId).toBe('00state0001');
     expect(pools[0]?.settings.baseAccount.provider).toBeNull();
     expect(pools[0]).toMatchObject({ paused: false, pausedAt: null });
-    // The flag alone goes on the wire; the venue records when the pause began.
+    // The request carries only the pause flag; the backend records the timestamp.
     for (const [call, flag] of [[pause, true], [resume, false]] as const) {
       expect(call?.method).toBe('PUT');
       expect(call?.url).toBe(`${BASE}/v1/admin/pools/a%20b%2Fc/pause`);
@@ -210,7 +201,7 @@ describe('what the venue refuses', () => {
     expect(error.problem?.detail).toBe('A pool for USDC/EURC already exists');
   });
 
-  it('refuses an answer that is not the shape the route promises', async () => {
+  it('rejects a JSON string in place of a proposal', async () => {
     const { client } = clientWith('not a proposal');
 
     await expect(client.admin.getPoolProposal(PROPOSAL_ID)).rejects.toMatchObject({
