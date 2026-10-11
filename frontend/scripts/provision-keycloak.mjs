@@ -13,11 +13,33 @@
 const KEYCLOAK_URL = process.env.DEX_KEYCLOAK_URL ?? 'http://localhost:18082';
 const REALM = process.env.DEX_KEYCLOAK_REALM ?? 'Dex';
 const CLIENT_ID = process.env.DEX_KEYCLOAK_CLIENT_ID ?? 'dex-web';
-const APP_ORIGIN = process.env.DEX_WEB_ORIGIN ?? 'http://localhost:5180';
+const APP_ORIGIN = parseAppOrigin(process.env.DEX_WEB_ORIGIN ?? 'http://localhost:5180');
+const KEYCLOAK_REQUEST_TIMEOUT_MS = 30_000;
 const ADMIN_USER =
   process.env.DEX_KEYCLOAK_ADMIN_USERNAME ?? process.env.DEX_BOOTSTRAP_KEYCLOAK_USERNAME;
 const ADMIN_PASSWORD =
   process.env.DEX_KEYCLOAK_ADMIN_PASSWORD ?? process.env.DEX_BOOTSTRAP_KEYCLOAK_PASSWORD;
+
+function parseAppOrigin(value) {
+  const invalidOriginMessage = 'DEX_WEB_ORIGIN must be an HTTP or HTTPS origin';
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(invalidOriginMessage);
+  }
+  if (
+    !['http:', 'https:'].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.pathname !== '/' ||
+    url.search ||
+    url.hash
+  ) {
+    throw new Error(invalidOriginMessage);
+  }
+  return url.origin;
+}
 
 if (!ADMIN_USER || !ADMIN_PASSWORD) {
   console.error(
@@ -66,6 +88,7 @@ async function adminToken() {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body,
+    signal: AbortSignal.timeout(KEYCLOAK_REQUEST_TIMEOUT_MS),
   });
   if (!response.ok) {
     throw new Error(`Admin sign-in failed with HTTP ${response.status}`);
@@ -81,6 +104,7 @@ async function admin(token, method, path, payload) {
       ...(payload ? { 'Content-Type': 'application/json' } : {}),
     },
     ...(payload ? { body: JSON.stringify(payload) } : {}),
+    signal: AbortSignal.timeout(KEYCLOAK_REQUEST_TIMEOUT_MS),
   });
   if (!response.ok) {
     throw new Error(`${method} ${path} returned HTTP ${response.status}`);
