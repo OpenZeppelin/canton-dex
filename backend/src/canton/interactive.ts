@@ -119,6 +119,16 @@ function requireDeadline(prepared: Metadata, expiresAt: string): void {
 export function verify(stored: Prepared, signature: string, signer: PartyPreparation | null): void {
   requireSigner(signer);
   requireFuture(stored.expiresAt);
+  verifySignatureAndMetadata(stored, signature, signer);
+}
+
+/** Verifies wallet admission; the request store checks expiry after locking its current submission state. */
+export function verifyForAdmission(stored: Prepared, signature: string, signer: PartyPreparation | null): void {
+  requireSigner(signer);
+  verifySignatureAndMetadata(stored, signature, signer);
+}
+
+function verifySignatureAndMetadata(stored: Prepared, signature: string, signer: PartyPreparation): void {
   if (stored.partyId !== signer.partyId || stored.publicKeyFingerprint !== signer.publicKeyFingerprint) {
     throw new InvalidRequest('Preparation does not belong to the registered wallet');
   }

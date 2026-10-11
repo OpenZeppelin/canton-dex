@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bootstrapFixtureName, loadBootstrapConfig } from '../../../src/platform/config.js';
+import { bootstrapFixtureName, loadBootstrapConfig, loadConfig } from '../../../src/platform/config.js';
 
 const environment = {
   DEX_DATABASE_HOST: 'postgres',
@@ -24,6 +24,127 @@ const environment = {
 };
 
 const actors = ['operator', 'dvv', 'test-token-issuer-cip112'];
+
+const priceMapping = { instrument: { admin: 'bitcoin-issuer', id: 'BTC' }, coinId: 'bitcoin' };
+const marketEnvironment = {
+  ...environment,
+  DEX_MARKET_PRICE_MAPPINGS: JSON.stringify([priceMapping]),
+  DEX_MARKET_COINGECKO_API_KEY: 'configured-key',
+};
+
+describe('market price configuration', () => {
+  it('leaves external pricing unconfigured by default', () => {
+    const config = loadConfig(environment);
+    expect(config.marketPrices).toEqual({ maxAgeMs: 300_000 });
+    expect(config).not.toHaveProperty('marketFixturePrices');
+  });
+
+  it('uses explicit instrument mappings and the demo provider by default', () => {
+    expect(loadConfig(marketEnvironment).marketPrices).toEqual({
+      maxAgeMs: 300_000,
+      coinGecko: { plan: 'demo', apiKey: 'configured-key', mappings: [priceMapping] },
+    });
+  });
+
+  it('supports pro pricing with a configured observation age', () => {
+    const config = loadConfig({
+      ...marketEnvironment,
+      DEX_MARKET_COINGECKO_PLAN: 'pro',
+      DEX_MARKET_PRICE_MAX_AGE_MS: '120000',
+    });
+    expect(config.marketPrices.maxAgeMs).toBe(120_000);
+    expect(config.marketPrices.coinGecko?.plan).toBe('pro');
+  });
+
+  it('allows several exact instruments to share the same CoinGecko ID', () => {
+    const mappings = [priceMapping, { instrument: { admin: 'another-issuer', id: 'BTC' }, coinId: 'bitcoin' }];
+    expect(
+      loadConfig({ ...marketEnvironment, DEX_MARKET_PRICE_MAPPINGS: JSON.stringify(mappings) }).marketPrices.coinGecko
+        ?.mappings,
+    ).toEqual(mappings);
+  });
+
+  it.each(['0', '-1', '1.5', '', '1e3', '59999', '86400001', '9007199254740992'])(
+    'rejects invalid observation age %s',
+    (DEX_MARKET_PRICE_MAX_AGE_MS) => {
+      expect(() => loadConfig({ ...environment, DEX_MARKET_PRICE_MAX_AGE_MS })).toThrow('DEX_MARKET_PRICE_MAX_AGE_MS');
+    },
+  );
+
+  it.each(['', 'free', 'PRO'])('rejects invalid provider plan %s', (DEX_MARKET_COINGECKO_PLAN) => {
+    expect(() => loadConfig({ ...environment, DEX_MARKET_COINGECKO_PLAN })).toThrow('DEX_MARKET_COINGECKO_PLAN');
+  });
+
+  it.each([
+    'invalid JSON',
+    '{}',
+    '[null]',
+    '[1]',
+    JSON.stringify([{ coinId: 'bitcoin' }]),
+    JSON.stringify([{ ...priceMapping, instrument: [] }]),
+    JSON.stringify([{ ...priceMapping, instrument: { admin: '', id: 'BTC' } }]),
+    JSON.stringify([{ ...priceMapping, instrument: { admin: 'issuer', id: 1 } }]),
+    JSON.stringify([{ ...priceMapping, instrument: { ...priceMapping.instrument, symbol: 'BTC' } }]),
+    JSON.stringify([{ ...priceMapping, symbol: 'BTC' }]),
+    JSON.stringify([{ ...priceMapping, coinId: '' }]),
+    JSON.stringify([{ ...priceMapping, coinId: 'bitcoin,ethereum' }]),
+    JSON.stringify([{ ...priceMapping, coinId: 'Bitcoin' }]),
+    JSON.stringify([priceMapping, priceMapping]),
+  ])('rejects invalid mapping %s', (DEX_MARKET_PRICE_MAPPINGS) => {
+    expect(() => loadConfig({ ...marketEnvironment, DEX_MARKET_PRICE_MAPPINGS })).toThrow('DEX_MARKET_PRICE_MAPPINGS');
+  });
+
+  it('rejects more than 515 distinct provider IDs', () => {
+    const mappings = Array.from({ length: 516 }, (_, index) => ({
+      instrument: { admin: 'issuer', id: `token-${String(index)}` },
+      coinId: `coin-${String(index)}`,
+    }));
+    expect(() => loadConfig({ ...marketEnvironment, DEX_MARKET_PRICE_MAPPINGS: JSON.stringify(mappings) })).toThrow(
+      'at most 515',
+    );
+  });
+
+  it('requires the key and mappings together', () => {
+    expect(() => loadConfig({ ...marketEnvironment, DEX_MARKET_COINGECKO_API_KEY: undefined })).toThrow(
+      'DEX_MARKET_COINGECKO_API_KEY',
+    );
+    expect(() => loadConfig({ ...marketEnvironment, DEX_MARKET_PRICE_MAPPINGS: undefined })).toThrow(
+      'DEX_MARKET_PRICE_MAPPINGS',
+    );
+  });
+
+  it.each(['', ' ', ' key '])('rejects a blank or padded API key without including it in the error', (apiKey) => {
+    expect(() => loadConfig({ ...marketEnvironment, DEX_MARKET_COINGECKO_API_KEY: apiKey })).toThrow(
+      'DEX_MARKET_COINGECKO_API_KEY must be nonblank without surrounding whitespace',
+    );
+  });
+
+  it.each([undefined, 'false', 'true'])(
+    'rejects enabled legacy fixed prices when development tokens are %s',
+    (DEX_DEVELOPMENT_TOKENS_ENABLED) => {
+      expect(() =>
+        loadConfig({
+          ...marketEnvironment,
+          DEX_DEVELOPMENT_TOKENS_ENABLED,
+          DEX_MARKET_FIXTURE_PRICES_ENABLED: 'true',
+        }),
+      ).toThrow('fixed market prices are no longer supported');
+    },
+  );
+
+  it.each([environment, marketEnvironment])('accepts disabled legacy fixed prices without changing config', (env) => {
+    expect(loadConfig({ ...env, DEX_MARKET_FIXTURE_PRICES_ENABLED: 'false' })).toEqual(loadConfig(env));
+  });
+
+  it.each(['', 'yes', '1', 'TRUE'])(
+    'rejects an unsupported legacy price flag %s',
+    (DEX_MARKET_FIXTURE_PRICES_ENABLED) => {
+      expect(() => loadConfig({ ...environment, DEX_MARKET_FIXTURE_PRICES_ENABLED })).toThrow(
+        'fixed market prices are no longer supported',
+      );
+    },
+  );
+});
 
 describe('bootstrap demo pools', () => {
   it('creates the demo pools by default', () => {

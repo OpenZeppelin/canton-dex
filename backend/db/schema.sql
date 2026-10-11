@@ -224,6 +224,33 @@ CREATE TABLE IF NOT EXISTS settlement_batches (
 
 CREATE UNIQUE INDEX IF NOT EXISTS one_active_pool_settlement ON settlement_batches(pool_id) WHERE status IN ('PREPARING','SUBMITTING','UNRESOLVED');
 
+CREATE TABLE IF NOT EXISTS market_pool_events (
+    settlement_id UUID PRIMARY KEY REFERENCES settlement_batches(id),
+    pool_id TEXT NOT NULL REFERENCES pools(pool_id),
+    update_id TEXT NOT NULL,
+    confirmed_at TIMESTAMPTZ NOT NULL,
+    payload JSONB NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS market_pool_event_time ON market_pool_events(pool_id,confirmed_at,settlement_id);
+
+CREATE TABLE IF NOT EXISTS market_pool_summaries (
+    pool_id TEXT PRIMARY KEY REFERENCES pools(pool_id),
+    payload JSONB NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS market_usd_prices (
+    admin TEXT NOT NULL,
+    instrument_id TEXT NOT NULL,
+    source TEXT NOT NULL,
+    observed_at TIMESTAMPTZ NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    usd NUMERIC NOT NULL CHECK (usd > 0),
+    PRIMARY KEY (admin,instrument_id,source,observed_at),
+    CHECK (expires_at >= observed_at)
+);
+
 CREATE TABLE IF NOT EXISTS operator_commands (
     id UUID PRIMARY KEY,
     kind TEXT NOT NULL,
@@ -256,9 +283,11 @@ CREATE TABLE IF NOT EXISTS test_token_pools (
 );
 
 CREATE TABLE IF NOT EXISTS dev_faucet_claims (
-    account_id UUID PRIMARY KEY REFERENCES accounts(id),
-    party_id TEXT UNIQUE NOT NULL,
-    grant_id UUID UNIQUE NOT NULL,
+    account_id UUID NOT NULL REFERENCES accounts(id),
+    party_id TEXT NOT NULL,
+    grant_id UUID PRIMARY KEY,
+    amounts JSONB NOT NULL,
+    signature TEXT,
     grant_command_id UUID UNIQUE NOT NULL,
     grant_cid TEXT,
     grant_begin_offset BIGINT,
@@ -276,6 +305,17 @@ CREATE TABLE IF NOT EXISTS dev_faucet_claims (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS dev_faucet_claims_unfinished_account ON dev_faucet_claims(account_id) WHERE status<>'COMPLETED';
+CREATE UNIQUE INDEX IF NOT EXISTS dev_faucet_claims_unfinished_party ON dev_faucet_claims(party_id) WHERE status<>'COMPLETED';
+CREATE INDEX IF NOT EXISTS dev_faucet_claims_account_history ON dev_faucet_claims(account_id,created_at DESC,grant_id DESC);
+
+CREATE TABLE IF NOT EXISTS dev_faucet_excluded_preparations (
+    preparation_id UUID PRIMARY KEY,
+    grant_id UUID NOT NULL REFERENCES dev_faucet_claims(grant_id),
+    signature TEXT
+);
+CREATE INDEX IF NOT EXISTS dev_faucet_excluded_preparations_grant ON dev_faucet_excluded_preparations(grant_id);
 
 CREATE TABLE IF NOT EXISTS token_registries (
     admin TEXT PRIMARY KEY,

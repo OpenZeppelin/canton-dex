@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createDexClient } from '../../client.js';
 import { jsonResponse, recordFetch } from '../../test-support.js';
-import type { PoolAccessRequest, PoolAccessStatus } from '../../types/pool.js';
+import type { PoolAccessRequest, PoolAccessStatus, PoolSummary } from '../../types/pool.js';
 
 const REQUEST: PoolAccessRequest = {
   id: 'request-1',
@@ -24,6 +24,36 @@ function clientWith(body: unknown, token: string | null = 'trader-token') {
 }
 
 describe('pool access', () => {
+  it('reads authoritative catalogue instruments in one request independently of an editable name', async () => {
+    const catalogue: PoolSummary[] = [
+      {
+        poolId: 'pool',
+        name: 'Main market',
+        paused: false,
+        pausedAt: null,
+        instrumentPair: {
+          baseInstrumentId: { admin: 'btc-issuer', id: 'BTC' },
+          quoteInstrumentId: { admin: 'usdc-issuer', id: 'USDC' },
+        },
+      },
+    ];
+    const { client, calls } = clientWith(catalogue);
+    await expect(client.pools.list()).resolves.toEqual(catalogue);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ method: 'GET', url: '/api/v1/pools' });
+  });
+
+  it.each([null, undefined])(
+    'preserves a missing catalogue instrument pair (%s) without reconstructing it',
+    async (instrumentPair) => {
+      const catalogue: PoolSummary[] = [
+        { poolId: 'pool', name: 'BTC / USDC', paused: false, pausedAt: null, instrumentPair },
+      ];
+      const { client } = clientWith(catalogue);
+      await expect(client.pools.list()).resolves.toEqual(catalogue);
+    },
+  );
+
   it('reads current grants independently of pending requests', async () => {
     const access: PoolAccessStatus[] = [
       { poolId: REQUEST.poolId, hasAccess: false, request: REQUEST },
@@ -65,10 +95,9 @@ describe('pool access', () => {
 
   it('reads the operator queue and preserves decisions still awaiting ledger confirmation', async () => {
     const approving: PoolAccessRequest = { ...REQUEST, status: 'APPROVING' };
-    const recorder = recordFetch((call) => jsonResponse(
-      call.method === 'GET' ? 200 : 202,
-      call.method === 'GET' ? [REQUEST] : approving,
-    ));
+    const recorder = recordFetch((call) =>
+      jsonResponse(call.method === 'GET' ? 200 : 202, call.method === 'GET' ? [REQUEST] : approving),
+    );
     const client = createDexClient({
       baseUrl: '/api',
       getAccessToken: () => 'operator-token',

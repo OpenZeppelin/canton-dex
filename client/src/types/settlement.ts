@@ -12,13 +12,7 @@ export interface SettlementRequestRef {
  * the outcome yet and is reconciling it. `REJECTED` is final and means no
  * request in the batch was filled.
  */
-export type SettlementStatus =
-  | 'PREPARING'
-  | 'SUBMITTING'
-  | 'UNRESOLVED'
-  | 'CONFIRMED'
-  | 'REJECTED'
-  | 'CANCELLED';
+export type SettlementStatus = 'PREPARING' | 'SUBMITTING' | 'UNRESOLVED' | 'CONFIRMED' | 'REJECTED' | 'CANCELLED';
 
 /** Who started the batch: an operator, or the venue's own worker. */
 export type SettlementTrigger = 'MANUAL' | 'AUTOMATIC';
@@ -95,6 +89,8 @@ export interface PoolReserves {
   stateId: string;
   baseReserve: string;
   quoteReserve: string;
+  /** Missing or null when LP supply was not captured in this snapshot. */
+  lpTokenSupply?: string | null;
   spotPrice: string | null;
   invariant: string;
 }
@@ -113,6 +109,9 @@ export type SettlementFill =
       requestId: string;
       amountOut: string;
       outputInstrument: InstrumentId;
+      /** Missing or null when the execution fee was not recorded. */
+      feeBps?: string | null;
+      actualFeeAmount?: string | null;
     }
   | {
       type: 'deposit';

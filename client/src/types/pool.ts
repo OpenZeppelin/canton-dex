@@ -22,10 +22,20 @@ export interface PoolPause {
 export interface PoolSummary extends PoolPause {
   poolId: string;
   name: string;
+  /**
+   * Whether the latest saved snapshot has positive LP supply. Null means no
+   * snapshot is available; older servers may omit this field. This is a
+   * catalogue hint: trading still requires access and a healthy live pool.
+   */
+  hasLiquidity?: boolean | null;
+  /** Ledger-confirmed identities, independent of the pool's editable name. Older servers may omit this field. */
+  instrumentPair?: {
+    baseInstrumentId: InstrumentId & Partial<Pick<RegisteredInstrument, 'symbol'>>;
+    quoteInstrumentId: InstrumentId & Partial<Pick<RegisteredInstrument, 'symbol'>>;
+  } | null;
 }
 
-export type PoolAccessRequestStatus =
-  "PENDING" | "APPROVING" | "APPROVED" | "REJECTED" | "FAILED";
+export type PoolAccessRequestStatus = 'PENDING' | 'APPROVING' | 'APPROVED' | 'REJECTED' | 'FAILED';
 
 export interface PoolAccessRequest {
   /** Why an approval could not complete; another request needs a new operator decision. */
@@ -97,8 +107,7 @@ export interface CreatePoolProposal {
 }
 
 /** The pool authority sets the first deposit's quote per base on acceptance. */
-export type PoolProposalDecision =
-  { action: "accept"; initialRatio: string } | { action: "reject" };
+export type PoolProposalDecision = { action: 'accept'; initialRatio: string } | { action: 'reject' };
 
 /**
  * Where a proposal stands.
@@ -109,13 +118,7 @@ export type PoolProposalDecision =
  * refused withdrawal, without losing anything it already holds.
  */
 export type PoolProposalStatus =
-  | "SUBMITTING"
-  | "PENDING"
-  | "CREATED"
-  | "REJECTED"
-  | "WITHDRAWN"
-  | "UNRESOLVED"
-  | "FAILED";
+  'SUBMITTING' | 'PENDING' | 'CREATED' | 'REJECTED' | 'WITHDRAWN' | 'UNRESOLVED' | 'FAILED';
 
 export interface PoolProposal {
   proposalId: string;

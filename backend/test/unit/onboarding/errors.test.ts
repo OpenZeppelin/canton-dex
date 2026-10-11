@@ -52,7 +52,9 @@ describe('public onboarding errors', () => {
     });
     const parties = new PartiesDouble();
     const store = new OnboardingStore(database, parties, 'package');
-    vi.spyOn(store, 'pools').mockResolvedValue([{ poolId: 'pool', name: 'Pool', paused: false, pausedAt: null }]);
+    vi.spyOn(store, 'pools').mockResolvedValue([
+      { poolId: 'pool', name: 'Pool', paused: false, pausedAt: null, hasLiquidity: null, instrumentPair: null },
+    ]);
     const workflow = new OnboardingWorkflow(
       store,
       () => Promise.reject(new Error('Invalid onboarding must not reach the ledger')),

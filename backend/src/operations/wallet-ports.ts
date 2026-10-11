@@ -92,9 +92,15 @@ export interface WalletProgress {
     commandId: string,
     caller: Account,
     signing: WalletSigning,
-    now: bigint,
+    clock: () => bigint,
   ): Promise<WalletPending<F>>;
-  begin(preparationId: string, caller: Account, signature: string, offset: bigint, now: bigint): Promise<boolean>;
+  begin(
+    preparationId: string,
+    caller: Account,
+    signature: string,
+    offset: bigint,
+    clock: () => bigint,
+  ): Promise<boolean>;
   confirm(preparationId: string, confirmation: WalletConfirmation): Promise<void>;
   uncertain(preparationId: string): Promise<void>;
   rejected(preparationId: string, failure: WalletRejected): Promise<void>;

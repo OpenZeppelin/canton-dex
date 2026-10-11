@@ -27,10 +27,10 @@ import { configuredOperatorLedgers } from './canton/operator-identities.js';
 import { CantonOperatorSuccession, venueConfigurations } from './canton/operator-succession.js';
 import { CantonPoolAuthority, CantonPoolLedger } from './canton/pool-ledger.js';
 import { CantonPoolAccess } from './canton/pool-access.js';
-import { CantonPools } from './canton/pools.js';
+import { CantonPools, poolTerms } from './canton/pools.js';
 import { CantonSettlementLedger } from './canton/settlement-ledger.js';
 import { TestTokenFixture } from './canton/test-tokens.js';
-import { DEX_PACKAGE_ID } from './canton/packages.js';
+import { DEX_PACKAGE_ID, packageOf } from './canton/packages.js';
 import { CantonTokenLedger } from './canton/token-ledger.js';
 import { CantonTokenRegistry } from './canton/token-registry.js';
 import { DEMO_PARTIES } from './demo/parties.js';
@@ -45,6 +45,10 @@ import { deny, registerAuthentication, requireCaller } from './iam/authenticatio
 import { registerIamRoutes } from './iam/routes.js';
 import { registerLiquidityRoutes } from './liquidity/routes.js';
 import { LiquidityWorkflow } from './liquidity/workflow.js';
+import { ConfiguredPriceSource } from './market/prices.js';
+import { registerMarketRoutes } from './market/routes.js';
+import { MarketStore } from './market/store.js';
+import { MarketWorkflow } from './market/workflow.js';
 import { registerOnboardingRoutes } from './onboarding/routes.js';
 import { OnboardingStore } from './onboarding/store.js';
 import { OnboardingWorkflow } from './onboarding/workflow.js';
@@ -57,7 +61,7 @@ import { createDatabase, databaseReady, requireSchema } from './platform/databas
 import { registerHealth } from './platform/health.js';
 import { createServer } from './platform/server.js';
 import { startWorker } from './platform/worker.js';
-import { AccessDenied, Unavailable } from './platform/errors.js';
+import { AccessDenied, NotFound, Unavailable } from './platform/errors.js';
 import { pathUuid, readJsonObject } from './platform/request.js';
 import { registerPoolAuthorityRoutes, registerPoolRoutes } from './pools/routes.js';
 import { PoolAuthorityWorkflow } from './pools/authority.js';
@@ -80,6 +84,8 @@ const HTTP_PORT = 8080;
 const SHUTDOWN_TIMEOUT_MS = 30_000;
 /** The fixed delay between two runs of a reconciliation loop. */
 const RECONCILE_DELAY_MS = 3_000;
+/** Pool snapshots refresh even when no browser requests market data. */
+const MARKET_REFRESH_DELAY_MS = 30_000;
 
 const config = loadConfig(process.env);
 const app = createServer();
@@ -140,7 +146,7 @@ function createOperations(ledger: Ledger, operatorParty: string) {
     undefined,
     scope,
   );
-  return { ledger, operatorParty, pools, tokens, requests, swaps, liquidity, settlements, cancellations };
+  return { ledger, operatorParty, pools, cantonPools, tokens, requests, swaps, liquidity, settlements, cancellations };
 }
 
 type Operations = ReturnType<typeof createOperations>;
@@ -235,6 +241,31 @@ function refreshOperators(refreshCatalogFor?: string): Promise<void> {
   });
 }
 await refreshOperators();
+
+const market = new MarketWorkflow(
+  new MarketStore(db, (poolId) => poolStore.pool(poolId, DEX_PACKAGE_ID)),
+  new ConfiguredPriceSource(config.marketPrices),
+  async (poolId) => {
+    const owner = (await poolOperators()).get(poolId);
+    if (owner === undefined) throw new NotFound();
+    const context = operationsByParty.get(owner);
+    if (!context || !readyOperators.has(owner)) throw new Unavailable('The pool operator is not ready');
+    const snapshot = await context.cantonPools.read(poolId);
+    if (snapshot.config.venueOperator !== owner) throw new Unavailable('The pool operator changed during the read');
+    return {
+      poolId: snapshot.poolId,
+      name: snapshot.name,
+      paused: snapshot.paused,
+      pausedAt: snapshot.pausedAt,
+      settings: poolTerms(snapshot.pool, snapshot.config, snapshot.state),
+      configId: snapshot.configEvent.contractId,
+      stateId: snapshot.stateEvent.contractId,
+      packageId: packageOf(snapshot.poolEvent.templateId),
+      createdAt: snapshot.poolEvent.createdAt,
+      updatedAt: snapshot.observedAt,
+    };
+  },
+);
 
 const governance = new GovernanceWorkflow(
   new GovernanceStore(db),
@@ -340,6 +371,7 @@ registerHealth(
 registerIamRoutes(app, db);
 registerOnboardingRoutes(app, onboardingStore, onboarding, authorizePool, operatorPoolIds);
 registerPoolRoutes(app, (request) => operations(request).pools, authorizePool);
+registerMarketRoutes(app, market);
 registerPoolAuthorityRoutes(app, poolAuthority);
 registerTokenRoutes(app, (request) => operations(request).tokens, config.developmentTokens);
 registerSwapRoutes(app, (request) => operations(request).swaps);
@@ -361,6 +393,7 @@ async function eachOperator(run: (context: Operations) => Promise<void>): Promis
   if (failures.length > 0) throw new AggregateError(failures, 'Operator workflows failed');
 }
 const workers = [
+  startWorker('market', MARKET_REFRESH_DELAY_MS, () => market.refreshAll(), app.log),
   startWorker('operator', RECONCILE_DELAY_MS, refreshOperators, app.log),
   startWorker('onboarding', RECONCILE_DELAY_MS, () => onboarding.reconcile(), app.log),
   startWorker('pool-access', RECONCILE_DELAY_MS, () => poolAccess.reconcile(), app.log),

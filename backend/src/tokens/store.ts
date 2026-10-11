@@ -1,17 +1,29 @@
 import { randomUUID } from 'node:crypto';
 import { sql, type Selectable } from 'kysely';
+import { Value } from 'typebox/value';
 import { requireRole, type Account } from '../iam/accounts.js';
 import type { PartyStatus } from '../onboarding/model.js';
 import type { Db, DevFaucetClaimsTable } from '../platform/database.js';
 import { numericUnits, trimmedText } from '../platform/decimal.js';
 import { Conflict } from '../platform/errors.js';
 import { isoInstant } from '../platform/time.js';
-import { nameUuid } from '../platform/uuid.js';
-import type { Claim, Confirmation, Prepared, Registry, Signer, TestToken } from './model.js';
+import { stored, storedInt, storedList, storedObject, storedText } from '../platform/stored.js';
+import {
+  Instrument,
+  type Amount,
+  type Claim,
+  type Confirmation,
+  type Prepared,
+  type Registry,
+  type Signer,
+  type TestToken,
+} from './model.js';
 import type { TokenProgress } from './ports.js';
 
-const GRANT_NAMESPACE = 'local-test-faucet:';
 const IN_FLIGHT = ['SUBMITTING', 'UNRESOLVED'] as const;
+const CLAIM_AMOUNTS = storedList(
+  storedObject({ instrument: Instrument, symbol: storedText, decimals: storedInt, amount: storedText }),
+);
 
 function present<T>(value: T | null, column: string): T {
   if (value === null) throw new Error(`Stored faucet claim has no ${column}`);
@@ -30,6 +42,8 @@ function toClaim(row: Selectable<DevFaucetClaimsTable>): Claim {
         };
   return {
     accountId: row.account_id,
+    amounts: stored('faucet amounts', row.amounts, (value) => Value.Decode(CLAIM_AMOUNTS, value)),
+    signature: row.signature,
     grantId: row.grant_id,
     grantCommandId: row.grant_command_id,
     grantCid: row.grant_cid,
@@ -121,35 +135,80 @@ export class TokenStore implements TokenProgress {
   }
 
   /**
-   * Returns the account's claim, creating it on first use with a grant ID derived from its
-   * party. Rejects another account for the same party.
+   * Returns the unfinished claim or creates a new one after the preceding claim completed.
+   * The account lock serializes concurrent preparation requests before any grant is issued.
    */
-  async initialize(accountId: string, partyId: string): Promise<Claim> {
-    await this.db
-      .insertInto('dev_faucet_claims')
-      .values({
-        account_id: accountId,
-        party_id: partyId,
-        grant_id: nameUuid(GRANT_NAMESPACE + partyId),
-        grant_command_id: randomUUID(),
-      })
-      .onConflict((conflict) => conflict.doNothing())
-      .execute();
-    const claim = await this.get(accountId);
-    if (!claim) throw new Conflict('This party already has a test token request');
-    return claim;
+  async initialize(accountId: string, partyId: string, amounts: readonly Amount[]): Promise<Claim> {
+    return this.db.transaction().execute(async (trx) => {
+      await trx.selectFrom('accounts').select('id').where('id', '=', accountId).forUpdate().executeTakeFirstOrThrow();
+      const unfinished = await trx
+        .selectFrom('dev_faucet_claims')
+        .selectAll()
+        .where('account_id', '=', accountId)
+        .where('status', '<>', 'COMPLETED')
+        .executeTakeFirst();
+      if (unfinished) return toClaim(unfinished);
+      const created = await trx
+        .insertInto('dev_faucet_claims')
+        .values({
+          account_id: accountId,
+          party_id: partyId,
+          grant_id: randomUUID(),
+          grant_command_id: randomUUID(),
+          amounts: JSON.stringify(amounts),
+        })
+        .onConflict((conflict) => conflict.doNothing())
+        .returningAll()
+        .executeTakeFirst();
+      if (!created) throw new Conflict('This party already has an unfinished test token request');
+      return toClaim(created);
+    });
   }
 
-  async get(accountId: string): Promise<Claim | undefined> {
-    const row = await this.db
-      .selectFrom('dev_faucet_claims')
-      .selectAll()
-      .where('account_id', '=', accountId)
+  async get(accountId: string, preparationId?: string): Promise<Claim | undefined> {
+    let query = this.db.selectFrom('dev_faucet_claims').selectAll().where('account_id', '=', accountId);
+    if (preparationId !== undefined) query = query.where('preparation_id', '=', preparationId);
+    const row = await query
+      .orderBy(sql<boolean>`status <> 'COMPLETED'`, 'desc')
+      .orderBy('created_at', 'desc')
+      .orderBy('grant_id', 'desc')
       .executeTakeFirst();
     return row ? toClaim(row) : undefined;
   }
 
-  async claimGrant(accountId: string, offset: bigint): Promise<boolean> {
+  async getClaim(grantId: string): Promise<Claim | undefined> {
+    const row = await this.db
+      .selectFrom('dev_faucet_claims')
+      .selectAll()
+      .where('grant_id', '=', grantId)
+      .executeTakeFirst();
+    return row ? toClaim(row) : undefined;
+  }
+
+  async getExcluded(accountId: string, preparationId: string): Promise<Claim | undefined> {
+    const row = await this.db
+      .selectFrom('dev_faucet_excluded_preparations as e')
+      .innerJoin('dev_faucet_claims as c', 'c.grant_id', 'e.grant_id')
+      .selectAll('c')
+      .select('e.signature as excluded_signature')
+      .where('c.account_id', '=', accountId)
+      .where('e.preparation_id', '=', preparationId)
+      .executeTakeFirst();
+    if (!row) return undefined;
+    return {
+      ...toClaim(row),
+      preparationId,
+      signature: row.excluded_signature,
+      prepared: null,
+      claimBeginOffset: null,
+      status: 'AVAILABLE',
+      updateId: null,
+      errorCode: 'CLAIM_REJECTED',
+      error: 'The signing request did not commit; prepare it again',
+    };
+  }
+
+  async claimGrant(grantId: string, offset: bigint): Promise<boolean> {
     const result = await this.db
       .updateTable('dev_faucet_claims')
       .set({
@@ -160,13 +219,13 @@ export class TokenStore implements TokenProgress {
         error: null,
         updated_at: sql<string>`now()`,
       })
-      .where('account_id', '=', accountId)
+      .where('grant_id', '=', grantId)
       .where('grant_status', '=', 'PENDING')
       .executeTakeFirst();
     return result.numUpdatedRows === 1n;
   }
 
-  async confirmGrant(accountId: string, commandId: string, confirmation: Confirmation): Promise<void> {
+  async confirmGrant(grantId: string, commandId: string, confirmation: Confirmation): Promise<void> {
     await this.db
       .updateTable('dev_faucet_claims')
       .set({
@@ -176,24 +235,24 @@ export class TokenStore implements TokenProgress {
         error: null,
         updated_at: sql<string>`now()`,
       })
-      .where('account_id', '=', accountId)
+      .where('grant_id', '=', grantId)
       .where('grant_command_id', '=', commandId)
       .where('grant_status', 'in', IN_FLIGHT)
       .execute();
   }
 
-  async beginGrantRecovery(accountId: string, commandId: string): Promise<boolean> {
+  async beginGrantRecovery(grantId: string, commandId: string): Promise<boolean> {
     const result = await this.db
       .updateTable('dev_faucet_claims')
       .set({ grant_status: 'UNRESOLVED', updated_at: sql<string>`now()` })
-      .where('account_id', '=', accountId)
+      .where('grant_id', '=', grantId)
       .where('grant_command_id', '=', commandId)
       .where('grant_status', 'in', IN_FLIGHT)
       .executeTakeFirst();
     return result.numUpdatedRows === 1n;
   }
 
-  async unresolvedGrant(accountId: string, commandId: string): Promise<void> {
+  async unresolvedGrant(grantId: string, commandId: string): Promise<void> {
     await this.db
       .updateTable('dev_faucet_claims')
       .set({
@@ -202,44 +261,79 @@ export class TokenStore implements TokenProgress {
         error: 'Checking whether the test token grant was created',
         updated_at: sql<string>`now()`,
       })
-      .where('account_id', '=', accountId)
+      .where('grant_id', '=', grantId)
       .where('grant_command_id', '=', commandId)
       .where('grant_status', '=', 'SUBMITTING')
       .execute();
   }
 
-  /** Stores a preparation once the grant exists, replacing only an expired one. */
-  async savePreparation(accountId: string, preparationId: string, prepared: Prepared): Promise<boolean> {
-    const result = await this.db
-      .updateTable('dev_faucet_claims')
-      .set({
-        preparation_id: preparationId,
-        prepared_transaction: prepared.preparedTransaction,
-        prepared_hash: prepared.preparedTransactionHash,
-        hashing_scheme_version: prepared.hashingSchemeVersion,
-        expires_at: prepared.expiresAt,
-        status: 'PREPARED',
-        error_code: null,
-        error: null,
-        updated_at: sql<string>`now()`,
-      })
-      .where('account_id', '=', accountId)
-      .where('grant_status', '=', 'CONFIRMED')
-      .where((row) =>
-        row.or([
-          row('status', '=', 'AVAILABLE'),
-          row.and([row('status', '=', 'PREPARED'), row('expires_at', '<=', sql<string>`now()`)]),
-        ]),
-      )
-      .executeTakeFirst();
-    return result.numUpdatedRows === 1n;
+  /** Saves a confirmed grant's preparation and preserves exclusion evidence for a replaced attempt. */
+  async savePreparation(grantId: string, preparationId: string, prepared: Prepared): Promise<boolean> {
+    return this.db.transaction().execute(async (trx) => {
+      const replaced = await trx
+        .selectFrom('dev_faucet_claims')
+        .selectAll()
+        .where('grant_id', '=', grantId)
+        .where('grant_status', '=', 'CONFIRMED')
+        .where((row) =>
+          row.or([
+            row('status', '=', 'AVAILABLE'),
+            row.and([
+              row('status', '=', 'PREPARED'),
+              row('signature', 'is', null),
+              row('expires_at', '<=', sql<string>`now()`),
+            ]),
+          ]),
+        )
+        .forUpdate()
+        .executeTakeFirst();
+      if (!replaced) return false;
+      const result = await trx
+        .updateTable('dev_faucet_claims')
+        .set({
+          preparation_id: preparationId,
+          signature: null,
+          prepared_transaction: prepared.preparedTransaction,
+          prepared_hash: prepared.preparedTransactionHash,
+          hashing_scheme_version: prepared.hashingSchemeVersion,
+          expires_at: prepared.expiresAt,
+          status: 'PREPARED',
+          error_code: null,
+          error: null,
+          updated_at: sql<string>`now()`,
+        })
+        .where('grant_id', '=', grantId)
+        .where('grant_status', '=', 'CONFIRMED')
+        .where((row) =>
+          row.or([
+            row('status', '=', 'AVAILABLE'),
+            row.and([
+              row('status', '=', 'PREPARED'),
+              row('signature', 'is', null),
+              row('expires_at', '<=', sql<string>`now()`),
+            ]),
+          ]),
+        )
+        .executeTakeFirst();
+      if (result.numUpdatedRows !== 1n) return false;
+      if (replaced.preparation_id !== null)
+        await trx
+          .insertInto('dev_faucet_excluded_preparations')
+          .values({
+            preparation_id: replaced.preparation_id,
+            grant_id: grantId,
+            signature: replaced.signature,
+          })
+          .execute();
+      return true;
+    });
   }
 
-  async claimSubmission(accountId: string, preparationId: string, offset: bigint): Promise<boolean> {
+  async claimSubmission(grantId: string, preparationId: string, offset: bigint, signature: string): Promise<boolean> {
     const result = await this.db
       .updateTable('dev_faucet_claims')
-      .set({ status: 'SUBMITTING', claim_begin_offset: offset, updated_at: sql<string>`now()` })
-      .where('account_id', '=', accountId)
+      .set({ status: 'SUBMITTING', claim_begin_offset: offset, signature, updated_at: sql<string>`now()` })
+      .where('grant_id', '=', grantId)
       .where('preparation_id', '=', preparationId)
       .where('status', '=', 'PREPARED')
       .where('expires_at', '>', sql<string>`now()`)
@@ -247,7 +341,7 @@ export class TokenStore implements TokenProgress {
     return result.numUpdatedRows === 1n;
   }
 
-  async complete(accountId: string, preparationId: string, confirmation: Confirmation): Promise<void> {
+  async complete(grantId: string, preparationId: string, confirmation: Confirmation): Promise<void> {
     await this.db
       .updateTable('dev_faucet_claims')
       .set({
@@ -257,13 +351,13 @@ export class TokenStore implements TokenProgress {
         error: null,
         updated_at: sql<string>`now()`,
       })
-      .where('account_id', '=', accountId)
+      .where('grant_id', '=', grantId)
       .where('preparation_id', '=', preparationId)
       .where('status', 'in', IN_FLIGHT)
       .execute();
   }
 
-  async rejected(accountId: string, preparationId: string): Promise<void> {
+  async rejected(grantId: string, preparationId: string): Promise<void> {
     await this.db
       .updateTable('dev_faucet_claims')
       .set({
@@ -276,21 +370,21 @@ export class TokenStore implements TokenProgress {
         error: 'The previous claim did not commit; prepare a new signing request',
         updated_at: sql<string>`now()`,
       })
-      .where('account_id', '=', accountId)
+      .where('grant_id', '=', grantId)
       .where('preparation_id', '=', preparationId)
       .where('status', 'in', IN_FLIGHT)
       .execute();
   }
 
-  async rejectedGrant(accountId: string, commandId: string): Promise<void> {
-    await this.resetGrant(accountId, commandId, false);
+  async rejectedGrant(grantId: string, commandId: string): Promise<void> {
+    await this.resetGrant(grantId, commandId, false);
   }
 
-  async excludeGrant(accountId: string, commandId: string): Promise<void> {
-    await this.resetGrant(accountId, commandId, true);
+  async excludeGrant(grantId: string, commandId: string): Promise<void> {
+    await this.resetGrant(grantId, commandId, true);
   }
 
-  private async resetGrant(accountId: string, commandId: string, excluded: boolean): Promise<void> {
+  private async resetGrant(grantId: string, commandId: string, excluded: boolean): Promise<void> {
     await this.db
       .updateTable('dev_faucet_claims')
       .set({
@@ -299,13 +393,13 @@ export class TokenStore implements TokenProgress {
         error: 'The previous grant attempt did not commit; retry the request',
         updated_at: sql<string>`now()`,
       })
-      .where('account_id', '=', accountId)
+      .where('grant_id', '=', grantId)
       .where('grant_command_id', '=', commandId)
       .where('grant_status', 'in', excluded ? IN_FLIGHT : ['SUBMITTING'])
       .execute();
   }
 
-  async unresolved(accountId: string, preparationId: string): Promise<void> {
+  async unresolved(grantId: string, preparationId: string): Promise<void> {
     await this.db
       .updateTable('dev_faucet_claims')
       .set({
@@ -314,7 +408,7 @@ export class TokenStore implements TokenProgress {
         error: 'Checking whether the signed test token claim committed',
         updated_at: sql<string>`now()`,
       })
-      .where('account_id', '=', accountId)
+      .where('grant_id', '=', grantId)
       .where('preparation_id', '=', preparationId)
       .where('status', '=', 'SUBMITTING')
       .execute();

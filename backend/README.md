@@ -15,6 +15,34 @@ Use the [root README](../README.md#prerequisites) for prerequisites and [Quickst
 
 Keep module dependencies acyclic and generated Ledger API types inside `canton/`. `npm run lint --prefix backend` checks these boundaries.
 
+## Market data
+
+Authenticated callers can read `/v1/pools/:poolId/market` and its paginated `/market/history`. These responses contain pool aggregates from confirmed venue settlements, with coverage and price freshness. The backend saves current snapshots every 30 seconds, including when no browser is open. USD fees and fee APR estimates use current instrument prices; stale or missing prices and unknown recorded fees leave the affected values unavailable.
+
+External pricing requires exact Canton instrument mappings and a CoinGecko API key. Different issuers can register the same symbol, so mappings identify both `admin` and `id`:
+
+```json
+[{ "instrument": { "admin": "issuer::namespace", "id": "BTC" }, "coinId": "bitcoin" }]
+```
+
+CoinGecko's `demo` plan uses its free API for real market prices. A faucet token named `BTC` must not be mapped to Bitcoin based on its symbol.
+
+| Environment variable           | Setting                                                                                                         |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| `DEX_MARKET_PRICE_MAPPINGS`    | JSON mappings in the format above; duplicate instruments and more than 515 distinct CoinGecko IDs are rejected. |
+| `DEX_MARKET_COINGECKO_API_KEY` | Required with nonempty mappings; supply it through secret configuration.                                        |
+| `DEX_MARKET_COINGECKO_PLAN`    | `demo` by default, or `pro`.                                                                                    |
+| `DEX_MARKET_PRICE_MAX_AGE_MS`  | Maximum provider observation age: `300000` by default, from `60000` to `86400000` milliseconds.                 |
+
+USD estimates require configured CoinGecko prices. Without a price source, USD values stay unavailable. Fixed prices are limited to tests. Existing `development-fixture` price rows retain their provenance in the database and are excluded from current calculations.
+
+For an existing compatible development database, apply the new market tables through bootstrap and recreate the API to pick up the pricing configuration. Bootstrap preserves existing data:
+
+```sh
+docker compose -f docker/compose.dev.yaml run --rm --no-deps contract-bootstrap
+docker compose -f docker/compose.dev.yaml up -d --no-deps --force-recreate backend
+```
+
 ## Commands
 
 Run these from the repository root.

@@ -46,10 +46,7 @@ describe('quoting a swap', () => {
   });
 
   it('reports an expired quote as the conflict it is, keeping the venue’s own code', async () => {
-    const { client } = clientWith(
-      { status: 409, detail: 'Request a new quote', code: 'QUOTE_EXPIRED' },
-      409,
-    );
+    const { client } = clientWith({ status: 409, detail: 'Request a new quote', code: 'QUOTE_EXPIRED' }, 409);
 
     const failure = await client.swaps
       .prepare({
@@ -66,12 +63,15 @@ describe('quoting a swap', () => {
 
   it('reports a participant that is temporarily unavailable, so the read can be retried', async () => {
     const { client } = clientWith(
-      { status: 503, detail: 'The participant is temporarily unavailable; try again', code: 'LEDGER_UNAVAILABLE' },
+      {
+        status: 503,
+        detail: 'The participant is temporarily unavailable; try again',
+        code: 'LEDGER_UNAVAILABLE',
+      },
       503,
     );
 
-    const failure = (await client.swaps.get(QUEUED_SWAP.swapId).catch((error: unknown) => error)) as
-      DexClientError;
+    const failure = (await client.swaps.get(QUEUED_SWAP.swapId).catch((error: unknown) => error)) as DexClientError;
 
     expect(failure.status).toBe(503);
     expect(failure.problem?.code).toBe('LEDGER_UNAVAILABLE');
@@ -102,7 +102,10 @@ describe('preparing and submitting a swap', () => {
   });
 
   it('puts the preparation and the signature on the wire, and no transaction of its own', async () => {
-    const { client, calls } = clientWith({ ...QUEUED_SWAP, status: 'SUBMITTING' });
+    const { client, calls } = clientWith({
+      ...QUEUED_SWAP,
+      status: 'SUBMITTING',
+    });
 
     const swap = await client.swaps.submit({
       preparationId: SWAP_PREPARATION.preparationId,
@@ -125,9 +128,7 @@ describe('preparing and submitting a swap', () => {
     // SUBMITTING and the client must not decide otherwise.
     const { client } = clientWith({ ...QUEUED_SWAP, status: 'READY' });
 
-    expect((await client.swaps.submit({ preparationId: 'p', signature: SIGNATURE })).status).toBe(
-      'READY',
-    );
+    expect((await client.swaps.submit({ preparationId: 'p', signature: SIGNATURE })).status).toBe('READY');
 
     const withdrawn = clientWith({ ...QUEUED_SWAP, status: 'WITHDRAWN' });
     expect(
@@ -149,7 +150,10 @@ describe('preparing and submitting a swap', () => {
     });
 
     await expect(
-      client.swaps.submit({ preparationId: SWAP_PREPARATION.preparationId, signature: SIGNATURE }),
+      client.swaps.submit({
+        preparationId: SWAP_PREPARATION.preparationId,
+        signature: SIGNATURE,
+      }),
     ).rejects.toBeInstanceOf(DexClientError);
     expect(recorder.calls).toHaveLength(1);
   });
@@ -157,7 +161,10 @@ describe('preparing and submitting a swap', () => {
 
 describe('reclaiming an expired request', () => {
   it('prepares the withdrawal on the request’s own path, encoded', async () => {
-    const { client, calls } = clientWith({ ...SWAP_PREPARATION, action: 'WITHDRAW' });
+    const { client, calls } = clientWith({
+      ...SWAP_PREPARATION,
+      action: 'WITHDRAW',
+    });
 
     const prepared = await client.swaps.prepareCancellation('a b/c');
 
@@ -168,7 +175,10 @@ describe('reclaiming an expired request', () => {
   });
 
   it('submits the signed withdrawal and reports it as in progress, not released', async () => {
-    const { client, calls } = clientWith({ ...QUEUED_SWAP, status: 'WITHDRAWING' });
+    const { client, calls } = clientWith({
+      ...QUEUED_SWAP,
+      status: 'WITHDRAWING',
+    });
 
     const swap = await client.swaps.submitCancellation(QUEUED_SWAP.swapId, {
       preparationId: SWAP_PREPARATION.preparationId,
@@ -186,7 +196,10 @@ describe('reclaiming an expired request', () => {
 
 describe('the trader’s own history', () => {
   it('asks for swaps, and leaves every filter the caller did not set to the route', async () => {
-    const { client, calls } = clientWith({ items: [QUEUED_SWAP], nextCursor: null });
+    const { client, calls } = clientWith({
+      items: [QUEUED_SWAP],
+      nextCursor: null,
+    });
 
     const page = await client.swaps.activity();
 
@@ -198,7 +211,11 @@ describe('the trader’s own history', () => {
   it('carries the status, the page size and the cursor it was given', async () => {
     const { client, calls } = clientWith({ items: [], nextCursor: null });
 
-    await client.swaps.activity({ status: 'SETTLED', limit: 25, cursor: QUEUED_SWAP.swapId });
+    await client.swaps.activity({
+      status: 'SETTLED',
+      limit: 25,
+      cursor: QUEUED_SWAP.swapId,
+    });
 
     const url = new URL(calls[0]!.url);
     expect(url.pathname).toBe('/v1/activity');
@@ -221,15 +238,31 @@ describe('the trader’s own history', () => {
     const { client, calls } = clientWith(page);
 
     expect(await client.activity()).toEqual(page);
-    await client.activity({ status: 'EXPIRED', limit: 10, cursor: page.nextCursor });
+    await client.activity({
+      status: 'EXPIRED',
+      unfinished: true,
+      limit: 10,
+      cursor: page.nextCursor,
+    });
 
     expect(calls[0]?.url).toBe(`${BASE}/v1/activity?type=all`);
     expect(Object.fromEntries(new URL(calls[1]!.url).searchParams)).toEqual({
       type: 'all',
       status: 'EXPIRED',
+      unfinished: 'true',
       limit: '10',
       cursor: page.nextCursor,
     });
+  });
+
+  it('serializes unfinished=false without changing the request options', async () => {
+    const { client, calls } = clientWith({ items: [], nextCursor: null });
+    const controller = new AbortController();
+
+    await client.activity({ unfinished: false }, { signal: controller.signal });
+
+    expect(calls[0]?.url).toBe(`${BASE}/v1/activity?type=all&unfinished=false`);
+    expect(calls[0]?.signal).toBe(controller.signal);
   });
 
   it('reads one request by its own identifier', async () => {

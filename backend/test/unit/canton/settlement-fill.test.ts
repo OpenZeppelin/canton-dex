@@ -50,12 +50,27 @@ function swap(direction: Direction, input: Instrument, output: Instrument): Swap
   });
 }
 
-function pending(swaps: Swap[]): Pending {
-  return pendingFixture(
+function pending(swaps: Swap[], feeBps?: string): Pending {
+  const batch = pendingFixture(
     swaps,
     { stateId: 'before-state', baseReserve: '100', quoteReserve: '200', spotPrice: '2', invariant: '20000' },
     'SUBMITTING',
   );
+  if (feeBps === undefined) return batch;
+  return {
+    ...batch,
+    settlement: {
+      ...batch.settlement,
+      fills: swaps.toReversed().map((item) => ({
+        requestId: item.swapId,
+        amountOut: item.expectedOut,
+        feeBps,
+        actualFeeAmount: '999',
+        outputInstrument: item.outputInstrument,
+        type: 'swap',
+      })),
+    },
+  };
 }
 
 function created(id: string, templateId: string, createArgument: unknown): LedgerEvent {
@@ -103,13 +118,14 @@ function transaction(...receipts: LedgerEvent[]): Transaction {
 describe('settlement fills', () => {
   it('mixed-direction receipts identify the committed batch without the old operator command id', async () => {
     const sellBase = swap('BaseToQuote', BTC, USDC);
-    const sellQuote = swap('QuoteToBase', USDC, BTC);
-    const batch = pending([sellBase, sellQuote]);
+    const sellQuote = { ...swap('QuoteToBase', USDC, BTC), amountIn: '2', feeAmount: '99' };
+    const batch = pending([sellBase, sellQuote], '30');
     const tx = transaction(
       receipt(batch, sellQuote, '0.00123456', 'QuoteToBase'),
       receipt(batch, sellBase, '18.123456', 'BaseToQuote'),
     );
     const commands = { submit: vi.fn(), find: vi.fn() };
+    const read = vi.fn(() => Promise.reject(new Error('Current config must not supply the execution fee')));
     const ledger = new CantonSettlementLedger(
       {
         activeInterfaceContracts: vi.fn(),
@@ -117,13 +133,14 @@ describe('settlement fills', () => {
         storedCommands: vi.fn(),
         transactions: () => Promise.resolve([tx]),
       },
-      { access: vi.fn(), dvv: () => Promise.resolve('dvv'), read: vi.fn(), settlementDisclosures: vi.fn() },
+      { access: vi.fn(), dvv: () => Promise.resolve('dvv'), read, settlementDisclosures: vi.fn() },
       commands,
       { inlineAllocation: vi.fn(), inlineSettlement: vi.fn() },
       { operations: vi.fn() },
     );
     const result = await ledger.recover(batch);
     expect(commands.submit).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
     expect(result).toBeDefined();
     if (!result) throw new Error('The committed batch must be recognized');
     expect(result.fills.map((fill) => fill.requestId)).toEqual([sellBase.swapId, sellQuote.swapId]);
@@ -132,6 +149,31 @@ describe('settlement fills', () => {
       '18.123456',
       '0.00123456',
     ]);
+    expect(result.fills.map((fill) => (fill.type === 'swap' ? [fill.feeBps, fill.actualFeeAmount] : null))).toEqual([
+      ['30', '0.003'],
+      ['30', '0.006'],
+    ]);
+    expect(result.after.lpTokenSupply).toBe('1000');
+  });
+
+  it.each([
+    ['0.0000000001', '1', '0.00000000000001'],
+    ['1234567890123456789012345678.123456789', '9999', '1234444433334444443333444443.5556444433211'],
+    ['1', '0', '0'],
+  ])('preserves the exact fee for input %s at %s basis points', (amountIn, feeBps, expected) => {
+    const item = { ...swap('BaseToQuote', BTC, USDC), amountIn, feeAmount: '99' };
+    const batch = pending([item], feeBps);
+    const fill = confirm(transaction(receipt(batch, item, '18', 'BaseToQuote')), batch).fills[0];
+    expect(fill).toMatchObject({ type: 'swap', feeBps, actualFeeAmount: expected });
+  });
+
+  it('confirms legacy receipts with explicitly missing execution fees', () => {
+    const item = swap('BaseToQuote', BTC, USDC);
+    const batch = pending([item]);
+    expect(confirm(transaction(receipt(batch, item, '18', 'BaseToQuote')), batch).fills[0]).toMatchObject({
+      feeBps: null,
+      actualFeeAmount: null,
+    });
   });
 
   it('a receipt with another direction cannot mislabel the payment', () => {

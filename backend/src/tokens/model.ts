@@ -72,7 +72,7 @@ export interface Registry {
   readonly synchronizerId: string;
 }
 
-/** One instrument of the development claim bundle. */
+/** A development instrument and its suggested claim amount. */
 export interface TestToken extends Pick<RegisteredInstrument, 'symbol' | 'decimals'> {
   readonly instrumentId: string;
   readonly initialClaimAmount: string;
@@ -94,6 +94,22 @@ export interface FaucetResult {
   readonly updateId: string | null;
   readonly errorCode: string | null;
   readonly error: string | null;
+}
+
+export interface FaucetStatusResult extends FaucetResult {
+  readonly claimId: string | null;
+  readonly preparationId: string | null;
+  readonly amounts: readonly Amount[];
+  readonly tokens: readonly RegisteredInstrument[];
+}
+
+export interface ClaimAmount {
+  readonly instrument: Instrument;
+  readonly amount: string;
+}
+
+export interface FaucetRequest {
+  readonly amounts: readonly ClaimAmount[];
 }
 
 /** The prepared claim's public signing fields and token amounts. */
@@ -119,11 +135,13 @@ export interface Confirmation {
 }
 
 /**
- * An account's one development claim. The grant is the operator's command that offers the bundle;
+ * One development claim. The grant is the operator's command that offers the requested tokens;
  * the claim is the trader's signed transaction that mints it.
  */
 export interface Claim extends FaucetResult {
   readonly accountId: string;
+  readonly amounts: readonly Amount[];
+  readonly signature: string | null;
   readonly grantId: string;
   readonly grantCommandId: string;
   readonly grantCid: string | null;
@@ -190,7 +208,7 @@ export function submittingAt(claim: Claim, offset: bigint): Claim {
   return { ...claim, claimBeginOffset: offset, status: 'SUBMITTING', updateId: null, errorCode: null, error: null };
 }
 
-export function claimPreparation(claim: Claim, signer: Signer, amounts: readonly Amount[]): Preparation {
+export function claimPreparation(claim: Claim, signer: Signer): Preparation {
   if (claim.preparationId === null || claim.prepared === null) throw new Error('A prepared claim has no preparation');
   return {
     preparationId: claim.preparationId,
@@ -200,7 +218,7 @@ export function claimPreparation(claim: Claim, signer: Signer, amounts: readonly
     partyId: signer.party.partyId,
     publicKeyFingerprint: signer.party.publicKeyFingerprint,
     expiresAt: claim.prepared.expiresAt,
-    amounts,
+    amounts: claim.amounts,
   };
 }
 

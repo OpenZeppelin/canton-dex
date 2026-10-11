@@ -245,6 +245,30 @@ export interface OperatorCommandsTable {
   error: string | null;
 }
 
+/** Pool aggregates contain no individual account or request records. */
+export interface MarketPoolEventsTable {
+  settlement_id: string;
+  pool_id: string;
+  update_id: string;
+  confirmed_at: string;
+  payload: Json;
+}
+
+export interface MarketPoolSummariesTable {
+  pool_id: string;
+  payload: Json;
+  updated_at: string;
+}
+
+export interface MarketUsdPricesTable {
+  admin: string;
+  instrument_id: string;
+  source: string;
+  observed_at: string;
+  expires_at: string;
+  usd: string;
+}
+
 export interface TestTokenConfigurationTable {
   id: number;
   issuer_party_id: string;
@@ -272,6 +296,8 @@ export interface TestTokenPoolsTable {
 export interface DevFaucetClaimsTable {
   account_id: string;
   party_id: string;
+  amounts: Json;
+  signature: Nullable<string>;
   grant_id: string;
   grant_command_id: string;
   grant_cid: string | null;
@@ -289,6 +315,12 @@ export interface DevFaucetClaimsTable {
   error: string | null;
   created_at: Generated<string>;
   updated_at: Generated<string>;
+}
+
+export interface DevFaucetExcludedPreparationsTable {
+  preparation_id: string;
+  grant_id: string;
+  signature: string | null;
 }
 
 export interface TokenRegistriesTable {
@@ -332,12 +364,16 @@ export interface Database {
   test_token_instruments: TestTokenInstrumentsTable;
   test_token_pools: TestTokenPoolsTable;
   dev_faucet_claims: DevFaucetClaimsTable;
+  dev_faucet_excluded_preparations: DevFaucetExcludedPreparationsTable;
   token_registries: TokenRegistriesTable;
   token_registry_contracts: TokenRegistryContractsTable;
   token_instruments: TokenInstrumentsTable;
   request_quotes: RequestQuotesTable;
   requests: RequestsTable;
   request_preparations: RequestPreparationsTable;
+  market_pool_events: MarketPoolEventsTable;
+  market_pool_summaries: MarketPoolSummariesTable;
+  market_usd_prices: MarketUsdPricesTable;
 }
 
 export type Db = Kysely<Database>;

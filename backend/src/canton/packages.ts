@@ -96,3 +96,13 @@ export function sameEntity(identifier: string, name: DamlName): boolean {
 export function isExactly(identifier: string, name: DamlName): boolean {
   return identifier === byPackageId(name);
 }
+
+/** Matches a template across upgrades using the package name supplied by the participant. */
+export function isPackageEvent(
+  event: { templateId: string; packageName?: string | undefined },
+  name: DamlName,
+): boolean {
+  return event.packageName === undefined
+    ? isExactly(event.templateId, name)
+    : event.packageName === name.packageName && sameEntity(event.templateId, name);
+}

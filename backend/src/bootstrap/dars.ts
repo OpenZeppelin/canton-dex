@@ -6,7 +6,7 @@ import { DEX_PACKAGE_ID, FAUCET_PACKAGE_ID } from '../canton/packages.js';
 
 const DAR_PACKAGES = new Map([
   ['canton-dex-ri-0.1.0.dar', DEX_PACKAGE_ID],
-  ['canton-dex-test-faucet-0.1.0.dar', FAUCET_PACKAGE_ID],
+  ['canton-dex-test-faucet-0.2.0.dar', FAUCET_PACKAGE_ID],
 ]);
 const HASH = /^[a-f0-9]{64}$/;
 const MANIFEST_PATH = 'META-INF/MANIFEST.MF';

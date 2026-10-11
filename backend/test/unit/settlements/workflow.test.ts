@@ -4,12 +4,13 @@ import type { Account } from '../../../src/iam/accounts.js';
 import { KINDS } from '../../../src/liquidity/model.js';
 import type { Family } from '../../../src/platform/families.js';
 import { PoolPaused } from '../../../src/platform/errors.js';
-import { instantText } from '../../../src/platform/time.js';
+import { epochNanos, instantText } from '../../../src/platform/time.js';
 import {
   FAMILIES,
   reference,
   requestId,
   sameRef,
+  settlementDeadlineOf,
   type Confirmation,
   type Fill,
   type Pending,
@@ -252,7 +253,13 @@ class Progress implements SettlementProgress {
     return Promise.resolve(this.automaticEnabled ? ['pool'] : []);
   }
 
-  claim(poolId: string, id: string, trigger: Trigger, value: Snapshot, now: bigint): Promise<Pending | undefined> {
+  claim(
+    poolId: string,
+    id: string,
+    trigger: Trigger,
+    value: Snapshot,
+    clock: () => bigint,
+  ): Promise<Pending | undefined> {
     if (this.batch?.settlementId === id) return Promise.resolve(undefined);
     if (this.paused) return trigger === 'MANUAL' ? Promise.reject(new PoolPaused()) : Promise.resolve(undefined);
     const automatic = trigger === 'AUTOMATIC';
@@ -262,7 +269,7 @@ class Progress implements SettlementProgress {
     const first = this.claimed[0];
     if (!first) return Promise.resolve(undefined);
     this.lastProcessedFamily = first.type;
-    const at = instantText(now);
+    const at = instantText(clock());
     this.batch = {
       settlementId: id,
       poolId,
@@ -333,10 +340,20 @@ class Progress implements SettlementProgress {
     return Promise.resolve();
   }
 
-  authorizeDispatch(_id: string, fills: readonly Fill[], value: Snapshot): Promise<Pending | undefined> {
+  authorizeDispatch(
+    _id: string,
+    fills: readonly Fill[],
+    value: Snapshot,
+    clock: () => bigint,
+  ): Promise<Pending | undefined> {
     const batch = this.required();
     if (batch.status !== 'PREPARING') return Promise.resolve(undefined);
     if (batch.trigger === 'AUTOMATIC' && (!this.automaticEnabled || batch.policyVersion !== this.policyVersion)) {
+      this.phase('CANCELLED', []);
+      return Promise.resolve(undefined);
+    }
+    const now = clock();
+    if (this.claimed.some((request) => epochNanos(settlementDeadlineOf(request)) <= now)) {
       this.phase('CANCELLED', []);
       return Promise.resolve(undefined);
     }
@@ -575,7 +592,7 @@ describe('settlement workflow', () => {
     ledger.failure = undefined;
     ledger.recoveryFailure = undefined;
     expect((await run(workflow)).status).toBe('CONFIRMED');
-    await store.claim('pool', 'paused-preparation', 'MANUAL', SNAPSHOT, CLOCK());
+    await store.claim('pool', 'paused-preparation', 'MANUAL', SNAPSHOT, CLOCK);
     store.paused = true;
     ledger.snapshotFailure = new Error('Canton unavailable');
     await restarted().reconcile();
@@ -665,13 +682,35 @@ describe('settlement workflow', () => {
     }
   });
 
-  it('a prepared batch after a restart uses a fresh snapshot before authorization', async () => {
-    store.queued = [swap(1n)];
-    await store.claim('pool', randomUUID(), 'MANUAL', SNAPSHOT, NOW);
+  it('a prepared batch after a restart uses a fresh snapshot and clock before authorization', async () => {
+    const request = swap(1n);
+    store.queued = [request];
+    await store.claim('pool', randomUUID(), 'MANUAL', SNAPSHOT, CLOCK);
     ledger.snapshotValue = snapshot('new-state', 99n);
     await workflow.reconcile();
     expect(ledger.submitted?.stateVersion).toBe('new-state');
     expect(ledger.submitted?.beginOffset).toBe(99n);
+    expect(ledger.submissions).toBe(1);
+
+    let now = NOW;
+    const clock = () => now;
+    await store.claim('pool', randomUUID(), 'MANUAL', SNAPSHOT, clock);
+    const authorization = gate();
+    const dispatch = store.authorizeDispatch.bind(store);
+    vi.spyOn(store, 'authorizeDispatch').mockImplementation(async (...args) => {
+      await authorization.hold();
+      return dispatch(...args);
+    });
+    try {
+      const recovery = new SettlementWorkflow(store, ledger, SILENT_LOG, clock).reconcile();
+      await within(authorization.entered);
+      now = epochNanos(settlementDeadlineOf(request));
+      authorization.release();
+      await within(recovery);
+    } finally {
+      authorization.release();
+    }
+    expect(store.required().status).toBe('CANCELLED');
     expect(ledger.submissions).toBe(1);
   });
 

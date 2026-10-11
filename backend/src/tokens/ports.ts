@@ -1,5 +1,5 @@
 import type { Account } from '../iam/accounts.js';
-import type { Balances, Claim, Confirmation, Prepared, Registry, Signer, TestToken } from './model.js';
+import type { Amount, Balances, Claim, Confirmation, Prepared, Registry, Signer, TestToken } from './model.js';
 
 /** Definite proof that a test-token command has no effect. */
 export class TokenRejected extends Error {}
@@ -31,18 +31,20 @@ export interface TokenProgress {
   registry(): Promise<Registry>;
   tokens(): Promise<readonly TestToken[]>;
   signer(account: Account): Promise<Signer>;
-  initialize(accountId: string, partyId: string): Promise<Claim>;
-  get(accountId: string): Promise<Claim | undefined>;
-  claimGrant(accountId: string, offset: bigint): Promise<boolean>;
-  confirmGrant(accountId: string, commandId: string, confirmation: Confirmation): Promise<void>;
-  beginGrantRecovery(accountId: string, commandId: string): Promise<boolean>;
-  unresolvedGrant(accountId: string, commandId: string): Promise<void>;
-  savePreparation(accountId: string, preparationId: string, prepared: Prepared): Promise<boolean>;
-  claimSubmission(accountId: string, preparationId: string, offset: bigint): Promise<boolean>;
-  complete(accountId: string, preparationId: string, confirmation: Confirmation): Promise<void>;
-  rejected(accountId: string, preparationId: string): Promise<void>;
-  rejectedGrant(accountId: string, commandId: string): Promise<void>;
+  initialize(accountId: string, partyId: string, amounts: readonly Amount[]): Promise<Claim>;
+  get(accountId: string, preparationId?: string): Promise<Claim | undefined>;
+  getExcluded(accountId: string, preparationId: string): Promise<Claim | undefined>;
+  getClaim(grantId: string): Promise<Claim | undefined>;
+  claimGrant(grantId: string, offset: bigint): Promise<boolean>;
+  confirmGrant(grantId: string, commandId: string, confirmation: Confirmation): Promise<void>;
+  beginGrantRecovery(grantId: string, commandId: string): Promise<boolean>;
+  unresolvedGrant(grantId: string, commandId: string): Promise<void>;
+  savePreparation(grantId: string, preparationId: string, prepared: Prepared): Promise<boolean>;
+  claimSubmission(grantId: string, preparationId: string, offset: bigint, signature: string): Promise<boolean>;
+  complete(grantId: string, preparationId: string, confirmation: Confirmation): Promise<void>;
+  rejected(grantId: string, preparationId: string): Promise<void>;
+  rejectedGrant(grantId: string, commandId: string): Promise<void>;
   /** Reset an uncertain grant only after proof that its command cannot commit. */
-  excludeGrant(accountId: string, commandId: string): Promise<void>;
-  unresolved(accountId: string, preparationId: string): Promise<void>;
+  excludeGrant(grantId: string, commandId: string): Promise<void>;
+  unresolved(grantId: string, preparationId: string): Promise<void>;
 }

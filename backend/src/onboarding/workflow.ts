@@ -10,6 +10,7 @@ import { AccessDenied } from '../platform/errors.js';
 import {
   ACCESS_STEP_PREFIX,
   ATTESTATION_STEP,
+  ONBOARDING_RECONCILE_PAGE_SIZE,
   PartyAlreadyExists,
   type Confirmation,
   type Onboarding,
@@ -138,12 +139,18 @@ export class OnboardingWorkflow {
 
   /** One reconciliation pass; the worker loop never runs two at once. */
   async reconcile(): Promise<void> {
-    for (const id of await this.store.pending()) {
-      try {
-        await this.advance(id);
-      } catch (error) {
-        this.log.warn({ err: error, onboarding: id }, 'Onboarding remains pending');
+    let afterId: string | undefined;
+    for (;;) {
+      const pending = await this.store.pending(afterId);
+      for (const id of pending) {
+        try {
+          await this.advance(id);
+        } catch (error) {
+          this.log.warn({ err: error, onboarding: id }, 'Onboarding remains pending');
+        }
       }
+      if (pending.length < ONBOARDING_RECONCILE_PAGE_SIZE) return;
+      afterId = pending.at(-1);
     }
   }
 

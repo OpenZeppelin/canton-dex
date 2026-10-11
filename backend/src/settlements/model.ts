@@ -152,6 +152,7 @@ export const Reserves = storedObject({
   stateId: storedText,
   baseReserve: storedText,
   quoteReserve: storedText,
+  lpTokenSupply: Type.Optional(storedNullableText),
   spotPrice: storedNullableText,
   invariant: storedText,
 });
@@ -173,10 +174,13 @@ export interface Snapshot {
   readonly initialRatio: string;
 }
 
+/** Swap fees use the input instrument. Legacy fills may lack the fee fixed at dispatch. */
 export const Fill = Type.Union([
   storedObject({
     requestId: storedText,
     amountOut: storedText,
+    feeBps: Type.Optional(storedNullableText),
+    actualFeeAmount: Type.Optional(storedNullableText),
     outputInstrument: Instrument,
     type: Type.Literal('swap'),
   }),

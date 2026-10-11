@@ -4,6 +4,7 @@ import { requireRole, type Account } from '../../../src/iam/accounts.js';
 import { Conflict, InvalidRequest } from '../../../src/platform/errors.js';
 import type {
   Balances,
+  Amount,
   Claim,
   Confirmation,
   Prepared,
@@ -37,19 +38,30 @@ class Ledger implements TokenLedger {
   rejectClaim = false;
   provenMissingClaim = false;
   grantNotSubmitted = false;
+  rejectGrant = false;
+  beforeGrantRejection: (() => Promise<void>) | undefined;
   recoveredGrant: Confirmation | undefined;
   recoveredClaim: Confirmation | undefined;
   submittedClaim: Claim | undefined;
+  preparedClaim: Claim | undefined;
+  afterLedgerEnd: (() => void) | undefined;
+  verifications = 0;
 
   ledgerEnd(): Promise<bigint> {
+    this.afterLedgerEnd?.();
+    this.afterLedgerEnd = undefined;
     return Promise.resolve(100n);
   }
 
-  issueGrant(): Promise<Confirmation> {
+  async issueGrant(): Promise<Confirmation> {
     this.grants += 1;
-    if (this.grantNotSubmitted) return Promise.reject(new GrantNotSubmitted('Command was not prepared'));
-    if (this.loseGrantResponse) return Promise.reject(new Error('response lost'));
-    return Promise.resolve({ contractId: 'grant', updateId: 'grant-update' });
+    if (this.grantNotSubmitted) throw new GrantNotSubmitted('Command was not prepared');
+    if (this.rejectGrant) {
+      await this.beforeGrantRejection?.();
+      throw new TokenRejected('Grant creation was rejected');
+    }
+    if (this.loseGrantResponse) throw new Error('response lost');
+    return { contractId: 'grant', updateId: 'grant-update' };
   }
 
   recoverGrant(): Promise<Confirmation | undefined> {
@@ -57,8 +69,9 @@ class Ledger implements TokenLedger {
     return Promise.resolve(this.recoveredGrant);
   }
 
-  prepareClaim(_claim: Claim, _signer: Signer, _token: string, expiresAt: string): Promise<Prepared> {
+  prepareClaim(claim: Claim, _signer: Signer, _token: string, expiresAt: string): Promise<Prepared> {
     this.preparations += 1;
+    this.preparedClaim = claim;
     return Promise.resolve({
       preparedTransaction: 'transaction',
       preparedTransactionHash: 'hash',
@@ -86,14 +99,19 @@ class Ledger implements TokenLedger {
     return Promise.resolve({ balances: [], asOfOffset: 100n });
   }
 
-  verify(_claim: Claim, _signer: Signer, signature: string): void {
-    if (signature !== 'valid') throw new InvalidRequest('Invalid signature');
+  verify(claim: Claim, _signer: Signer, signature: string): void {
+    this.verifications += 1;
+    if (signature !== 'valid' && signature !== 'other-valid') throw new InvalidRequest('Invalid signature');
+    if (Date.parse(claim.prepared?.expiresAt ?? '') <= Date.now()) throw new Conflict('Preparation expired');
   }
 }
 
-/** Keeps one account's faucet claim in memory for workflow tests. */
+/** Keeps unfinished and completed claims for workflow tests. */
 class MemoryStore implements TokenProgress {
   current: Claim | undefined;
+  history: Claim[] = [];
+  excluded = new Map<string, Claim>();
+  beforeGetClaim: (() => Promise<void>) | undefined;
   afterClaimSubmission: (() => Promise<void>) | undefined;
 
   private claim(): Claim {
@@ -113,7 +131,10 @@ class MemoryStore implements TokenProgress {
   }
 
   tokens(): Promise<readonly TestToken[]> {
-    return Promise.resolve([{ symbol: 'USDC', instrumentId: 'USDC', decimals: 6, initialClaimAmount: '10000' }]);
+    return Promise.resolve([
+      { symbol: 'USDC', instrumentId: 'USDC', decimals: 6, initialClaimAmount: '10000' },
+      { symbol: 'BTC', instrumentId: 'BTC', decimals: 8, initialClaimAmount: '0.1' },
+    ]);
   }
 
   signer(account: Account): Promise<Signer> {
@@ -135,9 +156,15 @@ class MemoryStore implements TokenProgress {
     });
   }
 
-  initialize(accountId: string): Promise<Claim> {
+  initialize(accountId: string, _partyId: string, amounts: readonly Amount[]): Promise<Claim> {
+    if (this.current?.status === 'COMPLETED') {
+      this.history.push(this.current);
+      this.current = undefined;
+    }
     this.current ??= {
       accountId,
+      amounts,
+      signature: null,
       grantId: randomUUID(),
       grantCommandId: randomUUID(),
       grantCid: null,
@@ -154,16 +181,33 @@ class MemoryStore implements TokenProgress {
     return Promise.resolve(this.current);
   }
 
-  get(): Promise<Claim | undefined> {
-    return Promise.resolve(this.current);
+  get(accountId: string, preparationId?: string): Promise<Claim | undefined> {
+    if (preparationId === undefined)
+      return Promise.resolve(this.current?.accountId === accountId ? this.current : undefined);
+    return Promise.resolve(
+      [this.current, ...this.history].find(
+        (claim) => claim?.accountId === accountId && claim.preparationId === preparationId,
+      ),
+    );
   }
 
-  claimGrant(accountId: string, offset: bigint): Promise<boolean> {
+  async getClaim(grantId: string): Promise<Claim | undefined> {
+    const callback = this.beforeGetClaim;
+    this.beforeGetClaim = undefined;
+    await callback?.();
+    return [this.current, ...this.history].find((claim) => claim?.grantId === grantId);
+  }
+
+  getExcluded(accountId: string, preparationId: string): Promise<Claim | undefined> {
+    const claim = this.excluded.get(preparationId);
+    return Promise.resolve(claim?.accountId === accountId ? claim : undefined);
+  }
+
+  claimGrant(grantId: string, offset: bigint): Promise<boolean> {
     const claim = this.claim();
-    if (claim.grantStatus !== 'PENDING') return Promise.resolve(false);
+    if (claim.grantId !== grantId || claim.grantStatus !== 'PENDING') return Promise.resolve(false);
     this.current = {
       ...claim,
-      accountId,
       grantCommandId: randomUUID(),
       grantCid: null,
       grantBeginOffset: offset,
@@ -179,9 +223,16 @@ class MemoryStore implements TokenProgress {
     return Promise.resolve(true);
   }
 
-  confirmGrant(_accountId: string, _commandId: string, confirmation: Confirmation): Promise<void> {
+  confirmGrant(grantId: string, commandId: string, confirmation: Confirmation): Promise<void> {
+    const claim = this.claim();
+    if (
+      claim.grantId !== grantId ||
+      claim.grantCommandId !== commandId ||
+      (claim.grantStatus !== 'SUBMITTING' && claim.grantStatus !== 'UNRESOLVED')
+    )
+      return Promise.resolve();
     this.current = {
-      ...this.claim(),
+      ...claim,
       grantCid: confirmation.contractId,
       grantStatus: 'CONFIRMED',
       updateId: null,
@@ -191,21 +242,25 @@ class MemoryStore implements TokenProgress {
     return Promise.resolve();
   }
 
-  async beginGrantRecovery(accountId: string, commandId: string): Promise<boolean> {
+  async beginGrantRecovery(grantId: string, commandId: string): Promise<boolean> {
     const claim = this.claim();
     if (
+      claim.grantId !== grantId ||
       claim.grantCommandId !== commandId ||
       (claim.grantStatus !== 'SUBMITTING' && claim.grantStatus !== 'UNRESOLVED')
     ) {
       return false;
     }
-    await this.unresolvedGrant(accountId, commandId);
+    await this.unresolvedGrant(grantId, commandId);
     return true;
   }
 
-  unresolvedGrant(_accountId: string, _commandId: string): Promise<void> {
+  unresolvedGrant(grantId: string, commandId: string): Promise<void> {
+    const claim = this.claim();
+    if (claim.grantId !== grantId || claim.grantCommandId !== commandId || claim.grantStatus !== 'SUBMITTING')
+      return Promise.resolve();
     this.current = {
-      ...this.claim(),
+      ...claim,
       grantCid: null,
       grantStatus: 'UNRESOLVED',
       preparationId: null,
@@ -219,11 +274,35 @@ class MemoryStore implements TokenProgress {
     return Promise.resolve();
   }
 
-  savePreparation(_accountId: string, preparationId: string, prepared: Prepared): Promise<boolean> {
+  savePreparation(grantId: string, preparationId: string, prepared: Prepared): Promise<boolean> {
+    const claim = this.claim();
+    if (
+      claim.grantId !== grantId ||
+      claim.grantStatus !== 'CONFIRMED' ||
+      (claim.status !== 'AVAILABLE' &&
+        !(
+          claim.status === 'PREPARED' &&
+          claim.signature === null &&
+          Date.parse(claim.prepared?.expiresAt ?? '') <= Date.now()
+        ))
+    )
+      return Promise.resolve(false);
+    const replaced = this.claim();
+    if (replaced.preparationId !== null)
+      this.excluded.set(replaced.preparationId, {
+        ...replaced,
+        prepared: null,
+        claimBeginOffset: null,
+        status: 'AVAILABLE',
+        updateId: null,
+        errorCode: 'CLAIM_REJECTED',
+        error: 'The signing request did not commit; prepare it again',
+      });
     this.current = {
       ...this.claim(),
       preparationId,
       prepared,
+      signature: null,
       claimBeginOffset: null,
       status: 'PREPARED',
       updateId: null,
@@ -233,13 +312,20 @@ class MemoryStore implements TokenProgress {
     return Promise.resolve(true);
   }
 
-  async claimSubmission(_accountId: string, preparationId: string, offset: bigint): Promise<boolean> {
+  async claimSubmission(grantId: string, preparationId: string, offset: bigint, signature: string): Promise<boolean> {
     const claim = this.claim();
-    if (claim.status !== 'PREPARED' || claim.preparationId !== preparationId) return false;
+    if (
+      claim.grantId !== grantId ||
+      claim.status !== 'PREPARED' ||
+      claim.preparationId !== preparationId ||
+      Date.parse(claim.prepared?.expiresAt ?? '') <= Date.now()
+    )
+      return false;
     this.current = {
       ...claim,
       claimBeginOffset: offset,
       status: 'SUBMITTING',
+      signature,
       updateId: null,
       errorCode: null,
       error: null,
@@ -250,13 +336,13 @@ class MemoryStore implements TokenProgress {
     return true;
   }
 
-  complete(_accountId: string, preparationId: string, confirmation: Confirmation): Promise<void> {
-    if (this.matchesPending(preparationId)) this.state('COMPLETED', confirmation.updateId);
+  complete(grantId: string, preparationId: string, confirmation: Confirmation): Promise<void> {
+    if (this.matchesPending(grantId, preparationId)) this.state('COMPLETED', confirmation.updateId);
     return Promise.resolve();
   }
 
-  rejected(_accountId: string, preparationId: string): Promise<void> {
-    if (this.matchesPending(preparationId)) {
+  rejected(grantId: string, preparationId: string): Promise<void> {
+    if (this.matchesPending(grantId, preparationId)) {
       this.current = {
         ...this.claim(),
         prepared: null,
@@ -269,20 +355,20 @@ class MemoryStore implements TokenProgress {
     return Promise.resolve();
   }
 
-  rejectedGrant(_accountId: string, commandId: string): Promise<void> {
-    this.resetGrant(commandId, false);
+  rejectedGrant(grantId: string, commandId: string): Promise<void> {
+    this.resetGrant(grantId, commandId, false);
     return Promise.resolve();
   }
 
-  excludeGrant(_accountId: string, commandId: string): Promise<void> {
-    this.resetGrant(commandId, true);
+  excludeGrant(grantId: string, commandId: string): Promise<void> {
+    this.resetGrant(grantId, commandId, true);
     return Promise.resolve();
   }
 
-  private resetGrant(commandId: string, neverSubmitted: boolean): void {
+  private resetGrant(grantId: string, commandId: string, neverSubmitted: boolean): void {
     const claim = this.claim();
     const resettable = claim.grantStatus === 'SUBMITTING' || (neverSubmitted && claim.grantStatus === 'UNRESOLVED');
-    if (!resettable || claim.grantCommandId !== commandId) return;
+    if (!resettable || claim.grantId !== grantId || claim.grantCommandId !== commandId) return;
     this.current = {
       ...claim,
       grantCid: null,
@@ -297,14 +383,19 @@ class MemoryStore implements TokenProgress {
     };
   }
 
-  unresolved(_accountId: string, preparationId: string): Promise<void> {
-    if (this.matchesPending(preparationId) && this.claim().status === 'SUBMITTING') this.state('UNRESOLVED', null);
+  unresolved(grantId: string, preparationId: string): Promise<void> {
+    if (this.matchesPending(grantId, preparationId) && this.claim().status === 'SUBMITTING')
+      this.state('UNRESOLVED', null);
     return Promise.resolve();
   }
 
-  private matchesPending(preparationId: string): boolean {
+  private matchesPending(grantId: string, preparationId: string): boolean {
     const claim = this.claim();
-    return claim.preparationId === preparationId && (claim.status === 'SUBMITTING' || claim.status === 'UNRESOLVED');
+    return (
+      claim.grantId === grantId &&
+      claim.preparationId === preparationId &&
+      (claim.status === 'SUBMITTING' || claim.status === 'UNRESOLVED')
+    );
   }
 
   private state(status: Claim['status'], updateId: string | null): void {
@@ -319,6 +410,295 @@ function fixture() {
 }
 
 describe('token workflow', () => {
+  it('shows the configured test instruments before the first claim', async () => {
+    const { workflow } = fixture();
+    expect(await workflow.status(TRADER)).toMatchObject({
+      status: 'AVAILABLE',
+      claimId: null,
+      preparationId: null,
+      amounts: [],
+      tokens: [
+        { admin: 'issuer', id: 'USDC', symbol: 'USDC', decimals: 6 },
+        { admin: 'issuer', id: 'BTC', symbol: 'BTC', decimals: 8 },
+      ],
+    });
+  });
+
+  it('preserves chosen amounts across a repeated preparation and exposes them for reloads', async () => {
+    const { store, ledger, workflow } = fixture();
+    const first = await workflow.prepare(TRADER, TOKEN, {
+      amounts: [
+        { instrument: { admin: 'issuer', id: 'USDC' }, amount: '125.000000' },
+        { instrument: { admin: 'issuer', id: 'BTC' }, amount: '0.00000001' },
+      ],
+    });
+    const repeated = await workflow.prepare(TRADER, TOKEN, {
+      amounts: [
+        { instrument: { admin: 'issuer', id: 'BTC' }, amount: '0.0000000100' },
+        { instrument: { admin: 'issuer', id: 'USDC' }, amount: '125' },
+      ],
+    });
+    expect(repeated).toEqual(first);
+    expect(first.amounts.map(({ amount }) => amount)).toEqual(['125', '0.00000001']);
+    expect(await workflow.status(TRADER, first.preparationId)).toMatchObject({
+      claimId: store.current?.grantId,
+      preparationId: first.preparationId,
+      amounts: first.amounts,
+    });
+    expect(ledger.grants).toBe(1);
+    expect(ledger.preparations).toBe(1);
+  });
+
+  it.each(['0', '-1', '1e3', '01', '0.0000001', '0.00000000001', '10000000000000000000000000000'])(
+    'rejects unrepresentable USDC amount %s without issuing a grant',
+    async (amount) => {
+      const { ledger, workflow } = fixture();
+      await expect(
+        workflow.prepare(TRADER, TOKEN, { amounts: [{ instrument: { admin: 'issuer', id: 'USDC' }, amount }] }),
+      ).rejects.toBeInstanceOf(InvalidRequest);
+      expect(ledger.grants).toBe(0);
+    },
+  );
+
+  it('rejects unavailable or repeated instruments and empty selections before issuing a grant', async () => {
+    const { ledger, workflow } = fixture();
+    for (const amounts of [
+      [],
+      [{ instrument: { admin: 'another-issuer', id: 'USDC' }, amount: '1' }],
+      [{ instrument: { admin: 'issuer', id: 'UNKNOWN' }, amount: '1' }],
+      [
+        { instrument: { admin: 'issuer', id: 'USDC' }, amount: '1' },
+        { instrument: { admin: 'issuer', id: 'USDC' }, amount: '2' },
+      ],
+    ])
+      await expect(workflow.prepare(TRADER, TOKEN, { amounts })).rejects.toBeInstanceOf(InvalidRequest);
+    expect(ledger.grants).toBe(0);
+  });
+
+  it('keeps the unfinished grant immutable when another amount is requested', async () => {
+    const { ledger, workflow } = fixture();
+    const first = await workflow.prepare(TRADER, TOKEN, {
+      amounts: [{ instrument: { admin: 'issuer', id: 'USDC' }, amount: '7' }],
+    });
+    await expect(
+      workflow.prepare(TRADER, TOKEN, { amounts: [{ instrument: { admin: 'issuer', id: 'USDC' }, amount: '8' }] }),
+    ).rejects.toBeInstanceOf(Conflict);
+    expect((await workflow.status(TRADER)).amounts).toEqual(first.amounts);
+    expect(ledger.grants).toBe(1);
+  });
+
+  it('allows multiple selected claims and safely replays a previous submission during a newer claim', async () => {
+    const { store, ledger, workflow } = fixture();
+    const first = await workflow.prepare(TRADER, TOKEN, {
+      amounts: [{ instrument: { admin: 'issuer', id: 'USDC' }, amount: '3.25' }],
+    });
+    const firstInput = { preparationId: first.preparationId, signature: 'valid' };
+    const completed = await workflow.submit(TRADER, TOKEN, firstInput);
+    const second = await workflow.prepare(TRADER, TOKEN, {
+      amounts: [{ instrument: { admin: 'issuer', id: 'BTC' }, amount: '2' }],
+    });
+    const secondClaimId = store.current?.grantId;
+    expect(secondClaimId).not.toBe(completed.claimId);
+    expect(second.amounts).toMatchObject([{ instrument: { id: 'BTC' }, amount: '2' }]);
+    expect(await workflow.submit(TRADER, TOKEN, firstInput)).toEqual(completed);
+    expect(store.current).toMatchObject({
+      grantId: secondClaimId,
+      preparationId: second.preparationId,
+      status: 'PREPARED',
+    });
+    await expect(workflow.submit(TRADER, TOKEN, { ...firstInput, signature: 'other-valid' })).rejects.toMatchObject({
+      code: 'IDEMPOTENCY_CONFLICT',
+    });
+    expect(ledger.claims).toBe(1);
+    await workflow.submit(TRADER, TOKEN, { preparationId: second.preparationId, signature: 'valid' });
+    expect(ledger.grants).toBe(2);
+    expect(ledger.claims).toBe(2);
+    expect((await workflow.status(TRADER, first.preparationId)).claimId).toBe(completed.claimId);
+  });
+
+  it('serializes concurrent preparation and signature submissions without creating another grant or mint', async () => {
+    const { ledger, workflow } = fixture();
+    const preparations = await Promise.allSettled([workflow.prepare(TRADER, TOKEN), workflow.prepare(TRADER, TOKEN)]);
+    const successful = preparations.filter((result) => result.status === 'fulfilled');
+    expect(successful.length).toBeGreaterThanOrEqual(1);
+    expect(new Set(successful.map((result) => result.value.preparationId)).size).toBe(1);
+    expect(ledger.grants).toBe(1);
+    const preparation = await workflow.prepare(TRADER, TOKEN);
+    const results = await Promise.allSettled([
+      workflow.submit(TRADER, TOKEN, { preparationId: preparation.preparationId, signature: 'valid' }),
+      workflow.submit(TRADER, TOKEN, { preparationId: preparation.preparationId, signature: 'other-valid' }),
+    ]);
+    expect(results.filter(({ status }) => status === 'rejected')).toHaveLength(1);
+    expect(ledger.claims).toBe(1);
+  });
+
+  it('gives a definite expired-preparation response before accepting any signature', async () => {
+    const { store, ledger, workflow } = fixture();
+    const preparation = await workflow.prepare(TRADER, TOKEN);
+    if (!store.current?.prepared) throw new Error('No preparation');
+    store.current = { ...store.current, prepared: { ...store.current.prepared, expiresAt: '2020-01-01T00:00:00Z' } };
+    await expect(
+      workflow.submit(TRADER, TOKEN, { preparationId: preparation.preparationId, signature: 'valid' }),
+    ).rejects.toMatchObject({ code: 'PREPARATION_EXPIRED' });
+    expect(store.current.signature).toBeNull();
+    expect(ledger.claims).toBe(0);
+  });
+
+  it('reports an expiry during the ledger-offset read without accepting the signature', async () => {
+    const { store, ledger, workflow } = fixture();
+    const preparation = await workflow.prepare(TRADER, TOKEN);
+    ledger.afterLedgerEnd = () => {
+      if (!store.current?.prepared) throw new Error('No preparation');
+      store.current = { ...store.current, prepared: { ...store.current.prepared, expiresAt: '2020-01-01T00:00:00Z' } };
+    };
+    await expect(
+      workflow.submit(TRADER, TOKEN, { preparationId: preparation.preparationId, signature: 'valid' }),
+    ).rejects.toMatchObject({ code: 'PREPARATION_EXPIRED' });
+    expect(store.current?.signature).toBeNull();
+    expect(store.current?.status).toBe('PREPARED');
+    expect(ledger.claims).toBe(0);
+  });
+
+  it('returns a completed legacy claim after its deadline without verifying a new signature', async () => {
+    const { store, ledger, workflow } = fixture();
+    const preparation = await workflow.prepare(TRADER, TOKEN);
+    const input = { preparationId: preparation.preparationId, signature: 'valid' };
+    const completed = await workflow.submit(TRADER, TOKEN, input);
+    if (!store.current?.prepared) throw new Error('No preparation');
+    store.current = {
+      ...store.current,
+      signature: null,
+      prepared: { ...store.current.prepared, expiresAt: '2020-01-01T00:00:00Z' },
+    };
+    expect(await new TokenWorkflow(store, ledger, SILENT_LOG).submit(TRADER, TOKEN, input)).toEqual(completed);
+    expect(ledger.verifications).toBe(1);
+    expect(ledger.claims).toBe(1);
+  });
+
+  it('reconciles a legacy uncertain claim after restart and permits a new amount only after proof', async () => {
+    const { store, ledger, workflow } = fixture();
+    const preparation = await workflow.prepare(TRADER, TOKEN);
+    ledger.loseClaimResponse = true;
+    const input = { preparationId: preparation.preparationId, signature: 'valid' };
+    await workflow.submit(TRADER, TOKEN, input);
+    if (!store.current?.prepared) throw new Error('No preparation');
+    store.current = {
+      ...store.current,
+      signature: null,
+      prepared: { ...store.current.prepared, expiresAt: '2020-01-01T00:00:00Z' },
+    };
+    const restarted = new TokenWorkflow(store, ledger, SILENT_LOG);
+    expect((await restarted.submit(TRADER, TOKEN, input)).status).toBe('UNRESOLVED');
+    await expect(
+      restarted.prepare(TRADER, TOKEN, { amounts: [{ instrument: { admin: 'issuer', id: 'BTC' }, amount: '10' }] }),
+    ).rejects.toBeInstanceOf(Conflict);
+    expect(ledger.grants).toBe(1);
+    ledger.recoveredClaim = { contractId: 'receipt', updateId: 'claim-update' };
+    const fresh = await restarted.prepare(TRADER, TOKEN, {
+      amounts: [{ instrument: { admin: 'issuer', id: 'BTC' }, amount: '10' }],
+    });
+    expect(fresh.amounts).toMatchObject([{ instrument: { id: 'BTC' }, amount: '10' }]);
+    expect(ledger.verifications).toBe(1);
+    expect(ledger.grants).toBe(2);
+    expect(ledger.claims).toBe(1);
+  });
+
+  it('keeps excluded signed preparations discoverable after another browser renews the claim', async () => {
+    const { store, ledger, workflow } = fixture();
+    const original = await workflow.prepare(TRADER, TOKEN);
+    const input = { preparationId: original.preparationId, signature: 'valid' };
+    ledger.rejectClaim = true;
+    expect((await workflow.submit(TRADER, TOKEN, input)).status).toBe('AVAILABLE');
+    const renewed = await workflow.prepare(TRADER, TOKEN);
+    expect(renewed.preparationId).not.toBe(original.preparationId);
+    const excluded = await workflow.status(TRADER, original.preparationId);
+    expect(excluded).toMatchObject({
+      status: 'AVAILABLE',
+      errorCode: 'CLAIM_REJECTED',
+      preparationId: original.preparationId,
+      amounts: original.amounts,
+    });
+    expect(await workflow.submit(TRADER, TOKEN, input)).toEqual(excluded);
+    await expect(workflow.submit(TRADER, TOKEN, { ...input, signature: 'other-valid' })).rejects.toMatchObject({
+      code: 'IDEMPOTENCY_CONFLICT',
+    });
+    expect(store.current?.preparationId).toBe(renewed.preparationId);
+    expect(store.current?.status).toBe('PREPARED');
+    expect(ledger.claims).toBe(1);
+  });
+
+  it('records exclusion for an unsigned expired preparation without excluding an uncertain submission', async () => {
+    const { store, ledger, workflow } = fixture();
+    const original = await workflow.prepare(TRADER, TOKEN);
+    if (!store.current?.prepared) throw new Error('No preparation');
+    store.current = { ...store.current, prepared: { ...store.current.prepared, expiresAt: '2020-01-01T00:00:00Z' } };
+    const renewed = await workflow.prepare(TRADER, TOKEN);
+    expect(await workflow.status(TRADER, original.preparationId)).toMatchObject({
+      status: 'AVAILABLE',
+      errorCode: 'CLAIM_REJECTED',
+      preparationId: original.preparationId,
+    });
+    ledger.loseClaimResponse = true;
+    await workflow.submit(TRADER, TOKEN, { preparationId: renewed.preparationId, signature: 'valid' });
+    const uncertainPreparation = store.current.prepared;
+    if (!uncertainPreparation) throw new Error('No preparation');
+    store.current = { ...store.current, prepared: { ...uncertainPreparation, expiresAt: '2020-01-01T00:00:00Z' } };
+    expect(
+      await store.savePreparation(store.current.grantId, randomUUID(), {
+        ...uncertainPreparation,
+        expiresAt: inFiveMinutes(),
+      }),
+    ).toBe(false);
+    expect(store.excluded.has(renewed.preparationId)).toBe(false);
+    expect((await workflow.status(TRADER, renewed.preparationId)).status).toBe('UNRESOLVED');
+    expect(ledger.claims).toBe(1);
+  });
+
+  it('keeps an anchored status on its original preparation when renewal races its read', async () => {
+    const { store, ledger, workflow } = fixture();
+    const original = await workflow.prepare(TRADER, TOKEN);
+    if (!store.current?.prepared) throw new Error('No preparation');
+    const prepared = store.current.prepared;
+    const grantId = store.current.grantId;
+    store.current = { ...store.current, prepared: { ...prepared, expiresAt: '2020-01-01T00:00:00Z' } };
+    const replacementId = randomUUID();
+    store.beforeGetClaim = async () => {
+      await store.savePreparation(grantId, replacementId, prepared);
+    };
+    expect(await workflow.status(TRADER, original.preparationId)).toMatchObject({
+      status: 'AVAILABLE',
+      errorCode: 'CLAIM_REJECTED',
+      preparationId: original.preparationId,
+    });
+    expect(store.current.preparationId).toBe(replacementId);
+    expect(ledger.claims).toBe(0);
+  });
+
+  it('returns the rejected original submission when another browser renews before its reply', async () => {
+    const { store, ledger, workflow } = fixture();
+    const original = await workflow.prepare(TRADER, TOKEN);
+    if (!store.current?.prepared) throw new Error('No preparation');
+    const prepared = store.current.prepared;
+    const grantId = store.current.grantId;
+    const replacementId = randomUUID();
+    ledger.rejectClaim = true;
+    store.beforeGetClaim = async () => {
+      await store.savePreparation(grantId, replacementId, prepared);
+    };
+    const input = { preparationId: original.preparationId, signature: 'valid' };
+    const rejected = await workflow.submit(TRADER, TOKEN, input);
+    expect(rejected).toMatchObject({
+      status: 'AVAILABLE',
+      errorCode: 'CLAIM_REJECTED',
+      preparationId: original.preparationId,
+    });
+    expect(store.current.preparationId).toBe(replacementId);
+    expect(store.current.status).toBe('PREPARED');
+    expect(await workflow.submit(TRADER, TOKEN, input)).toEqual(rejected);
+    expect(ledger.claims).toBe(1);
+    expect(ledger.verifications).toBe(1);
+  });
+
   it('a repeated preparation and submission do not mint twice', async () => {
     const { ledger, workflow } = fixture();
     const first = await workflow.prepare(TRADER, TOKEN);
@@ -330,7 +710,10 @@ describe('token workflow', () => {
     expect((await workflow.submit(TRADER, TOKEN, submission)).status).toBe('COMPLETED');
     expect((await workflow.submit(TRADER, TOKEN, submission)).status).toBe('COMPLETED');
     expect(ledger.claims).toBe(1);
-    await expect(workflow.prepare(TRADER, TOKEN)).rejects.toBeInstanceOf(Conflict);
+    const next = await workflow.prepare(TRADER, TOKEN);
+    expect(next.preparationId).not.toBe(first.preparationId);
+    expect(ledger.grants).toBe(2);
+    expect(ledger.claims).toBe(1);
   });
 
   it('a lost claim response is recovered without resubmission', async () => {
@@ -351,9 +734,9 @@ describe('token workflow', () => {
   it('an uncertain grant is never issued again', async () => {
     const { ledger, workflow } = fixture();
     ledger.loseGrantResponse = true;
-    await expect(workflow.prepare(TRADER, TOKEN)).rejects.toBeInstanceOf(Conflict);
+    await expect(workflow.prepare(TRADER, TOKEN)).rejects.toMatchObject({ code: 'GRANT_UNRESOLVED' });
     expect((await workflow.status(TRADER)).status).toBe('UNRESOLVED');
-    await expect(workflow.prepare(TRADER, TOKEN)).rejects.toBeInstanceOf(Conflict);
+    await expect(workflow.prepare(TRADER, TOKEN)).rejects.toMatchObject({ code: 'GRANT_UNRESOLVED' });
     expect(ledger.grants).toBe(1);
     ledger.recoveredGrant = { contractId: 'grant', updateId: 'grant-update' };
     await workflow.prepare(TRADER, TOKEN);
@@ -417,7 +800,7 @@ describe('token workflow', () => {
     const original = store.current;
     if (!original) throw new Error('No claim');
     await workflow.status(TRADER);
-    await store.rejectedGrant(TRADER.id, original.grantCommandId);
+    await store.rejectedGrant(original.grantId, original.grantCommandId);
     expect(store.current?.grantStatus).toBe('UNRESOLVED');
     expect(store.current?.grantCommandId).toBe(original.grantCommandId);
     expect(ledger.grants).toBe(1);
@@ -433,11 +816,67 @@ describe('token workflow', () => {
   it('a grant preparation failure allows another attempt without reconciliation', async () => {
     const { store, ledger, workflow } = fixture();
     ledger.grantNotSubmitted = true;
-    await expect(workflow.prepare(TRADER, TOKEN)).rejects.toBeInstanceOf(Conflict);
+    await expect(workflow.prepare(TRADER, TOKEN)).rejects.toMatchObject({ code: 'GRANT_REJECTED' });
     expect(store.current?.grantStatus).toBe('PENDING');
     ledger.grantNotSubmitted = false;
     await workflow.prepare(TRADER, TOKEN);
     expect(ledger.grants).toBe(2);
+    expect(ledger.preparations).toBe(1);
+  });
+
+  it('reports a definite grant rejection with its persisted retryable code', async () => {
+    const { store, ledger, workflow } = fixture();
+    ledger.rejectGrant = true;
+    await expect(workflow.prepare(TRADER, TOKEN)).rejects.toMatchObject({ code: 'GRANT_REJECTED' });
+    expect(store.current).toMatchObject({ grantStatus: 'PENDING', errorCode: 'GRANT_REJECTED' });
+    ledger.rejectGrant = false;
+    await workflow.prepare(TRADER, TOKEN);
+    expect(ledger.grants).toBe(2);
+  });
+
+  it('reports a late grant rejection as unresolved when recovery retained the original attempt', async () => {
+    const { store, ledger, workflow } = fixture();
+    ledger.rejectGrant = true;
+    ledger.beforeGrantRejection = async () => {
+      await workflow.status(TRADER);
+    };
+    await expect(workflow.prepare(TRADER, TOKEN)).rejects.toMatchObject({ code: 'GRANT_UNRESOLVED' });
+    expect(store.current).toMatchObject({ grantStatus: 'UNRESOLVED', errorCode: 'GRANT_UNRESOLVED' });
+    expect(ledger.grants).toBe(1);
+  });
+
+  it('continues the original preparation on a concurrently confirmed grant after a stale rejection', async () => {
+    const { store, ledger, workflow } = fixture();
+    ledger.rejectGrant = true;
+    ledger.recoveredGrant = { contractId: 'grant', updateId: 'grant-update' };
+    ledger.beforeGrantRejection = async () => {
+      await workflow.status(TRADER);
+    };
+    const preparation = await workflow.prepare(TRADER, TOKEN);
+    expect(store.current).toMatchObject({ grantStatus: 'CONFIRMED', errorCode: null });
+    expect(store.current?.preparationId).toBe(preparation.preparationId);
+    expect(store.current?.status).toBe('PREPARED');
+    expect(ledger.grants).toBe(1);
+    expect(ledger.preparations).toBe(1);
+    expect(ledger.preparedClaim?.grantCid).toBe('grant');
+  });
+
+  it('continues the same preparation when a lost grant CAS reveals a confirmed grant', async () => {
+    const { store, ledger, workflow } = fixture();
+    const competingClaimGrant = store.claimGrant.bind(store);
+    store.claimGrant = async (grantId, offset) => {
+      await competingClaimGrant(grantId, offset);
+      if (!store.current) throw new Error('No claim');
+      await store.confirmGrant(grantId, store.current.grantCommandId, {
+        contractId: 'concurrently-confirmed-grant',
+        updateId: 'concurrent-grant-update',
+      });
+      return false;
+    };
+    const preparation = await workflow.prepare(TRADER, TOKEN);
+    expect(store.current).toMatchObject({ preparationId: preparation.preparationId, status: 'PREPARED' });
+    expect(ledger.preparedClaim?.grantCid).toBe('concurrently-confirmed-grant');
+    expect(ledger.grants).toBe(0);
     expect(ledger.preparations).toBe(1);
   });
 
@@ -446,7 +885,10 @@ describe('token workflow', () => {
     async (outcome) => {
       const { store, ledger, workflow } = fixture();
       const original = await workflow.prepare(TRADER, TOKEN);
-      const originalPrepared = store.current?.prepared;
+      const current = store.current;
+      if (!current) throw new Error('No claim');
+      const originalPrepared = current.prepared;
+      const grantId = current.grantId;
       const replacementId = randomUUID();
       const replacementPrepared: Prepared = {
         preparedTransaction: 'replacement-transaction',
@@ -455,9 +897,9 @@ describe('token workflow', () => {
         expiresAt: inFiveMinutes(),
       };
       store.afterClaimSubmission = async () => {
-        await store.rejected(TRADER.id, original.preparationId);
-        await store.savePreparation(TRADER.id, replacementId, replacementPrepared);
-        await store.claimSubmission(TRADER.id, replacementId, 200n);
+        await store.rejected(grantId, original.preparationId);
+        await store.savePreparation(grantId, replacementId, replacementPrepared);
+        await store.claimSubmission(grantId, replacementId, 200n, 'valid');
       };
       ledger.rejectClaim = outcome === 'REJECTED';
       ledger.loseClaimResponse = outcome === 'UNKNOWN';
@@ -470,10 +912,15 @@ describe('token workflow', () => {
       expect(ledger.submittedClaim?.preparationId).toBe(original.preparationId);
       expect(ledger.submittedClaim?.prepared).toEqual(originalPrepared);
       expect(ledger.submittedClaim?.claimBeginOffset).toBe(100n);
-      expect(result.status).toBe('SUBMITTING');
+      expect(result).toMatchObject({
+        status: 'AVAILABLE',
+        errorCode: 'CLAIM_REJECTED',
+        preparationId: original.preparationId,
+      });
       expect(store.current?.preparationId).toBe(replacementId);
       expect(store.current?.prepared).toEqual(replacementPrepared);
       expect(store.current?.claimBeginOffset).toBe(200n);
+      expect(store.current?.status).toBe('SUBMITTING');
       expect(store.current?.updateId).toBeNull();
       expect(store.current?.errorCode).toBeNull();
     },

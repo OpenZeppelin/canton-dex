@@ -99,7 +99,7 @@ export interface SettlementProgress {
     id: string,
     trigger: Trigger,
     snapshot: Snapshot,
-    now: bigint,
+    clock: () => bigint,
     selection?: Selection | null,
   ): Promise<Pending | undefined>;
   keepPrefix(
@@ -120,7 +120,12 @@ export interface SettlementProgress {
     now: bigint,
   ): Promise<void>;
   cancelPreparation(id: string, code: string, reason: string | null, now: bigint): Promise<void>;
-  authorizeDispatch(id: string, fills: readonly Fill[], snapshot: Snapshot, now: bigint): Promise<Pending | undefined>;
+  authorizeDispatch(
+    id: string,
+    fills: readonly Fill[],
+    snapshot: Snapshot,
+    clock: () => bigint,
+  ): Promise<Pending | undefined>;
   unresolved(id: string, now: bigint): Promise<void>;
   beginRecovery(id: string, now: bigint): Promise<boolean>;
   rejectSubmission(id: string, code: string, reason: string, now: bigint, blocked?: RequestRef): Promise<void>;

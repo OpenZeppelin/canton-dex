@@ -14,7 +14,7 @@ import type {
   Signer,
 } from '../tokens/model.js';
 import { GrantNotSubmitted, TokenRejected, type TokenLedger } from '../tokens/ports.js';
-import { holdingView, type HoldingView } from './contracts.js';
+import { holdingView, testTokenAmounts, type HoldingView } from './contracts.js';
 import { record, string } from './decode.js';
 import { definitelyRejected } from './http.js';
 import {
@@ -26,8 +26,10 @@ import { createdEvents, exercise, exercisedEvents, interfaceView, type Ledger, t
 import { PreparationFailed, type OperatorCommands } from './operator-commands.js';
 import {
   byPackageId,
+  DEX_PACKAGE_ID,
+  FAUCET_PACKAGE_ID,
   HoldingInterface,
-  isExactly,
+  isPackageEvent,
   TestTokenFaucet,
   TestTokenGrant,
   TestTokenReceipt,
@@ -120,7 +122,10 @@ export class CantonTokenLedger implements TokenLedger {
       tx = await submitTokenCommand(() =>
         this.commands.submit(claim.grantCommandId, FAUCET_GRANT, async () => {
           const registry = await this.configuration.registry();
-          return this.ledger.storedCommands(
+          if (claim.amounts.some((amount) => amount.instrument.admin !== registry.issuerPartyId)) {
+            throw new Error('The test token claim contains an instrument from another issuer');
+          }
+          const command = this.ledger.storedCommands(
             claim.grantCommandId,
             await this.ledger.primaryParty(),
             [],
@@ -128,11 +133,16 @@ export class CantonTokenLedger implements TokenLedger {
               exercise(TestTokenFaucet, registry.faucetFactoryId, 'TestTokenFaucet_IssueGrant', {
                 recipient: signer.party.partyId,
                 grantId: claim.grantId,
+                requestedAmounts: claim.amounts.map((amount) => ({
+                  instrumentId: amount.instrument.id,
+                  amount: amount.amount,
+                })),
               }),
             ],
             requireOffset(claim.grantBeginOffset, 'grant'),
             [],
           );
+          return { ...command, packageIdSelectionPreference: [DEX_PACKAGE_ID, FAUCET_PACKAGE_ID] };
         }),
       );
     } catch (error) {
@@ -159,8 +169,7 @@ export class CantonTokenLedger implements TokenLedger {
         if (
           transactions.some((tx) =>
             exercisedEvents(tx).some(
-              (event) =>
-                event.consuming && isExactly(event.templateId, TestTokenFaucet) && event.contractId === faucetCid,
+              (event) => event.consuming && isPackageEvent(event, TestTokenFaucet) && event.contractId === faucetCid,
             ),
           )
         ) {
@@ -263,7 +272,7 @@ export class CantonTokenLedger implements TokenLedger {
     return (tx) =>
       one(
         createdEvents(tx)
-          .filter((event) => isExactly(event.templateId, template))
+          .filter((event) => isPackageEvent(event, template))
           .filter((event) => {
             const fields = record(event.createArgument, template.entity);
             return (
@@ -272,10 +281,27 @@ export class CantonTokenLedger implements TokenLedger {
               string(fields.grantId, 'grantId') === claim.grantId &&
               string(fields.recipient, 'recipient') === signer.party.partyId &&
               string(fields.issuer, 'issuer') === registry.issuerPartyId &&
-              string(fields.rulesCid, 'rulesCid') === registry.rulesId
+              string(fields.rulesCid, 'rulesCid') === registry.rulesId &&
+              this.matchesAmounts(fields.amounts, claim, registry.issuerPartyId)
             );
           })
           .map((event) => ({ contractId: event.contractId, updateId: tx.updateId })),
       );
+  }
+
+  private matchesAmounts(value: unknown, claim: Claim, issuer: string): boolean {
+    const amounts = testTokenAmounts(value, 'test-token effect.amounts');
+    return (
+      amounts.length === claim.amounts.length &&
+      claim.amounts.every(
+        (requested) =>
+          requested.instrument.admin === issuer &&
+          amounts.filter(
+            (actual) =>
+              actual.instrumentId === requested.instrument.id &&
+              numericUnits(actual.amount) === numericUnits(requested.amount),
+          ).length === 1,
+      )
+    );
   }
 }

@@ -2,7 +2,8 @@
  * Checks module cycles, SQL imports and access to generated Ledger API types.
  * Store ownership rules allow `src/main.ts` to wire stores from different modules.
  */
-const SQL_MODULES = '^src/(iam|onboarding|pools|swaps|liquidity|settlements|operations|tokens|bootstrap|governance)/';
+const SQL_MODULES =
+  '^src/(iam|onboarding|pools|swaps|liquidity|settlements|operations|tokens|bootstrap|governance|market)/';
 const COMPOSITION_ROOT = '^src/main\\.ts$';
 
 export default {

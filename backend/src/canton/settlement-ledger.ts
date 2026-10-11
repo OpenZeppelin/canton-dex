@@ -75,6 +75,7 @@ import { approvedOperations, mergeDisclosures, type CantonTokenRegistry } from '
 /** The operator command kind of a settlement batch in the durable command journal. */
 const BATCH_COMMAND = 'batch';
 const HEADROOM_SCALE = 4;
+const BASIS_POINT_SCALE = 4;
 
 /** The liquidity token arguments and disclosures of a pool. */
 export interface LiquidityOperationsSource {
@@ -218,7 +219,16 @@ function blockedBy(ref: RequestRef, error: unknown, mismatchCode: string): unkno
   return error;
 }
 
-function swapFill(queued: QueueRequest & { readonly type: 'swap' }, receipts: ReturnType<typeof swapReceipt>[]): Fill {
+/** The exact input fee used in pricing; it can be smaller than one Numeric 10 unit. */
+function swapFeeAmount(amountIn: bigint, feeBps: string): string {
+  return plainText(amountIn * numericUnits(feeBps), 2 * NUMERIC_SCALE + BASIS_POINT_SCALE);
+}
+
+function swapFill(
+  queued: QueueRequest & { readonly type: 'swap' },
+  receipts: ReturnType<typeof swapReceipt>[],
+  dispatched: readonly Fill[],
+): Fill {
   const swap = queued.request;
   const [input, output] = swap.allocationCids;
   const matching = receipts.filter(
@@ -235,9 +245,13 @@ function swapFill(queued: QueueRequest & { readonly type: 'swap' }, receipts: Re
     throw new Error('Confirmed receipt direction differs from the request');
   }
   if (receipt.amountOut < numericUnits(swap.minOut)) throw new Error('Confirmed receipt violates minimum output');
+  const dispatchedFill = dispatched.find((fill) => fill.type === 'swap' && fill.requestId === swap.swapId);
+  const feeBps = dispatchedFill?.type === 'swap' ? (dispatchedFill.feeBps ?? null) : null;
   return {
     requestId: swap.swapId,
     amountOut: trimmedText(receipt.amountOut),
+    feeBps,
+    actualFeeAmount: feeBps === null ? null : swapFeeAmount(receipt.terms.amountIn, feeBps),
     outputInstrument: swap.outputInstrument,
     type: 'swap',
   };
@@ -253,7 +267,7 @@ export function confirm(tx: Transaction, pending: Pending): Confirmation {
   const swaps = pending.requests[0]?.type === 'swap';
   if (swaps && receipts.length !== pending.requests.length) throw new Error('Batch receipt count differs');
   const fills = pending.requests.map((queued): Fill => {
-    if (queued.type === 'swap') return swapFill(queued, receipts);
+    if (queued.type === 'swap') return swapFill(queued, receipts, pending.settlement.fills);
     const result = settlementResult(tx, queued.request);
     if (!result) throw new Error('Liquidity settlement receipt is missing');
     const requestId = queued.request.requestId;
@@ -423,7 +437,15 @@ export class CantonSettlementLedger implements SettlementLedger {
       if (output <= 0n || output < numericUnits(swap.minOut)) {
         throw new RequestBlocked(ref, 'MIN_OUT', 'Current reserves cannot satisfy the signed minimum output');
       }
-      const fill: Fill = { requestId: swap.swapId, amountOut: trimmedText(output), outputInstrument, type: 'swap' };
+      const feeBps = trimmedText(numericUnits(pool.config.feeBps));
+      const fill: Fill = {
+        requestId: swap.swapId,
+        amountOut: trimmedText(output),
+        feeBps,
+        actualFeeAmount: swapFeeAmount(amount, feeBps),
+        outputInstrument,
+        type: 'swap',
+      };
       if (baseIn) {
         base += amount;
         quote -= output;

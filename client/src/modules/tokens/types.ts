@@ -1,6 +1,12 @@
 import type { RequestOptions } from '../../types/common.js';
 import type { SubmitSignatureInput } from '../../types/swap.js';
-import type { FaucetPreparation, FaucetResult, TokenBalances } from '../../types/token.js';
+import type {
+  FaucetPreparation,
+  FaucetResult,
+  FaucetStatusQuery,
+  PrepareFaucetClaimInput,
+  TokenBalances,
+} from '../../types/token.js';
 
 /**
  * The caller's own holdings, and the development faucet that seeds them.
@@ -11,7 +17,7 @@ import type { FaucetPreparation, FaucetResult, TokenBalances } from '../../types
  */
 export interface TokensApi {
   balances(options?: RequestOptions): Promise<TokenBalances>;
-  faucetStatus(options?: RequestOptions): Promise<FaucetResult>;
-  prepareFaucetClaim(options?: RequestOptions): Promise<FaucetPreparation>;
+  faucetStatus(query?: FaucetStatusQuery, options?: RequestOptions): Promise<FaucetResult>;
+  prepareFaucetClaim(input?: PrepareFaucetClaimInput, options?: RequestOptions): Promise<FaucetPreparation>;
   submitFaucetClaim(input: SubmitSignatureInput, options?: RequestOptions): Promise<FaucetResult>;
 }

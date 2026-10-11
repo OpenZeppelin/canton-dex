@@ -129,7 +129,7 @@ export class SettlementWorkflow {
       input.idempotencyKey,
       'MANUAL',
       snapshot,
-      this.clock(),
+      this.clock,
       input.selection,
     );
     if (claimed) await this.prepare(claimed, snapshot);
@@ -268,7 +268,7 @@ export class SettlementWorkflow {
       try {
         const snapshot = await this.ledger.snapshot(poolId);
         if (snapshot.paused || !SETTLEABLE_HEALTH.has(snapshot.health)) continue;
-        const pending = await this.store.claim(poolId, randomUUID(), 'AUTOMATIC', snapshot, this.clock());
+        const pending = await this.store.claim(poolId, randomUUID(), 'AUTOMATIC', snapshot, this.clock);
         if (pending) await this.prepare(pending, snapshot);
       } catch (error) {
         this.log.warn({ err: error, pool: poolId }, 'Automatic settlement failed');
@@ -298,7 +298,7 @@ export class SettlementWorkflow {
         try {
           const fills = await this.ledger.preflight(snapshot, requests);
           validateFills(requests, fills);
-          const authorized = await this.store.authorizeDispatch(id, fills, snapshot, this.clock());
+          const authorized = await this.store.authorizeDispatch(id, fills, snapshot, this.clock);
           if (authorized) await this.submit(authorized);
           return;
         } catch (error) {

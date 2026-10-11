@@ -386,7 +386,7 @@ export class SettlementStore implements SettlementProgress, CancellationProgress
     id: string,
     trigger: Trigger,
     snapshot: Snapshot,
-    now: bigint,
+    clock: () => bigint,
     intent: Selection | null = null,
   ): Promise<Pending | undefined> {
     try {
@@ -401,6 +401,7 @@ export class SettlementStore implements SettlementProgress, CancellationProgress
           if (trigger === 'MANUAL') throw new Conflict('This pool already has a settlement in flight', BATCH_IN_FLIGHT);
           return undefined;
         }
+        const now = clock();
         await this.expireReady(trx, poolId, now);
         const blocked =
           trigger === 'AUTOMATIC'
@@ -529,7 +530,7 @@ export class SettlementStore implements SettlementProgress, CancellationProgress
     id: string,
     fills: readonly Fill[],
     snapshot: Snapshot,
-    now: bigint,
+    clock: () => bigint,
   ): Promise<Pending | undefined> {
     return this.db.transaction().execute(async (trx) => {
       const { batch, row, state } = await this.lockBatch(trx, id);
@@ -537,6 +538,7 @@ export class SettlementStore implements SettlementProgress, CancellationProgress
       if (batch.status !== 'PREPARING' || !first) return undefined;
       const policy = familyPolicy(state, first.type);
       const cancel = async (code: string, reason: string) => {
+        const now = clock();
         await this.release(trx, batch, batch.requests, null, null, null, now);
         await this.finishAttempt(trx, batch, 'CANCELLED', code, reason, now);
         return undefined;
@@ -557,6 +559,7 @@ export class SettlementStore implements SettlementProgress, CancellationProgress
           intent.stateVersion !== snapshot.version ? POOL_CHANGED : POLICY_CHANGED,
           'The preview changed before dispatch. Refresh it before trying again.',
         );
+      const now = clock();
       if (pending.requests.some((request) => epochNanos(settlementDeadlineOf(request)) <= now))
         return cancel('DEADLINE_PASSED', 'A request expired before dispatch');
       const submitted = await trx

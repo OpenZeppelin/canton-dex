@@ -200,14 +200,52 @@ describe('onboarding workflow', () => {
   });
 
   it('never resends or advances dependent permissions on inconclusive evidence', async () => {
-    const store = new StoredProgress();
-    const ledger = new LostResponseLedger();
-    const worker = new OnboardingWorkflow(store, () => Promise.resolve(ledger), new PartiesDouble(), SILENT_LOG);
+    const stalledRecords = Array.from({ length: 100 }, () => new StoredProgress());
+    const last = new StoredProgress();
+    const records = [...stalledRecords, last];
+    const ledgers = new Map<string, LostResponseLedger>(
+      records.map((record) => [record.reviewer, new LostResponseLedger()]),
+    );
+    const ledgerFor = (reviewer: string) => {
+      const ledger = ledgers.get(reviewer);
+      if (!ledger) throw new Error('Unknown test reviewer');
+      return ledger;
+    };
+    ledgerFor(last.reviewer).evidence = true;
+    const record = (id: string) => {
+      const found = records.find((item) => item.id === id);
+      if (!found) throw new Error('Unknown test onboarding');
+      return found;
+    };
+    const pages: (string | undefined)[] = [];
+    const store = new ProgressDouble();
+    store.pending = (afterId?: string) => {
+      pages.push(afterId);
+      const start = afterId === undefined ? 0 : records.findIndex((item) => item.id === afterId) + 1;
+      return Promise.resolve(records.slice(start, start + 100).map((item) => item.id));
+    };
+    store.get = (id) => record(id).get();
+    store.claim = (id, step, offset) => record(id).claim(id, step, offset);
+    store.beginOffset = (id) => record(id).beginOffset();
+    store.unresolved = (id, step) => record(id).unresolved(id, step);
+    store.confirmed = (id, step, result) => record(id).confirmed(id, step, result);
+    const worker = new OnboardingWorkflow(
+      store,
+      (reviewer) => Promise.resolve(ledgerFor(reviewer)),
+      new PartiesDouble(),
+      SILENT_LOG,
+    );
     for (let pass = 0; pass < 4; pass += 1) await worker.reconcile();
-    expect(ledger.submissions).toBe(1);
-    expect(ledger.accesses).toBe(0);
-    expect(store.steps[0]?.status).toBe('UNRESOLVED');
-    expect(store.steps[1]?.status).toBe('PENDING');
+    for (const stalled of records.slice(0, -1)) {
+      expect(ledgers.get(stalled.reviewer)?.submissions).toBe(1);
+      expect(ledgers.get(stalled.reviewer)?.accesses).toBe(0);
+      expect(stalled.steps[0]?.status).toBe('UNRESOLVED');
+      expect(stalled.steps[1]?.status).toBe('PENDING');
+    }
+    expect(last.steps.every((step) => step.status === 'CONFIRMED')).toBe(true);
+    expect(ledgers.get(last.reviewer)?.submissions).toBe(1);
+    expect(ledgers.get(last.reviewer)?.accesses).toBe(1);
+    expect(pages).toEqual(Array.from({ length: 4 }, () => [undefined, stalledRecords.at(-1)?.id]).flat());
   });
 
   it('keeps owned reads unresolved after a failed party lookup, without advancing the ledger', async () => {

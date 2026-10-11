@@ -15,6 +15,7 @@ export const DECISIONS = ['APPROVED', 'REJECTED'] as const;
 export const EXTERNAL_MODE = 'external';
 export const ATTESTATION_STEP = 'attestation';
 export const ACCESS_STEP_PREFIX = 'access:';
+export const ONBOARDING_RECONCILE_PAGE_SIZE = 100;
 export function unknownOnboardingPool(): CodedFailure {
   return new CodedFailure(400, 'UNKNOWN_ONBOARDING_POOL', 'Unknown or incompatible pool');
 }
@@ -96,7 +97,16 @@ export interface PoolSummary {
   readonly name: string;
   readonly paused: boolean;
   readonly pausedAt: string | null;
+  /** Positive LP supply in the latest stored pool snapshot; null if no snapshot is available. */
+  readonly hasLiquidity: boolean | null;
+  /** The ledger-confirmed instrument identities; null when no pool snapshot is saved. */
+  readonly instrumentPair: PoolInstrumentPair | null;
 }
+
+const PoolInstrument = storedObject({ admin: storedText, id: storedText });
+export const PoolInstrumentPair = storedObject({ baseInstrumentId: PoolInstrument, quoteInstrumentId: PoolInstrument });
+export type PoolInstrumentPair = StaticDecode<typeof PoolInstrumentPair>;
+export const MarketInstrumentPair = storedObject({ baseInstrument: PoolInstrument, quoteInstrument: PoolInstrument });
 
 /** The ledger evidence of a confirmed onboarding command. */
 export interface Confirmation {

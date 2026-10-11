@@ -18,6 +18,8 @@ export interface Activity {
 
 export interface ActivityQuery {
   status?: SwapStatus | LiquidityStatus;
+  /** Excludes terminal outcomes and PREPARED requests past their settlement deadline. */
+  unfinished?: boolean;
   /** Between 1 and 100. */
   limit?: number;
   cursor?: string;

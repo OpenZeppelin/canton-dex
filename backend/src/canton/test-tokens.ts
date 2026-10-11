@@ -44,6 +44,7 @@ import {
   FAUCET_PACKAGE_ID,
   HoldingInterface,
   isExactly,
+  isPackageEvent,
   KycAttestation,
   packageOf,
   Pool,
@@ -291,9 +292,12 @@ export class TestTokenFixture {
   }
 
   private async faucet(saved: SavedConfiguration | undefined, rulesId: string): Promise<CreatedEvent> {
-    const faucets = await this.find(this.issuerLedger, this.issuer, TestTokenFaucet, (payload) => {
-      const fields = record(payload, 'TestTokenFaucet');
+    const faucets = (await this.issuerLedger.activeContracts(this.issuer, TestTokenFaucet)).filter((event) => {
+      if (!isPackageEvent(event, TestTokenFaucet)) return false;
+      const fields = record(event.createArgument, 'TestTokenFaucet');
       return (
+        event.signatories.length === 1 &&
+        event.signatories[0] === this.issuer &&
         fields.issuer === this.issuer &&
         fields.rulesCid === rulesId &&
         sameAmounts(testTokenAmounts(fields.amounts, 'TestTokenFaucet.amounts'), CLAIM_AMOUNTS)

@@ -72,6 +72,7 @@ export interface CreatedEvent {
   readonly offset: bigint;
   readonly contractId: string;
   readonly templateId: string;
+  readonly packageName?: string | undefined;
   readonly createArgument: unknown;
   /** The participant's opaque disclosure blob; empty when it was not requested. */
   readonly createdEventBlob: string;
@@ -84,6 +85,7 @@ export interface CreatedEvent {
 export interface ExercisedEvent {
   readonly contractId: string;
   readonly templateId: string;
+  readonly packageName?: string | undefined;
   /** The interface through which the choice was exercised, if any. */
   readonly interfaceId?: string | undefined;
   readonly choice: string;
@@ -132,6 +134,7 @@ export function createdEvent(value: unknown, what = 'createdEvent'): CreatedEven
     offset: offset(event.offset, `${what}.offset`),
     contractId: string(event.contractId, `${what}.contractId`),
     templateId: string(event.templateId, `${what}.templateId`),
+    packageName: optionalString(event.packageName, `${what}.packageName`),
     createArgument: event.createArgument,
     createdEventBlob: optionalString(event.createdEventBlob, `${what}.createdEventBlob`) ?? '',
     interfaceViews: repeated(event.interfaceViews, `${what}.interfaceViews`, view),
@@ -146,6 +149,7 @@ function exercisedEvent(value: unknown, what: string): ExercisedEvent {
   return {
     contractId: string(event.contractId, `${what}.contractId`),
     templateId: string(event.templateId, `${what}.templateId`),
+    packageName: optionalString(event.packageName, `${what}.packageName`),
     interfaceId: optionalString(event.interfaceId, `${what}.interfaceId`),
     choice: string(event.choice, `${what}.choice`),
     consuming: boolean(event.consuming, `${what}.consuming`),

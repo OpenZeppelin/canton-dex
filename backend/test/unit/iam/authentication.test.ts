@@ -51,8 +51,27 @@ describe('account authentication', () => {
     app.post('/v1/pools/:poolId/access-requests', (_request, reply) => reply.send({}));
     app.get('/v1/admin/pool-access-requests', (_request, reply) => reply.send([]));
     app.post('/v1/admin/pool-access-requests/:id/decision', (_request, reply) => reply.send({}));
+    app.get('/v1/pools/:poolId/market', (_request, reply) => reply.send({}));
+    app.get('/v1/pools/:poolId/market/history', (_request, reply) => reply.send({ items: [] }));
+    app.get('/v1/pools/:poolId/market/sparkline', (_request, reply) => reply.send({ items: [] }));
+    app.get('/v1/pools/:poolId/market/preview', (_request, reply) => reply.send({}));
+    app.get('/v1/pools/:poolId/market/private', (_request, reply) => reply.send({}));
 
     const authorization = `Bearer ${token}`;
+    const marketRoutes = [
+      { method: 'GET', url: '/v1/pools/pool/market' },
+      { method: 'GET', url: '/v1/pools/pool/market/history?limit=20' },
+      { method: 'GET', url: '/v1/pools/pool/market/sparkline' },
+      { method: 'GET', url: '/v1/pools/pool/market/preview' },
+    ] as const;
+    for (const route of marketRoutes) {
+      expect((await app.inject(route)).statusCode).toBe(401);
+      expect((await app.inject({ ...route, headers: { authorization } })).statusCode).toBe(200);
+    }
+    expect(
+      (await app.inject({ method: 'GET', url: '/v1/pools/pool/market/private', headers: { authorization } }))
+        .statusCode,
+    ).toBe(403);
     const accessRoutes = [
       { method: 'GET', url: '/v1/pool-access' },
       { method: 'POST', url: '/v1/pools/pool/access-requests' },
@@ -110,6 +129,8 @@ describe('account authentication', () => {
       (await app.inject({ method: 'GET', url: '/v1/admin/onboardings', headers: { authorization } })).statusCode,
     ).toBe(200);
     currentOperator = false;
+    for (const route of marketRoutes)
+      expect((await app.inject({ ...route, headers: { authorization } })).statusCode).toBe(200);
     for (const route of [...reviewRoutes, { method: 'GET', url: '/v1/admin/onboardings' }] as const) {
       const response = await app.inject({ ...route, headers: { authorization } });
       expect(response.statusCode).toBe(403);
@@ -124,6 +145,8 @@ describe('account authentication', () => {
       200,
     );
     authenticatedAccount = { ...account, role: 'DVV' };
+    for (const route of marketRoutes)
+      expect((await app.inject({ ...route, headers: { authorization } })).statusCode).toBe(200);
     expect(
       (await app.inject({ method: 'GET', url: '/v1/governance/pool-proposals', headers: { authorization } }))
         .statusCode,

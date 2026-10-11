@@ -70,7 +70,14 @@ function accessRule(path: string): Access {
   const under = (prefix: string) => path === prefix || path.startsWith(`${prefix}/`);
   if (under('/actuator/health')) return 'permitAll';
   if (path === '/v1/pool-access' || /^\/v1\/pools\/[^/]+\/access-requests$/.test(path)) return 'TRADER';
-  if (path === '/v1/me' || path === '/v1/pools' || /^\/v1\/pools\/[^/]*$/.test(path)) return 'authenticated';
+  if (
+    path === '/v1/me' ||
+    path === '/v1/pools' ||
+    /^\/v1\/pools\/[^/]*$/.test(path) ||
+    /^\/v1\/pools\/[^/]+\/market(?:\/(?:history|sparkline|preview))?$/.test(path)
+  ) {
+    return 'authenticated';
+  }
   if (under('/v1/governance/pool-proposals')) return 'DVV';
   if (under('/v1/governance')) return 'governance';
   if (under('/v1/admin')) return 'OPERATOR';

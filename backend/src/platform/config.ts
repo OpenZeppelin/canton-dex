@@ -15,6 +15,18 @@ export interface ServiceIdentity {
   readonly clientSecret: string;
 }
 
+export interface MarketPricesConfig {
+  readonly maxAgeMs: number;
+  readonly coinGecko?: {
+    readonly plan: 'demo' | 'pro';
+    readonly apiKey: string;
+    readonly mappings: readonly {
+      readonly instrument: { readonly admin: string; readonly id: string };
+      readonly coinId: string;
+    }[];
+  };
+}
+
 /** The default secret for local fixture service clients, shared by bootstrap and runtime. */
 export function fixtureClientSecret(name: string): string {
   return `local-fixture-${name}`;
@@ -36,6 +48,7 @@ export interface Config {
   readonly identityProviderId: string;
   /** Whether the development faucet routes exist. */
   readonly developmentTokens: boolean;
+  readonly marketPrices: MarketPricesConfig;
   /** The largest settlement batch that a family policy may configure. */
   readonly settlementMaxBatchSize: number;
 }
@@ -122,7 +135,82 @@ function operatorIdentities(env: Environment): readonly ServiceIdentity[] {
   });
 }
 
+function marketPrices(env: Environment): MarketPricesConfig {
+  const age = env.DEX_MARKET_PRICE_MAX_AGE_MS ?? '300000';
+  const maxAgeMs = Number(age);
+  if (!/^\d+$/.test(age) || !Number.isSafeInteger(maxAgeMs) || maxAgeMs < 60_000 || maxAgeMs > 86_400_000) {
+    throw new Error('DEX_MARKET_PRICE_MAX_AGE_MS must be an integer between 60000 and 86400000');
+  }
+  const plan = env.DEX_MARKET_COINGECKO_PLAN ?? 'demo';
+  if (plan !== 'demo' && plan !== 'pro') {
+    throw new Error('DEX_MARKET_COINGECKO_PLAN must be demo or pro');
+  }
+  let values: unknown = [];
+  if (env.DEX_MARKET_PRICE_MAPPINGS !== undefined) {
+    try {
+      values = JSON.parse(env.DEX_MARKET_PRICE_MAPPINGS);
+    } catch {
+      throw new Error('DEX_MARKET_PRICE_MAPPINGS must be a JSON array');
+    }
+  }
+  if (!Array.isArray(values)) throw new Error('DEX_MARKET_PRICE_MAPPINGS must be a JSON array');
+  const instruments = new Set<string>();
+  const coinIds = new Set<string>();
+  const mappings = values.map((value: unknown, index: number) => {
+    const path = `DEX_MARKET_PRICE_MAPPINGS[${String(index)}]`;
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+      throw new Error(`${path} must be an instrument mapping object`);
+    }
+    const fields = value as Record<string, unknown>;
+    if (Object.keys(fields).some((key) => key !== 'instrument' && key !== 'coinId')) {
+      throw new Error(`${path} contains an unknown field`);
+    }
+    const instrument = fields.instrument;
+    if (typeof instrument !== 'object' || instrument === null || Array.isArray(instrument)) {
+      throw new Error(`${path}.instrument must contain admin and id`);
+    }
+    const identity = instrument as Record<string, unknown>;
+    if (Object.keys(identity).some((key) => key !== 'admin' && key !== 'id')) {
+      throw new Error(`${path}.instrument contains an unknown field`);
+    }
+    function field(name: 'admin' | 'id'): string {
+      const text = identity[name];
+      if (typeof text !== 'string' || !text.trim()) {
+        throw new Error(`${path}.instrument.${name} must be a nonblank string`);
+      }
+      return text;
+    }
+    const admin = field('admin');
+    const id = field('id');
+    const key = JSON.stringify([admin, id]);
+    if (instruments.has(key)) throw new Error(`${path}.instrument duplicates an earlier mapping`);
+    instruments.add(key);
+    const coinId = fields.coinId;
+    if (typeof coinId !== 'string' || !/^[a-z0-9][a-z0-9-]*$/.test(coinId)) {
+      throw new Error(`${path}.coinId must be a CoinGecko ID containing lowercase letters, digits or hyphens`);
+    }
+    coinIds.add(coinId);
+    return { instrument: { admin, id }, coinId };
+  });
+  if (coinIds.size > 515) throw new Error('DEX_MARKET_PRICE_MAPPINGS allows at most 515 distinct CoinGecko IDs');
+  const apiKey = env.DEX_MARKET_COINGECKO_API_KEY;
+  if (apiKey !== undefined && (!apiKey.trim() || apiKey !== apiKey.trim())) {
+    throw new Error('DEX_MARKET_COINGECKO_API_KEY must be nonblank without surrounding whitespace');
+  }
+  if (mappings.length === 0) {
+    if (apiKey !== undefined) throw new Error('DEX_MARKET_COINGECKO_API_KEY requires DEX_MARKET_PRICE_MAPPINGS');
+    return { maxAgeMs };
+  }
+  if (apiKey === undefined) throw new Error('DEX_MARKET_PRICE_MAPPINGS requires DEX_MARKET_COINGECKO_API_KEY');
+  return { maxAgeMs, coinGecko: { plan, apiKey, mappings } };
+}
+
 export function loadConfig(env: Environment): Config {
+  const legacyFixedPrices = env.DEX_MARKET_FIXTURE_PRICES_ENABLED;
+  if (legacyFixedPrices !== undefined && legacyFixedPrices !== 'false') {
+    throw new Error('DEX_MARKET_FIXTURE_PRICES_ENABLED: fixed market prices are no longer supported');
+  }
+  const developmentTokens = env.DEX_DEVELOPMENT_TOKENS_ENABLED?.toLowerCase() === 'true';
   return {
     database: {
       host: required(env, 'DEX_DATABASE_HOST'),
@@ -140,7 +228,8 @@ export function loadConfig(env: Environment): Config {
     issuer: required(env, 'DEX_IAM_ISSUER'),
     jwkSetUri: url(env, 'DEX_IAM_JWK_SET_URI'),
     identityProviderId: required(env, 'DEX_REGISTRATION_IDENTITY_PROVIDER_ID'),
-    developmentTokens: env.DEX_DEVELOPMENT_TOKENS_ENABLED?.toLowerCase() === 'true',
+    developmentTokens,
+    marketPrices: marketPrices(env),
     settlementMaxBatchSize: settlementMaxBatchSize(env),
   };
 }

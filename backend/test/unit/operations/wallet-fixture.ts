@@ -153,12 +153,17 @@ export class WalletJournalFixture<D extends Domain = Domain> implements WalletPr
     if (!value || value.accountId !== caller.id || value.request.family !== family) throw new NotFound();
     return { ...value, request: await this.owned(family, value.request.requestId, caller) } as WalletPending<F>;
   }
-  async begin(id: string, caller: Account, signature: string, offset: bigint) {
+  async begin(id: string, caller: Account, signature: string, offset: bigint, clock: () => bigint) {
     const stored = this.preparation(id),
       pending = await this.pendingOwned(stored.request.family, id, caller);
     if (pending.signature !== null && pending.signature !== signature)
       throw new Conflict('Different signature', 'IDEMPOTENCY_CONFLICT');
     if (this.attempted.has(id)) return false;
+    const now = clock();
+    if (epochNanos(pending.signing.expiresAt) <= now)
+      throw new Conflict('Request a new quote and sign a new transaction', 'PREPARATION_EXPIRED');
+    if (pending.action === 'SUBMIT' && epochNanos(pending.request.terms.settlementDeadline) <= now)
+      throw new Conflict('The settlement deadline has elapsed', 'DEADLINE_ELAPSED');
     if (pending.action === 'SUBMIT' && this.paused) throw new PoolPaused();
     this.attempted.add(id);
     this.preparations.set(id, { ...pending, signature, beginOffset: offset });

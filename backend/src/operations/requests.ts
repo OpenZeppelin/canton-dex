@@ -253,12 +253,15 @@ export class WalletRequestStore implements WalletProgress {
     commandId: string,
     caller: Account,
     signing: WalletSigning,
-    now: bigint,
+    clock: () => bigint,
   ): Promise<WalletPending<F>> {
     return this.db.transaction().execute(async (trx) => {
       await this.requestRow(id, trx, family, caller, true);
       const previous = await this.latestRecovery(family, id, caller, trx);
+      const now = clock();
       if (previous && (previous.signature !== null || epochNanos(previous.signing.expiresAt) > now)) return previous;
+      if (epochNanos(signing.expiresAt) <= now)
+        throw new Conflict('The signing window has closed; prepare the recovery again', 'PREPARATION_EXPIRED');
       await this.insertPreparation(trx, preparationId, id, commandId, 'RECOVER', signing);
       return this.pending(preparationId, trx, family);
     });
@@ -276,12 +279,11 @@ export class WalletRequestStore implements WalletProgress {
       VALUES(${id},${requestId},${commandId},${action},${jsonText(signing)}::jsonb,'PREPARED')`.execute(db);
   }
 
-  async begin(id: string, caller: Account, signature: string, offset: bigint, now: bigint): Promise<boolean> {
+  async begin(id: string, caller: Account, signature: string, offset: bigint, clock: () => bigint): Promise<boolean> {
     const initial = await this.pendingRow(id, this.db);
     if (initial.account_id !== caller.id) throw new NotFound();
     const { poolId } = readWalletRequest(initial).terms;
     const trait = traits(initial.family);
-    const at = instantText(now);
     return this.db.transaction().execute(async (trx) => {
       const pausedAt = await lockForAdmission(trx, poolId, initial.family, this.maxBatchSize);
       const request = await this.requestRow(initial.id, trx, initial.family, caller, true);
@@ -296,6 +298,8 @@ export class WalletRequestStore implements WalletProgress {
       if (current.signature !== null && current.signature !== signature)
         throw new Conflict('This preparation already has a different signature', 'IDEMPOTENCY_CONFLICT');
       if (preparation.status !== 'PREPARED') return false;
+      const now = clock();
+      const at = instantText(now);
       if (epochNanos(pending.signing.expiresAt) <= now)
         throw new Conflict('Request a new quote and sign a new transaction', 'PREPARATION_EXPIRED');
       const submit = current.action === 'SUBMIT';
@@ -403,7 +407,11 @@ export class WalletRequestStore implements WalletProgress {
       const from = failure
         ? ['SUBMITTING', 'UNRESOLVED', trait.reclaiming, trait.unresolvedStatus]
         : [submit ? 'SUBMITTING' : trait.reclaiming];
-      const status = failure ? (submit ? 'FAILED' : 'EXPIRED') : submit ? 'UNRESOLVED' : trait.unresolvedStatus;
+      const status = failure
+        ? submit
+          ? sql`'FAILED'`
+          : sql`CASE WHEN cancellation IS NOT NULL THEN 'CANCELLING' ELSE 'EXPIRED' END`
+        : sql`${submit ? 'UNRESOLVED' : trait.unresolvedStatus}`;
       await sql`UPDATE requests SET status=${status},error_code=${failure?.code ?? 'CONFIRMATION_PENDING'},
         error=${failure?.message ?? 'Waiting for ledger confirmation'},updated_at=now()
         WHERE id=${pending.id} AND status IN (${sql.join(from)})`.execute(trx);
@@ -536,12 +544,17 @@ export class WalletRequestStore implements WalletProgress {
     limit: number,
     before: PageBoundary | null,
     status: string | null,
+    unfinished = false,
   ): Promise<WalletActivity<F>> {
     requirePageSize(limit);
     const boundary =
       before === null ? sql`true` : sql`(created_at,id)<(${before.createdAt}::timestamptz,${before.id}::uuid)`;
+    const pending = unfinished
+      ? sql`status NOT IN ('SETTLED','WITHDRAWN','RECOVERED','FAILED','CANCELLED')
+          AND (status <> 'PREPARED' OR (terms->>'settlementDeadline')::timestamptz > now())`
+      : sql`true`;
     const { rows } = await sql<RequestRow>`SELECT * FROM requests WHERE account_id=${caller.id}
-      AND family IN (${sql.join(families)}) AND (${status}::text IS NULL OR status=${status}) AND ${boundary}
+      AND family IN (${sql.join(families)}) AND (${status}::text IS NULL OR status=${status}) AND ${pending} AND ${boundary}
       ORDER BY created_at DESC,id DESC LIMIT ${limit + 1}`.execute(this.db);
     return {
       items: rows.slice(0, limit).map((row) => readWalletRequest(row) as WalletRequest<F>),

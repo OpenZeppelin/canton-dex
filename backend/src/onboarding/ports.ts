@@ -60,7 +60,8 @@ export interface OnboardingProgress {
   unresolvedParty(id: string): Promise<void>;
   deniedParty(id: string): Promise<void>;
   conflictedParty(id: string): Promise<void>;
-  pending(): Promise<readonly string[]>;
+  /** The next page of pending records, ordered by creation time and ID. */
+  pending(afterId?: string): Promise<readonly string[]>;
   initializeLedgerSteps(id: string): Promise<void>;
   claim(id: string, step: LedgerStep, beginOffset: bigint): Promise<boolean>;
   beginOffset(id: string, step: LedgerStep): Promise<bigint | null>;

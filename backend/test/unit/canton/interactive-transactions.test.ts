@@ -6,6 +6,7 @@ import {
   InteractiveTransactions,
   matchesSynchronizer,
   verify,
+  verifyForAdmission,
   type Prepared,
 } from '../../../src/canton/interactive.js';
 import { transactionFilter, type Command } from '../../../src/canton/ledger.js';
@@ -134,6 +135,7 @@ describe('interactive transactions', () => {
     expect(stored.expiresAt).toBe(normalizedExpiry);
     const signature = signHash(signing, algorithm, hash);
     verify(stored, signature, party);
+    verifyForAdmission(stored, signature, party);
     const result = await interactive.execute('submission', stored, signature, party, 'fresh-token', 'caller-user');
     expect(result.updateId).toBe('confirmed-update');
     expect(participant.exchanges.map((exchange) => exchange.authorization)).toEqual([
@@ -233,33 +235,66 @@ describe('interactive transactions', () => {
       publicKeyFingerprint: party.publicKeyFingerprint,
       expiresAt,
     };
-    verify(stored, signature, party);
     const later = new Date(Date.parse(expiresAt) + 1_000).toISOString().replace(/\.(\d{3})Z$/, '.$1456Z');
-    expect(() => {
-      verify({ ...stored, expiresAt: later }, signature, party);
-    }).toThrow('maximum record time');
-    expect(() => {
-      verify(stored, signature, signer(key('secp256k1'), party.partyId, party.publicKeyFingerprint));
-    }).toThrow(CodedFailure);
-    expect(() => {
-      verify(stored, signature, signer(signing, 'other-party', party.publicKeyFingerprint));
-    }).toThrow(InvalidRequest);
-    expect(() => {
-      verify(stored, signature, signer(signing, party.partyId, 'other-fingerprint'));
-    }).toThrow(InvalidRequest);
     const changed = Buffer.from(hash);
     changed.writeUInt8((changed[0] ?? 0) ^ 1, 0);
+    for (const check of [verify, verifyForAdmission]) {
+      check(stored, signature, party);
+      expect(() => {
+        check({ ...stored, expiresAt: later }, signature, party);
+      }).toThrow('maximum record time');
+      expect(() => {
+        check(stored, signature, signer(key('secp256k1'), party.partyId, party.publicKeyFingerprint));
+      }).toThrow(CodedFailure);
+      expect(() => {
+        check(stored, signature, signer(signing, 'other-party', party.publicKeyFingerprint));
+      }).toThrow(InvalidRequest);
+      expect(() => {
+        check(stored, signature, signer(signing, party.partyId, 'other-fingerprint'));
+      }).toThrow(InvalidRequest);
+      expect(() => {
+        check({ ...stored, preparedTransactionHash: encode(changed) }, signature, party);
+      }).toThrow(CodedFailure);
+      expect(() => {
+        check({ ...stored, expiresAt: '1970-01-01T00:00:00.000000Z' }, signature, party);
+      }).toThrow(InvalidRequest);
+      expect(() => {
+        check({ ...stored, preparedTransaction: encode(prepared('other-party', stored.expiresAt)) }, signature, party);
+      }).toThrow(InvalidRequest);
+      expect(() => {
+        check(
+          { ...stored, preparedTransaction: encode(prepared(party.partyId, stored.expiresAt, 'other')) },
+          signature,
+          party,
+        );
+      }).toThrow(InvalidRequest);
+      expect(() => {
+        check({ ...stored, hashingSchemeVersion: 2 }, signature, party);
+      }).toThrow(InvalidRequest);
+      expect(() => {
+        check(stored, signature, null);
+      }).toThrow(InvalidRequest);
+      expect(() => {
+        check(stored, signature, { ...party, confirmed: false });
+      }).toThrow(InvalidRequest);
+    }
+    const expiredAt = '1970-01-01T00:00:00.000000Z';
+    const expired = {
+      ...stored,
+      expiresAt: expiredAt,
+      preparedTransaction: encode(prepared(party.partyId, expiredAt)),
+    };
     expect(() => {
-      verify({ ...stored, preparedTransactionHash: encode(changed) }, signature, party);
+      verify(expired, signature, party);
+    }).toThrow('preparation has expired');
+    expect(() => {
+      verifyForAdmission(expired, signature, party);
+    }).not.toThrow();
+    expect(() => {
+      verifyForAdmission(expired, encode(new Uint8Array(64)), party);
     }).toThrow(CodedFailure);
     expect(() => {
-      verify({ ...stored, expiresAt: '1970-01-01T00:00:00.000000Z' }, signature, party);
-    }).toThrow(InvalidRequest);
-    expect(() => {
-      verify({ ...stored, preparedTransaction: encode(prepared('other-party', stored.expiresAt)) }, signature, party);
-    }).toThrow(InvalidRequest);
-    expect(() => {
-      verify({ ...stored, hashingSchemeVersion: 2 }, signature, party);
-    }).toThrow(InvalidRequest);
+      verifyForAdmission({ ...expired, expiresAt: later }, signature, party);
+    }).toThrow('maximum record time');
   });
 });

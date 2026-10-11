@@ -25,7 +25,7 @@ import { sameInstrument } from '../tokens/model.js';
 import { allocationView } from './allocations.js';
 import { pool as decodePool, holdingView, sameAccount, type PoolContract } from './contracts.js';
 import { definitelyRejected } from './http.js';
-import { verify, type InteractiveTransactions } from './interactive.js';
+import { verifyForAdmission, type InteractiveTransactions } from './interactive.js';
 import {
   createdEvents,
   exercise,
@@ -118,7 +118,7 @@ export class CantonRequestLedger implements WalletLedger {
   }
 
   async verify(signing: WalletSigning, signature: string, caller: Account): Promise<void> {
-    verify(signing, signature, (await this.signers.signer(caller)).party);
+    verifyForAdmission(signing, signature, (await this.signers.signer(caller)).party);
   }
 
   quote<I extends WalletQuoteOperation>(

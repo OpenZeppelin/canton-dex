@@ -259,9 +259,7 @@ export class WalletWorkflow {
     requireSignable(signing, request.terms.trader, this.clock());
     if (!swap && signing.recoveryEffects.length === 0)
       throw new Conflict('No active allocations remain; refresh the request', unavailable);
-    return preparation(
-      await this.store.saveRecovery(family, id, preparationId, command, caller, signing, this.clock()),
-    );
+    return preparation(await this.store.saveRecovery(family, id, preparationId, command, caller, signing, this.clock));
   }
 
   async accept<F extends WalletFamily>(
@@ -294,7 +292,7 @@ export class WalletWorkflow {
     await this.ledger.verify(pending.signing, input.signature, caller);
     await this.ledger.requireAccess(caller, pending.request.terms.poolId);
     const offset = await this.ledger.offset();
-    if (await this.store.begin(input.preparationId, caller, input.signature, offset, this.clock())) {
+    if (await this.store.begin(input.preparationId, caller, input.signature, offset, this.clock)) {
       const claimed = await this.store.pendingOwned(family, input.preparationId, caller);
       try {
         await this.store.confirm(

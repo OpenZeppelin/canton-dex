@@ -6,8 +6,8 @@ import type { TokensApi } from './types.js';
 export function createTokensApi(send: Send): TokensApi {
   return {
     balances: (options) => getBalances(send, options),
-    faucetStatus: (options) => getFaucetStatus(send, options),
-    prepareFaucetClaim: (options) => prepareFaucetClaim(send, options),
+    faucetStatus: (query, options) => getFaucetStatus(send, query, options),
+    prepareFaucetClaim: (input, options) => prepareFaucetClaim(send, input, options),
     submitFaucetClaim: (input, options) => submitFaucetClaim(send, input, options),
   };
 }

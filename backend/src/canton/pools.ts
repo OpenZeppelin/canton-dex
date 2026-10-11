@@ -115,10 +115,10 @@ export interface PoolCatalog {
   dvv(): Promise<string>;
 }
 
-/** The pool state's reserves, spot price (quote per base, half up at scale 10) and invariant. */
+/** The pool state's reserves, LP supply, spot price (quote per base, half up at scale 10) and invariant. */
 export function poolReserves(
   stateId: string,
-  state: Pick<PoolStateContract, 'baseReserve' | 'quoteReserve'>,
+  state: Pick<PoolStateContract, 'baseReserve' | 'quoteReserve' | 'lpTokenSupply'>,
 ): Reserves {
   const base = numericUnits(state.baseReserve);
   const quote = numericUnits(state.quoteReserve);
@@ -126,6 +126,7 @@ export function poolReserves(
     stateId,
     baseReserve: trimmedText(base),
     quoteReserve: trimmedText(quote),
+    lpTokenSupply: trimmedText(numericUnits(state.lpTokenSupply)),
     spotPrice: base === 0n ? null : trimmedText(divideHalfUp(quote, base)),
     invariant: plainText(base * quote, 2 * NUMERIC_SCALE),
   };

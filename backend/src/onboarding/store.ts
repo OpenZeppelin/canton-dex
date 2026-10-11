@@ -3,16 +3,18 @@ import { sql, type Kysely, type Selectable } from 'kysely';
 import { Value } from 'typebox/value';
 import { bindParty, getAccount, profile, type Account } from '../iam/accounts.js';
 import type { Database, OnboardingsTable } from '../platform/database.js';
+import { plainAmount } from '../platform/decimal.js';
 import { Conflict, NotFound } from '../platform/errors.js';
 import { enumeration, list, text } from '../platform/request.js';
-import { stored } from '../platform/stored.js';
-import { isoInstant } from '../platform/time.js';
+import { stored, storedObject, storedText } from '../platform/stored.js';
+import { epochNanos, isoInstant } from '../platform/time.js';
 import {
   PARTY_STATUSES,
   ACCESS_STEP_PREFIX,
   ATTESTATION_STEP,
   DECISIONS,
   EXTERNAL_MODE,
+  ONBOARDING_RECONCILE_PAGE_SIZE,
   onboardingStatus,
   PartyAlreadyExists,
   suggestHint,
@@ -25,6 +27,8 @@ import {
   OnboardingApplication,
   type PartyPreparation,
   type PartyStatus,
+  PoolInstrumentPair,
+  MarketInstrumentPair,
   type PoolSummary,
   type ReviewDecision,
 } from './model.js';
@@ -36,6 +40,7 @@ type Executor = Kysely<Database>;
 type OnboardingRow = Selectable<OnboardingsTable> & { ledger_steps: string };
 
 const REGISTERING: readonly PartyStatus[] = ['SUBMITTING', 'UNRESOLVED'];
+const Liquidity = storedObject({ lpTokenSupply: storedText });
 
 const LEDGER_STEPS = sql<string>`COALESCE((SELECT jsonb_agg(jsonb_build_object(
   'key',step_key,'commandId',command_id,'status',status,'contractId',contract_id,'updateId',update_id,'issuer',issuer)
@@ -164,22 +169,58 @@ export class OnboardingStore implements OnboardingProgress {
     return rows.map(toOnboarding);
   }
 
-  /** The active pools of the current DEX package, ordered by the database collation. */
+  /** Active pools and their latest saved LP supply, without a live ledger read. */
   async pools(db: Executor = this.db): Promise<PoolSummary[]> {
     const rows = await db
-      .selectFrom('pools')
-      .select(['pool_id as poolId', 'name', 'paused_at'])
-      .where('package_id', '=', this.packageId)
-      .where('active', '=', true)
-      .orderBy('name')
-      .orderBy('pool_id')
+      .selectFrom('pools as p')
+      .leftJoin('market_pool_summaries as m', 'm.pool_id', 'p.pool_id')
+      .select([
+        'p.pool_id as poolId',
+        'p.name',
+        'p.paused_at',
+        'p.settings',
+        'p.updated_at',
+        'm.payload as market_snapshot',
+        'm.updated_at as market_updated_at',
+      ])
+      .where('p.package_id', '=', this.packageId)
+      .where('p.active', '=', true)
+      .orderBy('p.name')
+      .orderBy('p.pool_id')
       .execute();
-    return rows.map((row) => ({
-      poolId: row.poolId,
-      name: row.name,
-      paused: row.paused_at !== null,
-      pausedAt: row.paused_at === null ? null : isoInstant(row.paused_at),
-    }));
+    return rows.map((row) => {
+      const snapshot =
+        row.market_updated_at !== null &&
+        (row.settings === null ||
+          epochNanos(isoInstant(row.market_updated_at)) >= epochNanos(isoInstant(row.updated_at)))
+          ? row.market_snapshot
+          : row.settings;
+      const hasLiquidity =
+        snapshot === null
+          ? null
+          : stored(
+              'pool liquidity',
+              snapshot,
+              (value) => plainAmount(Value.Decode(Liquidity, value).lpTokenSupply, true) > 0n,
+            );
+      const instrumentPair =
+        row.settings !== null
+          ? stored('pool instruments', row.settings, (value) => Value.Decode(PoolInstrumentPair, value))
+          : row.market_snapshot !== null
+            ? stored('pool instruments', row.market_snapshot, (value) => {
+                const pair = Value.Decode(MarketInstrumentPair, value);
+                return { baseInstrumentId: pair.baseInstrument, quoteInstrumentId: pair.quoteInstrument };
+              })
+            : null;
+      return {
+        poolId: row.poolId,
+        name: row.name,
+        paused: row.paused_at !== null,
+        pausedAt: row.paused_at === null ? null : isoInstant(row.paused_at),
+        hasLiquidity,
+        instrumentPair,
+      };
+    });
   }
 
   async review(id: string, caller: Account, decision: ReviewDecision, accessToken: string): Promise<void> {
@@ -311,12 +352,17 @@ export class OnboardingStore implements OnboardingProgress {
     await this.transition(this.db, id, 'SUBMITTING', 'CONFLICT');
   }
 
-  async pending(): Promise<readonly string[]> {
+  async pending(afterId?: string): Promise<readonly string[]> {
+    const after =
+      afterId === undefined
+        ? sql`true`
+        : sql`(o.created_at,o.id) > (SELECT created_at,id FROM onboardings WHERE id=${afterId})`;
     const rows = await sql<{ id: string }>`
       SELECT o.id FROM onboardings o WHERE party_mode='external' AND review_decision='APPROVED'
         AND party_status='CONFIRMED' AND (NOT EXISTS(SELECT 1 FROM onboarding_steps s WHERE s.onboarding_id=o.id)
           OR EXISTS(SELECT 1 FROM onboarding_steps s WHERE s.onboarding_id=o.id AND s.status<>'CONFIRMED'))
-      ORDER BY created_at LIMIT 100`.execute(this.db);
+        AND ${after}
+      ORDER BY o.created_at,o.id LIMIT ${ONBOARDING_RECONCILE_PAGE_SIZE}`.execute(this.db);
     return rows.rows.map((row) => row.id);
   }
 

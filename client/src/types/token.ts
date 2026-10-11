@@ -1,4 +1,4 @@
-import type { InstrumentId } from './pool.js';
+import type { InstrumentId, RegisteredInstrument } from './pool.js';
 
 /**
  * What the caller holds of one instrument, at one ledger observation.
@@ -32,19 +32,36 @@ export interface TokenAmount {
 }
 
 /**
- * Where the caller's one development claim stands.
+ * Where a development claim stands.
  *
- * `AVAILABLE` means it has not been claimed. `COMPLETED` is final: the bundle
- * is granted once per account and never again. `UNRESOLVED` means the venue has
- * not seen the outcome yet, and is neither a failure nor a completion.
+ * `AVAILABLE` means the caller can prepare a claim. A completed claim does
+ * not prevent another one. `UNRESOLVED` means the venue has not seen this
+ * claim's outcome yet.
  */
 export type FaucetStatus = 'AVAILABLE' | 'PREPARED' | 'SUBMITTING' | 'UNRESOLVED' | 'COMPLETED';
 
 export interface FaucetResult {
   status: FaucetStatus;
+  claimId: string | null;
+  preparationId: string | null;
+  amounts: readonly TokenAmount[];
+  tokens: readonly RegisteredInstrument[];
   updateId: string | null;
   errorCode: string | null;
   error: string | null;
+}
+
+/** The development instruments and amounts the caller wants to claim. */
+export interface PrepareFaucetClaimInput {
+  amounts: readonly {
+    instrument: InstrumentId;
+    amount: string;
+  }[];
+}
+
+/** Read one preparation's claim, or omit it to read the caller's latest claim. */
+export interface FaucetStatusQuery {
+  preparationId?: string;
 }
 
 /**

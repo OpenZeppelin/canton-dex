@@ -15,6 +15,21 @@ export type { DexClientErrorKind, ProblemDetails } from './errors.js';
 export type { DexClientConfig, RequestOptions } from './types/common.js';
 export type { Activity, ActivityQuery, RequestType, TaggedRequest } from './types/activity.js';
 export type {
+  PoolMarketCoverage,
+  PoolMarketHistory,
+  PoolMarketHistoryPoint,
+  PoolMarketHistoryQuery,
+  PoolMarketPriceStatus,
+  PoolMarketPriceView,
+  PoolMarketPreview,
+  PoolMarketSummary,
+  PoolMarketSparkline,
+  PoolMarketSparklinePoint,
+  PoolMarketUsdPrice,
+  PoolMarketWindow24h,
+  PoolMarketWindowTotals,
+} from './types/market.js';
+export type {
   GovernanceDecision,
   GovernancePool,
   GovernanceStatus,
@@ -110,6 +125,8 @@ export type {
   FaucetPreparation,
   FaucetResult,
   FaucetStatus,
+  FaucetStatusQuery,
+  PrepareFaucetClaimInput,
   TokenAmount,
   TokenBalance,
   TokenBalances,

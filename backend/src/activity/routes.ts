@@ -3,7 +3,9 @@
  *
  * @remarks
  * History is read from PostgreSQL, newest first. The type filter defaults to swaps; `type=all`
- * returns a single page across swaps, deposits and withdrawals. Callers can also filter by status.
+ * returns a single page across swaps, deposits and withdrawals. The combined history can omit
+ * terminal outcomes and unsubmitted requests past their settlement deadline with `unfinished=true`.
+ * Callers can also filter by status.
  *
  * @packageDocumentation
  */
@@ -16,7 +18,7 @@ import type { WalletRequestStore } from '../operations/requests.js';
 import { liquidityView, swapView, type WalletRequest } from '../operations/wallet-model.js';
 import { CodedFailure, InvalidRequest } from '../platform/errors.js';
 import { sendJson } from '../platform/problems.js';
-import { parseInt32, pathUuid, queryParam, requirePageSize } from '../platform/request.js';
+import { bool, parseInt32, pathUuid, queryParam, requirePageSize } from '../platform/request.js';
 import { liquidityRequest, requestId, swapRequest, type QueueRequest } from '../settlements/model.js';
 import { SWAP_STATUSES, type Before } from '../swaps/model.js';
 import type { SwapWorkflow } from '../swaps/workflow.js';
@@ -48,6 +50,7 @@ async function allActivity(
   limit: number,
   cursor: string | null,
   status: string | null,
+  unfinished: boolean,
 ): Promise<AllActivity> {
   requirePageSize(limit);
   if (status !== null && ![...SWAP_STATUSES, ...LIQUIDITY_STATUSES].some((name) => name === status)) {
@@ -67,7 +70,14 @@ async function allActivity(
       before = { createdAt: prior.createdAt, id };
     }
   }
-  const page = await sources.history.history(caller, ['swap', 'deposit', 'withdraw'], limit, before, status);
+  const page = await sources.history.history(
+    caller,
+    ['swap', 'deposit', 'withdraw'],
+    limit,
+    before,
+    status,
+    unfinished,
+  );
   const items = page.items.map(activityView);
   const last = items.at(-1);
   return { items, nextCursor: page.nextCursor !== null && last ? `${last.type}:${requestId(last)}` : null };
@@ -86,6 +96,8 @@ export function registerActivityRoutes(
     const limit = parseInt32(queryParam(request, 'limit') ?? DEFAULT_LIMIT);
     const cursor = queryParam(request, 'cursor');
     const status = queryParam(request, 'status');
+    const unfinished = bool(queryParam(request, 'unfinished')) ?? false;
+    if (unfinished && type !== 'all') throw new InvalidRequest('Unfinished requests require type=all');
     switch (type) {
       case 'swap':
         return sendJson(reply, 200, await sources.swaps.activity(caller, limit, cursor, status));
@@ -94,7 +106,7 @@ export function registerActivityRoutes(
       case 'withdraw':
         return sendJson(reply, 200, await sources.liquidity.activity(caller, 'WITHDRAW', limit, cursor, status));
       case 'all':
-        return sendJson(reply, 200, await allActivity(sources, caller, limit, cursor, status));
+        return sendJson(reply, 200, await allActivity(sources, caller, limit, cursor, status, unfinished));
       default:
         throw new InvalidRequest('Unknown activity type');
     }
