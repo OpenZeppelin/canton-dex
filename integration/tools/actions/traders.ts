@@ -3,6 +3,7 @@ import type {
   Onboarding,
   OnboardingApplicationInput,
   PartyPreparation,
+  PrepareFaucetClaimInput,
 } from "@canton-dex/client";
 import type { Context, User } from "../support/context.js";
 import { diagnostic } from "../support/eventually.js";
@@ -75,8 +76,11 @@ export async function onboardTrader(
   };
 }
 
-/** Claim the development token bundle once, using the trader's own real signature. */
-export async function fundTrader(trader: Trader): Promise<FaucetResult> {
+/** Claim selected test tokens, using the trader's own real signature. */
+export async function fundTrader(
+  trader: Trader,
+  input?: PrepareFaucetClaimInput,
+): Promise<FaucetResult> {
   const check = (result: FaucetResult): FaucetResult => {
     if (result.status === "AVAILABLE" && result.errorCode !== null)
       throw new Error(
@@ -84,14 +88,19 @@ export async function fundTrader(trader: Trader): Promise<FaucetResult> {
       );
     return result;
   };
-  const prepared = await trader.client.tokens.prepareFaucetClaim();
+  const prepared = await trader.client.tokens.prepareFaucetClaim(input);
   check(
     await trader.client.tokens.submitFaucetClaim(
       signature(trader.key, prepared),
     ),
   );
   return waitForStatus(
-    async () => check(await trader.client.tokens.faucetStatus()),
+    async () =>
+      check(
+        await trader.client.tokens.faucetStatus({
+          preparationId: prepared.preparationId,
+        }),
+      ),
     ["COMPLETED"],
     [],
     `faucet ${trader.name}`,
