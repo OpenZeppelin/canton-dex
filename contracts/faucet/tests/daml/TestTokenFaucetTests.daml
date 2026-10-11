@@ -68,8 +68,8 @@ ownerClaimsExactGrantOnce = script do
   holdings <- query @TokenHolding trader
   assertMsg eReplayMintedAgain (length holdings == 3)
 
-operatorIssuesOnlyConfiguredBundle : Script ()
-operatorIssuesOnlyConfiguredBundle = script do
+operatorIssuesDefaultBundle : Script ()
+operatorIssuesDefaultBundle = script do
   -- Configure a reusable faucet with the issuer's fixed token bundle.
   issuer <- allocateParty "FaucetIssuer"
   operator <- allocateParty "FaucetOperator"
@@ -81,12 +81,12 @@ operatorIssuesOnlyConfiguredBundle = script do
   -- Reject trader-issued grants, then verify the operator's grant matches the faucet.
   rejected <- trySubmit (actAs trader <> readAs issuer) $
     exerciseCmd faucetCid TestTokenFaucet_IssueGrant with
-      recipient = trader; grantId = "unauthorized"
+      recipient = trader; grantId = "unauthorized"; requestedAmounts = None
   case rejected of
     Left AuthorizationError {} -> pure ()
     _ -> abort eExpectedOperatorAuthorizationFailure
   grantCid <- submit operator $ exerciseCmd faucetCid TestTokenFaucet_IssueGrant with
-    recipient = trader; grantId = "one-time-grant"
+    recipient = trader; grantId = "default-grant"; requestedAmounts = None
   Some grant <- queryContractId trader grantCid
   assertMsg eFaucetRegistryMismatch (grant.rulesCid == rulesCid)
   assertMsg eFaucetAmountsMismatch (grant.amounts == testAmounts)
@@ -94,7 +94,73 @@ operatorIssuesOnlyConfiguredBundle = script do
     (grant.account == HoldingV2.Account (Some trader) None "")
   -- Reject an empty grant ID and keep the faucet available for future grants.
   submitMustFail operator $ exerciseCmd faucetCid TestTokenFaucet_IssueGrant with
-    recipient = trader; grantId = ""
+    recipient = trader; grantId = ""; requestedAmounts = None
+  Some _ <- queryContractId operator faucetCid
+  pure ()
+
+operatorIssuesRequestedAmountsRepeatedly : Script ()
+operatorIssuesRequestedAmountsRepeatedly = script do
+  issuer <- allocateParty "RepeatedFaucetIssuer"
+  operator <- allocateParty "RepeatedFaucetOperator"
+  trader <- allocateParty "RepeatedFaucetTrader"
+  rulesCid <- submit issuer $ createCmd TokenRules with
+    admin = issuer; maxTTL = days 1; lockGrace = minutes 1
+  Some rulesDisclosure <- queryDisclosure @TokenRules issuer rulesCid
+  faucetCid <- submit issuer $ createCmd TestTokenFaucet with
+    issuer; operator; rulesCid; amounts = testAmounts
+  let requested =
+        [ ("first", [TestTokenAmount "BTC" 1.23456789, TestTokenAmount "USDC" 42.000001])
+        , ("second", [TestTokenAmount "ETH" 0.0000000001])
+        , ("third", [TestTokenAmount "BTC" 1.23456789, TestTokenAmount "USDC" 42.000001])
+        , ("fourth", [TestTokenAmount "USDC" 9999999999999999999999999999.9999999999])
+        ]
+  forA_ requested $ \(grantId, amounts) -> do
+    grantCid <- submit operator $ exerciseCmd faucetCid TestTokenFaucet_IssueGrant with
+      recipient = trader; grantId; requestedAmounts = Some amounts
+    Some grant <- queryContractId trader grantCid
+    assertMsg eFaucetAmountsMismatch (grant.amounts == amounts)
+    result <- submit (actAs trader <> discloseMany [rulesDisclosure]) $
+      exerciseCmd grantCid TestTokenGrant_Claim
+    forA_ (zip amounts result.holdingCids) $ \(expected, holdingCid) -> do
+      Some actual <- queryContractId trader (fromInterfaceContractId @TokenHolding holdingCid)
+      assertMsg eGrantAmountMismatch (actual.holding.amount == expected.amount)
+      assertMsg eGrantInstrumentMismatch
+        (actual.holding.instrumentId == HoldingV2.InstrumentId issuer expected.instrumentId)
+    Some receipt <- queryContractId trader result.receiptCid
+    assertMsg eFaucetAmountsMismatch (receipt.amounts == amounts)
+    submitMustFail (actAs trader <> discloseMany [rulesDisclosure]) $
+      exerciseCmd grantCid TestTokenGrant_Claim
+    Some _ <- queryContractId operator faucetCid
+    pure ()
+  holdings <- query @TokenHolding trader
+  assertMsg eReplayMintedAgain (length holdings == 6)
+
+rejectsInvalidRequestedAmounts : Script ()
+rejectsInvalidRequestedAmounts = script do
+  issuer <- allocateParty "RequestedFaucetIssuer"
+  operator <- allocateParty "RequestedFaucetOperator"
+  trader <- allocateParty "RequestedFaucetTrader"
+  stranger <- allocateParty "RequestedFaucetStranger"
+  rulesCid <- submit issuer $ createCmd TokenRules with
+    admin = issuer; maxTTL = days 1; lockGrace = minutes 1
+  faucetCid <- submit issuer $ createCmd TestTokenFaucet with
+    issuer; operator; rulesCid; amounts = testAmounts
+  forA_ [trader, stranger] $ \actor -> do
+    rejected <- trySubmit (actAs actor <> readAs issuer) $
+      exerciseCmd faucetCid TestTokenFaucet_IssueGrant with
+        recipient = trader; grantId = "unauthorized"; requestedAmounts = Some [TestTokenAmount "BTC" 1.0]
+    case rejected of
+      Left AuthorizationError {} -> pure ()
+      _ -> abort eExpectedOperatorAuthorizationFailure
+  forA_ [[], [TestTokenAmount "USDC" 0.0], [TestTokenAmount "USDC" (-1.0)],
+         [TestTokenAmount "USDC" 1.0, TestTokenAmount "USDC" 2.0]] $ \amounts -> do
+    submitMustFail operator $ exerciseCmd faucetCid TestTokenFaucet_IssueGrant with
+      recipient = trader; grantId = "invalid"; requestedAmounts = Some amounts
+  FailureStatusError status <- submitWithError (actAs operator) $
+    exerciseCmd faucetCid TestTokenFaucet_IssueGrant with
+      recipient = trader; grantId = "unapproved"; requestedAmounts = Some [TestTokenAmount "OTHER" 1.0]
+  status.message === eFaucetInstrumentNotApproved
+  [] <- query @TestTokenGrant trader
   Some _ <- queryContractId operator faucetCid
   pure ()
 

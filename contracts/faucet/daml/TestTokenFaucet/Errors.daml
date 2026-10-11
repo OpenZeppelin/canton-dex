@@ -3,3 +3,6 @@ module TestTokenFaucet.Errors where
 
 eRegistryIssuerMismatch : Text
 eRegistryIssuerMismatch = "test-token registry issuer mismatch"
+
+eFaucetInstrumentNotApproved : Text
+eFaucetInstrumentNotApproved = "test-token instrument is not approved by the faucet issuer"

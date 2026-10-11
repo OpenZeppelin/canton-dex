@@ -3,7 +3,7 @@ module TestTokenFaucet.Faucet where
 
 import TestTokenFaucet.Errors
 import DA.List (dedupSort)
-import DA.Optional (isNone)
+import DA.Optional (fromOptional, isNone)
 import OpenZeppelin.TokenCIP112V1.Registry (TokenRules(..), TokenRules_Mint(..))
 import Splice.Api.Token.HoldingV2 qualified as HoldingV2
 import Splice.TokenStandard.Utils (basicAccount)
@@ -18,7 +18,7 @@ data TestTokenClaim = TestTokenClaim with
     holdingCids : [ContractId HoldingV2.Holding]
   deriving (Eq, Show)
 
--- | Lets the operator offer the fixed test-token bundle approved by the issuer.
+-- | Lets the operator issue test tokens for instruments approved by the issuer.
 template TestTokenFaucet with
     issuer : Party
     operator : Party
@@ -29,15 +29,20 @@ template TestTokenFaucet with
     observer operator
     ensure validAmounts amounts
 
-    -- | Issue a recipient grant for the faucet's configured token bundle.
+    -- | Issue a recipient grant with requested amounts, or the configured default bundle.
     nonconsuming choice TestTokenFaucet_IssueGrant : ContractId TestTokenGrant
       with
         recipient : Party
         grantId : Text
+        requestedAmounts : Optional [TestTokenAmount]
       controller operator
       do
+        let offeredAmounts = fromOptional amounts requestedAmounts
+        assertMsg eFaucetInstrumentNotApproved
+          (all (\token -> token.instrumentId `elem` map (.instrumentId) amounts) offeredAmounts)
         create TestTokenGrant with
-          issuer; operator; grantId; rulesCid; recipient; amounts
+          issuer; operator; grantId; rulesCid; recipient
+          amounts = offeredAmounts
           account = basicAccount recipient
 
 -- | A one-use grant that the named recipient can claim to mint the offered tokens.

@@ -165,11 +165,11 @@ The app simulates identity checks with test documents; no files are uploaded. In
 
 ### Faucet
 
-The faucet gives your registered party a one-time bundle of BTC, ETH and USDC for local testing. These are synthetic tokens on the local Canton ledger.
+The faucet lets your registered party claim BTC, ETH and USDC in the amounts you choose, as often as needed for local testing. These are synthetic tokens on the local Canton ledger.
 
-1. **Trader:** After [onboarding](#onboarding-and-creating-users), open **Account → Faucet** in the sidebar and click **Get test tokens**.
-2. **Trader:** Click **Sign in MetaMask** and confirm the Canton Snap prompt.
-3. **Trader:** Wait for **Test tokens claimed**, then open **Swap → Wallet balances** or **Portfolio → Positions** to check your balances.
+1. **Trader:** After [onboarding](#onboarding-and-creating-users), open **Faucet** in the sidebar, enter the token amounts and click **Get test tokens**.
+2. **Trader:** Review the amounts, click **Sign in MetaMask** and confirm the Canton Snap prompt.
+3. **Trader:** Wait for **Claim confirmed**. Your balances appear in **Account overview**. Enter new amounts in **Faucet** to claim again.
 
 > **Note:** Check Canton balances in the app. MetaMask's Ethereum activity does not show these operations.
 
