@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   approvedOperations,
   CantonTokenRegistry,
@@ -19,6 +19,10 @@ function registry(disclosures: Readonly<Record<string, RegistryDisclosure>>): Ca
           : undefined,
       ),
     disclosures: (_admin, factoryCid) => {
+      const disclosure = disclosures[factoryCid];
+      return Promise.resolve(disclosure ? [disclosure] : []);
+    },
+    disclosureMetadata: (_admin, factoryCid) => {
       const disclosure = disclosures[factoryCid];
       return Promise.resolve(disclosure ? [disclosure] : []);
     },
@@ -91,4 +95,48 @@ describe('token registry', () => {
       'Conflicting disclosures',
     );
   });
+
+  it('checks factories without disclosure payloads and only shares metadata within the check', async () => {
+    const source = vi.fn(() =>
+      Promise.resolve({ admin: 'alice', allocationFactoryId: 'allocation', settlementFactoryId: 'settlement' }),
+    );
+    const disclosureMetadata = vi.fn((_admin: string, contractId: string) =>
+      Promise.resolve([{ templateId: 'pkg:Token:Factory', contractId, synchronizerId: 'sync' }]),
+    );
+    const disclosures = vi.fn(() => Promise.reject(new Error('Health must not load blobs')));
+    const tokens = new CantonTokenRegistry({ source, disclosureMetadata, disclosures });
+    const token = {
+      instrument: { admin: 'alice', id: 'TOKEN' },
+      allocationFactory: 'allocation',
+      settlementFactory: 'settlement',
+      decimals: 10n,
+    };
+    await tokens.checkApproved([token, { ...token, instrument: { ...token.instrument, id: 'OTHER' } }]);
+    expect(source).toHaveBeenCalledOnce();
+    expect(disclosureMetadata).toHaveBeenCalledTimes(2);
+    expect(disclosures).not.toHaveBeenCalled();
+    source.mockResolvedValue({ admin: 'alice', allocationFactoryId: 'replaced', settlementFactoryId: 'settlement' });
+    await expect(tokens.checkApproved([token])).rejects.toMatchObject({ code: 'TOKEN_FACTORY_CHANGED' });
+    expect(source).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['unknown', 'missing', 'malformed', 'replaced'])(
+    'keeps the same %s factory failure when checking only metadata',
+    async (failure) => {
+      const tokens = registry(
+        failure === 'missing'
+          ? {}
+          : { 'alice-allocation': disclosure('alice-allocation', failure === 'malformed' ? 'bad' : 'pkg:M:E', 'sync') },
+      );
+      const token = {
+        instrument: { admin: failure === 'unknown' ? 'unknown' : 'alice', id: 'TOKEN' },
+        allocationFactory: failure === 'replaced' ? 'different' : 'alice-allocation',
+        settlementFactory: 'alice-settlement',
+        decimals: 10n,
+      };
+      const expected = await approvedOperations(tokens, token).catch((error: unknown) => error);
+      const actual = await tokens.checkApproved([token]).catch((error: unknown) => error);
+      expect(actual).toEqual(expected);
+    },
+  );
 });

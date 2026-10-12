@@ -24,7 +24,8 @@ import { CantonRequestLedger } from './canton/request-ledger.js';
 import { CantonOnboardingLedger } from './canton/onboarding-ledger.js';
 import { OperatorCommands } from './canton/operator-commands.js';
 import { configuredOperatorLedgers } from './canton/operator-identities.js';
-import { CantonOperatorSuccession, venueConfigurations } from './canton/operator-succession.js';
+import { CantonOperatorSuccession } from './canton/operator-succession.js';
+import { CantonPoolOperators } from './canton/pool-operators.js';
 import { CantonPoolAuthority, CantonPoolLedger } from './canton/pool-ledger.js';
 import { CantonPoolAccess } from './canton/pool-access.js';
 import { CantonPools, poolTerms } from './canton/pools.js';
@@ -187,10 +188,10 @@ const onboarding = new OnboardingWorkflow(
 const dvv = await poolStore.dvv();
 if ((await dvvLedger.primaryParty()) !== dvv) throw new Error('DVV identity differs from the venue authority');
 const authority = new CantonOperatorSuccession(dvvLedger, dvv);
+const poolOwnership = new CantonPoolOperators(dvvLedger, dvv);
 /** Reads pool ownership from venue configurations for request routing. */
-async function poolOperators(): Promise<ReadonlyMap<string, string>> {
-  const configurations = await venueConfigurations(dvvLedger, dvv, await dvvLedger.ledgerEnd());
-  return new Map(configurations.map(({ poolId, value }) => [poolId, value.venueOperator]));
+function poolOperators(): Promise<ReadonlyMap<string, string>> {
+  return poolOwnership.read();
 }
 async function ownedPoolIds(party: string): Promise<string[]> {
   return [...(await poolOperators())].filter(([, operator]) => operator === party).map(([poolId]) => poolId);

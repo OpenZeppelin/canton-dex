@@ -141,6 +141,7 @@ describe('swap workflow', () => {
     expect((await recovered.get(preparation.swapId, trader)).status).toBe('UNRESOLVED');
     expect(ledger.submissions).toBe(1);
 
+    ledger.offline = false;
     ledger.evidence = ledger.confirmation('READY');
     await recovered.reconcile();
     expect((await recovered.get(preparation.swapId, trader)).status).toBe('READY');
@@ -485,6 +486,7 @@ describe('swap workflow', () => {
     expect((await recovered.get(preparation.swapId, trader)).status).toBe('READY');
 
     ledger.observation = ledger.confirmation('WITHDRAWN');
+    vi.spyOn(ledger, 'offset').mockResolvedValue(ledger.observation.offset);
     await recovered.reconcile();
     expect((await recovered.get(preparation.swapId, trader)).status).toBe('WITHDRAWN');
     expect((await recovered.get(preparation.swapId, trader)).canWithdraw).toBe(false);

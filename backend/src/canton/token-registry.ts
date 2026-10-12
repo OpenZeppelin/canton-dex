@@ -1,5 +1,5 @@
 import { Conflict } from '../platform/errors.js';
-import type { RegistryDisclosure, TokenSource } from '../tokens/registry-store.js';
+import type { RegistryContract, RegistryDisclosure, TokenSource } from '../tokens/registry-store.js';
 import type { Token } from './contracts.js';
 import { EMPTY_EXTRA_ARGS, type DisclosedContract } from './ledger.js';
 
@@ -7,6 +7,7 @@ import { EMPTY_EXTRA_ARGS, type DisclosedContract } from './ledger.js';
 export interface TokenSources {
   source(admin: string): Promise<TokenSource | undefined>;
   disclosures(admin: string, factoryCid: string): Promise<RegistryDisclosure[]>;
+  disclosureMetadata(admin: string, factoryCid: string): Promise<RegistryContract[]>;
 }
 
 /** A token-standard call target, its extra arguments and the contracts it discloses. */
@@ -37,10 +38,14 @@ export function mergeDisclosures(disclosures: readonly DisclosedContract[]): Dis
 
 /** Requires the configured factory to match the factory approved by the pool. */
 export function requireFactory(expected: string, operation: TokenOperation): TokenOperation {
-  if (expected !== operation.factoryCid) {
+  requireFactoryId(expected, operation.factoryCid);
+  return operation;
+}
+
+function requireFactoryId(expected: string, actual: string): void {
+  if (expected !== actual) {
     throw new Conflict('Token registry factory differs from the factory approved by the pool', 'TOKEN_FACTORY_CHANGED');
   }
-  return operation;
 }
 
 /**
@@ -56,11 +61,15 @@ export async function approvedOperations(
   return { allocation, settlement };
 }
 
-function disclosure(contract: RegistryDisclosure): DisclosedContract {
-  const parts = contract.templateId.split(':');
+function requireTemplate(templateId: string): void {
+  const parts = templateId.split(':');
   if (parts.length !== 3 || parts.some((part) => part.trim() === '')) {
     throw new Error('Token registry contains an invalid template identifier');
   }
+}
+
+function disclosure(contract: RegistryDisclosure): DisclosedContract {
+  requireTemplate(contract.templateId);
   return {
     templateId: contract.templateId,
     contractId: contract.contractId,
@@ -72,6 +81,42 @@ function disclosure(contract: RegistryDisclosure): DisclosedContract {
 /** Resolves configured issuer factories and disclosures with empty choice context and metadata. */
 export class CantonTokenRegistry {
   constructor(private readonly sources: TokenSources) {}
+
+  /** Checks current factory registrations without fetching the blobs used only for submission. */
+  async checkApproved(tokens: readonly Token[]): Promise<void> {
+    const sources = new Map<string, Promise<TokenSource | undefined>>();
+    const metadata = new Map<string, Promise<RegistryContract[]>>();
+    for (const token of tokens) {
+      const admin = token.instrument.admin;
+      let source = sources.get(admin);
+      if (!source) {
+        source = this.sources.source(admin);
+        sources.set(admin, source);
+      }
+      const configured = await source;
+      if (!configured) throw new Conflict(`Token registry is not configured for ${admin}`, REGISTRY_UNAVAILABLE);
+      for (const [expected, factoryCid] of [
+        [token.allocationFactory, configured.allocationFactoryId],
+        [token.settlementFactory, configured.settlementFactoryId],
+      ] as const) {
+        const key = JSON.stringify([configured.admin, factoryCid]);
+        let contracts = metadata.get(key);
+        if (!contracts) {
+          contracts = this.sources.disclosureMetadata(configured.admin, factoryCid);
+          metadata.set(key, contracts);
+        }
+        const registered = await contracts;
+        if (registered.length === 0) {
+          throw new Conflict(
+            `Token registry factory disclosure is missing for ${configured.admin}`,
+            REGISTRY_UNAVAILABLE,
+          );
+        }
+        for (const contract of registered) requireTemplate(contract.templateId);
+        requireFactoryId(expected, factoryCid);
+      }
+    }
+  }
 
   inlineAllocation(admin: string): Promise<TokenOperation> {
     return this.operation(admin, 'allocationFactoryId');

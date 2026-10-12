@@ -375,6 +375,7 @@ describe('pool approval', () => {
     const tokenRegistry = new CantonTokenRegistry({
       source: (admin) => registry.source(admin),
       disclosures: () => Promise.resolve([]),
+      disclosureMetadata: () => Promise.resolve([]),
     });
     const { ledger, transactions, submit } = fixture(activePool('operator'), [proposed, accepted]);
     const recovered = await new CantonPoolAuthority(ledger, registry, tokenRegistry).recover(pending);
@@ -440,6 +441,7 @@ describe('pool approval', () => {
     const tokenRegistry = new CantonTokenRegistry({
       source: (admin) => registry.source(admin),
       disclosures: () => Promise.resolve([]),
+      disclosureMetadata: () => Promise.resolve([]),
     });
     const allocation = vi.spyOn(tokenRegistry, 'inlineAllocation');
     const settlement = vi.spyOn(tokenRegistry, 'inlineSettlement');

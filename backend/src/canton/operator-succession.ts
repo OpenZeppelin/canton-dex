@@ -161,6 +161,9 @@ function sharedOperator(configurations: readonly Configuration[]): string | unde
  * and the settlement workflow cancels queued requests.
  */
 export class CantonOperatorSuccession implements GovernanceLedger {
+  private statusSnapshot:
+    { readonly offset: bigint; readonly pools: Promise<readonly GovernancePoolStatus[]> } | undefined;
+
   constructor(
     private readonly ledger: Ledger,
     private readonly dvv: string,
@@ -185,8 +188,25 @@ export class CantonOperatorSuccession implements GovernanceLedger {
   /** Keep completed decisions visible after their proposals leave the active contract set. */
   async status(): Promise<GovernancePoolStatus[]> {
     const offset = await this.ledger.ledgerEnd();
+    if (this.statusSnapshot?.offset === offset) return [...(await this.statusSnapshot.pools)];
+    const pools = this.readStatus(offset);
+    const snapshot = { offset, pools };
+    this.statusSnapshot = snapshot;
+    try {
+      return [...(await pools)];
+    } catch (error) {
+      if (this.statusSnapshot === snapshot) this.statusSnapshot = undefined;
+      throw error;
+    }
+  }
+
+  /** Active contracts and completed decisions are immutable at this exact ledger offset. */
+  private async readStatus(offset: bigint): Promise<GovernancePoolStatus[]> {
     const pools = await this.readPools(offset);
-    const history = pools.length === 0 ? [] : await this.ledger.transactions(0n, this.dvv);
+    const history =
+      pools.length === 0
+        ? []
+        : (await this.ledger.templateHistory(0n, this.dvv, VenueDelegationProposal, offset)).transactions;
     const decisions = latestDecisions(
       history.filter((tx) => tx.offset <= offset),
       this.dvv,

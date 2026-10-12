@@ -42,12 +42,18 @@ Readiness probes poll once per second during initial startup, so each ready
 dependency can unblock the next service promptly. Their ordinary polling intervals
 remain unchanged.
 The startup interval requires [Docker Engine 25+](https://docs.docker.com/reference/dockerfile/#healthcheck).
+The backend and frontend probes use Node's HTTP client and consume the response
+body before reporting success, avoiding a separate `fetch` stack on each probe.
 The application participant starts alongside Splice and waits for an initialized,
 active sequencer before connecting. Its readiness marker still requires an active
 synchronizer connection and the traffic grant.
 
-LocalNet uses the release's default `full` profile, retaining its upstream
-participants and validators.
+LocalNet uses the release's `minimal` profile: SV, sequencer, mediator, Scan, SV
+validator and the separate application participant. The DEX uses that application
+participant; the AppProvider and AppUser demo participants and validators are not
+started. Keycloak realms and persisted databases remain available. Set
+`LOCALNET_PROFILE=full` when those additional demo nodes are needed, and recreate
+the affected containers to apply the profile.
 The SV participant, sequencer and mediator initialize fresh identities directly
 in Canton with Splice's expected identifier, avoiding its empty-identity grace
 waits. Existing persisted IDs, keys and topology are resumed unchanged.
@@ -67,6 +73,11 @@ use matching seeds when available and prepare their private outputs otherwise.
 Preparation failure stops the command; it never falls back to stale compiled
 sources. The npm download cache and immutable seeds live in named volumes, separate
 from the API's writable outputs.
+
+Vite uses filesystem notifications by default. If the host's bind mounts do not
+deliver file changes, enable polling with
+`CHOKIDAR_USEPOLLING=true docker compose -f docker/compose.dev.yaml up -d --no-deps --force-recreate frontend`.
+Polling checks files every 300 ms; `CHOKIDAR_INTERVAL` overrides that interval.
 
 For contract changes, rebuild the mounted sources, publish the DARs, then restart
 the API in that order (with the stack running):
@@ -231,8 +242,9 @@ CLI bind mounts, such as `-v "$PWD":/workspace:ro`, to avoid resolving them unde
 `docker/`.
 
 `localnet/compose.override.yaml` supplies only DEX Keycloak ports, realm and theme.
-`localnet/application.env` sets the application participant's one-party allocation
-limit and cumulative 1 GiB development traffic allowance through LocalNet options.
+`localnet/application.env` selects the minimal profile and sets the application
+participant's one-party allocation limit and cumulative 1 GiB development traffic
+allowance through LocalNet options.
 The release owns participant bootstrap, node identities, startup timing and profile
 configuration; the DEX does not duplicate those files. Override paths are relative
 to the first file in that include group,

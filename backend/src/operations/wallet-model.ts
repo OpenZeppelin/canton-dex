@@ -375,6 +375,11 @@ export type WalletPending<F extends WalletFamily = WalletFamily> = F extends Wal
     }
   : never;
 
+export type WalletObservation<F extends WalletFamily = WalletFamily> = Pick<
+  WalletPending<F>,
+  'request' | 'preparationId' | 'beginOffset'
+>;
+
 export type WalletConfirmation<F extends WalletFamily = WalletFamily> = F extends WalletFamily
   ? {
       readonly status: WalletStatus<F>;

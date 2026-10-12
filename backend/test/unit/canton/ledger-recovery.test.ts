@@ -2,7 +2,13 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { ServiceCredentials } from '../../../src/canton/credentials.js';
 import { LedgerHttp, LedgerRejected } from '../../../src/canton/http.js';
 import { Ledger, parseStoredCommands, transactionFilter, type Command } from '../../../src/canton/ledger.js';
-import { DEX_PACKAGE_ID } from '../../../src/canton/packages.js';
+import {
+  AllocationInterface,
+  byName,
+  byPackageId,
+  DEX_PACKAGE_ID,
+  VenueDelegationProposal,
+} from '../../../src/canton/packages.js';
 import { LedgerUnavailable } from '../../../src/platform/errors.js';
 import { jsonText } from '../../../src/platform/json.js';
 import { at, without } from '../../support/json.js';
@@ -97,6 +103,221 @@ describe('ledger recovery', () => {
     expect((await ledger.history(10n, 'operator')).recordTime).toBeUndefined();
   });
 
+  it('observes complete events for all readers without requesting interface views or disclosure blobs', async () => {
+    const receipt = {
+      offset: 20,
+      contractId: 'receipt',
+      templateId: 'package:Pool:SwapReceipt',
+      createArgument: { trader: 'trader', poolId: 'pool', inputAllocationCid: 'allocation' },
+      signatories: ['dvv'],
+      observers: ['operator', 'trader'],
+      createdAt: at_(-2),
+    };
+    const withdrawal = {
+      contractId: 'allocation',
+      templateId: 'issuer-package:Token:Allocation',
+      interfaceId: byPackageId(AllocationInterface),
+      choice: 'Allocation_Withdraw',
+      consuming: false,
+      actingParties: ['trader'],
+      choiceArgument: { extraArgs: { context: { values: {} }, meta: { values: {} } } },
+      exerciseResult: { senderHoldingCids: ['released-holding'] },
+    };
+    partyUpdates.set('operator', [
+      transactionUpdate(20, 'synchronizer', at_(-2), { events: [{ CreatedEvent: receipt }] }),
+    ]);
+    partyUpdates.set('dvv', [
+      transactionUpdate(30, 'synchronizer', at_(-1), {
+        commandId: 'withdrawal',
+        effectiveAt: at_(-3),
+        events: [{ ExercisedEvent: withdrawal }],
+      }),
+      checkpoint(40, 'synchronizer', at_(1)),
+    ]);
+
+    const history = await ledger.observationHistory(10n, 'operator', ['dvv']);
+    expect(history.endOffset).toBe(40n);
+    expect(history.recordTime).toBe(at_(1));
+    expect(history.transactions).toEqual([
+      {
+        updateId: 'update-20',
+        commandId: '',
+        offset: 20n,
+        synchronizerId: 'synchronizer',
+        recordTime: at_(-2),
+        effectiveAt: at_(-2),
+        events: [{ created: { ...receipt, offset: 20n, createdEventBlob: '', interfaceViews: [] } }],
+      },
+      {
+        updateId: 'update-30',
+        commandId: 'withdrawal',
+        offset: 30n,
+        synchronizerId: 'synchronizer',
+        recordTime: at_(-1),
+        effectiveAt: at_(-3),
+        events: [{ exercised: withdrawal }],
+      },
+    ]);
+    const filter = {
+      cumulative: [{ identifierFilter: { WildcardFilter: { value: { includeCreatedEventBlob: false } } } }],
+    };
+    expect(at(updateRequest(), 'updateFormat')).toEqual({
+      includeTransactions: {
+        eventFormat: { filtersByParty: { operator: filter, dvv: filter }, verbose: true },
+        transactionShape: 'TRANSACTION_SHAPE_LEDGER_EFFECTS',
+      },
+    });
+
+    await ledger.history(10n, 'operator', ['dvv']);
+    const genericFilter = {
+      cumulative: [
+        ...filter.cumulative,
+        {
+          identifierFilter: {
+            InterfaceFilter: {
+              value: {
+                interfaceId: byName(AllocationInterface),
+                includeInterfaceView: true,
+                includeCreatedEventBlob: true,
+              },
+            },
+          },
+        },
+      ],
+    };
+    expect(
+      at(requests('/v2/updates')[1]?.body, 'updateFormat', 'includeTransactions', 'eventFormat', 'filtersByParty'),
+    ).toEqual({
+      operator: genericFilter,
+      dvv: genericFilter,
+    });
+  });
+
+  it.each(['history', 'observationHistory'] as const)('%s can end at an earlier verified snapshot', async (method) => {
+    updates.push(
+      transactionUpdate(20, 'synchronizer', at_(-1)),
+      checkpoint(30, 'synchronizer', at_(1)),
+      checkpoint(40, 'synchronizer', at_(2)),
+    );
+    const history = await ledger[method](10n, 'operator', [], 30n);
+    expect(requests('/v2/state/ledger-end')).toHaveLength(1);
+    expect(at(updateRequest(), 'beginExclusive')).toBe(10);
+    expect(at(updateRequest(), 'endInclusive')).toBe(30);
+    expect(history.endOffset).toBe(30n);
+    expect(history.recordTime).toBe(at_(1));
+    expect(history.transactions.map((tx) => tx.updateId)).toEqual(['update-20']);
+  });
+
+  it('reads one template with created arguments, signatories and exercised results through a fixed snapshot', async () => {
+    const proposal = {
+      offset: 20,
+      contractId: 'proposal',
+      templateId: byPackageId(VenueDelegationProposal),
+      createArgument: { dvv: 'dvv', poolCid: 'pool', currentOperator: 'operator', proposedOperator: 'successor' },
+      signatories: ['dvv'],
+      observers: ['operator', 'successor'],
+      createdAt: at_(-2),
+    };
+    const acceptance = {
+      contractId: 'proposal',
+      templateId: byPackageId(VenueDelegationProposal),
+      choice: 'VenueDelegationProposal_Accept',
+      consuming: true,
+      actingParties: ['successor'],
+      choiceArgument: { poolCid: 'pool' },
+      exerciseResult: { delegationCid: 'delegation' },
+    };
+    updates.push(
+      transactionUpdate(20, 'synchronizer', at_(-2), { events: [{ CreatedEvent: proposal }] }),
+      transactionUpdate(25, 'synchronizer', at_(-1), { events: [{ ExercisedEvent: acceptance }] }),
+      checkpoint(30, 'synchronizer', at_(1)),
+      checkpoint(40, 'synchronizer', at_(2)),
+    );
+
+    const history = await ledger.templateHistory(10n, 'dvv', VenueDelegationProposal, 30n);
+
+    expect(history.endOffset).toBe(30n);
+    expect(history.recordTime).toBe(at_(1));
+    expect(history.transactions.map((tx) => tx.events)).toEqual([
+      [{ created: { ...proposal, offset: 20n, createdEventBlob: '', interfaceViews: [] } }],
+      [{ exercised: acceptance }],
+    ]);
+    expect(updateRequest()).toEqual({
+      beginExclusive: 10,
+      endInclusive: 30,
+      updateFormat: {
+        includeTransactions: {
+          eventFormat: {
+            filtersByParty: {
+              dvv: {
+                cumulative: [
+                  {
+                    identifierFilter: {
+                      TemplateFilter: {
+                        value: { templateId: byName(VenueDelegationProposal), includeCreatedEventBlob: false },
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+            verbose: true,
+          },
+          transactionShape: 'TRANSACTION_SHAPE_LEDGER_EFFECTS',
+        },
+      },
+    });
+  });
+
+  it('validates template history bounds before reading any events', async () => {
+    await expect(ledger.templateHistory(10n, 'dvv', VenueDelegationProposal, 41n)).rejects.toThrow(
+      'History ends outside',
+    );
+    await expect(ledger.templateHistory(31n, 'dvv', VenueDelegationProposal, 30n)).rejects.toThrow(
+      'History begins outside',
+    );
+    expect(requests('/v2/state/ledger-end')).toHaveLength(2);
+    expect(requests('/v2/updates')).toEqual([]);
+  });
+
+  it('keeps template history checkpoint overlap without replaying its transaction', async () => {
+    updates.push(transactionUpdate(30, 'synchronizer', at_(-1)), checkpoint(30, 'synchronizer', at_(1)));
+    expect(await ledger.templateHistory(30n, 'dvv', VenueDelegationProposal, 30n)).toEqual({
+      transactions: [],
+      recordTime: at_(1),
+      endOffset: 30n,
+    });
+    expect(at(updateRequest(), 'beginExclusive')).toBe(29);
+    expect(at(updateRequest(), 'endInclusive')).toBe(30);
+  });
+
+  it('passes a fixed snapshot through the transactions API', async () => {
+    updates.push(transactionUpdate(20, 'synchronizer', at_(-1)));
+    expect((await ledger.transactions(10n, 'operator', [], 30n)).map((tx) => tx.updateId)).toEqual(['update-20']);
+    expect(at(updateRequest(), 'endInclusive')).toBe(30);
+  });
+
+  it.each(['history', 'observationHistory', 'transactions'] as const)(
+    '%s rejects invalid snapshot ranges before reading events',
+    async (method) => {
+      await expect(ledger[method](10n, 'operator', [], 41n)).rejects.toThrow('History ends outside');
+      await expect(ledger[method](0n, 'operator', [], -1n)).rejects.toThrow('History ends outside');
+      await expect(ledger[method](31n, 'operator', [], 30n)).rejects.toThrow('History begins outside');
+      expect(requests('/v2/state/ledger-end')).toHaveLength(3);
+      expect(requests('/v2/updates')).toEqual([]);
+    },
+  );
+
+  it.each(['history', 'observationHistory'] as const)(
+    '%s rejects transactions beyond a fixed snapshot',
+    async (method) => {
+      updates.push(transactionUpdate(31, 'synchronizer', at_(1)));
+      await expect(ledger[method](10n, 'operator', [], 30n)).rejects.toThrow(
+        'Participant returned a transaction beyond the snapshot',
+      );
+    },
+  );
+
   it('unions operator request events and native withdrawals visible only to DVV', async () => {
     for (const [party, offset, choice] of [
       ['operator', 20, 'PoolAccess_RequestSwap'],
@@ -143,19 +364,36 @@ describe('ledger recovery', () => {
     expect(history.recordTime).toBe(at_(-1));
   });
 
-  it('overlaps an unchanged offset for a checkpoint but does not replay its transaction', async () => {
-    updates.push(transactionUpdate(40, 'synchronizer', at_(-5)), checkpoint(40, 'synchronizer', at_(1)));
-    const history = await ledger.history(40n, 'operator');
-    expect(at(updateRequest(), 'beginExclusive')).toBe(39);
-    expect(history.transactions).toEqual([]);
-    expect(history.recordTime).toBe(at_(1));
-  });
+  it.each(['history', 'observationHistory'] as const)(
+    '%s overlaps an unchanged offset for a checkpoint but does not replay its transaction',
+    async (method) => {
+      updates.push(transactionUpdate(40, 'synchronizer', at_(-5)), checkpoint(40, 'synchronizer', at_(1)));
+      const history = await ledger[method](40n, 'operator');
+      expect(at(updateRequest(), 'beginExclusive')).toBe(39);
+      expect(history.transactions).toEqual([]);
+      expect(history.recordTime).toBe(at_(1));
+    },
+  );
 
-  it('never returns a partial absence proof from an interrupted stream', async () => {
-    updates.push(checkpoint(20, 'synchronizer', at_(1)));
-    updatesFailure = cantonError(503, 14, 'Stream interrupted');
-    await expect(ledger.history(10n, 'operator')).rejects.toBeInstanceOf(LedgerUnavailable);
-  });
+  it.each(['history', 'observationHistory'] as const)(
+    '%s overlaps a fixed snapshot for its checkpoint when the ledger has advanced',
+    async (method) => {
+      updates.push(transactionUpdate(30, 'synchronizer', at_(-5)), checkpoint(30, 'synchronizer', at_(1)));
+      const history = await ledger[method](30n, 'operator', [], 30n);
+      expect(at(updateRequest(), 'beginExclusive')).toBe(29);
+      expect(at(updateRequest(), 'endInclusive')).toBe(30);
+      expect(history).toEqual({ transactions: [], recordTime: at_(1), endOffset: 30n });
+    },
+  );
+
+  it.each(['history', 'observationHistory'] as const)(
+    '%s never returns a partial absence proof from an interrupted stream',
+    async (method) => {
+      updates.push(checkpoint(20, 'synchronizer', at_(1)));
+      updatesFailure = cantonError(503, 14, 'Stream interrupted');
+      await expect(ledger[method](10n, 'operator')).rejects.toBeInstanceOf(LedgerUnavailable);
+    },
+  );
 
   it('replays the stored commands, disclosures, offset and unknown fields', async () => {
     const disclosure = {

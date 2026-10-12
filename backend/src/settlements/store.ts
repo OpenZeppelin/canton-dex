@@ -357,10 +357,12 @@ export class SettlementStore implements SettlementProgress, CancellationProgress
   async automaticPools(poolIds?: readonly string[]): Promise<string[]> {
     if (poolIds?.length === 0) return [];
     const pools = poolIds === undefined ? sql`true` : sql`q.pool_id IN (${sql.join(poolIds)})`;
+    // Claim also expires ready and blocked requests in disabled or deferred queues.
+    // Keep that maintenance work eligible; claim still owns FIFO and batch selection.
     const result = await sql<{ pool_id: string }>`SELECT DISTINCT q.pool_id FROM pool_request_queues q
-      JOIN pools p ON p.pool_id=q.pool_id WHERE q.automatic_enabled AND p.paused_at IS NULL AND ${pools} ORDER BY q.pool_id`.execute(
-      this.db,
-    );
+      JOIN pools p ON p.pool_id=q.pool_id WHERE q.automatic_enabled AND p.paused_at IS NULL AND ${pools}
+        AND EXISTS (SELECT 1 FROM requests r WHERE r.terms->>'poolId'=q.pool_id AND r.status IN ('READY','BLOCKED'))
+      ORDER BY q.pool_id`.execute(this.db);
     return result.rows.map((row) => row.pool_id);
   }
   async isPaused(poolId: string): Promise<boolean> {

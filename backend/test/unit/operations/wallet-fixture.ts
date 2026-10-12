@@ -11,6 +11,7 @@ import {
   type WalletActivity,
   type WalletConfirmation,
   type WalletFamily,
+  type WalletObservation,
   type WalletPending,
   type WalletQuote,
   type WalletQuoteOperation,
@@ -20,7 +21,12 @@ import {
   type WalletStatus,
   type WalletTermsOperation,
 } from '../../../src/operations/wallet-model.js';
-import type { WalletLedger, WalletProgress, WalletRejected } from '../../../src/operations/wallet-ports.js';
+import type {
+  WalletLedger,
+  WalletObservations,
+  WalletProgress,
+  WalletRejected,
+} from '../../../src/operations/wallet-ports.js';
 import { numericUnits, plainText } from '../../../src/platform/decimal.js';
 import { Conflict, InvalidRequest, NotFound, PoolPaused } from '../../../src/platform/errors.js';
 import { epochNanos, instantText } from '../../../src/platform/time.js';
@@ -216,7 +222,7 @@ export class WalletJournalFixture<D extends Domain = Domain> implements WalletPr
         .filter((p) => !domain || (p.request.family === 'swap' ? 'swap' : 'liquidity') === domain),
     );
   }
-  tracked(domain?: Domain) {
+  tracked(domain?: Domain): Promise<WalletObservation[]> {
     return Promise.resolve(
       [...this.confirmed]
         .map((id) => this.preparation(id))
@@ -226,7 +232,11 @@ export class WalletJournalFixture<D extends Domain = Domain> implements WalletPr
             (!domain || (p.request.family === 'swap' ? 'swap' : 'liquidity') === domain) &&
             !['SETTLED', 'WITHDRAWN', 'RECOVERED'].includes(this.record(p.request.requestId).status),
         )
-        .map((p) => ({ ...p, request: this.record(p.request.requestId) }) as WalletPending),
+        .map((p) => ({
+          request: this.record(p.request.requestId),
+          preparationId: p.preparationId,
+          beginOffset: p.beginOffset,
+        })),
     );
   }
   async latestRecovery<F extends WalletFamily>(family: F, id: string, caller: Account) {
@@ -404,8 +414,10 @@ export class WalletLedgerFixture implements WalletLedger {
     if (this.recoveryFailure) return Promise.reject(this.recoveryFailure);
     return Promise.resolve(this.evidence as WalletConfirmation<F> | undefined);
   }
-  observe<F extends WalletFamily>(): Promise<WalletConfirmation<F> | undefined> {
-    return Promise.resolve(this.observation as WalletConfirmation<F> | undefined);
+  observeMany(pending: readonly WalletObservation[], _requestedEnd: bigint): Promise<WalletObservations> {
+    return Promise.resolve(
+      new Map(pending.map((work) => [work.preparationId, { status: 'fulfilled', value: this.observation }])),
+    );
   }
   prepareRecovery<F extends WalletFamily>(_command: string, request: WalletRequest<F>) {
     if (request.family === 'swap') {

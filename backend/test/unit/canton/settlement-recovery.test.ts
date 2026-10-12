@@ -239,7 +239,13 @@ function settlementLedger(
       },
       transactions: () => Promise.resolve(history),
     },
-    { access: unavailable, dvv: () => Promise.resolve('dvv'), read: unavailable, settlementDisclosures: unavailable },
+    {
+      access: unavailable,
+      dvv: () => Promise.resolve('dvv'),
+      read: unavailable,
+      observe: unavailable,
+      settlementDisclosures: unavailable,
+    },
     commands,
     { inlineAllocation: unavailable, inlineSettlement: unavailable },
     { operations: unavailable },
@@ -311,7 +317,13 @@ describe('settlement recovery', () => {
       const settlementDisclosures = vi.fn(() => Promise.resolve(disclosures));
       const ledger = new CantonSettlementLedger(
         { activeInterfaceContracts: vi.fn(), primaryParty: vi.fn(), storedCommands, transactions: vi.fn() },
-        { access, dvv: vi.fn(), read: () => Promise.resolve(snapshot), settlementDisclosures },
+        {
+          access,
+          dvv: vi.fn(),
+          read: () => Promise.resolve(snapshot),
+          observe: () => Promise.resolve(snapshot),
+          settlementDisclosures,
+        },
         { submit, find: vi.fn() },
         {
           inlineAllocation: (admin) => Promise.resolve(tokenOperation(admin, 'allocation')),

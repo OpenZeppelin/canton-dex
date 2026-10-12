@@ -8,12 +8,16 @@ export interface TokenSource {
   readonly settlementFactoryId: string;
 }
 
-/** Factory contract data for command disclosure, including the participant's Base64 event blob. */
-export interface RegistryDisclosure {
+/** Identifies a registered factory contract without loading its disclosure payload. */
+export interface RegistryContract {
   readonly templateId: string;
   readonly contractId: string;
-  readonly createdEventBlob: string;
   readonly synchronizerId: string;
+}
+
+/** Factory contract data for command disclosure, including the participant's Base64 event blob. */
+export interface RegistryDisclosure extends RegistryContract {
+  readonly createdEventBlob: string;
 }
 
 /** Operator-configured token factories and instrument metadata. */
@@ -37,6 +41,15 @@ export class TokenRegistryStore implements InstrumentCatalog {
         'created_event_blob as createdEventBlob',
         'synchronizer_id as synchronizerId',
       ])
+      .where('admin', '=', admin)
+      .where('contract_id', '=', factoryCid)
+      .execute();
+  }
+
+  async disclosureMetadata(admin: string, factoryCid: string): Promise<RegistryContract[]> {
+    return this.db
+      .selectFrom('token_registry_contracts')
+      .select(['template_id as templateId', 'contract_id as contractId', 'synchronizer_id as synchronizerId'])
       .where('admin', '=', admin)
       .where('contract_id', '=', factoryCid)
       .execute();

@@ -123,8 +123,8 @@ services:
       test:
         - CMD
         - node
-        - -e
-        - "fetch('http://127.0.0.1:8080/actuator/health/readiness').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+        - /tools/healthcheck.mjs
+        - http://127.0.0.1:8080/actuator/health/readiness
       interval: 5s
       start_period: 60s
       start_interval: 1s
@@ -152,16 +152,16 @@ services:
       - ./compose.dev.yaml:/app/docker/compose.dev.yaml:ro
     environment:
       DEX_API_ORIGIN: http://backend:8080
-      CHOKIDAR_USEPOLLING: "true"
-      CHOKIDAR_INTERVAL: "300"
+      CHOKIDAR_USEPOLLING: "${CHOKIDAR_USEPOLLING:-false}"
+      CHOKIDAR_INTERVAL: "${CHOKIDAR_INTERVAL:-300}"
     ports:
       - '127.0.0.1:5180:5180'
     healthcheck:
       test:
         - CMD
         - node
-        - -e
-        - "fetch('http://127.0.0.1:5180/').then(async r => { if (!r.ok) throw new Error(r.status); await r.arrayBuffer(); }).catch(() => process.exit(1))"
+        - /tools/healthcheck.mjs
+        - http://127.0.0.1:5180/
       interval: 10s
       timeout: 5s
       start_period: 120s

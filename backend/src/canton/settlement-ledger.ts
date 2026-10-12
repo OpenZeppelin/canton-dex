@@ -327,14 +327,14 @@ export class CantonSettlementLedger implements SettlementLedger {
       Ledger,
       'activeInterfaceContracts' | 'primaryParty' | 'storedCommands' | 'transactions'
     >,
-    private readonly pools: Pick<CantonPools, 'access' | 'dvv' | 'read' | 'settlementDisclosures'>,
+    private readonly pools: Pick<CantonPools, 'access' | 'dvv' | 'read' | 'observe' | 'settlementDisclosures'>,
     private readonly commands: Pick<OperatorCommands, 'submit' | 'find'>,
     private readonly registry: Pick<CantonTokenRegistry, 'inlineAllocation' | 'inlineSettlement'>,
     private readonly liquidity: LiquidityOperationsSource,
   ) {}
 
   async snapshot(poolId: string): Promise<Snapshot> {
-    return toSnapshot(await this.pools.read(poolId));
+    return toSnapshot(await this.pools.observe(poolId));
   }
 
   async operatorChangeReady(poolId: string, previousOperator: string): Promise<boolean> {

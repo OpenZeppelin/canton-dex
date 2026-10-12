@@ -24,6 +24,7 @@ import {
   type WalletQuoteRecord,
   type WalletQuote,
   type WalletRequest,
+  type WalletObservation,
   type WalletPending,
   type WalletConfirmation,
   type WalletActivity,
@@ -36,6 +37,7 @@ export type PreparationRow = RequestRow &
   Pick<Selectable<RequestPreparationsTable>, 'command_id' | 'action' | 'signing' | 'signature' | 'begin_offset'> & {
     preparation_id: string;
   };
+type ObservationRow = RequestRow & Pick<PreparationRow, 'preparation_id' | 'begin_offset'>;
 export type PageBoundary = { readonly createdAt: string; readonly id: string };
 
 /** Decodes the progress fields shared by all wallet request families. */
@@ -422,14 +424,24 @@ export class WalletRequestStore implements WalletProgress {
   async unresolved(selector?: 'swap' | 'liquidity', poolIds?: readonly string[]): Promise<WalletPending[]> {
     return this.progress(selector, false, poolIds);
   }
-  async tracked(selector?: 'swap' | 'liquidity', poolIds?: readonly string[]): Promise<WalletPending[]> {
+  async tracked(selector?: 'swap' | 'liquidity', poolIds?: readonly string[]): Promise<WalletObservation[]> {
     return this.progress(selector, true, poolIds);
   }
+  private progress(
+    selector: 'swap' | 'liquidity' | undefined,
+    tracked: true,
+    poolIds?: readonly string[],
+  ): Promise<WalletObservation[]>;
+  private progress(
+    selector: 'swap' | 'liquidity' | undefined,
+    tracked: false,
+    poolIds?: readonly string[],
+  ): Promise<WalletPending[]>;
   private async progress(
     selector: 'swap' | 'liquidity' | undefined,
     tracked: boolean,
     poolIds?: readonly string[],
-  ): Promise<WalletPending[]> {
+  ): Promise<WalletObservation[] | WalletPending[]> {
     if (poolIds?.length === 0) return [];
     const family =
       selector === 'swap'
@@ -443,7 +455,19 @@ export class WalletRequestStore implements WalletProgress {
       : sql`p.status IN ('SUBMITTING','UNRESOLVED')`;
     const order = tracked ? sql`ORDER BY r.submitted_at,r.id` : sql`ORDER BY p.created_at,p.id`;
     const pools = poolIds === undefined ? sql`true` : sql`r.terms->>'poolId' IN (${sql.join(poolIds)})`;
-    return (await this.preparations(this.db, sql`${family} AND ${state} AND ${pools}`, order)).map(readWalletPending);
+    const where = sql`${family} AND ${state} AND ${pools}`;
+    if (tracked) {
+      const { rows } = await sql<ObservationRow>`
+        SELECT r.*,p.id AS preparation_id,p.begin_offset
+        FROM request_preparations p JOIN requests r ON r.id=p.request_id
+        WHERE ${where} ${order}`.execute(this.db);
+      return rows.map((row) => ({
+        request: readWalletRequest(row),
+        preparationId: row.preparation_id,
+        beginOffset: row.begin_offset ?? 0n,
+      }));
+    }
+    return (await this.preparations(this.db, where, order)).map(readWalletPending);
   }
 
   async pendingOwned<F extends WalletFamily>(family: F, id: string, caller: Account): Promise<WalletPending<F>> {

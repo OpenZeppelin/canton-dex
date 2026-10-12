@@ -7,6 +7,7 @@ import type {
   RecoveryEffect,
   WalletConfirmation,
   WalletFamily,
+  WalletObservation,
   WalletPending,
   WalletQuote,
   WalletQuoteOperation,
@@ -14,7 +15,7 @@ import type {
   WalletRequest,
   WalletSigning,
 } from '../operations/wallet-model.js';
-import type { WalletLedger } from '../operations/wallet-ports.js';
+import type { WalletLedger, WalletObservations } from '../operations/wallet-ports.js';
 import { divideFloor, NUMERIC_SCALE, numericUnits, plainText, trimmedText } from '../platform/decimal.js';
 import { Conflict, InvalidRequest } from '../platform/errors.js';
 import { canonicalInstant, clockNanos, epochNanos, instantText, NANOS_PER_SECOND } from '../platform/time.js';
@@ -24,7 +25,7 @@ import { SwapRejected } from '../swaps/ports.js';
 import { sameInstrument } from '../tokens/model.js';
 import { allocationView } from './allocations.js';
 import { pool as decodePool, holdingView, sameAccount, type PoolContract } from './contracts.js';
-import { definitelyRejected } from './http.js';
+import { definitelyRejected, LedgerRejected } from './http.js';
 import { verifyForAdmission, type InteractiveTransactions } from './interactive.js';
 import {
   createdEvents,
@@ -33,6 +34,7 @@ import {
   type Command,
   type DisclosedContract,
   type Ledger,
+  type History,
   type Transaction,
 } from './ledger.js';
 import {
@@ -90,6 +92,17 @@ const MIN_SETTLEMENT_WINDOW = 30n * NANOS_PER_SECOND;
 const MAX_SETTLEMENT_WINDOW = 1_800n * NANOS_PER_SECOND;
 /** Two Numeric 10 operands and division by 10,000 give the informational fee a scale of 24. */
 const FEE_SCALE = 24;
+const HISTORY_OUTSIDE_RANGE = 'History begins outside the current ledger range';
+const OBSERVATION_BEFORE_CHECKPOINT = 'Observation history ends before the requested checkpoint';
+const OBSERVATION_RANGE_ERRORS = new Set([
+  'PARTICIPANT_PRUNED_DATA_ACCESSED',
+  'PARTICIPANT_DATA_ACCESSED_AFTER_LEDGER_END',
+  'OFFSET_AFTER_LEDGER_END',
+]);
+
+function observationRangeUnavailable(error: unknown): boolean {
+  return error instanceof LedgerRejected && error.code !== undefined && OBSERVATION_RANGE_ERRORS.has(error.code);
+}
 
 /**
  * Prepares and submits signed swap, deposit and withdrawal requests from durable request records.
@@ -455,11 +468,74 @@ export class CantonRequestLedger implements WalletLedger {
     return undefined;
   }
 
-  async observe<F extends WalletFamily>(pending: WalletPending<F>): Promise<WalletConfirmation<F> | undefined> {
+  /** Shares this pass's history while preserving each request's range and decoding failures. */
+  async observeMany(pending: readonly WalletObservation[], requestedEnd: bigint): Promise<WalletObservations> {
+    const results = new Map<string, PromiseSettledResult<WalletConfirmation | undefined>>();
+    const eligible = pending.filter((work) => {
+      if (work.beginOffset >= 0n) return true;
+      results.set(work.preparationId, {
+        status: 'rejected',
+        reason: new Error(HISTORY_OUTSIDE_RANGE),
+      });
+      return false;
+    });
+    const [first] = eligible;
+    if (!first) return results;
+    const begin = eligible.reduce(
+      (minimum, work) => (work.beginOffset < minimum ? work.beginOffset : minimum),
+      first.beginOffset,
+    );
+    const dvv = await this.pools.dvv();
+    const party = await this.ledger.primaryParty();
+    let shared: History | undefined;
+    try {
+      shared = await this.ledger.observationHistory(begin, party, [dvv]);
+    } catch (error) {
+      if (!observationRangeUnavailable(error)) throw error;
+      // An unavailable old range must not prevent newer requests from making progress.
+    }
+    if (shared && shared.endOffset < requestedEnd) throw new Error(OBSERVATION_BEFORE_CHECKPOINT);
+    let unavailable: { error: unknown } | undefined;
+    for (const work of eligible) {
+      try {
+        if (unavailable) throw unavailable.error;
+        let history = shared;
+        if (!history) {
+          if (work.beginOffset > requestedEnd) throw new Error(HISTORY_OUTSIDE_RANGE);
+          try {
+            history = await this.ledger.observationHistory(work.beginOffset, party, [dvv]);
+          } catch (error) {
+            if (!observationRangeUnavailable(error)) unavailable = { error };
+            throw error;
+          }
+        }
+        if (history.endOffset < requestedEnd) {
+          unavailable = { error: new Error(OBSERVATION_BEFORE_CHECKPOINT) };
+          throw unavailable.error;
+        }
+        if (work.beginOffset > history.endOffset) throw new Error(HISTORY_OUTSIDE_RANGE);
+        results.set(work.preparationId, {
+          status: 'fulfilled',
+          value: this.observation(
+            work,
+            history.transactions.filter((tx) => tx.offset > work.beginOffset),
+            dvv,
+          ),
+        });
+      } catch (error) {
+        results.set(work.preparationId, { status: 'rejected', reason: error });
+      }
+    }
+    return results;
+  }
+
+  private observation<F extends WalletFamily>(
+    pending: WalletObservation<F>,
+    history: readonly Transaction[],
+    dvv: string,
+  ): WalletConfirmation<F> | undefined {
     const request = pending.request;
     const [input, output] = request.family === 'swap' ? request.allocationCids : [];
-    const dvv = await this.pools.dvv();
-    const history = await this.ledger.transactions(pending.beginOffset, await this.ledger.primaryParty(), [dvv]);
     for (const tx of history) {
       if (request.family !== 'swap') {
         const result = settlementResult(tx, request);
@@ -554,14 +630,17 @@ export class CantonRequestLedger implements WalletLedger {
     const trader = (await this.signers.signer(caller)).party.partyId;
     const offset = await this.ledger.ledgerEnd();
     const holdings = (
-      await this.ledger.forCaller(accessToken).activeInterfaceContracts(trader, HoldingInterface, offset)
+      await this.ledger
+        .forCaller(accessToken)
+        .activeInterfaceContracts(trader, HoldingInterface, offset, { includeCreatedEventBlob: false })
     )
       .map((event) => holdingView(interfaceView(event, HoldingInterface)))
       .filter((holding) => sameAccount(holding.account, basicAccount(trader)));
     const items: Position[] = [];
+    const observed = this.pools.observeAt(offset);
     for (const detail of await this.catalog.pools(DEX_PACKAGE_ID)) {
-      const snapshot = await this.pools.read(detail.poolId, offset);
-      const lpInstrument = instrumentOf(snapshot.pool.lpToken);
+      const value = await observed.pool(detail.poolId);
+      const lpInstrument = instrumentOf(value.lpToken);
       let available = 0n;
       let allocated = 0n;
       for (const holding of holdings) {
@@ -571,6 +650,7 @@ export class CantonRequestLedger implements WalletLedger {
       }
       const total = available + allocated;
       if (total === 0n) continue;
+      const snapshot = await observed.read(detail.poolId);
       const { base, quote, supply } = reserves(snapshot);
       if (supply <= 0n) throw new Error('LP holdings exist without supply');
       items.push({

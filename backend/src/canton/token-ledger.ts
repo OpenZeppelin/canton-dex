@@ -254,7 +254,9 @@ export class CantonTokenLedger implements TokenLedger {
     const caller = this.ledger.forCaller(callerToken);
     const offset = await caller.ledgerEnd();
     const party = signer.party.partyId;
-    const holdings = (await caller.activeInterfaceContracts(party, HoldingInterface, offset))
+    const holdings = (
+      await caller.activeInterfaceContracts(party, HoldingInterface, offset, { includeCreatedEventBlob: false })
+    )
       .map((event) => holdingView(interfaceView(event, HoldingInterface)))
       .filter(
         (holding) => holding.account.owner === party && holding.account.provider === null && holding.account.id === '',

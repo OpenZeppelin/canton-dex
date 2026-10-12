@@ -133,7 +133,7 @@ describe('settlement fills', () => {
         storedCommands: vi.fn(),
         transactions: () => Promise.resolve([tx]),
       },
-      { access: vi.fn(), dvv: () => Promise.resolve('dvv'), read, settlementDisclosures: vi.fn() },
+      { access: vi.fn(), dvv: () => Promise.resolve('dvv'), read, observe: read, settlementDisclosures: vi.fn() },
       commands,
       { inlineAllocation: vi.fn(), inlineSettlement: vi.fn() },
       { operations: vi.fn() },

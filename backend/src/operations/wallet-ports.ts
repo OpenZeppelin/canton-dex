@@ -3,6 +3,7 @@ import type {
   WalletActivity,
   WalletConfirmation,
   WalletFamily,
+  WalletObservation,
   WalletPending,
   WalletQuote,
   WalletQuoteOperation,
@@ -22,6 +23,8 @@ export class WalletRejected extends Error {
     super(message);
   }
 }
+
+export type WalletObservations = ReadonlyMap<string, PromiseSettledResult<WalletConfirmation | undefined>>;
 
 /** Prepares participant transactions; recovery reads evidence without resubmitting wallet commands. */
 export interface WalletLedger {
@@ -47,7 +50,7 @@ export interface WalletLedger {
     accessToken: string,
   ): Promise<WalletConfirmation<F>>;
   recover<F extends WalletFamily>(pending: WalletPending<F>): Promise<WalletConfirmation<F> | undefined>;
-  observe<F extends WalletFamily>(pending: WalletPending<F>): Promise<WalletConfirmation<F> | undefined>;
+  observeMany(pending: readonly WalletObservation[], requestedEnd: bigint): Promise<WalletObservations>;
   prepareRecovery<F extends WalletFamily>(
     commandId: string,
     request: WalletRequest<F>,
@@ -105,7 +108,7 @@ export interface WalletProgress {
   uncertain(preparationId: string): Promise<void>;
   rejected(preparationId: string, failure: WalletRejected): Promise<void>;
   unresolved(family?: 'swap' | 'liquidity', poolIds?: readonly string[]): Promise<WalletPending[]>;
-  tracked(family?: 'swap' | 'liquidity', poolIds?: readonly string[]): Promise<WalletPending[]>;
+  tracked(family?: 'swap' | 'liquidity', poolIds?: readonly string[]): Promise<WalletObservation[]>;
   pendingOwned<F extends WalletFamily>(family: F, id: string, caller: Account): Promise<WalletPending<F>>;
   owned<F extends WalletFamily>(family: F, id: string, caller: Account): Promise<WalletRequest<F>>;
   activity<F extends WalletFamily>(

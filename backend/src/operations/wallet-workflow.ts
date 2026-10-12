@@ -17,6 +17,7 @@ import {
   type WalletActivity,
   type WalletApprovalOperation,
   type WalletFamily,
+  type WalletObservation,
   type WalletPending,
   type WalletPreparation,
   type WalletQuote,
@@ -26,7 +27,7 @@ import {
   type WalletRequest,
   type WalletTerms,
 } from './wallet-model.js';
-import { WalletRejected, type WalletLedger, type WalletProgress } from './wallet-ports.js';
+import { WalletRejected, type WalletLedger, type WalletObservations, type WalletProgress } from './wallet-ports.js';
 import type { WorkflowOperatorScope } from './scope.js';
 
 const FEE_AMOUNT = /^(?:0|[1-9][0-9]{0,27})(?:\.([0-9]{1,14}))?$/;
@@ -116,6 +117,13 @@ function preparation<F extends WalletFamily>(pending: WalletPending<F>): WalletP
  * transactions, and reconciles ledger evidence.
  */
 export class WalletWorkflow {
+  // Only successful observations are remembered. Keep each worker's tracked set separate;
+  // uncertain commands still need fresh record-time evidence even at an unchanged ledger end.
+  private readonly observedOffsets = {
+    swap: new Map<string, bigint>(),
+    liquidity: new Map<string, bigint>(),
+  };
+
   constructor(
     private readonly store: WalletProgress,
     private readonly ledger: WalletLedger,
@@ -344,35 +352,67 @@ export class WalletWorkflow {
       return;
     }
     const poolIds = await this.scope?.poolIds();
-    for (const observed of [false, true]) {
-      const pending: WalletPending[] = observed
-        ? await this.store.tracked(family, poolIds)
-        : await this.store.unresolved(family, poolIds);
-      for (const work of pending) {
-        if ((work.request.family === 'swap' ? 'swap' : 'liquidity') !== family) continue;
-        try {
-          const confirmation = await (observed ? this.ledger.observe(work) : this.ledger.recover(work));
-          if (!confirmation) continue;
+    for (const work of await this.store.unresolved(family, poolIds)) {
+      if ((work.request.family === 'swap' ? 'swap' : 'liquidity') !== family) continue;
+      try {
+        const confirmation = await this.ledger.recover(work);
+        if (confirmation) await this.store.confirm(work.preparationId, confirmation);
+      } catch (error) {
+        if (error instanceof WalletRejected) await this.store.rejected(work.preparationId, error);
+        else this.warn(work, error, 'reconciliation');
+      }
+    }
+    const pending = await this.store.tracked(family, poolIds);
+    const offsets = this.observedOffsets[family];
+    const tracked = new Set(pending.map((work) => work.preparationId));
+    for (const id of offsets.keys()) if (!tracked.has(id)) offsets.delete(id);
+    if (pending.length === 0) return;
+    // Capture before reading evidence: a commit during the pass will be revisited next time.
+    const end = await this.ledger.offset();
+    const changed = pending.filter(
+      (work) =>
+        (work.request.family === 'swap' ? 'swap' : 'liquidity') === family && offsets.get(work.preparationId) !== end,
+    );
+    if (changed.length === 0) return;
+    for (const work of changed) offsets.delete(work.preparationId);
+    let observations: WalletObservations;
+    try {
+      observations = await this.ledger.observeMany(changed, end);
+    } catch (error) {
+      for (const work of changed) this.warn(work, error, 'observation');
+      return;
+    }
+    for (const work of changed) {
+      try {
+        const observation = observations.get(work.preparationId);
+        if (!observation) throw new Error('Missing completion observation');
+        if (observation.status === 'rejected') throw observation.reason;
+        const confirmation = observation.value;
+        if (confirmation) {
           const terminal =
             work.request.family === 'swap'
               ? ['SETTLED', 'WITHDRAWN', 'CANCELLED']
               : ['SETTLED', 'RECOVERED', 'CANCELLED'];
-          if (observed && !terminal.includes(confirmation.status))
+          if (!terminal.includes(confirmation.status))
             throw new Error(
               work.request.family === 'swap'
                 ? 'Non-terminal completion observation'
                 : 'Non-terminal liquidity completion evidence',
             );
           await this.store.confirm(work.preparationId, confirmation);
-        } catch (error) {
-          if (!observed && error instanceof WalletRejected) await this.store.rejected(work.preparationId, error);
-          else this.warn(work, error, observed ? 'observation' : 'reconciliation');
         }
+        offsets.set(work.preparationId, end);
+      } catch (error) {
+        this.warn(work, error, 'observation');
       }
     }
   }
 
-  private warn(work: WalletPending, error: unknown, phase: 'dispatch' | 'reconciliation' | 'observation'): void {
+  private warn(
+    work: WalletObservation & { readonly commandId?: string },
+    error: unknown,
+    phase: 'dispatch' | 'reconciliation' | 'observation',
+  ): void {
     const swap = work.request.family === 'swap';
     const message =
       phase === 'dispatch'

@@ -8,7 +8,7 @@ import {
 } from 'kysely';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Account } from '../../../src/iam/accounts.js';
-import { WalletRequestStore, type RequestRow } from '../../../src/operations/requests.js';
+import { readWalletRequest, WalletRequestStore, type RequestRow } from '../../../src/operations/requests.js';
 import type { WalletFamily } from '../../../src/operations/wallet-model.js';
 import type { Database } from '../../../src/platform/database.js';
 
@@ -101,7 +101,7 @@ function requestRow(family: WalletFamily, id: string, status = 'READY', deadline
   };
 }
 
-describe('wallet request history SQL', () => {
+describe('wallet request SQL', () => {
   let database: Kysely<Database>;
   let store: WalletRequestStore;
   let returnedRows: RequestRow[];
@@ -136,6 +136,68 @@ describe('wallet request history SQL', () => {
   });
 
   afterEach(() => database.destroy());
+
+  it('observes funded requests without selecting or decoding prepared transactions and signatures', async () => {
+    returnedRows = returnedRows.map((row, index) => ({
+      ...row,
+      preparation_id: `preparation-${String(index)}`,
+      begin_offset: index === 0 ? null : BigInt(index),
+    }));
+
+    const tracked = await store.tracked();
+
+    expect(tracked).toEqual(
+      returnedRows.map((row, index) => ({
+        request: readWalletRequest(row),
+        preparationId: `preparation-${String(index)}`,
+        beginOffset: BigInt(index),
+      })),
+    );
+    expect(queries).toHaveLength(1);
+    const projection = queries[0]?.sql.split('FROM')[0]?.trim();
+    expect(projection).toBe('SELECT r.*,p.id AS preparation_id,p.begin_offset');
+  });
+
+  it.each([
+    ['swap', "r.family='swap'"],
+    ['liquidity', "r.family IN ('deposit','withdraw')"],
+  ] as const)(
+    'preserves %s observation eligibility, pool scope and submission ordering in SQL',
+    async (family, predicate) => {
+      returnedRows = [];
+
+      await store.tracked(family, ['pool-one', 'pool-two']);
+
+      expect(queries).toHaveLength(1);
+      const query = queries[0];
+      expect(query?.sql.replace(/\s+/g, ' ')).toContain(
+        `WHERE ${predicate} AND p.action='SUBMIT' AND p.status='CONFIRMED' AND r.status IN ('READY','BLOCKED','EXPIRED','SETTLING','WITHDRAWING','WITHDRAWAL_UNRESOLVED','RECOVERING','RECOVERY_UNRESOLVED','CANCELLING') AND r.terms->>'poolId' IN ($1, $2) ORDER BY r.submitted_at,r.id`,
+      );
+      expect(query?.parameters).toEqual(['pool-one', 'pool-two']);
+    },
+  );
+
+  it('retains the complete signed preparation projection for uncertain commands', async () => {
+    returnedRows = [];
+
+    await store.unresolved('swap', ['pool']);
+
+    expect(queries).toHaveLength(1);
+    const query = queries[0];
+    expect(query?.sql.split('FROM')[0]?.trim()).toBe(
+      'SELECT r.*,p.id AS preparation_id,p.command_id,p.action,p.signing,p.signature,p.begin_offset',
+    );
+    expect(query?.sql.replace(/\s+/g, ' ')).toContain(
+      "WHERE r.family='swap' AND p.status IN ('SUBMITTING','UNRESOLVED') AND r.terms->>'poolId' IN ($1) ORDER BY p.created_at,p.id",
+    );
+    expect(query?.parameters).toEqual(['pool']);
+  });
+
+  it('does not query progress for an operator with no pools', async () => {
+    expect(await store.tracked('swap', [])).toEqual([]);
+    expect(await store.unresolved('liquidity', [])).toEqual([]);
+    expect(queries).toEqual([]);
+  });
 
   it('filters terminal states in SQL before applying the 100-item history limit', async () => {
     const page = await store.history(CALLER, FAMILIES, 100, null, null, true);

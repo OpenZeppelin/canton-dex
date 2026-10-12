@@ -68,6 +68,11 @@ export interface InterfaceView {
   readonly value: unknown;
 }
 
+export interface ActiveContractOptions {
+  /** Include the opaque disclosure blob needed when submitting commands. Defaults to true. */
+  readonly includeCreatedEventBlob?: boolean;
+}
+
 export interface CreatedEvent {
   readonly offset: bigint;
   readonly contractId: string;
@@ -242,32 +247,31 @@ export function interfaceView(event: CreatedEvent, name: DamlName): unknown {
   return match.value;
 }
 
-function templateFilter(templateId: string): CumulativeFilter {
-  return { identifierFilter: { TemplateFilter: { value: { templateId, includeCreatedEventBlob: true } } } };
+function templateFilter(templateId: string, includeCreatedEventBlob = true): CumulativeFilter {
+  return { identifierFilter: { TemplateFilter: { value: { templateId, includeCreatedEventBlob } } } };
 }
 
-function interfaceFilter(interfaceId: string): CumulativeFilter {
+function interfaceFilter(interfaceId: string, includeCreatedEventBlob = true): CumulativeFilter {
   return {
     identifierFilter: {
-      InterfaceFilter: { value: { interfaceId, includeInterfaceView: true, includeCreatedEventBlob: true } },
+      InterfaceFilter: { value: { interfaceId, includeInterfaceView: true, includeCreatedEventBlob } },
     },
   };
 }
 
-/** Every event, plus the standard allocation view that settlement code reads. */
-export function transactionFilter(): Filters {
-  return {
-    cumulative: [
-      { identifierFilter: { WildcardFilter: { value: { includeCreatedEventBlob: false } } } },
-      interfaceFilter(byName(AllocationInterface)),
-    ],
-  };
+function wildcardFilter(): CumulativeFilter {
+  return { identifierFilter: { WildcardFilter: { value: { includeCreatedEventBlob: false } } } };
 }
 
-function transactionFormat(parties: readonly string[]): Schemas['TransactionFormat'] {
+/** Every event, plus the standard allocation view that settlement code reads. */
+export function transactionFilter(): Filters {
+  return { cumulative: [wildcardFilter(), interfaceFilter(byName(AllocationInterface))] };
+}
+
+function transactionFormat(parties: readonly string[], filter = transactionFilter()): Schemas['TransactionFormat'] {
   return {
     eventFormat: {
-      filtersByParty: Object.fromEntries(parties.map((party) => [party, transactionFilter()])),
+      filtersByParty: Object.fromEntries(parties.map((party) => [party, filter])),
       verbose: true,
     },
     transactionShape: LEDGER_EFFECTS,
@@ -380,13 +384,31 @@ export class Ledger {
   }
 
   /** Active contracts of a template (a package-name identifier), at a fixed offset or the ledger end. */
-  async activeContracts(party: string, template: DamlName, at?: bigint): Promise<CreatedEvent[]> {
-    return this.activeAt(party, templateFilter(byName(template)), at ?? (await this.ledgerEnd()));
+  async activeContracts(
+    party: string,
+    template: DamlName,
+    at?: bigint,
+    options: ActiveContractOptions = {},
+  ): Promise<CreatedEvent[]> {
+    return this.activeAt(
+      party,
+      templateFilter(byName(template), options.includeCreatedEventBlob ?? true),
+      at ?? (await this.ledgerEnd()),
+    );
   }
 
   /** Active contracts that implement a standard interface, with their interface views. */
-  async activeInterfaceContracts(party: string, name: DamlName, at?: bigint): Promise<CreatedEvent[]> {
-    return this.activeAt(party, interfaceFilter(byName(name)), at ?? (await this.ledgerEnd()));
+  async activeInterfaceContracts(
+    party: string,
+    name: DamlName,
+    at?: bigint,
+    options: ActiveContractOptions = {},
+  ): Promise<CreatedEvent[]> {
+    return this.activeAt(
+      party,
+      interfaceFilter(byName(name), options.includeCreatedEventBlob ?? true),
+      at ?? (await this.ledgerEnd()),
+    );
   }
 
   /**
@@ -438,16 +460,49 @@ export class Ledger {
     beginOffset: bigint,
     party: string,
     readers: readonly string[] = [],
+    through?: bigint,
   ): Promise<readonly Transaction[]> {
-    return (await this.history(beginOffset, party, readers)).transactions;
+    return (await this.history(beginOffset, party, readers, through)).transactions;
   }
 
-  async history(beginOffset: bigint, party: string, readers: readonly string[] = []): Promise<History> {
-    const end = await this.ledgerEnd();
+  async history(
+    beginOffset: bigint,
+    party: string,
+    readers: readonly string[] = [],
+    through?: bigint,
+  ): Promise<History> {
+    return this.readHistory(beginOffset, transactionFormat([party, ...readers]), through);
+  }
+
+  /** Event arguments and exercise results, without allocation views or disclosure blobs. */
+  async observationHistory(
+    beginOffset: bigint,
+    party: string,
+    readers: readonly string[] = [],
+    through?: bigint,
+  ): Promise<History> {
+    const format = transactionFormat([party, ...readers], { cumulative: [wildcardFilter()] });
+    return this.readHistory(beginOffset, format, through);
+  }
+
+  /** Created and exercised events for one template, without disclosure blobs. */
+  async templateHistory(beginOffset: bigint, party: string, template: DamlName, through?: bigint): Promise<History> {
+    const filter = { cumulative: [templateFilter(byName(template), false)] };
+    return this.readHistory(beginOffset, transactionFormat([party], filter), through);
+  }
+
+  private async readHistory(
+    beginOffset: bigint,
+    format: Schemas['TransactionFormat'],
+    through?: bigint,
+  ): Promise<History> {
+    const currentEnd = await this.ledgerEnd();
+    const end = through ?? currentEnd;
+    if (end < 0n || end > currentEnd) throw new Error('History ends outside the current ledger range');
     if (beginOffset < 0n || end < beginOffset) throw new Error('History begins outside the current ledger range');
     if (end === 0n) return { transactions: [], recordTime: undefined, endOffset: end };
     const synchronizer = await this.singleSynchronizer();
-    const updateFormat = { includeTransactions: transactionFormat([party, ...readers]) };
+    const updateFormat = { includeTransactions: format };
     const transactions: Transaction[] = [];
     let recordTime: string | undefined;
     // A one-offset overlap permits an end checkpoint even when the ledger offset has not
