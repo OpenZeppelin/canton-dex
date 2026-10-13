@@ -26,6 +26,7 @@ import {
   createdEvents,
   exercise,
   exercisedEvents,
+  type ActiveContractOptions,
   type Command,
   type CreatedEvent,
   type Ledger,
@@ -57,6 +58,21 @@ interface SuccessionPool extends Configuration {
   readonly proposals: NonNullable<GovernancePool['proposal']>[];
 }
 
+interface DecisionProposal {
+  readonly poolId: string;
+  readonly previousOperator: string;
+  readonly successor: string;
+}
+
+interface GovernanceSnapshot {
+  readonly offset: bigint;
+  readonly pools: readonly GovernancePoolStatus[];
+  readonly proposals: ReadonlyMap<string, DecisionProposal>;
+  readonly decisions: ReadonlyMap<string, GovernanceDecision>;
+}
+
+const STATUS_CONTRACTS = { includeCreatedEventBlob: false } as const;
+
 export interface AccessSubmission {
   readonly attestationCommandId: string;
   readonly accessCommandId: string;
@@ -74,9 +90,13 @@ const DECISION_ACTIONS = new Map(
 );
 
 /** Finds each pool's latest decision from proposal creations and consuming choices in ledger order. */
-function latestDecisions(history: readonly Transaction[], dvv: string): Map<string, GovernanceDecision> {
-  const proposals = new Map<string, { poolId: string; previousOperator: string; successor: string }>();
-  const decisions = new Map<string, GovernanceDecision>();
+function latestDecisions(
+  history: readonly Transaction[],
+  dvv: string,
+  previous: GovernanceSnapshot | undefined,
+): Map<string, GovernanceDecision> {
+  const proposals = new Map(previous?.proposals);
+  const decisions = new Map(previous?.decisions);
   for (const tx of history) {
     for (const event of createdEvents(tx)) {
       if (!isExactly(event.templateId, VenueDelegationProposal)) continue;
@@ -92,6 +112,7 @@ function latestDecisions(history: readonly Transaction[], dvv: string): Map<stri
       if (!isExactly(event.templateId, VenueDelegationProposal) || !event.consuming) continue;
       const action = DECISION_ACTIONS.get(event.choice);
       const proposal = proposals.get(event.contractId);
+      proposals.delete(event.contractId);
       if (!action || !proposal) continue;
       const actor = action === 'withdraw' ? dvv : proposal.successor;
       if (event.actingParties.length !== 1 || event.actingParties[0] !== actor) continue;
@@ -109,8 +130,14 @@ function latestDecisions(history: readonly Transaction[], dvv: string): Map<stri
 }
 
 /** Returns contracts from the exact template package, with this DVV as their sole signatory. */
-export async function venueContracts(ledger: Ledger, dvv: string, template: DamlName, offset: bigint) {
-  const events = (await ledger.activeContracts(dvv, template, offset)).filter(
+export async function venueContracts(
+  ledger: Ledger,
+  dvv: string,
+  template: DamlName,
+  offset: bigint,
+  options: ActiveContractOptions = {},
+) {
+  const events = (await ledger.activeContracts(dvv, template, offset, options)).filter(
     (event) =>
       isExactly(event.templateId, template) &&
       record(event.createArgument, template.entity).dvv === dvv &&
@@ -123,10 +150,15 @@ export async function venueContracts(ledger: Ledger, dvv: string, template: Daml
   return events;
 }
 
-export async function venueConfigurations(ledger: Ledger, dvv: string, offset: bigint): Promise<Configuration[]> {
+export async function venueConfigurations(
+  ledger: Ledger,
+  dvv: string,
+  offset: bigint,
+  options: ActiveContractOptions = {},
+): Promise<Configuration[]> {
   const [pools, configs] = await Promise.all([
-    venueContracts(ledger, dvv, Pool, offset),
-    venueContracts(ledger, dvv, PoolConfig, offset),
+    venueContracts(ledger, dvv, Pool, offset, options),
+    venueContracts(ledger, dvv, PoolConfig, offset, options),
   ]);
   const configurations = configs.map((event) => ({ event, value: poolConfig(event.createArgument) }));
   return pools.map((event) => {
@@ -161,8 +193,10 @@ function sharedOperator(configurations: readonly Configuration[]): string | unde
  * and the settlement workflow cancels queued requests.
  */
 export class CantonOperatorSuccession implements GovernanceLedger {
-  private statusSnapshot:
-    { readonly offset: bigint; readonly pools: Promise<readonly GovernancePoolStatus[]> } | undefined;
+  private statusSnapshot: { readonly offset: bigint; readonly read: Promise<GovernanceSnapshot> } | undefined;
+  private completedStatus: GovernanceSnapshot | undefined;
+  private statusSequence = 0;
+  private publishedStatusSequence = 0;
 
   constructor(
     private readonly ledger: Ledger,
@@ -177,7 +211,7 @@ export class CantonOperatorSuccession implements GovernanceLedger {
   }
 
   async snapshot(): Promise<GovernancePool[]> {
-    const pools = await this.readPools();
+    const pools = await this.readPools(undefined, undefined, STATUS_CONTRACTS);
     return pools.map(({ poolId, value, proposals }) => ({
       poolId,
       currentOperator: value.venueOperator,
@@ -187,13 +221,45 @@ export class CantonOperatorSuccession implements GovernanceLedger {
 
   /** Keep completed decisions visible after their proposals leave the active contract set. */
   async status(): Promise<GovernancePoolStatus[]> {
+    const sequence = ++this.statusSequence;
     const offset = await this.ledger.ledgerEnd();
-    if (this.statusSnapshot?.offset === offset) return [...(await this.statusSnapshot.pools)];
-    const pools = this.readStatus(offset);
-    const snapshot = { offset, pools };
+    // A delayed earlier ledger-end response must not reset a newer cursor as if it were a rollback.
+    if (sequence < this.publishedStatusSequence && this.statusSnapshot?.offset !== offset) {
+      return [...(await this.readStatus(offset, undefined)).pools];
+    }
+    if (sequence >= this.publishedStatusSequence) this.publishedStatusSequence = sequence;
+    if (
+      (this.statusSnapshot !== undefined && offset < this.statusSnapshot.offset) ||
+      (this.completedStatus !== undefined && offset < this.completedStatus.offset)
+    ) {
+      this.statusSnapshot = undefined;
+      this.completedStatus = undefined;
+    }
+    const cached = this.statusSnapshot;
+    let previous = this.completedStatus;
+    if (cached !== undefined || previous !== undefined) {
+      const readable = await this.ledger.canReadAs([this.dvv]);
+      if (this.statusSnapshot !== cached || (cached === undefined && this.completedStatus !== previous)) {
+        // Another read advanced or reset the cursor while checking rights. Read this caller's
+        // snapshot independently without joining histories or replacing the newer cache entry.
+        return [...(await this.readStatus(offset, undefined)).pools];
+      }
+      if (!readable) {
+        if (sequence < this.publishedStatusSequence) return [...(await this.readStatus(offset, undefined)).pools];
+        this.statusSnapshot = undefined;
+        this.completedStatus = undefined;
+        previous = undefined;
+      }
+    }
+    if (this.statusSnapshot?.offset === offset) return [...(await this.statusSnapshot.read).pools];
+    if (sequence < this.publishedStatusSequence) return [...(await this.readStatus(offset, undefined)).pools];
+    const read = this.readStatus(offset, previous);
+    const snapshot = { offset, read };
     this.statusSnapshot = snapshot;
     try {
-      return [...(await pools)];
+      const result = await read;
+      if (this.statusSnapshot === snapshot) this.completedStatus = result;
+      return [...result.pools];
     } catch (error) {
       if (this.statusSnapshot === snapshot) this.statusSnapshot = undefined;
       throw error;
@@ -201,23 +267,41 @@ export class CantonOperatorSuccession implements GovernanceLedger {
   }
 
   /** Active contracts and completed decisions are immutable at this exact ledger offset. */
-  private async readStatus(offset: bigint): Promise<GovernancePoolStatus[]> {
-    const pools = await this.readPools(offset);
+  private async readStatus(offset: bigint, previous: GovernanceSnapshot | undefined): Promise<GovernanceSnapshot> {
+    const pools = await this.readPools(offset, undefined, STATUS_CONTRACTS);
     const history =
       pools.length === 0
         ? []
-        : (await this.ledger.templateHistory(0n, this.dvv, VenueDelegationProposal, offset)).transactions;
+        : (await this.ledger.templateHistory(previous?.offset ?? 0n, this.dvv, VenueDelegationProposal, offset))
+            .transactions;
     const decisions = latestDecisions(
       history.filter((tx) => tx.offset <= offset),
       this.dvv,
+      previous,
     );
-    return pools.map(({ poolId, value, grant, proposals }) => ({
+    const poolIds = new Set(pools.map((pool) => pool.poolId));
+    for (const poolId of decisions.keys()) {
+      if (!poolIds.has(poolId)) decisions.delete(poolId);
+    }
+    // Retain only active proposal metadata and one decision per current pool, never raw history.
+    const proposals = new Map<string, DecisionProposal>();
+    for (const pool of pools) {
+      for (const proposal of pool.proposals) {
+        proposals.set(proposal.proposalId, {
+          poolId: pool.poolId,
+          previousOperator: proposal.previousOperator,
+          successor: proposal.successor,
+        });
+      }
+    }
+    const status = pools.map(({ poolId, value, grant, proposals }) => ({
       poolId,
       currentOperator: value.venueOperator,
       proposal: proposals[0] ?? null,
       delegated: grant !== undefined,
       lastDecision: decisions.get(poolId) ?? null,
     }));
+    return { offset, pools: status, proposals, decisions };
   }
 
   /** Checks successor topology by preparing a proposal transaction without submitting it. */
@@ -347,12 +431,16 @@ export class CantonOperatorSuccession implements GovernanceLedger {
     }
   }
 
-  private async readPools(atOffset?: bigint, poolId?: string): Promise<SuccessionPool[]> {
+  private async readPools(
+    atOffset?: bigint,
+    poolId?: string,
+    options: ActiveContractOptions = {},
+  ): Promise<SuccessionPool[]> {
     const offset = atOffset ?? (await this.ledger.ledgerEnd());
     const [configurations, grants, proposals] = await Promise.all([
-      venueConfigurations(this.ledger, this.dvv, offset),
-      venueContracts(this.ledger, this.dvv, VenueDelegation, offset),
-      venueContracts(this.ledger, this.dvv, VenueDelegationProposal, offset),
+      venueConfigurations(this.ledger, this.dvv, offset, options),
+      venueContracts(this.ledger, this.dvv, VenueDelegation, offset, options),
+      venueContracts(this.ledger, this.dvv, VenueDelegationProposal, offset, options),
     ]);
     return configurations
       .filter((configuration) => poolId === undefined || configuration.poolId === poolId)

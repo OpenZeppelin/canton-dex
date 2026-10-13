@@ -72,6 +72,7 @@ export interface PoolProgress {
   dvv(): Promise<string>;
   get(id: string, operatorParty?: string): Promise<Proposal>;
   proposals(operatorParty?: string): Promise<Proposal[]>;
+  hasPending(): Promise<boolean>;
   pending(operatorParty?: string): Promise<readonly PendingProposal[]>;
   reserve(
     id: string,

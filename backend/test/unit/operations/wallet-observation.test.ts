@@ -60,31 +60,113 @@ describe('wallet completion observation', () => {
     return store.pendingOwned('swap', prepared.preparationId, TRADER);
   }
 
-  it('observes each funded request once while the ledger end is unchanged', async () => {
+  it('passes every tracked request on every reconciliation at an unchanged ledger end', async () => {
     await submit();
     await submit();
     const observe = vi.spyOn(ledger, 'observeMany');
+    const offset = vi
+      .spyOn(ledger, 'offset')
+      .mockClear()
+      .mockRejectedValue(new Error('Unexpected observation offset read'));
 
     for (let pass = 0; pass < 3; pass += 1) await workflow.reconcile('swap');
 
+    const tracked = await store.tracked();
+    expect(tracked).toHaveLength(2);
+    expect(observe.mock.calls).toEqual(Array.from({ length: 3 }, () => ['swap', tracked]));
+    expect(offset).not.toHaveBeenCalled();
+  });
+
+  it('passes empty tracking for cleanup without asking for the ledger end', async () => {
+    const observe = vi.spyOn(ledger, 'observeMany');
+    const offset = vi.spyOn(ledger, 'offset').mockRejectedValue(new Error('participant unavailable'));
+
+    await workflow.reconcile('swap');
+
+    expect(offset).not.toHaveBeenCalled();
     expect(observe).toHaveBeenCalledTimes(1);
-    expect(observe.mock.calls[0]?.[0]).toHaveLength(2);
-    expect(await store.tracked()).toHaveLength(2);
+    expect(observe.mock.calls[0]?.[0]).toBe('swap');
+    expect(observe.mock.calls[0]?.[1]).toEqual([]);
+    expect(observe.mock.calls[0]?.[2]).toBeUndefined();
+  });
+
+  it('does not query ownership or recovery for an empty family and still retires observation evidence', async () => {
+    const poolIds = vi.fn().mockRejectedValue(new Error('Unexpected ownership read'));
+    workflow = new WalletWorkflow(store, ledger, store, SILENT_LOG, CLOCK, {
+      poolIds,
+      ownsCommand: () => Promise.resolve(false),
+    });
+    const recover = vi.spyOn(ledger, 'recover');
+    const observe = vi.spyOn(ledger, 'observeMany');
+    const offset = vi.spyOn(ledger, 'offset');
+
+    await workflow.reconcile('swap');
+    await workflow.reconcile('liquidity');
+
+    expect(poolIds).not.toHaveBeenCalled();
+    expect(recover).not.toHaveBeenCalled();
+    expect(offset).not.toHaveBeenCalled();
+    expect(observe.mock.calls).toEqual([
+      ['swap', []],
+      ['liquidity', []],
+    ]);
+  });
+
+  it('checks current ownership on every nonempty pass before observing or confirming requests', async () => {
+    const pending = await submit();
+    const poolIds = vi.fn<() => Promise<string[]>>().mockResolvedValue(['pool']);
+    workflow = new WalletWorkflow(store, ledger, store, SILENT_LOG, CLOCK, {
+      poolIds,
+      ownsCommand: () => Promise.resolve(false),
+    });
+    const observe = vi.spyOn(ledger, 'observeMany');
+    const confirm = vi.spyOn(store, 'confirm');
+    await workflow.reconcile('swap');
+    expect(observe.mock.calls[0]?.[1]).toHaveLength(1);
+    ledger.observation = ledger.confirmation('WITHDRAWN');
+    poolIds.mockRejectedValueOnce(new Error('Ownership unavailable'));
+
+    await expect(workflow.reconcile('swap')).rejects.toThrow('Ownership unavailable');
+    expect(observe).toHaveBeenCalledTimes(1);
+    expect(confirm).not.toHaveBeenCalled();
+    poolIds.mockResolvedValueOnce([]);
+    await workflow.reconcile('swap');
+    expect(observe).toHaveBeenLastCalledWith('swap', []);
+    expect(confirm).not.toHaveBeenCalled();
+
+    await workflow.reconcile('swap');
+    expect(poolIds).toHaveBeenCalledTimes(4);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(store.get(pending.request.requestId).status).toBe('WITHDRAWN');
   });
 
   it('observes a newly funded request at an already inspected ledger end', async () => {
     await submit();
     const observe = vi.spyOn(ledger, 'observeMany');
     await workflow.reconcile('swap');
-    const added = await submit();
+    await submit();
 
     await workflow.reconcile('swap');
 
     expect(observe).toHaveBeenCalledTimes(2);
-    expect(observe).toHaveBeenLastCalledWith(
-      [{ request: added.request, preparationId: added.preparationId, beginOffset: added.beginOffset }],
-      end,
-    );
+    expect(observe).toHaveBeenLastCalledWith('swap', await store.tracked());
+    expect(observe.mock.calls[1]?.[1]).toHaveLength(2);
+  });
+
+  it('passes changed request evidence bindings even when the ledger end is unchanged', async () => {
+    const pending = await submit();
+    const observe = vi.spyOn(ledger, 'observeMany');
+    await workflow.reconcile('swap');
+    store.requests.set(pending.request.requestId, {
+      ...pending.request,
+      allocationCids: ['replacement-input', 'replacement-output'],
+    });
+
+    await workflow.reconcile('swap');
+
+    expect(observe).toHaveBeenCalledTimes(2);
+    expect(observe).toHaveBeenLastCalledWith('swap', await store.tracked());
+    expect(observe.mock.calls[1]?.[1][0]?.request.allocationCids).toEqual(['replacement-input', 'replacement-output']);
   });
 
   it('resumes observation after ledger progress and confirms completion', async () => {
@@ -95,9 +177,15 @@ describe('wallet completion observation', () => {
     ledger.observation = ledger.confirmation('WITHDRAWN');
 
     await workflow.reconcile('swap');
+    const offset = vi.spyOn(ledger, 'offset');
+    offset.mockClear();
     await workflow.reconcile('swap');
 
-    expect(observe).toHaveBeenCalledTimes(2);
+    expect(observe).toHaveBeenCalledTimes(3);
+    expect(observe.mock.calls[2]?.[0]).toBe('swap');
+    expect(observe.mock.calls[2]?.[1]).toEqual([]);
+    expect(observe.mock.calls[2]?.[2]).toBeUndefined();
+    expect(offset).not.toHaveBeenCalled();
     expect(store.get(pending.request.requestId).status).toBe('WITHDRAWN');
     expect(await store.tracked()).toEqual([]);
   });
@@ -115,16 +203,19 @@ describe('wallet completion observation', () => {
 
   it('does not mark ledger progress that occurred during an observation as already inspected', async () => {
     await submit();
+    const offset = vi.spyOn(ledger, 'offset').mockClear();
     const original = ledger.observeMany.bind(ledger);
-    const observe = vi.spyOn(ledger, 'observeMany').mockImplementationOnce((pending, requestedEnd) => {
+    const observe = vi.spyOn(ledger, 'observeMany').mockImplementationOnce((family, pending, requestedEnd) => {
       end += 1n;
-      return original(pending, requestedEnd);
+      return original(family, pending, requestedEnd);
     });
 
     await workflow.reconcile('swap');
     await workflow.reconcile('swap');
 
     expect(observe).toHaveBeenCalledTimes(2);
+    expect(observe.mock.calls.map(([, , requestedEnd]) => requestedEnd)).toEqual([undefined, undefined]);
+    expect(offset).not.toHaveBeenCalled();
   });
 
   it('retries an interrupted observation at the same ledger end', async () => {
@@ -136,57 +227,69 @@ describe('wallet completion observation', () => {
     await workflow.reconcile('swap');
     await workflow.reconcile('swap');
 
-    expect(observe).toHaveBeenCalledTimes(2);
-    expect(observe.mock.calls.map(([pending]) => pending.length)).toEqual([2, 2]);
+    expect(observe).toHaveBeenCalledTimes(3);
+    expect(observe.mock.calls.map(([, pending]) => pending.length)).toEqual([2, 2, 2]);
   });
 
-  it('retries a missing batch result without forgetting successful requests', async () => {
+  it('does not confirm a missing batch result and still saves other results', async () => {
     const first = await submit();
-    await submit();
+    const other = await submit();
+    const confirmation = ledger.confirmation('WITHDRAWN');
+    const confirm = vi.spyOn(store, 'confirm');
     const observe = vi
       .spyOn(ledger, 'observeMany')
-      .mockImplementationOnce((pending) =>
+      .mockImplementationOnce((_family, pending) =>
         Promise.resolve(
           new Map(
             pending
               .filter((work) => work.preparationId !== first.preparationId)
-              .map((work) => [work.preparationId, { status: 'fulfilled', value: undefined }]),
+              .map((work) => [work.preparationId, { status: 'fulfilled', value: confirmation }]),
           ),
         ),
       );
 
     await workflow.reconcile('swap');
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(other.preparationId, confirmation);
+    expect(store.get(first.request.requestId).status).toBe('READY');
+    expect(store.get(other.request.requestId).status).toBe('WITHDRAWN');
     await workflow.reconcile('swap');
     await workflow.reconcile('swap');
 
-    expect(observe).toHaveBeenCalledTimes(2);
-    expect(observe.mock.calls[1]?.[0].map((work) => work.preparationId)).toEqual([first.preparationId]);
+    expect(observe).toHaveBeenCalledTimes(3);
+    expect(observe.mock.calls[1]?.[1].map((work) => work.preparationId)).toEqual([first.preparationId]);
+    expect(confirm).toHaveBeenCalledTimes(1);
   });
 
-  it('retries an individual observation failure without discarding other batch checkpoints', async () => {
+  it('does not confirm rejected evidence and still saves other results', async () => {
     const first = await submit();
-    await submit();
+    const other = await submit();
+    const confirmation = ledger.confirmation('WITHDRAWN');
+    const confirm = vi.spyOn(store, 'confirm');
     const observe = vi
       .spyOn(ledger, 'observeMany')
-      .mockImplementationOnce((pending) =>
+      .mockImplementationOnce((_family, pending) =>
         Promise.resolve(
           new Map(
             pending.map((work) => [
               work.preparationId,
               work.preparationId === first.preparationId
                 ? { status: 'rejected', reason: new Error('Malformed receipt') }
-                : { status: 'fulfilled', value: undefined },
+                : { status: 'fulfilled', value: confirmation },
             ]),
           ),
         ),
       );
 
     await workflow.reconcile('swap');
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(other.preparationId, confirmation);
+    expect(store.get(first.request.requestId).status).toBe('READY');
+    expect(store.get(other.request.requestId).status).toBe('WITHDRAWN');
     await workflow.reconcile('swap');
     await workflow.reconcile('swap');
 
-    expect(observe).toHaveBeenCalledTimes(2);
-    expect(observe.mock.calls[1]?.[0].map((work) => work.preparationId)).toEqual([first.preparationId]);
+    expect(observe).toHaveBeenCalledTimes(3);
+    expect(observe.mock.calls[1]?.[1].map((work) => work.preparationId)).toEqual([first.preparationId]);
+    expect(confirm).toHaveBeenCalledTimes(1);
   });
 
   it('retries after a failed new scan even if the ledger returns to an earlier inspected offset', async () => {
@@ -216,12 +319,12 @@ describe('wallet completion observation', () => {
     await workflow.reconcile('swap');
 
     expect(observe).toHaveBeenCalledTimes(2);
-    expect(observe.mock.calls[1]?.[0].map((work) => work.preparationId)).toEqual([pending.preparationId]);
+    expect(observe.mock.calls[1]?.[1].map((work) => work.preparationId)).toEqual([pending.preparationId]);
     expect(confirm).toHaveBeenCalledTimes(3);
     expect(store.get(pending.request.requestId).status).toBe('WITHDRAWN');
   });
 
-  it('reconstructs completion evidence after a backend restart', async () => {
+  it('passes tracking to a new workflow instance without losing completion', async () => {
     const pending = await submit();
     const observe = vi.spyOn(ledger, 'observeMany');
     await workflow.reconcile('swap');
@@ -233,7 +336,7 @@ describe('wallet completion observation', () => {
     expect(store.get(pending.request.requestId).status).toBe('WITHDRAWN');
   });
 
-  it('forgets requests absent from tracking before they become visible again', async () => {
+  it('passes empty tracking before requests become visible again', async () => {
     await submit();
     const observe = vi.spyOn(ledger, 'observeMany');
     const tracked = vi.spyOn(store, 'tracked');
@@ -243,7 +346,11 @@ describe('wallet completion observation', () => {
 
     await workflow.reconcile('swap');
 
-    expect(observe).toHaveBeenCalledTimes(2);
+    expect(observe).toHaveBeenCalledTimes(3);
+    expect(observe.mock.calls[1]?.[0]).toBe('swap');
+    expect(observe.mock.calls[1]?.[1]).toEqual([]);
+    expect(observe.mock.calls[1]?.[2]).toBeUndefined();
+    expect(observe.mock.calls[2]?.[1]).toEqual(observe.mock.calls[0]?.[1]);
   });
 
   it('continues recovering uncertain submissions at an unchanged ledger end', async () => {
@@ -257,20 +364,21 @@ describe('wallet completion observation', () => {
     await workflow.reconcile('swap');
     await workflow.reconcile('swap');
     expect(recover).toHaveBeenCalledTimes(2);
-    expect(observe).toHaveBeenCalledTimes(1);
+    expect(observe).toHaveBeenCalledTimes(2);
     expect(store.get(uncertain.request.requestId).status).toBe('UNRESOLVED');
 
     ledger.evidence = ledger.confirmation('READY');
     await workflow.reconcile('swap');
 
     expect(recover).toHaveBeenCalledTimes(3);
-    expect(observe).toHaveBeenCalledTimes(2);
+    expect(observe).toHaveBeenCalledTimes(3);
     expect(store.get(uncertain.request.requestId).status).toBe('READY');
     expect(ledger.submissions).toBe(2);
   });
 
-  it('does not discard the other family checkpoints while reconciling swap and liquidity workers', async () => {
-    const swap = await submit();
+  it('passes independent tracking lists and clears only the family whose requests disappeared', async () => {
+    await submit();
+    const swaps = await store.tracked('swap');
     const liquidity = new WalletJournalFixture('liquidity', CLOCK);
     const liquidityLedger = new WalletLedgerFixture('liquidity', CLOCK);
     const deposits = new WalletWorkflow(liquidity, liquidityLedger, liquidity, SILENT_LOG, CLOCK);
@@ -297,15 +405,27 @@ describe('wallet completion observation', () => {
       preparationId: prepared.preparationId,
       signature: SIGNATURE,
     });
-    const deposit = await liquidity.pendingOwned('deposit', prepared.preparationId, TRADER);
-    vi.spyOn(store, 'tracked').mockImplementation((family) => Promise.resolve(family === 'swap' ? [swap] : [deposit]));
+    const trackedDeposits = await liquidity.tracked('liquidity');
+    let trackSwaps = true;
+    vi.spyOn(store, 'tracked').mockImplementation((family) =>
+      Promise.resolve(family === 'swap' ? (trackSwaps ? swaps : []) : trackedDeposits),
+    );
     const observe = vi.spyOn(ledger, 'observeMany');
+    const offset = vi.spyOn(ledger, 'offset').mockClear();
 
     await workflow.reconcile();
     await workflow.reconcile();
+    trackSwaps = false;
+    await workflow.reconcile();
 
-    expect(observe).toHaveBeenCalledTimes(2);
-    expect(observe).toHaveBeenCalledWith([swap], end);
-    expect(observe).toHaveBeenCalledWith([deposit], end);
+    expect(observe).toHaveBeenCalledTimes(6);
+    expect(observe).toHaveBeenCalledWith('swap', swaps);
+    expect(observe.mock.calls.filter(([family]) => family === 'liquidity')).toEqual(
+      Array.from({ length: 3 }, () => ['liquidity', trackedDeposits]),
+    );
+    const cleared = observe.mock.calls.filter(([family]) => family === 'swap').at(-1);
+    expect(cleared?.[1]).toEqual([]);
+    expect(cleared?.[2]).toBeUndefined();
+    expect(offset).not.toHaveBeenCalled();
   });
 });

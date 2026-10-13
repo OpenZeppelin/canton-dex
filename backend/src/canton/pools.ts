@@ -17,6 +17,7 @@ import {
   type PoolConfigContract,
   type PoolContract,
   type PoolStateContract,
+  type VenueDelegationContract,
 } from './contracts.js';
 import { interfaceView, type CreatedEvent, type DisclosedContract, type Ledger } from './ledger.js';
 import {
@@ -90,8 +91,8 @@ export function poolTerms(value: PoolContract, config: PoolConfigContract, state
   };
 }
 
-/** A coherent ledger read of one pool, with its settlement health. */
-export interface PoolSnapshot {
+/** A coherent pool, configuration and state, with fresh catalog metadata. */
+export interface PoolComponents {
   readonly poolId: string;
   readonly paused: boolean;
   readonly pausedAt: string | null;
@@ -104,6 +105,10 @@ export interface PoolSnapshot {
   readonly config: PoolConfigContract;
   readonly stateEvent: CreatedEvent;
   readonly state: PoolStateContract;
+}
+
+/** A coherent ledger read of one pool, with its settlement health. */
+export interface PoolSnapshot extends PoolComponents {
   readonly delegationEvent: CreatedEvent | null;
   readonly health: string;
   readonly reason: string | null;
@@ -118,11 +123,46 @@ export interface PoolCatalog {
 /** One informational operation's ledger reads, shared only at its fixed offset and identity. */
 export interface PoolObservations {
   pool(poolId: string): Promise<PoolContract>;
+  components(poolId: string): Promise<PoolComponents>;
   read(poolId: string): Promise<PoolSnapshot>;
 }
 
 type ContractRead = (party: string, template: DamlName) => Promise<CreatedEvent[]>;
 type HoldingRead = (party: string) => Promise<CreatedEvent[]>;
+interface PoolReadIdentity {
+  readonly operator: string;
+  readonly dvv: string;
+}
+interface PoolReads {
+  readonly contracts: ContractRead;
+  readonly holdings: HoldingRead;
+  readonly indexes?: PoolIndexes;
+}
+interface PoolObservationCache extends PoolReadIdentity, PoolReads {
+  readonly offset: bigint;
+}
+interface DecodedContract<T> {
+  readonly event: CreatedEvent;
+  readonly value: T;
+}
+interface PoolIndexes {
+  pool(poolId: string): Promise<DecodedContract<PoolContract>>;
+  configurations(poolId: string): Promise<readonly DecodedContract<PoolConfigContract>[]>;
+  states(poolId: string): Promise<readonly DecodedContract<PoolStateContract>[]>;
+  delegations(poolId: string): Promise<readonly DecodedContract<VenueDelegationContract>[]>;
+}
+
+function sharedRead<T>(entries: Map<string, Promise<T>>, key: string, read: () => Promise<T>): Promise<T> {
+  let pending = entries.get(key);
+  if (!pending) {
+    pending = read().catch((error: unknown) => {
+      if (entries.get(key) === pending) entries.delete(key);
+      throw error;
+    });
+    entries.set(key, pending);
+  }
+  return pending;
+}
 
 /** The pool state's reserves, LP supply, spot price (quote per base, half up at scale 10) and invariant. */
 export function poolReserves(
@@ -208,9 +248,10 @@ function disclosure(event: CreatedEvent, synchronizerId: string): DisclosedContr
   };
 }
 
-function single(events: readonly CreatedEvent[], name: string): CreatedEvent {
+function single<T>(events: readonly T[], name: string): T {
   const [only] = events;
-  if (events.length !== 1 || !only) throw new Conflict(`${name} is missing or ambiguous`, POOL_UNAVAILABLE);
+  if (events.length !== 1 || only === undefined)
+    throw new Conflict(`${name} is missing or ambiguous`, POOL_UNAVAILABLE);
   return only;
 }
 
@@ -247,6 +288,10 @@ function backed(
  * read-only access to the DVV party.
  */
 export class CantonPools {
+  private observation: PoolObservationCache | undefined;
+  private observationSequence = 0;
+  private publishedObservationSequence = 0;
+
   constructor(
     private readonly ledger: Ledger,
     private readonly catalog: PoolCatalog,
@@ -270,78 +315,174 @@ export class CantonPools {
 
   /** Reads current pool health and reserves without disclosure payloads. */
   async observe(poolId: string): Promise<PoolSnapshot> {
-    return this.observeAt(await this.ledger.ledgerEnd()).read(poolId);
+    const sequence = ++this.observationSequence;
+    return this.readObserved(poolId, await this.ledger.ledgerEnd(), sequence);
   }
 
   /**
-   * Shares ACS collections within one informational operation. Catalog and registry data stay fresh;
-   * no ledger responses or caller credentials are retained between operations.
+   * Shares lean ACS collections only at the latest observed offset and service identity. Every
+   * operation rechecks service read rights before reuse; catalog and registry data stay fresh.
+   * Caller holdings and the complete disclosures needed for preparation never use this cache.
    */
   observeAt(offset: bigint): PoolObservations {
+    return {
+      pool: async (poolId) => {
+        const sequence = ++this.observationSequence;
+        const identity = await this.readIdentity();
+        const { contracts, indexes } = await this.observationReads(offset, identity, sequence);
+        if (indexes) return (await indexes.pool(poolId)).value;
+        return this.poolValue(await this.findPool(poolId, identity.dvv, contracts), identity.dvv);
+      },
+      components: async (poolId) => {
+        const sequence = ++this.observationSequence;
+        const identity = await this.readIdentity();
+        const { contracts, indexes } = await this.observationReads(offset, identity, sequence);
+        return this.componentsAt(poolId, offset, identity.dvv, contracts, indexes);
+      },
+      read: (poolId) => this.readObserved(poolId, offset, ++this.observationSequence),
+    };
+  }
+
+  private async readObserved(poolId: string, offset: bigint, sequence: number): Promise<PoolSnapshot> {
+    const identity = await this.readIdentity();
+    const { contracts, holdings, indexes } = await this.observationReads(offset, identity, sequence);
+    return this.readAt(poolId, offset, contracts, holdings, identity, indexes);
+  }
+
+  private async readIdentity(): Promise<PoolReadIdentity> {
+    return { operator: await this.ledger.primaryParty(), dvv: await this.catalog.dvv() };
+  }
+
+  private async observationReads(offset: bigint, identity: PoolReadIdentity, sequence: number): Promise<PoolReads> {
+    const cached = this.observation;
+    if (cached?.offset === offset && cached.operator === identity.operator && cached.dvv === identity.dvv) {
+      this.publishedObservationSequence = Math.max(this.publishedObservationSequence, sequence);
+      try {
+        if (await this.ledger.canReadAs([identity.operator, identity.dvv])) return cached;
+      } catch (error) {
+        if (this.observation === cached) this.observation = undefined;
+        throw error;
+      }
+      if (this.observation === cached) this.observation = undefined;
+      // Let the participant authorize the original read, including its original error response.
+      return {
+        contracts: (party, template) => this.contracts(party, template, offset, false),
+        holdings: (party) => this.holdings(party, offset),
+      };
+    }
     const templates = new Map<string, Promise<CreatedEvent[]>>();
     const holdings = new Map<string, Promise<CreatedEvent[]>>();
     const contracts: ContractRead = (party, template) => {
       const key = JSON.stringify([party, template.packageName, template.packageId, template.module, template.entity]);
-      let pending = templates.get(key);
-      if (!pending) {
-        pending = this.contracts(party, template, offset, false);
-        templates.set(key, pending);
-      }
-      return pending;
+      return sharedRead(templates, key, () => this.contracts(party, template, offset, false));
     };
-    const readHoldings: HoldingRead = (party) => {
-      let pending = holdings.get(party);
-      if (!pending) {
-        pending = this.holdings(party, offset);
-        holdings.set(party, pending);
-      }
-      return pending;
+    const snapshot = {
+      ...identity,
+      offset,
+      contracts,
+      holdings: (party: string) => sharedRead(holdings, party, () => this.holdings(party, offset)),
+      indexes: this.observationIndexes(contracts, identity),
     };
+    // An old offset or identity request may finish after a newer observation selected its snapshot.
+    if (sequence >= this.publishedObservationSequence) {
+      this.observation = snapshot;
+      this.publishedObservationSequence = sequence;
+    }
+    return snapshot;
+  }
+
+  /** Selection and decoding are immutable too; retain duplicate candidates and retry failed indexes. */
+  private observationIndexes(contracts: ContractRead, identity: PoolReadIdentity): PoolIndexes {
+    const index = <T>(
+      party: string,
+      template: DamlName,
+      entry: (event: CreatedEvent) => { readonly poolId: string; readonly value: T },
+    ): ((poolId: string) => Promise<readonly T[]>) => {
+      let pending: Promise<ReadonlyMap<string, readonly T[]>> | undefined;
+      return async (poolId) => {
+        if (!pending) {
+          const read = contracts(party, template).then((events) => {
+            const groups = new Map<string, T[]>();
+            for (const event of events) {
+              const { poolId, value } = entry(event);
+              const group = groups.get(poolId);
+              if (group) group.push(value);
+              else groups.set(poolId, [value]);
+            }
+            return groups;
+          });
+          pending = read.catch((error: unknown) => {
+            pending = undefined;
+            throw error;
+          });
+        }
+        return (await pending).get(poolId) ?? [];
+      };
+    };
+    const pools = index(identity.dvv, Pool, (event) => ({ poolId: event.contractId, value: event }));
+    const poolValues = new Map<string, Promise<DecodedContract<PoolContract>>>();
     return {
-      pool: async (poolId) => {
-        const dvv = await this.catalog.dvv();
-        return this.poolValue(await this.findPool(poolId, dvv, contracts), dvv);
-      },
-      read: (poolId) => this.readAt(poolId, offset, contracts, readHoldings),
+      // Decode only requested pools: an unrelated malformed pool did not block this read before indexing.
+      pool: (poolId) =>
+        sharedRead(poolValues, poolId, async () => {
+          const event = single(await pools(poolId), 'Pool');
+          return { event, value: this.poolValue(event, identity.dvv) };
+        }),
+      configurations: index(identity.dvv, PoolConfig, (event) => {
+        const value = poolConfig(event.createArgument);
+        return { poolId: value.poolCid, value: { event, value } };
+      }),
+      states: index(identity.dvv, PoolState, (event) => {
+        const value = poolState(event.createArgument);
+        return { poolId: value.poolCid, value: { event, value } };
+      }),
+      delegations: index(identity.operator, VenueDelegation, (event) => {
+        const value = venueDelegation(event.createArgument);
+        return { poolId: value.poolCid, value: { event, value } };
+      }),
     };
   }
 
-  private async readAt(
+  private async componentsAt(
     poolId: string,
     at: bigint,
+    dvv: string,
     contracts: ContractRead,
-    holdings: HoldingRead,
-  ): Promise<PoolSnapshot> {
+    indexes?: PoolIndexes,
+  ): Promise<PoolComponents> {
     const entry = await this.catalog.pool(poolId, DEX_PACKAGE_ID);
-    const operator = await this.ledger.primaryParty();
-    const dvv = await this.catalog.dvv();
-    const poolEvent = await this.findPool(poolId, dvv, contracts);
-    const value = this.poolValue(poolEvent, dvv);
-    const configEvent = single(
-      (await contracts(dvv, PoolConfig)).filter((event) => {
-        const config = poolConfig(event.createArgument);
-        return config.poolCid === poolId && config.dvv === dvv;
-      }),
-      'Pool configuration',
-    );
-    const stateEvent = single(
-      (await contracts(dvv, PoolState)).filter((event) => poolState(event.createArgument).poolCid === poolId),
-      'Pool state',
-    );
-    const config = poolConfig(configEvent.createArgument);
-    const state = poolState(stateEvent.createArgument);
+    let poolEvent: CreatedEvent;
+    let value: PoolContract;
+    if (indexes) ({ event: poolEvent, value } = await indexes.pool(poolId));
+    else {
+      poolEvent = await this.findPool(poolId, dvv, contracts);
+      value = this.poolValue(poolEvent, dvv);
+    }
+    let configurations: readonly DecodedContract<PoolConfigContract>[];
+    if (indexes) configurations = (await indexes.configurations(poolId)).filter(({ value }) => value.dvv === dvv);
+    else {
+      const selected: DecodedContract<PoolConfigContract>[] = [];
+      for (const event of await contracts(dvv, PoolConfig)) {
+        const value = poolConfig(event.createArgument);
+        if (value.poolCid === poolId && value.dvv === dvv) selected.push({ event, value });
+      }
+      configurations = selected;
+    }
+    const configuration = single(configurations, 'Pool configuration');
+    let states: readonly DecodedContract<PoolStateContract>[];
+    if (indexes) states = await indexes.states(poolId);
+    else {
+      const selected: DecodedContract<PoolStateContract>[] = [];
+      for (const event of await contracts(dvv, PoolState)) {
+        const value = poolState(event.createArgument);
+        if (value.poolCid === poolId) selected.push({ event, value });
+      }
+      states = selected;
+    }
+    const currentState = single(states, 'Pool state');
+    const { event: configEvent, value: config } = configuration;
+    const { event: stateEvent, value: state } = currentState;
     validateComponents(value, config, state);
-    const delegations = (await contracts(operator, VenueDelegation)).filter((event) => {
-      const delegation = venueDelegation(event.createArgument);
-      return (
-        delegation.poolCid === poolId &&
-        delegation.dvv === value.dvv &&
-        delegation.venueOperator === operator &&
-        config.venueOperator === operator
-      );
-    });
-    if (delegations.length > 1) throw new Error('Multiple settlement delegations for pool');
-    const { health, reason } = await this.health(value, state, delegations.length > 0, await holdings(value.dvv));
     return {
       poolId,
       name: entry.name,
@@ -355,7 +496,40 @@ export class CantonPools {
       config,
       stateEvent,
       state,
-      delegationEvent: delegations[0] ?? null,
+    };
+  }
+
+  private async readAt(
+    poolId: string,
+    at: bigint,
+    contracts: ContractRead,
+    holdings: HoldingRead,
+    identity?: PoolReadIdentity,
+    indexes?: PoolIndexes,
+  ): Promise<PoolSnapshot> {
+    const { operator, dvv } = identity ?? (await this.readIdentity());
+    const components = await this.componentsAt(poolId, at, dvv, contracts, indexes);
+    const { pool: value, config, state } = components;
+    const delegatedHere = (delegation: VenueDelegationContract) =>
+      delegation.poolCid === poolId &&
+      delegation.dvv === value.dvv &&
+      delegation.venueOperator === operator &&
+      config.venueOperator === operator;
+    let delegations: readonly DecodedContract<VenueDelegationContract>[];
+    if (indexes) delegations = (await indexes.delegations(poolId)).filter(({ value }) => delegatedHere(value));
+    else {
+      const selected: DecodedContract<VenueDelegationContract>[] = [];
+      for (const event of await contracts(operator, VenueDelegation)) {
+        const value = venueDelegation(event.createArgument);
+        if (delegatedHere(value)) selected.push({ event, value });
+      }
+      delegations = selected;
+    }
+    if (delegations.length > 1) throw new Error('Multiple settlement delegations for pool');
+    const { health, reason } = await this.health(value, state, delegations.length > 0, await holdings(value.dvv));
+    return {
+      ...components,
+      delegationEvent: delegations[0]?.event ?? null,
       health,
       reason,
     };
@@ -426,8 +600,8 @@ export class CantonPools {
   /** The trader's active access and KYC, issued by the pool's current operator. */
   async access(trader: string, configEvent: CreatedEvent, offset: bigint): Promise<CreatedEvent> {
     const { venueOperator: operator, poolCid } = poolConfig(configEvent.createArgument);
-    const candidates = await this.contracts(operator, PoolAccess, offset);
-    const attestations = await this.contracts(operator, KycAttestation, offset);
+    const candidates = await this.contracts(operator, PoolAccess, offset, false);
+    const attestations = await this.contracts(operator, KycAttestation, offset, false);
     const valid = currentPoolAccess(candidates, attestations, trader, operator, poolCid);
     if (!valid) throw new Conflict('Current KYC and access to this pool are required', 'POOL_ACCESS_REQUIRED');
     return valid;
@@ -443,7 +617,7 @@ export class CantonPools {
   ): Promise<string[]> {
     const candidates = await this.ledger
       .forCaller(accessToken)
-      .activeInterfaceContracts(trader, HoldingInterface, offset);
+      .activeInterfaceContracts(trader, HoldingInterface, offset, { includeCreatedEventBlob: false });
     return selectInputs(candidates, trader, instrument, amount);
   }
 

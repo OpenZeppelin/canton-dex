@@ -28,7 +28,7 @@ import { CantonOperatorSuccession } from './canton/operator-succession.js';
 import { CantonPoolOperators } from './canton/pool-operators.js';
 import { CantonPoolAuthority, CantonPoolLedger } from './canton/pool-ledger.js';
 import { CantonPoolAccess } from './canton/pool-access.js';
-import { CantonPools, poolTerms } from './canton/pools.js';
+import { CantonPools, poolTerms, type PoolObservations } from './canton/pools.js';
 import { CantonSettlementLedger } from './canton/settlement-ledger.js';
 import { TestTokenFixture } from './canton/test-tokens.js';
 import { DEX_PACKAGE_ID, packageOf } from './canton/packages.js';
@@ -243,15 +243,21 @@ function refreshOperators(refreshCatalogFor?: string): Promise<void> {
 }
 await refreshOperators();
 
-const market = new MarketWorkflow(
-  new MarketStore(db, (poolId) => poolStore.pool(poolId, DEX_PACKAGE_ID)),
-  new ConfiguredPriceSource(config.marketPrices),
-  async (poolId) => {
+/** Shares informational ACS reads across one market refresh, retaining current operator routing. */
+async function beginMarketPoolRead() {
+  const offset = await dvvLedger.ledgerEnd();
+  const observations = new Map<string, PoolObservations>();
+  return async (poolId: string) => {
     const owner = (await poolOperators()).get(poolId);
     if (owner === undefined) throw new NotFound();
     const context = operationsByParty.get(owner);
     if (!context || !readyOperators.has(owner)) throw new Unavailable('The pool operator is not ready');
-    const snapshot = await context.cantonPools.read(poolId);
+    let pools = observations.get(owner);
+    if (!pools) {
+      pools = context.cantonPools.observeAt(offset);
+      observations.set(owner, pools);
+    }
+    const snapshot = await pools.components(poolId);
     if (snapshot.config.venueOperator !== owner) throw new Unavailable('The pool operator changed during the read');
     return {
       poolId: snapshot.poolId,
@@ -265,7 +271,15 @@ const market = new MarketWorkflow(
       createdAt: snapshot.poolEvent.createdAt,
       updatedAt: snapshot.observedAt,
     };
-  },
+  };
+}
+
+const market = new MarketWorkflow(
+  new MarketStore(db, (poolId) => poolStore.pool(poolId, DEX_PACKAGE_ID)),
+  new ConfiguredPriceSource(config.marketPrices),
+  async (poolId) => (await beginMarketPoolRead())(poolId),
+  undefined,
+  beginMarketPoolRead,
 );
 
 const governance = new GovernanceWorkflow(
@@ -364,11 +378,7 @@ async function operatorPoolIds(request: FastifyRequest): Promise<readonly string
   const party = await accountParty(db, requireCaller(request).account.id);
   return party === null ? [] : ownedPoolIds(party);
 }
-registerHealth(
-  app,
-  { db: () => databaseReady(config.database), canton: () => ledgerReady(defaultOperations.ledger) },
-  deny,
-);
+registerHealth(app, { db: () => databaseReady(db), canton: () => ledgerReady(defaultOperations.ledger) }, deny);
 registerIamRoutes(app, db);
 registerOnboardingRoutes(app, onboardingStore, onboarding, authorizePool, operatorPoolIds);
 registerPoolRoutes(app, (request) => operations(request).pools, authorizePool);

@@ -161,6 +161,23 @@ describe('wallet request SQL', () => {
   it.each([
     ['swap', "r.family='swap'"],
     ['liquidity', "r.family IN ('deposit','withdraw')"],
+  ] as const)('checks for any %s progress without fetching request or signing payloads', async (family, predicate) => {
+    returnedRows = [];
+    expect(await store.hasProgress(family)).toBe(false);
+    returnedRows = [requestRow('swap', '00000000-0000-4000-8000-000000000003')];
+    expect(await store.hasProgress(family)).toBe(true);
+
+    expect(queries).toHaveLength(2);
+    const query = queries[0]?.sql.replace(/\s+/g, ' ');
+    expect(query).toBe(
+      `SELECT 1 FROM request_preparations p JOIN requests r ON r.id=p.request_id WHERE ${predicate} AND (p.status IN ('SUBMITTING','UNRESOLVED') OR p.action='SUBMIT' AND p.status='CONFIRMED' AND r.status IN ('READY','BLOCKED','EXPIRED','SETTLING','WITHDRAWING','WITHDRAWAL_UNRESOLVED','RECOVERING','RECOVERY_UNRESOLVED','CANCELLING')) LIMIT 1`,
+    );
+    expect(queries[0]?.parameters).toEqual([]);
+  });
+
+  it.each([
+    ['swap', "r.family='swap'"],
+    ['liquidity', "r.family IN ('deposit','withdraw')"],
   ] as const)(
     'preserves %s observation eligibility, pool scope and submission ordering in SQL',
     async (family, predicate) => {

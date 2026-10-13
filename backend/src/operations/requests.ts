@@ -40,6 +40,18 @@ export type PreparationRow = RequestRow &
 type ObservationRow = RequestRow & Pick<PreparationRow, 'preparation_id' | 'begin_offset'>;
 export type PageBoundary = { readonly createdAt: string; readonly id: string };
 
+const UNRESOLVED_PROGRESS = sql`p.status IN ('SUBMITTING','UNRESOLVED')`;
+const TRACKED_PROGRESS = sql`p.action='SUBMIT' AND p.status='CONFIRMED' AND r.status IN
+  ('READY','BLOCKED','EXPIRED','SETTLING','WITHDRAWING','WITHDRAWAL_UNRESOLVED','RECOVERING','RECOVERY_UNRESOLVED','CANCELLING')`;
+
+function progressFamily(selector?: 'swap' | 'liquidity') {
+  return selector === 'swap'
+    ? sql`r.family='swap'`
+    : selector === 'liquidity'
+      ? sql`r.family IN ('deposit','withdraw')`
+      : sql`true`;
+}
+
 /** Decodes the progress fields shared by all wallet request families. */
 export function requestFields(row: RequestRow) {
   return {
@@ -145,6 +157,8 @@ function readWalletPending(row: PreparationRow): WalletPending {
  * and records ledger confirmations and failures.
  */
 export class WalletRequestStore implements WalletProgress {
+  private readonly progressChecks = new Map<'swap' | 'liquidity', Promise<boolean>>();
+
   constructor(
     private readonly db: Db,
     private readonly maxBatchSize: number,
@@ -421,6 +435,18 @@ export class WalletRequestStore implements WalletProgress {
     });
   }
 
+  hasProgress(selector: 'swap' | 'liquidity'): Promise<boolean> {
+    const pending = this.progressChecks.get(selector);
+    if (pending) return pending;
+    // Operator contexts share this global predicate only while its query is in flight.
+    const check = sql`SELECT 1 FROM request_preparations p JOIN requests r ON r.id=p.request_id
+      WHERE ${progressFamily(selector)} AND (${UNRESOLVED_PROGRESS} OR ${TRACKED_PROGRESS}) LIMIT 1`
+      .execute(this.db)
+      .then((result) => result.rows.length > 0)
+      .finally(() => this.progressChecks.delete(selector));
+    this.progressChecks.set(selector, check);
+    return check;
+  }
   async unresolved(selector?: 'swap' | 'liquidity', poolIds?: readonly string[]): Promise<WalletPending[]> {
     return this.progress(selector, false, poolIds);
   }
@@ -443,16 +469,8 @@ export class WalletRequestStore implements WalletProgress {
     poolIds?: readonly string[],
   ): Promise<WalletObservation[] | WalletPending[]> {
     if (poolIds?.length === 0) return [];
-    const family =
-      selector === 'swap'
-        ? sql`r.family='swap'`
-        : selector === 'liquidity'
-          ? sql`r.family IN ('deposit','withdraw')`
-          : sql`true`;
-    const state = tracked
-      ? sql`p.action='SUBMIT' AND p.status='CONFIRMED' AND r.status IN
-        ('READY','BLOCKED','EXPIRED','SETTLING','WITHDRAWING','WITHDRAWAL_UNRESOLVED','RECOVERING','RECOVERY_UNRESOLVED','CANCELLING')`
-      : sql`p.status IN ('SUBMITTING','UNRESOLVED')`;
+    const family = progressFamily(selector);
+    const state = tracked ? TRACKED_PROGRESS : UNRESOLVED_PROGRESS;
     const order = tracked ? sql`ORDER BY r.submitted_at,r.id` : sql`ORDER BY p.created_at,p.id`;
     const pools = poolIds === undefined ? sql`true` : sql`r.terms->>'poolId' IN (${sql.join(poolIds)})`;
     const where = sql`${family} AND ${state} AND ${pools}`;

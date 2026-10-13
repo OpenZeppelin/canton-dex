@@ -449,6 +449,78 @@ describe('settlement workflow', () => {
     return new SettlementWorkflow(store, ledger, SILENT_LOG, CLOCK);
   }
 
+  it('does not query ownership or Canton when settlement workers have no candidates', async () => {
+    const poolIds = vi.fn().mockRejectedValue(new Error('Unexpected ownership read'));
+    workflow = new SettlementWorkflow(store, ledger, SILENT_LOG, CLOCK, {
+      poolIds,
+      ownsCommand: () => Promise.resolve(false),
+    });
+    const snapshot = vi.spyOn(ledger, 'snapshot');
+    const recover = vi.spyOn(ledger, 'recover');
+
+    await workflow.reconcile();
+    await workflow.automatic();
+
+    expect(poolIds).not.toHaveBeenCalled();
+    expect(snapshot).not.toHaveBeenCalled();
+    expect(recover).not.toHaveBeenCalled();
+    expect(ledger.operatorChangeReady).not.toHaveBeenCalled();
+    expect(ledger.submissions).toBe(0);
+  });
+
+  it('checks fresh ownership before observing or cancelling operator-change candidates', async () => {
+    store.operatorChanges.mockResolvedValue([
+      { poolId: 'pool', previousOperator: 'old-operator' },
+      { poolId: 'foreign', previousOperator: 'other-operator' },
+    ]);
+    ledger.operatorChangeReady.mockResolvedValue(true);
+    const poolIds = vi.fn<() => Promise<string[]>>().mockResolvedValue(['pool']);
+    workflow = new SettlementWorkflow(store, ledger, SILENT_LOG, CLOCK, {
+      poolIds,
+      ownsCommand: () => Promise.resolve(false),
+    });
+
+    await workflow.reconcile();
+    expect(ledger.operatorChangeReady).toHaveBeenCalledExactlyOnceWith('pool', 'old-operator');
+    expect(store.cancelForOperatorChange).toHaveBeenCalledExactlyOnceWith('pool', 'old-operator', NOW);
+    poolIds.mockResolvedValueOnce([]);
+    await workflow.reconcile();
+    poolIds.mockRejectedValueOnce(new Error('Ownership unavailable'));
+    await expect(workflow.reconcile()).rejects.toThrow('Ownership unavailable');
+    expect(store.cancelForOperatorChange).toHaveBeenCalledTimes(1);
+
+    await workflow.reconcile();
+    expect(poolIds).toHaveBeenCalledTimes(4);
+    expect(ledger.operatorChangeReady).toHaveBeenCalledTimes(2);
+    expect(store.cancelForOperatorChange).toHaveBeenCalledTimes(2);
+  });
+
+  it('checks fresh ownership before snapshotting or dispatching automatic candidates', async () => {
+    store.automaticEnabled = true;
+    store.queued = [swap(1n), swap(2n), swap(3n)];
+    vi.spyOn(store, 'automaticPools').mockResolvedValue(['pool', 'foreign']);
+    const snapshot = vi.spyOn(ledger, 'snapshot');
+    const poolIds = vi.fn<() => Promise<string[]>>().mockResolvedValue([]);
+    workflow = new SettlementWorkflow(store, ledger, SILENT_LOG, CLOCK, {
+      poolIds,
+      ownsCommand: () => Promise.resolve(false),
+    });
+
+    await workflow.automatic();
+    expect(snapshot).not.toHaveBeenCalled();
+    expect(ledger.submissions).toBe(0);
+    poolIds.mockResolvedValueOnce(['pool']);
+    await workflow.automatic();
+    expect(snapshot).toHaveBeenCalledExactlyOnceWith('pool');
+    expect(ledger.submissions).toBe(1);
+    poolIds.mockRejectedValueOnce(new Error('Ownership unavailable'));
+    await expect(workflow.automatic()).rejects.toThrow('Ownership unavailable');
+    await workflow.automatic();
+    expect(poolIds).toHaveBeenCalledTimes(4);
+    expect(snapshot).toHaveBeenCalledTimes(1);
+    expect(ledger.submissions).toBe(1);
+  });
+
   it('the configured batch maximum must fit the Daml limit at startup', () => {
     const db = withoutDatabase();
     for (const invalid of [0, 21, -2_147_483_648, 2_147_483_647]) {

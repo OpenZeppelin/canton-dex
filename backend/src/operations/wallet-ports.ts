@@ -50,7 +50,12 @@ export interface WalletLedger {
     accessToken: string,
   ): Promise<WalletConfirmation<F>>;
   recover<F extends WalletFamily>(pending: WalletPending<F>): Promise<WalletConfirmation<F> | undefined>;
-  observeMany(pending: readonly WalletObservation[], requestedEnd: bigint): Promise<WalletObservations>;
+  /** Observes the complete tracked family at a fresh snapshot, or an explicitly bounded earlier end. */
+  observeMany(
+    family: 'swap' | 'liquidity',
+    pending: readonly WalletObservation[],
+    requestedEnd?: bigint,
+  ): Promise<WalletObservations>;
   prepareRecovery<F extends WalletFamily>(
     commandId: string,
     request: WalletRequest<F>,
@@ -107,6 +112,7 @@ export interface WalletProgress {
   confirm(preparationId: string, confirmation: WalletConfirmation): Promise<void>;
   uncertain(preparationId: string): Promise<void>;
   rejected(preparationId: string, failure: WalletRejected): Promise<void>;
+  hasProgress(family: 'swap' | 'liquidity'): Promise<boolean>;
   unresolved(family?: 'swap' | 'liquidity', poolIds?: readonly string[]): Promise<WalletPending[]>;
   tracked(family?: 'swap' | 'liquidity', poolIds?: readonly string[]): Promise<WalletObservation[]>;
   pendingOwned<F extends WalletFamily>(family: F, id: string, caller: Account): Promise<WalletPending<F>>;

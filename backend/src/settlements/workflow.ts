@@ -253,7 +253,11 @@ export class SettlementWorkflow {
         }
       }
     }
-    for (const change of await this.store.operatorChanges(await this.scope?.poolIds())) {
+    const changes = await this.store.operatorChanges();
+    if (changes.length === 0) return;
+    const poolIds = await this.scope?.poolIds();
+    for (const change of changes) {
+      if (poolIds !== undefined && !poolIds.includes(change.poolId)) continue;
       try {
         if (!(await this.ledger.operatorChangeReady(change.poolId, change.previousOperator))) continue;
         await this.store.cancelForOperatorChange(change.poolId, change.previousOperator, this.clock());
@@ -264,7 +268,11 @@ export class SettlementWorkflow {
   }
 
   async automatic(): Promise<void> {
-    for (const poolId of await this.store.automaticPools(await this.scope?.poolIds())) {
+    const candidates = await this.store.automaticPools();
+    if (candidates.length === 0) return;
+    const poolIds = await this.scope?.poolIds();
+    for (const poolId of candidates) {
+      if (poolIds !== undefined && !poolIds.includes(poolId)) continue;
       try {
         const snapshot = await this.ledger.snapshot(poolId);
         if (snapshot.paused || !SETTLEABLE_HEALTH.has(snapshot.health)) continue;

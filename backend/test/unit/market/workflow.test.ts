@@ -206,4 +206,86 @@ describe('pool market summaries', () => {
     expect(store.summaries).toHaveLength(1);
     expect(read.mock.calls.map(([id]) => id)).toEqual([POOL.poolId]);
   });
+
+  it('shares one reader across a refresh and starts a fresh reader for the next pass', async () => {
+    const other = { ...POOL, poolId: 'other' };
+    store.ids = [POOL.poolId, other.poolId];
+    store.catalogue.set(other.poolId, other);
+    const individual = vi.fn(() => Promise.resolve(POOL));
+    const readers = [
+      vi.fn((id: string) => Promise.resolve(id === POOL.poolId ? POOL : other)),
+      vi.fn((id: string) => Promise.resolve(id === POOL.poolId ? POOL : other)),
+    ];
+    let pass = 0;
+    const begin = vi.fn(() => {
+      const reader = readers[pass++];
+      if (!reader) throw new Error('Unexpected refresh');
+      return Promise.resolve(reader);
+    });
+    const market = new MarketWorkflow(store, prices, individual, () => Date.parse(NOW), begin);
+    await market.refreshAll();
+    await market.refreshAll();
+    expect(begin).toHaveBeenCalledTimes(2);
+    for (const reader of readers) expect(reader.mock.calls.map(([id]) => id)).toEqual(store.ids);
+    expect(individual).not.toHaveBeenCalled();
+    expect(store.summaries).toHaveLength(4);
+    await market.summary(POOL.poolId);
+    expect(individual).toHaveBeenCalledOnce();
+    expect(begin).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not start a ledger read when there are no active pools', async () => {
+    store.ids = [];
+    const read = vi.fn(() => Promise.resolve(POOL));
+    const begin = vi.fn(() => Promise.resolve(read));
+    await new MarketWorkflow(store, prices, read, () => Date.parse(NOW), begin).refreshAll();
+    expect(begin).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it.each(['stateId', 'configId'] as const)(
+    'rereads a pool when a shared snapshot disagrees with the current catalogue %s',
+    async (field) => {
+      const current = { ...POOL, [field]: 'changed', settings: { ...POOL.settings, baseReserve: '4' } };
+      store.catalogue.set(POOL.poolId, current);
+      const fresh = vi.fn(() => Promise.resolve(current));
+      const shared = vi.fn(() => Promise.resolve(POOL));
+      const market = new MarketWorkflow(
+        store,
+        prices,
+        fresh,
+        () => Date.parse(NOW),
+        () => Promise.resolve(shared),
+      );
+      const save = vi.spyOn(store, 'saveSummary');
+      await market.refreshAll();
+      expect(shared).toHaveBeenCalledOnce();
+      expect(fresh).toHaveBeenCalledWith(POOL.poolId);
+      expect(store.summaries[0]?.baseReserve).toBe('4');
+      expect(save).toHaveBeenCalledWith(expect.objectContaining({ stateId: current.stateId }), current.stateId);
+    },
+  );
+
+  it('continues the shared refresh after one pool fails and retries it on the next pass', async () => {
+    const other = { ...POOL, poolId: 'other' };
+    store.ids = [POOL.poolId, other.poolId];
+    store.catalogue.set(other.poolId, other);
+    const reader = vi.fn((id: string) =>
+      id === POOL.poolId ? Promise.reject(new Error('Unavailable')) : Promise.resolve(other),
+    );
+    const begin = vi.fn(() => Promise.resolve(reader));
+    const market = new MarketWorkflow(
+      store,
+      prices,
+      () => Promise.resolve(POOL),
+      () => Date.parse(NOW),
+      begin,
+    );
+    await expect(market.refreshAll()).rejects.toBeInstanceOf(AggregateError);
+    expect(store.summaries.map((summary) => summary.poolId)).toEqual([other.poolId]);
+    reader.mockImplementation((id) => Promise.resolve(id === POOL.poolId ? POOL : other));
+    await market.refreshAll();
+    expect(store.summaries.map((summary) => summary.poolId)).toEqual([other.poolId, POOL.poolId, other.poolId]);
+    expect(begin).toHaveBeenCalledTimes(2);
+  });
 });

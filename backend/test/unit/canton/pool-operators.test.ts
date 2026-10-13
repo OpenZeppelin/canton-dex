@@ -24,10 +24,11 @@ function fixture() {
     }),
   );
   const end = vi.spyOn(ledger, 'ledgerEnd').mockResolvedValue(100n);
+  const canRead = vi.spyOn(ledger, 'canReadAs').mockResolvedValue(true);
   const read = vi
     .spyOn(ledger, 'activeContracts')
     .mockImplementation((_party, template, offset) => Promise.resolve(contracts(template, offset ?? 0n)));
-  return { end, read, owners: new CantonPoolOperators(ledger, 'dvv') };
+  return { end, canRead, read, owners: new CantonPoolOperators(ledger, 'dvv') };
 }
 
 describe('pool operator snapshots', () => {
@@ -38,8 +39,8 @@ describe('pool operator snapshots', () => {
     expect([...(await owners.read())]).toEqual([['pool', 'operator-100']]);
     expect(end).toHaveBeenCalledTimes(3);
     expect(read.mock.calls).toEqual([
-      ['dvv', Pool, 100n],
-      ['dvv', PoolConfig, 100n],
+      ['dvv', Pool, 100n, { includeCreatedEventBlob: false }],
+      ['dvv', PoolConfig, 100n, { includeCreatedEventBlob: false }],
     ]);
   });
 
@@ -67,6 +68,45 @@ describe('pool operator snapshots', () => {
     await expect(owners.read()).rejects.toThrow('participant unavailable');
   });
 
+  it('rechecks ACS after read rights are revoked at the same ledger offset', async () => {
+    const { canRead, read, owners } = fixture();
+    await owners.read();
+    canRead.mockResolvedValue(false);
+    read.mockRejectedValueOnce(new Error('read access revoked'));
+    await expect(owners.read()).rejects.toThrow('read access revoked');
+    canRead.mockResolvedValue(true);
+    expect((await owners.read()).get('pool')).toBe('operator-100');
+    expect(read).toHaveBeenCalledTimes(6);
+  });
+
+  it('does not serve cached ownership when the fresh permission check fails', async () => {
+    const { canRead, read, owners } = fixture();
+    await owners.read();
+    canRead.mockRejectedValueOnce(new Error('rights unavailable'));
+    await expect(owners.read()).rejects.toThrow('rights unavailable');
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([true, false])(
+    'does not replace newer ownership after a delayed permission result of %s',
+    async (allowed) => {
+      const { end, canRead, read, owners } = fixture();
+      await owners.read();
+      const rights = Promise.withResolvers<boolean>();
+      canRead.mockImplementationOnce(() => rights.promise);
+      const older = owners.read();
+      await vi.waitFor(() => {
+        expect(canRead).toHaveBeenCalledTimes(1);
+      });
+      end.mockResolvedValue(101n);
+      expect((await owners.read()).get('pool')).toBe('operator-101');
+      rights.resolve(allowed);
+      expect((await older).get('pool')).toBe('operator-100');
+      expect((await owners.read()).get('pool')).toBe('operator-101');
+      expect(read).toHaveBeenCalledTimes(6);
+    },
+  );
+
   it('does not replace a newer snapshot when an older concurrent read completes later', async () => {
     const { end, read, owners } = fixture();
     const older = Promise.withResolvers<CreatedEvent[]>();
@@ -83,6 +123,37 @@ describe('pool operator snapshots', () => {
     expect((await first).get('pool')).toBe('operator-100');
     expect((await owners.read()).get('pool')).toBe('operator-101');
     expect(read).toHaveBeenCalledTimes(4);
+  });
+
+  it('keeps the newer ownership cache when an earlier ledger-end response arrives late', async () => {
+    const { end, read, owners } = fixture();
+    const previous = Promise.withResolvers<bigint>();
+    end.mockResolvedValue(101n).mockReturnValueOnce(previous.promise);
+    const first = owners.read();
+    await vi.waitFor(() => {
+      expect(end).toHaveBeenCalledOnce();
+    });
+    expect((await owners.read()).get('pool')).toBe('operator-101');
+    previous.resolve(100n);
+    expect((await first).get('pool')).toBe('operator-100');
+    expect(read).toHaveBeenCalledTimes(4);
+    expect((await owners.read()).get('pool')).toBe('operator-101');
+    expect(read).toHaveBeenCalledTimes(4);
+  });
+
+  it('still shares newer ownership at the same offset after a delayed ledger-end response', async () => {
+    const { end, read, canRead, owners } = fixture();
+    const previous = Promise.withResolvers<bigint>();
+    end.mockReturnValueOnce(previous.promise);
+    const first = owners.read();
+    await vi.waitFor(() => {
+      expect(end).toHaveBeenCalledOnce();
+    });
+    expect((await owners.read()).get('pool')).toBe('operator-100');
+    previous.resolve(100n);
+    expect((await first).get('pool')).toBe('operator-100');
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(canRead).toHaveBeenCalledExactlyOnceWith(['dvv']);
   });
 
   it('does not evict a newer snapshot when an older concurrent read fails later', async () => {

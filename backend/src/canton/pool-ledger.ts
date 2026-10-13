@@ -426,6 +426,20 @@ export class CantonPoolAuthority implements PoolAuthorityLedger {
 /** Manages the operator's pool factory and proposals, and registers created pools' LP instruments. */
 export class CantonPoolLedger implements PoolLedger {
   readonly packageId = DEX_PACKAGE_ID;
+  private catalogueSequence = 0;
+  private publishedCatalogueSequence = 0;
+  private catalogue:
+    | {
+        readonly offset: bigint;
+        readonly operator: string;
+        readonly dvv: string;
+        readonly contracts: Promise<{
+          readonly pools: readonly CreatedEvent[];
+          readonly configs: readonly CreatedEvent[];
+          readonly states: readonly CreatedEvent[];
+        }>;
+      }
+    | undefined;
 
   constructor(
     private readonly ledger: Ledger,
@@ -514,36 +528,87 @@ export class CantonPoolLedger implements PoolLedger {
 
   /** Reads this operator's current pools for the DVV at one ledger offset and registers their LP instruments. */
   async pools(names: ReadonlyMap<string, string>, dvv: string): Promise<LedgerPool[]> {
+    const sequence = ++this.catalogueSequence;
     const operator = await this.operator();
     const offset = await this.ledger.ledgerEnd();
-    const current = async (template: DamlName) =>
-      (await this.ledger.activeContracts(dvv, template, offset)).filter((event) =>
-        isExactly(event.templateId, template),
-      );
-    const configs = (await current(PoolConfig)).map((event) => ({
-      event,
-      poolCid: poolConfig(event.createArgument).poolCid,
-    }));
-    const states = (await current(PoolState)).map((event) => ({
-      event,
-      poolCid: poolState(event.createArgument).poolCid,
-    }));
+    const contracts = await this.catalogueContracts(operator, dvv, offset, sequence);
+    const configs = new Map<string, { readonly event: CreatedEvent; readonly operator: string }[]>();
+    for (const event of contracts.configs) {
+      const value = poolConfig(event.createArgument);
+      const entries = configs.get(value.poolCid) ?? [];
+      entries.push({ event, operator: value.venueOperator });
+      configs.set(value.poolCid, entries);
+    }
+    const states = new Map<string, CreatedEvent[]>();
+    for (const event of contracts.states) {
+      const poolId = poolState(event.createArgument).poolCid;
+      const entries = states.get(poolId) ?? [];
+      entries.push(event);
+      states.set(poolId, entries);
+    }
     const result: LedgerPool[] = [];
-    for (const event of await current(Pool)) {
+    for (const event of contracts.pools) {
       const value = pool(event.createArgument);
       if (value.dvv !== dvv) continue;
-      const [config, ...otherConfigs] = configs.filter((candidate) => candidate.poolCid === event.contractId);
-      const [state, ...otherStates] = states.filter((candidate) => candidate.poolCid === event.contractId);
+      const [config, ...otherConfigs] = configs.get(event.contractId) ?? [];
+      const [state, ...otherStates] = states.get(event.contractId) ?? [];
       if (!config || !state || otherConfigs.length > 0 || otherStates.length > 0) {
         throw new Error('Pool does not have one current config and state');
       }
-      if (poolConfig(config.event.createArgument).venueOperator !== operator) continue;
+      if (config.operator !== operator) continue;
       const name =
         names.get(event.contractId) ?? `${value.baseToken.instrument.id} / ${value.quoteToken.instrument.id}`;
-      result.push(ledgerPool(event, config.event, state.event, name));
+      result.push(ledgerPool(event, config.event, state, name));
     }
-    for (const detail of result) await this.registerLpInstrument(detail);
+    if (result.length > 0) {
+      const instruments = await this.registry.instruments();
+      const registered = new Set(instruments.map(({ admin, id }) => JSON.stringify([admin, id])));
+      for (const detail of result) {
+        const { admin, id } = detail.settings.lpTokenInstrumentId;
+        const key = JSON.stringify([admin, id]);
+        if (registered.has(key)) continue;
+        await this.registerLpInstrument(detail);
+        registered.add(key);
+      }
+    }
     return result;
+  }
+
+  /** Ledger data is immutable at an offset; off-ledger read rights must still be checked before reuse. */
+  private async catalogueContracts(operator: string, dvv: string, offset: bigint, sequence: number) {
+    // Identity or ledger-end requests can complete after a later call selected its snapshot.
+    if (sequence >= this.publishedCatalogueSequence) this.publishedCatalogueSequence = sequence;
+    const previous = this.catalogue;
+    if (previous?.offset === offset && previous.operator === operator && previous.dvv === dvv) {
+      try {
+        if (await this.ledger.canReadAs([dvv])) return await previous.contracts;
+      } catch (error) {
+        if (this.catalogue === previous && sequence === this.publishedCatalogueSequence) this.catalogue = undefined;
+        throw error;
+      }
+      if (this.catalogue === previous && sequence === this.publishedCatalogueSequence) this.catalogue = undefined;
+      // A delayed rights response must not publish an older offset over a newer snapshot.
+      return this.readCatalogue(dvv, offset);
+    }
+    if (sequence < this.publishedCatalogueSequence) return this.readCatalogue(dvv, offset);
+    const contracts = this.readCatalogue(dvv, offset);
+    const snapshot = { operator, dvv, offset, contracts };
+    this.catalogue = snapshot;
+    try {
+      return await contracts;
+    } catch (error) {
+      if (this.catalogue === snapshot) this.catalogue = undefined;
+      throw error;
+    }
+  }
+
+  private async readCatalogue(dvv: string, offset: bigint) {
+    const current = async (template: DamlName) =>
+      (await this.ledger.activeContracts(dvv, template, offset, { includeCreatedEventBlob: false })).filter((event) =>
+        isExactly(event.templateId, template),
+      );
+    const [configs, states, pools] = await Promise.all([current(PoolConfig), current(PoolState), current(Pool)]);
+    return { configs, states, pools };
   }
 
   private async registerLpInstrument(detail: LedgerPool): Promise<void> {

@@ -405,21 +405,12 @@ export function createDatabase(config: DatabaseConfig, onError: (error: Error) =
   return new Kysely<Database>({ dialect: new PostgresDialect({ pool }) });
 }
 
-/** Probes connectivity outside the application pool, with connection and query timeouts. */
-export async function databaseReady(config: DatabaseConfig): Promise<void> {
-  const client = new pg.Client({
-    ...config,
-    connectionTimeoutMillis: READINESS_TIMEOUT_MS,
-    query_timeout: READINESS_TIMEOUT_MS,
+/** Probes the application pool with a fresh query and a bounded acquisition/execution deadline. */
+export async function databaseReady(db: Db): Promise<void> {
+  await sql`SELECT 1`.execute(db, {
+    signal: AbortSignal.timeout(READINESS_TIMEOUT_MS),
+    inflightQueryAbortStrategy: 'cancel query',
   });
-  // Connection errors reject connect/query too; their event must not escape the readiness probe.
-  client.on('error', () => undefined);
-  try {
-    await client.connect();
-    await client.query('SELECT 1');
-  } finally {
-    await client.end();
-  }
 }
 
 export function schemaStatements(): string {

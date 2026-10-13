@@ -354,6 +354,35 @@ export class Ledger {
     return optionalString(record(response.user, 'user').primaryParty, 'primaryParty') ?? '';
   }
 
+  /**
+   * Checks the service user's current explicit read rights before reusing an informational read.
+   * A false result requires the ordinary Ledger API read; it is not a substitute authorization
+   * decision. Rights are deliberately fetched on every call because changing them does not move
+   * the ledger offset or the user's resource version.
+   */
+  async canReadAs(parties: readonly string[]): Promise<boolean> {
+    const response = record(
+      await this.call('GET', `/v2/users/${encodeURIComponent(this.userId)}/rights`, QUICK_TIMEOUT_MS),
+      'rights',
+    );
+    const readers = new Set<string>();
+    let anyParty = false;
+    for (const right of repeated(response.rights, 'rights', record)) {
+      if (right.kind === undefined) continue;
+      const kind = record(right.kind, 'right kind');
+      if (kind.CanReadAsAnyParty !== undefined) {
+        record(record(kind.CanReadAsAnyParty, 'CanReadAsAnyParty').value, 'CanReadAsAnyParty value');
+        anyParty = true;
+      }
+      for (const name of ['CanReadAs', 'CanActAs']) {
+        if (kind[name] === undefined) continue;
+        const value = record(record(kind[name], name).value, `${name} value`);
+        readers.add(string(value.party, `${name} party`));
+      }
+    }
+    return anyParty || parties.every((party) => readers.has(party));
+  }
+
   async ledgerEnd(): Promise<bigint> {
     const response = record(await this.call('GET', '/v2/state/ledger-end', QUICK_TIMEOUT_MS), 'ledger end');
     return response.offset === undefined ? 0n : offset(response.offset, 'offset');
@@ -379,8 +408,11 @@ export class Ledger {
   }
 
   async hasPackage(packageId: string): Promise<boolean> {
-    const response = record(await this.call('GET', '/v2/packages', QUICK_TIMEOUT_MS), 'packages');
-    return strings(response.packageIds, 'packageIds').includes(packageId);
+    const response = record(
+      await this.call('GET', `/v2/packages/${encodeURIComponent(packageId)}/status`, QUICK_TIMEOUT_MS),
+      'package status',
+    );
+    return response.packageStatus === 'PACKAGE_STATUS_REGISTERED';
   }
 
   /** Active contracts of a template (a package-name identifier), at a fixed offset or the ledger end. */

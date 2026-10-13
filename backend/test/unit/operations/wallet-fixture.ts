@@ -215,14 +215,21 @@ export class WalletJournalFixture<D extends Domain = Domain> implements WalletPr
     this.failed.add(id);
     return Promise.resolve();
   }
-  unresolved(domain?: Domain) {
+  async hasProgress(domain: Domain): Promise<boolean> {
+    return (await this.unresolved(domain)).length > 0 || (await this.tracked(domain)).length > 0;
+  }
+  unresolved(domain?: Domain, poolIds?: readonly string[]) {
     return Promise.resolve(
       [...this.awaitingEvidence]
         .map((id) => this.preparation(id))
-        .filter((p) => !domain || (p.request.family === 'swap' ? 'swap' : 'liquidity') === domain),
+        .filter(
+          (p) =>
+            (!domain || (p.request.family === 'swap' ? 'swap' : 'liquidity') === domain) &&
+            (poolIds === undefined || poolIds.includes(p.request.terms.poolId)),
+        ),
     );
   }
-  tracked(domain?: Domain): Promise<WalletObservation[]> {
+  tracked(domain?: Domain, poolIds?: readonly string[]): Promise<WalletObservation[]> {
     return Promise.resolve(
       [...this.confirmed]
         .map((id) => this.preparation(id))
@@ -230,6 +237,7 @@ export class WalletJournalFixture<D extends Domain = Domain> implements WalletPr
           (p) =>
             p.action === 'SUBMIT' &&
             (!domain || (p.request.family === 'swap' ? 'swap' : 'liquidity') === domain) &&
+            (poolIds === undefined || poolIds.includes(p.request.terms.poolId)) &&
             !['SETTLED', 'WITHDRAWN', 'RECOVERED'].includes(this.record(p.request.requestId).status),
         )
         .map((p) => ({
@@ -414,7 +422,11 @@ export class WalletLedgerFixture implements WalletLedger {
     if (this.recoveryFailure) return Promise.reject(this.recoveryFailure);
     return Promise.resolve(this.evidence as WalletConfirmation<F> | undefined);
   }
-  observeMany(pending: readonly WalletObservation[], _requestedEnd: bigint): Promise<WalletObservations> {
+  observeMany(
+    _family: Domain,
+    pending: readonly WalletObservation[],
+    _requestedEnd?: bigint,
+  ): Promise<WalletObservations> {
     return Promise.resolve(
       new Map(pending.map((work) => [work.preparationId, { status: 'fulfilled', value: this.observation }])),
     );

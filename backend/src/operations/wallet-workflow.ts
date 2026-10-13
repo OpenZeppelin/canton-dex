@@ -117,13 +117,6 @@ function preparation<F extends WalletFamily>(pending: WalletPending<F>): WalletP
  * transactions, and reconciles ledger evidence.
  */
 export class WalletWorkflow {
-  // Only successful observations are remembered. Keep each worker's tracked set separate;
-  // uncertain commands still need fresh record-time evidence even at an unchanged ledger end.
-  private readonly observedOffsets = {
-    swap: new Map<string, bigint>(),
-    liquidity: new Map<string, bigint>(),
-  };
-
   constructor(
     private readonly store: WalletProgress,
     private readonly ledger: WalletLedger,
@@ -351,6 +344,10 @@ export class WalletWorkflow {
       );
       return;
     }
+    if (!(await this.store.hasProgress(family))) {
+      await this.ledger.observeMany(family, []);
+      return;
+    }
     const poolIds = await this.scope?.poolIds();
     for (const work of await this.store.unresolved(family, poolIds)) {
       if ((work.request.family === 'swap' ? 'swap' : 'liquidity') !== family) continue;
@@ -363,26 +360,16 @@ export class WalletWorkflow {
       }
     }
     const pending = await this.store.tracked(family, poolIds);
-    const offsets = this.observedOffsets[family];
-    const tracked = new Set(pending.map((work) => work.preparationId));
-    for (const id of offsets.keys()) if (!tracked.has(id)) offsets.delete(id);
-    if (pending.length === 0) return;
-    // Capture before reading evidence: a commit during the pass will be revisited next time.
-    const end = await this.ledger.offset();
-    const changed = pending.filter(
-      (work) =>
-        (work.request.family === 'swap' ? 'swap' : 'liquidity') === family && offsets.get(work.preparationId) !== end,
-    );
-    if (changed.length === 0) return;
-    for (const work of changed) offsets.delete(work.preparationId);
+    // The adapter captures the snapshot and retains only evidence for this complete family.
     let observations: WalletObservations;
     try {
-      observations = await this.ledger.observeMany(changed, end);
+      observations = await this.ledger.observeMany(family, pending);
     } catch (error) {
-      for (const work of changed) this.warn(work, error, 'observation');
+      for (const work of pending) this.warn(work, error, 'observation');
       return;
     }
-    for (const work of changed) {
+    for (const work of pending) {
+      if ((work.request.family === 'swap' ? 'swap' : 'liquidity') !== family) continue;
       try {
         const observation = observations.get(work.preparationId);
         if (!observation) throw new Error('Missing completion observation');
@@ -401,7 +388,6 @@ export class WalletWorkflow {
             );
           await this.store.confirm(work.preparationId, confirmation);
         }
-        offsets.set(work.preparationId, end);
       } catch (error) {
         this.warn(work, error, 'observation');
       }

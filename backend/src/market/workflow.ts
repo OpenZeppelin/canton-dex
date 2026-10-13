@@ -19,6 +19,7 @@ import {
 } from './model.js';
 
 const DAY_MS = 86_400_000;
+type ReadPool = (poolId: string) => Promise<PoolDetail>;
 
 interface PoolLock {
   readonly mutex: Mutex;
@@ -53,8 +54,9 @@ export class MarketWorkflow {
   constructor(
     private readonly store: MarketRepository,
     private readonly prices: PriceSource,
-    private readonly readPool: (poolId: string) => Promise<PoolDetail>,
+    private readonly readPool: ReadPool,
     private readonly clock: () => number = Date.now,
+    private readonly beginPoolRead?: () => Promise<ReadPool>,
   ) {}
 
   private async withPoolLock<T>(poolId: string, run: () => Promise<T>): Promise<T> {
@@ -91,10 +93,18 @@ export class MarketWorkflow {
 
   /** Each successful refresh also persists the summary used by operational inspection. */
   summary(poolId: string): Promise<MarketSummary> {
+    return this.refresh(poolId, this.readPool);
+  }
+
+  private refresh(poolId: string, readPool: ReadPool): Promise<MarketSummary> {
     return this.withPoolLock(poolId, async () => {
       // A later catalogue change must invalidate a summary read from an earlier ledger offset.
       const catalogue = await this.store.pool(poolId);
-      const pool = await this.readPool(poolId);
+      let pool = await readPool(poolId);
+      // A shared snapshot can predate a catalogue refresh while this pool waits for its lock.
+      if (readPool !== this.readPool && (pool.stateId !== catalogue.stateId || pool.configId !== catalogue.configId)) {
+        pool = await this.readPool(poolId);
+      }
       const materialized = await this.store.materialize(pool);
       const now = this.clock();
       const at = new Date(now).toISOString();
@@ -203,10 +213,13 @@ export class MarketWorkflow {
 
   /** The worker refreshes active pools through the same summary path. */
   async refreshAll(): Promise<void> {
+    const poolIds = await this.store.poolIds();
+    if (poolIds.length === 0) return;
+    const readPool = this.beginPoolRead === undefined ? this.readPool : await this.beginPoolRead();
     const failures: unknown[] = [];
-    for (const poolId of await this.store.poolIds()) {
+    for (const poolId of poolIds) {
       try {
-        await this.summary(poolId);
+        await this.refresh(poolId, readPool);
       } catch (error) {
         failures.push(error);
       }

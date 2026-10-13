@@ -1,21 +1,26 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as contracts from '../../../src/canton/contracts.js';
 import { pool, poolConfig, poolState, type DamlAccount } from '../../../src/canton/contracts.js';
 import { ServiceCredentials } from '../../../src/canton/credentials.js';
-import { LedgerHttp } from '../../../src/canton/http.js';
+import { record } from '../../../src/canton/decode.js';
+import { GRPC, LedgerHttp, LedgerRejected } from '../../../src/canton/http.js';
 import { InteractiveTransactions } from '../../../src/canton/interactive.js';
 import { Ledger, type CreatedEvent } from '../../../src/canton/ledger.js';
 import {
+  byName,
   byPackageId,
   DEX_PACKAGE_ID,
   HoldingInterface,
+  KycAttestation,
   Pool,
+  PoolAccess,
   PoolConfig,
   PoolState,
   VenueDelegation,
 } from '../../../src/canton/packages.js';
 import { CantonPools, poolTerms } from '../../../src/canton/pools.js';
 import { CantonRequestLedger } from '../../../src/canton/request-ledger.js';
-import { CantonTokenRegistry } from '../../../src/canton/token-registry.js';
+import { CantonTokenRegistry, type TokenSources } from '../../../src/canton/token-registry.js';
 import type { Account } from '../../../src/iam/accounts.js';
 import type { PoolDetail } from '../../../src/pools/model.js';
 import type { Instrument, Signer } from '../../../src/tokens/model.js';
@@ -69,7 +74,7 @@ function holding(id: string, owner: DamlAccount, instrument: Instrument, amount:
   );
 }
 
-function fixture() {
+function fixture(ids: readonly string[] = IDS) {
   const http = new LedgerHttp(new URL('http://127.0.0.1:1'));
   const ledger = Ledger.service(
     http,
@@ -81,11 +86,12 @@ function fixture() {
   );
   vi.spyOn(ledger, 'ledgerEnd').mockResolvedValue(OFFSET);
   vi.spyOn(ledger, 'primaryParty').mockResolvedValue('operator');
+  const rights = vi.spyOn(ledger, 'canReadAs').mockResolvedValue(true);
   vi.spyOn(ledger, 'singleSynchronizer').mockResolvedValue('sync');
   const events: CreatedEvent[] = [];
   const reserveHoldings: CreatedEvent[] = [];
   const details = new Map<string, PoolDetail>();
-  for (const id of IDS) {
+  for (const id of ids) {
     const value = {
       dvv: 'dvv',
       baseToken: token('issuer', 'BASE'),
@@ -138,7 +144,7 @@ function fixture() {
       createdEventBlob: include ? event.createdEventBlob : '',
     }));
   const active = vi.spyOn(ledger, 'activeContracts').mockImplementation((_party, template, at, options) => {
-    expect(at).toBe(OFFSET);
+    expect(typeof at).toBe('bigint');
     return Promise.resolve(
       strip(
         events.filter((event) => event.templateId === byPackageId(template)),
@@ -149,7 +155,7 @@ function fixture() {
   const holdings = vi.spyOn(ledger, 'activeInterfaceContracts').mockImplementation((party, name, at, options) => {
     expect(party).toBe('dvv');
     expect(name).toBe(HoldingInterface);
-    expect(at).toBe(OFFSET);
+    expect(typeof at).toBe('bigint');
     return Promise.resolve(strip(reserveHoldings, options?.includeCreatedEventBlob));
   });
   const source = vi.fn((admin: string) =>
@@ -159,12 +165,14 @@ function fixture() {
       settlementFactoryId: `${admin}-settlement`,
     }),
   );
-  const disclosures = vi.fn(() => Promise.reject(new Error('Health must not load registry blobs')));
+  const disclosures = vi.fn<TokenSources['disclosures']>(() =>
+    Promise.reject(new Error('Health must not load registry blobs')),
+  );
   const registry = new CantonTokenRegistry({
     source,
     disclosures,
-    disclosureMetadata: (admin, contractId) =>
-      Promise.resolve([{ templateId: `${admin}:Token:Factory`, contractId, synchronizerId: 'sync' }]),
+    disclosureMetadata: (_admin, contractId) =>
+      Promise.resolve([{ templateId: 'foreign:Token:Factory', contractId, synchronizerId: 'sync' }]),
   });
   const catalog = {
     dvv: () => Promise.resolve('dvv'),
@@ -189,14 +197,91 @@ function fixture() {
     source,
     disclosures,
     registry,
+    rights,
   };
 }
 
 afterEach(() => vi.restoreAllMocks());
 
 describe('informational pool reads', () => {
-  it('shares each ACS collection across pools only within one fixed-offset operation', async () => {
-    const { pools, active, holdings } = fixture();
+  it('indexes and decodes each collection once across three pools at the same snapshot', async () => {
+    const ids = ['one', 'two', 'three'];
+    const { pools, active, holdings, catalog } = fixture(ids);
+    const decodePool = vi.spyOn(contracts, 'pool');
+    const decodeConfig = vi.spyOn(contracts, 'poolConfig');
+    const decodeState = vi.spyOn(contracts, 'poolState');
+    const decodeDelegation = vi.spyOn(contracts, 'venueDelegation');
+    const metadata = vi.spyOn(catalog, 'pool');
+    const operation = pools.observeAt(OFFSET);
+
+    await Promise.all(ids.map((id) => operation.components(id)));
+    expect(decodeDelegation).not.toHaveBeenCalled();
+    expect(holdings).not.toHaveBeenCalled();
+    expect((await Promise.all(ids.map((id) => operation.read(id)))).map((value) => value.health)).toEqual([
+      'READY',
+      'READY',
+      'READY',
+    ]);
+    await Promise.all(ids.map((id) => pools.observeAt(OFFSET).components(id)));
+    await operation.pool('one');
+
+    for (const decode of [decodePool, decodeConfig, decodeState, decodeDelegation]) {
+      expect(decode).toHaveBeenCalledTimes(ids.length);
+    }
+    expect(active).toHaveBeenCalledTimes(4);
+    expect(holdings).toHaveBeenCalledOnce();
+    expect(metadata).toHaveBeenCalledTimes(3 * ids.length);
+
+    await pools.observeAt(OFFSET + 1n).read('one');
+    expect(decodePool).toHaveBeenCalledTimes(ids.length + 1);
+    for (const decode of [decodeConfig, decodeState, decodeDelegation]) {
+      expect(decode).toHaveBeenCalledTimes(2 * ids.length);
+    }
+    expect(active).toHaveBeenCalledTimes(8);
+  });
+
+  it.each([
+    { template: Pool, id: 'one', error: 'Pool is missing or ambiguous' },
+    { template: PoolConfig, id: 'config-one', error: 'Pool configuration is missing or ambiguous' },
+    { template: PoolState, id: 'state-one', error: 'Pool state is missing or ambiguous' },
+    { template: VenueDelegation, id: 'delegation-one', error: 'Multiple settlement delegations for pool' },
+  ])('preserves duplicate $template.entity candidates in the index', async ({ id, error }) => {
+    const { pools, events } = fixture();
+    const original = events.find((event) => event.contractId === id);
+    if (!original) throw new Error('Missing fixture contract');
+    events.push({ ...original });
+    await expect(pools.read('one', OFFSET)).rejects.toThrow(error);
+    await expect(pools.observe('one')).rejects.toThrow(error);
+  });
+
+  it.each([PoolConfig, PoolState, VenueDelegation])(
+    'preserves malformed $entity collection failures and retries the derived index',
+    async (template) => {
+      const { pools, events, active } = fixture();
+      const original = events.find((event) => event.templateId === byPackageId(template));
+      if (!original) throw new Error('Missing fixture contract');
+      const argument: Record<string, unknown> = {};
+      const invalid = { ...original, contractId: 'malformed-other', createArgument: argument };
+      events.push(invalid);
+      await expect(pools.read('one', OFFSET)).rejects.toThrow('Unexpected participant response');
+      await expect(pools.observe('one')).rejects.toThrow('Unexpected participant response');
+      // Repair the test response in place: the raw ACS fulfilled, only its derived index failed.
+      Object.assign(argument, record(original.createArgument, 'Fixture contract'), { poolCid: 'another-pool' });
+      expect((await pools.observe('one')).health).toBe('READY');
+      expect(active.mock.calls.filter(([, requested]) => requested === template)).toHaveLength(2);
+    },
+  );
+
+  it('decodes only a requested pool when an unrelated pool contract is malformed', async () => {
+    const { pools, events } = fixture();
+    events.push(createdEvent('another-pool', byPackageId(Pool), {}));
+    expect((await pools.read('one', OFFSET)).health).toBe('READY');
+    expect((await pools.observe('one')).health).toBe('READY');
+    await expect(pools.observeAt(OFFSET).pool('another-pool')).rejects.toThrow('Unexpected participant response');
+  });
+
+  it('shares each ACS collection across operations at one offset after checking current read rights', async () => {
+    const { pools, active, holdings, rights } = fixture();
     const operation = pools.observeAt(OFFSET);
     expect((await operation.pool('one')).lpToken.instrument.id).toBe('one');
     const values = await Promise.all(IDS.map((id) => operation.read(id)));
@@ -214,13 +299,15 @@ describe('informational pool reads', () => {
       values.every((value) => value.poolEvent.createdEventBlob === '' && value.stateEvent.createdEventBlob === ''),
     ).toBe(true);
     await pools.observe('one');
-    expect(active).toHaveBeenCalledTimes(8);
-    expect(holdings).toHaveBeenCalledTimes(2);
+    expect(active).toHaveBeenCalledTimes(4);
+    expect(holdings).toHaveBeenCalledOnce();
+    expect(rights.mock.calls).toEqual([[['operator', 'dvv']], [['operator', 'dvv']], [['operator', 'dvv']]]);
   });
 
   it('keeps complete pool and reserve disclosures for preparation after an informational read', async () => {
-    const { pools, active, holdings } = fixture();
+    const { pools, active, holdings, rights } = fixture();
     await pools.observe('one');
+    rights.mockRejectedValue(new Error('Preparation must authorize its own ACS reads'));
     const prepared = await pools.read('one', OFFSET);
     expect(active.mock.calls.slice(-4).every((call) => call[3]?.includeCreatedEventBlob === true)).toBe(true);
     expect(prepared.poolEvent.createdEventBlob).toBe(BLOB);
@@ -237,9 +324,12 @@ describe('informational pool reads', () => {
     ]);
     expect(disclosed.every((event) => event.createdEventBlob === BLOB)).toBe(true);
     expect(holdings.mock.lastCall).toEqual(['dvv', HoldingInterface, OFFSET]);
+    await pools.read('one', OFFSET);
+    expect(active).toHaveBeenCalledTimes(12);
+    expect(rights).not.toHaveBeenCalled();
   });
 
-  it('reads changed pause, name and factories even within an operation whose ledger offset did not move', async () => {
+  it('reads changed pause, name and factories across operations whose ledger offset did not move', async () => {
     const { pools, details, source, active } = fixture();
     const operation = pools.observeAt(OFFSET);
     const first = await operation.read('one');
@@ -249,7 +339,7 @@ describe('informational pool reads', () => {
     source.mockImplementation((admin) =>
       Promise.resolve({ admin, allocationFactoryId: 'replaced', settlementFactoryId: `${admin}-settlement` }),
     );
-    const changed = await operation.read('one');
+    const changed = await pools.observe('one');
     expect(first.health).toBe('READY');
     expect(changed).toMatchObject({ name: 'Renamed', paused: true, health: 'TOKEN_FACTORY_CHANGED' });
     expect(active).toHaveBeenCalledTimes(4);
@@ -260,6 +350,175 @@ describe('informational pool reads', () => {
     active.mockRejectedValueOnce(new Error('Unavailable'));
     await expect(pools.observeAt(OFFSET).pool('one')).rejects.toThrow('Unavailable');
     expect((await pools.observeAt(OFFSET).read('one')).health).toBe('READY');
+  });
+
+  it('retries only a failed holdings collection at the same offset', async () => {
+    const { pools, active, holdings } = fixture();
+    holdings.mockRejectedValueOnce(new Error('Holdings unavailable'));
+    await expect(pools.observe('one')).rejects.toThrow('Holdings unavailable');
+    expect((await pools.observe('one')).health).toBe('READY');
+    expect(active).toHaveBeenCalledTimes(4);
+    expect(holdings).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads market components without settlement health, reserve holdings or registry queries', async () => {
+    const { pools, active, holdings, source, details } = fixture();
+    const operation = pools.observeAt(OFFSET);
+    const components = await Promise.all(IDS.map((id) => operation.components(id)));
+    expect(components.map((value) => poolTerms(value.pool, value.config, value.state))).toEqual(
+      IDS.map((id) => details.get(id)?.settings),
+    );
+    expect(active.mock.calls.map(([, template]) => template.entity)).toEqual(['Pool', 'PoolConfig', 'PoolState']);
+    expect(holdings).not.toHaveBeenCalled();
+    expect(source).not.toHaveBeenCalled();
+    expect(components.every((value) => !('health' in value) && !('delegationEvent' in value))).toBe(true);
+    const detail = details.get('one');
+    if (!detail) throw new Error('Missing fixture pool');
+    details.set('one', { ...detail, name: 'Updated market', paused: true });
+    expect(await pools.observeAt(OFFSET).components('one')).toMatchObject({ name: 'Updated market', paused: true });
+    expect(active).toHaveBeenCalledTimes(3);
+    expect((await operation.read('one')).health).toBe('READY');
+    expect(active).toHaveBeenCalledTimes(4);
+    expect(holdings).toHaveBeenCalledOnce();
+  });
+
+  it('keeps only the latest offset, including on rollback to an offset previously observed', async () => {
+    const { pools, active } = fixture();
+    for (const at of [OFFSET, OFFSET + 1n, OFFSET + 2n, OFFSET]) await pools.observeAt(at).pool('one');
+    await pools.observeAt(OFFSET).pool('one');
+    expect(active.mock.calls.map((call) => call[2])).toEqual([OFFSET, OFFSET + 1n, OFFSET + 2n, OFFSET]);
+  });
+
+  it('invalidates the cache when either current service party or DVV changes at the same offset', async () => {
+    const { pools, ledger, catalog, active } = fixture();
+    await pools.observeAt(OFFSET).pool('one');
+    vi.spyOn(ledger, 'primaryParty').mockResolvedValue('successor');
+    await pools.observeAt(OFFSET).pool('one');
+    const authority = vi.spyOn(catalog, 'dvv').mockResolvedValue('other-dvv');
+    await expect(pools.observeAt(OFFSET).pool('one')).rejects.toThrow('Pool authority differs');
+    authority.mockResolvedValue('dvv');
+    await pools.observeAt(OFFSET).pool('one');
+    expect(active.mock.calls.map(([party]) => party)).toEqual(['dvv', 'dvv', 'other-dvv', 'dvv']);
+  });
+
+  it('does not serve cached data when the fresh identity or ledger-end request fails', async () => {
+    const { pools, ledger, active } = fixture();
+    await pools.observe('one');
+    vi.spyOn(ledger, 'primaryParty').mockRejectedValueOnce(new Error('Service user unavailable'));
+    await expect(pools.observe('one')).rejects.toThrow('Service user unavailable');
+    vi.spyOn(ledger, 'ledgerEnd').mockRejectedValueOnce(new Error('Ledger unavailable'));
+    await expect(pools.observe('one')).rejects.toThrow('Ledger unavailable');
+    expect(active).toHaveBeenCalledTimes(4);
+  });
+
+  it('uses the participant original refusal when read rights are revoked without moving the ledger', async () => {
+    const { pools, rights, active } = fixture();
+    await pools.observe('one');
+    rights.mockResolvedValueOnce(false);
+    const refusal = new LedgerRejected(403, 'PERMISSION_DENIED', GRPC.PERMISSION_DENIED, 'DVV read right revoked');
+    active.mockRejectedValueOnce(refusal);
+    await expect(pools.observe('one')).rejects.toBe(refusal);
+    expect(active).toHaveBeenCalledTimes(5);
+    expect((await pools.observe('one')).health).toBe('READY');
+    expect(active).toHaveBeenCalledTimes(9);
+  });
+
+  it('allows an ordinary ACS response when its explicit-rights precheck does not permit cache reuse', async () => {
+    const { pools, rights, active } = fixture();
+    await pools.observeAt(OFFSET).pool('one');
+    rights.mockResolvedValueOnce(false);
+    expect((await pools.observeAt(OFFSET).pool('one')).lpToken.instrument.id).toBe('one');
+    expect(active).toHaveBeenCalledTimes(2);
+    await pools.observeAt(OFFSET).pool('one');
+    expect(active).toHaveBeenCalledTimes(3);
+  });
+
+  it('propagates a rights endpoint failure and retries with a new snapshot at the same offset', async () => {
+    const { pools, rights, active } = fixture();
+    await pools.observeAt(OFFSET).pool('one');
+    const unavailable = new Error('Rights unavailable');
+    rights.mockRejectedValueOnce(unavailable);
+    await expect(pools.observeAt(OFFSET).pool('one')).rejects.toBe(unavailable);
+    expect(active).toHaveBeenCalledOnce();
+    await pools.observeAt(OFFSET).pool('one');
+    expect(active).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['false', 'error'] as const)('keeps a newer snapshot when an old rights check returns %s', async (finish) => {
+    const { pools, active, rights } = fixture();
+    await pools.observeAt(OFFSET).pool('one');
+    const oldRights = Promise.withResolvers<boolean>();
+    rights.mockReturnValueOnce(oldRights.promise);
+    const pending = pools.observeAt(OFFSET).pool('one');
+    const first = finish === 'error' ? expect(pending).rejects.toThrow('Old rights failed') : pending;
+    await vi.waitFor(() => {
+      expect(rights).toHaveBeenCalledOnce();
+    });
+    await pools.observeAt(OFFSET + 1n).pool('one');
+    if (finish === 'error') oldRights.reject(new Error('Old rights failed'));
+    else oldRights.resolve(false);
+    await first;
+    await pools.observeAt(OFFSET + 1n).pool('one');
+    expect(active).toHaveBeenCalledTimes(finish === 'error' ? 2 : 3);
+  });
+
+  it.each(['resolve', 'reject'] as const)('keeps a newer snapshot when an old ACS read later %ss', async (finish) => {
+    const { pools, active, events } = fixture();
+    const previous = Promise.withResolvers<CreatedEvent[]>();
+    active.mockImplementationOnce(() => previous.promise);
+    const pending = pools.observeAt(OFFSET).pool('one');
+    const first = finish === 'reject' ? expect(pending).rejects.toThrow('Old read failed') : pending;
+    await vi.waitFor(() => {
+      expect(active).toHaveBeenCalledOnce();
+    });
+    await pools.observeAt(OFFSET + 1n).pool('one');
+    if (finish === 'reject') previous.reject(new Error('Old read failed'));
+    else previous.resolve(events.filter((event) => event.templateId === byPackageId(Pool)));
+    await first;
+    await pools.observeAt(OFFSET + 1n).pool('one');
+    expect(active).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not publish an older snapshot after its identity request finishes late', async () => {
+    const { pools, ledger, active } = fixture();
+    const previous = Promise.withResolvers<string>();
+    const primary = vi.spyOn(ledger, 'primaryParty').mockReturnValueOnce(previous.promise);
+    const first = pools.observeAt(OFFSET).pool('one');
+    await vi.waitFor(() => {
+      expect(primary).toHaveBeenCalledOnce();
+    });
+    await pools.observeAt(OFFSET + 1n).pool('one');
+    previous.resolve('operator');
+    await first;
+    await pools.observeAt(OFFSET + 1n).pool('one');
+    expect(active.mock.calls.map((call) => call[2])).toEqual([OFFSET + 1n, OFFSET]);
+  });
+
+  it('does not publish an older snapshot after its ledger-end request finishes late', async () => {
+    const { pools, ledger, active } = fixture();
+    const previous = Promise.withResolvers<bigint>();
+    const end = vi
+      .spyOn(ledger, 'ledgerEnd')
+      .mockResolvedValue(OFFSET + 1n)
+      .mockReturnValueOnce(previous.promise);
+    const first = pools.observe('one');
+    await vi.waitFor(() => {
+      expect(end).toHaveBeenCalledOnce();
+    });
+    await pools.observe('one');
+    previous.resolve(OFFSET);
+    await first;
+    await pools.observe('one');
+    expect(active.mock.calls.map((call) => call[2])).toEqual([
+      OFFSET + 1n,
+      OFFSET + 1n,
+      OFFSET + 1n,
+      OFFSET + 1n,
+      OFFSET,
+      OFFSET,
+      OFFSET,
+      OFFSET,
+    ]);
   });
 
   it.each(['backing', 'delegation'] as const)(
@@ -278,6 +537,201 @@ describe('informational pool reads', () => {
       expect([observed.health, observed.reason]).toEqual([full.health, full.reason]);
     },
   );
+});
+
+describe('wallet quote reads', () => {
+  const operation = {
+    family: 'swap',
+    input: { poolId: 'one', direction: 'BaseToQuote', amountIn: '1', slippageBps: 100 },
+  } as const;
+
+  function quoteFixture() {
+    const current = fixture();
+    current.events.push(
+      createdEvent(
+        'access',
+        byPackageId(PoolAccess),
+        { trader: 'trader', venueOperator: 'operator', poolCid: 'one', attestationCid: 'kyc' },
+        { createdEventBlob: BLOB },
+      ),
+      createdEvent(
+        'kyc',
+        byPackageId(KycAttestation),
+        { trader: 'trader', venueOperator: 'operator', pools: ['one'] },
+        { createdEventBlob: BLOB },
+      ),
+    );
+    const available = holding(
+      'trader-input',
+      { owner: 'trader', provider: null, id: '' },
+      { admin: 'issuer', id: 'BASE' },
+      '10',
+    );
+    // Service reads use the fixture above; caller reads exercise Ledger's actual ACS filter and decoder.
+    const callerReads = vi.spyOn(current.http, 'call').mockImplementation(({ method, path, body }) => {
+      expect([method, path]).toEqual(['POST', '/v2/state/active-contracts']);
+      expect(body).toEqual({
+        activeAtOffset: OFFSET,
+        eventFormat: {
+          filtersByParty: {
+            trader: {
+              cumulative: [
+                {
+                  identifierFilter: {
+                    InterfaceFilter: {
+                      value: {
+                        interfaceId: byName(HoldingInterface),
+                        includeInterfaceView: true,
+                        includeCreatedEventBlob: false,
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          },
+          verbose: true,
+        },
+      });
+      return Promise.resolve([
+        {
+          contractEntry: {
+            JsActiveContract: {
+              createdEvent: {
+                ...available,
+                createdEventBlob: '',
+                interfaceViews: available.interfaceViews.map((view) => ({
+                  interfaceId: view.interfaceId,
+                  viewStatus: { code: view.statusCode },
+                  viewValue: view.value,
+                })),
+              },
+            },
+          },
+        },
+      ]);
+    });
+    const interactive = new InteractiveTransactions(current.http);
+    const requests = new CantonRequestLedger(
+      current.ledger,
+      current.pools,
+      current.catalog,
+      { signer: () => Promise.resolve(SIGNER) },
+      interactive,
+      current.registry,
+    );
+    return { ...current, requests, interactive, callerReads };
+  }
+
+  it('reuses only the authorized pool snapshot while reading access and each caller token afresh', async () => {
+    const { requests, callerReads, active, holdings, rights } = quoteFixture();
+    const first = await requests.quote(operation, 'first', CALLER, 'first-token');
+    const second = await requests.quote(operation, 'second', CALLER, 'second-token');
+    expect(second).toMatchObject({
+      stateId: 'state-one',
+      amountIn: first.amountIn,
+      expectedOut: first.expectedOut,
+      minOut: first.minOut,
+    });
+    expect(callerReads.mock.calls.map(([call]) => call.token)).toEqual(['first-token', 'second-token']);
+    expect(active.mock.calls.map(([, template]) => template.entity)).toEqual([
+      'Pool',
+      'PoolConfig',
+      'PoolState',
+      'VenueDelegation',
+      'PoolAccess',
+      'KycAttestation',
+      'PoolAccess',
+      'KycAttestation',
+    ]);
+    expect(active.mock.calls.every((call) => call[2] === OFFSET && call[3]?.includeCreatedEventBlob === false)).toBe(
+      true,
+    );
+    expect(active.mock.calls.slice(-4).map(([party]) => party)).toEqual([
+      'operator',
+      'operator',
+      'operator',
+      'operator',
+    ]);
+    expect(holdings).toHaveBeenCalledOnce();
+    expect(rights).toHaveBeenCalledExactlyOnceWith(['operator', 'dvv']);
+  });
+
+  it('rejects a fresh quote when KYC is revoked despite an unchanged cached pool', async () => {
+    const { requests, events, callerReads, holdings } = quoteFixture();
+    await requests.quote(operation, 'first', CALLER, 'first-token');
+    events.splice(
+      events.findIndex((event) => event.contractId === 'kyc'),
+      1,
+    );
+    await expect(requests.quote(operation, 'second', CALLER, 'second-token')).rejects.toMatchObject({
+      code: 'POOL_ACCESS_REQUIRED',
+    });
+    expect(holdings).toHaveBeenCalledOnce();
+    expect(callerReads).toHaveBeenCalledOnce();
+  });
+
+  it.each(['caller', 'service'] as const)(
+    'propagates revoked %s rights instead of returning a cached quote',
+    async (who) => {
+      const { requests, callerReads, rights } = quoteFixture();
+      await requests.quote(operation, 'first', CALLER, 'first-token');
+      const refusal = new LedgerRejected(403, 'PERMISSION_DENIED', GRPC.PERMISSION_DENIED, `${who} rights revoked`);
+      if (who === 'caller') callerReads.mockRejectedValueOnce(refusal);
+      else rights.mockRejectedValueOnce(refusal);
+      await expect(requests.quote(operation, 'second', CALLER, 'second-token')).rejects.toBe(refusal);
+      expect(callerReads).toHaveBeenCalledTimes(who === 'caller' ? 2 : 1);
+    },
+  );
+
+  it('prepares from complete pool and registry disclosures after a quote with no blobs', async () => {
+    const { requests, interactive, disclosures, active, callerReads } = quoteFixture();
+    const quote = await requests.quote(operation, 'quote', CALLER, 'quote-token');
+    expect(disclosures).not.toHaveBeenCalled();
+    active.mockClear();
+    disclosures.mockImplementation((admin, contractId) =>
+      Promise.resolve([
+        { templateId: `${admin}:Token:Factory`, contractId, createdEventBlob: BLOB, synchronizerId: 'sync' },
+      ]),
+    );
+    const prepare = vi.spyOn(interactive, 'prepare').mockResolvedValue({
+      preparedTransaction: 'prepared',
+      preparedTransactionHash: 'hash',
+      hashingSchemeVersion: 3,
+      partyId: 'trader',
+      publicKeyFingerprint: 'fingerprint',
+      expiresAt: quote.quoteExpiresAt,
+    });
+    await requests.prepare({ family: 'swap', terms: quote }, 'request', 'command', CALLER, 'prepare-token');
+    expect(prepare).toHaveBeenCalledOnce();
+    const call = prepare.mock.calls[0];
+    if (!call) throw new Error('Missing preparation');
+    expect(call.slice(0, 4)).toEqual(['command', 'trader', 'prepare-token', SIGNER.party]);
+    expect(call[4]).toMatchObject({
+      ExerciseCommand: {
+        contractId: 'access',
+        choiceArgument: { configCid: 'config-one', inputHoldingCids: ['trader-input'] },
+      },
+    });
+    expect(call[5].map((event) => event.contractId)).toEqual([
+      'issuer-allocation',
+      'issuer-settlement',
+      'one',
+      'config-one',
+    ]);
+    expect(call[5].every((event) => event.createdEventBlob === BLOB && event.synchronizerId === 'sync')).toBe(true);
+    expect(
+      active.mock.calls.map(([, template, , options]) => [template.entity, options?.includeCreatedEventBlob]),
+    ).toEqual([
+      ['Pool', true],
+      ['PoolConfig', true],
+      ['PoolState', true],
+      ['VenueDelegation', true],
+      ['PoolAccess', false],
+      ['KycAttestation', false],
+    ]);
+    expect(callerReads.mock.calls.map(([call]) => call.token)).toEqual(['quote-token', 'prepare-token']);
+  });
 });
 
 describe('LP position reads', () => {
@@ -326,7 +780,60 @@ describe('LP position reads', () => {
     await requests.positions(CALLER, 'second-token');
     expect(forwards.mock.calls).toEqual([['first-token'], ['second-token']]);
     expect(callerHoldings).toHaveBeenCalledTimes(2);
-    expect(active).toHaveBeenCalledTimes(8);
+    expect(active).toHaveBeenCalledTimes(4);
+  });
+
+  it('keeps instrument tuples distinct and sums only the trader basic account', async () => {
+    const account = { owner: 'trader', provider: null, id: '' };
+    const first = { admin: 'dvv:one', id: 'two' };
+    const second = { admin: 'dvv', id: 'one:two' };
+    const { requests, events } = positionsFixture([
+      holding('available-first', account, first, '2.25'),
+      holding('locked-first', account, first, '3.75', true),
+      holding('available-second', account, second, '1.125'),
+      holding('locked-second', account, second, '0.875', true),
+      holding('different-admin', account, { admin: 'other', id: first.id }, '999'),
+      holding('different-owner', { ...account, owner: 'someone-else' }, first, '999'),
+      holding('different-provider', { ...account, provider: 'provider' }, first, '999', true),
+    ]);
+    for (const [poolId, instrument] of [
+      ['one', first],
+      ['two', second],
+    ] as const) {
+      const index = events.findIndex((event) => event.contractId === poolId);
+      const original = events[index];
+      if (!original) throw new Error('Missing fixture pool');
+      events[index] = {
+        ...original,
+        createArgument: {
+          ...record(original.createArgument, 'Fixture pool'),
+          lpToken: token(instrument.admin, instrument.id),
+        },
+      };
+    }
+    const { items } = await requests.positions(CALLER, 'caller-token');
+    expect(items).toMatchObject([
+      {
+        poolId: 'one',
+        lpInstrument: first,
+        availableLp: '2.25',
+        allocatedLp: '3.75',
+        totalLp: '6',
+        share: '0.6',
+        baseValue: '60',
+        quoteValue: '120',
+      },
+      {
+        poolId: 'two',
+        lpInstrument: second,
+        availableLp: '1.125',
+        allocatedLp: '0.875',
+        totalLp: '2',
+        share: '0.2',
+        baseValue: '20',
+        quoteValue: '40',
+      },
+    ]);
   });
 
   it('reads actual pool instruments but skips state, health and registry when the trader holds no LP', async () => {

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Account } from '../../../src/iam/accounts.js';
 import { AccessDenied, Conflict } from '../../../src/platform/errors.js';
 import { PoolAuthorityWorkflow } from '../../../src/pools/authority.js';
@@ -200,7 +200,13 @@ class Progress implements PoolProgress, PoolAuthorityProgress {
     return Promise.resolve(this.current());
   }
 
-  pending(): Promise<readonly PendingProposal[]> {
+  hasPending(): Promise<boolean> {
+    return Promise.resolve(
+      this.proposal !== undefined && ['SUBMITTING', 'PENDING', 'UNRESOLVED'].includes(this.proposal.status),
+    );
+  }
+
+  pending(_operatorParty?: string): Promise<readonly PendingProposal[]> {
     const proposal = this.current();
     return Promise.resolve([{ proposal, commandId: proposal.proposalId, beginOffset: 42n }]);
   }
@@ -299,6 +305,72 @@ describe('pool workflow', () => {
     await workflow.reconcile();
     expect((await store.get()).error).toBeNull();
     expect(ledger.submissions).toBe(1);
+  });
+
+  it('does not read the ledger when there are no undecided proposals', async () => {
+    const { store, ledger, workflow } = fixture();
+    const operator = vi.spyOn(ledger, 'operator').mockRejectedValue(new Error('Unexpected identity read'));
+    const pending = vi.spyOn(store, 'pending');
+    const recover = vi.spyOn(ledger, 'recover');
+
+    await workflow.reconcile();
+
+    expect(operator).not.toHaveBeenCalled();
+    expect(pending).not.toHaveBeenCalled();
+    expect(recover).not.toHaveBeenCalled();
+  });
+
+  it('stops idle ledger reads after a proposal is withdrawn', async () => {
+    const { store, ledger, workflow } = fixture();
+    const proposal = await workflow.create(INPUT, OPERATOR);
+    await workflow.withdraw(proposal.proposalId, OPERATOR);
+    const operator = vi.spyOn(ledger, 'operator');
+    const pending = vi.spyOn(store, 'pending');
+    const recover = vi.spyOn(ledger, 'recover');
+
+    await workflow.reconcile();
+
+    expect(operator).not.toHaveBeenCalled();
+    expect(pending).not.toHaveBeenCalled();
+    expect(recover).not.toHaveBeenCalled();
+  });
+
+  it('reads the current operator for each pending pass and preserves its query scope', async () => {
+    const { store, ledger, workflow } = fixture();
+    await workflow.create(INPUT, OPERATOR);
+    const operator = vi.spyOn(ledger, 'operator');
+    const pending = vi.spyOn(store, 'pending');
+    const recover = vi.spyOn(ledger, 'recover');
+
+    await workflow.reconcile();
+    expect(pending).toHaveBeenLastCalledWith('operator');
+    expect(recover).toHaveBeenCalledTimes(1);
+    operator.mockResolvedValueOnce('successor');
+    pending.mockResolvedValueOnce([]);
+
+    await workflow.reconcile();
+
+    expect(operator).toHaveBeenCalledTimes(2);
+    expect(pending).toHaveBeenLastCalledWith('successor');
+    expect(recover).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries a failed identity read without recovering proposals under an old identity', async () => {
+    const { store, ledger, workflow } = fixture();
+    await workflow.create(INPUT, OPERATOR);
+    const operator = vi.spyOn(ledger, 'operator').mockRejectedValueOnce(new Error('Identity unavailable'));
+    const pending = vi.spyOn(store, 'pending');
+    const recover = vi.spyOn(ledger, 'recover');
+
+    await expect(workflow.reconcile()).rejects.toThrow('Identity unavailable');
+    expect(pending).not.toHaveBeenCalled();
+    expect(recover).not.toHaveBeenCalled();
+
+    await workflow.reconcile();
+
+    expect(operator).toHaveBeenCalledTimes(2);
+    expect(pending).toHaveBeenCalledExactlyOnceWith('operator');
+    expect(recover).toHaveBeenCalledTimes(1);
   });
 });
 

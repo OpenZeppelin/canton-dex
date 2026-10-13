@@ -136,6 +136,7 @@ export class PoolWorkflow {
   /** Confirms unfinished proposal outcomes from ledger history. */
   async reconcile(): Promise<void> {
     await this.lock.runExclusive(async () => {
+      if (!(await this.store.hasPending())) return;
       for (const pending of await this.store.pending(await this.ledger.operator())) {
         const id = pending.proposal.proposalId;
         try {

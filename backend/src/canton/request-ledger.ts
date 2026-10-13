@@ -1,3 +1,4 @@
+import { Mutex } from 'async-mutex';
 import type { Account } from '../iam/accounts.js';
 import { depositAmounts, MINIMUM_LIQUIDITY, withdrawalAmounts } from '../liquidity/math.js';
 import { LiquidityRejected } from '../liquidity/ports.js';
@@ -18,12 +19,12 @@ import type {
 import type { WalletLedger, WalletObservations } from '../operations/wallet-ports.js';
 import { divideFloor, NUMERIC_SCALE, numericUnits, plainText, trimmedText } from '../platform/decimal.js';
 import { Conflict, InvalidRequest } from '../platform/errors.js';
+import { jsonText } from '../platform/json.js';
 import { canonicalInstant, clockNanos, epochNanos, instantText, NANOS_PER_SECOND } from '../platform/time.js';
 import { BPS, floorTo, minimumOut, swapOutput, tokenAmount } from '../swaps/math.js';
 import type { Confirmation as SwapConfirmation } from '../swaps/model.js';
 import { SwapRejected } from '../swaps/ports.js';
-import { sameInstrument } from '../tokens/model.js';
-import { allocationView } from './allocations.js';
+import { allocationReleases, allocationView } from './allocations.js';
 import { pool as decodePool, holdingView, sameAccount, type PoolContract } from './contracts.js';
 import { definitelyRejected, LedgerRejected } from './http.js';
 import { verifyForAdmission, type InteractiveTransactions } from './interactive.js';
@@ -104,6 +105,22 @@ function observationRangeUnavailable(error: unknown): boolean {
   return error instanceof LedgerRejected && error.code !== undefined && OBSERVATION_RANGE_ERRORS.has(error.code);
 }
 
+interface ObservationProgress {
+  readonly fingerprint: string;
+  readonly through: bigint;
+  readonly released: ReadonlySet<string>;
+  readonly lastRelease: Pick<Transaction, 'updateId' | 'offset' | 'effectiveAt'> | undefined;
+  readonly cancellationReason: string | undefined;
+  readonly confirmation: WalletConfirmation | undefined;
+}
+
+interface ObservationScope {
+  readonly party: string;
+  readonly dvv: string;
+  end: bigint;
+  readonly requests: Map<string, ObservationProgress>;
+}
+
 /**
  * Prepares and submits signed swap, deposit and withdrawal requests from durable request records.
  * The wallet workflow dispatches each signed command once. `recover` checks uncertain outcomes in
@@ -111,6 +128,15 @@ function observationRangeUnavailable(error: unknown): boolean {
  * Family modules provide pricing and evidence checks.
  */
 export class CantonRequestLedger implements WalletLedger {
+  private readonly observationLocks = { swap: new Mutex(), liquidity: new Mutex() };
+  private readonly observations: Record<'swap' | 'liquidity', ObservationScope | undefined> = {
+    swap: undefined,
+    liquidity: undefined,
+  };
+  private observationEnd: bigint | undefined;
+  private observationGeneration = 0;
+  private readonly observationSnapshotLock = new Mutex();
+
   constructor(
     private readonly ledger: Ledger,
     private readonly pools: CantonPools,
@@ -148,7 +174,7 @@ export class CantonRequestLedger implements WalletLedger {
   ): Promise<WalletQuote> {
     const { family, input } = operation;
     const party = (await this.signers.signer(caller)).party.partyId;
-    const snapshot = await this.pools.read(input.poolId);
+    const snapshot = await this.pools.observe(input.poolId);
     if (family === 'deposit') requireLiquidityReady(snapshot);
     else requireReady(snapshot);
     await this.pools.access(party, snapshot.configEvent, snapshot.offset);
@@ -468,78 +494,214 @@ export class CantonRequestLedger implements WalletLedger {
     return undefined;
   }
 
-  /** Shares this pass's history while preserving each request's range and decoding failures. */
-  async observeMany(pending: readonly WalletObservation[], requestedEnd: bigint): Promise<WalletObservations> {
+  /** Keeps bounded completion evidence for the entire tracked family and reads only its new intervals. */
+  observeMany(
+    family: 'swap' | 'liquidity',
+    pending: readonly WalletObservation[],
+    requestedEnd?: bigint,
+  ): Promise<WalletObservations> {
+    return this.observationLocks[family].runExclusive(() => this.observeTracked(family, pending, requestedEnd));
+  }
+
+  private observationSnapshot(requestedEnd?: bigint): Promise<{ readonly end: bigint; readonly generation: number }> {
+    return this.observationSnapshotLock.runExclusive(async () => {
+      const currentEnd = await this.ledger.ledgerEnd();
+      if (this.observationEnd !== undefined && currentEnd < this.observationEnd) {
+        // A rollback invalidates partial evidence too, even when its request cursor is older.
+        this.observations.swap = undefined;
+        this.observations.liquidity = undefined;
+        this.observationGeneration += 1;
+      }
+      this.observationEnd = currentEnd;
+      const end = requestedEnd ?? currentEnd;
+      if (currentEnd < end) throw new Error(OBSERVATION_BEFORE_CHECKPOINT);
+      return { end, generation: this.observationGeneration };
+    });
+  }
+
+  private async observeTracked(
+    family: 'swap' | 'liquidity',
+    pending: readonly WalletObservation[],
+    requestedEnd: bigint | undefined,
+  ): Promise<WalletObservations> {
     const results = new Map<string, PromiseSettledResult<WalletConfirmation | undefined>>();
-    const eligible = pending.filter((work) => {
-      if (work.beginOffset >= 0n) return true;
+    if (pending.length === 0) {
+      this.observations[family] = undefined;
+      return results;
+    }
+    if (requestedEnd !== undefined && requestedEnd < 0n) throw new Error('Observation checkpoint must be non-negative');
+    const candidates = pending.filter((work) => {
+      if (work.beginOffset >= 0n && (work.request.family === 'swap' ? 'swap' : 'liquidity') === family) return true;
       results.set(work.preparationId, {
         status: 'rejected',
         reason: new Error(HISTORY_OUTSIDE_RANGE),
       });
       return false;
     });
-    const [first] = eligible;
-    if (!first) return results;
-    const begin = eligible.reduce(
-      (minimum, work) => (work.beginOffset < minimum ? work.beginOffset : minimum),
-      first.beginOffset,
-    );
+    if (candidates.length === 0) return results;
+    let end: bigint;
+    let generation: number;
+    try {
+      ({ end, generation } = await this.observationSnapshot(requestedEnd));
+    } catch (reason) {
+      for (const work of candidates) results.set(work.preparationId, { status: 'rejected', reason });
+      return results;
+    }
+    const eligible = candidates.filter((work) => {
+      if (work.beginOffset <= end) return true;
+      results.set(work.preparationId, { status: 'rejected', reason: new Error(HISTORY_OUTSIDE_RANGE) });
+      return false;
+    });
+    if (eligible.length === 0) return results;
+    const requireCurrentGeneration = () => {
+      if (generation !== this.observationGeneration) throw new Error(OBSERVATION_BEFORE_CHECKPOINT);
+    };
     const dvv = await this.pools.dvv();
     const party = await this.ledger.primaryParty();
+    requireCurrentGeneration();
+    let scope = this.observations[family];
+    if (!scope || scope.party !== party || scope.dvv !== dvv) {
+      scope = { party, dvv, end, requests: new Map() };
+      this.observations[family] = scope;
+    }
+    // A queued older call must not erase a newer cursor or retire its tracked requests.
+    if (scope.end > end) {
+      const reason = new Error('Observation checkpoint precedes the last requested snapshot');
+      for (const work of eligible) results.set(work.preparationId, { status: 'rejected', reason });
+      return results;
+    }
+    scope.end = end;
+    const tracked = new Set(pending.map((work) => work.preparationId));
+    for (const id of scope.requests.keys()) if (!tracked.has(id)) scope.requests.delete(id);
+    for (const id of results.keys()) scope.requests.delete(id);
+    const changed: { work: WalletObservation; progress: ObservationProgress }[] = [];
+    for (const work of eligible) {
+      const { request } = work;
+      const fingerprint = jsonText([
+        work.beginOffset,
+        request.family,
+        request.requestId,
+        request.terms,
+        request.allocationCids,
+      ]);
+      let progress = scope.requests.get(work.preparationId);
+      if (progress && progress.fingerprint !== fingerprint) {
+        scope.requests.delete(work.preparationId);
+        progress = undefined;
+      }
+      if (progress?.through === end || progress?.confirmation?.status === 'SETTLED') {
+        results.set(work.preparationId, { status: 'fulfilled', value: progress.confirmation });
+      } else {
+        changed.push({
+          work,
+          progress: progress ?? {
+            fingerprint,
+            through: work.beginOffset,
+            released: new Set(),
+            lastRelease: undefined,
+            cancellationReason: undefined,
+            confirmation: undefined,
+          },
+        });
+      }
+    }
+    const [first] = changed;
+    if (!first) return results;
+    const begin = changed.reduce(
+      (minimum, { progress }) => (progress.through < minimum ? progress.through : minimum),
+      first.progress.through,
+    );
+    const histories = new Map<bigint, Promise<History>>();
+    const historyFrom = (cursor: bigint): Promise<History> => {
+      let history = histories.get(cursor);
+      if (!history) {
+        history = this.ledger.observationHistory(cursor, party, [dvv], end);
+        histories.set(cursor, history);
+      }
+      return history;
+    };
     let shared: History | undefined;
     try {
-      shared = await this.ledger.observationHistory(begin, party, [dvv]);
+      shared = await historyFrom(begin);
     } catch (error) {
-      if (!observationRangeUnavailable(error)) throw error;
+      requireCurrentGeneration();
+      if (!observationRangeUnavailable(error)) {
+        for (const { work } of changed) results.set(work.preparationId, { status: 'rejected', reason: error });
+        return results;
+      }
       // An unavailable old range must not prevent newer requests from making progress.
     }
-    if (shared && shared.endOffset < requestedEnd) throw new Error(OBSERVATION_BEFORE_CHECKPOINT);
+    requireCurrentGeneration();
+    if (shared && shared.endOffset < end) {
+      const reason = new Error(OBSERVATION_BEFORE_CHECKPOINT);
+      for (const { work } of changed) results.set(work.preparationId, { status: 'rejected', reason });
+      return results;
+    }
     let unavailable: { error: unknown } | undefined;
-    for (const work of eligible) {
+    const intervals = new Map<bigint, readonly Transaction[]>();
+    const cursorUses = new Map<bigint, number>();
+    for (const { progress } of changed) {
+      cursorUses.set(progress.through, (cursorUses.get(progress.through) ?? 0) + 1);
+    }
+    for (const { work, progress } of changed) {
+      requireCurrentGeneration();
       try {
         if (unavailable) throw unavailable.error;
         let history = shared;
         if (!history) {
-          if (work.beginOffset > requestedEnd) throw new Error(HISTORY_OUTSIDE_RANGE);
           try {
-            history = await this.ledger.observationHistory(work.beginOffset, party, [dvv]);
+            history = await historyFrom(progress.through);
           } catch (error) {
             if (!observationRangeUnavailable(error)) unavailable = { error };
             throw error;
           }
         }
-        if (history.endOffset < requestedEnd) {
+        requireCurrentGeneration();
+        if (history.endOffset < end) {
           unavailable = { error: new Error(OBSERVATION_BEFORE_CHECKPOINT) };
           throw unavailable.error;
         }
-        if (work.beginOffset > history.endOffset) throw new Error(HISTORY_OUTSIDE_RANGE);
+        if (progress.through > history.endOffset) throw new Error(HISTORY_OUTSIDE_RANGE);
+        let transactions = intervals.get(progress.through);
+        if (!transactions) {
+          transactions = history.transactions.filter((tx) => tx.offset > progress.through);
+        }
+        if ((cursorUses.get(progress.through) ?? 1) > 1) intervals.set(progress.through, transactions);
+        const next = this.observation(work, transactions, dvv, progress, history.endOffset);
+        scope.requests.set(work.preparationId, next);
         results.set(work.preparationId, {
           status: 'fulfilled',
-          value: this.observation(
-            work,
-            history.transactions.filter((tx) => tx.offset > work.beginOffset),
-            dvv,
-          ),
+          value: next.confirmation,
         });
       } catch (error) {
         results.set(work.preparationId, { status: 'rejected', reason: error });
+      } finally {
+        const remaining = (cursorUses.get(progress.through) ?? 1) - 1;
+        if (remaining > 0) cursorUses.set(progress.through, remaining);
+        else {
+          cursorUses.delete(progress.through);
+          histories.delete(progress.through);
+          intervals.delete(progress.through);
+        }
       }
     }
+    requireCurrentGeneration();
     return results;
   }
 
-  private observation<F extends WalletFamily>(
-    pending: WalletObservation<F>,
+  private observation(
+    pending: WalletObservation,
     history: readonly Transaction[],
     dvv: string,
-  ): WalletConfirmation<F> | undefined {
+    progress: ObservationProgress,
+    through: bigint,
+  ): ObservationProgress {
     const request = pending.request;
     const [input, output] = request.family === 'swap' ? request.allocationCids : [];
     for (const tx of history) {
       if (request.family !== 'swap') {
         const result = settlementResult(tx, request);
-        if (result) return this.settled(tx, request, result) as WalletConfirmation<F>;
+        if (result) return { ...progress, through, confirmation: this.settled(tx, request, result) };
         continue;
       }
       for (const event of createdEvents(tx)) {
@@ -552,12 +714,47 @@ export class CantonRequestLedger implements WalletLedger {
           receipt.trader === request.terms.trader &&
           receipt.poolCid === request.terms.poolId
         ) {
-          return this.settled(tx, request, { amountOut: trimmedText(receipt.amountOut) }) as WalletConfirmation<F>;
+          return {
+            ...progress,
+            through,
+            confirmation: this.settled(tx, request, { amountOut: trimmedText(receipt.amountOut) }),
+          };
         }
       }
     }
-    return this.releases(history, request, dvv, history.at(-1)?.offset ?? pending.beginOffset) as
-      WalletConfirmation<F> | undefined;
+    // Receipt precedence is intentional: malformed release evidence cannot hide a later receipt.
+    let released = progress.released;
+    let lastRelease = progress.lastRelease;
+    let cancellationReason = progress.cancellationReason;
+    const ids = new Set(request.allocationCids);
+    const expected = request.family === 'swap' ? 2 : 3;
+    if (ids.size === expected && request.allocationCids.length === expected) {
+      const release = allocationReleases(
+        history,
+        request.allocationCids.filter((id) => !released.has(id)),
+        request.terms.trader,
+        [dvv],
+      );
+      released = new Set(request.allocationCids.filter((id) => !release.remaining.includes(id)));
+      if (release.transaction) {
+        const { updateId, offset, effectiveAt } = release.transaction;
+        lastRelease = { updateId, offset, effectiveAt };
+      }
+      cancellationReason = release.cancellationReason ?? cancellationReason;
+    }
+    const confirmation: WalletConfirmation | undefined =
+      released.size === expected && lastRelease
+        ? {
+            status: cancellationReason ? 'CANCELLED' : request.family === 'swap' ? 'WITHDRAWN' : 'RECOVERED',
+            allocationCids: request.allocationCids,
+            result: null,
+            updateId: lastRelease.updateId,
+            offset: lastRelease.offset,
+            confirmedAt: canonicalInstant(lastRelease.effectiveAt),
+            ...(cancellationReason ? { cancellationReason } : {}),
+          }
+        : undefined;
+    return { ...progress, through, released, lastRelease, cancellationReason, confirmation };
   }
 
   async prepareRecovery<F extends WalletFamily>(
@@ -636,18 +833,23 @@ export class CantonRequestLedger implements WalletLedger {
     )
       .map((event) => holdingView(interfaceView(event, HoldingInterface)))
       .filter((holding) => sameAccount(holding.account, basicAccount(trader)));
+    const balances = new Map<string, { available: bigint; allocated: bigint }>();
+    for (const holding of holdings) {
+      const key = jsonText([holding.instrumentId.admin, holding.instrumentId.id]);
+      const balance = balances.get(key) ?? { available: 0n, allocated: 0n };
+      if (holding.locked) balance.allocated += numericUnits(holding.amount);
+      else balance.available += numericUnits(holding.amount);
+      balances.set(key, balance);
+    }
     const items: Position[] = [];
     const observed = this.pools.observeAt(offset);
     for (const detail of await this.catalog.pools(DEX_PACKAGE_ID)) {
       const value = await observed.pool(detail.poolId);
       const lpInstrument = instrumentOf(value.lpToken);
-      let available = 0n;
-      let allocated = 0n;
-      for (const holding of holdings) {
-        if (!sameInstrument(holding.instrumentId, lpInstrument)) continue;
-        if (holding.locked) allocated += numericUnits(holding.amount);
-        else available += numericUnits(holding.amount);
-      }
+      const { available, allocated } = balances.get(jsonText([lpInstrument.admin, lpInstrument.id])) ?? {
+        available: 0n,
+        allocated: 0n,
+      };
       const total = available + allocated;
       if (total === 0n) continue;
       const snapshot = await observed.read(detail.poolId);

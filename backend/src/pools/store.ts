@@ -78,6 +78,8 @@ function toDetail(row: Selectable<PoolsTable>): PoolDetail {
  * Status predicates and row locks guard proposal transitions.
  */
 export class PoolStore implements PoolProgress, PoolAuthorityProgress {
+  private pendingCheck: Promise<boolean> | undefined;
+
   constructor(private readonly db: Executor) {}
 
   async dvv(): Promise<string> {
@@ -119,6 +121,22 @@ export class PoolStore implements PoolProgress, PoolAuthorityProgress {
       .orderBy('p.id')
       .execute();
     return rows.map(toProposal);
+  }
+
+  hasPending(): Promise<boolean> {
+    if (this.pendingCheck) return this.pendingCheck;
+    // Operator contexts share this global predicate only while its query is in flight.
+    this.pendingCheck = this.db
+      .selectFrom('pool_proposals')
+      .select('id')
+      .where('status', 'in', UNDECIDED)
+      .limit(1)
+      .executeTakeFirst()
+      .then((row) => row !== undefined)
+      .finally(() => {
+        this.pendingCheck = undefined;
+      });
+    return this.pendingCheck;
   }
 
   async pending(operatorParty?: string): Promise<PendingProposal[]> {
@@ -379,7 +397,7 @@ export class PoolStore implements PoolProgress, PoolAuthorityProgress {
     return result.numUpdatedRows === 1n;
   }
 
-  /** Upserts a ledger pool while preserving its stored name and existing creation time. */
+  /** Persists ledger changes while preserving the name, creation time and unchanged rows. */
   async save(pool: LedgerPool, db: Executor = this.db): Promise<void> {
     await db
       .insertInto('pools')
@@ -402,7 +420,11 @@ export class PoolStore implements PoolProgress, PoolAuthorityProgress {
           active: true,
           created_at: sql`COALESCE(pools.created_at, excluded.created_at)`,
           updated_at: excluded.ref('excluded.updated_at'),
-        })),
+        })).where(sql<boolean>`pools.config_id IS DISTINCT FROM excluded.config_id
+            OR pools.state_id IS DISTINCT FROM excluded.state_id
+            OR pools.settings IS DISTINCT FROM excluded.settings
+            OR NOT pools.active
+            OR (pools.created_at IS NULL AND excluded.created_at IS NOT NULL)`),
       )
       .execute();
     await db
