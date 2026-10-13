@@ -22,6 +22,8 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+      - name: Test development healthchecks
+        run: node --test ../scripts/development/healthcheck.test.mjs
       - name: Build contracts and generate package IDs
         working-directory: .
         run: |

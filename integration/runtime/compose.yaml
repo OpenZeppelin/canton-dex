@@ -167,6 +167,7 @@ services:
       - backend-dist:/app/dist:ro
       - backend-generated:/app/src/canton/generated:ro
   integration-runner:
+    cpus: "${DEX_INTEGRATION_RUNNER_CPUS:-0.5}"
     image: ${DEX_INTEGRATION_IMAGE:?}
     build:
       context: ..

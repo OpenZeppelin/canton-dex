@@ -42,8 +42,8 @@ Readiness probes poll once per second during initial startup, so each ready
 dependency can unblock the next service promptly. Their ordinary polling intervals
 remain unchanged.
 The startup interval requires [Docker Engine 25+](https://docs.docker.com/reference/dockerfile/#healthcheck).
-The backend and frontend probes use Node's HTTP client and consume the response
-body before reporting success, avoiding a separate `fetch` stack on each probe.
+The backend and frontend probes use native `curl` and consume the response
+body before reporting success, avoiding a Node process on each probe.
 The application participant starts alongside Splice and waits for an initialized,
 active sequencer before connecting. Its readiness marker still requires an active
 synchronizer connection and the traffic grant.
@@ -57,6 +57,41 @@ the affected containers to apply the profile.
 The SV participant, sequencer and mediator initialize fresh identities directly
 in Canton with Splice's expected identifier, avoiding its empty-identity grace
 waits. Existing persisted IDs, keys and topology are resumed unchanged.
+
+## CPU budget
+
+Every development service, including preparation and the contract test profile,
+has a CPU quota. The eight long-running services total **6.5 CPU cores** by default:
+
+| Service | CPU cores | Override |
+| --- | ---: | --- |
+| Canton | 1.5 | `DEX_CANTON_CPUS` |
+| Application participant | 1.5 | `DEX_PARTICIPANT_CPUS` |
+| Splice | 1.5 | `DEX_SPLICE_CPUS` |
+| LocalNet PostgreSQL | 0.5 | `DEX_POSTGRES_CPUS` |
+| Keycloak | 0.5 | `DEX_KEYCLOAK_CPUS` |
+| Backend | 0.5 | `DEX_BACKEND_CPUS` |
+| Application PostgreSQL | 0.25 | `DEX_APP_DB_CPUS` |
+| Frontend | 0.25 | `DEX_FRONTEND_CPUS` |
+
+Both contract builders receive 1 CPU each (`DEX_CONTRACT_BUILD_CPUS`). Backend
+dependency preparation and bootstrap receive 0.25 each (`DEX_DEPENDENCIES_CPUS`,
+`DEX_BOOTSTRAP_CPUS`); backend and frontend preparation receive 0.5 each
+(`DEX_BACKEND_PREPARE_CPUS`, `DEX_FRONTEND_PREPARE_CPUS`). All 14 service definitions
+sum to 10 CPUs if started together, including the optional test builder. Normal
+startup runs a smaller set because preparation dependencies serialize some work.
+
+These are per-container quotas, not a Docker-wide budget. Additional `compose run`
+containers, replicas and separate projects each get their own quota. The integration
+runner receives 0.5 CPU (`DEX_INTEGRATION_RUNNER_CPUS`); each integration worker adds
+its own runner and backend. Use `INTEGRATION_WORKERS=1` for diagnosis alongside the
+development stack. Image builds, Docker Desktop overhead and host processes such as
+Ollama are outside these service quotas. CPU quotas also do not cap RAM or GPU usage.
+
+To persist an override, export it in the shell that starts Compose, then recreate
+the affected service with `up -d --no-build --no-deps SERVICE`. A restart alone does
+not change its quota. Avoid increasing several quotas during a model/traffic
+comparison; keep the same budget across measurement phases.
 
 ## Apply changes
 
@@ -241,10 +276,11 @@ build context and keeps a `.dockerignore` there. Use absolute host paths for ext
 CLI bind mounts, such as `-v "$PWD":/workspace:ro`, to avoid resolving them under
 `docker/`.
 
-`localnet/compose.override.yaml` supplies only DEX Keycloak ports, realm and theme.
+`localnet/compose.override.yaml` supplies DEX Keycloak ports, realm and theme,
+and CPU quotas for the five LocalNet infrastructure services.
 `localnet/application.env` selects the minimal profile and sets the application
-participant's one-party allocation limit and cumulative 1 GiB development traffic
-allowance through LocalNet options.
+participant's one-party allocation limit and maximum cumulative development traffic
+allowance (`9223372036854775807` bytes, approximately 8 EiB) through LocalNet options.
 The release owns participant bootstrap, node identities, startup timing and profile
 configuration; the DEX does not duplicate those files. Override paths are relative
 to the first file in that include group,

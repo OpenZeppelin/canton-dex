@@ -1,5 +1,14 @@
 services:
+  postgres:
+    cpus: "${DEX_POSTGRES_CPUS:-0.5}"
+  canton:
+    cpus: "${DEX_CANTON_CPUS:-1.5}"
+  splice:
+    cpus: "${DEX_SPLICE_CPUS:-1.5}"
+  application-participant:
+    cpus: "${DEX_PARTICIPANT_CPUS:-1.5}"
   keycloak:
+    cpus: "${DEX_KEYCLOAK_CPUS:-0.5}"
     ports: ['127.0.0.1:18082:8082']
     volumes:
       # Include overrides resolve paths from .deps/cn-localnet/infra/compose.yaml.
