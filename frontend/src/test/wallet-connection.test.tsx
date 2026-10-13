@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { BACKGROUND_POLL_MS } from '../app/polling';
 import { DexProvider, type Session } from '../app/runtime';
 import { WalletConnectionProvider, useWalletConnection } from '../app/walletConnection';
 import { WalletAction } from '../features/wallet/WalletAction';
@@ -277,27 +278,139 @@ describe('shared wallet connection', () => {
     expect(status).toHaveBeenCalledTimes(3);
   });
 
-  it('refreshes visible tabs every 30 seconds and stops when unmounted', async () => {
+  it('refreshes visible tabs every minute and stops when unmounted', async () => {
     vi.useFakeTimers();
     const status = vi.fn<() => Promise<WalletConnectionStatus>>().mockResolvedValue('connected');
     const view = workspace(testWallet({ status }));
     await act(async () => {});
-    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    await act(() => vi.advanceTimersByTimeAsync(BACKGROUND_POLL_MS / 2));
+    expect(status).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(BACKGROUND_POLL_MS / 2));
     expect(status).toHaveBeenCalledTimes(2);
     view.unmount();
-    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    await act(() => vi.advanceTimersByTimeAsync(BACKGROUND_POLL_MS));
     expect(status).toHaveBeenCalledTimes(2);
   });
 
-  it('does not poll a hidden tab', async () => {
+  it('owns no polling timer while hidden and refreshes immediately on return', async () => {
     vi.useFakeTimers();
     const status = vi.fn<() => Promise<WalletConnectionStatus>>().mockResolvedValue('connected');
     workspace(testWallet({ status }));
     await act(async () => {});
-    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
-    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    fireEvent(document, new Event('visibilitychange'));
+    expect(vi.getTimerCount()).toBe(0);
+    await act(() => vi.advanceTimersByTimeAsync(BACKGROUND_POLL_MS));
     fireEvent(window, new Event('focus'));
     expect(status).toHaveBeenCalledTimes(1);
+
+    visibility.mockReturnValue('visible');
+    fireEvent(document, new Event('visibilitychange'));
+    fireEvent(window, new Event('focus'));
+    await act(async () => {});
+    expect(status).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  it('waits for visibility before starting its first passive check', async () => {
+    vi.useFakeTimers();
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    const status = vi.fn<() => Promise<WalletConnectionStatus>>().mockResolvedValue('connected');
+    workspace(testWallet({ status }));
+    await act(async () => {});
+    expect(status).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(screen.getByLabelText('Wallet checking')).toHaveTextContent('false');
+
+    visibility.mockReturnValue('visible');
+    fireEvent(document, new Event('visibilitychange'));
+    await act(async () => {});
+    expect(status).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText('Wallet ready')).toHaveTextContent('true');
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  it('cancels a hidden passive check and ignores its late failure', async () => {
+    vi.useFakeTimers();
+    const pending = deferred<WalletConnectionStatus>();
+    const status = vi
+      .fn<() => Promise<WalletConnectionStatus>>()
+      .mockResolvedValueOnce('connected')
+      .mockImplementationOnce(() => pending.promise)
+      .mockResolvedValueOnce('connected');
+    workspace(testWallet({ status }));
+    await act(async () => {});
+    fireEvent(window, new Event('focus'));
+    expect(screen.getByLabelText('Wallet checking')).toHaveTextContent('true');
+    expect(vi.getTimerCount()).toBe(2);
+
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    fireEvent(document, new Event('visibilitychange'));
+    expect(vi.getTimerCount()).toBe(0);
+    await act(async () => {});
+    expect(screen.getByLabelText('Wallet checking')).toHaveTextContent('false');
+    expect(screen.getByLabelText('Wallet ready')).toHaveTextContent('true');
+    expect(screen.getByLabelText('Connection error')).toBeEmptyDOMElement();
+
+    await act(() => vi.advanceTimersByTimeAsync(BACKGROUND_POLL_MS));
+    await act(async () => pending.reject(new Error('Late passive failure.')));
+    expect(status).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(screen.getByLabelText('Connection error')).toBeEmptyDOMElement();
+
+    visibility.mockReturnValue('visible');
+    fireEvent(document, new Event('visibilitychange'));
+    await act(async () => {});
+    expect(status).toHaveBeenCalledTimes(3);
+    expect(screen.getByLabelText('Wallet ready')).toHaveTextContent('true');
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  it('preserves explicit approval and verification when the wallet hides the tab', async () => {
+    vi.useFakeTimers();
+    const approval = deferred<void>();
+    const verification = deferred<WalletConnectionStatus>();
+    const connect = vi.fn(() => approval.promise);
+    const status = vi
+      .fn<() => Promise<WalletConnectionStatus>>()
+      .mockResolvedValueOnce('disconnected')
+      .mockImplementationOnce(() => verification.promise);
+    workspace(testWallet({ status, connect }));
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Connect directly' }));
+    await act(async () => {});
+
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    fireEvent(document, new Event('visibilitychange'));
+    await act(() => vi.advanceTimersByTimeAsync(BACKGROUND_POLL_MS));
+    expect(vi.getTimerCount()).toBe(0);
+    expect(screen.getByLabelText('Wallet connecting')).toHaveTextContent('true');
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(status).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      approval.resolve();
+      await approval.promise;
+    });
+    expect(status).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(1);
+    visibility.mockReturnValue('visible');
+    fireEvent(document, new Event('visibilitychange'));
+    expect(vi.getTimerCount()).toBe(2);
+    visibility.mockReturnValue('hidden');
+    fireEvent(document, new Event('visibilitychange'));
+    expect(vi.getTimerCount()).toBe(1);
+    expect(screen.getByLabelText('Wallet connecting')).toHaveTextContent('true');
+    expect(screen.getByLabelText('Connection error')).toBeEmptyDOMElement();
+
+    await act(async () => {
+      verification.resolve('connected');
+      await verification.promise;
+    });
+    expect(screen.getByLabelText('Wallet ready')).toHaveTextContent('true');
+    expect(screen.getByLabelText('Wallet connecting')).toHaveTextContent('false');
+    expect(screen.getByLabelText('Connection error')).toBeEmptyDOMElement();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('does not keep a connected state after a failed passive RPC', async () => {

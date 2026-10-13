@@ -1,6 +1,7 @@
 import { LoadingButton as Button } from '@openzeppelin/ui-components';
 import type { TaggedRequest } from '@canton-dex/client';
 import { useDemoApi, useDexClient, useWallet } from '../../app/runtime';
+import { pollingInterval } from '../../app/polling';
 import { useAsync } from '../../app/useAsync';
 import type { Onboarding } from '../../lib/api/types';
 import { shortParty } from '../../lib/labels';
@@ -9,7 +10,7 @@ import { StatusBadge } from '../../ui/Badge';
 import { Card, CardHeader } from '../../ui/Card';
 import { PageHeader } from '../../ui/PageHeader';
 import { AsyncSection, EmptyState, ErrorState, Loading, RefreshFailure } from '../../ui/States';
-import { isSettling } from '../onboarding/progress';
+import { hasPendingOnboardingOperation, isSettling } from '../onboarding/progress';
 import { OnboardingJourney } from '../onboarding/OnboardingJourney';
 import { usePoolCatalogue } from '../pools/PoolStatus';
 import { accessiblePoolIds, grantedPoolIds, usePoolAccess } from '../pools/usePoolAccess';
@@ -41,6 +42,7 @@ export function TraderDashboard({
   const wallet = useWallet();
   const onboarding = useAsync((signal) => client.onboarding.mine({ signal }), [client], {
     pollWhile: isSettling,
+    intervalMs: (onboarding) => pollingInterval(hasPendingOnboardingOperation(onboarding)),
   });
   const catalogue = usePoolCatalogue();
 

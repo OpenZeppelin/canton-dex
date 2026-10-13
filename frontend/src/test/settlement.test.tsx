@@ -45,6 +45,16 @@ import {
   USDC,
   withdrawal,
 } from './venue-fixtures';
+// Lifecycle scenarios use a short passive cadence. polling.test.ts and
+// settlement-polling.test.tsx verify production timing with fake clocks.
+vi.mock('../app/polling', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../app/polling')>();
+  return {
+    ...actual,
+    BACKGROUND_POLL_MS: actual.PENDING_OPERATION_POLL_MS,
+    pollingInterval: () => actual.PENDING_OPERATION_POLL_MS,
+  };
+});
 
 /** A swap as the queue carries it, tagged with its kind and its hold. */
 function queued(request: Swap, deferred = false): SettlementRequest {
@@ -531,6 +541,7 @@ describe('what the dashboard reads', () => {
     await summaryCard('Swaps');
 
     await pick(user, 'Pool', OTHER.name);
+    await showFamily(user, /^Swaps/);
 
     await waitFor(() => expect(policy).toHaveBeenLastCalledWith(OTHER_ID, 'swap', expect.anything()));
     await waitFor(() => expect(previewed.mock.calls.at(-1)?.[0]).toBe(OTHER_ID));
@@ -773,7 +784,7 @@ describe('saving one queue’s settings', () => {
     expect(await settingsButton('Automatic · 7 per batch', 10_000)).toBeInTheDocument();
     expect(screen.getByLabelText(BATCH_SIZE_EXACT)).toHaveValue(7);
     expect(screen.getByLabelText(AUTOMATIC)).toBeChecked();
-    await waitFor(() => expect(run).toHaveAccessibleDescription('Refreshing the preview'));
+    await waitFor(() => expect(run).toHaveAccessibleDescription('Refresh the preview'));
 
     await saveBatchSize(user, '8');
     await waitFor(() =>

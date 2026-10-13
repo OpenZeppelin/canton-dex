@@ -54,7 +54,7 @@ function useObserved<T>(
 
 /** An action requests a fresh observation without discarding the source's baseline. */
 function useSource<T>(run: (signal: AbortSignal) => Promise<T>, deps: readonly unknown[]) {
-  const result = useAsync(run, deps, { pollWhile: () => true, intervalMs: 10_000, retryInitialError: true });
+  const result = useAsync(run, deps, { pollWhile: () => true, retryInitialError: true });
   const { revision } = useNotifications();
   const observedRevision = useRef(revision);
   useEffect(() => {

@@ -11,6 +11,7 @@ import {
 import type { TaggedRequest } from '@canton-dex/client';
 import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { useDexClient } from '../../app/runtime';
+import { pollingInterval } from '../../app/polling';
 import { useAsync, useChange } from '../../app/useAsync';
 import { useNow } from '../../app/useNow';
 import type { InstrumentId, LiquidityStatus, SwapStatus, TokenBalance } from '../../lib/api/types';
@@ -26,6 +27,8 @@ import {
 import { StatusBadge } from '../../ui/Badge';
 import { AsyncSection } from '../../ui/States';
 import { lacksPoolAccess } from '../onboarding/progress';
+import { hasPendingLiquidityOperation } from '../liquidity/terms';
+import { hasPendingSwapOperation } from '../swap/terms';
 import { useSwapReclaim } from '../swap/reclaim';
 import { walletMessage, type WalletSigner } from '../wallet/signing';
 import { WalletAction } from '../wallet/WalletAction';
@@ -193,6 +196,12 @@ function LockedRequests({
     pollWhile: (page) =>
       page.items.some((item) =>
         item.type === 'swap' ? SWAP_LOCKS.has(item.request.status) : LIQUIDITY_LOCKS.has(item.request.status),
+      ),
+    intervalMs: (page) =>
+      pollingInterval(
+        page?.items.some((item) =>
+          item.type === 'swap' ? hasPendingSwapOperation(item.request) : hasPendingLiquidityOperation(item.request),
+        ) ?? false,
       ),
   });
   const reclaim = useSwapReclaim(signer, balances, openPoolIds);

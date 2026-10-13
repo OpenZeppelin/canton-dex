@@ -12,6 +12,7 @@ import {
 } from '@openzeppelin/ui-components';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useDexClient } from '../../app/runtime';
+import { pollingInterval } from '../../app/polling';
 import { useAction, useAsync } from '../../app/useAsync';
 import type { PoolDetail, PoolProposalRecord } from '../../lib/api/types';
 import { Card } from '../../ui/Card';
@@ -21,7 +22,13 @@ import { TokenPair } from '../../ui/TokenLogo';
 import { PoolContracts, PoolDetails, PoolReserves } from './PoolDetails';
 import { PoolProposalForm } from './PoolProposalForm';
 import { PoolPauseStatus } from './PoolStatus';
-import { isOpenPoolProposal, PoolPair, PoolProposalCard, poolProposalNeedsAttention } from './PoolProposalCard';
+import {
+  hasPendingPoolProposalOperation,
+  isOpenPoolProposal,
+  PoolPair,
+  PoolProposalCard,
+  poolProposalNeedsAttention,
+} from './PoolProposalCard';
 import './pools.css';
 
 type Filter = 'open' | 'created' | 'attention' | 'all';
@@ -45,11 +52,16 @@ export function VenuePools({
   renderPoolMarket?: (poolId: string, initialPrice?: string) => ReactNode;
 }) {
   const client = useDexClient();
+  const [creating, setCreating] = useState(false);
   const proposals = useAsync((signal) => client.admin.listPoolProposals({ signal }), [client], {
+    enabled: !creating,
+    pollWhile: () => true,
+    intervalMs: (list) => pollingInterval(list?.some(hasPendingPoolProposalOperation) ?? false),
+  });
+  const pools = useAsync((signal) => client.admin.listPools({ signal }), [client], {
+    enabled: !creating,
     pollWhile: () => true,
   });
-  const pools = useAsync((signal) => client.admin.listPools({ signal }), [client], { pollWhile: () => true });
-  const [creating, setCreating] = useState(false);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<Filter>('open');
   const searchId = useId();
@@ -85,13 +97,7 @@ export function VenuePools({
           back={{ label: 'Pools', onClick: () => setCreating(false) }}
           description="Propose a token pair and fee for the DVV to review."
         />
-        <PoolProposalForm
-          onClose={() => setCreating(false)}
-          onProposed={() => {
-            setCreating(false);
-            proposals.reload();
-          }}
-        />
+        <PoolProposalForm onClose={() => setCreating(false)} onProposed={() => setCreating(false)} />
       </div>
     );
 

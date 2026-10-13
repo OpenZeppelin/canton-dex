@@ -14,6 +14,17 @@ import { TraderOnboarding } from '../features/onboarding/TraderOnboarding';
 import type { LedgerStep, Onboarding, PoolSummary, Profile } from '../lib/api/types';
 import { formatZonedDateTime } from '../lib/labels';
 
+// Lifecycle scenarios use a short passive cadence. polling.test.ts and
+// settlement-polling.test.tsx verify production timing with fake clocks.
+vi.mock('../app/polling', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../app/polling')>();
+  return {
+    ...actual,
+    BACKGROUND_POLL_MS: actual.PENDING_OPERATION_POLL_MS,
+    pollingInterval: () => actual.PENDING_OPERATION_POLL_MS,
+  };
+});
+
 const DAVID: Profile = {
   accountId: 'b2e4f6a8-0000-4000-8000-000000000002',
   displayName: 'David Whitfield',

@@ -7,7 +7,8 @@ import { formatAge, formatFeeBps, poolHealthLabels, poolHealthTones } from '../.
 import { Card } from '../../ui/Card';
 import { MetricNumber } from '../../ui/MetricNumber';
 import { PoolPauseStatus } from '../pools/PoolStatus';
-import { invariantMatchesReserves, observationAgeSeconds, STALE_OBSERVATION_SECONDS } from './reserves';
+import { invariantMatchesReserves, observationAgeSeconds } from './reserves';
+import { monitoringStaleSeconds } from './polling';
 import type { PoolPauseControl } from './usePoolPause';
 import './PoolState.css';
 
@@ -51,7 +52,7 @@ export function PoolState({
   const baseLabel = pool.settings.baseInstrumentId.id;
   const quoteLabel = pool.settings.quoteInstrumentId.id;
   const age = snapshot ? observationAgeSeconds(snapshot.observedAt, now) : null;
-  const stale = snapshot !== undefined && (age === null || age > STALE_OBSERVATION_SECONDS);
+  const stale = snapshot !== undefined && (age === null || age > monitoringStaleSeconds(monitoring));
   const invariantHolds = snapshot ? invariantMatchesReserves(snapshot.reserves) : null;
   const empty = snapshot?.reserves.spotPrice === null;
   const dispatchReason = monitoring?.blockedRequest === null ? monitoring.blockedReason : null;

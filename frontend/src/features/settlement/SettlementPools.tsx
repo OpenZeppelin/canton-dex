@@ -3,6 +3,7 @@ import { ArrowRight, RefreshCw } from 'lucide-react';
 import { useEffect, useId, useRef } from 'react';
 import { useDexClient, useSession } from '../../app/runtime';
 import { useAsync } from '../../app/useAsync';
+import { pollingInterval } from '../../app/polling';
 import { useNow } from '../../app/useNow';
 import type { PoolDetail } from '../../lib/api/types';
 import { poolHealthLabels, poolHealthTones } from '../../lib/labels';
@@ -12,7 +13,8 @@ import { TokenPair } from '../../ui/TokenLogo';
 import { PoolPauseStatus } from '../pools/PoolStatus';
 import { FAMILIES, policyOf, rowOf, summarize, type Family, type FamilySummary } from './queueRows';
 import { queueStatus } from './queueStatus';
-import { invariantMatchesReserves, observationAgeSeconds, STALE_OBSERVATION_SECONDS } from './reserves';
+import { invariantMatchesReserves, observationAgeSeconds } from './reserves';
+import { monitoringStaleSeconds, IN_FLIGHT_STATUSES } from './polling';
 import type { MonitoringRead } from './usePoolPause';
 import './SettlementPools.css';
 
@@ -50,7 +52,16 @@ function SettlementPoolCard({
       return { monitoring, summaries };
     },
     [client, pool.poolId, readMonitoring],
-    { pollWhile: () => true, intervalMs: 10_000, retryInitialError: true },
+    {
+      pollWhile: () => true,
+      intervalMs: (value) =>
+        pollingInterval(
+          (value?.monitoring.activeSettlement != null &&
+            IN_FLIGHT_STATUSES.has(value.monitoring.activeSettlement.status)) ||
+            Object.values(value?.summaries ?? {}).some((summary) => summary.inFlight > 0),
+        ),
+      retryInitialError: true,
+    },
   );
   const previousRefresh = useRef(refreshKey);
   useEffect(() => {
@@ -66,7 +77,7 @@ function SettlementPoolCard({
   const unhealthy = snapshot !== undefined && snapshot.health !== 'READY' && snapshot.health !== 'EMPTY';
   const invariantMismatch = snapshot !== undefined && invariantMatchesReserves(snapshot.reserves) === false;
   const age = snapshot ? observationAgeSeconds(snapshot.observedAt, now) : null;
-  const stale = snapshot !== undefined && (age === null || age > STALE_OBSERVATION_SECONDS);
+  const stale = snapshot !== undefined && (age === null || age > monitoringStaleSeconds(monitoring));
   const dispatchReason = monitoring?.blockedRequest === null ? monitoring.blockedReason : null;
   const notices: { label: string; detail?: string; tone: string }[] = [];
   if (invariantMismatch) notices.push({ label: 'Reserve invariant mismatch', tone: 'danger' });

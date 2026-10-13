@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useAsync } from '../app/useAsync';
+import { BACKGROUND_POLL_MS, PENDING_OPERATION_POLL_MS, pollingInterval } from '../app/polling';
 import { isReconciling, isSettling } from '../features/onboarding/progress';
 import type { Onboarding, OnboardingStatus } from '../lib/api/types';
 
@@ -46,15 +47,15 @@ describe('an operator queue left open', () => {
     });
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(201 * 3_000);
+      await vi.advanceTimersByTimeAsync(10 * BACKGROUND_POLL_MS);
     });
     const before = run.mock.calls.length;
-    expect(before).toBeGreaterThan(200);
+    expect(before).toBe(11);
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(3_000);
+      await vi.advanceTimersByTimeAsync(BACKGROUND_POLL_MS);
     });
-    expect(run.mock.calls.length).toBeGreaterThan(before);
+    expect(run.mock.calls.length).toBe(before + 1);
   });
 
   it('asks once per interval, never twice at a time', async () => {
@@ -98,15 +99,23 @@ describe('an operator queue left open', () => {
 describe('a venue that keeps refusing', () => {
   it('leaves a first failure to the screen retry control', async () => {
     vi.useFakeTimers();
-    const run = vi.fn(async () => { throw new Error('The venue is unreachable'); });
+    const run = vi.fn(async () => {
+      throw new Error('The venue is unreachable');
+    });
     const { result } = renderHook(() => useAsync(run, [], { pollWhile: () => true }));
-    await act(async () => { await Promise.resolve(); });
-    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120_000);
+    });
     expect(run).toHaveBeenCalledOnce();
     expect(result.current.error?.message).toBe('The venue is unreachable');
 
     act(() => result.current.reload());
-    await act(async () => { await Promise.resolve(); });
+    await act(async () => {
+      await Promise.resolve();
+    });
     expect(run).toHaveBeenCalledTimes(2);
   });
 
@@ -138,15 +147,21 @@ describe('a venue that keeps refusing', () => {
     expect(result.current.error).toBeUndefined();
   });
 
-  it('respects the slower interval of a global background feed', async () => {
+  it('refreshes a passive feed once a minute by default', async () => {
     vi.useFakeTimers();
     const run = vi.fn(async () => []);
-    renderHook(() => useAsync(run, [], { pollWhile: () => true, intervalMs: 10_000 }));
-    await act(async () => { await Promise.resolve(); });
+    renderHook(() => useAsync(run, [], { pollWhile: () => true }));
+    await act(async () => {
+      await Promise.resolve();
+    });
     expect(run).toHaveBeenCalledTimes(1);
-    await act(async () => { await vi.advanceTimersByTimeAsync(9_999); });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(BACKGROUND_POLL_MS - 1);
+    });
     expect(run).toHaveBeenCalledTimes(1);
-    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
     expect(run).toHaveBeenCalledTimes(2);
   });
 });
@@ -159,7 +174,9 @@ describe('a poll that fails after data has landed', () => {
       if (answer === 'fail') throw new Error('The venue is unreachable');
       return ['value'];
     });
-    const { result } = renderHook(() => useAsync(run, [], { pollWhile: () => true }));
+    const { result } = renderHook(() =>
+      useAsync(run, [], { pollWhile: () => true, intervalMs: PENDING_OPERATION_POLL_MS }),
+    );
     await act(async () => {
       await Promise.resolve();
     });
@@ -179,6 +196,43 @@ describe('a poll that fails after data has landed', () => {
       await vi.advanceTimersByTimeAsync(6_000);
     });
     expect(result.current.error).toBeUndefined();
+  });
+
+  it('keeps an active poll after a manual refresh fails', async () => {
+    vi.useFakeTimers();
+    const run = vi
+      .fn()
+      .mockResolvedValueOnce(['value'])
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue(['fresh']);
+    const view = renderHook(() =>
+      useAsync(run, [], {
+        pollWhile: () => true,
+        intervalMs: PENDING_OPERATION_POLL_MS,
+      }),
+    );
+    await act(async () => {});
+    await act(async () => view.result.current.reload());
+    expect(view.result.current.error?.message).toBe('offline');
+    await act(async () => vi.advanceTimersByTimeAsync(2 * PENDING_OPERATION_POLL_MS));
+    expect(run).toHaveBeenCalledTimes(3);
+    expect(view.result.current.data).toEqual(['fresh']);
+    expect(view.result.current.error).toBeUndefined();
+    view.unmount();
+  });
+
+  it.each(['one-shot', 'finished poll'] as const)('keeps a failed %s refresh under manual control', async (kind) => {
+    vi.useFakeTimers();
+    const run = vi.fn().mockResolvedValueOnce(['done']).mockRejectedValue(new Error('offline'));
+    const view = renderHook(() => useAsync(run, [], kind === 'finished poll' ? { pollWhile: () => false } : {}));
+    await act(async () => {});
+    await act(async () => view.result.current.reload());
+    expect(view.result.current.data).toEqual(['done']);
+    expect(view.result.current.error?.message).toBe('offline');
+    expect(vi.getTimerCount()).toBe(0);
+    await act(async () => vi.advanceTimersByTimeAsync(3 * BACKGROUND_POLL_MS));
+    expect(run).toHaveBeenCalledTimes(2);
+    view.unmount();
   });
 });
 
@@ -241,9 +295,7 @@ describe('a tab that goes away mid-read', () => {
   it('leaves no spinner behind when it drops the read', async () => {
     const visibility = { state: 'visible' as DocumentVisibilityState };
     vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility.state);
-    const { result } = renderHook(() =>
-      useAsync(() => new Promise<string[]>(() => {}), [], { pollWhile: () => true }),
-    );
+    const { result } = renderHook(() => useAsync(() => new Promise<string[]>(() => {}), [], { pollWhile: () => true }));
     expect(result.current.loading).toBe(true);
 
     hide(visibility);
@@ -264,5 +316,161 @@ describe('a tab that goes away mid-read', () => {
       await vi.advanceTimersByTimeAsync(120_000);
     });
     expect(run).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('polling policy for visible work', () => {
+  it('retries a new subject even when the previous subject finished polling', async () => {
+    vi.useFakeTimers();
+    const run = vi
+      .fn<(subject: string) => Promise<{ done: boolean }>>()
+      .mockResolvedValueOnce({ done: true })
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue({ done: false });
+    const view = renderHook(
+      ({ subject }) =>
+        useAsync(() => run(subject), [subject], {
+          pollWhile: (value) => !value.done,
+          retryInitialError: true,
+        }),
+      { initialProps: { subject: 'A' } },
+    );
+    await act(async () => {});
+    expect(view.result.current.data).toEqual({ done: true });
+    expect(vi.getTimerCount()).toBe(0);
+
+    await act(async () => view.rerender({ subject: 'B' }));
+    expect(view.result.current.data).toBeUndefined();
+    expect(view.result.current.error?.message).toBe('offline');
+    await act(async () => vi.advanceTimersByTimeAsync(BACKGROUND_POLL_MS));
+    expect(run.mock.calls.map(([subject]) => subject)).toEqual(['A', 'B', 'B']);
+    expect(view.result.current.data).toEqual({ done: false });
+    expect(view.result.current.error).toBeUndefined();
+    view.unmount();
+  });
+
+  it('drops a scheduled poll when its current predicate stops watching', async () => {
+    vi.useFakeTimers();
+    const run = vi.fn(async () => ['value']);
+    const view = renderHook(
+      ({ watching }) =>
+        useAsync(run, [], {
+          pollWhile: () => watching,
+          intervalMs: PENDING_OPERATION_POLL_MS,
+        }),
+      { initialProps: { watching: true } },
+    );
+    await act(async () => {});
+    view.rerender({ watching: false });
+    await act(async () => vi.advanceTimersByTimeAsync(3 * BACKGROUND_POLL_MS));
+    expect(run).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+    view.unmount();
+  });
+
+  it('uses the latest answer and keeps an inline selector stable across renders', async () => {
+    vi.useFakeTimers();
+    const run = vi.fn().mockResolvedValueOnce({ pending: true }).mockResolvedValue({ pending: false });
+    const view = renderHook(() =>
+      useAsync(run, [], {
+        pollWhile: () => true,
+        intervalMs: (value: { pending: boolean } | undefined) => pollingInterval(value?.pending ?? false),
+      }),
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(PENDING_OPERATION_POLL_MS - 1);
+    });
+    view.rerender();
+    expect(run).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(run).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(BACKGROUND_POLL_MS - 1);
+    });
+    expect(run).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(run).toHaveBeenCalledTimes(3);
+  });
+
+  it('backs off an active confirmation and returns to its last successful cadence', async () => {
+    vi.useFakeTimers();
+    const run = vi
+      .fn()
+      .mockResolvedValueOnce({ pending: true })
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue({ pending: true });
+    renderHook(() =>
+      useAsync(run, [], {
+        pollWhile: () => true,
+        intervalMs: (value: { pending: boolean } | undefined) => pollingInterval(value?.pending ?? false),
+      }),
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(PENDING_OPERATION_POLL_MS);
+    });
+    expect(run).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2 * PENDING_OPERATION_POLL_MS);
+    });
+    expect(run).toHaveBeenCalledTimes(3);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4 * PENDING_OPERATION_POLL_MS);
+    });
+    expect(run).toHaveBeenCalledTimes(4);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(PENDING_OPERATION_POLL_MS);
+    });
+    expect(run).toHaveBeenCalledTimes(5);
+  });
+
+  it('owns no timer while hidden and reads immediately on return or explicit reload', async () => {
+    vi.useFakeTimers();
+    let visibility: DocumentVisibilityState = 'hidden';
+    vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
+    const run = vi.fn(async () => []);
+    const view = renderHook(() => useAsync(run, [], { pollWhile: () => true }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(run).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    visibility = 'visible';
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(1);
+    await act(async () => {
+      view.result.current.reload();
+    });
+    expect(run).toHaveBeenCalledTimes(2);
+    visibility = 'hidden';
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(vi.getTimerCount()).toBe(0);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10 * BACKGROUND_POLL_MS);
+    });
+    expect(run).toHaveBeenCalledTimes(2);
+    visibility = 'visible';
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(run).toHaveBeenCalledTimes(3);
+    view.unmount();
+    expect(vi.getTimerCount()).toBe(0);
+    vi.restoreAllMocks();
   });
 });

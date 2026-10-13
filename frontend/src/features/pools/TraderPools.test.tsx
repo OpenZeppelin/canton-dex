@@ -1,3 +1,4 @@
+import { BACKGROUND_POLL_MS } from '../../app/polling';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { PoolMarketPreview } from '@canton-dex/client';
@@ -410,7 +411,7 @@ describe('pool catalogue actions', () => {
         else expect(trade).toBeDisabled();
 
         listPools.mockResolvedValue([{ ...POOL_SUMMARY, hasLiquidity: freshlyFunded }]);
-        await act(async () => vi.advanceTimersByTimeAsync(3_000));
+        await act(async () => vi.advanceTimersByTimeAsync(BACKGROUND_POLL_MS));
 
         expect(getPool).toHaveBeenCalledTimes(2);
         expect(listPools).toHaveBeenCalledTimes(3);

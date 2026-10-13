@@ -2,6 +2,7 @@ import { newestRequest } from '../../lib/requestSnapshot';
 import { Banner, CardContent, LoadingButton as Button } from '@openzeppelin/ui-components';
 import { useEffect, useRef, useState } from 'react';
 import { useDexClient } from '../../app/runtime';
+import { pollingInterval } from '../../app/polling';
 import { useSignedSubmissions } from '../../app/signedSubmissions';
 import { useWalletConnection } from '../../app/walletConnection';
 import { useAction, useAsync, useLive, type AsyncResult } from '../../app/useAsync';
@@ -34,7 +35,7 @@ import {
   type DepositPair,
   type DepositSide,
 } from './depositAmounts';
-import { liquidityFinished, resolved } from './terms';
+import { hasPendingLiquidityOperation, liquidityFinished, resolved } from './terms';
 import { quoteExpiry, refusalTitle, refusedBeforeDispatch, TicketNotices } from './TicketNotices';
 
 function formatEstimate(value: string): string {
@@ -261,6 +262,8 @@ export function DepositTicket({
   const sentRequest = useAsync((signal) => client.lp.getDeposit(sentRequestId!, { signal }), [client, sentRequestId], {
     enabled: sentRequestId !== undefined && !requestDeposit.pending,
     pollWhile: (request) => !liquidityFinished(request),
+    intervalMs: (request) =>
+      pollingInterval(request === undefined || request.status === 'PREPARED' || hasPendingLiquidityOperation(request)),
     retryInitialError: true,
   });
   const tracked = newestRequest(

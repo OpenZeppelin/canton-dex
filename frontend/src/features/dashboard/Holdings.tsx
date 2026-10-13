@@ -45,7 +45,6 @@ export function Holdings({
   const heading = useRef<HTMLHeadingElement>(null);
   const balances = useAsync((signal) => client.tokens.balances({ signal }), [client], {
     pollWhile: () => true,
-    intervalMs: 10_000,
   });
 
   // A deployment that serves no balances has none to show, so this says

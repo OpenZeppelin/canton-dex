@@ -1,6 +1,7 @@
 import { Banner, CardContent, LoadingButton as Button } from '@openzeppelin/ui-components';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useDexClient } from '../../app/runtime';
+import { pollingInterval } from '../../app/polling';
 import { useSignedSubmissions } from '../../app/signedSubmissions';
 import { useAction, useAsync, useLive } from '../../app/useAsync';
 import { useNow } from '../../app/useNow';
@@ -13,7 +14,7 @@ import { refusalTitle, refusedBeforeDispatch } from '../liquidity/TicketNotices'
 import { lacksPoolAccess } from '../onboarding/progress';
 import { walletMessage, type WalletSigner } from '../wallet/signing';
 import { WalletAction } from '../wallet/WalletAction';
-import { balanceOf, instrumentLabel, signatureLapsed, swapFinished } from './terms';
+import { balanceOf, hasPendingSwapOperation, instrumentLabel, signatureLapsed, swapFinished } from './terms';
 
 /** Refusals that require checking whether the existing request was already submitted. */
 const CLOSED = new Set(['PREPARATION_EXPIRED', 'DEADLINE_ELAPSED']);
@@ -66,26 +67,43 @@ export function PendingSwaps({
   useEffect(() => {
     setObserving((seen) => {
       const remaining = seen.filter((id) => !signed.refusals[id]);
-      const missing = Object.keys(signed.entries).filter((id) => id !== heldRequestId && !remaining.includes(id));
+      const missing = Object.keys(signed.entries).filter((id) => !remaining.includes(id));
       return remaining.length === seen.length && !missing.length ? seen : [...remaining, ...missing];
     });
     setUnconfirmed((waiting) => {
       const remaining = waiting.filter((id) => !signed.refusals[id]);
       return remaining.length === waiting.length ? waiting : remaining;
     });
-  }, [signed.entries, signed.refusals, heldRequestId]);
+  }, [signed.entries, signed.refusals]);
   const [submittedIds, setSubmittedIds] = useState<readonly string[]>([]);
   const observe = (swapId: string) => setObserving((seen) => (seen.includes(swapId) ? seen : [...seen, swapId]));
   const submitted = (swapId: string) => {
     setSubmittedIds((seen) => (seen.includes(swapId) ? seen : [...seen, swapId]));
     observe(swapId);
   };
+  // The ticket owns its held request's reads. Keep its ID so observation can
+  // resume after the ticket closes, even if confirmation consumed the signature.
+  const observedIds = useMemo(
+    () =>
+      heldRequestId && observing.includes(heldRequestId) ? observing.filter((id) => id !== heldRequestId) : observing,
+    [observing, heldRequestId],
+  );
   const observed = useAsync(
-    (signal) => Promise.all(observing.map((swapId) => client.swaps.get(swapId, { signal }))),
-    [client, observing],
+    (signal) => Promise.all(observedIds.map((swapId) => client.swaps.get(swapId, { signal }))),
+    [client, observedIds],
     {
-      enabled: observing.length > 0,
+      enabled: observedIds.length > 0,
       pollWhile: (swaps) => swaps.some((swap) => !swapFinished(swap)),
+      intervalMs: (swaps) =>
+        pollingInterval(
+          swaps === undefined ||
+            swaps.some(
+              (swap) =>
+                hasPendingSwapOperation(swap) ||
+                (swap.status === 'PREPARED' &&
+                  (signed.entries[swap.swapId] !== undefined || unconfirmed.includes(swap.swapId))),
+            ),
+        ),
       retryInitialError: true,
     },
   );
@@ -93,25 +111,32 @@ export function PendingSwaps({
   changed.current = onChanged;
   const lastObserved = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (!observed.data) return;
-    const dispatched = new Set(observed.data.filter((swap) => swap.status !== 'PREPARED').map((swap) => swap.swapId));
+    const watched = new Set(observedIds);
+    const current = observed.data?.filter((swap) => watched.has(swap.swapId));
+    if (!current?.length) return;
+    const dispatched = new Set(current.filter((swap) => swap.status !== 'PREPARED').map((swap) => swap.swapId));
     for (const id of dispatched) signed.forget(id);
     setSubmittedIds((seen) => {
       const added = [...dispatched].filter((swapId) => !seen.includes(swapId));
       return added.length ? [...seen, ...added] : seen;
     });
+    const finished = new Set(current.filter(swapFinished).map((swap) => swap.swapId));
+    setObserving((seen) => {
+      const remaining = seen.filter((id) => !finished.has(id));
+      return remaining.length === seen.length ? seen : remaining;
+    });
     setUnconfirmed((waiting) => {
       const remaining = waiting.filter((swapId) => !dispatched.has(swapId));
       return remaining.length === waiting.length ? waiting : remaining;
     });
-    const token = observed.data
+    const token = current
       .map((swap) => `${swap.swapId}:${swap.status}:${swap.amountOut ?? ''}:${swap.canWithdraw}`)
       .join('|');
     if (token !== lastObserved.current) {
       lastObserved.current = token;
       changed.current();
     }
-  }, [observed.data, signed.forget]);
+  }, [observed.data, observedIds, signed.forget]);
   const swaps = [
     ...new Map(
       [...candidates, ...(observed.data ?? []).filter((swap) => signed.entries[swap.swapId])].map((swap) => [
@@ -200,7 +225,8 @@ export function PendingSwaps({
   });
   const unsignedRows = new Set(swaps.map((swap) => swap.swapId));
   const missingRows = Object.entries(signed.entries).filter(([id]) => id !== heldRequestId && !unsignedRows.has(id));
-  const sent = unconfirmed.length > 0 || Object.keys(signed.entries).some((id) => id !== heldRequestId);
+  const sent =
+    unconfirmed.some((id) => id !== heldRequestId) || Object.keys(signed.entries).some((id) => id !== heldRequestId);
 
   if (swaps.length === 0 && !sent) return null;
   return (

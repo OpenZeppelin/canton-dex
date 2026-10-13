@@ -2,7 +2,8 @@ import type { Settlement, SettlementMonitoring, SettlementPolicy } from '../../l
 import { poolHealthLabels } from '../../lib/labels';
 import { compareInstants } from '../../lib/instant';
 import type { Family, FamilySummary } from './queueRows';
-import { invariantMatchesReserves, observationAgeSeconds, STALE_OBSERVATION_SECONDS } from './reserves';
+import { invariantMatchesReserves, observationAgeSeconds } from './reserves';
+import { monitoringStaleSeconds } from './polling';
 import { IN_FLIGHT_STATUSES } from './useBatchHistory';
 
 export interface QueueStatus {
@@ -151,7 +152,7 @@ export function queueStatus({
     };
   }
   const age = observationAgeSeconds(monitoring.pool.observedAt, now);
-  if (age === null || age > STALE_OBSERVATION_SECONDS) {
+  if (age === null || age > monitoringStaleSeconds(monitoring)) {
     return {
       kind: 'stale-observation',
       label: 'Observation out of date',

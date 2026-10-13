@@ -10,6 +10,7 @@
 import { Banner, Button } from '@openzeppelin/ui-components';
 import { useEffect, useRef, useState } from 'react';
 import { useDexClient, useWallet } from '../../app/runtime';
+import { pollingInterval } from '../../app/polling';
 import { useAsync, useChange } from '../../app/useAsync';
 import { TRADE_SECTION_LABEL } from '../../app/workspaceLocation';
 import type { Swap, SwapActivity as SwapActivityPage } from '../../lib/api/types';
@@ -25,7 +26,7 @@ import { useWalletSigner } from '../wallet/signing';
 import { PendingSwaps } from './PendingSwaps';
 import { hasOutstanding } from './SwapActivity';
 import { SwapTicket, type SwapDraft } from './SwapTicket';
-import { eligiblePools, lifecycle } from './terms';
+import { eligiblePools, hasPendingSwapOperation, lifecycle } from './terms';
 
 /** Requests per page of the venue's activity feed. */
 const PAGE_SIZE = 20;
@@ -97,10 +98,11 @@ export function SwapDesk({
   const access = usePoolAccess();
   const balances = useAsync((signal) => client.tokens.balances({ signal }), [client], {
     pollWhile: () => true,
-    intervalMs: 10_000,
   });
   const activity = useAsync((signal) => client.swaps.activity({ limit: PAGE_SIZE }, { signal }), [client], {
     pollWhile: (page) => hasOutstanding(page) || !shows(page, recoveringRef.current),
+    intervalMs: (page) =>
+      pollingInterval((page?.items.some(hasPendingSwapOperation) ?? false) || !shows(page, recoveringRef.current)),
   });
 
   /** The venue filters elapsed preparations before paging; older live requests still remain available. */

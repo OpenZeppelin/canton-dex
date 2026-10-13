@@ -1,3 +1,4 @@
+import { BACKGROUND_POLL_MS } from '../app/polling';
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
@@ -474,7 +475,7 @@ describe('pool market overview', () => {
 
       current = summary({ tvlUsd: '620000' });
       items = [point({ at: '2026-10-09T13:00:00Z', spotPrice: '62000' }), point()];
-      await act(async () => vi.advanceTimersByTimeAsync(30_000));
+      await act(async () => vi.advanceTimersByTimeAsync(BACKGROUND_POLL_MS));
 
       expect(market).toHaveBeenCalledTimes(2);
       expect(marketHistory).toHaveBeenCalledTimes(2);
@@ -485,7 +486,7 @@ describe('pool market overview', () => {
 
       current = summary({ tvlUsd: '630000' });
       historyFailure = true;
-      await act(async () => vi.advanceTimersByTimeAsync(30_000));
+      await act(async () => vi.advanceTimersByTimeAsync(BACKGROUND_POLL_MS));
 
       expect(screen.getByText('Could not refresh')).toBeInTheDocument();
       expect(screen.getByText('History refresh failed.')).toBeInTheDocument();

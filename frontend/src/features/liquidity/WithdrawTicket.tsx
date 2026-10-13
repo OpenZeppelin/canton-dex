@@ -2,6 +2,7 @@ import { newestRequest } from '../../lib/requestSnapshot';
 import { Banner, CardContent, LoadingButton as Button } from '@openzeppelin/ui-components';
 import { useEffect, useRef, useState } from 'react';
 import { useDexClient } from '../../app/runtime';
+import { pollingInterval } from '../../app/polling';
 import { useSignedSubmissions } from '../../app/signedSubmissions';
 import { useWalletConnection } from '../../app/walletConnection';
 import { useAction, useAsync, useLive } from '../../app/useAsync';
@@ -25,7 +26,7 @@ import { lacksPoolAccess } from '../onboarding/progress';
 import { amountFormatHelp, amountProblem, instrumentLabel, slippageProblem } from '../swap/terms';
 import type { WalletSigner } from '../wallet/signing';
 import { WalletAction } from '../wallet/WalletAction';
-import { liquidityFinished, lpBalance, resolved } from './terms';
+import { hasPendingLiquidityOperation, liquidityFinished, lpBalance, resolved } from './terms';
 import { quoteExpiry, refusalTitle, refusedBeforeDispatch, TicketNotices } from './TicketNotices';
 
 /** Quotes, signs, and tracks a withdrawal from one LP position. */
@@ -195,6 +196,10 @@ export function WithdrawTicket({
     {
       enabled: sentRequestId !== undefined && !requestWithdrawal.pending,
       pollWhile: (request) => !liquidityFinished(request),
+      intervalMs: (request) =>
+        pollingInterval(
+          request === undefined || request.status === 'PREPARED' || hasPendingLiquidityOperation(request),
+        ),
       retryInitialError: true,
     },
   );

@@ -153,7 +153,8 @@ export function BatchPreview({
         description={
           <Freshness
             preview={data}
-            refreshing={preview.loading || (preview.stale && preview.error === undefined)}
+            refreshing={preview.loading}
+            stale={preview.stale}
             retryOf={retryOf}
             batchSize={batchSize}
             now={now}
@@ -243,6 +244,7 @@ export function BatchPreview({
 function Freshness({
   preview,
   refreshing,
+  stale,
   retryOf,
   batchSize,
   now,
@@ -250,6 +252,7 @@ function Freshness({
 }: {
   preview: SettlementPreview | undefined;
   refreshing: boolean;
+  stale: boolean;
   retryOf: string | null;
   batchSize: number | undefined;
   now: number;
@@ -268,7 +271,7 @@ function Freshness({
       ) : null}
       {preview ? <span>Observed {formatAge(preview.pool.observedAt, now)} ago</span> : null}
       {batchSize !== undefined ? <span>· up to {batchSize} per batch</span> : null}
-      {preview && refreshing ? <span>· refreshing</span> : null}
+      {preview && refreshing ? <span>· refreshing</span> : preview && stale ? <span>· out of date</span> : null}
     </span>
   );
 }

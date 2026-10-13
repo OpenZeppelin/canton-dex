@@ -10,7 +10,6 @@ import { priceChart } from './priceChart';
 import './market.css';
 
 const HISTORY_LIMIT = 100;
-const REFRESH_INTERVAL_MS = 30_000;
 const UNAVAILABLE = 'Unavailable';
 const chartDate = new Intl.DateTimeFormat(undefined, {
   month: 'short',
@@ -73,7 +72,7 @@ export function PoolMarket({
       return { summary, history };
     },
     [client, poolId],
-    { pollWhile: () => true, intervalMs: REFRESH_INTERVAL_MS, retryInitialError: true },
+    { pollWhile: () => true, retryInitialError: true },
   );
 
   return (

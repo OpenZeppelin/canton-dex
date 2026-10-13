@@ -86,11 +86,9 @@ export function LiquidityDesk({
   const access = usePoolAccess();
   const balances = useAsync((signal) => client.tokens.balances({ signal }), [client], {
     pollWhile: () => true,
-    intervalMs: 10_000,
   });
   const positions = useAsync((signal) => client.lp.positions({ signal }), [client], {
     pollWhile: () => true,
-    intervalMs: 10_000,
   });
   const deposits = useRequestHistory(
     (query, signal) => client.lp.deposits(query, { signal }),
@@ -139,7 +137,6 @@ export function LiquidityDesk({
   const pool = useAsync((signal) => client.pools.get(poolId, { signal }), [client, poolId], {
     enabled: manageOpen && !choosingPool && poolId !== '',
     pollWhile: () => true,
-    intervalMs: 10_000,
   });
   const history = useRequestLocation(restoreRequests, [
     onboarding,

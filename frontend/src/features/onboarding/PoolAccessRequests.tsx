@@ -1,13 +1,8 @@
-import {
-  Banner,
-  Button,
-  DataTable,
-  Input,
-  type DataTableColumn,
-} from '@openzeppelin/ui-components';
+import { Banner, Button, DataTable, Input, type DataTableColumn } from '@openzeppelin/ui-components';
 import { useState } from 'react';
 import { useDexClient } from '../../app/runtime';
 import { useAction, useAsync } from '../../app/useAsync';
+import { pollingInterval } from '../../app/polling';
 import type { PoolAccessRequest } from '../../lib/api/types';
 import { formatDateTime, poolNameOf, shortParty } from '../../lib/labels';
 import { StatusBadge } from '../../ui/Badge';
@@ -25,6 +20,7 @@ export function PoolAccessRequests() {
   const catalogue = usePoolCatalogue();
   const requests = useAsync((signal) => client.governance.listAccessRequests({ signal }), [client], {
     pollWhile: () => true,
+    intervalMs: (list) => pollingInterval(list?.some((request) => request.status === 'APPROVING') ?? false),
   });
   const decision = useAction((id: string, action: 'approve' | 'reject') =>
     client.governance.decideAccessRequest(id, action),

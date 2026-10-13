@@ -1,6 +1,7 @@
 import { Banner, CardContent, Checkbox, Label, LoadingButton as Button, TextField } from '@openzeppelin/ui-components';
 import { useForm, type FieldErrors, type Resolver } from 'react-hook-form';
 import { useDemoApi, useDexClient, useWallet } from '../../app/runtime';
+import { pollingInterval } from '../../app/polling';
 import { useAction, useAsync, useLive } from '../../app/useAsync';
 import type { Onboarding, PoolAccessStatus, PoolSummary } from '../../lib/api/types';
 import { applicationLimits, COUNTRY_CODE_PATTERN } from '../../lib/api/types';
@@ -16,7 +17,7 @@ import { PageHeader } from '../../ui/PageHeader';
 import { documentTemplates, formatSize, toDocument } from './documents';
 import { PartyRegistration } from './PartyRegistration';
 import { OnboardingJourney } from './OnboardingJourney';
-import { isSettling, isWorking } from './progress';
+import { hasPendingOnboardingOperation, isSettling, isWorking } from './progress';
 import { usePoolCatalogue } from '../pools/PoolStatus';
 import { usePoolAccess } from '../pools/usePoolAccess';
 import './onboarding.css';
@@ -25,6 +26,7 @@ export function TraderOnboarding() {
   const client = useDexClient();
   const onboarding = useAsync((signal) => client.onboarding.mine({ signal }), [client], {
     pollWhile: isSettling,
+    intervalMs: (data) => pollingInterval(hasPendingOnboardingOperation(data)),
   });
   // Both reads keep polling, so pools granted after onboarding still appear here.
   const pools = usePoolCatalogue();

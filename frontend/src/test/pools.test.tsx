@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { DexProvider, type Session } from '../app/runtime';
 import { poolNoticesBetween } from '../features/pools/poolNotices';
+import { VenuePools } from '../features/pools/VenuePools';
 import type { DexClient } from '../lib/api/port';
 import type {
   PoolCreationOptions,
@@ -18,6 +19,16 @@ import { DomainError } from '../lib/api/types';
 import { formatZonedDateTime } from '../lib/labels';
 import { keycloakSession, operatedBy, testClient } from './clients';
 import { pick } from './listbox';
+// Lifecycle scenarios use a short passive cadence. polling.test.ts and
+// settlement-polling.test.tsx verify production timing with fake clocks.
+vi.mock('../app/polling', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../app/polling')>();
+  return {
+    ...actual,
+    BACKGROUND_POLL_MS: actual.PENDING_OPERATION_POLL_MS,
+    pollingInterval: () => actual.PENDING_OPERATION_POLL_MS,
+  };
+});
 
 const OPERATOR: Profile = {
   accountId: 'acc-operator',
@@ -982,6 +993,45 @@ describe('proposing a pool', () => {
     await pick(user, 'Base instrument', 'USDC');
     await pick(user, 'Quote instrument', 'EURC');
   }
+
+  it('suspends the hidden pool lists while creating and reads fresh lists on return', async () => {
+    vi.useFakeTimers();
+    try {
+      const listPoolProposals = vi.fn(() => Promise.resolve([proposal({ status: 'UNRESOLVED' })]));
+      const listPools = vi.fn(() => Promise.resolve([POOL]));
+      const poolCreationOptions = vi.fn(() => Promise.resolve(OPTIONS));
+      const client = testClient({ admin: { listPoolProposals, listPools, poolCreationOptions } });
+      render(
+        <DexProvider client={client} session={keycloakSession(OPERATOR)}>
+          <VenuePools />
+        </DexProvider>,
+      );
+      await act(async () => {});
+      expect(listPoolProposals).toHaveBeenCalledTimes(1);
+      expect(listPools).toHaveBeenCalledTimes(1);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Create pool' }));
+      await act(async () => {});
+      expect(screen.getByRole('heading', { name: 'New pool proposal', level: 1 })).toBeInTheDocument();
+      expect(poolCreationOptions).toHaveBeenCalledTimes(1);
+      await act(async () => vi.advanceTimersByTimeAsync(60_000));
+      expect(listPoolProposals).toHaveBeenCalledTimes(1);
+      expect(listPools).toHaveBeenCalledTimes(1);
+
+      listPoolProposals.mockResolvedValue([proposal({ name: 'New external proposal' })]);
+      listPools.mockResolvedValue([{ ...POOL, name: 'Updated pool' }]);
+      const header = screen.getByRole('heading', { name: 'New pool proposal', level: 1 }).closest('header')!;
+      fireEvent.click(within(header).getByRole('button', { name: 'Pools' }));
+      await act(async () => {});
+      expect(listPoolProposals).toHaveBeenCalledTimes(2);
+      expect(listPools).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole('article', { name: 'Pool proposal New external proposal' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Updated pool' })).toBeInTheDocument();
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  });
 
   it('sends the pair, the name and the fee, and nothing the dvv configures', async () => {
     const createPoolProposal = vi.fn(() => Promise.resolve(proposal({ status: 'SUBMITTING' })));

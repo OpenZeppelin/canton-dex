@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { PENDING_OPERATION_POLL_MS } from '../../app/polling';
 import { useDexClient, useSession } from '../../app/runtime';
 import { useAction, useAsync } from '../../app/useAsync';
 import { errorCode, venueErrorCode, type Settlement, type SettlementSelection } from '../../lib/api/types';
@@ -142,6 +143,7 @@ export function useRunIntent(
     {
       enabled: answered !== undefined,
       pollWhile: (batch) => IN_FLIGHT_STATUSES.has(batch.status),
+      intervalMs: PENDING_OPERATION_POLL_MS,
       retryInitialError: true,
     },
   );

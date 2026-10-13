@@ -2,6 +2,7 @@ import { Banner, CardContent, DataTable, LoadingButton as Button } from '@openze
 import { NUMERIC } from '../../ui/table';
 import { useId, useState } from 'react';
 import { useDexClient } from '../../app/runtime';
+import { pollingInterval } from '../../app/polling';
 import { useAsync, useChange, type AsyncResult } from '../../app/useAsync';
 import { useNow } from '../../app/useNow';
 import type { Swap, SwapActivity as SwapActivityPage, TokenBalance } from '../../lib/api/types';
@@ -17,7 +18,7 @@ import { walletMessage, type WalletSigner } from '../wallet/signing';
 import { WalletAction } from '../wallet/WalletAction';
 import { lacksPoolAccess } from '../onboarding/progress';
 import { useSwapReclaim } from './reclaim';
-import { balanceOf, instrumentLabel, lifecycle, signatureLapsed, swapFinished } from './terms';
+import { balanceOf, hasPendingSwapOperation, instrumentLabel, lifecycle, signatureLapsed, swapFinished } from './terms';
 
 /** True while any request on the page can still change, which is when to keep reading. */
 export function hasOutstanding(page: SwapActivityPage): boolean {
@@ -43,6 +44,7 @@ export function SwapHistory({
   const cursor = trail.at(-1);
   const activity = useAsync((signal) => client.swaps.activity({ limit: 20, cursor }, { signal }), [client, cursor], {
     pollWhile: hasOutstanding,
+    intervalMs: (page) => pollingInterval(page?.items.some(hasPendingSwapOperation) ?? false),
   });
   useChange(lifecycle(activity.data), onHoldingsChange);
   return (
@@ -105,6 +107,7 @@ export function SwapActivity({
   const selected = useAsync((signal) => client.swaps.get(requestId!, { signal }), [client, requestId], {
     enabled: requestId !== undefined,
     pollWhile: (swap) => !swapFinished(swap) && !signatureLapsed(swap),
+    intervalMs: (swap) => pollingInterval(hasPendingSwapOperation(swap)),
     retryInitialError: true,
   });
   const selectedRequest = newestRequest(

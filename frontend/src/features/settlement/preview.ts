@@ -128,8 +128,11 @@ export function runBlocker({ preview: read, rows, now, inFlight, unresolved, pau
   if (inFlight || preview?.activeSettlementId) return 'A batch is in flight';
   if (!preview) return read.loading ? 'Loading the preview' : 'Projection unavailable';
   if (read.error !== undefined && !read.loading) return 'Could not refresh the preview';
+  if (read.loading) return 'Refreshing the preview';
+  // A known empty queue has no selection to execute, even when its preview has aged.
+  if (preview.steps.length === 0 && rows?.length === 0) return NOTHING_TO_SETTLE;
   // A step the queue no longer lists means the preview is behind the queue.
-  if (read.stale || read.loading || queued.includes(undefined)) return 'Refreshing the preview';
+  if (read.stale || queued.includes(undefined)) return 'Refresh the preview';
   if (preview.steps.length === 0) return NOTHING_TO_SETTLE;
   const blocked = preview.steps.findIndex((step) => step.status === 'BLOCKED');
   if (blocked >= 0) return `Step ${blocked + 1} is blocked`;

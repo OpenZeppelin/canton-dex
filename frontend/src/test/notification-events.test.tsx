@@ -1,3 +1,4 @@
+import { BACKGROUND_POLL_MS } from '../app/polling';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TaggedRequest } from '@canton-dex/client';
@@ -161,9 +162,9 @@ async function refresh() {
   fireEvent.click(screen.getByRole('button', { name: 'Refresh observations' }));
   await flush();
 }
-async function poll() {
+async function poll(milliseconds = BACKGROUND_POLL_MS) {
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(milliseconds);
   });
 }
 
@@ -225,9 +226,9 @@ describe('background notification observations', () => {
     render(show(testClient({ admin: { listOnboardings } }), OPERATOR, { sections: ['operator-onboardings'] }));
     await flush();
     expect(titles()).toEqual([]);
-    await poll();
+    await poll(BACKGROUND_POLL_MS - 1);
     expect(listOnboardings).toHaveBeenCalledOnce();
-    await poll();
+    await poll(1);
     expect(titles()).toEqual(['New onboarding application']);
     await poll();
     expect(titles()).toHaveLength(1);
@@ -584,9 +585,9 @@ describe('background notification observations', () => {
     );
     await flush();
     expect(faucetStatus).toHaveBeenCalledOnce();
-    await poll();
+    await poll(BACKGROUND_POLL_MS - 1);
     expect(faucetStatus).toHaveBeenCalledOnce();
-    await poll();
+    await poll(1);
     expect(faucetStatus).toHaveBeenCalledTimes(2);
     expect(titles()).toEqual([]);
     await poll();

@@ -10,6 +10,19 @@ import type {
 } from '../../lib/api/types';
 
 const FINAL = new Set<Swap['status']>(['SETTLED', 'WITHDRAWN', 'FAILED', 'CANCELLED']);
+const PENDING_OPERATION = new Set<Swap['status']>([
+  'SUBMITTING',
+  'UNRESOLVED',
+  'SETTLING',
+  'WITHDRAWING',
+  'WITHDRAWAL_UNRESOLVED',
+  'CANCELLING',
+]);
+
+/** A command is awaiting ledger evidence; queued and unsigned requests can wait. */
+export function hasPendingSwapOperation(request: Swap | undefined): boolean {
+  return request !== undefined && PENDING_OPERATION.has(request.status);
+}
 
 export function swapFinished(request: Swap): boolean {
   return FINAL.has(request.status);

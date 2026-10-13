@@ -41,6 +41,16 @@ import {
   WITHDRAWAL_QUOTE,
   withoutAccess,
 } from './venue-fixtures';
+// Lifecycle scenarios use a short passive cadence. polling.test.ts and
+// settlement-polling.test.tsx verify production timing with fake clocks.
+vi.mock('../app/polling', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../app/polling')>();
+  return {
+    ...actual,
+    BACKGROUND_POLL_MS: actual.PENDING_OPERATION_POLL_MS,
+    pollingInterval: () => actual.PENDING_OPERATION_POLL_MS,
+  };
+});
 
 const SIGNATURE = 'MEQCIBEiM0RVZneImaq7zN3u/wACIDNEVWZ3iJmqu8zd7v8AESIz';
 const CLAIMED: FaucetResult = {

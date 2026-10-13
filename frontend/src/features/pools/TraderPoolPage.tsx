@@ -1,13 +1,14 @@
 import { Button } from '@openzeppelin/ui-components';
 import { useId, useState, type ReactNode } from 'react';
 import { useDemoApi, useDexClient } from '../../app/runtime';
+import { pollingInterval } from '../../app/polling';
 import { useAsync } from '../../app/useAsync';
 import { isZeroAmount } from '../../lib/decimal';
 import { StatusBadge } from '../../ui/Badge';
 import { Card, CardHeader } from '../../ui/Card';
 import { PageHeader } from '../../ui/PageHeader';
 import { AsyncSection, EmptyState, RefreshFailure } from '../../ui/States';
-import { isSettling } from '../onboarding/progress';
+import { hasPendingOnboardingOperation, isSettling } from '../onboarding/progress';
 import { PoolContracts, PoolReserves } from './PoolDetails';
 import { PoolPauseStatus, usePoolCatalogue } from './PoolStatus';
 import { AccessBadge, DemoPoolDetails, PoolActions } from './TraderPools';
@@ -35,7 +36,10 @@ export function TraderPoolPage({
   const [controlFocused, setControlFocused] = useState(false);
   const catalogue = usePoolCatalogue();
   const access = usePoolAccess();
-  const onboarding = useAsync((signal) => client.onboarding.mine({ signal }), [client], { pollWhile: isSettling });
+  const onboarding = useAsync((signal) => client.onboarding.mine({ signal }), [client], {
+    pollWhile: isSettling,
+    intervalMs: (data) => pollingInterval(hasPendingOnboardingOperation(data)),
+  });
   const details = useAsync((signal) => client.pools.get(poolId, { signal }), [client, poolId], {
     enabled: !demo,
     pollWhile: () => true,

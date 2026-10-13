@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAsync, useLive, type AsyncResult } from '../../app/useAsync';
+import { pollingInterval } from '../../app/polling';
 import type {
   LiquidityActivity,
   LiquidityActivityQuery,
@@ -7,7 +8,7 @@ import type {
   SubmitSignatureInput,
 } from '../../lib/api/types';
 import { refusedBeforeDispatch } from './TicketNotices';
-import { hasOutstanding, liquidityFinished, resolved } from './terms';
+import { hasOutstanding, hasPendingLiquidityOperation, liquidityFinished, resolved } from './terms';
 
 const PAGE_SIZE = 20;
 
@@ -60,13 +61,29 @@ export function useRequestHistory<R extends LiquidityRequest>(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps]);
 
+  function hasPendingOperation(request: R | undefined, requestId = request?.requestId): boolean {
+    if (hasPendingLiquidityOperation(request)) return true;
+    if (requestId === undefined || (request !== undefined && liquidityFinished(request))) return false;
+    // An old EXPIRED read cannot disprove a recovery whose reply was lost.
+    return (
+      recoverySubmissionsRef.current[requestId] !== undefined ||
+      (recoveringRef.current === requestId && (request === undefined || request.status === 'PREPARED'))
+    );
+  }
+
   const cursor = trail.at(-1);
   const selected = useAsync((signal) => selection.get(selection.requestId!, signal), [...deps, selection.requestId], {
     enabled: selection.requestId !== undefined,
     pollWhile: (request) => !liquidityFinished(request),
+    intervalMs: (request) => pollingInterval(hasPendingOperation(request, selection.requestId)),
   });
   const activity = useAsync((signal) => load({ limit: PAGE_SIZE, cursor }, signal), [...deps, cursor], {
     pollWhile: (page) => hasOutstanding(page) || !resolved(page, recoveringRef.current),
+    intervalMs: (page) =>
+      pollingInterval(
+        (page?.items.some((request) => hasPendingOperation(request)) ?? false) ||
+          !resolved(page, recoveringRef.current),
+      ),
   });
 
   useEffect(() => {

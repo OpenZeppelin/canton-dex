@@ -15,6 +15,7 @@ import {
 } from '@openzeppelin/ui-components';
 import { useId, useState } from 'react';
 import { useDemoApi, useDexClient } from '../../app/runtime';
+import { pollingInterval } from '../../app/polling';
 import { useAction, useAsync } from '../../app/useAsync';
 import type { Onboarding, PartyPreparation, PoolSummary } from '../../lib/api/types';
 import { PARTY_HINT_PATTERN } from '../../lib/api/types';
@@ -42,7 +43,7 @@ import { SimulatedLedgerNotice } from '../../ui/SimulatedLedger';
 import { EmptyState, ErrorState, Loading, RefreshFailure } from '../../ui/States';
 import { PageHeader } from '../../ui/PageHeader';
 import { DocumentList } from './DocumentList';
-import { isSettling, isWorking } from './progress';
+import { hasPendingOnboardingOperation, isSettling, isWorking } from './progress';
 import './onboarding.css';
 
 export function OperatorOnboardingDetail({ onboardingId, onBack }: { onboardingId: string; onBack: () => void }) {
@@ -55,6 +56,8 @@ export function OperatorOnboardingDetail({ onboardingId, onBack }: { onboardingI
   // and finds its own record.
   const queue = useAsync((signal) => client.admin.listOnboardings({ signal }), [client, onboardingId], {
     pollWhile: (list) => list.some((item) => item.id === onboardingId && isSettling(item)),
+    intervalMs: (list) =>
+      pollingInterval(hasPendingOnboardingOperation(list?.find((item) => item.id === onboardingId))),
   });
   const pools = useAsync((signal) => client.pools.list({ signal }), [client]);
   const request = queue.data?.find((item) => item.id === onboardingId);

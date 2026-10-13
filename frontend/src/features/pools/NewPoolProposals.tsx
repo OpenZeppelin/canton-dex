@@ -1,6 +1,7 @@
 import { Banner, LoadingButton as Button } from '@openzeppelin/ui-components';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useDexClient } from '../../app/runtime';
+import { pollingInterval } from '../../app/polling';
 import { useAction, useAsync, useLive } from '../../app/useAsync';
 import type { PoolProposalDecision, PoolProposalRecord } from '../../lib/api/types';
 import { formatExact, isLedgerDecimal, parseDecimal } from '../../lib/decimal';
@@ -9,7 +10,7 @@ import { Card, CardHeader, DataList } from '../../ui/Card';
 import { FlowSteps } from '../../ui/FlowSteps';
 import { PageHeader } from '../../ui/PageHeader';
 import { AsyncSection, EmptyState } from '../../ui/States';
-import { isOpenPoolProposal, PoolProposalCard } from './PoolProposalCard';
+import { hasPendingPoolProposalOperation, isOpenPoolProposal, PoolProposalCard } from './PoolProposalCard';
 import { PoolSetupSummary } from './PoolSetupSummary';
 import './pools.css';
 
@@ -17,6 +18,7 @@ export function NewPoolProposals() {
   const client = useDexClient();
   const proposals = useAsync((signal) => client.governance.listPoolProposals({ signal }), [client], {
     pollWhile: () => true,
+    intervalMs: (list) => pollingInterval(list?.some(hasPendingPoolProposalOperation) ?? false),
   });
   const [all, setAll] = useState(false);
   const [completedDecision, setCompletedDecision] = useState(0);

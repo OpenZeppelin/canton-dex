@@ -50,6 +50,7 @@ import type { MonitoringRead, PoolPauseControl } from './usePoolPause';
 import { usePreview } from './usePreview';
 import { useQueuePolicy } from './useQueuePolicy';
 import { useRunIntent } from './useRunIntent';
+import { batchesPollInterval, monitoringPollInterval, requestsPollInterval } from './polling';
 
 /**
  * This pool's work arrives from elsewhere: traders sign requests and the
@@ -105,6 +106,7 @@ export function PoolSettlement({
 
   const monitoring = useAsync((signal) => readMonitoring(poolId, signal), [readMonitoring, poolId], {
     pollWhile: WATCH,
+    intervalMs: monitoringPollInterval,
     retryInitialError: true,
   });
   const queue = useAsync(
@@ -113,15 +115,16 @@ export function PoolSettlement({
     // than it is.
     (signal) => client.admin.settlements.requests(poolId, 'active', { signal }),
     [client, poolId],
-    { pollWhile: WATCH, retryInitialError: true },
+    { pollWhile: WATCH, intervalMs: requestsPollInterval, retryInitialError: true },
   );
   // The latest batches, which is where a request that just left the queue
   // finds its outcome. The history below pages through all of them.
   const batches = useAsync((signal) => client.admin.settlements.list(poolId, { signal }), [client, poolId], {
     pollWhile: WATCH,
+    intervalMs: batchesPollInterval,
     retryInitialError: true,
   });
-  const history = useBatchHistory(poolId);
+  const history = useBatchHistory(poolId, screen === 'history');
   // Read each family separately: the recent pool-wide list can be filled by
   // one busy queue. Two entries retain its last completed batch during a run.
   const latest = useAsync(
@@ -132,7 +135,7 @@ export function PoolSettlement({
       return pages.flatMap((page) => page.items);
     },
     [client, poolId],
-    { pollWhile: WATCH, retryInitialError: true },
+    { pollWhile: WATCH, intervalMs: batchesPollInterval, retryInitialError: true },
   );
   const { paused } = pool;
 
@@ -160,7 +163,14 @@ export function PoolSettlement({
   // from its own answer, so the preview it outdated cannot run while monitoring
   // catches up. Another queue's save moves none of them.
   const settings = useQueuePolicy(poolId, pool.name, family, monitoring.data?.policies, monitoring.reload);
+  const run = useRunIntent(poolId, batches.data, (batch) => {
+    if (batch) setRetryOf(null);
+    reload();
+  });
+  const canProjectPeriodically = !paused && monitoring.data?.activeSettlement == null && run.intent === undefined;
   const preview = usePreview({
+    enabled: screen === 'queue',
+    active: canProjectPeriodically && (familyRows?.some((row) => !row.deferred && isWaiting(row, now)) ?? false),
     poolId,
     family,
     retryOf,
@@ -171,10 +181,6 @@ export function PoolSettlement({
     now,
   });
 
-  const run = useRunIntent(poolId, batches.data, (batch) => {
-    if (batch) setRetryOf(null);
-    reload();
-  });
   const knownBatches = run.answered ? [run.answered, ...(batches.data ?? [])] : batches.data;
   const displayedBatch =
     selectedBatch &&
@@ -198,6 +204,7 @@ export function PoolSettlement({
     retryOf: null,
     request: single && { type: single.family, requestId: single.requestId },
     enabled: single !== undefined,
+    active: canProjectPeriodically && single !== undefined,
     poolVersion: monitoring.data?.pool.version,
     policyVersion: single && policyOf(settings.policies, single.family)?.version,
     queue: single && queueToken([single]),

@@ -1,3 +1,4 @@
+import { BACKGROUND_POLL_MS } from '../app/polling';
 import type { TaggedRequest } from '@canton-dex/client';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -34,7 +35,7 @@ const SWAP_ID = 'swap-older-than-first-page';
 afterEach(() => vi.useRealTimers());
 
 async function pollNotifications() {
-  await act(async () => vi.advanceTimersByTimeAsync(10_000));
+  await act(async () => vi.advanceTimersByTimeAsync(BACKGROUND_POLL_MS));
 }
 
 async function clockAction(action: () => Promise<unknown>) {
@@ -355,27 +356,41 @@ describe('opening the request behind locked funds', () => {
   });
 
   it('observes an older selected request until recovery and refreshes holdings', async () => {
+    vi.useFakeTimers();
     const state = fixture('deposit');
     const balances = vi.spyOn(state.client.tokens, 'balances');
     const positions = vi.spyOn(state.client.lp, 'positions');
     if (state.selected.type !== 'deposit') throw new Error('Expected deposit fixture');
-    state.get.mockResolvedValueOnce(state.selected.request).mockResolvedValue({
-      ...state.selected.request,
-      status: 'RECOVERED',
-      canRecover: false,
-    });
+    const recovered = { ...state.selected.request, status: 'RECOVERED' as const, canRecover: false };
+    let resolveRecovery!: (request: typeof recovered) => void;
+    state.get.mockResolvedValueOnce(state.selected.request).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveRecovery = resolve;
+        }),
+    );
     render(
       <DexProvider client={state.client} session={keycloakSession(TRADER)}>
         <LiquidityDesk requestId={state.requestId} initialActivity="deposits" onGoToOnboarding={() => {}} />
       </DexProvider>,
     );
-    const detail = await screen.findByRole('dialog');
+    await act(async () => {});
+    const detail = screen.getByRole('dialog');
     expect(within(detail).getByText('Deadline elapsed')).toBeInTheDocument();
-    await waitFor(() => expect(within(detail).getByText('Funds recovered')).toBeInTheDocument(), { timeout: 5_000 });
-    await waitFor(() => {
-      expect(balances).toHaveBeenCalledTimes(2);
-      expect(positions).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(BACKGROUND_POLL_MS);
     });
+    expect(state.get).toHaveBeenCalledTimes(2);
+    // The passive holdings read has completed, while the selected request's
+    // answer is still pending. Its outcome must trigger another immediate read.
+    const balanceReads = balances.mock.calls.length;
+    const positionReads = positions.mock.calls.length;
+    await act(async () => {
+      resolveRecovery(recovered);
+    });
+    expect(within(detail).getByText('Funds recovered')).toBeInTheDocument();
+    expect(balances).toHaveBeenCalledTimes(balanceReads + 1);
+    expect(positions).toHaveBeenCalledTimes(positionReads + 1);
     expect(state.deposits).toHaveBeenCalledTimes(1);
   });
 });

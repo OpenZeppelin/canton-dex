@@ -1,6 +1,7 @@
 import { Button, DataTable, Input, type DataTableColumn } from '@openzeppelin/ui-components';
 import { useState } from 'react';
 import { useDexClient } from '../../app/runtime';
+import { pollingInterval } from '../../app/polling';
 import { useAsync } from '../../app/useAsync';
 import type { Onboarding } from '../../lib/api/types';
 import { formatDateTime, onboardingStatusLabels, onboardingStatusTones } from '../../lib/labels';
@@ -8,7 +9,7 @@ import { StatusBadge } from '../../ui/Badge';
 import { Card, CardHeader } from '../../ui/Card';
 import { AsyncSection, EmptyState } from '../../ui/States';
 import { PageHeader } from '../../ui/PageHeader';
-import { isWorking } from './progress';
+import { hasPendingOnboardingOperation, isWorking } from './progress';
 import './onboarding.css';
 import { DEFAULT_ORDER, nextOrder, orderQueue, type QueueColumn, type QueueOrder } from './queueOrder';
 import { REQUEST_QUEUE_EMPTY_TITLES, RequestQueueTabs, type RequestQueueView } from './RequestQueueTabs';
@@ -29,6 +30,7 @@ export function OperatorOnboardingList({ onOpen }: { onOpen: (onboardingId: stri
   const onboardings = useAsync((signal) => client.admin.listOnboardings({ signal }), [client], {
     // New applications arrive from other sessions, so an empty queue polls too.
     pollWhile: () => true,
+    intervalMs: (list) => pollingInterval(list?.some(hasPendingOnboardingOperation) ?? false),
   });
   const total = onboardings.data?.length;
   const pending = onboardings.data?.filter((onboarding) => onboarding.review === null).length;

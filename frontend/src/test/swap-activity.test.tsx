@@ -1,3 +1,4 @@
+import { BACKGROUND_POLL_MS } from '../app/polling';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -149,7 +150,7 @@ describe('swap activity', () => {
       swap({ swapId: 'unrelated-request', status: 'WITHDRAWN' }),
       swap({ swapId: 'older-request', status: 'SETTLED', amountOut: '2945' }),
     ]);
-    await act(async () => vi.advanceTimersByTimeAsync(3_000));
+    await act(async () => vi.advanceTimersByTimeAsync(BACKGROUND_POLL_MS));
     expect(screen.getByText('Detail refresh unavailable')).toBeVisible();
     expect(screen.getByText('Settled')).toBeVisible();
     expect(screen.queryByText('Queued for settlement')).not.toBeInTheDocument();

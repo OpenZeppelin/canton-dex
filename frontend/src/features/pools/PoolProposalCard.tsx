@@ -11,12 +11,11 @@ import { TokenPair } from '../../ui/TokenLogo';
 import './pools.css';
 
 export function isOpenPoolProposal(proposal: PoolProposalRecord): boolean {
-  return (
-    proposal.status === 'SUBMITTING' ||
-    proposal.status === 'PENDING' ||
-    proposal.status === 'UNRESOLVED' ||
-    proposal.decisionPending
-  );
+  return proposal.status === 'PENDING' || hasPendingPoolProposalOperation(proposal);
+}
+
+export function hasPendingPoolProposalOperation(proposal: PoolProposalRecord): boolean {
+  return proposal.status === 'SUBMITTING' || proposal.status === 'UNRESOLVED' || proposal.decisionPending;
 }
 
 export function poolProposalNeedsAttention(proposal: PoolProposalRecord): boolean {
@@ -54,7 +53,7 @@ export function PoolProposalCard({
   children?: ReactNode;
 }) {
   const finishing = proposal.status === 'CREATED' && proposal.decisionPending;
-  const pending = proposal.decisionPending || proposal.status === 'SUBMITTING' || proposal.status === 'UNRESOLVED';
+  const pending = hasPendingPoolProposalOperation(proposal);
   const needsAttention = proposal.error !== null && !pending && proposal.status !== 'FAILED';
   let label = poolProposalStatusLabels[proposal.status];
   if (authority && proposal.status === 'PENDING') label = 'Awaiting your decision';

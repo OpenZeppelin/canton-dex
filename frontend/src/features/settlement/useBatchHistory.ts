@@ -1,17 +1,13 @@
 import { useState } from 'react';
 import { useDexClient } from '../../app/runtime';
 import { useAsync, type AsyncResult } from '../../app/useAsync';
-import type {
-  RequestType,
-  SettlementHistory,
-  SettlementStatus,
-} from '../../lib/api/types';
+import { batchesPollInterval, IN_FLIGHT_STATUSES } from './polling';
+import type { RequestType, SettlementHistory, SettlementStatus } from '../../lib/api/types';
+
+export { IN_FLIGHT_STATUSES } from './polling';
 
 /** The venue's own default page, asked for by name so every page reads the same length. */
 const PAGE_SIZE = 25;
-
-/** A batch that can still change: its outcome is not known yet. */
-export const IN_FLIGHT_STATUSES: ReadonlySet<SettlementStatus> = new Set(['PREPARING', 'SUBMITTING', 'UNRESOLVED']);
 
 export interface HistoryFilter {
   type: RequestType | null;
@@ -33,10 +29,10 @@ export interface BatchHistoryRead {
  * Every batch one pool ran, a page at a time, newest first.
  *
  * The venue filters and pages it, so nothing old is cut off at a fixed length.
- * The newest page keeps being read, which is where a new batch appears, and so
- * does any page with a batch still moving.
+ * While enabled, the newest page keeps being read, which is where a new batch
+ * appears, and so does any page with a batch still moving.
  */
-export function useBatchHistory(poolId: string): BatchHistoryRead {
+export function useBatchHistory(poolId: string, enabled = true): BatchHistoryRead {
   const client = useDexClient();
   const [filter, setFilter] = useState<HistoryFilter>({ type: null, status: null });
   const [trail, setTrail] = useState<readonly string[]>([]);
@@ -56,6 +52,8 @@ export function useBatchHistory(poolId: string): BatchHistoryRead {
       ),
     [client, poolId, filter.type, filter.status, before],
     {
+      enabled,
+      intervalMs: (history) => batchesPollInterval(history?.items),
       pollWhile: (history) =>
         before === undefined || history.items.some((batch) => IN_FLIGHT_STATUSES.has(batch.status)),
     },

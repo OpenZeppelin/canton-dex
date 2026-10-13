@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { DexProvider, useDexClient, useWallet, type Session } from '../app/runtime';
 import { NotificationEvents } from '../app/NotificationEvents';
+import { PENDING_OPERATION_POLL_MS } from '../app/polling';
 import { useAsync } from '../app/useAsync';
 import { SwapDesk } from '../features/swap/SwapDesk';
 import { SwapHistory } from '../features/swap/SwapActivity';
@@ -42,6 +43,16 @@ import {
   USDC,
   withoutAccess,
 } from './venue-fixtures';
+// Lifecycle scenarios use a short passive cadence. polling.test.ts and
+// settlement-polling.test.tsx verify production timing with fake clocks.
+vi.mock('../app/polling', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../app/polling')>();
+  return {
+    ...actual,
+    BACKGROUND_POLL_MS: actual.PENDING_OPERATION_POLL_MS,
+    pollingInterval: () => actual.PENDING_OPERATION_POLL_MS,
+  };
+});
 
 const SIGNATURE = 'MEQCIBEiM0RVZneImaq7zN3u/wACIDNEVWZ3iJmqu8zd7v8AESIz';
 const CLAIMED: FaucetResult = {
@@ -606,8 +617,12 @@ describe('clearing the settled draft', () => {
   });
 
   it('clears an unchanged draft after a lost submission response is confirmed settled', async () => {
+    let current = swap({ status: 'PREPARED', submittedAt: null });
     const { user, show } = setup({
-      swaps: { submit: () => Promise.reject(new Error('Connection lost')) },
+      swaps: {
+        submit: () => Promise.reject(new Error('Connection lost')),
+        get: () => Promise.resolve(current),
+      },
     });
     await quoteFor(user, '0.05');
     await user.click(await screen.findByRole('button', { name: 'Request swap' }));
@@ -615,7 +630,8 @@ describe('clearing the settled draft', () => {
     expect(await requestReceipt()).toHaveTextContent('0.05 BTC');
     expect(screen.getByRole('button', { name: 'New swap' })).toBeDisabled();
 
-    await show([swap({ status: 'SETTLED', amountOut: '2950' })]);
+    current = swap({ status: 'SETTLED', amountOut: '2950' });
+    await show([current]);
 
     expect(screen.getByLabelText('Amount in (BTC)')).toHaveValue('');
     expect(screen.queryByText('Sent, outcome unknown')).not.toBeInTheDocument();
@@ -1808,6 +1824,73 @@ describe('which pools are open', () => {
 });
 
 describe('a submission whose reply never arrives', () => {
+  it('confirms a lost response outside the recent page and keeps observing its settlement', async () => {
+    let sent = swap({ status: 'PREPARED', submittedAt: null });
+    const recent = Array.from({ length: 20 }, (_, index) =>
+      swap({ swapId: `recent-swap-${index}`, quoteId: `recent-quote-${index}`, status: 'SETTLED' }),
+    );
+    const activity = vi.fn<DexClient['swaps']['activity']>().mockResolvedValue({ items: recent, nextCursor: 'older' });
+    const get = vi.fn<DexClient['swaps']['get']>(async () => sent);
+    const submit = vi.fn<DexClient['swaps']['submit']>().mockRejectedValue(new Error('Connection lost'));
+    const signTransaction = vi.fn<CantonWallet['signTransaction']>(async () => ({
+      signature: SIGNATURE,
+      fingerprint: PREPARATION.publicKeyFingerprint,
+    }));
+    const user = desk(
+      {
+        activity: async () => ({ items: [], nextCursor: null }),
+        swaps: {
+          quote: async () => QUOTE,
+          prepare: async () => PREPARATION,
+          submit,
+          get,
+          activity,
+        },
+      },
+      signingWallet({ signTransaction }),
+    );
+
+    await quoteFor(user, '0.05');
+    await user.click(await screen.findByRole('button', { name: 'Request swap' }));
+    expect(await screen.findByText('Sent, outcome unknown')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'New swap' })).toBeDisabled();
+
+    vi.useFakeTimers();
+    try {
+      sent = swap({ status: 'READY' });
+      await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+
+      expect(screen.queryByText('Sent, outcome unknown')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Retry submission' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'New swap' })).toBeEnabled();
+      expect(screen.getByText('Assets locked. Waiting for the venue operator to settle your swap.')).toBeVisible();
+      const activityReads = activity.mock.calls.length;
+      const directReads = get.mock.calls.length;
+
+      await act(async () => vi.advanceTimersByTimeAsync(PENDING_OPERATION_POLL_MS));
+
+      expect(activity).toHaveBeenCalledTimes(activityReads);
+      expect(get).toHaveBeenCalledTimes(directReads + 1);
+      sent = swap({ status: 'SETTLED', amountOut: '2950' });
+      await act(async () => vi.advanceTimersByTimeAsync(PENDING_OPERATION_POLL_MS));
+
+      expect(screen.getByLabelText('Amount in (BTC)')).toHaveValue('');
+      expect(screen.getByRole('button', { name: 'Get a quote' })).toBeEnabled();
+      expect(screen.queryByText('Sent, outcome unknown')).not.toBeInTheDocument();
+      // Settlement releases the ticket's read. The pending observer takes
+      // ownership once, records final evidence and refreshes activity once.
+      expect(activity).toHaveBeenCalledTimes(activityReads + 1);
+      expect(get).toHaveBeenCalledTimes(directReads + 3);
+      await act(async () => vi.advanceTimersByTimeAsync(60_000));
+      expect(activity).toHaveBeenCalledTimes(activityReads + 1);
+      expect(get).toHaveBeenCalledTimes(directReads + 3);
+      expect(signTransaction).toHaveBeenCalledOnce();
+      expect(submit).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('recovers the request from the venue rather than asking for another signature, unlike a pause refusal', async () => {
     let history: Swap[] = [];
     const quote = vi.fn<DexClient['swaps']['quote']>().mockResolvedValue(QUOTE);

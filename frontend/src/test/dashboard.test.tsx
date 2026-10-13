@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { DexProvider, type Session } from '../app/runtime';
 import type { DemoApi } from '../lib/api/demo';
@@ -9,6 +9,17 @@ import type { Profile } from '../lib/api/types';
 import { createFixtureBackend } from '../mocks/client';
 import { approveForPool, goTo, LEDGER_WAIT, onboardAlice, openRow, registerParty, submitApplication } from './flows';
 import { renderApp } from './harness';
+
+// Lifecycle scenarios use a short passive cadence. polling.test.ts and
+// settlement-polling.test.tsx verify production timing with fake clocks.
+vi.mock('../app/polling', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../app/polling')>();
+  return {
+    ...actual,
+    BACKGROUND_POLL_MS: actual.PENDING_OPERATION_POLL_MS,
+    pollingInterval: () => actual.PENDING_OPERATION_POLL_MS,
+  };
+});
 
 const ALICE: Profile = { accountId: 'acc-trader-alice', displayName: 'Alice Carter', role: 'TRADER', partyId: null };
 

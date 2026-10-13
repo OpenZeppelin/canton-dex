@@ -8,7 +8,6 @@ import { formatDateTime, formatFeeBps, trimDecimal } from '../../lib/labels';
 import { priceChart } from './priceChart';
 import './pool-market-preview.css';
 
-const REFRESH_INTERVAL_MS = 30_000;
 const MIN_TREND_SPAN_MS = 24 * 60 * 60 * 1_000;
 const UNAVAILABLE = 'Unavailable';
 
@@ -40,13 +39,11 @@ export function PoolMarketPreview({
   const summary = useAsync((signal) => client.pools.marketPreview(poolId, { signal }), [client, poolId], {
     enabled: !demo,
     pollWhile: () => true,
-    intervalMs: REFRESH_INTERVAL_MS,
     retryInitialError: true,
   });
   const history = useAsync((signal) => client.pools.marketSparkline(poolId, { signal }), [client, poolId], {
     enabled: !demo,
     pollWhile: () => true,
-    intervalMs: REFRESH_INTERVAL_MS,
     retryInitialError: true,
   });
 

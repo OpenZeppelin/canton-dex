@@ -1,3 +1,4 @@
+import { BACKGROUND_POLL_MS } from '../app/polling';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -400,7 +401,7 @@ describe('locked holdings', () => {
     settled = true;
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(3_000);
+      await vi.advanceTimersByTimeAsync(BACKGROUND_POLL_MS);
     });
 
     expect(within(dialog).queryByText(/^Requested: 0.03 BTC/)).not.toBeInTheDocument();
@@ -485,7 +486,7 @@ describe('locked holdings', () => {
     expect(screen.getByRole('heading', { name: 'Holdings' })).toHaveFocus();
     available = '10.1';
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(10_000);
+      await vi.advanceTimersByTimeAsync(BACKGROUND_POLL_MS);
     });
     expect(screen.getByText('10.10')).toBeInTheDocument();
   });

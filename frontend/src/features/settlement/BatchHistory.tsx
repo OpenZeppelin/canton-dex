@@ -8,6 +8,7 @@ import {
   LoadingButton as Button,
 } from '@openzeppelin/ui-components';
 import { useEffect, useId, useRef, useState } from 'react';
+import { PENDING_OPERATION_POLL_MS } from '../../app/polling';
 import { useDexClient } from '../../app/runtime';
 import { useAsync } from '../../app/useAsync';
 import { newestBatch } from './newestBatch';
@@ -268,6 +269,7 @@ export function BatchDialog({
     [client, batch.settlementId],
     {
       pollWhile: (value) => IN_FLIGHT_STATUSES.has(value.status),
+      intervalMs: PENDING_OPERATION_POLL_MS,
       retryInitialError: true,
     },
   );

@@ -41,8 +41,7 @@ export function sharePercent(share: string): string {
 }
 
 function amounts(balances: readonly TokenBalance[]) {
-  return (value: string, instrument: InstrumentId) =>
-    `${formatExact(value)} ${instrumentLabel(balances, instrument)}`;
+  return (value: string, instrument: InstrumentId) => `${formatExact(value)} ${instrumentLabel(balances, instrument)}`;
 }
 
 /** What a request offered, and its settled outcome or else the signed floor. */
@@ -106,9 +105,7 @@ export function effectUnit(
   lpInstrument: InstrumentId,
 ): string {
   const { admin, id } = effect.instrument;
-  return admin === lpInstrument.admin && id === lpInstrument.id
-    ? LP
-    : instrumentLabel(balances, effect.instrument);
+  return admin === lpInstrument.admin && id === lpInstrument.id ? LP : instrumentLabel(balances, effect.instrument);
 }
 
 /** A permission effect carries no amount: it only withdraws the pool's right to pay. */
@@ -124,6 +121,19 @@ export function recoveryLine(
 }
 
 const FINAL = new Set<LiquidityRequest['status']>(['SETTLED', 'RECOVERED', 'FAILED', 'CANCELLED']);
+const PENDING_OPERATION = new Set<LiquidityRequest['status']>([
+  'SUBMITTING',
+  'UNRESOLVED',
+  'SETTLING',
+  'RECOVERING',
+  'RECOVERY_UNRESOLVED',
+  'CANCELLING',
+]);
+
+/** A command is awaiting ledger evidence; queued and unsigned requests can wait. */
+export function hasPendingLiquidityOperation(request: LiquidityRequest | undefined): boolean {
+  return request !== undefined && PENDING_OPERATION.has(request.status);
+}
 
 export function liquidityFinished(request: LiquidityRequest): boolean {
   return FINAL.has(request.status);

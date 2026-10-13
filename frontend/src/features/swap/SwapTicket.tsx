@@ -2,6 +2,7 @@ import { newestRequest } from '../../lib/requestSnapshot';
 import { Banner, CardContent, LoadingButton as Button } from '@openzeppelin/ui-components';
 import { useEffect, useRef, useState } from 'react';
 import { useDexClient } from '../../app/runtime';
+import { pollingInterval } from '../../app/polling';
 import { useSignedSubmissions } from '../../app/signedSubmissions';
 import { useWalletConnection } from '../../app/walletConnection';
 import { useAction, useAsync, useLive, type AsyncResult } from '../../app/useAsync';
@@ -36,6 +37,7 @@ import {
   amountFormatHelp,
   amountProblem,
   balanceOf,
+  hasPendingSwapOperation,
   instrumentLabel,
   sidesOf,
   slippageProblem,
@@ -148,6 +150,8 @@ export function SwapTicket({
   const sentRequest = useAsync((signal) => client.swaps.get(sentRequestId!, { signal }), [client, sentRequestId], {
     enabled: sentRequestId !== undefined,
     pollWhile: (swap) => !swapFinished(swap),
+    intervalMs: (swap) =>
+      pollingInterval(swap === undefined || swap.status === 'PREPARED' || hasPendingSwapOperation(swap)),
     retryInitialError: true,
   });
 
@@ -259,8 +263,10 @@ export function SwapTicket({
     visibleRequest,
   );
   useEffect(() => {
-    if (observedRequest && observedRequest.status !== 'PREPARED') signed.forget(observedRequest.swapId);
-  }, [observedRequest, signed.forget]);
+    if (!live() || !observedRequest || observedRequest.status === 'PREPARED') return;
+    signed.forget(observedRequest.swapId);
+    if (observedRequest.swapId === unresolvedSwapId) onDispatched(undefined);
+  }, [observedRequest, signed.forget, unresolvedSwapId, onDispatched, live]);
 
   useEffect(() => {
     const request = observedRequest;

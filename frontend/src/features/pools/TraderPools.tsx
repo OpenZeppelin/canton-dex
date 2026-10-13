@@ -1,6 +1,7 @@
 import { Button, Input, Label } from '@openzeppelin/ui-components';
 import { useId, useState } from 'react';
 import { requireDemoApi, useDemoApi, useDexClient } from '../../app/runtime';
+import { pollingInterval } from '../../app/polling';
 import { useAsync, type AsyncResult } from '../../app/useAsync';
 import type { Onboarding, PoolAccessStatus, PoolSummary } from '../../lib/api/types';
 import { pairSymbols, symbolOf } from '../../lib/labels';
@@ -11,7 +12,7 @@ import { AsyncSection, EmptyState, RefreshFailure } from '../../ui/States';
 import { TokenPair } from '../../ui/TokenLogo';
 import { PoolMarketPreview } from '../market/PoolMarketPreview';
 import { WalletAction } from '../wallet/WalletAction';
-import { isSettling } from '../onboarding/progress';
+import { hasPendingOnboardingOperation, isSettling } from '../onboarding/progress';
 import { PoolReserves } from './PoolDetails';
 import { PoolPauseStatus, usePoolCatalogue } from './PoolStatus';
 import { RequestPoolAccessButton } from './RequestPoolAccessButton';
@@ -62,7 +63,10 @@ export function TraderPools({
   const client = useDexClient();
   const catalogue = usePoolCatalogue();
   const access = usePoolAccess();
-  const onboarding = useAsync((signal) => client.onboarding.mine({ signal }), [client], { pollWhile: isSettling });
+  const onboarding = useAsync((signal) => client.onboarding.mine({ signal }), [client], {
+    pollWhile: isSettling,
+    intervalMs: (data) => pollingInterval(hasPendingOnboardingOperation(data)),
+  });
   const [search, setSearch] = useState(initialSearch);
   const [yours, setYours] = useState(initialYours);
   const searchId = useId();

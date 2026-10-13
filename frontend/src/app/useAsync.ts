@@ -8,6 +8,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNotificationRefresh } from './notifications';
+import { BACKGROUND_POLL_MS, MAX_POLL_BACKOFF_MS } from './polling';
 
 export interface AsyncResult<T> {
   data: T | undefined;
@@ -16,23 +17,12 @@ export interface AsyncResult<T> {
   reload: () => void;
 }
 
-/**
- * How often a screen re-reads work the venue is still settling.
- *
- * There is no ceiling on the number of reads: a review can take as long as the
- * operator takes, and a queue has to keep discovering requests. What bounds the
- * cost is that a hidden tab asks nothing, an unmounted screen stops, and a
- * venue that keeps refusing is asked progressively less often.
- */
-const POLL_INTERVAL_MS = 3_000;
-const MAX_BACKOFF_MS = 60_000;
-
 interface AsyncOptions<T> {
   /** Re-runs on an interval while true, for work that settles over time. */
   pollWhile?: (data: T) => boolean;
   enabled?: boolean;
   /** Background feeds can refresh less often than the operation currently on screen. */
-  intervalMs?: number;
+  intervalMs?: number | ((data: T | undefined) => number);
   /** Background feeds have no retry control and must recover from a failed first read. */
   retryInitialError?: boolean;
 }
@@ -56,13 +46,20 @@ export function useAsync<T>(
   deps: readonly unknown[],
   options: AsyncOptions<T> = {},
 ): AsyncResult<T> {
-  const { pollWhile, enabled = true, intervalMs = POLL_INTERVAL_MS, retryInitialError = false } = options;
+  const { pollWhile, enabled = true, intervalMs = BACKGROUND_POLL_MS, retryInitialError = false } = options;
   const [data, setData] = useState<T>();
   const [error, setError] = useState<Error>();
   const [loading, setLoading] = useState(enabled);
   const [nonce, setNonce] = useState(0);
   const runRef = useRef(run);
   runRef.current = run;
+  const intervalRef = useRef(intervalMs);
+  intervalRef.current = intervalMs;
+  const pollWhileRef = useRef(pollWhile);
+  pollWhileRef.current = pollWhile;
+  // Inline interval selectors may change identity on every render without
+  // restarting the current read or its timer.
+  const fixedInterval = typeof intervalMs === 'number' ? intervalMs : undefined;
   /**
    * What is on screen right now, read from the render rather than from a flag
    * the effect owns. A reload re-runs the effect; the data it already fetched
@@ -79,6 +76,7 @@ export function useAsync<T>(
   // one is dropped rather than left on screen under a new heading.
   useEffect(() => {
     failures.current = 0;
+    shown.current = undefined;
     setData(undefined);
     setError(undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -93,27 +91,30 @@ export function useAsync<T>(
     let timer: ReturnType<typeof setTimeout> | undefined;
     let inFlight = false;
     /** True while the last answer said there is more to come. */
-    let polling = pollWhile !== undefined;
+    let polling = pollWhileRef.current !== undefined;
+    let latest = shown.current;
     /** The read the screen is still waiting for, if any. */
     let current: AbortController | undefined;
 
+    const shouldPoll = () => (latest === undefined ? polling : (pollWhileRef.current?.(latest) ?? false));
     const schedule = () => {
-      if (!active) return;
-      // Steady while the venue answers; backing off while it refuses.
-      const delay = Math.min(intervalMs * 2 ** failures.current, MAX_BACKOFF_MS);
+      if (!active || !isVisible() || !shouldPoll()) return;
+      // Choose the next cadence from this answer, before React renders it.
+      const interval = intervalRef.current;
+      const baseDelay = typeof interval === 'number' ? interval : interval(latest);
+      const delay = Math.min(baseDelay * 2 ** failures.current, MAX_POLL_BACKOFF_MS);
       timer = setTimeout(() => {
         timer = undefined;
-        void load(false);
+        // A deadline or a run can stop polling between two answers.
+        if (shouldPoll()) void load(false);
       }, delay);
     };
 
     const load = async (showSpinner: boolean) => {
       if (inFlight) return;
-      // A hidden tab asks nothing. It keeps a timer only where there is work to
-      // come back to, so a one-shot read leaves nothing behind.
+      // Visibility restoration starts a fresh read; hidden tabs own no timer.
       if (!isVisible()) {
         if (showSpinner) setLoading(false);
-        if (polling) schedule();
         return;
       }
       const controller = new AbortController();
@@ -125,9 +126,10 @@ export function useAsync<T>(
         // An answer to a read the screen gave up on is not this screen's answer.
         if (!active || controller.signal.aborted) return;
         failures.current = 0;
+        latest = result;
         setData(result);
         setError(undefined);
-        polling = pollWhile?.(result) ?? false;
+        polling = pollWhileRef.current?.(result) ?? false;
         if (polling) schedule();
       } catch (cause) {
         if (!active || controller.signal.aborted) return;
@@ -135,7 +137,7 @@ export function useAsync<T>(
         setError(cause instanceof Error ? cause : new Error(String(cause)));
         // One refused answer is not the end of work already under way: keep
         // watching, and let the next success clear the error.
-        if (shown.current !== undefined || (retryInitialError && polling)) schedule();
+        if (shouldPoll() && (shown.current !== undefined || retryInitialError)) schedule();
       } finally {
         if (current === controller) {
           current = undefined;
@@ -158,7 +160,6 @@ export function useAsync<T>(
         setLoading(false);
         if (timer) clearTimeout(timer);
         timer = undefined;
-        if (polling) schedule();
         return;
       }
       if (timer) clearTimeout(timer);
@@ -175,7 +176,7 @@ export function useAsync<T>(
       if (timer) clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [...deps, nonce, enabled, intervalMs, retryInitialError]);
+  }, [...deps, nonce, enabled, fixedInterval, retryInitialError]);
 
   return { data, error, loading, reload };
 }

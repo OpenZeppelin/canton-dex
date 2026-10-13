@@ -2,6 +2,7 @@ import { Banner, CardContent, LoadingButton as Button } from '@openzeppelin/ui-c
 import { LoaderCircle, Signature } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useDexClient, useWallet } from '../../app/runtime';
+import { pollingInterval } from '../../app/polling';
 import { useAction, useAsync, useLive } from '../../app/useAsync';
 import { useWalletConnection } from '../../app/walletConnection';
 import {
@@ -94,6 +95,10 @@ export function Faucet() {
         result.status === 'UNRESOLVED' ||
         submissionNow.current !== undefined ||
         preparedNow.current !== undefined,
+      intervalMs: (result) =>
+        pollingInterval(
+          result?.status === 'SUBMITTING' || result?.status === 'UNRESOLVED' || submissionNow.current !== undefined,
+        ),
     },
   );
 

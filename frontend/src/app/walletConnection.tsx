@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { WalletError, type CantonWallet, type WalletConnectionStatus } from '../wallet/types';
+import { BACKGROUND_POLL_MS } from './polling';
 
-const CONNECTION_REFRESH_MS = 30_000;
 const CONNECTION_CHECK_TIMEOUT_MS = 5_000;
 
 export interface WalletConnection {
@@ -26,6 +26,7 @@ interface ConnectionState {
 interface ConnectionScope {
   live: boolean;
   version: number;
+  /** Only passive checks own this flag; explicit connections own connection. */
   checking: boolean;
   probe: AbortController | null;
   connection: Promise<void> | null;
@@ -52,7 +53,10 @@ async function passiveStatus(wallet: CantonWallet, signal: AbortSignal): Promise
   let cancel = () => {};
   let timer: number | undefined;
   const deadline = new Promise<WalletConnectionStatus>((_, reject) => {
-    cancel = () => reject(new Error('Wallet check cancelled.'));
+    cancel = () => {
+      window.clearTimeout(timer);
+      reject(new Error('Wallet check cancelled.'));
+    };
     signal.addEventListener('abort', cancel, { once: true });
     timer = window.setTimeout(
       () => reject(new Error('Wallet did not respond. Try connecting again.')),
@@ -116,16 +120,35 @@ export function WalletConnectionProvider({
 
   useEffect(() => {
     scope.live = true;
-    setState(initialState(wallet, enabled));
-    void probe();
+    const initial = initialState(wallet, enabled);
+    setState(document.visibilityState === 'hidden' ? { ...initial, checking: false } : initial);
+    let interval: number | undefined;
     const refresh = () => {
-      if (document.visibilityState === 'visible') void probe();
+      if (document.visibilityState !== 'hidden') void probe();
+    };
+    const onVisibility = () => {
+      window.clearInterval(interval);
+      interval = undefined;
+      if (document.visibilityState === 'hidden') {
+        // MetaMask can hide this tab during an explicit connection. Only the
+        // passive check belongs to the visible screen and can be dropped here.
+        if (scope.checking && scope.connection === null) {
+          scope.version += 1;
+          scope.probe?.abort();
+          scope.probe = null;
+          scope.checking = false;
+          setState((current) => ({ ...current, checking: false }));
+        }
+        return;
+      }
+      refresh();
+      interval = window.setInterval(refresh, BACKGROUND_POLL_MS);
     };
     if (enabled && wallet) {
       window.addEventListener('focus', refresh);
-      document.addEventListener('visibilitychange', refresh);
+      document.addEventListener('visibilitychange', onVisibility);
+      onVisibility();
     }
-    const interval = enabled && wallet ? window.setInterval(refresh, CONNECTION_REFRESH_MS) : null;
     return () => {
       scope.live = false;
       scope.version += 1;
@@ -133,8 +156,8 @@ export function WalletConnectionProvider({
       scope.probe = null;
       scope.checking = false;
       window.removeEventListener('focus', refresh);
-      document.removeEventListener('visibilitychange', refresh);
-      if (interval !== null) window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.clearInterval(interval);
     };
   }, [wallet, enabled, scope, probe]);
 
