@@ -217,12 +217,18 @@ export interface Monitoring {
   readonly policies: readonly Policy[];
   readonly readyCount: number;
   readonly pendingCount: number;
+  /** Persisted dispatch failure or a blocker found by evaluating the current eligible FIFO prefixes. */
   readonly blockedRequest: RequestRef | null;
   readonly blockedReason: string | null;
   readonly oldestSubmittedAt: string | null;
   readonly nearestDeadline: string | null;
   readonly activeSettlement: Settlement | null;
   readonly pool: Snapshot;
+}
+
+/** Monitoring and its queue, read together under the pool lock for diagnostic validation. */
+export interface MonitoredQueue extends Monitoring {
+  readonly requests: readonly QueueRequest[];
 }
 
 export interface History {

@@ -103,9 +103,12 @@ describe('execution swap fees', () => {
         feeAmount: '99',
         settlementDeadline: DEADLINE,
       });
+      const activeInterfaceContracts = vi.fn(() => Promise.resolve([allocation(item, true), allocation(item, false)]));
+      const read = vi.fn(() => Promise.reject(new Error('Preflight must not fetch disclosure blobs')));
+      const observe = vi.fn(() => Promise.resolve(current));
       const ledger = new CantonSettlementLedger(
         {
-          activeInterfaceContracts: () => Promise.resolve([allocation(item, true), allocation(item, false)]),
+          activeInterfaceContracts,
           primaryParty: vi.fn(),
           storedCommands: vi.fn(),
           transactions: vi.fn(),
@@ -113,8 +116,8 @@ describe('execution swap fees', () => {
         {
           access: vi.fn(),
           dvv: vi.fn(),
-          read: () => Promise.resolve(current),
-          observe: () => Promise.resolve(current),
+          read,
+          observe,
           settlementDisclosures: vi.fn(),
         },
         { submit: vi.fn(), find: vi.fn() },
@@ -126,8 +129,37 @@ describe('execution swap fees', () => {
       const [fill] = await ledger.preflight(snapshot, [swapRequest(item)]);
       expect(fill).toMatchObject({ feeBps: '50', actualFeeAmount: '0.0061728394505' });
       expect(readFill(JSON.parse(JSON.stringify(fill)))).toEqual(fill);
+      expect(activeInterfaceContracts).toHaveBeenCalledWith('dvv', AllocationInterface, current.offset, {
+        includeCreatedEventBlob: false,
+      });
+      expect(read).not.toHaveBeenCalled();
+      expect(observe).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it.each(['state', 'read rights'] as const)('rechecks the current pool %s before previewing', async (changed) => {
+    const current = pool();
+    const observe = vi.fn(() => Promise.resolve(current));
+    const activeInterfaceContracts = vi.fn();
+    const ledger = new CantonSettlementLedger(
+      { activeInterfaceContracts, primaryParty: vi.fn(), storedCommands: vi.fn(), transactions: vi.fn() },
+      { access: vi.fn(), dvv: vi.fn(), read: vi.fn(), observe, settlementDisclosures: vi.fn() },
+      { submit: vi.fn(), find: vi.fn() },
+      { inlineAllocation: vi.fn(), inlineSettlement: vi.fn() },
+      { operations: vi.fn() },
+    );
+    const snapshot = await ledger.snapshot('pool');
+    if (changed === 'state') {
+      observe.mockResolvedValue({ ...current, stateEvent: { ...current.stateEvent, contractId: 'new-state' } });
+    } else {
+      observe.mockRejectedValue(new Error('Service read rights revoked'));
+    }
+
+    await expect(ledger.preview(snapshot, [swapRequest(swap())])).rejects.toThrow(
+      changed === 'state' ? 'Pool changed during preflight' : 'Service read rights revoked',
+    );
+    expect(activeInterfaceContracts).not.toHaveBeenCalled();
   });
 });

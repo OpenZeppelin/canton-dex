@@ -5,7 +5,7 @@ import type {
   PendingCancellation,
   Fill,
   History,
-  Monitoring,
+  MonitoredQueue,
   Pending,
   Plan,
   Policy,
@@ -131,7 +131,7 @@ export interface SettlementProgress {
   rejectSubmission(id: string, code: string, reason: string, now: bigint, blocked?: RequestRef): Promise<void>;
   excludeSubmission(id: string, code: string, reason: string, now: bigint): Promise<void>;
   confirm(id: string, confirmation: Confirmation): Promise<void>;
-  monitoring(poolId: string, snapshot: Snapshot, now: bigint): Promise<Monitoring>;
+  monitoring(poolId: string, snapshot: Snapshot, now: bigint): Promise<MonitoredQueue>;
   queue(poolId: string): Promise<QueueRequest[]>;
 }
 

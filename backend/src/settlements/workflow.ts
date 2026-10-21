@@ -46,6 +46,7 @@ import {
   type SettlementLedger,
   type SettlementProgress,
 } from './ports.js';
+import { prefix } from './selection.js';
 
 function samePool(batch: Settlement, poolId: string): Settlement {
   if (batch.poolId !== poolId) {
@@ -150,12 +151,41 @@ export class SettlementWorkflow {
     return this.store.list(poolId, await this.scope?.poolIds());
   }
 
-  /** The pool's ledger snapshot, then its queue state at the current time. */
+  /** Reports persisted blockers, or evaluates the current eligible FIFO prefixes without dispatching. */
   async monitoring(poolId: string, caller: Account): Promise<Monitoring> {
     requireRole(caller, 'OPERATOR');
     await this.requirePool(poolId);
     const snapshot = await this.ledger.snapshot(poolId);
-    return this.store.monitoring(poolId, snapshot, this.clock());
+    const { requests, ...monitoring } = await this.store.monitoring(poolId, snapshot, this.clock());
+    if (
+      monitoring.blockedRequest !== null ||
+      monitoring.activeSettlement !== null ||
+      monitoring.pool.paused ||
+      !SETTLEABLE_HEALTH.has(monitoring.pool.health)
+    ) {
+      return monitoring;
+    }
+    for (const policy of monitoring.policies) {
+      const selected = prefix(
+        requests.filter((queued) => queued.type === policy.type),
+        policy.batchSize,
+      );
+      if (selected.length === 0) continue;
+      const steps = await this.ledger.preview(snapshot, selected);
+      if (
+        !sameRefs(
+          steps.map((step) => step.request),
+          selected.map(reference),
+        )
+      ) {
+        throw new Error('Preview differs from selected requests');
+      }
+      const blocked = steps.find((step) => step.status === 'BLOCKED');
+      if (blocked) {
+        return { ...monitoring, blockedRequest: blocked.request, blockedReason: blocked.error ?? blocked.errorCode };
+      }
+    }
+    return monitoring;
   }
 
   async queue(poolId: string, caller: Account): Promise<QueueRequest[]> {

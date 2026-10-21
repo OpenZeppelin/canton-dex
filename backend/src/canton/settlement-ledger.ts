@@ -364,10 +364,12 @@ export class CantonSettlementLedger implements SettlementLedger {
   }
 
   private async evaluate(snapshot: Snapshot, requests: readonly QueueRequest[], trace: PreviewStep[]): Promise<void> {
-    const pool = await this.pools.read(snapshot.poolId);
+    const pool = await this.pools.observe(snapshot.poolId);
     requireLiquidityReady(pool);
     if (snapshotVersion(pool) !== snapshot.version) throw new Conflict('Pool changed during preflight', POOL_CHANGED);
-    const allocations = await this.ledger.activeInterfaceContracts(pool.pool.dvv, AllocationInterface, pool.offset);
+    const allocations = await this.ledger.activeInterfaceContracts(pool.pool.dvv, AllocationInterface, pool.offset, {
+      includeCreatedEventBlob: false,
+    });
     const [first] = requests;
     if (!first) throw new InvalidRequest('Settlement has no requests');
     if (requests.some((queued) => queued.type !== first.type)) {

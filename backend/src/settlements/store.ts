@@ -54,7 +54,7 @@ import {
   type Confirmation,
   Fill,
   type History,
-  type Monitoring,
+  type MonitoredQueue,
   type Pending,
   type Plan,
   type Policy,
@@ -867,7 +867,7 @@ export class SettlementStore implements SettlementProgress, CancellationProgress
         WHERE pool_id=${batch.poolId} AND active_settlement_id=${id}`.execute(trx);
     });
   }
-  async monitoring(poolId: string, snapshot: Snapshot, now: bigint): Promise<Monitoring> {
+  async monitoring(poolId: string, snapshot: Snapshot, now: bigint): Promise<MonitoredQueue> {
     return this.db.transaction().execute(async (trx) => {
       const state = await this.lockQueue(trx, poolId);
       await this.expireReady(trx, poolId, now);
@@ -875,6 +875,7 @@ export class SettlementStore implements SettlementProgress, CancellationProgress
       const blocked = requests.find((request) => !request.deferred && request.request.status === 'BLOCKED');
       return {
         poolId,
+        requests,
         policies: state.policies,
         readyCount: requests.filter((request) => !request.deferred && request.request.status === 'READY').length,
         pendingCount: requests.filter((request) => PENDING_STATUSES.has(request.request.status)).length,

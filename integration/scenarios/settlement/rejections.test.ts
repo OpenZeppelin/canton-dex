@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { settlementFixture } from "../../tools/actions/settlement-fixtures.js";
 import { requestSwap, runSettlement } from "../../tools/actions/index.js";
 import {
@@ -31,11 +31,22 @@ describe("Rejected requests", () => {
       slippageBps: 0,
     });
 
+    const monitoring = await fixture.api.monitoring(pool.poolId);
+    expect(monitoring.blockedRequest).toEqual({
+      type: "swap",
+      requestId: pending.swapId,
+    });
+    expect(monitoring.blockedReason).toContain("minimum output");
+
     const settlement = await runSettlement(ctx, pool.poolId);
 
     await expectSwapInputApplied(ctx, first, settlement, leading, {
       baseReserveBefore: "0.04",
     });
     await expectSlippageRefund(ctx, pool, rejected, pending, before);
+    expect(await fixture.api.monitoring(pool.poolId)).toMatchObject({
+      blockedRequest: null,
+      blockedReason: null,
+    });
   });
 });
