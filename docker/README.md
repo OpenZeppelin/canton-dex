@@ -44,9 +44,9 @@ remain unchanged.
 The startup interval requires [Docker Engine 25+](https://docs.docker.com/reference/dockerfile/#healthcheck).
 The backend and frontend probes use native `curl` and consume the response
 body before reporting success, avoiding a Node process on each probe.
-The application participant starts alongside Splice and waits for an initialized,
-active sequencer before connecting. Its readiness marker still requires an active
-synchronizer connection and the traffic grant.
+The application participant starts after the infrastructure is healthy and waits
+for an initialized, active sequencer before connecting. Its readiness marker still
+requires an active synchronizer connection and the traffic grant.
 
 LocalNet uses the release's `minimal` profile: SV, sequencer, mediator, Scan, SV
 validator and the separate application participant. The DEX uses that application

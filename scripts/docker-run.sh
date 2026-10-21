@@ -147,7 +147,9 @@ build_command+=(contract-runtime-builder backend frontend)
 "${build_command[@]}" </dev/null &
 build_pid=$!
 infra_started=true
-"${compose[@]}" up -d --no-build --no-recreate app-db application-participant </dev/null &
+# Retained participants can lack Compose dependency labels after --no-deps.
+# Start them in the final phase, once the infrastructure is healthy.
+"${compose[@]}" up -d --no-build --wait --wait-timeout 1200 app-db splice </dev/null &
 infra_pid=$!
 
 # Bash 3.2 has no wait -n. Poll only job completion, then collect its real status.
