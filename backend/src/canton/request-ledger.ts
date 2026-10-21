@@ -18,7 +18,7 @@ import type {
 } from '../operations/wallet-model.js';
 import type { WalletLedger, WalletObservations } from '../operations/wallet-ports.js';
 import { divideFloor, NUMERIC_SCALE, numericUnits, plainText, trimmedText } from '../platform/decimal.js';
-import { Conflict, InvalidRequest } from '../platform/errors.js';
+import { Conflict, InvalidRequest, validateField } from '../platform/errors.js';
 import { jsonText } from '../platform/json.js';
 import { canonicalInstant, clockNanos, epochNanos, instantText, NANOS_PER_SECOND } from '../platform/time.js';
 import { BPS, floorTo, minimumOut, swapOutput, tokenAmount } from '../swaps/math.js';
@@ -185,7 +185,7 @@ export class CantonRequestLedger implements WalletLedger {
       const baseIn = swap.direction === 'BaseToQuote';
       const inputToken = baseIn ? baseToken : quoteToken;
       const outputToken = baseIn ? quoteToken : baseToken;
-      const amount = tokenAmount(swap.amountIn, Number(inputToken.decimals), false);
+      const amount = validateField('amountIn', () => tokenAmount(swap.amountIn, Number(inputToken.decimals), false));
       await this.pools.inputs(party, inputToken.instrument, amount, snapshot.offset, accessToken);
       const base = numericUnits(snapshot.state.baseReserve);
       const quote = numericUnits(snapshot.state.quoteReserve);
@@ -204,8 +204,12 @@ export class CantonRequestLedger implements WalletLedger {
       } satisfies QuoteAmounts<'swap'>;
     } else if (family === 'deposit') {
       const deposit = input;
-      const maxBase = tokenAmount(deposit.maxBaseAmount, Number(baseToken.decimals), false);
-      const maxQuote = tokenAmount(deposit.maxQuoteAmount, Number(quoteToken.decimals), false);
+      const maxBase = validateField('maxBaseAmount', () =>
+        tokenAmount(deposit.maxBaseAmount, Number(baseToken.decimals), false),
+      );
+      const maxQuote = validateField('maxQuoteAmount', () =>
+        tokenAmount(deposit.maxQuoteAmount, Number(quoteToken.decimals), false),
+      );
       await this.pools.inputs(party, baseToken.instrument, maxBase, snapshot.offset, accessToken);
       await this.pools.inputs(party, quoteToken.instrument, maxQuote, snapshot.offset, accessToken);
       const current = reserves(snapshot);
@@ -246,7 +250,7 @@ export class CantonRequestLedger implements WalletLedger {
       } satisfies QuoteAmounts<'deposit'>;
     } else {
       const withdrawal = input;
-      const lp = tokenAmount(withdrawal.lpAmount, NUMERIC_SCALE, false);
+      const lp = validateField('lpAmount', () => tokenAmount(withdrawal.lpAmount, NUMERIC_SCALE, false));
       await this.pools.inputs(party, lpToken.instrument, lp, snapshot.offset, accessToken);
       const current = reserves(snapshot);
       const result = withdrawalAmounts(
@@ -304,9 +308,8 @@ export class CantonRequestLedger implements WalletLedger {
     const deadline = epochNanos(terms.settlementDeadline);
     if (deadline < now + MIN_SETTLEMENT_WINDOW || deadline > now + MAX_SETTLEMENT_WINDOW) {
       throw new InvalidRequest(
-        family === 'swap'
-          ? 'Settlement deadline must be between thirty seconds and thirty minutes away'
-          : 'Settlement deadline must be thirty seconds to thirty minutes away',
+        'Settlement deadline must have thirty seconds to thirty minutes remaining when the server prepares the transaction; use the quote deadline or allow time for network and preparation delays',
+        'settlementDeadline',
       );
     }
     let command: Command;
@@ -316,8 +319,8 @@ export class CantonRequestLedger implements WalletLedger {
       const baseIn = swap.direction === 'BaseToQuote';
       const inputToken = baseIn ? snapshot.pool.baseToken : snapshot.pool.quoteToken;
       const outputToken = baseIn ? snapshot.pool.quoteToken : snapshot.pool.baseToken;
-      const amount = tokenAmount(swap.amountIn, Number(inputToken.decimals), false);
-      const minimum = tokenAmount(swap.minOut, Number(outputToken.decimals), true);
+      const amount = validateField('amountIn', () => tokenAmount(swap.amountIn, Number(inputToken.decimals), false));
+      const minimum = validateField('minOut', () => tokenAmount(swap.minOut, Number(outputToken.decimals), true));
       const inputs = await this.pools.inputs(party, inputToken.instrument, amount, snapshot.offset, accessToken);
       const requested = encodeTerms({
         requestId,

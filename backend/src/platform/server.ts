@@ -5,7 +5,7 @@
  */
 import { maxHeaderSize } from 'node:http';
 import Fastify, { LogController, type FastifyInstance } from 'fastify';
-import { INVALID_REQUEST } from './errors.js';
+import { INVALID_REQUEST, INVALID_REQUEST_CODE } from './errors.js';
 import { firewallOptions, registerFirewall } from './firewall.js';
 import { problemFor, REQUEST_FAILED, sendProblem } from './problems.js';
 
@@ -65,7 +65,7 @@ export function createServer(): FastifyInstance {
   });
   app.setErrorHandler((error, request, reply) => {
     if (error instanceof Error && 'code' in error && error.code === BODY_TOO_LARGE) {
-      return sendProblem(reply, { status: 400, detail: INVALID_REQUEST });
+      return sendProblem(reply, { status: 400, code: INVALID_REQUEST_CODE, detail: INVALID_REQUEST });
     }
     const problem = problemFor(error);
     if (problem) return sendProblem(reply, problem);

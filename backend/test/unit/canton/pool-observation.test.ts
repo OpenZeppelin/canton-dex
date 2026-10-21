@@ -623,6 +623,24 @@ describe('wallet quote reads', () => {
     return { ...current, requests, interactive, callerReads };
   }
 
+  it('identifies input token precision errors before reading holdings', async () => {
+    const { requests, pools, callerReads } = quoteFixture();
+    const snapshot = await pools.observe('one');
+    vi.spyOn(pools, 'observe').mockResolvedValue({
+      ...snapshot,
+      pool: { ...snapshot.pool, baseToken: { ...snapshot.pool.baseToken, decimals: 8n } },
+    });
+    await expect(
+      requests.quote(
+        { family: 'swap', input: { ...operation.input, amountIn: '0.000000001' } },
+        'precision',
+        CALLER,
+        'token',
+      ),
+    ).rejects.toMatchObject({ field: 'amountIn', message: 'Amount must be positive and fit the token precision' });
+    expect(callerReads).not.toHaveBeenCalled();
+  });
+
   it('reuses only the authorized pool snapshot while reading access and each caller token afresh', async () => {
     const { requests, callerReads, active, holdings, rights } = quoteFixture();
     const first = await requests.quote(operation, 'first', CALLER, 'first-token');

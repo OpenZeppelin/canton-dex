@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { LedgerHttp } from '../../../src/canton/http.js';
 import { PartyAlreadyExists } from '../../../src/onboarding/model.js';
-import { AccessDenied, CodedFailure } from '../../../src/platform/errors.js';
+import { AccessDenied, CodedFailure, InvalidRequest, validateField } from '../../../src/platform/errors.js';
 import { createServer } from '../../../src/platform/server.js';
+import { proposalTerms, type Options } from '../../../src/pools/model.js';
+import { quoteInput } from '../../../src/swaps/requests.js';
 import { cantonError, fakeParticipant, type FakeParticipant } from '../support/participant.js';
 
 /** Returns the API response for a handler that throws `failure`. */
@@ -82,5 +84,91 @@ describe('API errors', () => {
     expect(response.status).toBe(409);
     expect(response.body.code).toBe('PARTY_ALREADY_EXISTS');
     expect(response.body.detail).toBe('This party already exists. Registration was stopped.');
+  });
+
+  it('retains the validation cause while publishing only the field and constraint', async () => {
+    const cause = new Error('private submitted value');
+    const original = new InvalidRequest('Amount must be positive', { cause });
+    let failure: unknown;
+    try {
+      validateField('amountIn', () => {
+        throw original;
+      });
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toMatchObject({ field: 'amountIn', cause: original });
+    expect(original.cause).toBe(cause);
+    const response = await fail(failure);
+    expect(response.status).toBe(400);
+    expect(response.body).toEqual({
+      status: 400,
+      title: 'Bad Request',
+      code: 'INVALID_REQUEST',
+      field: 'amountIn',
+      detail: 'Amount must be positive',
+    });
+  });
+
+  it('preserves already identified validation errors and unrelated failures unchanged', () => {
+    for (const original of [new InvalidRequest('Minimum is invalid', 'minOut'), new Error('unexpected failure')]) {
+      let failure: unknown;
+      try {
+        validateField('amountIn', () => {
+          throw original;
+        });
+      } catch (error) {
+        failure = error;
+      }
+      expect(failure).toBe(original);
+    }
+  });
+
+  it.each(['-1', '10001', '1.5'])('identifies invalid slippage (%s)', async (slippageBps) => {
+    let failure: unknown;
+    try {
+      quoteInput({ poolId: 'pool', direction: 'BaseToQuote', amountIn: '1', slippageBps });
+    } catch (error) {
+      failure = error;
+    }
+    const response = await fail(failure);
+    expect(response.status).toBe(400);
+    expect(response.body).toMatchObject({ code: 'INVALID_REQUEST', field: 'slippageBps' });
+  });
+
+  it('identifies duplicate proposal instruments', async () => {
+    const instrument = { admin: 'issuer', id: 'BTC' };
+    const options: Options = {
+      factoryId: 'factory',
+      dvv: 'dvv',
+      venueOperator: 'operator',
+      instruments: [{ ...instrument, symbol: 'BTC', decimals: 8 }],
+    };
+    let failure: unknown;
+    try {
+      proposalTerms(
+        { name: 'BTC / BTC', baseInstrumentId: instrument, quoteInstrumentId: instrument, feeBps: '30' },
+        options,
+      );
+    } catch (error) {
+      failure = error;
+    }
+    expect((await fail(failure)).body).toMatchObject({
+      status: 400,
+      code: 'INVALID_REQUEST',
+      field: 'quoteInstrumentId',
+      detail: 'Instruments must differ',
+    });
+  });
+
+  it('keeps unclassified validation details private while providing a stable code', async () => {
+    const response = await fail(new InvalidRequest('private diagnostic'));
+    expect(response.body).toMatchObject({
+      status: 400,
+      code: 'INVALID_REQUEST',
+      detail: 'Invalid request fields or request body',
+    });
+    expect(response.body).not.toHaveProperty('field');
+    expect(JSON.stringify(response.body)).not.toContain('private diagnostic');
   });
 });

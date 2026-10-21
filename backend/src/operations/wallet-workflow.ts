@@ -3,7 +3,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import { Value } from 'typebox/value';
 import { requireRole, type Account } from '../iam/accounts.js';
 import { compareDecimal, plainAmount, trimmedText } from '../platform/decimal.js';
-import { CodedFailure, Conflict, InvalidRequest } from '../platform/errors.js';
+import { CodedFailure, Conflict, InvalidRequest, validateField } from '../platform/errors.js';
 import { jsonText } from '../platform/json.js';
 import { clockNanos, epochNanos, instantText, NANOS_PER_MICRO } from '../platform/time.js';
 import type { PoolTrading } from '../pools/ports.js';
@@ -32,8 +32,8 @@ import type { WorkflowOperatorScope } from './scope.js';
 
 const FEE_AMOUNT = /^(?:0|[1-9][0-9]{0,27})(?:\.([0-9]{1,14}))?$/;
 
-function minimum(value: string, expected: string): string {
-  const amount = plainAmount(value, true);
+function minimum(value: string, expected: string, field: string): string {
+  const amount = validateField(field, () => plainAmount(value, true));
   if (amount > plainAmount(expected, false))
     throw new CodedFailure(400, 'MINIMUM_OUTPUT_EXCEEDS_QUOTE', 'Minimum output exceeds quoted output');
   return trimmedText(amount);
@@ -45,33 +45,32 @@ function minimum(value: string, expected: string): string {
  */
 function approve(operation: WalletApprovalOperation, quote: WalletQuote): WalletTermsOperation {
   const { family, input } = operation;
-  if (family === 'swap' && input.settlementDeadline % NANOS_PER_MICRO !== 0n) {
-    throw new InvalidRequest('Settlement deadline must use microsecond precision');
+  if (input.settlementDeadline % NANOS_PER_MICRO !== 0n) {
+    throw new InvalidRequest('Settlement deadline must use microsecond precision', 'settlementDeadline');
   }
   let limits: object;
   if (family === 'swap' && 'expectedOut' in quote) {
-    limits = { minOut: minimum(input.minOut, quote.expectedOut) };
+    limits = { minOut: minimum(input.minOut, quote.expectedOut, 'minOut') };
   } else if (family === 'deposit' && 'expectedLpOut' in quote) {
-    const minLpOut = minimum(input.minLpOut, quote.expectedLpOut);
-    if (plainAmount(input.minRatio, false) > plainAmount(input.maxRatio, false)) {
-      throw new InvalidRequest('Minimum ratio exceeds maximum ratio');
+    const minLpOut = minimum(input.minLpOut, quote.expectedLpOut, 'minLpOut');
+    const minRatio = validateField('minRatio', () => plainAmount(input.minRatio, false));
+    const maxRatio = validateField('maxRatio', () => plainAmount(input.maxRatio, false));
+    if (minRatio > maxRatio) {
+      throw new InvalidRequest('Minimum ratio exceeds maximum ratio', 'minRatio');
     }
     limits = {
       minLpOut,
-      minRatio: trimmedText(plainAmount(input.minRatio, true)),
-      maxRatio: trimmedText(plainAmount(input.maxRatio, true)),
+      minRatio: trimmedText(minRatio),
+      maxRatio: trimmedText(maxRatio),
     };
   } else if (family === 'withdraw' && 'expectedBaseOut' in quote) {
     limits = {
-      minBaseOut: minimum(input.minBaseOut, quote.expectedBaseOut),
-      minQuoteOut: minimum(input.minQuoteOut, quote.expectedQuoteOut),
+      minBaseOut: minimum(input.minBaseOut, quote.expectedBaseOut, 'minBaseOut'),
+      minQuoteOut: minimum(input.minQuoteOut, quote.expectedQuoteOut, 'minQuoteOut'),
     };
   } else throw new Error('Approval differs from its quote family');
-  if (input.settlementDeadline % NANOS_PER_MICRO !== 0n) {
-    throw new InvalidRequest('Deadline must use microsecond precision');
-  }
   if (input.settlementDeadline > epochNanos(quote.settlementDeadline)) {
-    throw new InvalidRequest("Deadline exceeds quote's supported window");
+    throw new InvalidRequest("Deadline exceeds quote's supported window", 'settlementDeadline');
   }
   const values = { ...quote, ...limits, settlementDeadline: instantText(input.settlementDeadline) };
   if (family === 'swap') return { family, terms: Value.Decode(SwapTerms, values) };
@@ -134,14 +133,21 @@ export class WalletWorkflow {
   async quote(operation: WalletQuoteOperation, caller: Account, token: string): Promise<WalletQuote> {
     const { family, input } = operation;
     requireRole(caller, 'TRADER');
-    const amounts =
+    const amountInputs =
       'amountIn' in input
-        ? [input.amountIn]
+        ? ([['amountIn', input.amountIn]] as const)
         : 'lpAmount' in input
-          ? [input.lpAmount]
-          : [input.maxBaseAmount, input.maxQuoteAmount];
-    amounts.forEach((amount) => plainAmount(amount, false));
-    if (input.slippageBps < 0 || input.slippageBps > MAX_SLIPPAGE_BPS) throw new InvalidRequest('Invalid slippage');
+          ? ([['lpAmount', input.lpAmount]] as const)
+          : ([
+              ['maxBaseAmount', input.maxBaseAmount],
+              ['maxQuoteAmount', input.maxQuoteAmount],
+            ] as const);
+    const amounts = amountInputs.map(([field, amount]) => {
+      validateField(field, () => plainAmount(amount, false));
+      return amount;
+    });
+    if (!Number.isInteger(input.slippageBps) || input.slippageBps < 0 || input.slippageBps > MAX_SLIPPAGE_BPS)
+      throw new InvalidRequest('Invalid slippage', 'slippageBps');
     await this.pools.requireTrading(input.poolId);
     const id = randomUUID();
     const quote = await this.ledger.quote(operation, id, caller, token);

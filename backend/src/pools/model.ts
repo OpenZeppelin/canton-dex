@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { StaticDecode } from 'typebox';
 import { storedNullableText, storedObject, storedText } from '../platform/stored.js';
 import { numericUnits, sameNumeric } from '../platform/decimal.js';
-import { CodedFailure, InvalidRequest } from '../platform/errors.js';
+import { CodedFailure, InvalidRequest, validateField } from '../platform/errors.js';
 import { isBreakingWhitespace } from '../platform/request.js';
 import { Instrument, sameInstrument, type RegisteredInstrument } from '../tokens/model.js';
 
@@ -162,14 +162,20 @@ export function decimal(value: string): bigint {
  */
 export function proposalTerms(input: CreateProposal, options: Options): ProposalTerms {
   const { baseInstrumentId: base, quoteInstrumentId: quote } = input;
-  for (const value of [input.name, base.admin, base.id, quote.admin, quote.id]) {
-    if (!validIdentifier(value)) invalid('Invalid pool identifier');
+  for (const [field, value] of [
+    ['name', input.name],
+    ['baseInstrumentId.admin', base.admin],
+    ['baseInstrumentId.id', base.id],
+    ['quoteInstrumentId.admin', quote.admin],
+    ['quoteInstrumentId.id', quote.id],
+  ] as const) {
+    if (!validIdentifier(value)) throw new InvalidRequest('Invalid pool identifier', field);
   }
   const registered = (instrument: Instrument) => options.instruments.some((item) => sameInstrument(item, instrument));
   if (!registered(base) || !registered(quote))
     throw new CodedFailure(400, 'UNREGISTERED_POOL_INSTRUMENT', 'Both instruments must be registered by the venue');
-  if (sameInstrument(base, quote)) invalid('Instruments must differ');
-  const fee = decimal(input.feeBps);
+  if (sameInstrument(base, quote)) throw new InvalidRequest('Instruments must differ', 'quoteInstrumentId');
+  const fee = validateField('feeBps', () => decimal(input.feeBps));
   if (fee < 0n || fee >= MAX_FEE_BPS || fee % UNIT !== 0n)
     throw new CodedFailure(400, 'INVALID_POOL_FEE', 'Fee must be whole basis points below 10000');
   return { dvv: options.dvv, baseInstrumentId: base, quoteInstrumentId: quote, feeBps: input.feeBps };

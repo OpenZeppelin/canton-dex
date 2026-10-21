@@ -1,24 +1,27 @@
 import { instant, notBlank, text, uuid, type JsonObject } from '../platform/request.js';
-import { invalidBody } from '../platform/errors.js';
+import { invalidBody, validateField } from '../platform/errors.js';
 import { slippage } from '../swaps/requests.js';
 import type { DepositQuoteInput, PrepareDepositInput, PrepareWithdrawalInput, WithdrawalQuoteInput } from './model.js';
 
 /** Parses the POST /v1/lp/deposit/quote body. */
 export function depositQuoteInput(body: JsonObject): DepositQuoteInput {
-  const poolId = text(body.poolId);
-  const maxBaseAmount = text(body.maxBaseAmount);
-  const maxQuoteAmount = text(body.maxQuoteAmount);
+  const poolId = validateField('poolId', () => text(body.poolId));
+  const maxBaseAmount = validateField('maxBaseAmount', () => text(body.maxBaseAmount));
+  const maxQuoteAmount = validateField('maxQuoteAmount', () => text(body.maxQuoteAmount));
   const slippageBps = slippage(body.slippageBps);
-  if (!notBlank(poolId) || !notBlank(maxBaseAmount) || !notBlank(maxQuoteAmount)) throw invalidBody();
+  if (!notBlank(poolId)) throw invalidBody('poolId');
+  if (!notBlank(maxBaseAmount)) throw invalidBody('maxBaseAmount');
+  if (!notBlank(maxQuoteAmount)) throw invalidBody('maxQuoteAmount');
   return { poolId, maxBaseAmount, maxQuoteAmount, slippageBps };
 }
 
 /** Parses the POST /v1/lp/withdraw/quote body. */
 export function withdrawalQuoteInput(body: JsonObject): WithdrawalQuoteInput {
-  const poolId = text(body.poolId);
-  const lpAmount = text(body.lpAmount);
+  const poolId = validateField('poolId', () => text(body.poolId));
+  const lpAmount = validateField('lpAmount', () => text(body.lpAmount));
   const slippageBps = slippage(body.slippageBps);
-  if (!notBlank(poolId) || !notBlank(lpAmount)) throw invalidBody();
+  if (!notBlank(poolId)) throw invalidBody('poolId');
+  if (!notBlank(lpAmount)) throw invalidBody('lpAmount');
   return { poolId, lpAmount, slippageBps };
 }
 

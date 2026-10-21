@@ -3,14 +3,34 @@
  * Unrecognized failures receive the generic 500 response.
  */
 
-/** Invalid request fields or body; the answer is the generic 400 detail. */
-export class InvalidRequest extends Error {}
+/** Invalid input. A named field exposes its validation detail to the caller. */
+export class InvalidRequest extends Error {
+  readonly field: string | undefined;
+
+  constructor(message: string, fieldOrOptions?: string | ErrorOptions) {
+    super(message, typeof fieldOrOptions === 'object' ? fieldOrOptions : undefined);
+    this.field = typeof fieldOrOptions === 'string' ? fieldOrOptions : undefined;
+  }
+}
 
 export const INVALID_REQUEST = 'Invalid request fields or request body';
+export const INVALID_REQUEST_CODE = 'INVALID_REQUEST';
 
-/** A body that fails validation; every such failure has the generic 400 answer. */
-export function invalidBody(): InvalidRequest {
-  return new InvalidRequest(INVALID_REQUEST);
+/** Adds a public field path to a validation failure without changing other errors. */
+export function validateField<T>(field: string, read: () => T): T {
+  try {
+    return read();
+  } catch (error) {
+    if (!(error instanceof InvalidRequest) || error.field !== undefined) throw error;
+    const identified = new InvalidRequest(error.message, field);
+    identified.cause = error;
+    throw identified;
+  }
+}
+
+/** A body or named field that fails validation. */
+export function invalidBody(field?: string): InvalidRequest {
+  return new InvalidRequest(INVALID_REQUEST, field);
 }
 
 /** A missing resource, or one that belongs to another account. */

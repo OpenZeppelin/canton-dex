@@ -46,7 +46,7 @@ function failureFrom(operation: () => void): unknown {
 }
 
 describe('party signatures', () => {
-  it('publishes a safe onboarding signature error without changing transaction signature errors', () => {
+  it('publishes a safe onboarding signature error and keeps transaction signature details private', () => {
     const key = ecKey('secp256k1');
     const hash = randomBytes(34);
     const party = preparation(key, hash);
@@ -70,6 +70,7 @@ describe('party signatures', () => {
         ),
       ).toEqual({
         status: 400,
+        code: 'INVALID_REQUEST',
         detail: 'Invalid request fields or request body',
       });
     }

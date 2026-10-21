@@ -80,6 +80,24 @@ describe('liquidity workflow', () => {
     return { preparationId: prepared.preparationId, signature: SIGNATURE };
   }
 
+  it('identifies the invalid liquidity amount before requesting a ledger quote', async () => {
+    for (const field of ['maxBaseAmount', 'maxQuoteAmount'] as const) {
+      await expect(
+        workflow.quoteDeposit(TRADER, 'token', {
+          poolId: 'pool',
+          maxBaseAmount: '1',
+          maxQuoteAmount: '1',
+          slippageBps: 100,
+          [field]: '0',
+        }),
+      ).rejects.toMatchObject({ field });
+    }
+    await expect(
+      workflow.quoteWithdrawal(TRADER, 'token', { poolId: 'pool', lpAmount: '0', slippageBps: 100 }),
+    ).rejects.toMatchObject({ field: 'lpAmount' });
+    expect(ledger.quotes).toBe(0);
+  });
+
   it('explains deposit and withdrawal minima above the quote before preparing a transaction', async () => {
     const deposit = await workflow.quoteDeposit(TRADER, 'token', {
       poolId: 'pool',

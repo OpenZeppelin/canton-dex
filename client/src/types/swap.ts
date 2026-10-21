@@ -73,6 +73,8 @@ export interface SwapQuote extends SwapTerms {
  * The limits the trader approves. `minOut` cannot exceed the quoted output, and
  * `settlementDeadline` cannot exceed the quote's supported window. Callers can
  * use the quote's values or choose a lower minimum and an earlier deadline.
+ * At least thirty seconds must remain when the server prepares the transaction;
+ * an earlier deadline must allow for network and preparation delays.
  */
 export interface PrepareSwapInput {
   quoteId: string;

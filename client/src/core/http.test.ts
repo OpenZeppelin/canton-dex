@@ -223,6 +223,22 @@ describe('the access token', () => {
 });
 
 describe('an answer that is not a success', () => {
+  it('preserves the invalid field and code for form validation', async () => {
+    const problem = {
+      status: 400,
+      code: 'INVALID_REQUEST',
+      field: 'amountIn',
+      detail: 'Amount must be positive and fit the token precision',
+    };
+    const { send } = sendWith(() => jsonResponse(400, problem, 'application/problem+json'));
+    const error = (await send({ method: 'POST', path: '/v1/swaps/quote', body: {} }).catch(
+      (failure: unknown) => failure,
+    )) as DexClientError;
+    expect(error.kind).toBe('http');
+    expect(error.problem).toEqual(problem);
+    expect(error.message).toContain(problem.detail);
+  });
+
   it('keeps the status and the Problem Details the backend sent', async () => {
     const { send } = sendWith(() =>
       jsonResponse(

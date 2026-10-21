@@ -1,21 +1,24 @@
-import { invalidBody } from '../platform/errors.js';
+import { InvalidRequest, invalidBody, validateField } from '../platform/errors.js';
 import { enumeration, instant, int, notBlank, text, uuid, type JsonObject } from '../platform/request.js';
 import { DIRECTIONS, MAX_SLIPPAGE_BPS, type PrepareInput, type QuoteInput, type Submission } from './model.js';
 
 /** Parses slippage basis points within the allowed range; missing or null defaults to zero. */
 export function slippage(value: unknown): number {
-  const bps = int(value) ?? 0;
-  if (bps < 0 || bps > MAX_SLIPPAGE_BPS) throw invalidBody();
+  const bps = validateField('slippageBps', () => int(value)) ?? 0;
+  if (bps < 0 || bps > MAX_SLIPPAGE_BPS)
+    throw new InvalidRequest(`Slippage must be between 0 and ${String(MAX_SLIPPAGE_BPS)} basis points`, 'slippageBps');
   return bps;
 }
 
 /** Parses the POST /v1/swaps/quote body. */
 export function quoteInput(body: JsonObject): QuoteInput {
-  const poolId = text(body.poolId);
-  const direction = enumeration(body.direction, DIRECTIONS);
-  const amountIn = text(body.amountIn);
+  const poolId = validateField('poolId', () => text(body.poolId));
+  const direction = validateField('direction', () => enumeration(body.direction, DIRECTIONS));
+  const amountIn = validateField('amountIn', () => text(body.amountIn));
   const slippageBps = slippage(body.slippageBps);
-  if (!notBlank(poolId) || direction === null || !notBlank(amountIn)) throw invalidBody();
+  if (!notBlank(poolId)) throw invalidBody('poolId');
+  if (direction === null) throw invalidBody('direction');
+  if (!notBlank(amountIn)) throw invalidBody('amountIn');
   return { poolId, direction, amountIn, slippageBps };
 }
 

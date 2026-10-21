@@ -20,6 +20,8 @@ export interface ProblemDetails {
    * `LEDGER_UNAVAILABLE`. Distinguishes failures that share an HTTP status.
    */
   code?: string;
+  /** Invalid request field, when the backend can identify it. */
+  field?: string;
 }
 
 export interface DexClientErrorOptions {
@@ -58,7 +60,7 @@ export function readProblem(body: unknown): ProblemDetails | undefined {
   if (typeof body !== 'object' || body === null) return undefined;
   const source = body as Record<string, unknown>;
   const problem: ProblemDetails = {};
-  for (const key of ['type', 'title', 'detail', 'instance', 'code'] as const) {
+  for (const key of ['type', 'title', 'detail', 'instance', 'code', 'field'] as const) {
     const value = source[key];
     if (typeof value === 'string') problem[key] = value;
   }

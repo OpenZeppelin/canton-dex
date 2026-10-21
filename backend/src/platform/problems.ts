@@ -6,6 +6,7 @@ import {
   Conflict,
   InvalidRequest,
   INVALID_REQUEST,
+  INVALID_REQUEST_CODE,
   LedgerUnavailable,
   NotFound,
   Unavailable,
@@ -24,6 +25,7 @@ export interface Problem {
   readonly status: number;
   readonly detail: string;
   readonly code?: string;
+  readonly field?: string;
 }
 
 /** The public answer for a failure, or undefined for an unexpected error (500). */
@@ -31,7 +33,13 @@ export function problemFor(error: unknown): Problem | undefined {
   if (error instanceof AccessDenied) return { status: 403, detail: FORBIDDEN };
   if (error instanceof NotFound) return { status: 404, detail: error.message };
   if (error instanceof CodedFailure) return { status: error.status, detail: error.message, code: error.code };
-  if (error instanceof InvalidRequest) return { status: 400, detail: INVALID_REQUEST };
+  if (error instanceof InvalidRequest)
+    return {
+      status: 400,
+      code: INVALID_REQUEST_CODE,
+      detail: error.field === undefined ? INVALID_REQUEST : error.message,
+      ...(error.field === undefined ? {} : { field: error.field }),
+    };
   if (error instanceof Conflict) {
     return error.code === undefined
       ? { status: 409, detail: error.message }
@@ -46,15 +54,16 @@ export function problemFor(error: unknown): Problem | undefined {
 }
 
 /**
- * Sends `detail`, `status` and `title`, followed by `code` when present. Omits empty details,
+ * Sends `detail`, `status` and `title`, followed by `code` and `field` when present. Omits empty details,
  * such as pool conflicts without a reason.
  */
-export function sendProblem(reply: FastifyReply, { status, detail, code }: Problem): FastifyReply {
+export function sendProblem(reply: FastifyReply, { status, detail, code, field }: Problem): FastifyReply {
   const body = {
     ...(detail === '' ? {} : { detail }),
     status,
     title: STATUS_CODES[status],
     ...(code === undefined ? {} : { code }),
+    ...(field === undefined ? {} : { field }),
   };
   return reply
     .code(status)

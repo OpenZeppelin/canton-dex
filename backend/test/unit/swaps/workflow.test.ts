@@ -276,9 +276,18 @@ describe('swap workflow', () => {
       expect((await quote(valid)).amountIn).toBe(valid);
     }
     for (const invalid of ['0', '-1', '10000000000000000000000000000', '0.00000000001', '1e3', '01', '1 ']) {
-      await expect(quote(invalid), invalid).rejects.toThrow(InvalidRequest);
+      await expect(quote(invalid), invalid).rejects.toMatchObject({ field: 'amountIn' });
     }
     expect(ledger.quotes).toBe(3);
+  });
+
+  it('identifies an invalid slippage field before requesting a ledger quote', async () => {
+    for (const slippageBps of [-1, 5001, 0.5, Number.NaN]) {
+      await expect(workflow.quote(trader, TOKEN, { ...input('1'), slippageBps })).rejects.toMatchObject({
+        field: 'slippageBps',
+      });
+    }
+    expect(ledger.quotes).toBe(0);
   });
 
   it('prepares the quoted input, output, minimum and fee above one million', async () => {
@@ -298,7 +307,7 @@ describe('swap workflow', () => {
       await expect(
         workflow.prepare(trader, TOKEN, { quoteId: value.quoteId, minOut: invalid, settlementDeadline: deadline }),
         invalid,
-      ).rejects.toThrow(InvalidRequest);
+      ).rejects.toMatchObject({ field: 'minOut' });
     }
     expect(
       problemFor(
