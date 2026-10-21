@@ -45,6 +45,11 @@ export async function expectSwapPrice(
   const output = (reserveOut * netInput) / (reserveIn * 10_000n + netInput);
   const quantum = 10n ** BigInt(10 - expected.outputDecimals);
   expectAmount(quote.expectedOut, amount((output / quantum) * quantum));
+  expect(units(quote.minOut) * 10_000n).toBeGreaterThanOrEqual(
+    units(quote.expectedOut) * (10_000n - BigInt(quote.slippageBps)),
+  );
+  expect(units(quote.minOut)).toBeLessThanOrEqual(units(quote.expectedOut));
+  expect(units(quote.minOut) % quantum).toBe(0n);
   expect(quote.poolId).toBe(pool.poolId);
   expect(quote.stateId).toBe(state.contractId);
   expectAmount(pool.settings.feeBps, String(expected.feeBps));

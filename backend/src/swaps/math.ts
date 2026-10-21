@@ -61,7 +61,13 @@ export function swapOutput(
   return floorTo((reserveOut * effective) / (reserveIn * BPS + effective), outputDecimals);
 }
 
-/** Computes the minimum output at a slippage tolerance, rounded down to the token precision. */
+/**
+ * Rounds the minimum output up to the token precision, so quantization never widens
+ * the requested slippage tolerance or drops a positive minimum to zero.
+ */
 export function minimumOut(expected: bigint, slippageBps: number, decimals: number): bigint {
-  return floorTo((expected * (BPS - BigInt(slippageBps))) / BPS, decimals);
+  const step = quantum(decimals);
+  const numerator = expected * (BPS - BigInt(slippageBps));
+  const denominator = BPS * step;
+  return ((numerator + denominator - 1n) / denominator) * step;
 }

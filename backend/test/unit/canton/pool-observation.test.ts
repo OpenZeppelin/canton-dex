@@ -641,6 +641,68 @@ describe('wallet quote reads', () => {
     expect(callerReads).not.toHaveBeenCalled();
   });
 
+  it('quotes positive swap and liquidity minima without exceeding the selected slippage for tiny outputs', async () => {
+    const { requests, pools } = quoteFixture();
+    const snapshot = await pools.observe('one');
+    vi.spyOn(pools, 'observe').mockResolvedValue({
+      ...snapshot,
+      pool: {
+        ...snapshot.pool,
+        baseToken: { ...snapshot.pool.baseToken, decimals: 8n },
+        quoteToken: { ...snapshot.pool.quoteToken, decimals: 8n },
+      },
+    });
+    vi.spyOn(pools, 'inputs').mockResolvedValue(['input']);
+
+    const swap = await requests.quote(
+      { family: 'swap', input: { ...operation.input, amountIn: '0.00000001' } },
+      'swap',
+      CALLER,
+      'token',
+    );
+    expect(swap).toMatchObject({
+      expectedOut: '0.00000001',
+      minOut: '0.00000001',
+      feeAmount: '0.00000000003',
+    });
+
+    const deposit = await requests.quote(
+      {
+        family: 'deposit',
+        input: { poolId: 'one', maxBaseAmount: '0.00000001', maxQuoteAmount: '0.00000002', slippageBps: 100 },
+      },
+      'deposit',
+      CALLER,
+      'token',
+    );
+    expect(deposit).toMatchObject({
+      expectedLpOut: '0.000000001',
+      minLpOut: '0.000000001',
+    });
+
+    const withdrawal = await requests.quote(
+      { family: 'withdraw', input: { poolId: 'one', lpAmount: '0.000000001', slippageBps: 100 } },
+      'withdrawal',
+      CALLER,
+      'token',
+    );
+    expect(withdrawal).toMatchObject({
+      expectedBaseOut: '0.00000001',
+      expectedQuoteOut: '0.00000002',
+      minBaseOut: '0.00000001',
+      minQuoteOut: '0.00000002',
+    });
+
+    await expect(
+      requests.quote(
+        { family: 'withdraw', input: { poolId: 'one', lpAmount: '0.0000000001', slippageBps: 100 } },
+        'dust',
+        CALLER,
+        'token',
+      ),
+    ).rejects.toMatchObject({ code: 'AMOUNT_TOO_SMALL' });
+  });
+
   it('reuses only the authorized pool snapshot while reading access and each caller token afresh', async () => {
     const { requests, callerReads, active, holdings, rights } = quoteFixture();
     const first = await requests.quote(operation, 'first', CALLER, 'first-token');

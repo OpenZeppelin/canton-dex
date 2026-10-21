@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { numericUnits } from '../../../src/platform/decimal.js';
 import { InvalidRequest } from '../../../src/platform/errors.js';
-import { swapOutput, tokenAmount } from '../../../src/swaps/math.js';
+import { minimumOut, swapOutput, tokenAmount } from '../../../src/swaps/math.js';
 
 const d = numericUnits;
 
@@ -31,6 +31,21 @@ describe('swap math', () => {
     vector(10, '0', '1000000', '1000000', '0.0000000001', '0');
     vector(8, '30', '1', '1', '0.000001', '0.00000099');
     vector(10, '30', '1', '1', '0.000001', '0.0000009969');
+  });
+
+  it('keeps quoted minimum outputs within the requested slippage at every token precision', () => {
+    for (const [decimals, expected, slippageBps, minimum] of [
+      [8, '0.00000001', 100, '0.00000001'],
+      [8, '0.00000002', 100, '0.00000002'],
+      [6, '0.000001', 5000, '0.000001'],
+      [10, '0.0000000001', 100, '0.0000000001'],
+      [0, '1', 100, '1'],
+      [8, '1', 0, '1'],
+      [8, '1', 100, '0.99'],
+      [8, '0.12345678', 100, '0.12222222'],
+    ] as const) {
+      expect(minimumOut(d(expected), slippageBps, decimals)).toBe(d(minimum));
+    }
   });
 
   it('accepts native decimal amounts and enforces the token precision', () => {

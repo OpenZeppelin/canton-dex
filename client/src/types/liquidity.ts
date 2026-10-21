@@ -86,7 +86,10 @@ interface QuoteFields {
   slippageBps: number;
 }
 
-/** Expected amounts are estimates; minimums and ratio bounds are proposed limits for preparation. */
+/**
+ * Expected amounts are estimates; minimums and ratio bounds are proposed limits for preparation.
+ * Output minimums round up to each token's precision to preserve the selected slippage tolerance.
+ */
 export type DepositQuote = DepositTerms & QuoteFields;
 export type WithdrawalQuote = WithdrawalTerms & QuoteFields;
 

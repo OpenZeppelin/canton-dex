@@ -58,7 +58,9 @@ export interface SwapQuoteInput {
  *
  * `expectedOut` is the output at that state. A batch reprices requests in order
  * against its evolving reserves, so actual output may differ. `minOut` is a
- * proposed minimum; settlement enforces the minimum approved during preparation.
+ * proposed minimum rounded up to the output token's precision, so rounding does
+ * not widen the selected slippage tolerance. Settlement enforces the minimum
+ * approved during preparation.
  * `quoteExpiresAt` limits when a new preparation can be created; an existing
  * preparation has its own signing expiry. `stateId` identifies the quoted state.
  */
@@ -75,6 +77,7 @@ export interface SwapQuote extends SwapTerms {
  * use the quote's values or choose a lower minimum and an earlier deadline.
  * At least thirty seconds must remain when the server prepares the transaction;
  * an earlier deadline must allow for network and preparation delays.
+ * Choosing zero explicitly removes the trader's minimum-output protection.
  */
 export interface PrepareSwapInput {
   quoteId: string;
@@ -100,7 +103,10 @@ export interface SwapTerms {
   amountIn: string;
   /** Estimated output at the quoted state; settlement computes the actual output. */
   expectedOut: string;
-  /** Estimated fee included in the input amount, with no separate fee transfer. */
+  /**
+   * Exact input × fee basis points / 10,000 estimate, with no separate fee transfer.
+   * It can have more fractional digits than the input token's transferable precision.
+   */
   feeAmount: string;
   minOut: string;
   settlementDeadline: string;
