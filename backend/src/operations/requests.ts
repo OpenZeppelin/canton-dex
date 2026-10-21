@@ -54,13 +54,16 @@ function progressFamily(selector?: 'swap' | 'liquidity') {
 
 /** Decodes the progress fields shared by all wallet request families. */
 export function requestFields(row: RequestRow) {
+  const createdAt = isoInstant(row.created_at);
+  const updatedAt = isoInstant(row.updated_at);
   return {
     quoteId: row.quote_id,
     status: row.status,
     arrivalSequence: row.arrival_sequence,
-    createdAt: isoInstant(row.created_at),
+    createdAt,
     submittedAt: row.submitted_at === null ? null : isoInstant(row.submitted_at),
-    updatedAt: isoInstant(row.updated_at),
+    // Older confirmations stored ledger effective time, which can precede journal creation.
+    updatedAt: epochNanos(updatedAt) < epochNanos(createdAt) ? createdAt : updatedAt,
     settlementId: row.settlement_id,
     allocationCids: stored('allocation ids', row.allocation_cids, (value) =>
       list(value, (item) => present(text(item), 'allocation id')),
@@ -83,12 +86,15 @@ function traits(family: WalletFamily) {
 }
 
 /** Decodes stored terms and results according to the request family. */
-export function readWalletRequest(row: RequestRow): WalletRequest {
+export function readWalletRequest(row: RequestRow, now = clockNanos()): WalletRequest {
   const fields = requestFields(row);
   const { category, terminal } = traits(row.family);
   const terms = stored(category + ' terms', row.terms, (value) =>
     Value.Decode(row.family === 'swap' ? SwapTerms : row.family === 'deposit' ? DepositTerms : WithdrawalTerms, value),
   );
+  const deadlineElapsed = epochNanos(terms.settlementDeadline) <= now;
+  // Expiry does not depend on an operator inspecting or dispatching this pool's queue.
+  const status = deadlineElapsed && ['READY', 'BLOCKED'].includes(row.status) ? 'EXPIRED' : row.status;
   const eligible =
     row.family === 'swap'
       ? ![...terminal, 'WITHDRAWING', 'WITHDRAWAL_UNRESOLVED'].includes(row.status)
@@ -97,22 +103,22 @@ export function readWalletRequest(row: RequestRow): WalletRequest {
     ...fields,
     requestId: row.id,
     terms,
-    canRecover: fields.allocationCids.length > 0 && epochNanos(terms.settlementDeadline) <= clockNanos() && eligible,
+    canRecover: fields.allocationCids.length > 0 && deadlineElapsed && eligible,
   };
   if (row.family === 'swap')
     return {
       ...progress,
       family: 'swap',
       terms: stored('swap terms', row.terms, (value) => Value.Decode(SwapTerms, value)),
-      status: present(enumeration(row.status, SWAP_STATUSES), 'swap status'),
+      status: present(enumeration(status, SWAP_STATUSES), 'swap status'),
       result: { amountOut: row.amount_out },
     };
-  const status = present(enumeration(row.status, LIQUIDITY_STATUSES), 'liquidity status');
+  const liquidityStatus = present(enumeration(status, LIQUIDITY_STATUSES), 'liquidity status');
   if (row.family === 'deposit')
     return {
       ...progress,
       family: 'deposit',
-      status,
+      status: liquidityStatus,
       terms: stored('liquidity terms', row.terms, (value) => Value.Decode(DepositTerms, value)),
       result:
         row.result === null
@@ -122,7 +128,7 @@ export function readWalletRequest(row: RequestRow): WalletRequest {
   return {
     ...progress,
     family: 'withdraw',
-    status,
+    status: liquidityStatus,
     terms: stored('liquidity terms', row.terms, (value) => Value.Decode(WithdrawalTerms, value)),
     result:
       row.result === null
@@ -272,7 +278,12 @@ export class WalletRequestStore implements WalletProgress {
     clock: () => bigint,
   ): Promise<WalletPending<F>> {
     return this.db.transaction().execute(async (trx) => {
-      await this.requestRow(id, trx, family, caller, true);
+      const request = await this.requestRow(id, trx, family, caller, true);
+      if ([...traits(family).terminal, 'FAILED'].includes(request.status))
+        throw new Conflict(
+          family === 'swap' ? 'The swap is already complete' : 'The request is already complete',
+          family === 'swap' ? 'WITHDRAWAL_UNAVAILABLE' : 'RECOVERY_UNAVAILABLE',
+        );
       const previous = await this.latestRecovery(family, id, caller, trx);
       const now = clock();
       if (previous && (previous.signature !== null || epochNanos(previous.signing.expiresAt) > now)) return previous;
@@ -379,7 +390,8 @@ export class WalletRequestStore implements WalletProgress {
       const late =
         (terminal && row.status !== confirmation.status) ||
         (confirmation.status === 'READY' && !['SUBMITTING', 'UNRESOLVED', 'READY'].includes(row.status));
-      if (!late) {
+      const alreadyConfirmed = row.status === confirmation.status && row.update_id === confirmation.updateId;
+      if (!late && !alreadyConfirmed) {
         const amountOut =
           pending.family === 'swap' && confirmation.result !== null && 'amountOut' in confirmation.result
             ? confirmation.result.amountOut
@@ -387,7 +399,7 @@ export class WalletRequestStore implements WalletProgress {
         const result = pending.family === 'swap' || confirmation.result === null ? null : jsonText(confirmation.result);
         await sql`UPDATE requests SET status=${confirmation.status},allocation_cids=${jsonText(confirmation.allocationCids)}::jsonb,
           amount_out=COALESCE(${amountOut}::text,amount_out),result=COALESCE(${result}::jsonb,result),
-          update_id=${confirmation.updateId},updated_at=${confirmation.confirmedAt}::timestamptz,
+          update_id=${confirmation.updateId},updated_at=GREATEST(created_at,updated_at,clock_timestamp()),
           error_code=${confirmation.cancellationReason ?? null},error=NULL,
           cancellation=CASE WHEN ${trait.terminal.includes(confirmation.status)} THEN NULL ELSE cancellation END
           WHERE id=${row.id}`.execute(trx);
@@ -595,11 +607,17 @@ export class WalletRequestStore implements WalletProgress {
       ? sql`status NOT IN ('SETTLED','WITHDRAWN','RECOVERED','FAILED','CANCELLED')
           AND (status <> 'PREPARED' OR (terms->>'settlementDeadline')::timestamptz > now())`
       : sql`true`;
-    const { rows } = await sql<RequestRow>`SELECT * FROM requests WHERE account_id=${caller.id}
-      AND family IN (${sql.join(families)}) AND (${status}::text IS NULL OR status=${status}) AND ${pending} AND ${boundary}
+    const currentStatus = sql`CASE WHEN status IN ('READY','BLOCKED')
+      AND (terms->>'settlementDeadline')::timestamptz<=now() THEN 'EXPIRED' ELSE status END`;
+    const { rows } = await sql<RequestRow & { observed_at: string }>`
+      SELECT *,now()::text AS observed_at FROM requests WHERE account_id=${caller.id}
+      AND family IN (${sql.join(families)}) AND (${status}::text IS NULL OR ${currentStatus}=${status}) AND ${pending} AND ${boundary}
       ORDER BY created_at DESC,id DESC LIMIT ${limit + 1}`.execute(this.db);
     return {
-      items: rows.slice(0, limit).map((row) => readWalletRequest(row) as WalletRequest<F>),
+      // PostgreSQL's statement time also drives the filters, even if a deadline passes during this read.
+      items: rows
+        .slice(0, limit)
+        .map((row) => readWalletRequest(row, epochNanos(isoInstant(row.observed_at))) as WalletRequest<F>),
       nextCursor: rows.length > limit ? (rows[limit - 1]?.id ?? null) : null,
     };
   }

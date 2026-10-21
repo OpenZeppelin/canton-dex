@@ -436,6 +436,51 @@ describe('swap workflow', () => {
     expect(ledger.withdrawals).toBe(0);
   });
 
+  it('does not offer another withdrawal after release, while retaining submit idempotency', async () => {
+    const preparation = await prepare(await quote('10'));
+    await workflow.submit(trader, TOKEN, signed(preparation));
+    clock.now = epochNanos(preparation.terms.settlementDeadline);
+    const withdrawal = await workflow.prepareWithdrawal(preparation.swapId, trader, TOKEN);
+    await workflow.withdraw(preparation.swapId, trader, TOKEN, signed(withdrawal));
+    clock.now = epochNanos(withdrawal.expiresAt) + SECOND;
+
+    expect(await code(workflow.prepareWithdrawal(preparation.swapId, trader, TOKEN))).toBe('WITHDRAWAL_UNAVAILABLE');
+    expect((await workflow.withdraw(preparation.swapId, trader, TOKEN, signed(withdrawal))).status).toBe('WITHDRAWN');
+    expect(ledger.withdrawalPreparations).toBe(1);
+    expect(ledger.withdrawals).toBe(1);
+  });
+
+  it('does not offer a stale withdrawal after operator cancellation', async () => {
+    const preparation = await prepare(await quote('10'));
+    await workflow.submit(trader, TOKEN, signed(preparation));
+    clock.now = epochNanos(preparation.terms.settlementDeadline);
+    await workflow.prepareWithdrawal(preparation.swapId, trader, TOKEN);
+    ledger.observation = ledger.confirmation('CANCELLED');
+    await workflow.reconcile();
+
+    expect(await code(workflow.prepareWithdrawal(preparation.swapId, trader, TOKEN))).toBe('WITHDRAWAL_UNAVAILABLE');
+    expect(ledger.withdrawalPreparations).toBe(1);
+    expect(ledger.withdrawals).toBe(0);
+  });
+
+  it('rejects a repeated preparation when the recovery completes between the ownership and preparation reads', async () => {
+    const preparation = await prepare(await quote('10'));
+    await workflow.submit(trader, TOKEN, signed(preparation));
+    clock.now = epochNanos(preparation.terms.settlementDeadline);
+    const withdrawal = await workflow.prepareWithdrawal(preparation.swapId, trader, TOKEN);
+    ledger.failure = new Error('response lost');
+    await workflow.withdraw(preparation.swapId, trader, TOKEN, signed(withdrawal));
+    const latestRecovery = store.latestRecovery.bind(store);
+    vi.spyOn(store, 'latestRecovery').mockImplementationOnce(async (...args) => {
+      await store.confirm(withdrawal.preparationId, ledger.confirmation('WITHDRAWN'));
+      return latestRecovery(...args);
+    });
+
+    expect(await code(workflow.prepareWithdrawal(preparation.swapId, trader, TOKEN))).toBe('WITHDRAWAL_UNAVAILABLE');
+    expect(ledger.withdrawalPreparations).toBe(1);
+    expect(ledger.withdrawals).toBe(1);
+  });
+
   it('an elapsed deadline without confirmed allocations cannot release funds', async () => {
     const preparation = await prepare(await quote('10'));
     ledger.failure = new Error('response lost');

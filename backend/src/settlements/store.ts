@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { sql, type Kysely, type Selectable, type Updateable } from 'kysely';
+import { sql, type Kysely, type Selectable, type UpdateObject } from 'kysely';
 import { Value } from 'typebox/value';
 import { readRequest } from '../liquidity/store.js';
 import { initialBatchSize, lockPool, nextArrival } from '../operations/queues.js';
@@ -759,7 +759,7 @@ export class SettlementStore implements SettlementProgress, CancellationProgress
   private async cancellationChange(
     pending: PendingCancellation,
     from: readonly string[],
-    changes: Updateable<RequestsTable>,
+    changes: UpdateObject<Database, 'requests'>,
     dispatchOnly = false,
     clearAt: string | null = null,
   ): Promise<void> {
@@ -787,7 +787,7 @@ export class SettlementStore implements SettlementProgress, CancellationProgress
         status: confirmation.status,
         cancellation: null,
         update_id: confirmation.updateId,
-        updated_at: confirmation.confirmedAt,
+        updated_at: sql`GREATEST(created_at,updated_at,clock_timestamp())`,
         error_code: confirmation.cancellationReason,
         error:
           confirmation.cancellationReason === null
@@ -856,11 +856,12 @@ export class SettlementStore implements SettlementProgress, CancellationProgress
           update_id: confirmation.updateId,
           error_code: null,
           error: null,
+          // Market history uses the batch timestamp as the ledger event time, including late confirmations.
           updated_at: at,
         })
         .where('id', '=', id)
         .execute();
-      await this.confirmRequests(trx, confirmation.fills, id, confirmation.updateId, at);
+      await this.confirmRequests(trx, confirmation.fills, id, confirmation.updateId);
       await this.clearFamily(trx, batch.poolId, batch.requests[0]?.type, instantText(epochNanos(at)));
       await sql`UPDATE pool_queues SET active_settlement_id=NULL,updated_at=${at}::timestamptz
         WHERE pool_id=${batch.poolId} AND active_settlement_id=${id}`.execute(trx);
@@ -1031,7 +1032,6 @@ export class SettlementStore implements SettlementProgress, CancellationProgress
     fills: readonly Fill[],
     settlementId: string,
     updateId: string,
-    at: string,
   ): Promise<void> {
     const results = fills.map((fill) => ({
       id: fill.requestId,
@@ -1042,7 +1042,9 @@ export class SettlementStore implements SettlementProgress, CancellationProgress
     const confirmed = await sql`UPDATE requests r SET status='SETTLED',
       amount_out=CASE WHEN evidence.family='swap' THEN evidence.amount_out ELSE r.amount_out END,
       result=CASE WHEN evidence.family='swap' THEN r.result ELSE evidence.result END,
-      update_id=${updateId},error_code=NULL,error=NULL,updated_at=${at}::timestamptz
+      update_id=${updateId},error_code=NULL,error=NULL,
+      updated_at=CASE WHEN r.status='SETTLED' AND r.update_id=${updateId} THEN r.updated_at
+        ELSE GREATEST(r.created_at,r.updated_at,clock_timestamp()) END
       FROM jsonb_to_recordset(${jsonText(results)}::jsonb) AS evidence(id uuid,family text,amount_out text,result jsonb)
       WHERE r.id=evidence.id AND r.family=evidence.family AND r.settlement_id=${settlementId}
         AND (r.status IN ('SETTLING','EXPIRED','SETTLED')

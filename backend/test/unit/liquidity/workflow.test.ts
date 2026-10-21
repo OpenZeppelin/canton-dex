@@ -302,6 +302,26 @@ describe('liquidity workflow', () => {
     expect(ledger.recoveries).toBe(1);
   });
 
+  it.each(['DEPOSIT', 'WITHDRAW'] as const)(
+    'does not offer another %s recovery after release and retains submit idempotency',
+    async (kind) => {
+      const prepared = await prepare(kind);
+      await workflow.submit(kind, TRADER, 'token', signed(prepared));
+      clock.now = epochNanos(prepared.terms.settlementDeadline);
+      const recovery = await workflow.prepareRecovery(prepared.requestId, kind, TRADER, 'token');
+      await workflow.recover(prepared.requestId, kind, TRADER, 'token', signed(recovery));
+      clock.now = epochNanos(recovery.expiresAt) + 1n;
+
+      expect(await code(workflow.prepareRecovery(prepared.requestId, kind, TRADER, 'token'))).toBe(
+        'RECOVERY_UNAVAILABLE',
+      );
+      expect((await workflow.recover(prepared.requestId, kind, TRADER, 'token', signed(recovery))).status).toBe(
+        'RECOVERED',
+      );
+      expect(ledger.recoveries).toBe(1);
+    },
+  );
+
   it('an observed settlement preserves the actual results and the wire terms stay concrete', async () => {
     const prepared = await prepare('DEPOSIT');
     await workflow.submit('DEPOSIT', TRADER, 'token', signed(prepared));

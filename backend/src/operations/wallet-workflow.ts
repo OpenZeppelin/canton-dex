@@ -111,6 +111,16 @@ function preparation<F extends WalletFamily>(pending: WalletPending<F>): WalletP
   } as WalletPreparation<F>;
 }
 
+function requireUnfinishedRecovery(request: WalletRequest): void {
+  if (['SETTLED', 'WITHDRAWN', 'RECOVERED', 'CANCELLED', 'FAILED'].includes(request.status)) {
+    const swap = request.family === 'swap';
+    throw new Conflict(
+      swap ? 'The swap is already complete' : 'The request is already complete',
+      swap ? 'WITHDRAWAL_UNAVAILABLE' : 'RECOVERY_UNAVAILABLE',
+    );
+  }
+}
+
 /**
  * Quotes and prepares wallet requests. Verifies and persists signatures before submitting signed
  * transactions, and reconciles ledger evidence.
@@ -239,9 +249,9 @@ export class WalletWorkflow {
     const request = await this.get(family, id, caller);
     const swap = family === 'swap',
       unavailable = swap ? 'WITHDRAWAL_UNAVAILABLE' : 'RECOVERY_UNAVAILABLE';
-    if (request.status === 'SETTLED')
-      throw new Conflict(swap ? 'The swap has already settled' : 'The request has already settled', unavailable);
+    requireUnfinishedRecovery(request);
     const previous = await this.store.latestRecovery(family, id, caller);
+    if (previous) requireUnfinishedRecovery(previous.request);
     if (previous && (previous.signature !== null || epochNanos(previous.signing.expiresAt) > this.clock())) {
       await this.ledger.requireAccess(caller, request.terms.poolId);
       return preparation(previous);

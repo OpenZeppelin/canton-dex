@@ -8,6 +8,7 @@ import { expectSwapBatch } from '../../tools/assertions/settlements.js';
 import { fundedTrader } from '../../tools/actions/traders.js';
 import { createContext, type User } from '../../tools/support/context.js';
 import { eventually } from '../../tools/support/eventually.js';
+import { createdEvents } from '../../tools/support/ledger.js';
 
 const MONEY_SCALE = 14;
 const FEE_BPS = '30';
@@ -329,6 +330,12 @@ describe('Confirmed pool market data', () => {
     expect(Date.parse(point.at)).toBeGreaterThanOrEqual(Date.parse(initialPoint.at));
     expect(summary.coverage.historySince).toBe(initialPoint.at);
     expect(summary.coverage.lastConfirmedAt).toBe(point.at);
+
+    // A delayed confirmation must retain its execution time, not move into the latest market window.
+    const transaction = await ctx.ledger.transaction(batch.updateId!, [ctx.dvv.partyId]);
+    const state = createdEvents(transaction).find((event) => event.contractId === batch.after!.stateId);
+    expect(state).toBeDefined();
+    expect(Date.parse(point.at)).toBe(Date.parse(state!.createdAt));
 
     const firstPage = await visitor.client.pools.marketHistory(pool.poolId, {
       limit: 1,

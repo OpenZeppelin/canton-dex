@@ -9,8 +9,9 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Account } from '../../../src/iam/accounts.js';
 import { readWalletRequest, WalletRequestStore, type RequestRow } from '../../../src/operations/requests.js';
-import type { WalletFamily } from '../../../src/operations/wallet-model.js';
+import type { WalletFamily, WalletSigning } from '../../../src/operations/wallet-model.js';
 import type { Database } from '../../../src/platform/database.js';
+import { epochNanos } from '../../../src/platform/time.js';
 
 const CALLER: Account = {
   id: '00000000-0000-4000-8000-000000000100',
@@ -25,6 +26,17 @@ const LIVE_DEADLINE = '9999-01-01T00:00:00Z';
 const PAST_DEADLINE = '2000-01-01T00:00:00Z';
 const TERMINAL_FILTER = "status NOT IN ('SETTLED','WITHDRAWN','RECOVERED','FAILED','CANCELLED')";
 const LIVE_DRAFT_FILTER = "(status <> 'PREPARED' OR (terms->>'settlementDeadline')::timestamptz > now())";
+const CURRENT_STATUS =
+  "CASE WHEN status IN ('READY','BLOCKED') AND (terms->>'settlementDeadline')::timestamptz<=now() THEN 'EXPIRED' ELSE status END";
+const SIGNING: WalletSigning = {
+  preparedTransaction: 'transaction',
+  preparedTransactionHash: 'hash',
+  hashingSchemeVersion: 1,
+  partyId: 'trader',
+  publicKeyFingerprint: 'key',
+  expiresAt: LIVE_DEADLINE,
+  recoveryEffects: [],
+};
 
 function requestRow(family: WalletFamily, id: string, status = 'READY', deadline = LIVE_DEADLINE): RequestRow {
   const created = deadline === PAST_DEADLINE ? '1999-12-31 12:00:00.000001+00' : CREATED;
@@ -106,6 +118,7 @@ describe('wallet request SQL', () => {
   let store: WalletRequestStore;
   let returnedRows: RequestRow[];
   let queries: CompiledQuery[];
+  let observedAt: string;
 
   beforeEach(() => {
     returnedRows = [
@@ -114,6 +127,7 @@ describe('wallet request SQL', () => {
       requestRow('withdraw', '00000000-0000-4000-8000-000000000001', 'SETTLING'),
     ];
     queries = [];
+    observedAt = '2026-10-21 12:00:00+00';
     database = new Kysely<Database>({
       dialect: {
         createAdapter: () => new PostgresAdapter(),
@@ -125,7 +139,8 @@ describe('wallet request SQL', () => {
       plugins: [
         {
           transformQuery: ({ node }) => node,
-          transformResult: ({ result }) => Promise.resolve({ ...result, rows: returnedRows }),
+          transformResult: ({ result }) =>
+            Promise.resolve({ ...result, rows: returnedRows.map((row) => ({ ...row, observed_at: observedAt })) }),
         },
       ],
       log: (event) => {
@@ -304,7 +319,7 @@ describe('wallet request SQL', () => {
       { family: 'deposit', status: 'BLOCKED' },
     ]);
     expect(queries).toHaveLength(1);
-    expect(queries[0]?.sql).toContain('($5::text IS NULL OR status=$6)');
+    expect(queries[0]?.sql.replace(/\s+/g, ' ')).toContain(`($5::text IS NULL OR ${CURRENT_STATUS}=$6)`);
     expect(queries[0]?.sql).toContain(TERMINAL_FILTER);
     expect(queries[0]?.parameters).toEqual([CALLER.id, ...FAMILIES, 'BLOCKED', 'BLOCKED', 101]);
   });
@@ -325,7 +340,7 @@ describe('wallet request SQL', () => {
       { family: 'withdraw', status: 'PREPARED', deadline: LIVE_DEADLINE },
     ]);
     expect(queries).toHaveLength(1);
-    expect(queries[0]?.sql).toContain('($5::text IS NULL OR status=$6)');
+    expect(queries[0]?.sql.replace(/\s+/g, ' ')).toContain(`($5::text IS NULL OR ${CURRENT_STATUS}=$6)`);
     expect(queries[0]?.sql.replace(/\s+/g, ' ')).toContain(LIVE_DRAFT_FILTER);
     expect(queries[0]?.parameters).toEqual([CALLER.id, ...FAMILIES, 'PREPARED', 'PREPARED', 101]);
   });
@@ -349,5 +364,145 @@ describe('wallet request SQL', () => {
     expect(queries[0]?.sql).toContain(TERMINAL_FILTER);
     expect(queries[0]?.sql.replace(/\s+/g, ' ')).toContain(LIVE_DRAFT_FILTER);
     expect(page.items.every(({ canRecover }) => canRecover)).toBe(true);
+  });
+
+  it.each(FAMILIES)('reports elapsed READY and BLOCKED %s requests as expired without queue inspection', (family) => {
+    const deadline = '2026-10-20T12:00:00.000001Z';
+    for (const status of ['READY', 'BLOCKED']) {
+      const row = requestRow(family, 'request', status, deadline);
+      expect(readWalletRequest(row, epochNanos(deadline) - 1n)).toMatchObject({ status, canRecover: false });
+      expect(readWalletRequest(row, epochNanos(deadline))).toMatchObject({ status: 'EXPIRED', canRecover: true });
+      expect(row.status).toBe(status);
+    }
+  });
+
+  it.each(['PREPARED', 'SUBMITTING', 'UNRESOLVED', 'SETTLING', 'WITHDRAWAL_UNRESOLVED', 'SETTLED', 'CANCELLED'])(
+    'retains %s after expiry because the deadline does not determine its ledger outcome',
+    (status) => {
+      const row = requestRow('swap', 'request', status, PAST_DEADLINE);
+      expect(readWalletRequest(row).status).toBe(status);
+    },
+  );
+
+  it('uses the same elapsed status for history filtering and its returned request', async () => {
+    returnedRows = [requestRow('swap', 'request', 'READY', PAST_DEADLINE)];
+    const page = await store.history(CALLER, FAMILIES, 100, null, 'EXPIRED', true);
+
+    expect(page.items[0]).toMatchObject({ status: 'EXPIRED', canRecover: true });
+    expect(queries[0]?.sql.replace(/\s+/g, ' ')).toContain(`($5::text IS NULL OR ${CURRENT_STATUS}=$6)`);
+    expect(queries[0]?.parameters).toEqual([CALLER.id, ...FAMILIES, 'EXPIRED', 'EXPIRED', 101]);
+  });
+
+  it.each(['READY', 'BLOCKED'])(
+    'preserves the SQL observation time when a %s deadline passes before decoding a paginated result',
+    async (status) => {
+      const deadline = '2000-01-01T00:00:00.000001Z';
+      observedAt = '2000-01-01 00:00:00+00';
+      returnedRows = [requestRow('swap', 'first', status, deadline), requestRow('swap', 'next', status, deadline)];
+
+      const page = await store.history(CALLER, FAMILIES, 1, null, status, true);
+
+      expect(page.items).toHaveLength(1);
+      expect(page.items[0]).toMatchObject({ status, canRecover: false });
+      expect(page.nextCursor).toBe('first');
+      expect(queries[0]?.sql).toContain('now()::text AS observed_at');
+
+      observedAt = '2000-01-01 00:00:00.000001+00';
+      const expired = await store.history(CALLER, FAMILIES, 1, null, 'EXPIRED', true);
+      expect(expired.items[0]).toMatchObject({ status: 'EXPIRED', canRecover: true });
+    },
+  );
+
+  it('keeps historical ledger effective times from making updatedAt precede request creation', () => {
+    const row = requestRow('swap', 'request');
+    row.updated_at = '2026-10-10 11:59:58+00';
+    expect(readWalletRequest(row).updatedAt).toBe('2026-10-10T12:00:00.000001Z');
+    row.updated_at = '2026-10-10 12:00:00.000002+00';
+    expect(readWalletRequest(row).updatedAt).toBe('2026-10-10T12:00:00.000002Z');
+  });
+
+  it.each([
+    ['swap', 'WITHDRAWN', 'WITHDRAWAL_UNAVAILABLE'],
+    ['swap', 'CANCELLED', 'WITHDRAWAL_UNAVAILABLE'],
+    ['deposit', 'RECOVERED', 'RECOVERY_UNAVAILABLE'],
+    ['withdraw', 'SETTLED', 'RECOVERY_UNAVAILABLE'],
+  ] as const)(
+    'rejects a recovery if %s became %s while its transaction was being prepared',
+    async (family, status, code) => {
+      returnedRows = [requestRow(family, 'request', status, PAST_DEADLINE)];
+      await expect(
+        store.saveRecovery(family, 'request', 'preparation', 'command', CALLER, SIGNING, () =>
+          epochNanos(PAST_DEADLINE),
+        ),
+      ).rejects.toMatchObject({ code });
+      expect(queries.some(({ sql }) => sql.includes('INSERT INTO request_preparations'))).toBe(false);
+    },
+  );
+
+  it('dates confirmation journal updates with the database clock instead of earlier ledger effective time', async () => {
+    const row = {
+      ...requestRow('swap', 'request', 'SUBMITTING'),
+      preparation_id: 'preparation',
+      command_id: 'command',
+      action: 'SUBMIT',
+      signing: JSON.stringify(SIGNING),
+      signature: 'signature',
+      begin_offset: 1n,
+      paused_at: null,
+    };
+    returnedRows = [row];
+    const effectiveAt = '2026-10-10T11:59:58Z';
+
+    await store.confirm('preparation', {
+      status: 'READY',
+      allocationCids: ['input', 'output'],
+      result: { amountOut: null },
+      updateId: 'update',
+      confirmedAt: effectiveAt,
+      offset: 2n,
+    });
+
+    const update = queries.find(({ sql }) => sql.startsWith('UPDATE requests SET status='));
+    expect(update?.sql).toContain('updated_at=GREATEST(created_at,updated_at,clock_timestamp())');
+    expect(update?.parameters).not.toContain(effectiveAt);
+  });
+
+  it.each([
+    ['swap', 'READY'],
+    ['swap', 'SETTLED'],
+    ['swap', 'WITHDRAWN'],
+    ['deposit', 'RECOVERED'],
+  ] as const)('keeps repeated %s %s evidence from changing request timestamps', async (family, status) => {
+    const row = {
+      ...requestRow(family, 'request', status),
+      update_id: 'confirmed-update',
+      preparation_id: 'preparation',
+      command_id: 'command',
+      action: 'SUBMIT',
+      signing: JSON.stringify(SIGNING),
+      signature: 'signature',
+      begin_offset: 1n,
+      paused_at: null,
+    };
+    returnedRows = [row];
+    const confirmation = {
+      status,
+      allocationCids: family === 'swap' ? ['input', 'output'] : ['base', 'quote', 'lp'],
+      result: null,
+      updateId: 'confirmed-update',
+      confirmedAt: '2026-10-10T11:59:58Z',
+      offset: 2n,
+    };
+
+    await store.confirm('preparation', confirmation);
+
+    expect(queries.some(({ sql }) => sql.startsWith('UPDATE requests SET status='))).toBe(false);
+    expect(queries.some(({ sql }) => sql.startsWith("UPDATE request_preparations SET status='CONFIRMED'"))).toBe(true);
+
+    queries = [];
+    await store.confirm('preparation', { ...confirmation, updateId: 'new-update' });
+    expect(
+      queries.some(({ sql }) => sql.includes('updated_at=GREATEST(created_at,updated_at,clock_timestamp())')),
+    ).toBe(true);
   });
 });
