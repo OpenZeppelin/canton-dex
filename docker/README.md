@@ -31,7 +31,7 @@ running before that invocation are preserved.
   `scripts/build-runtime-contracts.sh` helper. Runtime source or toolchain changes
   compile a temporary copy into an immutable DAR generation containing both DARs
   and their generated package IDs; matching inputs reuse a verified
-  generation. Startup builds the delegation API, DEX and faucet, while `make test-contracts`
+  generation. Startup builds the DEX and faucet, while `make test-contracts`
   still builds and runs the complete test projects using `contract-builder`, the
   separate `full` SDK target in the `test` profile. Bootstrap validates the DAR
   checksums and package IDs, then uploads only when packages or vetting are missing.

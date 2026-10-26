@@ -111,9 +111,9 @@ endif
 |venueOperator\nParty|
 :Exercise **VenueDelegation_Settle**\non **VenueDelegation**\n(Swap batch);
 |DEX\nContracts · on-ledger|
-:Exercise **Pool_Settle**\non **Pool**\n(Swap batch, venueOperator);
-:Validate operator in **PoolConfig**\nand its active DVV-signed delegation;
 :Recheck **PoolAccess**\nand **KycAttestation**;
+:Exercise **Pool_Settle**\non **Pool**\n(Swap batch, dvv + venueOperator);
+:Validate the operator in **PoolConfig**;
 while (Next swap in batch?) is (yes)
   :Price against current reserves\nCheck **minOut** and deadline;
   |CIP-0112\nToken contracts · on-ledger|

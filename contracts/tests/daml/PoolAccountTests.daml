@@ -30,4 +30,4 @@ reserveAccountsSupportFundedSwap = script do
   wrongState <- submit f.parties.dvv $ createCmd (state with baseHoldingCids = [wrongBase])
   nextRequest <- prepare f trader "wrong-account" BaseToQuote 1.0 0.0
   submitFailsWith eHoldingAccountMismatch (actAs f.parties.venueOperator <> readAs f.parties.dvv) $
-    exerciseCmd f.pool.poolCid (poolSwapArgs f wrongState "wrong-account" [nextRequest])
+    exerciseCmd f.delegationCid (swapBatchArgs f wrongState "wrong-account" [nextRequest])

@@ -10,7 +10,6 @@ import Splice.Api.Token.HoldingV2 qualified as H
 import Splice.Api.Token.AllocationV2 qualified as A
 import DA.List (dedup)
 import Lib.Swap
-import Lib.PoolDelegation
 
 data SwapBatchResult = SwapBatchResult with
     stateCid : ContractId PoolState
@@ -75,20 +74,14 @@ template Pool
     nonconsuming choice Pool_Settle : SettlementResult
       with
         venueOperator : Party
-        delegationCid : ContractId PoolDelegation
-        accessCids : [ContractId ()]
         configCid : ContractId PoolConfig
         stateCid : ContractId PoolState
         batch : SettlementBatch
-      controller venueOperator
+      controller dvv, venueOperator
       do
         (config, state) <- loadComponents this self configCid stateCid
+        assertMsg eConfigurationAuthorityMismatch (config.venueOperator == venueOperator)
         let route = poolRoute this self venueOperator
-            traders = case batch of
-              SettlementBatch_Swap (_, requests) -> map (.request.trader) requests
-              SettlementBatch_Deposit requests -> map (.request.trader) requests
-              SettlementBatch_Withdrawal requests -> map (.request.trader) requests
-        validateSettlementAccess this config venueOperator delegationCid accessCids traders
         (next, result) <- case batch of
           SettlementBatch_Swap (batchId, requests) -> do
             assertMsg ePoolNotFunded (state.lpTokenSupply > 0.0)
@@ -156,18 +149,6 @@ template PoolState
     ensure (baseReserve == 0.0 && quoteReserve == 0.0 && lpTokenSupply == 0.0
         && null baseHoldingCids && null quoteHoldingCids)
       || (baseReserve > 0.0 && quoteReserve > 0.0 && lpTokenSupply >= minimumLiquidity)
-
--- | Authenticate the active grant before checking access for every submitted trader.
-validateSettlementAccess : Pool -> PoolConfig -> Party -> ContractId PoolDelegation -> [ContractId ()] -> [Party] -> Update ()
-validateSettlementAccess pool config venueOperator delegationCid accessCids traders = do
-  assertMsg eConfigurationAuthorityMismatch (config.venueOperator == venueOperator)
-  delegation <- fetch delegationCid
-  let authority = view delegation
-  assertMsg eDelegationAuthorityMismatch
-    (signatory delegation == [pool.dvv] && authority.dvv == pool.dvv
-      && authority.venueOperator == venueOperator && authority.poolCid == coerceContractId config.poolCid)
-  assertMsg eAccessRequestMismatch (length accessCids == length traders)
-  validateAccess delegation (zip traders accessCids)
 
 -- | Cap the number of requests settled atomically in one pool transaction.
 maxSettlementBatchSize : Int

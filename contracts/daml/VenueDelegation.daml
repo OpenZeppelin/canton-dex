@@ -7,7 +7,6 @@ import DA.List (dedup)
 import DA.TextMap qualified as TextMap
 import Pool
 import PoolAccess
-import Lib.PoolDelegation
 import Lib.Tokens (cancelReasonKey, emptyArgs)
 import Splice.Api.Token.AllocationV2 qualified as A
 import Splice.Api.Token.MetadataV1 (Metadata(..))
@@ -27,13 +26,7 @@ template VenueDelegation
     observer venueOperator
     ensure dvv /= venueOperator
 
-    interface instance PoolDelegation for VenueDelegation where
-      view = PoolDelegationView with dvv; venueOperator; poolCid = coerceContractId poolCid
-      validateAccess accesses =
-        forA_ accesses $ \(trader, accessCid) ->
-          validateRequestAccess this trader (coerceContractId accessCid)
-
-    -- | Forward the active delegation and each trader's access evidence through the pool boundary.
+    -- | Check trader access and settle with the grant's DVV authority.
     nonconsuming choice VenueDelegation_Settle : SettlementResult
       with
         configCid : ContractId PoolConfig
@@ -42,10 +35,15 @@ template VenueDelegation
         accessCids : [ContractId PoolAccess]
       controller venueOperator
       do
+        let traders = case batch of
+              SettlementBatch_Swap (_, requests) -> map (.request.trader) requests
+              SettlementBatch_Deposit requests -> map (.request.trader) requests
+              SettlementBatch_Withdrawal requests -> map (.request.trader) requests
+        assertMsg eAccessRequestMismatch (length accessCids == length traders)
+        forA_ (zip traders accessCids) $ \(trader, accessCid) ->
+          validateRequestAccess this trader accessCid
         exercise poolCid Pool_Settle with
           venueOperator; configCid; stateCid; batch
-          delegationCid = toInterfaceContractId @PoolDelegation self
-          accessCids = map coerceContractId accessCids
 
     -- | Release a request's remaining allocations atomically, even after access or KYC revocation.
     nonconsuming choice VenueDelegation_CancelRequest : [A.AllocationResult]

@@ -471,7 +471,7 @@
         "VenueDelegation_CancelRequest",
         "VenueDelegation_Revoke"
       ],
-      "note": "Settlement forwards one homogeneous family of swaps, deposits or redemptions, this DVV grant and trader access evidence to the pool. The pool verifies the grant and requests its access and KYC checks before settling. Cancellation releases remaining request allocations atomically, even after its access or KYC was revoked. Revoking this grant moves no funds and does not erase trader allocations. ProposeSuccessor consumes it and offers that pool to a successor. The backend pauses only that pool and consumes its configuration to prevent concurrent proposals. Acceptance replaces its operator in PoolConfig and creates the successor's grant. Rejecting or withdrawing leaves settlement authority revoked."
+      "note": "Settlement checks each trader's access and KYC, then calls Pool_Settle for one homogeneous family of swaps, deposits or redemptions with the grant's DVV authorization. Cancellation releases remaining request allocations atomically, even after its access or KYC was revoked. Revoking this grant moves no funds and does not erase trader allocations. ProposeSuccessor consumes it and offers that pool to a successor. The backend pauses only that pool and consumes its configuration to prevent concurrent proposals. Acceptance replaces its operator in PoolConfig and creates the successor's grant. Rejecting or withdrawing leaves this grant revoked."
     },
     "contracts.pool": {
       "id": "contracts.pool",
@@ -485,7 +485,7 @@
       "choices": [
         "Pool_Settle"
       ],
-      "note": "Only the operator that PoolConfig names controls swaps and liquidity, with its active DVV-signed delegation for this pool and current trader access and KYC. The same checks apply to direct operator calls; DVV alone cannot exercise the settlement choice. SettlementBatch_Swap, SettlementBatch_Deposit and SettlementBatch_Withdrawal each select one homogeneous operation family. DVV signs the pool, owns reserves without a provider and remains the sole allocation executor. Pool rules verify the allocations bound to trader terms and the actual output limits. Token effects, receipts and state replacement commit together on-ledger; the prior request and application database are separate transactions."
+      "note": "Settlement requires DVV and the operator named by PoolConfig. An operator acting alone uses its active VenueDelegation, which checks current trader access and KYC and supplies DVV authorization. Direct calls require both parties and do not run the delegation's access/KYC checks; neither party alone can exercise the choice. SettlementBatch_Swap, SettlementBatch_Deposit and SettlementBatch_Withdrawal each select one homogeneous operation family. DVV signs the pool, owns reserves without a provider and remains the sole allocation executor. Pool rules verify the allocations bound to trader terms and the actual output limits. Token effects, receipts and state replacement commit together on-ledger; the prior request and application database are separate transactions."
     },
     "contracts.config": {
       "id": "contracts.config",
@@ -731,7 +731,7 @@
       "owner": "contracts.pool",
       "id": "Pool_Settle",
       "label": "Swap / deposit / redemption batch",
-      "controller": "Operator",
+      "controller": "DVV + Operator",
       "consuming": false
     },
     "PoolConfig_Update": {

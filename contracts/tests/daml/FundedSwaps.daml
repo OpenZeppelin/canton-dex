@@ -26,7 +26,6 @@ import Splice.Api.Token.MetadataV1 (Metadata)
 import Splice.Api.Token.HoldingV2 qualified as H
 import Splice.TokenStandard.Utils (accountParties, basicAccount)
 import Lib.Swap
-import Lib.PoolDelegation
 import VenueDelegation
 
 -- | Per-request fixture evidence; public settlement receives the batch and access list separately.
@@ -270,20 +269,16 @@ poolSwapArgs : FundedFixture -> ContractId PoolState -> Text -> [PreparedRequest
 poolSwapArgs f stateCid batchId prepared = Pool_Settle with
   venueOperator = f.parties.venueOperator; configCid = f.pool.configCid; stateCid
   batch = SettlementBatch_Swap (batchId, map (batchRequest . (.request)) prepared)
-  delegationCid = toInterfaceContractId @PoolDelegation f.delegationCid
-  accessCids = map (coerceContractId . (.accessCid)) prepared
 
 poolDepositArgs : FundedFixture -> ContractId PoolState -> [DepositSettlementRequest] -> Pool_Settle
 poolDepositArgs f stateCid items = Pool_Settle with
   venueOperator = f.parties.venueOperator; configCid = f.pool.configCid; stateCid
-  delegationCid = toInterfaceContractId @PoolDelegation f.delegationCid
-  accessCids = map (coerceContractId . (.accessCid)) items; batch = SettlementBatch_Deposit (map (.request) items)
+  batch = SettlementBatch_Deposit (map (.request) items)
 
 poolWithdrawalArgs : FundedFixture -> ContractId PoolState -> [WithdrawalSettlementRequest] -> Pool_Settle
 poolWithdrawalArgs f stateCid items = Pool_Settle with
   venueOperator = f.parties.venueOperator; configCid = f.pool.configCid; stateCid
-  delegationCid = toInterfaceContractId @PoolDelegation f.delegationCid
-  accessCids = map (coerceContractId . (.accessCid)) items; batch = SettlementBatch_Withdrawal (map (.request) items)
+  batch = SettlementBatch_Withdrawal (map (.request) items)
 
 swapResult : SettlementResult -> SwapBatchResult
 swapResult (SettlementResult_Swap result) = result
@@ -406,26 +401,26 @@ operatorRequiresDvvDelegation = script do
   disclosures <- settlementDisclosures f f.pool.stateCid
   let args = poolSwapArgs f f.pool.stateCid "delegation-required" [request]
       operator = operatorOptions f disclosures
-  -- A valid grant does not make DVV a controller of the pool's settlement choice.
+  -- Neither party can call the pool directly without the other's authorization.
   submitFailsAuthorization (actAs f.parties.dvv <> readAs f.parties.venueOperator <> discloseMany disclosures) $
     exerciseCmd f.pool.poolCid args
-  -- Direct operator calls still require a matching grant and access for every request.
+  submitFailsAuthorization operator $ exerciseCmd f.pool.poolCid args
+  -- A grant from another party cannot supply the pool's DVV authority.
   foreignGrant <- submit trader $ createCmd VenueDelegation with
     dvv = trader; venueOperator = f.parties.venueOperator; poolCid = f.pool.poolCid
-  submitFailsWith eDelegationAuthorityMismatch operator $
-    exerciseCmd f.pool.poolCid (args with delegationCid = toInterfaceContractId @PoolDelegation foreignGrant)
+  submitFailsAuthorization operator $
+    exerciseCmd foreignGrant (swapBatchArgs f f.pool.stateCid "foreign-grant" [request])
   submitFailsWith eAccessRequestMismatch operator $
-    exerciseCmd f.pool.poolCid (args with accessCids = [])
+    exerciseCmd f.delegationCid ((swapBatchArgs f f.pool.stateCid "missing-access" [request]) with accessCids = [])
   queryContractId f.parties.dvv f.pool.stateCid >>= (=== Some state)
   result <- settle f f.pool.stateCid "delegated" [request]
   result.amountsOut === [500.0]
-  -- The same checks allow direct operator settlement with an active grant.
+  -- Direct pool settlement requires both DVV and the configured operator.
   next <- prepare f trader "direct-operator" BaseToQuote 10.0 0.0
   nextDisclosures <- settlementDisclosures f result.stateCid
   let nextArgs = args with
         stateCid = result.stateCid; batch = SettlementBatch_Swap ("direct-operator", [batchRequest next.request])
-        accessCids = [coerceContractId next.accessCid]
-  SettlementResult_Swap direct <- submit (operatorOptions f nextDisclosures) $
+  SettlementResult_Swap direct <- submit (actAs [f.parties.dvv, f.parties.venueOperator] <> discloseMany nextDisclosures) $
     exerciseCmd f.pool.poolCid nextArgs
   let [receiptCid] = direct.receiptCids
   Some receipt <- queryContractId f.parties.venueOperator receiptCid
@@ -439,9 +434,6 @@ operatorRequiresDvvDelegation = script do
   let revokedOperator = operatorOptions f revokedDisclosures
   submitMustFail revokedOperator $
     exerciseCmd f.delegationCid (swapBatchArgs f direct.stateCid "revoked" [pending])
-  submitMustFail revokedOperator $ exerciseCmd f.pool.poolCid (args with
-    stateCid = direct.stateCid; batch = SettlementBatch_Swap ("delegation-required", [batchRequest pending.request])
-    accessCids = [coerceContractId pending.accessCid])
   assertPending pending
   -- Acceptance uses the latest configuration and preserves updates made while pending.
   configCid <- submit f.parties.dvv $ exerciseCmd f.pool.configCid PoolConfig_Update with newFeeBps = 50.0
@@ -460,11 +452,10 @@ operatorRequiresDvvDelegation = script do
   stateBefore <- assertBacking nextFixture direct.stateCid
   nextRules <- rulesDisclosures nextFixture
   -- Reusing the successor's grant does not authorize the old operator.
-  submitFailsWith eConfigurationAuthorityMismatch (operatorOptions f nextRules) $
-    exerciseCmd f.pool.poolCid (args with
-      configCid = nextConfig; stateCid = direct.stateCid
-      delegationCid = toInterfaceContractId @PoolDelegation nextDelegation
-      batch = SettlementBatch_Swap ("delegation-required", [batchRequest pending.request]); accessCids = [coerceContractId pending.accessCid])
+  submitFailsAuthorization (operatorOptions f nextRules) $
+    exerciseCmd nextDelegation (swapBatchArgs nextFixture direct.stateCid "previous-operator" [pending])
+  submitFailsWith eConfigurationAuthorityMismatch (actAs [f.parties.dvv, f.parties.venueOperator] <> discloseMany nextRules) $
+    exerciseCmd f.pool.poolCid ((poolSwapArgs f direct.stateCid "previous-operator" [pending]) with configCid = nextConfig)
   assertBacking nextFixture direct.stateCid >>= (=== stateBefore)
   requestedAt <- getTime
   submitFailsAuthorization (traderOptions trader nextRules) $

@@ -4,7 +4,6 @@
 
 readonly DEX_DAR_FILE=canton-dex-ri-0.1.0.dar
 readonly FAUCET_DAR_FILE=canton-dex-test-faucet-0.2.0.dar
-readonly API_DAR_FILE=canton-dex-api-0.1.0.dar
 
 dar_main_dalf() {
   unzip -p "$1" META-INF/MANIFEST.MF | awk '

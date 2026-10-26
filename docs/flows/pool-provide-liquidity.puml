@@ -109,9 +109,9 @@ endif
 |venueOperator\nParty|
 :Exercise **VenueDelegation_Settle**\non **VenueDelegation**\n(Deposit batch);
 |DEX\nContracts · on-ledger|
-:Exercise **Pool_Settle**\non **Pool**\n(Deposit batch, venueOperator);
-:Validate operator in **PoolConfig**\nand its active DVV-signed delegation;
 :Recheck each provider's **PoolAccess**\nand **KycAttestation**;
+:Exercise **Pool_Settle**\non **Pool**\n(Deposit batch, dvv + venueOperator);
+:Validate the operator in **PoolConfig**;
 while (Next deposit in batch?) is (yes)
 :Compute initial or proportional deposit\nusing **PoolConfig** + **PoolState**;
 :Check **minLpOut**, ratio bounds\nand deadline;

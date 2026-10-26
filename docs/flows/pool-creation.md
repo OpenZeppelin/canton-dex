@@ -48,11 +48,11 @@ Fixes the base, quote and LP instruments, their precision and CIP-0112 factories
 
 | Choice | Controller | Action |
 | --- | --- | --- |
-| **`Pool_Settle`** (nonconsuming) | `venueOperator` argument. | Settles an ordered batch of [swaps](pool-swap.md), [deposits with LP minting](pool-provide-liquidity.md), or [LP redemption with burning](pool-withdraw-liquidity.md), and replaces `PoolState` once. |
+| **`Pool_Settle`** (nonconsuming) | `dvv` and the `venueOperator` argument. | Settles an ordered batch of [swaps](pool-swap.md), [deposits with LP minting](pool-provide-liquidity.md), or [LP redemption with burning](pool-withdraw-liquidity.md), and replaces `PoolState` once. |
 
 `SettlementBatch` selects one operation family: `SettlementBatch_Swap`, `SettlementBatch_Deposit` or `SettlementBatch_Withdrawal`. A batch cannot mix families. The matching `SettlementResult` variant preserves that family's receipt IDs, actual swap outputs or liquidity outcomes, and replacement state.
 
-The settlement choice requires that `PoolConfig` names the controlling operator and that an active delegation signed by `dvv` grants it this pool. It also requires current access and KYC from that operator for every trader. `VenueDelegation_Settle` forwards the batch and that evidence; direct operator calls undergo the same checks. Revoking the delegation prevents its use on either path. `dvv` alone cannot exercise the choice.
+The settlement choice requires both `dvv` and the operator named by `PoolConfig`. An operator acting alone uses `VenueDelegation_Settle`, which checks each trader's access and KYC before calling `Pool_Settle` with the grant's DVV authorization. Revoking the grant blocks that delegated path. A direct call requires both parties and does not run the delegation's access or KYC checks; neither party alone can exercise it.
 
 `dvv` remains the pool signatory and sole allocation executor, so its authorization covers the native token effects within the choice. This restriction applies to `Pool_Settle`; it does not change `dvv`'s permissions on the token registries.
 

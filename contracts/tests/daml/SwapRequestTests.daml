@@ -315,8 +315,6 @@ revokedAccessPreventsSettlementAndDexRecovery = script do
   -- Reject both delegated settlement and expired recovery through revoked access.
   submitMustFail (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
     exerciseCmd f.delegationCid (swapBatchArgs f f.pool.stateCid "revoked-access" [prepared])
-  submitMustFail (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
-    exerciseCmd f.pool.poolCid (poolSwapArgs f f.pool.stateCid "revoked-access-direct" [prepared])
   assertPending prepared
   setTime (addRelTime prepared.request.terms.settlementDeadline (seconds 1))
   submitMustFail (actAs trader <> discloseMany disclosures) $
@@ -373,8 +371,6 @@ revokedAttestationPreventsRequestsAndSettlement = script do
   disclosures <- settlementDisclosures f f.pool.stateCid
   submitMustFail (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
     exerciseCmd f.delegationCid (swapBatchArgs f f.pool.stateCid "revoked-kyc" [prepared])
-  submitMustFail (actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures) $
-    exerciseCmd f.pool.poolCid (poolSwapArgs f f.pool.stateCid "revoked-kyc-direct" [prepared])
   assertPending prepared
   -- Revoke a fresh grant's KYC and reject its new request before locking funds.
   (accessCid, args) <- prepareArgs f trader "after-kyc-revocation"

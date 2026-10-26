@@ -11,7 +11,7 @@ Lets the operator settle swaps and return rejected funds with the pool authority
 
 | Choice | Controller | Action |
 | --- | --- | --- |
-| **`VenueDelegation_Settle`** (nonconsuming) | `venueOperator`. | Calls `Pool_Settle` with `SettlementBatch_Swap`, this delegation and each trader's access evidence. |
+| **`VenueDelegation_Settle`** (nonconsuming) | `venueOperator`. | Checks each trader's access and KYC, then calls `Pool_Settle` with `SettlementBatch_Swap` and the grant's DVV authorization. |
 | **`VenueDelegation_CancelRequest`** (nonconsuming) | `venueOperator`. | Uses `dvv`'s existing authorization to cancel the request's remaining allocations atomically through `Allocation_Cancel`, without requiring current access, KYC or another trader signature. |
 | **`VenueDelegation_ProposeSuccessor`** | `dvv`. | Consumes this grant and creates a [`VenueDelegationProposal`](#operator-succession) for a successor. |
 | **`VenueDelegation_Revoke`** | `dvv`. | Consumes this grant without changing the pool or its allocations. |
@@ -25,11 +25,11 @@ Settles the batch against the current `PoolConfig` and `PoolState`.
 
 | Choice | Controller | Action |
 | --- | --- | --- |
-| **`Pool_Settle`** (nonconsuming) | `venueOperator` argument. | For `SettlementBatch_Swap`, verifies the operator in `PoolConfig`, the active delegation and each trader's access and KYC, then prices each swap in order, checks `minOut` and the deadline, allocates the pool's legs, and settles both tokens through CIP-0112. |
+| **`Pool_Settle`** (nonconsuming) | `dvv` and the `venueOperator` argument. | For `SettlementBatch_Swap`, verifies the operator in `PoolConfig`, prices each swap in order, checks `minOut` and the deadline, allocates the pool's legs, and settles both tokens through CIP-0112. |
 
-`SettlementBatch_Swap` contains the batch ID and ordered swap requests; access evidence follows the same request order. The choice returns `SettlementResult_Swap` with the replacement state, swap receipt IDs and actual output amounts.
+`SettlementBatch_Swap` contains the batch ID and ordered swap requests; access evidence passed to `VenueDelegation_Settle` follows the same request order. The choice returns `SettlementResult_Swap` with the replacement state, swap receipt IDs and actual output amounts.
 
-The pool requires that `PoolConfig` names the operator and that a delegation signed by its `dvv` grants that operator this pool. Direct operator calls must supply the same delegation and access evidence; `dvv` alone cannot exercise the choice. The pool's signatory authorization covers the native token effects.
+An operator acting alone must use an active `VenueDelegation` and pass its access and KYC checks. Direct `Pool_Settle` calls require both `dvv` and the configured operator, and do not run those delegation checks; neither party alone can exercise the choice. DVV authorization covers the native token effects.
 
 After `settlementDeadline`, the trader can exercise **`PoolAccess_RecoverAllocations`** on `PoolAccess` to recover unsettled allocations through `Allocation_Withdraw`. This requires current access and KYC from the operator that `PoolConfig` names.
 
@@ -73,7 +73,7 @@ Offers the operation of one pool to a successor.
 | **`VenueDelegationProposal_Reject`** | `successor`. | Consumes the proposal. |
 | **`VenueDelegationProposal_Withdraw`** | `dvv`. | Consumes the proposal. |
 
-`VenueDelegation_ProposeSuccessor` consumes the current grant when it creates the proposal, so the previous operator cannot settle or cancel. If the grant is already revoked, `dvv` creates the proposal directly. Rejection or withdrawal does not restore the grant.
+`VenueDelegation_ProposeSuccessor` consumes the current grant when it creates the proposal, so the previous operator cannot settle or cancel through that grant. If the grant is already revoked, `dvv` creates the proposal directly. Rejection or withdrawal does not restore the grant.
 
 Until acceptance, `PoolConfig` names the previous operator, so its `PoolAccess` remains valid, including for recovery. After acceptance, only `PoolAccess` and `KycAttestation` from the successor are valid. The successor approves each trader again.
 

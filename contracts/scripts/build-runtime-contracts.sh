@@ -43,7 +43,7 @@ tar -C "$source_directory" --exclude=.daml -cf - . | tar -C "$work/contracts" -x
 cd "$work/contracts"
 unset DAML_PACKAGE
 runtime_inputs=(
-  daml.yaml multi-package.yaml Dockerfile daml api/daml.yaml api/daml
+  daml.yaml multi-package.yaml Dockerfile daml
   faucet/daml.yaml faucet/daml scripts/build-runtime-contracts.sh scripts/dar-manifest.sh
   scripts/generate-package-ids.mjs
 )
@@ -62,7 +62,7 @@ fingerprint=$(
 # DPM never resolves the full SDK on a cache hit.
 if [[ -n "$compiler_version" ]]; then
   # Refuse an SDK bump until the image's component pins are updated as well.
-  for config in daml.yaml api/daml.yaml faucet/daml.yaml multi-package.yaml; do
+  for config in daml.yaml faucet/daml.yaml multi-package.yaml; do
     if ! awk -v expected="$sdk_version" '
       /^sdk-version:/ { found++; if ($2 != expected) exit 1 }
       END { if (found != 1) exit 1 }
@@ -71,11 +71,11 @@ if [[ -n "$compiler_version" ]]; then
       exit 1
     fi
   done
-  for package in . api faucet; do
+  for package in . faucet; do
     awk '!/^sdk-version:/' "$package/daml.yaml" > "$work/package.yaml"
     mv "$work/package.yaml" "$package/daml.yaml"
   done
-  printf 'packages:\n  - api\n  - .\n  - faucet\ncomponents:\n  - damlc:%s\n' \
+  printf 'packages:\n  - .\n  - faucet\ncomponents:\n  - damlc:%s\n' \
     "$compiler_version" > multi-package.yaml
 fi
 
@@ -118,18 +118,10 @@ fi
 
 if [[ -z "$staging_directory" ]]; then
   printf 'Compiling runtime DARs: %s\n' "$fingerprint"
-  # DEX's multi-package dependency graph also builds api. Test packages are built
-  # only by the full build-contracts.sh helper, never as an application dependency.
+  # Test packages are built only by the full build-contracts.sh helper,
+  # never as an application dependency.
   DAML_PACKAGE=. "$dpm_bin" build
   DAML_PACKAGE=faucet "$dpm_bin" build
-
-  api_main=$(dar_main_dalf "api/.daml/dist/$API_DAR_FILE")
-  [[ "$api_main" =~ -([0-9a-f]{64})\.dalf$ ]] || { printf 'Invalid API Main-Dalf\n' >&2; exit 1; }
-  api_package_id=${BASH_REMATCH[1]}
-  if ! dar_package_ids ".daml/dist/$DEX_DAR_FILE" | grep -Fx -- "$api_package_id" >/dev/null; then
-    printf 'The DEX DAR is missing its compiled API dependency\n' >&2
-    exit 1
-  fi
 
   staging_directory=$(mktemp -d "$dar_directory/generations/.staging-$fingerprint-XXXXXXXX")
   install -m 0644 ".daml/dist/$DEX_DAR_FILE" "faucet/.daml/dist/$FAUCET_DAR_FILE" "$staging_directory/"

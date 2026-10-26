@@ -182,11 +182,13 @@ Example:
   - **Backend:** Selects an eligible queue in turn, preserves its arrival order for batches,
     and submits one settlement per pool at a time. A blocked family does not
     stop the others. Automatic mode, batch size and policy version are independent per queue.
-  - **DAML:** Only the operator settles swaps and liquidity through `VenueDelegation_Settle`
-    and `Pool_Settle`. `SettlementBatch_Swap`, `SettlementBatch_Deposit` and
+  - **DAML:** The operator settles swaps and liquidity through `VenueDelegation_Settle` on its active grant,
+    which checks access/KYC, then calls `Pool_Settle`
+    with the grant's DVV authorization. `SettlementBatch_Swap`, `SettlementBatch_Deposit` and
     `SettlementBatch_Withdrawal` each select one operation family. The pool checks the operator
-    in `PoolConfig`, its active `dvv` delegation and current access and KYC, then atomically updates reserves
-    and LP supply while enforcing signed limits and deadlines.
+    in `PoolConfig`, then atomically updates reserves and LP supply while enforcing signed limits
+    and deadlines. Direct `Pool_Settle` calls require DVV and the configured operator together;
+    they do not run the delegation's access/KYC checks.
 
 - **Review a batch before dispatch.** Can inspect projected reserves, payouts and signed limits,
   identify the first blocking request, and defer it while the remaining requests proceed.

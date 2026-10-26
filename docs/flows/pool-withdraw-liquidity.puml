@@ -109,9 +109,9 @@ endif
 |venueOperator\nParty|
 :Exercise **VenueDelegation_Settle**\non **VenueDelegation**\n(Withdrawal batch);
 |DEX\nContracts · on-ledger|
-:Exercise **Pool_Settle**\non **Pool**\n(Withdrawal batch, venueOperator);
-:Validate operator in **PoolConfig**\nand its active DVV-signed delegation;
 :Recheck each trader's **PoolAccess**\nand **KycAttestation**;
+:Exercise **Pool_Settle**\non **Pool**\n(Withdrawal batch, dvv + venueOperator);
+:Validate the operator in **PoolConfig**;
 while (Next withdrawal in batch?) is (yes)
 :Calculate proportional base + quote\nfrom **PoolState**;
 :Check output minimums\nand deadline;

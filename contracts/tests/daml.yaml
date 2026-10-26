@@ -10,7 +10,6 @@ data-dependencies:
   - ../.daml/dist/canton-dex-ri-0.1.0.dar
   - ../dars/openzeppelin-tokenCIP112-v1-0.1.0.dar
 build-options:
-  - --package=canton-dex-api-0.1.0
   - --target=2.3
   - --package=splice-api-token-allocation-v2-1.0.0
   - --package=splice-api-token-allocation-instruction-v2-1.0.0
