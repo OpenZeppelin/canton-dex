@@ -16,7 +16,7 @@ import Lib.Liquidity
 import PoolAccess
 import Pool
 import Splice.TokenStandard.Utils (basicAccount)
-import OpenZeppelin.TokenCIP112V1.Holding (TokenHolding(..))
+import OpenZeppelin.Token.Cip112.V1.Holding (TokenHolding(..))
 import Splice.Api.Token.HoldingV2 qualified as H
 import Splice.Api.Token.AllocationInstructionV2 qualified as AI
 import Splice.Api.Token.AllocationV2 qualified as A

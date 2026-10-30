@@ -4,8 +4,11 @@ module TestTokenFaucet.Faucet where
 import TestTokenFaucet.Errors
 import DA.List (dedupSort)
 import DA.Optional (fromOptional, isNone)
-import OpenZeppelin.TokenCIP112V1.Registry (TokenRules(..), TokenRules_Mint(..))
+import DA.Time (addRelTime)
+import OpenZeppelin.Token.Cip112.V1.Registry (TokenRules(..), TokenRules_OfferMint(..))
 import Splice.Api.Token.HoldingV2 qualified as HoldingV2
+import Splice.Api.Token.MetadataV1 (ExtraArgs(..), emptyChoiceContext, emptyMetadata)
+import Splice.Api.Token.TransferInstructionV2 qualified as TransferV2
 import Splice.TokenStandard.Utils (basicAccount)
 
 data TestTokenAmount = TestTokenAmount with
@@ -68,14 +71,22 @@ template TestTokenGrant with
       do
         -- Verify that the minting registry belongs to the grant's issuer before claiming test tokens.
         rules <- fetch rulesCid
-        assertMsg eRegistryIssuerMismatch (rules.admin == issuer)
+        assertMsg eRegistryIssuerMismatch (rules.config.admin == issuer)
+        requestedAt <- getTime
         holdingCids <- forA amounts $ \token -> do
-          holdingCid <- exercise rulesCid TokenRules_Mint with
-            account
+          offerCid <- exercise rulesCid TokenRules_OfferMint with
+            receiver = account
             instrumentId = token.instrumentId
             amount = token.amount
+            requestedAt
+            executeBefore = addRelTime requestedAt rules.config.maxTTL
             reason = "Local test-token grant " <> grantId
-          pure (toInterfaceContractId @HoldingV2.Holding holdingCid)
+          result <- exercise offerCid TransferV2.TransferInstruction_Accept with
+            actors = [recipient]
+            extraArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
+          case result.output of
+            TransferV2.TransferInstructionResult_Completed [holdingCid] -> pure holdingCid
+            _ -> abort "Test-token mint did not complete with one holding"
         receiptCid <- create TestTokenReceipt with ..
         pure TestTokenClaim with receiptCid; holdingCids
 

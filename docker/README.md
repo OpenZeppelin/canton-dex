@@ -132,6 +132,7 @@ backend; its compile cache includes those IDs. Backend CI generates the IDs befo
 building its runtime image.
 Incompatible contract generations or database schemas still require an intentional
 local state reset with `make docker-reset`; restarts never reset state automatically.
+Token package changes have additional [compatibility requirements](#token-package-compatibility).
 
 Dockerfile/toolchain changes require an image rebuild. Compose or environment
 changes require container recreation, for example:
@@ -139,6 +140,28 @@ changes require container recreation, for example:
 ```sh
 docker compose -f docker/compose.dev.yaml up -d --force-recreate backend frontend
 ```
+
+### Token package compatibility
+
+The DEX vendors the unmodified OpenZeppelin CIP-0112 token and its dependencies;
+Docker builds the DEX and faucet against these DARs. It does not rebuild the
+upstream token or Splice interfaces. The [dependency manifest](../contracts/dars/manifest.yaml)
+records the exact artifacts, and [token dependencies](../contracts/dars/README.md)
+describes their source and reproduction.
+
+The official Splice 0.8.3 interface packages have different IDs from the locally
+built interfaces used by earlier DEX deployments. Their package names and
+versions are the same, so a participant cannot vet both generations together.
+Recompiling the DEX and faucet also changes their package IDs while retaining
+their current names and versions. Treat these artifacts as one new generation.
+Existing holdings, allocations and pool factory references also retain the old
+identities. Rebuilding and restarting the application does not migrate that state.
+
+Use `make test-integration` to validate the current packages on an isolated ledger.
+To replace a disposable development environment, first preserve any state you
+need, then run `make docker-reset` and `make docker-run`. The reset deletes local
+ledger, user and application state. Preserving an existing ledger requires a
+separate state migration; no automatic migration is provided.
 
 ## Integration tests
 
@@ -183,9 +206,14 @@ Cases use the public client, real secp256k1 signatures and SQL/ledger assertions
 The only SQL seed creates a successor account/role. Browser, MetaMask and Snap
 compatibility remain separate.
 
+The faucet tests include real waits of about 40 and 45 seconds to check a mint
+signed near its deadline and an expired claim prepared again without a second
+mint. Other files continue running while the faucet worker waits.
+
 | Feature                               | `SCENARIO`            | Initial coverage                                                                                     |
 | ------------------------------------- | --------------------- | ---------------------------------------------------------------------------------------------------- |
 | Onboarding                            | `onboarding`          | KYC decisions, external-party registration, signatures, ownership and idempotency.                   |
+| Test-token faucet                     | `faucet`              | Chosen amounts, signed claims, deadlines, retries, recovery and no duplicate mint.                  |
 | Pools                                 | `pool`                | Proposals, pricing, DVV decisions, catalogue, permissions and pause/resume.                          |
 | Swaps                                 | `swap`                | Both directions, signed limits, expired-fund recovery, activity filters, pagination and privacy.     |
 | Liquidity                             | `liquidity`           | Initial/proportional deposits, refunds, positions, LP mint/burn and allocation recovery.             |

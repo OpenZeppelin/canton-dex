@@ -10,8 +10,8 @@ import Test.Assertions
 import Fixtures (accessFixture, settingsFor, poolFixtureWithSettings)
 import FundedSwaps
 import Lib.Tokens (emptyArgs)
-import OpenZeppelin.TokenCIP112V1.Allocation (TokenAllocation)
-import OpenZeppelin.TokenCIP112V1.Holding (TokenHolding)
+import OpenZeppelin.Token.Cip112.V1.Allocation (TokenAllocation)
+import OpenZeppelin.Token.Cip112.V1.Holding (TokenHolding)
 import Splice.Api.Token.AllocationV2 qualified as A
 import Lib.Swap
 

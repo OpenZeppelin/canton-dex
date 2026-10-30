@@ -1,9 +1,9 @@
 import type { Account } from '../iam/accounts.js';
 import { numericText, numericUnits, trimmedText } from '../platform/decimal.js';
 import { CodedFailure, Conflict, LedgerUnavailable } from '../platform/errors.js';
-import { canonicalInstant, epochMicros, epochNanos, instantText, NANOS_PER_SECOND } from '../platform/time.js';
+import { canonicalInstant, epochMicros, epochNanos, instantText } from '../platform/time.js';
 import type { Confirmation, Swap, SwapStatus, Terms } from '../swaps/model.js';
-import type { Signer } from '../tokens/model.js';
+import { SIGNING_WINDOW_NANOS, type Signer } from '../tokens/model.js';
 import {
   allocationReleases,
   allocationView,
@@ -27,8 +27,6 @@ import {
 } from './ledger.js';
 import { isExactly, PoolAccess } from './packages.js';
 
-/** How long a prepared transaction stays signable. */
-const SIGNING_WINDOW = 45n * NANOS_PER_SECOND;
 export const REQUEST_SWAP = 'PoolAccess_RequestSwap';
 export const RECOVER_ALLOCATIONS = 'PoolAccess_RecoverAllocations';
 
@@ -350,7 +348,7 @@ export async function prepareForWallet(
       signer.party,
       command,
       disclosures,
-      instantText(now + SIGNING_WINDOW),
+      instantText(now + SIGNING_WINDOW_NANOS),
     );
   } catch (error) {
     throw prepareFailure(error);

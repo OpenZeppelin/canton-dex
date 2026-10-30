@@ -9,7 +9,8 @@ import PoolAccess
 import PoolFactory
 import Lib.Tokens
 import DA.Time (days, hours)
-import OpenZeppelin.TokenCIP112V1.Registry (TokenRules(..))
+import OpenZeppelin.Token.Cip112.V1.Registry (TokenRules(..))
+import OpenZeppelin.Token.Cip112.TypesV1 (RegistryConfig(..))
 import Splice.Api.Token.AllocationInstructionV2 qualified as AI
 import Splice.Api.Token.AllocationV2 qualified as A
 
@@ -32,7 +33,7 @@ settingsFor : Parties -> Script PoolSettings
 settingsFor parties = do
   -- Create a pool identity and registries for base, quote and LP tokens.
   identity <- allocateParty "PoolIdentity"
-  let rules admin = TokenRules with admin; maxTTL = days 1; lockGrace = hours 1
+  let rules admin = TokenRules with config = RegistryConfig with admin; maxTTL = days 1; lockGrace = hours 1
   baseRules <- submit parties.baseRegistrar $ createCmd (rules parties.baseRegistrar)
   quoteRules <- submit parties.quoteRegistrar $ createCmd (rules parties.quoteRegistrar)
   lpRules <- submit parties.dvv $ createCmd (rules parties.dvv)

@@ -8,8 +8,10 @@ import DA.Assert ((===))
 import DA.Foldable (forA_)
 import DA.Optional (isNone)
 import DA.Time (days, minutes)
-import OpenZeppelin.TokenCIP112V1.Registry (TokenRules(..))
-import OpenZeppelin.TokenCIP112V1.Holding (TokenHolding(..))
+import OpenZeppelin.Token.Cip112.V1.Registry (TokenRules(..))
+import OpenZeppelin.Token.Cip112.TypesV1 (RegistryConfig(..))
+import OpenZeppelin.Token.Cip112.V1.Transfer (TokenTransferInstruction)
+import OpenZeppelin.Token.Cip112.V1.Holding (TokenHolding(..))
 import Splice.Api.Token.HoldingV2 qualified as HoldingV2
 import TestTokenFaucet.Faucet
 
@@ -28,7 +30,7 @@ ownerClaimsExactGrantOnce = script do
   trader <- allocateParty "Trader"
   stranger <- allocateParty "Stranger"
   rulesCid <- submit issuer $ createCmd TokenRules with
-    admin = issuer; maxTTL = days 1; lockGrace = minutes 1
+    config = RegistryConfig with admin = issuer; maxTTL = days 1; lockGrace = minutes 1
   Some rulesDisclosure <- queryDisclosure @TokenRules issuer rulesCid
   let account = HoldingV2.Account (Some trader) None ""
   grantCid <- submit issuer $ createCmd TestTokenGrant with
@@ -57,6 +59,8 @@ ownerClaimsExactGrantOnce = script do
   submitMustFail (actAs trader <> discloseMany [rulesDisclosure]) $
     exerciseCmd grantCid TestTokenGrant_Claim
   None <- queryContractId trader grantCid
+  [] <- query @TokenTransferInstruction trader
+  [] <- query @TokenTransferInstruction issuer
   forA_ [issuer, operator, trader] $ \reader -> do
     Some receipt <- queryContractId reader result.receiptCid
     assertMsg eReceiptGrantIdMismatch (receipt.grantId == "trader-onboarding")
@@ -75,7 +79,7 @@ operatorIssuesDefaultBundle = script do
   operator <- allocateParty "FaucetOperator"
   trader <- allocateParty "FaucetTrader"
   rulesCid <- submit issuer $ createCmd TokenRules with
-    admin = issuer; maxTTL = days 1; lockGrace = minutes 1
+    config = RegistryConfig with admin = issuer; maxTTL = days 1; lockGrace = minutes 1
   faucetCid <- submit issuer $ createCmd TestTokenFaucet with
     issuer; operator; rulesCid; amounts = testAmounts
   -- Reject trader-issued grants, then verify the operator's grant matches the faucet.
@@ -104,7 +108,7 @@ operatorIssuesRequestedAmountsRepeatedly = script do
   operator <- allocateParty "RepeatedFaucetOperator"
   trader <- allocateParty "RepeatedFaucetTrader"
   rulesCid <- submit issuer $ createCmd TokenRules with
-    admin = issuer; maxTTL = days 1; lockGrace = minutes 1
+    config = RegistryConfig with admin = issuer; maxTTL = days 1; lockGrace = minutes 1
   Some rulesDisclosure <- queryDisclosure @TokenRules issuer rulesCid
   faucetCid <- submit issuer $ createCmd TestTokenFaucet with
     issuer; operator; rulesCid; amounts = testAmounts
@@ -142,7 +146,7 @@ rejectsInvalidRequestedAmounts = script do
   trader <- allocateParty "RequestedFaucetTrader"
   stranger <- allocateParty "RequestedFaucetStranger"
   rulesCid <- submit issuer $ createCmd TokenRules with
-    admin = issuer; maxTTL = days 1; lockGrace = minutes 1
+    config = RegistryConfig with admin = issuer; maxTTL = days 1; lockGrace = minutes 1
   faucetCid <- submit issuer $ createCmd TestTokenFaucet with
     issuer; operator; rulesCid; amounts = testAmounts
   forA_ [trader, stranger] $ \actor -> do
@@ -173,7 +177,7 @@ rejectsWrongRegistryAndOwner = script do
   trader <- allocateParty "ValidationTrader"
   otherOwner <- allocateParty "WrongOwner"
   wrongRulesCid <- submit otherIssuer $ createCmd TokenRules with
-    admin = otherIssuer; maxTTL = days 1; lockGrace = minutes 1
+    config = RegistryConfig with admin = otherIssuer; maxTTL = days 1; lockGrace = minutes 1
   let grant = TestTokenGrant with
         issuer; operator; rulesCid = wrongRulesCid; recipient = trader
         account = HoldingV2.Account (Some trader) None ""
@@ -210,7 +214,7 @@ isolatesNamedPoolAccounts = script do
   operator <- allocateParty "PoolOperator"
   dvv <- allocateParty "PoolOwner"
   rulesCid <- submit issuer $ createCmd TokenRules with
-    admin = issuer; maxTTL = days 1; lockGrace = minutes 1
+    config = RegistryConfig with admin = issuer; maxTTL = days 1; lockGrace = minutes 1
   let accountA = HoldingV2.Account (Some dvv) None "pool-a"
       accountB = HoldingV2.Account (Some dvv) None "pool-b"
   -- Claim each grant and check its tokens stay in the named account at the exact amount.

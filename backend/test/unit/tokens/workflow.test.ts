@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { requireRole, type Account } from '../../../src/iam/accounts.js';
 import { Conflict, InvalidRequest } from '../../../src/platform/errors.js';
 import type {
@@ -530,6 +530,38 @@ describe('token workflow', () => {
     ]);
     expect(results.filter(({ status }) => status === 'rejected')).toHaveLength(1);
     expect(ledger.claims).toBe(1);
+  });
+
+  it('expires time-dependent claims and prepares the same grant again without minting twice', async () => {
+    vi.useFakeTimers();
+    try {
+      const now = Date.parse('2026-01-01T00:00:00Z');
+      vi.setSystemTime(now);
+      const { store, ledger, workflow } = fixture();
+      const first = await workflow.prepare(TRADER, TOKEN);
+      const grantId = store.current?.grantId;
+      expect(Date.parse(first.expiresAt)).toBe(now + 45_000);
+
+      vi.setSystemTime(now + 45_000);
+      await expect(
+        workflow.submit(TRADER, TOKEN, { preparationId: first.preparationId, signature: 'valid' }),
+      ).rejects.toMatchObject({ code: 'PREPARATION_EXPIRED' });
+      expect(store.current?.signature).toBeNull();
+      expect(ledger.claims).toBe(0);
+
+      const next = await workflow.prepare(TRADER, TOKEN);
+      expect(next.preparationId).not.toBe(first.preparationId);
+      expect(Date.parse(next.expiresAt)).toBe(now + 90_000);
+      expect(store.current?.grantId).toBe(grantId);
+      expect(ledger.grants).toBe(1);
+      expect(ledger.preparations).toBe(2);
+      await expect(
+        workflow.submit(TRADER, TOKEN, { preparationId: next.preparationId, signature: 'valid' }),
+      ).resolves.toMatchObject({ status: 'COMPLETED', claimId: grantId });
+      expect(ledger.claims).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('gives a definite expired-preparation response before accepting any signature', async () => {

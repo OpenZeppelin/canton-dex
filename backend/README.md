@@ -15,6 +15,27 @@ Use the [root README](../README.md#prerequisites) for prerequisites and [Quickst
 
 Keep module dependencies acyclic and generated Ledger API types inside `canton/`. `npm run lint --prefix backend` checks these boundaries.
 
+## Token integration
+
+Bootstrap creates two registries from the unmodified OpenZeppelin CIP-0112 token
+package: the issuer's registry for synthetic USDC, BTC and ETH, and the DVV's
+registry for LP tokens. Both use `OpenZeppelin.Token.Cip112.V1.Registry.TokenRules`
+with a `config` payload. The [dependency manifest](../contracts/dars/manifest.yaml)
+pins the source commit, DAR checksums and package IDs. See
+[token dependencies](../contracts/dars/README.md) for build and license details.
+
+The DEX contracts use Token Standard V2 factories and interface views for asset
+movement. The application faucet composes `TokenRules_OfferMint` and
+`TransferInstruction_Accept` inside one claim transaction, authorized by the
+issuer's grant and the recipient's signature. A receipt records the completed
+claim for recovery. The upstream token packages contain no DEX-specific changes.
+
+Registry identity and factory contract IDs are persisted. Bootstrap rejects a
+changed token package ID for an existing configuration; it does not migrate
+holdings, pools or pending requests. Use the isolated integration runner to test
+a new package generation, and follow the [state compatibility guidance](../docker/README.md#token-package-compatibility)
+before changing an existing development stack.
+
 ## Market data
 
 Authenticated callers can read `/v1/pools/:poolId/market` and its paginated `/market/history`. These responses contain pool aggregates from confirmed venue settlements, with coverage and price freshness. The backend saves current snapshots every 30 seconds, including when no browser is open. USD fees and fee APR estimates use current instrument prices; stale or missing prices and unknown recorded fees leave the affected values unavailable.

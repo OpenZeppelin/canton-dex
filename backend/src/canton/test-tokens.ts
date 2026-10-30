@@ -235,7 +235,12 @@ export class TestTokenFixture {
   }
 
   private async rulesOf(ledger: Ledger, admin: string): Promise<CreatedEvent[]> {
-    return this.find(ledger, admin, TokenRules, (payload) => record(payload, 'TokenRules').admin === admin);
+    return this.find(
+      ledger,
+      admin,
+      TokenRules,
+      (payload) => record(record(payload, 'TokenRules').config, 'RegistryConfig').admin === admin,
+    );
   }
 
   private async createRules(ledger: Ledger, action: string, admin: string): Promise<CreatedEvent[]> {
@@ -245,9 +250,11 @@ export class TestTokenFixture {
       [],
       [
         create(TokenRules, {
-          admin,
-          maxTTL: { microseconds: RULES_MAX_TTL_MICROS },
-          lockGrace: { microseconds: RULES_LOCK_GRACE_MICROS },
+          config: {
+            admin,
+            maxTTL: { microseconds: RULES_MAX_TTL_MICROS },
+            lockGrace: { microseconds: RULES_LOCK_GRACE_MICROS },
+          },
         }),
       ],
     );

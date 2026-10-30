@@ -117,7 +117,7 @@ describe('caller active contracts', () => {
 
   it('filters issuer templates by explicit package name', async () => {
     await checkReads(TokenRules);
-    expect(byName(TokenRules)).toBe('#openzeppelin-tokenCIP112-v1:OpenZeppelin.TokenCIP112V1.Registry:TokenRules');
+    expect(byName(TokenRules)).toBe('#openzeppelin-token-cip112-v1:OpenZeppelin.Token.Cip112.V1.Registry:TokenRules');
   });
 
   it('reads interfaces with foreign template views, the caller token and the disclosure blob', async () => {

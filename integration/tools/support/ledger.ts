@@ -8,7 +8,7 @@ import { walletSignature, type KeyPair } from "./signing.js";
 const dex = (module: string, entity = module): string =>
   `#canton-dex-ri:${module}:${entity}`;
 const token = (module: string, entity: string): string =>
-  `#openzeppelin-tokenCIP112-v1:OpenZeppelin.TokenCIP112V1.${module}:${entity}`;
+  `#openzeppelin-token-cip112-v1:OpenZeppelin.Token.Cip112.V1.${module}:${entity}`;
 export const Pool = dex("Pool");
 export const PoolConfig = dex("Pool", "PoolConfig");
 export const PoolState = dex("Pool", "PoolState");
@@ -466,7 +466,7 @@ export class Ledger {
     for (const event of allocations) {
       if (allocationCids.length && !allocationCids.includes(event.contractId))
         continue;
-      const value = record(event.createArgument);
+      const value = record(record(event.createArgument).state);
       assert.deepEqual(record(value.allocation).authorizer, {
         owner: party,
         provider: null,

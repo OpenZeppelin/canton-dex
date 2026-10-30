@@ -6,7 +6,7 @@ import { parseArgs } from 'node:util';
 
 const PACKAGES = {
   DEX_PACKAGE_ID: 'canton-dex-ri',
-  TOKEN_PACKAGE_ID: 'openzeppelin-tokenCIP112-v1',
+  TOKEN_PACKAGE_ID: 'openzeppelin-token-cip112-v1',
   FAUCET_PACKAGE_ID: 'canton-dex-test-faucet',
   HOLDING_PACKAGE_ID: 'splice-api-token-holding-v2',
   ALLOCATION_PACKAGE_ID: 'splice-api-token-allocation-v2',

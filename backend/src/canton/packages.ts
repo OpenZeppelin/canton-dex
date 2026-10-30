@@ -23,9 +23,9 @@ const dex = (module: string, entity: string): DamlName => ({
   entity,
 });
 const token = (module: string, entity: string): DamlName => ({
-  packageName: 'openzeppelin-tokenCIP112-v1',
+  packageName: 'openzeppelin-token-cip112-v1',
   packageId: TOKEN_PACKAGE_ID,
-  module: `OpenZeppelin.TokenCIP112V1.${module}`,
+  module: `OpenZeppelin.Token.Cip112.V1.${module}`,
   entity,
 });
 const faucet = (entity: string): DamlName => ({

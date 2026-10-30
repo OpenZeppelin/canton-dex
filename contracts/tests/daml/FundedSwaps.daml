@@ -14,8 +14,8 @@ import Lib.Tokens (Token, PoolRoute, emptyArgs)
 import Lib.Liquidity
 import Lib.Math (liquidityRatio)
 import DA.Numeric qualified as Numeric
-import OpenZeppelin.TokenCIP112V1.Holding (TokenHolding(..))
-import OpenZeppelin.TokenCIP112V1.Registry (TokenRules(..), TokenRules_Mint(..))
+import OpenZeppelin.Token.Cip112.V1.Holding (TokenHolding(..))
+import OpenZeppelin.Token.Cip112.V1.Registry (TokenRules(..), TokenRules_OfferMint(..))
 import Pool
 import PoolAccess
 import PoolFactory (PoolContracts(..))
@@ -24,6 +24,7 @@ import Splice.Api.Token.AllocationInstructionV2 qualified as AI
 import Splice.Api.Token.AllocationV2 qualified as A
 import Splice.Api.Token.MetadataV1 (Metadata)
 import Splice.Api.Token.HoldingV2 qualified as H
+import Splice.Api.Token.TransferInstructionV2 qualified as T
 import Splice.TokenStandard.Utils (accountParties, basicAccount)
 import Lib.Swap
 import VenueDelegation
@@ -199,9 +200,17 @@ settlementDisclosures f stateCid = do
 
 mint : ContractId TokenRules -> Party -> H.Account -> Text -> Decimal -> Script (ContractId H.Holding)
 mint rulesCid admin account instrumentId amount = do
-  cid <- submit (actAs (admin :: accountParties admin account)) $ exerciseCmd rulesCid TokenRules_Mint with
-    account; instrumentId; amount; reason = "Funded swap test"
-  pure (toInterfaceContractId @H.Holding cid)
+  requestedAt <- getTime
+  offerCid <- submit admin $ exerciseCmd rulesCid TokenRules_OfferMint with
+    receiver = account; instrumentId; amount; requestedAt
+    executeBefore = addRelTime requestedAt (minutes 10)
+    reason = "Funded swap test"
+  result <- submit (actAs (accountParties admin account)) $
+    exerciseCmd offerCid T.TransferInstruction_Accept with
+      actors = accountParties admin account; extraArgs = emptyArgs
+  case result.output of
+    T.TransferInstructionResult_Completed [cid] -> pure cid
+    _ -> abort "Test mint did not complete with one holding"
 
 prepare : FundedFixture -> Party -> Text -> SwapDirection -> Decimal -> Decimal -> Script PreparedRequest
 prepare f trader requestId direction amountIn minOut = do

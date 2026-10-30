@@ -4,6 +4,7 @@ import {
   type PrepareFaucetClaimInput,
   type RegisteredInstrument,
 } from "@canton-dex/client";
+import { setTimeout as delay } from "node:timers/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createPool } from "../../tools/actions/pools.js";
 import {
@@ -220,6 +221,76 @@ describe("Faucet claims", () => {
       }),
     ).toEqual(first);
     await expectFunds(owner, { BTC: "0.75", ETH: "0", USDC: "0" }, 2, 2);
+  });
+
+  it("settles a time-dependent mint signed near the wallet deadline", async () => {
+    const owner = await trader();
+    const { tokens } = await owner.client.tokens.faucetStatus();
+    const prepared = await owner.client.tokens.prepareFaucetClaim(
+      requested(tokens, { USDC: "42.123456" }),
+    );
+    const remaining = Date.parse(prepared.expiresAt) - Date.now();
+    expect(remaining).toBeGreaterThan(5_000);
+    expect(remaining).toBeLessThanOrEqual(45_000);
+
+    await delay(remaining - 5_000);
+    await owner.client.tokens.submitFaucetClaim(signature(owner.key, prepared));
+    await completed(owner, prepared.preparationId);
+    await expectFunds(owner, { BTC: "0", ETH: "0", USDC: "42.123456" }, 1, 1);
+  });
+
+  it("expires a signed claim and prepares the same grant again without another mint", async () => {
+    const owner = await trader();
+    const { tokens } = await owner.client.tokens.faucetStatus();
+    const input = requested(tokens, { USDC: "123.456789" });
+    const prepared = await owner.client.tokens.prepareFaucetClaim(input);
+    const submission = signature(owner.key, prepared);
+    const grants = await owner.ledger.activeContracts(
+      owner.partyId,
+      TestTokenGrant,
+    );
+    expect(grants).toHaveLength(1);
+    const remaining = Date.parse(prepared.expiresAt) - Date.now();
+    expect(remaining).toBeGreaterThan(0);
+    expect(remaining).toBeLessThanOrEqual(45_000);
+
+    await delay(remaining + 250);
+    await expect(
+      owner.client.tokens.submitFaucetClaim(submission),
+    ).rejects.toMatchObject({
+      kind: "http",
+      status: 409,
+      problem: { code: "PREPARATION_EXPIRED" },
+    });
+    expect(
+      await owner.ledger.activeContracts(owner.partyId, TokenHolding),
+    ).toHaveLength(0);
+    expect(
+      await owner.ledger.activeContracts(owner.partyId, TestTokenReceipt),
+    ).toHaveLength(0);
+
+    const next = await owner.client.tokens.prepareFaucetClaim(input);
+    expect(next.preparationId).not.toBe(prepared.preparationId);
+    expect(next.preparedTransactionHash).not.toBe(
+      prepared.preparedTransactionHash,
+    );
+    expectTerms(next, input);
+    const sameGrants = await owner.ledger.activeContracts(
+      owner.partyId,
+      TestTokenGrant,
+    );
+    expect(sameGrants.map((event) => event.contractId)).toEqual(
+      grants.map((event) => event.contractId),
+    );
+    await owner.client.tokens.submitFaucetClaim(signature(owner.key, next));
+    await completed(owner, next.preparationId);
+    await expectFunds(owner, { BTC: "0", ETH: "0", USDC: "123.456789" }, 1, 1);
+    expect(
+      await ctx.database.rows(
+        "SELECT grant_id FROM dev_faucet_claims WHERE party_id=$1",
+        [owner.partyId],
+      ),
+    ).toHaveLength(1);
   });
 
   it("concurrent preparations and signed submissions mint one grant", async () => {

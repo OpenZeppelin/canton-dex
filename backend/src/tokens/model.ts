@@ -3,7 +3,7 @@ import type { PartyPreparation } from '../onboarding/model.js';
 import { InvalidRequest } from '../platform/errors.js';
 import { onlyWhitespace, strictBase64 } from '../platform/request.js';
 import { storedInt, storedObject, storedText } from '../platform/stored.js';
-import { epochNanos } from '../platform/time.js';
+import { epochNanos, NANOS_PER_SECOND } from '../platform/time.js';
 
 /** Identifies an instrument by its administrator and the administrator's instrument ID. */
 export const Instrument = storedObject({ admin: storedText, id: storedText });
@@ -12,6 +12,9 @@ export type Instrument = StaticDecode<typeof Instrument>;
 export function sameInstrument(left: Instrument, right: Instrument): boolean {
   return left.admin === right.admin && left.id === right.id;
 }
+
+/** Keep getTime-dependent wallet submissions within the local synchronizer's time tolerance. */
+export const SIGNING_WINDOW_NANOS = 45n * NANOS_PER_SECOND;
 
 /** The opaque transaction stays in the backend; the wallet signs the participant's hash. */
 export const SigningPayload = storedObject({

@@ -14,7 +14,7 @@ import Lib.Liquidity
 import Lib.Math
 import Lib.Swap
 import Lib.Tokens (emptyArgs, minimumMetadata, minLpOutKey, minBaseOutKey, minQuoteOutKey)
-import OpenZeppelin.TokenCIP112V1.Holding (TokenHolding(..))
+import OpenZeppelin.Token.Cip112.V1.Holding (TokenHolding(..))
 import Pool
 import PoolAccess
 import Splice.Api.Token.AllocationV2 qualified as A

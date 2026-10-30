@@ -15,6 +15,7 @@ import {
   submittingAt,
   tokenAmount,
   sameInstrument,
+  SIGNING_WINDOW_NANOS,
   type Amount,
   type Balances,
   type Claim,
@@ -26,7 +27,6 @@ import {
 } from './model.js';
 import { GrantNotSubmitted, TokenRejected, type TokenLedger, type TokenProgress } from './ports.js';
 
-const SIGNING_WINDOW_NANOS = 5n * 60n * 1_000_000_000n;
 const GRANT_RECONCILING = 'The test token grant is being reconciled; retry after it is confirmed';
 
 function present(claim: Claim | undefined): Claim {

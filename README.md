@@ -35,6 +35,14 @@ Four layers connect the frontend to the ledger:
 | [Backend](backend/) | TypeScript | Workflows and ledger access, running on Node.js. |
 | [Smart contracts](contracts/) | Daml | Ledger rules and settlement. |
 
+The synthetic USDC, BTC and ETH assets and the pool-share (LP) tokens use
+OpenZeppelin's [CIP-0112 token implementation](https://github.com/OpenZeppelin/canton-contracts/tree/1899f7a4326c9e1b6b76cb434e490e2e82331d9c/packages/token/token-cip112-v1)
+at commit `1899f7a4326c9e1b6b76cb434e490e2e82331d9c`, built without source changes.
+The DEX consumes its DAR packages and the official Splice 0.8.3 Token Standard V2
+interfaces. The token is a pre-release and is unaudited. See
+[token dependencies](contracts/dars/README.md) for provenance, build instructions
+and the boundary between the token and the DEX application contracts.
+
 ## Features
 
 - Keycloak authentication and per-pool access control.
