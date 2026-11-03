@@ -14,7 +14,7 @@ Lets the operator settle swaps and return rejected funds with the pool authority
 | **`VenueDelegation_Settle`** (nonconsuming) | `venueOperator`. | Checks each trader's access and KYC, then calls `Pool_Settle` with `SettlementBatch_Swap` and the grant's DVV authorization. |
 | **`VenueDelegation_CancelRequest`** (nonconsuming) | `venueOperator`. | Uses `dvv`'s existing authorization to cancel the request's remaining allocations atomically through `Allocation_Cancel`, without requiring current access, KYC or another trader signature. |
 | **`VenueDelegation_ProposeSuccessor`** | `dvv`. | Consumes this grant and creates a [`VenueDelegationProposal`](#operator-succession) for a successor. |
-| **`VenueDelegation_Revoke`** | `dvv`. | Consumes this grant without changing the pool or its allocations. |
+| **`Archive`** | `dvv`. | Consumes this grant without changing the pool or its allocations. |
 
 ## `template Pool`
 

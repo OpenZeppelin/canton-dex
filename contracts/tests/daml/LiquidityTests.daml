@@ -219,7 +219,7 @@ settlementChecksSignedTermsAndAuthorization = script do
     dvv = alice; venueOperator = f.parties.venueOperator; poolCid = f.pool.poolCid
   revokedGrant <- submit f.parties.dvv $ createCmd VenueDelegation with
     dvv = f.parties.dvv; venueOperator = f.parties.venueOperator; poolCid = f.pool.poolCid
-  submit f.parties.dvv $ exerciseCmd revokedGrant VenueDelegation_Revoke
+  submit f.parties.dvv $ archiveCmd revokedGrant
   let item = (liquidityItem accessCid request).request
       args = depositBatchArgs f f.pool.stateCid [liquidityItem accessCid request]
       options = operatorOptions f disclosures
@@ -324,7 +324,7 @@ expiredLiquidityRecoveryRequiresAccess = script do
   -- Revoke access and delegation; expiry alone must not restore DEX recovery.
   Some access <- queryContractId f.parties.venueOperator accessCid
   submit f.parties.venueOperator $ archiveCmd accessCid
-  submit f.parties.dvv $ exerciseCmd f.delegationCid VenueDelegation_Revoke
+  submit f.parties.dvv $ archiveCmd f.delegationCid
   setTime (addRelTime request.terms.settlementDeadline (seconds 1))
   submitMustFail options $ exerciseCmd accessCid recover
   -- A self-issued grant cannot impersonate this pool's operator.

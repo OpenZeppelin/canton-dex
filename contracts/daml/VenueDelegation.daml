@@ -81,11 +81,6 @@ template VenueDelegation
       do
         create VenueDelegationProposal with dvv; poolCid; previousOperator = venueOperator; successor
 
-    -- | Remove this operator grant without changing the pool or its allocations.
-    choice VenueDelegation_Revoke : ()
-      controller dvv
-      do pure ()
-
 -- | The candidate accepts the existing pool; reserves and outstanding allocations stay in place.
 template VenueDelegationProposal
   with

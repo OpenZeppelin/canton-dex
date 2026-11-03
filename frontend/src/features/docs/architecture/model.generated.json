@@ -62,7 +62,6 @@
     "withdrawProposal": "PoolProposal_Withdraw",
     "settle": "VenueDelegation_Settle",
     "cancelRequest": "VenueDelegation_CancelRequest",
-    "revoke": "VenueDelegation_Revoke",
     "poolSettle": "Pool_Settle",
     "fee": "PoolConfig_Update"
   },
@@ -468,10 +467,9 @@
       "sees": "Operator",
       "choices": [
         "VenueDelegation_Settle",
-        "VenueDelegation_CancelRequest",
-        "VenueDelegation_Revoke"
+        "VenueDelegation_CancelRequest"
       ],
-      "note": "Settlement checks each trader's access and KYC, then calls Pool_Settle for one homogeneous family of swaps, deposits or redemptions with the grant's DVV authorization. Cancellation releases remaining request allocations atomically, even after its access or KYC was revoked. Revoking this grant moves no funds and does not erase trader allocations. ProposeSuccessor consumes it and offers that pool to a successor. The backend pauses only that pool and consumes its configuration to prevent concurrent proposals. Acceptance replaces its operator in PoolConfig and creates the successor's grant. Rejecting or withdrawing leaves this grant revoked."
+      "note": "Settlement checks each trader's access and KYC, then calls Pool_Settle for one homogeneous family of swaps, deposits or redemptions with the grant's DVV authorization. Cancellation releases remaining request allocations atomically, even after its access or KYC was revoked. DVV revokes this grant with Archive. Revoking this grant moves no funds and does not erase trader allocations. ProposeSuccessor consumes it and offers that pool to a successor. The backend pauses only that pool and consumes its configuration to prevent concurrent proposals. Acceptance replaces its operator in PoolConfig and creates the successor's grant. Rejecting or withdrawing leaves this grant revoked."
     },
     "contracts.pool": {
       "id": "contracts.pool",
@@ -719,13 +717,6 @@
       "label": "Release rejected funds",
       "controller": "Operator",
       "consuming": false
-    },
-    "VenueDelegation_Revoke": {
-      "owner": "contracts.delegation",
-      "id": "VenueDelegation_Revoke",
-      "label": "Revoke permission",
-      "controller": "DVV",
-      "consuming": true
     },
     "Pool_Settle": {
       "owner": "contracts.pool",

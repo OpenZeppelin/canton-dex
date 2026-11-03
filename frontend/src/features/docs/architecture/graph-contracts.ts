@@ -54,7 +54,7 @@ const wires: [string, string, string, string, string, string, number[], Pair][] 
   ['pool-swap-result', N.pool!, N.swapReceipt!, 'create', 'bottom-out', 'in', [1400, 570, 1400, 784, 1530, 784], [1465, 784]],
   ['pool-liquidity-result', N.pool!, N.liquidityReceipt!, 'create', 'bottom-out', 'in', [1360, 570, 1360, 874, 1530, 874], [1445, 874]],
   ['delegation-access', N.delegation!, N.access!, 'check access', 'bottom-out', 'bottom-in',
-    [880, 634, 880, 806, 600, 806, 600, 786], [760, 806]],
+    [880, 602, 880, 806, 600, 806, 600, 786], [760, 806]],
   ['delegation-kyc', N.delegation!, N.kyc!, 'check KYC', 'left-out', 'right-in', [830, 500, 650, 500], [740, 500]],
   ['delegation-cancel', N.delegation!, N.tokenStandard!, 'cancel allocations', port(C.cancelRequest!, 'out'), 'top-in',
     [1070, 576, 1140, 576, 1140, 850, 1040, 850, 1040, 880], [1140, 750]],

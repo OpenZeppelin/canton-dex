@@ -548,7 +548,8 @@ expiryReturnsFundsWithoutVenue = script do
   submitMustFail (actAs stranger <> readAs alice <> discloseMany disclosures) $
     exerciseCmd wrapped.accessCid withdrawWrapped
   -- Revoke delegation and direct-request access, then expire both requests.
-  submit f.parties.dvv $ exerciseCmd f.delegationCid VenueDelegation_Revoke
+  submitFailsAuthorization (actAs f.parties.venueOperator) $ archiveCmd f.delegationCid
+  submit f.parties.dvv $ archiveCmd f.delegationCid
   submit f.parties.venueOperator $ archiveCmd direct.accessCid
   setTime (addRelTime wrapped.request.terms.settlementDeadline (seconds 1))
   -- Recover through each path without venue authority and keep pool reserves intact.
