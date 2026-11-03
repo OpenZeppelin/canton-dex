@@ -32,7 +32,7 @@ stop:
 	@$(compose) down --remove-orphans
 
 status:
-	@$(compose) ps
+	@$(compose) ps $(if $(FORMAT),--format "$(FORMAT)")
 
 logs:
 	@$(compose) logs
