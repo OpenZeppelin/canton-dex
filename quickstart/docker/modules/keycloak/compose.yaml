@@ -5,10 +5,14 @@
 services:
   nginx-keycloak:
     image: "nginx:${NGINX_VERSION}"
+    environment:
+      KEYCLOAK_PORT: ${KEYCLOAK_PORT:-8082}
+      NGINX_ENVSUBST_FILTER: ^KEYCLOAK_PORT$
+      NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx
     volumes:
-      - ${MODULES_DIR}/keycloak/conf/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ${MODULES_DIR}/keycloak/conf/nginx.conf:/etc/nginx/templates/nginx.conf.template:ro
     ports:
-      - "${HOST_BIND_IP:-127.0.0.1}:${KEYCLOAK_PORT:-8082}:8082"
+      - "127.0.0.1:${KEYCLOAK_PORT:-8082}:8082"
     depends_on:
       keycloak:
         condition: service_healthy
