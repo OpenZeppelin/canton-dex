@@ -4,3 +4,4 @@ This file tracks changes the DEX makes to the official Canton Network Quickstart
 | Change | PR |
 | --- | --- |
 | Imported the initial scaffold from [digital-asset/cn-quickstart@d643939](https://github.com/digital-asset/cn-quickstart/commit/d643939cd3a5f357318f0d28bcdc31c4d0cc0dc8). | [#2](https://github.com/OpenZeppelin/canton-dex/pull/2) |
+| Updated LocalNet to Splice 0.6.12 to fix the [sequencing parameter reconciliation loop](https://github.com/canton-network/splice/commit/250021c1658e3e1f1e0e614160102ea8bd9ee403). | [#3](https://github.com/OpenZeppelin/canton-dex/pull/3) |
