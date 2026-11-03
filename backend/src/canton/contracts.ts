@@ -4,7 +4,7 @@
  */
 import type { Instrument } from '../tokens/model.js';
 import { numericText, numericUnits } from '../platform/decimal.js';
-import { array, boolean, integer, object, record, string, strings } from './decode.js';
+import { array, integer, object, record, string, strings } from './decode.js';
 
 /** The shared settlement choices and their Daml JSON variant tags. */
 export const POOL_SETTLE = 'Pool_Settle';
@@ -146,8 +146,9 @@ export const poolProposal = object('PoolProposal', {
   factoryCid: string,
   venueOperator: string,
   settings: (value) => poolSettings(value),
-  accepted: boolean,
 });
+
+export const poolContracts = object('PoolContracts', { poolCid: string, configCid: string, stateCid: string });
 
 export const poolFactory = object('PoolFactory', {
   dvv: string,

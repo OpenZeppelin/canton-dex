@@ -39,7 +39,6 @@ describe('the flow layout', () => {
     const withdrawnPath = reachable(graph, withdraw.id);
     expect(withdrawnPath.has(find('PoolProposal_Accept').id)).toBe(false);
     expect(withdrawnPath.has(find('PoolProposal_Reject').id)).toBe(false);
-    expect(withdrawnPath.has(find('PoolFactory_CreatePool').id)).toBe(false);
     expect(steps.filter(node => withdrawnPath.has(node.id)).map(node => node.data.kind)).toEqual(['exercise', 'archive', 'stop']);
     const group = graph.nodes.find(node => node.type === 'region')!;
     const enclosed = steps.filter(node => node.position.x >= group.position.x

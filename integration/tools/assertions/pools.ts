@@ -22,6 +22,7 @@ import {
   VenueDelegation,
   archivedContractIds,
   createdEvents,
+  exercisedEvents,
   sameTemplate,
 } from "../support/ledger.js";
 
@@ -58,12 +59,8 @@ export async function expectPendingPoolProposal(
   expect(ledger!.createArgument).toMatchObject({
     factoryCid: pending.factoryId,
     venueOperator: ctx.operator.partyId,
-    accepted: false,
     settings: { dvv: ctx.dvv.partyId },
   });
-  // Canton 3.5.7 removes trailing None record fields; initialRatio is last.
-  // https://github.com/digital-asset/canton/blob/v3.5.7/community/ledger/ledger-json-api/src/main/scala/com/digitalasset/canton/http/json/v2/SchemaProcessorsImpl.scala#L250-L252
-  expect(at(ledger!.createArgument, "initialRatio") ?? null).toBeNull();
   expect(
     at(ledger!.createArgument, "settings", "baseToken", "instrument"),
   ).toEqual(pending.settings.baseInstrumentId);
@@ -167,16 +164,13 @@ async function expectCreatedPoolContracts(
   pool: PoolDetail,
   updateId: string,
 ): Promise<void> {
-  const update = await ctx.ledger.transaction(updateId, [
-    ctx.dvv.partyId,
-    ctx.operator.partyId,
+  const [update, operatorUpdate] = await Promise.all([
+    ctx.dvv.ledger.transaction(updateId, [ctx.dvv.partyId]),
+    ctx.operator.ledger.transaction(updateId, [ctx.operator.partyId]),
   ]);
-  const components = createdEvents(update).filter((event) =>
-    [Pool, PoolConfig, PoolState].some((template) =>
-      sameTemplate(event.templateId, template),
-    ),
-  );
+  const components = createdEvents(update);
   expect(components).toHaveLength(3);
+  expect(createdEvents(operatorUpdate)).toEqual(components);
   for (const template of [Pool, PoolConfig, PoolState])
     expect(
       components.filter((event) => sameTemplate(event.templateId, template)),
@@ -192,6 +186,20 @@ async function expectCreatedPoolContracts(
   expect(components.map((event) => event.contractId).sort()).toEqual(
     [pool.poolId, config.contractId, pool.stateId].sort(),
   );
+  for (const view of [update, operatorUpdate]) {
+    expect(exercisedEvents(view)).toContainEqual({
+      contractId: pending.proposalCid,
+      choice: "PoolProposal_Accept",
+      consuming: true,
+      actingParties: [ctx.dvv.partyId],
+      exerciseResult: {
+        poolCid: pool.poolId,
+        configCid: config.contractId,
+        stateCid: state.contractId,
+      },
+    });
+    expect(archivedContractIds(view)).toEqual(new Set([pending.proposalCid]));
+  }
   expect(config.createArgument).toMatchObject({
     poolCid: pool.poolId,
     dvv: ctx.dvv.partyId,

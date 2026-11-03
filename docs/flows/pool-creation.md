@@ -11,12 +11,12 @@ settlement authority after creation.
 
 Stores the proposed settings and factory reference.
 
-- **Signatories:** `venueOperator`; also `settings.dvv` when accepted.
+- **Signatory:** `venueOperator`.
 - **Observer:** `settings.dvv`.
 
 | Choice | Controller | Action |
 | --- | --- | --- |
-| **`PoolProposal_Accept`** | `settings.dvv`. | Consumes the pending proposal, creates its accepted successor with the initial ratio, and calls `PoolFactory_CreatePool`. |
+| **`PoolProposal_Accept`** | `settings.dvv`. | Consumes the pending proposal, checks its factory and the initial ratio, and creates `Pool`, `PoolConfig` and `PoolState` atomically. Returns their contract IDs. |
 | **`PoolProposal_Reject`** | `settings.dvv`. | Consumes a pending proposal. |
 | **`PoolProposal_Withdraw`** | `venueOperator`. | Consumes a pending proposal. |
 
@@ -28,7 +28,6 @@ Stores the proposed settings and factory reference.
 | Choice | Controller | Action |
 | --- | --- | --- |
 | **`PoolFactory_ProposePool`** (nonconsuming) | `venueOperator`. | Validates settings and creates a pending `PoolProposal`. |
-| **`PoolFactory_CreatePool`** (nonconsuming) | `dvv` and `venueOperator`, through `PoolProposal_Accept`. | Validates and archives the accepted proposal; creates `Pool`, `PoolConfig` and `PoolState` atomically. |
 
 A per-pool [operator succession](pool-swap.md#operator-succession) preserves pool-creation authority. The legacy venue-wide CLI retires the previous operator's factories; pending proposals cannot be accepted through a retired factory.
 

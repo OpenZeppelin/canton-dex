@@ -46,6 +46,7 @@ export interface ExercisedEvent {
   choice: string;
   consuming: boolean;
   actingParties: string[];
+  exerciseResult: unknown;
 }
 
 export interface Transaction {
@@ -210,6 +211,7 @@ function transaction(value: unknown): Transaction {
             choice: text(value.choice),
             consuming: value.consuming,
             actingParties: strings(value.actingParties),
+            exerciseResult: value.exerciseResult,
           },
         };
       }

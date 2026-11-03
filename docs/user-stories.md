@@ -100,8 +100,8 @@ Example:
   - **Backend:** Detects `dvv` decisions on the ledger and records confirmed
     pools.
   - **DAML:** Consumes the proposal and creates Pool, PoolConfig, and PoolState
-    atomically through the matching factory, with `dvv` as sole signatory.
-    PoolConfig names the operator, who observes it. `dvv` can also create directly through its factory.
+    atomically after checking the matching factory, with `dvv` as sole signatory.
+    PoolConfig names the operator, who observes it.
 
   Pools start empty. Acceptance also confirms a separate settlement grant for the operator.
 

@@ -37,13 +37,12 @@ approvals do not reopen the onboarding decision.
 The DVV account accepts or rejects from **New pool proposals** in the webapp.
 The backend submits with the configured DVV service identity and reconciles the decision.
 Acceptance creates Pool,
-PoolConfig and PoolState atomically through the matching factory; `dvv` is their
+PoolConfig and PoolState atomically after checking the matching factory; `dvv` is their
 sole signatory, and only PoolConfig names the operator as observer.
 
 Acceptance and creation are one transaction; there is no approved proposal
 awaiting finalization. Rejection by `dvv` or withdrawal by the operator consumes
-the proposal without creating a pool. Direct creation through the factory also
-requires `dvv` authorization.
+the proposal without creating a pool.
 
 ## Pool Discovery
 

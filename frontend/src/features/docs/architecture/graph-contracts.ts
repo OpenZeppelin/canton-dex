@@ -30,18 +30,19 @@ const wires: [string, string, string, string, string, string, number[], Pair][] 
   // Onboarding creates access without invoking any of its business choices.
   ['grant-kyc', N.ledgerApi!, N.kyc!, 'create', 'out', 'in', [280, 504, 410, 504], [335, 504]],
   ['grant-access', N.ledgerApi!, N.access!, 'create', 'bottom-out', 'in', [170, 552, 170, 610, 410, 610], [300, 610]],
-  // ProposePool creates the proposal; its acceptance calls CreatePool in the same ledger transaction.
+  // The factory creates the proposal. Accepting the proposal creates the pool.
   ['factory-proposal', N.factory!, N.proposal!, 'propose', port(C.propose!, 'out'), 'top-in',
     [1300, 124, 1320, 124, 1320, 20, 840, 20, 840, 50], [1010, 20]],
-  ['proposal-accept', N.proposal!, N.factory!, 'accept', port(C.accept!, 'out'), port(C.create!, 'in'),
-    [960, 124, 1010, 124, 1010, 156, 1060, 156], [1010, 140]],
+  ['proposal-accept', N.proposal!, N.factory!, 'read factory', port(C.accept!, 'out'), 'in',
+    [960, 124, 1010, 124, 1010, 84, 1060, 84], [1010, 102]],
   // The DVV accepts on its Accept row; Reject keeps its own controller in the row's tip.
   ['dvv-accept', N.dvv!, N.proposal!, 'accept', 'out', port(C.accept!, 'in'), [280, 124, 720, 124], [500, 124]],
   ['dvv-grant', N.dvv!, N.delegation!, 'grant', 'bottom-out', 'top-in', [240, 142, 240, 270, 1020, 270, 1020, 470], [790, 270]],
-  ['factory-pool', N.factory!, N.pool!, 'create', port(C.create!, 'out'), 'top-in', [1300, 156, 1380, 156, 1380, 470], [1380, 320]],
+  ['proposal-pool', N.proposal!, N.pool!, 'create', port(C.accept!, 'out'), 'top-in',
+    [960, 124, 990, 124, 990, 156, 1380, 156, 1380, 470], [1380, 320]],
   // Token validation takes the outer lane, clear of the pool engine.
-  ['factory-token-standard', N.factory!, N.tokenStandard!, 'check factories', port(C.create!, 'out'), 'right-in',
-    [1300, 156, 1840, 156, 1840, 950, 1160, 950], [1590, 156]],
+  ['proposal-token-standard', N.proposal!, N.tokenStandard!, 'check factories', port(C.accept!, 'out'), 'right-in',
+    [960, 124, 990, 124, 990, 156, 1840, 156, 1840, 950, 1160, 950], [1590, 156]],
   ['access-kyc', N.access!, N.kyc!, 'check KYC', 'top-out', 'bottom-in', [530, 590, 530, 538], [530, 564]],
   ['access-tokens', N.access!, N.tokenStandard!, 'allocate', 'bottom-out', 'in', [530, 786, 530, 921, 920, 921], [720, 921]],
   // A durable off-ledger handoff separates requests from settlement. There is

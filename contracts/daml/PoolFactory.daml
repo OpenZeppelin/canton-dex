@@ -25,7 +25,7 @@ data PoolContracts = PoolContracts with
     stateCid : ContractId PoolState
   deriving (Eq, Show)
 
--- | Checks settings and creates the pool, fee configuration and initial state together.
+-- | Checks settings for proposed pools.
 template PoolFactory
   with
     dvv : Party
@@ -43,22 +43,30 @@ template PoolFactory
         requirePoolSettings dvv settings
         create PoolProposal with
           factoryCid = self
-          accepted = False
-          initialRatio = None
           ..
 
-    -- | Consume an accepted proposal and create the pool, configuration and empty reserve state.
-    nonconsuming choice PoolFactory_CreatePool : PoolContracts
-      with proposalCid : ContractId PoolProposal
-      controller dvv, venueOperator
+-- | Holds the operator's proposed pool settings for dvv to accept or reject.
+template PoolProposal
+  with
+    factoryCid : ContractId PoolFactory
+    venueOperator : Party
+    settings : PoolSettings
+  where
+    signatory venueOperator
+    observer settings.dvv
+    ensure validSettings settings && settings.dvv /= venueOperator
+
+    -- | Accept the proposal at dvv's chosen ratio and create the pool.
+    choice PoolProposal_Accept : PoolContracts
+      with initialRatio : Decimal
+      controller settings.dvv
       do
-        proposal <- fetch proposalCid
-        assertMsg ePoolProposalNotAccepted proposal.accepted
-        assertMsg eFactoryProposalMismatch (proposal.factoryCid == self)
-        assertMsg eFactoryOperatorMismatch (proposal.venueOperator == venueOperator)
-        let settings@PoolSettings{dvv = _, ..} = proposal.settings
-        requirePoolSettings dvv settings
-        archive proposalCid
+        -- Acceptance must use the factory approved by both the operator and DVV.
+        factory <- fetch factoryCid
+        assertMsg eFactoryOperatorMismatch (factory.venueOperator == venueOperator)
+        assertMsg eFactoryAuthorityMismatch (settings.dvv == factory.dvv)
+        assertMsg "initial ratio must be positive" (initialRatio > 0.0)
+        let PoolSettings{..} = settings
         let lpToken = Token with
               instrument = InstrumentId with admin = dvv; id = "lp:" <> poolId
               allocationFactory = lpAllocationFactory
@@ -67,7 +75,6 @@ template PoolFactory
         validateToken dvv baseToken
         validateToken dvv quoteToken
         validateToken dvv lpToken
-        initialRatio <- optional (abort "accepted proposal requires an initial ratio") pure proposal.initialRatio
         poolCid <- create Pool with
           baseAccount = Account with owner = Some dvv; provider = None; id = "base:" <> poolId
           quoteAccount = Account with owner = Some dvv; provider = None; id = "quote:" <> poolId
@@ -82,46 +89,18 @@ template PoolFactory
           ..
         pure PoolContracts with poolCid; configCid; stateCid
 
--- | Holds the operator's proposed pool settings for dvv to accept or reject.
-template PoolProposal
-  with
-    factoryCid : ContractId PoolFactory
-    venueOperator : Party
-    settings : PoolSettings
-    accepted : Bool
-    initialRatio : Optional Decimal
-  where
-    signatory venueOperator :: (if accepted then [settings.dvv] else [])
-    observer settings.dvv
-    ensure validSettings settings && settings.dvv /= venueOperator
-      && (if accepted then optional False (> 0.0) initialRatio else initialRatio == None)
-
-    -- | Accept the proposal at dvv's chosen ratio and create the pool.
-    choice PoolProposal_Accept : PoolContracts
-      with initialRatio : Decimal
-      controller settings.dvv
-      do
-        assertMsg ePoolProposalAlreadyAccepted (not accepted)
-        -- Acceptance must use the factory approved by both the operator and DVV.
-        factory <- fetch factoryCid
-        assertMsg eFactoryOperatorMismatch (factory.venueOperator == venueOperator)
-        assertMsg eFactoryAuthorityMismatch (settings.dvv == factory.dvv)
-        assertMsg "initial ratio must be positive" (initialRatio > 0.0)
-        proposalCid <- create this with accepted = True; initialRatio = Some initialRatio
-        exercise factoryCid PoolFactory_CreatePool with proposalCid
-
     -- | Let dvv discard a pending proposal.
     choice PoolProposal_Reject : ()
       controller settings.dvv
-      do assertMsg ePoolProposalAlreadyAccepted (not accepted)
+      do pure ()
 
     -- | Let the operator cancel a pending proposal.
     choice PoolProposal_Withdraw : ()
       controller venueOperator
-      do assertMsg ePoolProposalAlreadyAccepted (not accepted)
+      do pure ()
 
 -- | Reject a proposal whose dvv differs from the factory's pool authority.
--- | Require the factory's dvv and valid pool settings before proposing or creating a pool.
+-- | Require the factory's dvv and valid pool settings before proposing a pool.
 requirePoolSettings : Party -> PoolSettings -> Update ()
 requirePoolSettings dvv settings = do
   assertMsg eFactoryAuthorityMismatch (settings.dvv == dvv)

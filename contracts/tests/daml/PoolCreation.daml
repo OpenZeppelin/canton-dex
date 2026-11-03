@@ -3,7 +3,6 @@ module PoolCreation where
 
 import DA.Assert ((===))
 import DA.Foldable (forA_)
-import DA.Optional (isSome)
 import Daml.Script
 import Errors
 import Test.Assertions
@@ -19,8 +18,7 @@ main = script do
   factoryCid <- submit parties.dvv $ createCmd PoolFactory with dvv = parties.dvv; venueOperator = parties.venueOperator
   proposal <- submit parties.venueOperator $ exerciseCmd factoryCid PoolFactory_ProposePool with settings
   Some pending <- queryContractId parties.dvv proposal
-  pending.accepted === False
-  pending.initialRatio === None
+  pending === PoolProposal factoryCid parties.venueOperator settings
   signatory pending === [parties.venueOperator]
   -- Reject other approvers and a zero initial ratio.
   let dvvOptions = actAs parties.dvv <> readAs [parties.baseRegistrar, parties.quoteRegistrar]
@@ -32,9 +30,10 @@ main = script do
   (contracts, tx) <- submitResultAndTree dvvOptions $
     exerciseCmd proposal PoolProposal_Accept with initialRatio = 2.0
   length tx.rootEvents === 1
-  length (createdContracts tx.rootEvents) === 4
+  length (createdContracts tx.rootEvents) === 3
   queryContractId parties.dvv proposal >>= (=== None)
   query @PoolProposal parties.dvv >>= (=== [])
+  submitMustFail dvvOptions $ exerciseCmd proposal PoolProposal_Accept with initialRatio = 2.0
   Some pool <- queryContractId parties.dvv contracts.poolCid
   Some state <- queryContractId parties.dvv contracts.stateCid
   Some config <- queryContractId parties.dvv contracts.configCid
@@ -73,32 +72,23 @@ main = script do
       exerciseCmd factoryCid PoolFactory_ProposePool with settings = invalid
   submitMustFail parties.dvv $ createCmd (pool with baseAccount = pool.baseAccount with provider = Some parties.venueOperator)
 
-factoryRequiresApproval : Script ()
-factoryRequiresApproval = script do
-  -- Prepare two factories and an approval tied to the first one.
+acceptanceRequiresLiveFactoryAndValidTokens : Script ()
+acceptanceRequiresLiveFactoryAndValidTokens = script do
   parties <- allocateParties ()
   settings <- settingsFor parties
   let factory = PoolFactory parties.dvv parties.venueOperator
   factoryCid <- submit parties.dvv $ createCmd factory
   otherFactory <- submit parties.dvv $ createCmd factory
   pending <- submit parties.venueOperator $ exerciseCmd factoryCid PoolFactory_ProposePool with settings
-  let approval = PoolProposal with
-        factoryCid; venueOperator = parties.venueOperator; settings
-        accepted = True; initialRatio = Some 1.0
-      joint = actAs [parties.dvv, parties.venueOperator] <> readAs [parties.baseRegistrar, parties.quoteRegistrar]
-  -- Reject pending proposals, single-party approvals and the wrong factory.
-  submitFailsWith ePoolProposalNotAccepted joint $
-    exerciseCmd factoryCid PoolFactory_CreatePool with proposalCid = pending
-  forA_ [parties.dvv, parties.venueOperator] $ \actor -> submitMustFail actor $ createCmd approval
-  approvedCid <- submit joint $ createCmd approval
-  submitFailsWith eFactoryProposalMismatch joint $
-    exerciseCmd otherFactory PoolFactory_CreatePool with proposalCid = approvedCid
-  queryContractId parties.dvv approvedCid >>= (=== Some approval)
-  -- Create through the approved factory and reject reuse of the consumed approval.
-  result <- submit joint $ exerciseCmd factoryCid PoolFactory_CreatePool with proposalCid = approvedCid
-  queryContractId parties.dvv result.poolCid >>= \pool -> assertMsg "pool created" (isSome pool)
-  queryContractId parties.dvv approvedCid >>= (=== None)
-  submitMustFail joint $ exerciseCmd factoryCid PoolFactory_CreatePool with proposalCid = approvedCid
+  let dvvOptions = actAs parties.dvv <> readAs [parties.baseRegistrar, parties.quoteRegistrar]
+  submit parties.dvv $ exerciseCmd factoryCid Archive
+  submitMustFail dvvOptions $ exerciseCmd pending PoolProposal_Accept with initialRatio = 1.0
+  queryContractId parties.dvv pending >>= (=== Some (PoolProposal factoryCid parties.venueOperator settings))
+  let badSettings = settings with lpAllocationFactory = settings.baseToken.allocationFactory
+  badProposal <- submit parties.venueOperator $ exerciseCmd otherFactory PoolFactory_ProposePool with settings = badSettings
+  submitFailsWith "Allocation factory admin mismatch" dvvOptions $
+    exerciseCmd badProposal PoolProposal_Accept with initialRatio = 1.0
+  queryContractId parties.dvv badProposal >>= (=== Some (PoolProposal otherFactory parties.venueOperator badSettings))
 
 factoryChecksApprovedParties : Script ()
 factoryChecksApprovedParties = script do
@@ -107,9 +97,15 @@ factoryChecksApprovedParties = script do
   settings <- settingsFor parties
   stranger <- allocateParty "WrongOperator"
   factoryCid <- submit parties.dvv $ createCmd PoolFactory with dvv = parties.dvv; venueOperator = parties.venueOperator
-  let proposal = PoolProposal with factoryCid; venueOperator = stranger; settings; accepted = False; initialRatio = None
+  let proposal = PoolProposal with factoryCid; venueOperator = stranger; settings
   cid <- submit stranger $ createCmd proposal
   -- Reject the operator mismatch and preserve the pending proposal.
   submitFailsWith eFactoryOperatorMismatch (actAs parties.dvv <> readAs parties.venueOperator) $
     exerciseCmd cid PoolProposal_Accept with initialRatio = 1.0
   queryContractId stranger cid >>= (=== Some proposal)
+  let wrongAuthority = PoolProposal with
+        factoryCid; venueOperator = parties.venueOperator; settings = settings with dvv = stranger
+  wrongCid <- submit parties.venueOperator $ createCmd wrongAuthority
+  submitFailsWith eFactoryAuthorityMismatch (actAs stranger <> readAs parties.dvv) $
+    exerciseCmd wrongCid PoolProposal_Accept with initialRatio = 1.0
+  queryContractId stranger wrongCid >>= (=== Some wrongAuthority)

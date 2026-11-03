@@ -21,7 +21,7 @@ import {
   type TestTokenAmount,
   type Token,
 } from './contracts.js';
-import { boolean, optionalString, record, string, strings } from './decode.js';
+import { optionalString, record, string, strings } from './decode.js';
 import {
   create,
   createAndExercise,
@@ -430,11 +430,7 @@ export class TestTokenFixture {
     if (!factory) throw new Error('Pool creation is unavailable while operator authority is revoked');
     let proposals = await this.find(this.authority, this.dvv, PoolProposal, (payload) => {
       const fields = record(payload, 'PoolProposal');
-      return (
-        !boolean(fields.accepted, 'PoolProposal.accepted') &&
-        fields.factoryCid === factory.contractId &&
-        poolSettings(fields.settings).poolId === fixtureId
-      );
+      return fields.factoryCid === factory.contractId && poolSettings(fields.settings).poolId === fixtureId;
     });
     if (proposals.length === 0) {
       const settings = {

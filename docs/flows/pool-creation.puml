@@ -70,9 +70,7 @@ if (Accept proposal?) then (yes)
   :Exercise **PoolProposal_Accept**\non **PoolProposal**\nwith initial ratio (quote / base);
   |DEX\nContracts · on-ledger|
   :Archive pending **PoolProposal**;
-  :Create accepted **PoolProposal**; <<created>>
-  :Exercise **PoolFactory_CreatePool**\non **PoolFactory**\n(dvv + venueOperator);
-  :Archive accepted **PoolProposal**;
+  :Validate the proposal's **PoolFactory**,\ntoken factories and initial ratio;
   :Create **Pool**\nwith token factories + reserve accounts; <<created>>
   :Create **PoolConfig**\nwith operator, fee + initial ratio; <<created>>
   :Create **PoolState**\nwith reserves + LP supply = 0; <<created>>

@@ -23,6 +23,7 @@ import {
   encodePoolSettings,
   pool,
   poolConfig,
+  poolContracts,
   poolFactory,
   poolProposal,
   poolState,
@@ -30,7 +31,7 @@ import {
   type PoolSettings,
   type Token,
 } from './contracts.js';
-import { record, string } from './decode.js';
+import { record } from './decode.js';
 import { definitelyRejected } from './http.js';
 import {
   create,
@@ -39,6 +40,7 @@ import {
   exercisedEvents,
   type CreatedEvent,
   type DisclosedContract,
+  type ExercisedEvent,
   type Ledger,
   type Transaction,
 } from './ledger.js';
@@ -63,8 +65,6 @@ const ACCEPT = 'PoolProposal_Accept';
 const REJECT = 'PoolProposal_Reject';
 const WITHDRAW = 'PoolProposal_Withdraw';
 const DECISIONS = new Set([ACCEPT, REJECT, WITHDRAW]);
-const CREATE_POOL = 'PoolFactory_CreatePool';
-const ARCHIVE = 'Archive';
 const LP_DECIMALS = 10;
 
 /** The registry facts that pool commands encode, and the runtime LP instrument registration. */
@@ -88,17 +88,10 @@ function sameList(left: readonly string[], right: readonly string[]): boolean {
   return left.length === right.length && left.every((value, index) => value === right[index]);
 }
 
-function sameSet(left: readonly string[], right: readonly string[]): boolean {
-  const expected = new Set(right);
-  return new Set(left).size === expected.size && left.every((value) => expected.has(value));
-}
-
-/** Requires exactly one created contract of the requested DEX template. */
-function exact(events: readonly CreatedEvent[], template: DamlName): CreatedEvent {
-  const found = events.filter((event) => isExactly(event.templateId, template));
-  const [only] = found;
-  if (found.length !== 1 || !only) throw new Error('Unexpected pool transaction templates');
-  return only;
+function exact(events: readonly CreatedEvent[], template: DamlName, cid: string): CreatedEvent {
+  const event = events.find((item) => item.contractId === cid && isExactly(item.templateId, template));
+  if (!event) throw new Error('Missing pool result component');
+  return event;
 }
 
 function proposalTermsOf(settings: PoolSettings): ProposalTerms {
@@ -133,38 +126,17 @@ function ledgerPool(
   };
 }
 
-function createPoolArgument(argument: unknown): string {
-  return string(record(argument, CREATE_POOL).proposalCid, `${CREATE_POOL}.proposalCid`);
-}
-
 /**
- * Verifies the accepted approval, the factory call that used it and its consumption. The created
+ * Verifies the contracts returned by the consuming proposal acceptance. The created
  * pool, configuration and state must match the approved settings and have DVV authority.
  */
-export function acceptedPool(
-  tx: Transaction,
-  proposalId: string,
-  settings: ProposalTerms,
-  factoryId: string,
-  name: string,
-  operator: string,
-): LedgerPool {
+function acceptedPool(tx: Transaction, decision: ExercisedEvent, proposal: Proposal, operator: string): LedgerPool {
+  const { settings, name } = proposal;
   const events = createdEvents(tx);
-  const approvalEvent = exact(events, PoolProposal);
-  const approval = poolProposal(approvalEvent.createArgument);
-  if (
-    !approval.accepted ||
-    approval.settings.poolId !== proposalId ||
-    approval.factoryCid !== factoryId ||
-    approval.venueOperator !== operator ||
-    !sameProposalTerms(proposalTermsOf(approval.settings), settings) ||
-    !sameSet(approvalEvent.signatories, [operator, settings.dvv])
-  ) {
-    throw new Error('Approved pool proposal differs from submitted settings');
-  }
-  const poolEvent = exact(events, Pool);
-  const configEvent = exact(events, PoolConfig);
-  const stateEvent = exact(events, PoolState);
+  const ids = poolContracts(decision.exerciseResult);
+  const poolEvent = exact(events, Pool, ids.poolCid);
+  const configEvent = exact(events, PoolConfig, ids.configCid);
+  const stateEvent = exact(events, PoolState, ids.stateCid);
   for (const event of [poolEvent, configEvent, stateEvent]) {
     if (!sameList(event.signatories, [settings.dvv])) {
       throw new Error('Pool authority differs');
@@ -175,26 +147,6 @@ export function acceptedPool(
   }
   const result = ledgerPool(poolEvent, configEvent, stateEvent, name);
   if (!sameProposalTerms(proposalOf(result.settings), settings)) throw new Error('Created pool settings differ');
-  const exercised = exercisedEvents(tx);
-  const factoryCall = exercised.some(
-    (event) =>
-      event.contractId === factoryId &&
-      isExactly(event.templateId, PoolFactory) &&
-      event.choice === CREATE_POOL &&
-      !event.consuming &&
-      sameSet(event.actingParties, [settings.dvv, operator]) &&
-      createPoolArgument(event.choiceArgument) === approvalEvent.contractId,
-  );
-  if (!factoryCall) throw new Error('Matching factory call is missing');
-  const approvalConsumed = exercised.some(
-    (event) =>
-      event.contractId === approvalEvent.contractId &&
-      isExactly(event.templateId, PoolProposal) &&
-      event.choice === ARCHIVE &&
-      event.consuming &&
-      sameSet(event.actingParties, [settings.dvv, operator]),
-  );
-  if (!approvalConsumed) throw new Error('Pool approval was not consumed');
   return result;
 }
 
@@ -211,14 +163,7 @@ function confirmedDecision(tx: Transaction, proposal: Proposal, operator: string
   if (!sameList(event.actingParties, [actor])) throw new Error('Unexpected pool decision actor');
   const proposalCid = event.contractId;
   if (event.choice === ACCEPT) {
-    const created = acceptedPool(
-      tx,
-      proposal.proposalId,
-      proposal.settings,
-      proposal.factoryId,
-      proposal.name,
-      operator,
-    );
+    const created = acceptedPool(tx, event, proposal, operator);
     return { proposalCid, status: 'CREATED', updateId: tx.updateId, pool: created };
   }
   return { proposalCid, status: event.choice === REJECT ? 'REJECTED' : 'WITHDRAWN', updateId: tx.updateId, pool: null };
@@ -294,7 +239,6 @@ function proposalOperator(event: CreatedEvent, stored: Proposal, party: string):
   if (!isExactly(event.templateId, PoolProposal)) throw new Error('Proposal package mismatch');
   const value = poolProposal(event.createArgument);
   if (
-    value.accepted ||
     value.settings.poolId !== stored.proposalId ||
     value.settings.dvv !== party ||
     value.factoryCid !== stored.factoryId ||
@@ -305,6 +249,12 @@ function proposalOperator(event: CreatedEvent, stored: Proposal, party: string):
     throw new Error('Stored and ledger proposal differ');
   }
   return value.venueOperator;
+}
+
+function originalOperator(history: readonly Transaction[], proposal: Proposal, party: string): string {
+  const proposed = history.flatMap(createdEvents).find((event) => event.contractId === proposal.proposalCid);
+  if (!proposed) throw new Error('Proposal creation is not confirmed');
+  return proposalOperator(proposed, proposal, party);
 }
 
 /**
@@ -326,9 +276,10 @@ async function decideProposal(
   const active = (await ledger.activeContracts(party, PoolProposal, offset)).find(
     (event) => event.contractId === proposalCid,
   );
-  let tx: Transaction;
+  let confirmed: PoolConfirmation | undefined;
+  let operator: string;
   if (active) {
-    const operator = proposalOperator(active, stored, party);
+    operator = proposalOperator(active, stored, party);
     if (decision.action === 'accept') {
       const factoryEvent = (await ledger.activeContracts(party, PoolFactory, offset)).find(
         (event) => event.contractId === factoryId,
@@ -340,7 +291,7 @@ async function decideProposal(
         throw new Error('Pool factory differs from its proposal');
     }
     const disclosures = decision.action === 'accept' ? await proposalDisclosures(expected, registry) : [];
-    tx =
+    const tx =
       decision.action === 'accept'
         ? await submitPoolCommand(() =>
             ledger.submit(
@@ -359,31 +310,21 @@ async function decideProposal(
               [exercise(PoolProposal, active.contractId, REJECT, {})],
             ),
           );
+    confirmed = confirmedDecision(tx, stored, operator);
   } else {
-    const decided = (await ledger.transactions(beginOffset, party)).find((candidate) =>
-      exercisedEvents(candidate).some(
-        (event) =>
-          event.contractId === proposalCid &&
-          isExactly(event.templateId, PoolProposal) &&
-          DECISIONS.has(event.choice) &&
-          event.consuming &&
-          sameList(event.actingParties, [party]),
-      ),
-    );
-    if (!decided) throw new Error('Proposal decision is not confirmed');
-    if (
-      !exercisedEvents(decided).some(
-        (event) =>
-          event.contractId === proposalCid && event.choice === (decision.action === 'accept' ? ACCEPT : REJECT),
-      )
-    ) {
-      throw new Conflict('The proposal was already decided by another action');
+    const history = await ledger.transactions(beginOffset, party);
+    operator = originalOperator(history, stored, party);
+    for (const tx of history) {
+      confirmed = confirmedDecision(tx, stored, operator);
+      if (confirmed) break;
     }
-    tx = decided;
   }
-  if (decision.action === 'accept') {
-    const operator = poolProposal(exact(createdEvents(tx), PoolProposal).createArgument).venueOperator;
-    const created = acceptedPool(tx, proposalId, expected, factoryId, stored.name, operator);
+  if (!confirmed || confirmed.status === 'WITHDRAWN') throw new Error('Proposal decision is not confirmed');
+  if (confirmed.status !== (decision.action === 'accept' ? 'CREATED' : 'REJECTED')) {
+    throw new Conflict('The proposal was already decided by another action');
+  }
+  if (decision.action === 'accept' && confirmed.pool) {
+    const created = confirmed.pool;
     if (!sameNumeric(created.settings.initialRatio, decision.initialRatio))
       throw new Conflict('The pool was accepted with another initial ratio');
     await ensureDelegation(ledger, created.poolId, party, operator, proposalId);
@@ -406,9 +347,7 @@ export class CantonPoolAuthority implements PoolAuthorityLedger {
     const party = await this.ledger.primaryParty();
     if (proposal.settings.dvv !== party) throw new Error('Pool authority differs from the approver');
     const history = await this.ledger.transactions(beginOffset, party);
-    const proposed = history.flatMap(createdEvents).find((event) => event.contractId === proposal.proposalCid);
-    if (!proposed) throw new Error('Proposal creation is not confirmed');
-    const operator = proposalOperator(proposed, proposal, party);
+    const operator = originalOperator(history, proposal, party);
     for (const tx of history) {
       const result = confirmedDecision(tx, proposal, operator);
       if (result) {
@@ -656,7 +595,6 @@ export class CantonPoolLedger implements PoolLedger {
     const expected = pending.proposal;
     const operator = await this.operator();
     if (
-      value.accepted ||
       value.settings.poolId !== expected.proposalId ||
       value.factoryCid !== expected.factoryId ||
       value.venueOperator !== operator ||

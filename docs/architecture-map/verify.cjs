@@ -76,7 +76,7 @@ function verifyArchitectureModel(atlas, root) {
   assert.ok(!('documentationSources' in atlas), 'Build-time documentation bindings in viewer content');
   const declarations = discoverTemplates(path.join(root, 'contracts/daml'));
   assert.equal(Object.keys(layers).length, 5);
-  assert.equal(Object.keys(choices).length, 13);
+  assert.equal(Object.keys(choices).length, 12);
   assert.equal(layers.contracts.nodes.length, 10);
   for (const node of Object.values(nodes)) {
     assert.ok(!('source' in node), `Source location in viewer node: ${node.id}`);

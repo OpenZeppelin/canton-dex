@@ -56,7 +56,6 @@
     "requestWithdrawal": "PoolAccess_RequestLiquidityWithdrawal",
     "recover": "PoolAccess_RecoverAllocations",
     "propose": "PoolFactory_ProposePool",
-    "create": "PoolFactory_CreatePool",
     "accept": "PoolProposal_Accept",
     "reject": "PoolProposal_Reject",
     "withdrawProposal": "PoolProposal_Withdraw",
@@ -429,14 +428,13 @@
       "id": "contracts.factory",
       "layer": "contracts",
       "title": "Pool factory",
-      "purpose": "Validates proposals and creates pool state.",
+      "purpose": "Validates settings and creates proposals.",
       "chips": [],
       "exact": "PoolFactory",
       "signs": "DVV",
       "sees": "Operator",
       "choices": [
-        "PoolFactory_ProposePool",
-        "PoolFactory_CreatePool"
+        "PoolFactory_ProposePool"
       ],
       "note": "Development preparation creates the initial factory and prepares configured owners with active pool authority. Per-pool succession preserves pool-creation permission; the separate global CLI handover retires the outgoing operator's factories and preparation keeps them absent while authority is revoked."
     },
@@ -447,14 +445,14 @@
       "purpose": "Settings awaiting the DVV decision.",
       "chips": [],
       "exact": "PoolProposal",
-      "signs": "Operator · + DVV when accepted",
+      "signs": "Operator",
       "sees": "DVV",
       "choices": [
         "PoolProposal_Accept",
         "PoolProposal_Reject",
         "PoolProposal_Withdraw"
       ],
-      "note": "Conditional signatories: venueOperator always; settings.dvv only for an accepted proposal. Acceptance creates a successor then invokes the factory in the same transaction."
+      "note": "DVV accepts the proposal at its chosen initial ratio. Acceptance consumes the proposal, verifies its factory is active and matches the operator and DVV, and validates the token factories. It creates Pool, PoolConfig and the initial PoolState in one transaction."
     },
     "contracts.delegation": {
       "id": "contracts.delegation",
@@ -674,13 +672,6 @@
       "id": "PoolFactory_ProposePool",
       "label": "Propose pool",
       "controller": "Operator",
-      "consuming": false
-    },
-    "PoolFactory_CreatePool": {
-      "owner": "contracts.factory",
-      "id": "PoolFactory_CreatePool",
-      "label": "Create pool",
-      "controller": "DVV + Operator",
       "consuming": false
     },
     "PoolProposal_Accept": {
