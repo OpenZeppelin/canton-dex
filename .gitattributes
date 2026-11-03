@@ -1,1 +1,2 @@
 *.daml linguist-language=Haskell
+docker/vendor/cn-quickstart/** -text -whitespace linguist-vendored

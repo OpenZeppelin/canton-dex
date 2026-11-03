@@ -21,10 +21,14 @@ x-backend-development: &backend-development
     - &backend-dars contract-dars:/dars:ro
 
 include:
-  - path:
-      - ../.deps/cn-localnet/infra/compose.yaml
-      - ./localnet/compose.override.yaml
-    env_file: ./localnet/application.env
+  - path: ./localnet/compose.yaml
+    env_file:
+      - ./vendor/cn-quickstart/quickstart/.env
+      - ./localnet/paths.env
+      - ./vendor/cn-quickstart/quickstart/docker/modules/localnet/compose.env
+      - ./vendor/cn-quickstart/quickstart/docker/modules/localnet/env/common.env
+      - ./vendor/cn-quickstart/quickstart/docker/modules/keycloak/compose.env
+      - ./localnet/application.env
 
 services:
   app-db:

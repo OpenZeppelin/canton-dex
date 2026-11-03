@@ -37,8 +37,6 @@ case "${1:-}" in
     zstd -d -c -- "$archive" | docker load --quiet
     ;;
   save)
-    # The extracted LocalNet includes executable files mounted by its containers.
-    (umask 022; bash "$repo_root/scripts/prepare-localnet.sh")
     compose=(docker compose -f "$repo_root/docker/compose.dev.yaml")
     export LOCALNET_PROFILE=minimal
     services=(postgres keycloak application-participant)

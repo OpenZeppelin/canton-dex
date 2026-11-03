@@ -195,9 +195,7 @@ for index in "${!case_files[@]}"; do
   touch "$directory/bootstrap.env" "$directory/operator.env"
 done
 
-# LocalNet's unprivileged containers must be able to read the extracted scripts.
 progress 'Preparing integration environment'
-capture localnet-source bash -c 'umask 022; exec "$1"' bash "$repo_root/scripts/prepare-localnet.sh"
 tar -C "$repo_root/backend" --exclude='./node_modules' --exclude='./dist' --exclude='./build' \
   --exclude='./src/canton/generated' --exclude='./src/canton/package-ids.generated.ts' -cf - . | tar -C "$work/backend" -xf -
 progress 'Starting Canton, PostgreSQL and Keycloak'

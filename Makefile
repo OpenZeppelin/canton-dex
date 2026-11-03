@@ -28,14 +28,12 @@ docker-run:
 	@bash ./scripts/docker-run.sh
 
 docker-stop:
-	@./scripts/prepare-localnet.sh
 	@$(COMPOSE) down
 
 docker-reset:
 	@./scripts/dex-reset.sh
 
 logs:
-	@./scripts/prepare-localnet.sh
 	@$(COMPOSE) logs --tail=100 -f frontend backend contract-runtime-builder
 
 test-integration:

@@ -37,7 +37,6 @@ running before that invocation are preserved.
   checksums and package IDs, then uploads only when packages or vetting are missing.
 - `client/`: library used by the frontend; no separate image.
 
-The pinned LocalNet release supplies the infrastructure healthchecks and bootstrap.
 Readiness probes poll once per second during initial startup, so each ready
 dependency can unblock the next service promptly. Their ordinary polling intervals
 remain unchanged.
@@ -48,15 +47,12 @@ The application participant starts after the infrastructure is healthy and waits
 for an initialized, active sequencer before connecting. Its readiness marker still
 requires an active synchronizer connection and the traffic grant.
 
-LocalNet uses the release's `minimal` profile: SV, sequencer, mediator, Scan, SV
+LocalNet defaults to the `minimal` profile: SV, sequencer, mediator, Scan, SV
 validator and the separate application participant. The DEX uses that application
 participant; the AppProvider and AppUser demo participants and validators are not
 started. Keycloak realms and persisted databases remain available. Set
 `LOCALNET_PROFILE=full` when those additional demo nodes are needed, and recreate
 the affected containers to apply the profile.
-The SV participant, sequencer and mediator initialize fresh identities directly
-in Canton with Splice's expected identifier, avoiding its empty-identity grace
-waits. Existing persisted IDs, keys and topology are resumed unchanged.
 
 ## CPU budget
 
@@ -298,22 +294,13 @@ commands retains their recorded actor, even after a restart or loss of its last 
 
 ## Paths
 
-`compose.dev.yaml` owns service wiring, ports, healthchecks, volumes, and environment
-files. Paths in it are relative to `docker/`. Each image uses its layer as the
+`compose.dev.yaml` configures the DEX services with paths relative to `docker/`
+and includes the [LocalNet adapter](localnet/compose.yaml). Each image uses its layer as the
 build context and keeps a `.dockerignore` there. Use absolute host paths for extra
 CLI bind mounts, such as `-v "$PWD":/workspace:ro`, to avoid resolving them under
 `docker/`.
 
-`localnet/compose.override.yaml` supplies DEX Keycloak ports, realm and theme,
-and CPU quotas for the five LocalNet infrastructure services.
-`localnet/application.env` selects the minimal profile and sets the application
-participant's one-party allocation limit and maximum cumulative development traffic
-allowance (`9223372036854775807` bytes, approximately 8 EiB) through LocalNet options.
-The release owns participant bootstrap, node identities, startup timing and profile
-configuration; the DEX does not duplicate those files. Override paths are relative
-to the first file in that include group,
-`.deps/cn-localnet/infra/compose.yaml`. Keep the Keycloak theme's frontend assets
-as directory mounts. LocalNet release archives remain in `artifacts/`.
+The [LocalNet differences](localnet/QUICKSTART-DIFFERENCES.md) track DEX settings and fixes against the official Quickstart.
 
 `env/` contains local development configuration. Preserve the project name and
 named volumes when reorganizing the stack; use `make docker-reset` only for an

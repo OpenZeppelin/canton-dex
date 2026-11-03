@@ -1,0 +1,170 @@
+# DEX adapter for the pinned, unchanged official CN Quickstart modules.
+services:
+  postgres:
+    extends:
+      file: ../vendor/cn-quickstart/quickstart/docker/modules/localnet/compose.yaml
+      service: postgres
+    env_file: !override
+      - ../vendor/cn-quickstart/quickstart/.env
+      - ./application.env
+      - ../vendor/cn-quickstart/quickstart/docker/modules/localnet/env/common.env
+      - ../vendor/cn-quickstart/quickstart/docker/modules/localnet/env/postgres.env
+    container_name: !reset null
+    profiles: !reset []
+    ports: !reset []
+    cpus: "${DEX_POSTGRES_CPUS:-0.5}"
+    environment:
+      CREATE_DATABASE_keycloak: keycloakdb
+      CREATE_DATABASE_application: participant-application
+    volumes:
+      - ../vendor/cn-quickstart/quickstart/docker/modules/localnet/docker/postgres/postgres-entrypoint.sh:/postgres-entrypoint.sh:ro
+      - localnet-postgres:/var/lib/postgresql/data
+    healthcheck:
+      start_period: 30s
+      start_interval: 1s
+      interval: 5s
+      retries: 30
+
+  keycloak:
+    extends:
+      file: ../vendor/cn-quickstart/quickstart/docker/modules/keycloak/compose.yaml
+      service: keycloak
+    env_file: !override
+      - ../vendor/cn-quickstart/quickstart/.env
+      - ./application.env
+      - ../vendor/cn-quickstart/quickstart/docker/modules/localnet/env/common.env
+      - ../vendor/cn-quickstart/quickstart/docker/modules/keycloak/env/keycloak.env
+    container_name: !reset null
+    profiles: !reset []
+    cpus: "${DEX_KEYCLOAK_CPUS:-0.5}"
+    ports: ['127.0.0.1:18082:8082']
+    # Clients reach Keycloak directly, so it must ignore proxy headers.
+    command: [start-dev, --import-realm, --http-port=8082, --health-enabled=true, --hostname-strict=false]
+    # Mount files individually so adding the DEX realm cannot modify upstream inputs.
+    volumes: !override
+      - ../vendor/cn-quickstart/quickstart/docker/modules/keycloak/conf/data/AppProvider-realm.json:/opt/keycloak/data/import/AppProvider-realm.json:ro
+      - ../vendor/cn-quickstart/quickstart/docker/modules/keycloak/conf/data/AppProvider-users-0.json:/opt/keycloak/data/import/AppProvider-users-0.json:ro
+      - ../vendor/cn-quickstart/quickstart/docker/modules/keycloak/conf/data/AppUser-realm.json:/opt/keycloak/data/import/AppUser-realm.json:ro
+      - ../vendor/cn-quickstart/quickstart/docker/modules/keycloak/conf/data/AppUser-users-0.json:/opt/keycloak/data/import/AppUser-users-0.json:ro
+      - ../keycloak/Dex-realm.json:/opt/keycloak/data/import/Dex-realm.json:ro
+      - ../keycloak/canton-dex:/opt/keycloak/themes/canton-dex:ro
+      - ../../frontend/src/styles:/opt/keycloak/themes/canton-dex/login/resources/shared:ro
+      - ../../frontend/src/assets:/opt/keycloak/themes/canton-dex/login/resources/img:ro
+    healthcheck:
+      start_period: 60s
+      start_interval: 1s
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  canton:
+    extends:
+      file: ../vendor/cn-quickstart/quickstart/docker/modules/localnet/compose.yaml
+      service: canton
+    env_file: !override
+      - ../vendor/cn-quickstart/quickstart/.env
+      - ./application.env
+      - ../vendor/cn-quickstart/quickstart/docker/modules/localnet/env/common.env
+      - ../vendor/cn-quickstart/quickstart/docker/modules/keycloak/env/app-provider/on/oauth2.env
+      - ../vendor/cn-quickstart/quickstart/docker/modules/keycloak/env/app-user/on/oauth2.env
+      - ../vendor/cn-quickstart/quickstart/docker/modules/localnet/env/sv-auth-on.env
+      - ./profiles/${LOCALNET_PROFILE:-minimal}/runtime.env
+    container_name: !reset null
+    profiles: !reset []
+    ports: !reset []
+    cpus: "${DEX_CANTON_CPUS:-1.5}"
+    environment:
+      LOG_LEVEL_STDOUT: INFO
+      LOG_LEVEL_CANTON: INFO
+      LOCALNET_PROFILE: ${LOCALNET_PROFILE:-minimal}
+    logging: &canton-logging
+      driver: json-file
+      options: {max-size: 50m, max-file: '3'}
+    volumes: !override
+      - ./canton.conf:/app/app.conf:ro
+      - ../vendor/cn-quickstart/quickstart/docker/modules/localnet/conf/canton/app.conf:/app/upstream.conf:ro
+      - ../vendor/cn-quickstart/quickstart/docker/modules/localnet/conf/canton/sv:/app/sv/on:ro
+      - ../vendor/cn-quickstart/quickstart/docker/modules/localnet/conf/canton/app-provider:/app/components/app-provider:ro
+      - ../vendor/cn-quickstart/quickstart/docker/modules/localnet/conf/canton/app-user:/app/components/app-user:ro
+      - ../vendor/cn-quickstart/quickstart/docker/modules/keycloak/conf/canton/app-provider.conf:/app/components/app-provider/app-auth.conf:ro
+      - ../vendor/cn-quickstart/quickstart/docker/modules/keycloak/conf/canton/app-user.conf:/app/components/app-user/app-auth.conf:ro
+      - ./profiles/${LOCALNET_PROFILE:-minimal}/profile.conf:/app/profile.conf:ro
+      - ../vendor/cn-quickstart/quickstart/docker/modules/localnet/docker/canton/health-check.sh:/app/health-check.sh:ro
+    healthcheck:
+      start_period: 120s
+      start_interval: 1s
+      interval: 10s
+      retries: 90
+    depends_on:
+      keycloak: {condition: service_healthy}
+    restart: unless-stopped
+
+  splice:
+    extends:
+      file: ../vendor/cn-quickstart/quickstart/docker/modules/localnet/compose.yaml
+      service: splice
+    env_file: !override
+      - ../vendor/cn-quickstart/quickstart/.env
+      - ./application.env
+      - ../vendor/cn-quickstart/quickstart/docker/modules/localnet/env/common.env
+      - ../vendor/cn-quickstart/quickstart/docker/modules/localnet/env/splice.env
+      - ../vendor/cn-quickstart/quickstart/docker/modules/keycloak/env/app-provider/on/oauth2.env
+      - ../vendor/cn-quickstart/quickstart/docker/modules/keycloak/env/app-user/on/oauth2.env
+      - ../vendor/cn-quickstart/quickstart/docker/modules/localnet/env/sv-auth-on.env
+      - ./profiles/${LOCALNET_PROFILE:-minimal}/runtime.env
+    container_name: !reset null
+    profiles: !reset []
+    ports: !reset []
+    cpus: "${DEX_SPLICE_CPUS:-1.5}"
+    environment:
+      LOG_LEVEL_STDOUT: INFO
+      LOG_LEVEL_CANTON: INFO
+      LOCALNET_PROFILE: ${LOCALNET_PROFILE:-minimal}
+    logging: *canton-logging
+    volumes: !override
+      - ./splice.conf:/app/app.conf:ro
+      - ../vendor/cn-quickstart/quickstart/docker/modules/localnet/conf/splice/app.conf:/app/upstream.conf:ro
+      - ../vendor/cn-quickstart/quickstart/docker/modules/localnet/conf/splice/sv:/app/sv/on:ro
+      - ../vendor/cn-quickstart/quickstart/docker/modules/localnet/conf/splice/app-provider:/app/components/app-provider:ro
+      - ../vendor/cn-quickstart/quickstart/docker/modules/localnet/conf/splice/app-user:/app/components/app-user:ro
+      - ../vendor/cn-quickstart/quickstart/docker/modules/keycloak/conf/splice/app-provider.conf:/app/components/app-provider/app-auth.conf:ro
+      - ../vendor/cn-quickstart/quickstart/docker/modules/keycloak/conf/splice/app-user.conf:/app/components/app-user/app-auth.conf:ro
+      - ./profiles/${LOCALNET_PROFILE:-minimal}/profile.conf:/app/profile.conf:ro
+      - ../vendor/cn-quickstart/quickstart/docker/modules/localnet/docker/splice/health-check.sh:/app/health-check.sh:ro
+      - domain-upgrade-dump:/domain-upgrade-dump
+    healthcheck:
+      start_period: 120s
+      start_interval: 1s
+      interval: 10s
+      timeout: 30s
+      retries: 120
+    restart: unless-stopped
+
+  application-participant:
+    image: ${IMAGE_REPO}canton:${IMAGE_TAG}
+    cpus: "${DEX_PARTICIPANT_CPUS:-1.5}"
+    environment:
+      LOG_LEVEL_STDOUT: INFO
+      LOG_LEVEL_CANTON: INFO
+      LOCALNET_APPLICATION_TRAFFIC_ALLOWANCE_BYTES: ${LOCALNET_APPLICATION_TRAFFIC_ALLOWANCE_BYTES}
+      LOCALNET_APPLICATION_MAX_SELF_ALLOCATED_PARTIES: ${LOCALNET_APPLICATION_MAX_SELF_ALLOCATED_PARTIES}
+    volumes:
+      - ./participant.conf:/app/app.conf:ro
+      - ./participant-bootstrap.sc:/app/bootstrap.sc:ro
+      - ./participant-start.sh:/app/pre-bootstrap.sh:ro
+    expose: ['7575']
+    healthcheck:
+      test: [CMD-SHELL, 'test -f /tmp/participant-ready && grpc-health-probe -addr=localhost:5061']
+      start_period: 120s
+      start_interval: 1s
+      interval: 5s
+      timeout: 5s
+      retries: 60
+    depends_on:
+      canton: {condition: service_healthy}
+      splice: {condition: service_started}
+    restart: unless-stopped
+
+volumes:
+  localnet-postgres:
+  domain-upgrade-dump:

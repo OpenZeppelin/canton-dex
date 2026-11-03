@@ -15,12 +15,14 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+      - name: Verify the official Quickstart files
+        run: ./scripts/check-quickstart.sh
       - name: Restore Docker image cache
         id: images
         uses: actions/cache/restore@v5
         with:
           path: integration/.cache/docker-images.tar.zst
-          key: integration-images-v1-${{ github.event.pull_request.number || github.ref_name }}-${{ hashFiles('docker/artifacts/cn-localnet-*.tar.gz', 'docker/compose.dev.yaml', 'docker/localnet/**', 'integration/runtime/cache.sh', 'integration/runtime/Dockerfile.keycloak', 'backend/Dockerfile', 'contracts/Dockerfile') }}
+          key: integration-images-v1-${{ github.event.pull_request.number || github.ref_name }}-${{ hashFiles('docker/vendor/cn-quickstart/**', 'docker/compose.dev.yaml', 'docker/localnet/**', 'integration/runtime/cache.sh', 'integration/runtime/Dockerfile.keycloak', 'backend/Dockerfile', 'contracts/Dockerfile') }}
           restore-keys: |
             integration-images-v1-${{ github.event.pull_request.number || github.ref_name }}-
       - name: Load cached Docker images

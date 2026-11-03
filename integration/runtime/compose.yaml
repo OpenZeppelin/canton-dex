@@ -49,8 +49,8 @@ services:
     environment:
       JAVA_OPTS_APPEND: "-XX:TieredStopAtLevel=1"
     volumes: !override
-      - ../.deps/cn-localnet/quickstart/docker/modules/keycloak/conf/data/AppProvider-realm.json:/opt/keycloak/data/import/AppProvider-realm.json:ro
-      - ../.deps/cn-localnet/quickstart/docker/modules/keycloak/conf/data/AppProvider-users-0.json:/opt/keycloak/data/import/AppProvider-users-0.json:ro
+      - ./vendor/cn-quickstart/quickstart/docker/modules/keycloak/conf/data/AppProvider-realm.json:/opt/keycloak/data/import/AppProvider-realm.json:ro
+      - ./vendor/cn-quickstart/quickstart/docker/modules/keycloak/conf/data/AppProvider-users-0.json:/opt/keycloak/data/import/AppProvider-users-0.json:ro
       - ./keycloak/Dex-realm.json:/opt/keycloak/data/import/Dex-realm.json:ro
   canton:
     profiles: [development]
