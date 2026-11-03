@@ -8,3 +8,4 @@ This file tracks changes the DEX makes to the official Canton Network Quickstart
 | Set Canton and Splice logs to INFO and retain three 50 MB files per container when observability is off. | [#5](https://github.com/OpenZeppelin/canton-dex/pull/5) |
 | Onboarding previously ignored HTTP errors such as 401, 403, and 500 when looking up ledger users. It now reports the error and stops before granting rights. | [#6](https://github.com/OpenZeppelin/canton-dex/pull/6) |
 | Removed the licensing demo and its tooling. LocalNet runs with SV and allows each AppProvider user to register one party. | [#7](https://github.com/OpenZeppelin/canton-dex/pull/7) |
+| Renamed `quickstart/` to `app/` for the DEX layers and integration tests. Compose now uses `canton-dex`. Move any existing `quickstart/.env.local` to `app/.env.local`. | [#8](https://github.com/OpenZeppelin/canton-dex/pull/8) |
