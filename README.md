@@ -5,7 +5,7 @@ It is based on the reference implementation (RI) described in [Privacy-preservin
 
 ## LocalNet
 
-Run `make -C quickstart start` with Docker Compose running. The AppProvider Ledger API is available at `http://localhost:3975`.
-Run `make -C quickstart stop` to stop the network and keep its ledger data.
+Run `make -C app start` with Docker Compose running. The AppProvider Ledger API is available at `http://localhost:3975`.
+Run `make -C app stop` to stop the network and keep its ledger data.
 
-To customize LocalNet, run `cp -n quickstart/.env.local.example quickstart/.env.local` and uncomment the settings you want to change.
+To customize LocalNet, run `cp -n app/.env.local.example app/.env.local` and uncomment the settings you want to change.
