@@ -62,8 +62,9 @@ create_user() {
   local participant=$5
   echo "create_user $userId $userName $party $participant" >&2
 
+  local code
   code=$(curl_status_code "http://$participant/v2/users/$userId" "$token" "application/json")
-  if  [ "$code" == "404" ]; then
+  if [ "$code" = "404" ]; then
     curl_check "http://$participant/v2/users" "$token" "application/json" \
       --data-raw '{
         "user" : {
@@ -81,8 +82,10 @@ create_user() {
           "rights": [
           ]
       }' | jq -r .user.id
+  elif [ "$code" != "200" ]; then
+    echo "Cannot check ledger user $userId: HTTP $code" >&2
+    return 1
   fi
-
 }
 
 delete_user() {
