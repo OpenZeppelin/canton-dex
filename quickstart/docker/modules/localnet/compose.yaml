@@ -17,6 +17,16 @@ x-vars:
     path: ${SV_AUTH_ENV}
     required: false
 
+  node-logging: &node-logging
+    environment:
+      LOG_LEVEL_STDOUT: INFO
+      LOG_LEVEL_CANTON: INFO
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
+
 volumes:
   postgres:
   domain-upgrade-dump:
@@ -92,6 +102,7 @@ services:
       - sv
 
   canton:
+    <<: *node-logging
     image: "${IMAGE_REPO}canton:${IMAGE_TAG}"
     env_file:
       - ${LOCALNET_ENV_DIR}/common.env
@@ -132,6 +143,7 @@ services:
       - sv
 
   splice:
+    <<: *node-logging
     image: "${IMAGE_REPO}splice-app:${IMAGE_TAG}"
     container_name: splice
     env_file:
