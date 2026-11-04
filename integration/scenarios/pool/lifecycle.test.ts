@@ -90,11 +90,14 @@ describe("Pools", () => {
   it("prevents a trader from approving a pool proposal", () =>
     withPendingPoolProposal(ctx, async (proposal) => {
       const trader = await ctx.user("pool-permissions");
+      const factories = await ctx.dvv.client.governance.poolProposalOptions();
 
       await expect(
         trader.client.governance.decidePoolProposal(proposal.proposalId, {
           action: "accept",
           initialRatio: "20",
+          lpAllocationFactory: factories.allocationFactories[0]!.contractId,
+          lpSettlementFactory: factories.settlementFactories[0]!.contractId,
         }),
       ).rejects.toThrow("HTTP 403: Only the DVV may review pool proposals");
 

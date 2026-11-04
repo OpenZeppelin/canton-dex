@@ -24,6 +24,7 @@ export const VenueDelegationProposal = dex(
 export const SwapReceipt = dex("Pool", "SwapReceipt");
 export const LiquidityReceipt = dex("Pool", "LiquidityReceipt");
 export const TokenHolding = token("Holding", "TokenHolding");
+export const TokenRules = token("Registry", "TokenRules");
 export const TokenAllocation = token("Allocation", "TokenAllocation");
 export const AllocationInterface =
   "#splice-api-token-allocation-v2:Splice.Api.Token.AllocationV2:Allocation";

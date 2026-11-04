@@ -6,7 +6,10 @@ import { record } from '../../../src/canton/decode.js';
 import { GRPC, LedgerHttp, LedgerRejected } from '../../../src/canton/http.js';
 import { InteractiveTransactions } from '../../../src/canton/interactive.js';
 import { Ledger, type CreatedEvent } from '../../../src/canton/ledger.js';
+import { MIN_LP_OUT_KEY } from '../../../src/canton/allocations.js';
+import { liquiditySettlementId } from '../../../src/canton/liquidity-ledger.js';
 import {
+  AllocationInterface,
   byName,
   byPackageId,
   DEX_PACKAGE_ID,
@@ -22,6 +25,7 @@ import { CantonPools, poolTerms } from '../../../src/canton/pools.js';
 import { CantonRequestLedger } from '../../../src/canton/request-ledger.js';
 import { CantonTokenRegistry, type TokenSources } from '../../../src/canton/token-registry.js';
 import type { Account } from '../../../src/iam/accounts.js';
+import type { WalletRequest } from '../../../src/operations/wallet-model.js';
 import type { PoolDetail } from '../../../src/pools/model.js';
 import type { Instrument, Signer } from '../../../src/tokens/model.js';
 import { createdEvent } from './fixtures.js';
@@ -168,11 +172,13 @@ function fixture(ids: readonly string[] = IDS) {
   const disclosures = vi.fn<TokenSources['disclosures']>(() =>
     Promise.reject(new Error('Health must not load registry blobs')),
   );
+  const disclosureMetadata = vi.fn<TokenSources['disclosureMetadata']>((_admin, contractId) =>
+    Promise.resolve([{ templateId: 'foreign:Token:Factory', contractId, synchronizerId: 'sync' }]),
+  );
   const registry = new CantonTokenRegistry({
     source,
     disclosures,
-    disclosureMetadata: (_admin, contractId) =>
-      Promise.resolve([{ templateId: 'foreign:Token:Factory', contractId, synchronizerId: 'sync' }]),
+    disclosureMetadata,
   });
   const catalog = {
     dvv: () => Promise.resolve('dvv'),
@@ -196,6 +202,7 @@ function fixture(ids: readonly string[] = IDS) {
     reserveHoldings,
     source,
     disclosures,
+    disclosureMetadata,
     registry,
     rights,
   };
@@ -343,6 +350,30 @@ describe('informational pool reads', () => {
     expect(first.health).toBe('READY');
     expect(changed).toMatchObject({ name: 'Renamed', paused: true, health: 'TOKEN_FACTORY_CHANGED' });
     expect(active).toHaveBeenCalledTimes(4);
+  });
+
+  it('keeps a pool healthy with its registered LP factories after the DVV defaults change', async () => {
+    const { pools, source, disclosures, disclosureMetadata } = fixture();
+    source.mockImplementation((admin) =>
+      Promise.resolve({
+        admin,
+        allocationFactoryId: admin === 'dvv' ? 'new-default-allocation' : `${admin}-allocation`,
+        settlementFactoryId: admin === 'dvv' ? 'new-default-settlement' : `${admin}-settlement`,
+      }),
+    );
+    expect((await pools.observe('one')).health).toBe('READY');
+    expect((await pools.read('one', OFFSET)).health).toBe('READY');
+    expect(disclosureMetadata).toHaveBeenCalledWith('dvv', 'dvv-allocation');
+    expect(disclosureMetadata).toHaveBeenCalledWith('dvv', 'dvv-settlement');
+    for (const missing of ['dvv-allocation', 'dvv-settlement']) {
+      disclosureMetadata.mockImplementation((_admin, contractId) =>
+        Promise.resolve(
+          contractId === missing ? [] : [{ templateId: 'foreign:Token:Factory', contractId, synchronizerId: 'sync' }],
+        ),
+      );
+      expect((await pools.observe('one')).health).toBe('TOKEN_REGISTRY_UNAVAILABLE');
+    }
+    expect(disclosures).not.toHaveBeenCalled();
   });
 
   it('does not retain a failed ACS read across operations', async () => {
@@ -639,6 +670,120 @@ describe('wallet quote reads', () => {
       ),
     ).rejects.toMatchObject({ field: 'amountIn', message: 'Amount must be positive and fit the token precision' });
     expect(callerReads).not.toHaveBeenCalled();
+  });
+
+  it('uses the LP factories fixed in the pool for liquidity operations', async () => {
+    const { requests, pools, disclosures } = quoteFixture();
+    const snapshot = await pools.read('one', OFFSET);
+    const selected = {
+      ...snapshot,
+      pool: {
+        ...snapshot.pool,
+        lpToken: { ...snapshot.pool.lpToken, allocationFactory: 'lp-allocation', settlementFactory: 'lp-settlement' },
+      },
+    };
+    disclosures.mockImplementation((admin, contractId) =>
+      Promise.resolve([
+        { templateId: `${admin}:Token:Factory`, contractId, createdEventBlob: BLOB, synchronizerId: 'sync' },
+      ]),
+    );
+    const operations = await requests.operations(selected);
+    expect(operations.disclosures.map((event) => event.contractId).sort()).toEqual([
+      'issuer-allocation',
+      'issuer-settlement',
+      'lp-allocation',
+      'lp-settlement',
+    ]);
+    disclosures.mockImplementation((admin, contractId) =>
+      Promise.resolve(
+        contractId === 'lp-allocation'
+          ? []
+          : [{ templateId: `${admin}:Token:Factory`, contractId, createdEventBlob: BLOB, synchronizerId: 'sync' }],
+      ),
+    );
+    await expect(requests.operations(selected)).rejects.toMatchObject({ code: 'TOKEN_REGISTRY_UNAVAILABLE' });
+  });
+
+  it('recovers an LP allocation with its pool factory after the DVV defaults change', async () => {
+    const { requests, pools, ledger, source, disclosures, interactive } = quoteFixture();
+    vi.spyOn(pools, 'inputs').mockResolvedValue(['input']);
+    const quote = await requests.quote(
+      { family: 'deposit', input: { poolId: 'one', maxBaseAmount: '1', maxQuoteAmount: '2', slippageBps: 100 } },
+      'quote',
+      CALLER,
+      'token',
+    );
+    const expired = '1970-01-01T00:00:00Z';
+    const request: WalletRequest<'deposit'> = {
+      family: 'deposit',
+      requestId: 'deposit',
+      quoteId: quote.quoteId,
+      terms: { ...quote, settlementDeadline: expired },
+      status: 'EXPIRED',
+      arrivalSequence: 1n,
+      createdAt: expired,
+      submittedAt: expired,
+      updatedAt: expired,
+      settlementId: null,
+      result: null,
+      allocationCids: ['base-allocation', 'quote-allocation', 'lp-allocation'],
+      updateId: null,
+      errorCode: null,
+      error: null,
+      canRecover: true,
+    };
+    const allocation = createdEvent(
+      'lp-allocation',
+      'dvv:Token:Allocation',
+      {},
+      {
+        interfaceViews: [
+          {
+            interfaceId: byPackageId(AllocationInterface),
+            statusCode: 0,
+            value: {
+              settlement: { executors: ['dvv'], id: liquiditySettlementId(request), cid: 'one' },
+              allocation: {
+                admin: 'dvv',
+                authorizer: { owner: 'trader', provider: null, id: '' },
+                transferLegSides: [],
+                settlementDeadline: expired,
+                nextIterationFunding: {},
+                committed: true,
+                meta: { values: { [MIN_LP_OUT_KEY]: quote.minLpOut } },
+              },
+              numIterations: '0',
+            },
+          },
+        ],
+      },
+    );
+    vi.spyOn(ledger, 'activeInterfaceContracts').mockResolvedValue([allocation]);
+    source.mockResolvedValue({
+      admin: 'dvv',
+      allocationFactoryId: 'new-allocation',
+      settlementFactoryId: 'new-settlement',
+    });
+    disclosures.mockImplementation((admin, contractId) =>
+      Promise.resolve([
+        { templateId: `${admin}:Token:Factory`, contractId, createdEventBlob: BLOB, synchronizerId: 'sync' },
+      ]),
+    );
+    const prepare = vi.spyOn(interactive, 'prepare').mockResolvedValue({
+      preparedTransaction: 'prepared',
+      preparedTransactionHash: 'hash',
+      hashingSchemeVersion: 3,
+      partyId: 'trader',
+      publicKeyFingerprint: 'fingerprint',
+      expiresAt: quote.quoteExpiresAt,
+    });
+    await requests.prepareRecovery('recover', request, CALLER, 'token');
+    expect(disclosures).toHaveBeenCalledExactlyOnceWith('dvv', 'dvv-allocation');
+    expect(prepare.mock.calls[0]?.[5].map((event) => event.contractId).sort()).toEqual([
+      'config-one',
+      'dvv-allocation',
+      'one',
+    ]);
   });
 
   it('quotes positive swap and liquidity minima without exceeding the selected slippage for tiny outputs', async () => {

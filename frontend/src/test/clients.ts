@@ -143,6 +143,7 @@ export function testClient(parts: {
       listAccessRequests: () => Promise.resolve([]),
       decideAccessRequest: unused('governance.decideAccessRequest'),
       listPoolProposals: unused('governance.listPoolProposals'),
+      poolProposalOptions: unused('governance.poolProposalOptions'),
       decidePoolProposal: unused('governance.decidePoolProposal'),
       status: unused('governance.status'),
       propose: unused('governance.propose'),

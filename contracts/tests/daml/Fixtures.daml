@@ -29,14 +29,15 @@ allocateParties () = do
   quoteRegistrar <- allocateParty "QUOTE_REGISTRAR"
   pure Parties with ..
 
+rules : Party -> TokenRules
+rules admin = TokenRules with config = RegistryConfig with admin; maxTTL = days 1; lockGrace = hours 1
+
 settingsFor : Parties -> Script PoolSettings
 settingsFor parties = do
-  -- Create a pool identity and registries for base, quote and LP tokens.
+  -- Create a pool identity and registries for base and quote tokens.
   identity <- allocateParty "PoolIdentity"
-  let rules admin = TokenRules with config = RegistryConfig with admin; maxTTL = days 1; lockGrace = hours 1
   baseRules <- submit parties.baseRegistrar $ createCmd (rules parties.baseRegistrar)
   quoteRules <- submit parties.quoteRegistrar $ createCmd (rules parties.quoteRegistrar)
-  lpRules <- submit parties.dvv $ createCmd (rules parties.dvv)
   let token admin id cid = Token with
         instrument = InstrumentId with admin; id
         allocationFactory = toInterfaceContractId @AI.AllocationFactory cid
@@ -47,8 +48,6 @@ settingsFor parties = do
     poolId = show identity
     baseToken = token parties.baseRegistrar "BASE" baseRules
     quoteToken = token parties.quoteRegistrar "QUOTE" quoteRules
-    lpAllocationFactory = toInterfaceContractId @AI.AllocationFactory lpRules
-    lpSettlementFactory = toInterfaceContractId @A.SettlementFactory lpRules
     feeBps = 30.0
 
 poolFixture : Parties -> Script (ContractId PoolFactory, PoolContracts)
@@ -66,9 +65,13 @@ poolFixtureAtRatio parties settings initialRatio = do
     dvv = parties.dvv; venueOperator = parties.venueOperator
   proposalCid <- submit parties.venueOperator $
     exerciseCmd factoryCid PoolFactory_ProposePool with settings
+  lpRules <- submit parties.dvv $ createCmd (rules parties.dvv)
   -- Accept as dvv with visibility of both token registries.
   contracts <- submit (actAs parties.dvv <> readAs [parties.baseRegistrar, parties.quoteRegistrar]) $
-    exerciseCmd proposalCid PoolProposal_Accept with initialRatio
+    exerciseCmd proposalCid PoolProposal_Accept with
+      initialRatio
+      lpAllocationFactory = toInterfaceContractId @AI.AllocationFactory lpRules
+      lpSettlementFactory = toInterfaceContractId @A.SettlementFactory lpRules
   pure (factoryCid, contracts)
 
 accessFixture : Party -> Party -> ContractId Pool

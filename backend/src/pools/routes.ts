@@ -15,6 +15,10 @@ interface PoolParams {
 }
 
 export function registerPoolAuthorityRoutes(app: FastifyInstance, authority: PoolAuthorityWorkflow): void {
+  app.get('/v1/governance/pool-proposals/options', async (request, reply) =>
+    sendJson(reply, 200, await authority.options(requireCaller(request).account)),
+  );
+
   app.get('/v1/governance/pool-proposals', async (request, reply) =>
     sendJson(reply, 200, await authority.proposals(requireCaller(request).account)),
   );

@@ -14,8 +14,6 @@ data PoolSettings = PoolSettings with
     poolId : Text
     baseToken : Token
     quoteToken : Token
-    lpAllocationFactory : ContractId AI.AllocationFactory
-    lpSettlementFactory : ContractId A.SettlementFactory
     feeBps : Decimal
   deriving (Eq, Show)
 
@@ -58,7 +56,10 @@ template PoolProposal
 
     -- | Accept the proposal at dvv's chosen ratio and create the pool.
     choice PoolProposal_Accept : PoolContracts
-      with initialRatio : Decimal
+      with
+        initialRatio : Decimal
+        lpAllocationFactory : ContractId AI.AllocationFactory
+        lpSettlementFactory : ContractId A.SettlementFactory
       controller settings.dvv
       do
         -- Acceptance must use the factory approved by both the operator and DVV.

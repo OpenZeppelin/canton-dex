@@ -104,8 +104,10 @@ export interface CreatePoolProposal {
   feeBps: string;
 }
 
-/** The pool authority sets the first deposit's quote per base on acceptance. */
-export type PoolProposalDecision = { action: 'accept'; initialRatio: string } | { action: 'reject' };
+/** The pool authority sets the first deposit's quote per base and chooses the LP factories on acceptance. */
+export type PoolProposalDecision =
+  | { action: 'accept'; initialRatio: string; lpAllocationFactory: string; lpSettlementFactory: string }
+  | { action: 'reject' };
 
 /**
  * Pool proposal status.
@@ -170,4 +172,21 @@ export interface PoolCreationOptions {
   dvv: string;
   venueOperator: string;
   instruments: readonly RegisteredInstrument[];
+}
+
+/** An active contract that implements a token-standard factory interface. */
+export interface FactoryContract {
+  contractId: string;
+  templateId: string;
+}
+
+/**
+ * The DVV's LP factories for accepting a pool proposal.
+ *
+ * Each list holds active contracts that implement its interface with the DVV
+ * as admin. The backend checks the chosen factories again on acceptance.
+ */
+export interface PoolAcceptanceOptions {
+  allocationFactories: readonly FactoryContract[];
+  settlementFactories: readonly FactoryContract[];
 }

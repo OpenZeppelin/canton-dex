@@ -8,6 +8,7 @@ import type {
   LedgerPool,
   PendingProposal,
   PendingDecision,
+  PoolAcceptanceOptions,
   PoolDecision,
   Proposal,
   ProposalStatus,
@@ -26,6 +27,7 @@ import { PoolWorkflow } from '../../../src/pools/workflow.js';
 import type { InstrumentCatalog } from '../../../src/tokens/model.js';
 
 const SILENT_LOG = { info: () => undefined, warn: () => undefined };
+const LP_FACTORIES = { lpAllocationFactory: 'lp-allocation', lpSettlementFactory: 'lp-settlement' };
 const OPERATOR: Account = {
   id: randomUUID(),
   issuer: 'issuer',
@@ -410,6 +412,13 @@ class AuthorityLedger implements PoolAuthorityLedger {
   submissions: PoolDecision[] = [];
   creations = 0;
 
+  options(): Promise<PoolAcceptanceOptions> {
+    return Promise.resolve({
+      allocationFactories: [{ contractId: LP_FACTORIES.lpAllocationFactory, templateId: 'tokens:Registry:Allocation' }],
+      settlementFactories: [{ contractId: LP_FACTORIES.lpSettlementFactory, templateId: 'tokens:Registry:Settlement' }],
+    });
+  }
+
   decide({ proposal, decision, beginOffset }: PendingDecision): Promise<void> {
     expect(beginOffset).toBe(42n);
     this.submissions.push(decision);
@@ -448,7 +457,9 @@ async function authorityFixture() {
 describe('DVV pool decisions', () => {
   it('requires the DVV role and the configured authority party before exposing proposals or submitting', async () => {
     const { store, ledger, workflow, proposal } = await authorityFixture();
+    const options = vi.spyOn(ledger, 'options');
     for (const account of [OPERATOR, { ...DVV, role: 'TRADER' as const }]) {
+      await expect(workflow.options(account)).rejects.toBeInstanceOf(AccessDenied);
       await expect(workflow.proposals(account)).rejects.toBeInstanceOf(AccessDenied);
       await expect(workflow.decide(account, proposal.proposalId, { action: 'reject' })).rejects.toBeInstanceOf(
         AccessDenied,
@@ -456,18 +467,28 @@ describe('DVV pool decisions', () => {
     }
     for (const party of [null, 'other-dvv']) {
       store.partyId = party;
+      await expect(workflow.options(DVV)).rejects.toBeInstanceOf(AccessDenied);
       await expect(workflow.proposals(DVV)).rejects.toBeInstanceOf(AccessDenied);
       await expect(workflow.decide(DVV, proposal.proposalId, { action: 'reject' })).rejects.toBeInstanceOf(
         AccessDenied,
       );
     }
     expect(ledger.submissions).toEqual([]);
+    expect(options).not.toHaveBeenCalled();
     expect(store.decision).toBeUndefined();
+  });
+
+  it('returns the configured DVV factory choices', async () => {
+    const { workflow } = await authorityFixture();
+    await expect(workflow.options(DVV)).resolves.toEqual({
+      allocationFactories: [{ contractId: 'lp-allocation', templateId: 'tokens:Registry:Allocation' }],
+      settlementFactories: [{ contractId: 'lp-settlement', templateId: 'tokens:Registry:Settlement' }],
+    });
   });
 
   it('recovers an accepted pool and missing initial grant after restart without creating another pool', async () => {
     const { store, ledger, workflow, proposal } = await authorityFixture();
-    const decision: PoolDecision = { action: 'accept', initialRatio: '0.0000000001' };
+    const decision: PoolDecision = { action: 'accept', initialRatio: '0.0000000001', ...LP_FACTORIES };
     ledger.failure = new Error('Delegation response lost');
     ledger.commitOnFailure = true;
     const result = await workflow.decide(DVV, proposal.proposalId, decision);
@@ -488,16 +509,22 @@ describe('DVV pool decisions', () => {
 
   it('keeps the original acceptance intent when a definite retry rejection cannot rule out an earlier commit', async () => {
     const { store, ledger, workflow, proposal } = await authorityFixture();
-    const decision: PoolDecision = { action: 'accept', initialRatio: '2.1234567890' };
+    const decision: PoolDecision = { action: 'accept', initialRatio: '2.1234567890', ...LP_FACTORIES };
     ledger.failure = new Error('Submission response lost');
     expect((await workflow.decide(DVV, proposal.proposalId, decision)).pending).toBe(true);
     await expect(workflow.decide(DVV, proposal.proposalId, { action: 'reject' })).rejects.toBeInstanceOf(Conflict);
-    await expect(
-      new PoolAuthorityWorkflow(store, ledger, SILENT_LOG).decide(DVV, proposal.proposalId, {
-        action: 'accept',
-        initialRatio: '3',
-      }),
-    ).rejects.toBeInstanceOf(Conflict);
+    for (const change of [
+      { initialRatio: '3' },
+      { lpAllocationFactory: 'other-allocation' },
+      { lpSettlementFactory: 'other-settlement' },
+    ]) {
+      await expect(
+        new PoolAuthorityWorkflow(store, ledger, SILENT_LOG).decide(DVV, proposal.proposalId, {
+          ...decision,
+          ...change,
+        }),
+      ).rejects.toBeInstanceOf(Conflict);
+    }
     ledger.confirmed = accepted(proposal, decision.initialRatio);
     ledger.creations = 1;
     ledger.failure = new PoolRejected(new Error('Contract was consumed by original acceptance'));
@@ -526,14 +553,14 @@ describe('DVV pool decisions', () => {
     await workflow.decide(DVV, proposal.proposalId, { action: 'reject' });
     expect(ledger.submissions).toHaveLength(1);
     await expect(
-      workflow.decide(DVV, proposal.proposalId, { action: 'accept', initialRatio: '2' }),
+      workflow.decide(DVV, proposal.proposalId, { action: 'accept', initialRatio: '2', ...LP_FACTORIES }),
     ).rejects.toBeInstanceOf(Conflict);
   });
 
   it('releases an uncertain acceptance after an authoritative retry rejection so the obsolete proposal can be rejected', async () => {
     const { store, ledger, workflow, proposal } = await authorityFixture();
     ledger.failure = new Error('Submission response lost');
-    const decision: PoolDecision = { action: 'accept', initialRatio: '2' };
+    const decision: PoolDecision = { action: 'accept', initialRatio: '2', ...LP_FACTORIES };
     expect((await workflow.decide(DVV, proposal.proposalId, decision)).pending).toBe(true);
     ledger.failure = new PoolDecisionObsolete();
     const restarted = new PoolAuthorityWorkflow(store, ledger, SILENT_LOG);
@@ -552,7 +579,7 @@ describe('DVV pool decisions', () => {
 
   it('keeps a possibly in-flight acceptance when a retry is denied before dispatch, then completes its late creation', async () => {
     const { store, ledger, workflow, proposal } = await authorityFixture();
-    const decision: PoolDecision = { action: 'accept', initialRatio: '2' };
+    const decision: PoolDecision = { action: 'accept', initialRatio: '2', ...LP_FACTORIES };
     ledger.failure = new Error('Submission response lost');
     expect((await workflow.decide(DVV, proposal.proposalId, decision)).pending).toBe(true);
     ledger.failure = new PoolRejected(new Error('Retry permission denied before dispatch'));
@@ -573,7 +600,7 @@ describe('DVV pool decisions', () => {
   it('retains delegation recovery when an obsolete-factory failure is followed by a confirmed prior creation', async () => {
     const { store, ledger, workflow, proposal } = await authorityFixture();
     ledger.failure = new Error('Submission response lost');
-    const decision: PoolDecision = { action: 'accept', initialRatio: '2' };
+    const decision: PoolDecision = { action: 'accept', initialRatio: '2', ...LP_FACTORIES };
     await workflow.decide(DVV, proposal.proposalId, decision);
     ledger.confirmed = accepted(proposal, decision.initialRatio);
     ledger.creations = 1;
@@ -594,7 +621,7 @@ describe('DVV pool decisions', () => {
     ledger.failure = new Conflict('Pool settlement authority was revoked');
     ledger.commitOnFailure = true;
     ledger.recoveryFailure = true;
-    const decision: PoolDecision = { action: 'accept', initialRatio: '2' };
+    const decision: PoolDecision = { action: 'accept', initialRatio: '2', ...LP_FACTORIES };
     const result = await workflow.decide(DVV, proposal.proposalId, decision);
     expect(result.pending).toBe(true);
     expect(result.proposal.status).toBe('SUBMITTING');
@@ -613,7 +640,7 @@ describe('DVV pool decisions', () => {
     const { store, ledger, workflow, proposal } = await authorityFixture();
     ledger.failure = new PoolRejected(new Error('Factory retired'));
     await expect(
-      workflow.decide(DVV, proposal.proposalId, { action: 'accept', initialRatio: '2' }),
+      workflow.decide(DVV, proposal.proposalId, { action: 'accept', initialRatio: '2', ...LP_FACTORIES }),
     ).rejects.toBeInstanceOf(Conflict);
     expect((await store.get()).status).toBe('PENDING');
     expect(store.claimed).toBe(true);

@@ -147,6 +147,8 @@ export interface PoolProposalDecisionsTable {
   proposal_id: string;
   action: 'accept' | 'reject';
   initial_ratio: string | null;
+  lp_allocation_factory: string | null;
+  lp_settlement_factory: string | null;
 }
 
 export interface PoolPairClaimsTable {

@@ -7,6 +7,7 @@ import { poolNoticesBetween } from '../features/pools/poolNotices';
 import { VenuePools } from '../features/pools/VenuePools';
 import type { DexClient } from '../lib/api/port';
 import type {
+  PoolAcceptanceOptions,
   PoolCreationOptions,
   PoolDetail,
   PoolProposalRecord,
@@ -68,6 +69,18 @@ const OPTIONS: PoolCreationOptions = {
   instruments: [
     { admin: 'issuer-usdc::1220usdc', id: 'USDC', symbol: 'USDC', decimals: 6 },
     { admin: 'issuer-eurc::1220eurc', id: 'EURC', symbol: 'EURC', decimals: 6 },
+  ],
+};
+
+/** The DVV's LP factories, two of each kind, so a test shows which one was chosen. */
+const FACTORIES: PoolAcceptanceOptions = {
+  allocationFactories: [
+    { contractId: '00allocationfactory000001', templateId: 'pkg:Registry:TokenRules' },
+    { contractId: '00allocationfactory000002', templateId: 'pkg:Registry:TokenRules' },
+  ],
+  settlementFactories: [
+    { contractId: '00settlementfactory000001', templateId: 'pkg:Registry:TokenRules' },
+    { contractId: '00settlementfactory000002', templateId: 'pkg:Registry:TokenRules' },
   ],
 };
 
@@ -149,6 +162,12 @@ async function openProposal(user: ReturnType<typeof userEvent.setup>, name = 'US
   return card;
 }
 
+/** Acceptance needs both LP factories. The second allocation factory shows the choice is not a default. */
+async function chooseFactories(user: ReturnType<typeof userEvent.setup>) {
+  await pick(user, 'LP allocation factory', 'TokenRules · 00allocati…000002');
+  await pick(user, 'LP settlement factory', 'TokenRules · 00settleme…000001');
+}
+
 /** One proposal's own row, so a status never matches a filter chip or a count. */
 async function row(name = 'USDC / EURC'): Promise<HTMLElement> {
   const found = await screen.findAllByText(name);
@@ -169,7 +188,11 @@ function renderAuthority(governance: Partial<DexClient['governance']>) {
     partyId: PROPOSAL_TERMS.dvv,
   };
   const client = testClient({
-    governance: { status: operatedBy(OPERATOR.partyId!), ...governance },
+    governance: {
+      status: operatedBy(OPERATOR.partyId!),
+      poolProposalOptions: () => Promise.resolve(FACTORIES),
+      ...governance,
+    },
   });
   render(
     <DexProvider client={client} session={keycloakSession(dvv)}>
@@ -240,6 +263,7 @@ describe('DVV pool decisions', () => {
     act(() => summary.focus());
     await user.keyboard('{Enter}');
     await user.type(await within(card).findByRole('textbox', { name: 'Initial price' }), '0.92');
+    await chooseFactories(user);
     await user.click(summary);
     expect(summary).toHaveAttribute('aria-expanded', 'false');
     expect(summary).toHaveFocus();
@@ -298,9 +322,12 @@ describe('DVV pool decisions', () => {
     expect(within(card).getByText('issuer-eurc::1220eurc')).toBeInTheDocument();
     const price = '1234567890123456789012345678.1234567890';
     await user.type(within(card).getByRole('textbox', { name: 'Initial price' }), price);
+    await chooseFactories(user);
     await user.click(within(card).getByRole('button', { name: 'Accept' }));
     expect(decidePoolProposal).not.toHaveBeenCalled();
     expect(within(card).getByRole('heading', { name: 'Review acceptance' })).toHaveFocus();
+    expect(within(card).getByText('00allocationfactory000002')).toBeInTheDocument();
+    expect(within(card).getByText('00settlementfactory000001')).toBeInTheDocument();
     const layout = card.querySelector('.pool-flow-layout')!;
     expect(layout.children[0]).toHaveClass('pool-setup-summary');
     expect(layout.children[1]).toHaveClass('pool-decision-form');
@@ -313,6 +340,8 @@ describe('DVV pool decisions', () => {
     expect(decidePoolProposal).toHaveBeenCalledWith('prop-0001', {
       action: 'accept',
       initialRatio: price,
+      lpAllocationFactory: '00allocationfactory000002',
+      lpSettlementFactory: '00settlementfactory000001',
     });
     expect(await screen.findByText('Euro liquidity created')).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('heading', { name: 'New pool proposals', level: 1 })).toHaveFocus());
@@ -321,7 +350,7 @@ describe('DVV pool decisions', () => {
     expect(screen.queryByRole('button', { name: 'Accept' })).not.toBeInTheDocument();
   });
 
-  it('refuses invalid prices, but can reject without a price and prevents competing clicks', async () => {
+  it('refuses invalid prices and missing LP factories, but can reject without a price and prevents competing clicks', async () => {
     let finish!: (value: PoolProposalRecord) => void;
     const decidePoolProposal = vi.fn(
       () =>
@@ -344,6 +373,10 @@ describe('DVV pool decisions', () => {
     }
     await user.clear(price);
     await user.type(price, '0.0000000001');
+    expect(accept).toBeDisabled();
+    await pick(user, 'LP allocation factory', 'TokenRules · 00allocati…000002');
+    expect(accept).toBeDisabled();
+    await pick(user, 'LP settlement factory', 'TokenRules · 00settleme…000001');
     expect(accept).toBeEnabled();
     await user.dblClick(screen.getByRole('button', { name: 'Reject' }));
     expect(decidePoolProposal).not.toHaveBeenCalled();
@@ -357,6 +390,76 @@ describe('DVV pool decisions', () => {
     expect(screen.getByRole('button', { name: 'Confirm rejection' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Edit decision' })).toBeDisabled();
     await act(async () => finish(proposal({ status: 'REJECTED' })));
+  });
+
+  it('loads the LP factories, retries a failed read and refreshes an empty list once a factory exists', async () => {
+    let fail!: (error: Error) => void;
+    const poolProposalOptions = vi
+      .fn<DexClient['governance']['poolProposalOptions']>()
+      .mockReturnValueOnce(new Promise((_, reject) => (fail = reject)))
+      .mockResolvedValueOnce({ allocationFactories: [], settlementFactories: [] })
+      .mockResolvedValue(FACTORIES);
+    const user = renderAuthority({
+      listPoolProposals: () => Promise.resolve([proposal()]),
+      poolProposalOptions,
+    });
+    const card = await openProposal(user);
+    expect(within(card).getByText('Loading LP factories…')).toBeInTheDocument();
+    await act(async () => fail(new Error('Factories are unavailable')));
+    expect(await within(card).findByText('Could not load the LP factories')).toBeInTheDocument();
+    expect(within(card).getByText(/Factories are unavailable/)).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Reject' })).toBeEnabled();
+    await user.click(within(card).getByRole('button', { name: 'Try again' }));
+    expect(await within(card).findByText('No LP factories')).toBeInTheDocument();
+    expect(within(card).getByLabelText('LP allocation factory')).toBeDisabled();
+    await user.type(within(card).getByRole('textbox', { name: 'Initial price' }), '0.92');
+    expect(within(card).getByRole('button', { name: 'Accept' })).toBeDisabled();
+    await user.click(within(card).getByRole('button', { name: 'Refresh factories' }));
+    await waitFor(() => expect(within(card).queryByText('No LP factories')).not.toBeInTheDocument());
+    await chooseFactories(user);
+    expect(within(card).getByRole('button', { name: 'Accept' })).toBeEnabled();
+    expect(poolProposalOptions).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps a reviewed factory that a refresh drops, and confirms only another explicit choice', async () => {
+    const decidePoolProposal = vi.fn(async () => proposal({ status: 'CREATED', poolId: POOL.poolId }));
+    const poolProposalOptions = vi
+      .fn<DexClient['governance']['poolProposalOptions']>()
+      .mockResolvedValueOnce(FACTORIES)
+      .mockResolvedValue({ ...FACTORIES, allocationFactories: FACTORIES.allocationFactories.slice(0, 1) });
+    const user = renderAuthority({
+      listPoolProposals: () =>
+        Promise.resolve([proposal(), proposal({ proposalId: 'prop-0002', name: 'Second proposal' })]),
+      poolProposalOptions,
+      decidePoolProposal,
+    });
+    const card = await openProposal(user);
+    await user.type(within(card).getByRole('textbox', { name: 'Initial price' }), '0.92');
+    await chooseFactories(user);
+    await user.click(within(card).getByRole('button', { name: 'Accept' }));
+    const confirm = within(card).getByRole('button', { name: 'Confirm acceptance' });
+    expect(confirm).toBeEnabled();
+    // The page shares one factory list, so another proposal's refresh can drop the reviewed factory.
+    const other = await openProposal(user, 'Second proposal');
+    await user.click(within(other).getByRole('button', { name: 'Refresh factories' }));
+    await waitFor(() => expect(confirm).toBeDisabled());
+    expect(confirm).toHaveAccessibleDescription(
+      'A chosen LP factory is no longer active. Edit the decision to choose another.',
+    );
+    expect(within(card).getByText('00allocationfactory000002')).toBeInTheDocument();
+    await user.click(within(other).getByRole('button', { name: /Second proposal/ }));
+    await user.click(within(card).getByRole('button', { name: 'Edit decision' }));
+    expect(within(card).getByText('This factory is no longer active. Choose another.')).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Accept' })).toBeDisabled();
+    await pick(user, 'LP allocation factory', 'TokenRules · 00allocati…000001');
+    await user.click(within(card).getByRole('button', { name: 'Accept' }));
+    await user.click(within(card).getByRole('button', { name: 'Confirm acceptance' }));
+    expect(decidePoolProposal).toHaveBeenCalledWith('prop-0001', {
+      action: 'accept',
+      initialRatio: '0.92',
+      lpAllocationFactory: '00allocationfactory000001',
+      lpSettlementFactory: '00settlementfactory000001',
+    });
   });
 
   it('returns focus to the queue heading after a confirmed rejection removes its row', async () => {
@@ -451,6 +554,7 @@ describe('DVV pool decisions', () => {
     });
     const card = await openProposal(user);
     await user.type(await screen.findByRole('textbox', { name: 'Initial price' }), '0.92');
+    await chooseFactories(user);
     await user.click(screen.getByRole('button', { name: 'Accept' }));
     await user.click(screen.getByRole('button', { name: 'Confirm acceptance' }));
     expect(await screen.findByText('Finishing acceptance')).toBeInTheDocument();
@@ -513,11 +617,14 @@ describe('DVV pool decisions', () => {
     expect(await screen.findByText('Proposal decision refused')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Edit decision' }));
     await user.type(screen.getByRole('textbox', { name: 'Initial price' }), '0.92');
+    await chooseFactories(user);
     await user.click(screen.getByRole('button', { name: 'Accept' }));
     await user.click(screen.getByRole('button', { name: 'Confirm acceptance' }));
     expect(decidePoolProposal).toHaveBeenLastCalledWith('prop-0001', {
       action: 'accept',
       initialRatio: '0.92',
+      lpAllocationFactory: '00allocationfactory000002',
+      lpSettlementFactory: '00settlementfactory000001',
     });
   });
 

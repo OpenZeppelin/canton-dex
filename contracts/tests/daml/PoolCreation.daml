@@ -8,6 +8,8 @@ import Errors
 import Test.Assertions
 import Fixtures
 import PoolFactory
+import Splice.Api.Token.AllocationInstructionV2 qualified as AI
+import Splice.Api.Token.AllocationV2 qualified as A
 
 main : Script ()
 main = script do
@@ -20,20 +22,25 @@ main = script do
   Some pending <- queryContractId parties.dvv proposal
   pending === PoolProposal factoryCid parties.venueOperator settings
   signatory pending === [parties.venueOperator]
+  lpRules <- submit parties.dvv $ createCmd (rules parties.dvv)
   -- Reject other approvers and a zero initial ratio.
   let dvvOptions = actAs parties.dvv <> readAs [parties.baseRegistrar, parties.quoteRegistrar]
+      accept = PoolProposal_Accept with
+        initialRatio = 2.0
+        lpAllocationFactory = toInterfaceContractId @AI.AllocationFactory lpRules
+        lpSettlementFactory = toInterfaceContractId @A.SettlementFactory lpRules
   forA_ [parties.venueOperator, trader] $ \actor ->
     submitMustFail (actAs actor <> readAs parties.dvv) $
-      exerciseCmd proposal PoolProposal_Accept with initialRatio = 2.0
-  submitMustFail dvvOptions $ exerciseCmd proposal PoolProposal_Accept with initialRatio = 0.0
+      exerciseCmd proposal accept
+  submitMustFail dvvOptions $ exerciseCmd proposal (accept with initialRatio = 0.0)
   -- Accept once and check the pool starts with empty reserves and LP supply.
   (contracts, tx) <- submitResultAndTree dvvOptions $
-    exerciseCmd proposal PoolProposal_Accept with initialRatio = 2.0
+    exerciseCmd proposal accept
   length tx.rootEvents === 1
   length (createdContracts tx.rootEvents) === 3
   queryContractId parties.dvv proposal >>= (=== None)
   query @PoolProposal parties.dvv >>= (=== [])
-  submitMustFail dvvOptions $ exerciseCmd proposal PoolProposal_Accept with initialRatio = 2.0
+  submitMustFail dvvOptions $ exerciseCmd proposal accept
   Some pool <- queryContractId parties.dvv contracts.poolCid
   Some state <- queryContractId parties.dvv contracts.stateCid
   Some config <- queryContractId parties.dvv contracts.configCid
@@ -41,6 +48,8 @@ main = script do
   pool.quoteToken === settings.quoteToken
   pool.lpToken.instrument.admin === parties.dvv
   pool.lpToken.decimals === 10
+  pool.lpToken.allocationFactory === accept.lpAllocationFactory
+  pool.lpToken.settlementFactory === accept.lpSettlementFactory
   pool.baseAccount.owner === Some parties.dvv
   pool.baseAccount.provider === None
   pool.quoteAccount.provider === None
@@ -80,15 +89,22 @@ acceptanceRequiresLiveFactoryAndValidTokens = script do
   factoryCid <- submit parties.dvv $ createCmd factory
   otherFactory <- submit parties.dvv $ createCmd factory
   pending <- submit parties.venueOperator $ exerciseCmd factoryCid PoolFactory_ProposePool with settings
+  lpRules <- submit parties.dvv $ createCmd (rules parties.dvv)
   let dvvOptions = actAs parties.dvv <> readAs [parties.baseRegistrar, parties.quoteRegistrar]
+      accept = PoolProposal_Accept with
+        initialRatio = 1.0
+        lpAllocationFactory = toInterfaceContractId @AI.AllocationFactory lpRules
+        lpSettlementFactory = toInterfaceContractId @A.SettlementFactory lpRules
   submit parties.dvv $ exerciseCmd factoryCid Archive
-  submitMustFail dvvOptions $ exerciseCmd pending PoolProposal_Accept with initialRatio = 1.0
+  submitMustFail dvvOptions $ exerciseCmd pending accept
   queryContractId parties.dvv pending >>= (=== Some (PoolProposal factoryCid parties.venueOperator settings))
-  let badSettings = settings with lpAllocationFactory = settings.baseToken.allocationFactory
-  badProposal <- submit parties.venueOperator $ exerciseCmd otherFactory PoolFactory_ProposePool with settings = badSettings
-  submitFailsWith "Allocation factory admin mismatch" dvvOptions $
-    exerciseCmd badProposal PoolProposal_Accept with initialRatio = 1.0
-  queryContractId parties.dvv badProposal >>= (=== Some (PoolProposal otherFactory parties.venueOperator badSettings))
+  proposal <- submit parties.venueOperator $ exerciseCmd otherFactory PoolFactory_ProposePool with settings
+  forA_
+    [ ((accept with lpAllocationFactory = settings.baseToken.allocationFactory), "Allocation factory admin mismatch")
+    , ((accept with lpSettlementFactory = settings.baseToken.settlementFactory), "Settlement factory admin mismatch")
+    ] $ \(invalid, message) -> do
+      submitFailsWith message dvvOptions $ exerciseCmd proposal invalid
+      queryContractId parties.dvv proposal >>= (=== Some (PoolProposal otherFactory parties.venueOperator settings))
 
 factoryChecksApprovedParties : Script ()
 factoryChecksApprovedParties = script do
@@ -96,16 +112,21 @@ factoryChecksApprovedParties = script do
   parties <- allocateParties ()
   settings <- settingsFor parties
   stranger <- allocateParty "WrongOperator"
+  lpRules <- submit parties.dvv $ createCmd (rules parties.dvv)
+  let accept = PoolProposal_Accept with
+        initialRatio = 1.0
+        lpAllocationFactory = toInterfaceContractId @AI.AllocationFactory lpRules
+        lpSettlementFactory = toInterfaceContractId @A.SettlementFactory lpRules
   factoryCid <- submit parties.dvv $ createCmd PoolFactory with dvv = parties.dvv; venueOperator = parties.venueOperator
   let proposal = PoolProposal with factoryCid; venueOperator = stranger; settings
   cid <- submit stranger $ createCmd proposal
   -- Reject the operator mismatch and preserve the pending proposal.
   submitFailsWith eFactoryOperatorMismatch (actAs parties.dvv <> readAs parties.venueOperator) $
-    exerciseCmd cid PoolProposal_Accept with initialRatio = 1.0
+    exerciseCmd cid accept
   queryContractId stranger cid >>= (=== Some proposal)
   let wrongAuthority = PoolProposal with
         factoryCid; venueOperator = parties.venueOperator; settings = settings with dvv = stranger
   wrongCid <- submit parties.venueOperator $ createCmd wrongAuthority
   submitFailsWith eFactoryAuthorityMismatch (actAs stranger <> readAs parties.dvv) $
-    exerciseCmd wrongCid PoolProposal_Accept with initialRatio = 1.0
+    exerciseCmd wrongCid accept
   queryContractId stranger wrongCid >>= (=== Some wrongAuthority)

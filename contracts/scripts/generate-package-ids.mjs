@@ -10,6 +10,7 @@ const PACKAGES = {
   FAUCET_PACKAGE_ID: 'canton-dex-test-faucet',
   HOLDING_PACKAGE_ID: 'splice-api-token-holding-v2',
   ALLOCATION_PACKAGE_ID: 'splice-api-token-allocation-v2',
+  ALLOCATION_INSTRUCTION_PACKAGE_ID: 'splice-api-token-allocation-instruction-v2',
 };
 
 function mainPackageId(dar, name) {
@@ -42,7 +43,7 @@ try {
     TOKEN_PACKAGE_ID: packageId(faucet, PACKAGES.TOKEN_PACKAGE_ID),
     FAUCET_PACKAGE_ID: mainPackageId(faucet, PACKAGES.FAUCET_PACKAGE_ID),
   };
-  for (const constant of ['HOLDING_PACKAGE_ID', 'ALLOCATION_PACKAGE_ID']) {
+  for (const constant of ['HOLDING_PACKAGE_ID', 'ALLOCATION_PACKAGE_ID', 'ALLOCATION_INSTRUCTION_PACKAGE_ID']) {
     const name = PACKAGES[constant];
     const dexId = packageId(dex, name);
     if (dexId !== packageId(faucet, name)) {

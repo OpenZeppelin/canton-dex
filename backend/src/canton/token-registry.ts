@@ -17,7 +17,7 @@ export interface TokenOperation {
   readonly disclosures: readonly DisclosedContract[];
 }
 
-const REGISTRY_UNAVAILABLE = 'TOKEN_REGISTRY_UNAVAILABLE';
+export const REGISTRY_UNAVAILABLE = 'TOKEN_REGISTRY_UNAVAILABLE';
 
 /** One disclosure per contract; the same contract disclosed differently is an error. */
 export function mergeDisclosures(disclosures: readonly DisclosedContract[]): DisclosedContract[] {
@@ -61,6 +61,12 @@ export async function approvedOperations(
   return { allocation, settlement };
 }
 
+export async function lpOperations(registry: Pick<CantonTokenRegistry, 'registeredFactory'>, token: Token) {
+  const allocation = await registry.registeredFactory(token.instrument.admin, token.allocationFactory);
+  const settlement = await registry.registeredFactory(token.instrument.admin, token.settlementFactory);
+  return { allocation, settlement };
+}
+
 function requireTemplate(templateId: string): void {
   const parts = templateId.split(':');
   if (parts.length !== 3 || parts.some((part) => part.trim() === '')) {
@@ -68,8 +74,14 @@ function requireTemplate(templateId: string): void {
   }
 }
 
+function requireMetadata(contracts: readonly RegistryContract[], admin: string): void {
+  if (contracts.length === 0) {
+    throw new Conflict(`Token registry factory disclosure is missing for ${admin}`, REGISTRY_UNAVAILABLE);
+  }
+  for (const contract of contracts) requireTemplate(contract.templateId);
+}
+
 function disclosure(contract: RegistryDisclosure): DisclosedContract {
-  requireTemplate(contract.templateId);
   return {
     templateId: contract.templateId,
     contractId: contract.contractId,
@@ -78,7 +90,7 @@ function disclosure(contract: RegistryDisclosure): DisclosedContract {
   };
 }
 
-/** Resolves configured issuer factories and disclosures with empty choice context and metadata. */
+/** Resolves registered token factories and disclosures with empty choice context and metadata. */
 export class CantonTokenRegistry {
   constructor(private readonly sources: TokenSources) {}
 
@@ -105,17 +117,23 @@ export class CantonTokenRegistry {
           contracts = this.sources.disclosureMetadata(configured.admin, factoryCid);
           metadata.set(key, contracts);
         }
-        const registered = await contracts;
-        if (registered.length === 0) {
-          throw new Conflict(
-            `Token registry factory disclosure is missing for ${configured.admin}`,
-            REGISTRY_UNAVAILABLE,
-          );
-        }
-        for (const contract of registered) requireTemplate(contract.templateId);
+        requireMetadata(await contracts, configured.admin);
         requireFactoryId(expected, factoryCid);
       }
     }
+  }
+
+  async checkRegistered(token: Token): Promise<void> {
+    const admin = token.instrument.admin;
+    for (const factoryCid of new Set([token.allocationFactory, token.settlementFactory])) {
+      requireMetadata(await this.sources.disclosureMetadata(admin, factoryCid), admin);
+    }
+  }
+
+  async registeredFactory(admin: string, factoryCid: string): Promise<TokenOperation> {
+    const contracts = await this.sources.disclosures(admin, factoryCid);
+    requireMetadata(contracts, admin);
+    return { factoryCid, extraArgs: EMPTY_EXTRA_ARGS, disclosures: contracts.map(disclosure) };
   }
 
   inlineAllocation(admin: string): Promise<TokenOperation> {
@@ -137,11 +155,6 @@ export class CantonTokenRegistry {
   ): Promise<TokenOperation> {
     const source = await this.sources.source(admin);
     if (!source) throw new Conflict(`Token registry is not configured for ${admin}`, REGISTRY_UNAVAILABLE);
-    const factoryCid = source[factory];
-    const contracts = await this.sources.disclosures(source.admin, factoryCid);
-    if (contracts.length === 0) {
-      throw new Conflict(`Token registry factory disclosure is missing for ${source.admin}`, REGISTRY_UNAVAILABLE);
-    }
-    return { factoryCid, extraArgs: EMPTY_EXTRA_ARGS, disclosures: contracts.map(disclosure) };
+    return this.registeredFactory(source.admin, source[factory]);
   }
 }

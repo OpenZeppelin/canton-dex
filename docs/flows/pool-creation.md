@@ -1,6 +1,6 @@
 # Pool Creation
 
-`venueOperator` proposes the pool's tokens, factories and fee; `dvv` approves it and sets the initial ratio (quote units per base unit).
+`venueOperator` proposes the pool's base and quote tokens, their factories and fee; `dvv` supplies the LP factories and sets the initial ratio (quote units per base unit) on acceptance.
 
 In the webapp, the operator submits from **Pools** and DVV reviews from
 **New pool proposals**. DVV enters an **Initial price** to accept, or rejects the

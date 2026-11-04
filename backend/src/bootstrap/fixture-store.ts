@@ -26,6 +26,15 @@ export class SqlFixtureStore implements FixtureStore {
       .executeTakeFirst();
   }
 
+  async savedRegistry(admin: string): Promise<string | undefined> {
+    const source = await this.db
+      .selectFrom('token_registries')
+      .select('allocation_factory_id')
+      .where('admin', '=', admin)
+      .executeTakeFirst();
+    return source?.allocation_factory_id;
+  }
+
   async saveConfiguration(
     configuration: SavedConfiguration & { rulesBlob: string; synchronizerId: string },
   ): Promise<void> {

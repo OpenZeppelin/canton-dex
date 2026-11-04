@@ -4,7 +4,6 @@ import { LedgerHttp } from '../../../src/canton/http.js';
 import { Ledger, type CreatedEvent } from '../../../src/canton/ledger.js';
 import { byPackageId, Pool, PoolConfig, PoolState } from '../../../src/canton/packages.js';
 import { CantonPoolLedger, type PoolRegistry } from '../../../src/canton/pool-ledger.js';
-import { CantonTokenRegistry } from '../../../src/canton/token-registry.js';
 import { createdEvent } from './fixtures.js';
 
 const OFFSET = 42n;
@@ -70,11 +69,6 @@ function fixture() {
     instruments,
     registerInstrument: register,
   };
-  const tokenRegistry = new CantonTokenRegistry({
-    source: (admin) => registry.source(admin),
-    disclosures: () => Promise.reject(new Error('Catalogue must not load disclosure blobs')),
-    disclosureMetadata: () => Promise.reject(new Error('Catalogue must not load disclosure metadata')),
-  });
   return {
     ledger,
     active,
@@ -84,7 +78,7 @@ function fixture() {
     events,
     instruments,
     register,
-    pools: new CantonPoolLedger(ledger, registry, tokenRegistry),
+    pools: new CantonPoolLedger(ledger, registry),
   };
 }
 

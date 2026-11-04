@@ -115,8 +115,12 @@ CREATE TABLE IF NOT EXISTS pool_proposal_decisions (
     proposal_id UUID PRIMARY KEY REFERENCES pool_proposals(id),
     action TEXT NOT NULL CHECK (action IN ('accept', 'reject')),
     initial_ratio TEXT,
-    CHECK ((action = 'accept' AND initial_ratio IS NOT NULL)
-        OR (action = 'reject' AND initial_ratio IS NULL))
+    lp_allocation_factory TEXT,
+    lp_settlement_factory TEXT,
+    CHECK ((action = 'accept' AND initial_ratio IS NOT NULL
+            AND lp_allocation_factory IS NOT NULL AND lp_settlement_factory IS NOT NULL)
+        OR (action = 'reject' AND initial_ratio IS NULL
+            AND lp_allocation_factory IS NULL AND lp_settlement_factory IS NULL))
 );
 
 CREATE TABLE IF NOT EXISTS pool_pair_claims (

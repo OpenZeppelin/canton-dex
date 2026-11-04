@@ -95,7 +95,7 @@ emptyFixture parties pool settings = do
     parties; pool; route; delegationCid
     baseRulesCid = fromInterfaceContractId settings.baseToken.allocationFactory
     quoteRulesCid = fromInterfaceContractId settings.quoteToken.allocationFactory
-    lpRulesCid = fromInterfaceContractId settings.lpAllocationFactory
+    lpRulesCid = fromInterfaceContractId poolValue.lpToken.allocationFactory
 
 liquidityArgs : LiquidityTokenArgs
 liquidityArgs = LiquidityTokenArgs with

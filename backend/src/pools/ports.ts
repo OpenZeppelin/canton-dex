@@ -3,6 +3,7 @@ import type {
   LedgerPool,
   PendingProposal,
   PendingDecision,
+  PoolAcceptanceOptions,
   PoolDecision,
   PoolDetail,
   Proposal,
@@ -27,6 +28,7 @@ export class PoolDecisionObsolete extends Conflict {
 
 /** Submits and confirms decisions with the venue DVV's service identity. */
 export interface PoolAuthorityLedger {
+  options(): Promise<PoolAcceptanceOptions>;
   decide(pending: PendingDecision): Promise<void>;
   recover(pending: PendingDecision): Promise<PoolConfirmation | undefined>;
 }

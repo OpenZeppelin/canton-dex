@@ -15,6 +15,7 @@ import {
   expectWithdrawalRecoveryEffects,
 } from "../../tools/assertions/recovery.js";
 import { createContext, type Context } from "../../tools/support/context.js";
+import { additionalLpFactories } from "../../tools/actions/pools.js";
 
 describe("Liquidity recovery", () => {
   let ctx: Context;
@@ -22,7 +23,10 @@ describe("Liquidity recovery", () => {
 
   beforeAll(async () => {
     ctx = await createContext();
-    fixture = await liquidityRecoveryFixture(ctx);
+    fixture = await liquidityRecoveryFixture(
+      ctx,
+      await additionalLpFactories(ctx),
+    );
   });
   afterAll(async () => {
     await ctx?.close();

@@ -133,8 +133,6 @@ export const poolSettings = object('PoolSettings', {
   poolId: string,
   baseToken: token,
   quoteToken: token,
-  lpAllocationFactory: string,
-  lpSettlementFactory: string,
   feeBps: numeric,
 });
 

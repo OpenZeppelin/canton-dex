@@ -232,7 +232,15 @@ describe('disabled business actions', () => {
     };
     render(
       <DexProvider
-        client={testClient({ governance: { listPoolProposals: async () => [proposal] } })}
+        client={testClient({
+          governance: {
+            listPoolProposals: async () => [proposal],
+            poolProposalOptions: async () => ({
+              allocationFactories: [{ contractId: 'allocation-1', templateId: 'pkg:Registry:TokenRules' }],
+              settlementFactories: [{ contractId: 'settlement-1', templateId: 'pkg:Registry:TokenRules' }],
+            }),
+          },
+        })}
         session={keycloakSession({ ...TRADER, role: 'DVV' })}
       >
         <NewPoolProposals />
@@ -241,8 +249,10 @@ describe('disabled business actions', () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: new RegExp(POOL.name) }));
     const button = await screen.findByRole('button', { name: 'Accept' });
-    expect(button).toHaveAccessibleDescription('Enter a valid initial price to accept.');
+    expect(button).toHaveAccessibleDescription('Enter a valid initial price and choose both LP factories to accept.');
     await user.type(screen.getByLabelText('Initial price'), '60000');
+    await pick(user, 'LP allocation factory', 'TokenRules · allocation-1');
+    await pick(user, 'LP settlement factory', 'TokenRules · settlement-1');
     expect(button).toBeEnabled();
     expect(button).not.toHaveAttribute('aria-describedby');
   });

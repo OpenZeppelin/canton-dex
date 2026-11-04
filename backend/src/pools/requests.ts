@@ -7,6 +7,7 @@ import type { CreateProposal, PoolDecision } from './model.js';
 const MAX_NAME = 120;
 const MAX_ADMIN = 255;
 const MAX_ID = 128;
+const MAX_CONTRACT_ID = 512;
 
 function bounded(value: string | null, max: number): string {
   if (!notBlank(value) || value.length > max) throw invalidBody();
@@ -31,15 +32,25 @@ export function createProposal(body: JsonObject): CreateProposal {
 
 export function poolDecision(body: JsonObject): PoolDecision {
   if (body.action === 'reject') {
-    if ('initialRatio' in body) throw invalidBody();
+    if ('initialRatio' in body || 'lpAllocationFactory' in body || 'lpSettlementFactory' in body) throw invalidBody();
     return { action: 'reject' };
   }
   if (body.action !== 'accept') throw invalidBody();
-  const initialRatio = body.initialRatio;
-  if (typeof initialRatio !== 'string') throw invalidBody();
+  const { initialRatio, lpAllocationFactory, lpSettlementFactory } = body;
+  if (
+    typeof initialRatio !== 'string' ||
+    typeof lpAllocationFactory !== 'string' ||
+    typeof lpSettlementFactory !== 'string'
+  )
+    throw invalidBody();
   if (plainAmount(initialRatio, true) === 0n)
     throw new CodedFailure(400, 'INVALID_INITIAL_RATIO', 'Amount must be positive');
-  return { action: 'accept', initialRatio };
+  return {
+    action: 'accept',
+    initialRatio,
+    lpAllocationFactory: bounded(lpAllocationFactory, MAX_CONTRACT_ID),
+    lpSettlementFactory: bounded(lpSettlementFactory, MAX_CONTRACT_ID),
+  };
 }
 
 export function poolPaused(body: JsonObject): boolean {

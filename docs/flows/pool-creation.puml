@@ -67,7 +67,7 @@ else (dvv decision)
 endif
 |dvv\nParty|
 if (Accept proposal?) then (yes)
-  :Exercise **PoolProposal_Accept**\non **PoolProposal**\nwith initial ratio (quote / base);
+  :Exercise **PoolProposal_Accept**\non **PoolProposal**\nwith initial ratio (quote / base) and LP factories;
   |DEX\nContracts · on-ledger|
   :Archive pending **PoolProposal**;
   :Validate the proposal's **PoolFactory**,\ntoken factories and initial ratio;

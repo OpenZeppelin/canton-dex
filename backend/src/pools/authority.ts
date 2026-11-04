@@ -3,12 +3,18 @@ import type { FastifyBaseLogger } from 'fastify';
 import { requireRole, type Account } from '../iam/accounts.js';
 import { plainAmount, sameNumeric } from '../platform/decimal.js';
 import { AccessDenied, Conflict } from '../platform/errors.js';
-import type { PendingDecision, PoolDecision, Proposal } from './model.js';
+import type { PendingDecision, PoolAcceptanceOptions, PoolDecision, Proposal } from './model.js';
 import { PoolDecisionObsolete, PoolRejected, type PoolAuthorityLedger, type PoolAuthorityProgress } from './ports.js';
 
 function sameDecision(left: PoolDecision, right: PoolDecision): boolean {
   if (left.action !== right.action) return false;
-  return left.action === 'reject' || (right.action === 'accept' && sameNumeric(left.initialRatio, right.initialRatio));
+  return (
+    left.action === 'reject' ||
+    (right.action === 'accept' &&
+      sameNumeric(left.initialRatio, right.initialRatio) &&
+      left.lpAllocationFactory === right.lpAllocationFactory &&
+      left.lpSettlementFactory === right.lpSettlementFactory)
+  );
 }
 
 function finalOutcome(proposal: Proposal): boolean {
@@ -32,6 +38,11 @@ export class PoolAuthorityWorkflow {
     private readonly ledger: PoolAuthorityLedger,
     private readonly log: Pick<FastifyBaseLogger, 'warn'>,
   ) {}
+
+  async options(account: Account): Promise<PoolAcceptanceOptions> {
+    await this.authorize(account);
+    return this.ledger.options();
+  }
 
   async proposals(account: Account): Promise<Proposal[]> {
     const dvv = await this.authorize(account);

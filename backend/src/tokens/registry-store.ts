@@ -32,6 +32,33 @@ export class TokenRegistryStore implements InstrumentCatalog {
       .executeTakeFirst();
   }
 
+  async registerFactories(
+    admin: string,
+    allocation: RegistryDisclosure,
+    settlement: RegistryDisclosure,
+  ): Promise<void> {
+    await this.db.transaction().execute(async (trx) => {
+      await trx
+        .insertInto('token_registries')
+        .values({ admin, allocation_factory_id: allocation.contractId, settlement_factory_id: settlement.contractId })
+        .onConflict((conflict) => conflict.column('admin').doNothing())
+        .execute();
+      for (const contract of [allocation, settlement]) {
+        await trx
+          .insertInto('token_registry_contracts')
+          .values({
+            admin,
+            contract_id: contract.contractId,
+            template_id: contract.templateId,
+            created_event_blob: contract.createdEventBlob,
+            synchronizer_id: contract.synchronizerId,
+          })
+          .onConflict((conflict) => conflict.columns(['admin', 'contract_id']).doNothing())
+          .execute();
+      }
+    });
+  }
+
   async disclosures(admin: string, factoryCid: string): Promise<RegistryDisclosure[]> {
     return this.db
       .selectFrom('token_registry_contracts')

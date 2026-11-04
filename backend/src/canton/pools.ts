@@ -568,7 +568,8 @@ export class CantonPools {
     if (!isBacked) return { health: 'BACKING_MISMATCH', reason: 'Pool holdings do not match reserves' };
     if (!delegated) return { health: 'DELEGATION_MISSING', reason: 'Settlement authority is unavailable' };
     try {
-      await this.registry.checkApproved([value.baseToken, value.quoteToken, value.lpToken]);
+      await this.registry.checkApproved([value.baseToken, value.quoteToken]);
+      await this.registry.checkRegistered(value.lpToken);
     } catch (error) {
       if (!(error instanceof Conflict) || error.code === undefined) throw error;
       return { health: error.code, reason: error.message };

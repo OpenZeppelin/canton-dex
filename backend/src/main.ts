@@ -113,7 +113,7 @@ const requestStore = new WalletRequestStore(db, config.settlementMaxBatchSize);
  * context through completion, including after pool ownership changes.
  */
 function createOperations(ledger: Ledger, operatorParty: string) {
-  const pools = new PoolWorkflow(poolStore, new CantonPoolLedger(ledger, registry, tokenRegistry), registry, app.log);
+  const pools = new PoolWorkflow(poolStore, new CantonPoolLedger(ledger, registry), registry, app.log);
   const commands = new OperatorCommands(ledger, commandStore, app.log);
   const scope: WorkflowOperatorScope = {
     poolIds: () => ownedPoolIds(operatorParty),

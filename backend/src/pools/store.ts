@@ -150,7 +150,7 @@ export class PoolStore implements PoolProgress, PoolAuthorityProgress {
   async decisions(): Promise<PendingDecision[]> {
     const rows = await this.proposalQuery(this.db)
       .where('d.proposal_id', 'is not', null)
-      .select(['d.action', 'd.initial_ratio'])
+      .select(['d.action', 'd.initial_ratio', 'd.lp_allocation_factory', 'd.lp_settlement_factory'])
       .orderBy('p.created_at')
       .execute();
     return rows.map((row) => ({
@@ -158,7 +158,12 @@ export class PoolStore implements PoolProgress, PoolAuthorityProgress {
       beginOffset: row.begin_offset,
       decision:
         row.action === 'accept'
-          ? { action: 'accept', initialRatio: required(row.initial_ratio, 'decision ratio') }
+          ? {
+              action: 'accept',
+              initialRatio: required(row.initial_ratio, 'decision ratio'),
+              lpAllocationFactory: required(row.lp_allocation_factory, 'LP allocation factory'),
+              lpSettlementFactory: required(row.lp_settlement_factory, 'LP settlement factory'),
+            }
           : { action: 'reject' },
     }));
   }
@@ -199,6 +204,8 @@ export class PoolStore implements PoolProgress, PoolAuthorityProgress {
           proposal_id: id,
           action: decision.action,
           initial_ratio: decision.action === 'accept' ? decision.initialRatio : null,
+          lp_allocation_factory: decision.action === 'accept' ? decision.lpAllocationFactory : null,
+          lp_settlement_factory: decision.action === 'accept' ? decision.lpSettlementFactory : null,
         })
         .execute();
       await trx

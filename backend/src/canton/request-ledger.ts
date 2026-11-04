@@ -78,7 +78,7 @@ import {
   withdrawalConfirmation,
   type Signers,
 } from './swap-ledger.js';
-import { approvedOperations, mergeDisclosures, type CantonTokenRegistry } from './token-registry.js';
+import { approvedOperations, lpOperations, mergeDisclosures, type CantonTokenRegistry } from './token-registry.js';
 
 type QuoteAmounts<F extends WalletFamily = WalletFamily> = F extends WalletFamily
   ? Omit<
@@ -804,7 +804,10 @@ export class CantonRequestLedger implements WalletLedger {
     for (const event of remaining) {
       const index = request.allocationCids.indexOf(event.contractId);
       if (request.family !== 'swap') validateAllocation(event, request, pool, index);
-      const context = await this.registry.withdraw(allocationView(event).allocation.admin, event.contractId);
+      const context =
+        request.family !== 'swap' && index === 2
+          ? await this.registry.registeredFactory(pool.lpToken.instrument.admin, pool.lpToken.allocationFactory)
+          : await this.registry.withdraw(allocationView(event).allocation.admin, event.contractId);
       withdrawals.push({ allocationCid: event.contractId, extraArgs: context.extraArgs });
       tokenDisclosures.push(...context.disclosures);
       if (request.family !== 'swap') effects.push(recoveryEffect(event.contractId, request, pool, index));
@@ -879,7 +882,7 @@ export class CantonRequestLedger implements WalletLedger {
   async operations(snapshot: PoolSnapshot) {
     const base = await approvedOperations(this.registry, snapshot.pool.baseToken);
     const quote = await approvedOperations(this.registry, snapshot.pool.quoteToken);
-    const lp = await approvedOperations(this.registry, snapshot.pool.lpToken);
+    const lp = await lpOperations(this.registry, snapshot.pool.lpToken);
     return {
       args: {
         baseAllocationArgs: base.allocation.extraArgs,

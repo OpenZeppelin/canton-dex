@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   approvedOperations,
   CantonTokenRegistry,
+  lpOperations,
   mergeDisclosures,
   requireFactory,
   type TokenSources,
@@ -79,6 +80,28 @@ describe('token registry', () => {
     }
     const malformed = registry({ 'alice-allocation': disclosure('alice-allocation', 'invalid', 'sync') });
     await expect(malformed.inlineAllocation('alice')).rejects.toThrow('invalid template identifier');
+  });
+
+  it('uses selected LP factories while requiring the configured factories for other tokens', async () => {
+    const tokens = registry({
+      'alice-allocation': disclosure('alice-allocation', 'pkg:Token:Factory', 'sync'),
+      'alice-settlement': disclosure('alice-settlement', 'pkg:Token:Factory', 'sync'),
+      'selected-allocation': disclosure('selected-allocation', 'other:Token:AllocationFactory', 'sync'),
+      'selected-settlement': disclosure('selected-settlement', 'other:Token:SettlementFactory', 'sync'),
+    });
+    const token = {
+      instrument: { admin: 'alice', id: 'POOL-SHARE' },
+      allocationFactory: 'selected-allocation',
+      settlementFactory: 'selected-settlement',
+      decimals: 10n,
+    };
+    const operations = await lpOperations(tokens, token);
+    expect(operations.allocation.factoryCid).toBe(token.allocationFactory);
+    expect(operations.allocation.disclosures.map((event) => event.contractId)).toEqual([token.allocationFactory]);
+    expect(operations.settlement.factoryCid).toBe(token.settlementFactory);
+    expect(operations.settlement.disclosures.map((event) => event.contractId)).toEqual([token.settlementFactory]);
+    await expect(approvedOperations(tokens, token)).rejects.toMatchObject({ code: 'TOKEN_FACTORY_CHANGED' });
+    await expect(tokens.checkApproved([token])).rejects.toMatchObject({ code: 'TOKEN_FACTORY_CHANGED' });
   });
 
   it('rejects a factory replacement and conflicting disclosures', async () => {

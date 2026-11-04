@@ -17,7 +17,7 @@ import {
 import { initialDeposit, withdrawal } from "../support/liquidity-fixtures.js";
 import { completeTogether } from "../support/parallel.js";
 import { signature } from "../support/signing.js";
-import { createPool } from "./pools.js";
+import { createPool, type ApprovePoolOptions } from "./pools.js";
 import {
   provideLiquidity,
   requestDeposit,
@@ -107,8 +107,12 @@ export async function initialLiquidityFixture(
 /** The common pool is funded before any test; each case acts on its own trader. */
 export async function liquidityFixture(
   ctx: Context,
+  factories: Pick<
+    ApprovePoolOptions,
+    "lpAllocationFactory" | "lpSettlementFactory"
+  > = {},
 ): Promise<LiquidityFixture> {
-  const pool = await createPool(ctx, { initialRatio: "25" });
+  const pool = await createPool(ctx, { initialRatio: "25", ...factories });
   const [depositor, withdrawer] = await completeTogether([
     fundedTrader(ctx, {
       name: "proportional-provider",
@@ -140,8 +144,12 @@ export interface LiquidityRecoveryFixture {
 
 export async function liquidityRecoveryFixture(
   ctx: Context,
+  factories: Pick<
+    ApprovePoolOptions,
+    "lpAllocationFactory" | "lpSettlementFactory"
+  > = {},
 ): Promise<LiquidityRecoveryFixture> {
-  const pool = await createPool(ctx, { initialRatio: "25" });
+  const pool = await createPool(ctx, { initialRatio: "25", ...factories });
   const [complete, provider] = await completeTogether([
     fundedTrader(ctx, { name: "deposit-owner", poolIds: [pool.poolId] }),
     fundedTrader(ctx, { name: "withdrawal-owner", poolIds: [pool.poolId] }),

@@ -5,6 +5,7 @@ import {
   type PendingProposal,
   type PendingDecision,
   type PoolDecision,
+  type PoolAcceptanceOptions,
   type Proposal,
   type ProposalTerms,
 } from '../pools/model.js';
@@ -18,7 +19,7 @@ import {
 import { Conflict, Unavailable } from '../platform/errors.js';
 import { sameNumeric } from '../platform/decimal.js';
 import type { Instrument, RegisteredInstrument } from '../tokens/model.js';
-import type { TokenSource } from '../tokens/registry-store.js';
+import type { RegistryDisclosure, TokenSource } from '../tokens/registry-store.js';
 import {
   encodePoolSettings,
   pool,
@@ -31,13 +32,15 @@ import {
   type PoolSettings,
   type Token,
 } from './contracts.js';
-import { record } from './decode.js';
+import { record, string } from './decode.js';
 import { definitelyRejected } from './http.js';
 import {
   create,
   createdEvents,
   exercise,
   exercisedEvents,
+  interfaceView,
+  type ActiveContractOptions,
   type CreatedEvent,
   type DisclosedContract,
   type ExercisedEvent,
@@ -46,6 +49,8 @@ import {
 } from './ledger.js';
 import {
   DEX_PACKAGE_ID,
+  AllocationFactoryInterface,
+  SettlementFactoryInterface,
   isExactly,
   packageOf,
   Pool,
@@ -59,7 +64,7 @@ import {
 } from './packages.js';
 import { poolTerms } from './pools.js';
 import { configurationGuard, venueConfigurations, venueContracts } from './operator-succession.js';
-import { mergeDisclosures, type CantonTokenRegistry } from './token-registry.js';
+import { mergeDisclosures, REGISTRY_UNAVAILABLE, type CantonTokenRegistry } from './token-registry.js';
 
 const ACCEPT = 'PoolProposal_Accept';
 const REJECT = 'PoolProposal_Reject';
@@ -72,6 +77,10 @@ export interface PoolRegistry {
   source(admin: string): Promise<TokenSource | undefined>;
   instruments(): Promise<readonly RegisteredInstrument[]>;
   registerInstrument(admin: string, id: string, symbol: string, decimals: number): Promise<void>;
+}
+
+export interface PoolAuthorityRegistry extends Pick<PoolRegistry, 'registerInstrument'> {
+  registerFactories(admin: string, allocation: RegistryDisclosure, settlement: RegistryDisclosure): Promise<void>;
 }
 
 /** Submits a pool command; only a definite participant rejection becomes PoolRejected. */
@@ -169,10 +178,59 @@ function confirmedDecision(tx: Transaction, proposal: Proposal, operator: string
   return { proposalCid, status: event.choice === REJECT ? 'REJECTED' : 'WITHDRAWN', updateId: tx.updateId, pool: null };
 }
 
-/** Collects disclosures for the issuer factories validated during proposal acceptance. */
-async function proposalDisclosures(terms: ProposalTerms, registry: CantonTokenRegistry): Promise<DisclosedContract[]> {
-  const disclosures: DisclosedContract[] = [];
-  for (const issuer of new Set([terms.baseInstrumentId.admin, terms.quoteInstrumentId.admin, terms.dvv])) {
+async function lpFactoryContracts(ledger: Ledger, party: string, offset: bigint, options: ActiveContractOptions = {}) {
+  const factories = async (name: DamlName) =>
+    (await ledger.activeInterfaceContracts(party, name, offset, options)).filter(
+      (event) => string(record(interfaceView(event, name), name.entity).admin, 'factory admin') === party,
+    );
+  const [allocationFactories, settlementFactories] = await Promise.all([
+    factories(AllocationFactoryInterface),
+    factories(SettlementFactoryInterface),
+  ]);
+  return { allocationFactories, settlementFactories };
+}
+
+async function registerLpFactories(
+  ledger: Ledger,
+  registrations: PoolAuthorityRegistry,
+  party: string,
+  factories: Pick<Token, 'allocationFactory' | 'settlementFactory'>,
+  offset: bigint,
+) {
+  const available = await lpFactoryContracts(ledger, party, offset);
+  const allocation = available.allocationFactories.find((event) => event.contractId === factories.allocationFactory);
+  const settlement = available.settlementFactories.find((event) => event.contractId === factories.settlementFactory);
+  if (!allocation || !settlement) {
+    throw new Conflict('Selected LP factories are not active for this pool authority', 'INVALID_LP_FACTORIES');
+  }
+  const synchronizerId = await ledger.singleSynchronizer();
+  const disclosure = ({ contractId, templateId, createdEventBlob }: CreatedEvent): DisclosedContract => {
+    if (!createdEventBlob) throw new Error('LP factory disclosure is missing');
+    return { contractId, templateId, createdEventBlob, synchronizerId };
+  };
+  const allocationDisclosure = disclosure(allocation);
+  const settlementDisclosure = disclosure(settlement);
+  await registrations.registerFactories(party, allocationDisclosure, settlementDisclosure);
+  return [allocationDisclosure, settlementDisclosure];
+}
+
+/** Resolves LP factories and disclosures for proposal acceptance. */
+async function proposalAcceptance(
+  ledger: Ledger,
+  registry: CantonTokenRegistry,
+  registrations: PoolAuthorityRegistry,
+  terms: ProposalTerms,
+  decision: Extract<PoolDecision, { action: 'accept' }>,
+  offset: bigint,
+) {
+  const disclosures = await registerLpFactories(
+    ledger,
+    registrations,
+    terms.dvv,
+    { allocationFactory: decision.lpAllocationFactory, settlementFactory: decision.lpSettlementFactory },
+    offset,
+  );
+  for (const issuer of new Set([terms.baseInstrumentId.admin, terms.quoteInstrumentId.admin])) {
     disclosures.push(...(await registry.inlineAllocation(issuer)).disclosures);
     disclosures.push(...(await registry.inlineSettlement(issuer)).disclosures);
   }
@@ -265,6 +323,7 @@ function originalOperator(history: readonly Transaction[], proposal: Proposal, p
 async function decideProposal(
   ledger: Ledger,
   registry: CantonTokenRegistry,
+  registrations: PoolAuthorityRegistry,
   stored: Proposal,
   decision: PoolDecision,
   beginOffset: bigint,
@@ -277,9 +336,11 @@ async function decideProposal(
     (event) => event.contractId === proposalCid,
   );
   let confirmed: PoolConfirmation | undefined;
+  let confirmedTransaction: Transaction | undefined;
   let operator: string;
   if (active) {
     operator = proposalOperator(active, stored, party);
+    let tx: Transaction;
     if (decision.action === 'accept') {
       const factoryEvent = (await ledger.activeContracts(party, PoolFactory, offset)).find(
         (event) => event.contractId === factoryId,
@@ -289,34 +350,38 @@ async function decideProposal(
       const factory = poolFactory(factoryEvent.createArgument);
       if (factory.dvv !== party || factory.venueOperator !== operator)
         throw new Error('Pool factory differs from its proposal');
+      const disclosures = await proposalAcceptance(ledger, registry, registrations, expected, decision, offset);
+      tx = await submitPoolCommand(() =>
+        ledger.submit(
+          `pool-accept-${proposalId}`,
+          party,
+          [],
+          [
+            exercise(PoolProposal, active.contractId, ACCEPT, {
+              initialRatio: decision.initialRatio,
+              lpAllocationFactory: decision.lpAllocationFactory,
+              lpSettlementFactory: decision.lpSettlementFactory,
+            }),
+          ],
+          disclosures,
+        ),
+      );
+    } else {
+      tx = await submitPoolCommand(() =>
+        ledger.submit(`pool-reject-${proposalId}`, party, [], [exercise(PoolProposal, active.contractId, REJECT, {})]),
+      );
     }
-    const disclosures = decision.action === 'accept' ? await proposalDisclosures(expected, registry) : [];
-    const tx =
-      decision.action === 'accept'
-        ? await submitPoolCommand(() =>
-            ledger.submit(
-              `pool-accept-${proposalId}`,
-              party,
-              [],
-              [exercise(PoolProposal, active.contractId, ACCEPT, { initialRatio: decision.initialRatio })],
-              disclosures,
-            ),
-          )
-        : await submitPoolCommand(() =>
-            ledger.submit(
-              `pool-reject-${proposalId}`,
-              party,
-              [],
-              [exercise(PoolProposal, active.contractId, REJECT, {})],
-            ),
-          );
     confirmed = confirmedDecision(tx, stored, operator);
+    confirmedTransaction = tx;
   } else {
     const history = await ledger.transactions(beginOffset, party);
     operator = originalOperator(history, stored, party);
     for (const tx of history) {
       confirmed = confirmedDecision(tx, stored, operator);
-      if (confirmed) break;
+      if (confirmed) {
+        confirmedTransaction = tx;
+        break;
+      }
     }
   }
   if (!confirmed || confirmed.status === 'WITHDRAWN') throw new Error('Proposal decision is not confirmed');
@@ -327,6 +392,10 @@ async function decideProposal(
     const created = confirmed.pool;
     if (!sameNumeric(created.settings.initialRatio, decision.initialRatio))
       throw new Conflict('The pool was accepted with another initial ratio');
+    if (!confirmedTransaction) throw new Error('Pool acceptance transaction is missing');
+    const lp = pool(exact(createdEvents(confirmedTransaction), Pool, created.poolId).createArgument).lpToken;
+    if (lp.allocationFactory !== decision.lpAllocationFactory || lp.settlementFactory !== decision.lpSettlementFactory)
+      throw new Conflict('The pool was accepted with other LP factories');
     await ensureDelegation(ledger, created.poolId, party, operator, proposalId);
   }
 }
@@ -335,12 +404,24 @@ async function decideProposal(
 export class CantonPoolAuthority implements PoolAuthorityLedger {
   constructor(
     private readonly ledger: Ledger,
-    private readonly registry: PoolRegistry,
+    private readonly registry: PoolAuthorityRegistry,
     private readonly tokenRegistry: CantonTokenRegistry,
   ) {}
 
+  async options(): Promise<PoolAcceptanceOptions> {
+    const party = await this.ledger.primaryParty();
+    const available = await lpFactoryContracts(this.ledger, party, await this.ledger.ledgerEnd(), {
+      includeCreatedEventBlob: false,
+    });
+    const option = ({ contractId, templateId }: CreatedEvent) => ({ contractId, templateId });
+    return {
+      allocationFactories: available.allocationFactories.map(option),
+      settlementFactories: available.settlementFactories.map(option),
+    };
+  }
+
   async decide({ proposal, decision, beginOffset }: PendingDecision): Promise<void> {
-    await decideProposal(this.ledger, this.tokenRegistry, proposal, decision, beginOffset);
+    await decideProposal(this.ledger, this.tokenRegistry, this.registry, proposal, decision, beginOffset);
   }
 
   async recover({ proposal, beginOffset }: PendingDecision): Promise<PoolConfirmation | undefined> {
@@ -352,6 +433,13 @@ export class CantonPoolAuthority implements PoolAuthorityLedger {
       const result = confirmedDecision(tx, proposal, operator);
       if (result) {
         if (result.pool) {
+          const lpToken = pool(exact(createdEvents(tx), Pool, result.pool.poolId).createArgument).lpToken;
+          try {
+            await this.tokenRegistry.checkRegistered(lpToken);
+          } catch (error) {
+            if (!(error instanceof Conflict) || error.code !== REGISTRY_UNAVAILABLE) throw error;
+            await registerLpFactories(this.ledger, this.registry, party, lpToken, tx.offset);
+          }
           const lp = result.pool.settings.lpTokenInstrumentId;
           await this.registry.registerInstrument(lp.admin, lp.id, `LP ${result.pool.name}`, LP_DECIMALS);
         }
@@ -383,7 +471,6 @@ export class CantonPoolLedger implements PoolLedger {
   constructor(
     private readonly ledger: Ledger,
     private readonly registry: PoolRegistry,
-    private readonly tokenRegistry: CantonTokenRegistry,
   ) {}
 
   operator(): Promise<string> {
@@ -411,7 +498,6 @@ export class CantonPoolLedger implements PoolLedger {
 
   async propose(proposal: Proposal, commandId: string): Promise<PoolConfirmation> {
     const settings = await this.encode(proposal.settings, proposal.proposalId);
-    const disclosures = await proposalDisclosures(proposal.settings, this.tokenRegistry);
     const operator = await this.operator();
     const tx = await submitPoolCommand(() =>
       this.ledger.submit(
@@ -423,7 +509,6 @@ export class CantonPoolLedger implements PoolLedger {
             settings: encodePoolSettings(settings),
           }),
         ],
-        disclosures,
       ),
     );
     const proposalCid = await this.proposed(tx, { proposal, commandId, beginOffset: 0n });
@@ -557,15 +642,11 @@ export class CantonPoolLedger implements PoolLedger {
 
   /** Encodes proposal settings with each issuer's configured factories. */
   private async encode(terms: ProposalTerms, proposalId: string): Promise<PoolSettings> {
-    const lp = await this.registry.source(terms.dvv);
-    if (!lp) throw new Error('LP issuer registry is unavailable');
     return {
       dvv: terms.dvv,
       poolId: proposalId,
       baseToken: await this.token(terms.baseInstrumentId),
       quoteToken: await this.token(terms.quoteInstrumentId),
-      lpAllocationFactory: lp.allocationFactoryId,
-      lpSettlementFactory: lp.settlementFactoryId,
       feeBps: terms.feeBps,
     };
   }

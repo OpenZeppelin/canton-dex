@@ -1,12 +1,14 @@
 import type { RequestOptions } from '../../types/common.js';
 import type { GovernanceStatus, OperatorDecision } from '../../types/governance.js';
-import type { PoolAccessRequest, PoolProposal, PoolProposalDecision } from '../../types/pool.js';
+import type { PoolAcceptanceOptions, PoolAccessRequest, PoolProposal, PoolProposalDecision } from '../../types/pool.js';
 import { get, post, segment, type Send } from '../../core/http.js';
 
 /** Pool proposal decisions, operator succession and access approvals. */
 export interface GovernanceApi {
   /** Newest first, including prior decisions. DVV only. */
   listPoolProposals(options?: RequestOptions): Promise<PoolProposal[]>;
+  /** The LP factories an acceptance can choose. DVV only. */
+  poolProposalOptions(options?: RequestOptions): Promise<PoolAcceptanceOptions>;
   /** DVV decision. The response can precede ledger confirmation or settlement permission. */
   decidePoolProposal(
     proposalId: string,
@@ -42,6 +44,7 @@ export interface GovernanceApi {
 export function createGovernanceApi(send: Send): GovernanceApi {
   return {
     listPoolProposals: (options) => get(send, '/v1/governance/pool-proposals', options),
+    poolProposalOptions: (options) => get(send, '/v1/governance/pool-proposals/options', options),
     decidePoolProposal: (proposalId, decision, options) =>
       post(send, `/v1/governance/pool-proposals/${segment(proposalId)}/decide`, decision, options),
     status: async (options) => get(send, '/v1/governance', options),

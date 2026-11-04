@@ -84,6 +84,7 @@ const CURRENT_PACKAGES = new Set([TOKEN_PACKAGE_ID, DEX_PACKAGE_ID, FAUCET_PACKA
 /** Stores fixture configuration and pool records with idempotent writes. */
 export interface FixtureStore {
   savedConfiguration(): Promise<SavedConfiguration | undefined>;
+  savedRegistry(admin: string): Promise<string | undefined>;
   saveConfiguration(
     configuration: SavedConfiguration & { readonly rulesBlob: string; readonly synchronizerId: string },
   ): Promise<void>;
@@ -341,8 +342,12 @@ export class TestTokenFixture {
   }
 
   private async lpRegistry(): Promise<void> {
+    const configured = await this.store.savedRegistry(this.dvv);
     let matches = await this.rulesOf(this.authority, this.dvv);
-    if (matches.length === 0) matches = await this.createRules(this.authority, 'lp-rules', this.dvv);
+    if (configured) {
+      matches = matches.filter((event) => event.contractId === configured);
+      if (matches.length === 0) throw new Error('Configured LP token rules are inactive');
+    } else if (matches.length === 0) matches = await this.createRules(this.authority, 'lp-rules', this.dvv);
     this.lpRules = await this.disclosure(this.authority, single(matches, 'LP token rules'));
     await this.store.saveRegistry(this.dvv, this.lpRulesDisclosure);
   }
@@ -438,8 +443,6 @@ export class TestTokenFixture {
         poolId: fixtureId,
         baseToken: this.token(base, decimals),
         quoteToken: this.token(QUOTE, DECIMALS[QUOTE] ?? DEFAULT_DECIMALS),
-        lpAllocationFactory: this.lpRulesDisclosure.contractId,
-        lpSettlementFactory: this.lpRulesDisclosure.contractId,
         feeBps: FEE_BPS,
       };
       const proposed = await this.operatorLedger.submit(
@@ -462,6 +465,8 @@ export class TestTokenFixture {
       [
         exercise(PoolProposal, single(proposals, 'fixture proposal').contractId, 'PoolProposal_Accept', {
           initialRatio,
+          lpAllocationFactory: this.lpRulesDisclosure.contractId,
+          lpSettlementFactory: this.lpRulesDisclosure.contractId,
         }),
       ],
       [this.rulesDisclosure, this.lpRulesDisclosure],

@@ -42,6 +42,11 @@ export interface Options {
   readonly instruments: readonly RegisteredInstrument[];
 }
 
+export interface PoolAcceptanceOptions {
+  readonly allocationFactories: readonly { readonly contractId: string; readonly templateId: string }[];
+  readonly settlementFactories: readonly { readonly contractId: string; readonly templateId: string }[];
+}
+
 export const PROPOSAL_STATUSES = [
   'SUBMITTING',
   'PENDING',
@@ -70,7 +75,14 @@ export interface Proposal {
 }
 
 /** A DVV decision. Ratios are positive Numeric 10 values in quote tokens per base token. */
-export type PoolDecision = { readonly action: 'accept'; readonly initialRatio: string } | { readonly action: 'reject' };
+export type PoolDecision =
+  | {
+      readonly action: 'accept';
+      readonly initialRatio: string;
+      readonly lpAllocationFactory: string;
+      readonly lpSettlementFactory: string;
+    }
+  | { readonly action: 'reject' };
 
 /** A persisted DVV decision, including an accepted pool awaiting its initial settlement grant. */
 export interface PendingDecision {

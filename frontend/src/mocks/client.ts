@@ -165,6 +165,7 @@ export function createFixtureBackend(options: FixtureBackendOptions = {}): DexBa
           decideAccessRequest: (requestId, decision) =>
             settle(() => demo.decidePoolAccessRequest(state, accountId, requestId, decision)),
           listPoolProposals: absent('the venue pool proposals'),
+          poolProposalOptions: absent('the venue LP factories'),
           decidePoolProposal: absent('the venue pool decisions'),
           status: absent(VENUE_GOVERNANCE),
           propose: absent(VENUE_GOVERNANCE),

@@ -1,6 +1,7 @@
 /** Daml names and the package identities generated from the compiled DARs. */
 import {
   ALLOCATION_PACKAGE_ID,
+  ALLOCATION_INSTRUCTION_PACKAGE_ID,
   DEX_PACKAGE_ID,
   FAUCET_PACKAGE_ID,
   HOLDING_PACKAGE_ID,
@@ -62,6 +63,18 @@ export const AllocationInterface: DamlName = {
   packageId: ALLOCATION_PACKAGE_ID,
   module: 'Splice.Api.Token.AllocationV2',
   entity: 'Allocation',
+};
+export const AllocationFactoryInterface: DamlName = {
+  packageName: 'splice-api-token-allocation-instruction-v2',
+  packageId: ALLOCATION_INSTRUCTION_PACKAGE_ID,
+  module: 'Splice.Api.Token.AllocationInstructionV2',
+  entity: 'AllocationFactory',
+};
+export const SettlementFactoryInterface: DamlName = {
+  packageName: 'splice-api-token-allocation-v2',
+  packageId: ALLOCATION_PACKAGE_ID,
+  module: 'Splice.Api.Token.AllocationV2',
+  entity: 'SettlementFactory',
 };
 
 /** The package-name reference that filters and commands use, for example `#canton-dex-ri:Pool:Pool`. */
