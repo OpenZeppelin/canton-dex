@@ -12,7 +12,7 @@ To customize LocalNet, run `cp -n app/.env.local.example app/.env.local` and unc
 
 ## Daml contracts
 
-Build and test the contracts locally with DPM (SDK 3.5.7), Java 21 and Make.
+Build and test the contracts locally with DPM 1.1.0 and Java 21.
 
 ```sh
 make -C app build-contracts

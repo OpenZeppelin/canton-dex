@@ -8,6 +8,7 @@ trap 'rm -rf "$work"' EXIT
 
 tar -C "$app_dir/contracts" --exclude=.daml -cf - . | tar -C "$work" -xf -
 cd "$work"
+DAML_PACKAGE=. dpm install package
 DAML_PACKAGE=. dpm build
 
 mkdir -p "$app_dir/build/dars"

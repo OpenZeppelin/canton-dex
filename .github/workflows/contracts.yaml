@@ -16,19 +16,25 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - &cache-dpm
-        name: Cache DPM and SDK components
+        name: Cache DPM, SDK components and DARs
         id: dpm-cache
         uses: actions/cache@v6
         with:
-          path: ~/.dpm
+          # Cache resolved DARs separately from DPM's Git working copies.
+          path: |
+            ~/.dpm/bin
+            ~/.dpm/dpm-config.yaml
+            ~/.dpm/cache/*
+            !~/.dpm/cache/git
+            ~/.dpm/cache/git/**/*.dar
+            !~/.dpm/cache/git/**/.work/**
           key: dpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('app/contracts/**/daml.yaml', 'app/contracts/multi-package.yaml') }}
       - &install-dpm
-        name: Install DPM
+        name: Install DPM and SDK
         if: steps.dpm-cache.outputs.cache-hit != 'true'
         run: |
           sdk=$(awk '/^sdk-version:/ {print $2}' app/contracts/daml.yaml)
-          curl -fsSL https://get.digitalasset.com/install/install.sh -o "$RUNNER_TEMP/install-dpm.sh"
-          TERM=xterm sh "$RUNNER_TEMP/install-dpm.sh" "${sdk:?sdk-version missing}"
+          curl -fsSL https://get.digitalasset.com/install/install.sh | TERM=xterm sh -s -- "${sdk:?sdk-version missing}"
       - &dpm-path
         name: Add DPM to PATH
         run: echo "$HOME/.dpm/bin" >> "$GITHUB_PATH"
