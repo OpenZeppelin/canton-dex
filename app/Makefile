@@ -1,6 +1,3 @@
-# Copyright (c) 2026, Digital Asset (Switzerland) GmbH and/or its affiliates. All rights reserved.
-# SPDX-License-Identifier: 0BSD
-
 .DEFAULT_GOAL := help
 
 export MODULES_DIR := $(CURDIR)/docker/modules
@@ -14,10 +11,17 @@ compose := docker compose --project-directory . \
 	-f docker/modules/localnet/compose.yaml -f docker/modules/localnet/resource-constraints.yaml \
 	-f docker/modules/keycloak/compose.yaml -f docker/modules/keycloak/resource-constraints.yaml
 
-.PHONY: help setup config compose-config start stop status logs
+.PHONY: help setup config compose-config start stop status logs build-contracts test-contracts
 
 help:
 	@echo 'LocalNet targets: help, setup, config (alias: compose-config), start, stop, status, logs'
+	@echo 'Daml targets: build-contracts, test-contracts'
+
+build-contracts:
+	@./scripts/build-contracts.sh
+
+test-contracts:
+	@./scripts/test-contracts.sh
 
 setup:
 	@$(compose) config --quiet
