@@ -1,0 +1,13 @@
+-- | Fee validation and minimum LP supply for pools.
+module Lib.Math where
+
+import DA.Numeric qualified as Numeric
+
+-- | Accept whole basis points in [0, 10000), so the input fee stays below 100%.
+validFee : Decimal -> Bool
+validFee feeBps = feeBps >= 0.0 && feeBps < 10000.0
+  && Numeric.roundNumeric 0 Numeric.RoundingFloor feeBps == feeBps
+
+-- | Liquidity uses ten-decimal LP shares; this supply remains permanently unredeemable.
+minimumLiquidity : Decimal
+minimumLiquidity = 0.0000001

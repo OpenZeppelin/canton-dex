@@ -1,0 +1,24 @@
+-- | Token configuration and factory validation for pools.
+module Lib.Tokens where
+
+import Errors
+import Splice.Api.Token.AllocationV2 qualified as A
+import Splice.Api.Token.AllocationInstructionV2 qualified as AI
+import Splice.Api.Token.HoldingV2 qualified as H
+
+-- | Instrument, factory references and precision fixed when the pool is created.
+data Token = Token with
+    instrument : H.InstrumentId
+    allocationFactory : ContractId AI.AllocationFactory
+    settlementFactory : ContractId A.SettlementFactory
+    decimals : Int
+  deriving (Eq, Show)
+
+-- | Require supported precision and factories with the same admin as the instrument.
+validateToken : Party -> Token -> Update ()
+validateToken actor token = do
+  assertMsg eUnsupportedTokenPrecision (token.decimals >= 0 && token.decimals <= 10)
+  allocationFactory <- exercise token.allocationFactory AI.AllocationFactory_PublicFetch with actors = [actor]
+  settlementFactory <- exercise token.settlementFactory A.SettlementFactory_PublicFetch with actors = [actor]
+  assertMsg eAllocationFactoryAdminMismatch (allocationFactory.admin == token.instrument.admin)
+  assertMsg eSettlementFactoryAdminMismatch (settlementFactory.admin == token.instrument.admin)

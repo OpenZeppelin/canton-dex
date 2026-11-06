@@ -1,0 +1,173 @@
+-- | Defines the pool's tokens, settings and reserve state.
+-- Includes receipts and batch types for swaps and liquidity.
+module Pool where
+
+import Errors
+import Splice.Api.Token.HoldingV2 (Account)
+import Lib.Math
+import Lib.Tokens
+import Splice.Api.Token.HoldingV2 qualified as H
+
+-- TODO: complete definitions for all request and results data structs
+-- | Specifies the swap direction, input amount, minimum output and settlement deadline.
+data SwapTerms = SwapTerms {}
+  deriving (Eq, Show)
+
+-- | Combines a swap request with the token arguments needed to settle it.
+data BatchRequest pool = BatchRequest {}
+  deriving (Eq, Show)
+
+-- | Carries a liquidity deposit request and its token arguments for settlement.
+data DepositBatchRequest pool = DepositBatchRequest {}
+  deriving (Eq, Show)
+
+-- | Carries a liquidity withdrawal request and its token arguments for settlement.
+data WithdrawalBatchRequest pool = WithdrawalBatchRequest {}
+  deriving (Eq, Show)
+
+-- | Collects the new state ID, receipts and outcomes from a batch of liquidity deposits.
+data AddLiquidityBatchResult = AddLiquidityBatchResult {}
+  deriving (Eq, Show)
+
+-- | Collects the new state ID, receipts and outcomes from a batch of liquidity withdrawals.
+data WithdrawLiquidityBatchResult = WithdrawLiquidityBatchResult {}
+  deriving (Eq, Show)
+
+-- | Groups requests for one operation: swaps, liquidity deposits or liquidity withdrawals.
+-- Swap batches also carry a label for tracking.
+data SettlementBatch
+  = SettlementBatch_Swap (Text, [BatchRequest Pool])
+  | SettlementBatch_Deposit [DepositBatchRequest Pool]
+  | SettlementBatch_Withdrawal [WithdrawalBatchRequest Pool]
+  deriving (Eq, Show)
+
+-- | Collects the new state ID, swap receipts and output amounts for a settled batch.
+data SwapBatchResult = SwapBatchResult with
+  stateCid : ContractId PoolState
+  receiptCids : [ContractId SwapReceipt]
+  amountsOut : [Decimal]
+ deriving (Eq, Show)
+
+-- | Carries the result of a swap, deposit or withdrawal batch.
+data SettlementResult
+  = SettlementResult_Swap SwapBatchResult
+  | SettlementResult_Deposit AddLiquidityBatchResult
+  | SettlementResult_Withdrawal WithdrawLiquidityBatchResult
+  deriving (Eq, Show)
+
+-- TODO: Define the swap receipt.
+template SwapReceipt
+  with
+    dvv : Party
+  where
+    signatory dvv
+
+-- | Defines the pool's tokens and reserve accounts.
+-- Reserve balances are tracked separately in PoolState.
+template Pool
+  with
+    dvv : Party
+    baseToken : Token
+    quoteToken : Token
+    lpToken : Token
+    baseAccount : Account
+    quoteAccount : Account
+  where
+    signatory dvv
+    ensure baseToken.instrument /= quoteToken.instrument
+      && lpToken.instrument.admin == dvv
+      && lpToken.decimals == 10
+      && lpToken.instrument /= baseToken.instrument
+      && lpToken.instrument /= quoteToken.instrument
+      && baseAccount.owner == Some dvv
+      && quoteAccount.owner == Some dvv
+      && baseAccount.provider == None
+      && quoteAccount.provider == None
+      && baseAccount /= quoteAccount
+
+    -- | Settles a batch atomically, in request order, and replaces the reserve state once.
+    nonconsuming choice Pool_Settle : SettlementResult
+      with
+        venueOperator : Party
+        configCid : ContractId PoolConfig
+        stateCid : ContractId PoolState
+        batch : SettlementBatch
+      controller dvv, venueOperator
+      do
+        -- TODO: Implement swap and liquidity settlement.
+        pure $ case batch of
+          SettlementBatch_Swap _ -> SettlementResult_Swap (SwapBatchResult stateCid [] [])
+          SettlementBatch_Deposit _ -> SettlementResult_Deposit (AddLiquidityBatchResult {})
+          SettlementBatch_Withdrawal _ -> SettlementResult_Withdrawal (WithdrawLiquidityBatchResult {})
+
+-- | Stores the venue operator, swap fee and token ratio for the first liquidity deposit.
+template PoolConfig
+  with
+    -- Fixed fields
+    poolCid : ContractId Pool
+    dvv : Party
+    venueOperator : Party
+    initialRatio : Decimal
+    -- Variable fields
+    feeBps : Decimal
+
+  where
+    signatory dvv
+    observer venueOperator
+    ensure dvv /= venueOperator && validFee feeBps && initialRatio > 0.0
+
+    -- | Returns the pool's details.
+    -- Checks that the pool and configuration share the same DVV.
+    nonconsuming choice PoolConfig_GetPool : Pool
+      controller venueOperator
+      do
+        pool <- fetch poolCid
+        assertMsg eConfigurationAuthorityMismatch (pool.dvv == dvv)
+        pure pool
+
+    -- | Replaces the configuration with a valid swap fee.
+    -- Archives the old configuration and returns the new contract ID.
+    choice PoolConfig_Update : ContractId PoolConfig
+      -- Add all variable fields here
+      with newFeeBps : Decimal
+      controller dvv
+      do
+        assertMsg eInvalidFee (validFee newFeeBps)
+        create this with feeBps = newFeeBps
+
+-- | Records reserve balances, LP token supply and the holding IDs used to back those balances.
+-- Settlement replaces this contract when reserves change.
+template PoolState
+  with
+    poolCid : ContractId Pool
+    dvv : Party
+    baseReserve : Decimal
+    quoteReserve : Decimal
+    lpTokenSupply : Decimal
+    baseHoldingCids : [ContractId H.Holding]
+    quoteHoldingCids : [ContractId H.Holding]
+  where
+    signatory dvv
+    ensure (baseReserve == 0.0 && quoteReserve == 0.0 && lpTokenSupply == 0.0
+        && null baseHoldingCids && null quoteHoldingCids)
+      || (baseReserve > 0.0 && quoteReserve > 0.0 && lpTokenSupply >= minimumLiquidity)
+
+
+-- | Loads the configuration and checks that it belongs to this pool and DVV.
+loadConfig : Pool -> ContractId Pool -> ContractId PoolConfig -> Update PoolConfig
+loadConfig pool poolCid configCid = do
+  config <- fetch configCid
+  assertMsg eConfigurationPoolMismatch (config.poolCid == poolCid)
+  assertMsg eConfigurationAuthorityMismatch (config.dvv == pool.dvv)
+  pure config
+
+-- | Loads the pool's configuration and reserve state.
+-- Checks that both reference this pool and its DVV.
+loadComponents : Pool -> ContractId Pool -> ContractId PoolConfig -> ContractId PoolState
+  -> Update (PoolConfig, PoolState)
+loadComponents pool poolCid configCid stateCid = do
+  config <- loadConfig pool poolCid configCid
+  state <- fetch stateCid
+  assertMsg eStatePoolMismatch (state.poolCid == poolCid)
+  assertMsg eStateAuthorityMismatch (state.dvv == pool.dvv)
+  pure (config, state)
