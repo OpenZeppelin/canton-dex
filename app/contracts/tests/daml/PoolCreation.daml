@@ -1,0 +1,110 @@
+-- | Tests creating an empty pool and closing proposals without creating one.
+module PoolCreation where
+
+import DA.Assert ((===))
+import Daml.Script
+import Errors
+import Fixtures
+import PoolFactory
+import Splice.Api.Token.AllocationInstructionV2 qualified as AI
+import Splice.Api.Token.AllocationV2 qualified as A
+
+-- | Creates a pool with the requested settings and empty reserves.
+proposalCreatesEmptyPool : Script ()
+proposalCreatesEmptyPool = script do
+  -- Setup
+  (parties, settings, factory, accept) <- creationFixture ()
+
+  proposal <- submit parties.venueOperator $
+    exerciseCmd factory PoolFactory_ProposePool with settings
+  queryContractId parties.dvv proposal >>= (=== Some (PoolProposal factory parties.venueOperator settings))
+
+  -- Accept the proposal and check the pool starts empty.
+  contracts <- submit (acceptAs parties) $ exerciseCmd proposal accept
+  queryContractId parties.dvv proposal >>= (=== None)
+  Some pool <- queryContractId parties.dvv contracts.poolCid
+  Some config <- queryContractId parties.dvv contracts.configCid
+  Some state <- queryContractId parties.dvv contracts.stateCid
+  (pool.baseToken, pool.quoteToken) === (settings.baseToken, settings.quoteToken)
+  pool.lpToken.instrument.admin === parties.dvv
+  (config.poolCid, state.poolCid) === (contracts.poolCid, contracts.poolCid)
+  (config.venueOperator, config.feeBps, config.initialRatio) === (parties.venueOperator, settings.feeBps, accept.initialRatio)
+  (state.baseReserve, state.quoteReserve, state.lpTokenSupply) === (0.0, 0.0, 0.0)
+  (state.baseHoldingCids, state.quoteHoldingCids) === ([], [])
+
+-- | Rejects invalid settings and pool acceptance by the wrong party.
+creationRequiresApprovedActorsAndValidSettings : Script ()
+creationRequiresApprovedActorsAndValidSettings = script do
+  -- Setup
+  (parties, settings, factory, accept) <- creationFixture ()
+
+  submitFailsWith eFactoryAuthorityMismatch (actAs parties.venueOperator) $
+    exerciseCmd factory PoolFactory_ProposePool with settings = settings with dvv = parties.baseRegistrar
+  submitFailsWith eInvalidPoolSettings (actAs parties.venueOperator) $
+    exerciseCmd factory PoolFactory_ProposePool with settings = settings with quoteToken = settings.baseToken
+
+  -- Now use a valid proposal to check acceptance.
+  proposal <- submit parties.venueOperator $
+    exerciseCmd factory PoolFactory_ProposePool with settings
+  submitFailsAuthorization
+    (actAs parties.venueOperator <> readAs [parties.dvv, parties.baseRegistrar, parties.quoteRegistrar]) $
+      exerciseCmd proposal accept
+  submitFailsWith eInvalidInitialRatio (acceptAs parties) $
+    exerciseCmd proposal (accept with initialRatio = 0.0)
+  queryContractId parties.dvv proposal >>= (=== Some (PoolProposal factory parties.venueOperator settings))
+
+-- | Checks that rejecting or withdrawing a proposal archives it.
+proposalsCanBeRejectedOrWithdrawn : Script ()
+proposalsCanBeRejectedOrWithdrawn = script do
+  -- Setup
+  (parties, settings, factory, _) <- creationFixture ()
+
+  rejected <- submit parties.venueOperator $
+    exerciseCmd factory PoolFactory_ProposePool with settings
+  submit parties.dvv $ exerciseCmd rejected PoolProposal_Reject
+  queryContractId parties.venueOperator rejected >>= (=== None)
+
+  withdrawn <- submit parties.venueOperator $
+    exerciseCmd factory PoolFactory_ProposePool with settings
+  submit parties.venueOperator $ exerciseCmd withdrawn PoolProposal_Withdraw
+  queryContractId parties.dvv withdrawn >>= (=== None)
+
+-- | Checks that the factory is active and the operator and token admins match.
+acceptanceChecksFactoryAndTokenAdmins : Script ()
+acceptanceChecksFactoryAndTokenAdmins = script do
+  -- Setup
+  (parties, settings, factory, accept) <- creationFixture ()
+  proposal <- submit parties.venueOperator $
+    exerciseCmd factory PoolFactory_ProposePool with settings
+
+  -- Check the LP factory admins and the proposal's operator.
+  submitFailsWith eAllocationFactoryAdminMismatch (acceptAs parties) $
+    exerciseCmd proposal (accept with lpAllocationFactory = settings.baseToken.allocationFactory)
+  submitFailsWith eSettlementFactoryAdminMismatch (acceptAs parties) $
+    exerciseCmd proposal (accept with lpSettlementFactory = settings.baseToken.settlementFactory)
+
+  otherOperator <- allocateParty "OtherOperator"
+  forged <- submit otherOperator $ createCmd PoolProposal with
+    factoryCid = factory; venueOperator = otherOperator; settings
+  submitFailsWith eFactoryOperatorMismatch (acceptAs parties) $ exerciseCmd forged accept
+
+  -- Archiving the factory blocks acceptance of pending proposals.
+  submit parties.dvv $ archiveCmd factory
+  submitMustFail (acceptAs parties) $ exerciseCmd proposal accept
+  queryContractId parties.dvv proposal >>= (=== Some (PoolProposal factory parties.venueOperator settings))
+
+-- | Prepare token registries and a factory; each test submits its own proposal.
+creationFixture : () -> Script (Parties, PoolSettings, ContractId PoolFactory, PoolProposal_Accept)
+creationFixture () = do
+  parties <- allocateParties ()
+  settings <- settingsFor parties
+  factory <- submit parties.dvv $ createCmd PoolFactory with dvv = parties.dvv; venueOperator = parties.venueOperator
+  lpRules <- submit parties.dvv $ createCmd (rules parties.dvv)
+  let accept = PoolProposal_Accept with
+        initialRatio = 2.0
+        lpAllocationFactory = toInterfaceContractId @AI.AllocationFactory lpRules
+        lpSettlementFactory = toInterfaceContractId @A.SettlementFactory lpRules
+  pure (parties, settings, factory, accept)
+
+acceptAs : Parties -> SubmitOptions
+acceptAs parties = actAs parties.dvv <> readAs [parties.baseRegistrar, parties.quoteRegistrar]

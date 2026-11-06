@@ -1,0 +1,88 @@
+-- | Shared parties, token registries, pools and access grants for DEX tests.
+module Fixtures where
+
+import Daml.Script
+import DA.Assert ((===))
+import Splice.Api.Token.HoldingV2 (InstrumentId(..))
+import KycAttestation
+import Pool
+import PoolAccess
+import PoolFactory
+import Lib.Tokens
+import DA.Time (days, hours)
+import OpenZeppelin.Token.Cip112.V1.Registry (TokenRules(..))
+import OpenZeppelin.Token.Cip112.TypesV1 (RegistryConfig(..))
+import Splice.Api.Token.AllocationInstructionV2 qualified as AI
+import Splice.Api.Token.AllocationV2 qualified as A
+
+data Parties = Parties with
+    dvv : Party
+    venueOperator : Party
+    baseRegistrar : Party
+    quoteRegistrar : Party
+  deriving (Eq, Show)
+
+allocateParties : () -> Script Parties
+allocateParties () = do
+  dvv <- allocateParty "DVV"
+  venueOperator <- allocateParty "VENUE_OPERATOR"
+  baseRegistrar <- allocateParty "BASE_REGISTRAR"
+  quoteRegistrar <- allocateParty "QUOTE_REGISTRAR"
+  pure Parties with ..
+
+rules : Party -> TokenRules
+rules admin = TokenRules with config = RegistryConfig with admin; maxTTL = days 1; lockGrace = hours 1
+
+settingsFor : Parties -> Script PoolSettings
+settingsFor parties = do
+  -- Create a pool identity and registries for base and quote tokens.
+  identity <- allocateParty "PoolIdentity"
+  baseRules <- submit parties.baseRegistrar $ createCmd (rules parties.baseRegistrar)
+  quoteRules <- submit parties.quoteRegistrar $ createCmd (rules parties.quoteRegistrar)
+  let token admin id cid = Token with
+        instrument = InstrumentId with admin; id
+        allocationFactory = toInterfaceContractId @AI.AllocationFactory cid
+        settlementFactory = toInterfaceContractId @A.SettlementFactory cid
+        decimals = 6
+  pure PoolSettings with
+    dvv = parties.dvv
+    poolId = show identity
+    baseToken = token parties.baseRegistrar "BASE" baseRules
+    quoteToken = token parties.quoteRegistrar "QUOTE" quoteRules
+    feeBps = 30.0
+
+poolFixture : Parties -> Script PoolContracts
+poolFixture parties = do
+  settings <- settingsFor parties
+  factoryCid <- submit parties.dvv $ createCmd PoolFactory with
+    dvv = parties.dvv; venueOperator = parties.venueOperator
+  proposalCid <- submit parties.venueOperator $
+    exerciseCmd factoryCid PoolFactory_ProposePool with settings
+  lpRules <- submit parties.dvv $ createCmd (rules parties.dvv)
+  -- Accept as dvv with visibility of both token registries.
+  contracts <- submit (actAs parties.dvv <> readAs [parties.baseRegistrar, parties.quoteRegistrar]) $
+    exerciseCmd proposalCid PoolProposal_Accept with
+      initialRatio = 1.0
+      lpAllocationFactory = toInterfaceContractId @AI.AllocationFactory lpRules
+      lpSettlementFactory = toInterfaceContractId @A.SettlementFactory lpRules
+  pure contracts
+
+accessFixture : Party -> Party -> ContractId Pool
+  -> Script (ContractId KycAttestation, ContractId PoolAccess)
+accessFixture venueOperator trader poolCid = do
+  -- Issue KYC approval and link the trader's access to it.
+  attestationCid <- submit venueOperator $ createCmd KycAttestation with
+    venueOperator; trader; pools = [poolCid]
+  accessCid <- submit venueOperator $ createCmd PoolAccess with
+    venueOperator; trader; poolCid; attestationCid
+  pure (attestationCid, accessCid)
+
+submitFailsWith : Text -> SubmitOptions -> Commands a -> Script ()
+submitFailsWith expected options commands = do
+  FailureStatusError status <- submitWithError options commands
+  status.message === expected
+
+submitFailsAuthorization : SubmitOptions -> Commands a -> Script ()
+submitFailsAuthorization options commands = do
+  AuthorizationError {} <- submitWithError options commands
+  pure ()

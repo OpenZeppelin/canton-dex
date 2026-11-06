@@ -1,0 +1,131 @@
+-- | Checks onboarding and the access gates shared by the pool's entry points.
+module Onboarding where
+
+import DA.Action (void)
+import DA.Assert ((===))
+import DA.Foldable (forA_)
+import Daml.Script
+import Errors
+import Fixtures
+import KycAttestation
+import Pool
+import PoolAccess
+import Splice.Api.Token.MetadataV1 (ExtraArgs(..), emptyChoiceContext, emptyMetadata)
+
+-- | Builds requests for the pool's four access choices.
+accessCommands : ContractId PoolAccess -> ContractId PoolConfig -> Time -> [Commands ()]
+accessCommands accessCid configCid requestedAt =
+  let args = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
+  in
+    [ exerciseCmd accessCid PoolAccess_RequestSwap with
+        configCid; requestedAt; terms = SwapTerms {}; inputHoldingCids = []
+        inputAllocationArgs = args; outputAllocationArgs = args
+    , exerciseCmd accessCid PoolAccess_RequestLiquidityDeposit with
+        configCid; requestedAt; terms = DepositTerms {}; baseHoldingCids = []; quoteHoldingCids = []
+        baseAllocationArgs = args; quoteAllocationArgs = args; lpAllocationArgs = args
+    , exerciseCmd accessCid PoolAccess_RequestLiquidityWithdrawal with
+        configCid; requestedAt; terms = WithdrawalTerms {}; lpHoldingCids = []
+        baseAllocationArgs = args; quoteAllocationArgs = args; lpAllocationArgs = args
+    , void $ exerciseCmd accessCid PoolAccess_RecoverAllocations with configCid; withdrawals = []
+    ]
+
+-- | Allows pool requests until the operator revokes the trader's KYC.
+traderUsesPoolUntilKycIsRevoked : Script ()
+traderUsesPoolUntilKycIsRevoked = script do
+  -- Setup
+  parties <- allocateParties ()
+  pool <- poolFixture parties
+  alice <- allocateParty "Alice"
+  (attestationCid, accessCid) <- accessFixture parties.venueOperator alice pool.poolCid
+  let access = PoolAccess parties.venueOperator alice pool.poolCid attestationCid
+
+  queryContractId alice accessCid >>= (=== Some access)
+  queryContractId parties.venueOperator accessCid >>= (=== Some access)
+  queryContractId alice attestationCid >>=
+    (=== Some (KycAttestation parties.venueOperator alice [pool.poolCid]))
+
+  -- Give Alice visibility, then use all four entry points.
+  Some poolDisclosure <- queryDisclosure @Pool parties.dvv pool.poolCid
+  Some configDisclosure <- queryDisclosure @PoolConfig parties.dvv pool.configCid
+  now <- getTime
+  let commands = accessCommands accessCid pool.configCid now
+      options = actAs alice <> discloseMany [poolDisclosure, configDisclosure]
+  forA_ commands $ submit options
+  queryContractId alice accessCid >>= (=== Some access)
+
+  -- Revoking KYC must block those same requests.
+  submit parties.venueOperator $ archiveCmd attestationCid
+  forA_ commands $ submitMustFail options
+
+-- | Stops traders from granting themselves access and blocks other parties from using it.
+onlyOperatorGrantsAndOnlyTraderUsesAccess : Script ()
+onlyOperatorGrantsAndOnlyTraderUsesAccess = script do
+  -- Setup
+  parties <- allocateParties ()
+  pool <- poolFixture parties
+  trader <- allocateParty "Trader"
+  stranger <- allocateParty "Stranger"
+  let attestation = KycAttestation parties.venueOperator trader [pool.poolCid]
+
+  submitFailsAuthorization (actAs trader) $ createCmd attestation
+  submitMustFail parties.venueOperator $ createCmd attestation with pools = []
+
+  -- Issue valid access; the trader still cannot create a grant.
+  (attestationCid, accessCid) <- accessFixture parties.venueOperator trader pool.poolCid
+  submitFailsAuthorization (actAs trader) $
+    createCmd (PoolAccess parties.venueOperator trader pool.poolCid attestationCid)
+  now <- getTime
+
+  -- readAs supplies visibility, not the trader's authorization.
+  forA_ [parties.venueOperator, stranger] $ \actor ->
+    forA_ (accessCommands accessCid pool.configCid now) $
+      submitFailsAuthorization (actAs actor <> readAs trader)
+
+-- | Rejects KYC that does not match the operator, trader or pool.
+accessRequiresMatchingKyc : Script ()
+accessRequiresMatchingKyc = script do
+  -- Setup
+  parties <- allocateParties ()
+  pool <- poolFixture parties
+  otherPool <- poolFixture parties
+  trader <- allocateParty "Trader"
+  stranger <- allocateParty "Stranger"
+  otherOperator <- allocateParty "OtherOperator"
+  now <- getTime
+  let valid = KycAttestation parties.venueOperator trader [pool.poolCid]
+
+  -- Change one KYC field at a time across all four entry points.
+  forA_
+    [ ((valid with venueOperator = otherOperator), eKycIssuerMismatch)
+    , ((valid with trader = stranger), eKycTraderMismatch)
+    , ((valid with pools = [otherPool.poolCid]), eKycPoolNotCovered)
+    ] $ \(attestation, expectedError) -> do
+      attestationCid <- submit attestation.venueOperator $ createCmd attestation
+      accessCid <- submit parties.venueOperator $
+        createCmd (PoolAccess parties.venueOperator trader pool.poolCid attestationCid)
+      Some disclosure <- queryDisclosure @KycAttestation attestation.venueOperator attestationCid
+      forA_ (accessCommands accessCid pool.configCid now) $
+        submitFailsWith expectedError (actAs trader <> discloseMany [disclosure])
+
+-- | Rejects configurations for a different pool or venue operator.
+accessRequiresMatchingConfiguration : Script ()
+accessRequiresMatchingConfiguration = script do
+  -- Setup
+  parties <- allocateParties ()
+  pool <- poolFixture parties
+  otherPool <- poolFixture parties
+  trader <- allocateParty "Trader"
+  (_, accessCid) <- accessFixture parties.venueOperator trader pool.poolCid
+  Some config <- queryContractId parties.dvv pool.configCid
+  now <- getTime
+
+  -- Try another pool and another operator with the same access grant.
+  forA_
+    [ ((config with poolCid = otherPool.poolCid), eConfigurationPoolMismatch)
+    -- The trader can fetch this config, allowing the operator mismatch check to run.
+    , ((config with venueOperator = trader), eAccessRequestMismatch)
+    ] $ \(replacement, expectedError) -> do
+      configCid <- submit parties.dvv $ createCmd replacement
+      Some disclosure <- queryDisclosure @PoolConfig parties.dvv configCid
+      forA_ (accessCommands accessCid configCid now) $
+        submitFailsWith expectedError (actAs trader <> discloseMany [disclosure])

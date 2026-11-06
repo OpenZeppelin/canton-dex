@@ -1,0 +1,76 @@
+-- | Tests pool visibility and fee configuration.
+module PoolComponents where
+
+import DA.Assert ((===))
+import DA.Foldable (forA_)
+import Daml.Script
+import Errors
+import Fixtures
+import Pool
+
+-- | Lets the operator read the pool through its configuration and rejects other callers.
+operatorReadsPool : Script ()
+operatorReadsPool = script do
+  -- Setup
+  parties <- allocateParties ()
+  pool <- poolFixture parties
+  trader <- allocateParty "Trader"
+  Some expected <- queryContractId parties.dvv pool.poolCid
+  Some poolDisclosure <- queryDisclosure @Pool parties.dvv pool.poolCid
+  Some configDisclosure <- queryDisclosure @PoolConfig parties.dvv pool.configCid
+  let visibility = discloseMany [poolDisclosure, configDisclosure]
+
+  actual <- submit (actAs parties.venueOperator <> visibility) $
+    exerciseCmd pool.configCid PoolConfig_GetPool
+  actual === expected
+
+  -- Visibility alone must not let other callers use GetPool.
+  forA_ [parties.dvv, trader] $ \actor ->
+    submitFailsAuthorization (actAs actor <> visibility) $
+      exerciseCmd pool.configCid PoolConfig_GetPool
+
+-- | Rejects reading a pool through a configuration with a different DVV.
+getPoolRejectsWrongAuthority : Script ()
+getPoolRejectsWrongAuthority = script do
+  -- Setup
+  parties <- allocateParties ()
+  pool <- poolFixture parties
+  otherDvv <- allocateParty "OtherDVV"
+  Some config <- queryContractId parties.dvv pool.configCid
+
+  -- Use the real DVV as operator so fetch succeeds before the authority check.
+  forged <- submit otherDvv $ createCmd config with
+    dvv = otherDvv; venueOperator = parties.dvv
+  submitFailsWith eConfigurationAuthorityMismatch (actAs parties.dvv) $
+    exerciseCmd forged PoolConfig_GetPool
+
+-- | Only the DVV can update the fee, creating a new configuration.
+dvvUpdatesFee : Script ()
+dvvUpdatesFee = script do
+  -- Setup
+  parties <- allocateParties ()
+  pool <- poolFixture parties
+  Some config <- queryContractId parties.dvv pool.configCid
+
+  submitFailsAuthorization (actAs parties.venueOperator) $
+    exerciseCmd pool.configCid PoolConfig_Update with newFeeBps = 50.0
+
+  -- Update as the DVV and check that the old configuration is replaced.
+  next <- submit parties.dvv $
+    exerciseCmd pool.configCid PoolConfig_Update with newFeeBps = 50.0
+  queryContractId parties.dvv pool.configCid >>= (=== None)
+  queryContractId parties.venueOperator next >>= (=== Some (config with feeBps = 50.0))
+
+-- | Rejects invalid fees and keeps the existing configuration.
+invalidFeesPreserveConfiguration : Script ()
+invalidFeesPreserveConfiguration = script do
+  -- Setup
+  parties <- allocateParties ()
+  pool <- poolFixture parties
+  Some config <- queryContractId parties.dvv pool.configCid
+
+  -- Reject negative, fractional and 100% fees.
+  forA_ [-1.0, 30.5, 10000.0] $ \fee ->
+    submitFailsWith eInvalidFee (actAs parties.dvv) $
+      exerciseCmd pool.configCid PoolConfig_Update with newFeeBps = fee
+  queryContractId parties.dvv pool.configCid >>= (=== Some config)
