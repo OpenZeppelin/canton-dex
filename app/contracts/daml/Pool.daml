@@ -94,6 +94,8 @@ template Pool
         batch : SettlementBatch
       controller dvv, venueOperator
       do
+        config <- loadConfig this self configCid
+        assertMsg eConfigurationAuthorityMismatch (config.venueOperator == venueOperator)
         -- TODO: Implement swap and liquidity settlement.
         pure $ case batch of
           SettlementBatch_Swap _ -> SettlementResult_Swap (SwapBatchResult stateCid [] [])
