@@ -97,18 +97,18 @@ For other distributions, follow [Docker's installation guide](https://docs.docke
 
 - [Node.js 24](https://nodejs.org/en/download).
 - [Java JDK 21](https://adoptium.net/temurin/releases/?version=21). If set, `JAVA_HOME` must point to this JDK.
-- [DPM CLI](https://docs.canton.network/sdks-tools/cli-tools/dpm) with SDK 3.5.7.
+- [DPM CLI](https://docs.canton.network/sdks-tools/cli-tools/dpm) 1.1.0 or later with SDK 3.7.1.
 
 Node.js is needed for client, frontend and backend checks. Java and DPM are also needed for contract builds, including those started by backend commands.
 
-If DPM is missing, install its SDK 3.5.7 bundle on macOS or Linux:
+To install or update DPM on macOS or Linux, use the SDK 3.7.1 installer:
 
 ```sh
-curl -fsSL https://get.digitalasset.com/install/install.sh | sh -s -- 3.5.7
+curl -fsSL https://get.digitalasset.com/install/install.sh | sh -s -- 3.7.1
 export PATH="$HOME/.dpm/bin:$PATH"
 ```
 
-Keep the PATH entry in your shell configuration. If DPM is already installed, use `dpm install 3.5.7`. Run `dpm version` to confirm that SDK 3.5.7 is installed.
+Keep the PATH entry in your shell configuration. With DPM 1.1.0 or later already installed, run `dpm install 3.7.1`. Run `dpm version` to confirm that SDK 3.7.1 is installed.
 
 ## Quickstart
 

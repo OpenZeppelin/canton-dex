@@ -46,6 +46,7 @@ mkdir "$work/contracts"
 tar -C "$repository_dir/contracts" --exclude=.daml -cf - . | tar -C "$work/contracts" -xf -
 cd "$work/contracts"
 unset DAML_PACKAGE
+DAML_PACKAGE=. "$dpm_bin" install package
 "$dpm_bin" build --all
 
 shopt -s nullglob

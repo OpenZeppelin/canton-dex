@@ -10,7 +10,6 @@ unaudited.
 | `openzeppelin-token-cip112-types-v1-0.1.0.dar` | Records stored by the token templates. |
 | `openzeppelin-token-cip112-utils-0.1.0.dar` | Choice implementations used by the token templates. |
 | `openzeppelin-token-cip112-v1-0.1.0.dar` | Registry, holdings, transfer instructions, allocations and event-log templates. |
-| `splice-token-standard-utils-2.0.0.dar` | Official Splice utilities and their Token Standard interface dependencies. |
 
 ## DEX integration
 
@@ -28,8 +27,9 @@ synthetic instruments have no connection to real assets. Operator service users
 have no issuer act-as or read-as rights.
 
 The core DEX contract package consumes Token Standard V2 interfaces through
-`splice-token-standard-utils-2.0.0.dar`. Its `--package` build options expose the
-embedded API packages. Swaps and liquidity operations exercise
+`splice-token-standard-utils-2.0.0.dar`, which DPM resolves from the pinned Splice
+commit in `contracts/daml.yaml`. Its `--package` build options expose the embedded
+API packages. Swaps and liquidity operations exercise
 `SettlementFactory_SettleBatch`; LP mint and burn use the standard special-account
 allocations within settlement. The upstream factory checks exact coverage of
 the transfer legs. As documented by [OpenZeppelin](https://github.com/OpenZeppelin/canton-contracts/blob/1899f7a4326c9e1b6b76cb434e490e2e82331d9c/packages/token/token-cip112-v1/README.md#security-caveats),
@@ -42,7 +42,7 @@ describe consuming the same token packages through the standard interfaces.
 
 ## Provenance and compatibility
 
-`manifest.yaml` records each vendored DAR's exact source, package identity,
+`manifest.yaml` records each DAR dependency's exact source, package identity,
 checksum and license. `splice-token-dependencies.yaml` preserves the upstream
 provenance of the Splice dependency packages. The token uses SDK 3.5.8 and
 Daml-LF 2.1; the DEX application packages use their own SDK/LF declarations.

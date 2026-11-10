@@ -27,7 +27,7 @@ running before that invocation are preserved.
   sources directly. Client development dependencies remain available for tests;
   only the client's redundant Docker install-time build is skipped.
 - `contracts/Dockerfile`: the `runtime` target contains the exact native Daml
-  compiler bundled with SDK 3.5.7. `contract-runtime-builder` mounts `contracts/` and runs its
+  compiler bundled with SDK 3.7.1. `contract-runtime-builder` mounts `contracts/` and runs its
   `scripts/build-runtime-contracts.sh` helper. Runtime source or toolchain changes
   compile a temporary copy into an immutable DAR generation containing both DARs
   and their generated package IDs; matching inputs reuse a verified
@@ -139,17 +139,18 @@ docker compose -f docker/compose.dev.yaml up -d --force-recreate backend fronten
 
 ### Token package compatibility
 
-The DEX vendors the unmodified OpenZeppelin CIP-0112 token and its dependencies;
-Docker builds the DEX and faucet against these DARs. It does not rebuild the
-upstream token or Splice interfaces. The [dependency manifest](../contracts/dars/manifest.yaml)
-records the exact artifacts, and [token dependencies](../contracts/dars/README.md)
-describes their source and reproduction.
+Docker builds the DEX and faucet against the vendored OpenZeppelin CIP-0112 DARs
+and the official Splice artifacts resolved by DPM. The
+[dependency manifest](../contracts/dars/manifest.yaml) records the exact
+artifacts, and [token dependencies](../contracts/dars/README.md) describes their
+source and reproduction.
 
 The official Splice 0.8.3 interface packages have different IDs from the locally
 built interfaces used by earlier DEX deployments. Their package names and
 versions are the same, so a participant cannot vet both generations together.
-Recompiling the DEX and faucet also changes their package IDs while retaining
-their current names and versions. Treat these artifacts as one new generation.
+Recompiling the DEX and faucet with SDK 3.7.1 changes their package IDs while
+retaining their current names and versions. Treat these artifacts as one new
+generation.
 Existing holdings, allocations and pool factory references also retain the old
 identities. Rebuilding and restarting the application does not migrate that state.
 

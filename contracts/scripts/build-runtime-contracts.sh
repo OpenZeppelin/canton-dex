@@ -120,6 +120,7 @@ if [[ -z "$staging_directory" ]]; then
   printf 'Compiling runtime DARs: %s\n' "$fingerprint"
   # Test packages are built only by the full build-contracts.sh helper,
   # never as an application dependency.
+  DAML_PACKAGE=. "$dpm_bin" install package
   DAML_PACKAGE=. "$dpm_bin" build
   DAML_PACKAGE=faucet "$dpm_bin" build
 

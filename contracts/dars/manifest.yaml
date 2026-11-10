@@ -181,10 +181,9 @@ artifacts:
       - fcee8dfc1b81c449b421410edd5041c16ab59c45bbea85bcb094d1b17c3e9df7
   - package: splice-token-standard-utils
     version: 2.0.0
-    file: contracts/dars/splice-token-standard-utils-2.0.0.dar
     main-package-id: 9a8f41a2b1456d357dee5677565c21b9a5aa45b80f0ed6be469694445dd4f6e1
     sha256: 3346dedf1c4617e92858fe93d6f9c81ebb1a92a6d809378f487e516aa8f877fc
-    source: https://github.com/canton-network/splice/blob/0.8.3/daml/dars/splice-token-standard-utils-2.0.0.dar
+    source: https://github.com/canton-network/splice/blob/8460154135f39019b8bb370c9c1321ff13c9bb10/daml/dars/splice-token-standard-utils-2.0.0.dar
     source-commit: 8460154135f39019b8bb370c9c1321ff13c9bb10
     source-tag: '0.8.3'
     license: Apache-2.0

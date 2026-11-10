@@ -15,7 +15,7 @@ Start with `README.md` for setup; `docs/user-stories.md` and `docs/flows/` descr
 
 ## Tests
 
-Run commands from the repo root. Local prerequisites: Make, Node 24, DPM/SDK 3.5.7 and Java 21 on `PATH` for contracts and backend builds (DPM needs a JDK).
+Run commands from the repo root. Local prerequisites: Make, Node 24, DPM 1.1.0 with SDK 3.7.1 and Java 21 on `PATH` for contracts and backend builds (DPM needs a JDK).
 Install JS dependencies in order: `npm ci --prefix client && npm ci --prefix frontend && npm ci --prefix backend`.
 For the layer-specific Docker commands below, first run `make docker-run` (Docker Engine 25+, Compose 2.27+, Make and tar). `make test-integration` starts its own stack and needs no development stack.
 

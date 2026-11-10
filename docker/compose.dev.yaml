@@ -48,7 +48,7 @@ services:
       timeout: 3s
       retries: 30
   contract-runtime-builder:
-    image: canton-dex-daml-compiler:3.5.7
+    image: canton-dex-daml-compiler:3.7.1
     cpus: "${DEX_CONTRACT_BUILD_CPUS:-1.0}"
     build:
       context: ../contracts
@@ -58,7 +58,7 @@ services:
       - ../contracts:/contracts:ro
       - contract-dars:/dars
   contract-builder:
-    image: canton-dex-daml-tools:3.5.7
+    image: canton-dex-daml-tools:3.7.1
     cpus: "${DEX_CONTRACT_BUILD_CPUS:-1.0}"
     build:
       context: ../contracts

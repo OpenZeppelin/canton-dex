@@ -1,4 +1,4 @@
-sdk-version: 3.5.7
+sdk-version: 3.7.1
 name: canton-dex-test-faucet
 version: 0.2.0
 source: daml
