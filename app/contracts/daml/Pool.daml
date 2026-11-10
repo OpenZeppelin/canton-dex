@@ -33,27 +33,12 @@ data AddLiquidityBatchResult = AddLiquidityBatchResult {}
 data WithdrawLiquidityBatchResult = WithdrawLiquidityBatchResult {}
   deriving (Eq, Show)
 
--- | Groups requests for one operation: swaps, liquidity deposits or liquidity withdrawals.
--- Swap batches also carry a label for tracking.
-data SettlementBatch
-  = SettlementBatch_Swap (Text, [BatchRequest Pool])
-  | SettlementBatch_Deposit [DepositBatchRequest Pool]
-  | SettlementBatch_Withdrawal [WithdrawalBatchRequest Pool]
-  deriving (Eq, Show)
-
 -- | Collects the new state ID, swap receipts and output amounts for a settled batch.
 data SwapBatchResult = SwapBatchResult with
   stateCid : ContractId PoolState
   receiptCids : [ContractId SwapReceipt]
   amountsOut : [Decimal]
  deriving (Eq, Show)
-
--- | Carries the result of a swap, deposit or withdrawal batch.
-data SettlementResult
-  = SettlementResult_Swap SwapBatchResult
-  | SettlementResult_Deposit AddLiquidityBatchResult
-  | SettlementResult_Withdrawal WithdrawLiquidityBatchResult
-  deriving (Eq, Show)
 
 -- TODO: Define the swap receipt.
 template SwapReceipt
@@ -87,22 +72,45 @@ template Pool
       && quoteAccount.provider == None
       && baseAccount /= quoteAccount
 
-    -- | Settles a batch atomically, in request order, and replaces the reserve state once.
-    nonconsuming choice Pool_Settle : SettlementResult
+    -- | Settles an ordered batch of swaps and returns their receipts and output amounts.
+    nonconsuming choice Pool_SettleSwaps : SwapBatchResult
       with
         venueOperator : Party
         configCid : ContractId PoolConfig
         stateCid : ContractId PoolState
-        batch : SettlementBatch
+        batchId : Text
+        requests : [BatchRequest Pool]
       controller dvv, venueOperator
       do
-        config <- loadConfig this self configCid
-        assertMsg eConfigurationAuthorityMismatch (config.venueOperator == venueOperator)
-        -- TODO: Implement swap and liquidity settlement.
-        pure $ case batch of
-          SettlementBatch_Swap _ -> SettlementResult_Swap (SwapBatchResult stateCid [] [])
-          SettlementBatch_Deposit _ -> SettlementResult_Deposit (AddLiquidityBatchResult {})
-          SettlementBatch_Withdrawal _ -> SettlementResult_Withdrawal (WithdrawLiquidityBatchResult {})
+        validateSettlementConfig this self configCid venueOperator
+        -- TODO: Implement swap settlement.
+        pure (SwapBatchResult stateCid [] [])
+
+    -- | Settles an ordered batch of deposits and mints LP tokens.
+    nonconsuming choice Pool_SettleDeposits : AddLiquidityBatchResult
+      with
+        venueOperator : Party
+        configCid : ContractId PoolConfig
+        stateCid : ContractId PoolState
+        requests : [DepositBatchRequest Pool]
+      controller dvv, venueOperator
+      do
+        validateSettlementConfig this self configCid venueOperator
+        -- TODO: Implement deposit settlement.
+        pure (AddLiquidityBatchResult {})
+
+    -- | Settles an ordered batch of withdrawals and burns the redeemed LP tokens.
+    nonconsuming choice Pool_SettleWithdrawals : WithdrawLiquidityBatchResult
+      with
+        venueOperator : Party
+        configCid : ContractId PoolConfig
+        stateCid : ContractId PoolState
+        requests : [WithdrawalBatchRequest Pool]
+      controller dvv, venueOperator
+      do
+        validateSettlementConfig this self configCid venueOperator
+        -- TODO: Implement withdrawal settlement.
+        pure (WithdrawLiquidityBatchResult {})
 
 -- | Stores the venue operator, swap fee and token ratio for the first liquidity deposit.
 template PoolConfig
@@ -164,6 +172,12 @@ loadConfig pool poolCid configCid = do
   assertMsg eConfigurationPoolMismatch (config.poolCid == poolCid)
   assertMsg eConfigurationAuthorityMismatch (config.dvv == pool.dvv)
   pure config
+
+-- | Checks that the settlement operator matches the pool's configuration.
+validateSettlementConfig : Pool -> ContractId Pool -> ContractId PoolConfig -> Party -> Update ()
+validateSettlementConfig pool poolCid configCid venueOperator = do
+  config <- loadConfig pool poolCid configCid
+  assertMsg eConfigurationAuthorityMismatch (config.venueOperator == venueOperator)
 
 -- | Loads the pool's configuration and reserve state.
 -- Checks that both reference this pool and its DVV.
