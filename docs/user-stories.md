@@ -1,0 +1,288 @@
+# DEX user stories
+
+## Roles and parties
+
+### Backend Roles
+
+Roles define what a user can do in the app. These backend roles are assigned to user accounts.
+
+- **`venue_user`**: an individual or organization registered with the venue that
+  can swap assets and provide liquidity using its own wallet.
+- **`venue_operator`**: an authorized member of the venue's operating organization
+  who can administer pools within assigned permissions.
+- **`DVV`**: the venue authority account that accepts or rejects pool proposals
+  and proposes or withdraws operator changes.
+
+### Canton Parties
+
+- **`dvv`**: the decentralized Canton party, independent of `venueOperator`, that governs the pools, owns their reserves, and administers their LP tokens.
+- **`venueOperator`**: the venue operator that proposes pools, grants trader
+  access, settles requests, and returns rejected funds with permission from `dvv`.
+  Each pool's `PoolConfig` names its current operator; `dvv` can replace it.
+- **`trader`**: the user's party that owns the tokens used to trade and
+  authorizes swap requests.
+
+### User, Role, and Party Mapping
+
+| Backend role | Daml party field |
+|---|---|
+| `venue_user` | `trader` |
+| `venue_operator` | `venueOperator` |
+| `DVV` | `dvv` |
+
+Example:
+
+| Username | Backend role | Party hint | Party ID (example) | Daml party field |
+|---|---|---|---|---|
+| `alice` | `venue_user` | `alice` | `alice::1234...` | `trader` |
+| `bob` | `venue_operator` | `venue_operator` | `venue_operator::5678...` | `venueOperator` |
+
+## App layers
+
+- **Frontend:** Presents data and collects user input.
+- **Client:** Connects the frontend to backend APIs and the user's wallet.
+- **Backend:** Checks access, coordinates workflows, and submits ledger
+  transactions. Main entrypoint for traders and operator related ops.
+- **DAML:** Contract code that enforces permissions and rules and updates ledger
+  state.
+
+## Stories
+
+### Onboarding
+
+- **Request onboarding.** Can submit KYC information after account creation and,
+  once approved, register a new external Canton party using their wallet.
+  **(Required role: `venue_user`)**
+
+  - **Frontend:** Collects KYC information and shows onboarding status and
+    wallet registration controls.
+  - **Client:** Submits requests, gets wallet approval to register the party,
+    and fetches onboarding status.
+  - **Backend:** Records requests from existing accounts and sends them for KYC
+    review.
+  - **DAML:** -
+
+- **Onboard users.** Can approve or reject onboarding requests and select
+  the pools each approved user can access.
+  **(Required role: `venue_operator`)**
+
+  - **Frontend:** Shows requests, approval controls, party registration,
+    and pool access status.
+  - **Client:** Fetches onboarding requests and submits review decisions.
+  - **Backend:** Checks user's KYC submitted docs and registers user's party with external wallet approval.
+  - **DAML:** Records KYC attestations and pool access authorized by the
+    venue operator.
+
+### Pool Creation
+
+- **Request pool creation.** Can submit a pool proposal creation with a token pair, fee and initial pool settings
+  for `dvv` acceptance. Can track the proposal's status.
+  **(Required role: `venue_operator`)**
+
+  - **Frontend:** Collects pool settings and shows pending, created, rejected,
+    or withdrawn proposals.
+  - **Client:** Sends pool proposals to the backend and fetches proposal status.
+  - **Backend:** Checks settings, submits proposals through the authorized participant,
+    and tracks their ledger status.
+  - **DAML:** Records the operator's proposal, allows `dvv` to reject it or the operator to withdraw it.
+
+- **Track pool creation.** Can follow `dvv`'s decision and see when an accepted
+  proposal becomes a pool.
+  **(Required role: `venue_operator`)**
+
+  - **Frontend:** Shows proposals awaiting `dvv` approval and their outcomes.
+  - **Client:** Fetches proposal status and created pool details.
+  - **Backend:** Detects `dvv` decisions on the ledger and records confirmed
+    pools.
+  - **DAML:** Consumes the proposal and creates all needed contracts
+    atomically.
+
+- **Review pool proposals.** Can inspect the proposer, token pair and
+  fixed settings, then accept with an initial price or reject the proposal.
+  **(Required role: `DVV`)**
+
+  - **Frontend:** Shows all active proposals with their configuration details and decision controls for each one.
+  - **Client:** Lists proposals and submits acceptance or rejection through the governance API.
+  - **Backend:** Lists and submits the DVV's decision and tracks the result.
+  - **DAML:** Acceptance creates the pool contracts atomically, rejection archives the proposal.
+
+### Pool Discovery
+
+- **View pools.** Can view available pools. Users see their access status, operators and `DVV`
+  see all pool pairs and their status.
+  **(Required role: `venue_user`, `venue_operator` or `DVV`)**
+
+  - **Frontend:** Shows confirmed pool access to traders and details for all
+    pools to operators and `DVV`.
+  - **Client:** Lists pools and fetches pool details and the user's access status.
+  - **Backend:** Returns the pool catalogue from the database and refreshes
+    pool details from the ledger.
+  - **DAML:** -
+
+### Swaps
+
+- **Request a swap.** Can choose a pool for the desired pair, enter an amount,
+  and review a quote. Can approve the input amount, minimum output (`minOut`),
+  and settlement deadline, then sign the request with their wallet and
+  send the signature to the backend. **(Required role: `venue_user`)**
+
+  - **Frontend:** Collects the pool and amount, shows the quote, and requests
+    input, `minOut`, and deadline approval before wallet signing.
+  - **Client:** Requests quotes and swap preparation, then sends the wallet
+    signature to the backend.
+  - **Backend:** Quotes swaps, prepares allocations, submits signed transactions,
+    and stores requests in the internal database for later settlement.
+  - **DAML:** Creates allocations at token registries to lock input tokens and
+    authorize receipt of output tokens.
+
+- **Recover an expired swap.** Can recover funds from an unsettled swap
+  after the settlement deadline. **(Required role: `venue_user`)**
+
+  - **Frontend:** Shows unsettled allocations, recovery status, and recovery
+    controls after the deadline.
+  - **Client:** Requests recovery preparation and sends the wallet signature
+    to the backend.
+  - **Backend:** Checks ownership, deadlines, and ledger status; prepares the recovery
+    and records it after confirmed ledger results. Current KYC and pool
+    access are required.
+  - **DAML:** Allows recovery of unsettled allocations after the deadline.
+
+### Settlement
+
+- **Run settlements.** Can settle swaps, proportional deposits and withdrawals in batches.
+  Each batch follows arrival order within its pool's swap, deposit or withdrawal queue.
+  Initial funding settles alone.
+  Can also select one eligible request and settle it alone.
+  **(Required role: `venue_operator`)**
+
+  - **Frontend:** Each queue's Requests panel offers manual batch execution and its own automatic mode and batch size. Request details also allow running one eligible request as a singleton batch. Shows settlement previews and results.
+  - **Client:** Sends settlement requests to the backend and fetches results.
+  - **Backend:** Selects an eligible queue in turn, preserves its arrival order for batches,
+    and submits one settlement per pool at a time. A blocked family does not
+    stop the others. Automatic mode, batch size and policy version are independent per queue.
+  - **DAML:** The operator settles swaps and liquidity with active permission from `dvv`
+    after access and KYC checks. Each batch contains only swaps, deposits or withdrawals.
+    The pool checks its configured operator and atomically updates reserves and LP supply
+    while enforcing signed limits and deadlines. Direct settlement requires `dvv` and the
+    configured operator together.
+
+- **Review a batch before dispatch.** Can inspect projected reserves, payouts and signed limits,
+  identify the first blocking request, and defer it while the remaining requests proceed.
+  Can return deferred requests to their queue and retry rejected or cancelled settlement attempts from current state.
+  Deferral preserves locked funds and deadlines. **(Required role: `venue_operator`)**
+
+- **Receive funds back after rejection.** Can see funds returned automatically
+  when a swap fails its minimum output during dispatch, a swap, deposit or
+  withdrawal fails the current KYC or pool access check, or the pool operator
+  changes before settlement. No new wallet signature or wait for expiry is needed,
+  including after access is revoked.
+  **(Required role: `venue_user`)**
+
+  - **Frontend:** Shows **Releasing funds**, then **Cancelled, funds returned**
+    after confirmation.
+  - **Client:** Fetches the request's cancellation status and reason.
+  - **Backend:** Stores the cancellation before releasing the rejected batch,
+    returns funds independently of automatic settlement settings, and confirms
+    completion from ledger evidence that every allocation was recovered or cancelled.
+    An uncertain settlement must reconcile first.
+  - **DAML:** The operator uses `dvv`'s permission to cancel the request's remaining
+    allocations atomically, returning reserved funds
+    and releasing receipt permissions without changing reserves or LP supply.
+
+  Other failures, including liquidity output and ratio limits, do not trigger
+  this early return. Previewing or deferring a request does not release funds.
+
+### Provide Liquidity
+
+- **Request to provide liquidity.** Can choose a pool, enter both token amounts,
+  and review a quote with proportional deposit amounts, expected LP tokens and
+  minimum LP output. Can approve the base and quote deposit allocations, LP receipt
+  allocation and settlement deadline, then send signed allocation transactions to the
+  backend to register the deposit request. **(Required role: `venue_user`)**
+
+  - **Frontend:** Collects the pool, amount limits and slippage tolerance, shows
+    quoted deposit amounts and expected and minimum LP tokens, and requests approval before wallet signing.
+  - **Client:** Requests quotes, obtains wallet signatures for the deposit and
+    LP receipt allocations, and sends signed transactions to the backend.
+  - **Backend:** Quotes deposits within available balances and amount limits using
+    `dvv`'s initial ratio for an empty pool or the current reserve ratio otherwise;
+    prepares allocations, submits signed transactions,
+    and stores deposit requests in the internal database for later settlement.
+  - **DAML:** Creates two allocations at the token registries to lock the base
+    and quote deposits, plus an unfunded LP receipt allocation. Deposit settlement
+    recalculates against current state, checks signed limits and settles the deposits
+    and LP mint through CIP-0112 atomically. Initial mint leaves a permanent
+    `0.0000001 LP` minimum in supply without a redeemable holding.
+
+- **Watch the position.** Can view the LP-token balance, pool share, and current
+  redemption value for each pool. **(Required role: `venue_user`)**
+
+  - **Frontend:** Shows LP-token balances, ownership shares, and redemption
+    values per pool.
+  - **Client:** Fetches pool positions and redemption values.
+  - **Backend:** Calculates each position's share and redemption value from LP
+    balances, pool reserves, and LP-token supply.
+  - **DAML:** -
+
+- **Request to withdraw liquidity.** Can choose a pool position, enter the LP-token
+  amount to redeem, and review expected amounts of both assets. Can approve the
+  allocation and settlement deadline, then send signed allocation transactions
+  to the backend to register the withdrawal request. **(Required role: `venue_user`)**
+
+  - **Frontend:** Collects the position and LP-token amount, shows payout
+    estimates, and requests allocation and deadline approval before wallet signing.
+  - **Client:** Requests redemption estimates, obtains wallet signatures for
+    withdrawal allocations, and sends signed allocation transactions to the backend.
+  - **Backend:** Estimates payouts, prepares allocations, submits signed transactions,
+    and stores withdrawal requests in the internal database for later settlement.
+  - **DAML:** A withdrawal request locks LP tokens and authorizes receipt of both
+    assets. Settlement burns the LP and pays both assets atomically; both
+    requesting and settling a withdrawal require current KYC and pool access.
+
+- **Recover expired liquidity allocations.** Can sign recovery of the remaining
+  allocations after the settlement deadline, including when some were already
+  recovered directly through CIP-0112. Current KYC and pool access are required.
+  The UI distinguishes returned funds from released receipt permissions, and
+  confirms recovery only from ledger evidence. **(Required role: `venue_user`)**
+
+### Activity and History
+
+- **Check activity and history.** Can view past and current activity
+  across swaps, liquidity deposits, and withdrawals.
+  **(Required role: `venue_user`)**
+
+  - **Frontend:** Shows past and pending operations with status, expected
+    amounts, and actual amounts after settlement.
+  - **Client:** Fetches swap and liquidity activity, history, and operation
+    status.
+  - **Backend:** Returns the requested user's activity from the internal
+    database cache and can refresh ledger results from the participant node.
+  - **DAML:** -
+
+### Venue Monitoring and Management
+
+- **Venue activity.** Can monitor venue activity and activity history.
+  **(Required role: `venue_operator`)**
+
+  - **Frontend:** Shows all venue activity related metrics.
+  - **Client:** Fetches venue data and historical events.
+  - **Backend:** Summarizes venue activity and historical data.
+  - **DAML:** -
+
+- **Pause and resume a pool.** Can pause or resume a pool.
+  **(Required role: `venue_operator`)**
+
+  - **Frontend:** Offers Pause/Resume a pool.
+  - **Client:** Changes the pause through the admin API.
+  - **Backend:** Stops new trading and settlements while allowing authorized batches to finish and funds to be recovered.
+  - **DAML:** -
+
+### Authority Management
+
+- **Replace a pool's operator.** `dvv` can propose a successor, who must accept before taking over the pool.
+  **(Required parties: `dvv` and the successor `venueOperator`)**
+
+  - **Frontend:** Lets `DVV` propose or withdraw a successor and lets the nominee accept, decline and track the handover.
+  - **Client:** Reads governance status and submits proposals, decisions and access approvals.
+  - **Backend:** Pauses the pool and releases funds from the previous operator's pending requests before the new operator can resume it.
+  - **DAML:** Proposing a successor revokes the current operator's permission; acceptance changes the pool's operator and grants permission to the successor.
