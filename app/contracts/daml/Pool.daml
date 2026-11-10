@@ -67,6 +67,7 @@ template SwapReceipt
 template Pool
   with
     dvv : Party
+    venueOperator : Party
     baseToken : Token
     quoteToken : Token
     lpToken : Token
@@ -74,6 +75,7 @@ template Pool
     quoteAccount : Account
   where
     signatory dvv
+    observer venueOperator
     ensure baseToken.instrument /= quoteToken.instrument
       && lpToken.instrument.admin == dvv
       && lpToken.decimals == 10
