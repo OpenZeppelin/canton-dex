@@ -1,10 +1,19 @@
--- | Token configuration and factory validation for pools.
+-- | Shared operations over the CIP-0112 interfaces used by the DEX.
 module Lib.Tokens where
 
 import Errors
+import DA.Assert (assertDeadlineExceeded)
+import DA.Date (date, Month(Jan))
+import DA.List (unique, uniqueOn)
+import DA.Numeric qualified as Numeric
+import DA.Text qualified as Text
+import DA.TextMap qualified as TextMap
+import DA.Time (time, subTime, convertRelTimeToMicroseconds)
 import Splice.Api.Token.AllocationV2 qualified as A
 import Splice.Api.Token.AllocationInstructionV2 qualified as AI
 import Splice.Api.Token.HoldingV2 qualified as H
+import Splice.Api.Token.MetadataV1
+import Splice.TokenStandard.Utils (accountParties, basicAccount, toAnyContractId)
 
 -- | Instrument, factory references and precision fixed when the pool is created.
 data Token = Token with
@@ -14,6 +23,14 @@ data Token = Token with
     decimals : Int
   deriving (Eq, Show)
 
+maxInputHoldings : Int
+maxInputHoldings = 16
+
+-- | Reject a trader whose party is the pool authority or venue operator.
+requireTraderDistinct : Party -> Party -> Party -> Update ()
+requireTraderDistinct dvv venueOperator trader =
+  assertMsg eTraderAuthorityConflict (trader /= dvv && trader /= venueOperator)
+
 -- | Require supported precision and factories with the same admin as the instrument.
 validateToken : Party -> Token -> Update ()
 validateToken actor token = do
@@ -22,3 +39,117 @@ validateToken actor token = do
   settlementFactory <- exercise token.settlementFactory A.SettlementFactory_PublicFetch with actors = [actor]
   assertMsg eAllocationFactoryAdminMismatch (allocationFactory.admin == token.instrument.admin)
   assertMsg eSettlementFactoryAdminMismatch (settlementFactory.admin == token.instrument.admin)
+
+-- | Sum distinct holdings for this account and instrument; reject precision mismatches.
+holdingTotal : Token -> H.Account -> [ContractId H.Holding] -> Update Decimal
+holdingTotal token account cids = do
+  assertMsg eDuplicateHolding (unique cids)
+  amounts <- forA cids $ \cid -> do
+    h <- view <$> fetch cid
+    assertMsg eHoldingAccountMismatch (h.account == account)
+    assertMsg eHoldingInstrumentMismatch (h.instrumentId == token.instrument)
+    assertMsg eHoldingPrecisionMismatch (quantized token h.amount)
+    pure h.amount
+  pure (sum amounts)
+
+-- | Whether the amount is exactly representable at the configured token precision.
+quantized : Token -> Decimal -> Bool
+quantized token amount = Numeric.roundNumeric token.decimals Numeric.RoundingFloor amount == amount
+
+metadataPrefix : Text
+metadataPrefix = "dex.reference.openzeppelin.com/"
+
+-- | Encode an amount as integer units of 10^-10 for settlement IDs independent of decimal formatting.
+amountText : Decimal -> Text
+amountText amount = Text.takeWhile (/= ".") (show (Numeric.shift @0 amount))
+
+-- | Encode the deadline as Unix-epoch microseconds for stable settlement IDs across clients.
+deadlineText : Time -> Text
+deadlineText deadline = show (convertRelTimeToMicroseconds (deadline `subTime` time (date 1970 Jan 1) 0 0 0))
+
+-- | Store a minimum output amount as canonical decimal text in allocation metadata.
+minimumMetadata : Text -> Decimal -> Metadata
+minimumMetadata key amount =
+  Metadata with values = TextMap.singleton key (Text.dropSuffix ".0" (show amount))
+
+-- | Build the next-iteration funding map: zero permits receipt; positive amounts set a spending budget.
+iterationFunding : Token -> Decimal -> Optional (TextMap.TextMap Decimal)
+iterationFunding token amount = Some (if amount == 0.0 then TextMap.empty else TextMap.singleton token.instrument.id amount)
+
+-- | Build the terms of a committed allocation: account, deadline, transfer legs and funding limits.
+allocationSpec : Token -> H.Account -> Time -> [A.TransferLegSide]
+  -> Optional (TextMap.TextMap Decimal) -> Metadata -> A.AllocationSpecification
+allocationSpec token authorizer deadline transferLegSides nextIterationFunding meta = A.AllocationSpecification with
+  admin = token.instrument.admin; authorizer; transferLegSides; nextIterationFunding
+  settlementDeadline = Some deadline; committed = True; meta
+
+-- | Construct a standard token transfer leg without DEX-specific metadata.
+transferLeg : Text -> H.Account -> H.Account -> Token -> Decimal -> A.TransferLeg
+transferLeg transferLegId sender receiver token amount = A.TransferLeg with
+  transferLegId; sender; receiver; amount; instrumentId = token.instrument.id; meta = emptyMetadata
+
+-- | Match a fresh allocation against its signed settlement, funding, metadata and fixed legs.
+checkAllocation : Token -> A.SettlementInfo -> H.Account -> Time
+  -> [A.TransferLegSide] -> Optional (TextMap.TextMap Decimal) -> Metadata -> ContractId A.Allocation -> Update ()
+checkAllocation token settlement account deadline sides reserve meta cid = do
+  a <- view <$> fetch cid
+  assertMsg eAllocationSettlementMismatch (a.settlement == settlement)
+  assertMsg eAllocationTermsMismatch
+    (a.allocation == allocationSpec token account deadline sides reserve meta)
+  assertMsg eAllocationAlreadyIterated (a.numIterations == 0)
+
+-- | Allocate through the issuer factory and return the allocation plus change holdings.
+-- Abort unless allocation completes synchronously.
+allocate : Token -> A.SettlementInfo -> H.Account -> Time
+  -> [A.TransferLegSide] -> Optional (TextMap.TextMap Decimal) -> Metadata -> [ContractId H.Holding]
+  -> ExtraArgs -> Update (ContractId A.Allocation, [ContractId H.Holding])
+allocate token settlement authorizer deadline sides reserve meta inputs extraArgs = do
+  requestedAt <- getTime
+  result <- exercise token.allocationFactory AI.AllocationFactory_Allocate with
+    settlement; requestedAt; inputHoldingCids = inputs
+    allocation = allocationSpec token authorizer deadline sides reserve meta
+    actors = accountParties token.instrument.admin authorizer; extraArgs
+  cid <- case result.output of
+    AI.AllocationInstructionResult_Completed cid -> pure cid
+    _ -> abort eAllocationIncomplete
+  pure (cid, concatMap snd (TextMap.toList result.authorizerChangeCids))
+
+-- | Settle two allocations without continuations and return each authorizer's holdings in input order.
+settlePair : Token -> A.SettlementInfo -> [A.TransferLeg] -> ContractId A.Allocation -> [A.TransferLegSide]
+  -> ContractId A.Allocation -> [A.TransferLegSide] -> ExtraArgs -> Update ([ContractId H.Holding], [ContractId H.Holding])
+settlePair token settlement legs traderCid extraSides poolCid poolSides extraArgs = do
+  result <- exercise token.settlementFactory A.SettlementFactory_SettleBatch with
+    settlement; transferLegs = legs; actors = settlement.executors; extraArgs
+    allocations =
+      [ A.FinalizedAllocation with allocationCid = traderCid; extraTransferLegSides = extraSides; nextIterationFunding = None
+      , A.FinalizedAllocation with allocationCid = poolCid; extraTransferLegSides = poolSides; nextIterationFunding = None
+      ]
+  case result.allocationSettleResults of
+    [traderResult, poolResult] -> do
+      assertMsg eTraderAllocationIncomplete (traderResult.output == A.AllocationResult_Settled None)
+      assertMsg ePoolAllocationIncomplete (poolResult.output == A.AllocationResult_Settled None)
+      pure (concatMap snd (TextMap.toList traderResult.authorizerHoldingCids),
+        concatMap snd (TextMap.toList poolResult.authorizerHoldingCids))
+    _ -> abort eUnexpectedSettlementResults
+
+-- | Pairs an allocation ID with the token arguments needed to recover it.
+data AllocationRecovery = AllocationRecovery with
+    allocationCid : ContractId A.Allocation
+    extraArgs : ExtraArgs
+  deriving (Eq, Show)
+
+-- | Recovers the trader's expired allocations for this pool.
+recoverAllocations : ContractId pool -> Party -> [AllocationRecovery] -> Update [A.AllocationResult]
+recoverAllocations poolCid trader withdrawals = do
+  assertMsg eInvalidWithdrawalSize (not (null withdrawals))
+  assertMsg eDuplicateWithdrawalAllocation (uniqueOn (.allocationCid) withdrawals)
+  forA withdrawals $ \withdrawal -> do
+    allocation <- view <$> fetch withdrawal.allocationCid
+    assertMsg eWithdrawalAccountMismatch (allocation.allocation.authorizer == basicAccount trader)
+    assertMsg eWithdrawalPoolMismatch (allocation.settlement.cid == Some (toAnyContractId poolCid))
+    optional (abort eWithdrawalDeadlineMissing)
+      (assertDeadlineExceeded allocationSettlementDeadlineLabel) allocation.allocation.settlementDeadline
+    result <- exercise withdrawal.allocationCid A.Allocation_Withdraw with
+      actors = [trader]; extraArgs = withdrawal.extraArgs
+    assertMsg eTokenWithdrawalIncomplete (result.output == A.AllocationResult_Withdrawn)
+    pure result

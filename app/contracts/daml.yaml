@@ -13,3 +13,4 @@ build-options:
   - --package=splice-api-token-allocation-instruction-v2-1.0.0
   - --package=splice-api-token-holding-v2-1.0.0
   - --package=splice-api-token-metadata-v1-1.0.0
+  - --package=splice-token-standard-utils-2.0.0

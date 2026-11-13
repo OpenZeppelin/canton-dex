@@ -1,13 +1,52 @@
--- | Fee validation and minimum LP supply for pools.
+-- | Fee validation and liquidity calculations with conservative rounding.
 module Lib.Math where
 
 import DA.Numeric qualified as Numeric
+import Errors
 
 -- | Accept whole basis points in [0, 10000), so the input fee stays below 100%.
 validFee : Decimal -> Bool
 validFee feeBps = feeBps >= 0.0 && feeBps < 10000.0
   && Numeric.roundNumeric 0 Numeric.RoundingFloor feeBps == feeBps
 
--- | Liquidity uses ten-decimal LP shares; this supply remains permanently unredeemable.
-minimumLiquidity : Decimal
-minimumLiquidity = 0.0000001
+-- | Scale an amount by numerator / denominator for proportional LP shares or reserve amounts.
+-- Round once to the requested precision; numeric overflow rejects the operation.
+liquidityRatio : Int -> Numeric.RoundingMode -> Decimal -> Decimal -> Decimal -> Decimal
+liquidityRatio decimals rounding amount numerator denominator =
+  let top = Numeric.shift @0 amount * Numeric.shift @0 numerator
+      quantum = intToNumeric @0 (10 ^ (10 - decimals))
+      bottom = Numeric.shift @0 denominator * quantum
+      floor = integerFloorDivision top bottom
+      result = case rounding of
+        Numeric.RoundingFloor -> floor
+        Numeric.RoundingCeiling -> if floor * bottom < top then floor + 1.0 else floor
+        _ -> error eUnsupportedLiquidityRounding
+  in Numeric.shift @10 (result * quantum)
+
+-- | Compute initial LP supply as sqrt(base * quote), floored to ten decimal places.
+-- Integer Newton iteration keeps the floor exact, including the final quantum.
+initialLpSupply : Decimal -> Decimal -> Decimal
+initialLpSupply base quote =
+  Numeric.shift @10 (integerSquareRoot (Numeric.shift @0 (Numeric.mul @20 base quote)))
+
+-- | Divide nonnegative integers, rounding down without overflowing the rounding correction.
+integerFloorDivision : Numeric 0 -> Numeric 0 -> Numeric 0
+integerFloorDivision top bottom =
+  let candidate = max 0.0 (Numeric.div @0 top bottom - 1.0)
+      remainder = top - candidate * bottom
+  in if remainder >= bottom then candidate + 1.0 else candidate
+
+-- | Compute the floor square root of a nonnegative integer for initial LP issuance.
+integerSquareRoot : Numeric 0 -> Numeric 0
+integerSquareRoot value
+  | value < 0.0 = error eNegativeSquareRoot
+  | value < 2.0 = value
+  | otherwise = squareRootStep value (integerFloorDivision value 2.0 + 1.0) 128
+
+-- | Refine an upper square-root estimate with integer Newton steps; abort if convergence exceeds the limit.
+squareRootStep : Numeric 0 -> Numeric 0 -> Int -> Numeric 0
+squareRootStep value current remaining =
+  let next = integerFloorDivision (current + integerFloorDivision value current) 2.0
+  in if next >= current then current
+     else if remaining == 0 then error eSquareRootIterationLimit
+     else squareRootStep value next (remaining - 1)
