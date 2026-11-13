@@ -6,13 +6,10 @@ import Daml.Script
 import Errors
 import Fixtures
 import PoolFactory
-import Splice.Api.Token.AllocationInstructionV2 qualified as AI
-import Splice.Api.Token.AllocationV2 qualified as A
 
--- | Creates a pool with the requested settings and empty reserves.
+-- | Accepting a proposal creates an empty pool with the requested settings and archives the proposal.
 proposalCreatesEmptyPool : Script ()
 proposalCreatesEmptyPool = script do
-  -- Setup
   (parties, settings, factory, accept) <- creationFixture ()
 
   proposal <- submit parties.venueOperator $
@@ -32,10 +29,9 @@ proposalCreatesEmptyPool = script do
   (state.baseReserve, state.quoteReserve, state.lpTokenSupply) === (0.0, 0.0, 0.0)
   (state.baseHoldingCids, state.quoteHoldingCids) === ([], [])
 
--- | Rejects invalid settings and pool acceptance by the wrong party.
+-- | Invalid pool settings, acceptance by the operator and a zero initial ratio all fail.
 creationRequiresApprovedActorsAndValidSettings : Script ()
 creationRequiresApprovedActorsAndValidSettings = script do
-  -- Setup
   (parties, settings, factory, accept) <- creationFixture ()
 
   submitFailsWith eFactoryAuthorityMismatch (actAs parties.venueOperator) $
@@ -43,7 +39,7 @@ creationRequiresApprovedActorsAndValidSettings = script do
   submitFailsWith eInvalidPoolSettings (actAs parties.venueOperator) $
     exerciseCmd factory PoolFactory_ProposePool with settings = settings with quoteToken = settings.baseToken
 
-  -- Now use a valid proposal to check acceptance.
+  -- A valid proposal still requires the DVV's approval and a positive initial ratio.
   proposal <- submit parties.venueOperator $
     exerciseCmd factory PoolFactory_ProposePool with settings
   submitFailsAuthorization
@@ -53,10 +49,9 @@ creationRequiresApprovedActorsAndValidSettings = script do
     exerciseCmd proposal (accept with initialRatio = 0.0)
   queryContractId parties.dvv proposal >>= (=== Some (PoolProposal factory parties.venueOperator settings))
 
--- | Checks that rejecting or withdrawing a proposal archives it.
+-- | The DVV can reject a proposal and the operator can withdraw one; both actions archive it.
 proposalsCanBeRejectedOrWithdrawn : Script ()
 proposalsCanBeRejectedOrWithdrawn = script do
-  -- Setup
   (parties, settings, factory, _) <- creationFixture ()
 
   rejected <- submit parties.venueOperator $
@@ -69,10 +64,9 @@ proposalsCanBeRejectedOrWithdrawn = script do
   submit parties.venueOperator $ exerciseCmd withdrawn PoolProposal_Withdraw
   queryContractId parties.dvv withdrawn >>= (=== None)
 
--- | Checks that the factory is active and the operator and token admins match.
+-- | Acceptance rejects mismatched LP token admins, a different operator and an archived factory.
 acceptanceChecksFactoryAndTokenAdmins : Script ()
 acceptanceChecksFactoryAndTokenAdmins = script do
-  -- Setup
   (parties, settings, factory, accept) <- creationFixture ()
   proposal <- submit parties.venueOperator $
     exerciseCmd factory PoolFactory_ProposePool with settings
@@ -99,12 +93,5 @@ creationFixture () = do
   parties <- allocateParties ()
   settings <- settingsFor parties
   factory <- submit parties.dvv $ createCmd PoolFactory with dvv = parties.dvv; venueOperator = parties.venueOperator
-  lpRules <- submit parties.dvv $ createCmd (rules parties.dvv)
-  let accept = PoolProposal_Accept with
-        initialRatio = 2.0
-        lpAllocationFactory = toInterfaceContractId @AI.AllocationFactory lpRules
-        lpSettlementFactory = toInterfaceContractId @A.SettlementFactory lpRules
+  accept <- acceptArgs parties 2.0
   pure (parties, settings, factory, accept)
-
-acceptAs : Parties -> SubmitOptions
-acceptAs parties = actAs parties.dvv <> readAs [parties.baseRegistrar, parties.quoteRegistrar]
