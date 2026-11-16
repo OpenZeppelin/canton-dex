@@ -36,9 +36,9 @@ Stores the proposed settings and factory reference.
 
 | Choice | Controller | Action |
 | --- | --- | --- |
-| **`Pool_SettleSwaps`** (nonconsuming) | `dvv` and the `venueOperator` argument | Settles an ordered batch of [swaps](https://github.com/OpenZeppelin/canton-dex/blob/b9044c3782a41a4e41d894f2f0dcbe623f2af614/docs/flows/pool-swap.md) and returns `SwapBatchResult`. |
-| **`Pool_SettleDeposits`** (nonconsuming) | `dvv` and the `venueOperator` argument | Settles an ordered batch of [deposits with LP minting](https://github.com/OpenZeppelin/canton-dex/blob/b9044c3782a41a4e41d894f2f0dcbe623f2af614/docs/flows/pool-provide-liquidity.md) and returns `AddLiquidityBatchResult`. |
-| **`Pool_SettleWithdrawals`** (nonconsuming) | `dvv` and the `venueOperator` argument | Settles an ordered batch of [LP redemptions with burning](https://github.com/OpenZeppelin/canton-dex/blob/b9044c3782a41a4e41d894f2f0dcbe623f2af614/docs/flows/pool-withdraw-liquidity.md) and returns `WithdrawLiquidityBatchResult`. |
+| **`Pool_SettleSwaps`** (nonconsuming) | `dvv` and the `venueOperator` argument | Settles an ordered batch of swaps and returns `SwapBatchResult`. |
+| **`Pool_SettleDeposits`** (nonconsuming) | `dvv` and the `venueOperator` argument | Settles an ordered batch of deposits with LP minting and returns `AddLiquidityBatchResult`. |
+| **`Pool_SettleWithdrawals`** (nonconsuming) | `dvv` and the `venueOperator` argument | Settles an ordered batch of LP redemptions with burning and returns `WithdrawLiquidityBatchResult`. |
 
 Each choice takes `venueOperator`, `configCid`, `stateCid` and `requests` for its operation; swaps also take `batchId`. Each batch settles atomically and replaces `PoolState` once.
 
@@ -58,7 +58,7 @@ Stores the pool's operator, swap fee and initial ratio.
 
 ### `template PoolState`
 
-Tracks reserves, their backing holding IDs and total LP supply. All amounts start at zero, with no holdings. The first [settled deposit](https://github.com/OpenZeppelin/canton-dex/blob/b9044c3782a41a4e41d894f2f0dcbe623f2af614/docs/flows/pool-provide-liquidity.md) creates the reserve holdings.
+Tracks reserves, their backing holding IDs and total LP supply. All amounts start at zero, with no holdings. The first settled deposit creates the reserve holdings.
 
 - **Signatory:** `dvv`.
 - **Observers:** none.
