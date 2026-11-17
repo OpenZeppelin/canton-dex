@@ -54,7 +54,7 @@ traderUsesPoolUntilKycIsRevoked = script do
   _ <- settleDeposit f pool.stateCid deposit
   request <- prepareRedemption f alice accessCid "onboarding-withdrawal" 1.0
   setTime (addRelTime request.terms.settlementDeadline (seconds 1))
-  _ <- submit options $ exerciseCmd accessCid (recoverArgs f (liquidityAllocationCids request))
+  _ <- submit options $ exerciseCmd accessCid (recoverArgs f (withdrawalAllocationCids request))
   queryContractId alice accessCid >>= (=== Some access)
 
   -- Revoking KYC makes all four choices fail before they process the request.

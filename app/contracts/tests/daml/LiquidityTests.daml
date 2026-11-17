@@ -20,7 +20,7 @@ lifecycleMintsRefundsAndBurns = script do
   (bobAccess, second) <- prepareDeposit f bob "proportional" 50.0 60.0
   disclosures <- settlementDisclosures f f.pool.stateCid
   submitFailsWith eInitialLiquidityBatch (settlementOptions f disclosures) $
-    exerciseCmd f.pool.poolCid (poolDepositArgs f f.pool.stateCid [liquidityItem first, liquidityItem second])
+    exerciseCmd f.pool.poolCid (poolDepositArgs f f.pool.stateCid [depositItem first, depositItem second])
   (initialState, initial) <- settleDeposit f f.pool.stateCid first
   initial.lpAmount === 100.0 - minimumLiquidity
   (addedState, added) <- settleDeposit f initialState second
@@ -53,12 +53,13 @@ depositBatchRollsBackAndSettles = script do
   before <- queryContractId f.parties.dvv f.pool.stateCid
   let tooHigh = second with terms = second.terms with minLpOut = 21.0
   submitFailsWith eDepositBelowMinimumOutput (settlementOptions f disclosures) $
-    exerciseCmd f.pool.poolCid (poolDepositArgs f f.pool.stateCid [liquidityItem first, liquidityItem tooHigh])
+    exerciseCmd f.pool.poolCid (poolDepositArgs f f.pool.stateCid [depositItem first, depositItem tooHigh])
   queryContractId f.parties.dvv f.pool.stateCid >>= (=== before)
-  forA_ [first, second] assertAllocationsPending
+  forA_ [first, second] $ \request ->
+    assertAllocationsPending request.trader (depositAllocationCids request)
 
   -- Settle the original requests and check the unused quote tokens return to Bob.
-  result <- settleDepositBatch f f.pool.stateCid [liquidityItem first, liquidityItem second]
+  result <- settleDepositBatch f f.pool.stateCid [depositItem first, depositItem second]
   result.outcomes === [DepositOutcome 10.0 10.0 0.0 0.0 10.0, DepositOutcome 20.0 20.0 0.0 5.0 20.0]
   state <- assertBacking f result.stateCid
   (state.baseReserve, state.quoteReserve, state.lpTokenSupply) === (130.0, 130.0, 130.0)
@@ -81,12 +82,13 @@ withdrawalBatchRollsBackAndSettles = script do
   before <- queryContractId f.parties.dvv addedState
   let tooHigh = second with terms = second.terms with minQuoteOut = 21.0
   submitFailsWith eWithdrawalBelowMinimumOutput (settlementOptions f disclosures) $
-    exerciseCmd f.pool.poolCid (poolWithdrawalArgs f addedState [liquidityItem first, liquidityItem tooHigh])
+    exerciseCmd f.pool.poolCid (poolWithdrawalArgs f addedState [withdrawalItem first, withdrawalItem tooHigh])
   queryContractId f.parties.dvv addedState >>= (=== before)
-  forA_ [first, second] assertAllocationsPending
+  forA_ [first, second] $ \request ->
+    assertAllocationsPending request.trader (withdrawalAllocationCids request)
 
   -- Settle the original batch and check payouts against the pool's remaining holdings.
-  result <- settleWithdrawalBatch f addedState [liquidityItem first, liquidityItem second]
+  result <- settleWithdrawalBatch f addedState [withdrawalItem first, withdrawalItem second]
   result.outcomes === [WithdrawalOutcome 10.0 10.0 10.0, WithdrawalOutcome 20.0 20.0 20.0]
   state <- assertBacking f result.stateCid
   (state.baseReserve, state.quoteReserve, state.lpTokenSupply) === (120.0, 120.0, 120.0)
@@ -102,7 +104,7 @@ settlementChecksTermsAndAuthority = script do
   (accessCid, request) <- prepareDeposit f alice "signed-deposit" 100.0 400.0
   wrongOperator <- allocateParty "WrongOperator"
   disclosures <- settlementDisclosures f f.pool.stateCid
-  let args = poolDepositArgs f f.pool.stateCid [liquidityItem request]
+  let args = poolDepositArgs f f.pool.stateCid [depositItem request]
       wrongOperatorOptions = actAs [f.parties.dvv, wrongOperator] <> readAs f.parties.venueOperator
   forA_ [f.parties.dvv, f.parties.venueOperator] $ \actor ->
     submitFailsAuthorization (actAs actor <> readAs [f.parties.dvv, f.parties.venueOperator] <> discloseMany disclosures) $
@@ -111,13 +113,13 @@ settlementChecksTermsAndAuthority = script do
     exerciseCmd f.pool.poolCid (args with venueOperator = wrongOperator)
   let altered = request with terms = request.terms with minLpOut = 100.0
   submitFailsWith eAllocationSettlementMismatch (settlementOptions f disclosures) $
-    exerciseCmd f.pool.poolCid (args with requests = [liquidityItem altered])
+    exerciseCmd f.pool.poolCid (args with requests = [depositItem altered])
   (depositedState, _) <- settleDeposit f f.pool.stateCid request
 
   -- The same checks must hold when the trader withdraws.
   redemption <- prepareRedemption f alice accessCid "signed-withdrawal" 10.0
   withdrawalDisclosures <- settlementDisclosures f depositedState
-  let withdrawalArgs = poolWithdrawalArgs f depositedState [liquidityItem redemption]
+  let withdrawalArgs = poolWithdrawalArgs f depositedState [withdrawalItem redemption]
   forA_ [f.parties.dvv, f.parties.venueOperator] $ \actor ->
     submitFailsAuthorization (actAs actor <> readAs [f.parties.dvv, f.parties.venueOperator] <> discloseMany withdrawalDisclosures) $
       exerciseCmd f.pool.poolCid withdrawalArgs
@@ -125,7 +127,7 @@ settlementChecksTermsAndAuthority = script do
     exerciseCmd f.pool.poolCid (withdrawalArgs with venueOperator = wrongOperator)
   let alteredWithdrawal = redemption with terms = redemption.terms with minBaseOut = 1.0
   submitFailsWith eAllocationSettlementMismatch (settlementOptions f withdrawalDisclosures) $
-    exerciseCmd f.pool.poolCid (withdrawalArgs with requests = [liquidityItem alteredWithdrawal])
+    exerciseCmd f.pool.poolCid (withdrawalArgs with requests = [withdrawalItem alteredWithdrawal])
   (_, withdrawn) <- redeem f depositedState redemption
   (withdrawn.baseAmount, withdrawn.quoteAmount) === (5.0, 20.0)
 
@@ -143,10 +145,10 @@ fragmentedReservesRollBackBatch = script do
   -- Repeat with duplicate base holdings and duplicate quote holdings in the new state.
   forA_ [(eBaseReserveNotConsolidated, fragmentedBase), (eQuoteReserveNotConsolidated, fragmentedQuote)] $ \(expected, invalid) -> do
     submitFailsWith expected options $
-      exerciseCmd f.pool.poolCid (poolDepositArgs f f.pool.stateCid [liquidityItem request])
+      exerciseCmd f.pool.poolCid (poolDepositArgs f f.pool.stateCid [depositItem request])
         *> createCmd invalid
     assertBacking f f.pool.stateCid >>= (=== before)
-    assertAllocationsPending request
+    assertAllocationsPending request.trader (depositAllocationCids request)
     availableBalance trader f.poolValue.lpToken.instrument >>= (=== 0.0)
     query @LiquidityReceipt trader >>= (=== [])
 
@@ -159,7 +161,7 @@ expiredDepositCanBeRecovered = script do
   (f, trader) <- traderFixture (emptyPool 1.0) "ExpiredProvider"
   (accessCid, request) <- prepareDeposit f trader "expires" 10.0 10.0
   disclosures <- rulesDisclosures f
-  let recover = recoverArgs f (liquidityAllocationCids request)
+  let recover = recoverArgs f (depositAllocationCids request)
       options = actAs trader <> discloseMany disclosures
   submitMustFail options $ exerciseCmd accessCid recover
 

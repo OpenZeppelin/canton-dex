@@ -85,7 +85,7 @@ template Pool
         venueOperator : Party
         configCid : ContractId PoolConfig
         stateCid : ContractId PoolState
-        requests : [DepositBatchRequest Pool]
+        requests : [DepositBatchRequest]
       controller dvv, venueOperator
       do
         (config, state) <- loadConfigAndState this self configCid stateCid
@@ -103,7 +103,7 @@ template Pool
         venueOperator : Party
         configCid : ContractId PoolConfig
         stateCid : ContractId PoolState
-        requests : [WithdrawalBatchRequest Pool]
+        requests : [WithdrawalBatchRequest]
       controller dvv, venueOperator
       do
         (config, state) <- loadConfigAndState this self configCid stateCid
@@ -233,7 +233,7 @@ validateWithdrawalTerms pool t = do
 -- | Lock the trader's maximum base and quote deposits and authorize LP receipt under the same terms.
 requestDeposit : Pool -> PoolConfig -> Party -> DepositTerms
   -> [ContractId H.Holding] -> [ContractId H.Holding] -> ExtraArgs -> ExtraArgs -> ExtraArgs
-  -> Update (DepositRequest Pool)
+  -> Update DepositRequest
 requestDeposit pool config trader terms baseInputs quoteInputs baseArgs quoteArgs lpArgs = do
   requireTraderDistinct pool.dvv config.venueOperator trader
   validateDepositTerms pool terms
@@ -248,11 +248,11 @@ requestDeposit pool config trader terms baseInputs quoteInputs baseArgs quoteArg
     [] (iterationFunding pool.quoteToken terms.maxQuoteAmount) emptyMetadata quoteInputs quoteArgs
   (lpAllocation, _) <- allocate pool.lpToken settlement account deadline
     [] (iterationFunding pool.lpToken 0.0) (minimumMetadata minLpOutKey terms.minLpOut) [] lpArgs
-  pure LiquidityRequest with poolCid = config.poolCid; trader; terms; baseAllocation; quoteAllocation; lpAllocation
+  pure DepositRequest with trader; terms; baseAllocation; quoteAllocation; lpAllocation
 
 -- | Lock LP tokens for burning and authorize base/quote receipts with the trader's signed minimums.
 requestWithdrawal : Pool -> PoolConfig -> Party -> WithdrawalTerms
-  -> [ContractId H.Holding] -> ExtraArgs -> ExtraArgs -> ExtraArgs -> Update (WithdrawalRequest Pool)
+  -> [ContractId H.Holding] -> ExtraArgs -> ExtraArgs -> ExtraArgs -> Update WithdrawalRequest
 requestWithdrawal pool config trader terms lpInputs baseArgs quoteArgs lpArgs = do
   requireTraderDistinct pool.dvv config.venueOperator trader
   validateWithdrawalTerms pool terms
@@ -267,14 +267,14 @@ requestWithdrawal pool config trader terms lpInputs baseArgs quoteArgs lpArgs = 
     [] (iterationFunding pool.baseToken 0.0) (minimumMetadata minBaseOutKey terms.minBaseOut) [] baseArgs
   (quoteAllocation, _) <- allocate pool.quoteToken settlement account deadline
     [] (iterationFunding pool.quoteToken 0.0) (minimumMetadata minQuoteOutKey terms.minQuoteOut) [] quoteArgs
-  pure LiquidityRequest with poolCid = config.poolCid; trader; terms; baseAllocation; quoteAllocation; lpAllocation
+  pure WithdrawalRequest with trader; terms; baseAllocation; quoteAllocation; lpAllocation
 
 -- | Cap the number of requests settled atomically in one pool transaction.
 maxSettlementBatchSize : Int
 maxSettlementBatchSize = 20
 
 -- | Reject empty or oversized deposit batches and reused allocations.
-validateDepositBatch : [DepositBatchRequest pool] -> Update ()
+validateDepositBatch : [DepositBatchRequest] -> Update ()
 validateDepositBatch requests = do
   assertMsg (eInvalidBatchSize maxSettlementBatchSize) (not (null requests) && length requests <= maxSettlementBatchSize)
   let allocationCids = concatMap (\item ->
@@ -282,7 +282,7 @@ validateDepositBatch requests = do
   assertMsg eDuplicateAllocation (length allocationCids == length (dedup allocationCids))
 
 -- | Require a nonempty, bounded withdrawal batch with no allocation reused across requests or legs.
-validateWithdrawalBatch : [WithdrawalBatchRequest pool] -> Update ()
+validateWithdrawalBatch : [WithdrawalBatchRequest] -> Update ()
 validateWithdrawalBatch requests = do
   assertMsg (eInvalidBatchSize maxSettlementBatchSize) (not (null requests) && length requests <= maxSettlementBatchSize)
   let allocationCids = concatMap (\item ->
@@ -322,7 +322,7 @@ type AddLiquidityBatchResult = LiquidityBatchResult DepositOutcome
 
 -- | Settle deposits in order, mint LP tokens and record receipts against the updated reserves.
 -- The caller persists the final state; the first deposit also locks the minimum LP supply.
-settleDeposits : Pool -> PoolConfig -> PoolState -> [DepositBatchRequest Pool]
+settleDeposits : Pool -> PoolConfig -> PoolState -> [DepositBatchRequest]
   -> Update (PoolState, [ContractId LiquidityReceipt], [DepositOutcome])
 settleDeposits _ _ state [] = pure (state, [], [])
 settleDeposits pool config state (item :: rest) = do
@@ -331,7 +331,6 @@ settleDeposits pool config state (item :: rest) = do
       terms = request.terms
       tokenArgs = item.tokenArgs
       initial = state.lpTokenSupply == 0.0
-  assertMsg eDepositPoolMismatch (request.poolCid == poolCid)
   requireTraderDistinct pool.dvv config.venueOperator request.trader
   validateDepositTerms pool terms
   assertMsg eInitialLiquidityBatch (not initial || null rest)
@@ -360,7 +359,7 @@ settleDeposits pool config state (item :: rest) = do
 
 -- | Settle withdrawals in order, pay out reserves, burn LP tokens and record receipts.
 -- Keep the minimum LP supply locked and return the final state for the caller to persist.
-settleWithdrawals : Pool -> PoolConfig -> PoolState -> [WithdrawalBatchRequest Pool]
+settleWithdrawals : Pool -> PoolConfig -> PoolState -> [WithdrawalBatchRequest]
   -> Update (PoolState, [ContractId LiquidityReceipt], [WithdrawalOutcome])
 settleWithdrawals _ _ state [] = pure (state, [], [])
 settleWithdrawals pool config state (item :: rest) = do
@@ -368,7 +367,6 @@ settleWithdrawals pool config state (item :: rest) = do
       request = item.request
       terms = request.terms
       tokenArgs = item.tokenArgs
-  assertMsg eWithdrawalRequestPoolMismatch (request.poolCid == poolCid)
   requireTraderDistinct pool.dvv config.venueOperator request.trader
   validateWithdrawalTerms pool terms
   assertMsg eWithdrawalExceedsCirculatingSupply (terms.lpAmount <= state.lpTokenSupply - minimumLiquidity)

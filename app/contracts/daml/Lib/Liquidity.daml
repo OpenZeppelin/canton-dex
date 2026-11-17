@@ -43,17 +43,21 @@ data WithdrawalTerms = WithdrawalTerms with
     settlementDeadline : Time
   deriving (Eq, Show)
 
-data LiquidityRequest pool terms = LiquidityRequest with
-    poolCid : ContractId pool
+data DepositRequest = DepositRequest with
     trader : Party
-    terms : terms
+    terms : DepositTerms
     baseAllocation : ContractId A.Allocation
     quoteAllocation : ContractId A.Allocation
     lpAllocation : ContractId A.Allocation
   deriving (Eq, Show)
 
-type DepositRequest pool = LiquidityRequest pool DepositTerms
-type WithdrawalRequest pool = LiquidityRequest pool WithdrawalTerms
+data WithdrawalRequest = WithdrawalRequest with
+    trader : Party
+    terms : WithdrawalTerms
+    baseAllocation : ContractId A.Allocation
+    quoteAllocation : ContractId A.Allocation
+    lpAllocation : ContractId A.Allocation
+  deriving (Eq, Show)
 
 data LiquidityTokenArgs = LiquidityTokenArgs with
     baseAllocationArgs : ExtraArgs
@@ -64,13 +68,15 @@ data LiquidityTokenArgs = LiquidityTokenArgs with
     lpSettlementArgs : ExtraArgs
   deriving (Eq, Show)
 
-data LiquidityBatchRequest pool terms = LiquidityBatchRequest with
-    request : LiquidityRequest pool terms
+data DepositBatchRequest = DepositBatchRequest with
+    request : DepositRequest
     tokenArgs : LiquidityTokenArgs
   deriving (Eq, Show)
 
-type DepositBatchRequest pool = LiquidityBatchRequest pool DepositTerms
-type WithdrawalBatchRequest pool = LiquidityBatchRequest pool WithdrawalTerms
+data WithdrawalBatchRequest = WithdrawalBatchRequest with
+    request : WithdrawalRequest
+    tokenArgs : LiquidityTokenArgs
+  deriving (Eq, Show)
 
 data DepositOutcome = DepositOutcome with
     baseAmount : Decimal
@@ -170,7 +176,7 @@ settleLiquidityAsset token poolAccount trader settlement deadline label flow amo
   pure (change <> retained)
 
 -- | Mint the quoted LP amount to the trader and verify the resulting holdings match it exactly.
-settleMint : Token -> A.SettlementInfo -> DepositRequest pool -> Decimal -> ExtraArgs -> ExtraArgs -> Update ()
+settleMint : Token -> A.SettlementInfo -> DepositRequest -> Decimal -> ExtraArgs -> ExtraArgs -> Update ()
 settleMint lpToken settlement request amount allocationArgs settlementArgs = do
   let terms = request.terms
       account = basicAccount request.trader
@@ -184,7 +190,7 @@ settleMint lpToken settlement request amount allocationArgs settlementArgs = do
   assertMsg eLpMintDeliveryMismatch (total == amount)
 
 -- | Burn the LP amount locked by the withdrawal request; reject any holdings returned by the burn.
-settleBurn : Token -> A.SettlementInfo -> WithdrawalRequest pool -> ExtraArgs -> ExtraArgs -> Update ()
+settleBurn : Token -> A.SettlementInfo -> WithdrawalRequest -> ExtraArgs -> ExtraArgs -> Update ()
 settleBurn lpToken settlement request allocationArgs settlementArgs = do
   let terms = request.terms
       account = basicAccount request.trader

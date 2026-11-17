@@ -165,12 +165,6 @@ eDepositBelowMinimumOutput = "LP output must be positive and meet the signed min
 eWithdrawalBelowMinimumOutput : Text
 eWithdrawalBelowMinimumOutput = "Both withdrawal amounts must be positive and meet the signed minimums"
 
-eDepositPoolMismatch : Text
-eDepositPoolMismatch = "The deposit request is for a different pool"
-
-eWithdrawalRequestPoolMismatch : Text
-eWithdrawalRequestPoolMismatch = "The withdrawal request is for a different pool"
-
 eWithdrawalExceedsCirculatingSupply : Text
 eWithdrawalExceedsCirculatingSupply = "Withdrawal exceeds the redeemable LP supply"
 

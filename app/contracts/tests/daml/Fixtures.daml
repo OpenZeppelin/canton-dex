@@ -148,14 +148,14 @@ withdrawalTerms requestId lpAmount settlementDeadline = WithdrawalTerms with
   requestId; lpAmount; minBaseOut = 0.0; minQuoteOut = 0.0; settlementDeadline
 
 prepareDeposit : PoolFixture -> Party -> Text -> Decimal -> Decimal
-  -> Script (ContractId PoolAccess, DepositRequest Pool)
+  -> Script (ContractId PoolAccess, DepositRequest)
 prepareDeposit f trader requestId maxBaseAmount maxQuoteAmount = do
   (_, accessCid) <- accessFixture f.parties.venueOperator trader f.pool.poolCid
   request <- prepareDepositWithAccess f trader accessCid requestId maxBaseAmount maxQuoteAmount
   pure (accessCid, request)
 
 prepareDepositWithAccess : PoolFixture -> Party -> ContractId PoolAccess -> Text -> Decimal -> Decimal
-  -> Script (DepositRequest Pool)
+  -> Script DepositRequest
 prepareDepositWithAccess f trader accessCid requestId maxBaseAmount maxQuoteAmount = do
   base <- mint f.poolValue.baseToken (basicAccount trader) maxBaseAmount
   quote <- mint f.poolValue.quoteToken (basicAccount trader) maxQuoteAmount
@@ -167,39 +167,42 @@ prepareDepositWithAccess f trader accessCid requestId maxBaseAmount maxQuoteAmou
       configCid = f.pool.configCid; terms; baseHoldingCids = [base]; quoteHoldingCids = [quote]
       baseAllocationArgs = emptyArgs; quoteAllocationArgs = emptyArgs; lpAllocationArgs = emptyArgs
 
-settleDeposit : PoolFixture -> ContractId PoolState -> DepositRequest Pool -> Script (ContractId PoolState, DepositOutcome)
+settleDeposit : PoolFixture -> ContractId PoolState -> DepositRequest -> Script (ContractId PoolState, DepositOutcome)
 settleDeposit f stateCid request = do
-  batch <- settleDepositBatch f stateCid [liquidityItem request]
+  batch <- settleDepositBatch f stateCid [depositItem request]
   let [outcome] = batch.outcomes
   pure (batch.stateCid, outcome)
 
-liquidityItem : LiquidityRequest Pool terms -> LiquidityBatchRequest Pool terms
-liquidityItem request = LiquidityBatchRequest with request; tokenArgs = liquidityArgs
+depositItem : DepositRequest -> DepositBatchRequest
+depositItem request = DepositBatchRequest with request; tokenArgs = liquidityArgs
 
-poolDepositArgs : PoolFixture -> ContractId PoolState -> [DepositBatchRequest Pool] -> Pool_SettleDeposits
+withdrawalItem : WithdrawalRequest -> WithdrawalBatchRequest
+withdrawalItem request = WithdrawalBatchRequest with request; tokenArgs = liquidityArgs
+
+poolDepositArgs : PoolFixture -> ContractId PoolState -> [DepositBatchRequest] -> Pool_SettleDeposits
 poolDepositArgs f stateCid requests = Pool_SettleDeposits with
   venueOperator = f.parties.venueOperator; configCid = f.pool.configCid; stateCid; requests
 
-poolWithdrawalArgs : PoolFixture -> ContractId PoolState -> [WithdrawalBatchRequest Pool] -> Pool_SettleWithdrawals
+poolWithdrawalArgs : PoolFixture -> ContractId PoolState -> [WithdrawalBatchRequest] -> Pool_SettleWithdrawals
 poolWithdrawalArgs f stateCid requests = Pool_SettleWithdrawals with
   venueOperator = f.parties.venueOperator; configCid = f.pool.configCid; stateCid; requests
 
 settlementOptions : PoolFixture -> [Disclosure] -> SubmitOptions
 settlementOptions f disclosures = actAs [f.parties.dvv, f.parties.venueOperator] <> discloseMany disclosures
 
-settleDepositBatch : PoolFixture -> ContractId PoolState -> [DepositBatchRequest Pool] -> Script AddLiquidityBatchResult
+settleDepositBatch : PoolFixture -> ContractId PoolState -> [DepositBatchRequest] -> Script AddLiquidityBatchResult
 settleDepositBatch f stateCid requests = do
   disclosures <- settlementDisclosures f stateCid
   submit (settlementOptions f disclosures) $
     exerciseCmd f.pool.poolCid (poolDepositArgs f stateCid requests)
 
-settleWithdrawalBatch : PoolFixture -> ContractId PoolState -> [WithdrawalBatchRequest Pool] -> Script WithdrawLiquidityBatchResult
+settleWithdrawalBatch : PoolFixture -> ContractId PoolState -> [WithdrawalBatchRequest] -> Script WithdrawLiquidityBatchResult
 settleWithdrawalBatch f stateCid requests = do
   disclosures <- settlementDisclosures f stateCid
   submit (settlementOptions f disclosures) $
     exerciseCmd f.pool.poolCid (poolWithdrawalArgs f stateCid requests)
 
-prepareRedemption : PoolFixture -> Party -> ContractId PoolAccess -> Text -> Decimal -> Script (WithdrawalRequest Pool)
+prepareRedemption : PoolFixture -> Party -> ContractId PoolAccess -> Text -> Decimal -> Script WithdrawalRequest
 prepareRedemption f trader accessCid requestId lpAmount = do
   holdings <- availableHoldings trader f.poolValue.lpToken.instrument
   let lpHoldingCids = map (toInterfaceContractId @H.Holding . fst) holdings
@@ -211,9 +214,9 @@ prepareRedemption f trader accessCid requestId lpAmount = do
       configCid = f.pool.configCid; terms; lpHoldingCids
       baseAllocationArgs = emptyArgs; quoteAllocationArgs = emptyArgs; lpAllocationArgs = emptyArgs
 
-redeem : PoolFixture -> ContractId PoolState -> WithdrawalRequest Pool -> Script (ContractId PoolState, WithdrawalOutcome)
+redeem : PoolFixture -> ContractId PoolState -> WithdrawalRequest -> Script (ContractId PoolState, WithdrawalOutcome)
 redeem f stateCid request = do
-  batch <- settleWithdrawalBatch f stateCid [liquidityItem request]
+  batch <- settleWithdrawalBatch f stateCid [withdrawalItem request]
   let [outcome] = batch.outcomes
   pure (batch.stateCid, outcome)
 
@@ -256,12 +259,15 @@ recoverArgs : PoolFixture -> [ContractId A.Allocation] -> PoolAccess_RecoverAllo
 recoverArgs f allocations = PoolAccess_RecoverAllocations with
   configCid = f.pool.configCid; withdrawals = map (\cid -> AllocationRecovery cid emptyArgs) allocations
 
-liquidityAllocationCids : LiquidityRequest Pool terms -> [ContractId A.Allocation]
-liquidityAllocationCids request = [request.baseAllocation, request.quoteAllocation, request.lpAllocation]
+depositAllocationCids : DepositRequest -> [ContractId A.Allocation]
+depositAllocationCids request = [request.baseAllocation, request.quoteAllocation, request.lpAllocation]
 
-assertAllocationsPending : LiquidityRequest Pool terms -> Script ()
-assertAllocationsPending request = forA_ (liquidityAllocationCids request) $ \cid -> do
-  Some _ <- queryInterfaceContractId @A.Allocation request.trader cid
+withdrawalAllocationCids : WithdrawalRequest -> [ContractId A.Allocation]
+withdrawalAllocationCids request = [request.baseAllocation, request.quoteAllocation, request.lpAllocation]
+
+assertAllocationsPending : Party -> [ContractId A.Allocation] -> Script ()
+assertAllocationsPending trader cids = forA_ cids $ \cid -> do
+  Some _ <- queryInterfaceContractId @A.Allocation trader cid
   pure ()
 
 availableHoldings : Party -> H.InstrumentId -> Script [(ContractId TokenHolding, TokenHolding)]
