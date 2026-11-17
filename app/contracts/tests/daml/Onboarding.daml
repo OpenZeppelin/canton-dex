@@ -17,13 +17,13 @@ accessCommands : ContractId PoolAccess -> ContractId PoolConfig -> Time -> [Comm
 accessCommands accessCid configCid requestedAt =
   let args = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
   in
-    [ exerciseCmd accessCid PoolAccess_RequestSwap with
+    [ void $ exerciseCmd accessCid PoolAccess_RequestSwap with
         configCid; requestedAt; terms = SwapTerms {}; inputHoldingCids = []
         inputAllocationArgs = args; outputAllocationArgs = args
-    , exerciseCmd accessCid PoolAccess_RequestLiquidityDeposit with
+    , void $ exerciseCmd accessCid PoolAccess_RequestLiquidityDeposit with
         configCid; requestedAt; terms = DepositTerms {}; baseHoldingCids = []; quoteHoldingCids = []
         baseAllocationArgs = args; quoteAllocationArgs = args; lpAllocationArgs = args
-    , exerciseCmd accessCid PoolAccess_RequestLiquidityWithdrawal with
+    , void $ exerciseCmd accessCid PoolAccess_RequestLiquidityWithdrawal with
         configCid; requestedAt; terms = WithdrawalTerms {}; lpHoldingCids = []
         baseAllocationArgs = args; quoteAllocationArgs = args; lpAllocationArgs = args
     , void $ exerciseCmd accessCid PoolAccess_RecoverAllocations with configCid; withdrawals = []

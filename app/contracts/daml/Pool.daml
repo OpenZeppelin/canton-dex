@@ -13,16 +13,25 @@ import Splice.Api.Token.HoldingV2 qualified as H
 data SwapTerms = SwapTerms {}
   deriving (Eq, Show)
 
+data SwapRequest = SwapRequest {}
+  deriving (Eq, Show)
+
+data DepositRequest = DepositRequest {}
+  deriving (Eq, Show)
+
+data WithdrawalRequest = WithdrawalRequest {}
+  deriving (Eq, Show)
+
 -- | Combines a swap request with the token arguments needed to settle it.
-data BatchRequest pool = BatchRequest {}
+data BatchRequest = BatchRequest {}
   deriving (Eq, Show)
 
 -- | Carries a liquidity deposit request and its token arguments for settlement.
-data DepositBatchRequest pool = DepositBatchRequest {}
+data DepositBatchRequest = DepositBatchRequest {}
   deriving (Eq, Show)
 
 -- | Carries a liquidity withdrawal request and its token arguments for settlement.
-data WithdrawalBatchRequest pool = WithdrawalBatchRequest {}
+data WithdrawalBatchRequest = WithdrawalBatchRequest {}
   deriving (Eq, Show)
 
 -- | Collects the new state ID, receipts and outcomes from a batch of liquidity deposits.
@@ -79,7 +88,7 @@ template Pool
         configCid : ContractId PoolConfig
         stateCid : ContractId PoolState
         batchId : Text
-        requests : [BatchRequest Pool]
+        requests : [BatchRequest]
       controller dvv, venueOperator
       do
         validateSettlementConfig this self configCid venueOperator
@@ -92,7 +101,7 @@ template Pool
         venueOperator : Party
         configCid : ContractId PoolConfig
         stateCid : ContractId PoolState
-        requests : [DepositBatchRequest Pool]
+        requests : [DepositBatchRequest]
       controller dvv, venueOperator
       do
         validateSettlementConfig this self configCid venueOperator
@@ -105,7 +114,7 @@ template Pool
         venueOperator : Party
         configCid : ContractId PoolConfig
         stateCid : ContractId PoolState
-        requests : [WithdrawalBatchRequest Pool]
+        requests : [WithdrawalBatchRequest]
       controller dvv, venueOperator
       do
         validateSettlementConfig this self configCid venueOperator
