@@ -1,0 +1,286 @@
+-- | Tests funded swaps, signed limits, atomic settlement and recovery after expiry.
+module SwapTests where
+
+import DA.Assert ((===))
+import DA.Foldable (forA_)
+import DA.Time (addRelTime, minutes, seconds)
+import Daml.Script
+import Errors
+import Fixtures
+import Lib.Math (calculateSwapOutput)
+import Lib.Swap
+import Lib.Tokens (maxInputHoldings)
+import Pool
+import PoolAccess
+import Splice.Api.Token.AllocationV2 qualified as A
+import Splice.TokenStandard.Utils (basicAccount)
+
+prepareSwapArgs : PoolFixture -> Party -> Text -> SwapDirection -> Decimal -> Decimal
+  -> Script (ContractId PoolAccess, PoolAccess_RequestSwap)
+prepareSwapArgs f trader requestId direction amountIn minOut = do
+  (_, accessCid) <- accessFixture f.parties.venueOperator trader f.pool.poolCid
+  let token = case direction of
+        BaseToQuote -> f.poolValue.baseToken
+        QuoteToBase -> f.poolValue.quoteToken
+  input <- mint token (basicAccount trader) amountIn
+  now <- getTime
+  let terms = SwapTerms with
+        requestId; direction; amountIn; minOut; settlementDeadline = addRelTime now (minutes 10)
+  pure (accessCid, PoolAccess_RequestSwap with
+    configCid = f.pool.configCid; terms; inputHoldingCids = [input]
+    inputAllocationArgs = emptyArgs; outputAllocationArgs = emptyArgs)
+
+prepareSwap : PoolFixture -> Party -> Text -> SwapDirection -> Decimal -> Decimal
+  -> Script (ContractId PoolAccess, SwapRequest)
+prepareSwap f trader requestId direction amountIn minOut = do
+  (accessCid, args) <- prepareSwapArgs f trader requestId direction amountIn minOut
+  disclosures <- rulesDisclosures f
+  request <- submit (actAs trader <> discloseMany disclosures) $ exerciseCmd accessCid args
+  pure (accessCid, request)
+
+swapBatchArgs : PoolFixture -> ContractId PoolState -> [SwapRequest] -> Pool_SettleSwaps
+swapBatchArgs f stateCid requests = Pool_SettleSwaps with
+  venueOperator = f.parties.venueOperator; configCid = f.pool.configCid; stateCid; batchId = "swap-batch"
+  requests = map (\request -> BatchRequest with
+    request; poolInputAllocationArgs = emptyArgs; poolOutputAllocationArgs = emptyArgs
+    inputSettlementArgs = emptyArgs; outputSettlementArgs = emptyArgs) requests
+
+settleSwapBatch : PoolFixture -> ContractId PoolState -> [SwapRequest] -> Script SwapBatchResult
+settleSwapBatch f stateCid requests = do
+  disclosures <- settlementDisclosures f stateCid
+  submit (settlementOptions f disclosures) $ exerciseCmd f.pool.poolCid (swapBatchArgs f stateCid requests)
+
+swapAllocationCids : SwapRequest -> [ContractId A.Allocation]
+swapAllocationCids request = [request.inputAllocation, request.outputAllocation]
+
+assertSwapPending : SwapRequest -> Script ()
+assertSwapPending request =
+  assertAllocationsPending request.trader (swapAllocationCids request)
+
+-- | Each request uses the preceding reserves; both directions keep reserves consolidated and LP supply intact.
+sequentialSwapsMoveTokens : Script ()
+sequentialSwapsMoveTokens = script do
+  (f, alice) <- traderFixture (setupWithReserves 1000.0 1000.0) "SwapAlice"
+  bob <- allocateParty "SwapBob"
+  (_, first) <- prepareSwap f alice "first" BaseToQuote 100.0 90.0
+  (_, second) <- prepareSwap f bob "second" BaseToQuote 100.0 75.0
+  Some before <- queryContractId f.parties.dvv f.pool.stateCid
+  result <- settleSwapBatch f f.pool.stateCid [first, second]
+  result.amountsOut === [90.661089, 75.569800]
+  state <- assertBacking f result.stateCid
+  (state.baseReserve, state.quoteReserve, state.lpTokenSupply) === (1200.0, 833.769111, before.lpTokenSupply)
+  (length state.baseHoldingCids, length state.quoteHoldingCids) === (1, 1)
+  forA_ [(first, 90.661089), (second, 75.569800)] $ \(request, amount) -> do
+    availableBalance request.trader f.poolValue.baseToken.instrument >>= (=== 0.0)
+    availableBalance request.trader f.poolValue.quoteToken.instrument >>= (=== amount)
+    forA_ (swapAllocationCids request) $ \cid ->
+      queryInterfaceContractId @A.Allocation request.trader cid >>= (=== None)
+    receipts <- query @SwapReceipt request.trader
+    map (\(_, receipt) -> (receipt.trader, receipt.amountOut)) receipts === [(request.trader, amount)]
+  stranger <- allocateParty "ReceiptStranger"
+  query @SwapReceipt stranger >>= (=== [])
+  queryContractId f.parties.dvv f.pool.stateCid >>= (=== None)
+  states <- query @PoolState f.parties.dvv
+  map fst states === [result.stateCid]
+
+  -- Reverse the direction against the reserves left by the batch.
+  (_, reverse) <- prepareSwap f stranger "reverse" QuoteToBase 50.0 67.0
+  reversed <- settleSwapBatch f result.stateCid [reverse]
+  reversed.amountsOut === [67.698852]
+  final <- assertBacking f reversed.stateCid
+  (final.baseReserve, final.quoteReserve, final.lpTokenSupply) === (1132.301148, 883.769111, before.lpTokenSupply)
+  (length final.baseHoldingCids, length final.quoteHoldingCids) === (1, 1)
+  availableBalance stranger f.poolValue.baseToken.instrument >>= (=== 67.698852)
+  availableBalance stranger f.poolValue.quoteToken.instrument >>= (=== 0.0)
+
+-- | Failure of the second signed minimum rolls back the first swap and preserves both allocation pairs.
+secondSlippageRollsBack : Script ()
+secondSlippageRollsBack = script do
+  (f, alice) <- traderFixture (setupWithReserves 1000.0 1000.0) "SlippageAlice"
+  bob <- allocateParty "SlippageBob"
+  (_, first) <- prepareSwap f alice "first" BaseToQuote 100.0 90.0
+  (_, second) <- prepareSwap f bob "second" BaseToQuote 100.0 90.0
+  before <- assertBacking f f.pool.stateCid
+  disclosures <- settlementDisclosures f f.pool.stateCid
+  submitFailsWith eBelowMinimumOutput (settlementOptions f disclosures) $
+    exerciseCmd f.pool.poolCid (swapBatchArgs f f.pool.stateCid [first, second])
+  assertBacking f f.pool.stateCid >>= (=== before)
+  query @SwapReceipt f.parties.venueOperator >>= (=== [])
+  forA_ [first, second] $ \request -> do
+    assertSwapPending request
+    availableBalance request.trader f.poolValue.quoteToken.instrument >>= (=== 0.0)
+  result <- settleSwapBatch f f.pool.stateCid [first]
+  result.amountsOut === [90.661089]
+  assertSwapPending second
+
+-- | Both authorities are required, and neither may change the signed request or reuse its allocations.
+settlementChecksAuthorityAndSignedTerms : Script ()
+settlementChecksAuthorityAndSignedTerms = script do
+  (f, trader) <- traderFixture (setupWithReserves 1000.0 1000.0) "SignedSwapTrader"
+  (_, request) <- prepareSwap f trader "signed" BaseToQuote 100.0 80.0
+  disclosures <- settlementDisclosures f f.pool.stateCid
+  let args = swapBatchArgs f f.pool.stateCid [request]
+      options = settlementOptions f disclosures
+      terms = request.terms
+  forA_ [f.parties.dvv, f.parties.venueOperator] $ \actor ->
+    submitFailsAuthorization (actAs actor <> readAs [f.parties.dvv, f.parties.venueOperator] <> discloseMany disclosures) $
+      exerciseCmd f.pool.poolCid args
+  wrongOperator <- allocateParty "WrongSwapOperator"
+  submitFailsWith eConfigurationAuthorityMismatch
+    (actAs [f.parties.dvv, wrongOperator] <> readAs f.parties.venueOperator <> discloseMany disclosures) $
+    exerciseCmd f.pool.poolCid (args with venueOperator = wrongOperator)
+  forA_
+    [ (terms with requestId = "changed")
+    , (terms with direction = QuoteToBase)
+    , (terms with amountIn = 99.0)
+    , (terms with minOut = 79.0)
+    , (terms with settlementDeadline = addRelTime terms.settlementDeadline (seconds 1))
+    ] $ \changed ->
+      submitFailsWith eAllocationSettlementMismatch options $
+        exerciseCmd f.pool.poolCid (swapBatchArgs f f.pool.stateCid [request with terms = changed])
+  submitFailsWith eDuplicateAllocation options $
+    exerciseCmd f.pool.poolCid (swapBatchArgs f f.pool.stateCid [request, request])
+  forA_ [[], replicate (maxSettlementBatchSize + 1) request] $ \requests ->
+    submitFailsWith (eInvalidBatchSize maxSettlementBatchSize) options $
+      exerciseCmd f.pool.poolCid (swapBatchArgs f f.pool.stateCid requests)
+  submitFailsWith eIdRequired options $ exerciseCmd f.pool.poolCid (args with batchId = "")
+  assertSwapPending request
+  result <- settleSwapBatch f f.pool.stateCid [request]
+  result.amountsOut === [90.661089]
+  nextDisclosures <- settlementDisclosures f result.stateCid
+  submitMustFail (settlementOptions f nextDisclosures) $
+    exerciseCmd f.pool.poolCid ((swapBatchArgs f result.stateCid [request]) with batchId = "replay")
+
+-- | Signed allocations bind a swap to its pool even when another pool has identical settings.
+swapAllocationsStayBoundToPool : Script ()
+swapAllocationsStayBoundToPool = script do
+  (source, trader) <- traderFixture (setupWithReserves 1000.0 1000.0) "PoolBoundSwapTrader"
+  Some config <- queryContractId source.parties.dvv source.pool.configCid
+  poolCid <- submit source.parties.dvv $ createCmd source.poolValue
+  configCid <- submit source.parties.dvv $ createCmd (config with poolCid)
+  stateCid <- submit source.parties.dvv $ createCmd PoolState with
+    poolCid; dvv = source.parties.dvv
+    baseReserve = 0.0; quoteReserve = 0.0; lpTokenSupply = 0.0
+    baseHoldingCids = []; quoteHoldingCids = []
+  let target = source with pool = source.pool with poolCid; configCid; stateCid
+  seeder <- allocateParty "MatchingPoolSeeder"
+  (_, deposit) <- prepareDeposit target seeder "matching-pool-seed" 1000.0 1000.0
+  (fundedState, _) <- settleDeposit target stateCid deposit
+
+  -- All fields match, including the DVV and tokens; only the pool contract ID differs.
+  (source.pool.poolCid == target.pool.poolCid) === False
+  source.poolValue === target.poolValue
+  before <- assertBacking target fundedState
+  (_, request) <- prepareSwap source trader "pool-bound-swap" BaseToQuote 10.0 0.0
+  disclosures <- settlementDisclosures target fundedState
+  submitFailsWith eAllocationSettlementMismatch (settlementOptions target disclosures) $
+    exerciseCmd target.pool.poolCid (swapBatchArgs target fundedState [request])
+  assertBacking target fundedState >>= (=== before)
+  assertSwapPending request
+
+  settled <- settleSwapBatch source source.pool.stateCid [request]
+  length settled.receiptCids === 1
+  _ <- assertBacking source settled.stateCid
+  pure ()
+
+-- | Identical terms do not permit changing the trader or mixing input and output allocations.
+swapTraderBindingRollsBackAndSettles : Script ()
+swapTraderBindingRollsBackAndSettles = script do
+  (f, alice) <- traderFixture (setupWithReserves 1000.0 1000.0) "SwapBindingAlice"
+  bob <- allocateParty "SwapBindingBob"
+  (_, first) <- prepareSwap f alice "shared-swap-terms" BaseToQuote 10.0 0.0
+  (_, second) <- prepareSwap f bob "shared-swap-terms" BaseToQuote 10.0 0.0
+  first.terms === second.terms
+  before <- assertBacking f f.pool.stateCid
+  disclosures <- settlementDisclosures f f.pool.stateCid
+  let invalidRequests =
+        [ first with trader = bob
+        , first with inputAllocation = second.inputAllocation
+        , first with outputAllocation = second.outputAllocation
+        , first with inputAllocation = first.outputAllocation; outputAllocation = first.inputAllocation
+        ]
+  forA_ invalidRequests $ \invalid ->
+    submitFailsWith eAllocationTermsMismatch (settlementOptions f disclosures) $
+      exerciseCmd f.pool.poolCid (swapBatchArgs f f.pool.stateCid [invalid])
+  assertBacking f f.pool.stateCid >>= (=== before)
+  forA_ [first, second] assertSwapPending
+
+  settled <- settleSwapBatch f f.pool.stateCid [first, second]
+  let [firstOut, secondOut] = settled.amountsOut
+  availableBalance alice f.poolValue.quoteToken.instrument >>= (=== firstOut)
+  availableBalance bob f.poolValue.quoteToken.instrument >>= (=== secondOut)
+  length settled.receiptCids === 2
+
+-- | Reject invalid terms and precision before locking funds; revoked KYC also prevents a request.
+requestValidatesTermsAndAccess : Script ()
+requestValidatesTermsAndAccess = script do
+  (f, trader) <- traderFixture (emptyPool 1.0) "RequestTrader"
+  (accessCid, args) <- prepareSwapArgs f trader "request" BaseToQuote 10.0 0.0
+  disclosures <- rulesDisclosures f
+  let options = actAs trader <> discloseMany disclosures
+      terms = args.terms
+  submitFailsAuthorization (actAs f.parties.venueOperator <> discloseMany disclosures) $
+    exerciseCmd accessCid args
+  forA_
+    [ (eIdRequired, terms with requestId = "")
+    , (eInvalidSwapTerms, terms with amountIn = 0.0)
+    , (eInvalidSwapTerms, terms with minOut = -1.0)
+    ] $ \(message, invalid) ->
+      submitFailsWith message options $ exerciseCmd accessCid (args with terms = invalid)
+  forA_ [(terms with amountIn = 0.0000001), (terms with minOut = 0.0000001)] $ \invalid ->
+    submitFailsWith eInvalidAmountPrecision options $ exerciseCmd accessCid (args with terms = invalid)
+  forA_ [[], args.inputHoldingCids <> args.inputHoldingCids] $ \inputs ->
+    submitFailsWith (eInvalidInputHoldings maxInputHoldings) options $
+      exerciseCmd accessCid (args with inputHoldingCids = inputs)
+  availableBalance trader f.poolValue.baseToken.instrument >>= (=== 10.0)
+  Some access <- queryContractId trader accessCid
+  submit f.parties.venueOperator $ archiveCmd access.attestationCid
+  submitMustFail options $ exerciseCmd accessCid args
+  availableBalance trader f.poolValue.baseToken.instrument >>= (=== 10.0)
+
+-- | Expiry prevents settlement and lets the trader recover both allocations without settlement authority.
+expiredSwapCanBeRecovered : Script ()
+expiredSwapCanBeRecovered = script do
+  (f, trader) <- traderFixture (setupWithReserves 1000.0 1000.0) "ExpiredSwapTrader"
+  (accessCid, request) <- prepareSwap f trader "expires" BaseToQuote 10.0 0.0
+  disclosures <- settlementDisclosures f f.pool.stateCid
+  let options = actAs trader <> discloseMany disclosures
+      recover = recoverArgs f (swapAllocationCids request)
+  submitMustFail options $ exerciseCmd accessCid recover
+  setTime (addRelTime request.terms.settlementDeadline (seconds 1))
+  submitMustFail (settlementOptions f disclosures) $
+    exerciseCmd f.pool.poolCid (swapBatchArgs f f.pool.stateCid [request])
+  assertSwapPending request
+  results <- submit options $ exerciseCmd accessCid recover
+  map (.output) results === replicate 2 A.AllocationResult_Withdrawn
+  availableBalance trader f.poolValue.baseToken.instrument >>= (=== 10.0)
+  state <- assertBacking f f.pool.stateCid
+  (state.baseReserve, state.quoteReserve) === (1000.0, 1000.0)
+
+-- | A signed request survives rejection by an empty pool and settles after its initial deposit.
+unfundedPoolCannotSettle : Script ()
+unfundedPoolCannotSettle = script do
+  (f, trader) <- traderFixture (emptyPool 1.0) "UnfundedSwapTrader"
+  (_, request) <- prepareSwap f trader "await-funding" BaseToQuote 100.0 90.0
+  disclosures <- settlementDisclosures f f.pool.stateCid
+  submitFailsWith ePoolNotFunded (settlementOptions f disclosures) $
+    exerciseCmd f.pool.poolCid (swapBatchArgs f f.pool.stateCid [request])
+  assertSwapPending request
+  seeder <- allocateParty "SwapSeeder"
+  (_, deposit) <- prepareDeposit f seeder "seed" 1000.0 1000.0
+  (stateCid, _) <- settleDeposit f f.pool.stateCid deposit
+  result <- settleSwapBatch f stateCid [request]
+  result.amountsOut === [90.661089]
+
+-- | Expected outputs are floors of exact rational arithmetic, including precision and dust boundaries.
+pricingRoundsDown : Script ()
+pricingRoundsDown = script do
+  calculateSwapOutput 6 30.0 1000000.0 500.0 1000.0 === 0.498003
+  calculateSwapOutput 8 30.0 1000000.0 500.0 1000.0 === 0.49800349
+  calculateSwapOutput 10 30.0 1000000.0 500.0 1000.0 === 0.4980034905
+  calculateSwapOutput 10 0.0 1.0 1.0 2.0 === 0.6666666666
+  calculateSwapOutput 0 0.0 1.0 1.0 2.0 === 0.0
+  calculateSwapOutput 0 0.0 1.0 2.0 1.0 === 1.0
+  calculateSwapOutput 6 30.0 1.0 1.0 0.000001 === 0.0
+  calculateSwapOutput 8 30.0 1.0 1.0 0.000001 === 0.00000099
+  calculateSwapOutput 10 30.0 1.0 1.0 0.000001 === 0.0000009969

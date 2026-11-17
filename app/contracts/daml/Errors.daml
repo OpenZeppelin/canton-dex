@@ -123,6 +123,23 @@ ePoolAllocationIncomplete = "The pool's allocation did not fully settle"
 eUnexpectedSettlementResults : Text
 eUnexpectedSettlementResults = "Expected settlement results for exactly two allocations"
 
+-- Swap requests and settlement
+
+eInvalidSwapTerms : Text
+eInvalidSwapTerms = "Invalid swap terms"
+
+ePoolNotFunded : Text
+ePoolNotFunded = "Pool has no token backing"
+
+eInvalidSwapReserveIn : Text
+eInvalidSwapReserveIn = "Input reserve must be positive"
+
+eInvalidSwapReserveOut : Text
+eInvalidSwapReserveOut = "Output reserve must be positive"
+
+eInvalidSwapAmountIn : Text
+eInvalidSwapAmountIn = "Swap input amount must be positive"
+
 -- Liquidity requests and settlement
 
 eInvalidDepositBaseAmount : Text
@@ -199,6 +216,9 @@ eSquareRootIterationLimit : Text
 eSquareRootIterationLimit = "Square root calculation reached its iteration limit"
 
 -- Labels included in standard-library deadline errors
+
+swapSettlementDeadlineLabel : Text
+swapSettlementDeadlineLabel = "swap settlement deadline"
 
 liquiditySettlementDeadlineLabel : Text
 liquiditySettlementDeadlineLabel = "liquidity settlement deadline"

@@ -1,4 +1,4 @@
--- | Fee validation and liquidity calculations with conservative rounding.
+-- | Swap pricing and liquidity calculations with conservative rounding.
 module Lib.Math where
 
 import DA.Numeric qualified as Numeric
@@ -8,6 +8,20 @@ import Errors
 validFee : Decimal -> Bool
 validFee feeBps = feeBps >= 0.0 && feeBps < 10000.0
   && Numeric.roundNumeric 0 Numeric.RoundingFloor feeBps == feeBps
+
+-- | Calculate constant-product output after the input fee, rounded down to the output token precision.
+-- Keep fee products and the denominator exact until the final output rounding.
+calculateSwapOutput : Int -> Decimal -> Decimal -> Decimal -> Decimal -> Decimal
+calculateSwapOutput outputScale feeBps reserveIn reserveOut amountIn
+  | outputScale < 0 || outputScale > 10 = error eInvalidPrecision
+  | not (validFee feeBps) = error eInvalidFee
+  | reserveIn <= 0.0 = error eInvalidSwapReserveIn
+  | reserveOut <= 0.0 = error eInvalidSwapReserveOut
+  | amountIn <= 0.0 = error eInvalidSwapAmountIn
+  | otherwise =
+      let netIn = wideScale (Numeric.shift @0 amountIn) (Numeric.cast @0 (10000.0 - feeBps))
+          denominator = wideAdd (wideScale (Numeric.shift @0 reserveIn) 10000.0) netIn
+      in mulDiv outputScale Numeric.RoundingFloor reserveOut netIn denominator
 
 -- | Calculate proportional LP shares or token amounts.
 -- Callers round payouts and LP issuance down, and proportional deposit costs up.

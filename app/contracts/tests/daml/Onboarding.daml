@@ -9,8 +9,10 @@ import Daml.Script
 import Errors
 import Fixtures
 import KycAttestation
+import Lib.Swap
 import Pool
 import PoolAccess
+import Splice.TokenStandard.Utils (basicAccount)
 
 -- | Builds requests for the pool's four access choices.
 accessCommands : ContractId PoolAccess -> ContractId PoolConfig -> Time -> [Commands ()]
@@ -18,7 +20,7 @@ accessCommands accessCid configCid now =
   let settlementDeadline = addRelTime now (minutes 10)
   in
     [ void $ exerciseCmd accessCid PoolAccess_RequestSwap with
-        configCid; terms = SwapTerms {}; inputHoldingCids = []
+        configCid; terms = SwapTerms "access-swap" BaseToQuote 1.0 0.0 settlementDeadline; inputHoldingCids = []
         inputAllocationArgs = emptyArgs; outputAllocationArgs = emptyArgs
     , void $ exerciseCmd accessCid PoolAccess_RequestLiquidityDeposit with
         configCid; baseHoldingCids = []; quoteHoldingCids = []
@@ -47,8 +49,11 @@ traderUsesPoolUntilKycIsRevoked = script do
   -- Alice requests a swap, deposits, requests a withdrawal and recovers it after expiry.
   disclosures <- rulesDisclosures f
   let options = actAs alice <> discloseMany disclosures
+  input <- mint f.poolValue.baseToken (basicAccount alice) 1.0
+  now <- getTime
   _ <- submit options $ exerciseCmd accessCid PoolAccess_RequestSwap with
-    configCid = pool.configCid; terms = SwapTerms {}; inputHoldingCids = []
+    configCid = pool.configCid; terms = SwapTerms "onboarding" BaseToQuote 1.0 0.0 (addRelTime now (minutes 10))
+    inputHoldingCids = [input]
     inputAllocationArgs = emptyArgs; outputAllocationArgs = emptyArgs
   deposit <- prepareDepositWithAccess f alice accessCid "onboarding" 10.0 10.0
   _ <- settleDeposit f pool.stateCid deposit

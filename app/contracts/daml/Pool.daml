@@ -8,23 +8,12 @@ import DA.List (unique)
 import Splice.Api.Token.HoldingV2 (Account)
 import Lib.Math
 import Lib.Liquidity
+import Lib.Swap
 import Lib.Tokens
 import Splice.Api.Token.HoldingV2 qualified as H
 import Splice.Api.Token.AllocationV2 qualified as A
 import Splice.Api.Token.MetadataV1 (ExtraArgs, emptyMetadata)
 import Splice.TokenStandard.Utils (basicAccount, burnAccount, senderSide, toAnyContractId)
-
--- TODO: Complete the swap request type definitions.
--- | Specifies the swap direction, input amount, minimum output and settlement deadline.
-data SwapTerms = SwapTerms {}
-  deriving (Eq, Show)
-
-data SwapRequest = SwapRequest {}
-  deriving (Eq, Show)
-
--- | Combines a swap request with the token arguments needed to settle it.
-data BatchRequest = BatchRequest {}
-  deriving (Eq, Show)
 
 -- | Collects the new state ID, swap receipts and output amounts for a settled batch.
 data SwapBatchResult = SwapBatchResult with
@@ -33,12 +22,22 @@ data SwapBatchResult = SwapBatchResult with
   amountsOut : [Decimal]
  deriving (Eq, Show)
 
--- TODO: Define the swap receipt.
+-- | Records a completed swap and the allocations used to settle it.
 template SwapReceipt
   with
     dvv : Party
+    venueOperator : Party
+    trader : Party
+    poolCid : ContractId Pool
+    inputAllocation : ContractId A.Allocation
+    outputAllocation : ContractId A.Allocation
+    batchId : Text
+    terms : SwapTerms
+    amountOut : Decimal
+    settledAt : Time
   where
     signatory dvv
+    observer venueOperator, trader
 
 -- | Defines the pool's tokens and reserve accounts.
 -- Reserve balances are tracked separately in PoolState.
@@ -75,9 +74,14 @@ template Pool
         requests : [BatchRequest]
       controller dvv, venueOperator
       do
-        validateSettlementConfig this self configCid venueOperator
-        -- TODO: Implement swap settlement.
-        pure (SwapBatchResult stateCid [] [])
+        (config, state) <- loadConfigAndState this self configCid stateCid venueOperator
+        assertMsg ePoolNotFunded (state.lpTokenSupply > 0.0)
+        validateSwapBatch batchId requests
+        validateBacking this state
+        (next, receipts, amountsOut) <- settleSwaps this config batchId state requests
+        archive stateCid
+        nextCid <- create next
+        pure (SwapBatchResult with stateCid = nextCid; receiptCids = receipts; amountsOut)
 
     -- | Settles an ordered batch of deposits and mints LP tokens.
     nonconsuming choice Pool_SettleDeposits : AddLiquidityBatchResult
@@ -181,13 +185,6 @@ validateConfigDvv : Pool -> PoolConfig -> Update ()
 validateConfigDvv pool config =
   assertMsg eConfigurationAuthorityMismatch (config.dvv == pool.dvv)
 
--- | Checks that the settlement operator matches the pool's configuration.
-validateSettlementConfig : Pool -> ContractId Pool -> ContractId PoolConfig -> Party -> Update ()
-validateSettlementConfig pool poolCid configCid venueOperator = do
-  config <- loadConfig poolCid configCid
-  validateConfigDvv pool config
-  assertMsg eConfigurationAuthorityMismatch (config.venueOperator == venueOperator)
-
 -- | Loads the pool's configuration and reserve state.
 -- Checks that both reference this pool and its DVV, and that the settlement operator matches.
 loadConfigAndState : Pool -> ContractId Pool -> ContractId PoolConfig -> ContractId PoolState
@@ -206,6 +203,38 @@ poolSettlement : PoolConfig -> Text -> A.SettlementInfo
 poolSettlement config id = A.SettlementInfo with
   executors = [config.dvv]; id
   cid = Some (toAnyContractId config.poolCid); meta = emptyMetadata
+
+-- | Return the tokens and reserve accounts in the requested swap direction.
+directionRoute : Pool -> SwapDirection -> (Token, Token, Account, Account)
+directionRoute pool direction = case direction of
+  BaseToQuote -> (pool.baseToken, pool.quoteToken, pool.baseAccount, pool.quoteAccount)
+  QuoteToBase -> (pool.quoteToken, pool.baseToken, pool.quoteAccount, pool.baseAccount)
+
+-- | Require valid signed amounts, token precision and a live settlement deadline.
+validateSwapTerms : Pool -> SwapTerms -> Update ()
+validateSwapTerms pool terms = do
+  assertMsg eIdRequired (terms.requestId /= "")
+  assertMsg eInvalidSwapTerms (terms.amountIn > 0.0 && terms.minOut >= 0.0)
+  let (inputToken, outputToken, _, _) = directionRoute pool terms.direction
+  assertMsg eInvalidAmountPrecision (quantized inputToken terms.amountIn && quantized outputToken terms.minOut)
+  assertWithinDeadline swapSettlementDeadlineLabel terms.settlementDeadline
+
+-- | Lock the trader's input and authorize receipt under the same signed swap terms.
+requestSwap : Pool -> PoolConfig -> Party -> SwapTerms -> [ContractId H.Holding]
+  -> ExtraArgs -> ExtraArgs -> Update SwapRequest
+requestSwap pool config trader terms inputHoldingCids inputAllocationArgs outputAllocationArgs = do
+  requireTraderDistinct pool.dvv config.venueOperator trader
+  validateSwapTerms pool terms
+  validateInputs inputHoldingCids
+  let (inputToken, outputToken, _, _) = directionRoute pool terms.direction
+      settlement = poolSettlement config (swapId terms)
+      account = basicAccount trader
+      deadline = terms.settlementDeadline
+  (inputAllocation, _) <- allocate inputToken settlement account deadline
+    [] (iterationFunding inputToken terms.amountIn) emptyMetadata inputHoldingCids inputAllocationArgs
+  (outputAllocation, _) <- allocate outputToken settlement account deadline
+    [] (iterationFunding outputToken 0.0) (minimumMetadata minOutKey terms.minOut) [] outputAllocationArgs
+  pure SwapRequest with trader; terms; inputAllocation; outputAllocation
 
 -- | Reject invalid deposit limits, ratio bounds, token precision or expired deadlines.
 validateDepositTerms : Pool -> DepositTerms -> Update ()
@@ -274,6 +303,12 @@ requestWithdrawal pool config trader terms lpInputs baseArgs quoteArgs lpArgs = 
 maxSettlementBatchSize : Int
 maxSettlementBatchSize = 20
 
+-- | Require a named, bounded swap batch with no reused allocation.
+validateSwapBatch : Text -> [BatchRequest] -> Update ()
+validateSwapBatch batchId requests = do
+  assertMsg eIdRequired (batchId /= "")
+  validateBatch (map (\item -> [item.request.inputAllocation, item.request.outputAllocation]) requests)
+
 -- | Bound the number of requests and reject allocations reused across requests or legs.
 validateBatch : [[ContractId A.Allocation]] -> Update ()
 validateBatch requests = do
@@ -287,6 +322,43 @@ validateBacking pool state = do
   quoteTotal <- holdingTotal pool.quoteToken pool.quoteAccount state.quoteHoldingCids
   assertMsg eBaseReserveNotBacked (baseTotal == state.baseReserve)
   assertMsg eQuoteReserveNotBacked (quoteTotal == state.quoteReserve)
+
+-- | Price each swap against the preceding reserves and settle both token legs atomically.
+-- Fund entire reserves so each updated balance remains backed by one holding.
+settleSwaps : Pool -> PoolConfig -> Text -> PoolState -> [BatchRequest]
+  -> Update (PoolState, [ContractId SwapReceipt], [Decimal])
+settleSwaps _ _ _ state [] = pure (state, [], [])
+settleSwaps pool config batchId state (item :: rest) = do
+  let request = item.request
+      terms = request.terms
+      deadline = terms.settlementDeadline
+      settlement = poolSettlement config (swapId terms)
+      (inputToken, outputToken, poolInput, poolOutput) = directionRoute pool terms.direction
+      (reserveIn, reserveOut, inputHoldings, outputHoldings) = case terms.direction of
+        BaseToQuote -> (state.baseReserve, state.quoteReserve, state.baseHoldingCids, state.quoteHoldingCids)
+        QuoteToBase -> (state.quoteReserve, state.baseReserve, state.quoteHoldingCids, state.baseHoldingCids)
+  requireTraderDistinct pool.dvv config.venueOperator request.trader
+  validateSwapTerms pool terms
+  let amountOut = calculateSwapOutput outputToken.decimals config.feeBps reserveIn reserveOut terms.amountIn
+  assertMsg eBelowMinimumOutput (amountOut > 0.0 && amountOut >= terms.minOut)
+  nextInput <- settleAsset inputToken poolInput request.trader settlement deadline "input"
+    (DepositAsset terms.amountIn) terms.amountIn reserveIn inputHoldings request.inputAllocation
+    item.poolInputAllocationArgs item.inputSettlementArgs
+  nextOutput <- settleAsset outputToken poolOutput request.trader settlement deadline "output"
+    (WithdrawAsset (minOutKey, terms.minOut)) amountOut reserveOut outputHoldings request.outputAllocation
+    item.poolOutputAllocationArgs item.outputSettlementArgs
+  let (baseReserve, quoteReserve, baseHoldingCids, quoteHoldingCids) = case terms.direction of
+        BaseToQuote -> (reserveIn + terms.amountIn, reserveOut - amountOut, nextInput, nextOutput)
+        QuoteToBase -> (reserveOut - amountOut, reserveIn + terms.amountIn, nextOutput, nextInput)
+      next = state with baseReserve; quoteReserve; baseHoldingCids; quoteHoldingCids
+  validateBacking pool next
+  settledAt <- getTime
+  receipt <- create SwapReceipt with
+    dvv = pool.dvv; venueOperator = config.venueOperator; trader = request.trader; poolCid = config.poolCid
+    inputAllocation = request.inputAllocation; outputAllocation = request.outputAllocation
+    batchId; terms; amountOut; settledAt
+  (finalState, receipts, amountsOut) <- settleSwaps pool config batchId next rest
+  pure (finalState, receipt :: receipts, amountOut :: amountsOut)
 
 -- | Records a completed liquidity deposit or withdrawal.
 template LiquidityReceipt

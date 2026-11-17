@@ -1,0 +1,43 @@
+-- | Signed swap terms and their CIP-0112 allocation references.
+module Lib.Swap where
+
+import Lib.Tokens (metadataPrefix, amountText, deadlineText)
+import Splice.Api.Token.AllocationV2 qualified as A
+import Splice.Api.Token.MetadataV1 (ExtraArgs)
+
+minOutKey : Text
+minOutKey = metadataPrefix <> "min-out-amount"
+
+data SwapDirection = BaseToQuote | QuoteToBase
+  deriving (Eq, Show)
+
+data SwapTerms = SwapTerms with
+    requestId : Text
+    direction : SwapDirection
+    amountIn : Decimal
+    minOut : Decimal
+    settlementDeadline : Time
+  deriving (Eq, Show)
+
+-- | A request record; its terms are checked against the signed token allocations.
+data SwapRequest = SwapRequest with
+    trader : Party
+    terms : SwapTerms
+    inputAllocation : ContractId A.Allocation
+    outputAllocation : ContractId A.Allocation
+  deriving (Eq, Show)
+
+data BatchRequest = BatchRequest with
+    request : SwapRequest
+    poolInputAllocationArgs : ExtraArgs
+    poolOutputAllocationArgs : ExtraArgs
+    inputSettlementArgs : ExtraArgs
+    outputSettlementArgs : ExtraArgs
+  deriving (Eq, Show)
+
+-- | Encode all swap terms into the settlement ID used to match the input and output allocations.
+-- Fixed decimal units and epoch microseconds keep this encoding consistent across clients.
+swapId : SwapTerms -> Text
+swapId terms =
+  "swap:" <> terms.requestId <> ":" <> show terms.direction <> ":" <> amountText terms.amountIn
+    <> ":" <> amountText terms.minOut <> ":" <> deadlineText terms.settlementDeadline
