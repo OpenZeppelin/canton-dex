@@ -1,4 +1,4 @@
--- | Tests who can grant pool access and how KYC and configuration checks protect each request.
+-- | Tests who can grant and revoke pool access and how configuration checks protect each request.
 module Onboarding where
 
 import DA.Action (void)
@@ -8,7 +8,6 @@ import DA.Time (addRelTime, minutes, seconds)
 import Daml.Script
 import Errors
 import Fixtures
-import KycAttestation
 import Lib.Swap
 import Pool
 import PoolAccess
@@ -33,41 +32,50 @@ accessCommands accessCid configCid now =
     , void $ exerciseCmd accessCid PoolAccess_RecoverAllocations with configCid; withdrawals = []
     ]
 
--- | A trader can use all four request choices until the operator revokes their KYC.
-traderUsesPoolUntilKycIsRevoked : Script ()
-traderUsesPoolUntilKycIsRevoked = script do
+-- | A revoked access grant blocks its pool while the trader can still use another pool.
+traderUsesPoolUntilAccessIsRevoked : Script ()
+traderUsesPoolUntilAccessIsRevoked = script do
   f@PoolFixture{parties, pool} <- emptyPool 1.0
+  otherPool <- poolFixture parties 1.0
+  Some otherPoolValue <- queryContractId parties.dvv otherPool.poolCid
+  let other = PoolFixture with parties; pool = otherPool; poolValue = otherPoolValue
   alice <- allocateParty "Alice"
-  (attestationCid, accessCid) <- accessFixture parties.venueOperator alice pool.poolCid
-  let access = PoolAccess parties.venueOperator alice pool.poolCid attestationCid
+  accessCid <- accessFixture parties.venueOperator alice pool.poolCid
+  otherAccessCid <- accessFixture parties.venueOperator alice otherPool.poolCid
+  let access = PoolAccess parties.venueOperator alice pool.poolCid
 
   queryContractId alice accessCid >>= (=== Some access)
   queryContractId parties.venueOperator accessCid >>= (=== Some access)
-  queryContractId alice attestationCid >>=
-    (=== Some (KycAttestation parties.venueOperator alice [pool.poolCid]))
 
-  -- Alice requests a swap, deposits, requests a withdrawal and recovers it after expiry.
-  disclosures <- rulesDisclosures f
-  let options = actAs alice <> discloseMany disclosures
-  input <- mint f.poolValue.baseToken (basicAccount alice) 1.0
-  now <- getTime
-  _ <- submit options $ exerciseCmd accessCid PoolAccess_RequestSwap with
-    configCid = pool.configCid; terms = SwapTerms "onboarding" BaseToQuote 1.0 0.0 (addRelTime now (minutes 10))
-    inputHoldingCids = [input]
-    inputAllocationArgs = emptyArgs; outputAllocationArgs = emptyArgs
-  deposit <- prepareDepositWithAccess f alice accessCid "onboarding" 10.0 10.0
-  _ <- settleDeposit f pool.stateCid deposit
-  request <- prepareRedemption f alice accessCid "onboarding-withdrawal" 1.0
-  setTime (addRelTime request.terms.settlementDeadline (seconds 1))
-  _ <- submit options $ exerciseCmd accessCid (recoverArgs f (withdrawalAllocationCids request))
+  -- Exercise all four entry points with funded requests and recovery after expiry.
+  let useAccess fixture grant = do
+        disclosures <- rulesDisclosures fixture
+        let options = actAs alice <> discloseMany disclosures
+        input <- mint fixture.poolValue.baseToken (basicAccount alice) 1.0
+        now <- getTime
+        _ <- submit options $ exerciseCmd grant PoolAccess_RequestSwap with
+          configCid = fixture.pool.configCid
+          terms = SwapTerms "onboarding" BaseToQuote 1.0 0.0 (addRelTime now (minutes 10))
+          inputHoldingCids = [input]
+          inputAllocationArgs = emptyArgs; outputAllocationArgs = emptyArgs
+        deposit <- prepareDepositWithAccess fixture alice grant "onboarding" 10.0 10.0
+        (stateCid, _) <- settleDeposit fixture fixture.pool.stateCid deposit
+        request <- prepareRedemption fixture alice grant "onboarding-withdrawal" 1.0
+        setTime (addRelTime request.terms.settlementDeadline (seconds 1))
+        _ <- submit options $ exerciseCmd grant (recoverArgs fixture (withdrawalAllocationCids request))
+        pure fixture with pool = fixture.pool with stateCid
+  _ <- useAccess f accessCid
+  otherSeeded <- useAccess other otherAccessCid
   queryContractId alice accessCid >>= (=== Some access)
 
-  -- Revoking KYC makes all four choices fail before they process the request.
-  submit parties.venueOperator $ archiveCmd attestationCid
+  -- Revoking one grant blocks its four choices without revoking access to the other pool.
+  submit parties.venueOperator $ archiveCmd accessCid
   later <- getTime
   forA_ (accessCommands accessCid pool.configCid later) $ \commands -> do
-    ContractNotFound _ _ <- submitWithError options commands
+    ContractNotFound _ _ <- submitWithError (actAs alice) commands
     pure ()
+  _ <- useAccess otherSeeded otherAccessCid
+  pure ()
 
 -- | Only the operator can grant access, and only the named trader can use it.
 onlyOperatorGrantsAndOnlyTraderUsesAccess : Script ()
@@ -75,15 +83,10 @@ onlyOperatorGrantsAndOnlyTraderUsesAccess = script do
   PoolFixture{parties, pool} <- emptyPool 1.0
   trader <- allocateParty "Trader"
   stranger <- allocateParty "Stranger"
-  let attestation = KycAttestation parties.venueOperator trader [pool.poolCid]
 
-  submitFailsAuthorization (actAs trader) $ createCmd attestation
-  submitMustFail parties.venueOperator $ createCmd attestation with pools = []
-
-  -- Even with valid KYC, the trader cannot create their own access grant.
-  (attestationCid, accessCid) <- accessFixture parties.venueOperator trader pool.poolCid
   submitFailsAuthorization (actAs trader) $
-    createCmd (PoolAccess parties.venueOperator trader pool.poolCid attestationCid)
+    createCmd (PoolAccess parties.venueOperator trader pool.poolCid)
+  accessCid <- accessFixture parties.venueOperator trader pool.poolCid
   now <- getTime
 
   -- Seeing the trader's contracts does not authorize another party to use their access.
@@ -91,37 +94,13 @@ onlyOperatorGrantsAndOnlyTraderUsesAccess = script do
     forA_ (accessCommands accessCid pool.configCid now) $
       submitFailsAuthorization (actAs actor <> readAs trader)
 
--- | Each request rejects KYC for a different operator, trader or pool.
-accessRequiresMatchingKyc : Script ()
-accessRequiresMatchingKyc = script do
-  PoolFixture{parties, pool} <- emptyPool 1.0
-  otherPool <- poolFixture parties 1.0
-  trader <- allocateParty "Trader"
-  stranger <- allocateParty "Stranger"
-  otherOperator <- allocateParty "OtherOperator"
-  now <- getTime
-  let valid = KycAttestation parties.venueOperator trader [pool.poolCid]
-
-  -- Change one KYC field at a time across all four entry points.
-  forA_
-    [ ((valid with venueOperator = otherOperator), eKycIssuerMismatch)
-    , ((valid with trader = stranger), eKycTraderMismatch)
-    , ((valid with pools = [otherPool.poolCid]), eKycPoolNotCovered)
-    ] $ \(attestation, expectedError) -> do
-      attestationCid <- submit attestation.venueOperator $ createCmd attestation
-      accessCid <- submit parties.venueOperator $
-        createCmd (PoolAccess parties.venueOperator trader pool.poolCid attestationCid)
-      Some disclosure <- queryDisclosure @KycAttestation attestation.venueOperator attestationCid
-      forA_ (accessCommands accessCid pool.configCid now) $
-        submitFailsWith expectedError (actAs trader <> discloseMany [disclosure])
-
--- | Each request rejects a configuration for a different pool or operator.
+-- | Rejects configurations for a different pool or venue operator.
 accessRequiresMatchingConfiguration : Script ()
 accessRequiresMatchingConfiguration = script do
   PoolFixture{parties, pool} <- emptyPool 1.0
   otherPool <- poolFixture parties 1.0
   trader <- allocateParty "Trader"
-  (_, accessCid) <- accessFixture parties.venueOperator trader pool.poolCid
+  accessCid <- accessFixture parties.venueOperator trader pool.poolCid
   Some config <- queryContractId parties.dvv pool.configCid
   now <- getTime
 

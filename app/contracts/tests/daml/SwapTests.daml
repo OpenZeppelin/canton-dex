@@ -3,6 +3,7 @@ module SwapTests where
 
 import DA.Assert ((===))
 import DA.Foldable (forA_)
+import DA.Optional (isSome)
 import DA.Time (addRelTime, minutes, seconds)
 import Daml.Script
 import Errors
@@ -18,7 +19,7 @@ import Splice.TokenStandard.Utils (basicAccount)
 prepareSwapArgs : PoolFixture -> Party -> Text -> SwapDirection -> Decimal -> Decimal
   -> Script (ContractId PoolAccess, PoolAccess_RequestSwap)
 prepareSwapArgs f trader requestId direction amountIn minOut = do
-  (_, accessCid) <- accessFixture f.parties.venueOperator trader f.pool.poolCid
+  accessCid <- accessFixture f.parties.venueOperator trader f.pool.poolCid
   let token = case direction of
         BaseToQuote -> f.poolValue.baseToken
         QuoteToBase -> f.poolValue.quoteToken
@@ -40,7 +41,7 @@ prepareSwap f trader requestId direction amountIn minOut = do
 
 swapBatchArgs : PoolFixture -> ContractId PoolState -> [SwapRequest] -> Pool_SettleSwaps
 swapBatchArgs f stateCid requests = Pool_SettleSwaps with
-  venueOperator = f.parties.venueOperator; configCid = f.pool.configCid; stateCid; batchId = "swap-batch"
+  configCid = f.pool.configCid; stateCid; batchId = "swap-batch"
   requests = map (\request -> BatchRequest with
     request; poolInputAllocationArgs = emptyArgs; poolOutputAllocationArgs = emptyArgs
     inputSettlementArgs = emptyArgs; outputSettlementArgs = emptyArgs) requests
@@ -69,7 +70,7 @@ sequentialSwapsMoveTokens = script do
   result.amountsOut === [90.661089, 75.569800]
   state <- assertBacking f result.stateCid
   (state.baseReserve, state.quoteReserve, state.lpTokenSupply) === (1200.0, 833.769111, before.lpTokenSupply)
-  (length state.baseHoldingCids, length state.quoteHoldingCids) === (1, 1)
+  (isSome state.baseHoldingCid, isSome state.quoteHoldingCid) === (True, True)
   forA_ [(first, 90.661089), (second, 75.569800)] $ \(request, amount) -> do
     availableBalance request.trader f.poolValue.baseToken.instrument >>= (=== 0.0)
     availableBalance request.trader f.poolValue.quoteToken.instrument >>= (=== amount)
@@ -89,7 +90,7 @@ sequentialSwapsMoveTokens = script do
   reversed.amountsOut === [67.698852]
   final <- assertBacking f reversed.stateCid
   (final.baseReserve, final.quoteReserve, final.lpTokenSupply) === (1132.301148, 883.769111, before.lpTokenSupply)
-  (length final.baseHoldingCids, length final.quoteHoldingCids) === (1, 1)
+  (isSome final.baseHoldingCid, isSome final.quoteHoldingCid) === (True, True)
   availableBalance stranger f.poolValue.baseToken.instrument >>= (=== 67.698852)
   availableBalance stranger f.poolValue.quoteToken.instrument >>= (=== 0.0)
 
@@ -126,9 +127,9 @@ settlementChecksAuthorityAndSignedTerms = script do
     submitFailsAuthorization (actAs actor <> readAs [f.parties.dvv, f.parties.venueOperator] <> discloseMany disclosures) $
       exerciseCmd f.pool.poolCid args
   wrongOperator <- allocateParty "WrongSwapOperator"
-  submitFailsWith eConfigurationAuthorityMismatch
+  submitFailsAuthorization
     (actAs [f.parties.dvv, wrongOperator] <> readAs f.parties.venueOperator <> discloseMany disclosures) $
-    exerciseCmd f.pool.poolCid (args with venueOperator = wrongOperator)
+    exerciseCmd f.pool.poolCid args
   forA_
     [ (terms with requestId = "changed")
     , (terms with direction = QuoteToBase)
@@ -161,7 +162,7 @@ swapAllocationsStayBoundToPool = script do
   stateCid <- submit source.parties.dvv $ createCmd PoolState with
     poolCid; dvv = source.parties.dvv
     baseReserve = 0.0; quoteReserve = 0.0; lpTokenSupply = 0.0
-    baseHoldingCids = []; quoteHoldingCids = []
+    baseHoldingCid = None; quoteHoldingCid = None
   let target = source with pool = source.pool with poolCid; configCid; stateCid
   seeder <- allocateParty "MatchingPoolSeeder"
   (_, deposit) <- prepareDeposit target seeder "matching-pool-seed" 1000.0 1000.0
@@ -211,7 +212,7 @@ swapTraderBindingRollsBackAndSettles = script do
   availableBalance bob f.poolValue.quoteToken.instrument >>= (=== secondOut)
   length settled.receiptCids === 2
 
--- | Reject invalid terms and precision before locking funds; revoked KYC also prevents a request.
+-- | Reject invalid terms and precision before locking funds; revoked access also prevents a request.
 requestValidatesTermsAndAccess : Script ()
 requestValidatesTermsAndAccess = script do
   (f, trader) <- traderFixture (emptyPool 1.0) "RequestTrader"
@@ -233,8 +234,7 @@ requestValidatesTermsAndAccess = script do
     submitFailsWith (eInvalidInputHoldings maxInputHoldings) options $
       exerciseCmd accessCid (args with inputHoldingCids = inputs)
   availableBalance trader f.poolValue.baseToken.instrument >>= (=== 10.0)
-  Some access <- queryContractId trader accessCid
-  submit f.parties.venueOperator $ archiveCmd access.attestationCid
+  submit f.parties.venueOperator $ archiveCmd accessCid
   submitMustFail options $ exerciseCmd accessCid args
   availableBalance trader f.poolValue.baseToken.instrument >>= (=== 10.0)
 

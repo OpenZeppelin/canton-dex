@@ -4,5 +4,10 @@
 
 set -eou pipefail
 
-grpc-health-probe -addr="localhost:3${CANTON_GRPC_HEALTHCHECK_PORT_SUFFIX}"
-grpc-health-probe -addr="localhost:4${CANTON_GRPC_HEALTHCHECK_PORT_SUFFIX}"
+check() {
+  # Ignore proxy variables when checking the local participant.
+  wget -Y off -q --tries=1 --timeout=5 -O /dev/null "http://127.0.0.1:$1/health/ready"
+}
+
+check "3${CANTON_HTTP_HEALTHCHECK_PORT_SUFFIX}"
+check "4${CANTON_HTTP_HEALTHCHECK_PORT_SUFFIX}"

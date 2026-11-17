@@ -5,7 +5,6 @@ import Daml.Script
 import DA.Assert ((===))
 import DA.Foldable (forA_)
 import DA.Optional (isNone)
-import KycAttestation
 import Pool
 import PoolAccess
 import PoolFactory
@@ -80,15 +79,10 @@ acceptArgs parties initialRatio = do
 acceptAs : Parties -> SubmitOptions
 acceptAs parties = actAs parties.dvv <> readAs [parties.baseRegistrar, parties.quoteRegistrar]
 
-accessFixture : Party -> Party -> ContractId Pool
-  -> Script (ContractId KycAttestation, ContractId PoolAccess)
-accessFixture venueOperator trader poolCid = do
-  -- Issue KYC approval and link the trader's access to it.
-  attestationCid <- submit venueOperator $ createCmd KycAttestation with
-    venueOperator; trader; pools = [poolCid]
-  accessCid <- submit venueOperator $ createCmd PoolAccess with
-    venueOperator; trader; poolCid; attestationCid
-  pure (attestationCid, accessCid)
+accessFixture : Party -> Party -> ContractId Pool -> Script (ContractId PoolAccess)
+accessFixture venueOperator trader poolCid =
+  -- Grant pool access; the grant is the on-ledger record of the trader's KYC approval.
+  submit venueOperator $ createCmd PoolAccess with venueOperator; trader; poolCid
 
 submitFailsWith : Text -> SubmitOptions -> Commands a -> Script ()
 submitFailsWith expected options commands = do
@@ -150,7 +144,7 @@ withdrawalTerms requestId lpAmount settlementDeadline = WithdrawalTerms with
 prepareDeposit : PoolFixture -> Party -> Text -> Decimal -> Decimal
   -> Script (ContractId PoolAccess, DepositRequest)
 prepareDeposit f trader requestId maxBaseAmount maxQuoteAmount = do
-  (_, accessCid) <- accessFixture f.parties.venueOperator trader f.pool.poolCid
+  accessCid <- accessFixture f.parties.venueOperator trader f.pool.poolCid
   request <- prepareDepositWithAccess f trader accessCid requestId maxBaseAmount maxQuoteAmount
   pure (accessCid, request)
 
@@ -181,11 +175,11 @@ withdrawalItem request = WithdrawalBatchRequest with request; tokenArgs = liquid
 
 poolDepositArgs : PoolFixture -> ContractId PoolState -> [DepositBatchRequest] -> Pool_SettleDeposits
 poolDepositArgs f stateCid requests = Pool_SettleDeposits with
-  venueOperator = f.parties.venueOperator; configCid = f.pool.configCid; stateCid; requests
+  configCid = f.pool.configCid; stateCid; requests
 
 poolWithdrawalArgs : PoolFixture -> ContractId PoolState -> [WithdrawalBatchRequest] -> Pool_SettleWithdrawals
 poolWithdrawalArgs f stateCid requests = Pool_SettleWithdrawals with
-  venueOperator = f.parties.venueOperator; configCid = f.pool.configCid; stateCid; requests
+  configCid = f.pool.configCid; stateCid; requests
 
 settlementOptions : PoolFixture -> [Disclosure] -> SubmitOptions
 settlementOptions f disclosures = actAs [f.parties.dvv, f.parties.venueOperator] <> discloseMany disclosures
@@ -233,7 +227,7 @@ settlementDisclosures : PoolFixture -> ContractId PoolState -> Script [Disclosur
 settlementDisclosures f stateCid = do
   rules <- rulesDisclosures f
   Some state <- queryContractId f.parties.dvv stateCid
-  holdings <- forA (state.baseHoldingCids <> state.quoteHoldingCids) $ \cid -> do
+  holdings <- forA (optional [] pure state.baseHoldingCid <> optional [] pure state.quoteHoldingCid) $ \cid -> do
     Some disclosure <- queryDisclosure @TokenHolding f.parties.dvv (fromInterfaceContractId cid)
     pure disclosure
   pure (rules <> holdings)
@@ -288,8 +282,8 @@ assertBacking f stateCid = do
           pure holding
         forA_ views $ \holding -> holding.lock === None
         pure (sum (map (.amount) views))
-  base <- total state.baseHoldingCids
-  quote <- total state.quoteHoldingCids
+  base <- total (optional [] pure state.baseHoldingCid)
+  quote <- total (optional [] pure state.quoteHoldingCid)
   base === state.baseReserve
   quote === state.quoteReserve
   pure state

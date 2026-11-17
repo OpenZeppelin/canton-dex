@@ -2,6 +2,7 @@
 -- Includes receipts and batch types for swaps and liquidity.
 module Pool where
 
+import DA.Optional (isNone, isSome)
 import Errors
 import DA.Assert (assertWithinDeadline)
 import DA.List (unique)
@@ -39,8 +40,11 @@ template SwapReceipt
     signatory dvv
     observer venueOperator, trader
 
--- | Defines the pool's tokens and reserve accounts.
+-- | Defines the pool's tokens and the account holding its reserves.
 -- Reserve balances are tracked separately in PoolState.
+-- `dvv` is multi-hosted with a confirmation threshold, so every choice it controls
+-- is confirmed by its hosting participants. `venueOperator` is the venue's single
+-- operator for the pool's lifetime; replacing it archives and recreates the contracts.
 template Pool
   with
     dvv : Party
@@ -48,8 +52,7 @@ template Pool
     baseToken : Token
     quoteToken : Token
     lpToken : Token
-    baseAccount : Account
-    quoteAccount : Account
+    account : Account
   where
     signatory dvv
     observer venueOperator
@@ -58,23 +61,20 @@ template Pool
       && lpToken.decimals == 10
       && lpToken.instrument /= baseToken.instrument
       && lpToken.instrument /= quoteToken.instrument
-      && baseAccount.owner == Some dvv
-      && quoteAccount.owner == Some dvv
-      && baseAccount.provider == None
-      && quoteAccount.provider == None
-      && baseAccount /= quoteAccount
+      && account.owner == Some dvv
+      && account.provider == None
 
-    -- | Settles an ordered batch of swaps and returns their receipts and output amounts.
+    -- | Settles a batch of swaps in arrival order and returns their receipts and output amounts.
+    -- A request may be left out only when it failed a transient check such as `minOut`.
     nonconsuming choice Pool_SettleSwaps : SwapBatchResult
       with
-        venueOperator : Party
         configCid : ContractId PoolConfig
         stateCid : ContractId PoolState
         batchId : Text
         requests : [BatchRequest]
       controller dvv, venueOperator
       do
-        (config, state) <- loadConfigAndState this self configCid stateCid venueOperator
+        (config, state) <- loadConfigAndState this self configCid stateCid
         assertMsg ePoolNotFunded (state.lpTokenSupply > 0.0)
         validateSwapBatch batchId requests
         validateBacking this state
@@ -83,16 +83,16 @@ template Pool
         nextCid <- create next
         pure (SwapBatchResult with stateCid = nextCid; receiptCids = receipts; amountsOut)
 
-    -- | Settles an ordered batch of deposits and mints LP tokens.
+    -- | Settles a batch of deposits in arrival order and mints LP tokens.
+    -- A request may be left out only when it failed a transient check.
     nonconsuming choice Pool_SettleDeposits : AddLiquidityBatchResult
       with
-        venueOperator : Party
         configCid : ContractId PoolConfig
         stateCid : ContractId PoolState
         requests : [DepositBatchRequest]
       controller dvv, venueOperator
       do
-        (config, state) <- loadConfigAndState this self configCid stateCid venueOperator
+        (config, state) <- loadConfigAndState this self configCid stateCid
         validateBatch (map (\item ->
           [item.request.baseAllocation, item.request.quoteAllocation, item.request.lpAllocation]) requests)
         validateBacking this state
@@ -101,16 +101,16 @@ template Pool
         nextCid <- create next
         pure (LiquidityBatchResult with stateCid = nextCid; receiptCids = receipts; outcomes)
 
-    -- | Settles an ordered batch of withdrawals and burns the redeemed LP tokens.
+    -- | Settles a batch of withdrawals in arrival order and burns the redeemed LP tokens.
+    -- A request may be left out only when it failed a transient check.
     nonconsuming choice Pool_SettleWithdrawals : WithdrawLiquidityBatchResult
       with
-        venueOperator : Party
         configCid : ContractId PoolConfig
         stateCid : ContractId PoolState
         requests : [WithdrawalBatchRequest]
       controller dvv, venueOperator
       do
-        (config, state) <- loadConfigAndState this self configCid stateCid venueOperator
+        (config, state) <- loadConfigAndState this self configCid stateCid
         validateBatch (map (\item ->
           [item.request.baseAllocation, item.request.quoteAllocation, item.request.lpAllocation]) requests)
         validateBacking this state
@@ -119,7 +119,7 @@ template Pool
         nextCid <- create next
         pure (LiquidityBatchResult with stateCid = nextCid; receiptCids = receipts; outcomes)
 
--- | Stores the venue operator, swap fee and token ratio for the first liquidity deposit.
+-- | Stores the swap fee and token ratio for the first liquidity deposit.
 template PoolConfig
   with
     -- Fixed fields
@@ -136,12 +136,12 @@ template PoolConfig
     ensure dvv /= venueOperator && validFee feeBps && initialRatio > 0.0
 
     -- | Returns the pool's details.
-    -- Checks that the pool and configuration share the same DVV.
+    -- Checks that the pool and configuration share the same DVV and operator.
     nonconsuming choice PoolConfig_GetPool : Pool
       controller venueOperator
       do
         pool <- fetch poolCid
-        validateConfigDvv pool this
+        assertMsg eConfigurationAuthorityMismatch (pool.dvv == dvv && pool.venueOperator == venueOperator)
         pure pool
 
     -- | Replaces the configuration with a valid swap fee.
@@ -154,8 +154,8 @@ template PoolConfig
         assertMsg eInvalidFee (validFee newFeeBps)
         create this with feeBps = newFeeBps
 
--- | Records reserve balances, LP token supply and the holding IDs used to back those balances.
--- Settlement replaces this contract when reserves change.
+-- | Records reserve balances, LP token supply and the single holding backing each reserve.
+-- Settlement replaces this contract when reserves change and keeps one holding per token.
 template PoolState
   with
     poolCid : ContractId Pool
@@ -163,39 +163,34 @@ template PoolState
     baseReserve : Decimal
     quoteReserve : Decimal
     lpTokenSupply : Decimal
-    baseHoldingCids : [ContractId H.Holding]
-    quoteHoldingCids : [ContractId H.Holding]
+    baseHoldingCid : Optional (ContractId H.Holding)
+    quoteHoldingCid : Optional (ContractId H.Holding)
   where
     signatory dvv
     ensure (baseReserve == 0.0 && quoteReserve == 0.0 && lpTokenSupply == 0.0
-        && null baseHoldingCids && null quoteHoldingCids)
+        && isNone baseHoldingCid && isNone quoteHoldingCid)
       || (baseReserve > 0.0 && quoteReserve > 0.0 && lpTokenSupply >= minimumLiquidity
-        && (length baseHoldingCids == 1 || error eBaseReserveNotConsolidated)
-        && (length quoteHoldingCids == 1 || error eQuoteReserveNotConsolidated))
+        && isSome baseHoldingCid && isSome quoteHoldingCid)
 
--- | Loads the configuration and checks that it belongs to this pool.
-loadConfig : ContractId Pool -> ContractId PoolConfig -> Update PoolConfig
-loadConfig poolCid configCid = do
+
+-- | Loads the configuration and checks that it belongs to this pool, DVV and operator.
+loadConfig : Pool -> ContractId Pool -> ContractId PoolConfig -> Update PoolConfig
+loadConfig pool poolCid configCid = do
   config <- fetch configCid
   assertMsg eConfigurationPoolMismatch (config.poolCid == poolCid)
+  assertMsg eConfigurationAuthorityMismatch
+    (config.dvv == pool.dvv && config.venueOperator == pool.venueOperator)
   pure config
-
--- | Checks that the configuration and pool share the same DVV.
-validateConfigDvv : Pool -> PoolConfig -> Update ()
-validateConfigDvv pool config =
-  assertMsg eConfigurationAuthorityMismatch (config.dvv == pool.dvv)
 
 -- | Loads the pool's configuration and reserve state.
 -- Checks that both reference this pool and its DVV, and that the settlement operator matches.
 loadConfigAndState : Pool -> ContractId Pool -> ContractId PoolConfig -> ContractId PoolState
-  -> Party -> Update (PoolConfig, PoolState)
-loadConfigAndState pool poolCid configCid stateCid venueOperator = do
-  config <- loadConfig poolCid configCid
-  validateConfigDvv pool config
+  -> Update (PoolConfig, PoolState)
+loadConfigAndState pool poolCid configCid stateCid = do
+  config <- loadConfig pool poolCid configCid
   state <- fetch stateCid
   assertMsg eStatePoolMismatch (state.poolCid == poolCid)
   assertMsg eStateAuthorityMismatch (state.dvv == pool.dvv)
-  assertMsg eConfigurationAuthorityMismatch (config.venueOperator == venueOperator)
   pure (config, state)
 
 -- | Bind allocations to this pool, encoded request terms and DVV executor.
@@ -204,11 +199,11 @@ poolSettlement config id = A.SettlementInfo with
   executors = [config.dvv]; id
   cid = Some (toAnyContractId config.poolCid); meta = emptyMetadata
 
--- | Return the tokens and reserve accounts in the requested swap direction.
+-- | Return the tokens and pool account in the requested swap direction.
 directionRoute : Pool -> SwapDirection -> (Token, Token, Account, Account)
 directionRoute pool direction = case direction of
-  BaseToQuote -> (pool.baseToken, pool.quoteToken, pool.baseAccount, pool.quoteAccount)
-  QuoteToBase -> (pool.quoteToken, pool.baseToken, pool.quoteAccount, pool.baseAccount)
+  BaseToQuote -> (pool.baseToken, pool.quoteToken, pool.account, pool.account)
+  QuoteToBase -> (pool.quoteToken, pool.baseToken, pool.account, pool.account)
 
 -- | Require valid signed amounts, token precision and a live settlement deadline.
 validateSwapTerms : Pool -> SwapTerms -> Update ()
@@ -318,8 +313,8 @@ validateBatch requests = do
 -- | Verify that the actual holdings exactly match both recorded reserves.
 validateBacking : Pool -> PoolState -> Update ()
 validateBacking pool state = do
-  baseTotal <- holdingTotal pool.baseToken pool.baseAccount state.baseHoldingCids
-  quoteTotal <- holdingTotal pool.quoteToken pool.quoteAccount state.quoteHoldingCids
+  baseTotal <- holdingTotal pool.baseToken pool.account (optional [] (\cid -> [cid]) state.baseHoldingCid)
+  quoteTotal <- holdingTotal pool.quoteToken pool.account (optional [] (\cid -> [cid]) state.quoteHoldingCid)
   assertMsg eBaseReserveNotBacked (baseTotal == state.baseReserve)
   assertMsg eQuoteReserveNotBacked (quoteTotal == state.quoteReserve)
 
@@ -334,23 +329,28 @@ settleSwaps pool config batchId state (item :: rest) = do
       deadline = terms.settlementDeadline
       settlement = poolSettlement config (swapId terms)
       (inputToken, outputToken, poolInput, poolOutput) = directionRoute pool terms.direction
-      (reserveIn, reserveOut, inputHoldings, outputHoldings) = case terms.direction of
-        BaseToQuote -> (state.baseReserve, state.quoteReserve, state.baseHoldingCids, state.quoteHoldingCids)
-        QuoteToBase -> (state.quoteReserve, state.baseReserve, state.quoteHoldingCids, state.baseHoldingCids)
+      (reserveIn, reserveOut, inputHoldingCid, outputHoldingCid) = case terms.direction of
+        BaseToQuote -> (state.baseReserve, state.quoteReserve, state.baseHoldingCid, state.quoteHoldingCid)
+        QuoteToBase -> (state.quoteReserve, state.baseReserve, state.quoteHoldingCid, state.baseHoldingCid)
   requireTraderDistinct pool.dvv config.venueOperator request.trader
   validateSwapTerms pool terms
   let amountOut = calculateSwapOutput outputToken.decimals config.feeBps reserveIn reserveOut terms.amountIn
   assertMsg eBelowMinimumOutput (amountOut > 0.0 && amountOut >= terms.minOut)
   nextInput <- settleAsset inputToken poolInput request.trader settlement deadline "input"
-    (DepositAsset terms.amountIn) terms.amountIn reserveIn inputHoldings request.inputAllocation
+    (DepositAsset terms.amountIn) terms.amountIn reserveIn
+    (optional [] (\cid -> [cid]) inputHoldingCid) request.inputAllocation
     item.poolInputAllocationArgs item.inputSettlementArgs
   nextOutput <- settleAsset outputToken poolOutput request.trader settlement deadline "output"
-    (WithdrawAsset (minOutKey, terms.minOut)) amountOut reserveOut outputHoldings request.outputAllocation
+    (WithdrawAsset (minOutKey, terms.minOut)) amountOut reserveOut
+    (optional [] (\cid -> [cid]) outputHoldingCid) request.outputAllocation
     item.poolOutputAllocationArgs item.outputSettlementArgs
   let (baseReserve, quoteReserve, baseHoldingCids, quoteHoldingCids) = case terms.direction of
         BaseToQuote -> (reserveIn + terms.amountIn, reserveOut - amountOut, nextInput, nextOutput)
         QuoteToBase -> (reserveOut - amountOut, reserveIn + terms.amountIn, nextOutput, nextInput)
-      next = state with baseReserve; quoteReserve; baseHoldingCids; quoteHoldingCids
+      next = state with
+        baseReserve; quoteReserve
+        baseHoldingCid = consolidatedHolding eBaseReserveNotConsolidated baseHoldingCids
+        quoteHoldingCid = consolidatedHolding eQuoteReserveNotConsolidated quoteHoldingCids
   validateBacking pool next
   settledAt <- getTime
   receipt <- create SwapReceipt with
@@ -359,6 +359,13 @@ settleSwaps pool config batchId state (item :: rest) = do
     batchId; terms; amountOut; settledAt
   (finalState, receipts, amountsOut) <- settleSwaps pool config batchId next rest
   pure (finalState, receipt :: receipts, amountOut :: amountsOut)
+
+-- | Reject fragmented settlement results before recording a reserve holding.
+consolidatedHolding : Text -> [ContractId H.Holding] -> Optional (ContractId H.Holding)
+consolidatedHolding message cids = case cids of
+  [] -> None
+  [cid] -> Some cid
+  _ -> error message
 
 -- | Records a completed liquidity deposit or withdrawal.
 template LiquidityReceipt
@@ -400,18 +407,21 @@ settleDeposits pool config state (item :: rest) = do
   let outcome = depositAmounts pool.baseToken pool.quoteToken config.initialRatio state.baseReserve state.quoteReserve state.lpTokenSupply terms
       settlement = poolSettlement config (depositId terms)
   validateDepositAmounts config.initialRatio state.baseReserve state.quoteReserve terms outcome
-  baseHoldingCids <- settleAsset pool.baseToken pool.baseAccount request.trader settlement terms.settlementDeadline "base"
-    (DepositAsset terms.maxBaseAmount) outcome.baseAmount state.baseReserve state.baseHoldingCids request.baseAllocation
+  baseHoldingCids <- settleAsset pool.baseToken pool.account request.trader settlement terms.settlementDeadline "base"
+    (DepositAsset terms.maxBaseAmount) outcome.baseAmount state.baseReserve
+    (optional [] (\cid -> [cid]) state.baseHoldingCid) request.baseAllocation
     tokenArgs.baseAllocationArgs tokenArgs.baseSettlementArgs
-  quoteHoldingCids <- settleAsset pool.quoteToken pool.quoteAccount request.trader settlement terms.settlementDeadline "quote"
-    (DepositAsset terms.maxQuoteAmount) outcome.quoteAmount state.quoteReserve state.quoteHoldingCids request.quoteAllocation
+  quoteHoldingCids <- settleAsset pool.quoteToken pool.account request.trader settlement terms.settlementDeadline "quote"
+    (DepositAsset terms.maxQuoteAmount) outcome.quoteAmount state.quoteReserve
+    (optional [] (\cid -> [cid]) state.quoteHoldingCid) request.quoteAllocation
     tokenArgs.quoteAllocationArgs tokenArgs.quoteSettlementArgs
   settleMint pool.lpToken settlement request outcome.lpAmount tokenArgs.lpAllocationArgs tokenArgs.lpSettlementArgs
   let next = state with
         baseReserve = state.baseReserve + outcome.baseAmount
         quoteReserve = state.quoteReserve + outcome.quoteAmount
         lpTokenSupply = state.lpTokenSupply + outcome.lpAmount + (if initial then minimumLiquidity else 0.0)
-        baseHoldingCids; quoteHoldingCids
+        baseHoldingCid = consolidatedHolding eBaseReserveNotConsolidated baseHoldingCids
+        quoteHoldingCid = consolidatedHolding eQuoteReserveNotConsolidated quoteHoldingCids
   validateBacking pool next
   settledAt <- getTime
   receipt <- create LiquidityReceipt with
@@ -437,18 +447,21 @@ settleWithdrawals pool config state (item :: rest) = do
       settlement = poolSettlement config (withdrawalId terms)
   assertMsg eBelowMinimumOutput (outcome.baseAmount > 0.0 && outcome.quoteAmount > 0.0
     && outcome.baseAmount >= terms.minBaseOut && outcome.quoteAmount >= terms.minQuoteOut)
-  baseHoldingCids <- settleAsset pool.baseToken pool.baseAccount request.trader settlement terms.settlementDeadline "base"
-    (WithdrawAsset (minBaseOutKey, terms.minBaseOut)) outcome.baseAmount state.baseReserve state.baseHoldingCids request.baseAllocation
+  baseHoldingCids <- settleAsset pool.baseToken pool.account request.trader settlement terms.settlementDeadline "base"
+    (WithdrawAsset (minBaseOutKey, terms.minBaseOut)) outcome.baseAmount state.baseReserve
+    (optional [] (\cid -> [cid]) state.baseHoldingCid) request.baseAllocation
     tokenArgs.baseAllocationArgs tokenArgs.baseSettlementArgs
-  quoteHoldingCids <- settleAsset pool.quoteToken pool.quoteAccount request.trader settlement terms.settlementDeadline "quote"
-    (WithdrawAsset (minQuoteOutKey, terms.minQuoteOut)) outcome.quoteAmount state.quoteReserve state.quoteHoldingCids request.quoteAllocation
+  quoteHoldingCids <- settleAsset pool.quoteToken pool.account request.trader settlement terms.settlementDeadline "quote"
+    (WithdrawAsset (minQuoteOutKey, terms.minQuoteOut)) outcome.quoteAmount state.quoteReserve
+    (optional [] (\cid -> [cid]) state.quoteHoldingCid) request.quoteAllocation
     tokenArgs.quoteAllocationArgs tokenArgs.quoteSettlementArgs
   settleBurn pool.lpToken settlement request tokenArgs.lpAllocationArgs tokenArgs.lpSettlementArgs
   let next = state with
         baseReserve = state.baseReserve - outcome.baseAmount
         quoteReserve = state.quoteReserve - outcome.quoteAmount
         lpTokenSupply = state.lpTokenSupply - outcome.lpAmount
-        baseHoldingCids; quoteHoldingCids
+        baseHoldingCid = consolidatedHolding eBaseReserveNotConsolidated baseHoldingCids
+        quoteHoldingCid = consolidatedHolding eQuoteReserveNotConsolidated quoteHoldingCids
   validateBacking pool next
   settledAt <- getTime
   receipt <- create LiquidityReceipt with
