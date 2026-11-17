@@ -17,7 +17,7 @@ data Token = Token with
 -- | Require supported precision and factories with the same admin as the instrument.
 validateToken : Party -> Token -> Update ()
 validateToken actor token = do
-  assertMsg eUnsupportedTokenPrecision (token.decimals >= 0 && token.decimals <= 10)
+  assertMsg eInvalidPrecision (token.decimals >= 0 && token.decimals <= 10)
   allocationFactory <- exercise token.allocationFactory AI.AllocationFactory_PublicFetch with actors = [actor]
   settlementFactory <- exercise token.settlementFactory A.SettlementFactory_PublicFetch with actors = [actor]
   assertMsg eAllocationFactoryAdminMismatch (allocationFactory.admin == token.instrument.admin)

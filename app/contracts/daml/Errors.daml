@@ -30,7 +30,7 @@ eKycPoolNotCovered = "KYC does not cover this pool"
 -- Pool configuration and state
 
 eInvalidFee : Text
-eInvalidFee = "Fee must be between 0 and 10000 bps"
+eInvalidFee = "Fee must be an integer from 0 to 9999 bps"
 
 eConfigurationPoolMismatch : Text
 eConfigurationPoolMismatch = "Configuration pool mismatch"
@@ -46,8 +46,8 @@ eStateAuthorityMismatch = "State authority mismatch"
 
 -- Token validation and allocation
 
-eUnsupportedTokenPrecision : Text
-eUnsupportedTokenPrecision = "Unsupported token precision"
+eInvalidPrecision : Text
+eInvalidPrecision = "Precision must be between 0 and 10"
 
 eAllocationFactoryAdminMismatch : Text
 eAllocationFactoryAdminMismatch = "Allocation factory admin mismatch"
