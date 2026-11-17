@@ -4,7 +4,7 @@ module Pool where
 
 import Errors
 import DA.Assert (assertWithinDeadline)
-import DA.List (dedup)
+import DA.List (unique)
 import Splice.Api.Token.HoldingV2 (Account)
 import Lib.Math
 import Lib.Liquidity
@@ -88,9 +88,9 @@ template Pool
         requests : [DepositBatchRequest]
       controller dvv, venueOperator
       do
-        (config, state) <- loadConfigAndState this self configCid stateCid
-        assertMsg eConfigurationAuthorityMismatch (config.venueOperator == venueOperator)
-        validateDepositBatch requests
+        (config, state) <- loadConfigAndState this self configCid stateCid venueOperator
+        validateBatch (map (\item ->
+          [item.request.baseAllocation, item.request.quoteAllocation, item.request.lpAllocation]) requests)
         validateBacking this state
         (next, receipts, outcomes) <- settleDeposits this config state requests
         archive stateCid
@@ -106,9 +106,9 @@ template Pool
         requests : [WithdrawalBatchRequest]
       controller dvv, venueOperator
       do
-        (config, state) <- loadConfigAndState this self configCid stateCid
-        assertMsg eConfigurationAuthorityMismatch (config.venueOperator == venueOperator)
-        validateWithdrawalBatch requests
+        (config, state) <- loadConfigAndState this self configCid stateCid venueOperator
+        validateBatch (map (\item ->
+          [item.request.baseAllocation, item.request.quoteAllocation, item.request.lpAllocation]) requests)
         validateBacking this state
         (next, receipts, outcomes) <- settleWithdrawals this config state requests
         archive stateCid
@@ -189,15 +189,16 @@ validateSettlementConfig pool poolCid configCid venueOperator = do
   assertMsg eConfigurationAuthorityMismatch (config.venueOperator == venueOperator)
 
 -- | Loads the pool's configuration and reserve state.
--- Checks that both reference this pool and its DVV.
+-- Checks that both reference this pool and its DVV, and that the settlement operator matches.
 loadConfigAndState : Pool -> ContractId Pool -> ContractId PoolConfig -> ContractId PoolState
-  -> Update (PoolConfig, PoolState)
-loadConfigAndState pool poolCid configCid stateCid = do
+  -> Party -> Update (PoolConfig, PoolState)
+loadConfigAndState pool poolCid configCid stateCid venueOperator = do
   config <- loadConfig poolCid configCid
   validateConfigDvv pool config
   state <- fetch stateCid
   assertMsg eStatePoolMismatch (state.poolCid == poolCid)
   assertMsg eStateAuthorityMismatch (state.dvv == pool.dvv)
+  assertMsg eConfigurationAuthorityMismatch (config.venueOperator == venueOperator)
   pure (config, state)
 
 -- | Bind allocations to this pool, encoded request terms and DVV executor.
@@ -209,24 +210,24 @@ poolSettlement config id = A.SettlementInfo with
 -- | Reject invalid deposit limits, ratio bounds, token precision or expired deadlines.
 validateDepositTerms : Pool -> DepositTerms -> Update ()
 validateDepositTerms pool t = do
-  assertMsg eDepositRequestIdRequired (t.requestId /= "")
+  assertMsg eIdRequired (t.requestId /= "")
   assertMsg eInvalidDepositBaseAmount (t.maxBaseAmount > 0.0)
   assertMsg eInvalidDepositQuoteAmount (t.maxQuoteAmount > 0.0)
   assertMsg eInvalidDepositMinLpOut (t.minLpOut >= 0.0)
   assertMsg eInvalidDepositMinRatio (t.minRatio > 0.0)
   assertMsg eInvalidDepositMaxRatio (t.maxRatio >= t.minRatio)
-  assertMsg eInvalidDepositPrecision (quantized pool.baseToken t.maxBaseAmount
+  assertMsg eInvalidAmountPrecision (quantized pool.baseToken t.maxBaseAmount
     && quantized pool.quoteToken t.maxQuoteAmount && quantized pool.lpToken t.minLpOut)
   assertWithinDeadline liquiditySettlementDeadlineLabel t.settlementDeadline
 
 -- | Require positive LP input, nonnegative minimum payouts, correct token precision and a live deadline.
 validateWithdrawalTerms : Pool -> WithdrawalTerms -> Update ()
 validateWithdrawalTerms pool t = do
-  assertMsg eWithdrawalRequestIdRequired (t.requestId /= "")
+  assertMsg eIdRequired (t.requestId /= "")
   assertMsg eInvalidWithdrawalLpAmount (t.lpAmount > 0.0)
   assertMsg eInvalidWithdrawalMinBaseOut (t.minBaseOut >= 0.0)
   assertMsg eInvalidWithdrawalMinQuoteOut (t.minQuoteOut >= 0.0)
-  assertMsg eInvalidWithdrawalPrecision
+  assertMsg eInvalidAmountPrecision
     (quantized pool.baseToken t.minBaseOut && quantized pool.quoteToken t.minQuoteOut)
   assertWithinDeadline liquiditySettlementDeadlineLabel t.settlementDeadline
 
@@ -237,8 +238,8 @@ requestDeposit : Pool -> PoolConfig -> Party -> DepositTerms
 requestDeposit pool config trader terms baseInputs quoteInputs baseArgs quoteArgs lpArgs = do
   requireTraderDistinct pool.dvv config.venueOperator trader
   validateDepositTerms pool terms
-  validateLiquidityInputs baseInputs
-  validateLiquidityInputs quoteInputs
+  validateInputs baseInputs
+  validateInputs quoteInputs
   let settlement = poolSettlement config (depositId terms)
       account = basicAccount trader
       deadline = terms.settlementDeadline
@@ -256,7 +257,7 @@ requestWithdrawal : Pool -> PoolConfig -> Party -> WithdrawalTerms
 requestWithdrawal pool config trader terms lpInputs baseArgs quoteArgs lpArgs = do
   requireTraderDistinct pool.dvv config.venueOperator trader
   validateWithdrawalTerms pool terms
-  validateLiquidityInputs lpInputs
+  validateInputs lpInputs
   let settlement = poolSettlement config (withdrawalId terms)
       account = basicAccount trader
       deadline = terms.settlementDeadline
@@ -273,21 +274,11 @@ requestWithdrawal pool config trader terms lpInputs baseArgs quoteArgs lpArgs = 
 maxSettlementBatchSize : Int
 maxSettlementBatchSize = 20
 
--- | Reject empty or oversized deposit batches and reused allocations.
-validateDepositBatch : [DepositBatchRequest] -> Update ()
-validateDepositBatch requests = do
+-- | Bound the number of requests and reject allocations reused across requests or legs.
+validateBatch : [[ContractId A.Allocation]] -> Update ()
+validateBatch requests = do
   assertMsg (eInvalidBatchSize maxSettlementBatchSize) (not (null requests) && length requests <= maxSettlementBatchSize)
-  let allocationCids = concatMap (\item ->
-        [item.request.baseAllocation, item.request.quoteAllocation, item.request.lpAllocation]) requests
-  assertMsg eDuplicateAllocation (length allocationCids == length (dedup allocationCids))
-
--- | Require a nonempty, bounded withdrawal batch with no allocation reused across requests or legs.
-validateWithdrawalBatch : [WithdrawalBatchRequest] -> Update ()
-validateWithdrawalBatch requests = do
-  assertMsg (eInvalidBatchSize maxSettlementBatchSize) (not (null requests) && length requests <= maxSettlementBatchSize)
-  let allocationCids = concatMap (\item ->
-        [item.request.baseAllocation, item.request.quoteAllocation, item.request.lpAllocation]) requests
-  assertMsg eDuplicateAllocation (length allocationCids == length (dedup allocationCids))
+  assertMsg eDuplicateAllocation (unique (concat requests))
 
 -- | Verify that the actual holdings exactly match both recorded reserves.
 validateBacking : Pool -> PoolState -> Update ()
@@ -337,10 +328,10 @@ settleDeposits pool config state (item :: rest) = do
   let outcome = depositAmounts pool.baseToken pool.quoteToken config.initialRatio state.baseReserve state.quoteReserve state.lpTokenSupply terms
       settlement = poolSettlement config (depositId terms)
   validateDepositAmounts config.initialRatio state.baseReserve state.quoteReserve terms outcome
-  baseHoldingCids <- settleLiquidityAsset pool.baseToken pool.baseAccount request.trader settlement terms.settlementDeadline "base"
+  baseHoldingCids <- settleAsset pool.baseToken pool.baseAccount request.trader settlement terms.settlementDeadline "base"
     (DepositAsset terms.maxBaseAmount) outcome.baseAmount state.baseReserve state.baseHoldingCids request.baseAllocation
     tokenArgs.baseAllocationArgs tokenArgs.baseSettlementArgs
-  quoteHoldingCids <- settleLiquidityAsset pool.quoteToken pool.quoteAccount request.trader settlement terms.settlementDeadline "quote"
+  quoteHoldingCids <- settleAsset pool.quoteToken pool.quoteAccount request.trader settlement terms.settlementDeadline "quote"
     (DepositAsset terms.maxQuoteAmount) outcome.quoteAmount state.quoteReserve state.quoteHoldingCids request.quoteAllocation
     tokenArgs.quoteAllocationArgs tokenArgs.quoteSettlementArgs
   settleMint pool.lpToken settlement request outcome.lpAmount tokenArgs.lpAllocationArgs tokenArgs.lpSettlementArgs
@@ -372,12 +363,12 @@ settleWithdrawals pool config state (item :: rest) = do
   assertMsg eWithdrawalExceedsCirculatingSupply (terms.lpAmount <= state.lpTokenSupply - minimumLiquidity)
   let outcome = withdrawalAmounts pool.baseToken pool.quoteToken state.baseReserve state.quoteReserve state.lpTokenSupply terms
       settlement = poolSettlement config (withdrawalId terms)
-  assertMsg eWithdrawalBelowMinimumOutput (outcome.baseAmount > 0.0 && outcome.quoteAmount > 0.0
+  assertMsg eBelowMinimumOutput (outcome.baseAmount > 0.0 && outcome.quoteAmount > 0.0
     && outcome.baseAmount >= terms.minBaseOut && outcome.quoteAmount >= terms.minQuoteOut)
-  baseHoldingCids <- settleLiquidityAsset pool.baseToken pool.baseAccount request.trader settlement terms.settlementDeadline "base"
+  baseHoldingCids <- settleAsset pool.baseToken pool.baseAccount request.trader settlement terms.settlementDeadline "base"
     (WithdrawAsset (minBaseOutKey, terms.minBaseOut)) outcome.baseAmount state.baseReserve state.baseHoldingCids request.baseAllocation
     tokenArgs.baseAllocationArgs tokenArgs.baseSettlementArgs
-  quoteHoldingCids <- settleLiquidityAsset pool.quoteToken pool.quoteAccount request.trader settlement terms.settlementDeadline "quote"
+  quoteHoldingCids <- settleAsset pool.quoteToken pool.quoteAccount request.trader settlement terms.settlementDeadline "quote"
     (WithdrawAsset (minQuoteOutKey, terms.minQuoteOut)) outcome.quoteAmount state.quoteReserve state.quoteHoldingCids request.quoteAllocation
     tokenArgs.quoteAllocationArgs tokenArgs.quoteSettlementArgs
   settleBurn pool.lpToken settlement request tokenArgs.lpAllocationArgs tokenArgs.lpSettlementArgs

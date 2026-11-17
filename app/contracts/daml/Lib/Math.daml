@@ -27,7 +27,7 @@ mulDiv decimals rounding amount numerator denominator = case rounding of
   _ -> error eUnsupportedMathRounding
   where
     calculate roundUp
-      | decimals < 0 || decimals > 10 = error eInvalidMathScale
+      | decimals < 0 || decimals > 10 = error eInvalidPrecision
       | amount < 0.0 = error eNegativeMathAmount
       | not (wideValid numerator) = error eInvalidMathNumerator
       | not (wideValid denominator) || denominator == (0.0, 0.0) = error eInvalidMathDenominator
@@ -130,7 +130,7 @@ integerFloorDivision top bottom =
 -- | Compute the floor square root of a nonnegative integer for initial LP issuance.
 integerSquareRoot : Numeric 0 -> Numeric 0
 integerSquareRoot value
-  | value < 0.0 = error eNegativeSquareRoot
+  | value < 0.0 = error eNegativeMathAmount
   | value < 2.0 = value
   | otherwise = squareRootStep value (integerFloorDivision value 2.0 + 1.0) 128
 

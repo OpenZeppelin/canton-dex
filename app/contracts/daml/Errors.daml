@@ -1,6 +1,23 @@
 -- | DEX error messages shared by contracts and their tests.
 module Errors where
 
+-- Shared validation
+
+eIdRequired : Text
+eIdRequired = "ID is required"
+
+eDuplicateAllocation : Text
+eDuplicateAllocation = "Each allocation can appear only once"
+
+eInvalidAmountPrecision : Text
+eInvalidAmountPrecision = "Amount has too many decimal places for its token"
+
+eBelowMinimumOutput : Text
+eBelowMinimumOutput = "Output amounts must be positive and meet their signed minimums"
+
+eInvalidPrecision : Text
+eInvalidPrecision = "Precision must be between 0 and 10"
+
 -- Pool creation and access
 
 eFactoryAuthorityMismatch : Text
@@ -62,13 +79,10 @@ eInvalidBatchSize maxSettlementBatchSize = "A batch must contain between 1 and "
 eInitialLiquidityBatch : Text
 eInitialLiquidityBatch = "The initial deposit must settle on its own"
 
-eDuplicateAllocation : Text
-eDuplicateAllocation = "Each allocation can appear only once in a batch"
-
 -- Token validation and allocation
 
-eInvalidPrecision : Text
-eInvalidPrecision = "Precision must be between 0 and 10"
+eInvalidInputHoldings : Int -> Text
+eInvalidInputHoldings maxInputHoldings = "Provide 1 to " <> show maxInputHoldings <> " input holdings with no duplicates"
 
 eAllocationFactoryAdminMismatch : Text
 eAllocationFactoryAdminMismatch = "Allocation factory admin mismatch"
@@ -87,9 +101,6 @@ eDuplicateHolding = "The same holding was provided more than once"
 
 eHoldingInstrumentMismatch : Text
 eHoldingInstrumentMismatch = "The holding uses a different token"
-
-eHoldingPrecisionMismatch : Text
-eHoldingPrecisionMismatch = "The holding amount has too many decimal places for its token"
 
 eAllocationSettlementMismatch : Text
 eAllocationSettlementMismatch = "Allocation settlement mismatch"
@@ -114,9 +125,6 @@ eUnexpectedSettlementResults = "Expected settlement results for exactly two allo
 
 -- Liquidity requests and settlement
 
-eDepositRequestIdRequired : Text
-eDepositRequestIdRequired = "Deposit request ID is required"
-
 eInvalidDepositBaseAmount : Text
 eInvalidDepositBaseAmount = "Maximum base amount must be positive"
 
@@ -132,12 +140,6 @@ eInvalidDepositMinRatio = "Minimum deposit ratio must be positive"
 eInvalidDepositMaxRatio : Text
 eInvalidDepositMaxRatio = "Maximum deposit ratio must be at least the minimum ratio"
 
-eInvalidDepositPrecision : Text
-eInvalidDepositPrecision = "Deposit amounts or minimum LP output have too many decimal places"
-
-eWithdrawalRequestIdRequired : Text
-eWithdrawalRequestIdRequired = "Withdrawal request ID is required"
-
 eInvalidWithdrawalLpAmount : Text
 eInvalidWithdrawalLpAmount = "LP amount must be positive"
 
@@ -147,23 +149,11 @@ eInvalidWithdrawalMinBaseOut = "Minimum base output cannot be negative"
 eInvalidWithdrawalMinQuoteOut : Text
 eInvalidWithdrawalMinQuoteOut = "Minimum quote output cannot be negative"
 
-eInvalidWithdrawalPrecision : Text
-eInvalidWithdrawalPrecision = "Minimum base or quote output has too many decimal places"
-
-eInvalidLiquidityInputs : Int -> Text
-eInvalidLiquidityInputs maxInputHoldings = "Provide 1 to " <> show maxInputHoldings <> " input holdings with no duplicates"
-
 eDepositSignedLimits : Text
 eDepositSignedLimits = "Deposit amounts must be positive and within the signed limits"
 
 eDepositRatioBounds : Text
 eDepositRatioBounds = "The pool ratio is outside the trader's signed limits"
-
-eDepositBelowMinimumOutput : Text
-eDepositBelowMinimumOutput = "LP output must be positive and meet the signed minimum"
-
-eWithdrawalBelowMinimumOutput : Text
-eWithdrawalBelowMinimumOutput = "Both withdrawal amounts must be positive and meet the signed minimums"
 
 eWithdrawalExceedsCirculatingSupply : Text
 eWithdrawalExceedsCirculatingSupply = "Withdrawal exceeds the redeemable LP supply"
@@ -179,9 +169,6 @@ eLpBurnProducedHoldings = "Burning LP tokens must not return any holdings"
 eInvalidWithdrawalSize : Text
 eInvalidWithdrawalSize = "Provide at least one allocation to recover"
 
-eDuplicateWithdrawalAllocation : Text
-eDuplicateWithdrawalAllocation = "Each allocation can appear only once in a recovery request"
-
 eWithdrawalPoolMismatch : Text
 eWithdrawalPoolMismatch = "The allocation is not linked to this pool"
 
@@ -196,9 +183,6 @@ eWithdrawalDeadlineMissing = "The allocation needs a settlement deadline before 
 
 -- Math
 
-eInvalidMathScale : Text
-eInvalidMathScale = "Output precision must be between 0 and 10"
-
 eUnsupportedMathRounding : Text
 eUnsupportedMathRounding = "Use RoundingFloor or RoundingCeiling"
 
@@ -210,9 +194,6 @@ eInvalidMathNumerator = "Numerator must be a nonnegative normalized integer"
 
 eInvalidMathDenominator : Text
 eInvalidMathDenominator = "Denominator must be a positive normalized integer"
-
-eNegativeSquareRoot : Text
-eNegativeSquareRoot = "Cannot calculate the square root of a negative amount"
 
 eSquareRootIterationLimit : Text
 eSquareRootIterationLimit = "Square root calculation reached its iteration limit"

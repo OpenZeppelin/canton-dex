@@ -52,7 +52,7 @@ depositBatchRollsBackAndSettles = script do
   disclosures <- settlementDisclosures f f.pool.stateCid
   before <- queryContractId f.parties.dvv f.pool.stateCid
   let tooHigh = second with terms = second.terms with minLpOut = 21.0
-  submitFailsWith eDepositBelowMinimumOutput (settlementOptions f disclosures) $
+  submitFailsWith eBelowMinimumOutput (settlementOptions f disclosures) $
     exerciseCmd f.pool.poolCid (poolDepositArgs f f.pool.stateCid [depositItem first, depositItem tooHigh])
   queryContractId f.parties.dvv f.pool.stateCid >>= (=== before)
   forA_ [first, second] $ \request ->
@@ -81,7 +81,7 @@ withdrawalBatchRollsBackAndSettles = script do
   disclosures <- settlementDisclosures f addedState
   before <- queryContractId f.parties.dvv addedState
   let tooHigh = second with terms = second.terms with minQuoteOut = 21.0
-  submitFailsWith eWithdrawalBelowMinimumOutput (settlementOptions f disclosures) $
+  submitFailsWith eBelowMinimumOutput (settlementOptions f disclosures) $
     exerciseCmd f.pool.poolCid (poolWithdrawalArgs f addedState [withdrawalItem first, withdrawalItem tooHigh])
   queryContractId f.parties.dvv addedState >>= (=== before)
   forA_ [first, second] $ \request ->

@@ -1,14 +1,12 @@
 -- | Signed liquidity terms, proportional math and native CIP-0112 mint/burn settlement.
 module Lib.Liquidity where
 
-import DA.List (dedup)
 import DA.Numeric qualified as Numeric
 import DA.Text qualified as Text
 import Errors
 import Lib.Math
 import Lib.Tokens
 import Splice.Api.Token.AllocationV2 qualified as A
-import Splice.Api.Token.HoldingV2 qualified as H
 import Splice.Api.Token.MetadataV1 (ExtraArgs, emptyMetadata)
 import Splice.TokenStandard.Utils (basicAccount, mintAccount, burnAccount, senderSide, receiverSide)
 
@@ -107,11 +105,6 @@ withdrawalId t = "withdrawal:" <> t.requestId <> ":"
   <> Text.intercalate ":" (map amountText [t.lpAmount, t.minBaseOut, t.minQuoteOut])
   <> ":" <> deadlineText t.settlementDeadline
 
--- | Require a nonempty, bounded list of distinct holdings before reserving liquidity inputs.
-validateLiquidityInputs : [ContractId H.Holding] -> Update ()
-validateLiquidityInputs cids = assertMsg (eInvalidLiquidityInputs maxInputHoldings)
-  (not (null cids) && length cids <= maxInputHoldings && length cids == length (dedup cids))
-
 -- | Calculate accepted deposits, refunds and LP output for an initial or proportional deposit.
 -- Round proportional deposits up; exclude permanently locked LP shares from initial issuance.
 depositAmounts : Token -> Token -> Decimal -> Decimal -> Decimal -> Decimal -> DepositTerms -> DepositOutcome
@@ -146,34 +139,11 @@ validateDepositAmounts : Decimal -> Decimal -> Decimal -> DepositTerms -> Deposi
 validateDepositAmounts initialRatio baseReserve quoteReserve terms result = do
   assertMsg eDepositSignedLimits (result.baseAmount > 0.0 && result.quoteAmount > 0.0
     && result.baseRefund >= 0.0 && result.quoteRefund >= 0.0)
-  assertMsg eDepositBelowMinimumOutput (result.lpAmount > 0.0 && result.lpAmount >= terms.minLpOut)
+  assertMsg eBelowMinimumOutput (result.lpAmount > 0.0 && result.lpAmount >= terms.minLpOut)
   let (ratioBase, ratioQuote) = if baseReserve == 0.0 then (1.0, initialRatio) else (baseReserve, quoteReserve)
   assertMsg eDepositRatioBounds
     (Numeric.cast @20 ratioQuote >= Numeric.mul @20 ratioBase terms.minRatio
       && Numeric.cast @20 ratioQuote <= Numeric.mul @20 ratioBase terms.maxRatio)
-
-data LiquidityAssetFlow = DepositAsset Decimal | WithdrawAsset (Text, Decimal)
-  deriving (Eq, Show)
-
--- | Moves one reserve asset for a deposit or withdrawal and returns the pool's remaining holdings.
--- Checks the signed allocation terms and refunds unused trader funding.
-settleLiquidityAsset : Token -> H.Account -> Party -> A.SettlementInfo -> Time -> Text
-  -> LiquidityAssetFlow -> Decimal -> Decimal -> [ContractId H.Holding] -> ContractId A.Allocation
-  -> ExtraArgs -> ExtraArgs -> Update [ContractId H.Holding]
-settleLiquidityAsset token poolAccount trader settlement deadline label flow amount reserve holdings traderAllocation allocationArgs settlementArgs = do
-  let account = basicAccount trader
-      ((sender, receiver, traderSide, poolSide, suffix), budget, meta) = case flow of
-        DepositAsset maximum ->
-          ((account, poolAccount, senderSide, receiverSide, "-deposit"), maximum, emptyMetadata)
-        WithdrawAsset (minimumKey, minimum) ->
-          ((poolAccount, account, receiverSide, senderSide, "-withdrawal"), 0.0, minimumMetadata minimumKey minimum)
-      leg = transferLeg (label <> suffix) sender receiver token amount
-  checkAllocation token settlement account deadline [] (iterationFunding token budget) meta traderAllocation
-  (poolAllocation, change) <- allocate token settlement poolAccount deadline
-    [] (iterationFunding token reserve) emptyMetadata holdings allocationArgs
-  (_, retained) <- settlePair token settlement [leg] traderAllocation [traderSide leg]
-    poolAllocation [poolSide leg] settlementArgs
-  pure (change <> retained)
 
 -- | Mint the quoted LP amount to the trader and verify the resulting holdings match it exactly.
 settleMint : Token -> A.SettlementInfo -> DepositRequest -> Decimal -> ExtraArgs -> ExtraArgs -> Update ()
