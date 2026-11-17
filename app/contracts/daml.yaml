@@ -6,7 +6,10 @@ dependencies:
   - daml-prim
   - daml-stdlib
 data-dependencies:
-  - git:github.com/canton-network/splice#8460154135f39019b8bb370c9c1321ff13c9bb10?path=daml/dars/splice-token-standard-utils-2.0.0.dar
+  - git:github.com/canton-network/splice#8460154135f39019b8bb370c9c1321ff13c9bb10?path=daml/dars/splice-api-token-holding-v2-1.0.0.dar
+  - git:github.com/canton-network/splice#8460154135f39019b8bb370c9c1321ff13c9bb10?path=daml/dars/splice-api-token-allocation-v2-1.0.0.dar
+  - git:github.com/canton-network/splice#8460154135f39019b8bb370c9c1321ff13c9bb10?path=daml/dars/splice-api-token-allocation-instruction-v2-1.0.0.dar
+  - git:github.com/canton-network/splice#8460154135f39019b8bb370c9c1321ff13c9bb10?path=daml/dars/splice-api-token-metadata-v1-1.0.0.dar
 build-options:
   - --target=2.3
   - --package=splice-api-token-allocation-v2-1.0.0

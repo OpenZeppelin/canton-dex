@@ -18,15 +18,6 @@ eInvalidInitialRatio = "initial ratio must be positive"
 eAccessRequestMismatch : Text
 eAccessRequestMismatch = "Access does not match request"
 
-eKycIssuerMismatch : Text
-eKycIssuerMismatch = "KYC issuer mismatch"
-
-eKycTraderMismatch : Text
-eKycTraderMismatch = "KYC trader mismatch"
-
-eKycPoolNotCovered : Text
-eKycPoolNotCovered = "KYC does not cover this pool"
-
 -- Pool configuration and state
 
 eInvalidFee : Text

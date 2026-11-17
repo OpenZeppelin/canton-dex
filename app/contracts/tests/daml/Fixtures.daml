@@ -4,7 +4,6 @@ module Fixtures where
 import Daml.Script
 import DA.Assert ((===))
 import Splice.Api.Token.HoldingV2 (InstrumentId(..))
-import KycAttestation
 import Pool
 import PoolAccess
 import PoolFactory
@@ -67,15 +66,10 @@ poolFixture parties = do
       lpSettlementFactory = toInterfaceContractId @A.SettlementFactory lpRules
   pure contracts
 
-accessFixture : Party -> Party -> ContractId Pool
-  -> Script (ContractId KycAttestation, ContractId PoolAccess)
-accessFixture venueOperator trader poolCid = do
-  -- Issue KYC approval and link the trader's access to it.
-  attestationCid <- submit venueOperator $ createCmd KycAttestation with
-    venueOperator; trader; pools = [poolCid]
-  accessCid <- submit venueOperator $ createCmd PoolAccess with
-    venueOperator; trader; poolCid; attestationCid
-  pure (attestationCid, accessCid)
+accessFixture : Party -> Party -> ContractId Pool -> Script (ContractId PoolAccess)
+accessFixture venueOperator trader poolCid =
+  -- Grant pool access; the grant is the on-ledger record of the trader's KYC approval.
+  submit venueOperator $ createCmd PoolAccess with venueOperator; trader; poolCid
 
 submitFailsWith : Text -> SubmitOptions -> Commands a -> Script ()
 submitFailsWith expected options commands = do

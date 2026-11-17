@@ -5,7 +5,9 @@ import DA.Assert ((===))
 import Daml.Script
 import Errors
 import Fixtures
+import Lib.Math (minimumLiquidity)
 import PoolFactory
+import Splice.Api.Token.HoldingV2 (Account(..))
 import Splice.Api.Token.AllocationInstructionV2 qualified as AI
 import Splice.Api.Token.AllocationV2 qualified as A
 
@@ -27,10 +29,15 @@ proposalCreatesEmptyPool = script do
   Some state <- queryContractId parties.dvv contracts.stateCid
   (pool.baseToken, pool.quoteToken) === (settings.baseToken, settings.quoteToken)
   pool.lpToken.instrument.admin === parties.dvv
+  pool.account === Account with owner = Some parties.dvv; provider = None; id = "pool:" <> settings.poolId
   (config.poolCid, state.poolCid) === (contracts.poolCid, contracts.poolCid)
   (config.venueOperator, config.feeBps, config.initialRatio) === (parties.venueOperator, settings.feeBps, accept.initialRatio)
   (state.baseReserve, state.quoteReserve, state.lpTokenSupply) === (0.0, 0.0, 0.0)
-  (state.baseHoldingCids, state.quoteHoldingCids) === ([], [])
+  (state.baseHoldingCid, state.quoteHoldingCid) === (None, None)
+
+  -- Reserves without a backing holding per token violate the state invariant.
+  submitMustFail parties.dvv $ createCmd state with
+    baseReserve = 1.0; quoteReserve = 1.0; lpTokenSupply = minimumLiquidity
 
 -- | Rejects invalid settings and pool acceptance by the wrong party.
 creationRequiresApprovedActorsAndValidSettings : Script ()

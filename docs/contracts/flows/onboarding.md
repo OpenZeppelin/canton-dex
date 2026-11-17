@@ -1,21 +1,15 @@
 # Onboarding
 
-## `template KycAttestation`
-
-Records that a trader passed the operator's KYC checks for the listed pools.
-
-- **Signatory:** `venueOperator`.
-- **Observer:** `trader`.
-
 ## `template PoolAccess`
 
 `PoolAccess` is the trader's main entry point to the pool, following the [Vault Access pattern](https://github.com/Moonsong-Labs/canton-vaults/tree/main/patterns/01-vault-access).
-Approved traders use its choices to request swaps, deposit or withdraw liquidity, and recover expired allocations while their access and KYC remain active.
+The operator creates one per trader and pool once the trader has passed KYC off-ledger, so the grant is the on-ledger record of that approval.
+Approved traders use its choices to request swaps, deposit or withdraw liquidity, and recover expired allocations while the grant remains active.
 
 - **Signatory:** `venueOperator`.
 - **Observer:** `trader`.
 
-*Note*: All choices validate KYC, pool access and the current operator.
+*Note*: All choices validate pool access and the current operator.
 
 | Choice | Controller | Action |
 | --- | --- | --- |
@@ -26,7 +20,6 @@ Approved traders use its choices to request swaps, deposit or withdraw liquidity
 
 Each choice receives a `PoolConfig` and checks that its pool and operator match `PoolAccess`.
 
-The operator can approve a trader's access to the actions defined in `PoolAccess`, only for pools it operates.
-As a safeguard, the operator can archive `PoolAccess` to immediately block further requests through it if a problem arises.
+Archiving a `PoolAccess` blocks further requests for that pool. Revoking a trader entirely means archiving each of their grants.
 
 ![Onboarding flow](images/onboarding.png)
