@@ -80,16 +80,15 @@ template PoolProposal
         validateToken dvv quoteToken
         validateToken dvv lpToken
         poolCid <- create Pool with
-          baseAccount = Account with owner = Some dvv; provider = None; id = "base:" <> poolId
-          quoteAccount = Account with owner = Some dvv; provider = None; id = "quote:" <> poolId
+          account = Account with owner = Some dvv; provider = None; id = "pool:" <> poolId
           ..
         configCid <- create PoolConfig with ..
         stateCid <- create PoolState with
           baseReserve = 0.0
           quoteReserve = 0.0
           lpTokenSupply = 0.0
-          baseHoldingCids = []
-          quoteHoldingCids = []
+          baseHoldingCid = None
+          quoteHoldingCid = None
           ..
         pure PoolContracts with poolCid; configCid; stateCid
 

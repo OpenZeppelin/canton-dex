@@ -11,16 +11,27 @@ Roles define what a user can do in the app. These backend roles are assigned to 
 - **`venue_operator`**: an authorized member of the venue's operating organization
   who can administer pools within assigned permissions.
 - **`DVV`**: the venue authority account that accepts or rejects pool proposals
-  and proposes or withdraws operator changes.
+  and updates pool fees.
 
 ### Canton Parties
 
 - **`dvv`**: the decentralized Canton party, independent of `venueOperator`, that governs the pools, owns their reserves, and administers their LP tokens.
+  It is multi-hosted on several participants with a confirmation threshold above one.
 - **`venueOperator`**: the venue operator that proposes pools, grants trader
   access, settles requests, and returns rejected funds with permission from `dvv`.
-  Each pool's `PoolConfig` names its current operator; `dvv` can replace it.
+  One operator serves every pool for the venue's lifetime. Replacing it is an
+  off-ledger decision; on the ledger the venue's contracts are archived and
+  recreated with the new operator.
 - **`trader`**: the user's party that owns the tokens used to trade and
   authorizes swap requests.
+
+### Hosting
+
+- `dvv` acts only when enough of its hosting participants confirm; no single participant controls it.
+- Choices controlled by `dvv` and `venueOperator` together are submitted by one participant
+  that hosts both with submission rights; `dvv`'s other hosts confirm them.
+- Traders are external parties: their keys stay in their wallets and their requests use
+  interactive submission.
 
 ### User, Role, and Party Mapping
 
@@ -70,8 +81,8 @@ Example:
     and pool access status.
   - **Client:** Fetches onboarding requests and submits review decisions.
   - **Backend:** Checks user's KYC submitted docs and registers user's party with external wallet approval.
-  - **DAML:** Records KYC attestations and pool access authorized by the
-    venue operator.
+  - **DAML:** Records the pool access grants authorized by the venue operator;
+    a grant is the on-ledger evidence that the trader passed KYC.
 
 ### Pool Creation
 
@@ -143,38 +154,38 @@ Example:
   - **Client:** Requests recovery preparation and sends the wallet signature
     to the backend.
   - **Backend:** Checks ownership, deadlines, and ledger status; prepares the recovery
-    and records it after confirmed ledger results. Current KYC and pool
-    access are required.
+    and records it after confirmed ledger results. Current pool access is
+    required.
   - **DAML:** Allows recovery of unsettled allocations after the deadline.
 
 ### Settlement
 
-- **Run settlements.** Can settle swaps, proportional deposits and withdrawals in batches.
-  Each batch follows arrival order within its pool's swap, deposit or withdrawal queue.
+- **Run settlements.** Can settle swaps, proportional deposits and withdrawals in batches,
+  manually or automatically. Each batch takes its pool's swap, deposit or withdrawal queue
+  in arrival order; the operator cannot hand-pick, skip or reorder requests.
   Initial funding settles alone.
-  Can also select one eligible request and settle it alone.
   **(Required role: `venue_operator`)**
 
-  - **Frontend:** Each queue's Requests panel offers manual batch execution and its own automatic mode and batch size. Request details also allow running one eligible request as a singleton batch. Shows settlement previews and results.
+  - **Frontend:** Each queue's Requests panel offers manual batch execution and its own automatic mode and batch size. Shows settlement previews and results.
   - **Client:** Sends settlement requests to the backend and fetches results.
   - **Backend:** Selects an eligible queue in turn, preserves its arrival order for batches,
     and submits one settlement per pool at a time. A blocked family does not
     stop the others. Automatic mode, batch size and policy version are independent per queue.
   - **DAML:** The operator settles swaps and liquidity with active permission from `dvv`
-    after access and KYC checks. Each batch contains only swaps, deposits or withdrawals.
-    The pool checks its configured operator and atomically updates reserves and LP supply
-    while enforcing signed limits and deadlines. Direct settlement requires `dvv` and the
-    configured operator together.
+    after access checks. Each batch contains only swaps, deposits or withdrawals.
+    The pool atomically updates reserves and LP supply while enforcing signed limits and
+    deadlines. Settlement requires `dvv` and the venue operator together.
 
-- **Review a batch before dispatch.** Can inspect projected reserves, payouts and signed limits,
-  identify the first blocking request, and defer it while the remaining requests proceed.
+- **Review a batch before dispatch.** Can inspect projected reserves, payouts and signed limits.
+  Can defer a request only when it fails a transient check against current state, such as
+  `minOut`; the remaining requests proceed in arrival order. No other request can be deferred.
   Can return deferred requests to their queue and retry rejected or cancelled settlement attempts from current state.
   Deferral preserves locked funds and deadlines. **(Required role: `venue_operator`)**
 
 - **Receive funds back after rejection.** Can see funds returned automatically
   when a swap fails its minimum output during dispatch, a swap, deposit or
-  withdrawal fails the current KYC or pool access check, or the pool operator
-  changes before settlement. No new wallet signature or wait for expiry is needed,
+  withdrawal fails the current pool access check, or the venue operator
+  is replaced before settlement. No new wallet signature or wait for expiry is needed,
   including after access is revoked.
   **(Required role: `venue_user`)**
 
@@ -237,11 +248,11 @@ Example:
     and stores withdrawal requests in the internal database for later settlement.
   - **DAML:** A withdrawal request locks LP tokens and authorizes receipt of both
     assets. Settlement burns the LP and pays both assets atomically; both
-    requesting and settling a withdrawal require current KYC and pool access.
+    requesting and settling a withdrawal require current pool access.
 
 - **Recover expired liquidity allocations.** Can sign recovery of the remaining
   allocations after the settlement deadline, including when some were already
-  recovered directly through CIP-0112. Current KYC and pool access are required.
+  recovered directly through CIP-0112. Current pool access is required.
   The UI distinguishes returned funds from released receipt permissions, and
   confirms recovery only from ledger evidence. **(Required role: `venue_user`)**
 
@@ -279,10 +290,13 @@ Example:
 
 ### Authority Management
 
-- **Replace a pool's operator.** `dvv` can propose a successor, who must accept before taking over the pool.
-  **(Required parties: `dvv` and the successor `venueOperator`)**
+- **Replace the venue operator.** One operator serves all pools for the venue's lifetime.
+  Replacing it is decided off-ledger; on the ledger the venue's contracts are archived and
+  recreated with the new operator. **(Required parties: `dvv` and the new `venueOperator`)**
 
-  - **Frontend:** Lets `DVV` propose or withdraw a successor and lets the nominee accept, decline and track the handover.
-  - **Client:** Reads governance status and submits proposals, decisions and access approvals.
-  - **Backend:** Pauses the pool and releases funds from the previous operator's pending requests before the new operator can resume it.
-  - **DAML:** Proposing a successor revokes the current operator's permission; acceptance changes the pool's operator and grants permission to the successor.
+  - **Frontend:** Shows the venue's current operator and the status of a replacement.
+  - **Client:** Reads governance status.
+  - **Backend:** Pauses the pools and returns funds from the previous operator's pending
+    requests, then archives and recreates the venue's contracts with the new operator.
+  - **DAML:** No handover choice. `dvv` archives and recreates the contracts it signs; the
+    new operator recreates the access grants it signs.

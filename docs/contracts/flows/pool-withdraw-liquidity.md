@@ -11,7 +11,7 @@
 
 | Choice | Controller | Action |
 | --- | --- | --- |
-| **`Pool_SettleWithdrawals`** (nonconsuming) | `dvv` and the `venueOperator` argument | Settles a batch of withdrawals, with LP burns and base and quote payouts. |
+| **`Pool_SettleWithdrawals`** (nonconsuming) | `dvv` and the pool's `venueOperator` | Settles a batch of withdrawals, with LP burns and base and quote payouts. |
 
 *Note*: Payouts are proportional to the LP redeemed, and a permanent minimum of LP supply is not redeemable.
 

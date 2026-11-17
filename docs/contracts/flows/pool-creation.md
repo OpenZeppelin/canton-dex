@@ -36,29 +36,29 @@ Stores the proposed settings and factory reference.
 
 | Choice | Controller | Action |
 | --- | --- | --- |
-| **`Pool_SettleSwaps`** (nonconsuming) | `dvv` and the `venueOperator` argument | Settles an ordered batch of swaps and returns `SwapBatchResult`. |
-| **`Pool_SettleDeposits`** (nonconsuming) | `dvv` and the `venueOperator` argument | Settles an ordered batch of deposits with LP minting and returns `AddLiquidityBatchResult`. |
-| **`Pool_SettleWithdrawals`** (nonconsuming) | `dvv` and the `venueOperator` argument | Settles an ordered batch of LP redemptions with burning and returns `WithdrawLiquidityBatchResult`. |
+| **`Pool_SettleSwaps`** (nonconsuming) | `dvv` and `venueOperator` | Settles a batch of swaps in arrival order and returns `SwapBatchResult`. |
+| **`Pool_SettleDeposits`** (nonconsuming) | `dvv` and `venueOperator` | Settles a batch of deposits in arrival order with LP minting and returns `AddLiquidityBatchResult`. |
+| **`Pool_SettleWithdrawals`** (nonconsuming) | `dvv` and `venueOperator` | Settles a batch of LP redemptions in arrival order with burning and returns `WithdrawLiquidityBatchResult`. |
 
-Each choice takes `venueOperator`, `configCid`, `stateCid` and `requests` for its operation; swaps also take `batchId`. Each batch settles atomically and replaces `PoolState` once.
+Each choice takes `configCid`, `stateCid` and the queue's `requests` in arrival order; swaps also take `batchId`. Each batch settles atomically and replaces `PoolState` once. A request may be left out of a batch only when it failed a transient check such as `minOut`; the operator cannot hand-pick, skip or reorder requests.
 
-All three choices require authorization from both `dvv` and the operator named by `PoolConfig`, without changing `dvv`'s permissions on the token registries. As pool signatory and sole allocation executor, `dvv` authorizes the native token effects within each choice.
+All three choices require authorization from both `dvv` and `venueOperator`, without changing `dvv`'s permissions on the token registries. `dvv` is multi-hosted: a batch is submitted by a participant that hosts both parties with submission rights, and `dvv`'s other hosts confirm it up to the threshold. As pool signatory and sole allocation executor, `dvv` authorizes the native token effects within each choice. `venueOperator` is fixed for the venue's lifetime; replacing it archives and recreates these contracts.
 
 ### `template PoolConfig`
 
-Stores the pool's operator, swap fee and initial ratio.
+Stores the swap fee and initial ratio. It repeats `dvv` and `venueOperator` from `Pool` because signatories and observers must come from a contract's own fields.
 
 - **Signatory:** `dvv`.
 - **Observer:** `venueOperator`.
 
 | Choice | Controller | Action |
 | --- | --- | --- |
-| **`PoolConfig_GetPool`** (nonconsuming) | `venueOperator` | Returns the `Pool` data after checking that the pool and configuration share the same `dvv`. |
+| **`PoolConfig_GetPool`** (nonconsuming) | `venueOperator` | Returns the `Pool` data after checking that the pool and configuration share the same `dvv` and `venueOperator`. |
 | **`PoolConfig_Update`** | `dvv` | Replaces the configuration with a new fee, preserving the operator and initial ratio. Returns the new contract ID. |
 
 ### `template PoolState`
 
-Tracks reserves, their backing holding IDs and total LP supply. All amounts start at zero, with no holdings. The first settled deposit creates the reserve holdings.
+Tracks reserves, one backing holding per token and total LP supply. All amounts start at zero with no holdings. The first settled deposit creates both holdings, and every later settlement merges into them, so each reserve is always backed by exactly one holding.
 
 - **Signatory:** `dvv`.
 - **Observers:** none.

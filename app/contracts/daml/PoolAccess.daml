@@ -3,26 +3,25 @@
 -- https://github.com/Moonsong-Labs/canton-vaults/tree/main/patterns/01-vault-access
 
 -- | Main entry point for user parties to access the pool's services.
--- Each operation checks access against the venue operator's KYC approval.
+-- Each operation checks the operator's access grant for the pool, which is the
+-- on-ledger record that the trader passed KYC.
 module PoolAccess where
 
 import Errors
 import Lib.Liquidity
 import Lib.Tokens (AllocationRecovery, recoverAllocations)
-import KycAttestation
 import Pool
 import Splice.Api.Token.AllocationV2 qualified as A
 import Splice.Api.Token.HoldingV2 qualified as H
 import Splice.Api.Token.MetadataV1 (ExtraArgs)
 
 -- | Records the operator's permission for one trader to use one pool.
--- The operator can revoke access by archiving this contract or its KYC attestation.
+-- Archiving this contract revokes that access.
 template PoolAccess
   with
     venueOperator : Party
     trader : Party
     poolCid : ContractId Pool
-    attestationCid : ContractId KycAttestation
   where
     signatory venueOperator
     observer trader
@@ -86,19 +85,11 @@ template PoolAccess
         _ <- loadPool this configCid
         recoverAllocations poolCid trader withdrawals
 
--- | Loads the pool and its configuration after checking the trader's KYC and access.
+-- | Loads the pool and its configuration after matching the operator's access grant.
 loadPool : PoolAccess -> ContractId PoolConfig -> Update (Pool, PoolConfig)
 loadPool access configCid = do
-  validateAttestation access
-  config <- loadConfig access.poolCid configCid
+  config <- fetch configCid
+  assertMsg eConfigurationPoolMismatch (config.poolCid == access.poolCid)
   assertMsg eAccessRequestMismatch (config.venueOperator == access.venueOperator)
   pool <- exercise configCid PoolConfig_GetPool
   pure (pool, config)
-
--- | Checks that KYC is active and valid.
-validateAttestation : PoolAccess -> Update ()
-validateAttestation access = do
-  attestation <- fetch access.attestationCid
-  assertMsg eKycIssuerMismatch (attestation.venueOperator == access.venueOperator)
-  assertMsg eKycTraderMismatch (attestation.trader == access.trader)
-  assertMsg eKycPoolNotCovered (access.poolCid `elem` attestation.pools)

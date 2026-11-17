@@ -11,7 +11,7 @@
 
 | Choice | Controller | Action |
 | --- | --- | --- |
-| **`Pool_SettleDeposits`** (nonconsuming) | `dvv` and the `venueOperator` argument | Settles a batch of deposits, with refunds and LP mints. |
+| **`Pool_SettleDeposits`** (nonconsuming) | `dvv` and the pool's `venueOperator` | Settles a batch of deposits, with refunds and LP mints. |
 
 *Note*: The first deposit must settle alone, and settlement returns unused base and quote to the trader.
 

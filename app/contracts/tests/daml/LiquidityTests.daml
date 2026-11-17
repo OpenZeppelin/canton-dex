@@ -109,8 +109,8 @@ settlementChecksTermsAndAuthority = script do
   forA_ [f.parties.dvv, f.parties.venueOperator] $ \actor ->
     submitFailsAuthorization (actAs actor <> readAs [f.parties.dvv, f.parties.venueOperator] <> discloseMany disclosures) $
       exerciseCmd f.pool.poolCid args
-  submitFailsWith eConfigurationAuthorityMismatch (wrongOperatorOptions <> discloseMany disclosures) $
-    exerciseCmd f.pool.poolCid (args with venueOperator = wrongOperator)
+  submitFailsAuthorization (wrongOperatorOptions <> discloseMany disclosures) $
+    exerciseCmd f.pool.poolCid args
   let altered = request with terms = request.terms with minLpOut = 100.0
   submitFailsWith eAllocationSettlementMismatch (settlementOptions f disclosures) $
     exerciseCmd f.pool.poolCid (args with requests = [depositItem altered])
@@ -123,8 +123,8 @@ settlementChecksTermsAndAuthority = script do
   forA_ [f.parties.dvv, f.parties.venueOperator] $ \actor ->
     submitFailsAuthorization (actAs actor <> readAs [f.parties.dvv, f.parties.venueOperator] <> discloseMany withdrawalDisclosures) $
       exerciseCmd f.pool.poolCid withdrawalArgs
-  submitFailsWith eConfigurationAuthorityMismatch (wrongOperatorOptions <> discloseMany withdrawalDisclosures) $
-    exerciseCmd f.pool.poolCid (withdrawalArgs with venueOperator = wrongOperator)
+  submitFailsAuthorization (wrongOperatorOptions <> discloseMany withdrawalDisclosures) $
+    exerciseCmd f.pool.poolCid withdrawalArgs
   let alteredWithdrawal = redemption with terms = redemption.terms with minBaseOut = 1.0
   submitFailsWith eAllocationSettlementMismatch (settlementOptions f withdrawalDisclosures) $
     exerciseCmd f.pool.poolCid (withdrawalArgs with requests = [withdrawalItem alteredWithdrawal])
@@ -132,19 +132,19 @@ settlementChecksTermsAndAuthority = script do
   (withdrawn.baseAmount, withdrawn.quoteAmount) === (5.0, 20.0)
 
 -- | A rejected reserve state rolls back the deposit, allocations and receipt from the same transaction.
-fragmentedReservesRollBackBatch : Script ()
-fragmentedReservesRollBackBatch = script do
-  (f, trader) <- traderFixture (setupWithReserves 100.0 100.0) "FragmentedReserveTrader"
+missingReserveHoldingsRollBackBatch : Script ()
+missingReserveHoldingsRollBackBatch = script do
+  (f, trader) <- traderFixture (setupWithReserves 100.0 100.0) "MissingReserveTrader"
   (_, request) <- prepareDeposit f trader "deposit" 10.0 10.0
   Some before <- queryContractId f.parties.dvv f.pool.stateCid
   disclosures <- settlementDisclosures f f.pool.stateCid
   let options = settlementOptions f disclosures
-      fragmentedBase = before with baseHoldingCids = before.baseHoldingCids <> before.baseHoldingCids
-      fragmentedQuote = before with quoteHoldingCids = before.quoteHoldingCids <> before.quoteHoldingCids
+      missingBase = before with baseHoldingCid = None
+      missingQuote = before with quoteHoldingCid = None
 
-  -- Repeat with duplicate base holdings and duplicate quote holdings in the new state.
-  forA_ [(eBaseReserveNotConsolidated, fragmentedBase), (eQuoteReserveNotConsolidated, fragmentedQuote)] $ \(expected, invalid) -> do
-    submitFailsWith expected options $
+  -- Missing either reserve holding makes the new state invalid.
+  forA_ [missingBase, missingQuote] $ \invalid -> do
+    submitMustFail options $
       exerciseCmd f.pool.poolCid (poolDepositArgs f f.pool.stateCid [depositItem request])
         *> createCmd invalid
     assertBacking f f.pool.stateCid >>= (=== before)

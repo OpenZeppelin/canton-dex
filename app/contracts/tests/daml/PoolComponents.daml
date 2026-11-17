@@ -40,7 +40,19 @@ getPoolRejectsWrongAuthority = script do
   submitFailsWith eConfigurationAuthorityMismatch (actAs parties.dvv) $
     exerciseCmd forged PoolConfig_GetPool
 
--- | The DVV can replace the fee configuration; the operator cannot change it.
+-- | Settlement needs `dvv` and the pool's fixed operator together.
+settlementNeedsDvvAndOperator : Script ()
+settlementNeedsDvvAndOperator = script do
+  PoolFixture{parties, pool} <- emptyPool 1.0
+  let settle = exerciseCmd pool.poolCid Pool_SettleSwaps with
+        configCid = pool.configCid; stateCid = pool.stateCid; batchId = "batch-1"; requests = []
+
+  forA_ [actAs parties.dvv, actAs parties.venueOperator <> readAs parties.dvv] $ \options ->
+    submitFailsAuthorization options settle
+  result <- submit (actAs [parties.dvv, parties.venueOperator]) settle
+  result.stateCid === pool.stateCid
+
+-- | Only the DVV can update the fee, creating a new configuration.
 dvvUpdatesFee : Script ()
 dvvUpdatesFee = script do
   PoolFixture{parties, pool} <- emptyPool 1.0
