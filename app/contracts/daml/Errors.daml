@@ -194,10 +194,22 @@ eWithdrawalAccountMismatch = "The allocation's authorizer must be the trader's a
 eWithdrawalDeadlineMissing : Text
 eWithdrawalDeadlineMissing = "The allocation needs a settlement deadline before it can be recovered"
 
--- Liquidity calculations
+-- Math
 
-eUnsupportedLiquidityRounding : Text
-eUnsupportedLiquidityRounding = "Liquidity calculations only support rounding up or down"
+eInvalidMathScale : Text
+eInvalidMathScale = "Output precision must be between 0 and 10"
+
+eUnsupportedMathRounding : Text
+eUnsupportedMathRounding = "Use RoundingFloor or RoundingCeiling"
+
+eNegativeMathAmount : Text
+eNegativeMathAmount = "Amount must be nonnegative"
+
+eInvalidMathNumerator : Text
+eInvalidMathNumerator = "Numerator must be a nonnegative normalized integer"
+
+eInvalidMathDenominator : Text
+eInvalidMathDenominator = "Denominator must be a positive normalized integer"
 
 eNegativeSquareRoot : Text
 eNegativeSquareRoot = "Cannot calculate the square root of a negative amount"

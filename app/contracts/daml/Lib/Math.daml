@@ -9,19 +9,110 @@ validFee : Decimal -> Bool
 validFee feeBps = feeBps >= 0.0 && feeBps < 10000.0
   && Numeric.roundNumeric 0 Numeric.RoundingFloor feeBps == feeBps
 
--- | Scale an amount by numerator / denominator for proportional LP shares or reserve amounts.
--- Round once to the requested precision; numeric overflow rejects the operation.
+-- | Calculate proportional LP shares or token amounts.
+-- Callers round payouts and LP issuance down, and proportional deposit costs up.
 liquidityRatio : Int -> Numeric.RoundingMode -> Decimal -> Decimal -> Decimal -> Decimal
 liquidityRatio decimals rounding amount numerator denominator =
-  let top = Numeric.shift @0 amount * Numeric.shift @0 numerator
-      quantum = intToNumeric @0 (10 ^ (10 - decimals))
-      bottom = Numeric.shift @0 denominator * quantum
-      floor = integerFloorDivision top bottom
-      result = case rounding of
-        Numeric.RoundingFloor -> floor
-        Numeric.RoundingCeiling -> if floor * bottom < top then floor + 1.0 else floor
-        _ -> error eUnsupportedLiquidityRounding
-  in Numeric.shift @10 (result * quantum)
+  mulDiv decimals rounding amount
+    (wideScale (Numeric.shift @0 numerator) 1.0)
+    (wideScale (Numeric.shift @0 denominator) 1.0)
+
+-- | Calculate nonnegative amount * numerator / denominator and round once.
+-- The full product can overflow even when the result fits, so keep it split.
+-- Reject invalid inputs or a final amount outside the Decimal range.
+mulDiv : Int -> Numeric.RoundingMode -> Decimal -> Wide -> Wide -> Decimal
+mulDiv decimals rounding amount numerator denominator = case rounding of
+  Numeric.RoundingFloor -> calculate False
+  Numeric.RoundingCeiling -> calculate True
+  _ -> error eUnsupportedMathRounding
+  where
+    calculate roundUp
+      | decimals < 0 || decimals > 10 = error eInvalidMathScale
+      | amount < 0.0 = error eNegativeMathAmount
+      | not (wideValid numerator) = error eInvalidMathNumerator
+      | not (wideValid denominator) || denominator == (0.0, 0.0) = error eInvalidMathDenominator
+      | amount == 0.0 = 0.0
+      | otherwise =
+          -- Use units of 0.0000000001 so division can keep an exact remainder.
+          let amountUnits = Numeric.shift @0 amount
+              (wholeRatio, ratioRemainder) = wideDivMod numerator denominator
+              (fractionUnits, remainder) = fractionalMulDiv amountUnits ratioRemainder denominator
+              resultUnits = amountUnits * wholeRatio + fractionUnits
+              roundingStep = intToNumeric @0 (10 ^ (10 - decimals))
+              roundedDown = integerFloorDivision resultUnits roundingStep * roundingStep
+              -- Round up if division or token precision discarded any fraction.
+              result = if roundUp && (resultUnits /= roundedDown || remainder /= (0.0, 0.0))
+                then roundedDown + roundingStep else roundedDown
+          in Numeric.shift @10 result
+
+-- | Store a nonnegative integer as (high, low), meaning high * 10^19 + low.
+-- The low part stays between 0 and 10^19 - 1. Together the parts hold intermediate
+-- values that exceed the range of a single Numeric 0.
+type Wide = (Numeric 0, Numeric 0)
+
+wideBase : Numeric 0
+wideBase = 10000000000000000000.0
+
+wideValid : Wide -> Bool
+wideValid (high, low) = high >= 0.0 && low >= 0.0 && low < wideBase
+
+-- | Split before multiplying so value * factor need not fit in one Numeric 0.
+-- Requires a nonnegative value and a whole factor from 0 to 10000.
+wideScale : Numeric 0 -> Numeric 0 -> Wide
+wideScale value factor =
+  let high = integerFloorDivision value wideBase
+      low = (value - high * wideBase) * factor
+      carry = integerFloorDivision low wideBase
+  in (high * factor + carry, low - carry * wideBase)
+
+-- | Carry any excess from the low part into the high part.
+wideAdd : Wide -> Wide -> Wide
+wideAdd (leftHigh, leftLow) (rightHigh, rightLow) =
+  let low = leftLow + rightLow
+  in if low >= wideBase
+     then (leftHigh + rightHigh + 1.0, low - wideBase)
+     else (leftHigh + rightHigh, low)
+
+-- | Subtract a value no larger than the first, borrowing from high when needed.
+wideSub : Wide -> Wide -> Wide
+wideSub (leftHigh, leftLow) (rightHigh, rightLow) =
+  if leftLow >= rightLow
+  then (leftHigh - rightHigh, leftLow - rightLow)
+  else (leftHigh - rightHigh - 1.0, leftLow + wideBase - rightLow)
+
+-- | Divide by a positive wide integer, returning the quotient and remainder.
+-- Check the difference first: doubling is safe only when it fits the numerator.
+wideDivMod : Wide -> Wide -> (Numeric 0, Wide)
+wideDivMod numerator denominator
+  | numerator < denominator = (0.0, numerator)
+  | otherwise =
+      let difference = wideSub numerator denominator
+      in if difference < denominator then (1.0, difference) else
+        let (quotient, remainder) = wideDivMod numerator (wideAdd denominator denominator)
+        in if remainder >= denominator
+           then (quotient + quotient + 1.0, wideSub remainder denominator)
+           else (quotient + quotient, remainder)
+
+-- | Add two remainders below the denominator, carrying into the quotient if needed.
+-- Compare with denominator - added so the sum itself cannot overflow.
+addFraction : Wide -> (Numeric 0, Wide) -> Wide -> (Numeric 0, Wide)
+addFraction denominator (quotient, remainder) added =
+  let gap = wideSub denominator added
+  in if remainder >= gap
+     then (quotient + 1.0, wideSub remainder gap)
+     else (quotient, wideAdd remainder added)
+
+-- | Multiply units by a nonnegative fraction below one, keeping quotient and remainder.
+-- Halve units, solve that smaller problem, then double and account for an odd unit.
+-- This avoids forming the full product and takes at most 127 halvings.
+fractionalMulDiv : Numeric 0 -> Wide -> Wide -> (Numeric 0, Wide)
+fractionalMulDiv units numerator denominator
+  | units == 0.0 = (0.0, (0.0, 0.0))
+  | otherwise =
+      let half = integerFloorDivision units 2.0
+          (quotient, remainder) = fractionalMulDiv half numerator denominator
+          doubled = addFraction denominator (quotient + quotient, remainder) remainder
+      in if units - half - half == 1.0 then addFraction denominator doubled numerator else doubled
 
 -- | Compute initial LP supply as sqrt(base * quote), floored to ten decimal places.
 -- Integer Newton iteration keeps the floor exact, including the final quantum.
