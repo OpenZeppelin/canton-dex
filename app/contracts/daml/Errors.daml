@@ -96,6 +96,9 @@ eHoldingInstrumentMismatch = "The holding uses a different token"
 eAllocationSettlementMismatch : Text
 eAllocationSettlementMismatch = "Allocation settlement mismatch"
 
+eAllocationAdminNotSignatory : Text
+eAllocationAdminNotSignatory = "The token admin did not sign the allocation"
+
 eAllocationTermsMismatch : Text
 eAllocationTermsMismatch = "Allocation terms mismatch"
 

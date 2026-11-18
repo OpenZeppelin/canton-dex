@@ -6,6 +6,8 @@ dependencies:
   - daml-prim
   - daml-stdlib
 data-dependencies:
+  # OpenZeppelin/canton-contracts@6700fa60daa6947cf2749a8f99a08a57a967780e
+  - dars/openzeppelin-scoped-authorization-grant-v1-0.1.0.dar
   - git:github.com/canton-network/splice#e214318836feb7cee420dee33e85c7a6abbc7c04?path=daml/dars/splice-api-token-holding-v2-1.0.0.dar
   - git:github.com/canton-network/splice#e214318836feb7cee420dee33e85c7a6abbc7c04?path=daml/dars/splice-api-token-allocation-v2-1.0.0.dar
   - git:github.com/canton-network/splice#e214318836feb7cee420dee33e85c7a6abbc7c04?path=daml/dars/splice-api-token-allocation-instruction-v2-1.0.0.dar

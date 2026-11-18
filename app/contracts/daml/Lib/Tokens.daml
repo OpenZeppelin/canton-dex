@@ -61,8 +61,11 @@ holdingTotal token account cids = do
 quantized : Token -> Decimal -> Bool
 quantized token amount = Numeric.roundNumeric token.decimals Numeric.RoundingFloor amount == amount
 
+dexNamespace : Text
+dexNamespace = "dex.openzeppelin.com"
+
 metadataPrefix : Text
-metadataPrefix = "dex.reference.openzeppelin.com/"
+metadataPrefix = dexNamespace <> "/"
 
 -- | Encode an amount as integer units of 10^-10 for settlement IDs independent of decimal formatting.
 amountText : Decimal -> Text
@@ -97,10 +100,14 @@ transferLeg transferLegId sender receiver token amount = A.TransferLeg with
 checkAllocation : Token -> A.SettlementInfo -> H.Account -> Time
   -> [A.TransferLegSide] -> Optional (TextMap.TextMap Decimal) -> Metadata -> ContractId A.Allocation -> Update ()
 checkAllocation token settlement account deadline sides reserve meta cid = do
-  a <- view <$> fetch cid
+  allocation <- fetch cid
+  checkFetchedAllocation settlement (allocationSpec token account deadline sides reserve meta) allocation
+
+checkFetchedAllocation : A.SettlementInfo -> A.AllocationSpecification -> A.Allocation -> Update ()
+checkFetchedAllocation settlement expected allocation = do
+  let a = view allocation
   assertMsg eAllocationSettlementMismatch (a.settlement == settlement)
-  assertMsg eAllocationTermsMismatch
-    (a.allocation == allocationSpec token account deadline sides reserve meta)
+  assertMsg eAllocationTermsMismatch (a.allocation == expected)
   assertMsg eAllocationAlreadyIterated (a.numIterations == 0)
 
 -- | Allocate through the issuer factory and return the allocation plus change holdings.

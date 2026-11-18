@@ -43,8 +43,8 @@ template SwapReceipt
 -- | Defines the pool's tokens and the account holding its reserves.
 -- Reserve balances are tracked separately in PoolState.
 -- `dvv` is multi-hosted with a confirmation threshold, so every choice it controls
--- is confirmed by its hosting participants. `venueOperator` is the venue's single
--- operator for the pool's lifetime; replacing it archives and recreates the contracts.
+-- is confirmed by its hosting participants. The pool's `venueOperator` stays fixed.
+-- The DVV can rotate the operator grant while the same pool remains active.
 template Pool
   with
     dvv : Party
@@ -193,11 +193,14 @@ loadConfigAndState pool poolCid configCid stateCid = do
   assertMsg eStateAuthorityMismatch (state.dvv == pool.dvv)
   pure (config, state)
 
--- | Bind allocations to this pool, encoded request terms and DVV executor.
 poolSettlement : PoolConfig -> Text -> A.SettlementInfo
-poolSettlement config id = A.SettlementInfo with
-  executors = [config.dvv]; id
-  cid = Some (toAnyContractId config.poolCid); meta = emptyMetadata
+poolSettlement config = settlementForPool config.dvv config.poolCid
+
+-- | Bind allocations to this pool, encoded request terms and DVV executor.
+settlementForPool : Party -> ContractId Pool -> Text -> A.SettlementInfo
+settlementForPool dvv poolCid id = A.SettlementInfo with
+  executors = [dvv]; id
+  cid = Some (toAnyContractId poolCid); meta = emptyMetadata
 
 -- | Return the tokens and pool account in the requested swap direction.
 directionRoute : Pool -> SwapDirection -> (Token, Token, Account, Account)

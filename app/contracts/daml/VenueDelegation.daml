@@ -1,0 +1,90 @@
+-- | Lets a venue-wide grant holder act on one pool under the authority of its parties.
+module VenueDelegation where
+
+import DA.TextMap qualified as TextMap
+import Errors (eAllocationAdminNotSignatory, eAllocationIncomplete, eTraderAuthorityConflict)
+import Lib.Swap
+import Lib.Tokens
+import OpenZeppelin.ScopedAuthorizationGrantV1 qualified as SAG
+import Pool
+import Splice.Api.Token.AllocationV2 qualified as A
+import Splice.Api.Token.MetadataV1 (ExtraArgs(..), Metadata(..), emptyChoiceContext, emptyMetadata)
+import Splice.TokenStandard.Utils (basicAccount)
+
+venueOperatorScope : Party -> SAG.AuthorizationScope
+venueOperatorScope dvv = SAG.AuthorizationScope with
+  namespace = dexNamespace; resourceType = "venue"; resourceId = partyToText dvv
+  permission = "operate"; policyEpoch = 0; resourceInstanceCid = None
+
+data CancellationReason = ScreeningFailed | SlippageExceeded
+  deriving (Eq, Show)
+
+data VenueOperation
+  = SettleSwaps Pool_SettleSwaps
+  | SettleDeposits Pool_SettleDeposits
+  | SettleWithdrawals Pool_SettleWithdrawals
+  | CancelSwap with request : SwapRequest; reason : CancellationReason
+  deriving (Eq, Show)
+
+data VenueOperationResult
+  = SwapsSettled SwapBatchResult
+  | DepositsSettled AddLiquidityBatchResult
+  | WithdrawalsSettled WithdrawLiquidityBatchResult
+  | SwapCancelled
+  deriving (Eq, Show)
+
+template VenueDelegation
+  with
+    dvv : Party
+    poolOperator : Party
+    poolCid : ContractId Pool
+  where
+    signatory dvv, poolOperator
+    ensure dvv /= poolOperator
+
+    -- | An operator with a venue grant can settle a batch of swaps, deposits, or withdrawals for this pool.
+    -- The operator can also cancel one pending swap and record the reason.
+    nonconsuming choice VenueDelegation_Execute : VenueOperationResult
+      with authorization : SAG.Authorization; operation : VenueOperation
+      controller authorization.actor
+      do
+        _ <- SAG.requireAuthorization authorization (SAG.AuthorizationRequirement dvv (venueOperatorScope dvv))
+        let operator = authorization.actor
+            checkTraders actor traders = assertMsg eTraderAuthorityConflict (actor `notElem` traders)
+            settle pool actor batch = do
+              checkTraders actor (map (.request.trader) batch.requests)
+              exercise pool batch
+        case operation of
+          SettleSwaps batch -> SwapsSettled <$> settle poolCid operator batch
+          SettleDeposits batch -> DepositsSettled <$> settle poolCid operator batch
+          SettleWithdrawals batch -> WithdrawalsSettled <$> settle poolCid operator batch
+          CancelSwap{request, reason} -> do
+            checkTraders operator [request.trader]
+            SwapCancelled <$ cancelSwap this request reason
+
+    -- | Only the DVV can archive this pool's delegation. To change operators, the DVV
+    -- revokes the old operator's venue grant and issues a new one.
+    choice VenueDelegation_Revoke : ()
+      controller dvv
+      do pure ()
+
+cancelSwap : VenueDelegation -> SwapRequest -> CancellationReason -> Update ()
+cancelSwap VenueDelegation{..} SwapRequest{..} reason = do
+  pool <- fetch poolCid
+  requireTraderDistinct dvv poolOperator trader
+  let (input, output, _, _) = directionRoute pool terms.direction
+      expected token budget = allocationSpec token (basicAccount trader) terms.settlementDeadline [] (iterationFunding token budget)
+      cancel = cancelSwapAllocation (settlementForPool dvv poolCid (swapId terms)) reason
+  cancel inputAllocation (expected input terms.amountIn emptyMetadata)
+  cancel outputAllocation (expected output 0.0 (minimumMetadata minOutKey terms.minOut))
+
+cancelSwapAllocation : A.SettlementInfo -> CancellationReason -> ContractId A.Allocation -> A.AllocationSpecification -> Update ()
+cancelSwapAllocation settlement reason cid expected = do
+  allocation <- fetch cid
+  -- The pool trusts each token admin to sign allocations only from approved implementations.
+  assertMsg eAllocationAdminNotSignatory (expected.admin `elem` signatory allocation)
+  checkFetchedAllocation settlement expected allocation
+  let reasonMeta = Metadata (TextMap.singleton (metadataPrefix <> "cancel-reason") (show reason))
+  result <- exercise cid A.Allocation_Cancel with
+    actors = settlement.executors; extraArgs = ExtraArgs emptyChoiceContext reasonMeta
+  assertMsg eAllocationIncomplete (result.output == A.AllocationResult_Cancelled)
