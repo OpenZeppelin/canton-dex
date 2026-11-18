@@ -1,0 +1,56 @@
+-- | DEX error messages shared by contracts and their tests.
+module Errors where
+
+-- Pool creation and access
+
+eFactoryAuthorityMismatch : Text
+eFactoryAuthorityMismatch = "Factory authority mismatch"
+
+eFactoryOperatorMismatch : Text
+eFactoryOperatorMismatch = "Factory operator mismatch"
+
+eInvalidPoolSettings : Text
+eInvalidPoolSettings = "Invalid pool settings"
+
+eInvalidInitialRatio : Text
+eInvalidInitialRatio = "initial ratio must be positive"
+
+eAccessRequestMismatch : Text
+eAccessRequestMismatch = "Access does not match request"
+
+-- Pool configuration and state
+
+eInvalidFee : Text
+eInvalidFee = "Fee must be an integer from 0 to 9999 bps"
+
+eConfigurationPoolMismatch : Text
+eConfigurationPoolMismatch = "Configuration pool mismatch"
+
+eStatePoolMismatch : Text
+eStatePoolMismatch = "State pool mismatch"
+
+eConfigurationAuthorityMismatch : Text
+eConfigurationAuthorityMismatch = "Configuration authority mismatch"
+
+eStateAuthorityMismatch : Text
+eStateAuthorityMismatch = "State authority mismatch"
+
+-- Token validation and allocation
+
+eInvalidPrecision : Text
+eInvalidPrecision = "Precision must be between 0 and 10"
+
+eAllocationFactoryAdminMismatch : Text
+eAllocationFactoryAdminMismatch = "Allocation factory admin mismatch"
+
+eSettlementFactoryAdminMismatch : Text
+eSettlementFactoryAdminMismatch = "Settlement factory admin mismatch"
+
+eHoldingAccountMismatch : Text
+eHoldingAccountMismatch = "Holding account mismatch"
+
+eAllocationSettlementMismatch : Text
+eAllocationSettlementMismatch = "Allocation settlement mismatch"
+
+eAllocationTermsMismatch : Text
+eAllocationTermsMismatch = "Allocation terms mismatch"

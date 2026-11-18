@@ -1,0 +1,106 @@
+-- Based on Moonsong Labs' Vault Access pattern (MIT).
+-- Original work: Copyright (c) 2026 Moonsong Labs.
+-- https://github.com/Moonsong-Labs/canton-vaults/tree/main/patterns/01-vault-access
+
+-- | Main entry point for user parties to access the pool's services.
+-- Each operation checks the operator's access grant for the pool, which is the
+-- on-ledger record that the trader passed KYC.
+module PoolAccess where
+
+import Errors
+import Pool
+import Splice.Api.Token.AllocationV2 qualified as A
+import Splice.Api.Token.HoldingV2 qualified as H
+import Splice.Api.Token.MetadataV1 (ExtraArgs)
+
+-- TODO: Complete the request type definitions.
+data DepositTerms = DepositTerms {}
+  deriving (Eq, Show)
+
+data WithdrawalTerms = WithdrawalTerms {}
+  deriving (Eq, Show)
+
+data AllocationWithdrawal = AllocationWithdrawal {}
+  deriving (Eq, Show)
+
+-- | Records the operator's permission for one trader to use one pool.
+-- Archiving this contract revokes that access.
+template PoolAccess
+  with
+    venueOperator : Party
+    trader : Party
+    poolCid : ContractId Pool
+  where
+    signatory venueOperator
+    observer trader
+
+    -- | Requests a swap of one pool token for the other.
+    -- Validates access and creates the input and output allocations for settlement.
+    nonconsuming choice PoolAccess_RequestSwap : SwapRequest
+      with
+        configCid : ContractId PoolConfig
+        terms : SwapTerms
+        requestedAt : Time
+        inputHoldingCids : [ContractId H.Holding]
+        inputAllocationArgs : ExtraArgs
+        outputAllocationArgs : ExtraArgs
+      controller trader
+      do
+        pool <- validatePoolAccess this configCid
+        -- TODO: Implement swap request logic.
+        pure (SwapRequest {})
+
+    -- | Requests a deposit of base and quote tokens in exchange for LP shares.
+    -- Validates access and creates the deposit and LP allocations for settlement.
+    nonconsuming choice PoolAccess_RequestLiquidityDeposit : DepositRequest
+      with
+        configCid : ContractId PoolConfig
+        terms : DepositTerms
+        requestedAt : Time
+        baseHoldingCids : [ContractId H.Holding]
+        quoteHoldingCids : [ContractId H.Holding]
+        baseAllocationArgs : ExtraArgs
+        quoteAllocationArgs : ExtraArgs
+        lpAllocationArgs : ExtraArgs
+      controller trader
+      do
+        pool <- validatePoolAccess this configCid
+        -- TODO: Implement liquidity deposit request logic.
+        pure (DepositRequest {})
+
+    -- | Requests a withdrawal of base and quote tokens in exchange for LP shares.
+    -- Validates access and creates the LP and payout allocations for settlement.
+    nonconsuming choice PoolAccess_RequestLiquidityWithdrawal : WithdrawalRequest
+      with
+        configCid : ContractId PoolConfig
+        terms : WithdrawalTerms
+        requestedAt : Time
+        lpHoldingCids : [ContractId H.Holding]
+        baseAllocationArgs : ExtraArgs
+        quoteAllocationArgs : ExtraArgs
+        lpAllocationArgs : ExtraArgs
+      controller trader
+      do
+        pool <- validatePoolAccess this configCid
+        -- TODO: Implement liquidity withdrawal request logic.
+        pure (WithdrawalRequest {})
+
+    -- | Recovers the trader's tokens from expired allocations for this pool.
+    -- Validates access and checks each allocation belongs to the trader and this pool.
+    nonconsuming choice PoolAccess_RecoverAllocations : [A.AllocationResult]
+      with
+        configCid : ContractId PoolConfig
+        withdrawals : [AllocationWithdrawal]
+      controller trader
+      do
+        _ <- validatePoolAccess this configCid
+        -- TODO: Implement allocation recovery logic.
+        pure []
+
+-- | Returns the pool after matching its configuration to the access grant.
+validatePoolAccess : PoolAccess -> ContractId PoolConfig -> Update Pool
+validatePoolAccess access configCid = do
+  config <- fetch configCid
+  assertMsg eConfigurationPoolMismatch (config.poolCid == access.poolCid)
+  assertMsg eAccessRequestMismatch (config.venueOperator == access.venueOperator)
+  exercise configCid PoolConfig_GetPool
