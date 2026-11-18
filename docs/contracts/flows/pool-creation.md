@@ -20,7 +20,7 @@ Stores the proposed settings and factory reference.
 
 | Choice | Controller | Action |
 | --- | --- | --- |
-| **`PoolProposal_Accept`** | `dvv` | Consumes the pending proposal, checks its pool factory, token factories and initial ratio, and creates `Pool`, `PoolConfig` and `PoolState` atomically. Returns their contract IDs. |
+| **`PoolProposal_Accept`** | `dvv` | Consumes the pending proposal, checks its pool factory, token factories and initial ratio, and creates `Pool`, `PoolConfig`, `PoolState` and `VenueDelegation` atomically. Returns their contract IDs. |
 | **`PoolProposal_Reject`** | `dvv` | Rejects and archives the pending proposal. |
 | **`PoolProposal_Withdraw`** | `venueOperator` | Withdraws and archives the operator's pending proposal. |
 
@@ -40,9 +40,20 @@ Stores the proposed settings and factory reference.
 | **`Pool_SettleDeposits`** (nonconsuming) | `dvv` and `venueOperator` | Settles a batch of deposits in arrival order with LP minting and returns `AddLiquidityBatchResult`. |
 | **`Pool_SettleWithdrawals`** (nonconsuming) | `dvv` and `venueOperator` | Settles a batch of LP redemptions in arrival order with burning and returns `WithdrawLiquidityBatchResult`. |
 
-Each choice takes `configCid`, `stateCid` and the queue's `requests` in arrival order; swaps also take `batchId`. Each batch settles atomically and replaces `PoolState` once. A request may be left out of a batch only when it failed a transient check such as `minOut`; the operator cannot hand-pick, skip or reorder requests.
+Each choice takes `configCid`, `stateCid` and the queue's `requests` in arrival order. Swaps also take `batchId`. Each batch settles atomically and replaces `PoolState` once. The operator may defer a pending request only when a transient check such as `minOut` fails.
 
-All three choices require authorization from both `dvv` and `venueOperator`, without changing `dvv`'s permissions on the token registries. `dvv` is multi-hosted: a batch is submitted by a participant that hosts both parties with submission rights, and `dvv`'s other hosts confirm it up to the threshold. As pool signatory and sole allocation executor, `dvv` authorizes the native token effects within each choice. `venueOperator` is fixed for the venue's lifetime; replacing it archives and recreates these contracts.
+Direct settlement requires both `dvv` and the pool's configured `venueOperator`. For delegated settlement, `VenueDelegation` supplies both parties' authority in the same transaction. The multi-hosted `dvv` remains the sole allocation executor.
+
+### `template VenueDelegation`
+
+- **Signatories:** `dvv` and the pool's configured `venueOperator`.
+
+| Choice | Controller | Action |
+| --- | --- | --- |
+| **`VenueDelegation_Execute`** (nonconsuming) | `authorization.actor` | Checks the operator's venue-wide grant, then settles a batch or cancels one pending swap. |
+| **`VenueDelegation_Revoke`** | `dvv` | Archives this pool's delegation. The same grant can still authorize operations on other pools. |
+
+`dvv` issues the venue-wide `AuthorizationGrant` separately. To rotate the delegated operator, it revokes the old grant and issues one to the successor. Existing pools keep their contract IDs.
 
 ### `template PoolConfig`
 

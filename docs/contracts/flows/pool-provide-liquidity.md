@@ -7,6 +7,12 @@
 | **`PoolAccess_RequestLiquidityDeposit`** (nonconsuming) | `trader` | Reserves base and quote and authorizes LP receipt. |
 | **`PoolAccess_RecoverAllocations`** (nonconsuming) | `trader` | Recovers the trader's expired allocations for this pool. |
 
+## `template VenueDelegation`
+
+| Choice | Controller | Action |
+| --- | --- | --- |
+| **`VenueDelegation_Execute`** (nonconsuming) | `authorization.actor` (venue grant holder) | `SettleDeposits` exercises `Pool_SettleDeposits` in the same transaction. |
+
 ## `template Pool`
 
 | Choice | Controller | Action |
