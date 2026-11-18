@@ -6,21 +6,39 @@ import Daml.Script
 import Errors
 import Fixtures
 import Lib.Liquidity (minimumLiquidity)
+import OpenZeppelin.ScopedAuthorizationGrantV1 qualified as SAG
 import PoolFactory
 import Splice.Api.Token.HoldingV2 (Account(..))
+import VenueDelegation (VenueDelegation(..), VenueDelegation_Revoke(..))
 
--- | Accepting a proposal creates an empty pool with the requested settings and archives the proposal.
+-- | Acceptance creates an empty pool. The DVV can revoke its delegation without affecting other pools.
 proposalCreatesEmptyPool : Script ()
 proposalCreatesEmptyPool = script do
   (parties, settings, factory, accept) <- creationFixture ()
 
-  proposal <- submit parties.venueOperator $
-    exerciseCmd factory PoolFactory_ProposePool with settings
+  let propose poolSettings = submit parties.venueOperator $ exerciseCmd factory (PoolFactory_ProposePool poolSettings)
+  proposal <- propose settings
   queryContractId parties.dvv proposal >>= (=== Some (PoolProposal factory parties.venueOperator settings))
+  query @VenueDelegation parties.dvv >>= (=== [])
 
   -- Accept the proposal and check the pool starts empty.
   contracts <- submit (acceptAs parties) $ exerciseCmd proposal accept
   queryContractId parties.dvv proposal >>= (=== None)
+  let delegation = VenueDelegation parties.dvv parties.venueOperator contracts.poolCid
+  query @VenueDelegation parties.dvv >>= (=== [(contracts.delegationCid, delegation)])
+  query @SAG.AuthorizationGrant parties.dvv >>= (=== [])
+  submitFailsAuthorization (actAs parties.dvv) $ createCmd delegation
+  submitFailsAuthorization (actAs parties.venueOperator) $ createCmd delegation
+
+  grant <- grantVenueOperator parties.dvv parties.venueOperator
+  otherProposal <- propose (settings with poolId = "other")
+  other <- submit (acceptAs parties) $ exerciseCmd otherProposal accept
+  let revoke = exerciseCmd contracts.delegationCid VenueDelegation_Revoke
+  submitFailsAuthorization (actAs parties.venueOperator) revoke
+  submit parties.dvv revoke
+  query @VenueDelegation parties.dvv >>= (=== [(other.delegationCid, delegation with poolCid = other.poolCid)])
+  Some _ <- queryContractId parties.venueOperator grant.grantCid
+
   Some pool <- queryContractId parties.dvv contracts.poolCid
   Some config <- queryContractId parties.dvv contracts.configCid
   Some state <- queryContractId parties.dvv contracts.stateCid
@@ -70,6 +88,7 @@ proposalsCanBeRejectedOrWithdrawn = script do
     exerciseCmd factory PoolFactory_ProposePool with settings
   submit parties.venueOperator $ exerciseCmd withdrawn PoolProposal_Withdraw
   queryContractId parties.dvv withdrawn >>= (=== None)
+  query @VenueDelegation parties.dvv >>= (=== [])
 
 -- | Acceptance rejects mismatched LP token admins, a different operator and an archived factory.
 acceptanceChecksFactoryAndTokenAdmins : Script ()

@@ -3,7 +3,9 @@ module SwapTests where
 
 import DA.Assert ((===))
 import DA.Foldable (forA_)
+import DA.NonEmpty qualified as NonEmpty
 import DA.Optional (isSome)
+import DA.TextMap qualified as TextMap
 import DA.Time (addRelTime, minutes, seconds)
 import Daml.Script
 import Errors
@@ -11,10 +13,12 @@ import Fixtures
 import Lib.Math (calculateSwapOutput)
 import Lib.Swap
 import Lib.Tokens (maxInputHoldings)
+import OpenZeppelin.ScopedAuthorizationGrantV1 qualified as SAG
 import Pool
 import PoolAccess
 import Splice.Api.Token.AllocationV2 qualified as A
 import Splice.TokenStandard.Utils (basicAccount)
+import VenueDelegation
 
 prepareSwapArgs : PoolFixture -> Party -> Text -> SwapDirection -> Decimal -> Decimal
   -> Script (ContractId PoolAccess, PoolAccess_RequestSwap)
@@ -118,6 +122,7 @@ secondSlippageRollsBack = script do
 settlementChecksAuthorityAndSignedTerms : Script ()
 settlementChecksAuthorityAndSignedTerms = script do
   (f, trader) <- traderFixture (setupWithReserves 1000.0 1000.0) "SignedSwapTrader"
+  old <- grantVenueOperator f.parties.dvv f.parties.venueOperator
   (_, request) <- prepareSwap f trader "signed" BaseToQuote 100.0 80.0
   disclosures <- settlementDisclosures f f.pool.stateCid
   let args = swapBatchArgs f f.pool.stateCid [request]
@@ -126,9 +131,9 @@ settlementChecksAuthorityAndSignedTerms = script do
   forA_ [f.parties.dvv, f.parties.venueOperator] $ \actor ->
     submitFailsAuthorization (actAs actor <> readAs [f.parties.dvv, f.parties.venueOperator] <> discloseMany disclosures) $
       exerciseCmd f.pool.poolCid args
-  wrongOperator <- allocateParty "WrongSwapOperator"
+  successor <- allocateParty "Successor"
   submitFailsAuthorization
-    (actAs [f.parties.dvv, wrongOperator] <> readAs f.parties.venueOperator <> discloseMany disclosures) $
+    (actAs [f.parties.dvv, successor] <> readAs f.parties.venueOperator <> discloseMany disclosures) $
     exerciseCmd f.pool.poolCid args
   forA_
     [ (terms with requestId = "changed")
@@ -146,8 +151,17 @@ settlementChecksAuthorityAndSignedTerms = script do
       exerciseCmd f.pool.poolCid (swapBatchArgs f f.pool.stateCid requests)
   submitFailsWith eIdRequired options $ exerciseCmd f.pool.poolCid (args with batchId = "")
   assertSwapPending request
-  result <- settleSwapBatch f f.pool.stateCid [request]
+
+  -- Rotate the grant while the swap is pending. Each operator submits the same batch alone.
+  submit f.parties.dvv $ exerciseCmd old.grantCid SAG.AuthorizationGrant_Revoke
+  new <- grantVenueOperator f.parties.dvv successor
+  let asOperator actor = actAs actor <> readAs f.parties.dvv <> discloseMany disclosures
+      settle auth = exerciseCmd f.pool.delegationCid (VenueDelegation_Execute auth (SettleSwaps args))
+  ContractNotFound {unknownContractIds} <- submitWithError (asOperator old.actor) (settle old)
+  NonEmpty.toList unknownContractIds === [show old.grantCid]
+  SwapsSettled result <- submit (asOperator new.actor) (settle new)
   result.amountsOut === [90.661089]
+  availableBalance trader f.poolValue.quoteToken.instrument >>= (=== 90.661089)
   nextDisclosures <- settlementDisclosures f result.stateCid
   submitMustFail (settlementOptions f nextDisclosures) $
     exerciseCmd f.pool.poolCid ((swapBatchArgs f result.stateCid [request]) with batchId = "replay")
@@ -257,7 +271,7 @@ expiredSwapCanBeRecovered = script do
   state <- assertBacking f f.pool.stateCid
   (state.baseReserve, state.quoteReserve) === (1000.0, 1000.0)
 
--- | A signed request survives rejection by an empty pool and settles after its initial deposit.
+-- | An empty pool cannot settle. The operator can cancel one swap while the other waits for funding.
 unfundedPoolCannotSettle : Script ()
 unfundedPoolCannotSettle = script do
   (f, trader) <- traderFixture (emptyPool 1.0) "UnfundedSwapTrader"
@@ -265,7 +279,25 @@ unfundedPoolCannotSettle = script do
   disclosures <- settlementDisclosures f f.pool.stateCid
   submitFailsWith ePoolNotFunded (settlementOptions f disclosures) $
     exerciseCmd f.pool.poolCid (swapBatchArgs f f.pool.stateCid [request])
+
+  (_, screened) <- prepareSwap f trader "screened" BaseToQuote 100.0 90.0
+  authorization <- grantVenueOperator f.parties.dvv f.parties.venueOperator
+  let options = actAs authorization.actor <> readAs f.parties.dvv
+      cancel swap = exerciseCmd f.pool.delegationCid $
+        VenueDelegation_Execute authorization (CancelSwap swap ScreeningFailed)
+      rejectOutput message cid = submitFailsWith message options (cancel (screened with outputAllocation = cid))
+  rejectOutput eAllocationSettlementMismatch request.outputAllocation
+  rejectOutput eAllocationAdminNotSignatory request.inputAllocation
+  (SwapCancelled, tree) <- submitResultAndTree options (cancel screened)
+  [ExercisedEvent root] <- pure tree.rootEvents
+  let reasons = [TextMap.lookup "dex.openzeppelin.com/cancel-reason" choice.extraArgs.meta.values
+                | ExercisedEvent event <- root.childEvents,
+                  Some choice <- [fromAnyChoice @A.Allocation @A.Allocation_Cancel event.argument]]
+  reasons === [Some "ScreeningFailed", Some "ScreeningFailed"]
+  forA_ (swapAllocationCids screened) $ \cid -> queryInterfaceContractId @A.Allocation trader cid >>= (=== None)
+  availableBalance trader f.poolValue.baseToken.instrument >>= (=== 100.0)
   assertSwapPending request
+
   seeder <- allocateParty "SwapSeeder"
   (_, deposit) <- prepareDeposit f seeder "seed" 1000.0 1000.0
   (stateCid, _) <- settleDeposit f f.pool.stateCid deposit

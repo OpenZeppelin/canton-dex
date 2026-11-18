@@ -11,6 +11,7 @@ import PoolFactory
 import Lib.Tokens
 import Lib.Liquidity
 import DA.Time (days, hours, addRelTime, minutes)
+import OpenZeppelin.ScopedAuthorizationGrantV1 qualified as SAG
 import OpenZeppelin.Token.Cip112.V1.Registry (TokenRules(..), TokenRules_OfferMint(..))
 import OpenZeppelin.Token.Cip112.V1.Holding (TokenHolding(..))
 import OpenZeppelin.Token.Cip112.TypesV1 (RegistryConfig(..))
@@ -20,6 +21,7 @@ import Splice.Api.Token.HoldingV2 qualified as H
 import Splice.Api.Token.MetadataV1 (ExtraArgs(..), emptyChoiceContext, emptyMetadata)
 import Splice.Api.Token.TransferInstructionV2 qualified as T
 import Splice.TokenStandard.Utils (accountParties, basicAccount)
+import VenueDelegation (venueOperatorScope)
 
 data Parties = Parties with
     dvv : Party
@@ -83,6 +85,12 @@ accessFixture : Party -> Party -> ContractId Pool -> Script (ContractId PoolAcce
 accessFixture venueOperator trader poolCid =
   -- Grant pool access; the grant is the on-ledger record of the trader's KYC approval.
   submit venueOperator $ createCmd PoolAccess with venueOperator; trader; poolCid
+
+grantVenueOperator : Party -> Party -> Script SAG.Authorization
+grantVenueOperator dvv grantee = do
+  grant <- submit dvv $ createCmd SAG.AuthorizationGrant with
+    authority = dvv; grantee; scope = venueOperatorScope dvv; validFrom = None; validUntil = None
+  pure (SAG.Authorization grantee grant)
 
 submitFailsWith : Text -> SubmitOptions -> Commands a -> Script ()
 submitFailsWith expected options commands = do

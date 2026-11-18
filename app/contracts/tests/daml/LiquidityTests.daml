@@ -8,7 +8,8 @@ import Daml.Script
 import Errors
 import Fixtures
 import Lib.Liquidity
-import Pool (LiquidityReceipt)
+import Pool (LiquidityBatchResult(..), LiquidityReceipt)
+import VenueDelegation
 
 -- | Deposits mint LP tokens and refund unused funds; withdrawals burn the tokens.
 lifecycleMintsRefundsAndBurns : Script ()
@@ -23,14 +24,21 @@ lifecycleMintsRefundsAndBurns = script do
     exerciseCmd f.pool.poolCid (poolDepositArgs f f.pool.stateCid [depositItem first, depositItem second])
   (initialState, initial) <- settleDeposit f f.pool.stateCid first
   initial.lpAmount === 100.0 - minimumLiquidity
-  (addedState, added) <- settleDeposit f initialState second
+  authorization <- grantVenueOperator f.parties.dvv f.parties.venueOperator
+  let settle stateCid operation = do
+        visible <- settlementDisclosures f stateCid
+        submit (actAs authorization.actor <> readAs f.parties.dvv <> discloseMany visible) $
+          exerciseCmd f.pool.delegationCid (VenueDelegation_Execute authorization operation)
+  DepositsSettled LiquidityBatchResult{stateCid = addedState, outcomes = [added]} <- settle initialState $
+    SettleDeposits (poolDepositArgs f initialState [depositItem second])
   (added.baseAmount, added.quoteAmount, added.lpAmount) === (50.0, 50.0, 50.0)
   availableBalance bob f.poolValue.quoteToken.instrument >>= (=== 10.0)
   availableBalance bob f.poolValue.lpToken.instrument >>= (=== 50.0)
 
   -- Both providers withdraw their funds; the minimum LP supply stays locked.
   request <- prepareRedemption f bob bobAccess "redeem-second" 50.0
-  (removedState, removed) <- redeem f addedState request
+  WithdrawalsSettled LiquidityBatchResult{stateCid = removedState, outcomes = [removed]} <- settle addedState $
+    SettleWithdrawals (poolWithdrawalArgs f addedState [withdrawalItem request])
   (removed.baseAmount, removed.quoteAmount) === (50.0, 50.0)
   availableBalance bob f.poolValue.lpToken.instrument >>= (=== 0.0)
   availableBalance bob f.poolValue.baseToken.instrument >>= (=== 50.0)
