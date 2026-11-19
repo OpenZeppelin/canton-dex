@@ -88,5 +88,7 @@ jobs:
         with:
           name: contract-dars
           path: app/build/dars
-      - name: Check contracts on LocalNet
+      - name: Start LocalNet
+        run: make -C app docker-localnet
+      - name: Check Canton synchronizer connection
         run: ./app/scripts/check-localnet.sh
