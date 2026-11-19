@@ -77,18 +77,3 @@ jobs:
           path: app/build/dars
       - name: Test contracts
         run: ./app/scripts/test-contracts.sh
-
-  localnet:
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with:
-          name: contract-dars
-          path: app/build/dars
-      - name: Start LocalNet
-        run: make -C app docker-localnet
-      - name: Check Canton synchronizer connection
-        run: ./app/scripts/check-localnet.sh

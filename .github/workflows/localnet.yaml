@@ -1,0 +1,22 @@
+name: LocalNet
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  synchronizer:
+    name: Canton synchronizer connection
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Start LocalNet
+        run: make -C app docker-localnet
+      - name: Check Canton synchronizer connection
+        run: ./app/scripts/check-localnet.sh
