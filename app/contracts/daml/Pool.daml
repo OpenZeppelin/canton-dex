@@ -79,7 +79,7 @@ template Pool
       && lpToken.instrument /= baseToken.instrument
       && lpToken.instrument /= quoteToken.instrument
       && account.owner == Some dvv
-      && account.provider == None
+      && isNone account.provider
 
     -- | Settles a batch of swaps in arrival order and returns their receipts and output amounts.
     -- A request may be left out only when it failed a transient check such as `minOut`.
