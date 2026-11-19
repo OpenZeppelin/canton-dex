@@ -1,0 +1,236 @@
+-- | Tests the checks settlement applies to access grants, terms, batches, state and deadlines.
+module SettlementChecks where
+
+import DA.Assert ((===))
+import DA.Foldable (forA_)
+import Daml.Script
+import Errors
+import Fixtures
+import Lib.Liquidity
+import Pool
+import Splice.Api.Token.AllocationV2 qualified as A
+
+-- | Settlement needs the DVV and configured operator, and must use the trader's signed terms.
+settlementChecksTermsAndAuthority : Script ()
+settlementChecksTermsAndAuthority = script do
+  -- Try settling a deposit with one required party missing, a wrong operator or changed terms.
+  (f, alice) <- traderFixture (emptyPool 4.0) "LiquiditySigner"
+  item <- prepareDeposit f alice "signed-deposit" 100.0 400.0
+  wrongOperator <- allocateParty "WrongOperator"
+  disclosures <- settlementDisclosures f f.pool.stateCid
+  let args = poolDepositArgs f f.pool.stateCid [item]
+      wrongOperatorOptions = actAs [f.parties.dvv, wrongOperator] <> readAs f.parties.venueOperator
+  forA_ [f.parties.dvv, f.parties.venueOperator] $ \actor ->
+    submitFailsAuthorization (actAs actor <> readAs [f.parties.dvv, f.parties.venueOperator] <> discloseMany disclosures) $
+      exerciseCmd f.pool.poolCid args
+  submitFailsAuthorization (wrongOperatorOptions <> discloseMany disclosures) $
+    exerciseCmd f.pool.poolCid args
+  let altered = item with request = item.request with terms = item.request.terms with minLpOut = 100.0
+  submitFailsWith eAllocationSettlementMismatch (settlementOptions f disclosures) $
+    exerciseCmd f.pool.poolCid (args with requests = [altered])
+  (depositedState, _) <- settleDeposit f f.pool.stateCid item
+
+  -- The same checks must hold when the trader withdraws.
+  redemption <- prepareRedemption f alice item.accessCid "signed-withdrawal" 10.0
+  withdrawalDisclosures <- settlementDisclosures f depositedState
+  let withdrawalArgs = poolWithdrawalArgs f depositedState [redemption]
+  forA_ [f.parties.dvv, f.parties.venueOperator] $ \actor ->
+    submitFailsAuthorization (actAs actor <> readAs [f.parties.dvv, f.parties.venueOperator] <> discloseMany withdrawalDisclosures) $
+      exerciseCmd f.pool.poolCid withdrawalArgs
+  submitFailsAuthorization (wrongOperatorOptions <> discloseMany withdrawalDisclosures) $
+    exerciseCmd f.pool.poolCid withdrawalArgs
+  let alteredWithdrawal = redemption with request = redemption.request with terms = redemption.request.terms with minBaseOut = 1.0
+  submitFailsWith eAllocationSettlementMismatch (settlementOptions f withdrawalDisclosures) $
+    exerciseCmd f.pool.poolCid (withdrawalArgs with requests = [alteredWithdrawal])
+  (_, withdrawn) <- redeem f depositedState redemption
+  (withdrawn.baseAmount, withdrawn.quoteAmount) === (5.0, 20.0)
+
+-- | A revoked grant blocks settlement; the locked funds come back through CIP-0112 after the deadline.
+revokedAccessBlocksSettlement : Script ()
+revokedAccessBlocksSettlement = script do
+  (f, trader) <- traderFixture (setupWithReserves 100.0 100.0) "RevokedTrader"
+  item <- prepareDeposit f trader "revoked" 10.0 10.0
+  submit f.parties.venueOperator $ archiveCmd item.accessCid
+  disclosures <- settlementDisclosures f f.pool.stateCid
+  ContractNotFound _ _ <- submitWithError (settlementOptions f disclosures) $
+    exerciseCmd f.pool.poolCid (poolDepositArgs f f.pool.stateCid [item])
+  assertAllocationsPending trader (requestAllocations item.request)
+
+  -- A fresh grant for the same trader revives the pending request.
+  renewed <- accessFixture f.parties.venueOperator trader f.pool.poolCid
+  (_, outcome) <- settleDeposit f f.pool.stateCid (item with accessCid = renewed)
+  outcome.lpAmount === 10.0
+
+-- | The grant must be for this pool and operator and name the request's trader.
+accessGrantMustMatchRequest : Script ()
+accessGrantMustMatchRequest = script do
+  (f, alice) <- traderFixture (setupWithReserves 100.0 100.0) "GrantAlice"
+  bob <- allocateParty "GrantBob"
+  otherOperator <- allocateParty "GrantOtherOperator"
+  otherPool <- poolFixture f.parties 1.0
+  item <- prepareDeposit f alice "grant" 10.0 10.0
+  bobAccess <- accessFixture f.parties.venueOperator bob f.pool.poolCid
+  otherPoolAccess <- accessFixture f.parties.venueOperator alice otherPool.poolCid
+  foreignAccess <- submit otherOperator $ createCmd PoolAccess with
+    venueOperator = otherOperator; trader = alice; poolCid = f.pool.poolCid
+  disclosures <- settlementDisclosures f f.pool.stateCid
+  let settle accessCid = exerciseCmd f.pool.poolCid (poolDepositArgs f f.pool.stateCid [item with accessCid])
+  submitFailsWith eAccessTraderMismatch (settlementOptions f disclosures) (settle bobAccess)
+  submitFailsWith eAccessPoolMismatch (settlementOptions f disclosures) (settle otherPoolAccess)
+
+  -- Neither the DVV nor the operator is a stakeholder of another operator's grant, so it cannot even be read.
+  Some foreignDisclosure <- queryDisclosure @PoolAccess otherOperator foreignAccess
+  submitFailsAuthorization (settlementOptions f (foreignDisclosure :: disclosures)) (settle foreignAccess)
+
+  -- Substituting another trader passes their grant but not the allocations Alice signed.
+  let substituted = item with accessCid = bobAccess; request = item.request with trader = bob
+  submitFailsWith eAllocationTermsMismatch (settlementOptions f disclosures) $
+    exerciseCmd f.pool.poolCid (poolDepositArgs f f.pool.stateCid [substituted])
+  (_, outcome) <- settleDeposit f f.pool.stateCid item
+  outcome.lpAmount === 10.0
+
+-- | Every deposit term check rejects the request before any allocation is made.
+invalidDepositTermsAreRejected : Script ()
+invalidDepositTermsAreRejected = script do
+  (f, trader) <- traderFixture (emptyPool 1.0) "DepositTermsTrader"
+  accessCid <- accessFixture f.parties.venueOperator trader f.pool.poolCid
+  base <- mint f.poolValue.baseToken (traderAccount trader) 1.0
+  quote <- mint f.poolValue.quoteToken (traderAccount trader) 1.0
+  now <- getTime
+  let valid = depositTerms "terms" 1.0 1.0 (laterBy now)
+  disclosures <- rulesDisclosures f
+  forA_
+    [ ((valid with requestId = ""), eIdRequired)
+    , ((valid with maxBaseAmount = 0.0), eInvalidDepositBaseAmount)
+    , ((valid with maxQuoteAmount = 0.0), eInvalidDepositQuoteAmount)
+    , ((valid with minLpOut = -1.0), eInvalidDepositMinLpOut)
+    , ((valid with minRatio = 0.0), eInvalidDepositMinRatio)
+    , ((valid with minRatio = 2.0; maxRatio = 1.0), eInvalidDepositMaxRatio)
+    , ((valid with maxQuoteAmount = 1.0000001), eInvalidAmountPrecision)
+    , ((valid with settlementDeadline = now), deadlineError now)
+    ] $ \(terms, expected) ->
+      submitFailsWith expected (actAs trader <> discloseMany disclosures) (depositCommand f accessCid terms base quote)
+  -- The DVV and the operator cannot provide liquidity themselves.
+  forA_ [f.parties.dvv, f.parties.venueOperator] $ \party -> do
+    grant <- accessFixture f.parties.venueOperator party f.pool.poolCid
+    ownBase <- mint f.poolValue.baseToken (traderAccount party) 1.0
+    ownQuote <- mint f.poolValue.quoteToken (traderAccount party) 1.0
+    submitFailsWith eTraderAuthorityConflict (actAs party <> readAs f.parties.venueOperator <> discloseMany disclosures) $
+      depositCommand f grant valid ownBase ownQuote
+
+-- | Every withdrawal term check rejects the request before any allocation is made.
+invalidWithdrawalTermsAreRejected : Script ()
+invalidWithdrawalTermsAreRejected = script do
+  (f, trader) <- traderFixture (emptyPool 1.0) "WithdrawalTermsTrader"
+  seed <- prepareDeposit f trader "seed" 10.0 10.0
+  _ <- settleDeposit f f.pool.stateCid seed
+  lpHoldingCid <- singleAvailableHolding trader f.poolValue.lpToken.instrument
+  now <- getTime
+  let valid = withdrawalTerms "terms" 1.0 (laterBy now)
+  disclosures <- rulesDisclosures f
+  forA_
+    [ ((valid with requestId = ""), eIdRequired)
+    , ((valid with lpAmount = 0.0), eInvalidWithdrawalLpAmount)
+    , ((valid with minBaseOut = -1.0), eInvalidWithdrawalMinBaseOut)
+    , ((valid with minQuoteOut = -1.0), eInvalidWithdrawalMinQuoteOut)
+    , ((valid with minBaseOut = 0.0000001), eInvalidAmountPrecision)
+    , ((valid with settlementDeadline = now), deadlineError now)
+    ] $ \(terms, expected) ->
+      submitFailsWith expected (actAs trader <> discloseMany disclosures) (withdrawalCommand f seed.accessCid terms lpHoldingCid)
+
+-- | The pool ratio at settlement must lie within the trader's signed bounds.
+ratioBoundsAreEnforcedAtSettlement : Script ()
+ratioBoundsAreEnforcedAtSettlement = script do
+  (f, trader) <- traderFixture (setupWithReserves 100.0 300.0) "RatioTrader"
+  accessCid <- accessFixture f.parties.venueOperator trader f.pool.poolCid
+  now <- getTime
+  let terms = depositTerms "ratio" 10.0 30.0 (laterBy now)
+  tooLow <- requestDepositWith f trader accessCid (terms with requestId = "max-below"; maxRatio = 2.9999999999)
+  tooHigh <- requestDepositWith f trader accessCid (terms with requestId = "min-above"; minRatio = 3.0000000001)
+  exact <- requestDepositWith f trader accessCid (terms with requestId = "exact"; minRatio = 3.0; maxRatio = 3.0)
+  disclosures <- settlementDisclosures f f.pool.stateCid
+  forA_ [tooLow, tooHigh] $ \item ->
+    submitFailsWith eDepositRatioBounds (settlementOptions f disclosures) $
+      exerciseCmd f.pool.poolCid (poolDepositArgs f f.pool.stateCid [item])
+  (_, outcome) <- settleDeposit f f.pool.stateCid exact
+  (outcome.baseAmount, outcome.quoteAmount) === (10.0, 30.0)
+
+-- | Batches must hold 1 to 20 requests, with no allocation reused.
+batchShapeIsValidated : Script ()
+batchShapeIsValidated = script do
+  (f, trader) <- traderFixture (setupWithReserves 100.0 100.0) "BatchTrader"
+  first <- prepareDeposit f trader "batch-1" 1.0 1.0
+  rest <- forA [2..21] $ \i -> prepareDepositWithAccess f trader first.accessCid ("batch-" <> show i) 1.0 1.0
+  disclosures <- settlementDisclosures f f.pool.stateCid
+  let settle items = exerciseCmd f.pool.poolCid (poolDepositArgs f f.pool.stateCid items)
+  submitFailsWith (eInvalidBatchSize maxSettlementBatchSize) (settlementOptions f disclosures) (settle [])
+  submitFailsWith (eInvalidBatchSize maxSettlementBatchSize) (settlementOptions f disclosures) (settle (first :: rest))
+  submitFailsWith eDuplicateAllocation (settlementOptions f disclosures) (settle [first, first])
+  -- Twenty requests from the same trader settle in order.
+  result <- settleDepositBatch f f.pool.stateCid (first :: take 19 rest)
+  length result.outcomes === 20
+  state <- assertBacking f result.stateCid
+  (state.baseReserve, state.quoteReserve, state.lpTokenSupply) === (120.0, 120.0, 120.0)
+  availableBalance trader f.poolValue.lpToken.instrument >>= (=== 20.0)
+
+-- | Settlement must start from the current state and configuration of this pool.
+staleOrForeignStateIsRejected : Script ()
+staleOrForeignStateIsRejected = script do
+  (f, trader) <- traderFixture (setupWithReserves 100.0 100.0) "StateTrader"
+  otherPool <- poolFixture f.parties 1.0
+  first <- prepareDeposit f trader "first" 10.0 10.0
+  second <- prepareDepositWithAccess f trader first.accessCid "second" 10.0 10.0
+  (nextState, _) <- settleDeposit f f.pool.stateCid first
+  disclosures <- settlementDisclosures f nextState
+  Some otherConfig <- queryDisclosure @PoolConfig f.parties.dvv otherPool.configCid
+  Some otherState <- queryDisclosure @PoolState f.parties.dvv otherPool.stateCid
+  let options = settlementOptions f (disclosures <> [otherConfig, otherState])
+  -- The replaced state cannot be replayed.
+  ContractNotFound _ _ <- submitWithError options $
+    exerciseCmd f.pool.poolCid (poolDepositArgs f f.pool.stateCid [second])
+  submitFailsWith eStatePoolMismatch options $
+    exerciseCmd f.pool.poolCid (poolDepositArgs f otherPool.stateCid [second])
+  submitFailsWith eConfigurationPoolMismatch options $
+    exerciseCmd f.pool.poolCid ((poolDepositArgs f nextState [second]) with configCid = otherPool.configCid)
+  (_, outcome) <- settleDeposit f nextState second
+  outcome.lpAmount === 10.0
+
+-- | A state whose numbers or holdings disagree with the ledger cannot be settled against.
+forgedStateIsRejected : Script ()
+forgedStateIsRejected = script do
+  (f, trader) <- traderFixture (setupWithReserves 100.0 100.0) "ForgedTrader"
+  item <- prepareDeposit f trader "forged" 10.0 10.0
+  Some state <- queryContractId f.parties.dvv f.pool.stateCid
+  inflated <- submit f.parties.dvv $ createCmd state with baseReserve = 50.0; lpTokenSupply = 50.0
+  swapped <- submit f.parties.dvv $ createCmd state with
+    baseHoldingCid = state.quoteHoldingCid; quoteHoldingCid = state.baseHoldingCid
+  disclosures <- settlementDisclosures f f.pool.stateCid
+  forA_ [(inflated, eReserveNotBacked "base"), (swapped, eHoldingInstrumentMismatch)] $ \(forged, expected) ->
+    submitFailsWith expected (settlementOptions f disclosures) $
+      exerciseCmd f.pool.poolCid (poolDepositArgs f forged [item])
+  (_, outcome) <- settleDeposit f f.pool.stateCid item
+  outcome.lpAmount === 10.0
+
+-- | Expired requests cannot settle; before the deadline nothing can be recovered, after it everything can.
+expiredRequestsCannotSettle : Script ()
+expiredRequestsCannotSettle = script do
+  (f, trader) <- traderFixture (setupWithReserves 100.0 100.0) "ExpiryTrader"
+  deposit <- prepareDeposit f trader "funded" 10.0 10.0
+  (depositedState, _) <- settleDeposit f f.pool.stateCid deposit
+  late <- prepareDepositWithAccess f trader deposit.accessCid "late-deposit" 5.0 5.0
+  redemption <- prepareRedemption f trader deposit.accessCid "late-withdrawal" 5.0
+  disclosures <- rulesDisclosures f
+  forA_ (requestAllocations late.request <> requestAllocations redemption.request) $ \cid ->
+    submitMustFail (actAs trader <> discloseMany disclosures) $
+      exerciseCmd cid A.Allocation_Withdraw with actors = [trader]; extraArgs = emptyArgs
+
+  setTime (laterBy late.request.terms.settlementDeadline)
+  settlementDisclosures <- settlementDisclosures f depositedState
+  submitFailsWith (deadlineError late.request.terms.settlementDeadline) (settlementOptions f settlementDisclosures) $
+    exerciseCmd f.pool.poolCid (poolDepositArgs f depositedState [late])
+  submitFailsWith (deadlineError redemption.request.terms.settlementDeadline) (settlementOptions f settlementDisclosures) $
+    exerciseCmd f.pool.poolCid (poolWithdrawalArgs f depositedState [redemption])
+  recoverDirectly f trader (requestAllocations late.request <> requestAllocations redemption.request)
+  availableBalance trader f.poolValue.baseToken.instrument >>= (=== 5.0)
+  availableBalance trader f.poolValue.quoteToken.instrument >>= (=== 5.0)
+  availableBalance trader f.poolValue.lpToken.instrument >>= (=== 10.0)

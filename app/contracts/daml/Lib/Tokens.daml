@@ -2,9 +2,7 @@
 module Lib.Tokens where
 
 import Errors
-import DA.Assert (assertDeadlineExceeded)
 import DA.Date (date, Month(Jan))
-import DA.List (unique, uniqueOn)
 import DA.Numeric qualified as Numeric
 import DA.Text qualified as Text
 import DA.TextMap qualified as TextMap
@@ -13,7 +11,7 @@ import Splice.Api.Token.AllocationV2 qualified as A
 import Splice.Api.Token.AllocationInstructionV2 qualified as AI
 import Splice.Api.Token.HoldingV2 qualified as H
 import Splice.Api.Token.MetadataV1
-import Splice.TokenStandard.Utils (accountParties, basicAccount, senderSide, receiverSide, toAnyContractId)
+import Splice.TokenStandard.Utils (accountParties, basicAccount, senderSide, receiverSide)
 
 -- | Instrument, factory references and precision fixed when the pool is created.
 data Token = Token with
@@ -22,14 +20,6 @@ data Token = Token with
     settlementFactory : ContractId A.SettlementFactory
     decimals : Int
   deriving (Eq, Show)
-
-maxInputHoldings : Int
-maxInputHoldings = 16
-
--- | Require a nonempty, bounded list of distinct holdings before reserving trader funds.
-validateInputs : [ContractId H.Holding] -> Update ()
-validateInputs cids = assertMsg (eInvalidInputHoldings maxInputHoldings)
-  (not (null cids) && length cids <= maxInputHoldings && unique cids)
 
 -- | Reject a trader whose party is the pool authority or venue operator.
 requireTraderDistinct : Party -> Party -> Party -> Update ()
@@ -45,17 +35,21 @@ validateToken actor token = do
   assertMsg eAllocationFactoryAdminMismatch (allocationFactory.admin == token.instrument.admin)
   assertMsg eSettlementFactoryAdminMismatch (settlementFactory.admin == token.instrument.admin)
 
--- | Sum distinct holdings for this account and instrument; reject precision mismatches.
-holdingTotal : Token -> H.Account -> [ContractId H.Holding] -> Update Decimal
-holdingTotal token account cids = do
-  assertMsg eDuplicateHolding (unique cids)
-  amounts <- forA cids $ \cid -> do
-    h <- view <$> fetch cid
-    assertMsg eHoldingAccountMismatch (h.account == account)
-    assertMsg eHoldingInstrumentMismatch (h.instrumentId == token.instrument)
-    assertMsg eInvalidAmountPrecision (quantized token h.amount)
-    pure h.amount
-  pure (sum amounts)
+-- | Read one holding of this account and instrument; reject precision mismatches.
+holdingAmount : Token -> H.Account -> ContractId H.Holding -> Update Decimal
+holdingAmount token account cid = do
+  h <- view <$> fetch cid
+  assertMsg eHoldingAccountMismatch (h.account == account)
+  assertMsg eHoldingInstrumentMismatch (h.instrumentId == token.instrument)
+  assertMsg eInvalidAmountPrecision (quantized token h.amount)
+  pure h.amount
+
+-- | Accept at most one holding from a settlement result; more would fragment a reserve.
+singleHolding : Text -> [ContractId H.Holding] -> Optional (ContractId H.Holding)
+singleHolding message cids = case cids of
+  [] -> None
+  [cid] -> Some cid
+  _ -> error message
 
 -- | Whether the amount is exactly representable at the configured token precision.
 quantized : Token -> Decimal -> Bool
@@ -137,47 +131,50 @@ settlePair token settlement legs traderCid extraSides poolCid poolSides extraArg
         concatMap snd (TextMap.toList poolResult.authorizerHoldingCids))
     _ -> abort eUnexpectedSettlementResults
 
+-- | Issuer arguments for one allocation and its settlement.
+data AssetArgs = AssetArgs with
+    allocation : ExtraArgs
+    settlement : ExtraArgs
+  deriving (Eq, Show)
+
+-- | A deposit carries the trader's signed budget; a withdrawal carries the signed minimum and its metadata key.
 data AssetFlow = DepositAsset Decimal | WithdrawAsset (Text, Decimal)
   deriving (Eq, Show)
 
--- | Moves one reserve asset for a deposit or withdrawal and returns the pool's remaining holdings.
--- Checks the signed allocation terms and refunds unused trader funding.
-settleAsset : Token -> H.Account -> Party -> A.SettlementInfo -> Time -> Text
-  -> AssetFlow -> Decimal -> Decimal -> [ContractId H.Holding] -> ContractId A.Allocation
-  -> ExtraArgs -> ExtraArgs -> Update [ContractId H.Holding]
-settleAsset token poolAccount trader settlement deadline label flow amount reserve holdings traderAllocation allocationArgs settlementArgs = do
-  let account = basicAccount trader
-      ((sender, receiver, traderSide, poolSide, suffix), budget, meta) = case flow of
-        DepositAsset maximum ->
-          ((account, poolAccount, senderSide, receiverSide, "-deposit"), maximum, emptyMetadata)
-        WithdrawAsset (minimumKey, minimum) ->
-          ((poolAccount, account, receiverSide, senderSide, "-withdrawal"), 0.0, minimumMetadata minimumKey minimum)
-      leg = transferLeg (label <> suffix) sender receiver token amount
-  checkAllocation token settlement account deadline [] (iterationFunding token budget) meta traderAllocation
-  (poolAllocation, change) <- allocate token settlement poolAccount deadline
-    [] (iterationFunding token reserve) emptyMetadata holdings allocationArgs
-  (_, retained) <- settlePair token settlement [leg] traderAllocation [traderSide leg]
-    poolAllocation [poolSide leg] settlementArgs
-  pure (change <> retained)
-
--- | Pairs an allocation ID with the token arguments needed to recover it.
-data AllocationRecovery = AllocationRecovery with
-    allocationCid : ContractId A.Allocation
-    extraArgs : ExtraArgs
+-- | Values shared by every asset move of one request.
+data MoveContext = MoveContext with
+    poolAccount : H.Account
+    trader : Party
+    settlement : A.SettlementInfo
+    deadline : Time
   deriving (Eq, Show)
 
--- | Recovers the trader's expired allocations for this pool.
-recoverAllocations : ContractId pool -> Party -> [AllocationRecovery] -> Update [A.AllocationResult]
-recoverAllocations poolCid trader withdrawals = do
-  assertMsg eInvalidWithdrawalSize (not (null withdrawals))
-  assertMsg eDuplicateAllocation (uniqueOn (.allocationCid) withdrawals)
-  forA withdrawals $ \withdrawal -> do
-    allocation <- view <$> fetch withdrawal.allocationCid
-    assertMsg eWithdrawalAccountMismatch (allocation.allocation.authorizer == basicAccount trader)
-    assertMsg eWithdrawalPoolMismatch (allocation.settlement.cid == Some (toAnyContractId poolCid))
-    optional (abort eWithdrawalDeadlineMissing)
-      (assertDeadlineExceeded allocationSettlementDeadlineLabel) allocation.allocation.settlementDeadline
-    result <- exercise withdrawal.allocationCid A.Allocation_Withdraw with
-      actors = [trader]; extraArgs = withdrawal.extraArgs
-    assertMsg eTokenWithdrawalIncomplete (result.output == A.AllocationResult_Withdrawn)
-    pure result
+-- | One reserve asset to move between the trader and the pool.
+data AssetMove = AssetMove with
+    token : Token
+    label : Text
+    flow : AssetFlow
+    amount : Decimal
+    reserve : Decimal
+    holdingCid : Optional (ContractId H.Holding)
+    allocationCid : ContractId A.Allocation
+    args : AssetArgs
+  deriving (Eq, Show)
+
+-- | Moves one reserve asset for a deposit or withdrawal and returns the pool's remaining holding.
+-- Checks the signed allocation terms; the registry refunds unused trader funding.
+settleAsset : MoveContext -> AssetMove -> Update (Optional (ContractId H.Holding))
+settleAsset ctx move = do
+  let account = basicAccount ctx.trader
+      ((sender, receiver, traderSide, poolSide, suffix), budget, meta) = case move.flow of
+        DepositAsset maximum ->
+          ((account, ctx.poolAccount, senderSide, receiverSide, "-deposit"), maximum, emptyMetadata)
+        WithdrawAsset (minimumKey, minimum) ->
+          ((ctx.poolAccount, account, receiverSide, senderSide, "-withdrawal"), 0.0, minimumMetadata minimumKey minimum)
+      leg = transferLeg (move.label <> suffix) sender receiver move.token move.amount
+  checkAllocation move.token ctx.settlement account ctx.deadline [] (iterationFunding move.token budget) meta move.allocationCid
+  (poolAllocation, change) <- allocate move.token ctx.settlement ctx.poolAccount ctx.deadline
+    [] (iterationFunding move.token move.reserve) emptyMetadata (optional [] (\cid -> [cid]) move.holdingCid) move.args.allocation
+  (_, retained) <- settlePair move.token ctx.settlement [leg] move.allocationCid [traderSide leg]
+    poolAllocation [poolSide leg] move.args.settlement
+  pure (singleHolding (eReserveNotConsolidated move.label) (change <> retained))

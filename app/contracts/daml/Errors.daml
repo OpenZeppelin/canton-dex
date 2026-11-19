@@ -35,6 +35,12 @@ eInvalidInitialRatio = "initial ratio must be positive"
 eAccessRequestMismatch : Text
 eAccessRequestMismatch = "Access does not match request"
 
+eAccessPoolMismatch : Text
+eAccessPoolMismatch = "Access grant is for a different pool"
+
+eAccessTraderMismatch : Text
+eAccessTraderMismatch = "Access grant is for a different trader"
+
 -- Pool configuration, state and batches
 
 eInvalidFee : Text
@@ -52,17 +58,11 @@ eConfigurationAuthorityMismatch = "Configuration authority mismatch"
 eStateAuthorityMismatch : Text
 eStateAuthorityMismatch = "State authority mismatch"
 
-eBaseReserveNotBacked : Text
-eBaseReserveNotBacked = "Base holdings do not match the recorded reserve"
+eReserveNotBacked : Text -> Text
+eReserveNotBacked label = "The " <> label <> " holding does not match the recorded reserve"
 
-eQuoteReserveNotBacked : Text
-eQuoteReserveNotBacked = "Quote holdings do not match the recorded reserve"
-
-eBaseReserveNotConsolidated : Text
-eBaseReserveNotConsolidated = "Base reserve must be consolidated into one holding"
-
-eQuoteReserveNotConsolidated : Text
-eQuoteReserveNotConsolidated = "Quote reserve must be consolidated into one holding"
+eReserveNotConsolidated : Text -> Text
+eReserveNotConsolidated label = "The " <> label <> " reserve must be consolidated into one holding"
 
 eInvalidBatchSize : Int -> Text
 eInvalidBatchSize maxSettlementBatchSize = "A batch must contain between 1 and " <> show maxSettlementBatchSize <> " requests"
@@ -71,9 +71,6 @@ eInitialLiquidityBatch : Text
 eInitialLiquidityBatch = "The initial deposit must settle on its own"
 
 -- Token validation and allocation
-
-eInvalidInputHoldings : Int -> Text
-eInvalidInputHoldings maxInputHoldings = "Provide 1 to " <> show maxInputHoldings <> " input holdings with no duplicates"
 
 eAllocationFactoryAdminMismatch : Text
 eAllocationFactoryAdminMismatch = "Allocation factory admin mismatch"
@@ -86,9 +83,6 @@ eTraderAuthorityConflict = "The trader cannot be the dvv or the venue operator"
 
 eHoldingAccountMismatch : Text
 eHoldingAccountMismatch = "Holding account mismatch"
-
-eDuplicateHolding : Text
-eDuplicateHolding = "The same holding was provided more than once"
 
 eHoldingInstrumentMismatch : Text
 eHoldingInstrumentMismatch = "The holding uses a different token"
@@ -146,36 +140,22 @@ eDepositSignedLimits = "Deposit amounts must be positive and within the signed l
 eDepositRatioBounds : Text
 eDepositRatioBounds = "The pool ratio is outside the trader's signed limits"
 
+eInitialDepositTooLarge : Text
+eInitialDepositTooLarge = "The initial deposit is too large: base times quote must stay below 10^18"
+
 eWithdrawalExceedsCirculatingSupply : Text
 eWithdrawalExceedsCirculatingSupply = "Withdrawal exceeds the redeemable LP supply"
 
 eLpMintDeliveryMismatch : Text
 eLpMintDeliveryMismatch = "Received LP tokens do not match the calculated mint amount"
 
+eLpMintNotConsolidated : Text
+eLpMintNotConsolidated = "Minted LP tokens must arrive as one holding"
+
 eLpBurnProducedHoldings : Text
 eLpBurnProducedHoldings = "Burning LP tokens must not return any holdings"
 
--- Allocation recovery
-
-eInvalidWithdrawalSize : Text
-eInvalidWithdrawalSize = "Provide at least one allocation to recover"
-
-eWithdrawalPoolMismatch : Text
-eWithdrawalPoolMismatch = "The allocation is not linked to this pool"
-
-eTokenWithdrawalIncomplete : Text
-eTokenWithdrawalIncomplete = "Allocation recovery did not complete"
-
-eWithdrawalAccountMismatch : Text
-eWithdrawalAccountMismatch = "The allocation's authorizer must be the trader's account"
-
-eWithdrawalDeadlineMissing : Text
-eWithdrawalDeadlineMissing = "The allocation needs a settlement deadline before it can be recovered"
-
 -- Math
-
-eUnsupportedMathRounding : Text
-eUnsupportedMathRounding = "Use RoundingFloor or RoundingCeiling"
 
 eNegativeMathAmount : Text
 eNegativeMathAmount = "Amount must be nonnegative"
@@ -189,10 +169,7 @@ eInvalidMathDenominator = "Denominator must be a positive normalized integer"
 eSquareRootIterationLimit : Text
 eSquareRootIterationLimit = "Square root calculation reached its iteration limit"
 
--- Labels included in standard-library deadline errors
+-- Label included in standard-library deadline errors
 
 liquiditySettlementDeadlineLabel : Text
 liquiditySettlementDeadlineLabel = "liquidity settlement deadline"
-
-allocationSettlementDeadlineLabel : Text
-allocationSettlementDeadlineLabel = "allocation settlement deadline"

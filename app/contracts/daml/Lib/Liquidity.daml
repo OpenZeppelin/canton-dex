@@ -1,13 +1,12 @@
 -- | Signed liquidity terms, proportional math and native CIP-0112 mint/burn settlement.
 module Lib.Liquidity where
 
-import DA.Numeric qualified as Numeric
 import DA.Text qualified as Text
 import Errors
 import Lib.Math
 import Lib.Tokens
 import Splice.Api.Token.AllocationV2 qualified as A
-import Splice.Api.Token.MetadataV1 (ExtraArgs, emptyMetadata)
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
 import Splice.TokenStandard.Utils (basicAccount, mintAccount, burnAccount, senderSide, receiverSide)
 
 -- | Liquidity uses ten-decimal LP shares; this supply remains permanently unredeemable.
@@ -41,39 +40,26 @@ data WithdrawalTerms = WithdrawalTerms with
     settlementDeadline : Time
   deriving (Eq, Show)
 
-data DepositRequest = DepositRequest with
+-- | A trader's signed terms and the three allocations created under them.
+data LiquidityRequest terms = LiquidityRequest with
     trader : Party
-    terms : DepositTerms
+    terms : terms
     baseAllocation : ContractId A.Allocation
     quoteAllocation : ContractId A.Allocation
     lpAllocation : ContractId A.Allocation
   deriving (Eq, Show)
 
-data WithdrawalRequest = WithdrawalRequest with
-    trader : Party
-    terms : WithdrawalTerms
-    baseAllocation : ContractId A.Allocation
-    quoteAllocation : ContractId A.Allocation
-    lpAllocation : ContractId A.Allocation
-  deriving (Eq, Show)
+type DepositRequest = LiquidityRequest DepositTerms
+type WithdrawalRequest = LiquidityRequest WithdrawalTerms
 
+requestAllocations : LiquidityRequest terms -> [ContractId A.Allocation]
+requestAllocations request = [request.baseAllocation, request.quoteAllocation, request.lpAllocation]
+
+-- | Issuer arguments for the base, quote and LP legs of one request.
 data LiquidityTokenArgs = LiquidityTokenArgs with
-    baseAllocationArgs : ExtraArgs
-    quoteAllocationArgs : ExtraArgs
-    lpAllocationArgs : ExtraArgs
-    baseSettlementArgs : ExtraArgs
-    quoteSettlementArgs : ExtraArgs
-    lpSettlementArgs : ExtraArgs
-  deriving (Eq, Show)
-
-data DepositBatchRequest = DepositBatchRequest with
-    request : DepositRequest
-    tokenArgs : LiquidityTokenArgs
-  deriving (Eq, Show)
-
-data WithdrawalBatchRequest = WithdrawalBatchRequest with
-    request : WithdrawalRequest
-    tokenArgs : LiquidityTokenArgs
+    base : AssetArgs
+    quote : AssetArgs
+    lp : AssetArgs
   deriving (Eq, Show)
 
 data DepositOutcome = DepositOutcome with
@@ -106,21 +92,23 @@ withdrawalId t = "withdrawal:" <> t.requestId <> ":"
   <> ":" <> deadlineText t.settlementDeadline
 
 -- | Calculate accepted deposits, refunds and LP output for an initial or proportional deposit.
--- Round proportional deposits up; exclude permanently locked LP shares from initial issuance.
+-- The initial deposit is clamped to the configured ratio and issues sqrt(base * quote) minus the locked minimum.
+-- A proportional deposit issues the smaller share count its two budgets afford, rounded down,
+-- and charges the base and quote needed for that many shares, rounded up.
 depositAmounts : Token -> Token -> Decimal -> Decimal -> Decimal -> Decimal -> DepositTerms -> DepositOutcome
 depositAmounts baseToken quoteToken initialRatio baseReserve quoteReserve supply t =
   let (base, quote, shares) =
         if supply == 0.0 then
           let initialBase = min t.maxBaseAmount
-                (liquidityRatio baseToken.decimals Numeric.RoundingFloor t.maxQuoteAmount 1.0 initialRatio)
-              initialQuote = liquidityRatio quoteToken.decimals Numeric.RoundingCeiling initialBase initialRatio 1.0
+                (liquidityRatio baseToken.decimals RoundDown t.maxQuoteAmount 1.0 initialRatio)
+              initialQuote = liquidityRatio quoteToken.decimals RoundUp initialBase initialRatio 1.0
           in (initialBase, initialQuote, initialLpSupply initialBase initialQuote - minimumLiquidity)
         else
           let proportionalShares = min
-                (liquidityRatio 10 Numeric.RoundingFloor t.maxBaseAmount supply baseReserve)
-                (liquidityRatio 10 Numeric.RoundingFloor t.maxQuoteAmount supply quoteReserve)
-          in ( liquidityRatio baseToken.decimals Numeric.RoundingCeiling proportionalShares baseReserve supply
-             , liquidityRatio quoteToken.decimals Numeric.RoundingCeiling proportionalShares quoteReserve supply
+                (liquidityRatio 10 RoundDown t.maxBaseAmount supply baseReserve)
+                (liquidityRatio 10 RoundDown t.maxQuoteAmount supply quoteReserve)
+          in ( liquidityRatio baseToken.decimals RoundUp proportionalShares baseReserve supply
+             , liquidityRatio quoteToken.decimals RoundUp proportionalShares quoteReserve supply
              , proportionalShares )
   in DepositOutcome with
        baseAmount = base; quoteAmount = quote
@@ -129,43 +117,47 @@ depositAmounts baseToken quoteToken initialRatio baseReserve quoteReserve supply
 -- | Compute pro-rata reserve payouts for the LP burn, rounding down to each token's precision.
 withdrawalAmounts : Token -> Token -> Decimal -> Decimal -> Decimal -> WithdrawalTerms -> WithdrawalOutcome
 withdrawalAmounts baseToken quoteToken baseReserve quoteReserve supply t = WithdrawalOutcome with
-  baseAmount = liquidityRatio baseToken.decimals Numeric.RoundingFloor t.lpAmount baseReserve supply
-  quoteAmount = liquidityRatio quoteToken.decimals Numeric.RoundingFloor t.lpAmount quoteReserve supply
+  baseAmount = liquidityRatio baseToken.decimals RoundDown t.lpAmount baseReserve supply
+  quoteAmount = liquidityRatio quoteToken.decimals RoundDown t.lpAmount quoteReserve supply
   lpAmount = t.lpAmount
 
 -- | Enforce positive deposits, nonnegative refunds and the trader's minimum LP output.
--- Check the initial or current pool ratio against the trader's signed ratio bounds.
+-- Check the initial or current pool ratio (quote per base) against the trader's signed bounds.
 validateDepositAmounts : Decimal -> Decimal -> Decimal -> DepositTerms -> DepositOutcome -> Update ()
 validateDepositAmounts initialRatio baseReserve quoteReserve terms result = do
   assertMsg eDepositSignedLimits (result.baseAmount > 0.0 && result.quoteAmount > 0.0
     && result.baseRefund >= 0.0 && result.quoteRefund >= 0.0)
   assertMsg eBelowMinimumOutput (result.lpAmount > 0.0 && result.lpAmount >= terms.minLpOut)
   let (ratioBase, ratioQuote) = if baseReserve == 0.0 then (1.0, initialRatio) else (baseReserve, quoteReserve)
+  -- Compare on the 10-decimal grid: quote >= base * minRatio iff quote >= ceil(base * minRatio).
   assertMsg eDepositRatioBounds
-    (Numeric.cast @20 ratioQuote >= Numeric.mul @20 ratioBase terms.minRatio
-      && Numeric.cast @20 ratioQuote <= Numeric.mul @20 ratioBase terms.maxRatio)
+    (ratioQuote >= liquidityRatio 10 RoundUp ratioBase terms.minRatio 1.0
+      && ratioQuote <= liquidityRatio 10 RoundDown ratioBase terms.maxRatio 1.0)
 
--- | Mint the quoted LP amount to the trader and verify the resulting holdings match it exactly.
-settleMint : Token -> A.SettlementInfo -> DepositRequest -> Decimal -> ExtraArgs -> ExtraArgs -> Update ()
-settleMint lpToken settlement request amount allocationArgs settlementArgs = do
+-- | Mint the quoted LP amount to the trader and verify the single holding received matches it exactly.
+settleMint : Token -> A.SettlementInfo -> DepositRequest -> Decimal -> AssetArgs -> Update ()
+settleMint lpToken settlement request amount args = do
   let terms = request.terms
       account = basicAccount request.trader
       leg = transferLeg "lp-mint" mintAccount account lpToken amount
   checkAllocation lpToken settlement account terms.settlementDeadline
     [] (iterationFunding lpToken 0.0) (minimumMetadata minLpOutKey terms.minLpOut) request.lpAllocation
   (mintAllocation, _) <- allocate lpToken settlement mintAccount terms.settlementDeadline
-    [senderSide leg] None emptyMetadata [] allocationArgs
-  (received, _) <- settlePair lpToken settlement [leg] request.lpAllocation [receiverSide leg] mintAllocation [] settlementArgs
-  total <- holdingTotal lpToken account received
-  assertMsg eLpMintDeliveryMismatch (total == amount)
+    [senderSide leg] None emptyMetadata [] args.allocation
+  (received, _) <- settlePair lpToken settlement [leg] request.lpAllocation [receiverSide leg] mintAllocation [] args.settlement
+  case received of
+    [cid] -> do
+      total <- holdingAmount lpToken account cid
+      assertMsg eLpMintDeliveryMismatch (total == amount)
+    _ -> abort eLpMintNotConsolidated
 
 -- | Burn the LP amount locked by the withdrawal request; reject any holdings returned by the burn.
-settleBurn : Token -> A.SettlementInfo -> WithdrawalRequest -> ExtraArgs -> ExtraArgs -> Update ()
-settleBurn lpToken settlement request allocationArgs settlementArgs = do
+settleBurn : Token -> A.SettlementInfo -> WithdrawalRequest -> AssetArgs -> Update ()
+settleBurn lpToken settlement request args = do
   let terms = request.terms
       account = basicAccount request.trader
       leg = transferLeg "lp-burn" account burnAccount lpToken terms.lpAmount
   checkAllocation lpToken settlement account terms.settlementDeadline [senderSide leg] None emptyMetadata request.lpAllocation
-  (burnAllocation, _) <- allocate lpToken settlement burnAccount terms.settlementDeadline [receiverSide leg] None emptyMetadata [] allocationArgs
-  (received, retained) <- settlePair lpToken settlement [leg] request.lpAllocation [] burnAllocation [] settlementArgs
+  (burnAllocation, _) <- allocate lpToken settlement burnAccount terms.settlementDeadline [receiverSide leg] None emptyMetadata [] args.allocation
+  (received, retained) <- settlePair lpToken settlement [leg] request.lpAllocation [] burnAllocation [] args.settlement
   assertMsg eLpBurnProducedHoldings (null received && null retained)

@@ -171,8 +171,9 @@ Example:
   - **Backend:** Selects an eligible queue in turn, preserves its arrival order for batches,
     and submits one settlement per pool at a time. A blocked family does not
     stop the others. Automatic mode, batch size and policy version are independent per queue.
-  - **DAML:** The operator settles swaps and liquidity with active permission from `dvv`
-    after access checks. Each batch contains only swaps, deposits or withdrawals.
+  - **DAML:** The operator settles swaps and liquidity with active permission from `dvv`.
+    Each liquidity request names the trader's pool access grant, which settlement
+    re-checks on ledger. Each batch contains only swaps, deposits or withdrawals.
     The pool atomically updates reserves and LP supply while enforcing signed limits and
     deadlines. Settlement requires `dvv` and the venue operator together.
 
@@ -221,7 +222,8 @@ Example:
     and stores deposit requests in the internal database for later settlement.
   - **DAML:** Creates two allocations at the token registries to lock the base
     and quote deposits, plus an unfunded LP receipt allocation. Deposit settlement
-    recalculates against current state, checks signed limits and settles the deposits
+    recalculates against current state, checks signed limits and the trader's active
+    pool access, and settles the deposits
     and LP mint through CIP-0112 atomically. Initial mint leaves a permanent
     `0.0000001 LP` minimum in supply without a redeemable holding.
 
@@ -252,7 +254,8 @@ Example:
 
 - **Recover expired liquidity allocations.** Can sign recovery of the remaining
   allocations after the settlement deadline, including when some were already
-  recovered directly through CIP-0112. Current pool access is required.
+  recovered directly through CIP-0112. No pool access is required: recovery is
+  the trader's CIP-0112 right, exercised directly at each token registry.
   The UI distinguishes returned funds from released receipt permissions, and
   confirms recovery only from ledger evidence. **(Required role: `venue_user`)**
 

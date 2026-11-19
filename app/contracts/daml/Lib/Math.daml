@@ -9,41 +9,40 @@ validFee : Decimal -> Bool
 validFee feeBps = feeBps >= 0.0 && feeBps < 10000.0
   && Numeric.roundNumeric 0 Numeric.RoundingFloor feeBps == feeBps
 
--- | Calculate proportional LP shares or token amounts.
--- Callers round payouts and LP issuance down, and proportional deposit costs up.
-liquidityRatio : Int -> Numeric.RoundingMode -> Decimal -> Decimal -> Decimal -> Decimal
+-- | Direction in which a result is rounded to its token precision.
+data Rounding = RoundDown | RoundUp
+  deriving (Eq, Show)
+
+-- | Calculate amount * numerator / denominator, rounded once to `decimals` places.
+-- Payouts and LP issuance round down; proportional deposit costs round up.
+liquidityRatio : Int -> Rounding -> Decimal -> Decimal -> Decimal -> Decimal
 liquidityRatio decimals rounding amount numerator denominator =
   mulDiv decimals rounding amount
-    (wideScale (Numeric.shift @0 numerator) 1.0)
-    (wideScale (Numeric.shift @0 denominator) 1.0)
+    (toWide (Numeric.shift @0 numerator))
+    (toWide (Numeric.shift @0 denominator))
 
 -- | Calculate nonnegative amount * numerator / denominator and round once.
--- The full product can overflow even when the result fits, so keep it split.
+-- The full product can overflow even when the result fits, so it is never formed.
 -- Reject invalid inputs or a final amount outside the Decimal range.
-mulDiv : Int -> Numeric.RoundingMode -> Decimal -> Wide -> Wide -> Decimal
-mulDiv decimals rounding amount numerator denominator = case rounding of
-  Numeric.RoundingFloor -> calculate False
-  Numeric.RoundingCeiling -> calculate True
-  _ -> error eUnsupportedMathRounding
-  where
-    calculate roundUp
-      | decimals < 0 || decimals > 10 = error eInvalidPrecision
-      | amount < 0.0 = error eNegativeMathAmount
-      | not (wideValid numerator) = error eInvalidMathNumerator
-      | not (wideValid denominator) || denominator == (0.0, 0.0) = error eInvalidMathDenominator
-      | amount == 0.0 = 0.0
-      | otherwise =
-          -- Use units of 0.0000000001 so division can keep an exact remainder.
-          let amountUnits = Numeric.shift @0 amount
-              (wholeRatio, ratioRemainder) = wideDivMod numerator denominator
-              (fractionUnits, remainder) = fractionalMulDiv amountUnits ratioRemainder denominator
-              resultUnits = amountUnits * wholeRatio + fractionUnits
-              roundingStep = intToNumeric @0 (10 ^ (10 - decimals))
-              roundedDown = integerFloorDivision resultUnits roundingStep * roundingStep
-              -- Round up if division or token precision discarded any fraction.
-              result = if roundUp && (resultUnits /= roundedDown || remainder /= (0.0, 0.0))
-                then roundedDown + roundingStep else roundedDown
-          in Numeric.shift @10 result
+mulDiv : Int -> Rounding -> Decimal -> Wide -> Wide -> Decimal
+mulDiv decimals rounding amount numerator denominator
+  | decimals < 0 || decimals > 10 = error eInvalidPrecision
+  | amount < 0.0 = error eNegativeMathAmount
+  | not (wideValid numerator) = error eInvalidMathNumerator
+  | not (wideValid denominator) || denominator == (0.0, 0.0) = error eInvalidMathDenominator
+  | amount == 0.0 = 0.0
+  | otherwise =
+      -- Work in units of 0.0000000001 so division keeps an exact remainder.
+      let amountUnits = Numeric.shift @0 amount
+          (wholeRatio, ratioRemainder) = wideDivMod numerator denominator
+          (fractionUnits, remainder) = fractionalMulDiv amountUnits ratioRemainder denominator
+          resultUnits = amountUnits * wholeRatio + fractionUnits
+          roundingStep = intToNumeric @0 (10 ^ (10 - decimals))
+          roundedDown = integerFloorDivision resultUnits roundingStep * roundingStep
+          -- Round up if division or token precision discarded any fraction.
+          discarded = resultUnits /= roundedDown || remainder /= (0.0, 0.0)
+          result = if rounding == RoundUp && discarded then roundedDown + roundingStep else roundedDown
+      in Numeric.shift @10 result
 
 -- | Store a nonnegative integer as (high, low), meaning high * 10^19 + low.
 -- The low part stays between 0 and 10^19 - 1. Together the parts hold intermediate
@@ -56,14 +55,11 @@ wideBase = 10000000000000000000.0
 wideValid : Wide -> Bool
 wideValid (high, low) = high >= 0.0 && low >= 0.0 && low < wideBase
 
--- | Split before multiplying so value * factor need not fit in one Numeric 0.
--- Requires a nonnegative value and a whole factor from 0 to 10000.
-wideScale : Numeric 0 -> Numeric 0 -> Wide
-wideScale value factor =
+-- | Split a nonnegative integer into its high and low parts.
+toWide : Numeric 0 -> Wide
+toWide value =
   let high = integerFloorDivision value wideBase
-      low = (value - high * wideBase) * factor
-      carry = integerFloorDivision low wideBase
-  in (high * factor + carry, low - carry * wideBase)
+  in (high, value - high * wideBase)
 
 -- | Carry any excess from the low part into the high part.
 wideAdd : Wide -> Wide -> Wide
@@ -114,11 +110,23 @@ fractionalMulDiv units numerator denominator
           doubled = addFraction denominator (quotient + quotient, remainder) remainder
       in if units - half - half == 1.0 then addFraction denominator doubled numerator else doubled
 
+-- | Each side of the initial deposit must stay below this so the size guard cannot overflow.
+maxInitialSide : Decimal
+maxInitialSide = 100000000000000.0
+
+-- | The 20-decimal product used for the initial root must stay below 10^18.
+maxInitialProduct : Decimal
+maxInitialProduct = 1000000000000000000.0
+
 -- | Compute initial LP supply as sqrt(base * quote), floored to ten decimal places.
--- Integer Newton iteration keeps the floor exact, including the final quantum.
+-- The product is taken at 20 decimals so the integer root lands exactly on LP precision.
+-- That representation holds 18 integer digits, hence the explicit size guard.
 initialLpSupply : Decimal -> Decimal -> Decimal
-initialLpSupply base quote =
-  Numeric.shift @10 (integerSquareRoot (Numeric.shift @0 (Numeric.mul @20 base quote)))
+initialLpSupply base quote
+  | base < 0.0 || quote < 0.0 = error eNegativeMathAmount
+  | base >= maxInitialSide || quote >= maxInitialSide = error eInitialDepositTooLarge
+  | base * quote >= maxInitialProduct = error eInitialDepositTooLarge
+  | otherwise = Numeric.shift @10 (integerSquareRoot (Numeric.shift @0 (Numeric.mul @20 base quote)))
 
 -- | Divide nonnegative integers, rounding down without overflowing the rounding correction.
 integerFloorDivision : Numeric 0 -> Numeric 0 -> Numeric 0

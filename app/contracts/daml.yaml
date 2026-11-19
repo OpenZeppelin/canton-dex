@@ -13,8 +13,3 @@ data-dependencies:
   - git:github.com/canton-network/splice#e214318836feb7cee420dee33e85c7a6abbc7c04?path=daml/dars/splice-token-standard-utils-2.0.0.dar
 build-options:
   - --target=2.4
-  - --package=splice-api-token-allocation-v2-1.0.0
-  - --package=splice-api-token-allocation-instruction-v2-1.0.0
-  - --package=splice-api-token-holding-v2-1.0.0
-  - --package=splice-api-token-metadata-v1-1.0.0
-  - --package=splice-token-standard-utils-2.0.0
