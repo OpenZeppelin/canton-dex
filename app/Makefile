@@ -1,42 +1,80 @@
-.DEFAULT_GOAL := help
+# --- Docker ------------------------------------------------------------------
 
-export MODULES_DIR := $(CURDIR)/docker/modules
-export LOCALNET_DIR := $(MODULES_DIR)/localnet
+.DEFAULT_GOAL := docker-run
 
-compose := docker compose --project-directory . \
-	--env-file .env $(addprefix --env-file ,$(wildcard .env.local)) \
-	--env-file docker/modules/localnet/compose.env \
-	--env-file docker/modules/localnet/env/common.env \
-	--env-file docker/modules/keycloak/compose.env \
-	-f docker/modules/localnet/compose.yaml -f docker/modules/localnet/resource-constraints.yaml \
-	-f docker/modules/keycloak/compose.yaml -f docker/modules/keycloak/resource-constraints.yaml
+compose := ./scripts/compose.sh
 
-.PHONY: help setup config compose-config start stop status logs build-contracts test-contracts
+.PHONY: docker-build docker-run docker-localnet docker-stop docker-logs
 
-help:
-	@echo 'LocalNet targets: help, setup, config (alias: compose-config), start, stop, status, logs'
-	@echo 'Daml targets: build-contracts, test-contracts'
+docker-build:
+	@$(compose) build
+
+docker-run:
+	@mkdir -p backend/node_modules client/node_modules client/dist frontend/node_modules
+	@$(compose) --progress plain up --build --remove-orphans --no-attach keycloak --no-attach nginx-keycloak --no-attach postgres $(DOCKER_RUN_FLAGS)
+
+docker-localnet:
+	@$(compose) up --wait --wait-timeout 600 splice
+
+docker-stop:
+	@$(compose) down --remove-orphans
+
+docker-logs:
+	@$(compose) logs
+
+# --- Backend -----------------------------------------------------------------
+.PHONY: build-backend test-backend lint-backend run-backend
+
+build-backend:
+	@npm --prefix backend run build
+
+test-backend:
+	@npm --prefix backend run test
+
+lint-backend:
+	@npm --prefix backend run lint
+
+run-backend:
+	@npm --prefix backend run dev
+
+# --- Client ------------------------------------------------------------------
+.PHONY: build-client test-client lint-client
+
+build-client:
+	@npm --prefix client run build
+
+test-client:
+	@npm --prefix client run test
+
+lint-client:
+	@npm --prefix client run lint
+
+# --- Frontend ----------------------------------------------------------------
+.PHONY: build-frontend test-frontend lint-frontend run-frontend
+
+build-frontend:
+	@npm --prefix frontend run build
+
+test-frontend:
+	@npm --prefix frontend run test
+
+lint-frontend:
+	@npm --prefix frontend run lint
+
+run-frontend:
+	@npm --prefix frontend run dev
+
+# --- Daml contracts ----------------------------------------------------------
+.PHONY: build-contracts test-contracts contracts-lint
 
 build-contracts:
 	@./scripts/build-contracts.sh
 
-test-contracts:
+test-contracts: build-contracts
 	@./scripts/test-contracts.sh
 
-setup:
-	@$(compose) config --quiet
-
-config compose-config:
-	@$(compose) config
-
-start:
-	@$(compose) up -d --wait --wait-timeout 600 --remove-orphans
-
-stop:
-	@$(compose) down --remove-orphans
-
-status:
-	@$(compose) ps $(if $(FORMAT),--format "$(FORMAT)")
-
-logs:
-	@$(compose) logs
+# The test package imports the contract DAR when initializing its package database.
+contracts-lint:
+	@cd contracts && dpm install package && DAML_PACKAGE=. dpm build
+	@cd contracts/tests && dpm damlc init && dpm damlc lint
+	@cd contracts && dpm damlc lint

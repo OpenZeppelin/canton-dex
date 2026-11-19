@@ -1,0 +1,9 @@
+body {
+  margin: 0;
+}
+
+#root {
+  display: grid;
+  min-height: 100dvh;
+  place-items: center;
+}

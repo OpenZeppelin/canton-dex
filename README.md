@@ -3,23 +3,75 @@
 A permissioned DEX on Canton for local development and testing with synthetic assets.
 It is based on the reference implementation (RI) described in [Privacy-preserving DEX reference architecture](https://github.com/OpenZeppelin/canton-specs/blob/main/docs/reference-architectures/dex.md).
 
+- [Daml contracts](app/contracts/) run on Canton, with tests in Daml Script.
+- The [backend](app/backend/) uses Fastify 5 and TypeScript on Node.js 26.
+- The [client](app/client/) is a TypeScript library built as an ES module.
+- The [frontend](app/frontend/) uses React 19, TypeScript and Vite 8.
+- [LocalNet](app/docker/modules/) runs Canton, Splice, PostgreSQL and Keycloak with Docker Compose.
+
 ## Prerequisites
 
-- Docker with Docker Compose v2
-- Java 21
-- [Daml SDK 3.7.1](https://docs.canton.network/sdks-tools/cli-tools/dpm#installation)
-- DPM 1.1.0+ (included in the SDK)
+### Docker
 
-## LocalNet
+[Docker Engine 25+](https://docs.docker.com/reference/dockerfile/#healthcheck) with [Compose 2.20.2+](https://docs.docker.com/reference/compose-file/services/#healthcheck), `make` and Bash.
 
-Run `make -C app start` with Docker Compose running. The AppProvider Ledger API is available at `http://localhost:3975`.
-Run `make -C app stop` to stop the network and keep its ledger data.
+### Local development
 
-To customize LocalNet, run `cp -n app/.env.local.example app/.env.local` and uncomment the settings you want to change.
+The commands below use `make`.
 
-## Daml contracts
+- Frontend
+  - Node.js 26 and npm
+- Client
+  - Node.js 26 and npm
+- Backend
+  - Node.js 26 and npm
+- Contracts
+  - [Daml SDK 3.7.1](https://docs.canton.network/sdks-tools/cli-tools/dpm#installation) with DPM 1.1.0+
+  - Bash and `tar`
+  - JDK 21 for tests
+
+## Quickstart
+
+Enter `app/` from the repository root, start the stack with Docker Compose, then open [the frontend](http://localhost:5180).
 
 ```sh
-make -C app build-contracts
-make -C app test-contracts
+cd app
+make docker-run
+```
+
+## Develop locally
+
+From `app/`, install dependencies for the layers you use.
+
+```sh
+npm --prefix backend ci
+npm --prefix client ci
+npm --prefix frontend ci
+```
+
+### Build by layer
+
+```sh
+make build-contracts
+make build-backend
+make build-client
+make build-frontend
+```
+
+### Run locally
+
+If you need a ledger, start LocalNet in Docker. Stop it with `make docker-stop`.
+
+```sh
+make docker-localnet
+```
+
+Run the backend and frontend in separate terminals from `app/`.
+
+```sh
+make run-backend
+```
+
+```sh
+make run-frontend
 ```

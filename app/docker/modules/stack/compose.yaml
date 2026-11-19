@@ -1,0 +1,59 @@
+services:
+  canton:
+    environment:
+      LOG_LEVEL_STDOUT: WARN
+
+  splice:
+    attach: false
+
+  backend:
+    build: ./backend
+    init: true
+    volumes:
+      - ./backend:/app/backend
+      - backend-node-modules:/app/backend/node_modules
+    ports:
+      - "127.0.0.1:${BACKEND_PORT:-18080}:8080"
+    depends_on:
+      splice: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/').then(r => process.exit(r.status === 404 ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      start_period: 60s
+      start_interval: 1s
+      retries: 10
+
+  client:
+    build: ./client
+    volumes:
+      - ./client:/app/client
+      - client-node-modules:/app/client/node_modules
+      - client-dist:/app/client/dist
+    depends_on:
+      backend: {condition: service_healthy}
+
+  frontend:
+    build: ./frontend
+    init: true
+    volumes:
+      - ./frontend:/app/frontend
+      - frontend-node-modules:/app/frontend/node_modules
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-5180}:5180"
+    depends_on:
+      # A failed client build must fail the full stack startup.
+      client: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5180/').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      start_period: 60s
+      start_interval: 1s
+      retries: 10
+
+volumes:
+  backend-node-modules:
+  client-node-modules:
+  client-dist:
+  frontend-node-modules:

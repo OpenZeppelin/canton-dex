@@ -47,6 +47,17 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - *cache-dpm
+      - *install-dpm
+      - *dpm-path
+      - name: Lint contracts
+        run: make -C app contracts-lint
+
   test:
     needs: build
     runs-on: ubuntu-latest

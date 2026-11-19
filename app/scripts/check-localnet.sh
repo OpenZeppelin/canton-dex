@@ -2,10 +2,10 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-trap 'if (( $? != 0 )); then make logs >&2 || true; fi' EXIT
+trap 'if (( $? != 0 )); then make docker-logs >&2 || true; fi' EXIT
 
-make start
-services=$(make -s status FORMAT=json)
+make docker-run DOCKER_RUN_FLAGS="--wait --wait-timeout 600"
+services=$(./scripts/compose.sh ps --format json)
 endpoint() {
   jq -ser --arg service "$1" '
     flatten[] | select(.Service == $service) | .Publishers[]
@@ -25,3 +25,9 @@ for dar in build/dars/*.dar; do
   curl --fail-with-body -sS --oauth2-bearer "$token" -H 'Content-Type: application/octet-stream' \
     --data-binary "@$dar" "$ledger/v2/packages"
 done
+
+backend=$(endpoint backend)
+frontend=$(endpoint frontend)
+[[ $(curl -sS -o /dev/null -w '%{http_code}' "$backend/") == 404 ]]
+curl -fsS "$frontend/" -o /dev/null
+curl -fsS "$frontend/src/assets/venue-mark.svg" | cmp - frontend/src/assets/venue-mark.svg

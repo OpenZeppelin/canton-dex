@@ -32,11 +32,12 @@ services:
       - ${LOCALNET_ENV_DIR}/postgres.env
     entrypoint: /postgres-entrypoint.sh
     healthcheck:
-      test: "pg_isready -U ${DB_USER} -d postgres"
+      test: "pg_isready -h 127.0.0.1 -U ${DB_USER} -d postgres"
       interval: 10s
       timeout: 3s
       retries: 3
       start_period: 60s
+      start_interval: 1s
     user: "postgres"
     command:
       - postgres
@@ -61,14 +62,13 @@ services:
     healthcheck:
       test: ["CMD", "bash", "/app/health-check.sh"]
       interval: 20s
-      start_interval: 5s
+      start_interval: 1s
       timeout: 30s
       retries: 10
-      start_period: 20s
+      start_period: 120s
     depends_on:
       postgres:
         condition: service_healthy
-    restart: always
 
   splice:
     <<: *node-logging
@@ -88,11 +88,10 @@ services:
     healthcheck:
       test: ["CMD", "bash", "/app/health-check.sh"]
       interval: 20s
-      start_interval: 5s
+      start_interval: 1s
       timeout: 40s
       retries: 1000
-      start_period: 30s
+      start_period: 120s
     depends_on:
       canton:
         condition: service_healthy
-    restart: always
