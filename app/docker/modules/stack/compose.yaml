@@ -9,6 +9,8 @@ services:
   backend:
     build: ./backend
     init: true
+    environment:
+      DEX_LEDGER_API_URL: http://canton:3${PARTICIPANT_JSON_API_PORT_SUFFIX}
     volumes:
       - ./backend:/app/backend
       - backend-node-modules:/app/backend/node_modules
@@ -36,13 +38,15 @@ services:
   frontend:
     build: ./frontend
     init: true
+    environment:
+      DEX_API_ORIGIN: http://backend:8080
     volumes:
       - ./frontend:/app/frontend
+      - ./client/src:/app/client/src:ro
       - frontend-node-modules:/app/frontend/node_modules
     ports:
       - "127.0.0.1:${FRONTEND_PORT:-5180}:5180"
     depends_on:
-      # A failed client build must fail the full stack startup.
       client: {condition: service_completed_successfully}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5180/').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]

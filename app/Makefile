@@ -1,5 +1,3 @@
-# --- Docker ------------------------------------------------------------------
-
 .DEFAULT_GOAL := docker-run
 
 compose := ./scripts/compose.sh
@@ -22,7 +20,6 @@ docker-stop:
 docker-logs:
 	@$(compose) logs
 
-# --- Backend -----------------------------------------------------------------
 .PHONY: build-backend test-backend lint-backend run-backend
 
 build-backend:
@@ -37,7 +34,6 @@ lint-backend:
 run-backend:
 	@npm --prefix backend run dev
 
-# --- Client ------------------------------------------------------------------
 .PHONY: build-client test-client lint-client
 
 build-client:
@@ -49,7 +45,6 @@ test-client:
 lint-client:
 	@npm --prefix client run lint
 
-# --- Frontend ----------------------------------------------------------------
 .PHONY: build-frontend test-frontend lint-frontend run-frontend
 
 build-frontend:
@@ -64,7 +59,6 @@ lint-frontend:
 run-frontend:
 	@npm --prefix frontend run dev
 
-# --- Daml contracts ----------------------------------------------------------
 .PHONY: build-contracts test-contracts contracts-lint
 
 build-contracts:
