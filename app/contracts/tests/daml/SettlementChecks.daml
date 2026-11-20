@@ -7,9 +7,33 @@ import Daml.Script
 import Errors
 import Fixtures
 import Lib.Liquidity
-import Lib.Tokens (SkipReason(..))
+import Lib.Swap
+import Lib.Tokens (CancelReason(..), SkipReason(..))
 import Pool
 import Splice.Api.Token.AllocationV2 qualified as A
+import VenueDelegation
+
+-- | Cancelling a swap releases both legs and leaves the other trader's identical swap pending.
+swapCancellationChecksBothLegs : Script ()
+swapCancellationChecksBothLegs = script do
+  (f, [alice, bob]) <- (,) <$> setupWithReserves 100.0 100.0 <*> mapA allocateParty ["CancelAlice", "CancelBob"]
+  delegation <- submit f.parties.dvv $ createCmd (VenueDelegation f.parties.dvv f.parties.venueOperator)
+  deadline <- laterBy <$> getTime
+  forA_ [(BaseToQuote, f.poolValue.baseToken), (QuoteToBase, f.poolValue.quoteToken)] $ \(direction, token) -> do
+    let terms = SwapTerms "same:swap" direction 10.0 8.0 deadline
+        cancel signed legs = exerciseCmd delegation $ VenueDelegation_CancelRequest f.pool.poolCid
+          (Pool_CancelRequest f.parties.venueOperator (swapId signed) legs Screening emptyArgs)
+        reject reason signed legs = submitFailsWith reason (proposeAs f.parties) (cancel signed legs)
+    [aliceSwap@SwapRequest{inputAllocation, outputAllocation}, bobSwap] <- forA [alice, bob] $ \trader ->
+      accessFixture f.parties.venueOperator trader f.pool.poolCid >>= requestSwapWith f trader token terms
+    forA_ [[inputAllocation], [inputAllocation, bobSwap.inputAllocation]] (reject eInvalidSwapAllocations terms)
+    reject eAllocationTermsMismatch terms [inputAllocation, bobSwap.outputAllocation]
+    reject eAllocationSettlementMismatch (terms with requestId = "another-swap") (swapAllocations aliceSwap)
+    reject eDuplicateAllocation terms [inputAllocation, inputAllocation]
+    submit (proposeAs f.parties) $ cancel terms [outputAllocation, inputAllocation]
+    forA_ (swapAllocations aliceSwap) $ \cid -> queryInterfaceContractId @A.Allocation alice cid >>= (=== None)
+    availableBalance alice token.instrument >>= (=== terms.amountIn)
+    assertAllocationsPending bob (swapAllocations bobSwap)
 
 -- | Settlement needs the DVV and configured operator, and must use the trader's signed terms.
 settlementChecksTermsAndAuthority : Script ()

@@ -9,6 +9,7 @@ import Pool
 import PoolFactory
 import Lib.Tokens
 import Lib.Liquidity
+import Lib.Swap (SwapRequest, SwapTerms)
 import DA.Time (days, hours, addRelTime, minutes)
 import Errors (liquiditySettlementDeadlineLabel)
 import OpenZeppelin.Token.Cip112.V1.Registry (TokenRules(..), TokenRules_OfferMint(..))
@@ -187,6 +188,15 @@ depositTerms requestId maxBaseAmount maxQuoteAmount settlementDeadline = Deposit
 withdrawalTerms : Text -> Decimal -> Time -> WithdrawalTerms
 withdrawalTerms requestId lpAmount settlementDeadline = WithdrawalTerms with
   requestId; lpAmount; minBaseOut = 0.0; minQuoteOut = 0.0; settlementDeadline
+
+swapCommand : ContractId PoolAccess -> ContractId PoolConfig -> ContractId H.Holding -> SwapTerms -> Commands SwapRequest
+swapCommand access config holding terms = exerciseCmd access (PoolAccess_RequestSwap config terms holding emptyArgs emptyArgs)
+
+requestSwapWith : PoolFixture -> Party -> PoolToken -> SwapTerms -> ContractId PoolAccess -> Script SwapRequest
+requestSwapWith f trader token terms access = do
+  holding <- mint token (traderAccount trader) terms.amountIn
+  disclosures <- rulesDisclosures f
+  submit (actAs trader <> discloseMany disclosures) $ swapCommand access f.pool.configCid holding terms
 
 -- | Grant access, fund the trader and submit a deposit request; the item is ready to settle.
 prepareDeposit : PoolFixture -> Party -> Text -> Decimal -> Decimal -> Script DepositBatchRequest

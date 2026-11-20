@@ -8,6 +8,8 @@ import DA.Assert (assertWithinDeadline)
 import DA.Foldable (forA_)
 import DA.List (unique)
 import DA.Optional (mapOptional)
+import DA.Text qualified as Text
+import DA.TextMap qualified as TextMap
 import Errors
 import Lib.Liquidity
 import Lib.Math
@@ -17,7 +19,7 @@ import Splice.Api.Token.AllocationV2 qualified as A
 import Splice.Api.Token.HoldingV2 (Account)
 import Splice.Api.Token.HoldingV2 qualified as H
 import Splice.Api.Token.MetadataV1 (ExtraArgs, Metadata, emptyMetadata)
-import Splice.TokenStandard.Utils (basicAccount, burnAccount, senderSide, toAnyContractId)
+import Splice.TokenStandard.Utils (basicAccount, burnAccount, isBasicAccount, senderSide, toAnyContractId)
 
 -- | The current factories of the three registries: a variable field of the configuration,
 -- so a registry that rotates its factories needs one configuration update, not a new pool.
@@ -147,8 +149,8 @@ template Pool
 
     -- | Returns one request's locked funds early: cancels its remaining allocations as the DVV
     -- executor with the reason recorded under the documented key. Every allocation must be
-    -- signed by its token admin and bound to this pool and the given settlement id, so one
-    -- request can never cancel another's funds. No state is cited; reserves and supply are untouched.
+    -- signed by its token admin and bound to this pool and settlement id. A swap's input
+    -- and receipt are cancelled together for the same trader.
     nonconsuming choice Pool_CancelRequest : ()
       with
         venueOperator : Party
@@ -161,12 +163,14 @@ template Pool
         assertMsg eCancelNeedsAllocations (not (null allocationCids))
         assertMsg eDuplicateAllocation (unique allocationCids)
         let settlement = settlementForPool dvv self settlementId
-        forA_ allocationCids $ \cid -> do
+        allocations <- forA allocationCids $ \cid -> do
           allocation <- fetch cid
           let a = view allocation
           -- The pool trusts each token admin to sign allocations only from approved implementations.
           assertMsg eAllocationAdminNotSignatory (a.allocation.admin `elem` signatory allocation)
           assertMsg eAllocationSettlementMismatch (a.settlement == settlement)
+          pure a
+        checkSwapCancellation this settlementId allocations
         cancelAllocations dvv reason cancelArgs allocationCids
 
 -- | Stores the swap fee and the registries' current factories. There is no configured initial
@@ -347,6 +351,34 @@ poolSettlement : PoolConfig -> Text -> A.SettlementInfo
 poolSettlement config = settlementForPool config.dvv config.poolCid
 
 -- Swap requests
+
+-- | To cancel a swap, pass both its input and its receipt, in either order.
+checkSwapCancellation : Pool -> Text -> [A.AllocationView] -> Update ()
+checkSwapCancellation Pool{..} settlementId allocations = forA_ (Text.stripPrefix "swap:" settlementId) $ \body ->
+  -- The input fixes how much the trader pays. The pool works out the payout at settlement.
+  case partition (null . (.transferLegSides)) (map (.allocation) allocations) of
+    ([receipt], [input]) | [leg] <- input.transferLegSides -> do
+      let routes = [(baseToken.instrument, (BaseToQuote, quoteToken)), (quoteToken.instrument, (QuoteToBase, baseToken))]
+          minimum = TextMap.lookup minOutKey receipt.meta.values
+      (direction, outputToken) <- required $ lookup (H.InstrumentId input.admin leg.instrumentId) routes
+      -- One trader commits both legs from the same basic account, with one deadline.
+      -- The input pays this pool. The receipt names the other token's admin and can only receive funds.
+      assertMsg eAllocationTermsMismatch (isBasicAccount input.authorizer && input.authorizer == receipt.authorizer
+        && input.committed && receipt.committed && input.settlementDeadline == receipt.settlementDeadline
+        && input.nextIterationFunding == None && receipt.nextIterationFunding == Some TextMap.empty
+        && receipt.admin == outputToken.instrument.admin && leg.side == A.SenderSide && leg.otherside == account
+        && leg.transferLegId == legId "input" (SwapInput leg.amount) && leg.meta == emptyMetadata)
+      -- If settlement has already used either leg, the pair can no longer be cancelled.
+      assertMsg eAllocationAlreadyIterated (all (\a -> a.numIterations == 0) allocations)
+      -- Check how the receipt spells the minimum payout. For example, requestSwap writes 8.0 as "8".
+      (deadline, minOut) <- required $ (,) <$> input.settlementDeadline <*> (minimum >>= Text.parseDecimal)
+      assertMsg eAllocationTermsMismatch (minimum == TextMap.lookup minOutKey (minimumMetadata minOutKey minOut).values)
+      -- Match the signed direction, input amount, minimum payout and deadline at the end of the settlement ID.
+      -- That leaves the request ID after "swap:". It can contain colons, but it can't be empty.
+      let suffix = Text.dropPrefix "swap:" (swapId (SwapTerms "" direction leg.amount minOut deadline))
+      assertMsg eAllocationSettlementMismatch (optional False (/= "") (Text.stripSuffix suffix body))
+    _ -> abort eInvalidSwapAllocations
+  where required value = optional (abort eAllocationTermsMismatch) pure value
 
 -- | The tokens in the requested swap direction: (input, output).
 swapTokens : PoolTokens -> SwapDirection -> (Token, Token)
