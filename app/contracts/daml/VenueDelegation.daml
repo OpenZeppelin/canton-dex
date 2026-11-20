@@ -58,9 +58,6 @@ template VenueDelegation
       controller venueOperator
       do exercise poolCid batch with venueOperator
 
-    -- | Revokes the operator without naming a successor: the venue's emergency brake.
-    -- Pools, states and pending allocations are untouched; nothing can settle until the
-    -- DVV issues a new delegation and replaces the factory, configurations and states.
     -- | Returns one request's locked funds early with a documented reason, under the DVV's
     -- authority. `rejected` is the proposal's own code and is refused here.
     nonconsuming choice VenueDelegation_CancelRequest : ()
@@ -72,6 +69,10 @@ template VenueDelegation
         assertMsg eCancelReasonReserved (cancel.reason /= Rejected)
         exercise poolCid cancel with venueOperator
 
+    -- | Revokes the operator without naming a successor: the venue's emergency brake.
+    -- Pools, states and pending allocations are untouched; nothing can settle until the
+    -- DVV issues a new delegation, to this operator or, with `VenueDelegation_AdoptPools`
+    -- and a new factory, to another.
     choice VenueDelegation_Revoke : ()
       controller dvv
       do pure ()
@@ -80,7 +81,7 @@ template VenueDelegation
     -- listed pool's configuration and state are archived and recreated with the new
     -- operator, otherwise identical. `Pool` is never recreated, so pending allocations,
     -- which bind the pool cid, stay valid. A pool left out of the list keeps contracts
-    -- naming the old operator and cannot be settled by the new one.
+    -- naming the old operator until the DVV adopts it with `VenueDelegation_AdoptPools`.
     choice VenueDelegation_Handover : HandoverResult
       with
         newOperator : Party
@@ -94,17 +95,32 @@ template VenueDelegation
         assertMsg eFactoryOperatorMismatch (factory.venueOperator == venueOperator)
         archive factoryCid
         successorFactoryCid <- create factory with venueOperator = newOperator
-        successors <- forA pools $ \pool -> do
-          config <- fetch pool.configCid
-          assertMsg eConfigurationAuthorityMismatch (config.dvv == dvv && config.venueOperator == venueOperator)
-          state <- fetch pool.stateCid
-          assertMsg eStatePoolMismatch (state.poolCid == config.poolCid)
-          assertMsg eStateAuthorityMismatch (state.dvv == dvv && state.venueOperator == venueOperator)
-          -- A pool listed twice fails here: its contracts are already consumed.
-          archive pool.configCid
-          archive pool.stateCid
-          configCid <- create config with venueOperator = newOperator
-          stateCid <- create state with venueOperator = newOperator
-          pure PoolHandover with configCid; stateCid
+        successors <- forA pools (adoptPool dvv newOperator)
         delegationCid <- create this with venueOperator = newOperator
         pure HandoverResult with delegationCid; factoryCid = successorFactoryCid; pools = successors
+
+    -- | Brings pools whose configuration and state name another operator under this
+    -- delegation's operator: the repair for a pool left out of a handover, so no pool stays
+    -- unsettleable. Nothing else changes.
+    nonconsuming choice VenueDelegation_AdoptPools : [PoolHandover]
+      with pools : [PoolHandover]
+      controller dvv
+      do forA pools (adoptPool dvv venueOperator)
+
+-- | Replaces one pool's configuration and state with identical successors naming the operator.
+-- Both must belong to the DVV and to each other; the operator they name today does not
+-- matter, only that it changes.
+adoptPool : Party -> Party -> PoolHandover -> Update PoolHandover
+adoptPool dvv operator pool = do
+  config <- fetch pool.configCid
+  assertMsg eConfigurationAuthorityMismatch (config.dvv == dvv)
+  assertMsg ePoolAlreadyAdopted (config.venueOperator /= operator)
+  state <- fetch pool.stateCid
+  assertMsg eStatePoolMismatch (state.poolCid == config.poolCid)
+  assertMsg eStateAuthorityMismatch (state.dvv == dvv && state.venueOperator == config.venueOperator)
+  -- A pool listed twice fails here: its contracts are already consumed.
+  archive pool.configCid
+  archive pool.stateCid
+  configCid <- create config with venueOperator = operator
+  stateCid <- create state with venueOperator = operator
+  pure PoolHandover with configCid; stateCid

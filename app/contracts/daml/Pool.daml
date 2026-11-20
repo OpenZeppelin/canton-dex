@@ -188,9 +188,11 @@ template PoolConfig
     observer venueOperator
     ensure dvv /= venueOperator && validFee feeBps
 
-    -- | Returns the pool's details.
-    -- Checks that the pool and configuration share the same DVV. The pool's own operator
-    -- field is the founding operator and is not compared.
+    -- | Returns the pool's details after checking that the pool and configuration share the
+    -- same DVV. A trader's request reads the pool through this choice: the configuration's
+    -- signatory lends the authority to fetch `Pool`, which the current operator need not
+    -- observe after a handover. The pool's own operator field is the founding operator and
+    -- is not compared.
     nonconsuming choice PoolConfig_GetPool : Pool
       controller venueOperator
       do
@@ -346,31 +348,25 @@ poolSettlement config = settlementForPool config.dvv config.poolCid
 
 -- Swap requests
 
--- | The pool tokens in the requested swap direction: (input, output).
-swapPoolTokens : Pool -> SwapDirection -> (PoolToken, PoolToken)
-swapPoolTokens pool direction = case direction of
-  BaseToQuote -> (pool.baseToken, pool.quoteToken)
-  QuoteToBase -> (pool.quoteToken, pool.baseToken)
-
--- | The settlement tokens in the requested swap direction: (input, output).
+-- | The tokens in the requested swap direction: (input, output).
 swapTokens : PoolTokens -> SwapDirection -> (Token, Token)
 swapTokens tokens direction = case direction of
   BaseToQuote -> (tokens.base, tokens.quote)
   QuoteToBase -> (tokens.quote, tokens.base)
 
 -- | The first malformed swap term: id, amounts or token precision.
-swapTermsError : Pool -> SwapTerms -> Optional Text
-swapTermsError pool t =
-  let (inputToken, outputToken) = swapPoolTokens pool t.direction
+swapTermsError : PoolTokens -> SwapTerms -> Optional Text
+swapTermsError tokens t =
+  let (inputToken, outputToken) = swapTokens tokens t.direction
   in firstError
     [ (t.requestId /= "", eIdRequired)
     , (t.amountIn > 0.0 && t.minOut >= 0.0, eInvalidSwapTerms)
     , (quantized inputToken t.amountIn && quantized outputToken t.minOut, eInvalidAmountPrecision) ]
 
 -- | Reject malformed swap terms or an expired deadline at request time.
-validateSwapTerms : Pool -> SwapTerms -> Update ()
-validateSwapTerms pool t = do
-  requireNone (swapTermsError pool t)
+validateSwapTerms : PoolTokens -> SwapTerms -> Update ()
+validateSwapTerms tokens t = do
+  requireNone (swapTermsError tokens t)
   assertWithinDeadline swapSettlementDeadlineLabel t.settlementDeadline
 
 -- | Lock exactly the input as a fixed leg to the pool account and authorize receipt of the output
@@ -379,8 +375,9 @@ requestSwap : Pool -> PoolConfig -> Party -> SwapTerms -> ContractId H.Holding -
   -> Update SwapRequest
 requestSwap pool config trader terms inputHoldingCid inputArgs outputArgs = do
   requireTraderDistinct pool.dvv config.venueOperator trader
-  validateSwapTerms pool terms
-  let (inputToken, outputToken) = swapTokens (poolTokens pool config) terms.direction
+  let tokens = poolTokens pool config
+  validateSwapTerms tokens terms
+  let (inputToken, outputToken) = swapTokens tokens terms.direction
       settlement = poolSettlement config (swapId terms)
       account = basicAccount trader
       deadline = terms.settlementDeadline
@@ -395,36 +392,36 @@ requestSwap pool config trader terms inputHoldingCid inputArgs outputArgs = do
 -- Liquidity requests
 
 -- | The first malformed deposit term: id, limits, ratio bounds or token precision.
-depositTermsError : Pool -> DepositTerms -> Optional Text
-depositTermsError pool t = firstError
+depositTermsError : PoolTokens -> DepositTerms -> Optional Text
+depositTermsError tokens t = firstError
   [ (t.requestId /= "", eIdRequired)
   , (t.maxBaseAmount > 0.0, eInvalidDepositBaseAmount)
   , (t.maxQuoteAmount > 0.0, eInvalidDepositQuoteAmount)
   , (t.minLpOut >= 0.0, eInvalidDepositMinLpOut)
   , (t.minRatio > 0.0, eInvalidDepositMinRatio)
   , (t.maxRatio >= t.minRatio, eInvalidDepositMaxRatio)
-  , (quantized pool.baseToken t.maxBaseAmount && quantized pool.quoteToken t.maxQuoteAmount
-      && quantized pool.lpToken t.minLpOut, eInvalidAmountPrecision) ]
+  , (quantized tokens.base t.maxBaseAmount && quantized tokens.quote t.maxQuoteAmount
+      && quantized tokens.lp t.minLpOut, eInvalidAmountPrecision) ]
 
 -- | Reject malformed deposit terms or an expired deadline at request time.
-validateDepositTerms : Pool -> DepositTerms -> Update ()
-validateDepositTerms pool t = do
-  requireNone (depositTermsError pool t)
+validateDepositTerms : PoolTokens -> DepositTerms -> Update ()
+validateDepositTerms tokens t = do
+  requireNone (depositTermsError tokens t)
   assertWithinDeadline liquiditySettlementDeadlineLabel t.settlementDeadline
 
 -- | The first malformed withdrawal term: id, LP input, minimum payouts or token precision.
-withdrawalTermsError : Pool -> WithdrawalTerms -> Optional Text
-withdrawalTermsError pool t = firstError
+withdrawalTermsError : PoolTokens -> WithdrawalTerms -> Optional Text
+withdrawalTermsError tokens t = firstError
   [ (t.requestId /= "", eIdRequired)
   , (t.lpAmount > 0.0, eInvalidWithdrawalLpAmount)
   , (t.minBaseOut >= 0.0, eInvalidWithdrawalMinBaseOut)
   , (t.minQuoteOut >= 0.0, eInvalidWithdrawalMinQuoteOut)
-  , (quantized pool.baseToken t.minBaseOut && quantized pool.quoteToken t.minQuoteOut, eInvalidAmountPrecision) ]
+  , (quantized tokens.base t.minBaseOut && quantized tokens.quote t.minQuoteOut, eInvalidAmountPrecision) ]
 
 -- | Reject malformed withdrawal terms or an expired deadline at request time.
-validateWithdrawalTerms : Pool -> WithdrawalTerms -> Update ()
-validateWithdrawalTerms pool t = do
-  requireNone (withdrawalTermsError pool t)
+validateWithdrawalTerms : PoolTokens -> WithdrawalTerms -> Update ()
+validateWithdrawalTerms tokens t = do
+  requireNone (withdrawalTermsError tokens t)
   assertWithinDeadline liquiditySettlementDeadlineLabel t.settlementDeadline
 
 -- | Lock the trader's maximum base and quote deposits and authorize LP receipt under the same terms.
@@ -433,9 +430,9 @@ requestDeposit : Pool -> PoolConfig -> Party -> DepositTerms
   -> Update DepositRequest
 requestDeposit pool config trader terms baseHoldingCid quoteHoldingCid baseArgs quoteArgs lpArgs = do
   requireTraderDistinct pool.dvv config.venueOperator trader
-  validateDepositTerms pool terms
   let tokens = poolTokens pool config
-      settlement = poolSettlement config (depositId terms)
+  validateDepositTerms tokens terms
+  let settlement = poolSettlement config (depositId terms)
       account = basicAccount trader
       deadline = terms.settlementDeadline
   (baseAllocation, _) <- allocate tokens.base settlement account deadline
@@ -451,9 +448,9 @@ requestWithdrawal : Pool -> PoolConfig -> Party -> WithdrawalTerms
   -> ContractId H.Holding -> ExtraArgs -> ExtraArgs -> ExtraArgs -> Update WithdrawalRequest
 requestWithdrawal pool config trader terms lpHoldingCid baseArgs quoteArgs lpArgs = do
   requireTraderDistinct pool.dvv config.venueOperator trader
-  validateWithdrawalTerms pool terms
   let tokens = poolTokens pool config
-      settlement = poolSettlement config (withdrawalId terms)
+  validateWithdrawalTerms tokens terms
+  let settlement = poolSettlement config (withdrawalId terms)
       account = basicAccount trader
       deadline = terms.settlementDeadline
       lpLeg = transferLeg "lp-burn" account burnAccount tokens.lp terms.lpAmount
@@ -636,39 +633,55 @@ settleRequests batch state (item :: rest) kind = do
   (finalState, outcomes) <- settleRequests batch next rest kind
   pure (finalState, outcome :: outcomes)
 
+-- | The settlement and accounts shared by every asset move of one request.
+requestContext : BatchContext -> Party -> Text -> Time -> MoveContext
+requestContext batch trader settlementId deadline = MoveContext with
+  poolAccount = batch.pool.account; trader; settlement = poolSettlement batch.config settlementId; deadline
+
+-- | The pre-flight checks of a liquidity request's base and quote allocations.
+reserveAllocationChecks : BatchContext -> MoveContext -> LiquidityRequest terms -> AssetFlow -> AssetFlow
+  -> [Update (Optional Text)]
+reserveAllocationChecks batch context request baseFlow quoteFlow =
+  [ assetAllocationMismatch context batch.tokens.base "base" baseFlow request.baseAllocation
+  , assetAllocationMismatch context batch.tokens.quote "quote" quoteFlow request.quoteAllocation ]
+
+-- | Move both reserve assets of a liquidity request and return the pool's new holdings.
+moveReserves : BatchContext -> PoolState -> MoveContext -> LiquidityBatchRequest terms
+  -> (AssetFlow, Decimal) -> (AssetFlow, Decimal) -> Update (ContractId H.Holding, ContractId H.Holding)
+moveReserves batch state context item (baseFlow, baseAmount) (quoteFlow, quoteAmount) = do
+  let request = item.request
+  baseHoldingCid <- settleAsset context AssetMove with
+    token = batch.tokens.base; label = "base"; flow = baseFlow; amount = baseAmount
+    reserve = state.baseReserve; holdingCid = Some state.baseHoldingCid
+    allocationCid = request.baseAllocation; args = item.tokenArgs.base
+  quoteHoldingCid <- settleAsset context AssetMove with
+    token = batch.tokens.quote; label = "quote"; flow = quoteFlow; amount = quoteAmount
+    reserve = state.quoteReserve; holdingCid = Some state.quoteHoldingCid
+    allocationCid = request.quoteAllocation; args = item.tokenArgs.quote
+  pure (baseHoldingCid, quoteHoldingCid)
+
 -- | Settle one deposit: take the proportional amounts, mint the shares and grow the reserves.
 -- Non-transient reasons (terms, deadline, allocations) are checked before the transient
 -- amount checks, so the backend cancels what can never settle and requeues the rest.
 settleDepositRequest : Settler DepositTerms DepositOutcome
 settleDepositRequest batch state item = do
-  let pool = batch.pool
-      tokens = batch.tokens
+  let tokens = batch.tokens
       request = item.request
       terms = request.terms
-      settlement = poolSettlement batch.config (depositId terms)
-      context = MoveContext with
-        poolAccount = pool.account; trader = request.trader; settlement; deadline = terms.settlementDeadline
+      context = requestContext batch request.trader (depositId terms) terms.settlementDeadline
       baseFlow = DepositAsset terms.maxBaseAmount
       quoteFlow = DepositAsset terms.maxQuoteAmount
   unlessSkipped (firstSome
-    [ pure (TermsInvalid <$ depositTermsError pool terms)
+    [ pure (TermsInvalid <$ depositTermsError tokens terms)
     , expiredSkip terms.settlementDeadline
-    , allocationSkip
-        [ assetAllocationMismatch context tokens.base "base" baseFlow request.baseAllocation
-        , assetAllocationMismatch context tokens.quote "quote" quoteFlow request.quoteAllocation
-        , mintAllocationMismatch tokens.lp settlement request ] ]) $ \_ -> do
+    , allocationSkip (reserveAllocationChecks batch context request baseFlow quoteFlow
+        <> [mintAllocationMismatch tokens.lp context.settlement request]) ]) $ \_ -> do
     let outcome = depositAmounts tokens.base tokens.quote
           state.baseReserve state.quoteReserve state.lpTokenSupply terms
     unlessSkipped (pure (depositAmountsSkip state.baseReserve state.quoteReserve terms outcome)) $ \_ -> do
-      baseHoldingCid <- settleAsset context AssetMove with
-        token = tokens.base; label = "base"; flow = baseFlow
-        amount = outcome.baseAmount; reserve = state.baseReserve; holdingCid = Some state.baseHoldingCid
-        allocationCid = request.baseAllocation; args = item.tokenArgs.base
-      quoteHoldingCid <- settleAsset context AssetMove with
-        token = tokens.quote; label = "quote"; flow = quoteFlow
-        amount = outcome.quoteAmount; reserve = state.quoteReserve; holdingCid = Some state.quoteHoldingCid
-        allocationCid = request.quoteAllocation; args = item.tokenArgs.quote
-      settleMint tokens.lp settlement request outcome.lpAmount item.tokenArgs.lp
+      (baseHoldingCid, quoteHoldingCid) <- moveReserves batch state context item
+        (baseFlow, outcome.baseAmount) (quoteFlow, outcome.quoteAmount)
+      settleMint tokens.lp context.settlement request outcome.lpAmount item.tokenArgs.lp
       let next = state with
             baseReserve = state.baseReserve + outcome.baseAmount
             quoteReserve = state.quoteReserve + outcome.quoteAmount
@@ -680,35 +693,24 @@ settleDepositRequest batch state item = do
 -- The locked seed supply is never in circulation, so it can never be redeemed.
 settleWithdrawalRequest : Settler WithdrawalTerms WithdrawalOutcome
 settleWithdrawalRequest batch state item = do
-  let pool = batch.pool
-      tokens = batch.tokens
+  let tokens = batch.tokens
       request = item.request
       terms = request.terms
-      settlement = poolSettlement batch.config (withdrawalId terms)
-      context = MoveContext with
-        poolAccount = pool.account; trader = request.trader; settlement; deadline = terms.settlementDeadline
+      context = requestContext batch request.trader (withdrawalId terms) terms.settlementDeadline
       baseFlow = WithdrawAsset (minBaseOutKey, terms.minBaseOut)
       quoteFlow = WithdrawAsset (minQuoteOutKey, terms.minQuoteOut)
   unlessSkipped (firstSome
-    [ pure (TermsInvalid <$ withdrawalTermsError pool terms)
+    [ pure (TermsInvalid <$ withdrawalTermsError tokens terms)
     , expiredSkip terms.settlementDeadline
-    , allocationSkip
-        [ burnAllocationMismatch tokens.lp settlement request
-        , assetAllocationMismatch context tokens.base "base" baseFlow request.baseAllocation
-        , assetAllocationMismatch context tokens.quote "quote" quoteFlow request.quoteAllocation ]
-    , pure (if terms.lpAmount <= state.lpTokenSupply - pool.lockedSupply then None else Some ExceedsSupply) ]) $ \_ -> do
+    , allocationSkip (burnAllocationMismatch tokens.lp context.settlement request
+        :: reserveAllocationChecks batch context request baseFlow quoteFlow)
+    , pure (if terms.lpAmount <= state.lpTokenSupply - batch.pool.lockedSupply then None else Some ExceedsSupply) ]) $ \_ -> do
     let outcome = withdrawalAmounts tokens.base tokens.quote
           state.baseReserve state.quoteReserve state.lpTokenSupply terms
     unlessSkipped (pure (withdrawalAmountsSkip terms outcome)) $ \_ -> do
-      baseHoldingCid <- settleAsset context AssetMove with
-        token = tokens.base; label = "base"; flow = baseFlow
-        amount = outcome.baseAmount; reserve = state.baseReserve; holdingCid = Some state.baseHoldingCid
-        allocationCid = request.baseAllocation; args = item.tokenArgs.base
-      quoteHoldingCid <- settleAsset context AssetMove with
-        token = tokens.quote; label = "quote"; flow = quoteFlow
-        amount = outcome.quoteAmount; reserve = state.quoteReserve; holdingCid = Some state.quoteHoldingCid
-        allocationCid = request.quoteAllocation; args = item.tokenArgs.quote
-      settleBurn tokens.lp settlement request item.tokenArgs.lp
+      (baseHoldingCid, quoteHoldingCid) <- moveReserves batch state context item
+        (baseFlow, outcome.baseAmount) (quoteFlow, outcome.quoteAmount)
+      settleBurn tokens.lp context.settlement request item.tokenArgs.lp
       let next = state with
             baseReserve = state.baseReserve - outcome.baseAmount
             quoteReserve = state.quoteReserve - outcome.quoteAmount
@@ -721,13 +723,10 @@ settleWithdrawalRequest batch state item = do
 -- (+amountIn, -amountOut) and the LP supply is untouched.
 settleSwapRequest : BatchContext -> PoolState -> SwapBatchRequest -> Update (Either SkipReason (PoolState, Decimal))
 settleSwapRequest batch state item = do
-  let pool = batch.pool
-      config = batch.config
+  let config = batch.config
       request = item.request
       terms = request.terms
-      settlement = poolSettlement config (swapId terms)
-      context = MoveContext with
-        poolAccount = pool.account; trader = request.trader; settlement; deadline = terms.settlementDeadline
+      context = requestContext batch request.trader (swapId terms) terms.settlementDeadline
       (inputToken, outputToken) = swapTokens batch.tokens terms.direction
       (reserveIn, reserveOut, inputHoldingCid, outputHoldingCid) = case terms.direction of
         BaseToQuote -> (state.baseReserve, state.quoteReserve, state.baseHoldingCid, state.quoteHoldingCid)
@@ -735,7 +734,7 @@ settleSwapRequest batch state item = do
       inputFlow = SwapInput terms.amountIn
       outputFlow = WithdrawAsset (minOutKey, terms.minOut)
   unlessSkipped (firstSome
-    [ pure (TermsInvalid <$ swapTermsError pool terms)
+    [ pure (TermsInvalid <$ swapTermsError batch.tokens terms)
     , expiredSkip terms.settlementDeadline
     , allocationSkip
         [ assetAllocationMismatch context inputToken "input" inputFlow request.inputAllocation

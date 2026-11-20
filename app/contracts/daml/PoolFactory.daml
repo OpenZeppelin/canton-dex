@@ -48,10 +48,6 @@ settingsTokens settings = PoolTokens with
   quote = tokenWith settings.quoteToken settings.factories.quote
   lp = tokenWith (lpPoolToken settings) settings.factories.lp
 
--- | The LP token with its factories, as the seed provider and the tests address the LP registry.
-lpTokenFor : PoolSettings -> Token
-lpTokenFor settings = (settingsTokens settings).lp
-
 -- | The account that holds a pool's reserves.
 poolAccountFor : PoolSettings -> Account
 poolAccountFor settings = Account with
@@ -84,7 +80,7 @@ template PoolFactory
       controller venueOperator
       do
         requirePoolSettings dvv settings
-        _ <- requireSeedTerms settings venueOperator seed
+        requireSeed settings venueOperator seed
         checkSeedAllocations self settings seed
         create PoolProposal with
           factoryCid = self
@@ -102,12 +98,14 @@ template PoolProposal
     observer settings.dvv
     ensure validSettings settings && settings.dvv /= venueOperator
       && validSeedTerms settings seed.terms
-      && seed.provider /= settings.dvv && seed.provider /= venueOperator
+      && traderDistinct settings.dvv venueOperator seed.provider
+      && unique (seedAllocations seed)
 
-    -- | Accepts the proposal: verifies the factory, the token setup and the seed, then creates
-    -- the pool and its configuration, settles the seed and creates the funded reserve state
-    -- and the seed receipt, all in one transaction. The seed's LP supply is locked, never
-    -- minted. `seedArgs` carries the issuer arguments the two reserve registries need.
+    -- | Accepts the proposal: verifies the factory, the token setup and the seed's deadline
+    -- (its terms were verified when the proposal was created), then creates the pool and its
+    -- configuration, settles the seed and creates the funded reserve state and the seed
+    -- receipt, all in one transaction. The seed's LP supply is locked, never minted.
+    -- `seedArgs` carries the issuer arguments the two reserve registries need.
     choice PoolProposal_Accept : PoolContracts
       with seedArgs : SeedTokenArgs
       controller settings.dvv
@@ -121,8 +119,9 @@ template PoolProposal
             account = poolAccountFor settings
             tokens = settingsTokens settings
         validatePoolTokens dvv tokens
-        lockedSupply <- requireSeedTerms settings venueOperator seed
-        let pool = Pool with ..
+        assertWithinDeadline liquiditySettlementDeadlineLabel seed.terms.settlementDeadline
+        let lockedSupply = seedLockedSupply seed.terms
+            pool = Pool with ..
         poolCid <- create pool
         configCid <- create PoolConfig with ..
         (stateCid, receiptCid) <-
@@ -155,25 +154,29 @@ validSettings settings =
     && validFee settings.feeBps
     && all (\token -> token.decimals >= 0 && token.decimals <= 10) [settings.baseToken, settings.quoteToken]
 
--- | Whether the seed amounts are positive and representable at each token's precision.
+-- | The LP supply the seed locks: the root of its product, floored to the LP precision.
+seedLockedSupply : SeedTerms -> Decimal
+seedLockedSupply t = initialLpSupply t.baseAmount t.quoteAmount
+
+-- | Whether the seed terms are well formed: positive amounts at each token's precision that
+-- lock a positive supply. Enforced by the proposal's `ensure`, so acceptance need not repeat it.
 validSeedTerms : PoolSettings -> SeedTerms -> Bool
 validSeedTerms settings t = t.baseAmount > 0.0 && t.quoteAmount > 0.0
   && quantized settings.baseToken t.baseAmount && quantized settings.quoteToken t.quoteAmount
+  && seedLockedSupply t > 0.0
 
--- | Checks the seed provider, amounts, precision, size and deadline and returns the LP supply
--- the seed locks: the root of its product, floored to the LP precision.
-requireSeedTerms : PoolSettings -> Party -> PoolSeed -> Update Decimal
-requireSeedTerms settings venueOperator seed = do
+-- | The named checks of the proposal's `ensure`, plus the deadline, raised one by one so the
+-- operator learns why a seed is refused.
+requireSeed : PoolSettings -> Party -> PoolSeed -> Update ()
+requireSeed settings venueOperator seed = do
   let t = seed.terms
   requireTraderDistinct settings.dvv venueOperator seed.provider
   assertMsg eInvalidSeedAmounts (t.baseAmount > 0.0 && t.quoteAmount > 0.0)
   assertMsg eInvalidAmountPrecision
     (quantized settings.baseToken t.baseAmount && quantized settings.quoteToken t.quoteAmount)
+  assertMsg eSeedTooSmall (seedLockedSupply t > 0.0)
   assertMsg eDuplicateAllocation (unique (seedAllocations seed))
-  let lockedSupply = initialLpSupply t.baseAmount t.quoteAmount
-  assertMsg eSeedTooSmall (lockedSupply > 0.0)
   assertWithinDeadline liquiditySettlementDeadlineLabel t.settlementDeadline
-  pure lockedSupply
 
 -- | Checks the two seed allocations against the settlement and terms the proposal names,
 -- field by field: each carries its full amount as funding.

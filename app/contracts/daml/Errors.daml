@@ -55,6 +55,9 @@ eStateAuthorityMismatch = "State authority mismatch"
 eHandoverOperatorUnchanged : Text
 eHandoverOperatorUnchanged = "The new operator must differ from the current operator and the DVV"
 
+ePoolAlreadyAdopted : Text
+ePoolAlreadyAdopted = "The pool already names this operator"
+
 eReserveNotBacked : Text -> Text
 eReserveNotBacked label = "The " <> label <> " holding does not match the recorded reserve"
 
@@ -155,7 +158,7 @@ eInvalidWithdrawalMinQuoteOut : Text
 eInvalidWithdrawalMinQuoteOut = "Minimum quote output cannot be negative"
 
 eInitialDepositTooLarge : Text
-eInitialDepositTooLarge = "The initial deposit is too large: base times quote must stay below 10^18"
+eInitialDepositTooLarge = "The seed is too large: base times quote must stay below 10^18"
 
 eLpMintDeliveryMismatch : Text
 eLpMintDeliveryMismatch = "Received LP tokens do not match the calculated mint amount"

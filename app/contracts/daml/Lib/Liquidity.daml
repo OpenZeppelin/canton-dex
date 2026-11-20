@@ -151,12 +151,12 @@ withdrawalAmounts baseToken quoteToken baseReserve quoteReserve supply t = Withd
   quoteAmount = liquidityRatio quoteToken.decimals RoundDown t.lpAmount quoteReserve supply
   lpAmount = t.lpAmount
 
--- | Why the computed deposit cannot settle: malformed amounts, fewer shares than the trader's
--- signed minimum, or a pool ratio (quote per base) outside the trader's signed bounds.
+-- | Why the computed deposit cannot settle: fewer shares than the trader's signed minimum (or
+-- none, for a budget below one share), or a pool ratio (quote per base) outside the trader's
+-- signed bounds. A positive share count implies positive amounts within the budgets, because
+-- the shares round down and the amounts round up to the budget's own grid.
 depositAmountsSkip : Decimal -> Decimal -> DepositTerms -> DepositOutcome -> Optional SkipReason
 depositAmountsSkip baseReserve quoteReserve terms result
-  | not (result.baseAmount > 0.0 && result.quoteAmount > 0.0
-      && result.baseRefund >= 0.0 && result.quoteRefund >= 0.0) = Some TermsInvalid
   | not (result.lpAmount > 0.0 && result.lpAmount >= terms.minLpOut) = Some BelowMinLpOut
   -- Compare on the 10-decimal grid: quote >= base * minRatio iff quote >= ceil(base * minRatio).
   | not (quoteReserve >= liquidityRatio 10 RoundUp baseReserve terms.minRatio 1.0
@@ -208,7 +208,7 @@ settleBurn lpToken settlement request args = do
   let terms = request.terms
       account = basicAccount request.trader
       leg = transferLeg "lp-burn" account burnAccount lpToken terms.lpAmount
-  q lpToken settlement request >>= requireNone
+  burnAllocationMismatch lpToken settlement request >>= requireNone
   (burnAllocation, _) <- allocate lpToken settlement burnAccount terms.settlementDeadline [receiverSide leg] None emptyMetadata [] args.allocation
   (received, retained) <- settlePair lpToken settlement [leg] request.lpAllocation [] burnAllocation [] args.settlement
   assertMsg eLpBurnProducedHoldings (null received && null retained)
