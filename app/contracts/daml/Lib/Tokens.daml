@@ -3,6 +3,7 @@ module Lib.Tokens where
 
 import Errors
 import DA.Date (date, Month(Jan))
+import DA.Foldable (forA_)
 import DA.Numeric qualified as Numeric
 import DA.Text qualified as Text
 import DA.TextMap qualified as TextMap
@@ -44,11 +45,11 @@ holdingAmount token account cid = do
   assertMsg eInvalidAmountPrecision (quantized token h.amount)
   pure h.amount
 
--- | Accept at most one holding from a settlement result; more would fragment a reserve.
-singleHolding : Text -> [ContractId H.Holding] -> Optional (ContractId H.Holding)
+-- | Require exactly one holding from a settlement result: none would leave a reserve
+-- unbacked and more would fragment it.
+singleHolding : Text -> [ContractId H.Holding] -> ContractId H.Holding
 singleHolding message cids = case cids of
-  [] -> None
-  [cid] -> Some cid
+  [cid] -> cid
   _ -> error message
 
 -- | Whether the amount is exactly representable at the configured token precision.
@@ -57,6 +58,34 @@ quantized token amount = Numeric.roundNumeric token.decimals Numeric.RoundingFlo
 
 metadataPrefix : Text
 metadataPrefix = "dex.reference.openzeppelin.com/"
+
+-- | Key under which an early cancel records its reason in the registry call's metadata.
+cancelReasonKey : Text
+cancelReasonKey = metadataPrefix <> "cancel-reason"
+
+-- | The documented reasons for returning a request early; there is no catch-all.
+data CancelReason = Screening | Limit | Access | Terms | Deadline | Retired | Rejected
+  deriving (Eq, Show)
+
+cancelReasonCode : CancelReason -> Text
+cancelReasonCode reason = case reason of
+  Screening -> "screening"
+  Limit -> "limit"
+  Access -> "access"
+  Terms -> "terms"
+  Deadline -> "deadline"
+  Retired -> "retired"
+  Rejected -> "rejected"
+
+-- | Cancel allocations as their executor, recording the reason under the documented key.
+-- Each registry returns the locked funds to the allocation's authorizer; no pool state is touched.
+cancelAllocations : Party -> CancelReason -> ExtraArgs -> [ContractId A.Allocation] -> Update ()
+cancelAllocations dvv reason extraArgs cids = forA_ cids $ \cid -> do
+  result <- exercise cid A.Allocation_Cancel with
+    actors = [dvv]
+    extraArgs = extraArgs with
+      meta = Metadata with values = TextMap.insert cancelReasonKey (cancelReasonCode reason) extraArgs.meta.values
+  assertMsg eAllocationNotCancelled (result.output == A.AllocationResult_Cancelled)
 
 -- | Encode an amount as integer units of 10^-10 for settlement IDs independent of decimal formatting.
 amountText : Decimal -> Text
@@ -163,7 +192,7 @@ data AssetMove = AssetMove with
 
 -- | Moves one reserve asset for a deposit or withdrawal and returns the pool's remaining holding.
 -- Checks the signed allocation terms; the registry refunds unused trader funding.
-settleAsset : MoveContext -> AssetMove -> Update (Optional (ContractId H.Holding))
+settleAsset : MoveContext -> AssetMove -> Update (ContractId H.Holding)
 settleAsset ctx move = do
   let account = basicAccount ctx.trader
       ((sender, receiver, traderSide, poolSide, suffix), budget, meta) = case move.flow of

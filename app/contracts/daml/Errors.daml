@@ -29,8 +29,11 @@ eFactoryOperatorMismatch = "Factory operator mismatch"
 eInvalidPoolSettings : Text
 eInvalidPoolSettings = "Invalid pool settings"
 
-eInvalidInitialRatio : Text
-eInvalidInitialRatio = "initial ratio must be positive"
+eInvalidSeedAmounts : Text
+eInvalidSeedAmounts = "Seed amounts must be positive"
+
+eSeedTooSmall : Text
+eSeedTooSmall = "The seed must lock a positive LP supply"
 
 eAccessRequestMismatch : Text
 eAccessRequestMismatch = "Access does not match request"
@@ -65,13 +68,10 @@ eReserveNotBacked : Text -> Text
 eReserveNotBacked label = "The " <> label <> " holding does not match the recorded reserve"
 
 eReserveNotConsolidated : Text -> Text
-eReserveNotConsolidated label = "The " <> label <> " reserve must be consolidated into one holding"
+eReserveNotConsolidated label = "The " <> label <> " reserve must be held in exactly one holding"
 
 eInvalidBatchSize : Int -> Text
 eInvalidBatchSize maxSettlementBatchSize = "A batch must contain between 1 and " <> show maxSettlementBatchSize <> " requests"
-
-eInitialLiquidityBatch : Text
-eInitialLiquidityBatch = "The initial deposit must settle on its own"
 
 -- Token validation and allocation
 
@@ -98,6 +98,9 @@ eAllocationTermsMismatch = "Allocation terms mismatch"
 
 eAllocationAlreadyIterated : Text
 eAllocationAlreadyIterated = "The allocation was already used in a settlement"
+
+eAllocationNotCancelled : Text
+eAllocationNotCancelled = "The registry did not cancel the allocation"
 
 eAllocationIncomplete : Text
 eAllocationIncomplete = "Token allocation did not complete in this transaction"

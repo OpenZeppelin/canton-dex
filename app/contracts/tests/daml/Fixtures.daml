@@ -39,12 +39,13 @@ allocateParties () = do
 rules : Party -> TokenRules
 rules admin = TokenRules with config = RegistryConfig with admin; maxTTL = days 1; lockGrace = hours 1
 
--- | Registries for a base and quote token with the given precisions.
+-- | Registries for a base and quote token with the given precisions, and the DVV's LP registry.
 settingsWith : Parties -> Int -> Int -> Script PoolSettings
 settingsWith parties baseDecimals quoteDecimals = do
   identity <- allocateParty "PoolIdentity"
   baseRules <- submit parties.baseRegistrar $ createCmd (rules parties.baseRegistrar)
   quoteRules <- submit parties.quoteRegistrar $ createCmd (rules parties.quoteRegistrar)
+  lpRules <- submit parties.dvv $ createCmd (rules parties.dvv)
   let token admin id cid decimals = Token with
         instrument = H.InstrumentId with admin; id
         allocationFactory = toInterfaceContractId @AI.AllocationFactory cid
@@ -55,31 +56,60 @@ settingsWith parties baseDecimals quoteDecimals = do
     poolId = show identity
     baseToken = token parties.baseRegistrar "BASE" baseRules baseDecimals
     quoteToken = token parties.quoteRegistrar "QUOTE" quoteRules quoteDecimals
+    lpAllocationFactory = toInterfaceContractId @AI.AllocationFactory lpRules
+    lpSettlementFactory = toInterfaceContractId @A.SettlementFactory lpRules
     feeBps = 30.0
 
 settingsFor : Parties -> Script PoolSettings
 settingsFor parties = settingsWith parties 6 6
 
+-- | A second pool seeded with one unit of base at the given quote-per-base ratio.
 poolFixture : Parties -> Decimal -> Script PoolContracts
-poolFixture parties initialRatio = settingsFor parties >>= poolFromSettings parties initialRatio
+poolFixture parties ratio = settingsFor parties >>= poolFromSettings parties 1.0 ratio
 
-poolFromSettings : Parties -> Decimal -> PoolSettings -> Script PoolContracts
-poolFromSettings parties initialRatio settings = do
+-- | Create the factory, lock a seed of the given amounts, then propose and accept the pool.
+poolFromSettings : Parties -> Decimal -> Decimal -> PoolSettings -> Script PoolContracts
+poolFromSettings parties baseAmount quoteAmount settings = do
   factoryCid <- submit parties.dvv $ createCmd PoolFactory with
     dvv = parties.dvv; venueOperator = parties.venueOperator
-  proposalCid <- submit parties.venueOperator $
-    exerciseCmd factoryCid PoolFactory_ProposePool with settings
-  accept <- acceptArgs parties initialRatio
+  seed <- seedFixture parties settings factoryCid baseAmount quoteAmount
+  proposalCid <- submit (proposeAs parties) $
+    exerciseCmd factoryCid PoolFactory_ProposePool with settings; seed
   -- Accept as dvv with visibility of both token registries.
-  submit (acceptAs parties) $ exerciseCmd proposalCid accept
+  submit (acceptAs parties) $ exerciseCmd proposalCid acceptArgs
 
-acceptArgs : Parties -> Decimal -> Script PoolProposal_Accept
-acceptArgs parties initialRatio = do
-  lpRules <- submit parties.dvv $ createCmd (rules parties.dvv)
-  pure PoolProposal_Accept with
-    initialRatio
-    lpAllocationFactory = toInterfaceContractId @AI.AllocationFactory lpRules
-    lpSettlementFactory = toInterfaceContractId @A.SettlementFactory lpRules
+-- | Lock a seed from a liquidity party of the operator's organization: mint the amounts and
+-- allocate them at the registries as CIP-0112 allows without the DEX.
+seedFixture : Parties -> PoolSettings -> ContractId PoolFactory -> Decimal -> Decimal -> Script PoolSeed
+seedFixture parties settings factoryCid baseAmount quoteAmount = do
+  provider <- allocateParty "Seeder"
+  now <- getTime
+  let terms = SeedTerms with baseAmount; quoteAmount; settlementDeadline = addRelTime now (minutes 10)
+      settlement = seedSettlement factoryCid settings terms
+      account = basicAccount provider
+  base <- mint settings.baseToken account baseAmount
+  quote <- mint settings.quoteToken account quoteAmount
+  disclosures <- registryDisclosures parties settings
+  let allocateSeed token budget inputHoldingCids = do
+        requestedAt <- getTime
+        result <- submit (actAs provider <> discloseMany disclosures) $
+          exerciseCmd token.allocationFactory AI.AllocationFactory_Allocate with
+            settlement; requestedAt; inputHoldingCids
+            allocation = allocationSpec token account terms.settlementDeadline [] (iterationFunding token budget) emptyMetadata
+            actors = accountParties token.instrument.admin account; extraArgs = emptyArgs
+        let AI.AllocationInstructionResult_Completed cid = result.output
+        pure cid
+  baseAllocation <- allocateSeed settings.baseToken baseAmount [base]
+  quoteAllocation <- allocateSeed settings.quoteToken quoteAmount [quote]
+  pure PoolSeed with provider; terms; baseAllocation; quoteAllocation
+
+-- | The issuer arguments acceptance passes to the two reserve registries; the test registries need none.
+acceptArgs : PoolProposal_Accept
+acceptArgs = PoolProposal_Accept with seedArgs = SeedTokenArgs with base = assetArgs; quote = assetArgs
+
+-- | The operator proposes with visibility of the seed allocations, which the DVV observes as executor.
+proposeAs : Parties -> SubmitOptions
+proposeAs parties = actAs parties.venueOperator <> readAs parties.dvv
 
 acceptAs : Parties -> SubmitOptions
 acceptAs parties = actAs parties.dvv <> readAs [parties.baseRegistrar, parties.quoteRegistrar]
@@ -116,28 +146,29 @@ traderFixture setupFixture label = do
   party <- allocateParty label
   pure (fixture, party)
 
+-- | No pool is empty any more: these keep the existing scripts compiling by seeding one unit
+-- of base at the given quote-per-base ratio. The scripts that relied on an empty pool are
+-- listed in the code artifact for the tests stage.
 emptyPool : Decimal -> Script PoolFixture
 emptyPool ratio = emptyPoolWith ratio 6 6
 
 emptyPoolWith : Decimal -> Int -> Int -> Script PoolFixture
-emptyPoolWith ratio baseDecimals quoteDecimals = do
-  parties <- allocateParties ()
-  settings <- settingsWith parties baseDecimals quoteDecimals
-  pool <- poolFromSettings parties ratio settings
-  Some poolValue <- queryContractId parties.dvv pool.poolCid
-  pure PoolFixture with parties; pool; poolValue
+emptyPoolWith ratio = seededPoolWith 1.0 ratio
 
 withState : PoolFixture -> ContractId PoolState -> PoolFixture
 withState f stateCid = f with pool = f.pool with stateCid
 
--- | Seed the pool through a real initial deposit at the exact ratio of the reserves.
+-- | A pool whose seed, settled in acceptance, is exactly these reserves.
 setupWithReserves : Decimal -> Decimal -> Script PoolFixture
-setupWithReserves baseReserve quoteReserve = do
-  f <- emptyPool (quoteReserve / baseReserve)
-  seeder <- allocateParty "InitialLP"
-  item <- prepareDeposit f seeder "initial-liquidity" baseReserve quoteReserve
-  (stateCid, _) <- settleDeposit f f.pool.stateCid item
-  pure (withState f stateCid)
+setupWithReserves baseReserve quoteReserve = seededPoolWith baseReserve quoteReserve 6 6
+
+seededPoolWith : Decimal -> Decimal -> Int -> Int -> Script PoolFixture
+seededPoolWith baseAmount quoteAmount baseDecimals quoteDecimals = do
+  parties <- allocateParties ()
+  settings <- settingsWith parties baseDecimals quoteDecimals
+  pool <- poolFromSettings parties baseAmount quoteAmount settings
+  Some poolValue <- queryContractId parties.dvv pool.poolCid
+  pure PoolFixture with parties; pool; poolValue
 
 -- | Empty context and metadata, for issuers that require neither.
 emptyArgs : ExtraArgs
@@ -246,6 +277,14 @@ redeem f stateCid item = do
   let [outcome] = batch.outcomes
   pure (batch.stateCid, outcome)
 
+-- | The three registries' rules contracts, which every allocation and settlement needs to see.
+registryDisclosures : Parties -> PoolSettings -> Script [Disclosure]
+registryDisclosures parties settings =
+  forA [ (parties.baseRegistrar, settings.baseToken), (parties.quoteRegistrar, settings.quoteToken)
+       , (parties.dvv, lpTokenFor settings) ] $ \(admin, token) -> do
+    Some disclosure <- queryDisclosure @TokenRules admin (tokenRulesCid token)
+    pure disclosure
+
 rulesDisclosures : PoolFixture -> Script [Disclosure]
 rulesDisclosures f = do
   Some base <- queryDisclosure @TokenRules f.parties.baseRegistrar (tokenRulesCid f.poolValue.baseToken)
@@ -259,7 +298,7 @@ settlementDisclosures : PoolFixture -> ContractId PoolState -> Script [Disclosur
 settlementDisclosures f stateCid = do
   rules <- rulesDisclosures f
   Some state <- queryContractId f.parties.dvv stateCid
-  holdings <- forA (optional [] pure state.baseHoldingCid <> optional [] pure state.quoteHoldingCid) $ \cid -> do
+  holdings <- forA [state.baseHoldingCid, state.quoteHoldingCid] $ \cid -> do
     Some disclosure <- queryDisclosure @TokenHolding f.parties.dvv (fromInterfaceContractId cid)
     pure disclosure
   pure (rules <> holdings)
@@ -321,8 +360,8 @@ assertBacking f stateCid = do
           pure holding
         forA_ views $ \holding -> holding.lock === None
         pure (sum (map (.amount) views))
-  base <- total (optional [] pure state.baseHoldingCid)
-  quote <- total (optional [] pure state.quoteHoldingCid)
+  base <- total [state.baseHoldingCid]
+  quote <- total [state.quoteHoldingCid]
   base === state.baseReserve
   quote === state.quoteReserve
   pure state

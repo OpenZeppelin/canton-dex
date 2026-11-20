@@ -8,7 +8,7 @@ import DA.Time (addRelTime, minutes)
 import Daml.Script
 import Errors
 import Fixtures
-import Lib.Liquidity (minimumLiquidity, requestAllocations)
+import Lib.Liquidity (requestAllocations)
 import Pool
 import Splice.Api.Token.HoldingV2 qualified as H
 
@@ -75,7 +75,7 @@ traderUsesPoolUntilAccessIsRevoked = script do
   -- Recovery is a CIP-0112 right of the trader, so it needs no grant.
   setTime (laterBy pending.request.terms.settlementDeadline)
   recoverDirectly f alice (requestAllocations pending.request)
-  availableBalance alice f.poolValue.lpToken.instrument >>= (=== 10.0 - minimumLiquidity)
+  availableBalance alice f.poolValue.lpToken.instrument >>= (=== 10.0)
 
 -- | Only the operator can grant access, and only the named trader can use it.
 onlyOperatorGrantsAndOnlyTraderUsesAccess : Script ()

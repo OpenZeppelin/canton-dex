@@ -9,10 +9,6 @@ import Splice.Api.Token.AllocationV2 qualified as A
 import Splice.Api.Token.MetadataV1 (emptyMetadata)
 import Splice.TokenStandard.Utils (basicAccount, mintAccount, burnAccount, senderSide, receiverSide)
 
--- | Liquidity uses ten-decimal LP shares; this supply remains permanently unredeemable.
-minimumLiquidity : Decimal
-minimumLiquidity = 0.0000001
-
 minLpOutKey : Text
 minLpOutKey = metadataPrefix <> "min-lp-out-amount"
 
@@ -40,6 +36,26 @@ data WithdrawalTerms = WithdrawalTerms with
     settlementDeadline : Time
   deriving (Eq, Show)
 
+-- | The operator's seed: both amounts are taken in full, set the pool's first price and back
+-- a locked LP supply that is never minted.
+data SeedTerms = SeedTerms with
+    baseAmount : Decimal
+    quoteAmount : Decimal
+    settlementDeadline : Time
+  deriving (Eq, Show)
+
+-- | The seed carried by a pool proposal: the liquidity party that locked it, its terms and the
+-- two deposit allocations it signed.
+data PoolSeed = PoolSeed with
+    provider : Party
+    terms : SeedTerms
+    baseAllocation : ContractId A.Allocation
+    quoteAllocation : ContractId A.Allocation
+  deriving (Eq, Show)
+
+seedAllocations : PoolSeed -> [ContractId A.Allocation]
+seedAllocations seed = [seed.baseAllocation, seed.quoteAllocation]
+
 -- | A trader's signed terms and the three allocations created under them.
 data LiquidityRequest terms = LiquidityRequest with
     trader : Party
@@ -62,6 +78,12 @@ data LiquidityTokenArgs = LiquidityTokenArgs with
     lp : AssetArgs
   deriving (Eq, Show)
 
+-- | Issuer arguments for the base and quote legs of the seed.
+data SeedTokenArgs = SeedTokenArgs with
+    base : AssetArgs
+    quote : AssetArgs
+  deriving (Eq, Show)
+
 data DepositOutcome = DepositOutcome with
     baseAmount : Decimal
     quoteAmount : Decimal
@@ -76,7 +98,17 @@ data WithdrawalOutcome = WithdrawalOutcome with
     lpAmount : Decimal
   deriving (Eq, Show)
 
-data LiquidityOutcome = LiquidityDeposited DepositOutcome | LiquidityWithdrawn WithdrawalOutcome
+-- | What the seed moved and the LP supply it locked without minting.
+data SeedOutcome = SeedOutcome with
+    baseAmount : Decimal
+    quoteAmount : Decimal
+    lockedSupply : Decimal
+  deriving (Eq, Show)
+
+data LiquidityOutcome
+  = LiquidityDeposited DepositOutcome
+  | LiquidityWithdrawn WithdrawalOutcome
+  | LiquiditySeeded SeedOutcome
   deriving (Eq, Show)
 
 -- | Encode deposit limits and deadline into the ID shared by its three allocations.
@@ -91,25 +123,23 @@ withdrawalId t = "withdrawal:" <> t.requestId <> ":"
   <> Text.intercalate ":" (map amountText [t.lpAmount, t.minBaseOut, t.minQuoteOut])
   <> ":" <> deadlineText t.settlementDeadline
 
--- | Calculate accepted deposits, refunds and LP output for an initial or proportional deposit.
--- The initial deposit is clamped to the configured ratio and issues sqrt(base * quote) minus the locked minimum.
--- A proportional deposit issues the smaller share count its two budgets afford, rounded down,
--- and charges the base and quote needed for that many shares, rounded up.
-depositAmounts : Token -> Token -> Decimal -> Decimal -> Decimal -> Decimal -> DepositTerms -> DepositOutcome
-depositAmounts baseToken quoteToken initialRatio baseReserve quoteReserve supply t =
-  let (base, quote, shares) =
-        if supply == 0.0 then
-          let initialBase = min t.maxBaseAmount
-                (liquidityRatio baseToken.decimals RoundDown t.maxQuoteAmount 1.0 initialRatio)
-              initialQuote = liquidityRatio quoteToken.decimals RoundUp initialBase initialRatio 1.0
-          in (initialBase, initialQuote, initialLpSupply initialBase initialQuote - minimumLiquidity)
-        else
-          let proportionalShares = min
-                (liquidityRatio 10 RoundDown t.maxBaseAmount supply baseReserve)
-                (liquidityRatio 10 RoundDown t.maxQuoteAmount supply quoteReserve)
-          in ( liquidityRatio baseToken.decimals RoundUp proportionalShares baseReserve supply
-             , liquidityRatio quoteToken.decimals RoundUp proportionalShares quoteReserve supply
-             , proportionalShares )
+-- | Encode the pool ID, both seed amounts and the deadline into the ID shared by the seed allocations.
+seedId : Text -> SeedTerms -> Text
+seedId poolId t = "seed:" <> poolId <> ":"
+  <> Text.intercalate ":" (map amountText [t.baseAmount, t.quoteAmount])
+  <> ":" <> deadlineText t.settlementDeadline
+
+-- | Calculate the accepted amounts, refunds and LP output of a proportional deposit.
+-- Every deposit meets a funded pool (the seed settles in acceptance), so it issues the smaller
+-- share count its two budgets afford, rounded down, and charges the base and quote needed
+-- for that many shares, rounded up.
+depositAmounts : Token -> Token -> Decimal -> Decimal -> Decimal -> DepositTerms -> DepositOutcome
+depositAmounts baseToken quoteToken baseReserve quoteReserve supply t =
+  let shares = min
+        (liquidityRatio 10 RoundDown t.maxBaseAmount supply baseReserve)
+        (liquidityRatio 10 RoundDown t.maxQuoteAmount supply quoteReserve)
+      base = liquidityRatio baseToken.decimals RoundUp shares baseReserve supply
+      quote = liquidityRatio quoteToken.decimals RoundUp shares quoteReserve supply
   in DepositOutcome with
        baseAmount = base; quoteAmount = quote
        baseRefund = t.maxBaseAmount - base; quoteRefund = t.maxQuoteAmount - quote; lpAmount = shares
@@ -122,17 +152,16 @@ withdrawalAmounts baseToken quoteToken baseReserve quoteReserve supply t = Withd
   lpAmount = t.lpAmount
 
 -- | Enforce positive deposits, nonnegative refunds and the trader's minimum LP output.
--- Check the initial or current pool ratio (quote per base) against the trader's signed bounds.
-validateDepositAmounts : Decimal -> Decimal -> Decimal -> DepositTerms -> DepositOutcome -> Update ()
-validateDepositAmounts initialRatio baseReserve quoteReserve terms result = do
+-- Check the current pool ratio (quote per base) against the trader's signed bounds.
+validateDepositAmounts : Decimal -> Decimal -> DepositTerms -> DepositOutcome -> Update ()
+validateDepositAmounts baseReserve quoteReserve terms result = do
   assertMsg eDepositSignedLimits (result.baseAmount > 0.0 && result.quoteAmount > 0.0
     && result.baseRefund >= 0.0 && result.quoteRefund >= 0.0)
   assertMsg eBelowMinimumOutput (result.lpAmount > 0.0 && result.lpAmount >= terms.minLpOut)
-  let (ratioBase, ratioQuote) = if baseReserve == 0.0 then (1.0, initialRatio) else (baseReserve, quoteReserve)
   -- Compare on the 10-decimal grid: quote >= base * minRatio iff quote >= ceil(base * minRatio).
   assertMsg eDepositRatioBounds
-    (ratioQuote >= liquidityRatio 10 RoundUp ratioBase terms.minRatio 1.0
-      && ratioQuote <= liquidityRatio 10 RoundDown ratioBase terms.maxRatio 1.0)
+    (quoteReserve >= liquidityRatio 10 RoundUp baseReserve terms.minRatio 1.0
+      && quoteReserve <= liquidityRatio 10 RoundDown baseReserve terms.maxRatio 1.0)
 
 -- | Mint the quoted LP amount to the trader and verify the single holding received matches it exactly.
 settleMint : Token -> A.SettlementInfo -> DepositRequest -> Decimal -> AssetArgs -> Update ()

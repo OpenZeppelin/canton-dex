@@ -4,8 +4,8 @@ project: canton-dex
 mode: extension
 extends: app/contracts/daml (HEAD 1871511 on feat/daml-liquidity plus the uncommitted working tree of 2026-11-18)
 status: draft
-revision: 6
-timestamp: 2026-11-19
+revision: 7
+timestamp: 2026-11-20
 author: igingu
 previous_stage: null
 tags: [canton, daml, cip-0112, amm, liquidity, swap, dvv, pool-access, operator-handover, backend, design-review, sdk-3.7.1, lf-2.4]
@@ -21,7 +21,7 @@ The artifact covers the whole app, not only the liquidity branch. Each on-chain 
 
 Design sources (no `stage: design` artifact exists): `docs/dex.md`, `docs/user-stories.md`, `docs/contracts/flows/*.md`, the dev's answers of 2026-11-19 in Dev Notes, and the findings and comment threads of the "Canton Network M1 - #01 - Reference Implementations Design Review" (M-01 to M-06, L-01 to L-09), applied as authorized by the dev on 2026-11-19 (Revision Log).
 
-Decisions recorded: `dvv` can replace the venue operator on ledger and every check follows the current operator (INV-47 to INV-51, Step-Back Suggestion); `poolId` uniqueness is a backend responsibility (INV-29, OFF-19); LP supply outside the pool is a trust assumption on `dvv` (INV-3, INV-33); factories move into configuration (INV-45); swap recovery needs no grant; a request that fails any of its own checks is skipped by the contract and requeued or cancelled by the backend, and only pool-level or unexpected errors fail a batch (INV-64, OFF-34, OFF-35); served reserves are verifiable by disclosure (INV-61) and quotes are signed for attribution only (INV-62). Second round of decisions (2026-11-19): `dvv`'s authority reaches settlement only through a delegation contract and no participant submits as `dvv` for venue flows (INV-2, INV-47); the operator seeds every pool, so no configured initial ratio exists (INV-24, INV-34, OFF-37); the operator attaches each swap's output and the pool checks it against `minOut` and the curve instead of recomputing it (INV-52 to INV-54); settlement ids are per request (INV-56); metadata is compared by key, never as a whole (INV-22); pause is a backend function only (OFF-23); the auditor is not implemented, only made possible (INV-60, OFF-28). Third round (2026-11-19): the seed is settled inside `PoolProposal_Accept`, so no empty pool ever exists (INV-13, INV-24); pending requests are kept across a handover (INV-49); `PoolState` is observed by the current operator and replaced, together with `PoolConfig`, at handover (INV-7, INV-51); the cancel reason codes, the exclusion key, the signed-quote format and the skip result shape are defined (INV-58, INV-56, INV-62, INV-64); the OpenZeppelin registry is confirmed to keep traders' settlements separate (INV-8); the registry's own deadline behaviour is not relied on (INV-18); the proposal to fold the factory into the delegation and drop the operator from `Pool` was rejected, so `PoolFactory` stays a separate template replaced at handover and `Pool` keeps its shape (INV-9, INV-11, INV-47, INV-51; no open questions remain).
+Decisions recorded: `dvv` can replace the venue operator on ledger and every check follows the current operator (INV-47 to INV-51, Step-Back Suggestion); `poolId` uniqueness is a backend responsibility (INV-29, OFF-19); LP supply outside the pool is a trust assumption on `dvv` (INV-3, INV-33); factories move into configuration (INV-45); swap recovery needs no grant; a request that fails any of its own checks is skipped by the contract and requeued or cancelled by the backend, and only pool-level or unexpected errors fail a batch (INV-64, OFF-34, OFF-35); served reserves are verifiable by disclosure (INV-61) and quotes are signed for attribution only (INV-62). Second round of decisions (2026-11-19): `dvv`'s authority reaches settlement only through a delegation contract and no participant submits as `dvv` for venue flows (INV-2, INV-47); the operator seeds every pool, so no configured initial ratio exists (INV-24, INV-34, OFF-37); the operator attaches each swap's output and the pool checks it against `minOut` and the curve instead of recomputing it (INV-52 to INV-54); settlement ids are per request (INV-56); metadata is compared by key, never as a whole (INV-22); pause is a backend function only (OFF-23); the auditor is not implemented, only made possible (INV-60, OFF-28). Third round (2026-11-19): the seed is settled inside `PoolProposal_Accept`, so no empty pool ever exists (INV-13, INV-24); pending requests are kept across a handover (INV-49); `PoolState` is observed by the current operator and replaced, together with `PoolConfig`, at handover (INV-7, INV-51); the cancel reason codes, the exclusion key, the signed-quote format and the skip result shape are defined (INV-58, INV-56, INV-62, INV-64); the OpenZeppelin registry is confirmed to keep traders' settlements separate (INV-8); the registry's own deadline behaviour is not relied on (INV-18); the proposal to fold the factory into the delegation and drop the operator from `Pool` was rejected, so `PoolFactory` stays a separate template replaced at handover and `Pool` keeps its shape (INV-9, INV-11, INV-47, INV-51; no open questions remain). Fourth round (2026-11-20): the seed is locked, never minted: acceptance raises `lpTokenSupply` by the seed's root and mints nothing, `Pool.lockedSupply` records it, withdrawals are bounded by the circulating supply above it, and `minimumLiquidity` is removed, so the seed can never leave the pool (INV-13, INV-24, INV-33, INV-34, INV-36, OFF-37).
 
 ---
 
@@ -104,7 +104,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every che
 | Choice (authorizers) | Action in body | Covering party |
 |---|---|---|
 | `PoolFactory_ProposePool` ({dvv, op}) | `fetch` the seed allocations (dvv executor-observer); `create PoolProposal` (sig op) | dvv, op |
-| `PoolProposal_Accept` ({op, dvv}) | `fetch factoryCid` (the factory current at acceptance); `*_PublicFetch` with `actors=[dvv]`; `fetch` and settle the seed allocations with `actors=[dvv]` (`SettleBatch` per registry); mint `Allocate` with `actors=[dvv]`; `create Pool`, `PoolConfig`, `PoolState` (funded), `LiquidityReceipt` | dvv |
+| `PoolProposal_Accept` ({op, dvv}) | `fetch factoryCid` (the factory current at acceptance); `*_PublicFetch` with `actors=[dvv]`; `fetch` and settle the seed allocations with `actors=[dvv]` (`SettleBatch` per registry); `create Pool`, `PoolConfig`, `PoolState` (funded), `LiquidityReceipt` | dvv |
 | `PoolProposal_Reject` ({op, dvv}) | `Allocation_Cancel` on the seed allocations with `actors=[dvv]` | dvv |
 | `PoolAccess_Request*` ({op, trader}) | `fetch configCid` (obs op); `PoolConfig_GetPool` (controller op) → `fetch poolCid`; `AllocationFactory_Allocate` with `actors=[trader]` | op, trader |
 | delegation choices (target, INV-2) ({dvv, op}) | `exercise poolCid Pool_Settle*` / cancel with `venueOperator = this.vo` | dvv, op |
@@ -350,7 +350,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every che
 - Runtime check: `ensure` (creation time; retroactive under SCU); the LP legs name `basicAccount trader`, `mintAccount`, `burnAccount` only.
 - Test: `submitMustFail` creating a `Pool` with each clause violated.
 
-**Violation scenario:** a 6-decimal LP instrument misquantizes `minimumLiquidity` and every share computation.
+**Violation scenario:** a 6-decimal LP instrument misquantizes the locked supply and every share computation.
 
 **Severity:** High
 
@@ -374,12 +374,12 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every che
 
 **Category:** Runtime — **Status:** implemented (funded shape); target (empty shape removed)
 
-**Statement:** `PoolState` is always funded: both reserves strictly positive, supply at least `minimumLiquidity`, both holdings present. No empty or partially funded state exists, because the pool is born funded by the seed settled inside acceptance (INV-24) and every later state is a batch successor.
+**Statement:** `PoolState` is always funded: both reserves strictly positive, supply strictly positive and at or above the pool's locked supply (INV-34), both holdings present. No empty or partially funded state exists, because the pool is born funded by the seed settled inside acceptance (INV-24) and every later state is a batch successor.
 
 **Applies to:** `PoolState.ensure`; `PoolProposal_Accept`; the settlers' successor construction.
 
 **Enforcement mechanism:**
-- Runtime check: `ensure`; acceptance creates the first state from the seed's holdings; settlers only produce funded successors (INV-36, INV-54 keep reserves positive).
+- Runtime check: `ensure` (`lpTokenSupply > 0`, holdings non-optional); acceptance creates the first state from the seed's holdings with `lpTokenSupply = lockedSupply`; the withdrawal bound keeps the supply at or above `Pool.lockedSupply`; settlers only produce funded successors (INV-36, INV-54 keep reserves positive).
 - Test: `submitMustFail` creating a `PoolState` with zero reserves, one reserve zero or a missing holding; existing `proposalCreatesEmptyPool` is replaced by a script asserting that acceptance creates a funded state.
 
 **Violation scenario:** an empty state accepts a deposit batch priced off nothing, or a state with a reserve and no holding makes every batch fail backing.
@@ -390,12 +390,12 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every che
 
 **Category:** Runtime — **Status:** implemented
 
-**Statement:** A proposal carries valid settings (non-empty `poolId`, distinct instruments, valid fee, precisions in [0, 10]) and the factory's `dvv`; acceptance requires the factory active with the same operator and `dvv`, and allocation and settlement factories whose admin equals the instrument admin for base, quote and LP. Acceptance also settles the seed the proposal carries (INV-24): it checks the three seed allocations against the proposal's seed terms (seed provider, both amounts, the settlement id encoding the pool id and the terms with the factory as `cid`, executor `dvv`, deadline) and the root bound, and fails on any mismatch; a proposal without a valid seed cannot become a pool.
+**Statement:** A proposal carries valid settings (non-empty `poolId`, distinct instruments, valid fee, precisions in [0, 10]) and the factory's `dvv`; acceptance requires the factory active with the same operator and `dvv`, and allocation and settlement factories whose admin equals the instrument admin for base, quote and LP. Acceptance also settles the seed the proposal carries (INV-24): it checks the two seed allocations against the proposal's seed terms (seed provider, both amounts, the settlement id encoding the pool id and the terms with the factory as `cid`, executor `dvv`, deadline) and the root bound, and fails on any mismatch; a proposal without a valid seed cannot become a pool.
 
 **Applies to:** `PoolFactory_ProposePool`, `PoolProposal.ensure`, `PoolProposal_Accept`, `validateToken`.
 
 **Enforcement mechanism:**
-- Runtime check: `eFactoryAuthorityMismatch`, `eInvalidPoolSettings`, `eFactoryOperatorMismatch`, `eInvalidPrecision`, `eAllocationFactoryAdminMismatch`, `eSettlementFactoryAdminMismatch` (`eInvalidInitialRatio` goes with the field); the seed checks, with constants named in the code stage.
+- Runtime check: `eFactoryAuthorityMismatch`, `eInvalidPoolSettings`, `eFactoryOperatorMismatch`, `eInvalidPrecision`, `eAllocationFactoryAdminMismatch`, `eSettlementFactoryAdminMismatch` (`eInvalidInitialRatio` goes with the field); the seed checks: `eTraderAuthorityConflict`, `eInvalidSeedAmounts`, `eInvalidAmountPrecision`, `eDuplicateAllocation`, `eSeedTooSmall`, the deadline, `eAllocationSettlementMismatch`, `eAllocationTermsMismatch`, `eAllocationAlreadyIterated`; `PoolFactory_ProposePool` runs the same checks, so a malformed seed fails before review.
 - Test: existing `creationRequiresApprovedActorsAndValidSettings`, `acceptanceChecksFactoryAndTokenAdmins`; add: acceptance with an altered seed amount or a substituted seed provider fails.
 
 **Violation scenario:** a pool is created with a quote settlement factory from a different registry.
@@ -549,15 +549,15 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every che
 
 ### INV-24: The pool is born funded: the seed settles inside acceptance
 
-**Category:** Runtime — **Status:** target (dev decision 2026-11-19; today the first deposit is a batch of one against an empty state)
+**Category:** Runtime — **Status:** target (dev decisions 2026-11-19 and 2026-11-20; today the first deposit is a batch of one against an empty state)
 
-**Statement:** The proposal carries the seed: the seed provider (a liquidity party of the operator's organization, INV-16) and three allocations it signed before the proposal was made, with executor `dvv`, a settlement id encoding the pool id and the seed terms (both amounts, deadline), the factory as `cid`, committed: the base and quote deposits to the pool account, and a receipt-only allocation at the LP registry. `PoolProposal_Accept` fetches them, checks them against the proposal's seed terms field by field (INV-22), checks the root bound (base times quote below 10^18), takes both amounts in full, mints the seed shares (INV-34) to the seed provider, and creates `Pool`, `PoolConfig`, a `PoolState` already funded with the two holdings the seed produced, and a `LiquidityReceipt`, all in one transaction. No empty `PoolState` ever exists and no deposit batch ever meets an empty pool. `PoolProposal_Reject` cancels the seed allocations through `Allocation_Cancel` with `actors = [dvv]` and reason `rejected` (INV-58), returning the seed at once. `PoolProposal_Withdraw` has no `dvv` authority, so after a withdrawal, or if the seed's deadline passes before acceptance, the seed provider recovers by `Allocation_Withdraw` (INV-32) and the proposal lapses; the seed's deadline bounds how long the consortium may deliberate while the seed is locked.
+**Statement:** The proposal carries the seed: the seed provider (a liquidity party of the operator's organization, INV-16) and two allocations it signed before the proposal was made, with executor `dvv`, a settlement id encoding the pool id and the seed terms (both amounts, deadline), the factory as `cid`, committed: the base and quote deposits to the pool account. There is no LP allocation, because the seed is never minted (INV-34). `PoolFactory_ProposePool` and `PoolProposal_Accept` fetch them and check them against the proposal's seed terms field by field (INV-22) and the root bound (base times quote below 10^18); acceptance takes both amounts in full and creates `Pool` with `lockedSupply` equal to the root of the product, `PoolConfig`, a `PoolState` already funded with the two holdings the seed produced and `lpTokenSupply = lockedSupply`, and a `LiquidityReceipt` with outcome `LiquiditySeeded`, all in one transaction. No empty `PoolState` ever exists and no deposit batch ever meets an empty pool. `PoolProposal_Reject` cancels the seed allocations through `Allocation_Cancel` with `actors = [dvv]` and reason `rejected` (INV-58), returning the seed at once. `PoolProposal_Withdraw` has no `dvv` authority, so after a withdrawal, or if the seed's deadline passes before acceptance, the seed provider recovers by `Allocation_Withdraw` (INV-32) and the proposal lapses; the seed's deadline bounds how long the consortium may deliberate while the seed is locked.
 
-**Applies to:** `PoolProposal` (seed provider, seed terms, allocation cids), `PoolProposal_Accept`, `PoolProposal_Reject`, `initialLpSupply`; the `eInitialLiquidityBatch` path of `settleDepositRequest` disappears.
+**Applies to:** `PoolFactory_ProposePool`, `PoolProposal` (seed provider, seed terms, two allocation cids), `PoolProposal_Accept`, `PoolProposal_Reject`, `settleSeed`, `initialLpSupply`, `Pool.lockedSupply`; the `eInitialLiquidityBatch` path of `settleDepositRequest` and `minimumLiquidity` disappear.
 
 **Enforcement mechanism:**
-- Runtime check: the seed spec comparison (constants named in the code stage), `eInitialDepositTooLarge`, `PoolState.ensure` (funded only, INV-13); the settlers never see `lpTokenSupply == 0`.
-- Test: acceptance with a valid seed creates a funded state, the two holdings, the receipt and the seed provider's LP holding; an altered seed amount, a substituted provider or a missing receipt allocation fails acceptance; rejection returns the seed; withdrawal leaves it until the deadline; the first deposit batch after acceptance is proportional.
+- Runtime check: the seed checks of INV-14, `eInitialDepositTooLarge`, `eSeedTooSmall`, `PoolState.ensure` (funded only, INV-13); the settlers never see `lpTokenSupply == 0`.
+- Test: acceptance with a valid seed creates a funded state with `lpTokenSupply = lockedSupply`, the two holdings and the `LiquiditySeeded` receipt, and mints no LP holding; an altered seed amount or a substituted provider fails at proposal and at acceptance; rejection returns the seed; withdrawal leaves it until the deadline; the first deposit batch after acceptance is proportional and pays no tranche.
 
 **Violation scenario:** a trader's deposit becomes the seed at that trader's price, or an empty pool accepts a batch priced off reserves nobody set.
 
@@ -823,7 +823,7 @@ All amounts are `Decimal` (`Numeric 10`). Every division names its rounding dire
 
 **Category:** Economic/Conservation — **Status:** implemented; **trust assumption** for mints outside the pool
 
-**Statement:** After every batch, `lpTokenSupply` equals the sum of all circulating LP holdings plus `minimumLiquidity`, exactly, as long as LP is minted and burned only through `settleMint` and `settleBurn` (INV-3).
+**Statement:** After every batch, `lpTokenSupply` equals the sum of all circulating LP holdings plus the pool's `lockedSupply`, exactly, as long as LP is minted and burned only through `settleMint` and `settleBurn` (INV-3).
 
 **Applies to:** the deposit and withdrawal settlers, `settleMint`, `settleBurn`.
 
@@ -835,19 +835,19 @@ All amounts are `Decimal` (`Numeric 10`). Every division names its rounding dire
 
 **Severity:** Critical
 
-### INV-34: Seed issuance
+### INV-34: The seed is locked, never minted
 
-**Category:** Economic/Conservation — **Status:** implemented (root, locked tranche); target (seed settled inside acceptance, INV-24)
+**Category:** Economic/Conservation — **Status:** target (dev decision 2026-11-20; today the root minus a fixed tranche is minted to the first depositor)
 
-**Statement:** The seed, settled inside `PoolProposal_Accept` (INV-24), sets the pool's first price from its own two amounts and receives shares equal to the square root of their product, rounded down to the LP precision, minus the permanently locked `minimumLiquidity` tranche; both refunds are zero because the amounts are taken in full. The locked tranche never has a holding and is never redeemable. Its purpose is not the donation attack of vault designs, which cannot occur here because reserves change only through settled legs and stray holdings are never counted (INV-21); it bounds the value of one share so that rounding in later mints stays negligible. The seed is made by the venue operator's organization at or above the venue's minimum seed (OFF-37), so no trader pays the tranche and no dust pool is published (review L-03).
+**Statement:** The seed, settled inside `PoolProposal_Accept` (INV-24), sets the pool's first price from its own two amounts and raises `lpTokenSupply` by the square root of their product, rounded down to the LP precision, without minting any LP token: the amount is recorded as `Pool.lockedSupply`, has no holding and is never redeemable, so the reserves backing it, and their share of every later fee, never leave the pool. Both refunds are zero because the amounts are taken in full. Withdrawals are bounded by `lpTokenSupply - lockedSupply`, the circulating supply, so no provider, the seed provider and the operator's organization included, can drain a pool below its seed, and a pool keeps a price anchor for its whole life. The fixed `minimumLiquidity` tranche is removed: the seed is the locked supply, sized by the venue's minimum seed (OFF-37), so no trader pays a tranche, rounding in later mints stays negligible, and no dust pool is published (review L-03). The donation attack of vault designs is not the concern: reserves change only through settled legs and stray holdings are never counted (INV-21).
 
-**Applies to:** `PoolProposal_Accept`, `initialLpSupply`, `integerSquareRoot`, `minimumLiquidity`; OFF-37.
+**Applies to:** `PoolProposal_Accept`, `settleSeed`, `Pool.lockedSupply`, `Pool.ensure`, `settleWithdrawalRequest`, `initialLpSupply`, `integerSquareRoot`; OFF-37.
 
 **Enforcement mechanism:**
-- Runtime check: `eInitialDepositTooLarge`, `eWithdrawalExceedsCirculatingSupply`; acceptance takes both seed amounts in full.
-- Test: existing `initialSupplyIsExactRoot`, `integerHelpersFloorExactly`; `initialDepositClampsToConfiguredRatio` is replaced by "the seed takes both amounts in full". Candidate for `/canton-daml-verify`.
+- Runtime check: `eInitialDepositTooLarge`, `eSeedTooSmall`, `eWithdrawalExceedsCirculatingSupply` against `lockedSupply`; `Pool.ensure` requires `lockedSupply > 0`; acceptance takes both seed amounts in full and calls no mint.
+- Test: existing `initialSupplyIsExactRoot`, `integerHelpersFloorExactly`; `initialDepositClampsToConfiguredRatio` is replaced by "the seed takes both amounts in full and mints nothing"; add: the seed provider holds no LP after acceptance; withdrawing the whole circulating supply leaves the seed's reserves and `lpTokenSupply = lockedSupply`; a withdrawal above the circulating supply fails. Candidate for `/canton-daml-verify`.
 
-**Violation scenario:** a dust seed makes every later mint lose a visible fraction to rounding; the operator's obligation and the tranche are the two defences.
+**Violation scenario:** the operator's organization withdraws its seed and the pool re-prices from rounding dust, or a dust seed makes every later mint lose a visible fraction to rounding; the lock and the operator's minimum-seed obligation are the two defences.
 
 **Severity:** High
 
@@ -871,7 +871,7 @@ All amounts are `Decimal` (`Numeric 10`). Every division names its rounding dire
 
 **Category:** Economic/Conservation — **Status:** implemented
 
-**Statement:** A withdrawal of L shares pays each asset in proportion to L over the supply, rounded down so the pool keeps the remainder; both payouts are positive and at least the signed minima; the locked tranche can never be redeemed. Consequently reserves stay strictly positive, supply stays at or above the locked minimum, and the remaining providers' reserves per share do not decrease.
+**Statement:** A withdrawal of L shares pays each asset in proportion to L over the supply, rounded down so the pool keeps the remainder; both payouts are positive and at least the signed minima; the locked seed supply can never be redeemed. Consequently reserves stay strictly positive and at or above the seed's share, supply stays at or above `lockedSupply`, and the remaining providers' reserves per share do not decrease.
 
 **Applies to:** `withdrawalAmounts`, `settleWithdrawalRequest`.
 
@@ -1095,7 +1095,7 @@ Each rounding happens once, at the final precision, from an exact rational inter
 
 **Category:** Composability/Upgrade — **Status:** target (CI gate)
 
-**Statement:** Under Smart Contract Upgrade the package keeps its name, only appends `Optional` fields to templates, records and choice arguments (the receipt `stateCid` of INV-61 and the skip list of INV-64 are such additions), adds or removes no contract key (none exist), never changes the computed signatory values (`dvv` on venue state; the operator on `PoolAccess` and `PoolProposal`), and only appends constructors to `LiquidityOutcome` and `AssetFlow`. `ensure` clauses and choice bodies of the newest vetted version apply to pools created under older versions, so `minimumLiquidity`, precision rules and the account and LP instrument derivation cannot change for existing pools without a migration. The operator handover (INV-47) must be designed so that it does not change any template's signatory expression.
+**Statement:** Under Smart Contract Upgrade the package keeps its name, only appends `Optional` fields to templates, records and choice arguments (the receipt `stateCid` of INV-61 and the skip list of INV-64 are such additions), adds or removes no contract key (none exist), never changes the computed signatory values (`dvv` on venue state; the operator on `PoolAccess` and `PoolProposal`), and only appends constructors to `LiquidityOutcome` and `AssetFlow`. `ensure` clauses and choice bodies of the newest vetted version apply to pools created under older versions, so the locked-supply rule, precision rules and the account and LP instrument derivation cannot change for existing pools without a migration. The operator handover (INV-47) must be designed so that it does not change any template's signatory expression.
 
 **Applies to:** all templates; stored data types.
 
@@ -1227,7 +1227,7 @@ These hold in the backend, client and wallet. Each names its owner and the on-ch
 **Owner:** adopter (venue governance). LP tokens are ordinary registry holdings and the venue's contracts do not restrict their transfer. An adopter that runs permissioned pools decides, and documents beside the pool's compliance policy, whether the LP registry ships a transfer factory at all, restricts settlement to `dvv` as executor, or leaves LP tokens freely transferable; whether LP tokens may be listed as instruments in other pools (OFF-20); and, if the LP registry ships a freeze or seizure capability, that this is a power of the venue itself and is disclosed as such. The reference implementation ships the permissive default and documents this choice (review M-06, L-07). **Test:** the deployment checklist records the chosen policy.
 
 ### OFF-37: The operator seeds every pool through its proposal
-**Owner:** venue operator organization, backend and `dvv` tooling. Before proposing, the operator organization locks the seed from a liquidity party of its own (distinct from `dvv` and `venueOperator`, INV-16): the backend prepares, and the liquidity party's wallet signs, the base and quote deposit allocations and the LP receipt allocation of INV-24, at the price the operator chooses and with at least the venue's documented minimum seed, with a deadline long enough for the consortium's review; the proposal then names the seed provider, the seed terms and the three allocations. The backend refuses to propose below the minimum and `dvv`'s tooling re-checks it before accepting, as for OFF-19. Acceptance settles the seed, so a pool is listed only funded and no grant can precede the seed. If the proposal is rejected the seed returns at once (`rejected`); if the operator withdraws it or the seed's deadline lapses, the seed provider recovers after the deadline (INV-32) and the backend marks the proposal lapsed. Replaces the first-deposit special terms with an operator obligation and answers the dust-pool risk of review L-03. **Test:** a proposal below the minimum is refused by the backend; acceptance settles the seed and lists the pool; rejection returns the seed.
+**Owner:** venue operator organization, backend and `dvv` tooling. Before proposing, the operator organization locks the seed from a liquidity party of its own (distinct from `dvv` and `venueOperator`, INV-16): the backend prepares, and the liquidity party's wallet signs, the base and quote deposit allocations of INV-24, at the price the operator chooses and with at least the venue's documented minimum seed, with a deadline long enough for the consortium's review; the proposal then names the seed provider, the seed terms and the two allocations. The backend refuses to propose below the minimum and `dvv`'s tooling re-checks it before accepting, as for OFF-19. Acceptance settles the seed and locks it (INV-34): the organization forfeits the seed as its listing contribution and never receives LP for it, so a pool is listed only funded, keeps its price anchor for life, and no grant can precede the seed. If the proposal is rejected the seed returns at once (`rejected`); if the operator withdraws it or the seed's deadline lapses, the seed provider recovers after the deadline (INV-32) and the backend marks the proposal lapsed. Replaces the first-deposit special terms with an operator obligation and answers the dust-pool risk of review L-03. **Test:** a proposal below the minimum is refused by the backend; acceptance settles and locks the seed and lists the pool; rejection returns the seed.
 
 ## Operations and security
 
@@ -1261,7 +1261,7 @@ Baseline: HEAD 1871511 on `feat/daml-liquidity`. Extension: the uncommitted work
 - INV-35, INV-36, INV-40, INV-41: the liquidity math.
 
 ### Modified
-- INV-13: `PoolState.ensure` requires both holdings and `supply ≥ minimumLiquidity` in the funded shape.
+- INV-13: `PoolState.ensure` requires both holdings and a positive supply; the withdrawal bound keeps the supply at or above `Pool.lockedSupply` (r7).
 - INV-21: backing validated at batch start and end; one holding per reserve asserted after each move; stated as "reserves change only through settled legs" (r3).
 - INV-6, INV-41: single holding per asset on requests (keeping one holding is the trader's own affair, no invariant); full-amount, no-successor settlement extended to swaps (r3).
 - INV-32: recovery no longer passes through a `PoolAccess` choice.
@@ -1284,9 +1284,9 @@ Baseline: HEAD 1871511 on `feat/daml-liquidity`. Extension: the uncommitted work
 | Function | Invariants | Enforcement | Existing tests |
 |---|---|---|---|
 | `PoolFactory_ProposePool` | INV-1, INV-5, INV-14, INV-16, INV-24, INV-29, INV-48 | controller operator; `requirePoolSettings`; seed fields | `creationRequiresApprovedActorsAndValidSettings` |
-| `PoolProposal_Accept` | INV-1, INV-5, INV-11 to INV-14, INV-16, INV-18, INV-22, INV-24, INV-28, INV-29, INV-31, INV-34, INV-37, INV-45 | controller `settings.dvv`; factory fetch; `validateToken`; seed settlement; funded `PoolState` | `acceptanceChecksFactoryAndTokenAdmins`; `proposalCreatesEmptyPool` to be replaced |
+| `PoolProposal_Accept` | INV-1, INV-5, INV-11 to INV-14, INV-16, INV-18, INV-22, INV-24, INV-28, INV-29, INV-31, INV-34, INV-37, INV-45 | controller `settings.dvv`; factory fetch; `validateToken`; seed settlement without mint; `Pool.lockedSupply`; funded `PoolState` | `acceptanceChecksFactoryAndTokenAdmins`; `proposalCreatesEmptyPool` to be replaced |
 | `PoolProposal_Reject`, `PoolProposal_Withdraw` | INV-31, INV-58 (seed cancel, `rejected`) | consuming; controllers; `Allocation_Cancel` on reject | `proposalsCanBeRejectedOrWithdrawn` |
-| `Pool.ensure` | INV-11 | creation-time structure | none (add) |
+| `Pool.ensure` | INV-11, INV-34 | creation-time structure; `lockedSupply > 0` | none (add) |
 | delegation choices, revocation and handover (target) | INV-1, INV-2, INV-5, INV-47 to INV-51, INV-58, INV-63 | signatory dvv; controller operator; consuming revoke; `PoolFactory`, `PoolConfig` and `PoolState` replaced at handover | none (`settlementNeedsDvvAndOperator` to be replaced) |
 | `Pool_SettleSwaps` (stub → target) | INV-2, INV-5, INV-8, INV-15 to INV-22, INV-25, INV-27, INV-28, INV-37, INV-39 to INV-41, INV-43, INV-44, INV-52 to INV-57, INV-60, INV-61, INV-64 | `settleBatch` → swap settler | `settlementNeedsDvvAndOperator` only |
 | `Pool_SettleDeposits` | INV-2, INV-5, INV-8, INV-15 to INV-25, INV-27, INV-28, INV-33 to INV-35, INV-37 to INV-41, INV-43, INV-44, INV-60, INV-61, INV-64 | `settleBatch` → `settleDepositRequest` | `LiquidityTests` (8), `SettlementChecks` (10) |
@@ -1372,7 +1372,7 @@ Second round of dev answers (2026-11-19), applied in r4:
 - OFF-9 deleted: keeping one holding is the user's own affair.
 - Pause is backend-only; no on-chain pause (OFF-23).
 - Settlement-id question settled for the easiest shape: per request (INV-56).
-- L-03 handled without contradiction: reserves change only through settled legs, stray holdings are never counted and no choice reconciles them (INV-21), the locked tranche's rationale is rounding (INV-34), and the dust-pool policy is the operator's minimum seed (OFF-37).
+- L-03 handled without contradiction: reserves change only through settled legs, stray holdings are never counted and no choice reconciles them (INV-21), the locked seed bounds share value and anchors the price (INV-34, r7), and the dust-pool policy is the operator's minimum seed (OFF-37).
 - The auditor is not implemented: it may exist, the venue provides the means, and it builds its own observability (INV-60, OFF-28, INV-62).
 
 Third round of dev answers (2026-11-19), applied in r5:
@@ -1384,6 +1384,9 @@ Third round of dev answers (2026-11-19), applied in r5:
 - `upgrades:` and `dpm upgrade-check` go into CI from the first released DAR (INV-46, OFF-27).
 - `PoolState` has `venueOperator` as observer (INV-7); the handover therefore replaces it, and `PoolConfig`, with identical successors (INV-51).
 - Factory and `PoolConfig` under the delegation: left to me to propose. My proposal (fold the factory into the delegation, drop the operator from `Pool`) was rejected on 2026-11-19: the factory stays a separate template replaced at handover, and `Pool` keeps its shape (r6).
+
+Fourth round of dev answers (2026-11-20), applied in r7:
+- What stops the operator's organization from withdrawing its seed and emptying the pool: nothing did, the provider held ordinary shares. Decision: the seed raises `lpTokenSupply` but mints no LP; it is the pool's locked supply, recorded as `Pool.lockedSupply`, and withdrawals are bounded by the circulating supply above it (INV-13, INV-24, INV-33, INV-34, INV-36, OFF-37). The fixed `minimumLiquidity` tranche is removed as redundant; the seed needs two allocations, not three, and its receipt carries `LiquiditySeeded`.
 
 On the disclosure question (INV-61): disclosure lets the trader verify authenticity, because the contract id commits to the payload and the participant validates a disclosed contract before use; it does not prove the state is still current. The on-ledger bounds cover the gap at settlement, and the consumed state cid on the receipt lets the trader check afterwards which state their request was priced on.
 
@@ -1402,6 +1405,7 @@ None. The last one, folding `PoolFactory` into the delegation and dropping the o
 
 ## Revision Log
 
+- **r7 (2026-11-20):** the dev asked what stops the operator's organization from withdrawing its seed and emptying the pool; nothing did. The seed is now locked, never minted: acceptance raises `lpTokenSupply` by the root of the seed's product and records it as `Pool.lockedSupply`; withdrawals are bounded by the circulating supply above it; `minimumLiquidity` and the seed's LP receipt allocation are removed; the seed receipt carries `LiquiditySeeded`. Edited INV-11, INV-13, INV-14, INV-24, INV-33, INV-34, INV-36, INV-46, OFF-37, the authorization table and the coverage matrix. No open questions remain.
 - **r6 (2026-11-19):** the dev rejected the proposal of r5's open question. `PoolFactory` stays a separate `dvv`-signed template and is replaced at handover with the delegation, `PoolConfig` and `PoolState` (INV-1, INV-5, INV-47, INV-48, INV-51); `Pool` keeps its operator field and observer, which carry no authority after a handover because `Pool` is never recreated (INV-9, INV-11); the seed's settlement `cid` is the factory (INV-14, INV-24); INV-31 back to the factory. No open questions remain.
 - **r5 (2026-11-19):** answers to the r4 open questions. Pending requests kept across a handover (INV-49, OFF-17, OFF-22). OpenZeppelin registry confirmed for INV-8. Registry deadline behaviour not relied on (INV-18). Cancel reason key and seven codes (INV-58, OFF-14, OFF-35), exclusion key (INV-56), signed-quote key, format and retention (INV-62, OFF-31), skip result shape with `SkipReason` and per-request `RequestOutcome` (INV-64). Seed settled inside `PoolProposal_Accept`: INV-13 funded-only, INV-24 rewritten, INV-28, INV-31, INV-34, INV-38, INV-14, INV-16, OFF-11, OFF-37; the `PoolProposal` carries the seed; rejection returns it. CI gate recorded (INV-46). `PoolState` observed by the current operator (INV-7) and replaced with `PoolConfig` at handover (INV-51, INV-1, INV-28). Proposed and recorded as the single open question: fold `PoolFactory` into the delegation and drop the operator from `Pool` (INV-9, INV-11, INV-47, Step-Back). Coverage matrices and the INV-5 table updated.
 - **r4 (2026-11-19):** second round of dev decisions. INV-2 rewritten: `dvv`'s authority reaches settlement only through a delegation contract, the operator submits alone, no participant hosts `dvv` with submission rights for venue flows; INV-47, INV-48, INV-51, INV-26, INV-44, INV-58, OFF-21, OFF-22, OFF-24 and the Step-Back Suggestion (resolved as option B) follow. Operator seed replaces the first-deposit special terms: INV-12 and INV-14 drop `initialRatio`, INV-24 and INV-34 rewritten, INV-37 rows, INV-38, OFF-4, OFF-11, new OFF-37. INV-20 states a configured maximum, not 20. INV-22 compares fields individually and metadata by key, never as a whole. INV-52 to INV-54: the operator attaches each swap's output; the pool checks `minOut`, positivity and the fee-exclusive constant-product bound and does not recompute; INV-53 becomes the reference computation. INV-64 widened: any per-request failure skips the request; only pool-level checks, archived contracts and registry failures abort; INV-15, INV-17, INV-18, INV-25, OFF-34, OFF-17, OFF-35 follow. INV-35 and INV-36 restated in English. INV-56 settles per-request settlement ids. INV-62 reduced to attribution, with the comparison a trust assumption on the auditor; INV-60 and OFF-28 state that the auditor is not implemented and builds its own observability. OFF-9 removed. OFF-23 and Out of Scope state that pause is backend-only. Open Questions renumbered (pause question removed; seed shape and delegation details added). Coverage matrices updated.

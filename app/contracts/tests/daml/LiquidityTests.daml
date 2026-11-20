@@ -12,16 +12,12 @@ import Pool
 -- | Deposits mint LP tokens and refund unused funds; withdrawals burn the tokens.
 lifecycleMintsRefundsAndBurns : Script ()
 lifecycleMintsRefundsAndBurns = script do
-  -- The first deposit must settle alone, even when another request is already waiting.
   (f, alice) <- traderFixture (emptyPool 1.0) "InitialProvider"
   bob <- allocateParty "SecondProvider"
   first <- prepareDeposit f alice "initial" 100.0 100.0
   second <- prepareDeposit f bob "proportional" 50.0 60.0
-  disclosures <- settlementDisclosures f f.pool.stateCid
-  submitFailsWith eInitialLiquidityBatch (settlementOptions f disclosures) $
-    exerciseCmd f.pool.poolCid (poolDepositArgs f f.pool.stateCid [first, second])
   (initialState, initial) <- settleDeposit f f.pool.stateCid first
-  initial.lpAmount === 100.0 - minimumLiquidity
+  initial.lpAmount === 100.0
   (addedState, added) <- settleDeposit f initialState second
   (added.baseAmount, added.quoteAmount, added.lpAmount) === (50.0, 50.0, 50.0)
   availableBalance bob f.poolValue.quoteToken.instrument >>= (=== 10.0)
@@ -37,7 +33,7 @@ lifecycleMintsRefundsAndBurns = script do
   lastRequest <- prepareRedemption f alice first.accessCid "redeem-remaining" initial.lpAmount
   (drainedState, _) <- redeem f removedState lastRequest
   final <- assertBacking f drainedState
-  final.lpTokenSupply === minimumLiquidity
+  final.lpTokenSupply === f.poolValue.lockedSupply
   (final.baseReserve, final.quoteReserve) === (0.000001, 0.000001)
   availableBalance alice f.poolValue.lpToken.instrument >>= (=== 0.0)
 
@@ -49,7 +45,7 @@ initialDepositClampsToConfiguredRatio = script do
   (_, outcome) <- settleDeposit f f.pool.stateCid excessBase
   outcome === DepositOutcome with
     baseAmount = 25.0; quoteAmount = 100.0; baseRefund = 75.0; quoteRefund = 0.0
-    lpAmount = 50.0 - minimumLiquidity
+    lpAmount = 50.0
   availableBalance alice f.poolValue.baseToken.instrument >>= (=== 75.0)
 
   (g, bob) <- traderFixture (emptyPool 4.0) "ClampedProviderQuote"
@@ -57,7 +53,7 @@ initialDepositClampsToConfiguredRatio = script do
   (_, quoteOutcome) <- settleDeposit g g.pool.stateCid excessQuote
   quoteOutcome === DepositOutcome with
     baseAmount = 10.0; quoteAmount = 40.0; baseRefund = 0.0; quoteRefund = 60.0
-    lpAmount = 20.0 - minimumLiquidity
+    lpAmount = 20.0
   availableBalance bob g.poolValue.quoteToken.instrument >>= (=== 60.0)
 
 -- | Rounding favours the pool: deposit costs round up and payouts round down,
