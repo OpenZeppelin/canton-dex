@@ -47,7 +47,7 @@ settlementNeedsDvvAndOperator = script do
   PoolFixture{parties, pool} <- emptyPool 1.0
   let settle = exerciseCmd pool.poolCid Pool_SettleSwaps with
         venueOperator = parties.venueOperator; configCid = pool.configCid; stateCid = pool.stateCid
-        batchId = "batch-1"; requests = []; meta = emptyMetadata
+        requests = []; meta = emptyMetadata
 
   forA_ [actAs parties.dvv, actAs parties.venueOperator <> readAs parties.dvv] $ \options ->
     submitFailsAuthorization options settle
@@ -61,11 +61,11 @@ dvvUpdatesFee = script do
   Some config <- queryContractId parties.dvv pool.configCid
 
   submitFailsAuthorization (actAs parties.venueOperator) $
-    exerciseCmd pool.configCid PoolConfig_Update with newFeeBps = 50.0
+    exerciseCmd pool.configCid PoolConfig_Update with newFeeBps = 50.0; newFactories = config.factories
 
   -- Update as the DVV and check that the old configuration is replaced.
   next <- submit parties.dvv $
-    exerciseCmd pool.configCid PoolConfig_Update with newFeeBps = 50.0
+    exerciseCmd pool.configCid PoolConfig_Update with newFeeBps = 50.0; newFactories = config.factories
   queryContractId parties.dvv pool.configCid >>= (=== None)
   queryContractId parties.venueOperator next >>= (=== Some (config with feeBps = 50.0))
 
@@ -77,5 +77,5 @@ invalidFeesPreserveConfiguration = script do
 
   forA_ [-1.0, 30.5, 10000.0] $ \fee ->
     submitFailsWith eInvalidFee (actAs parties.dvv) $
-      exerciseCmd pool.configCid PoolConfig_Update with newFeeBps = fee
+      exerciseCmd pool.configCid PoolConfig_Update with newFeeBps = fee; newFactories = config.factories
   queryContractId parties.dvv pool.configCid >>= (=== Some config)

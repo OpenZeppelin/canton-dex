@@ -3,6 +3,7 @@
 module VenueDelegation where
 
 import Errors
+import Lib.Tokens (CancelReason(..))
 import Pool
 import PoolFactory
 
@@ -60,6 +61,17 @@ template VenueDelegation
     -- | Revokes the operator without naming a successor: the venue's emergency brake.
     -- Pools, states and pending allocations are untouched; nothing can settle until the
     -- DVV issues a new delegation and replaces the factory, configurations and states.
+    -- | Returns one request's locked funds early with a documented reason, under the DVV's
+    -- authority. `rejected` is the proposal's own code and is refused here.
+    nonconsuming choice VenueDelegation_CancelRequest : ()
+      with
+        poolCid : ContractId Pool
+        cancel : Pool_CancelRequest
+      controller venueOperator
+      do
+        assertMsg eCancelReasonReserved (cancel.reason /= Rejected)
+        exercise poolCid cancel with venueOperator
+
     choice VenueDelegation_Revoke : ()
       controller dvv
       do pure ()

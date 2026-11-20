@@ -43,21 +43,20 @@ rules admin = TokenRules with config = RegistryConfig with admin; maxTTL = days 
 settingsWith : Parties -> Int -> Int -> Script PoolSettings
 settingsWith parties baseDecimals quoteDecimals = do
   identity <- allocateParty "PoolIdentity"
-  baseRules <- submit parties.baseRegistrar $ createCmd (rules parties.baseRegistrar)
-  quoteRules <- submit parties.quoteRegistrar $ createCmd (rules parties.quoteRegistrar)
-  lpRules <- submit parties.dvv $ createCmd (rules parties.dvv)
-  let token admin id cid decimals = Token with
-        instrument = H.InstrumentId with admin; id
+  -- One registry per admin, shared by every pool of a script.
+  baseRules <- registryFor parties.baseRegistrar
+  quoteRules <- registryFor parties.quoteRegistrar
+  lpRules <- registryFor parties.dvv
+  let token admin id decimals = PoolToken with instrument = (H.InstrumentId with admin; id); decimals
+      factoriesOf cid = TokenFactories with
         allocationFactory = toInterfaceContractId @AI.AllocationFactory cid
         settlementFactory = toInterfaceContractId @A.SettlementFactory cid
-        decimals
   pure PoolSettings with
     dvv = parties.dvv
     poolId = show identity
-    baseToken = token parties.baseRegistrar "BASE" baseRules baseDecimals
-    quoteToken = token parties.quoteRegistrar "QUOTE" quoteRules quoteDecimals
-    lpAllocationFactory = toInterfaceContractId @AI.AllocationFactory lpRules
-    lpSettlementFactory = toInterfaceContractId @A.SettlementFactory lpRules
+    baseToken = token parties.baseRegistrar "BASE" baseDecimals
+    quoteToken = token parties.quoteRegistrar "QUOTE" quoteDecimals
+    factories = PoolFactories with base = factoriesOf baseRules; quote = factoriesOf quoteRules; lp = factoriesOf lpRules
     feeBps = 30.0
 
 settingsFor : Parties -> Script PoolSettings
@@ -89,7 +88,7 @@ seedFixture parties settings factoryCid baseAmount quoteAmount = do
       account = basicAccount provider
   base <- mint settings.baseToken account baseAmount
   quote <- mint settings.quoteToken account quoteAmount
-  disclosures <- registryDisclosures parties settings
+  disclosures <- registryDisclosures parties
   let allocateSeed token budget inputHoldingCids = do
         requestedAt <- getTime
         result <- submit (actAs provider <> discloseMany disclosures) $
@@ -99,8 +98,8 @@ seedFixture parties settings factoryCid baseAmount quoteAmount = do
             actors = accountParties token.instrument.admin account; extraArgs = emptyArgs
         let AI.AllocationInstructionResult_Completed cid = result.output
         pure cid
-  baseAllocation <- allocateSeed settings.baseToken baseAmount [base]
-  quoteAllocation <- allocateSeed settings.quoteToken quoteAmount [quote]
+  baseAllocation <- allocateSeed (tokenWith settings.baseToken settings.factories.base) baseAmount [base]
+  quoteAllocation <- allocateSeed (tokenWith settings.quoteToken settings.factories.quote) quoteAmount [quote]
   pure PoolSeed with provider; terms; baseAllocation; quoteAllocation
 
 -- | The issuer arguments acceptance passes to the two reserve registries; the test registries need none.
@@ -284,21 +283,19 @@ redeem f stateCid item = do
   pure (batch.stateCid, outcome)
 
 -- | The three registries' rules contracts, which every allocation and settlement needs to see.
-registryDisclosures : Parties -> PoolSettings -> Script [Disclosure]
-registryDisclosures parties settings =
-  forA [ (parties.baseRegistrar, settings.baseToken), (parties.quoteRegistrar, settings.quoteToken)
-       , (parties.dvv, lpTokenFor settings) ] $ \(admin, token) -> do
-    Some disclosure <- queryDisclosure @TokenRules admin (tokenRulesCid token)
+registryDisclosures : Parties -> Script [Disclosure]
+registryDisclosures parties =
+  forA [parties.baseRegistrar, parties.quoteRegistrar, parties.dvv] $ \admin -> do
+    rulesCid <- tokenRulesFor admin
+    Some disclosure <- queryDisclosure @TokenRules admin rulesCid
     pure disclosure
 
 rulesDisclosures : PoolFixture -> Script [Disclosure]
 rulesDisclosures f = do
-  Some base <- queryDisclosure @TokenRules f.parties.baseRegistrar (tokenRulesCid f.poolValue.baseToken)
-  Some quote <- queryDisclosure @TokenRules f.parties.quoteRegistrar (tokenRulesCid f.poolValue.quoteToken)
+  registries <- registryDisclosures f.parties
   Some pool <- queryDisclosure @Pool f.parties.dvv f.pool.poolCid
-  Some lp <- queryDisclosure @TokenRules f.parties.dvv (tokenRulesCid f.poolValue.lpToken)
   Some config <- queryDisclosure @PoolConfig f.parties.dvv f.pool.configCid
-  pure [base, quote, lp, pool, config]
+  pure (registries <> [pool, config])
 
 settlementDisclosures : PoolFixture -> ContractId PoolState -> Script [Disclosure]
 settlementDisclosures f stateCid = do
@@ -309,15 +306,28 @@ settlementDisclosures f stateCid = do
     pure disclosure
   pure (rules <> holdings)
 
-tokenRulesCid : Token -> ContractId TokenRules
-tokenRulesCid token = fromInterfaceContractId token.allocationFactory
+-- | The admin's registry, created on first use.
+registryFor : Party -> Script (ContractId TokenRules)
+registryFor admin = do
+  existing <- query @TokenRules admin
+  case existing of
+    [(cid, _)] -> pure cid
+    _ -> submit admin $ createCmd (rules admin)
 
-mint : Token -> H.Account -> Decimal -> Script (ContractId H.Holding)
+-- | The one rules contract of a test registry, found by its admin.
+tokenRulesFor : Party -> Script (ContractId TokenRules)
+tokenRulesFor admin = do
+  [(cid, _)] <- query @TokenRules admin
+  pure cid
+
+mint : HasField "instrument" t H.InstrumentId => t -> H.Account -> Decimal -> Script (ContractId H.Holding)
 mint token account amount = do
-  let admin = token.instrument.admin
+  let instrument = getField @"instrument" token
+      admin = instrument.admin
+  rulesCid <- tokenRulesFor admin
   requestedAt <- getTime
-  offerCid <- submit admin $ exerciseCmd (tokenRulesCid token) TokenRules_OfferMint with
-    receiver = account; instrumentId = token.instrument.id; amount; requestedAt
+  offerCid <- submit admin $ exerciseCmd rulesCid TokenRules_OfferMint with
+    receiver = account; instrumentId = instrument.id; amount; requestedAt
     executeBefore = addRelTime requestedAt (minutes 10)
     reason = "Liquidity test"
   result <- submit (actAs (accountParties admin account)) $

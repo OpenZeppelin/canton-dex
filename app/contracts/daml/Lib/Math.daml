@@ -1,4 +1,4 @@
--- | Fee validation and liquidity calculations with conservative rounding.
+-- | Fee validation, swap pricing and liquidity calculations with conservative rounding.
 module Lib.Math where
 
 import DA.Numeric qualified as Numeric
@@ -12,6 +12,25 @@ validFee feeBps = feeBps >= 0.0 && feeBps < 10000.0
 -- | Direction in which a result is rounded to its token precision.
 data Rounding = RoundDown | RoundUp
   deriving (Eq, Show)
+
+-- | The input net of the fee, rounded down to the input precision: the trader pays a dust-larger fee.
+amountInWithFee : Int -> Decimal -> Decimal -> Decimal
+amountInWithFee inputDecimals feeBps amountIn =
+  liquidityRatio inputDecimals RoundDown amountIn (10000.0 - feeBps) 10000.0
+
+-- | The reference constant-product output, rounded down to the output precision: what the backend
+-- attaches to a swap and the largest output the pool accepts. Every output at or below it satisfies
+-- the fee-exclusive bound (reserveIn + net) * (reserveOut - out) >= reserveIn * reserveOut, and the
+-- output one unit above it fails that bound (INV-53, INV-54).
+calculateSwapOutput : Int -> Int -> Decimal -> Decimal -> Decimal -> Decimal -> Decimal
+calculateSwapOutput inputDecimals outputDecimals feeBps reserveIn reserveOut amountIn
+  | not (validFee feeBps) = error eInvalidFee
+  | reserveIn <= 0.0 = error eInvalidSwapReserveIn
+  | reserveOut <= 0.0 = error eInvalidSwapReserveOut
+  | amountIn <= 0.0 = error eInvalidSwapAmountIn
+  | otherwise =
+      let netIn = amountInWithFee inputDecimals feeBps amountIn
+      in liquidityRatio outputDecimals RoundDown netIn reserveOut (reserveIn + netIn)
 
 -- | Calculate amount * numerator / denominator, rounded once to `decimals` places.
 -- Payouts and LP issuance round down; proportional deposit costs round up.

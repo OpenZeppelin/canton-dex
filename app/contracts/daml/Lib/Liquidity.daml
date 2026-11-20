@@ -208,7 +208,7 @@ settleBurn lpToken settlement request args = do
   let terms = request.terms
       account = basicAccount request.trader
       leg = transferLeg "lp-burn" account burnAccount lpToken terms.lpAmount
-  burnAllocationMismatch lpToken settlement request >>= requireNone
+  q lpToken settlement request >>= requireNone
   (burnAllocation, _) <- allocate lpToken settlement burnAccount terms.settlementDeadline [receiverSide leg] None emptyMetadata [] args.allocation
   (received, retained) <- settlePair lpToken settlement [leg] request.lpAllocation [] burnAllocation [] args.settlement
   assertMsg eLpBurnProducedHoldings (null received && null retained)

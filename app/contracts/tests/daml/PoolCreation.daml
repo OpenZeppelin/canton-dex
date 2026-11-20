@@ -79,10 +79,12 @@ acceptanceChecksFactoryAndTokenAdmins = script do
   -- Check the LP factory admins through proposals the operator wrote directly.
   let proposalWith lpSettings = submit parties.venueOperator $ createCmd PoolProposal with
         factoryCid = factory; venueOperator = parties.venueOperator; settings = lpSettings; seed
-  wrongAllocationFactory <- proposalWith settings with lpAllocationFactory = settings.baseToken.allocationFactory
+  wrongAllocationFactory <- proposalWith (settings with factories = (settings.factories with lp = settings.factories.base))
   submitFailsWith eAllocationFactoryAdminMismatch (acceptAs parties) $
     exerciseCmd wrongAllocationFactory acceptArgs
-  wrongSettlementFactory <- proposalWith settings with lpSettlementFactory = settings.baseToken.settlementFactory
+  let wrongLpFactories = settings.factories with
+        lp = settings.factories.lp with settlementFactory = settings.factories.base.settlementFactory
+  wrongSettlementFactory <- proposalWith (settings with factories = wrongLpFactories)
   submitFailsWith eSettlementFactoryAdminMismatch (acceptAs parties) $
     exerciseCmd wrongSettlementFactory acceptArgs
 

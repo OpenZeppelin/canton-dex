@@ -14,13 +14,32 @@ import Splice.Api.Token.HoldingV2 qualified as H
 import Splice.Api.Token.MetadataV1
 import Splice.TokenStandard.Utils (accountParties, basicAccount, senderSide, receiverSide)
 
--- | Instrument, factory references and precision fixed when the pool is created.
+-- | Instrument and precision, fixed when the pool is created.
+data PoolToken = PoolToken with
+    instrument : H.InstrumentId
+    decimals : Int
+  deriving (Eq, Show)
+
+-- | A registry's allocation and settlement factories. The DVV sets them in the pool's
+-- configuration and replaces them there when the registry rotates its factories.
+data TokenFactories = TokenFactories with
+    allocationFactory : ContractId AI.AllocationFactory
+    settlementFactory : ContractId A.SettlementFactory
+  deriving (Eq, Show)
+
+-- | Instrument, factories and precision as the request and settlement paths use them:
+-- a pool token combined with the configuration's current factories.
 data Token = Token with
     instrument : H.InstrumentId
     allocationFactory : ContractId AI.AllocationFactory
     settlementFactory : ContractId A.SettlementFactory
     decimals : Int
   deriving (Eq, Show)
+
+tokenWith : PoolToken -> TokenFactories -> Token
+tokenWith token factories = Token with
+  instrument = token.instrument; decimals = token.decimals
+  allocationFactory = factories.allocationFactory; settlementFactory = factories.settlementFactory
 
 -- | Whether the trader is neither the pool authority nor the venue operator.
 traderDistinct : Party -> Party -> Party -> Bool
@@ -49,11 +68,12 @@ validateToken actor token = do
   assertMsg eSettlementFactoryAdminMismatch (settlementFactory.admin == token.instrument.admin)
 
 -- | Read one holding of this account and instrument; reject precision mismatches.
-holdingAmount : Token -> H.Account -> ContractId H.Holding -> Update Decimal
+holdingAmount : (HasField "instrument" t H.InstrumentId, HasField "decimals" t Int)
+  => t -> H.Account -> ContractId H.Holding -> Update Decimal
 holdingAmount token account cid = do
   h <- view <$> fetch cid
   assertMsg eHoldingAccountMismatch (h.account == account)
-  assertMsg eHoldingInstrumentMismatch (h.instrumentId == token.instrument)
+  assertMsg eHoldingInstrumentMismatch (h.instrumentId == getField @"instrument" token)
   assertMsg eInvalidAmountPrecision (quantized token h.amount)
   pure h.amount
 
@@ -64,9 +84,13 @@ singleHolding message cids = case cids of
   [cid] -> cid
   _ -> error message
 
--- | Whether the amount is exactly representable at the configured token precision.
-quantized : Token -> Decimal -> Bool
-quantized token amount = Numeric.roundNumeric token.decimals Numeric.RoundingFloor amount == amount
+-- | Whether the amount is exactly representable at the precision.
+quantizedAt : Int -> Decimal -> Bool
+quantizedAt decimals amount = Numeric.roundNumeric decimals Numeric.RoundingFloor amount == amount
+
+-- | Whether the amount is exactly representable at the token's precision.
+quantized : HasField "decimals" t Int => t -> Decimal -> Bool
+quantized token = quantizedAt (getField @"decimals" token)
 
 metadataPrefix : Text
 metadataPrefix = "dex.reference.openzeppelin.com/"
@@ -74,6 +98,12 @@ metadataPrefix = "dex.reference.openzeppelin.com/"
 -- | Key under which an early cancel records its reason in the registry call's metadata.
 cancelReasonKey : Text
 cancelReasonKey = metadataPrefix <> "cancel-reason"
+
+-- | Key under which a batch's `meta` lists, comma separated, the settlement ids of the requests
+-- the operator left out because the trader's node did not confirm the previous attempt. The pool
+-- does not read it; it makes the exclusion visible on ledger (INV-56).
+excludedNoConfirmationKey : Text
+excludedNoConfirmationKey = metadataPrefix <> "excluded-no-confirmation"
 
 -- | The documented reasons for returning a request early; there is no catch-all.
 data CancelReason = Screening | Limit | Access | Terms | Deadline | Retired | Rejected
@@ -102,9 +132,12 @@ firstSome : [Update (Optional a)] -> Update (Optional a)
 firstSome [] = pure None
 firstSome (check :: rest) = check >>= optional (firstSome rest) (pure . Some)
 
--- | Skip when the check reports a reason; otherwise continue.
-unlessSkipped : Update (Optional SkipReason) -> Update (Either SkipReason a) -> Update (Either SkipReason a)
-unlessSkipped check continue = check >>= optional continue (pure . Left)
+-- | Run the checks; skip on the first reason, otherwise run the settlement. The settlement is
+-- a function so that none of its computations run before the checks, since Daml is strict.
+unlessSkipped : Update (Optional SkipReason) -> (() -> Update (Either SkipReason a)) -> Update (Either SkipReason a)
+unlessSkipped check settle = check >>= \skip -> case skip of
+  Some reason -> pure (Left reason)
+  None -> settle ()
 
 -- | Skip a request whose deadline has passed; the pool owns the boundary and excludes the instant.
 expiredSkip : Time -> Update (Optional SkipReason)
@@ -217,8 +250,10 @@ data AssetArgs = AssetArgs with
     settlement : ExtraArgs
   deriving (Eq, Show)
 
--- | A deposit carries the trader's signed budget; a withdrawal carries the signed minimum and its metadata key.
-data AssetFlow = DepositAsset Decimal | WithdrawAsset (Text, Decimal)
+-- | How the trader's allocation for one asset is shaped. A deposit carries the trader's signed
+-- budget, drawn on at settlement; a swap input is a fixed leg of the full amount; a withdrawal
+-- or swap output is receipt-only and carries the signed minimum under its metadata key.
+data AssetFlow = DepositAsset Decimal | SwapInput Decimal | WithdrawAsset (Text, Decimal)
   deriving (Eq, Show)
 
 -- | Values shared by every asset move of one request.
@@ -241,31 +276,42 @@ data AssetMove = AssetMove with
     args : AssetArgs
   deriving (Eq, Show)
 
--- | The signed budget and the required metadata of the trader's allocation for one flow.
-flowTerms : AssetFlow -> (Decimal, Metadata)
-flowTerms flow = case flow of
-  DepositAsset maximum -> (maximum, emptyMetadata)
-  WithdrawAsset (minimumKey, minimum) -> (0.0, minimumMetadata minimumKey minimum)
+-- | The id of a transfer leg: the asset label and the flow kind, e.g. "base-deposit", "input-swap".
+legId : Text -> AssetFlow -> Text
+legId label flow = label <> case flow of
+  DepositAsset _ -> "-deposit"
+  SwapInput _ -> "-swap"
+  WithdrawAsset _ -> "-withdrawal"
+
+-- | The trader's allocation terms for one flow: fixed leg sides, funding and required metadata.
+flowTerms : MoveContext -> Token -> Text -> AssetFlow
+  -> ([A.TransferLegSide], Optional (TextMap.TextMap Decimal), Metadata)
+flowTerms ctx token label flow = case flow of
+  DepositAsset maximum -> ([], iterationFunding token maximum, emptyMetadata)
+  SwapInput amountIn ->
+    ([senderSide (transferLeg (legId label flow) (basicAccount ctx.trader) ctx.poolAccount token amountIn)], None, emptyMetadata)
+  WithdrawAsset (minimumKey, minimum) -> ([], iterationFunding token 0.0, minimumMetadata minimumKey minimum)
 
 -- | Why the trader's allocation for one asset flow does not match its signed terms, or None.
-assetAllocationMismatch : MoveContext -> Token -> AssetFlow -> ContractId A.Allocation -> Update (Optional Text)
-assetAllocationMismatch ctx token flow allocationCid =
-  let (budget, meta) = flowTerms flow
-  in allocationMismatch token ctx.settlement (basicAccount ctx.trader) ctx.deadline
-       [] (iterationFunding token budget) meta allocationCid
+assetAllocationMismatch : MoveContext -> Token -> Text -> AssetFlow -> ContractId A.Allocation -> Update (Optional Text)
+assetAllocationMismatch ctx token label flow allocationCid =
+  let (sides, funding, meta) = flowTerms ctx token label flow
+  in allocationMismatch token ctx.settlement (basicAccount ctx.trader) ctx.deadline sides funding meta allocationCid
 
--- | Moves one reserve asset for a deposit or withdrawal and returns the pool's remaining holding.
--- Re-checks the signed allocation terms; the registry refunds unused trader funding.
+-- | Moves one reserve asset between the trader and the pool and returns the pool's remaining
+-- holding. Re-checks the signed allocation terms; the registry refunds unused trader funding.
+-- The pool re-allocates its whole reserve so the updated balance stays in one holding.
 settleAsset : MoveContext -> AssetMove -> Update (ContractId H.Holding)
 settleAsset ctx move = do
   let account = basicAccount ctx.trader
-      (sender, receiver, traderSide, poolSide, suffix) = case move.flow of
-        DepositAsset _ -> (account, ctx.poolAccount, senderSide, receiverSide, "-deposit")
-        WithdrawAsset _ -> (ctx.poolAccount, account, receiverSide, senderSide, "-withdrawal")
-      leg = transferLeg (move.label <> suffix) sender receiver move.token move.amount
-  assetAllocationMismatch ctx move.token move.flow move.allocationCid >>= requireNone
+      (sender, receiver, traderSides, poolSide) = case move.flow of
+        DepositAsset _ -> (account, ctx.poolAccount, \leg -> [senderSide leg], receiverSide)
+        SwapInput _ -> (account, ctx.poolAccount, const [], receiverSide)
+        WithdrawAsset _ -> (ctx.poolAccount, account, \leg -> [receiverSide leg], senderSide)
+      leg = transferLeg (legId move.label move.flow) sender receiver move.token move.amount
+  assetAllocationMismatch ctx move.token move.label move.flow move.allocationCid >>= requireNone
   (poolAllocation, change) <- allocate move.token ctx.settlement ctx.poolAccount ctx.deadline
     [] (iterationFunding move.token move.reserve) emptyMetadata (optional [] (\cid -> [cid]) move.holdingCid) move.args.allocation
-  (_, retained) <- settlePair move.token ctx.settlement [leg] move.allocationCid [traderSide leg]
+  (_, retained) <- settlePair move.token ctx.settlement [leg] move.allocationCid (traderSides leg)
     poolAllocation [poolSide leg] move.args.settlement
   pure (singleHolding (eReserveNotConsolidated move.label) (change <> retained))

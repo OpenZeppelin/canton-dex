@@ -11,19 +11,18 @@ import Lib.Math (initialLpSupply, validFee)
 import Lib.Tokens
 import Pool
 import Splice.Api.Token.AllocationV2 qualified as A
-import Splice.Api.Token.AllocationInstructionV2 qualified as AI
 import Splice.Api.Token.HoldingV2 (Account(..), InstrumentId(..))
 import Splice.Api.Token.MetadataV1 (ExtraArgs, emptyMetadata)
 import Splice.TokenStandard.Utils (basicAccount, toAnyContractId)
 
--- | Describes the pool requested by a proposal, including the LP registry's factories.
+-- | Describes the pool requested by a proposal: the traded instruments, the three registries'
+-- factories (which go into the configuration) and the fee.
 data PoolSettings = PoolSettings with
     dvv : Party
     poolId : Text
-    baseToken : Token
-    quoteToken : Token
-    lpAllocationFactory : ContractId AI.AllocationFactory
-    lpSettlementFactory : ContractId A.SettlementFactory
+    baseToken : PoolToken
+    quoteToken : PoolToken
+    factories : PoolFactories
     feeBps : Decimal
   deriving (Eq, Show)
 
@@ -36,13 +35,22 @@ data PoolContracts = PoolContracts with
     receiptCid : ContractId LiquidityReceipt
   deriving (Eq, Show)
 
--- | The LP token of a proposed pool: administered by the DVV, named after the pool, ten decimals.
-lpTokenFor : PoolSettings -> Token
-lpTokenFor settings = Token with
+-- | The LP instrument of a proposed pool: administered by the DVV, named after the pool, ten decimals.
+lpPoolToken : PoolSettings -> PoolToken
+lpPoolToken settings = PoolToken with
   instrument = InstrumentId with admin = settings.dvv; id = "lp:" <> settings.poolId
-  allocationFactory = settings.lpAllocationFactory
-  settlementFactory = settings.lpSettlementFactory
   decimals = 10
+
+-- | The three settlement tokens a proposal describes.
+settingsTokens : PoolSettings -> PoolTokens
+settingsTokens settings = PoolTokens with
+  base = tokenWith settings.baseToken settings.factories.base
+  quote = tokenWith settings.quoteToken settings.factories.quote
+  lp = tokenWith (lpPoolToken settings) settings.factories.lp
+
+-- | The LP token with its factories, as the seed provider and the tests address the LP registry.
+lpTokenFor : PoolSettings -> Token
+lpTokenFor settings = (settingsTokens settings).lp
 
 -- | The account that holds a pool's reserves.
 poolAccountFor : PoolSettings -> Account
@@ -109,17 +117,16 @@ template PoolProposal
         assertMsg eFactoryOperatorMismatch (factory.venueOperator == venueOperator)
         assertMsg eFactoryAuthorityMismatch (settings.dvv == factory.dvv)
         let PoolSettings{..} = settings
-            lpToken = lpTokenFor settings
+            lpToken = lpPoolToken settings
             account = poolAccountFor settings
-        validateToken dvv baseToken
-        validateToken dvv quoteToken
-        validateToken dvv lpToken
+            tokens = settingsTokens settings
+        validatePoolTokens dvv tokens
         lockedSupply <- requireSeedTerms settings venueOperator seed
         let pool = Pool with ..
         poolCid <- create pool
         configCid <- create PoolConfig with ..
         (stateCid, receiptCid) <-
-          settleSeed pool poolCid (seedSettlement factoryCid settings seed.terms) seed seedArgs
+          settleSeed tokens pool poolCid (seedSettlement factoryCid settings seed.terms) seed seedArgs
         pure PoolContracts with ..
 
     -- | Rejects a pending proposal and returns the seed at once: the DVV cancels the two
@@ -173,27 +180,28 @@ requireSeedTerms settings venueOperator seed = do
 checkSeedAllocations : ContractId PoolFactory -> PoolSettings -> PoolSeed -> Update ()
 checkSeedAllocations factoryCid settings seed = do
   let t = seed.terms
+      tokens = settingsTokens settings
       settlement = seedSettlement factoryCid settings t
       account = basicAccount seed.provider
       check token budget = checkAllocation token settlement account t.settlementDeadline
         [] (iterationFunding token budget) emptyMetadata
-  check settings.baseToken t.baseAmount seed.baseAllocation
-  check settings.quoteToken t.quoteAmount seed.quoteAllocation
+  check tokens.base t.baseAmount seed.baseAllocation
+  check tokens.quote t.quoteAmount seed.quoteAllocation
 
 -- | Settles the seed: takes both amounts in full into the pool account and creates the funded
 -- state, whose supply is the locked supply, and the receipt. No LP token is minted: the
 -- locked supply has no holding and is never redeemable, so the seed never leaves the pool.
-settleSeed : Pool -> ContractId Pool -> A.SettlementInfo -> PoolSeed -> SeedTokenArgs
+settleSeed : PoolTokens -> Pool -> ContractId Pool -> A.SettlementInfo -> PoolSeed -> SeedTokenArgs
   -> Update (ContractId PoolState, ContractId LiquidityReceipt)
-settleSeed pool poolCid settlement seed args = do
+settleSeed tokens pool poolCid settlement seed args = do
   let t = seed.terms
       context = MoveContext with
         poolAccount = pool.account; trader = seed.provider; settlement; deadline = t.settlementDeadline
       move token label amount allocationCid assetArgs = settleAsset context AssetMove with
         token; label; flow = DepositAsset amount; amount; reserve = 0.0; holdingCid = None
         allocationCid; args = assetArgs
-  baseHoldingCid <- move pool.baseToken "base" t.baseAmount seed.baseAllocation args.base
-  quoteHoldingCid <- move pool.quoteToken "quote" t.quoteAmount seed.quoteAllocation args.quote
+  baseHoldingCid <- move tokens.base "base" t.baseAmount seed.baseAllocation args.base
+  quoteHoldingCid <- move tokens.quote "quote" t.quoteAmount seed.quoteAllocation args.quote
   stateCid <- create PoolState with
     poolCid; dvv = pool.dvv; venueOperator = pool.venueOperator
     baseReserve = t.baseAmount; quoteReserve = t.quoteAmount; lpTokenSupply = pool.lockedSupply
@@ -201,7 +209,7 @@ settleSeed pool poolCid settlement seed args = do
   settledAt <- getTime
   receiptCid <- create LiquidityReceipt with
     dvv = pool.dvv; venueOperator = pool.venueOperator; trader = seed.provider; poolCid
-    requestId = settlement.id; settledAt
+    requestId = settlement.id; settledAt; stateCid = None
     outcome = LiquiditySeeded SeedOutcome with
       baseAmount = t.baseAmount; quoteAmount = t.quoteAmount; lockedSupply = pool.lockedSupply
   pure (stateCid, receiptCid)

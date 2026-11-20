@@ -1,0 +1,59 @@
+-- | Signed swap terms, their allocation references and the check on the operator's attached output.
+module Lib.Swap where
+
+import Lib.Math
+import Lib.Tokens
+import Splice.Api.Token.AllocationV2 qualified as A
+
+minOutKey : Text
+minOutKey = metadataPrefix <> "min-out-amount"
+
+data SwapDirection = BaseToQuote | QuoteToBase
+  deriving (Eq, Show)
+
+-- | Specifies the swap direction, input amount, minimum output and settlement deadline.
+data SwapTerms = SwapTerms with
+    requestId : Text
+    direction : SwapDirection
+    amountIn : Decimal
+    minOut : Decimal
+    settlementDeadline : Time
+  deriving (Eq, Show)
+
+-- | A trader's signed terms and the two allocations created under them: the input, a fixed leg
+-- of the full amount, and the receipt-only output carrying `minOut` under its key.
+data SwapRequest = SwapRequest with
+    trader : Party
+    terms : SwapTerms
+    inputAllocation : ContractId A.Allocation
+    outputAllocation : ContractId A.Allocation
+  deriving (Eq, Show)
+
+swapAllocations : SwapRequest -> [ContractId A.Allocation]
+swapAllocations request = [request.inputAllocation, request.outputAllocation]
+
+-- | Issuer arguments for the input and output legs of one swap.
+data SwapTokenArgs = SwapTokenArgs with
+    input : AssetArgs
+    output : AssetArgs
+  deriving (Eq, Show)
+
+-- | Encode all swap terms into the settlement ID shared by the input and output allocations.
+-- Fixed decimal units and epoch microseconds keep this encoding consistent across clients.
+swapId : SwapTerms -> Text
+swapId t = "swap:" <> t.requestId <> ":" <> show t.direction <> ":" <> amountText t.amountIn
+  <> ":" <> amountText t.minOut <> ":" <> deadlineText t.settlementDeadline
+
+-- | Why the operator's attached output cannot settle: not positive, below the trader's signed
+-- minimum, or off the curve (not on the output grid or above the reference output). Any output
+-- at or below the reference satisfies the fee-exclusive constant-product bound and the output
+-- one unit above it fails that bound, so the pool checks the attached amount without booking
+-- anything it did not verify.
+swapOutputSkip : Int -> Int -> Decimal -> Decimal -> Decimal -> SwapTerms -> Decimal -> Optional SkipReason
+swapOutputSkip inputDecimals outputDecimals feeBps reserveIn reserveOut terms amountOut
+  | amountOut <= 0.0 = Some OutputNotPositive
+  | amountOut < terms.minOut = Some BelowMinOut
+  | not (quantizedAt outputDecimals amountOut)
+      || amountOut > calculateSwapOutput inputDecimals outputDecimals feeBps reserveIn reserveOut terms.amountIn
+      = Some OutputOffCurve
+  | otherwise = None

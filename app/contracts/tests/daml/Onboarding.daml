@@ -9,6 +9,7 @@ import Daml.Script
 import Errors
 import Fixtures
 import Lib.Liquidity (requestAllocations)
+import Lib.Swap
 import Pool
 import Splice.Api.Token.HoldingV2 qualified as H
 
@@ -18,7 +19,8 @@ accessCommands accessCid configCid holdingCid now =
   let settlementDeadline = addRelTime now (minutes 10)
   in
     [ void $ exerciseCmd accessCid PoolAccess_RequestSwap with
-        configCid; terms = SwapTerms {}; inputHoldingCid = holdingCid
+        configCid; inputHoldingCid = holdingCid
+        terms = SwapTerms with requestId = "access-swap"; direction = BaseToQuote; amountIn = 1.0; minOut = 0.0; settlementDeadline
         inputAllocationArgs = emptyArgs; outputAllocationArgs = emptyArgs
     , void $ exerciseCmd accessCid PoolAccess_RequestLiquidityDeposit with
         configCid; baseHoldingCid = holdingCid; quoteHoldingCid = holdingCid
@@ -50,8 +52,12 @@ traderUsesPoolUntilAccessIsRevoked = script do
   let useAccess fixture grant withdraw = do
         disclosures <- rulesDisclosures fixture
         swapInput <- mint fixture.poolValue.baseToken (traderAccount alice) 1.0
+        now <- getTime
         _ <- submit (actAs alice <> discloseMany disclosures) $ exerciseCmd grant PoolAccess_RequestSwap with
-          configCid = fixture.pool.configCid; terms = SwapTerms {}; inputHoldingCid = swapInput
+          configCid = fixture.pool.configCid; inputHoldingCid = swapInput
+          terms = SwapTerms with
+            requestId = "onboarding-swap"; direction = BaseToQuote; amountIn = 1.0; minOut = 0.0
+            settlementDeadline = addRelTime now (minutes 10)
           inputAllocationArgs = emptyArgs; outputAllocationArgs = emptyArgs
         deposit <- prepareDepositWithAccess fixture alice grant "onboarding" 10.0 10.0
         (stateCid, _) <- settleDeposit fixture fixture.pool.stateCid deposit
