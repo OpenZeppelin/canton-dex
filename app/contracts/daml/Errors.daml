@@ -94,7 +94,7 @@ eAllocationAlreadyIterated : Text
 eAllocationAlreadyIterated = "The allocation was already used in a settlement"
 
 eAllocationAdminNotSignatory : Text
-eAllocationAdminNotSignatory = "The token admin did not sign the allocation"
+eAllocationAdminNotSignatory = "The allocation is not signed by one of the pool's token admins"
 
 eCancelNeedsAllocations : Text
 eCancelNeedsAllocations = "A cancel must name at least one allocation"

@@ -149,10 +149,28 @@ expiredSkip deadline = do
 allocationSkip : [Update (Optional Text)] -> Update (Optional SkipReason)
 allocationSkip checks = fmap (AllocationMismatch <$) (firstSome checks)
 
+-- | Fetch an allocation the venue is about to exercise and require it to be a registry contract:
+-- its reported admin is one of the given token admins and signed it, and it is bound to the
+-- given settlement. `Allocation` is an interface: exercising a choice on it runs the
+-- implementation's code with the actors' authority, `dvv`'s, so a foreign implementation, which
+-- cannot carry a token admin's signature, must never be reached. Returns the view for further checks.
+requireRegistryAllocation : [Party] -> A.SettlementInfo -> ContractId A.Allocation -> Update A.AllocationView
+requireRegistryAllocation admins settlement cid = do
+  allocation <- fetch cid
+  let a = view allocation
+  assertMsg eAllocationAdminNotSignatory
+    (a.allocation.admin `elem` admins && a.allocation.admin `elem` signatory allocation)
+  assertMsg eAllocationSettlementMismatch (a.settlement == settlement)
+  pure a
+
 -- | Cancel allocations as their executor, recording the reason under the documented key.
 -- Each registry returns the locked funds to the allocation's authorizer; no pool state is touched.
-cancelAllocations : Party -> CancelReason -> ExtraArgs -> [ContractId A.Allocation] -> Update ()
-cancelAllocations dvv reason extraArgs cids = forA_ cids $ \cid -> do
+-- Every cid passes `requireRegistryAllocation` first. Settlement needs no such pin, because the
+-- registry's settlement factory accepts its own allocation template only.
+cancelAllocations : [Party] -> A.SettlementInfo -> Party -> CancelReason -> ExtraArgs
+  -> [ContractId A.Allocation] -> Update ()
+cancelAllocations admins settlement dvv reason extraArgs cids = forA_ cids $ \cid -> do
+  _ <- requireRegistryAllocation admins settlement cid
   result <- exercise cid A.Allocation_Cancel with
     actors = [dvv]
     extraArgs = extraArgs with

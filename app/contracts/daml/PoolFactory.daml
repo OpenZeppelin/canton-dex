@@ -1,5 +1,5 @@
--- | Creates pools through a proposal and acceptance workflow. The proposal carries the
--- operator's seed and acceptance settles it, so every pool is born funded and the seed's
+-- | Creates pools through a proposal and acceptance workflow. The proposal carries a seed,
+-- locked by any party, and acceptance settles it, so every pool is born funded and the seed's
 -- share of the reserves can never be withdrawn.
 module PoolFactory where
 
@@ -48,6 +48,10 @@ settingsTokens settings = PoolTokens with
   quote = tokenWith settings.quoteToken settings.factories.quote
   lp = tokenWith (lpPoolToken settings) settings.factories.lp
 
+-- | The admins of the two reserve instruments: the only parties whose allocations a rejection cancels.
+seedAdmins : PoolSettings -> [Party]
+seedAdmins settings = [settings.baseToken.instrument.admin, settings.quoteToken.instrument.admin]
+
 -- | The account that holds a pool's reserves.
 poolAccountFor : PoolSettings -> Account
 poolAccountFor settings = Account with
@@ -80,7 +84,7 @@ template PoolFactory
       controller venueOperator
       do
         requirePoolSettings dvv settings
-        requireSeed settings venueOperator seed
+        requireSeed settings seed
         checkSeedAllocations self settings seed
         create PoolProposal with
           factoryCid = self
@@ -98,7 +102,6 @@ template PoolProposal
     observer settings.dvv
     ensure validSettings settings && settings.dvv /= venueOperator
       && validSeedTerms settings seed.terms
-      && traderDistinct settings.dvv venueOperator seed.provider
       && unique (seedAllocations seed)
 
     -- | Accepts the proposal: verifies the factory, the token setup and the seed's deadline
@@ -129,13 +132,16 @@ template PoolProposal
         pure PoolContracts with ..
 
     -- | Rejects a pending proposal and returns the seed at once: the DVV cancels the two
-    -- allocations as executor with the reason `rejected`.
+    -- allocations as executor with the reason `rejected`. Only allocations signed by the base
+    -- or quote admin and bound to this proposal's seed settlement are reached, so a proposal
+    -- carrying foreign contracts cannot run them with `dvv`'s authority.
     choice PoolProposal_Reject : ()
       with cancelArgs : ExtraArgs
       controller settings.dvv
       do
         checkSeedAllocations factoryCid settings seed
-        cancelAllocations settings.dvv Rejected cancelArgs (seedAllocations seed)
+        cancelAllocations (seedAdmins settings) (seedSettlement factoryCid settings seed.terms)
+          settings.dvv Rejected cancelArgs (seedAllocations seed)
 
     -- | Cancels a pending proposal and archives it. The seed stays locked until its deadline,
     -- after which the seed provider withdraws it at the registries.
@@ -168,11 +174,11 @@ validSeedTerms settings t = t.baseAmount > 0.0 && t.quoteAmount > 0.0
   && seedLockedSupply t > 0.0
 
 -- | The named checks of the proposal's `ensure`, plus the deadline, raised one by one so the
--- operator learns why a seed is refused.
-requireSeed : PoolSettings -> Party -> PoolSeed -> Update ()
-requireSeed settings venueOperator seed = do
+-- operator learns why a seed is refused. Any party may lock a seed, the operator included:
+-- acceptance is the DVV's own choice at a reviewed price, and the seed is never redeemable.
+requireSeed : PoolSettings -> PoolSeed -> Update ()
+requireSeed settings seed = do
   let t = seed.terms
-  requireTraderDistinct settings.dvv venueOperator seed.provider
   assertMsg eInvalidSeedAmounts (t.baseAmount > 0.0 && t.quoteAmount > 0.0)
   assertMsg eInvalidAmountPrecision
     (quantized settings.baseToken t.baseAmount && quantized settings.quoteToken t.quoteAmount)

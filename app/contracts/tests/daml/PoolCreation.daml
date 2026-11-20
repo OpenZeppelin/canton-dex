@@ -1,120 +1,176 @@
--- | Tests creating a pool from a seeded proposal and closing proposals without creating one.
+-- | Tests pool creation: the seeded proposal, the checks on it, acceptance, and the two ways
+-- a proposal ends without a pool.
 module PoolCreation where
 
 import DA.Assert ((===))
+import DA.Time (addRelTime, minutes)
 import Daml.Script
 import Errors
 import Fixtures
-import Lib.Liquidity (PoolSeed, seedAllocations)
+import Lib.Liquidity
+import Lib.Math (initialLpSupply)
+import Lib.Tokens (CancelReason(..))
 import PoolFactory
 import Splice.Api.Token.HoldingV2 (Account(..))
 
--- | Accepting a proposal creates an empty pool with the requested settings and archives the proposal.
-proposalCreatesEmptyPool : Script ()
-proposalCreatesEmptyPool = script do
-  (parties, settings, factory, seed) <- creationFixture ()
+-- | Prepare a venue, settings and a locked seed; each test submits its own proposal.
+creationFixture : () -> Script (Venue, PoolSettings, PoolSeed)
+creationFixture () = do
+  venue <- venueFixture
+  settings <- settingsFor venue.parties
+  seed <- seedFixture venue.parties settings venue.factoryCid 100.0 200.0
+  pure (venue, settings, seed)
 
-  proposal <- submit (proposeAs parties) $
-    exerciseCmd factory PoolFactory_ProposePool with settings; seed
-  queryContractId parties.dvv proposal >>= (=== Some (PoolProposal factory parties.venueOperator settings seed))
+propose : Venue -> PoolSettings -> PoolSeed -> Script (ContractId PoolProposal)
+propose venue settings seed = submit (proposeAs venue.parties) $
+  exerciseCmd venue.factoryCid PoolFactory_ProposePool with settings; seed
 
-  -- Accept the proposal and check the pool starts empty.
+-- | Acceptance settles the seed into a funded pool whose supply is locked: no LP is minted,
+-- the receipt records the seed, and neither an unfunded state nor an unlocked pool can exist.
+acceptanceSeedsAndLocksThePool : Script ()
+acceptanceSeedsAndLocksThePool = script do
+  (venue, settings, seed) <- creationFixture ()
+  let parties = venue.parties
+  proposal <- propose venue settings seed
+  queryContractId parties.dvv proposal >>= (=== Some (PoolProposal venue.factoryCid parties.venueOperator settings seed))
+
   contracts <- submit (acceptAs parties) $ exerciseCmd proposal acceptArgs
   queryContractId parties.dvv proposal >>= (=== None)
   Some pool <- queryContractId parties.dvv contracts.poolCid
   Some config <- queryContractId parties.dvv contracts.configCid
-  Some state <- queryContractId parties.dvv contracts.stateCid
+  Some receipt <- queryContractId parties.dvv contracts.receiptCid
+  let f = PoolFixture with venue; parties; pool = contracts; poolValue = pool
+  state <- assertBacking f contracts.stateCid
   (pool.baseToken, pool.quoteToken) === (settings.baseToken, settings.quoteToken)
   pool.lpToken.instrument.admin === parties.dvv
   pool.account === Account with owner = Some parties.dvv; provider = None; id = "pool:" <> settings.poolId
+  pool.lockedSupply === initialLpSupply 100.0 200.0
   (config.poolCid, state.poolCid) === (contracts.poolCid, contracts.poolCid)
-  (config.venueOperator, config.feeBps) === (parties.venueOperator, settings.feeBps)
-  (state.baseReserve, state.quoteReserve, state.lpTokenSupply) === (0.0, 0.0, 0.0)
+  (config.venueOperator, config.feeBps, config.factories) === (parties.venueOperator, settings.feeBps, settings.factories)
+  (state.baseReserve, state.quoteReserve, state.lpTokenSupply) === (100.0, 200.0, pool.lockedSupply)
+  (receipt.trader, receipt.stateCid, receipt.requestId) === (seed.provider, None, seedId settings.poolId seed.terms)
+  receipt.outcome === LiquiditySeeded (SeedOutcome 100.0 200.0 pool.lockedSupply)
 
-  -- A state without LP supply violates the state invariant.
+  -- The seed is locked, not minted: the provider holds no LP and its allocations are consumed.
+  availableBalance seed.provider pool.lpToken.instrument >>= (=== 0.0)
+  assertAllocationsGone seed.provider (seedAllocations seed)
+
+  -- Neither an unfunded state nor an unlocked pool can be created.
   submitMustFail parties.dvv $ createCmd state with lpTokenSupply = 0.0
+  submitMustFail parties.dvv $ createCmd state with quoteReserve = 0.0
+  submitMustFail parties.dvv $ createCmd pool with lockedSupply = 0.0
 
--- | Invalid pool settings and acceptance by the operator fail.
-creationRequiresApprovedActorsAndValidSettings : Script ()
-creationRequiresApprovedActorsAndValidSettings = script do
-  (parties, settings, factory, seed) <- creationFixture ()
+-- | The proposal choice checks the settings, the seed's terms and the seed's allocations
+-- against the terms; acceptance is the DVV's alone.
+proposalChecksSettingsSeedAndActors : Script ()
+proposalChecksSettingsSeedAndActors = script do
+  (venue, settings, seed) <- creationFixture ()
+  let parties = venue.parties
+      fails expected s sd = submitFailsWith expected (proposeAs parties) $
+        exerciseCmd venue.factoryCid PoolFactory_ProposePool with settings = s; seed = sd
+  fails eFactoryAuthorityMismatch (settings with dvv = parties.baseRegistrar) seed
+  fails eInvalidPoolSettings (settings with quoteToken = settings.baseToken) seed
+  fails eInvalidSeedAmounts settings (seed with terms = (seed.terms with baseAmount = 0.0))
+  fails eInvalidAmountPrecision settings (seed with terms = (seed.terms with quoteAmount = 200.0000001))
+  fails eDuplicateAllocation settings (seed with quoteAllocation = seed.baseAllocation)
+  -- An altered amount changes the settlement id the provider signed; a substituted provider the authorizer.
+  fails eAllocationSettlementMismatch settings (seed with terms = (seed.terms with baseAmount = 101.0))
+  other <- allocateParty "OtherProvider"
+  fails eAllocationTermsMismatch settings (seed with provider = other)
 
-  submitFailsWith eFactoryAuthorityMismatch (proposeAs parties) $
-    exerciseCmd factory PoolFactory_ProposePool with settings = (settings with dvv = parties.baseRegistrar); seed
-  submitFailsWith eInvalidPoolSettings (proposeAs parties) $
-    exerciseCmd factory PoolFactory_ProposePool with settings = (settings with quoteToken = settings.baseToken); seed
-  let swapped = seed with baseAllocation = seed.quoteAllocation; quoteAllocation = seed.baseAllocation
-  submitFailsWith eAllocationAdminNotSignatory (proposeAs parties) $
-    exerciseCmd factory PoolFactory_ProposePool with settings; seed = swapped
-
-  -- A valid proposal still requires the DVV's approval.
-  proposal <- submit (proposeAs parties) $
-    exerciseCmd factory PoolFactory_ProposePool with settings; seed
+  -- A valid proposal still needs the DVV's acceptance.
+  proposal <- propose venue settings seed
   submitFailsAuthorization
     (actAs parties.venueOperator <> readAs [parties.dvv, parties.baseRegistrar, parties.quoteRegistrar]) $
       exerciseCmd proposal acceptArgs
-  queryContractId parties.dvv proposal >>= (=== Some (PoolProposal factory parties.venueOperator settings seed))
+  queryContractId parties.dvv proposal >>= (=== Some (PoolProposal venue.factoryCid parties.venueOperator settings seed))
 
--- | The DVV can reject a proposal and the operator can withdraw one; both actions archive it.
-proposalsCanBeRejectedOrWithdrawn : Script ()
-proposalsCanBeRejectedOrWithdrawn = script do
-  (parties, settings, factory, seed) <- creationFixture ()
-  let wrongTerms = seed.terms with baseAmount = seed.terms.baseAmount + 1.0
-  mismatched <- submit parties.venueOperator $ createCmd
-    (PoolProposal factory parties.venueOperator settings (seed with terms = wrongTerms))
-  submitFailsWith eAllocationSettlementMismatch (actAs parties.dvv) $
-    exerciseCmd mismatched PoolProposal_Reject with cancelArgs = emptyArgs
-  assertAllocationsPending seed.provider (seedAllocations seed)
-
-  rejected <- submit (proposeAs parties) $
-    exerciseCmd factory PoolFactory_ProposePool with settings; seed
-  submit parties.dvv $ exerciseCmd rejected PoolProposal_Reject with cancelArgs = emptyArgs
-  queryContractId parties.venueOperator rejected >>= (=== None)
-  availableBalance seed.provider settings.baseToken.instrument >>= (=== seed.terms.baseAmount)
-  availableBalance seed.provider settings.quoteToken.instrument >>= (=== seed.terms.quoteAmount)
-
-  -- The rejected seed was returned, so the next proposal locks a fresh one.
-  freshSeed <- seedFixture parties settings factory 100.0 200.0
-  withdrawn <- submit (proposeAs parties) $
-    exerciseCmd factory PoolFactory_ProposePool with settings; seed = freshSeed
-  submit parties.venueOperator $ exerciseCmd withdrawn PoolProposal_Withdraw
-  queryContractId parties.dvv withdrawn >>= (=== None)
-
--- | Acceptance rejects mismatched LP token admins, a different operator and an archived factory.
-acceptanceChecksFactoryAndTokenAdmins : Script ()
-acceptanceChecksFactoryAndTokenAdmins = script do
-  (parties, settings, factory, seed) <- creationFixture ()
-  proposal <- submit (proposeAs parties) $
-    exerciseCmd factory PoolFactory_ProposePool with settings; seed
-
-  -- Check the LP factory admins through proposals the operator wrote directly.
-  let proposalWith lpSettings = submit parties.venueOperator $ createCmd PoolProposal with
-        factoryCid = factory; venueOperator = parties.venueOperator; settings = lpSettings; seed
-  wrongAllocationFactory <- proposalWith (settings with factories = (settings.factories with lp = settings.factories.base))
-  submitFailsWith eAllocationFactoryAdminMismatch (acceptAs parties) $
-    exerciseCmd wrongAllocationFactory acceptArgs
-  let wrongLpFactories = settings.factories with
-        lp = settings.factories.lp with settlementFactory = settings.factories.base.settlementFactory
-  wrongSettlementFactory <- proposalWith (settings with factories = wrongLpFactories)
-  submitFailsWith eSettlementFactoryAdminMismatch (acceptAs parties) $
-    exerciseCmd wrongSettlementFactory acceptArgs
+-- | Acceptance rejects LP factories of another admin, a proposal from another operator, an
+-- expired seed and an archived factory; rejection still returns the seed after the factory is gone.
+acceptanceChecksFactoryTokensAndDeadline : Script ()
+acceptanceChecksFactoryTokensAndDeadline = script do
+  (venue, settings, seed) <- creationFixture ()
+  let parties = venue.parties
+      direct s = submit parties.venueOperator $ createCmd PoolProposal with
+        factoryCid = venue.factoryCid; venueOperator = parties.venueOperator; settings = s; seed
+  wrongAllocation <- direct (settings with factories = (settings.factories with lp = settings.factories.base))
+  submitFailsWith eAllocationFactoryAdminMismatch (acceptAs parties) $ exerciseCmd wrongAllocation acceptArgs
+  let lpWithBaseSettlement = settings.factories.lp with settlementFactory = settings.factories.base.settlementFactory
+  wrongSettlement <- direct (settings with factories = (settings.factories with lp = lpWithBaseSettlement))
+  submitFailsWith eSettlementFactoryAdminMismatch (acceptAs parties) $ exerciseCmd wrongSettlement acceptArgs
 
   otherOperator <- allocateParty "OtherOperator"
   forged <- submit otherOperator $ createCmd PoolProposal with
-    factoryCid = factory; venueOperator = otherOperator; settings; seed
+    factoryCid = venue.factoryCid; venueOperator = otherOperator; settings; seed
   submitFailsWith eFactoryOperatorMismatch (acceptAs parties) $ exerciseCmd forged acceptArgs
 
-  -- Archiving the factory blocks acceptance of pending proposals.
-  submit parties.dvv $ archiveCmd factory
-  submitMustFail (acceptAs parties) $ exerciseCmd proposal acceptArgs
-  queryContractId parties.dvv proposal >>= (=== Some (PoolProposal factory parties.venueOperator settings seed))
-  submit parties.dvv $ exerciseCmd proposal PoolProposal_Reject with cancelArgs = emptyArgs
+  -- A seed whose deadline passed cannot be accepted.
+  now <- getTime
+  shortSeed <- seedBy parties settings venue.factoryCid seed.provider (seed.terms with settlementDeadline = addRelTime now (minutes 1))
+  expiring <- propose venue settings shortSeed
+  setTime (laterBy shortSeed.terms.settlementDeadline)
+  submitFailsWith (deadlineError shortSeed.terms.settlementDeadline) (acceptAs parties) $ exerciseCmd expiring acceptArgs
 
--- | Prepare token registries, a factory and a locked seed; each test submits its own proposal.
-creationFixture : () -> Script (Parties, PoolSettings, ContractId PoolFactory, PoolSeed)
-creationFixture () = do
-  parties <- allocateParties ()
+  -- Archiving the factory blocks acceptance; rejection still returns the seed.
+  proposal <- propose venue settings seed
+  submit parties.dvv $ archiveCmd venue.factoryCid
+  submitMustFail (acceptAs parties) $ exerciseCmd proposal acceptArgs
+  submit parties.dvv $ exerciseCmd proposal PoolProposal_Reject with cancelArgs = emptyArgs
+  assertAllocationsGone seed.provider (seedAllocations seed)
+
+-- | Rejection returns the seed at once; withdrawal leaves it locked until its deadline, after
+-- which the provider recovers it directly. The operator's cancel cannot reach a seed.
+rejectionReturnsTheSeedAndWithdrawalLeavesIt : Script ()
+rejectionReturnsTheSeedAndWithdrawalLeavesIt = script do
+  (venue, settings, seed) <- creationFixture ()
+  let parties = venue.parties
+  rejected <- propose venue settings seed
+  submitFailsAuthorization (actAs parties.venueOperator) $ exerciseCmd rejected PoolProposal_Reject with cancelArgs = emptyArgs
+  submit parties.dvv $ exerciseCmd rejected PoolProposal_Reject with cancelArgs = emptyArgs
+  queryContractId parties.venueOperator rejected >>= (=== None)
+  assertAllocationsGone seed.provider (seedAllocations seed)
+  availableBalance seed.provider settings.baseToken.instrument >>= (=== 100.0)
+  availableBalance seed.provider settings.quoteToken.instrument >>= (=== 200.0)
+
+  -- A seed binds the factory, not a pool, so the operator's cancel on any pool cannot reach it.
+  f <- poolFixture venue 10.0 10.0
+  freshSeed <- seedFixture parties settings venue.factoryCid 100.0 200.0
+  withdrawn <- propose venue settings freshSeed
+  disclosures <- rulesDisclosures f
+  submitFailsWith eAllocationSettlementMismatch (settlementOptions f disclosures) $
+    cancelCmd f (seedId settings.poolId freshSeed.terms) (seedAllocations freshSeed) Screening
+
+  submitFailsAuthorization (actAs parties.dvv) $ exerciseCmd withdrawn PoolProposal_Withdraw
+  submit parties.venueOperator $ exerciseCmd withdrawn PoolProposal_Withdraw
+  queryContractId parties.dvv withdrawn >>= (=== None)
+  assertAllocationsPending freshSeed.provider (seedAllocations freshSeed)
+  setTime (laterBy freshSeed.terms.settlementDeadline)
+  recoverDirectly f freshSeed.provider (seedAllocations freshSeed)
+  availableBalance freshSeed.provider settings.baseToken.instrument >>= (=== 100.0)
+  availableBalance freshSeed.provider settings.quoteToken.instrument >>= (=== 200.0)
+
+-- | Any party may lock the seed, the operator and the DVV included: acceptance is the DVV's own
+-- choice at a reviewed price and the seed is never redeemable, so the trader rule does not apply.
+anyPartyMayLockTheSeed : Script ()
+anyPartyMayLockTheSeed = script do
+  venue <- venueFixture
+  let parties = venue.parties
   settings <- settingsFor parties
-  factory <- submit parties.dvv $ createCmd PoolFactory with dvv = parties.dvv; venueOperator = parties.venueOperator
-  seed <- seedFixture parties settings factory 100.0 200.0
-  pure (parties, settings, factory, seed)
+  terms <- seedTerms 100.0 200.0
+  operatorSeed <- seedBy parties settings venue.factoryCid parties.venueOperator terms
+  proposal <- propose venue settings operatorSeed
+  contracts <- submit (acceptAs parties) $ exerciseCmd proposal acceptArgs
+  Some pool <- queryContractId parties.dvv contracts.poolCid
+  Some receipt <- queryContractId parties.dvv contracts.receiptCid
+  receipt.trader === parties.venueOperator
+  receipt.outcome === LiquiditySeeded (SeedOutcome 100.0 200.0 pool.lockedSupply)
+  availableBalance parties.venueOperator pool.lpToken.instrument >>= (=== 0.0)
+  availableBalance parties.venueOperator settings.baseToken.instrument >>= (=== 0.0)
+
+  -- The DVV's own seed is proposed like any other and returns on rejection.
+  dvvSeed <- seedBy parties settings venue.factoryCid parties.dvv terms
+  rejected <- propose venue settings dvvSeed
+  submit parties.dvv $ exerciseCmd rejected PoolProposal_Reject with cancelArgs = emptyArgs
+  assertAllocationsGone parties.dvv (seedAllocations dvvSeed)
+  availableBalance parties.dvv settings.baseToken.instrument >>= (=== 100.0)
+  availableBalance parties.dvv settings.quoteToken.instrument >>= (=== 200.0)

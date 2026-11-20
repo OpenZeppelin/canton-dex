@@ -36,16 +36,16 @@ data WithdrawalTerms = WithdrawalTerms with
     settlementDeadline : Time
   deriving (Eq, Show)
 
--- | The operator's seed: both amounts are taken in full, set the pool's first price and back
--- a locked LP supply that is never minted.
+-- | The seed: both amounts are taken in full, set the pool's first price and back a locked LP
+-- supply that is never minted.
 data SeedTerms = SeedTerms with
     baseAmount : Decimal
     quoteAmount : Decimal
     settlementDeadline : Time
   deriving (Eq, Show)
 
--- | The seed carried by a pool proposal: the liquidity party that locked it, its terms and the
--- two deposit allocations it signed.
+-- | The seed carried by a pool proposal: the party that locked it (any party, the operator
+-- included), its terms and the two deposit allocations it signed.
 data PoolSeed = PoolSeed with
     provider : Party
     terms : SeedTerms

@@ -1,0 +1,143 @@
+-- | Tests the venue delegation: who can settle, revocation, the operator handover, and the
+-- adoption of a pool left out of a handover.
+module Delegation where
+
+import DA.Assert ((===))
+import DA.Foldable (forA_)
+import Daml.Script
+import Errors
+import Fixtures
+import Lib.Liquidity
+import Pool
+import PoolFactory
+import VenueDelegation
+
+-- | Only the current operator, through the delegation, can settle; the batch's own operator
+-- field is replaced by the delegation's.
+operatorSettlesThroughTheDelegationOnly : Script ()
+operatorSettlesThroughTheDelegationOnly = script do
+  (f, alice) <- traderFixture (setupWithReserves 100.0 100.0) "DelegationAlice"
+  item <- prepareDeposit f alice "delegated" 10.0 10.0
+  disclosures <- settlementDisclosures f f.pool.stateCid
+  stranger <- allocateParty "Stranger"
+  let batch = poolDepositArgs f f.pool.stateCid [item]
+  -- Neither the DVV alone, a stranger, nor the operator on the pool directly carries both authorities.
+  submitFailsAuthorization (actAs f.parties.dvv <> readAs f.parties.venueOperator <> discloseMany disclosures) $
+    settleDepositCmd f batch
+  submitFailsAuthorization (actAs stranger <> readAs [f.parties.dvv, f.parties.venueOperator] <> discloseMany disclosures) $
+    settleDepositCmd f batch
+  submitFailsAuthorization (settlementOptions f disclosures) $ exerciseCmd f.pool.poolCid batch
+  -- The delegation supplies the operator: whatever the batch names is replaced.
+  result <- submit (settlementOptions f disclosures) $ settleDepositCmd f (batch with venueOperator = stranger)
+  settledOutcomes result.outcomes === [DepositOutcome 10.0 10.0 0.0 0.0 10.0]
+
+-- | Revocation is the DVV's alone and stops settlement until a new delegation names an operator.
+revocationStopsSettlement : Script ()
+revocationStopsSettlement = script do
+  (f, alice) <- traderFixture (setupWithReserves 100.0 100.0) "RevokeAlice"
+  item <- prepareDeposit f alice "after-revoke" 10.0 10.0
+  submitFailsAuthorization (actAs f.parties.venueOperator) $ exerciseCmd f.venue.delegationCid VenueDelegation_Revoke
+  submit f.parties.dvv $ exerciseCmd f.venue.delegationCid VenueDelegation_Revoke
+  disclosures <- settlementDisclosures f f.pool.stateCid
+  submitNotFound (settlementOptions f disclosures) $ settleDepositCmd f (poolDepositArgs f f.pool.stateCid [item])
+  assertAllocationsPending alice (requestAllocations item.request)
+  -- A new delegation to the same operator resumes: configuration and state still name it.
+  renewed <- submit f.parties.dvv $ createCmd VenueDelegation with
+    dvv = f.parties.dvv; venueOperator = f.parties.venueOperator
+  let g = f with venue = f.venue with delegationCid = renewed
+  (_, outcome) <- settleDeposit g g.pool.stateCid item
+  outcome.lpAmount === 10.0
+
+-- | A handover moves every listed pool to the new operator in one transaction, identical but for
+-- the observer, and keeps pending requests, which settle once their trader is re-granted.
+handoverMovesEveryListedPool : Script ()
+handoverMovesEveryListedPool = script do
+  venue <- venueFixture
+  a <- poolFixture venue 100.0 100.0
+  b <- poolFixture venue 50.0 200.0
+  alice <- allocateParty "HandoverAlice"
+  pending <- prepareDeposit a alice "before-handover" 10.0 10.0
+  Some stateBefore <- queryContractId venue.parties.dvv a.pool.stateCid
+  newOperator <- allocateParty "NewOperator"
+
+  -- The operator cannot hand over; the DVV cannot hand over to the operator itself or to the DVV.
+  submitFailsAuthorization (actAs venue.parties.venueOperator) $
+    exerciseCmd venue.delegationCid VenueDelegation_Handover with newOperator; factoryCid = venue.factoryCid; pools = []
+  forA_ [venue.parties.venueOperator, venue.parties.dvv] $ \same ->
+    submitFailsWith eHandoverOperatorUnchanged (actAs venue.parties.dvv) $
+      exerciseCmd venue.delegationCid VenueDelegation_Handover with newOperator = same; factoryCid = venue.factoryCid; pools = []
+
+  (result, a2) <- handoverTo a newOperator [currentHandover a, currentHandover b]
+  let [aHandover, bHandover] = result.pools
+      a3 = withHandover a2 aHandover
+  queryContractId venue.parties.dvv venue.delegationCid >>= (=== None)
+  queryContractId venue.parties.dvv venue.factoryCid >>= (=== None)
+  Some factory <- queryContractId venue.parties.dvv result.factoryCid
+  factory.venueOperator === newOperator
+  Some stateAfter <- queryContractId newOperator aHandover.stateCid
+  stateAfter === stateBefore with venueOperator = newOperator
+  queryContractId venue.parties.venueOperator aHandover.stateCid >>= (=== None)
+
+  -- The old operator can no longer settle; the new one needs a grant of its own for the pending request.
+  disclosures <- settlementDisclosures a3 a3.pool.stateCid
+  submitNotFound (actAs venue.parties.venueOperator <> readAs venue.parties.dvv <> discloseMany disclosures) $
+    exerciseCmd venue.delegationCid VenueDelegation_SettleDeposits with
+      poolCid = a.pool.poolCid; batch = poolDepositArgs a3 a3.pool.stateCid [pending]
+  -- The new operator is no stakeholder of the old grant: even disclosed, it cannot be fetched under its authority.
+  Some oldGrant <- queryDisclosure @PoolAccess alice pending.accessCid
+  submitFailsAuthorization (settlementOptions a3 (oldGrant :: disclosures)) $
+    settleDepositCmd a3 (poolDepositArgs a3 a3.pool.stateCid [pending])
+  regrant <- accessFixture newOperator alice a.pool.poolCid
+  (_, outcome) <- settleDeposit a3 a3.pool.stateCid (pending with accessCid = regrant)
+  outcome.lpAmount === 10.0
+
+  -- The second pool was moved too.
+  bob <- allocateParty "HandoverBob"
+  let b3 = withHandover (b with venue = a3.venue; parties = a3.parties) bHandover
+  item <- prepareDeposit b3 bob "after-handover" 5.0 20.0
+  (_, bOutcome) <- settleDeposit b3 b3.pool.stateCid item
+  bOutcome.lpAmount === 10.0
+
+-- | A pool left out of a handover cannot be settled by the new operator until the DVV adopts it;
+-- only the DVV adopts, and only a pool that names another operator.
+omittedPoolIsAdoptedLater : Script ()
+omittedPoolIsAdoptedLater = script do
+  venue <- venueFixture
+  a <- poolFixture venue 100.0 100.0
+  b <- poolFixture venue 100.0 100.0
+  bob <- allocateParty "AdoptBob"
+  pending <- prepareDeposit b bob "omitted" 10.0 10.0
+  newOperator <- allocateParty "AdoptingOperator"
+  (_, a2) <- handoverTo a newOperator [currentHandover a]
+  let b2 = b with venue = a2.venue; parties = a2.parties
+  regrant <- accessFixture newOperator bob b.pool.poolCid
+  let item = pending with accessCid = regrant
+  disclosures <- settlementDisclosures b2 b2.pool.stateCid
+  submitFailsWith eConfigurationAuthorityMismatch (settlementOptions b2 disclosures) $
+    settleDepositCmd b2 (poolDepositArgs b2 b2.pool.stateCid [item])
+
+  submitFailsAuthorization (actAs newOperator) $
+    exerciseCmd a2.venue.delegationCid VenueDelegation_AdoptPools with pools = [currentHandover b2]
+  [adopted] <- submit b2.parties.dvv $
+    exerciseCmd a2.venue.delegationCid VenueDelegation_AdoptPools with pools = [currentHandover b2]
+  let b3 = withHandover b2 adopted
+  submitFailsWith ePoolAlreadyAdopted (actAs b3.parties.dvv) $
+    exerciseCmd a2.venue.delegationCid VenueDelegation_AdoptPools with pools = [currentHandover b3]
+  (_, outcome) <- settleDeposit b3 b3.pool.stateCid item
+  outcome.lpAmount === 10.0
+
+-- | A proposal pending at a handover cannot be accepted, because its factory is gone; the DVV
+-- rejects it and the seed returns.
+pendingProposalIsRejectedAfterHandover : Script ()
+pendingProposalIsRejectedAfterHandover = script do
+  venue <- venueFixture
+  settings <- settingsFor venue.parties
+  seed <- seedFixture venue.parties settings venue.factoryCid 100.0 200.0
+  proposal <- submit (proposeAs venue.parties) $
+    exerciseCmd venue.factoryCid PoolFactory_ProposePool with settings; seed
+  newOperator <- allocateParty "SuccessorOperator"
+  _ <- submit venue.parties.dvv $ exerciseCmd venue.delegationCid VenueDelegation_Handover with
+    newOperator; factoryCid = venue.factoryCid; pools = []
+  submitMustFail (acceptAs venue.parties) $ exerciseCmd proposal acceptArgs
+  submit venue.parties.dvv $ exerciseCmd proposal PoolProposal_Reject with cancelArgs = emptyArgs
+  assertAllocationsGone seed.provider (seedAllocations seed)

@@ -136,3 +136,16 @@ invalidMathInputsFail = script do
     exerciseCmd probe MathProbe_InitialLp with base = 100000000000000.0; quote = 1.0
   submitFailsWith eNegativeMathAmount (actAs p) $
     exerciseCmd probe MathProbe_InitialLp with base = -1.0; quote = 1.0
+
+-- | The swap reference: the fee is taken on the input at its precision and the output floors,
+-- so the reference satisfies the fee-exclusive bound and one unit more violates it.
+swapReferenceRoundsDown : Script ()
+swapReferenceRoundsDown = script do
+  amountInWithFee 6 30.0 10.0 === 9.97
+  amountInWithFee 0 30.0 1.0 === 0.0
+  calculateSwapOutput 6 6 30.0 100.0 300.0 10.0 === 27.198326
+  calculateSwapOutput 6 6 0.0 100.0 300.0 10.0 === 27.272727
+  let net : Decimal = 9.97
+      out : Decimal = 27.198326
+  assert ((100.0 + net) * (300.0 - out) >= 100.0 * 300.0)
+  assert ((100.0 + net) * (300.0 - out - 0.000001) < 100.0 * 300.0)

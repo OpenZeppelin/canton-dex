@@ -46,6 +46,10 @@ poolTokens pool config = PoolTokens with
 validatePoolTokens : Party -> PoolTokens -> Update ()
 validatePoolTokens actor tokens = forA_ [tokens.base, tokens.quote, tokens.lp] (validateToken actor)
 
+-- | The admins of the pool's three instruments: the only parties whose allocations the pool cancels.
+poolAdmins : Pool -> [Party]
+poolAdmins pool = [pool.baseToken.instrument.admin, pool.quoteToken.instrument.admin, pool.lpToken.instrument.admin]
+
 -- | Records a completed swap: the signed terms, the allocations settled, the output paid and
 -- the state the batch consumed, which the trader can compare with the state they were served.
 template SwapReceipt
@@ -149,8 +153,10 @@ template Pool
 
     -- | Returns one request's locked funds early: cancels its remaining allocations as the DVV
     -- executor with the reason recorded under the documented key. Every allocation must be
-    -- signed by its token admin and bound to this pool and settlement id. A swap's input
-    -- and receipt are cancelled together for the same trader.
+    -- signed by one of the pool's token admins and bound to this pool and the given settlement
+    -- id, so one request can never cancel another's funds and no foreign implementation of the
+    -- allocation interface ever runs with `dvv`'s authority. A swap's input and receipt are
+    -- cancelled together for the same trader. No state is cited; reserves and supply are untouched.
     nonconsuming choice Pool_CancelRequest : ()
       with
         venueOperator : Party
@@ -163,15 +169,9 @@ template Pool
         assertMsg eCancelNeedsAllocations (not (null allocationCids))
         assertMsg eDuplicateAllocation (unique allocationCids)
         let settlement = settlementForPool dvv self settlementId
-        allocations <- forA allocationCids $ \cid -> do
-          allocation <- fetch cid
-          let a = view allocation
-          -- The pool trusts each token admin to sign allocations only from approved implementations.
-          assertMsg eAllocationAdminNotSignatory (a.allocation.admin `elem` signatory allocation)
-          assertMsg eAllocationSettlementMismatch (a.settlement == settlement)
-          pure a
+        allocations <- forA allocationCids (requireRegistryAllocation (poolAdmins this) settlement)
         checkSwapCancellation this settlementId allocations
-        cancelAllocations dvv reason cancelArgs allocationCids
+        cancelAllocations (poolAdmins this) settlement dvv reason cancelArgs allocationCids
 
 -- | Stores the swap fee and the registries' current factories. There is no configured initial
 -- ratio: the operator's seed, settled in acceptance, sets the pool's first price.

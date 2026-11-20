@@ -7,12 +7,11 @@ import Daml.Script
 import Errors
 import Fixtures
 import Pool
-import Splice.Api.Token.MetadataV1 (emptyMetadata)
 
 -- | The operator can read the pool through its configuration; the DVV and a trader cannot.
 operatorReadsPool : Script ()
 operatorReadsPool = script do
-  PoolFixture{parties, pool} <- emptyPool 1.0
+  PoolFixture{parties, pool} <- setupWithReserves 1.0 1.0
   trader <- allocateParty "Trader"
   Some expected <- queryContractId parties.dvv pool.poolCid
   Some poolDisclosure <- queryDisclosure @Pool parties.dvv pool.poolCid
@@ -31,7 +30,7 @@ operatorReadsPool = script do
 -- | GetPool rejects a configuration signed by a different DVV.
 getPoolRejectsWrongAuthority : Script ()
 getPoolRejectsWrongAuthority = script do
-  PoolFixture{parties, pool} <- emptyPool 1.0
+  PoolFixture{parties, pool} <- setupWithReserves 1.0 1.0
   otherDvv <- allocateParty "OtherDVV"
   Some config <- queryContractId parties.dvv pool.configCid
 
@@ -41,23 +40,21 @@ getPoolRejectsWrongAuthority = script do
   submitFailsWith eConfigurationAuthorityMismatch (actAs parties.dvv) $
     exerciseCmd forged PoolConfig_GetPool
 
--- | Settlement needs `dvv` and the pool's fixed operator together.
-settlementNeedsDvvAndOperator : Script ()
-settlementNeedsDvvAndOperator = script do
-  PoolFixture{parties, pool} <- emptyPool 1.0
-  let settle = exerciseCmd pool.poolCid Pool_SettleSwaps with
-        venueOperator = parties.venueOperator; configCid = pool.configCid; stateCid = pool.stateCid
-        requests = []; meta = emptyMetadata
-
-  forA_ [actAs parties.dvv, actAs parties.venueOperator <> readAs parties.dvv] $ \options ->
-    submitFailsAuthorization options settle
-  result <- submit (actAs [parties.dvv, parties.venueOperator]) settle
-  result.stateCid === pool.stateCid
+-- | Traders have no view of the reserve state; the operator does.
+traderCannotObservePoolState : Script ()
+traderCannotObservePoolState = script do
+  (f, trader) <- traderFixture (setupWithReserves 100.0 100.0) "Observer"
+  item <- prepareDeposit f trader "observe" 10.0 10.0
+  (stateCid, _) <- settleDeposit f f.pool.stateCid item
+  query @PoolState trader >>= (=== [])
+  queryContractId trader stateCid >>= (=== None)
+  Some state <- queryContractId f.parties.venueOperator stateCid
+  state.lpTokenSupply === 110.0
 
 -- | Only the DVV can update the fee, creating a new configuration.
 dvvUpdatesFee : Script ()
 dvvUpdatesFee = script do
-  PoolFixture{parties, pool} <- emptyPool 1.0
+  PoolFixture{parties, pool} <- setupWithReserves 1.0 1.0
   Some config <- queryContractId parties.dvv pool.configCid
 
   submitFailsAuthorization (actAs parties.venueOperator) $
@@ -72,7 +69,7 @@ dvvUpdatesFee = script do
 -- | Negative, fractional and 100% fees fail without replacing the configuration.
 invalidFeesPreserveConfiguration : Script ()
 invalidFeesPreserveConfiguration = script do
-  PoolFixture{parties, pool} <- emptyPool 1.0
+  PoolFixture{parties, pool} <- setupWithReserves 1.0 1.0
   Some config <- queryContractId parties.dvv pool.configCid
 
   forA_ [-1.0, 30.5, 10000.0] $ \fee ->
