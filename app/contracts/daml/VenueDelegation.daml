@@ -1,0 +1,98 @@
+-- | Carries the DVV's authority to the current venue operator.
+-- The operator settles and cancels through this contract alone; the DVV never submits a batch.
+module VenueDelegation where
+
+import Errors
+import Pool
+import PoolFactory
+
+-- | The configuration and reserve state of one pool, replaced together at a handover.
+data PoolHandover = PoolHandover with
+    configCid : ContractId PoolConfig
+    stateCid : ContractId PoolState
+  deriving (Eq, Show)
+
+-- | The successor contracts a handover creates.
+data HandoverResult = HandoverResult with
+    delegationCid : ContractId VenueDelegation
+    factoryCid : ContractId PoolFactory
+    pools : [PoolHandover]
+  deriving (Eq, Show)
+
+-- | Names the current venue operator and lets it exercise the pool choices the DVV signs for.
+-- The authorizers of a choice are the contract's signatories plus its controllers, so a
+-- choice here carries `dvv` and `venueOperator` into the `Pool` choices it exercises.
+-- Exactly one delegation is meant to be active per venue; only the DVV replaces or revokes it.
+template VenueDelegation
+  with
+    dvv : Party
+    venueOperator : Party
+  where
+    signatory dvv
+    observer venueOperator
+    ensure dvv /= venueOperator
+
+    -- | Settles a batch of swaps on one pool. The delegation supplies the operator;
+    -- the operator named in `batch` is replaced by this contract's field.
+    nonconsuming choice VenueDelegation_SettleSwaps : SwapBatchResult
+      with
+        poolCid : ContractId Pool
+        batch : Pool_SettleSwaps
+      controller venueOperator
+      do exercise poolCid batch with venueOperator
+
+    -- | Settles a batch of liquidity deposits on one pool.
+    nonconsuming choice VenueDelegation_SettleDeposits : DepositBatchResult
+      with
+        poolCid : ContractId Pool
+        batch : Pool_SettleDeposits
+      controller venueOperator
+      do exercise poolCid batch with venueOperator
+
+    -- | Settles a batch of liquidity withdrawals on one pool.
+    nonconsuming choice VenueDelegation_SettleWithdrawals : WithdrawalBatchResult
+      with
+        poolCid : ContractId Pool
+        batch : Pool_SettleWithdrawals
+      controller venueOperator
+      do exercise poolCid batch with venueOperator
+
+    -- | Revokes the operator without naming a successor: the venue's emergency brake.
+    -- Pools, states and pending allocations are untouched; nothing can settle until the
+    -- DVV issues a new delegation and replaces the factory, configurations and states.
+    choice VenueDelegation_Revoke : ()
+      controller dvv
+      do pure ()
+
+    -- | Replaces the operator in one transaction: this delegation, the factory and every
+    -- listed pool's configuration and state are archived and recreated with the new
+    -- operator, otherwise identical. `Pool` is never recreated, so pending allocations,
+    -- which bind the pool cid, stay valid. A pool left out of the list keeps contracts
+    -- naming the old operator and cannot be settled by the new one.
+    choice VenueDelegation_Handover : HandoverResult
+      with
+        newOperator : Party
+        factoryCid : ContractId PoolFactory
+        pools : [PoolHandover]
+      controller dvv
+      do
+        assertMsg eHandoverOperatorUnchanged (newOperator /= venueOperator && newOperator /= dvv)
+        factory <- fetch factoryCid
+        assertMsg eFactoryAuthorityMismatch (factory.dvv == dvv)
+        assertMsg eFactoryOperatorMismatch (factory.venueOperator == venueOperator)
+        archive factoryCid
+        successorFactoryCid <- create factory with venueOperator = newOperator
+        successors <- forA pools $ \pool -> do
+          config <- fetch pool.configCid
+          assertMsg eConfigurationAuthorityMismatch (config.dvv == dvv && config.venueOperator == venueOperator)
+          state <- fetch pool.stateCid
+          assertMsg eStatePoolMismatch (state.poolCid == config.poolCid)
+          assertMsg eStateAuthorityMismatch (state.dvv == dvv && state.venueOperator == venueOperator)
+          -- A pool listed twice fails here: its contracts are already consumed.
+          archive pool.configCid
+          archive pool.stateCid
+          configCid <- create config with venueOperator = newOperator
+          stateCid <- create state with venueOperator = newOperator
+          pure PoolHandover with configCid; stateCid
+        delegationCid <- create this with venueOperator = newOperator
+        pure HandoverResult with delegationCid; factoryCid = successorFactoryCid; pools = successors

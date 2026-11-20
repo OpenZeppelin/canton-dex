@@ -58,6 +58,9 @@ eConfigurationAuthorityMismatch = "Configuration authority mismatch"
 eStateAuthorityMismatch : Text
 eStateAuthorityMismatch = "State authority mismatch"
 
+eHandoverOperatorUnchanged : Text
+eHandoverOperatorUnchanged = "The new operator must differ from the current operator and the DVV"
+
 eReserveNotBacked : Text -> Text
 eReserveNotBacked label = "The " <> label <> " holding does not match the recorded reserve"
 

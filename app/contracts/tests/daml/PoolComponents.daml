@@ -7,6 +7,7 @@ import Daml.Script
 import Errors
 import Fixtures
 import Pool
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
 
 -- | The operator can read the pool through its configuration; the DVV and a trader cannot.
 operatorReadsPool : Script ()
@@ -45,7 +46,8 @@ settlementNeedsDvvAndOperator : Script ()
 settlementNeedsDvvAndOperator = script do
   PoolFixture{parties, pool} <- emptyPool 1.0
   let settle = exerciseCmd pool.poolCid Pool_SettleSwaps with
-        configCid = pool.configCid; stateCid = pool.stateCid; batchId = "batch-1"; requests = []
+        venueOperator = parties.venueOperator; configCid = pool.configCid; stateCid = pool.stateCid
+        batchId = "batch-1"; requests = []; meta = emptyMetadata
 
   forA_ [actAs parties.dvv, actAs parties.venueOperator <> readAs parties.dvv] $ \options ->
     submitFailsAuthorization options settle

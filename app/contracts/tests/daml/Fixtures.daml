@@ -201,11 +201,11 @@ settleDeposit f stateCid item = do
 
 poolDepositArgs : PoolFixture -> ContractId PoolState -> [DepositBatchRequest] -> Pool_SettleDeposits
 poolDepositArgs f stateCid requests = Pool_SettleDeposits with
-  configCid = f.pool.configCid; stateCid; requests
+  venueOperator = f.parties.venueOperator; configCid = f.pool.configCid; stateCid; requests; meta = emptyMetadata
 
 poolWithdrawalArgs : PoolFixture -> ContractId PoolState -> [WithdrawalBatchRequest] -> Pool_SettleWithdrawals
 poolWithdrawalArgs f stateCid requests = Pool_SettleWithdrawals with
-  configCid = f.pool.configCid; stateCid; requests
+  venueOperator = f.parties.venueOperator; configCid = f.pool.configCid; stateCid; requests; meta = emptyMetadata
 
 settlementOptions : PoolFixture -> [Disclosure] -> SubmitOptions
 settlementOptions f disclosures = actAs [f.parties.dvv, f.parties.venueOperator] <> discloseMany disclosures

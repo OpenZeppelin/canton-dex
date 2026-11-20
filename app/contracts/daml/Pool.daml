@@ -12,7 +12,7 @@ import Lib.Tokens
 import Splice.Api.Token.AllocationV2 qualified as A
 import Splice.Api.Token.HoldingV2 (Account)
 import Splice.Api.Token.HoldingV2 qualified as H
-import Splice.Api.Token.MetadataV1 (ExtraArgs, emptyMetadata)
+import Splice.Api.Token.MetadataV1 (ExtraArgs, Metadata, emptyMetadata)
 import Splice.TokenStandard.Utils (basicAccount, burnAccount, senderSide, toAnyContractId)
 
 -- TODO: Complete the swap request type definitions.
@@ -44,8 +44,11 @@ template SwapReceipt
 -- | Defines the pool's tokens and the account holding its reserves.
 -- Reserve balances are tracked separately in PoolState.
 -- `dvv` is multi-hosted with a confirmation threshold, so every choice it controls
--- is confirmed by its hosting participants. `venueOperator` is the venue's single
--- operator for the pool's lifetime; replacing it archives and recreates the contracts.
+-- is confirmed by its hosting participants. `venueOperator` records the operator that
+-- founded the pool and carries no authority: the current operator is named by the
+-- venue delegation, which passes it into the settle choices as the `venueOperator`
+-- choice argument. A `Pool` is never recreated, so a handover keeps every pending
+-- allocation, which binds the pool cid, valid.
 template Pool
   with
     dvv : Party
@@ -65,17 +68,25 @@ template Pool
       && account.owner == Some dvv
       && account.provider == None
 
+    -- The settle choices name `venueOperator` as a choice argument beside `dvv`, so they
+    -- are reachable only where both authorities are present: the venue delegation, which
+    -- supplies the operator from its own field. The argument shadows the founding
+    -- operator recorded in the template, and every check below uses the argument.
+
     -- | Settles a batch of swaps in arrival order and returns their receipts and output amounts.
     -- A request may be left out only when it failed a transient check such as `minOut`.
+    -- `meta` carries batch annotations under documented keys; the pool does not read it.
     nonconsuming choice Pool_SettleSwaps : SwapBatchResult
       with
+        venueOperator : Party
         configCid : ContractId PoolConfig
         stateCid : ContractId PoolState
         batchId : Text
         requests : [BatchRequest]
+        meta : Metadata
       controller dvv, venueOperator
       do
-        _ <- loadConfigAndState this self configCid stateCid
+        _ <- loadConfigAndState this self venueOperator configCid stateCid
         -- TODO: Implement swap settlement.
         pure (SwapBatchResult stateCid [] [])
 
@@ -84,26 +95,32 @@ template Pool
     -- A request may be left out only when it failed a transient check.
     nonconsuming choice Pool_SettleDeposits : DepositBatchResult
       with
+        venueOperator : Party
         configCid : ContractId PoolConfig
         stateCid : ContractId PoolState
         requests : [DepositBatchRequest]
+        meta : Metadata
       controller dvv, venueOperator
       do
-        settleBatch this self configCid stateCid requests settleDepositRequest LiquidityDeposited
+        settleBatch this self venueOperator configCid stateCid requests settleDepositRequest LiquidityDeposited
 
     -- | Settles a batch of withdrawals in arrival order and burns the redeemed LP tokens.
     -- Each request must carry an active access grant for its trader.
     -- A request may be left out only when it failed a transient check.
     nonconsuming choice Pool_SettleWithdrawals : WithdrawalBatchResult
       with
+        venueOperator : Party
         configCid : ContractId PoolConfig
         stateCid : ContractId PoolState
         requests : [WithdrawalBatchRequest]
+        meta : Metadata
       controller dvv, venueOperator
       do
-        settleBatch this self configCid stateCid requests settleWithdrawalRequest LiquidityWithdrawn
+        settleBatch this self venueOperator configCid stateCid requests settleWithdrawalRequest LiquidityWithdrawn
 
 -- | Stores the swap fee and token ratio for the first liquidity deposit.
+-- Names the current operator as observer; a handover replaces it with an identical
+-- successor naming the new operator.
 template PoolConfig
   with
     -- Fixed fields
@@ -120,12 +137,13 @@ template PoolConfig
     ensure dvv /= venueOperator && validFee feeBps && initialRatio > 0.0
 
     -- | Returns the pool's details.
-    -- Checks that the pool and configuration share the same DVV and operator.
+    -- Checks that the pool and configuration share the same DVV. The pool's own operator
+    -- field is the founding operator and is not compared.
     nonconsuming choice PoolConfig_GetPool : Pool
       controller venueOperator
       do
         pool <- fetch poolCid
-        assertMsg eConfigurationAuthorityMismatch (pool.dvv == dvv && pool.venueOperator == venueOperator)
+        assertMsg eConfigurationAuthorityMismatch (pool.dvv == dvv)
         pure pool
 
     -- | Replaces the configuration with a valid swap fee.
@@ -140,10 +158,13 @@ template PoolConfig
 
 -- | Records reserve balances, LP token supply and the single holding backing each reserve.
 -- Settlement replaces this contract when reserves change and keeps one holding per token.
+-- The current operator observes it so the backend quotes from its own projection; no
+-- trader does. A handover replaces it with an identical successor naming the new operator.
 template PoolState
   with
     poolCid : ContractId Pool
     dvv : Party
+    venueOperator : Party
     baseReserve : Decimal
     quoteReserve : Decimal
     lpTokenSupply : Decimal
@@ -151,6 +172,7 @@ template PoolState
     quoteHoldingCid : Optional (ContractId H.Holding)
   where
     signatory dvv
+    observer venueOperator
     ensure (baseReserve == 0.0 && quoteReserve == 0.0 && lpTokenSupply == 0.0
         && isNone baseHoldingCid && isNone quoteHoldingCid)
       || (baseReserve > 0.0 && quoteReserve > 0.0 && lpTokenSupply >= minimumLiquidity
@@ -237,24 +259,25 @@ checkAccess poolCid config accessCid trader = do
   assertMsg eAccessRequestMismatch (access.venueOperator == config.venueOperator)
   assertMsg eAccessTraderMismatch (access.trader == trader)
 
--- | Loads the configuration and checks that it belongs to this pool, DVV and operator.
-loadConfig : Pool -> ContractId Pool -> ContractId PoolConfig -> Update PoolConfig
-loadConfig pool poolCid configCid = do
+-- | Loads the configuration and checks that it belongs to this pool and DVV and names
+-- the settling operator, which the delegation supplied as the choice argument.
+loadConfig : Pool -> ContractId Pool -> Party -> ContractId PoolConfig -> Update PoolConfig
+loadConfig pool poolCid venueOperator configCid = do
   config <- fetch configCid
   assertMsg eConfigurationPoolMismatch (config.poolCid == poolCid)
   assertMsg eConfigurationAuthorityMismatch
-    (config.dvv == pool.dvv && config.venueOperator == pool.venueOperator)
+    (config.dvv == pool.dvv && config.venueOperator == venueOperator)
   pure config
 
 -- | Loads the pool's configuration and reserve state.
--- Checks that both reference this pool and its DVV, and that the settlement operator matches.
-loadConfigAndState : Pool -> ContractId Pool -> ContractId PoolConfig -> ContractId PoolState
+-- Checks that both reference this pool and its DVV and name the settling operator.
+loadConfigAndState : Pool -> ContractId Pool -> Party -> ContractId PoolConfig -> ContractId PoolState
   -> Update (PoolConfig, PoolState)
-loadConfigAndState pool poolCid configCid stateCid = do
-  config <- loadConfig pool poolCid configCid
+loadConfigAndState pool poolCid venueOperator configCid stateCid = do
+  config <- loadConfig pool poolCid venueOperator configCid
   state <- fetch stateCid
   assertMsg eStatePoolMismatch (state.poolCid == poolCid)
-  assertMsg eStateAuthorityMismatch (state.dvv == pool.dvv)
+  assertMsg eStateAuthorityMismatch (state.dvv == pool.dvv && state.venueOperator == config.venueOperator)
   pure (config, state)
 
 -- | Bind allocations to this pool, encoded request terms and DVV executor.
@@ -382,11 +405,11 @@ type Settler terms outcome =
 -- | Shared batch workflow: load and check the pool contracts, verify the backing before and after,
 -- settle every request in arrival order, then replace the state once.
 settleBatch : HasField "requestId" terms Text
-  => Pool -> ContractId Pool -> ContractId PoolConfig -> ContractId PoolState
+  => Pool -> ContractId Pool -> Party -> ContractId PoolConfig -> ContractId PoolState
   -> [LiquidityBatchRequest terms] -> Settler terms outcome -> (outcome -> LiquidityOutcome)
   -> Update (LiquidityBatchResult outcome)
-settleBatch pool poolCid configCid stateCid requests settle record = do
-  (config, state) <- loadConfigAndState pool poolCid configCid stateCid
+settleBatch pool poolCid venueOperator configCid stateCid requests settle record = do
+  (config, state) <- loadConfigAndState pool poolCid venueOperator configCid stateCid
   validateBatch (map (\item -> requestAllocations item.request) requests)
   validateBacking pool state
   (next, receipts, outcomes) <- settleRequests pool poolCid config state requests settle record
