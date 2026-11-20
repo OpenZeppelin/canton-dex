@@ -1,33 +1,44 @@
 import react from '@vitejs/plugin-react';
+import { existsSync, readFileSync } from 'node:fs';
+import { parseEnv } from 'node:util';
 import { loadEnv } from 'vite';
 import { defineConfig } from 'vitest/config';
 
-export default defineConfig(({ mode }) => ({
-  plugins: [
-    react(),
-    {
-      name: 'print-local-url',
-      configureServer(server) {
-        server.printUrls = () => {
-          for (const url of server.resolvedUrls?.local ?? []) {
-            server.config.logger.info(`  Local: ${url}`);
-          }
-        };
+export default defineConfig(({ mode }) => {
+  const defaultsFile = '../.env.example';
+  const env = {
+    ...(existsSync(defaultsFile) ? parseEnv(readFileSync(defaultsFile, 'utf8')) : {}),
+    ...loadEnv(mode, '..', ['FRONTEND_', 'BACKEND_INTERNAL_PORT', 'DEX_API_ORIGIN']),
+  };
+  return {
+    plugins: [
+      react(),
+      {
+        name: 'print-local-url',
+        configureServer(server) {
+          server.printUrls = () => {
+            for (const local of server.resolvedUrls?.local ?? []) {
+              const url = new URL(local);
+              if (env.FRONTEND_PUBLISHED_PORT) url.port = env.FRONTEND_PUBLISHED_PORT;
+              server.config.logger.info(`  Local: ${url.href}`);
+            }
+          };
+        },
+      },
+    ],
+    resolve: { tsconfigPaths: true },
+    server: {
+      port: Number(env.FRONTEND_INTERNAL_PORT),
+      strictPort: true,
+      proxy: {
+        '/api': {
+          target: env.DEX_API_ORIGIN ?? `http://127.0.0.1:${String(env.BACKEND_INTERNAL_PORT)}`,
+          rewrite: (path) => path.replace(/^\/api/, ''),
+        },
       },
     },
-  ],
-  resolve: { tsconfigPaths: true },
-  server: {
-    port: 5180,
-    strictPort: true,
-    proxy: {
-      '/api': {
-        target: loadEnv(mode, '.', 'DEX_API_ORIGIN').DEX_API_ORIGIN ?? 'http://127.0.0.1:8080',
-        rewrite: (path) => path.replace(/^\/api/, ''),
-      },
+    test: {
+      environment: 'jsdom',
     },
-  },
-  test: {
-    environment: 'jsdom',
-  },
-}));
+  };
+});

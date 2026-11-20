@@ -10,16 +10,17 @@ services:
     build: ./backend
     init: true
     environment:
+      PORT: "${BACKEND_INTERNAL_PORT}"
       DEX_LEDGER_API_URL: http://canton:3${PARTICIPANT_JSON_API_PORT_SUFFIX}
     volumes:
       - ./backend:/app/backend
       - backend-node-modules:/app/backend/node_modules
     ports:
-      - "127.0.0.1:${BACKEND_PORT:-18080}:8080"
+      - "127.0.0.1:${BACKEND_PORT}:${BACKEND_INTERNAL_PORT}"
     depends_on:
       splice: {condition: service_healthy}
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/').then(r => process.exit(r.status === 404 ? 0 : 1), () => process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:' + process.env.PORT).then(r => process.exit(r.status === 404 ? 0 : 1), () => process.exit(1))"]
       interval: 5s
       timeout: 3s
       start_period: 60s
@@ -39,17 +40,19 @@ services:
     build: ./frontend
     init: true
     environment:
-      DEX_API_ORIGIN: http://backend:8080
+      FRONTEND_INTERNAL_PORT: "${FRONTEND_INTERNAL_PORT}"
+      FRONTEND_PUBLISHED_PORT: "${FRONTEND_PORT:-}"
+      DEX_API_ORIGIN: http://backend:${BACKEND_INTERNAL_PORT}
     volumes:
       - ./frontend:/app/frontend
       - ./client/src:/app/client/src:ro
       - frontend-node-modules:/app/frontend/node_modules
     ports:
-      - "127.0.0.1:${FRONTEND_PORT:-5180}:5180"
+      - "127.0.0.1:${FRONTEND_PORT:-${FRONTEND_INTERNAL_PORT}}:${FRONTEND_INTERNAL_PORT}"
     depends_on:
       client: {condition: service_completed_successfully}
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5180/').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:' + process.env.FRONTEND_INTERNAL_PORT).then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
       interval: 5s
       timeout: 3s
       start_period: 60s

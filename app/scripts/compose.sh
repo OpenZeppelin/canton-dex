@@ -5,10 +5,9 @@ cd "$(dirname "$0")/.."
 export MODULES_DIR="$PWD/docker/modules"
 export LOCALNET_DIR="$MODULES_DIR/localnet"
 
-env_files=(--env-file .env)
-if [[ -f .env.local ]]; then
-  env_files+=(--env-file .env.local)
-fi
+env_files=(--env-file .env.example)
+if [[ -f .env ]]; then env_files+=(--env-file .env); fi
+if [[ -f .env.local ]]; then env_files+=(--env-file .env.local); fi
 
 exec docker compose --project-directory . "${env_files[@]}" \
   --env-file docker/modules/localnet/compose.env \

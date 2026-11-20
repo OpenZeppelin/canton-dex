@@ -58,7 +58,7 @@ services:
       - ${LOCALNET_DIR}/conf/canton/app-provider/app.conf:/app/app-provider/on/app.conf:ro
       - ${LOCALNET_DIR}/conf/canton/sv:/app/sv/on:ro
     ports:
-      - "127.0.0.1:${APP_PROVIDER_LEDGER_PORT:-3975}:3${PARTICIPANT_JSON_API_PORT_SUFFIX}"
+      - "127.0.0.1:${APP_PROVIDER_LEDGER_PORT}:3${PARTICIPANT_JSON_API_PORT_SUFFIX}"
     healthcheck:
       test: ["CMD", "bash", "/app/health-check.sh"]
       interval: 20s

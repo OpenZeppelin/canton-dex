@@ -1,4 +1,6 @@
-const ledgerApi = new URL(process.env.DEX_LEDGER_API_URL ?? 'http://127.0.0.1:3975');
+import { ledgerApiUrl } from '../platform/config.js';
+
+const ledgerApi = new URL(ledgerApiUrl);
 if (!['http:', 'https:'].includes(ledgerApi.protocol) || ledgerApi.username || ledgerApi.password) {
   throw new Error('DEX_LEDGER_API_URL must be an HTTP(S) URL without credentials');
 }

@@ -4,5 +4,4 @@ WORKDIR /app/frontend
 RUN mkdir -p node_modules && chown node:node node_modules
 USER node
 
-EXPOSE 5180
 CMD ["sh", "-ec", "npm ci --no-audit --no-fund && exec npm run dev -- --host 0.0.0.0"]

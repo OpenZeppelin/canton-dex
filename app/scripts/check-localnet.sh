@@ -2,7 +2,8 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-env_files=(--env-file .env)
+env_files=(--env-file .env.example)
+if [[ -f .env ]]; then env_files+=(--env-file .env); fi
 if [[ -f .env.local ]]; then env_files+=(--env-file .env.local); fi
 
 docker compose "${env_files[@]}" exec -T canton sh -eu -c \
