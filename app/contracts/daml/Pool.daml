@@ -4,6 +4,7 @@ module Pool where
 
 import DA.Assert (assertWithinDeadline)
 import DA.List (unique)
+import DA.Optional (mapOptional)
 import Errors
 import Lib.Liquidity
 import Lib.Math
@@ -252,13 +253,12 @@ loadPool access configCid = do
   pool <- exercise configCid PoolConfig_GetPool
   pure (pool, config)
 
--- | Checks that an access grant is for this pool and operator and names the request's trader.
-checkAccess : ContractId Pool -> PoolConfig -> ContractId PoolAccess -> Party -> Update ()
-checkAccess poolCid config accessCid trader = do
+-- | Whether the grant is for this pool and the current operator and names the request's trader.
+-- An archived grant aborts the batch at fetch; a mismatch skips the request.
+accessMatches : ContractId Pool -> PoolConfig -> ContractId PoolAccess -> Party -> Update Bool
+accessMatches poolCid config accessCid trader = do
   access <- fetch accessCid
-  assertMsg eAccessPoolMismatch (access.poolCid == poolCid)
-  assertMsg eAccessRequestMismatch (access.venueOperator == config.venueOperator)
-  assertMsg eAccessTraderMismatch (access.trader == trader)
+  pure (access.poolCid == poolCid && access.venueOperator == config.venueOperator && access.trader == trader)
 
 -- | Loads the configuration and checks that it belongs to this pool and DVV and names
 -- the settling operator, which the delegation supplied as the choice argument.
@@ -287,28 +287,37 @@ poolSettlement config id = A.SettlementInfo with
   executors = [config.dvv]; id
   cid = Some (toAnyContractId config.poolCid); meta = emptyMetadata
 
--- | Reject invalid deposit limits, ratio bounds, token precision or expired deadlines.
+-- | The first malformed deposit term: id, limits, ratio bounds or token precision.
+depositTermsError : Pool -> DepositTerms -> Optional Text
+depositTermsError pool t = firstError
+  [ (t.requestId /= "", eIdRequired)
+  , (t.maxBaseAmount > 0.0, eInvalidDepositBaseAmount)
+  , (t.maxQuoteAmount > 0.0, eInvalidDepositQuoteAmount)
+  , (t.minLpOut >= 0.0, eInvalidDepositMinLpOut)
+  , (t.minRatio > 0.0, eInvalidDepositMinRatio)
+  , (t.maxRatio >= t.minRatio, eInvalidDepositMaxRatio)
+  , (quantized pool.baseToken t.maxBaseAmount && quantized pool.quoteToken t.maxQuoteAmount
+      && quantized pool.lpToken t.minLpOut, eInvalidAmountPrecision) ]
+
+-- | Reject malformed deposit terms or an expired deadline at request time.
 validateDepositTerms : Pool -> DepositTerms -> Update ()
 validateDepositTerms pool t = do
-  assertMsg eIdRequired (t.requestId /= "")
-  assertMsg eInvalidDepositBaseAmount (t.maxBaseAmount > 0.0)
-  assertMsg eInvalidDepositQuoteAmount (t.maxQuoteAmount > 0.0)
-  assertMsg eInvalidDepositMinLpOut (t.minLpOut >= 0.0)
-  assertMsg eInvalidDepositMinRatio (t.minRatio > 0.0)
-  assertMsg eInvalidDepositMaxRatio (t.maxRatio >= t.minRatio)
-  assertMsg eInvalidAmountPrecision (quantized pool.baseToken t.maxBaseAmount
-    && quantized pool.quoteToken t.maxQuoteAmount && quantized pool.lpToken t.minLpOut)
+  requireNone (depositTermsError pool t)
   assertWithinDeadline liquiditySettlementDeadlineLabel t.settlementDeadline
 
--- | Require positive LP input, nonnegative minimum payouts, correct token precision and a live deadline.
+-- | The first malformed withdrawal term: id, LP input, minimum payouts or token precision.
+withdrawalTermsError : Pool -> WithdrawalTerms -> Optional Text
+withdrawalTermsError pool t = firstError
+  [ (t.requestId /= "", eIdRequired)
+  , (t.lpAmount > 0.0, eInvalidWithdrawalLpAmount)
+  , (t.minBaseOut >= 0.0, eInvalidWithdrawalMinBaseOut)
+  , (t.minQuoteOut >= 0.0, eInvalidWithdrawalMinQuoteOut)
+  , (quantized pool.baseToken t.minBaseOut && quantized pool.quoteToken t.minQuoteOut, eInvalidAmountPrecision) ]
+
+-- | Reject malformed withdrawal terms or an expired deadline at request time.
 validateWithdrawalTerms : Pool -> WithdrawalTerms -> Update ()
 validateWithdrawalTerms pool t = do
-  assertMsg eIdRequired (t.requestId /= "")
-  assertMsg eInvalidWithdrawalLpAmount (t.lpAmount > 0.0)
-  assertMsg eInvalidWithdrawalMinBaseOut (t.minBaseOut >= 0.0)
-  assertMsg eInvalidWithdrawalMinQuoteOut (t.minQuoteOut >= 0.0)
-  assertMsg eInvalidAmountPrecision
-    (quantized pool.baseToken t.minBaseOut && quantized pool.quoteToken t.minQuoteOut)
+  requireNone (withdrawalTermsError pool t)
   assertWithinDeadline liquiditySettlementDeadlineLabel t.settlementDeadline
 
 -- | Lock the trader's maximum base and quote deposits and authorize LP receipt under the same terms.
@@ -361,15 +370,31 @@ data LiquidityBatchRequest terms = LiquidityBatchRequest with
 type DepositBatchRequest = LiquidityBatchRequest DepositTerms
 type WithdrawalBatchRequest = LiquidityBatchRequest WithdrawalTerms
 
--- | Collects the new state ID, receipts and outcomes of a settled batch.
-data LiquidityBatchResult outcome = LiquidityBatchResult with
-    stateCid : ContractId PoolState
-    receiptCids : [ContractId LiquidityReceipt]
-    outcomes : [outcome]
+-- | One entry per input request, in order: the receipt and outcome of a settled request, or
+-- the reason it was skipped. A skipped request keeps its allocations for a later batch.
+data RequestOutcome receipt outcome
+  = Settled with receiptCid : ContractId receipt; outcome : outcome
+  | Skipped with reason : SkipReason
   deriving (Eq, Show)
 
-type DepositBatchResult = LiquidityBatchResult DepositOutcome
-type WithdrawalBatchResult = LiquidityBatchResult WithdrawalOutcome
+-- | The successor state and one outcome per request of a settled batch.
+data BatchResult receipt outcome = BatchResult with
+    stateCid : ContractId PoolState
+    outcomes : [RequestOutcome receipt outcome]
+  deriving (Eq, Show)
+
+type DepositBatchResult = BatchResult LiquidityReceipt DepositOutcome
+type WithdrawalBatchResult = BatchResult LiquidityReceipt WithdrawalOutcome
+
+settledReceipts : [RequestOutcome receipt outcome] -> [ContractId receipt]
+settledReceipts = mapOptional $ \item -> case item of
+  Settled cid _ -> Some cid
+  Skipped _ -> None
+
+settledOutcomes : [RequestOutcome receipt outcome] -> [outcome]
+settledOutcomes = mapOptional $ \item -> case item of
+  Settled _ outcome -> Some outcome
+  Skipped _ -> None
 
 -- | Records a completed liquidity deposit or withdrawal.
 template LiquidityReceipt
@@ -399,72 +424,92 @@ validateBacking pool state = do
   assertMsg (eReserveNotBacked "base") (baseTotal == state.baseReserve)
   assertMsg (eReserveNotBacked "quote") (quoteTotal == state.quoteReserve)
 
--- | Settles one request against the current state.
+-- | Settles one request against the current state, or says why it is skipped. Every check
+-- runs before the request's registry calls, so a skip leaves nothing on ledger for it.
 type Settler terms outcome =
-  Pool -> PoolConfig -> PoolState -> LiquidityBatchRequest terms -> Update (PoolState, outcome)
+  Pool -> PoolConfig -> PoolState -> LiquidityBatchRequest terms -> Update (Either SkipReason (PoolState, outcome))
 
 -- | Shared batch workflow: load and check the pool contracts, verify the backing before and after,
--- settle every request in arrival order, then replace the state once.
+-- settle or skip every request in arrival order, then replace the state once. A batch in which
+-- every request is skipped consumed nothing and leaves the state in place.
 settleBatch : HasField "requestId" terms Text
   => Pool -> ContractId Pool -> Party -> ContractId PoolConfig -> ContractId PoolState
   -> [LiquidityBatchRequest terms] -> Settler terms outcome -> (outcome -> LiquidityOutcome)
-  -> Update (LiquidityBatchResult outcome)
+  -> Update (BatchResult LiquidityReceipt outcome)
 settleBatch pool poolCid venueOperator configCid stateCid requests settle record = do
   (config, state) <- loadConfigAndState pool poolCid venueOperator configCid stateCid
   validateBatch (map (\item -> requestAllocations item.request) requests)
   validateBacking pool state
-  (next, receipts, outcomes) <- settleRequests pool poolCid config state requests settle record
-  validateBacking pool next
-  archive stateCid
-  nextCid <- create next
-  pure LiquidityBatchResult with stateCid = nextCid; receiptCids = receipts; outcomes
+  (next, outcomes) <- settleRequests pool poolCid config state requests settle record
+  if null (settledReceipts outcomes) then pure BatchResult with stateCid; outcomes
+  else do
+    validateBacking pool next
+    archive stateCid
+    nextCid <- create next
+    pure BatchResult with stateCid = nextCid; outcomes
 
--- | Fold the batch in order: check the trader's access grant, settle, and record a receipt.
+-- | Fold the batch in order: check the grant and the trader, settle or skip, and record a
+-- receipt for each settled request. A skipped request leaves the state unchanged.
 settleRequests : HasField "requestId" terms Text
   => Pool -> ContractId Pool -> PoolConfig -> PoolState -> [LiquidityBatchRequest terms]
   -> Settler terms outcome -> (outcome -> LiquidityOutcome)
-  -> Update (PoolState, [ContractId LiquidityReceipt], [outcome])
-settleRequests _ _ _ state [] _ _ = pure (state, [], [])
+  -> Update (PoolState, [RequestOutcome LiquidityReceipt outcome])
+settleRequests _ _ _ state [] _ _ = pure (state, [])
 settleRequests pool poolCid config state (item :: rest) settle record = do
   let request = item.request
-  checkAccess poolCid config item.accessCid request.trader
-  requireTraderDistinct pool.dvv config.venueOperator request.trader
-  (next, outcome) <- settle pool config state item
-  settledAt <- getTime
-  receipt <- create LiquidityReceipt with
-    dvv = pool.dvv; venueOperator = config.venueOperator; trader = request.trader; poolCid
-    requestId = getField @"requestId" request.terms; outcome = record outcome; settledAt
-  (finalState, receipts, outcomes) <- settleRequests pool poolCid config next rest settle record
-  pure (finalState, receipt :: receipts, outcome :: outcomes)
+  accessOk <- accessMatches poolCid config item.accessCid request.trader
+  result <-
+    if not accessOk then pure (Left AccessMismatch)
+    else if not (traderDistinct pool.dvv config.venueOperator request.trader) then pure (Left TraderNotDistinct)
+    else settle pool config state item
+  (next, outcome) <- case result of
+    Left reason -> pure (state, Skipped reason)
+    Right (next, settled) -> do
+      settledAt <- getTime
+      receipt <- create LiquidityReceipt with
+        dvv = pool.dvv; venueOperator = config.venueOperator; trader = request.trader; poolCid
+        requestId = getField @"requestId" request.terms; outcome = record settled; settledAt
+      pure (next, Settled receipt settled)
+  (finalState, outcomes) <- settleRequests pool poolCid config next rest settle record
+  pure (finalState, outcome :: outcomes)
 
 -- | Settle one deposit: take the proportional amounts, mint the shares and grow the reserves.
--- Every deposit meets a funded pool, so the amounts follow the current reserves.
+-- Non-transient reasons (terms, deadline, allocations) are checked before the transient
+-- amount checks, so the backend cancels what can never settle and requeues the rest.
 settleDepositRequest : Settler DepositTerms DepositOutcome
 settleDepositRequest pool config state item = do
   let request = item.request
       terms = request.terms
-  validateDepositTerms pool terms
-  let outcome = depositAmounts pool.baseToken pool.quoteToken
-        state.baseReserve state.quoteReserve state.lpTokenSupply terms
       settlement = poolSettlement config (depositId terms)
       context = MoveContext with
         poolAccount = pool.account; trader = request.trader; settlement; deadline = terms.settlementDeadline
-  validateDepositAmounts state.baseReserve state.quoteReserve terms outcome
-  baseHoldingCid <- settleAsset context AssetMove with
-    token = pool.baseToken; label = "base"; flow = DepositAsset terms.maxBaseAmount
-    amount = outcome.baseAmount; reserve = state.baseReserve; holdingCid = Some state.baseHoldingCid
-    allocationCid = request.baseAllocation; args = item.tokenArgs.base
-  quoteHoldingCid <- settleAsset context AssetMove with
-    token = pool.quoteToken; label = "quote"; flow = DepositAsset terms.maxQuoteAmount
-    amount = outcome.quoteAmount; reserve = state.quoteReserve; holdingCid = Some state.quoteHoldingCid
-    allocationCid = request.quoteAllocation; args = item.tokenArgs.quote
-  settleMint pool.lpToken settlement request outcome.lpAmount item.tokenArgs.lp
-  let next = state with
-        baseReserve = state.baseReserve + outcome.baseAmount
-        quoteReserve = state.quoteReserve + outcome.quoteAmount
-        lpTokenSupply = state.lpTokenSupply + outcome.lpAmount
-        baseHoldingCid; quoteHoldingCid
-  pure (next, outcome)
+      baseFlow = DepositAsset terms.maxBaseAmount
+      quoteFlow = DepositAsset terms.maxQuoteAmount
+  unlessSkipped (firstSome
+    [ pure (TermsInvalid <$ depositTermsError pool terms)
+    , expiredSkip terms.settlementDeadline
+    , allocationSkip
+        [ assetAllocationMismatch context pool.baseToken baseFlow request.baseAllocation
+        , assetAllocationMismatch context pool.quoteToken quoteFlow request.quoteAllocation
+        , mintAllocationMismatch pool.lpToken settlement request ] ]) $ do
+    let outcome = depositAmounts pool.baseToken pool.quoteToken
+          state.baseReserve state.quoteReserve state.lpTokenSupply terms
+    unlessSkipped (pure (depositAmountsSkip state.baseReserve state.quoteReserve terms outcome)) $ do
+      baseHoldingCid <- settleAsset context AssetMove with
+        token = pool.baseToken; label = "base"; flow = baseFlow
+        amount = outcome.baseAmount; reserve = state.baseReserve; holdingCid = Some state.baseHoldingCid
+        allocationCid = request.baseAllocation; args = item.tokenArgs.base
+      quoteHoldingCid <- settleAsset context AssetMove with
+        token = pool.quoteToken; label = "quote"; flow = quoteFlow
+        amount = outcome.quoteAmount; reserve = state.quoteReserve; holdingCid = Some state.quoteHoldingCid
+        allocationCid = request.quoteAllocation; args = item.tokenArgs.quote
+      settleMint pool.lpToken settlement request outcome.lpAmount item.tokenArgs.lp
+      let next = state with
+            baseReserve = state.baseReserve + outcome.baseAmount
+            quoteReserve = state.quoteReserve + outcome.quoteAmount
+            lpTokenSupply = state.lpTokenSupply + outcome.lpAmount
+            baseHoldingCid; quoteHoldingCid
+      pure (Right (next, outcome))
 
 -- | Settle one withdrawal: pay both reserves pro rata, burn the LP and shrink the reserves.
 -- The locked seed supply is never in circulation, so it can never be redeemed.
@@ -472,27 +517,34 @@ settleWithdrawalRequest : Settler WithdrawalTerms WithdrawalOutcome
 settleWithdrawalRequest pool config state item = do
   let request = item.request
       terms = request.terms
-  validateWithdrawalTerms pool terms
-  assertMsg eWithdrawalExceedsCirculatingSupply (terms.lpAmount <= state.lpTokenSupply - pool.lockedSupply)
-  let outcome = withdrawalAmounts pool.baseToken pool.quoteToken
-        state.baseReserve state.quoteReserve state.lpTokenSupply terms
       settlement = poolSettlement config (withdrawalId terms)
       context = MoveContext with
         poolAccount = pool.account; trader = request.trader; settlement; deadline = terms.settlementDeadline
-  assertMsg eBelowMinimumOutput (outcome.baseAmount > 0.0 && outcome.quoteAmount > 0.0
-    && outcome.baseAmount >= terms.minBaseOut && outcome.quoteAmount >= terms.minQuoteOut)
-  baseHoldingCid <- settleAsset context AssetMove with
-    token = pool.baseToken; label = "base"; flow = WithdrawAsset (minBaseOutKey, terms.minBaseOut)
-    amount = outcome.baseAmount; reserve = state.baseReserve; holdingCid = Some state.baseHoldingCid
-    allocationCid = request.baseAllocation; args = item.tokenArgs.base
-  quoteHoldingCid <- settleAsset context AssetMove with
-    token = pool.quoteToken; label = "quote"; flow = WithdrawAsset (minQuoteOutKey, terms.minQuoteOut)
-    amount = outcome.quoteAmount; reserve = state.quoteReserve; holdingCid = Some state.quoteHoldingCid
-    allocationCid = request.quoteAllocation; args = item.tokenArgs.quote
-  settleBurn pool.lpToken settlement request item.tokenArgs.lp
-  let next = state with
-        baseReserve = state.baseReserve - outcome.baseAmount
-        quoteReserve = state.quoteReserve - outcome.quoteAmount
-        lpTokenSupply = state.lpTokenSupply - outcome.lpAmount
-        baseHoldingCid; quoteHoldingCid
-  pure (next, outcome)
+      baseFlow = WithdrawAsset (minBaseOutKey, terms.minBaseOut)
+      quoteFlow = WithdrawAsset (minQuoteOutKey, terms.minQuoteOut)
+  unlessSkipped (firstSome
+    [ pure (TermsInvalid <$ withdrawalTermsError pool terms)
+    , expiredSkip terms.settlementDeadline
+    , allocationSkip
+        [ burnAllocationMismatch pool.lpToken settlement request
+        , assetAllocationMismatch context pool.baseToken baseFlow request.baseAllocation
+        , assetAllocationMismatch context pool.quoteToken quoteFlow request.quoteAllocation ]
+    , pure (if terms.lpAmount <= state.lpTokenSupply - pool.lockedSupply then None else Some ExceedsSupply) ]) $ do
+    let outcome = withdrawalAmounts pool.baseToken pool.quoteToken
+          state.baseReserve state.quoteReserve state.lpTokenSupply terms
+    unlessSkipped (pure (withdrawalAmountsSkip terms outcome)) $ do
+      baseHoldingCid <- settleAsset context AssetMove with
+        token = pool.baseToken; label = "base"; flow = baseFlow
+        amount = outcome.baseAmount; reserve = state.baseReserve; holdingCid = Some state.baseHoldingCid
+        allocationCid = request.baseAllocation; args = item.tokenArgs.base
+      quoteHoldingCid <- settleAsset context AssetMove with
+        token = pool.quoteToken; label = "quote"; flow = quoteFlow
+        amount = outcome.quoteAmount; reserve = state.quoteReserve; holdingCid = Some state.quoteHoldingCid
+        allocationCid = request.quoteAllocation; args = item.tokenArgs.quote
+      settleBurn pool.lpToken settlement request item.tokenArgs.lp
+      let next = state with
+            baseReserve = state.baseReserve - outcome.baseAmount
+            quoteReserve = state.quoteReserve - outcome.quoteAmount
+            lpTokenSupply = state.lpTokenSupply - outcome.lpAmount
+            baseHoldingCid; quoteHoldingCid
+      pure (Right (next, outcome))

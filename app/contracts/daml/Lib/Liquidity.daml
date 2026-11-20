@@ -151,17 +151,40 @@ withdrawalAmounts baseToken quoteToken baseReserve quoteReserve supply t = Withd
   quoteAmount = liquidityRatio quoteToken.decimals RoundDown t.lpAmount quoteReserve supply
   lpAmount = t.lpAmount
 
--- | Enforce positive deposits, nonnegative refunds and the trader's minimum LP output.
--- Check the current pool ratio (quote per base) against the trader's signed bounds.
-validateDepositAmounts : Decimal -> Decimal -> DepositTerms -> DepositOutcome -> Update ()
-validateDepositAmounts baseReserve quoteReserve terms result = do
-  assertMsg eDepositSignedLimits (result.baseAmount > 0.0 && result.quoteAmount > 0.0
-    && result.baseRefund >= 0.0 && result.quoteRefund >= 0.0)
-  assertMsg eBelowMinimumOutput (result.lpAmount > 0.0 && result.lpAmount >= terms.minLpOut)
+-- | Why the computed deposit cannot settle: malformed amounts, fewer shares than the trader's
+-- signed minimum, or a pool ratio (quote per base) outside the trader's signed bounds.
+depositAmountsSkip : Decimal -> Decimal -> DepositTerms -> DepositOutcome -> Optional SkipReason
+depositAmountsSkip baseReserve quoteReserve terms result
+  | not (result.baseAmount > 0.0 && result.quoteAmount > 0.0
+      && result.baseRefund >= 0.0 && result.quoteRefund >= 0.0) = Some TermsInvalid
+  | not (result.lpAmount > 0.0 && result.lpAmount >= terms.minLpOut) = Some BelowMinLpOut
   -- Compare on the 10-decimal grid: quote >= base * minRatio iff quote >= ceil(base * minRatio).
-  assertMsg eDepositRatioBounds
-    (quoteReserve >= liquidityRatio 10 RoundUp baseReserve terms.minRatio 1.0
-      && quoteReserve <= liquidityRatio 10 RoundDown baseReserve terms.maxRatio 1.0)
+  | not (quoteReserve >= liquidityRatio 10 RoundUp baseReserve terms.minRatio 1.0
+      && quoteReserve <= liquidityRatio 10 RoundDown baseReserve terms.maxRatio 1.0) = Some RatioOutOfBand
+  | otherwise = None
+
+-- | Why the computed payouts cannot settle: a zero payout or one below its signed minimum.
+withdrawalAmountsSkip : WithdrawalTerms -> WithdrawalOutcome -> Optional SkipReason
+withdrawalAmountsSkip terms result =
+  if result.baseAmount > 0.0 && result.quoteAmount > 0.0
+    && result.baseAmount >= terms.minBaseOut && result.quoteAmount >= terms.minQuoteOut
+  then None else Some BelowMinPayout
+
+-- | Why the trader's LP receipt allocation does not match the deposit terms, or None.
+mintAllocationMismatch : Token -> A.SettlementInfo -> DepositRequest -> Update (Optional Text)
+mintAllocationMismatch lpToken settlement request =
+  let terms = request.terms
+  in allocationMismatch lpToken settlement (basicAccount request.trader) terms.settlementDeadline
+       [] (iterationFunding lpToken 0.0) (minimumMetadata minLpOutKey terms.minLpOut) request.lpAllocation
+
+-- | Why the trader's LP burn allocation does not match the withdrawal terms, or None.
+burnAllocationMismatch : Token -> A.SettlementInfo -> WithdrawalRequest -> Update (Optional Text)
+burnAllocationMismatch lpToken settlement request =
+  let terms = request.terms
+      account = basicAccount request.trader
+      leg = transferLeg "lp-burn" account burnAccount lpToken terms.lpAmount
+  in allocationMismatch lpToken settlement account terms.settlementDeadline
+       [senderSide leg] None emptyMetadata request.lpAllocation
 
 -- | Mint the quoted LP amount to the trader and verify the single holding received matches it exactly.
 settleMint : Token -> A.SettlementInfo -> DepositRequest -> Decimal -> AssetArgs -> Update ()
@@ -169,8 +192,7 @@ settleMint lpToken settlement request amount args = do
   let terms = request.terms
       account = basicAccount request.trader
       leg = transferLeg "lp-mint" mintAccount account lpToken amount
-  checkAllocation lpToken settlement account terms.settlementDeadline
-    [] (iterationFunding lpToken 0.0) (minimumMetadata minLpOutKey terms.minLpOut) request.lpAllocation
+  mintAllocationMismatch lpToken settlement request >>= requireNone
   (mintAllocation, _) <- allocate lpToken settlement mintAccount terms.settlementDeadline
     [senderSide leg] None emptyMetadata [] args.allocation
   (received, _) <- settlePair lpToken settlement [leg] request.lpAllocation [receiverSide leg] mintAllocation [] args.settlement
@@ -186,7 +208,7 @@ settleBurn lpToken settlement request args = do
   let terms = request.terms
       account = basicAccount request.trader
       leg = transferLeg "lp-burn" account burnAccount lpToken terms.lpAmount
-  checkAllocation lpToken settlement account terms.settlementDeadline [senderSide leg] None emptyMetadata request.lpAllocation
+  burnAllocationMismatch lpToken settlement request >>= requireNone
   (burnAllocation, _) <- allocate lpToken settlement burnAccount terms.settlementDeadline [receiverSide leg] None emptyMetadata [] args.allocation
   (received, retained) <- settlePair lpToken settlement [leg] request.lpAllocation [] burnAllocation [] args.settlement
   assertMsg eLpBurnProducedHoldings (null received && null retained)

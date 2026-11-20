@@ -12,9 +12,6 @@ eDuplicateAllocation = "Each allocation can appear only once"
 eInvalidAmountPrecision : Text
 eInvalidAmountPrecision = "Amount has too many decimal places for its token"
 
-eBelowMinimumOutput : Text
-eBelowMinimumOutput = "Output amounts must be positive and meet their signed minimums"
-
 eInvalidPrecision : Text
 eInvalidPrecision = "Precision must be between 0 and 10"
 
@@ -37,12 +34,6 @@ eSeedTooSmall = "The seed must lock a positive LP supply"
 
 eAccessRequestMismatch : Text
 eAccessRequestMismatch = "Access does not match request"
-
-eAccessPoolMismatch : Text
-eAccessPoolMismatch = "Access grant is for a different pool"
-
-eAccessTraderMismatch : Text
-eAccessTraderMismatch = "Access grant is for a different trader"
 
 -- Pool configuration, state and batches
 
@@ -140,17 +131,8 @@ eInvalidWithdrawalMinBaseOut = "Minimum base output cannot be negative"
 eInvalidWithdrawalMinQuoteOut : Text
 eInvalidWithdrawalMinQuoteOut = "Minimum quote output cannot be negative"
 
-eDepositSignedLimits : Text
-eDepositSignedLimits = "Deposit amounts must be positive and within the signed limits"
-
-eDepositRatioBounds : Text
-eDepositRatioBounds = "The pool ratio is outside the trader's signed limits"
-
 eInitialDepositTooLarge : Text
 eInitialDepositTooLarge = "The initial deposit is too large: base times quote must stay below 10^18"
-
-eWithdrawalExceedsCirculatingSupply : Text
-eWithdrawalExceedsCirculatingSupply = "Withdrawal exceeds the redeemable LP supply"
 
 eLpMintDeliveryMismatch : Text
 eLpMintDeliveryMismatch = "Received LP tokens do not match the calculated mint amount"

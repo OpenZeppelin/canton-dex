@@ -7,7 +7,7 @@ import DA.Foldable (forA_)
 import DA.Numeric qualified as Numeric
 import DA.Text qualified as Text
 import DA.TextMap qualified as TextMap
-import DA.Time (time, subTime, convertRelTimeToMicroseconds)
+import DA.Time (time, subTime, convertRelTimeToMicroseconds, isLedgerTimeLT)
 import Splice.Api.Token.AllocationV2 qualified as A
 import Splice.Api.Token.AllocationInstructionV2 qualified as AI
 import Splice.Api.Token.HoldingV2 qualified as H
@@ -22,10 +22,22 @@ data Token = Token with
     decimals : Int
   deriving (Eq, Show)
 
+-- | Whether the trader is neither the pool authority nor the venue operator.
+traderDistinct : Party -> Party -> Party -> Bool
+traderDistinct dvv venueOperator trader = trader /= dvv && trader /= venueOperator
+
 -- | Reject a trader whose party is the pool authority or venue operator.
 requireTraderDistinct : Party -> Party -> Party -> Update ()
 requireTraderDistinct dvv venueOperator trader =
-  assertMsg eTraderAuthorityConflict (trader /= dvv && trader /= venueOperator)
+  assertMsg eTraderAuthorityConflict (traderDistinct dvv venueOperator trader)
+
+-- | The message of the first failing check, or None.
+firstError : [(Bool, Text)] -> Optional Text
+firstError checks = snd <$> find (not . fst) checks
+
+-- | Raise the message, if any, as an assertion failure.
+requireNone : Optional Text -> Update ()
+requireNone = optional (pure ()) (\message -> assertMsg message False)
 
 -- | Require supported precision and factories with the same admin as the instrument.
 validateToken : Party -> Token -> Update ()
@@ -77,6 +89,33 @@ cancelReasonCode reason = case reason of
   Retired -> "retired"
   Rejected -> "rejected"
 
+-- | Why a request is left out of a batch. The backend requeues the transient reasons (the
+-- first line) and cancels the rest; `ExceedsSupply` is transient only in that a later state
+-- may carry enough circulating supply.
+data SkipReason
+  = BelowMinOut | BelowMinLpOut | RatioOutOfBand | BelowMinPayout | OutputOffCurve | OutputNotPositive | ExceedsSupply
+  | Expired | AccessMismatch | TermsInvalid | AllocationMismatch | TraderNotDistinct
+  deriving (Eq, Show)
+
+-- | Run checks in order and return the first result present.
+firstSome : [Update (Optional a)] -> Update (Optional a)
+firstSome [] = pure None
+firstSome (check :: rest) = check >>= optional (firstSome rest) (pure . Some)
+
+-- | Skip when the check reports a reason; otherwise continue.
+unlessSkipped : Update (Optional SkipReason) -> Update (Either SkipReason a) -> Update (Either SkipReason a)
+unlessSkipped check continue = check >>= optional continue (pure . Left)
+
+-- | Skip a request whose deadline has passed; the pool owns the boundary and excludes the instant.
+expiredSkip : Time -> Update (Optional SkipReason)
+expiredSkip deadline = do
+  live <- isLedgerTimeLT deadline
+  pure (if live then None else Some Expired)
+
+-- | Report the first allocation mismatch as one skip reason.
+allocationSkip : [Update (Optional Text)] -> Update (Optional SkipReason)
+allocationSkip checks = fmap (AllocationMismatch <$) (firstSome checks)
+
 -- | Cancel allocations as their executor, recording the reason under the documented key.
 -- Each registry returns the locked funds to the allocation's authorizer; no pool state is touched.
 cancelAllocations : Party -> CancelReason -> ExtraArgs -> [ContractId A.Allocation] -> Update ()
@@ -116,15 +155,27 @@ transferLeg : Text -> H.Account -> H.Account -> Token -> Decimal -> A.TransferLe
 transferLeg transferLegId sender receiver token amount = A.TransferLeg with
   transferLegId; sender; receiver; amount; instrumentId = token.instrument.id; meta = emptyMetadata
 
--- | Match a fresh allocation against its signed settlement, funding, metadata and fixed legs.
+-- | Why a fresh allocation does not match its signed settlement, funding, fixed legs and
+-- required metadata, or None when it does. Every specification field is compared; metadata
+-- only on the required keys, so a wallet may add entries of its own without breaking settlement.
+allocationMismatch : Token -> A.SettlementInfo -> H.Account -> Time
+  -> [A.TransferLegSide] -> Optional (TextMap.TextMap Decimal) -> Metadata -> ContractId A.Allocation
+  -> Update (Optional Text)
+allocationMismatch token settlement account deadline sides reserve required cid = do
+  a <- view <$> fetch cid
+  let spec = a.allocation
+      expected = allocationSpec token account deadline sides reserve emptyMetadata
+      hasRequired (key, value) = TextMap.lookup key spec.meta.values == Some value
+  pure $ firstError
+    [ (a.settlement == settlement, eAllocationSettlementMismatch)
+    , ((spec with meta = emptyMetadata) == expected && all hasRequired (TextMap.toList required.values), eAllocationTermsMismatch)
+    , (a.numIterations == 0, eAllocationAlreadyIterated) ]
+
+-- | Abort unless the allocation matches; the settlers skip a mismatch before reaching this.
 checkAllocation : Token -> A.SettlementInfo -> H.Account -> Time
   -> [A.TransferLegSide] -> Optional (TextMap.TextMap Decimal) -> Metadata -> ContractId A.Allocation -> Update ()
-checkAllocation token settlement account deadline sides reserve meta cid = do
-  a <- view <$> fetch cid
-  assertMsg eAllocationSettlementMismatch (a.settlement == settlement)
-  assertMsg eAllocationTermsMismatch
-    (a.allocation == allocationSpec token account deadline sides reserve meta)
-  assertMsg eAllocationAlreadyIterated (a.numIterations == 0)
+checkAllocation token settlement account deadline sides reserve required cid =
+  allocationMismatch token settlement account deadline sides reserve required cid >>= requireNone
 
 -- | Allocate through the issuer factory and return the allocation plus change holdings.
 -- Abort unless allocation completes synchronously.
@@ -190,18 +241,29 @@ data AssetMove = AssetMove with
     args : AssetArgs
   deriving (Eq, Show)
 
+-- | The signed budget and the required metadata of the trader's allocation for one flow.
+flowTerms : AssetFlow -> (Decimal, Metadata)
+flowTerms flow = case flow of
+  DepositAsset maximum -> (maximum, emptyMetadata)
+  WithdrawAsset (minimumKey, minimum) -> (0.0, minimumMetadata minimumKey minimum)
+
+-- | Why the trader's allocation for one asset flow does not match its signed terms, or None.
+assetAllocationMismatch : MoveContext -> Token -> AssetFlow -> ContractId A.Allocation -> Update (Optional Text)
+assetAllocationMismatch ctx token flow allocationCid =
+  let (budget, meta) = flowTerms flow
+  in allocationMismatch token ctx.settlement (basicAccount ctx.trader) ctx.deadline
+       [] (iterationFunding token budget) meta allocationCid
+
 -- | Moves one reserve asset for a deposit or withdrawal and returns the pool's remaining holding.
--- Checks the signed allocation terms; the registry refunds unused trader funding.
+-- Re-checks the signed allocation terms; the registry refunds unused trader funding.
 settleAsset : MoveContext -> AssetMove -> Update (ContractId H.Holding)
 settleAsset ctx move = do
   let account = basicAccount ctx.trader
-      ((sender, receiver, traderSide, poolSide, suffix), budget, meta) = case move.flow of
-        DepositAsset maximum ->
-          ((account, ctx.poolAccount, senderSide, receiverSide, "-deposit"), maximum, emptyMetadata)
-        WithdrawAsset (minimumKey, minimum) ->
-          ((ctx.poolAccount, account, receiverSide, senderSide, "-withdrawal"), 0.0, minimumMetadata minimumKey minimum)
+      (sender, receiver, traderSide, poolSide, suffix) = case move.flow of
+        DepositAsset _ -> (account, ctx.poolAccount, senderSide, receiverSide, "-deposit")
+        WithdrawAsset _ -> (ctx.poolAccount, account, receiverSide, senderSide, "-withdrawal")
       leg = transferLeg (move.label <> suffix) sender receiver move.token move.amount
-  checkAllocation move.token ctx.settlement account ctx.deadline [] (iterationFunding move.token budget) meta move.allocationCid
+  assetAllocationMismatch ctx move.token move.flow move.allocationCid >>= requireNone
   (poolAllocation, change) <- allocate move.token ctx.settlement ctx.poolAccount ctx.deadline
     [] (iterationFunding move.token move.reserve) emptyMetadata (optional [] (\cid -> [cid]) move.holdingCid) move.args.allocation
   (_, retained) <- settlePair move.token ctx.settlement [leg] move.allocationCid [traderSide leg]

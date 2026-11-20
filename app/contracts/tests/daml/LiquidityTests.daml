@@ -7,6 +7,7 @@ import Daml.Script
 import Errors
 import Fixtures
 import Lib.Liquidity
+import Lib.Tokens (SkipReason(..))
 import Pool
 
 -- | Deposits mint LP tokens and refund unused funds; withdrawals burn the tokens.
@@ -116,7 +117,7 @@ depositBatchRollsBackAndSettles = script do
   disclosures <- settlementDisclosures f f.pool.stateCid
   before <- queryContractId f.parties.dvv f.pool.stateCid
   let tooHigh = second with request = second.request with terms = second.request.terms with minLpOut = 21.0
-  submitFailsWith eBelowMinimumOutput (settlementOptions f disclosures) $
+  _ <- submit (settlementOptions f disclosures) $
     exerciseCmd f.pool.poolCid (poolDepositArgs f f.pool.stateCid [first, tooHigh])
   queryContractId f.parties.dvv f.pool.stateCid >>= (=== before)
   forA_ [first, second] $ \item ->
@@ -124,11 +125,11 @@ depositBatchRollsBackAndSettles = script do
 
   -- Settle the original requests and check the unused quote tokens return to Bob.
   result <- settleDepositBatch f f.pool.stateCid [first, second]
-  result.outcomes === [DepositOutcome 10.0 10.0 0.0 0.0 10.0, DepositOutcome 20.0 20.0 0.0 5.0 20.0]
+  settledOutcomes result.outcomes === [DepositOutcome 10.0 10.0 0.0 0.0 10.0, DepositOutcome 20.0 20.0 0.0 5.0 20.0]
   state <- assertBacking f result.stateCid
   (state.baseReserve, state.quoteReserve, state.lpTokenSupply) === (130.0, 130.0, 130.0)
   availableBalance bob f.poolValue.quoteToken.instrument >>= (=== 5.0)
-  length result.receiptCids === 2
+  length (settledReceipts result.outcomes) === 2
 
 -- | One withdrawal below its minimum rolls back the batch; the original requests still pay both providers.
 withdrawalBatchRollsBackAndSettles : Script ()
@@ -145,7 +146,7 @@ withdrawalBatchRollsBackAndSettles = script do
   disclosures <- settlementDisclosures f addedState
   before <- queryContractId f.parties.dvv addedState
   let tooHigh = second with request = second.request with terms = second.request.terms with minQuoteOut = 21.0
-  submitFailsWith eBelowMinimumOutput (settlementOptions f disclosures) $
+  _ <- submit (settlementOptions f disclosures) $
     exerciseCmd f.pool.poolCid (poolWithdrawalArgs f addedState [first, tooHigh])
   queryContractId f.parties.dvv addedState >>= (=== before)
   forA_ [first, second] $ \item ->
@@ -153,7 +154,7 @@ withdrawalBatchRollsBackAndSettles = script do
 
   -- Settle the original batch and check payouts against the pool's remaining holdings.
   result <- settleWithdrawalBatch f addedState [first, second]
-  result.outcomes === [WithdrawalOutcome 10.0 10.0 10.0, WithdrawalOutcome 20.0 20.0 20.0]
+  settledOutcomes result.outcomes === [WithdrawalOutcome 10.0 10.0 10.0, WithdrawalOutcome 20.0 20.0 20.0]
   state <- assertBacking f result.stateCid
   (state.baseReserve, state.quoteReserve, state.lpTokenSupply) === (120.0, 120.0, 120.0)
   forA_ [(alice, 10.0), (bob, 20.0)] $ \(trader, amount) -> do
@@ -173,11 +174,11 @@ withdrawalLimitsAreEnforced = script do
   extra <- mint f.poolValue.lpToken (traderAccount alice) 200.0
   tooMuch <- requestWithdrawalFrom f alice seed.accessCid (withdrawalTerms "too-much" 150.0 (laterBy now)) extra
   disclosures <- settlementDisclosures f seededState
-  submitFailsWith eWithdrawalExceedsCirculatingSupply (settlementOptions f disclosures) $
+  submitSkips ExceedsSupply (settlementOptions f disclosures) $
     exerciseCmd f.pool.poolCid (poolWithdrawalArgs f seededState [tooMuch])
   -- A dust withdrawal rounds both payouts down to zero.
   dust <- requestWithdrawalFrom f alice seed.accessCid (withdrawalTerms "dust" 0.0000000001 (laterBy now)) seedHolding
-  submitFailsWith eBelowMinimumOutput (settlementOptions f disclosures) $
+  submitSkips BelowMinPayout (settlementOptions f disclosures) $
     exerciseCmd f.pool.poolCid (poolWithdrawalArgs f seededState [dust])
 
 -- | A trader may queue several requests in one batch; receipts record each outcome
@@ -188,8 +189,8 @@ receiptsRecordEachSettlement = script do
   first <- prepareDeposit f alice "r1" 10.0 10.0
   second <- prepareDepositWithAccess f alice first.accessCid "r2" 5.0 5.0
   result <- settleDepositBatch f f.pool.stateCid [first, second]
-  result.outcomes === [DepositOutcome 10.0 10.0 0.0 0.0 10.0, DepositOutcome 5.0 5.0 0.0 0.0 5.0]
-  receipts <- forA result.receiptCids $ \cid -> do
+  settledOutcomes result.outcomes === [DepositOutcome 10.0 10.0 0.0 0.0 10.0, DepositOutcome 5.0 5.0 0.0 0.0 5.0]
+  receipts <- forA (settledReceipts result.outcomes) $ \cid -> do
     Some receipt <- queryContractId alice cid
     pure receipt
   map (.requestId) receipts === ["r1", "r2"]

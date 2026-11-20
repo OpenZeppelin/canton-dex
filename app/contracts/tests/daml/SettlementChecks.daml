@@ -7,6 +7,7 @@ import Daml.Script
 import Errors
 import Fixtures
 import Lib.Liquidity
+import Lib.Tokens (SkipReason(..))
 import Pool
 import Splice.Api.Token.AllocationV2 qualified as A
 
@@ -75,8 +76,8 @@ accessGrantMustMatchRequest = script do
     venueOperator = otherOperator; trader = alice; poolCid = f.pool.poolCid
   disclosures <- settlementDisclosures f f.pool.stateCid
   let settle accessCid = exerciseCmd f.pool.poolCid (poolDepositArgs f f.pool.stateCid [item with accessCid])
-  submitFailsWith eAccessTraderMismatch (settlementOptions f disclosures) (settle bobAccess)
-  submitFailsWith eAccessPoolMismatch (settlementOptions f disclosures) (settle otherPoolAccess)
+  submitSkips AccessMismatch (settlementOptions f disclosures) (settle bobAccess)
+  submitSkips AccessMismatch (settlementOptions f disclosures) (settle otherPoolAccess)
 
   -- Neither the DVV nor the operator is a stakeholder of another operator's grant, so it cannot even be read.
   Some foreignDisclosure <- queryDisclosure @PoolAccess otherOperator foreignAccess
@@ -150,7 +151,7 @@ ratioBoundsAreEnforcedAtSettlement = script do
   exact <- requestDepositWith f trader accessCid (terms with requestId = "exact"; minRatio = 3.0; maxRatio = 3.0)
   disclosures <- settlementDisclosures f f.pool.stateCid
   forA_ [tooLow, tooHigh] $ \item ->
-    submitFailsWith eDepositRatioBounds (settlementOptions f disclosures) $
+    submitSkips RatioOutOfBand (settlementOptions f disclosures) $
       exerciseCmd f.pool.poolCid (poolDepositArgs f f.pool.stateCid [item])
   (_, outcome) <- settleDeposit f f.pool.stateCid exact
   (outcome.baseAmount, outcome.quoteAmount) === (10.0, 30.0)

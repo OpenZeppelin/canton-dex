@@ -227,8 +227,14 @@ withdrawalCommand f accessCid terms lpHoldingCid =
 settleDeposit : PoolFixture -> ContractId PoolState -> DepositBatchRequest -> Script (ContractId PoolState, DepositOutcome)
 settleDeposit f stateCid item = do
   batch <- settleDepositBatch f stateCid [item]
-  let [outcome] = batch.outcomes
+  let [Settled _ outcome] = batch.outcomes
   pure (batch.stateCid, outcome)
+
+-- | Settle a single-request batch and expect the request skipped for the reason.
+submitSkips : (Eq o, Show o) => SkipReason -> SubmitOptions -> Commands (BatchResult r o) -> Script ()
+submitSkips reason options commands = do
+  result <- submit options commands
+  result.outcomes === [Skipped reason]
 
 poolDepositArgs : PoolFixture -> ContractId PoolState -> [DepositBatchRequest] -> Pool_SettleDeposits
 poolDepositArgs f stateCid requests = Pool_SettleDeposits with
@@ -274,7 +280,7 @@ requestWithdrawalFrom f trader accessCid terms lpHoldingCid = do
 redeem : PoolFixture -> ContractId PoolState -> WithdrawalBatchRequest -> Script (ContractId PoolState, WithdrawalOutcome)
 redeem f stateCid item = do
   batch <- settleWithdrawalBatch f stateCid [item]
-  let [outcome] = batch.outcomes
+  let [Settled _ outcome] = batch.outcomes
   pure (batch.stateCid, outcome)
 
 -- | The three registries' rules contracts, which every allocation and settlement needs to see.
