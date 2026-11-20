@@ -17,15 +17,14 @@ import VenueDelegation
 swapCancellationChecksBothLegs : Script ()
 swapCancellationChecksBothLegs = script do
   (f, [alice, bob]) <- (,) <$> setupWithReserves 100.0 100.0 <*> mapA allocateParty ["CancelAlice", "CancelBob"]
-  delegation <- submit f.parties.dvv $ createCmd (VenueDelegation f.parties.dvv f.parties.venueOperator)
   deadline <- laterBy <$> getTime
   forA_ [(BaseToQuote, f.poolValue.baseToken), (QuoteToBase, f.poolValue.quoteToken)] $ \(direction, token) -> do
     let terms = SwapTerms "same:swap" direction 10.0 8.0 deadline
-        cancel signed legs = exerciseCmd delegation $ VenueDelegation_CancelRequest f.pool.poolCid
+        cancel signed legs = exerciseCmd f.delegation $ VenueDelegation_CancelRequest f.pool.poolCid
           (Pool_CancelRequest f.parties.venueOperator (swapId signed) legs Screening emptyArgs)
         reject reason signed legs = submitFailsWith reason (proposeAs f.parties) (cancel signed legs)
     [aliceSwap@SwapRequest{inputAllocation, outputAllocation}, bobSwap] <- forA [alice, bob] $ \trader ->
-      accessFixture f.parties.venueOperator trader f.pool.poolCid >>= requestSwapWith f trader token terms
+      accessFixture f trader >>= requestSwapWith f trader token terms
     forA_ [[inputAllocation], [inputAllocation, bobSwap.inputAllocation]] (reject eInvalidSwapAllocations terms)
     reject eAllocationTermsMismatch terms [inputAllocation, bobSwap.outputAllocation]
     reject eAllocationSettlementMismatch (terms with requestId = "another-swap") (swapAllocations aliceSwap)
@@ -75,18 +74,18 @@ revokedAccessBlocksSettlement : Script ()
 revokedAccessBlocksSettlement = script do
   (f, trader) <- traderFixture (setupWithReserves 100.0 100.0) "RevokedTrader"
   item <- prepareDeposit f trader "revoked" 10.0 10.0
-  submit f.parties.venueOperator $ archiveCmd item.accessCid
+  submit (proposeAs f.parties) $ revokeAccess f item.accessCid
   disclosures <- settlementDisclosures f f.pool.stateCid
   ContractNotFound _ _ <- submitWithError (settlementOptions f disclosures) $
     exerciseCmd f.pool.poolCid (poolDepositArgs f f.pool.stateCid [item])
   assertAllocationsPending trader (requestAllocations item.request)
 
   -- A fresh grant for the same trader revives the pending request.
-  renewed <- accessFixture f.parties.venueOperator trader f.pool.poolCid
+  renewed <- accessFixture f trader
   (_, outcome) <- settleDeposit f f.pool.stateCid (item with accessCid = renewed)
   outcome.lpAmount === 10.0
 
--- | The grant must be for this pool and operator and name the request's trader.
+-- | The grant must be for this pool and DVV and name the request's trader.
 accessGrantMustMatchRequest : Script ()
 accessGrantMustMatchRequest = script do
   (f, alice) <- traderFixture (setupWithReserves 100.0 100.0) "GrantAlice"
@@ -94,14 +93,16 @@ accessGrantMustMatchRequest = script do
   otherOperator <- allocateParty "GrantOtherOperator"
   otherPool <- poolFixture f.parties 1.0
   item <- prepareDeposit f alice "grant" 10.0 10.0
-  bobAccess <- accessFixture f.parties.venueOperator bob f.pool.poolCid
-  otherPoolAccess <- accessFixture f.parties.venueOperator alice otherPool.poolCid
+  bobAccess <- accessFixture f bob
+  otherPoolAccess <- accessFixture (f with pool = otherPool) alice
   foreignAccess <- submit otherOperator $ createCmd PoolAccess with
-    venueOperator = otherOperator; trader = alice; poolCid = f.pool.poolCid
+    dvv = otherOperator; trader = alice; poolCid = f.pool.poolCid
+  operatorSigned <- submit f.parties.venueOperator $ createCmd (PoolAccess f.parties.venueOperator alice f.pool.poolCid)
   disclosures <- settlementDisclosures f f.pool.stateCid
   let settle accessCid = exerciseCmd f.pool.poolCid (poolDepositArgs f f.pool.stateCid [item with accessCid])
   submitSkips AccessMismatch (settlementOptions f disclosures) (settle bobAccess)
   submitSkips AccessMismatch (settlementOptions f disclosures) (settle otherPoolAccess)
+  submitSkips AccessMismatch (settlementOptions f disclosures) (settle operatorSigned)
 
   -- Neither the DVV nor the operator is a stakeholder of another operator's grant, so it cannot even be read.
   Some foreignDisclosure <- queryDisclosure @PoolAccess otherOperator foreignAccess
@@ -118,7 +119,7 @@ accessGrantMustMatchRequest = script do
 invalidDepositTermsAreRejected : Script ()
 invalidDepositTermsAreRejected = script do
   (f, trader) <- traderFixture (emptyPool 1.0) "DepositTermsTrader"
-  accessCid <- accessFixture f.parties.venueOperator trader f.pool.poolCid
+  accessCid <- accessFixture f trader
   base <- mint f.poolValue.baseToken (traderAccount trader) 1.0
   quote <- mint f.poolValue.quoteToken (traderAccount trader) 1.0
   now <- getTime
@@ -137,7 +138,7 @@ invalidDepositTermsAreRejected = script do
       submitFailsWith expected (actAs trader <> discloseMany disclosures) (depositCommand f accessCid terms base quote)
   -- The DVV and the operator cannot provide liquidity themselves.
   forA_ [f.parties.dvv, f.parties.venueOperator] $ \party -> do
-    grant <- accessFixture f.parties.venueOperator party f.pool.poolCid
+    grant <- accessFixture f party
     ownBase <- mint f.poolValue.baseToken (traderAccount party) 1.0
     ownQuote <- mint f.poolValue.quoteToken (traderAccount party) 1.0
     submitFailsWith eTraderAuthorityConflict (actAs party <> readAs f.parties.venueOperator <> discloseMany disclosures) $
@@ -167,7 +168,7 @@ invalidWithdrawalTermsAreRejected = script do
 ratioBoundsAreEnforcedAtSettlement : Script ()
 ratioBoundsAreEnforcedAtSettlement = script do
   (f, trader) <- traderFixture (setupWithReserves 100.0 300.0) "RatioTrader"
-  accessCid <- accessFixture f.parties.venueOperator trader f.pool.poolCid
+  accessCid <- accessFixture f trader
   now <- getTime
   let terms = depositTerms "ratio" 10.0 30.0 (laterBy now)
   tooLow <- requestDepositWith f trader accessCid (terms with requestId = "max-below"; maxRatio = 2.9999999999)

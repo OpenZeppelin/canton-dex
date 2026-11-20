@@ -838,7 +838,7 @@ a lock-and-sweep capability, that power belongs to the venue itself, since
 
 ### D3: Know-your-customer
 
-Institutional DeFi requires participants to be identified. Identity is established **off-ledger, at onboarding**, through the operator's existing KYC/KYB systems; the backend will refuse to quote for or settle with unverified parties, and the ledger will carry no identity contracts. It does carry a **pool-access grant** per trader and pool, signed by the venue operator: the grant records that onboarding succeeded, holds no identity data, and is checked both when a request is created and again when it settles, so revoking it blocks new requests and pending settlements alike. Both D1 and D3 can be **optional per pool** (permissioned versus permissionless) as venue policy.
+Institutional DeFi requires participants to be identified. Identity is established **off-ledger, at onboarding**, through the operator's existing KYC/KYB systems; the backend will refuse to quote for or settle with unverified parties, and the ledger will carry no identity contracts. It does carry a **pool-access grant** per trader and pool, signed by `dvv`: the grant records that onboarding succeeded, holds no identity data, and is checked both when a request is created and again when it settles, so revoking it blocks new requests and pending settlements alike. Both D1 and D3 can be **optional per pool** (permissioned versus permissionless) as venue policy.
 
 ### D4: Authority and Privilege Transfer
 
@@ -1089,7 +1089,7 @@ The `dvv` party's authority is reachable only through choices on contracts it
 signs ([trust topology](#decentralization-and-trust-topology)). The delegation
 contract is that surface: `dvv` signs it, `vo` controls
 its choices, and exercising one carries the `dvv` authority into the inner
-exercise, satisfying `Pool_Swap`'s controller. The choices here are the
+exercise, satisfying `Pool_Swap`'s controller. The operator also uses the delegation to grant and revoke pool access. The choices here are the
 venue's **only permitted call patterns**: the operator picks when and with what
 arguments, and can reach nothing else. Replacing a lost operator is a new
 delegation; revocation is a `dvv` choice
@@ -1144,14 +1144,14 @@ off-ledger properties, each with its enforcement and test); the list below
 states the design-level properties it enforces.
 
 - **Authority (INV-1 to INV-6, INV-47 to INV-51)**:
-  - Every venue contract other than the operator's grants - the `Pool`, its configuration and state, and every receipt - is signed by `dvv` alone and is created or replaced only inside choices `dvv` controls.
+  - Every venue contract listed here - the `Pool`, its configuration and state, and every receipt - is signed by `dvv` alone and is created or replaced only inside choices `dvv` controls.
   - Every settlement and every early cancel is submitted by the current venue operator alone and carries `dvv`'s authority through the delegation contract `dvv` signed; `dvv` never signs a batch, and no participant hosts `dvv` with submission rights for venue flows. Neither party alone can move reserves, mint or burn LP tokens, or replace the pool state: the operator has no authority without an active delegation, and `dvv` never exercises the settle path itself.
-  - The current operator is named by exactly one `dvv`-signed contract, changed only by a consuming `dvv` choice; the operator cannot transfer or extend its own role. At the moment of a change the previous operator loses every venue power and the new one gains them, without recreating the `Pool`, so pending allocations stay valid and are kept: the new operator re-grants the approved traders and settles the queues in their original order. The pool factory and each pool's configuration and state, which name the operator, are replaced with identical successors in the handover transaction.
+  - The current operator is named by exactly one `dvv`-signed contract, changed only by a consuming `dvv` choice; the operator cannot transfer or extend its own role. At the moment of a change the previous operator loses every venue power and the new one gains them, without recreating the `Pool`, so pending allocations stay valid and are kept: the new operator settles the queues in their original order. The pool factory and each pool's configuration and state, which name the operator, are replaced with identical successors in the handover transaction.
   - `dvv`'s registry powers - the pool account, LP minting and burning - are exercised only inside pool choices. Whoever holds `dvv`'s external signing keys is not bound by those choices; the guarantee rests on the confirmation threshold across the consortium's nodes and on the consortium's commitment not to use the keys outside the venue.
   - A trader's funds move only through allocations the trader signed, in full: the trader is the sole party able to lock their holding, the pool never archives or allocates a trader holding, every trader allocation settles with no next-iteration funding, and unused budget returns in the same transaction. The settlement deadline blocks the trader from withdrawing before `settlementDeadline` ([time model](#time-model)); only the venue's cancel ends a lock early.
   - Within one registry, the venue operator can only drive a settlement over the exact committed allocations: the pool derives the liquidity legs from the trader's signed terms and the live reserves, reads a swap's input from the allocation, and checks the swap output the operator attaches against the trader's signed `minOut` and the curve; any altered term, substituted trader or reused allocation skips the request. The output leg is drawn only from the trader's receipt approval and never below their signed `minOut`.
   - Across registries, partial settlement is prevented by the pool choices settling both registries in one Daml transaction ([trust topology](#decentralization-and-trust-topology)), under the key-holder assumption above; the settlement factories a batch can reach are fixed in the pool's configuration by `dvv` and never supplied by the operator.
-  - Every request and every settlement is bound to an active pool-access grant from the current operator for the request's trader; archiving a grant blocks new requests and pending settlements alike.
+  - Every request and every settlement is bound to an active pool-access grant for the request's trader; archiving a grant blocks new requests and pending settlements alike.
 - **AMM Conservation (`x · y = k`, INV-53 to INV-55)**:
   - The pool asserts, on every attached swap output, the fee-exclusive bound `(reserveIn + amountInWithFee) · (reserveOut − Δout) ≥ reserveIn · reserveOut` on live reserves; it is tight, so the curve's floored output passes and any larger output fails, and the operator cannot hand the fee to a trader. The product of the booked reserves is then at least the product before the swap, with the fee as margin. Every rounding direction is specified ([the AMM math](#the-amm-math)): swap output, withdrawal payouts and share issuance round down, deposit costs round up, so no rounding ever favours the party being paid.
   - `minOut` is the trader's own bound; a swap below it is skipped, never settled, and the venue applies no slippage threshold of its own.
@@ -1229,7 +1229,7 @@ parallel exit path: a lost or misbehaving operator is replaced by a `dvv`
 transaction that leaves the `Pool` and every pending allocation intact and
 replaces the factory and each pool's configuration and state with identical
 successors observed by the new operator, after which pending requests, kept across the
-change, settle under the new operator once their traders are re-granted; the consortium commits to a replacement
+change, settle under the new operator; the consortium commits to a replacement
 service level because LP exits wait on it. A lost operator thus gets a new delegation from the `dvv`
 party ([authority transfer](#d4-authority-and-privilege-transfer)), and
 the `dvv` party itself is multi-hosted, so its hosting consortium

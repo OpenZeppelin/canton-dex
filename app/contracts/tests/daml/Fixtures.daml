@@ -7,6 +7,7 @@ import DA.Foldable (forA_)
 import DA.Optional (isNone)
 import Pool
 import PoolFactory
+import VenueDelegation
 import Lib.Tokens
 import Lib.Liquidity
 import Lib.Swap (SwapRequest, SwapTerms)
@@ -114,10 +115,14 @@ proposeAs parties = actAs parties.venueOperator <> readAs parties.dvv
 acceptAs : Parties -> SubmitOptions
 acceptAs parties = actAs parties.dvv <> readAs [parties.baseRegistrar, parties.quoteRegistrar]
 
-accessFixture : Party -> Party -> ContractId Pool -> Script (ContractId PoolAccess)
-accessFixture venueOperator trader poolCid =
+accessFixture : PoolFixture -> Party -> Script (ContractId PoolAccess)
+accessFixture f trader =
   -- Grant pool access; the grant is the on-ledger record of the trader's KYC approval.
-  submit venueOperator $ createCmd PoolAccess with venueOperator; trader; poolCid
+  submit f.parties.venueOperator $
+    exerciseCmd f.delegation (VenueDelegation_GrantPoolAccess f.pool.configCid trader)
+
+revokeAccess : PoolFixture -> ContractId PoolAccess -> Commands ()
+revokeAccess f accessCid = exerciseCmd f.delegation (VenueDelegation_RevokePoolAccess f.pool.configCid accessCid)
 
 submitFailsWith : Text -> SubmitOptions -> Commands a -> Script ()
 submitFailsWith expected options commands = do
@@ -136,6 +141,7 @@ deadlineError deadline =
 
 data PoolFixture = PoolFixture with
     parties : Parties
+    delegation : ContractId VenueDelegation
     pool : PoolContracts
     poolValue : Pool
   deriving (Eq, Show)
@@ -168,7 +174,8 @@ seededPoolWith baseAmount quoteAmount baseDecimals quoteDecimals = do
   settings <- settingsWith parties baseDecimals quoteDecimals
   pool <- poolFromSettings parties baseAmount quoteAmount settings
   Some poolValue <- queryContractId parties.dvv pool.poolCid
-  pure PoolFixture with parties; pool; poolValue
+  delegation <- submit parties.dvv $ createCmd (VenueDelegation parties.dvv parties.venueOperator)
+  pure PoolFixture with parties; pool; poolValue; delegation
 
 -- | Empty context and metadata, for issuers that require neither.
 emptyArgs : ExtraArgs
@@ -201,7 +208,7 @@ requestSwapWith f trader token terms access = do
 -- | Grant access, fund the trader and submit a deposit request; the item is ready to settle.
 prepareDeposit : PoolFixture -> Party -> Text -> Decimal -> Decimal -> Script DepositBatchRequest
 prepareDeposit f trader requestId maxBaseAmount maxQuoteAmount = do
-  accessCid <- accessFixture f.parties.venueOperator trader f.pool.poolCid
+  accessCid <- accessFixture f trader
   prepareDepositWithAccess f trader accessCid requestId maxBaseAmount maxQuoteAmount
 
 prepareDepositWithAccess : PoolFixture -> Party -> ContractId PoolAccess -> Text -> Decimal -> Decimal

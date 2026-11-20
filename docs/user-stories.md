@@ -20,8 +20,8 @@ Roles define what a user can do in the app. These backend roles are assigned to 
 - **`venueOperator`**: the venue operator that proposes pools, grants trader
   access, settles requests, and returns rejected funds with permission from `dvv`.
   One operator serves every pool at a time. `dvv` can replace it on the ledger;
-  every operator check reads the current operator, and the new operator re-issues
-  the access grants it signs.
+  every operator check reads the current operator, and the new operator can revoke
+  the existing access grants.
 - **`trader`**: the user's party that owns the tokens used to trade and
   authorizes swap requests.
 
@@ -198,8 +198,7 @@ Example:
 
 - **Receive funds back after rejection.** Can see funds returned automatically
   when a swap, deposit or withdrawal has exhausted its retries after repeatedly
-  missing its signed limits, fails the current pool access check, or is not re-granted
-  access after the venue operator is replaced. No new wallet signature or wait for expiry is
+  missing its signed limits or fails the current pool access check. No new wallet signature or wait for expiry is
   needed, including after access is revoked.
   **(Required role: `venue_user`)**
 
@@ -309,16 +308,15 @@ Example:
 ### Authority Management
 
 - **Replace the venue operator.** One operator serves all pools at a time. `dvv` decides
-  the replacement and performs it on the ledger; every on-chain check follows the current
+  the replacement and performs it on the ledger; every on-chain operator check follows the current
   operator. **(Required parties: `dvv` and the new `venueOperator`)**
 
   - **Frontend:** Shows the venue's current operator and the status of a replacement.
   - **Client:** Reads governance status.
   - **Backend:** Pauses intake and keeps every pending request; once the handover is on the
-    ledger it re-keys to the new operator, re-grants the approved traders and resumes the
-    queues in their original order; requests of traders not re-granted are cancelled with
-    reason `access`.
+    ledger it re-keys to the new operator, passes on the existing grant IDs and disclosures and resumes the
+    queues in their original order.
   - **DAML:** `dvv` revokes the delegation contract that names the operator, issues one to
     the successor and replaces the pool factory and each pool's configuration and state with
     identical successors observed by the new operator; `Pool` is not recreated, so pending allocations stay valid.
-    Grants signed by the previous operator stop working; the new operator re-grants access.
+    Active grants keep their contract IDs across the handover.

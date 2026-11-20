@@ -4,7 +4,7 @@ project: canton-dex
 mode: extension
 extends: app/contracts/daml (HEAD 1871511 on feat/daml-liquidity plus the uncommitted working tree of 2026-11-18)
 status: draft
-revision: 8
+revision: 9
 timestamp: 2026-11-20
 author: igingu
 previous_stage: null
@@ -15,13 +15,13 @@ tags: [canton, daml, cip-0112, amm, liquidity, swap, dvv, pool-access, operator-
 
 ## Summary
 
-The app is a venue-operated constant-product DEX on Canton. On ledger it is a template package: one `Pool` per instrument pair signed by a multi-hosted `dvv`, a `PoolConfig` and `PoolState` beside it, a `PoolAccess` grant per trader signed by the current venue operator, a `PoolFactory`/`PoolProposal` pair for creation, and receipts. Every asset movement rides CIP-0112 V2 allocations settled inside `Pool` choices reached through a `dvv`-signed delegation the operator controls; `dvv` never signs a batch. Off ledger, a backend owned by the operator onboards traders, quotes, prepares requests, batches settlements in arrival order and returns rejected funds. The organizing principle is that authority is concentrated in `dvv`'s signature and reachable only through `Pool` choices; every amount the pool pays or mints is either recomputed on ledger from signed terms (liquidity) or checked on ledger against the signed bound and the curve (swap outputs), and reserves are reconciled against the registry holdings before and after each batch; and everything the ledger cannot enforce is stated as an off-chain invariant with a named owner.
+The app is a venue-operated constant-product DEX on Canton. On ledger it is a template package: one `Pool` per instrument pair signed by a multi-hosted `dvv`, a `PoolConfig` and `PoolState` beside it, a `PoolAccess` grant per trader signed by `dvv`, a `PoolFactory`/`PoolProposal` pair for creation, and receipts. Every asset movement rides CIP-0112 V2 allocations settled inside `Pool` choices reached through a `dvv`-signed delegation the operator controls; `dvv` never signs a batch. Off ledger, a backend owned by the operator onboards traders, quotes, prepares requests, batches settlements in arrival order and returns rejected funds. The organizing principle is that authority over reserves is concentrated in `dvv`'s signature and reachable only through `Pool` choices; every amount the pool pays or mints is either recomputed on ledger from signed terms (liquidity) or checked on ledger against the signed bound and the curve (swap outputs), and reserves are reconciled against the registry holdings before and after each batch; and everything the ledger cannot enforce is stated as an off-chain invariant with a named owner.
 
 The artifact covers the whole app, not only the liquidity branch. Each on-chain invariant carries a status: **implemented** (enforced by the current code), **target** (required by the design, by a decision recorded here, or by the M1 design review, not yet coded), or **trust assumption** (holds by the consortium's conduct, not by the ledger). Off-chain invariants are numbered `OFF-n` and are the specification for the backend, client and wallet work that follows.
 
 Design sources (no `stage: design` artifact exists): `docs/dex.md`, `docs/user-stories.md`, `docs/contracts/flows/*.md`, the dev's answers of 2026-11-19 in Dev Notes, and the findings and comment threads of the "Canton Network M1 - #01 - Reference Implementations Design Review" (M-01 to M-06, L-01 to L-09), applied as authorized by the dev on 2026-11-19 (Revision Log).
 
-Decisions recorded: `dvv` can replace the venue operator on ledger and every check follows the current operator (INV-47 to INV-51, Step-Back Suggestion); `poolId` uniqueness is a backend responsibility (INV-29, OFF-19); LP supply outside the pool is a trust assumption on `dvv` (INV-3, INV-33); factories move into configuration (INV-45); swap recovery needs no grant; a request that fails any of its own checks is skipped by the contract and requeued or cancelled by the backend, and only pool-level or unexpected errors fail a batch (INV-64, OFF-34, OFF-35); served reserves are verifiable by disclosure (INV-61) and quotes are signed for attribution only (INV-62). Second round of decisions (2026-11-19): `dvv`'s authority reaches settlement only through a delegation contract and no participant submits as `dvv` for venue flows (INV-2, INV-47); the operator seeds every pool, so no configured initial ratio exists (INV-24, INV-34, OFF-37); the operator attaches each swap's output and the pool checks it against `minOut` and the curve instead of recomputing it (INV-52 to INV-54); settlement ids are per request (INV-56); metadata is compared by key, never as a whole (INV-22); pause is a backend function only (OFF-23); the auditor is not implemented, only made possible (INV-60, OFF-28). Third round (2026-11-19): the seed is settled inside `PoolProposal_Accept`, so no empty pool ever exists (INV-13, INV-24); pending requests are kept across a handover (INV-49); `PoolState` is observed by the current operator and replaced, together with `PoolConfig`, at handover (INV-7, INV-51); the cancel reason codes, the exclusion key, the signed-quote format and the skip result shape are defined (INV-58, INV-56, INV-62, INV-64); the OpenZeppelin registry is confirmed to keep traders' settlements separate (INV-8); the registry's own deadline behaviour is not relied on (INV-18); the proposal to fold the factory into the delegation and drop the operator from `Pool` was rejected, so `PoolFactory` stays a separate template replaced at handover and `Pool` keeps its shape (INV-9, INV-11, INV-47, INV-51; no open questions remain). Fourth round (2026-11-20): the seed is locked, never minted: acceptance raises `lpTokenSupply` by the seed's root and mints nothing, `Pool.lockedSupply` records it, withdrawals are bounded by the circulating supply above it, and `minimumLiquidity` is removed, so the seed can never leave the pool (INV-13, INV-24, INV-33, INV-34, INV-36, OFF-37).
+Decisions recorded: `dvv` can replace the venue operator on ledger and every operator check follows the current operator (INV-47 to INV-51, Step-Back Suggestion); `poolId` uniqueness is a backend responsibility (INV-29, OFF-19); LP supply outside the pool is a trust assumption on `dvv` (INV-3, INV-33); factories move into configuration (INV-45); swap recovery needs no grant; a request that fails any of its own checks is skipped by the contract and requeued or cancelled by the backend, and only pool-level or unexpected errors fail a batch (INV-64, OFF-34, OFF-35); served reserves are verifiable by disclosure (INV-61) and quotes are signed for attribution only (INV-62). Second round of decisions (2026-11-19): `dvv`'s authority reaches settlement only through a delegation contract and no participant submits as `dvv` for venue flows (INV-2, INV-47); the operator seeds every pool, so no configured initial ratio exists (INV-24, INV-34, OFF-37); the operator attaches each swap's output and the pool checks it against `minOut` and the curve instead of recomputing it (INV-52 to INV-54); settlement ids are per request (INV-56); metadata is compared by key, never as a whole (INV-22); pause is a backend function only (OFF-23); the auditor is not implemented, only made possible (INV-60, OFF-28). Third round (2026-11-19): the seed is settled inside `PoolProposal_Accept`, so no empty pool ever exists (INV-13, INV-24); pending requests are kept across a handover (INV-49); `PoolState` is observed by the current operator and replaced, together with `PoolConfig`, at handover (INV-7, INV-51); the cancel reason codes, the exclusion key, the signed-quote format and the skip result shape are defined (INV-58, INV-56, INV-62, INV-64); the OpenZeppelin registry is confirmed to keep traders' settlements separate (INV-8); the registry's own deadline behaviour is not relied on (INV-18); the proposal to fold the factory into the delegation and drop the operator from `Pool` was rejected, so `PoolFactory` stays a separate template replaced at handover and `Pool` keeps its shape (INV-9, INV-11, INV-47, INV-51; no open questions remain). Fourth round (2026-11-20): the seed is locked, never minted: acceptance raises `lpTokenSupply` by the seed's root and mints nothing, `Pool.lockedSupply` records it, withdrawals are bounded by the circulating supply above it, and `minimumLiquidity` is removed, so the seed can never leave the pool (INV-13, INV-24, INV-33, INV-34, INV-36, OFF-37).
 
 ---
 
@@ -54,7 +54,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every che
 **Applies to:** the delegation contract and its choices; the `Pool` settle and cancel choices (reached only through the delegation); `dvv`'s `PartyToParticipant` mapping (OFF-24).
 
 **Enforcement mechanism:**
-- Ledger model: `signatory dvv` on the delegation and on `Pool`; `controller venueOperator` on the delegation choices. The inner `Pool` choices name the operator as a choice-argument controller beside `dvv` (`controller dvv, venueOperator` with `venueOperator` supplied by the delegation from its own field), so the inner body keeps the operator's authority for the grant fetch (INV-5) and is reachable only where `dvv`'s authority is present, which is the delegation.
+- Ledger model: `signatory dvv` on the delegation and on `Pool`; `controller venueOperator` on the delegation choices. The inner `Pool` choices name the operator as a choice-argument controller beside `dvv` (`controller dvv, venueOperator` with `venueOperator` supplied by the delegation from its own field), so the inner body is reachable only where `dvv`'s authority is present.
 - Topology: `dvv` has no submission permission on the operator's participant; verified at deployment (OFF-24).
 - Test: the operator alone (`submit venueOperator`) settles a batch through the delegation; `dvv` alone cannot exercise a delegation choice; a party that is not the current operator cannot; after revocation (INV-47) the old operator's submission fails; a direct exercise of a `Pool` settle choice without the delegation fails. `operatorSettlesThroughTheDelegationOnly`, `revocationStopsSettlement`.
 
@@ -83,7 +83,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every che
 
 **Category:** Authorization/Privacy — **Status:** implemented (code stage, 2026-11-20)
 
-**Statement:** `PoolAccess` is created only by its `venueOperator` signatory, and its request choices are exercisable only by the `trader` it names. `readAs` does not confer the right to exercise. A grant whose signatory is not the current operator is unusable (INV-15, INV-50).
+**Statement:** `PoolAccess` is signed by `dvv` and created through `VenueDelegation`, and its request choices are exercisable only by the `trader` it names. `readAs` does not confer the right to exercise. A grant whose signatory is not the pool's `dvv` is unusable (INV-15, INV-50).
 
 **Applies to:** `PoolAccess` signatory and `controller trader` on the three request choices.
 
@@ -106,9 +106,10 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every che
 | `PoolFactory_ProposePool` ({dvv, op}) | `fetch` the seed allocations (dvv executor-observer); `create PoolProposal` (sig op) | dvv, op |
 | `PoolProposal_Accept` ({op, dvv}) | `fetch factoryCid` (the factory current at acceptance); `*_PublicFetch` with `actors=[dvv]`; `fetch` and settle the seed allocations with `actors=[dvv]` (`SettleBatch` per registry); `create Pool`, `PoolConfig`, `PoolState` (funded), `LiquidityReceipt` | dvv |
 | `PoolProposal_Reject` ({op, dvv}) | `Allocation_Cancel` on the seed allocations with `actors=[dvv]` | dvv |
-| `PoolAccess_Request*` ({op, trader}) | `fetch configCid` (obs op); `PoolConfig_GetPool` (controller op) → `fetch poolCid`; `AllocationFactory_Allocate` with `actors=[trader]` | op, trader |
+| `PoolAccess_Request*` ({dvv, trader}) | `fetch configCid` (sig dvv); `fetch poolCid` (sig dvv); `AllocationFactory_Allocate` with `actors=[trader]` | dvv, trader |
+| `VenueDelegation_GrantPoolAccess` / `VenueDelegation_RevokePoolAccess` ({dvv, op}) | fetch the configuration; fetch the pool and create the grant, or fetch and archive the grant (sig dvv) | dvv, op |
 | delegation choices (target, INV-2) ({dvv, op}) | `exercise poolCid Pool_Settle*` / cancel with `venueOperator = this.vo` | dvv, op |
-| `Pool_Settle*` ({dvv} ∪ {op} from the delegation, INV-2) | `fetch configCid`, `fetch stateCid`; `fetch accessCid` (sig op); `fetch` pool holdings; `fetch` trader allocations (dvv executor-observer); pool/mint/burn `Allocate` with `actors=[dvv]`; `SettleBatch` with `actors=[dvv]`; `create` receipts; `archive`/`create PoolState` | dvv, op |
+| `Pool_Settle*` ({dvv} ∪ {op} from the delegation, INV-2) | `fetch configCid`, `fetch stateCid`; `fetch accessCid` (sig dvv); `fetch` pool holdings; `fetch` trader allocations (dvv executor-observer); pool/mint/burn `Allocate` with `actors=[dvv]`; `SettleBatch` with `actors=[dvv]`; `create` receipts; `archive`/`create PoolState` | dvv, op |
 | `PoolConfig_GetPool` ({dvv, op}) | `fetch poolCid` | dvv |
 | `PoolConfig_Update` ({dvv}) | `create PoolConfig` | dvv |
 | cancel choice (target, INV-58) ({dvv, op}) | `Allocation_Cancel` with `actors=[dvv]` | dvv |
@@ -117,8 +118,8 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every che
 **Applies to:** all public choices.
 
 **Enforcement mechanism:**
-- Ledger model: the table. A `PoolAccess` signed by a foreign operator cannot even be fetched inside `Pool_Settle*`, which is what makes INV-10 hold.
-- Test: every happy-path script; existing `accessGrantMustMatchRequest` (foreign operator → `AuthorizationError`).
+- Ledger model: the table. A `PoolAccess` whose stakeholders exclude both settling parties cannot even be fetched inside `Pool_Settle*`, which is what makes INV-10 hold.
+- Test: every happy-path script; existing `accessGrantMustMatchRequest` (foreign DVV → `AuthorizationError`).
 
 **Violation scenario:** a refactor moves `create LiquidityReceipt` into a trader-controlled choice; it compiles and every settlement aborts.
 
@@ -150,7 +151,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every che
 **Applies to:** `PoolState` observer set; `loadPool`.
 
 **Enforcement mechanism:**
-- Privacy scope: `PoolState` stakeholders = {dvv, current operator}; `PoolAccess_Request*` informees = {op, trader}.
+- Privacy scope: `PoolState` stakeholders = {dvv, current operator}; `PoolAccess_Request*` informees = {dvv, trader}.
 - Test: after a batch, `query @PoolState trader` and `queryContractId trader stateCid` return nothing; `query @PoolState venueOperator` returns the current state; after a handover the old operator sees no new state.
 
 **Violation scenario:** reserves move into `Pool` or `PoolState` gains traders as observers and every reserve update is broadcast on ledger.
@@ -177,7 +178,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every che
 
 **Category:** Authorization/Privacy — **Status:** implemented (code stage, 2026-11-20)
 
-**Statement:** `PoolConfig_GetPool` returns the pool only when the pool's `dvv` equals the configuration's and the configuration names that pool. The pool's operator is not compared: `Pool` is never recreated (INV-51) while the operator can change, so the current operator is checked against the configuration and the grant (INV-15, INV-48), and `Pool`'s operator field, kept by decision (2026-11-19), records the founding operator and carries no authority. The choice has a second role: a trader's request reads `Pool` through it, so the configuration's signatory lends the authority to fetch a contract the current operator need not observe after a handover (code stage, 2026-11-20).
+**Statement:** `PoolConfig_GetPool` returns the pool only when the pool's `dvv` equals the configuration's and the configuration names that pool. The pool's operator is not compared: `Pool` is never recreated (INV-51) while the operator can change, so the current operator is checked against the configuration (INV-48), and `Pool`'s operator field, kept by decision (2026-11-19), records the founding operator and carries no authority.
 
 **Applies to:** `PoolConfig_GetPool`, `loadConfig`.
 
@@ -225,13 +226,13 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every che
 
 **Category:** Authorization/Privacy — **Status:** implemented (code stage, 2026-11-20)
 
-**Statement:** Settlement, cancel, proposal, grant usage and configuration reads check the operator recorded by INV-47 at the moment of exercise. At the instant the operator changes, the previous operator can do nothing on the venue and the new one can do everything, without recreating `Pool`, `PoolState` or the LP instrument.
+**Statement:** Settlement, cancel, proposal, grant issuance and revocation and configuration reads check the operator recorded by INV-47 at the moment of exercise. At the instant the operator changes, the previous operator can do nothing on the venue and the new one can do everything, without recreating `Pool`, `PoolState` or the LP instrument.
 
-**Applies to:** the delegation's settle and cancel choices, `PoolFactory_ProposePool` on the factory current after the handover, `loadPool`, `checkAccess`, `PoolConfig_GetPool`; the observer of `PoolConfig` and `PoolState` (INV-51).
+**Applies to:** the delegation's settle, cancel, grant and revoke choices, `PoolFactory_ProposePool` on the factory current after the handover, `PoolConfig_GetPool`; the observer of `PoolConfig` and `PoolState` (INV-51).
 
 **Enforcement mechanism:**
 - Ledger model: the operator is the delegation's field, passed into the inner `Pool` choices as the choice-argument controller (INV-2).
-- Runtime check: `eAccessRequestMismatch` (grant's operator ≠ current); the previous operator's delegation is archived, so its cid fails at fetch.
+- Runtime check: the previous operator's delegation is archived, so its cid fails at fetch.
 - Test: replace the operator; the old one fails settle, propose and cancel; the new one succeeds on the same `Pool` and `PoolState`.
 
 **Violation scenario:** a replaced operator keeps settling batches because `Pool` still names it.
@@ -242,29 +243,29 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every che
 
 **Category:** Authorization/Privacy — **Status:** implemented (code stage, 2026-11-20)
 
-**Statement:** Allocations bind the executor `dvv`, the pool cid and the encoded terms, never the operator. A request created before a handover is settleable after it by the new operator, provided its trader holds a grant from the new operator (INV-50); otherwise it is cancelled with reason `access` (INV-58) or expires (INV-32). The venue keeps pending requests across a handover (decision 2026-11-19): intake pauses, the new operator re-grants the approved traders and settles the queues in their original order; only the requests of traders it does not re-grant are cancelled. Reserves and LP supply are unaffected by the handover itself.
+**Statement:** Allocations bind the executor `dvv`, the pool cid and the encoded terms, never the operator. A request created before a handover is settleable after it by the new operator, provided its trader holds a grant (INV-50); otherwise it is cancelled with reason `access` (INV-58) or expires (INV-32). The venue keeps pending requests across a handover (decision 2026-11-19): intake pauses, the new operator settles the queues in their original order. Reserves and LP supply are unaffected by the handover itself.
 
 **Applies to:** `poolSettlement` (`executors = [dvv]`, `cid = poolCid`), `checkAllocation`.
 
 **Enforcement mechanism:**
 - Type system: `SettlementInfo` carries no operator.
-- Test: request, replace the operator, re-grant, settle; and request, replace, no re-grant, settlement fails on the grant check.
+- Test: request, replace the operator, settle; and request, replace, revoke the grant, settlement fails on the grant check.
 
 **Violation scenario:** a handover strands every locked request until its deadline.
 
 **Severity:** High
 
-### INV-50: Grants are per operator
+### INV-50: Grants are per `dvv`
 
 **Category:** Authorization/Privacy — **Status:** implemented (code stage, 2026-11-20)
 
-**Statement:** A grant signed by a former operator is unusable for requests and for settlement, because every check compares the grant's `venueOperator` with the current operator. The new operator re-grants access; KYC evidence does not transfer on ledger. Receipts record the operator that settled.
+**Statement:** An active grant issued by a former operator keeps its cid and is usable for requests and for settlement, because every check compares the grant's `dvv` with the configuration's. The new operator can revoke it through its delegation; KYC evidence does not transfer on ledger. Receipts record the operator that settled.
 
 **Applies to:** `PoolAccess`, `loadPool`, `checkAccess`, `LiquidityReceipt.venueOperator`.
 
 **Enforcement mechanism:**
 - Runtime check: `eAccessRequestMismatch`.
-- Test: existing `accessGrantMustMatchRequest` (foreign operator); add the post-handover variant.
+- Test: existing `accessGrantMustMatchRequest` (foreign DVV); `accessSurvivesHandover`.
 
 **Violation scenario:** a trader off-boarded by the new operator keeps trading on the old operator's grant.
 
@@ -341,13 +342,13 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every che
 
 **Category:** Authorization/Privacy — **Status:** trust assumption with on-ledger remedy (INV-47, INV-65, implemented)
 
-**Statement:** Removal runs only through the current operator, so LP reserves are custodial with respect to liveness, not value: no party can take them, but an absent or refusing operator blocks withdrawals (review L-07, M-04). The bound on that dependency is `dvv`'s ability to replace the operator (INV-47): until the replacement commits, removals wait, and after it the pending withdrawal requests settle under the new operator once their traders are re-granted (INV-49, INV-50). An unrecoverable `dvv` strands LP reserves; that is the accepted residual risk of the design.
+**Statement:** Removal runs only through the current operator, so LP reserves are custodial with respect to liveness, not value: no party can take them, but an absent or refusing operator blocks withdrawals (review L-07, M-04). The bound on that dependency is `dvv`'s ability to replace the operator (INV-47): until the replacement commits, removals wait, and after it the pending withdrawal requests settle under the new operator if their traders' grants are active (INV-49, INV-50). An unrecoverable `dvv` strands LP reserves; that is the accepted residual risk of the design.
 
 **Applies to:** `Pool_SettleWithdrawals`, the delegation's revocation and issuance, OFF-22.
 
 **Enforcement mechanism:**
 - Consumer obligation: the consortium acts within its stated SLA (OFF-22).
-- Test: replace the operator with a pending withdrawal; it settles under the new operator after a re-grant.
+- Test: replace the operator with a pending withdrawal; it settles under the new operator.
 
 **Violation scenario:** an operator stops settling withdrawals; providers cannot exit until the consortium replaces it.
 
@@ -423,7 +424,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every che
 
 **Category:** Runtime — **Status:** implemented (code stage, 2026-11-20)
 
-**Statement:** At request time the grant's pool equals the configuration's and the grant's operator equals the current operator. At settlement each batch item names the grant it was made under; that grant must be active and name this pool, the current operator and the request's trader. Archiving a grant blocks new requests and the settlement of pending ones. This applies to swaps, deposits and withdrawals alike. At settlement an active grant that does not match skips the request (INV-64); an archived grant aborts the batch at fetch, which the pre-flight prevents (OFF-34) and the resubmit rule repairs (OFF-35).
+**Statement:** At request time the grant's pool equals the configuration's and the grant's `dvv` equals the configuration's. At settlement each batch item names the grant it was made under; that grant must be active and name this pool, its `dvv` and the request's trader. Archiving a grant blocks new requests and the settlement of pending ones. This applies to swaps, deposits and withdrawals alike. At settlement an active grant that does not match skips the request (INV-64); an archived grant aborts the batch at fetch, which the pre-flight prevents (OFF-34) and the resubmit rule repairs (OFF-35).
 
 **Applies to:** `loadPool`, `checkAccess`, `LiquidityBatchRequest.accessCid` (and the swap batch item, target).
 
@@ -606,7 +607,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every che
 |---|---|---|---|
 | `screening` | the compliance gate rejected the party or the request | backend (OFF-14) | before any batch includes it |
 | `limit` | the retry cap was exhausted after transient skips | backend (OFF-35) | the configured number of `BelowMinOut`, `BelowMinLpOut`, `RatioOutOfBand`, `BelowMinPayout`, `OutputOffCurve` or `OutputNotPositive` skips |
-| `access` | the grant is archived, mismatched, or not re-issued after a handover | backend (OFF-2, OFF-17, OFF-22) | skip `AccessMismatch`, a revocation, or a handover without re-grant |
+| `access` | the grant is archived or mismatched | backend (OFF-2, OFF-17) | skip `AccessMismatch` or a revocation |
 | `terms` | the batch item or an allocation is inconsistent with the signed terms, or the terms are malformed | backend (OFF-17) | skip `TermsInvalid` or `AllocationMismatch` |
 | `deadline` | the request expired at settlement or is too near its deadline to be included | backend (OFF-8, OFF-34) | skip `Expired`, or the pre-flight margin |
 | `retired` | the pool is withdrawn from service: delisting, maintenance window, incompatible-upgrade drain | backend under venue governance | a governance decision |
@@ -741,7 +742,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every che
 
 **Category:** State Transition/Uniqueness — **Status:** implemented (code stage, 2026-11-20)
 
-**Statement:** A grant is usable from creation until archival. Several grants may exist for one (operator, trader, pool); revocation is complete only when none remains active (OFF-2). Archiving a grant does not touch pending allocations.
+**Statement:** A grant is usable from creation until archival. Several grants may exist for one (`dvv`, trader, pool); revocation is complete only when none remains active (OFF-2). Archiving a grant does not touch pending allocations.
 
 **Applies to:** `PoolAccess`, `checkAccess`.
 
@@ -1128,7 +1129,7 @@ Each rounding happens once, at the final precision, from an exact rational inter
 
 **Category:** Composability/Upgrade — **Status:** target (CI gate)
 
-**Statement:** Under Smart Contract Upgrade the package keeps its name, only appends `Optional` fields to templates, records and choice arguments (the receipt `stateCid` of INV-61 and the skip list of INV-64 are such additions), adds or removes no contract key (none exist), never changes the computed signatory values (`dvv` on venue state; the operator on `PoolAccess` and `PoolProposal`), and only appends constructors to `LiquidityOutcome` and `AssetFlow`. `ensure` clauses and choice bodies of the newest vetted version apply to pools created under older versions, so the locked-supply rule, precision rules and the account and LP instrument derivation cannot change for existing pools without a migration. The operator handover (INV-47) must be designed so that it does not change any template's signatory expression.
+**Statement:** Under Smart Contract Upgrade the package keeps its name, only appends `Optional` fields to templates, records and choice arguments (the receipt `stateCid` of INV-61 and the skip list of INV-64 are such additions), adds or removes no contract key (none exist), never changes the computed signatory values (`dvv` on venue state and `PoolAccess`; the operator on `PoolProposal`), and only appends constructors to `LiquidityOutcome` and `AssetFlow`. `ensure` clauses and choice bodies of the newest vetted version apply to pools created under older versions, so the locked-supply rule, precision rules and the account and LP instrument derivation cannot change for existing pools without a migration. The operator handover (INV-47) must be designed so that it does not change any template's signatory expression.
 
 **Applies to:** all templates; stored data types.
 
@@ -1168,7 +1169,7 @@ These hold in the backend, client and wallet. Each names its owner and the on-ch
 **Owner:** backend (`venue_operator` role). A `PoolAccess` is created only after the trader's KYC decision is recorded as approved and the operator selected that pool; the submission is made by the operator party alone. Protects INV-4, INV-15. **Test:** backend unit test that grant creation without an approved decision is impossible; ledger evidence (grant cid) stored with the decision.
 
 ### OFF-2: Revocation archives every grant and is confirmed from the ledger
-**Owner:** backend. Revoking a trader archives all their grants across pools in one submission and marks them revoked only after the ledger shows no active grant for (operator, trader, any pool). Protects INV-30. **Test:** two grants, revoke, ACS query empty.
+**Owner:** backend. Revoking a trader archives all their grants across pools in one submission and marks them revoked only after the ledger shows no active grant for (`dvv`, trader, any pool). Protects INV-30. **Test:** two grants, revoke, ACS query empty.
 
 ### OFF-3: Trader keys never leave the wallet
 **Owner:** client and wallet. The trader party is registered as an external party by the trader's wallet; every trader submission (requests, recovery) is prepared by the backend and signed interactively in the wallet; the backend holds no trader key and never submits as a trader. Protects INV-6. **Test:** backend configuration has no trader signing material; request flow requires a wallet signature.
@@ -1234,7 +1235,7 @@ These hold in the backend, client and wallet. Each names its owner and the on-ch
 ## Funds return and recovery
 
 ### OFF-17: Funds return automatically for the documented causes
-**Owner:** backend. The operator cancels a request's remaining allocations (INV-58) when the contract skipped it for a non-transient cause (`access`, `terms`, `deadline`), when screening rejects it (`screening`), when it has hit the retry cap of OFF-35 (`limit`), or when the pool is retired (`retired`). Pending requests are kept across a handover (INV-49), so a handover cancels only the requests of traders the new operator does not re-grant (`access`). A request skipped for a transient cause (a signed limit, the curve bound) is requeued (INV-64), not cancelled; the venue never cancels under a slippage bound of its own (review M-02). The cancellation is stored before release, performed independently of automatic settlement settings, and confirmed only when the ledger shows every allocation cancelled or recovered; an uncertain settlement is reconciled first (OFF-13). **Test:** each cause produces a cancel with its code; a single limit failure produces a requeue only.
+**Owner:** backend. The operator cancels a request's remaining allocations (INV-58) when the contract skipped it for a non-transient cause (`access`, `terms`, `deadline`), when screening rejects it (`screening`), when it has hit the retry cap of OFF-35 (`limit`), or when the pool is retired (`retired`). Pending requests are kept across a handover (INV-49). A request skipped for a transient cause (a signed limit, the curve bound) is requeued (INV-64), not cancelled; the venue never cancels under a slippage bound of its own (review M-02). The cancellation is stored before release, performed independently of automatic settlement settings, and confirmed only when the ledger shows every allocation cancelled or recovered; an uncertain settlement is reconciled first (OFF-13). **Test:** each cause produces a cancel with its code; a single limit failure produces a requeue only.
 
 ### OFF-18: Recovery after the deadline needs no grant and is confirmed from the ledger
 **Owner:** backend, client, frontend. After `settlementDeadline` the UI lists withdrawable allocations for swaps and liquidity alike; recovery is prepared per allocation and signed by the trader; no grant or operator action is required; the UI distinguishes funds returned (funded allocations) from receipt permissions released (receipt-only allocations) and marks a request recovered only when the ledger shows all its allocations consumed, including those recovered directly at a registry. Complements INV-32. **Test:** partial direct recovery followed by UI recovery of the rest.
@@ -1251,7 +1252,7 @@ These hold in the backend, client and wallet. Each names its owner and the on-ch
 **Owner:** `dvv` consortium. Pool acceptance, fee updates, factory rotation (INV-45) and the delegation's issuance and revocation (INV-47) are prepared as externally signed transactions and approved by the consortium's process; the operator backend holds no `dvv` signing authority and submits only the delegation choices (INV-2). Protects INV-1, INV-3, INV-47. **Test:** operator credentials cannot produce a `dvv` signature.
 
 ### OFF-22: Operator replacement follows a drained, atomic procedure
-**Owner:** `dvv` consortium and backend. Replacement: pause intake (OFF-23); keep every pending request (INV-49); `dvv` revokes the delegation, issues the successor's and replaces each pool's configuration and state with identical successors observed by the new operator (INV-47, INV-51); the new operator re-grants access to approved traders (INV-50) and resumes the queues in their original order; requests of traders it does not re-grant are cancelled with reason `access` (OFF-17); the backend re-keys its party configuration; the old operator's credentials are revoked. `Pool` is not recreated and reserves are untouched. The consortium commits to a replacement SLA, since LP exits wait on it (INV-63). **Test:** LocalNet rehearsal of the procedure with a pending request on each path.
+**Owner:** `dvv` consortium and backend. Replacement: pause intake (OFF-23); keep every pending request (INV-49); `dvv` revokes the delegation, issues the successor's and replaces each pool's configuration and state with identical successors observed by the new operator (INV-47, INV-51); the new operator receives the existing grant cids and any required disclosures (INV-50) and resumes the queues in their original order; the backend re-keys its party configuration; the old operator's credentials are revoked. `Pool` is not recreated and reserves are untouched. The consortium commits to a replacement SLA, since LP exits wait on it (INV-63). **Test:** LocalNet rehearsal of the procedure with a pending request on each path.
 
 ### OFF-23: Pause is a backend function that stops intake, not recovery
 **Owner:** backend. A paused pool accepts no new requests and submits no new settlements; in-flight batches finish; cancels and deadline recoveries stay available; the halt status is published to traders. Pause exists only in the backend (decision 2026-11-19): there is no on-ledger pause flag, so the ledger does not block a settle submitted while paused; the control is that the backend is the only submitter of venue flows (INV-2, OFF-12). **Test:** paused pool rejects requests and still allows recovery; no `paused` field exists on any template.
@@ -1329,7 +1330,7 @@ Baseline: HEAD 1871511 on `feat/daml-liquidity`. Extension: the uncommitted work
 | `PoolConfig.ensure`, `PoolConfig_Update` | INV-1, INV-12, INV-44, INV-45 | `ensure`; `eInvalidFee`; consuming; factory re-validation (target); `initialRatio` removed (target) | `dvvUpdatesFee`, `invalidFeesPreserveConfiguration` |
 | `PoolConfig_GetPool` | INV-5, INV-9 | controller operator; authority match | `operatorReadsPool`, `getPoolRejectsWrongAuthority` |
 | `PoolState.ensure`, observer, disclosure | INV-7, INV-13, INV-36, INV-53, INV-61 | funded-only structure (target); observer operator (target); disclosed-contract authentication | `acceptanceSeedsAndLocksThePool`, `traderCannotObservePoolState` |
-| `PoolAccess` (create) | INV-4, INV-30, INV-50 | signatory operator | `onlyOperatorGrantsAndOnlyTraderUsesAccess` |
+| `PoolAccess` (create) | INV-4, INV-30, INV-50 | signatory `dvv` | `onlyOperatorGrantsAndOnlyTraderUsesAccess` |
 | `PoolAccess_RequestSwap` (stub → target) | INV-4 to INV-7, INV-15 to INV-18, INV-22, INV-26, INV-39, INV-41, INV-42, INV-43, INV-52, INV-62 | `loadPool`; swap request | `Onboarding` (3) |
 | `PoolAccess_RequestLiquidityDeposit` | INV-4 to INV-7, INV-15 to INV-18, INV-22, INV-26, INV-39, INV-41, INV-42, INV-43, INV-62 | `loadPool`; `requestDeposit` | `Onboarding`, `invalidDepositTermsAreRejected`, lifecycle |
 | `PoolAccess_RequestLiquidityWithdrawal` | same as deposit | `loadPool`; `requestWithdrawal` | `Onboarding`, `invalidWithdrawalTermsAreRejected`, lifecycle |
@@ -1439,6 +1440,7 @@ None. The last one, folding `PoolFactory` into the delegation and dropping the o
 
 ## Revision Log
 
+- **r9 (2026-11-20):** Grants issued through `VenueDelegation` are signed by `dvv` and keep their cids across operator replacement (INV-50), superseding the per-operator grants recorded in the Step-Back Suggestion.
 - **r8 (2026-11-20, code-stage review pass):** every on-chain invariant the code stage implemented is tagged implemented; INV-3, INV-29, INV-33, INV-46, INV-62 and INV-63 keep their tags. Added INV-65 (no pool is stranded by a handover: `VenueDelegation_AdoptPools`, and the handover no longer requires listed pools to name the outgoing operator) and INV-66 (the seed can be returned only by the DVV or its provider). INV-9 restated: the operator comparison is gone and `PoolConfig_GetPool` lends the fetch authority to a trader's request. INV-47 notes that single-delegation is a tooling obligation. Enforcement lines now name the skip reasons that replaced the settlement-time error constants (INV-10, INV-15, INV-18, INV-33 to INV-36, INV-38, INV-39, INV-55). Test names updated to the rewritten suite (50 scripts, all passing): `PoolCreation` (4), `Delegation` (5), `LiquidityTests` (8), `SettlementChecks` (12), `SwapTests` (4), `PoolComponents` (5), `Onboarding` (3), `MathTests` (9).
 - **r7 (2026-11-20):** the dev asked what stops the operator's organization from withdrawing its seed and emptying the pool; nothing did. The seed is now locked, never minted: acceptance raises `lpTokenSupply` by the root of the seed's product and records it as `Pool.lockedSupply`; withdrawals are bounded by the circulating supply above it; `minimumLiquidity` and the seed's LP receipt allocation are removed; the seed receipt carries `LiquiditySeeded`. Edited INV-11, INV-13, INV-14, INV-24, INV-33, INV-34, INV-36, INV-46, OFF-37, the authorization table and the coverage matrix. Code-stage notes: on INV-25, a batch in which every request is skipped leaves the state in place; on INV-52, `minOut` rides on the output (receiving) allocation, consistent with the liquidity minima; on INV-54, the bound is checked as `amountOut <= reference output` computed with `mulDiv`, which is equivalent to the fee-exclusive inequality for an output on the token grid and avoids forming a product of two reserves. No open questions remain.
 - **r6 (2026-11-19):** the dev rejected the proposal of r5's open question. `PoolFactory` stays a separate `dvv`-signed template and is replaced at handover with the delegation, `PoolConfig` and `PoolState` (INV-1, INV-5, INV-47, INV-48, INV-51); `Pool` keeps its operator field and observer, which carry no authority after a handover because `Pool` is never recreated (INV-9, INV-11); the seed's settlement `cid` is the factory (INV-14, INV-24); INV-31 back to the factory. No open questions remain.

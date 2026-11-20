@@ -33,6 +33,29 @@ template VenueDelegation
     observer venueOperator
     ensure dvv /= venueOperator
 
+    -- | Grants a trader access to this pool until the venue revokes it.
+    nonconsuming choice VenueDelegation_GrantPoolAccess : ContractId PoolAccess
+      with
+        configCid : ContractId PoolConfig
+        trader : Party
+      controller venueOperator
+      do
+        config <- delegatedConfig this configCid
+        _ <- fetchConfigPool config
+        create PoolAccess with poolCid = config.poolCid; ..
+
+    -- | Revokes a grant even if a previous operator issued it.
+    nonconsuming choice VenueDelegation_RevokePoolAccess : ()
+      with
+        configCid : ContractId PoolConfig
+        accessCid : ContractId PoolAccess
+      controller venueOperator
+      do
+        config <- delegatedConfig this configCid
+        access <- fetch accessCid
+        assertMsg eAccessRequestMismatch (access.dvv == dvv && access.poolCid == config.poolCid)
+        archive accessCid
+
     -- | Settles a batch of swaps on one pool. The delegation supplies the operator;
     -- the operator named in `batch` is replaced by this contract's field.
     nonconsuming choice VenueDelegation_SettleSwaps : SwapBatchResult
@@ -106,6 +129,13 @@ template VenueDelegation
       with pools : [PoolHandover]
       controller dvv
       do forA pools (adoptPool dvv venueOperator)
+
+delegatedConfig : VenueDelegation -> ContractId PoolConfig -> Update PoolConfig
+delegatedConfig delegation configCid = do
+  config <- fetch configCid
+  assertMsg eConfigurationAuthorityMismatch
+    (config.dvv == delegation.dvv && config.venueOperator == delegation.venueOperator)
+  pure config
 
 -- | Replaces one pool's configuration and state with identical successors naming the operator.
 -- Both must belong to the DVV and to each other; the operator they name today does not

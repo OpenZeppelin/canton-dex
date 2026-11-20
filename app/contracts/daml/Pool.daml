@@ -193,7 +193,7 @@ template PoolConfig
     ensure dvv /= venueOperator && validFee feeBps
 
     -- | Returns the pool's details after checking that the pool and configuration share the
-    -- same DVV. A trader's request reads the pool through this choice: the configuration's
+    -- same DVV. The current operator can read the pool through this choice: the configuration's
     -- signatory lends the authority to fetch `Pool`, which the current operator need not
     -- observe after a handover. The pool's own operator field is the founding operator and
     -- is not compared.
@@ -250,11 +250,11 @@ template PoolState
 -- it blocks both new requests and the settlement of pending ones.
 template PoolAccess
   with
-    venueOperator : Party
+    dvv : Party
     trader : Party
     poolCid : ContractId Pool
   where
-    signatory venueOperator
+    signatory dvv
     observer trader
 
     -- | Requests a swap of one pool token for the other.
@@ -309,16 +309,22 @@ loadPool : PoolAccess -> ContractId PoolConfig -> Update (Pool, PoolConfig)
 loadPool access configCid = do
   config <- fetch configCid
   assertMsg eConfigurationPoolMismatch (config.poolCid == access.poolCid)
-  assertMsg eAccessRequestMismatch (config.venueOperator == access.venueOperator)
-  pool <- exercise configCid PoolConfig_GetPool
+  assertMsg eAccessRequestMismatch (config.dvv == access.dvv)
+  pool <- fetchConfigPool config
   pure (pool, config)
 
--- | Whether the grant is for this pool and the current operator and names the request's trader.
+fetchConfigPool : PoolConfig -> Update Pool
+fetchConfigPool config = do
+  pool <- fetch config.poolCid
+  assertMsg eConfigurationAuthorityMismatch (pool.dvv == config.dvv)
+  pure pool
+
+-- | Whether the grant is for this pool and DVV and names the request's trader.
 -- An archived grant aborts the batch at fetch; a mismatch skips the request.
 accessMatches : ContractId Pool -> PoolConfig -> ContractId PoolAccess -> Party -> Update Bool
 accessMatches poolCid config accessCid trader = do
   access <- fetch accessCid
-  pure (access.poolCid == poolCid && access.venueOperator == config.venueOperator && access.trader == trader)
+  pure (access.poolCid == poolCid && access.dvv == config.dvv && access.trader == trader)
 
 -- | Loads the configuration and checks that it belongs to this pool and DVV and names
 -- the settling operator, which the delegation supplied as the choice argument.
