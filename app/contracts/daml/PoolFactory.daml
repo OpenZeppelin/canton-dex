@@ -133,7 +133,9 @@ template PoolProposal
     choice PoolProposal_Reject : ()
       with cancelArgs : ExtraArgs
       controller settings.dvv
-      do cancelAllocations settings.dvv Rejected cancelArgs (seedAllocations seed)
+      do
+        checkSeedAllocations factoryCid settings seed
+        cancelAllocations settings.dvv Rejected cancelArgs (seedAllocations seed)
 
     -- | Cancels a pending proposal and archives it. The seed stays locked until its deadline,
     -- after which the seed provider withdraws it at the registries.
@@ -186,8 +188,10 @@ checkSeedAllocations factoryCid settings seed = do
       tokens = settingsTokens settings
       settlement = seedSettlement factoryCid settings t
       account = basicAccount seed.provider
-      check token budget = checkAllocation token settlement account t.settlementDeadline
-        [] (iterationFunding token budget) emptyMetadata
+      check token budget cid = do
+        allocation <- fetch cid
+        assertMsg eAllocationAdminNotSignatory (token.instrument.admin `elem` signatory allocation)
+        checkAllocation token settlement account t.settlementDeadline [] (iterationFunding token budget) emptyMetadata cid
   check tokens.base t.baseAmount seed.baseAllocation
   check tokens.quote t.quoteAmount seed.quoteAllocation
 

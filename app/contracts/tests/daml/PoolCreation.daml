@@ -5,7 +5,7 @@ import DA.Assert ((===))
 import Daml.Script
 import Errors
 import Fixtures
-import Lib.Liquidity (PoolSeed)
+import Lib.Liquidity (PoolSeed, seedAllocations)
 import PoolFactory
 import Splice.Api.Token.HoldingV2 (Account(..))
 
@@ -43,6 +43,9 @@ creationRequiresApprovedActorsAndValidSettings = script do
     exerciseCmd factory PoolFactory_ProposePool with settings = (settings with dvv = parties.baseRegistrar); seed
   submitFailsWith eInvalidPoolSettings (proposeAs parties) $
     exerciseCmd factory PoolFactory_ProposePool with settings = (settings with quoteToken = settings.baseToken); seed
+  let swapped = seed with baseAllocation = seed.quoteAllocation; quoteAllocation = seed.baseAllocation
+  submitFailsWith eAllocationAdminNotSignatory (proposeAs parties) $
+    exerciseCmd factory PoolFactory_ProposePool with settings; seed = swapped
 
   -- A valid proposal still requires the DVV's approval.
   proposal <- submit (proposeAs parties) $
@@ -56,11 +59,19 @@ creationRequiresApprovedActorsAndValidSettings = script do
 proposalsCanBeRejectedOrWithdrawn : Script ()
 proposalsCanBeRejectedOrWithdrawn = script do
   (parties, settings, factory, seed) <- creationFixture ()
+  let wrongTerms = seed.terms with baseAmount = seed.terms.baseAmount + 1.0
+  mismatched <- submit parties.venueOperator $ createCmd
+    (PoolProposal factory parties.venueOperator settings (seed with terms = wrongTerms))
+  submitFailsWith eAllocationSettlementMismatch (actAs parties.dvv) $
+    exerciseCmd mismatched PoolProposal_Reject with cancelArgs = emptyArgs
+  assertAllocationsPending seed.provider (seedAllocations seed)
 
   rejected <- submit (proposeAs parties) $
     exerciseCmd factory PoolFactory_ProposePool with settings; seed
   submit parties.dvv $ exerciseCmd rejected PoolProposal_Reject with cancelArgs = emptyArgs
   queryContractId parties.venueOperator rejected >>= (=== None)
+  availableBalance seed.provider settings.baseToken.instrument >>= (=== seed.terms.baseAmount)
+  availableBalance seed.provider settings.quoteToken.instrument >>= (=== seed.terms.quoteAmount)
 
   -- The rejected seed was returned, so the next proposal locks a fresh one.
   freshSeed <- seedFixture parties settings factory 100.0 200.0
@@ -97,6 +108,7 @@ acceptanceChecksFactoryAndTokenAdmins = script do
   submit parties.dvv $ archiveCmd factory
   submitMustFail (acceptAs parties) $ exerciseCmd proposal acceptArgs
   queryContractId parties.dvv proposal >>= (=== Some (PoolProposal factory parties.venueOperator settings seed))
+  submit parties.dvv $ exerciseCmd proposal PoolProposal_Reject with cancelArgs = emptyArgs
 
 -- | Prepare token registries, a factory and a locked seed; each test submits its own proposal.
 creationFixture : () -> Script (Parties, PoolSettings, ContractId PoolFactory, PoolSeed)
