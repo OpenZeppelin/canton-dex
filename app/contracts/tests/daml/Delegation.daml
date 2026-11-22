@@ -49,7 +49,7 @@ revocationStopsSettlement = script do
   outcome.lpAmount === 10.0
 
 -- | A handover moves every listed pool to the new operator in one transaction, identical but for
--- the observer, and keeps pending requests, which settle once their trader is re-granted.
+-- the observer, and keeps pending requests and grants, which settle under the new operator.
 handoverMovesEveryListedPool : Script ()
 handoverMovesEveryListedPool = script do
   venue <- venueFixture
@@ -78,18 +78,19 @@ handoverMovesEveryListedPool = script do
   stateAfter === stateBefore with venueOperator = newOperator
   queryContractId venue.parties.venueOperator aHandover.stateCid >>= (=== None)
 
-  -- The old operator can no longer settle; the new one needs a grant of its own for the pending request.
+  -- The old operator can no longer settle; the new one settles the pending request under the
+  -- grant the DVV signed, then revokes that grant, which the old operator can no longer touch.
   disclosures <- settlementDisclosures a3 a3.pool.stateCid
   submitNotFound (actAs venue.parties.venueOperator <> readAs venue.parties.dvv <> discloseMany disclosures) $
     exerciseCmd venue.delegationCid VenueDelegation_SettleDeposits with
       poolCid = a.pool.poolCid; batch = poolDepositArgs a3 a3.pool.stateCid [pending]
-  -- The new operator is no stakeholder of the old grant: even disclosed, it cannot be fetched under its authority.
-  Some oldGrant <- queryDisclosure @PoolAccess alice pending.accessCid
-  submitFailsAuthorization (settlementOptions a3 (oldGrant :: disclosures)) $
-    settleDepositCmd a3 (poolDepositArgs a3 a3.pool.stateCid [pending])
-  regrant <- accessFixture newOperator alice a.pool.poolCid
-  (_, outcome) <- settleDeposit a3 a3.pool.stateCid (pending with accessCid = regrant)
+  (_, outcome) <- settleDeposit a3 a3.pool.stateCid pending
   outcome.lpAmount === 10.0
+  submitNotFound (actAs venue.parties.venueOperator <> readAs venue.parties.dvv) $
+    exerciseCmd venue.delegationCid VenueDelegation_RevokePoolAccess with
+      configCid = a3.pool.configCid; accessCid = pending.accessCid
+  submit (proposeAs a3.parties) $ revokeAccess a3 pending.accessCid
+  queryContractId alice pending.accessCid >>= (=== None)
 
   -- The second pool was moved too.
   bob <- allocateParty "HandoverBob"
@@ -110,8 +111,7 @@ omittedPoolIsAdoptedLater = script do
   newOperator <- allocateParty "AdoptingOperator"
   (_, a2) <- handoverTo a newOperator [currentHandover a]
   let b2 = b with venue = a2.venue; parties = a2.parties
-  regrant <- accessFixture newOperator bob b.pool.poolCid
-  let item = pending with accessCid = regrant
+  let item = pending
   disclosures <- settlementDisclosures b2 b2.pool.stateCid
   submitFailsWith eConfigurationAuthorityMismatch (settlementOptions b2 disclosures) $
     settleDepositCmd b2 (poolDepositArgs b2 b2.pool.stateCid [item])

@@ -91,7 +91,7 @@ depositBatchSkipsAndSettles = script do
   (f, alice) <- traderFixture (setupWithReserves 100.0 100.0) "DepositAlice"
   bob <- allocateParty "DepositBob"
   first <- prepareDeposit f alice "first" 10.0 10.0
-  bobAccess <- accessFixture f.parties.venueOperator bob f.pool.poolCid
+  bobAccess <- accessFixture f bob
   deadline <- soon
   -- After Alice's deposit, 20 base and 25 quote against 110/110 afford 20 shares, below Bob's minimum.
   second <- requestDepositWith f bob bobAccess ((depositTerms "second" 20.0 25.0 deadline) with minLpOut = 21.0)
@@ -137,7 +137,7 @@ withdrawalBatchSkipsAndSettles = script do
 fullySkippedBatchLeavesTheState : Script ()
 fullySkippedBatchLeavesTheState = script do
   (f, alice) <- traderFixture (setupWithReserves 100.0 100.0) "SkipAlice"
-  accessCid <- accessFixture f.parties.venueOperator alice f.pool.poolCid
+  accessCid <- accessFixture f alice
   deadline <- soon
   item <- requestDepositWith f alice accessCid ((depositTerms "unreachable" 10.0 10.0 deadline) with minLpOut = 11.0)
   Some before <- queryContractId f.parties.dvv f.pool.stateCid

@@ -21,8 +21,8 @@ swapsSettleSequentiallyAtTheReferenceOutput : Script ()
 swapsSettleSequentiallyAtTheReferenceOutput = script do
   (f, alice) <- traderFixture (setupWithReserves 100.0 300.0) "SwapAlice"
   bob <- allocateParty "SwapBob"
-  aliceAccess <- accessFixture f.parties.venueOperator alice f.pool.poolCid
-  bobAccess <- accessFixture f.parties.venueOperator bob f.pool.poolCid
+  aliceAccess <- accessFixture f alice
+  bobAccess <- accessFixture f bob
   first <- prepareSwap f alice aliceAccess "swap-1" BaseToQuote 10.0 27.0
   second <- prepareSwap f bob bobAccess "swap-2" BaseToQuote 10.0 0.0
   availableBalance alice f.poolValue.baseToken.instrument >>= (=== 0.0)
@@ -59,7 +59,7 @@ swapsSettleSequentiallyAtTheReferenceOutput = script do
 swapOutputIsBounded : Script ()
 swapOutputIsBounded = script do
   (f, alice) <- traderFixture (setupWithReserves 100.0 300.0) "BoundAlice"
-  accessCid <- accessFixture f.parties.venueOperator alice f.pool.poolCid
+  accessCid <- accessFixture f alice
   request <- prepareSwap f alice accessCid "bounded" BaseToQuote 10.0 27.0
   let ref = reference 30.0 100.0 300.0 10.0
       item = swapItem accessCid request
@@ -79,7 +79,7 @@ swapRequestValidatesTermsAndBindsAllocations : Script ()
 swapRequestValidatesTermsAndBindsAllocations = script do
   (f, alice) <- traderFixture (setupWithReserves 100.0 300.0) "TermsAlice"
   bob <- allocateParty "TermsBob"
-  accessCid <- accessFixture f.parties.venueOperator alice f.pool.poolCid
+  accessCid <- accessFixture f alice
   now <- getTime
   input <- mint f.poolValue.baseToken (traderAccount alice) 10.0
   disclosures <- rulesDisclosures f
@@ -94,16 +94,16 @@ swapRequestValidatesTermsAndBindsAllocations = script do
       submitFailsWith expected (actAs alice <> discloseMany disclosures) (swapCommand f accessCid terms input)
   -- The DVV and the operator cannot swap.
   forA_ [f.parties.dvv, f.parties.venueOperator] $ \party -> do
-    grant <- accessFixture f.parties.venueOperator party f.pool.poolCid
+    grant <- accessFixture f party
     own <- mint f.poolValue.baseToken (traderAccount party) 10.0
     submitFailsWith eTraderAuthorityConflict (actAs party <> readAs f.parties.venueOperator <> discloseMany disclosures) $
       swapCommand f grant valid own
 
   request <- submit (actAs alice <> discloseMany disclosures) $ swapCommand f accessCid valid input
   let ref = reference 30.0 100.0 300.0 10.0
-  bobAccess <- accessFixture f.parties.venueOperator bob f.pool.poolCid
+  bobAccess <- accessFixture f bob
   other <- poolFixture f.venue 1.0 1.0
-  otherAccess <- accessFixture f.parties.venueOperator alice other.pool.poolCid
+  otherAccess <- accessFixture other alice
   d <- settlementDisclosures f f.pool.stateCid
   let settle item = settleSwapCmd f (poolSwapArgs f f.pool.stateCid [item])
       alteredMin = request with terms = (request.terms with minOut = 26.0)
@@ -120,7 +120,7 @@ swapRequestValidatesTermsAndBindsAllocations = script do
 swapIsCancelledOrRecovered : Script ()
 swapIsCancelledOrRecovered = script do
   (f, alice) <- traderFixture (setupWithReserves 100.0 300.0) "CancelAlice"
-  accessCid <- accessFixture f.parties.venueOperator alice f.pool.poolCid
+  accessCid <- accessFixture f alice
   screened <- prepareSwap f alice accessCid "screened" BaseToQuote 10.0 0.0
   other <- prepareSwap f alice accessCid "other" BaseToQuote 1.0 0.0
   disclosures <- rulesDisclosures f
@@ -149,3 +149,29 @@ swapIsCancelledOrRecovered = script do
   submitSkips Expired (settlementOptions f d2) $ settleSwapCmd f (poolSwapArgs f result.stateCid [swapItem accessCid expiring 1.0])
   recoverDirectly f alice (swapAllocations expiring)
   availableBalance alice f.poolValue.baseToken.instrument >>= (=== 12.0)
+
+-- | A swap is cancelled as a pair: one leg alone, two inputs, legs of two traders who signed the
+-- same terms, or another request's id are refused; cancelling Alice's pair leaves Bob's identical
+-- swap pending and returns Alice's input.
+swapIsCancelledAsAPair : Script ()
+swapIsCancelledAsAPair = script do
+  (f, alice) <- traderFixture (setupWithReserves 100.0 100.0) "PairAlice"
+  bob <- allocateParty "PairBob"
+  deadline <- soon
+  disclosures <- rulesDisclosures f
+  forA_ [BaseToQuote, QuoteToBase] $ \direction -> do
+    let terms = swapTerms "same:swap" direction 10.0 8.0 deadline
+        refuse expected signed legs =
+          submitFailsWith expected (settlementOptions f disclosures) $ cancelCmd f (swapId signed) legs Screening
+    [aliceSwap, bobSwap] <- forA [alice, bob] $ \trader ->
+      accessFixture f trader >>= \grant -> requestSwapWith f trader grant terms
+    refuse eInvalidSwapAllocations terms [aliceSwap.inputAllocation]
+    refuse eInvalidSwapAllocations terms [aliceSwap.inputAllocation, bobSwap.inputAllocation]
+    refuse eAllocationTermsMismatch terms [aliceSwap.inputAllocation, bobSwap.outputAllocation]
+    refuse eAllocationSettlementMismatch (terms with requestId = "another-swap") (swapAllocations aliceSwap)
+    refuse eDuplicateAllocation terms [aliceSwap.inputAllocation, aliceSwap.inputAllocation]
+    cancelRequest f (swapId terms) [aliceSwap.outputAllocation, aliceSwap.inputAllocation] Screening
+    assertAllocationsGone alice (swapAllocations aliceSwap)
+    assertAllocationsPending bob (swapAllocations bobSwap)
+  availableBalance alice f.poolValue.baseToken.instrument >>= (=== 10.0)
+  availableBalance alice f.poolValue.quoteToken.instrument >>= (=== 10.0)

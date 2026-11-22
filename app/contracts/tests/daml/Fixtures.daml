@@ -169,10 +169,16 @@ proposeAs parties = actAs parties.venueOperator <> readAs parties.dvv
 acceptAs : Parties -> SubmitOptions
 acceptAs parties = actAs parties.dvv <> readAs [parties.baseRegistrar, parties.quoteRegistrar]
 
-accessFixture : Party -> Party -> ContractId Pool -> Script (ContractId PoolAccess)
-accessFixture venueOperator trader poolCid =
-  -- Grant pool access; the grant is the on-ledger record of the trader's KYC approval.
-  submit venueOperator $ createCmd PoolAccess with venueOperator; trader; poolCid
+-- | Grant pool access through the delegation, as the operator reading as the DVV: the grant is
+-- the on-ledger record of the trader's KYC approval and carries the DVV's signature.
+accessFixture : PoolFixture -> Party -> Script (ContractId PoolAccess)
+accessFixture f trader = submit (proposeAs f.parties) $
+  exerciseCmd f.venue.delegationCid VenueDelegation_GrantPoolAccess with configCid = f.pool.configCid; trader
+
+-- | Revoke a grant through the delegation, citing the pool's configuration.
+revokeAccess : PoolFixture -> ContractId PoolAccess -> Commands ()
+revokeAccess f accessCid =
+  exerciseCmd f.venue.delegationCid VenueDelegation_RevokePoolAccess with configCid = f.pool.configCid; accessCid
 
 submitFailsWith : Text -> SubmitOptions -> Commands a -> Script ()
 submitFailsWith expected options commands = do
@@ -258,7 +264,7 @@ soon = do
 -- | Grant access, fund the trader and submit a deposit request; the item is ready to settle.
 prepareDeposit : PoolFixture -> Party -> Text -> Decimal -> Decimal -> Script DepositBatchRequest
 prepareDeposit f trader requestId maxBaseAmount maxQuoteAmount = do
-  accessCid <- accessFixture f.parties.venueOperator trader f.pool.poolCid
+  accessCid <- accessFixture f trader
   prepareDepositWithAccess f trader accessCid requestId maxBaseAmount maxQuoteAmount
 
 prepareDepositWithAccess : PoolFixture -> Party -> ContractId PoolAccess -> Text -> Decimal -> Decimal

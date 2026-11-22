@@ -44,32 +44,36 @@ revokedAccessBlocksSettlement : Script ()
 revokedAccessBlocksSettlement = script do
   (f, trader) <- traderFixture (setupWithReserves 100.0 100.0) "RevokedTrader"
   item <- prepareDeposit f trader "revoked" 10.0 10.0
-  submit f.parties.venueOperator $ archiveCmd item.accessCid
+  submit (proposeAs f.parties) $ revokeAccess f item.accessCid
   disclosures <- settlementDisclosures f f.pool.stateCid
   submitNotFound (settlementOptions f disclosures) $ settleDepositCmd f (poolDepositArgs f f.pool.stateCid [item])
   assertAllocationsPending trader (requestAllocations item.request)
-  renewed <- accessFixture f.parties.venueOperator trader f.pool.poolCid
+  renewed <- accessFixture f trader
   (_, outcome) <- settleDeposit f f.pool.stateCid (item with accessCid = renewed)
   outcome.lpAmount === 10.0
 
--- | The grant must be for this pool and operator and name the request's trader; a mismatch
--- skips the request, a grant of another operator cannot even be read.
+-- | The grant must be for this pool and DVV and name the request's trader; a mismatch skips
+-- the request, a grant the operator signs on its own is a mismatch too, and a grant of another
+-- venue cannot even be read.
 accessGrantMustMatchRequest : Script ()
 accessGrantMustMatchRequest = script do
   (f, alice) <- traderFixture (setupWithReserves 100.0 100.0) "GrantAlice"
   bob <- allocateParty "GrantBob"
-  otherOperator <- allocateParty "GrantOtherOperator"
+  otherVenue <- allocateParty "GrantOtherVenue"
   other <- poolFixture f.venue 1.0 1.0
   item <- prepareDeposit f alice "grant" 10.0 10.0
-  bobAccess <- accessFixture f.parties.venueOperator bob f.pool.poolCid
-  otherPoolAccess <- accessFixture f.parties.venueOperator alice other.pool.poolCid
-  foreignAccess <- submit otherOperator $ createCmd PoolAccess with
-    venueOperator = otherOperator; trader = alice; poolCid = f.pool.poolCid
+  bobAccess <- accessFixture f bob
+  otherPoolAccess <- accessFixture other alice
+  operatorSigned <- submit f.parties.venueOperator $ createCmd PoolAccess with
+    dvv = f.parties.venueOperator; trader = alice; poolCid = f.pool.poolCid
+  foreignAccess <- submit otherVenue $ createCmd PoolAccess with
+    dvv = otherVenue; trader = alice; poolCid = f.pool.poolCid
   disclosures <- settlementDisclosures f f.pool.stateCid
   let settle accessCid = settleDepositCmd f (poolDepositArgs f f.pool.stateCid [item with accessCid])
   submitSkips AccessMismatch (settlementOptions f disclosures) (settle bobAccess)
   submitSkips AccessMismatch (settlementOptions f disclosures) (settle otherPoolAccess)
-  Some foreignDisclosure <- queryDisclosure @PoolAccess otherOperator foreignAccess
+  submitSkips AccessMismatch (settlementOptions f disclosures) (settle operatorSigned)
+  Some foreignDisclosure <- queryDisclosure @PoolAccess otherVenue foreignAccess
   submitFailsAuthorization (settlementOptions f (foreignDisclosure :: disclosures)) (settle foreignAccess)
   -- Substituting another trader passes their grant but not the allocations Alice signed.
   let substituted = item with accessCid = bobAccess; request = (item.request with trader = bob)
@@ -82,7 +86,7 @@ accessGrantMustMatchRequest = script do
 invalidDepositTermsAreRejected : Script ()
 invalidDepositTermsAreRejected = script do
   (f, trader) <- traderFixture (setupWithReserves 1.0 1.0) "DepositTermsTrader"
-  accessCid <- accessFixture f.parties.venueOperator trader f.pool.poolCid
+  accessCid <- accessFixture f trader
   base <- mint f.poolValue.baseToken (traderAccount trader) 1.0
   quote <- mint f.poolValue.quoteToken (traderAccount trader) 1.0
   now <- getTime
@@ -101,7 +105,7 @@ invalidDepositTermsAreRejected = script do
       submitFailsWith expected (actAs trader <> discloseMany disclosures) (depositCommand f accessCid terms base quote)
   -- The DVV and the operator cannot provide liquidity themselves.
   forA_ [f.parties.dvv, f.parties.venueOperator] $ \party -> do
-    grant <- accessFixture f.parties.venueOperator party f.pool.poolCid
+    grant <- accessFixture f party
     ownBase <- mint f.poolValue.baseToken (traderAccount party) 1.0
     ownQuote <- mint f.poolValue.quoteToken (traderAccount party) 1.0
     submitFailsWith eTraderAuthorityConflict (actAs party <> readAs f.parties.venueOperator <> discloseMany disclosures) $
@@ -132,7 +136,7 @@ invalidWithdrawalTermsAreRejected = script do
 ratioBoundsAreEnforcedAtSettlement : Script ()
 ratioBoundsAreEnforcedAtSettlement = script do
   (f, trader) <- traderFixture (setupWithReserves 100.0 300.0) "RatioTrader"
-  accessCid <- accessFixture f.parties.venueOperator trader f.pool.poolCid
+  accessCid <- accessFixture f trader
   now <- getTime
   let terms = depositTerms "ratio" 10.0 30.0 (laterBy now)
   tooLow <- requestDepositWith f trader accessCid (terms with requestId = "max-below"; maxRatio = 2.9999999999)

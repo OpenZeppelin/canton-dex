@@ -12,6 +12,7 @@ import Lib.Liquidity (requestAllocations)
 import Lib.Swap
 import Pool
 import Splice.Api.Token.HoldingV2 qualified as H
+import VenueDelegation
 
 -- | Builds requests for the pool's three access choices.
 accessCommands : ContractId PoolAccess -> ContractId PoolConfig -> ContractId H.Holding -> Time -> [Commands ()]
@@ -39,12 +40,12 @@ traderUsesPoolUntilAccessIsRevoked = script do
   f@PoolFixture{parties, pool} <- setupWithReserves 1.0 1.0
   other <- poolFixture f.venue 1.0 1.0
   alice <- allocateParty "Alice"
-  accessCid <- accessFixture parties.venueOperator alice pool.poolCid
-  otherAccessCid <- accessFixture parties.venueOperator alice other.pool.poolCid
-  let access = PoolAccess parties.venueOperator alice pool.poolCid
+  accessCid <- accessFixture f alice
+  otherAccessCid <- accessFixture other alice
+  let access = PoolAccess parties.dvv alice pool.poolCid
 
   queryContractId alice accessCid >>= (=== Some access)
-  queryContractId parties.venueOperator accessCid >>= (=== Some access)
+  queryContractId parties.dvv accessCid >>= (=== Some access)
 
   -- Exercise all three entry points with funded requests, leaving a withdrawal pending.
   let useAccess fixture grant withdraw = do
@@ -59,8 +60,10 @@ traderUsesPoolUntilAccessIsRevoked = script do
   (otherSeeded, _) <- useAccess other otherAccessCid True
   queryContractId alice accessCid >>= (=== Some access)
 
-  -- Revoking one grant blocks its three choices without revoking access to the other pool.
-  submit parties.venueOperator $ archiveCmd accessCid
+  -- Revoking one grant, through its own pool's configuration, blocks its three choices without
+  -- revoking access to the other pool.
+  submitFailsWith eAccessRequestMismatch (proposeAs parties) $ revokeAccess other accessCid
+  submit (proposeAs parties) $ revokeAccess f accessCid
   later <- getTime
   holding <- mint f.poolValue.baseToken (traderAccount alice) 1.0
   forA_ (accessCommands accessCid pool.configCid holding later) $ \commands -> do
@@ -73,16 +76,18 @@ traderUsesPoolUntilAccessIsRevoked = script do
   recoverDirectly f alice (requestAllocations pending.request)
   availableBalance alice f.poolValue.lpToken.instrument >>= (=== 10.0)
 
--- | Only the operator can grant access, and only the named trader can use it.
+-- | Only the operator, through the delegation, can grant access, and only the named trader can use it.
 onlyOperatorGrantsAndOnlyTraderUsesAccess : Script ()
 onlyOperatorGrantsAndOnlyTraderUsesAccess = script do
-  PoolFixture{parties, pool, poolValue} <- setupWithReserves 1.0 1.0
+  f@PoolFixture{parties, pool, poolValue} <- setupWithReserves 1.0 1.0
   trader <- allocateParty "Trader"
   stranger <- allocateParty "Stranger"
 
-  submitFailsAuthorization (actAs trader) $
-    createCmd (PoolAccess parties.venueOperator trader pool.poolCid)
-  accessCid <- accessFixture parties.venueOperator trader pool.poolCid
+  -- Neither the trader through the delegation nor the operator on its own can create a grant.
+  submitFailsAuthorization (actAs trader <> readAs parties.venueOperator) $
+    exerciseCmd f.venue.delegationCid VenueDelegation_GrantPoolAccess with configCid = pool.configCid; trader
+  submitFailsAuthorization (actAs parties.venueOperator) $ createCmd (PoolAccess parties.dvv trader pool.poolCid)
+  accessCid <- accessFixture f trader
   holding <- mint poolValue.baseToken (traderAccount trader) 1.0
   now <- getTime
 
@@ -91,24 +96,24 @@ onlyOperatorGrantsAndOnlyTraderUsesAccess = script do
     forA_ (accessCommands accessCid pool.configCid holding now) $
       submitFailsAuthorization (actAs actor <> readAs trader)
 
--- | Rejects configurations for a different pool or venue operator.
+-- | Rejects configurations for a different pool or DVV.
 accessRequiresMatchingConfiguration : Script ()
 accessRequiresMatchingConfiguration = script do
   f@PoolFixture{parties, pool, poolValue} <- setupWithReserves 1.0 1.0
   other <- poolFixture f.venue 1.0 1.0
   trader <- allocateParty "Trader"
-  accessCid <- accessFixture parties.venueOperator trader pool.poolCid
+  accessCid <- accessFixture f trader
   holding <- mint poolValue.baseToken (traderAccount trader) 1.0
   Some config <- queryContractId parties.dvv pool.configCid
   now <- getTime
 
-  -- Try another pool and another operator with the same access grant.
+  -- Try another pool and another DVV with the same access grant.
   forA_
     [ ((config with poolCid = other.pool.poolCid), eConfigurationPoolMismatch)
-    -- The trader can fetch this config, allowing the operator mismatch check to run.
-    , ((config with venueOperator = trader), eAccessRequestMismatch)
+    -- The trader can fetch this config, allowing the DVV mismatch check to run.
+    , ((config with dvv = trader), eAccessRequestMismatch)
     ] $ \(replacement, expectedError) -> do
-      configCid <- submit parties.dvv $ createCmd replacement
-      Some disclosure <- queryDisclosure @PoolConfig parties.dvv configCid
+      configCid <- submit replacement.dvv $ createCmd replacement
+      Some disclosure <- queryDisclosure @PoolConfig replacement.dvv configCid
       forA_ (accessCommands accessCid configCid holding now) $
         submitFailsWith expectedError (actAs trader <> discloseMany [disclosure])

@@ -73,6 +73,8 @@ proposalChecksSettingsSeedAndActors = script do
   fails eInvalidSeedAmounts settings (seed with terms = (seed.terms with baseAmount = 0.0))
   fails eInvalidAmountPrecision settings (seed with terms = (seed.terms with quoteAmount = 200.0000001))
   fails eDuplicateAllocation settings (seed with quoteAllocation = seed.baseAllocation)
+  -- Each seed allocation must be signed by its own token's admin: swapping the two fails.
+  fails eAllocationAdminNotSignatory settings (seed with baseAllocation = seed.quoteAllocation; quoteAllocation = seed.baseAllocation)
   -- An altered amount changes the settlement id the provider signed; a substituted provider the authorizer.
   fails eAllocationSettlementMismatch settings (seed with terms = (seed.terms with baseAmount = 101.0))
   other <- allocateParty "OtherProvider"
@@ -124,6 +126,15 @@ rejectionReturnsTheSeedAndWithdrawalLeavesIt : Script ()
 rejectionReturnsTheSeedAndWithdrawalLeavesIt = script do
   (venue, settings, seed) <- creationFixture ()
   let parties = venue.parties
+  -- A proposal the operator wrote by hand with other terms cannot return the seed: the
+  -- allocations are bound to the terms the provider signed.
+  let alteredSeed = seed with terms = (seed.terms with baseAmount = 101.0)
+  mismatched <- submit parties.venueOperator $ createCmd PoolProposal with
+    factoryCid = venue.factoryCid; venueOperator = parties.venueOperator; settings; seed = alteredSeed
+  submitFailsWith eAllocationSettlementMismatch (actAs parties.dvv) $
+    exerciseCmd mismatched PoolProposal_Reject with cancelArgs = emptyArgs
+  assertAllocationsPending seed.provider (seedAllocations seed)
+
   rejected <- propose venue settings seed
   submitFailsAuthorization (actAs parties.venueOperator) $ exerciseCmd rejected PoolProposal_Reject with cancelArgs = emptyArgs
   submit parties.dvv $ exerciseCmd rejected PoolProposal_Reject with cancelArgs = emptyArgs
