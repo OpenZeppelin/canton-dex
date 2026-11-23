@@ -13,7 +13,7 @@ test('the compiled API listens and returns 404 for an unregistered route', async
   try {
     const { value: address } = await output[Symbol.asyncIterator]().next();
     expect(typeof address).toBe('string');
-    const response = await fetch(String(address));
+    const response = await fetch(new URL('/unregistered', String(address)));
     expect(response.status).toBe(404);
   } finally {
     output.close();
