@@ -31,7 +31,7 @@ export default defineConfig(({ mode }) => {
       port: Number(env.FRONTEND_INTERNAL_PORT),
       strictPort: true,
       proxy: {
-        '/api': {
+        '^/api([/?]|$)': {
           target: env.DEX_API_ORIGIN ?? `http://127.0.0.1:${String(env.BACKEND_INTERNAL_PORT)}`,
           rewrite: (path) => path.replace(/^\/api/, ''),
         },
