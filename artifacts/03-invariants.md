@@ -39,7 +39,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Ledger model: `signatory dvv`; `venueOperator` is only an observer.
-- Test: `submitMustFail` for the operator and a trader creating each template; existing `test_access_granted_by_operator_used_by_trader`, `test_settle_requires_delegation`.
+- Test: `test_venue_templates_need_dvv_signature` (the operator and a trader fail authorization creating every venue template, the grant included); existing `test_access_granted_by_operator_used_by_trader`, `test_settle_requires_delegation`.
 
 **Violation scenario:** the operator's participant forges a `PoolState` with inflated reserves and settles withdrawals against it.
 
@@ -136,7 +136,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 **Enforcement mechanism:**
 - Ledger model: `accountParties admin (basicAccount trader) == [trader]`; the registry requires the holding owner's authority.
 - Runtime check: `eTraderAllocationIncomplete`; `settlePair` passes `nextIterationFunding = None` for both allocations.
-- Test: existing `test_liquidity_lifecycle_mints_refunds_burns`, `test_expired_requests_skip_and_recover`; add: operator or dvv attempting a request with a trader holding fails authorization; add for swaps: a settlement that leaves a successor allocation is rejected.
+- Test: existing `test_liquidity_lifecycle_mints_refunds_burns`, `test_expired_requests_skip_and_recover`; `test_access_granted_by_operator_used_by_trader` (the operator or a stranger reading the trader's contracts cannot use its grant). A settlement that leaves a successor allocation is not expressible with the OpenZeppelin registry, which creates none when `nextIterationFunding` is `None`; the pool's `Settled None` assertion covers it (tests stage, 2026-11-23).
 
 **Violation scenario:** the operator spends a trader's holding into the pool without the trader's signature, or settles a swap partially and leaves the remainder or the proceeds locked until the deadline.
 
@@ -168,7 +168,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Privacy scope: receipt observers = {venueOperator, trader}; per-trader allocations; no choice observers on batch roots.
-- Test: existing `test_receipts_record_each_settlement`; add: after a two-trader batch, `query @H.Holding alice` shows no pool-account or bob-owned holding (documents the registry's behaviour for the OpenZeppelin registry).
+- Test: existing `test_receipts_record_each_settlement`; `test_liquidity_lifecycle_mints_refunds_burns` (after a two-provider batch each provider sees holdings of its own account only, documenting the OpenZeppelin registry's behaviour); `test_audit_reconstructs_batch_from_receipts`.
 
 **Violation scenario:** a venue change adds a choice observer on the batch or copies another trader's amounts into a receipt.
 
@@ -233,7 +233,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 **Enforcement mechanism:**
 - Ledger model: the operator is the delegation's field, passed into the inner `Pool` choices as the choice-argument controller (INV-2).
 - Runtime check: the previous operator's delegation is archived, so its cid fails at fetch.
-- Test: replace the operator; the old one fails settle, propose and cancel; the new one succeeds on the same `Pool` and `PoolState`.
+- Test: `test_handover_moves_listed_pools_and_keeps_grants` (replace the operator; the old one fails settle, propose and cancel; the new one succeeds on the same `Pool`); `test_adopt_recovers_pool_omitted_from_handover`, `test_pending_proposal_rejected_after_handover`.
 
 **Violation scenario:** a replaced operator keeps settling batches because `Pool` still names it.
 
@@ -265,7 +265,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Runtime check: `eAccessRequestMismatch`.
-- Test: existing `test_grant_must_match_request` (foreign DVV); `accessSurvivesHandover`.
+- Test: existing `test_grant_must_match_request` (foreign DVV, operator-signed grant); `test_handover_moves_listed_pools_and_keeps_grants` (a grant keeps its cid across a handover and the successor revokes it; replaces the `accessSurvivesHandover` script of 494d928).
 
 **Violation scenario:** a trader off-boarded by the new operator keeps trading on the old operator's grant.
 
@@ -281,7 +281,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Ledger model: the handover transaction archives and recreates only the delegation, `PoolFactory`, `PoolConfig` and `PoolState`.
-- Test: reserves, supply and holding cids identical before and after; the successor state is observed by the new operator and not by the old; backing validates on the next batch; a batch citing the pre-handover state or configuration fails at fetch (INV-44).
+- Test: `test_handover_moves_listed_pools_and_keeps_grants` (reserves, supply and holding cids identical before and after; the successor state is observed by the new operator and not by the old; backing validates on the next batch; a batch citing the pre-handover state or configuration fails at fetch, INV-44).
 
 **Violation scenario:** a handover that recreates `Pool` changes the pool cid and invalidates every pending allocation's `SettlementInfo`.
 
@@ -332,7 +332,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 **Enforcement mechanism:**
 - Consumer obligation: the wallet writes the key; the backend signs and retains quotes.
 - Runtime check: none; INV-22 ignores the key.
-- Test: a request whose metadata carries the quote hash, or an unrelated extra key, settles unchanged; a retained signed quote matches the hash in a settled allocation (OFF-31).
+- Test: `test_settlement_reads_metadata_by_key` (a receipt allocation carrying an unrelated extra key settles unchanged); a retained signed quote matching the hash in a settled allocation is the backend's check (OFF-31).
 
 **Violation scenario:** the operator quotes stale reserves to widen the room under the trader's `minOut`; the retained signed quote is the evidence an auditor would use; nothing on ledger blocks it, and the trader's protection at settlement is `minOut` (INV-55).
 
@@ -366,7 +366,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Runtime check: `ensure` (creation time; retroactive under SCU); the LP legs name `basicAccount trader`, `mintAccount`, `burnAccount` only.
-- Test: `submitMustFail` creating a `Pool` with each clause violated.
+- Test: `test_template_shapes_are_enforced` (`submitMustFail` creating a `Pool` with each clause violated); `test_acceptance_seeds_and_locks_pool`.
 
 **Violation scenario:** a 6-decimal LP instrument misquantizes the locked supply and every share computation.
 
@@ -398,7 +398,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Runtime check: `ensure` (`lpTokenSupply > 0`, holdings non-optional); acceptance creates the first state from the seed's holdings with `lpTokenSupply = lockedSupply`; the withdrawal bound keeps the supply at or above `Pool.lockedSupply`; settlers only produce funded successors (INV-36, INV-54 keep reserves positive).
-- Test: `submitMustFail` creating a `PoolState` with zero reserves, one reserve zero or a missing holding; existing `test_acceptance_seeds_and_locks_pool`.
+- Test: `test_template_shapes_are_enforced` (`submitMustFail` creating a `PoolState` with zero or negative reserves or zero supply; a missing holding is excluded by the type since r7); existing `test_acceptance_seeds_and_locks_pool`.
 
 **Violation scenario:** an empty state accepts a deposit batch priced off nothing, or a state with a reserve and no holding makes every batch fail backing.
 
@@ -414,7 +414,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Runtime check: `eFactoryAuthorityMismatch`, `eInvalidPoolSettings`, `eFactoryOperatorMismatch`, `eInvalidPrecision`, `eAllocationFactoryAdminMismatch`, `eSettlementFactoryAdminMismatch` (`eInvalidInitialRatio` goes with the field); the seed checks: `eTraderAuthorityConflict`, `eInvalidSeedAmounts`, `eInvalidAmountPrecision`, `eDuplicateAllocation`, `eSeedTooSmall`, the deadline, `eAllocationSettlementMismatch`, `eAllocationTermsMismatch`, `eAllocationAlreadyIterated`; `PoolFactory_ProposePool` runs the same checks, so a malformed seed fails before review.
-- Test: existing `test_proposal_checks_settings_and_seed`, `test_acceptance_checks_factory_tokens_deadline`; add: acceptance with an altered seed amount or a substituted seed provider fails.
+- Test: existing `test_proposal_checks_settings_and_seed`, `test_acceptance_checks_factory_tokens_deadline`; `test_acceptance_checks_factory_tokens_deadline` also proves that acceptance of a hand-written proposal with an altered seed amount or a substituted provider fails on the allocation checks.
 
 **Violation scenario:** a pool is created with a quote settlement factory from a different registry.
 
@@ -478,7 +478,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Runtime check: `assertWithinDeadline` at request; `expiredSkip` on `isLedgerTimeLT` at settlement (skip `Expired`); registry deadline on withdraw.
-- Test: existing `test_expired_requests_skip_and_recover`. Candidate for `/canton-daml-props` and `/canton-daml-verify` (temporal).
+- Test: existing `test_expired_requests_skip_and_recover`, which also asserts that the deadline instant itself is expired. Candidate for `/canton-daml-props` and `/canton-daml-verify` (temporal).
 
 **Violation scenario:** a request settles after the trader has withdrawn (double spend of the budget), or can neither settle nor be withdrawn at the boundary instant.
 
@@ -527,7 +527,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Runtime check: `eReserveNotBacked`, `eHoldingAccountMismatch`, `eHoldingInstrumentMismatch`, `eInvalidAmountPrecision`, `eReserveNotConsolidated`; the pool-side `allocate` takes only `state.baseHoldingCid` / `state.quoteHoldingCid` as inputs.
-- Test: existing `test_forged_state_rejected`, `assertBacking`; add: transfer an extra holding into the pool account, settle a batch, assert reserves and share price unchanged and the stray holding untouched. Candidate for `/canton-daml-props`.
+- Test: existing `test_forged_state_rejected`; `test_stray_holding_never_counted` (a holding sent to the pool account outside settlement is neither merged nor counted); the `assertBacking` fixture check in every settlement script. Candidate for `/canton-daml-props`.
 
 **Violation scenario:** a fee-charging registry leaves the holding short; or a refactor folds every pool-account holding into the reserve and a donation inflates the share price.
 
@@ -543,7 +543,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Runtime check: `eAllocationSettlementMismatch`, `eAllocationTermsMismatch`, `eAllocationAlreadyIterated`, `eTraderAllocationIncomplete`, `ePoolAllocationIncomplete`, `eUnexpectedSettlementResults`, `eAllocationIncomplete`; the `AllocationSpecification` fields compared individually and `meta` looked up by key.
-- Test: existing `test_settlement_checks_terms_and_authority`, `test_grant_must_match_request`; add: an allocation with an extra metadata key settles; one whose displayed minimum differs from the id's term is skipped.
+- Test: existing `test_settlement_checks_terms_and_authority`, `test_grant_must_match_request`; `test_settlement_reads_metadata_by_key` (an allocation with an extra metadata key settles; one whose displayed minimum differs from the signed term is skipped).
 
 **Violation scenario:** the backend shows the trader one `minOut` in metadata and encodes a lower one in the id, or lowers `minLpOut` in the batch item to settle at a worse rate than approved.
 
@@ -618,7 +618,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 **Enforcement mechanism:**
 - Ledger model: the delegation's signatory and controller (INV-2); the registry's cancel returns funds only to the authorizer.
 - Runtime check: all cited allocations share the request's settlement id (so one request cannot cancel another's funds) and are signed by one of the pool's token admins (INV-67, r10); the reason code is one of the seven.
-- Test: cancel after rejection returns both deposits and releases the LP receipt; reserves unchanged; cancel of a settled allocation fails; cancel with another request's allocation fails on the id check; cancel with a foreign implementation fails on the admin pin (`test_cancel_refuses_foreign_allocation`); cancel with an unknown code fails.
+- Test: cancel after rejection returns both deposits and releases the LP receipt; reserves unchanged; cancel of a settled allocation fails; cancel with another request's allocation fails on the id check; cancel with a foreign implementation fails on the admin pin (`test_cancel_refuses_foreign_allocation`); an unknown code is not expressible, because `CancelReason` is a closed type (tests stage, 2026-11-23).
 
 **Violation scenario:** an operator cancels a competitor's request to free the pool for its own; the reason code makes this visible to an auditor but not impossible, so cancel is a documented operator power.
 
@@ -685,7 +685,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Ledger model: transaction atomicity; `archive` then one `create`.
-- Test: existing `test_deposit_batch_skips_below_min_lp`, `test_withdrawal_batch_skips_below_min_payout`, `test_receipts_record_each_settlement` (to be re-targeted: today they assert that one failing request rolls back the batch, which r4 reverses); add the skip cases (INV-64).
+- Test: existing `test_deposit_batch_skips_below_min_lp`, `test_withdrawal_batch_skips_below_min_payout`, `test_receipts_record_each_settlement`; `test_fully_skipped_batch_keeps_state` (a batch in which every request is skipped leaves the state in place).
 
 **Violation scenario:** a partially applied batch updates reserves for legs that never settled.
 
@@ -701,7 +701,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Ledger model: `nonconsuming`; registry consumption.
-- Test: add: resubmitting an identical settle after success fails with `ContractNotFound`.
+- Test: `test_replays_and_copies_cannot_duplicate_value` and `test_stale_or_foreign_state_rejected` (resubmitting an identical settle after success fails with `ContractNotFound`).
 
 **Violation scenario:** a consuming settle makes every batch a race on the `Pool` cid.
 
@@ -717,7 +717,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Runtime check: `eDuplicateAllocation`, `eAllocationAlreadyIterated`; archival.
-- Test: existing `test_batch_shape_validated`; add: cite a settled item in a later batch → failure.
+- Test: existing `test_batch_shape_validated`; `test_replays_and_copies_cannot_duplicate_value` (a settled item cited in a later batch fails with `ContractNotFound`).
 
 **Violation scenario:** one deposit mints LP in two batches.
 
@@ -733,7 +733,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Ledger model: holding consumption serializes transitions.
-- Test: existing `test_stale_or_foreign_state_rejected`, `test_forged_state_rejected`; add: a copied state settles once and the original then fails on its consumed holding.
+- Test: existing `test_stale_or_foreign_state_rejected`, `test_forged_state_rejected`; `test_replays_and_copies_cannot_duplicate_value` (a copied state settles once and the original then fails on its consumed holdings).
 
 **Violation scenario:** two states for one pool created by `dvv` tooling each accept batches under one LP instrument.
 
@@ -749,7 +749,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Consumer obligation: OFF-19.
-- Test: a documented scenario showing two accepts with one `poolId` succeed on ledger, so the obligation is visible to the backend author.
+- Test: `test_duplicate_pool_id_not_prevented_on_ledger` (two accepts with one `poolId` succeed and share the LP instrument and account id), so the obligation is visible to the backend author.
 
 **Violation scenario:** two pools share `"lp:X"`; LP from the cheap pool burns at the rich pool and drains it pro rata.
 
@@ -765,7 +765,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Ledger model: archival by the signatory.
-- Test: existing `test_access_revoked_blocks_pool_only`; add: two grants, archive one, the other still works.
+- Test: existing `test_access_revoked_blocks_pool_only`, which also holds two grants for one pool, revokes one and uses the other; `test_revoked_grant_blocks_settlement`.
 
 **Violation scenario:** the operator archives one of two grants and believes the trader is off-boarded.
 
@@ -814,7 +814,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 **Enforcement mechanism:**
 - Ledger model: one transaction, one `PoolState` successor.
 - Runtime check: shared `settleBatch` machinery.
-- Test: two swaps in one batch settle at different prices consistent with sequential application; receipts per swap; skipped swap listed in the result; a request created before an earlier batch settles in a later one.
+- Test: `test_swaps_settle_sequentially_at_reference` (two swaps in one batch settle at different prices consistent with sequential application; receipts per swap); `test_skipped_request_keeps_batch_order` (a skipped swap keeps its index in the result); `test_stale_or_foreign_state_rejected` (a request created before an earlier batch settles in a later one).
 
 **Violation scenario:** the operator reorders a batch to sandwich a large swap; the on-ledger order is what an auditor compares with the ledger order of the allocations (OFF-11).
 
@@ -860,7 +860,7 @@ data BatchResult = BatchResult with
 
 **Enforcement mechanism:**
 - Runtime check: every per-request check is a pure function of fetched active contracts, the live state and the batch item, run before that request's registry calls, so a skip has no partial effect; the fold yields `Skipped reason` for the request instead of aborting. A `fetch` of an archived contract cannot be intercepted in Daml (the app uses no exception handling), which is why archived cids abort the batch and why the pre-flight exists.
-- Test: a batch with one failing request in the middle (below `minOut`; attached output above the curve; deposit outside its band; grant naming another pool; altered term; expired deadline) settles the others, returns `Skipped` with the matching reason at that index and leaves its allocations active; a batch citing an archived grant or a withdrawn allocation fails as a whole; a batch with a backing mismatch fails as a whole.
+- Test: `test_skipped_request_keeps_batch_order` (a request skipped in the middle keeps its index, its allocations and its neighbours' pricing); the per-reason skips in `test_swap_output_bounded`, `test_ratio_bounds_enforced_at_settlement`, `test_grant_must_match_request`, `test_settlement_checks_terms_and_authority`, `test_expired_requests_skip_and_recover`; `test_fully_skipped_batch_keeps_state`; a batch citing an archived grant fails as a whole in `test_revoked_grant_blocks_settlement` and one with a backing mismatch in `test_forged_state_rejected`.
 
 **Violation scenario:** one trader's tight `minOut`, or one stale batch item, fails every batch it is placed in and costs every other trader a round, as the review described.
 
@@ -896,7 +896,7 @@ All amounts are `Decimal` (`Numeric 10`). Every division names its rounding dire
 
 **Enforcement mechanism:**
 - Runtime check: `eInitialDepositTooLarge`, `eSeedTooSmall`, the skip `ExceedsSupply` against `lockedSupply`; `Pool.ensure` requires `lockedSupply > 0`; acceptance takes both seed amounts in full and calls no mint.
-- Test: existing `test_initial_supply_exact_root`, `test_integer_helpers_floor`; `initialDepositClampsToConfiguredRatio` is replaced by "the seed takes both amounts in full and mints nothing"; add: the seed provider holds no LP after acceptance; withdrawing the whole circulating supply leaves the seed's reserves and `lpTokenSupply = lockedSupply`; a withdrawal above the circulating supply fails. Candidate for `/canton-daml-verify`.
+- Test: existing `test_initial_supply_exact_root`, `test_integer_helpers_floor`; `test_acceptance_seeds_and_locks_pool` (the seed takes both amounts in full, mints nothing, and the provider holds no LP; it replaced `initialDepositClampsToConfiguredRatio` in r7); `test_liquidity_lifecycle_mints_refunds_burns` (withdrawing the whole circulating supply leaves the seed's reserves and `lpTokenSupply = lockedSupply`); `test_withdrawal_limits_supply_and_dust` (a withdrawal above the circulating supply is skipped `ExceedsSupply`). Candidate for `/canton-daml-verify`.
 
 **Violation scenario:** the operator's organization withdraws its seed and the pool re-prices from rounding dust, or a dust seed makes every later mint lose a visible fraction to rounding; the lock and the operator's minimum-seed obligation are the two defences.
 
@@ -1068,7 +1068,7 @@ Each rounding happens once, at the final precision, from an exact rational inter
 
 **Enforcement mechanism:**
 - Runtime check: the skip `BelowMinOut` in `swapOutputSkip`.
-- Test: a swap whose `minOut` exceeds the computed output is skipped and listed; the same batch settles the others.
+- Test: `test_swap_output_bounded` and `test_skipped_request_keeps_batch_order` (a swap whose `minOut` exceeds the attached output is skipped and listed; the same batch settles the others).
 
 **Violation scenario:** the operator settles a swap below the signed minimum, or drops a swap under a bound of its own choosing.
 
@@ -1102,7 +1102,7 @@ Each rounding happens once, at the final precision, from an exact rational inter
 
 **Enforcement mechanism:**
 - Ledger model: consumption.
-- Test: add: replay a successful request and a successful settle; both fail with `ContractNotFound`.
+- Test: `test_replays_and_copies_cannot_duplicate_value` (a replayed request and a replayed settle both fail with `ContractNotFound`); `test_stale_or_foreign_state_rejected`.
 
 **Violation scenario:** a crash-restart double-mints LP.
 
@@ -1168,7 +1168,7 @@ Each rounding happens once, at the final precision, from an exact rational inter
 
 **Enforcement mechanism:**
 - Privacy scope: `dvv` is a stakeholder of every venue contract and an executor-observer of every allocation.
-- Test: a script acting as `dvv` reconstructs a batch's outcomes from receipts and ids alone and compares them with the settler's result; this verifies that the means exist, not an auditor.
+- Test: `test_audit_reconstructs_batch_from_receipts` (a script acting as `dvv` reconstructs a batch's outcomes from receipts and ids alone and compares them with the settler's result; this verifies that the means exist, not an auditor); `test_receipts_record_each_settlement`.
 
 **Violation scenario:** an exclusion recorded only in the operator's database cannot be challenged.
 
@@ -1400,6 +1400,8 @@ Baseline: HEAD 1871511 on `feat/daml-liquidity`. Extension: the uncommitted work
 - Design-review items not applied by the dev's choice (2026-11-19): reason-code sensitivity wording (M-01), `dvv` party governance and registry-package vetting statements (L-07), related-party disclosure and post-batch price publication (M-05), a consortium-member pause and a delegation expiry (M-04; the on-ledger pause is now rejected by decision), a bad-operator incident playbook (M-04 comment). Settled in r4 instead: settlement ids are per request (L-05 comment, INV-56) and the minimum seed is the operator's obligation (L-03, OFF-37).
 
 ## Dev Notes
+
+Sync from the tests stage (2026-11-23, approved by the dev): the "Test:" lines of INV-1, 6, 8, 11, 13, 14, 18, 21, 22, 25, 26, 27, 28, 29, 30, 34, 43, 48, 50, 51, 55, 56, 58, 60, 62 and 64 now name the scripts that cover them under their `test_` names; stale prose removed (INV-25's rollback parenthetical, INV-50's folded `accessSurvivesHandover`, INV-21's helper reference); two items recorded as not expressible (INV-6's successor allocation, INV-58's unknown code). The suite is specified in `artifacts/05-tests.md`.
 
 Dev answers of 2026-11-19, recorded in substance:
 - `dvv` must be able to change the operator and all on-chain logic must follow (INV-47 to INV-51; Step-Back Suggestion).
