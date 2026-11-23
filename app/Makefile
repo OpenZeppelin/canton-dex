@@ -52,16 +52,16 @@ lint-client:
 # --- Frontend ----------------------------------------------------------------
 .PHONY: build-frontend test-frontend lint-frontend run-frontend
 
-build-frontend:
+build-frontend: build-client
 	@npm --prefix frontend run build
 
-test-frontend:
+test-frontend: build-client
 	@npm --prefix frontend run test
 
-lint-frontend:
+lint-frontend: build-client
 	@npm --prefix frontend run lint
 
-run-frontend:
+run-frontend: build-client
 	@npm --prefix frontend run dev
 
 # --- Daml contracts ----------------------------------------------------------
