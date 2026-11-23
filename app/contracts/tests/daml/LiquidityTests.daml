@@ -1,0 +1,230 @@
+-- | Tests liquidity deposits, withdrawals, rounding, precision, skips and receipts on seeded pools.
+module LiquidityTests where
+
+import DA.Assert ((===))
+import DA.Foldable (forA_)
+import Daml.Script
+import Errors
+import Fixtures
+import Lib.Liquidity
+import Lib.Tokens (CancelReason(..), SkipReason(..))
+import OpenZeppelin.Token.Cip112.V1.Holding (TokenHolding(..))
+import Pool
+import Splice.TokenStandard.Utils (basicAccount)
+
+-- | Providers deposit and get shares, withdraw and get their tokens back; when everyone leaves, the seed stays in the pool.
+-- Verifies INV-6, INV-8, INV-23, INV-33, INV-34, INV-36, INV-39, INV-42. Deposits mint LP and refund unused funds, withdrawals burn it, and the locked seed stays
+-- when every provider has left.
+test_liquidity_lifecycle_mints_refunds_burns : Script ()
+test_liquidity_lifecycle_mints_refunds_burns = script do
+  (f, alice) <- traderFixture (setupWithReserves 100.0 100.0) "FirstProvider"
+  bob <- allocateParty "SecondProvider"
+  first <- prepareDeposit f alice "first" 100.0 100.0
+  second <- prepareDeposit f bob "proportional" 50.0 60.0
+  (firstState, initial) <- settleDeposit f f.pool.stateCid first
+  initial === DepositOutcome 100.0 100.0 0.0 0.0 100.0
+  (addedState, added) <- settleDeposit f firstState second
+  added === DepositOutcome 50.0 50.0 0.0 10.0 50.0
+  availableBalance bob f.poolValue.quoteToken.instrument >>= (=== 10.0)
+  availableBalance bob f.poolValue.lpToken.instrument >>= (=== 50.0)
+  -- Each provider sees holdings of its own account only: none of the pool's, none of the other's (INV-8).
+  forA_ [alice, bob] $ \provider ->
+    queryFilter @TokenHolding provider (\h -> h.holding.account /= basicAccount provider) >>= (=== [])
+
+  -- Both providers leave; the seed's share of the reserves and the locked supply stay.
+  request <- prepareRedemption f bob second.accessCid "redeem-second" 50.0
+  (removedState, removed) <- redeem f addedState request
+  removed === WithdrawalOutcome 50.0 50.0 50.0
+  forA_ [(f.poolValue.lpToken, 0.0), (f.poolValue.baseToken, 50.0), (f.poolValue.quoteToken, 60.0)] $ \(token, amount) ->
+    availableBalance bob token.instrument >>= (=== amount)
+  lastRequest <- prepareRedemption f alice first.accessCid "redeem-remaining" 100.0
+  (finalState, _) <- redeem f removedState lastRequest
+  final <- assertBacking f finalState
+  (final.baseReserve, final.quoteReserve, final.lpTokenSupply) === (100.0, 100.0, f.poolValue.lockedSupply)
+  availableBalance alice f.poolValue.lpToken.instrument >>= (=== 0.0)
+
+-- | Fractions always round in the pool's favour, so providers can never gain from rounding.
+-- Verifies INV-35, INV-36, INV-37. Rounding favours the pool: deposit costs round up and payouts round down,
+-- so the reserves backing each share never fall.
+test_rounding_favours_pool : Script ()
+test_rounding_favours_pool = script do
+  (f, trader) <- traderFixture (setupWithReserves 100.0 300.0) "RoundingTrader"
+  seeded <- assertBacking f f.pool.stateCid
+  seeded.lpTokenSupply === 173.2050807568
+  item <- prepareDeposit f trader "odd-deposit" 7.0 13.0
+  (depositedState, deposited) <- settleDeposit f f.pool.stateCid item
+  deposited === DepositOutcome with
+    baseAmount = 4.333334; quoteAmount = 13.0; baseRefund = 2.666666; quoteRefund = 0.0
+    lpAmount = 7.5055534994
+  state <- assertBacking f depositedState
+  (state.baseReserve, state.quoteReserve, state.lpTokenSupply) === (104.333334, 313.0, 180.7106342562)
+  assertSharePriceNonDecreasing seeded state
+
+  redemption <- prepareRedemption f trader item.accessCid "odd-withdrawal" deposited.lpAmount
+  (withdrawnState, withdrawn) <- redeem f depositedState redemption
+  withdrawn === WithdrawalOutcome with baseAmount = 4.333333; quoteAmount = 12.999999; lpAmount = 7.5055534994
+  final <- assertBacking f withdrawnState
+  (final.baseReserve, final.quoteReserve, final.lpTokenSupply) === (100.000001, 300.000001, 173.2050807568)
+  assertSharePriceNonDecreasing state final
+
+-- | Amounts round to each token's own number of decimals.
+-- Verifies INV-37, INV-41. Each token rounds at its own precision: a 0-decimal base against a 10-decimal quote.
+test_precision_follows_each_token : Script ()
+test_precision_follows_each_token = script do
+  (f, trader) <- traderFixture (setupWithReservesAt 10.0 25.5 0 10) "PrecisionTrader"
+  f.poolValue.lockedSupply === 15.9687194226
+  item <- prepareDeposit f trader "precision-deposit" 3.0 10.0
+  (depositedState, deposited) <- settleDeposit f f.pool.stateCid item
+  deposited === DepositOutcome with
+    baseAmount = 3.0; quoteAmount = 7.6499999999; baseRefund = 0.0; quoteRefund = 2.3500000001
+    lpAmount = 4.7906158267
+  state <- assertBacking f depositedState
+  (state.baseReserve, state.quoteReserve, state.lpTokenSupply) === (13.0, 33.1499999999, 20.7593352493)
+  redemption <- prepareRedemption f trader item.accessCid "precision-withdrawal" deposited.lpAmount
+  (_, withdrawn) <- redeem f depositedState redemption
+  (withdrawn.baseAmount, withdrawn.quoteAmount) === (2.0, 7.6499999998)
+
+  -- A fractional amount on the 0-decimal token is rejected at request time.
+  now <- getTime
+  base <- mint f.poolValue.baseToken (traderAccount trader) 2.0
+  quote <- mint f.poolValue.quoteToken (traderAccount trader) 1.0
+  disclosures <- rulesDisclosures f
+  submitFailsWith eInvalidAmountPrecision (actAs trader <> discloseMany disclosures) $
+    depositCommand f item.accessCid (depositTerms "fractional" 1.5 1.0 (laterBy now)) base quote
+
+-- | A deposit that would mint fewer shares than its owner asked for is skipped while the rest of the batch settles, and the operator can return its funds.
+-- Verifies INV-25, INV-39, INV-58, INV-64. One deposit below its signed minimum is skipped while the other settles; the skipped
+-- request keeps its allocations until the operator returns them after the retry cap.
+test_deposit_batch_skips_below_min_lp : Script ()
+test_deposit_batch_skips_below_min_lp = script do
+  (f, alice) <- traderFixture (setupWithReserves 100.0 100.0) "DepositAlice"
+  bob <- allocateParty "DepositBob"
+  first <- prepareDeposit f alice "first" 10.0 10.0
+  bobAccess <- accessFixture f bob
+  deadline <- soon
+  -- After Alice's deposit, 20 base and 25 quote against 110/110 afford 20 shares, below Bob's minimum.
+  second <- requestDepositWith f bob bobAccess ((depositTerms "second" 20.0 25.0 deadline) with minLpOut = 21.0)
+  result <- settleDepositBatch f f.pool.stateCid [first, second]
+  let [Settled _ firstOutcome, Skipped reason] = result.outcomes
+  firstOutcome === DepositOutcome 10.0 10.0 0.0 0.0 10.0
+  reason === BelowMinLpOut
+  state <- assertBacking f result.stateCid
+  (state.baseReserve, state.quoteReserve, state.lpTokenSupply) === (110.0, 110.0, 110.0)
+  assertAllocationsPending bob (requestAllocations second.request)
+
+  cancelRequest f (depositId second.request.terms) (requestAllocations second.request) Limit
+  assertAllocationsGone bob (requestAllocations second.request)
+  availableBalance bob f.poolValue.baseToken.instrument >>= (=== 20.0)
+  availableBalance bob f.poolValue.quoteToken.instrument >>= (=== 25.0)
+
+-- | A withdrawal that would pay less than its owner's minimum is skipped while the others settle, and the skipped shares can be returned.
+-- Verifies INV-25, INV-39, INV-58, INV-64. One withdrawal below its signed minimum payout is skipped while the other pays; the
+-- skipped provider's LP stays locked until the operator returns it.
+test_withdrawal_batch_skips_below_min_payout : Script ()
+test_withdrawal_batch_skips_below_min_payout = script do
+  (f, alice) <- traderFixture (setupWithReserves 100.0 100.0) "WithdrawalAlice"
+  bob <- allocateParty "WithdrawalBob"
+  aliceDeposit <- prepareDeposit f alice "alice" 100.0 100.0
+  (s1, _) <- settleDeposit f f.pool.stateCid aliceDeposit
+  bobDeposit <- prepareDeposit f bob "bob" 50.0 50.0
+  (s2, _) <- settleDeposit f s1 bobDeposit
+  first <- prepareRedemption f alice aliceDeposit.accessCid "first" 10.0
+  deadline <- soon
+  second <- requestWithdrawalWith f bob bobDeposit.accessCid ((withdrawalTerms "second" 20.0 deadline) with minQuoteOut = 21.0)
+  result <- settleWithdrawalBatch f s2 [first, second]
+  let [Settled _ firstOutcome, Skipped reason] = result.outcomes
+  firstOutcome === WithdrawalOutcome 10.0 10.0 10.0
+  reason === BelowMinPayout
+  state <- assertBacking f result.stateCid
+  (state.baseReserve, state.quoteReserve, state.lpTokenSupply) === (240.0, 240.0, 240.0)
+  availableBalance alice f.poolValue.baseToken.instrument >>= (=== 10.0)
+  availableBalance bob f.poolValue.lpToken.instrument >>= (=== 30.0)
+
+  cancelRequest f (withdrawalId second.request.terms) (requestAllocations second.request) Limit
+  availableBalance bob f.poolValue.lpToken.instrument >>= (=== 50.0)
+
+-- | If every request in a batch is skipped, nothing changes.
+-- Verifies INV-25, INV-64. A batch in which every request is skipped consumes nothing and leaves the state in place.
+test_fully_skipped_batch_keeps_state : Script ()
+test_fully_skipped_batch_keeps_state = script do
+  (f, alice) <- traderFixture (setupWithReserves 100.0 100.0) "SkipAlice"
+  accessCid <- accessFixture f alice
+  deadline <- soon
+  item <- requestDepositWith f alice accessCid ((depositTerms "unreachable" 10.0 10.0 deadline) with minLpOut = 11.0)
+  Some before <- queryContractId f.parties.dvv f.pool.stateCid
+  result <- settleDepositBatch f f.pool.stateCid [item]
+  result.outcomes === [Skipped BelowMinLpOut]
+  result.stateCid === f.pool.stateCid
+  queryContractId f.parties.dvv f.pool.stateCid >>= (=== Some before)
+  assertAllocationsPending alice (requestAllocations item.request)
+
+-- | Shares created outside the pool cannot redeem the seed, and a withdrawal too small to pay anything is skipped.
+-- Verifies INV-33, INV-34, INV-36. LP minted outside the pool cannot redeem the locked seed, and a withdrawal too small to
+-- pay anything is skipped.
+test_withdrawal_limits_supply_and_dust : Script ()
+test_withdrawal_limits_supply_and_dust = script do
+  (f, alice) <- traderFixture (setupWithReserves 100.0 100.0) "LimitsAlice"
+  deposit <- prepareDeposit f alice "deposit" 100.0 100.0
+  (state, _) <- settleDeposit f f.pool.stateCid deposit
+  holding <- singleAvailableHolding alice f.poolValue.lpToken.instrument
+  now <- getTime
+  -- The DVV administers the LP token, so it could mint shares the pool never issued.
+  extra <- mint f.poolValue.lpToken (traderAccount alice) 200.0
+  tooMuch <- requestWithdrawalFrom f alice deposit.accessCid (withdrawalTerms "too-much" 150.0 (laterBy now)) extra
+  disclosures <- settlementDisclosures f state
+  submitSkips ExceedsSupply (settlementOptions f disclosures) $ settleWithdrawalCmd f (poolWithdrawalArgs f state [tooMuch])
+  -- A dust withdrawal rounds both payouts down to zero.
+  dust <- requestWithdrawalFrom f alice deposit.accessCid (withdrawalTerms "dust" 0.0000000001 (laterBy now)) holding
+  submitSkips BelowMinPayout (settlementOptions f disclosures) $ settleWithdrawalCmd f (poolWithdrawalArgs f state [dust])
+
+-- | Every settled request gets a receipt, visible to the trader and the operator only, recording the state it was priced on.
+-- Verifies INV-8, INV-25, INV-60, INV-61. A trader may queue several requests in one batch; receipts record each outcome and the
+-- state the batch consumed, and are visible to the trader and the operator only.
+test_receipts_record_each_settlement : Script ()
+test_receipts_record_each_settlement = script do
+  (f, alice) <- traderFixture (setupWithReserves 100.0 100.0) "ReceiptAlice"
+  first <- prepareDeposit f alice "r1" 10.0 10.0
+  second <- prepareDepositWithAccess f alice first.accessCid "r2" 5.0 5.0
+  result <- settleDepositBatch f f.pool.stateCid [first, second]
+  settledOutcomes result.outcomes === [DepositOutcome 10.0 10.0 0.0 0.0 10.0, DepositOutcome 5.0 5.0 0.0 0.0 5.0]
+  receipts <- forA (settledReceipts result.outcomes) $ \cid -> do
+    Some receipt <- queryContractId alice cid
+    pure receipt
+  map (.requestId) receipts === ["r1", "r2"]
+  map (.outcome) receipts ===
+    [LiquidityDeposited (DepositOutcome 10.0 10.0 0.0 0.0 10.0), LiquidityDeposited (DepositOutcome 5.0 5.0 0.0 0.0 5.0)]
+  forA_ receipts $ \receipt ->
+    (receipt.dvv, receipt.venueOperator, receipt.trader, receipt.poolCid, receipt.stateCid)
+      === (f.parties.dvv, f.parties.venueOperator, alice, f.pool.poolCid, Some f.pool.stateCid)
+  operatorView <- query @LiquidityReceipt f.parties.venueOperator
+  length (filter (\(_, receipt) -> receipt.trader == alice) operatorView) === 2
+  stranger <- allocateParty "ReceiptStranger"
+  query @LiquidityReceipt stranger >>= (=== [])
+
+-- | The DVV can reconstruct what a batch did from the receipts alone.
+-- Verifies INV-8, INV-60. from the DVV's projection alone, the receipts citing a consumed state
+-- reconstruct the batch's settled outcomes in order, and a skipped request leaves no receipt.
+test_audit_reconstructs_batch_from_receipts : Script ()
+test_audit_reconstructs_batch_from_receipts = script do
+  (f, alice) <- traderFixture (setupWithReserves 100.0 100.0) "AuditAlice"
+  bob <- allocateParty "AuditBob"
+  first <- prepareDeposit f alice "a1" 10.0 10.0
+  bobAccess <- accessFixture f bob
+  deadline <- soon
+  skipped <- requestDepositWith f bob bobAccess ((depositTerms "b1" 5.0 5.0 deadline) with minLpOut = 6.0)
+  third <- prepareDepositWithAccess f alice first.accessCid "a2" 5.0 5.0
+  result <- settleDepositBatch f f.pool.stateCid [first, skipped, third]
+  let [Settled _ _, Skipped BelowMinLpOut, Settled _ _] = result.outcomes
+  -- The DVV signs every receipt: those citing the consumed state are exactly the settled ones.
+  receipts <- query @LiquidityReceipt f.parties.dvv
+  let fromBatch = [(cid, receipt) | (cid, receipt) <- receipts, receipt.stateCid == Some f.pool.stateCid]
+  length fromBatch === 2
+  forA_ (settledReceipts result.outcomes) $ \cid -> assert (cid `elem` map fst fromBatch)
+  reconstructed <- forA (settledReceipts result.outcomes) $ \cid -> do
+    Some receipt <- queryContractId f.parties.dvv cid
+    pure (receipt.requestId, receipt.trader, receipt.outcome)
+  reconstructed ===
+    [ ("a1", alice, LiquidityDeposited (DepositOutcome 10.0 10.0 0.0 0.0 10.0))
+    , ("a2", alice, LiquidityDeposited (DepositOutcome 5.0 5.0 0.0 0.0 5.0)) ]
+  all (\(_, receipt) -> receipt.requestId /= "b1") receipts === True
+  assertAllocationsPending bob (requestAllocations skipped.request)

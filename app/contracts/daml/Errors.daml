@@ -1,6 +1,20 @@
 -- | DEX error messages shared by contracts and their tests.
 module Errors where
 
+-- Shared validation
+
+eIdRequired : Text
+eIdRequired = "ID is required"
+
+eDuplicateAllocation : Text
+eDuplicateAllocation = "Each allocation can appear only once"
+
+eInvalidAmountPrecision : Text
+eInvalidAmountPrecision = "Amount has too many decimal places for its token"
+
+eInvalidPrecision : Text
+eInvalidPrecision = "Precision must be between 0 and 10"
+
 -- Pool creation and access
 
 eFactoryAuthorityMismatch : Text
@@ -12,13 +26,16 @@ eFactoryOperatorMismatch = "Factory operator mismatch"
 eInvalidPoolSettings : Text
 eInvalidPoolSettings = "Invalid pool settings"
 
-eInvalidInitialRatio : Text
-eInvalidInitialRatio = "initial ratio must be positive"
+eInvalidSeedAmounts : Text
+eInvalidSeedAmounts = "Seed amounts must be positive"
+
+eSeedTooSmall : Text
+eSeedTooSmall = "The seed must lock a positive LP supply"
 
 eAccessRequestMismatch : Text
 eAccessRequestMismatch = "Access does not match request"
 
--- Pool configuration and state
+-- Pool configuration, state and batches
 
 eInvalidFee : Text
 eInvalidFee = "Fee must be an integer from 0 to 9999 bps"
@@ -35,10 +52,22 @@ eConfigurationAuthorityMismatch = "Configuration authority mismatch"
 eStateAuthorityMismatch : Text
 eStateAuthorityMismatch = "State authority mismatch"
 
--- Token validation and allocation
+eHandoverOperatorUnchanged : Text
+eHandoverOperatorUnchanged = "The new operator must differ from the current operator and the DVV"
 
-eInvalidPrecision : Text
-eInvalidPrecision = "Precision must be between 0 and 10"
+ePoolAlreadyAdopted : Text
+ePoolAlreadyAdopted = "The pool already names this operator"
+
+eReserveNotBacked : Text -> Text
+eReserveNotBacked label = "The " <> label <> " holding does not match the recorded reserve"
+
+eReserveNotConsolidated : Text -> Text
+eReserveNotConsolidated label = "The " <> label <> " reserve must be held in exactly one holding"
+
+eInvalidBatchSize : Int -> Text
+eInvalidBatchSize maxSettlementBatchSize = "A batch must contain between 1 and " <> show maxSettlementBatchSize <> " requests"
+
+-- Token validation and allocation
 
 eAllocationFactoryAdminMismatch : Text
 eAllocationFactoryAdminMismatch = "Allocation factory admin mismatch"
@@ -46,11 +75,121 @@ eAllocationFactoryAdminMismatch = "Allocation factory admin mismatch"
 eSettlementFactoryAdminMismatch : Text
 eSettlementFactoryAdminMismatch = "Settlement factory admin mismatch"
 
+eTraderAuthorityConflict : Text
+eTraderAuthorityConflict = "The trader cannot be the dvv or the venue operator"
+
 eHoldingAccountMismatch : Text
 eHoldingAccountMismatch = "Holding account mismatch"
+
+eHoldingInstrumentMismatch : Text
+eHoldingInstrumentMismatch = "The holding uses a different token"
 
 eAllocationSettlementMismatch : Text
 eAllocationSettlementMismatch = "Allocation settlement mismatch"
 
 eAllocationTermsMismatch : Text
 eAllocationTermsMismatch = "Allocation terms mismatch"
+
+eAllocationAlreadyIterated : Text
+eAllocationAlreadyIterated = "The allocation was already used in a settlement"
+
+eAllocationAdminNotSignatory : Text
+eAllocationAdminNotSignatory = "The allocation is not signed by one of the pool's token admins"
+
+eCancelNeedsAllocations : Text
+eCancelNeedsAllocations = "A cancel must name at least one allocation"
+
+eInvalidSwapAllocations : Text
+eInvalidSwapAllocations = "A swap cancellation requires one input and one output allocation"
+
+eCancelReasonReserved : Text
+eCancelReasonReserved = "The reason rejected is reserved for proposal rejection"
+
+eAllocationNotCancelled : Text
+eAllocationNotCancelled = "The registry did not cancel the allocation"
+
+eAllocationIncomplete : Text
+eAllocationIncomplete = "Token allocation did not complete in this transaction"
+
+eTraderAllocationIncomplete : Text
+eTraderAllocationIncomplete = "The trader's allocation did not fully settle"
+
+ePoolAllocationIncomplete : Text
+ePoolAllocationIncomplete = "The pool's allocation did not fully settle"
+
+eUnexpectedSettlementResults : Text
+eUnexpectedSettlementResults = "Expected settlement results for exactly two allocations"
+
+-- Swap requests and settlement
+
+eInvalidSwapTerms : Text
+eInvalidSwapTerms = "Swap input must be positive and the minimum output nonnegative"
+
+eInvalidSwapReserveIn : Text
+eInvalidSwapReserveIn = "Input reserve must be positive"
+
+eInvalidSwapReserveOut : Text
+eInvalidSwapReserveOut = "Output reserve must be positive"
+
+eInvalidSwapAmountIn : Text
+eInvalidSwapAmountIn = "Swap input amount must be positive"
+
+-- Liquidity requests and settlement
+
+eInvalidDepositBaseAmount : Text
+eInvalidDepositBaseAmount = "Maximum base amount must be positive"
+
+eInvalidDepositQuoteAmount : Text
+eInvalidDepositQuoteAmount = "Maximum quote amount must be positive"
+
+eInvalidDepositMinLpOut : Text
+eInvalidDepositMinLpOut = "Minimum LP output cannot be negative"
+
+eInvalidDepositMinRatio : Text
+eInvalidDepositMinRatio = "Minimum deposit ratio must be positive"
+
+eInvalidDepositMaxRatio : Text
+eInvalidDepositMaxRatio = "Maximum deposit ratio must be at least the minimum ratio"
+
+eInvalidWithdrawalLpAmount : Text
+eInvalidWithdrawalLpAmount = "LP amount must be positive"
+
+eInvalidWithdrawalMinBaseOut : Text
+eInvalidWithdrawalMinBaseOut = "Minimum base output cannot be negative"
+
+eInvalidWithdrawalMinQuoteOut : Text
+eInvalidWithdrawalMinQuoteOut = "Minimum quote output cannot be negative"
+
+eInitialDepositTooLarge : Text
+eInitialDepositTooLarge = "The seed is too large: base times quote must stay below 10^18"
+
+eLpMintDeliveryMismatch : Text
+eLpMintDeliveryMismatch = "Received LP tokens do not match the calculated mint amount"
+
+eLpMintNotConsolidated : Text
+eLpMintNotConsolidated = "Minted LP tokens must arrive as one holding"
+
+eLpBurnProducedHoldings : Text
+eLpBurnProducedHoldings = "Burning LP tokens must not return any holdings"
+
+-- Math
+
+eNegativeMathAmount : Text
+eNegativeMathAmount = "Amount must be nonnegative"
+
+eInvalidMathNumerator : Text
+eInvalidMathNumerator = "Numerator must be a nonnegative normalized integer"
+
+eInvalidMathDenominator : Text
+eInvalidMathDenominator = "Denominator must be a positive normalized integer"
+
+eSquareRootIterationLimit : Text
+eSquareRootIterationLimit = "Square root calculation reached its iteration limit"
+
+-- Labels included in standard-library deadline errors
+
+swapSettlementDeadlineLabel : Text
+swapSettlementDeadlineLabel = "swap settlement deadline"
+
+liquiditySettlementDeadlineLabel : Text
+liquiditySettlementDeadlineLabel = "liquidity settlement deadline"

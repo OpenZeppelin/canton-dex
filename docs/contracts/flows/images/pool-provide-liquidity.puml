@@ -1,0 +1,56 @@
+@startuml pool-provide-liquidity
+title Provide liquidity
+skinparam activityBackgroundColor white
+skinparam activityBorderColor #8899AA
+
+|trader\nParty|
+start
+|DEX + CIP-0112 tokens\nContracts · on-ledger|
+:Exercise **PoolAccess_RequestLiquidityDeposit**
+on **PoolAccess** (Pool and PoolConfig disclosed);
+:Validate access and deposit terms;
+:Lock the base and quote budgets
+Authorize LP receipt carrying minLpOut
+(settlement id = depositId);
+|DEX backend\nApp · off-ledger|
+:Add request to its pool's deposit queue;
+if (now >= deadline?) then (yes: recovery)
+  |trader\nParty|
+  :Exercise CIP-0112 **Allocation_Withdraw**
+  at each registry, no grant needed;
+  |DEX + CIP-0112 tokens\nContracts · on-ledger|
+  :Return reserved base and quote
+  Release the LP receipt;
+  stop
+else (no: settle)
+  |venueOperator\nParty|
+  :Select a batch in arrival order
+  Simulate it on the latest **PoolState**;
+  :Exercise **VenueDelegation_SettleDeposits**
+  on **VenueDelegation**
+  as venueOperator, reading as dvv;
+  |DEX + CIP-0112 tokens\nContracts · on-ledger|
+  partition "Atomic batch\nAll requests" {
+    :Exercise **Pool_SettleDeposits** on **Pool**
+    with the delegation's operator;
+    :Validate configuration, state and reserve backing;
+    while (next request in arrival order?) is (yes)
+      if (grant, terms, deadline, allocations,\nminLpOut and ratio band pass?) then (yes)
+        :Take the proportional base and quote (rounded up)
+        Refund the rest of the budgets
+        Mint the shares (rounded down) to the trader;
+        #palegreen:Create **LiquidityReceipt** citing the consumed state;
+      else (no)
+        :Skip the request with its **SkipReason**
+        Allocations untouched;
+      endif
+    endwhile (no)
+    #palegreen:Replace **PoolState** once
+    (left in place if every request was skipped);
+  }
+  |DEX backend\nApp · off-ledger|
+  :Requeue transient skips, cancel the rest
+  through **VenueDelegation_CancelRequest**;
+  stop
+endif
+@enduml

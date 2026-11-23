@@ -1,0 +1,59 @@
+@startuml pool-swap
+title Swap
+skinparam activityBackgroundColor white
+skinparam activityBorderColor #8899AA
+
+|trader\nParty|
+start
+:Request a quote; set minOut from a slippage tolerance;
+|DEX + CIP-0112 tokens\nContracts · on-ledger|
+:Exercise **PoolAccess_RequestSwap**
+on **PoolAccess** (Pool and PoolConfig disclosed);
+:Validate access and swap terms;
+:Lock amountIn as a fixed leg at the input registry
+Authorize the output receipt carrying minOut
+(settlement id = swapId);
+|DEX backend\nApp · off-ledger|
+:Add request to its pool's swap queue;
+if (now >= deadline?) then (yes: recovery)
+  |trader\nParty|
+  :Exercise CIP-0112 **Allocation_Withdraw**
+  at each registry, no grant needed;
+  |DEX + CIP-0112 tokens\nContracts · on-ledger|
+  :Return the input
+  Release the output receipt;
+  stop
+else (no: settle)
+  |venueOperator\nParty|
+  :Select a batch in arrival order
+  Fold the curve: attach amountOut = calculateSwapOutput
+  on the reserves each earlier swap leaves;
+  :Exercise **VenueDelegation_SettleSwaps**
+  on **VenueDelegation**
+  as venueOperator, reading as dvv;
+  |DEX + CIP-0112 tokens\nContracts · on-ledger|
+  partition "Atomic batch\nAll requests" {
+    :Exercise **Pool_SettleSwaps** on **Pool**
+    with the delegation's operator;
+    :Validate configuration, state and reserve backing;
+    while (next swap in arrival order?) is (yes)
+      if (grant, terms, deadline, allocations pass\nand minOut <= amountOut <= reference?) then (yes)
+        :Take the full input into the pool account
+        Pay amountOut from the reserve holding
+        Book (+amountIn, −amountOut); LP supply untouched;
+        #palegreen:Create **SwapReceipt** citing the consumed state;
+      else (no)
+        :Skip the swap with its **SkipReason**
+        Allocations untouched;
+      endif
+    endwhile (no)
+    #palegreen:Replace **PoolState** once
+    (left in place if every swap was skipped);
+  }
+  |DEX backend\nApp · off-ledger|
+  :Requeue transient skips; after the retry cap or
+  a non-transient cause, exercise
+  **VenueDelegation_CancelRequest** citing input and receipt;
+  stop
+endif
+@enduml

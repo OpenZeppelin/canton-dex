@@ -1,18 +1,28 @@
--- | Shared parties, token registries, pools and access grants for DEX tests.
+-- | Shared parties, token registries, the venue's factory and delegation, pools and access
+-- grants for DEX tests. Settlement goes through the delegation as the operator alone.
 module Fixtures where
 
-import Daml.Script
 import DA.Assert ((===))
-import Splice.Api.Token.HoldingV2 (InstrumentId(..))
-import Pool
-import PoolAccess
-import PoolFactory
+import DA.Foldable (forA_)
+import DA.Optional (isNone)
+import DA.Time (days, hours, addRelTime, minutes)
+import Daml.Script
+import Errors (liquiditySettlementDeadlineLabel)
+import Lib.Liquidity
+import Lib.Swap
 import Lib.Tokens
-import DA.Time (days, hours)
-import OpenZeppelin.Token.Cip112.V1.Registry (TokenRules(..))
+import OpenZeppelin.Token.Cip112.V1.Registry (TokenRules(..), TokenRules_OfferMint(..))
+import OpenZeppelin.Token.Cip112.V1.Holding (TokenHolding(..))
 import OpenZeppelin.Token.Cip112.TypesV1 (RegistryConfig(..))
+import Pool
+import PoolFactory
 import Splice.Api.Token.AllocationInstructionV2 qualified as AI
 import Splice.Api.Token.AllocationV2 qualified as A
+import Splice.Api.Token.HoldingV2 qualified as H
+import Splice.Api.Token.MetadataV1 (ExtraArgs(..), emptyChoiceContext, emptyMetadata)
+import Splice.Api.Token.TransferInstructionV2 qualified as T
+import Splice.TokenStandard.Utils (accountParties, basicAccount)
+import VenueDelegation
 
 data Parties = Parties with
     dvv : Party
@@ -32,44 +42,143 @@ allocateParties () = do
 rules : Party -> TokenRules
 rules admin = TokenRules with config = RegistryConfig with admin; maxTTL = days 1; lockGrace = hours 1
 
-settingsFor : Parties -> Script PoolSettings
-settingsFor parties = do
-  -- Create a pool identity and registries for base and quote tokens.
+-- | The admin's registry, created on first use: one per admin per script.
+registryFor : Party -> Script (ContractId TokenRules)
+registryFor admin = do
+  existing <- query @TokenRules admin
+  case existing of
+    [(cid, _)] -> pure cid
+    _ -> submit admin $ createCmd (rules admin)
+
+-- | The venue: its parties, pool factory and the delegation naming the operator.
+data Venue = Venue with
+    parties : Parties
+    factoryCid : ContractId PoolFactory
+    delegationCid : ContractId VenueDelegation
+  deriving (Eq, Show)
+
+venueFixture : Script Venue
+venueFixture = do
+  parties <- allocateParties ()
+  factoryCid <- submit parties.dvv $ createCmd PoolFactory with
+    dvv = parties.dvv; venueOperator = parties.venueOperator
+  delegationCid <- submit parties.dvv $ createCmd VenueDelegation with
+    dvv = parties.dvv; venueOperator = parties.venueOperator
+  pure Venue with parties; factoryCid; delegationCid
+
+-- | Registries for a base and quote token with the given precisions, and the DVV's LP registry.
+settingsWith : Parties -> Int -> Int -> Script PoolSettings
+settingsWith parties baseDecimals quoteDecimals = do
   identity <- allocateParty "PoolIdentity"
-  baseRules <- submit parties.baseRegistrar $ createCmd (rules parties.baseRegistrar)
-  quoteRules <- submit parties.quoteRegistrar $ createCmd (rules parties.quoteRegistrar)
-  let token admin id cid = Token with
-        instrument = InstrumentId with admin; id
+  baseRules <- registryFor parties.baseRegistrar
+  quoteRules <- registryFor parties.quoteRegistrar
+  lpRules <- registryFor parties.dvv
+  let token admin id decimals = PoolToken with instrument = (H.InstrumentId with admin; id); decimals
+      factoriesOf cid = TokenFactories with
         allocationFactory = toInterfaceContractId @AI.AllocationFactory cid
         settlementFactory = toInterfaceContractId @A.SettlementFactory cid
-        decimals = 6
   pure PoolSettings with
     dvv = parties.dvv
     poolId = show identity
-    baseToken = token parties.baseRegistrar "BASE" baseRules
-    quoteToken = token parties.quoteRegistrar "QUOTE" quoteRules
+    baseToken = token parties.baseRegistrar "BASE" baseDecimals
+    quoteToken = token parties.quoteRegistrar "QUOTE" quoteDecimals
+    factories = PoolFactories with base = factoriesOf baseRules; quote = factoriesOf quoteRules; lp = factoriesOf lpRules
     feeBps = 30.0
 
-poolFixture : Parties -> Script PoolContracts
-poolFixture parties = do
-  settings <- settingsFor parties
-  factoryCid <- submit parties.dvv $ createCmd PoolFactory with
-    dvv = parties.dvv; venueOperator = parties.venueOperator
-  proposalCid <- submit parties.venueOperator $
-    exerciseCmd factoryCid PoolFactory_ProposePool with settings
-  lpRules <- submit parties.dvv $ createCmd (rules parties.dvv)
-  -- Accept as dvv with visibility of both token registries.
-  contracts <- submit (actAs parties.dvv <> readAs [parties.baseRegistrar, parties.quoteRegistrar]) $
-    exerciseCmd proposalCid PoolProposal_Accept with
-      initialRatio = 1.0
-      lpAllocationFactory = toInterfaceContractId @AI.AllocationFactory lpRules
-      lpSettlementFactory = toInterfaceContractId @A.SettlementFactory lpRules
-  pure contracts
+settingsFor : Parties -> Script PoolSettings
+settingsFor parties = settingsWith parties 6 6
 
-accessFixture : Party -> Party -> ContractId Pool -> Script (ContractId PoolAccess)
-accessFixture venueOperator trader poolCid =
-  -- Grant pool access; the grant is the on-ledger record of the trader's KYC approval.
-  submit venueOperator $ createCmd PoolAccess with venueOperator; trader; poolCid
+data PoolFixture = PoolFixture with
+    venue : Venue
+    parties : Parties
+    pool : PoolContracts
+    poolValue : Pool
+  deriving (Eq, Show)
+
+-- | Lock a seed of the given amounts, propose and accept the pool.
+poolFromSettings : Venue -> Decimal -> Decimal -> PoolSettings -> Script PoolContracts
+poolFromSettings venue baseAmount quoteAmount settings = do
+  let parties = venue.parties
+  seed <- seedFixture parties settings venue.factoryCid baseAmount quoteAmount
+  proposalCid <- submit (proposeAs parties) $
+    exerciseCmd venue.factoryCid PoolFactory_ProposePool with settings; seed
+  submit (acceptAs parties) $ exerciseCmd proposalCid acceptArgs
+
+-- | A pool of the venue seeded with the given reserves at six decimals each.
+poolFixture : Venue -> Decimal -> Decimal -> Script PoolFixture
+poolFixture venue baseAmount quoteAmount = poolFixtureWith venue baseAmount quoteAmount 6 6
+
+poolFixtureWith : Venue -> Decimal -> Decimal -> Int -> Int -> Script PoolFixture
+poolFixtureWith venue baseAmount quoteAmount baseDecimals quoteDecimals = do
+  settings <- settingsWith venue.parties baseDecimals quoteDecimals
+  pool <- poolFromSettings venue baseAmount quoteAmount settings
+  Some poolValue <- queryContractId venue.parties.dvv pool.poolCid
+  pure PoolFixture with venue; parties = venue.parties; pool; poolValue
+
+-- | A fresh venue with one pool whose seed, settled in acceptance, is exactly these reserves.
+setupWithReserves : Decimal -> Decimal -> Script PoolFixture
+setupWithReserves baseAmount quoteAmount = setupWithReservesAt baseAmount quoteAmount 6 6
+
+setupWithReservesAt : Decimal -> Decimal -> Int -> Int -> Script PoolFixture
+setupWithReservesAt baseAmount quoteAmount baseDecimals quoteDecimals = do
+  venue <- venueFixture
+  poolFixtureWith venue baseAmount quoteAmount baseDecimals quoteDecimals
+
+-- | Seed terms with a ten-minute deadline.
+seedTerms : Decimal -> Decimal -> Script SeedTerms
+seedTerms baseAmount quoteAmount = do
+  now <- getTime
+  pure SeedTerms with baseAmount; quoteAmount; settlementDeadline = addRelTime now (minutes 10)
+
+seedFixture : Parties -> PoolSettings -> ContractId PoolFactory -> Decimal -> Decimal -> Script PoolSeed
+seedFixture parties settings factoryCid baseAmount quoteAmount = do
+  provider <- allocateParty "Seeder"
+  terms <- seedTerms baseAmount quoteAmount
+  seedBy parties settings factoryCid provider terms
+
+-- | Lock a seed from a liquidity party: mint the amounts and allocate them at the registries,
+-- as CIP-0112 allows without the DEX, bound to the factory and the seed terms.
+seedBy : Parties -> PoolSettings -> ContractId PoolFactory -> Party -> SeedTerms -> Script PoolSeed
+seedBy parties settings factoryCid provider terms = do
+  let settlement = seedSettlement factoryCid settings terms
+      account = basicAccount provider
+  base <- mint settings.baseToken account terms.baseAmount
+  quote <- mint settings.quoteToken account terms.quoteAmount
+  disclosures <- registryDisclosures parties
+  let allocateSeed token budget inputHoldingCids = do
+        requestedAt <- getTime
+        result <- submit (actAs provider <> discloseMany disclosures) $
+          exerciseCmd token.allocationFactory AI.AllocationFactory_Allocate with
+            settlement; requestedAt; inputHoldingCids
+            allocation = allocationSpec token account terms.settlementDeadline [] (iterationFunding token budget) emptyMetadata
+            actors = accountParties token.instrument.admin account; extraArgs = emptyArgs
+        let AI.AllocationInstructionResult_Completed cid = result.output
+        pure cid
+  baseAllocation <- allocateSeed (tokenWith settings.baseToken settings.factories.base) terms.baseAmount [base]
+  quoteAllocation <- allocateSeed (tokenWith settings.quoteToken settings.factories.quote) terms.quoteAmount [quote]
+  pure PoolSeed with provider; terms; baseAllocation; quoteAllocation
+
+-- | The issuer arguments acceptance passes to the two reserve registries; the test registries need none.
+acceptArgs : PoolProposal_Accept
+acceptArgs = PoolProposal_Accept with seedArgs = SeedTokenArgs with base = assetArgs; quote = assetArgs
+
+-- | The operator proposes with visibility of the seed allocations, which the DVV observes as executor.
+proposeAs : Parties -> SubmitOptions
+proposeAs parties = actAs parties.venueOperator <> readAs parties.dvv
+
+acceptAs : Parties -> SubmitOptions
+acceptAs parties = actAs parties.dvv <> readAs [parties.baseRegistrar, parties.quoteRegistrar]
+
+-- | Grant pool access through the delegation, as the operator reading as the DVV: the grant is
+-- the on-ledger record of the trader's KYC approval and carries the DVV's signature.
+accessFixture : PoolFixture -> Party -> Script (ContractId PoolAccess)
+accessFixture f trader = submit (proposeAs f.parties) $
+  exerciseCmd f.venue.delegationCid VenueDelegation_GrantPoolAccess with configCid = f.pool.configCid; trader
+
+-- | Revoke a grant through the delegation, citing the pool's configuration.
+revokeAccess : PoolFixture -> ContractId PoolAccess -> Commands ()
+revokeAccess f accessCid =
+  exerciseCmd f.venue.delegationCid VenueDelegation_RevokePoolAccess with configCid = f.pool.configCid; accessCid
 
 submitFailsWith : Text -> SubmitOptions -> Commands a -> Script ()
 submitFailsWith expected options commands = do
@@ -80,3 +189,335 @@ submitFailsAuthorization : SubmitOptions -> Commands a -> Script ()
 submitFailsAuthorization options commands = do
   AuthorizationError {} <- submitWithError options commands
   pure ()
+
+submitNotFound : SubmitOptions -> Commands a -> Script ()
+submitNotFound options commands = do
+  ContractNotFound _ _ <- submitWithError options commands
+  pure ()
+
+-- | The stdlib message for a settlement deadline that has passed.
+deadlineErrorWith : Text -> Time -> Text
+deadlineErrorWith label deadline =
+  "Ledger time is at or past deadline '" <> label <> "' at " <> show deadline
+
+deadlineError : Time -> Text
+deadlineError = deadlineErrorWith liquiditySettlementDeadlineLabel
+
+traderFixture : Script a -> Text -> Script (a, Party)
+traderFixture setupFixture label = do
+  fixture <- setupFixture
+  party <- allocateParty label
+  pure (fixture, party)
+
+withState : PoolFixture -> ContractId PoolState -> PoolFixture
+withState f stateCid = f with pool = f.pool with stateCid
+
+-- | Re-key the fixture to the configuration and state a handover or adoption created.
+withHandover : PoolFixture -> PoolHandover -> PoolFixture
+withHandover f h = f with pool = f.pool with configCid = h.configCid; stateCid = h.stateCid
+
+-- | The DVV replaces the operator for the listed pools; the fixture is re-keyed to the new
+-- operator, its delegation and factory. The pool cids come from the result.
+handoverTo : PoolFixture -> Party -> [PoolHandover] -> Script (HandoverResult, PoolFixture)
+handoverTo f newOperator pools = do
+  result <- submit f.parties.dvv $ exerciseCmd f.venue.delegationCid VenueDelegation_Handover with
+    newOperator; factoryCid = f.venue.factoryCid; pools
+  let parties = f.parties with venueOperator = newOperator
+      venue = Venue with parties; factoryCid = result.factoryCid; delegationCid = result.delegationCid
+  pure (result, f with venue; parties)
+
+currentHandover : PoolFixture -> PoolHandover
+currentHandover f = PoolHandover with configCid = f.pool.configCid; stateCid = f.pool.stateCid
+
+-- | Empty context and metadata, for issuers that require neither.
+emptyArgs : ExtraArgs
+emptyArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
+
+assetArgs : AssetArgs
+assetArgs = AssetArgs with allocation = emptyArgs; settlement = emptyArgs
+
+liquidityArgs : LiquidityTokenArgs
+liquidityArgs = LiquidityTokenArgs with base = assetArgs; quote = assetArgs; lp = assetArgs
+
+swapArgs : SwapTokenArgs
+swapArgs = SwapTokenArgs with input = assetArgs; output = assetArgs
+
+depositTerms : Text -> Decimal -> Decimal -> Time -> DepositTerms
+depositTerms requestId maxBaseAmount maxQuoteAmount settlementDeadline = DepositTerms with
+  requestId; maxBaseAmount; maxQuoteAmount; minLpOut = 0.0
+  minRatio = 0.0000000001; maxRatio = 1000000.0; settlementDeadline
+
+withdrawalTerms : Text -> Decimal -> Time -> WithdrawalTerms
+withdrawalTerms requestId lpAmount settlementDeadline = WithdrawalTerms with
+  requestId; lpAmount; minBaseOut = 0.0; minQuoteOut = 0.0; settlementDeadline
+
+swapTerms : Text -> SwapDirection -> Decimal -> Decimal -> Time -> SwapTerms
+swapTerms requestId direction amountIn minOut settlementDeadline = SwapTerms with
+  requestId; direction; amountIn; minOut; settlementDeadline
+
+-- | Ten minutes from now.
+soon : Script Time
+soon = do
+  now <- getTime
+  pure (addRelTime now (minutes 10))
+
+-- | Grant access, fund the trader and submit a deposit request; the item is ready to settle.
+prepareDeposit : PoolFixture -> Party -> Text -> Decimal -> Decimal -> Script DepositBatchRequest
+prepareDeposit f trader requestId maxBaseAmount maxQuoteAmount = do
+  accessCid <- accessFixture f trader
+  prepareDepositWithAccess f trader accessCid requestId maxBaseAmount maxQuoteAmount
+
+prepareDepositWithAccess : PoolFixture -> Party -> ContractId PoolAccess -> Text -> Decimal -> Decimal
+  -> Script DepositBatchRequest
+prepareDepositWithAccess f trader accessCid requestId maxBaseAmount maxQuoteAmount = do
+  deadline <- soon
+  requestDepositWith f trader accessCid (depositTerms requestId maxBaseAmount maxQuoteAmount deadline)
+
+-- | Fund the trader for the terms and submit the deposit request under the grant.
+requestDepositWith : PoolFixture -> Party -> ContractId PoolAccess -> DepositTerms -> Script DepositBatchRequest
+requestDepositWith f trader accessCid terms = do
+  base <- mint f.poolValue.baseToken (basicAccount trader) terms.maxBaseAmount
+  quote <- mint f.poolValue.quoteToken (basicAccount trader) terms.maxQuoteAmount
+  disclosures <- rulesDisclosures f
+  request <- submit (actAs trader <> discloseMany disclosures) $ depositCommand f accessCid terms base quote
+  pure LiquidityBatchRequest with accessCid; request; tokenArgs = liquidityArgs
+
+depositCommand : PoolFixture -> ContractId PoolAccess -> DepositTerms -> ContractId H.Holding -> ContractId H.Holding
+  -> Commands DepositRequest
+depositCommand f accessCid terms baseHoldingCid quoteHoldingCid =
+  exerciseCmd accessCid PoolAccess_RequestLiquidityDeposit with
+    configCid = f.pool.configCid; terms; baseHoldingCid; quoteHoldingCid
+    baseAllocationArgs = emptyArgs; quoteAllocationArgs = emptyArgs; lpAllocationArgs = emptyArgs
+
+withdrawalCommand : PoolFixture -> ContractId PoolAccess -> WithdrawalTerms -> ContractId H.Holding
+  -> Commands WithdrawalRequest
+withdrawalCommand f accessCid terms lpHoldingCid =
+  exerciseCmd accessCid PoolAccess_RequestLiquidityWithdrawal with
+    configCid = f.pool.configCid; terms; lpHoldingCid
+    baseAllocationArgs = emptyArgs; quoteAllocationArgs = emptyArgs; lpAllocationArgs = emptyArgs
+
+swapCommand : PoolFixture -> ContractId PoolAccess -> SwapTerms -> ContractId H.Holding -> Commands SwapRequest
+swapCommand f accessCid terms inputHoldingCid =
+  exerciseCmd accessCid PoolAccess_RequestSwap with
+    configCid = f.pool.configCid; terms; inputHoldingCid
+    inputAllocationArgs = emptyArgs; outputAllocationArgs = emptyArgs
+
+-- | Fund the trader's input and submit the swap request under the grant.
+requestSwapWith : PoolFixture -> Party -> ContractId PoolAccess -> SwapTerms -> Script SwapRequest
+requestSwapWith f trader accessCid terms = do
+  let inputToken = case terms.direction of
+        BaseToQuote -> f.poolValue.baseToken
+        QuoteToBase -> f.poolValue.quoteToken
+  input <- mint inputToken (basicAccount trader) terms.amountIn
+  disclosures <- rulesDisclosures f
+  submit (actAs trader <> discloseMany disclosures) $ swapCommand f accessCid terms input
+
+prepareSwap : PoolFixture -> Party -> ContractId PoolAccess -> Text -> SwapDirection -> Decimal -> Decimal
+  -> Script SwapRequest
+prepareSwap f trader accessCid requestId direction amountIn minOut = do
+  deadline <- soon
+  requestSwapWith f trader accessCid (swapTerms requestId direction amountIn minOut deadline)
+
+-- | A swap batch item with the output the operator attaches.
+swapItem : ContractId PoolAccess -> SwapRequest -> Decimal -> SwapBatchRequest
+swapItem accessCid request amountOut = SwapBatchRequest with accessCid; request; amountOut; tokenArgs = swapArgs
+
+settleDeposit : PoolFixture -> ContractId PoolState -> DepositBatchRequest -> Script (ContractId PoolState, DepositOutcome)
+settleDeposit f stateCid item = do
+  batch <- settleDepositBatch f stateCid [item]
+  let [Settled _ outcome] = batch.outcomes
+  pure (batch.stateCid, outcome)
+
+-- | Settle a single-request batch and expect the request skipped for the reason.
+submitSkips : (Eq o, Show o) => SkipReason -> SubmitOptions -> Commands (BatchResult r o) -> Script ()
+submitSkips reason options commands = do
+  result <- submit options commands
+  result.outcomes === [Skipped reason]
+
+-- The operator settles alone through the delegation, reading as the DVV for visibility of the
+-- traders' allocations and the registries' locked holdings (OFF-24).
+
+settlementOptions : PoolFixture -> [Disclosure] -> SubmitOptions
+settlementOptions f disclosures = actAs f.parties.venueOperator <> readAs f.parties.dvv <> discloseMany disclosures
+
+poolDepositArgs : PoolFixture -> ContractId PoolState -> [DepositBatchRequest] -> Pool_SettleDeposits
+poolDepositArgs f stateCid requests = Pool_SettleDeposits with
+  venueOperator = f.parties.venueOperator; configCid = f.pool.configCid; stateCid; requests; meta = emptyMetadata
+
+poolWithdrawalArgs : PoolFixture -> ContractId PoolState -> [WithdrawalBatchRequest] -> Pool_SettleWithdrawals
+poolWithdrawalArgs f stateCid requests = Pool_SettleWithdrawals with
+  venueOperator = f.parties.venueOperator; configCid = f.pool.configCid; stateCid; requests; meta = emptyMetadata
+
+poolSwapArgs : PoolFixture -> ContractId PoolState -> [SwapBatchRequest] -> Pool_SettleSwaps
+poolSwapArgs f stateCid requests = Pool_SettleSwaps with
+  venueOperator = f.parties.venueOperator; configCid = f.pool.configCid; stateCid; requests; meta = emptyMetadata
+
+settleDepositCmd : PoolFixture -> Pool_SettleDeposits -> Commands DepositBatchResult
+settleDepositCmd f batch = exerciseCmd f.venue.delegationCid VenueDelegation_SettleDeposits with
+  poolCid = f.pool.poolCid; batch
+
+settleWithdrawalCmd : PoolFixture -> Pool_SettleWithdrawals -> Commands WithdrawalBatchResult
+settleWithdrawalCmd f batch = exerciseCmd f.venue.delegationCid VenueDelegation_SettleWithdrawals with
+  poolCid = f.pool.poolCid; batch
+
+settleSwapCmd : PoolFixture -> Pool_SettleSwaps -> Commands SwapBatchResult
+settleSwapCmd f batch = exerciseCmd f.venue.delegationCid VenueDelegation_SettleSwaps with
+  poolCid = f.pool.poolCid; batch
+
+settleDepositBatch : PoolFixture -> ContractId PoolState -> [DepositBatchRequest] -> Script DepositBatchResult
+settleDepositBatch f stateCid requests = do
+  disclosures <- settlementDisclosures f stateCid
+  submit (settlementOptions f disclosures) $ settleDepositCmd f (poolDepositArgs f stateCid requests)
+
+settleWithdrawalBatch : PoolFixture -> ContractId PoolState -> [WithdrawalBatchRequest] -> Script WithdrawalBatchResult
+settleWithdrawalBatch f stateCid requests = do
+  disclosures <- settlementDisclosures f stateCid
+  submit (settlementOptions f disclosures) $ settleWithdrawalCmd f (poolWithdrawalArgs f stateCid requests)
+
+settleSwapBatch : PoolFixture -> ContractId PoolState -> [SwapBatchRequest] -> Script SwapBatchResult
+settleSwapBatch f stateCid requests = do
+  disclosures <- settlementDisclosures f stateCid
+  submit (settlementOptions f disclosures) $ settleSwapCmd f (poolSwapArgs f stateCid requests)
+
+-- | The operator's early cancel of one request's allocations, through the delegation.
+cancelCmd : PoolFixture -> Text -> [ContractId A.Allocation] -> CancelReason -> Commands ()
+cancelCmd f settlementId allocationCids reason =
+  exerciseCmd f.venue.delegationCid VenueDelegation_CancelRequest with
+    poolCid = f.pool.poolCid
+    cancel = Pool_CancelRequest with
+      venueOperator = f.parties.venueOperator; settlementId; allocationCids; reason; cancelArgs = emptyArgs
+
+cancelRequest : PoolFixture -> Text -> [ContractId A.Allocation] -> CancelReason -> Script ()
+cancelRequest f settlementId allocationCids reason = do
+  disclosures <- rulesDisclosures f
+  submit (settlementOptions f disclosures) $ cancelCmd f settlementId allocationCids reason
+
+-- | Submit a withdrawal request for the trader's single LP holding.
+prepareRedemption : PoolFixture -> Party -> ContractId PoolAccess -> Text -> Decimal -> Script WithdrawalBatchRequest
+prepareRedemption f trader accessCid requestId lpAmount = do
+  deadline <- soon
+  requestWithdrawalWith f trader accessCid (withdrawalTerms requestId lpAmount deadline)
+
+requestWithdrawalWith : PoolFixture -> Party -> ContractId PoolAccess -> WithdrawalTerms -> Script WithdrawalBatchRequest
+requestWithdrawalWith f trader accessCid terms = do
+  lpHoldingCid <- singleAvailableHolding trader f.poolValue.lpToken.instrument
+  requestWithdrawalFrom f trader accessCid terms lpHoldingCid
+
+requestWithdrawalFrom : PoolFixture -> Party -> ContractId PoolAccess -> WithdrawalTerms -> ContractId H.Holding
+  -> Script WithdrawalBatchRequest
+requestWithdrawalFrom f trader accessCid terms lpHoldingCid = do
+  disclosures <- rulesDisclosures f
+  request <- submit (actAs trader <> discloseMany disclosures) $ withdrawalCommand f accessCid terms lpHoldingCid
+  pure LiquidityBatchRequest with accessCid; request; tokenArgs = liquidityArgs
+
+redeem : PoolFixture -> ContractId PoolState -> WithdrawalBatchRequest -> Script (ContractId PoolState, WithdrawalOutcome)
+redeem f stateCid item = do
+  batch <- settleWithdrawalBatch f stateCid [item]
+  let [Settled _ outcome] = batch.outcomes
+  pure (batch.stateCid, outcome)
+
+-- | The three registries' rules contracts, which every allocation and settlement needs to see.
+registryDisclosures : Parties -> Script [Disclosure]
+registryDisclosures parties =
+  forA [parties.baseRegistrar, parties.quoteRegistrar, parties.dvv] $ \admin -> do
+    rulesCid <- registryFor admin
+    Some disclosure <- queryDisclosure @TokenRules admin rulesCid
+    pure disclosure
+
+-- | The registries plus the pool and its configuration, which a request or a cancel needs.
+rulesDisclosures : PoolFixture -> Script [Disclosure]
+rulesDisclosures f = do
+  registries <- registryDisclosures f.parties
+  Some pool <- queryDisclosure @Pool f.parties.dvv f.pool.poolCid
+  Some config <- queryDisclosure @PoolConfig f.parties.dvv f.pool.configCid
+  pure (registries <> [pool, config])
+
+-- | What a settlement needs on top: the state's two reserve holdings.
+settlementDisclosures : PoolFixture -> ContractId PoolState -> Script [Disclosure]
+settlementDisclosures f stateCid = do
+  rules <- rulesDisclosures f
+  Some state <- queryContractId f.parties.dvv stateCid
+  holdings <- forA [state.baseHoldingCid, state.quoteHoldingCid] $ \cid -> do
+    Some disclosure <- queryDisclosure @TokenHolding f.parties.dvv (fromInterfaceContractId cid)
+    pure disclosure
+  pure (rules <> holdings)
+
+-- | Mint at the instrument's registry to any account; the registry admin offers and the account accepts.
+mint : HasField "instrument" t H.InstrumentId => t -> H.Account -> Decimal -> Script (ContractId H.Holding)
+mint token account amount = do
+  let instrument = getField @"instrument" token
+      admin = instrument.admin
+  rulesCid <- registryFor admin
+  requestedAt <- getTime
+  offerCid <- submit admin $ exerciseCmd rulesCid TokenRules_OfferMint with
+    receiver = account; instrumentId = instrument.id; amount; requestedAt
+    executeBefore = addRelTime requestedAt (minutes 10)
+    reason = "Liquidity test"
+  result <- submit (actAs (accountParties admin account)) $
+    exerciseCmd offerCid T.TransferInstruction_Accept with
+      actors = accountParties admin account; extraArgs = emptyArgs
+  let T.TransferInstructionResult_Completed [cid] = result.output
+  pure cid
+
+-- | Withdraw expired allocations directly at their registries, as CIP-0112 allows without the DEX.
+recoverDirectly : PoolFixture -> Party -> [ContractId A.Allocation] -> Script ()
+recoverDirectly f trader cids = do
+  disclosures <- rulesDisclosures f
+  forA_ cids $ \cid -> do
+    result <- submit (actAs trader <> discloseMany disclosures) $
+      exerciseCmd cid A.Allocation_Withdraw with actors = [trader]; extraArgs = emptyArgs
+    result.output === A.AllocationResult_Withdrawn
+
+assertAllocationsPending : Party -> [ContractId A.Allocation] -> Script ()
+assertAllocationsPending trader cids = forA_ cids $ \cid -> do
+  Some _ <- queryInterfaceContractId @A.Allocation trader cid
+  pure ()
+
+assertAllocationsGone : Party -> [ContractId A.Allocation] -> Script ()
+assertAllocationsGone trader cids = forA_ cids $ \cid ->
+  queryInterfaceContractId @A.Allocation trader cid >>= (=== None)
+
+availableHoldings : Party -> H.InstrumentId -> Script [(ContractId TokenHolding, TokenHolding)]
+availableHoldings owner instrument = queryFilter owner $ \h ->
+  h.holding.account == basicAccount owner && h.holding.instrumentId == instrument && isNone h.holding.lock
+
+availableBalance : Party -> H.InstrumentId -> Script Decimal
+availableBalance owner instrument = do
+  holdings <- availableHoldings owner instrument
+  pure (sum [h.holding.amount | (_, h) <- holdings])
+
+-- | The trader's one unlocked holding of the instrument; requests take single holdings.
+singleAvailableHolding : Party -> H.InstrumentId -> Script (ContractId H.Holding)
+singleAvailableHolding owner instrument = do
+  holdings <- availableHoldings owner instrument
+  case holdings of
+    [(cid, _)] -> pure (toInterfaceContractId @H.Holding cid)
+    _ -> error ("Expected exactly one unlocked holding, found " <> show (length holdings))
+
+assertBacking : PoolFixture -> ContractId PoolState -> Script PoolState
+assertBacking f stateCid = do
+  Some state <- queryContractId f.parties.dvv stateCid
+  let total cids = do
+        views <- forA cids $ \cid -> do
+          Some holding <- queryInterfaceContractId @H.Holding f.parties.dvv cid
+          pure holding
+        forA_ views $ \holding -> holding.lock === None
+        pure (sum (map (.amount) views))
+  base <- total [state.baseHoldingCid]
+  quote <- total [state.quoteHoldingCid]
+  base === state.baseReserve
+  quote === state.quoteReserve
+  pure state
+
+-- | Reserves per share must never fall: compare by cross-multiplication to stay exact.
+assertSharePriceNonDecreasing : PoolState -> PoolState -> Script ()
+assertSharePriceNonDecreasing before after = do
+  assert (after.baseReserve * before.lpTokenSupply >= before.baseReserve * after.lpTokenSupply)
+  assert (after.quoteReserve * before.lpTokenSupply >= before.quoteReserve * after.lpTokenSupply)
+
+traderAccount : Party -> H.Account
+traderAccount = basicAccount
+
+-- | A moment safely after the given time.
+laterBy : Time -> Time
+laterBy t = addRelTime t (minutes 1)

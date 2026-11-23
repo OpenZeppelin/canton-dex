@@ -1,0 +1,72 @@
+@startuml onboarding
+title Onboarding
+skinparam activityBackgroundColor white
+skinparam activityBorderColor #8899AA
+
+|Trader\nUser · app + wallet|
+start
+:Create account
+Submit KYC documents;
+|DEX backend\nApp · off-ledger|
+:Record onboarding request
+and KYC document details;
+|Venue operator\nUser · operator app|
+:Review KYC;
+if (Approve application?) then (no)
+  :Reject application;
+  |Trader\nUser · app + wallet|
+  :View rejection;
+  stop
+else (yes)
+  :Approve selected pools operated by this operator
+  Confirm party name;
+endif
+|Trader\nUser · app + wallet|
+if (Use an existing external party?) then (yes)
+  :Connect wallet
+  Share existing party ID
+  and hosting node;
+  |DEX backend\nApp · off-ledger|
+  :Issue an expiring, one-time challenge
+  for this DEX account and party;
+  |Trader\nUser · app + wallet|
+  :Sign linking challenge
+  with wallet;
+  |DEX backend\nApp · off-ledger|
+  :**Validate existing party**
+  • Topology and wallet proof
+    against active keys and signing threshold
+  • No conflicting account or party links
+  • Confirming hosts on the DEX synchronizer
+  • Required packages and submission access;
+  if (Checks pass?) then (no)
+    :Reject linking attempt;
+    |Trader\nUser · app + wallet|
+    :View reason;
+    stop
+  else (yes)
+  endif
+else (no)
+  :Connect wallet
+  Share public key;
+  |DEX backend\nApp · off-ledger|
+  :Prepare party registration
+  using the wallet's public key;
+  |Trader\nUser · app + wallet|
+  :Sign prepared registration
+  with wallet;
+  |DEX backend\nApp · off-ledger|
+  :Register external party
+  (Canton topology);
+  :Confirm registration;
+endif
+|DEX backend\nApp · off-ledger|
+:Link party to account;
+#palegreen:Exercise **VenueDelegation_GrantPoolAccess** as venueOperator
+Create and confirm **PoolAccess** signed by dvv
+for each approved pool;
+:Complete onboarding;
+|Trader\nUser · app + wallet|
+:View **PoolAccess**;
+stop
+@enduml
