@@ -71,9 +71,36 @@ jobs:
       - *cache-dpm
       - *install-dpm
       - *dpm-path
-      - uses: actions/download-artifact@v8
+      - &download-dars
+        uses: actions/download-artifact@v8
         with:
           name: contract-dars
           path: app/build/dars
       - name: Test contracts
         run: ./app/scripts/test-contracts.sh
+
+  deploy:
+    name: Deploy contracts to LocalNet
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - *download-dars
+      - name: Start LocalNet
+        run: make -C app docker-localnet
+      - name: Upload DARs to the AppProvider participant
+        working-directory: app
+        shell: bash
+        run: |
+          published_url() {
+            ./scripts/compose.sh ps --format json "$1" | jq -ser '
+              flatten[] | .Publishers[] | select(.PublishedPort > 0) | "http://\(.URL):\(.PublishedPort)"'
+          }
+          keycloak=$(published_url nginx-keycloak)
+          ledger=$(published_url canton)
+          credentials=$(jq -er '.clients[] | select(.clientId == "app-provider-validator") | "\(.clientId):\(.secret)"' \
+            docker/modules/keycloak/conf/data/AppProvider-realm.json)
+          token=$(curl -fsS --user "$credentials" -d grant_type=client_credentials \
+            "$keycloak/realms/AppProvider/protocol/openid-connect/token" | jq -er .access_token)
+          DEX_LEDGER_API_URL="$ledger" LEDGER_ACCESS_TOKEN="$token" ./scripts/deploy-contracts.sh build/dars
