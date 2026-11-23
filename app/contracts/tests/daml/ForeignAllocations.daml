@@ -57,11 +57,12 @@ foreignSpecification foreign = A.AllocationSpecification with
   admin = foreign.claimedAdmin; authorizer = basicAccount foreign.attacker; transferLegSides = []
   settlementDeadline = None; nextIterationFunding = Some TextMap.empty; committed = True; meta = emptyMetadata
 
--- | Neither cancel path exercises a foreign allocation: the pool's cancel and a proposal's
+-- | The venue never runs a stranger's contract with the DVV's authority: a fake allocation cannot be cancelled through the pool or a rejection.
+-- Verifies INV-58, INV-67. Neither cancel path exercises a foreign allocation: the pool's cancel and a proposal's
 -- rejection both require the admin of one of the pool's tokens to have signed the contract,
 -- which a foreign template cannot carry, whether it names its own admin or impersonates one.
-foreignAllocationsAreNeverCancelled : Script ()
-foreignAllocationsAreNeverCancelled = script do
+test_cancel_refuses_foreign_allocation : Script ()
+test_cancel_refuses_foreign_allocation = script do
   (f, mallory) <- traderFixture (setupWithReserves 100.0 300.0) "Mallory"
   let parties = f.parties
       forge settlement claimedAdmin = do

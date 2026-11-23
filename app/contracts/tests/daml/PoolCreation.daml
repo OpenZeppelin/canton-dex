@@ -25,10 +25,11 @@ propose : Venue -> PoolSettings -> PoolSeed -> Script (ContractId PoolProposal)
 propose venue settings seed = submit (proposeAs venue.parties) $
   exerciseCmd venue.factoryCid PoolFactory_ProposePool with settings; seed
 
--- | Acceptance settles the seed into a funded pool whose supply is locked: no LP is minted,
+-- | Accepting a proposal creates a funded pool whose seed is locked forever and mints no shares.
+-- Verifies INV-11, INV-13, INV-24, INV-34. Acceptance settles the seed into a funded pool whose supply is locked: no LP is minted,
 -- the receipt records the seed, and neither an unfunded state nor an unlocked pool can exist.
-acceptanceSeedsAndLocksThePool : Script ()
-acceptanceSeedsAndLocksThePool = script do
+test_acceptance_seeds_and_locks_pool : Script ()
+test_acceptance_seeds_and_locks_pool = script do
   (venue, settings, seed) <- creationFixture ()
   let parties = venue.parties
   proposal <- propose venue settings seed
@@ -60,10 +61,11 @@ acceptanceSeedsAndLocksThePool = script do
   submitMustFail parties.dvv $ createCmd state with quoteReserve = 0.0
   submitMustFail parties.dvv $ createCmd pool with lockedSupply = 0.0
 
--- | The proposal choice checks the settings, the seed's terms and the seed's allocations
+-- | A proposal with bad settings or a bad seed is refused with a specific reason; only the DVV can accept one.
+-- Verifies INV-14, INV-24, INV-67. The proposal choice checks the settings, the seed's terms and the seed's allocations
 -- against the terms; acceptance is the DVV's alone.
-proposalChecksSettingsSeedAndActors : Script ()
-proposalChecksSettingsSeedAndActors = script do
+test_proposal_checks_settings_and_seed : Script ()
+test_proposal_checks_settings_and_seed = script do
   (venue, settings, seed) <- creationFixture ()
   let parties = venue.parties
       fails expected s sd = submitFailsWith expected (proposeAs parties) $
@@ -87,10 +89,11 @@ proposalChecksSettingsSeedAndActors = script do
       exerciseCmd proposal acceptArgs
   queryContractId parties.dvv proposal >>= (=== Some (PoolProposal venue.factoryCid parties.venueOperator settings seed))
 
--- | Acceptance rejects LP factories of another admin, a proposal from another operator, an
+-- | Acceptance refuses wrong registries, a stranger's proposal, an expired seed, a retired factory, and a seed that does not match its allocations.
+-- Verifies INV-14, INV-18, INV-31, INV-45. Acceptance rejects LP factories of another admin, a proposal from another operator, an
 -- expired seed and an archived factory; rejection still returns the seed after the factory is gone.
-acceptanceChecksFactoryTokensAndDeadline : Script ()
-acceptanceChecksFactoryTokensAndDeadline = script do
+test_acceptance_checks_factory_tokens_deadline : Script ()
+test_acceptance_checks_factory_tokens_deadline = script do
   (venue, settings, seed) <- creationFixture ()
   let parties = venue.parties
       direct s = submit parties.venueOperator $ createCmd PoolProposal with
@@ -106,6 +109,16 @@ acceptanceChecksFactoryTokensAndDeadline = script do
     factoryCid = venue.factoryCid; venueOperator = otherOperator; settings; seed
   submitFailsWith eFactoryOperatorMismatch (acceptAs parties) $ exerciseCmd forged acceptArgs
 
+  -- Acceptance settles against the allocations the provider signed: an altered amount or a
+  -- substituted provider in a hand-written proposal fails there (INV-14).
+  let directSeed sd = submit parties.venueOperator $ createCmd PoolProposal with
+        factoryCid = venue.factoryCid; venueOperator = parties.venueOperator; settings; seed = sd
+  altered <- directSeed (seed with terms = (seed.terms with baseAmount = 101.0))
+  submitFailsWith eAllocationSettlementMismatch (acceptAs parties) $ exerciseCmd altered acceptArgs
+  otherProvider <- allocateParty "OtherSeedProvider"
+  substituted <- directSeed (seed with provider = otherProvider)
+  submitFailsWith eAllocationTermsMismatch (acceptAs parties) $ exerciseCmd substituted acceptArgs
+
   -- A seed whose deadline passed cannot be accepted.
   now <- getTime
   shortSeed <- seedBy parties settings venue.factoryCid seed.provider (seed.terms with settlementDeadline = addRelTime now (minutes 1))
@@ -120,10 +133,11 @@ acceptanceChecksFactoryTokensAndDeadline = script do
   submit parties.dvv $ exerciseCmd proposal PoolProposal_Reject with cancelArgs = emptyArgs
   assertAllocationsGone seed.provider (seedAllocations seed)
 
--- | Rejection returns the seed at once; withdrawal leaves it locked until its deadline, after
+-- | Rejecting a proposal returns the seed at once; withdrawing it leaves the seed locked until its deadline; the operator cannot take it.
+-- Verifies INV-24, INV-31, INV-32, INV-58, INV-66. Rejection returns the seed at once; withdrawal leaves it locked until its deadline, after
 -- which the provider recovers it directly. The operator's cancel cannot reach a seed.
-rejectionReturnsTheSeedAndWithdrawalLeavesIt : Script ()
-rejectionReturnsTheSeedAndWithdrawalLeavesIt = script do
+test_rejection_returns_seed_withdrawal_keeps_it : Script ()
+test_rejection_returns_seed_withdrawal_keeps_it = script do
   (venue, settings, seed) <- creationFixture ()
   let parties = venue.parties
   -- A proposal the operator wrote by hand with other terms cannot return the seed: the
@@ -160,10 +174,11 @@ rejectionReturnsTheSeedAndWithdrawalLeavesIt = script do
   availableBalance freshSeed.provider settings.baseToken.instrument >>= (=== 100.0)
   availableBalance freshSeed.provider settings.quoteToken.instrument >>= (=== 200.0)
 
--- | Any party may lock the seed, the operator and the DVV included: acceptance is the DVV's own
+-- | Anyone, the operator or the DVV included, may provide a seed.
+-- Verifies INV-16, INV-24. Any party may lock the seed, the operator and the DVV included: acceptance is the DVV's own
 -- choice at a reviewed price and the seed is never redeemable, so the trader rule does not apply.
-anyPartyMayLockTheSeed : Script ()
-anyPartyMayLockTheSeed = script do
+test_seed_locked_by_any_party : Script ()
+test_seed_locked_by_any_party = script do
   venue <- venueFixture
   let parties = venue.parties
   settings <- settingsFor parties
@@ -185,3 +200,17 @@ anyPartyMayLockTheSeed = script do
   assertAllocationsGone parties.dvv (seedAllocations dvvSeed)
   availableBalance parties.dvv settings.baseToken.instrument >>= (=== 100.0)
   availableBalance parties.dvv settings.quoteToken.instrument >>= (=== 200.0)
+
+-- | The ledger does not stop two pools from sharing one id; that uniqueness is the backend's job.
+-- Verifies INV-29. nothing on ledger prevents two pools with one pool id: both accept and share the LP
+-- instrument and the reserve account id. Uniqueness is the backend's obligation (OFF-19).
+test_duplicate_pool_id_not_prevented_on_ledger : Script ()
+test_duplicate_pool_id_not_prevented_on_ledger = script do
+  venue <- venueFixture
+  settings <- settingsFor venue.parties
+  first <- poolFromSettings venue 100.0 200.0 settings
+  second <- poolFromSettings venue 100.0 200.0 settings
+  Some a <- queryContractId venue.parties.dvv first.poolCid
+  Some b <- queryContractId venue.parties.dvv second.poolCid
+  assert (first.poolCid /= second.poolCid)
+  (a.lpToken, a.account) === (b.lpToken, b.account)

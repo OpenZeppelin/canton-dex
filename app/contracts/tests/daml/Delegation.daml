@@ -8,14 +8,16 @@ import Daml.Script
 import Errors
 import Fixtures
 import Lib.Liquidity
+import Lib.Tokens (CancelReason(..))
 import Pool
 import PoolFactory
 import VenueDelegation
 
--- | Only the current operator, through the delegation, can settle; the batch's own operator
+-- | Only the venue operator, acting through the DVV's delegation, can settle a batch; nobody else can.
+-- Verifies INV-2, INV-5, INV-47. Only the current operator, through the delegation, can settle; the batch's own operator
 -- field is replaced by the delegation's.
-operatorSettlesThroughTheDelegationOnly : Script ()
-operatorSettlesThroughTheDelegationOnly = script do
+test_settle_requires_delegation : Script ()
+test_settle_requires_delegation = script do
   (f, alice) <- traderFixture (setupWithReserves 100.0 100.0) "DelegationAlice"
   item <- prepareDeposit f alice "delegated" 10.0 10.0
   disclosures <- settlementDisclosures f f.pool.stateCid
@@ -31,9 +33,10 @@ operatorSettlesThroughTheDelegationOnly = script do
   result <- submit (settlementOptions f disclosures) $ settleDepositCmd f (batch with venueOperator = stranger)
   settledOutcomes result.outcomes === [DepositOutcome 10.0 10.0 0.0 0.0 10.0]
 
--- | Revocation is the DVV's alone and stops settlement until a new delegation names an operator.
-revocationStopsSettlement : Script ()
-revocationStopsSettlement = script do
+-- | When the DVV revokes the operator's delegation, settlement stops until the DVV issues a new one.
+-- Verifies INV-2, INV-47. Revocation is the DVV's alone and stops settlement until a new delegation names an operator.
+test_revoke_stops_settlement_until_new_delegation : Script ()
+test_revoke_stops_settlement_until_new_delegation = script do
   (f, alice) <- traderFixture (setupWithReserves 100.0 100.0) "RevokeAlice"
   item <- prepareDeposit f alice "after-revoke" 10.0 10.0
   submitFailsAuthorization (actAs f.parties.venueOperator) $ exerciseCmd f.venue.delegationCid VenueDelegation_Revoke
@@ -48,10 +51,11 @@ revocationStopsSettlement = script do
   (_, outcome) <- settleDeposit g g.pool.stateCid item
   outcome.lpAmount === 10.0
 
--- | A handover moves every listed pool to the new operator in one transaction, identical but for
+-- | The DVV can replace the operator in one step; traders keep their access and pending requests, and the old operator is locked out.
+-- Verifies INV-7, INV-48, INV-49, INV-50, INV-51, INV-63. A handover moves every listed pool to the new operator in one transaction, identical but for
 -- the observer, and keeps pending requests and grants, which settle under the new operator.
-handoverMovesEveryListedPool : Script ()
-handoverMovesEveryListedPool = script do
+test_handover_moves_listed_pools_and_keeps_grants : Script ()
+test_handover_moves_listed_pools_and_keeps_grants = script do
   venue <- venueFixture
   a <- poolFixture venue 100.0 100.0
   b <- poolFixture venue 50.0 200.0
@@ -84,6 +88,20 @@ handoverMovesEveryListedPool = script do
   submitNotFound (actAs venue.parties.venueOperator <> readAs venue.parties.dvv <> discloseMany disclosures) $
     exerciseCmd venue.delegationCid VenueDelegation_SettleDeposits with
       poolCid = a.pool.poolCid; batch = poolDepositArgs a3 a3.pool.stateCid [pending]
+  -- A batch citing the pre-handover state or configuration fails at fetch (INV-51).
+  submitNotFound (settlementOptions a3 disclosures) $ settleDepositCmd a3 (poolDepositArgs a3 a.pool.stateCid [pending])
+  submitNotFound (settlementOptions a3 disclosures) $
+    settleDepositCmd a3 ((poolDepositArgs a3 a3.pool.stateCid [pending]) with configCid = a.pool.configCid)
+  -- The old operator can neither propose on the archived factory nor cancel through the archived delegation (INV-48).
+  settings <- settingsFor venue.parties
+  seed <- seedFixture venue.parties settings venue.factoryCid 1.0 1.0
+  submitNotFound (proposeAs venue.parties) $ exerciseCmd venue.factoryCid PoolFactory_ProposePool with settings; seed
+  submitNotFound (actAs venue.parties.venueOperator <> readAs venue.parties.dvv <> discloseMany disclosures) $
+    exerciseCmd venue.delegationCid VenueDelegation_CancelRequest with
+      poolCid = a.pool.poolCid
+      cancel = Pool_CancelRequest with
+        venueOperator = venue.parties.venueOperator; settlementId = depositId pending.request.terms
+        allocationCids = requestAllocations pending.request; reason = Screening; cancelArgs = emptyArgs
   (_, outcome) <- settleDeposit a3 a3.pool.stateCid pending
   outcome.lpAmount === 10.0
   submitNotFound (actAs venue.parties.venueOperator <> readAs venue.parties.dvv) $
@@ -99,10 +117,11 @@ handoverMovesEveryListedPool = script do
   (_, bOutcome) <- settleDeposit b3 b3.pool.stateCid item
   bOutcome.lpAmount === 10.0
 
--- | A pool left out of a handover cannot be settled by the new operator until the DVV adopts it;
+-- | A pool forgotten during a handover can be brought under the new operator by the DVV, and only by the DVV.
+-- Verifies INV-48, INV-65. A pool left out of a handover cannot be settled by the new operator until the DVV adopts it;
 -- only the DVV adopts, and only a pool that names another operator.
-omittedPoolIsAdoptedLater : Script ()
-omittedPoolIsAdoptedLater = script do
+test_adopt_recovers_pool_omitted_from_handover : Script ()
+test_adopt_recovers_pool_omitted_from_handover = script do
   venue <- venueFixture
   a <- poolFixture venue 100.0 100.0
   b <- poolFixture venue 100.0 100.0
@@ -126,10 +145,11 @@ omittedPoolIsAdoptedLater = script do
   (_, outcome) <- settleDeposit b3 b3.pool.stateCid item
   outcome.lpAmount === 10.0
 
--- | A proposal pending at a handover cannot be accepted, because its factory is gone; the DVV
+-- | A pool proposal still open when the operator changes can no longer be accepted, but the DVV can reject it and return the seed.
+-- Verifies INV-31, INV-48. A proposal pending at a handover cannot be accepted, because its factory is gone; the DVV
 -- rejects it and the seed returns.
-pendingProposalIsRejectedAfterHandover : Script ()
-pendingProposalIsRejectedAfterHandover = script do
+test_pending_proposal_rejected_after_handover : Script ()
+test_pending_proposal_rejected_after_handover = script do
   venue <- venueFixture
   settings <- settingsFor venue.parties
   seed <- seedFixture venue.parties settings venue.factoryCid 100.0 200.0

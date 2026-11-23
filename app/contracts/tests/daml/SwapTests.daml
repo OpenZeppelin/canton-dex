@@ -15,10 +15,11 @@ import Pool
 reference : Decimal -> Decimal -> Decimal -> Decimal -> Decimal
 reference feeBps reserveIn reserveOut amountIn = calculateSwapOutput 6 6 feeBps reserveIn reserveOut amountIn
 
--- | Swaps settle in order on the reserves the previous one left, at the output the operator
+-- | Swaps in a batch are priced one after another on the reserves the previous one left, and the pool never loses value.
+-- Verifies INV-7, INV-52, INV-53, INV-54, INV-56, INV-57, INV-61. Swaps settle in order on the reserves the previous one left, at the output the operator
 -- attaches; the LP supply is untouched and the constant product never decreases.
-swapsSettleSequentiallyAtTheReferenceOutput : Script ()
-swapsSettleSequentiallyAtTheReferenceOutput = script do
+test_swaps_settle_sequentially_at_reference : Script ()
+test_swaps_settle_sequentially_at_reference = script do
   (f, alice) <- traderFixture (setupWithReserves 100.0 300.0) "SwapAlice"
   bob <- allocateParty "SwapBob"
   aliceAccess <- accessFixture f alice
@@ -54,10 +55,11 @@ swapsSettleSequentiallyAtTheReferenceOutput = script do
   assert (after.baseReserve * after.quoteReserve >= state.baseReserve * state.quoteReserve)
   availableBalance alice f.poolValue.baseToken.instrument >>= (=== out3)
 
--- | The attached output must be positive and on the output grid, at least the trader's minimum
+-- | The operator's quoted output must be positive, on the token grid, at least the trader's minimum and never above the curve.
+-- Verifies INV-41, INV-52, INV-54, INV-55, INV-64. The attached output must be positive and on the output grid, at least the trader's minimum
 -- and at most the reference; between the minimum and the reference the pool keeps the difference.
-swapOutputIsBounded : Script ()
-swapOutputIsBounded = script do
+test_swap_output_bounded : Script ()
+test_swap_output_bounded = script do
   (f, alice) <- traderFixture (setupWithReserves 100.0 300.0) "BoundAlice"
   accessCid <- accessFixture f alice
   request <- prepareSwap f alice accessCid "bounded" BaseToQuote 10.0 27.0
@@ -73,10 +75,11 @@ swapOutputIsBounded = script do
   (state.baseReserve, state.quoteReserve) === (110.0, 272.9)
   availableBalance alice f.poolValue.quoteToken.instrument >>= (=== 27.1)
 
--- | Every swap term check rejects the request; at settlement the batch item must match the
+-- | A malformed swap request is refused; at settlement the request must match what the trader signed and the grant must be theirs.
+-- Verifies INV-15, INV-16, INV-17, INV-22, INV-52. Every swap term check rejects the request; at settlement the batch item must match the
 -- allocations the trader signed and the grant must be the trader's for this pool.
-swapRequestValidatesTermsAndBindsAllocations : Script ()
-swapRequestValidatesTermsAndBindsAllocations = script do
+test_swap_request_validates_terms_binds_allocations : Script ()
+test_swap_request_validates_terms_binds_allocations = script do
   (f, alice) <- traderFixture (setupWithReserves 100.0 300.0) "TermsAlice"
   bob <- allocateParty "TermsBob"
   accessCid <- accessFixture f alice
@@ -115,10 +118,11 @@ swapRequestValidatesTermsAndBindsAllocations = script do
   result <- settleSwapBatch f f.pool.stateCid [swapItem accessCid request ref]
   settledOutcomes result.outcomes === [ref]
 
--- | The operator returns a swap early with a documented reason; a cancelled swap cannot settle,
+-- | The operator can return a swap early with a reason; a cancelled swap cannot settle, a settled one cannot be cancelled, an expired one can be recovered.
+-- Verifies INV-18, INV-32, INV-58, INV-59. The operator returns a swap early with a documented reason; a cancelled swap cannot settle,
 -- a settled one cannot be cancelled, and an expired one is skipped and recovered by the trader.
-swapIsCancelledOrRecovered : Script ()
-swapIsCancelledOrRecovered = script do
+test_swap_cancelled_or_recovered : Script ()
+test_swap_cancelled_or_recovered = script do
   (f, alice) <- traderFixture (setupWithReserves 100.0 300.0) "CancelAlice"
   accessCid <- accessFixture f alice
   screened <- prepareSwap f alice accessCid "screened" BaseToQuote 10.0 0.0
@@ -150,11 +154,12 @@ swapIsCancelledOrRecovered = script do
   recoverDirectly f alice (swapAllocations expiring)
   availableBalance alice f.poolValue.baseToken.instrument >>= (=== 12.0)
 
--- | A swap is cancelled as a pair: one leg alone, two inputs, legs of two traders who signed the
+-- | A swap is cancelled as a whole, both legs of the same trader, never one leg alone or a mix of two traders.
+-- Verifies INV-58, INV-59. A swap is cancelled as a pair: one leg alone, two inputs, legs of two traders who signed the
 -- same terms, or another request's id are refused; cancelling Alice's pair leaves Bob's identical
 -- swap pending and returns Alice's input.
-swapIsCancelledAsAPair : Script ()
-swapIsCancelledAsAPair = script do
+test_swap_cancelled_as_pair : Script ()
+test_swap_cancelled_as_pair = script do
   (f, alice) <- traderFixture (setupWithReserves 100.0 100.0) "PairAlice"
   bob <- allocateParty "PairBob"
   deadline <- soon
@@ -175,3 +180,24 @@ swapIsCancelledAsAPair = script do
     assertAllocationsPending bob (swapAllocations bobSwap)
   availableBalance alice f.poolValue.baseToken.instrument >>= (=== 10.0)
   availableBalance alice f.poolValue.quoteToken.instrument >>= (=== 10.0)
+
+-- | A request skipped mid-batch keeps its position in the result and does not affect the pricing of the others.
+-- Verifies INV-55, INV-56, INV-64. a request skipped in the middle of a batch keeps its place in the
+-- result, keeps its allocations and does not move the reserves the later requests price on.
+test_skipped_request_keeps_batch_order : Script ()
+test_skipped_request_keeps_batch_order = script do
+  (f, alice) <- traderFixture (setupWithReserves 100.0 300.0) "OrderAlice"
+  accessCid <- accessFixture f alice
+  first <- prepareSwap f alice accessCid "o1" BaseToQuote 10.0 0.0
+  greedy <- prepareSwap f alice accessCid "o2" BaseToQuote 10.0 100.0
+  third <- prepareSwap f alice accessCid "o3" BaseToQuote 10.0 0.0
+  let out1 = reference 30.0 100.0 300.0 10.0
+      next = reference 30.0 110.0 (300.0 - out1) 10.0
+  result <- settleSwapBatch f f.pool.stateCid
+    [swapItem accessCid first out1, swapItem accessCid greedy next, swapItem accessCid third next]
+  let [Settled _ a, Skipped reason, Settled _ c] = result.outcomes
+  (a, reason, c) === (out1, BelowMinOut, next)
+  state <- assertBacking f result.stateCid
+  (state.baseReserve, state.quoteReserve) === (120.0, 300.0 - out1 - next)
+  assertAllocationsPending alice (swapAllocations greedy)
+  availableBalance alice f.poolValue.quoteToken.instrument >>= (=== out1 + next)

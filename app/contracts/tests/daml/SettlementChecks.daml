@@ -8,15 +8,22 @@ import Daml.Script
 import Errors
 import Fixtures
 import Lib.Liquidity
-import Lib.Tokens (SkipReason(..))
+import DA.TextMap qualified as TextMap
+import Lib.Math (calculateSwapOutput)
+import Lib.Swap
+import Lib.Tokens (SkipReason(..), allocationSpec, iterationFunding, tokenWith)
 import Pool
+import Splice.Api.Token.AllocationInstructionV2 qualified as AI
 import Splice.Api.Token.AllocationV2 qualified as A
 import Splice.Api.Token.HoldingV2 qualified as H
+import Splice.Api.Token.MetadataV1 (Metadata(..))
+import Splice.TokenStandard.Utils (accountParties, basicAccount)
 
--- | Settlement needs the current operator through the delegation, and a batch item whose
+-- | Only the current operator can settle, and a request whose terms were tampered with is skipped.
+-- Verifies INV-2, INV-22, INV-39. Settlement needs the current operator through the delegation, and a batch item whose
 -- terms differ from what the trader signed is skipped.
-settlementChecksTermsAndAuthority : Script ()
-settlementChecksTermsAndAuthority = script do
+test_settlement_checks_terms_and_authority : Script ()
+test_settlement_checks_terms_and_authority = script do
   (f, alice) <- traderFixture (setupWithReserves 100.0 400.0) "LiquiditySigner"
   item <- prepareDeposit f alice "signed-deposit" 100.0 400.0
   wrongOperator <- allocateParty "WrongOperator"
@@ -39,9 +46,10 @@ settlementChecksTermsAndAuthority = script do
   (_, withdrawn) <- redeem f depositedState redemption
   (withdrawn.baseAmount, withdrawn.quoteAmount) === (5.0, 20.0)
 
--- | A revoked grant blocks settlement as a whole; a fresh grant revives the pending request.
-revokedAccessBlocksSettlement : Script ()
-revokedAccessBlocksSettlement = script do
+-- | A request whose access was revoked cannot settle until the trader is granted access again.
+-- Verifies INV-15, INV-30. A revoked grant blocks settlement as a whole; a fresh grant revives the pending request.
+test_revoked_grant_blocks_settlement : Script ()
+test_revoked_grant_blocks_settlement = script do
   (f, trader) <- traderFixture (setupWithReserves 100.0 100.0) "RevokedTrader"
   item <- prepareDeposit f trader "revoked" 10.0 10.0
   submit (proposeAs f.parties) $ revokeAccess f item.accessCid
@@ -52,11 +60,12 @@ revokedAccessBlocksSettlement = script do
   (_, outcome) <- settleDeposit f f.pool.stateCid (item with accessCid = renewed)
   outcome.lpAmount === 10.0
 
--- | The grant must be for this pool and DVV and name the request's trader; a mismatch skips
+-- | A grant works only for its own trader, pool and venue.
+-- Verifies INV-5, INV-10, INV-15, INV-22, INV-50. The grant must be for this pool and DVV and name the request's trader; a mismatch skips
 -- the request, a grant the operator signs on its own is a mismatch too, and a grant of another
 -- venue cannot even be read.
-accessGrantMustMatchRequest : Script ()
-accessGrantMustMatchRequest = script do
+test_grant_must_match_request : Script ()
+test_grant_must_match_request = script do
   (f, alice) <- traderFixture (setupWithReserves 100.0 100.0) "GrantAlice"
   bob <- allocateParty "GrantBob"
   otherVenue <- allocateParty "GrantOtherVenue"
@@ -82,9 +91,10 @@ accessGrantMustMatchRequest = script do
   (_, outcome) <- settleDeposit f f.pool.stateCid item
   outcome.lpAmount === 10.0
 
--- | Every deposit term check rejects the request before any allocation is made.
-invalidDepositTermsAreRejected : Script ()
-invalidDepositTermsAreRejected = script do
+-- | A malformed deposit request is refused before any funds are locked, and the DVV and the operator cannot deposit.
+-- Verifies INV-16, INV-17, INV-18, INV-41. Every deposit term check rejects the request before any allocation is made.
+test_deposit_terms_rejected_at_request : Script ()
+test_deposit_terms_rejected_at_request = script do
   (f, trader) <- traderFixture (setupWithReserves 1.0 1.0) "DepositTermsTrader"
   accessCid <- accessFixture f trader
   base <- mint f.poolValue.baseToken (traderAccount trader) 1.0
@@ -111,9 +121,10 @@ invalidDepositTermsAreRejected = script do
     submitFailsWith eTraderAuthorityConflict (actAs party <> readAs f.parties.venueOperator <> discloseMany disclosures) $
       depositCommand f grant valid ownBase ownQuote
 
--- | Every withdrawal term check rejects the request before any allocation is made.
-invalidWithdrawalTermsAreRejected : Script ()
-invalidWithdrawalTermsAreRejected = script do
+-- | A malformed withdrawal request is refused before any shares are locked.
+-- Verifies INV-17, INV-18, INV-41. Every withdrawal term check rejects the request before any allocation is made.
+test_withdrawal_terms_rejected_at_request : Script ()
+test_withdrawal_terms_rejected_at_request = script do
   (f, trader) <- traderFixture (setupWithReserves 1.0 1.0) "WithdrawalTermsTrader"
   deposit <- prepareDeposit f trader "deposit" 10.0 10.0
   _ <- settleDeposit f f.pool.stateCid deposit
@@ -131,10 +142,11 @@ invalidWithdrawalTermsAreRejected = script do
     ] $ \(terms, expected) ->
       submitFailsWith expected (actAs trader <> discloseMany disclosures) (withdrawalCommand f deposit.accessCid terms lpHoldingCid)
 
--- | The pool ratio at settlement must lie within the trader's signed bounds; outside them the
+-- | A deposit settles only if the pool's price is within the bounds the provider signed.
+-- Verifies INV-37, INV-38, INV-64. The pool ratio at settlement must lie within the trader's signed bounds; outside them the
 -- request is skipped and keeps its funds.
-ratioBoundsAreEnforcedAtSettlement : Script ()
-ratioBoundsAreEnforcedAtSettlement = script do
+test_ratio_bounds_enforced_at_settlement : Script ()
+test_ratio_bounds_enforced_at_settlement = script do
   (f, trader) <- traderFixture (setupWithReserves 100.0 300.0) "RatioTrader"
   accessCid <- accessFixture f trader
   now <- getTime
@@ -148,9 +160,10 @@ ratioBoundsAreEnforcedAtSettlement = script do
   (_, outcome) <- settleDeposit f f.pool.stateCid exact
   (outcome.baseAmount, outcome.quoteAmount) === (10.0, 30.0)
 
--- | Batches must hold 1 to 20 requests, with no allocation reused.
-batchShapeIsValidated : Script ()
-batchShapeIsValidated = script do
+-- | A batch must hold between one and twenty requests, with no request listed twice.
+-- Verifies INV-20, INV-27. Batches must hold 1 to 20 requests, with no allocation reused.
+test_batch_shape_validated : Script ()
+test_batch_shape_validated = script do
   (f, trader) <- traderFixture (setupWithReserves 100.0 100.0) "BatchTrader"
   first <- prepareDeposit f trader "batch-1" 1.0 1.0
   rest <- forA [2..21] $ \i -> prepareDepositWithAccess f trader first.accessCid ("batch-" <> show i) 1.0 1.0
@@ -166,9 +179,10 @@ batchShapeIsValidated = script do
   (state.baseReserve, state.quoteReserve, state.lpTokenSupply) === (120.0, 120.0, 120.0)
   availableBalance trader f.poolValue.lpToken.instrument >>= (=== 20.0)
 
--- | Settlement must start from the current state and configuration of this pool.
-staleOrForeignStateIsRejected : Script ()
-staleOrForeignStateIsRejected = script do
+-- | Settlement must start from the pool's current state and configuration, not an old one or another pool's.
+-- Verifies INV-10, INV-19, INV-26, INV-28, INV-43, INV-56. Settlement must start from the current state and configuration of this pool.
+test_stale_or_foreign_state_rejected : Script ()
+test_stale_or_foreign_state_rejected = script do
   (f, trader) <- traderFixture (setupWithReserves 100.0 100.0) "StateTrader"
   other <- poolFixture f.venue 1.0 1.0
   first <- prepareDeposit f trader "first" 10.0 10.0
@@ -186,9 +200,10 @@ staleOrForeignStateIsRejected = script do
   (_, outcome) <- settleDeposit f nextState second
   outcome.lpAmount === 10.0
 
--- | A state whose numbers or holdings disagree with the ledger cannot be settled against.
-forgedStateIsRejected : Script ()
-forgedStateIsRejected = script do
+-- | A state whose numbers do not match the pool's actual holdings cannot be used.
+-- Verifies INV-21, INV-28, INV-61. A state whose numbers or holdings disagree with the ledger cannot be settled against.
+test_forged_state_rejected : Script ()
+test_forged_state_rejected = script do
   (f, trader) <- traderFixture (setupWithReserves 100.0 100.0) "ForgedTrader"
   item <- prepareDeposit f trader "forged" 10.0 10.0
   Some state <- queryContractId f.parties.dvv f.pool.stateCid
@@ -201,10 +216,11 @@ forgedStateIsRejected = script do
   (_, outcome) <- settleDeposit f f.pool.stateCid item
   outcome.lpAmount === 10.0
 
--- | An expired request is skipped at settlement; before the deadline nothing can be recovered,
+-- | An expired request is skipped, and the trader recovers its funds without the venue's help.
+-- Verifies INV-18, INV-32, INV-64. An expired request is skipped at settlement; before the deadline nothing can be recovered,
 -- after it everything can, without any venue contract.
-expiredRequestsSkipAndRecover : Script ()
-expiredRequestsSkipAndRecover = script do
+test_expired_requests_skip_and_recover : Script ()
+test_expired_requests_skip_and_recover = script do
   (f, trader) <- traderFixture (setupWithReserves 100.0 100.0) "ExpiryTrader"
   deposit <- prepareDeposit f trader "funded" 10.0 10.0
   (depositedState, _) <- settleDeposit f f.pool.stateCid deposit
@@ -215,19 +231,22 @@ expiredRequestsSkipAndRecover = script do
     submitMustFail (actAs trader <> discloseMany disclosures) $
       exerciseCmd cid A.Allocation_Withdraw with actors = [trader]; extraArgs = emptyArgs
 
-  setTime (laterBy late.request.terms.settlementDeadline)
+  -- The deadline instant itself is already expired: the pool owns the boundary and excludes it.
+  setTime late.request.terms.settlementDeadline
   d <- settlementDisclosures f depositedState
   submitSkips Expired (settlementOptions f d) $ settleDepositCmd f (poolDepositArgs f depositedState [late])
+  setTime (laterBy late.request.terms.settlementDeadline)
   submitSkips Expired (settlementOptions f d) $ settleWithdrawalCmd f (poolWithdrawalArgs f depositedState [redemption])
   recoverDirectly f trader (requestAllocations late.request <> requestAllocations redemption.request)
   availableBalance trader f.poolValue.baseToken.instrument >>= (=== 5.0)
   availableBalance trader f.poolValue.quoteToken.instrument >>= (=== 5.0)
   availableBalance trader f.poolValue.lpToken.instrument >>= (=== 10.0)
 
--- | A holding sent to the pool account outside any settlement is neither merged nor counted,
+-- | Tokens sent to the pool outside a settlement are ignored and cannot move the price.
+-- Verifies INV-21. A holding sent to the pool account outside any settlement is neither merged nor counted,
 -- so it can never move the share price.
-strayHoldingIsNeverCounted : Script ()
-strayHoldingIsNeverCounted = script do
+test_stray_holding_never_counted : Script ()
+test_stray_holding_never_counted = script do
   (f, trader) <- traderFixture (setupWithReserves 100.0 100.0) "StrayTrader"
   stray <- mint f.poolValue.baseToken f.poolValue.account 50.0
   item <- prepareDeposit f trader "after-stray" 10.0 10.0
@@ -238,10 +257,11 @@ strayHoldingIsNeverCounted = script do
   Some strayHolding <- queryInterfaceContractId @H.Holding f.parties.dvv stray
   strayHolding.amount === 50.0
 
--- | A configuration update consumes the old configuration and re-validates new factories;
+-- | Changing the configuration replaces it, re-checks the registries, and does not break requests already made.
+-- Verifies INV-12, INV-44, INV-45. A configuration update consumes the old configuration and re-validates new factories;
 -- a request made under the old configuration settles under the new one.
-configurationUpdateReplacesAndRevalidates : Script ()
-configurationUpdateReplacesAndRevalidates = script do
+test_configuration_update_replaces_and_revalidates : Script ()
+test_configuration_update_replaces_and_revalidates = script do
   (f, trader) <- traderFixture (setupWithReserves 100.0 100.0) "ConfigTrader"
   item <- prepareDeposit f trader "before-update" 10.0 10.0
   Some config <- queryContractId f.parties.dvv f.pool.configCid
@@ -260,3 +280,70 @@ configurationUpdateReplacesAndRevalidates = script do
   submitNotFound (settlementOptions g disclosures) $ settleDepositCmd g (poolDepositArgs f f.pool.stateCid [item])
   (_, outcome) <- settleDeposit g g.pool.stateCid item
   outcome.lpAmount === 10.0
+
+-- | Replaying a request or a settlement, or duplicating the state, cannot create or move value twice.
+-- Verifies INV-26, INV-27, INV-28, INV-43. a replayed request, a replayed settlement and a settled item
+-- cited again all fail on consumed contracts; a copied state settles once, then the original
+-- dies with its consumed holdings.
+test_replays_and_copies_cannot_duplicate_value : Script ()
+test_replays_and_copies_cannot_duplicate_value = script do
+  (f, trader) <- traderFixture (setupWithReserves 100.0 100.0) "ReplayTrader"
+  accessCid <- accessFixture f trader
+  deadline <- soon
+  base <- mint f.poolValue.baseToken (basicAccount trader) 10.0
+  quote <- mint f.poolValue.quoteToken (basicAccount trader) 10.0
+  disclosures <- rulesDisclosures f
+  let command = depositCommand f accessCid (depositTerms "replay" 10.0 10.0 deadline) base quote
+  request <- submit (actAs trader <> discloseMany disclosures) command
+  -- The holdings were consumed by the first allocation.
+  submitNotFound (actAs trader <> discloseMany disclosures) command
+  let item = LiquidityBatchRequest with accessCid; request; tokenArgs = liquidityArgs
+  (nextState, _) <- settleDeposit f f.pool.stateCid item
+  d <- settlementDisclosures f nextState
+  -- The state and the allocations were consumed by the settlement.
+  submitNotFound (settlementOptions f d) $ settleDepositCmd f (poolDepositArgs f f.pool.stateCid [item])
+  submitNotFound (settlementOptions f d) $ settleDepositCmd f (poolDepositArgs f nextState [item])
+
+  -- A copy of the state settles once; the original then fails on its consumed holdings.
+  Some state <- queryContractId f.parties.dvv nextState
+  copy <- submit f.parties.dvv $ createCmd state
+  viaCopy <- prepareDepositWithAccess f trader accessCid "via-copy" 5.0 5.0
+  viaOriginal <- prepareDepositWithAccess f trader accessCid "via-original" 5.0 5.0
+  (_, outcome) <- settleDeposit f copy viaCopy
+  outcome.lpAmount === 5.0
+  submitNotFound (settlementOptions f disclosures) $ settleDepositCmd f (poolDepositArgs f nextState [viaOriginal])
+
+-- | A wallet may add its own notes to an allocation but cannot change the minimum the trader signed.
+-- Verifies INV-22, INV-62. settlement reads only the metadata keys it requires: a receipt allocation
+-- carrying a wallet's extra key settles, one whose displayed minimum differs from the signed
+-- term is skipped.
+test_settlement_reads_metadata_by_key : Script ()
+test_settlement_reads_metadata_by_key = script do
+  (f, alice) <- traderFixture (setupWithReserves 100.0 300.0) "MetadataAlice"
+  accessCid <- accessFixture f alice
+  deadline <- soon
+  Some config <- queryContractId f.parties.dvv f.pool.configCid
+  let terms = swapTerms "meta" BaseToQuote 10.0 27.0 deadline
+      settlement = settlementForPool f.parties.dvv f.pool.poolCid (swapId terms)
+      quote = tokenWith f.poolValue.quoteToken config.factories.quote
+      account = basicAccount alice
+  disclosures <- rulesDisclosures f
+  let receiptWith meta = do
+        requestedAt <- getTime
+        result <- submit (actAs alice <> discloseMany disclosures) $
+          exerciseCmd quote.allocationFactory AI.AllocationFactory_Allocate with
+            settlement; requestedAt; inputHoldingCids = []
+            allocation = allocationSpec quote account deadline [] (iterationFunding quote 0.0) meta
+            actors = accountParties quote.instrument.admin account; extraArgs = emptyArgs
+        let AI.AllocationInstructionResult_Completed cid = result.output
+        pure cid
+  request <- requestSwapWith f alice accessCid terms
+  annotated <- receiptWith (Metadata with values = TextMap.fromList [(minOutKey, "27"), ("wallet.example.com/quote", "signed")])
+  misdisplayed <- receiptWith (Metadata with values = TextMap.fromList [(minOutKey, "26")])
+  let ref = calculateSwapOutput 6 6 30.0 100.0 300.0 10.0
+  d <- settlementDisclosures f f.pool.stateCid
+  submitSkips AllocationMismatch (settlementOptions f d) $
+    settleSwapCmd f (poolSwapArgs f f.pool.stateCid [swapItem accessCid (request with outputAllocation = misdisplayed) ref])
+  result <- settleSwapBatch f f.pool.stateCid [swapItem accessCid (request with outputAllocation = annotated) ref]
+  settledOutcomes result.outcomes === [ref]
+  availableBalance alice f.poolValue.quoteToken.instrument >>= (=== ref)

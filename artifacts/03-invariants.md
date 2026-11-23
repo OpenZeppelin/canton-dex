@@ -39,7 +39,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Ledger model: `signatory dvv`; `venueOperator` is only an observer.
-- Test: `submitMustFail` for the operator and a trader creating each template; existing `onlyOperatorGrantsAndOnlyTraderUsesAccess`, `operatorSettlesThroughTheDelegationOnly`.
+- Test: `submitMustFail` for the operator and a trader creating each template; existing `test_access_granted_by_operator_used_by_trader`, `test_settle_requires_delegation`.
 
 **Violation scenario:** the operator's participant forges a `PoolState` with inflated reserves and settles withdrawals against it.
 
@@ -56,7 +56,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 **Enforcement mechanism:**
 - Ledger model: `signatory dvv` on the delegation and on `Pool`; `controller venueOperator` on the delegation choices. The inner `Pool` choices name the operator as a choice-argument controller beside `dvv` (`controller dvv, venueOperator` with `venueOperator` supplied by the delegation from its own field), so the inner body is reachable only where `dvv`'s authority is present.
 - Topology: `dvv` has no submission permission on the operator's participant; verified at deployment (OFF-24).
-- Test: the operator alone (`submit venueOperator`) settles a batch through the delegation; `dvv` alone cannot exercise a delegation choice; a party that is not the current operator cannot; after revocation (INV-47) the old operator's submission fails; a direct exercise of a `Pool` settle choice without the delegation fails. `operatorSettlesThroughTheDelegationOnly`, `revocationStopsSettlement`.
+- Test: the operator alone (`submit venueOperator`) settles a batch through the delegation; `dvv` alone cannot exercise a delegation choice; a party that is not the current operator cannot; after revocation (INV-47) the old operator's submission fails; a direct exercise of a `Pool` settle choice without the delegation fails. `test_settle_requires_delegation`, `test_revoke_stops_settlement_until_new_delegation`.
 
 **Violation scenario:** the operator's participant holds submission rights for `dvv`, so the backend can submit any command as `dvv` (registry commands against the pool account, LP mints) and the other hosts confirm it as a valid transaction; or the settle choices keep `dvv` as a submitting co-controller, so every batch needs a multi-party submission that only a node hosting both can make, which is the same topology.
 
@@ -89,7 +89,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Ledger model: signatory and controller clauses.
-- Test: existing `onlyOperatorGrantsAndOnlyTraderUsesAccess`.
+- Test: existing `test_access_granted_by_operator_used_by_trader`.
 
 **Violation scenario:** a trader mints their own grant and bypasses KYC, or the operator locks a trader's holdings on their behalf.
 
@@ -119,7 +119,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Ledger model: the table. A `PoolAccess` whose stakeholders exclude both settling parties cannot even be fetched inside `Pool_Settle*`, which is what makes INV-10 hold.
-- Test: every happy-path script; existing `accessGrantMustMatchRequest` (foreign DVV → `AuthorizationError`).
+- Test: every happy-path script; existing `test_grant_must_match_request` (foreign DVV → `AuthorizationError`).
 
 **Violation scenario:** a refactor moves `create LiquidityReceipt` into a trader-controlled choice; it compiles and every settlement aborts.
 
@@ -136,7 +136,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 **Enforcement mechanism:**
 - Ledger model: `accountParties admin (basicAccount trader) == [trader]`; the registry requires the holding owner's authority.
 - Runtime check: `eTraderAllocationIncomplete`; `settlePair` passes `nextIterationFunding = None` for both allocations.
-- Test: existing `lifecycleMintsRefundsAndBurns`, `expiredRequestsSkipAndRecover`; add: operator or dvv attempting a request with a trader holding fails authorization; add for swaps: a settlement that leaves a successor allocation is rejected.
+- Test: existing `test_liquidity_lifecycle_mints_refunds_burns`, `test_expired_requests_skip_and_recover`; add: operator or dvv attempting a request with a trader holding fails authorization; add for swaps: a settlement that leaves a successor allocation is rejected.
 
 **Violation scenario:** the operator spends a trader's holding into the pool without the trader's signature, or settles a swap partially and leaves the remainder or the proceeds locked until the deadline.
 
@@ -168,7 +168,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Privacy scope: receipt observers = {venueOperator, trader}; per-trader allocations; no choice observers on batch roots.
-- Test: existing `receiptsRecordEachSettlement`; add: after a two-trader batch, `query @H.Holding alice` shows no pool-account or bob-owned holding (documents the registry's behaviour for the OpenZeppelin registry).
+- Test: existing `test_receipts_record_each_settlement`; add: after a two-trader batch, `query @H.Holding alice` shows no pool-account or bob-owned holding (documents the registry's behaviour for the OpenZeppelin registry).
 
 **Violation scenario:** a venue change adds a choice observer on the batch or copies another trader's amounts into a receipt.
 
@@ -184,7 +184,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Runtime check: `eConfigurationAuthorityMismatch`.
-- Test: existing `operatorReadsPool`, `getPoolRejectsWrongAuthority`.
+- Test: existing `test_get_pool_operator_only`, `test_get_pool_rejects_wrong_dvv`.
 
 **Violation scenario:** a configuration created for another venue's pool routes requests.
 
@@ -200,7 +200,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Runtime check: `eConfigurationPoolMismatch`, `eAccessRequestMismatch`, `eStatePoolMismatch`, `eStateAuthorityMismatch`; at settlement the skips `AccessMismatch` and `AllocationMismatch` (INV-64).
-- Test: existing `accessRequiresMatchingConfiguration`, `accessGrantMustMatchRequest`, `staleOrForeignStateIsRejected`.
+- Test: existing `test_access_requires_matching_configuration`, `test_grant_must_match_request`, `test_stale_or_foreign_state_rejected`.
 
 **Violation scenario:** the operator disclosed another pool's richer `PoolState` and settles a withdrawal against it.
 
@@ -265,7 +265,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Runtime check: `eAccessRequestMismatch`.
-- Test: existing `accessGrantMustMatchRequest` (foreign DVV); `accessSurvivesHandover`.
+- Test: existing `test_grant_must_match_request` (foreign DVV); `accessSurvivesHandover`.
 
 **Violation scenario:** a trader off-boarded by the new operator keeps trading on the old operator's grant.
 
@@ -298,7 +298,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 **Enforcement mechanism:**
 - Ledger model: `controller dvv`; `archive` and `create` of the two contracts.
 - Runtime check: `eConfigurationAuthorityMismatch`, `eStatePoolMismatch`, `eStateAuthorityMismatch`, `ePoolAlreadyAdopted`.
-- Test: `omittedPoolIsAdoptedLater`: a pool omitted from a handover cannot be settled by the new operator, is adopted by `dvv`, then settles; the operator cannot adopt; adopting twice fails.
+- Test: `test_adopt_recovers_pool_omitted_from_handover`: a pool omitted from a handover cannot be settled by the new operator, is adopted by `dvv`, then settles; the operator cannot adopt; adopting twice fails.
 
 **Violation scenario:** an incomplete handover list leaves a pool without any operator able to settle it until the consortium repairs the contracts by hand.
 
@@ -382,7 +382,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Runtime check: `ensure`; `eInvalidFee`.
-- Test: existing `dvvUpdatesFee`, `invalidFeesPreserveConfiguration`.
+- Test: existing `test_fee_update_dvv_only`, `test_fee_update_rejects_invalid_fees`.
 
 **Violation scenario:** a fractional or ≥100% fee breaks the swap arithmetic (INV-53).
 
@@ -398,7 +398,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Runtime check: `ensure` (`lpTokenSupply > 0`, holdings non-optional); acceptance creates the first state from the seed's holdings with `lpTokenSupply = lockedSupply`; the withdrawal bound keeps the supply at or above `Pool.lockedSupply`; settlers only produce funded successors (INV-36, INV-54 keep reserves positive).
-- Test: `submitMustFail` creating a `PoolState` with zero reserves, one reserve zero or a missing holding; existing `acceptanceSeedsAndLocksThePool`.
+- Test: `submitMustFail` creating a `PoolState` with zero reserves, one reserve zero or a missing holding; existing `test_acceptance_seeds_and_locks_pool`.
 
 **Violation scenario:** an empty state accepts a deposit batch priced off nothing, or a state with a reserve and no holding makes every batch fail backing.
 
@@ -414,7 +414,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Runtime check: `eFactoryAuthorityMismatch`, `eInvalidPoolSettings`, `eFactoryOperatorMismatch`, `eInvalidPrecision`, `eAllocationFactoryAdminMismatch`, `eSettlementFactoryAdminMismatch` (`eInvalidInitialRatio` goes with the field); the seed checks: `eTraderAuthorityConflict`, `eInvalidSeedAmounts`, `eInvalidAmountPrecision`, `eDuplicateAllocation`, `eSeedTooSmall`, the deadline, `eAllocationSettlementMismatch`, `eAllocationTermsMismatch`, `eAllocationAlreadyIterated`; `PoolFactory_ProposePool` runs the same checks, so a malformed seed fails before review.
-- Test: existing `proposalChecksSettingsSeedAndActors`, `acceptanceChecksFactoryTokensAndDeadline`; add: acceptance with an altered seed amount or a substituted seed provider fails.
+- Test: existing `test_proposal_checks_settings_and_seed`, `test_acceptance_checks_factory_tokens_deadline`; add: acceptance with an altered seed amount or a substituted seed provider fails.
 
 **Violation scenario:** a pool is created with a quote settlement factory from a different registry.
 
@@ -430,7 +430,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Runtime check: `eConfigurationPoolMismatch`, `eAccessRequestMismatch` at request; `accessMatches` → skip `AccessMismatch` at settlement; `ContractNotFound` on an archived grant.
-- Test: existing `revokedAccessBlocksSettlement`, `accessGrantMustMatchRequest`, `accessRequiresMatchingConfiguration`, `traderUsesPoolUntilAccessIsRevoked`.
+- Test: existing `test_revoked_grant_blocks_settlement`, `test_grant_must_match_request`, `test_access_requires_matching_configuration`, `test_access_revoked_blocks_pool_only`.
 
 **Violation scenario:** a trader whose KYC was revoked still has a deposit settle.
 
@@ -446,7 +446,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Runtime check: `eTraderAuthorityConflict` at request; skip `TraderNotDistinct` at settlement.
-- Test: existing `invalidDepositTermsAreRejected`; `anyPartyMayLockTheSeed` (an operator-locked seed is accepted and a `dvv`-locked one proposed and returned).
+- Test: existing `test_deposit_terms_rejected_at_request`; `test_seed_locked_by_any_party` (an operator-locked seed is accepted and a `dvv`-locked one proposed and returned).
 
 **Violation scenario:** the operator trades against the pool with the venue's authority on both sides of a leg.
 
@@ -462,7 +462,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Runtime check: the `eInvalid*` constants and `eInvalidAmountPrecision`.
-- Test: existing `invalidDepositTermsAreRejected`, `invalidWithdrawalTermsAreRejected`.
+- Test: existing `test_deposit_terms_rejected_at_request`, `test_withdrawal_terms_rejected_at_request`.
 
 **Violation scenario:** an over-precise maximum makes the registry round and the recomputed spec no longer matches (INV-22).
 
@@ -478,7 +478,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Runtime check: `assertWithinDeadline` at request; `expiredSkip` on `isLedgerTimeLT` at settlement (skip `Expired`); registry deadline on withdraw.
-- Test: existing `expiredRequestsSkipAndRecover`. Candidate for `/canton-daml-props` and `/canton-daml-verify` (temporal).
+- Test: existing `test_expired_requests_skip_and_recover`. Candidate for `/canton-daml-props` and `/canton-daml-verify` (temporal).
 
 **Violation scenario:** a request settles after the trader has withdrawn (double spend of the budget), or can neither settle nor be withdrawn at the boundary instant.
 
@@ -495,7 +495,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 **Enforcement mechanism:**
 - Runtime check: `eConfigurationPoolMismatch`, `eConfigurationAuthorityMismatch`, `eStatePoolMismatch`, `eStateAuthorityMismatch`; `ContractNotFound`.
 - Type system: no `key` clause on any template; no `*ByKey` action in any choice.
-- Test: existing `staleOrForeignStateIsRejected`.
+- Test: existing `test_stale_or_foreign_state_rejected`.
 
 **Violation scenario:** two pools of the same `dvv` have their states swapped, or a batch lands on an unintended duplicate pool chosen by lookup order.
 
@@ -511,7 +511,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Runtime check: `eInvalidBatchSize`, `eDuplicateAllocation`; the batch item types separate swaps, deposits and withdrawals.
-- Test: existing `batchShapeIsValidated`.
+- Test: existing `test_batch_shape_validated`.
 
 **Violation scenario:** an allocation listed twice mints LP twice against one deposit.
 
@@ -527,7 +527,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Runtime check: `eReserveNotBacked`, `eHoldingAccountMismatch`, `eHoldingInstrumentMismatch`, `eInvalidAmountPrecision`, `eReserveNotConsolidated`; the pool-side `allocate` takes only `state.baseHoldingCid` / `state.quoteHoldingCid` as inputs.
-- Test: existing `forgedStateIsRejected`, `assertBacking`; add: transfer an extra holding into the pool account, settle a batch, assert reserves and share price unchanged and the stray holding untouched. Candidate for `/canton-daml-props`.
+- Test: existing `test_forged_state_rejected`, `assertBacking`; add: transfer an extra holding into the pool account, settle a batch, assert reserves and share price unchanged and the stray holding untouched. Candidate for `/canton-daml-props`.
 
 **Violation scenario:** a fee-charging registry leaves the holding short; or a refactor folds every pool-account holding into the reserve and a donation inflates the share price.
 
@@ -543,7 +543,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Runtime check: `eAllocationSettlementMismatch`, `eAllocationTermsMismatch`, `eAllocationAlreadyIterated`, `eTraderAllocationIncomplete`, `ePoolAllocationIncomplete`, `eUnexpectedSettlementResults`, `eAllocationIncomplete`; the `AllocationSpecification` fields compared individually and `meta` looked up by key.
-- Test: existing `settlementChecksTermsAndAuthority`, `accessGrantMustMatchRequest`; add: an allocation with an extra metadata key settles; one whose displayed minimum differs from the id's term is skipped.
+- Test: existing `test_settlement_checks_terms_and_authority`, `test_grant_must_match_request`; add: an allocation with an extra metadata key settles; one whose displayed minimum differs from the id's term is skipped.
 
 **Violation scenario:** the backend shows the trader one `minOut` in metadata and encodes a lower one in the id, or lowers `minLpOut` in the batch item to settle at a worse rate than approved.
 
@@ -559,7 +559,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Runtime check: `eLpMintDeliveryMismatch`, `eLpMintNotConsolidated`, `eLpBurnProducedHoldings`.
-- Test: existing `lifecycleMintsRefundsAndBurns`.
+- Test: existing `test_liquidity_lifecycle_mints_refunds_burns`.
 
 **Violation scenario:** the LP registry splits or rounds the mint and supply accounting drifts (INV-33).
 
@@ -618,7 +618,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 **Enforcement mechanism:**
 - Ledger model: the delegation's signatory and controller (INV-2); the registry's cancel returns funds only to the authorizer.
 - Runtime check: all cited allocations share the request's settlement id (so one request cannot cancel another's funds) and are signed by one of the pool's token admins (INV-67, r10); the reason code is one of the seven.
-- Test: cancel after rejection returns both deposits and releases the LP receipt; reserves unchanged; cancel of a settled allocation fails; cancel with another request's allocation fails on the id check; cancel with a foreign implementation fails on the admin pin (`foreignAllocationsAreNeverCancelled`); cancel with an unknown code fails.
+- Test: cancel after rejection returns both deposits and releases the LP receipt; reserves unchanged; cancel of a settled allocation fails; cancel with another request's allocation fails on the id check; cancel with a foreign implementation fails on the admin pin (`test_cancel_refuses_foreign_allocation`); cancel with an unknown code fails.
 
 **Violation scenario:** an operator cancels a competitor's request to free the pool for its own; the reason code makes this visible to an auditor but not impossible, so cancel is a documented operator power.
 
@@ -634,7 +634,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Runtime check: `eAllocationSettlementMismatch` in `cancelAllocations`, which both cancel paths use.
-- Test: `rejectionReturnsTheSeedAndWithdrawalLeavesIt`: the operator's cancel with the seed's settlement id fails; rejection returns it; after withdrawal the provider recovers it at the deadline.
+- Test: `test_rejection_returns_seed_withdrawal_keeps_it`: the operator's cancel with the seed's settlement id fails; rejection returns it; after withdrawal the provider recovers it at the deadline.
 
 **Violation scenario:** the operator cancels a competitor's seed through a pool it operates and the proposal lapses.
 
@@ -650,7 +650,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Runtime check: `eAllocationAdminNotSignatory` (the reported admin is one of the pool's admins and among the signatories) and `eAllocationSettlementMismatch`, both in `requireRegistryAllocation`, which `cancelAllocations` runs on every cid before exercising it and which `Pool_CancelRequest` runs before the both-legs shape check of a swap cancel.
-- Test: `foreignAllocationsAreNeverCancelled`: a self-signed foreign allocation and one impersonating the base admin are refused by the operator's cancel and by a rejection, and no delegation names the attacker afterwards. Probe (2026-11-20): with the pre-r10 check the self-signed one was cancelled and its body ran as `dvv`.
+- Test: `test_cancel_refuses_foreign_allocation`: a self-signed foreign allocation and one impersonating the base admin are refused by the operator's cancel and by a rejection, and no delegation names the attacker afterwards. Probe (2026-11-20): with the pre-r10 check the self-signed one was cancelled and its body ran as `dvv`.
 - Consumer obligation: `dvv` tooling verifies that factory cids in a proposal or a configuration update are the known registries' contracts (OFF-20).
 
 **Violation scenario:** a trader hands the backend a cid of its own template as a pending request; the operator's cancel runs its body as `dvv` and the trader becomes a venue operator.
@@ -685,7 +685,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Ledger model: transaction atomicity; `archive` then one `create`.
-- Test: existing `depositBatchSkipsAndSettles`, `withdrawalBatchSkipsAndSettles`, `receiptsRecordEachSettlement` (to be re-targeted: today they assert that one failing request rolls back the batch, which r4 reverses); add the skip cases (INV-64).
+- Test: existing `test_deposit_batch_skips_below_min_lp`, `test_withdrawal_batch_skips_below_min_payout`, `test_receipts_record_each_settlement` (to be re-targeted: today they assert that one failing request rolls back the batch, which r4 reverses); add the skip cases (INV-64).
 
 **Violation scenario:** a partially applied batch updates reserves for legs that never settled.
 
@@ -717,7 +717,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Runtime check: `eDuplicateAllocation`, `eAllocationAlreadyIterated`; archival.
-- Test: existing `batchShapeIsValidated`; add: cite a settled item in a later batch → failure.
+- Test: existing `test_batch_shape_validated`; add: cite a settled item in a later batch → failure.
 
 **Violation scenario:** one deposit mints LP in two batches.
 
@@ -733,7 +733,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Ledger model: holding consumption serializes transitions.
-- Test: existing `staleOrForeignStateIsRejected`, `forgedStateIsRejected`; add: a copied state settles once and the original then fails on its consumed holding.
+- Test: existing `test_stale_or_foreign_state_rejected`, `test_forged_state_rejected`; add: a copied state settles once and the original then fails on its consumed holding.
 
 **Violation scenario:** two states for one pool created by `dvv` tooling each accept batches under one LP instrument.
 
@@ -765,7 +765,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Ledger model: archival by the signatory.
-- Test: existing `traderUsesPoolUntilAccessIsRevoked`; add: two grants, archive one, the other still works.
+- Test: existing `test_access_revoked_blocks_pool_only`; add: two grants, archive one, the other still works.
 
 **Violation scenario:** the operator archives one of two grants and believes the trader is off-boarded.
 
@@ -781,7 +781,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Ledger model: consuming choices; `fetch factoryCid`; `Allocation_Cancel` with `actors = [dvv]` on reject.
-- Test: existing `rejectionReturnsTheSeedAndWithdrawalLeavesIt`; add: archived factory → accept fails, reject succeeds and returns the seed.
+- Test: existing `test_rejection_returns_seed_withdrawal_keeps_it`; add: archived factory → accept fails, reject succeeds and returns the seed.
 
 **Violation scenario:** a pool is created, and seeded, from a proposal the consortium had retired.
 
@@ -797,7 +797,7 @@ Decisions recorded: `dvv` can replace the venue operator on ledger and every ope
 
 **Enforcement mechanism:**
 - Ledger model: the trader is the authorizer; the registry gates on the deadline.
-- Test: existing `expiredRequestsSkipAndRecover`, `traderUsesPoolUntilAccessIsRevoked`.
+- Test: existing `test_expired_requests_skip_and_recover`, `test_access_revoked_blocks_pool_only`.
 
 **Violation scenario:** a revoked trader's funds are unrecoverable because recovery was routed through the revoked grant.
 
@@ -896,7 +896,7 @@ All amounts are `Decimal` (`Numeric 10`). Every division names its rounding dire
 
 **Enforcement mechanism:**
 - Runtime check: `eInitialDepositTooLarge`, `eSeedTooSmall`, the skip `ExceedsSupply` against `lockedSupply`; `Pool.ensure` requires `lockedSupply > 0`; acceptance takes both seed amounts in full and calls no mint.
-- Test: existing `initialSupplyIsExactRoot`, `integerHelpersFloorExactly`; `initialDepositClampsToConfiguredRatio` is replaced by "the seed takes both amounts in full and mints nothing"; add: the seed provider holds no LP after acceptance; withdrawing the whole circulating supply leaves the seed's reserves and `lpTokenSupply = lockedSupply`; a withdrawal above the circulating supply fails. Candidate for `/canton-daml-verify`.
+- Test: existing `test_initial_supply_exact_root`, `test_integer_helpers_floor`; `initialDepositClampsToConfiguredRatio` is replaced by "the seed takes both amounts in full and mints nothing"; add: the seed provider holds no LP after acceptance; withdrawing the whole circulating supply leaves the seed's reserves and `lpTokenSupply = lockedSupply`; a withdrawal above the circulating supply fails. Candidate for `/canton-daml-verify`.
 
 **Violation scenario:** the operator's organization withdraws its seed and the pool re-prices from rounding dust, or a dust seed makes every later mint lose a visible fraction to rounding; the lock and the operator's minimum-seed obligation are the two defences.
 
@@ -912,7 +912,7 @@ All amounts are `Decimal` (`Numeric 10`). Every division names its rounding dire
 
 **Enforcement mechanism:**
 - Runtime check: the skip `BelowMinLpOut` (`depositAmountsSkip`) and the rounding directions of INV-37; a positive share count implies positive amounts within the budgets, and the registry's funding budget is the backstop for the amounts taken.
-- Test: property over random reserves, supply and budgets: amounts taken never exceed the budgets, reserves per share after the deposit are at least those before on both sides, and shares below `minLpOut` skip the request; existing `roundingFavoursThePool`, `precisionFollowsEachToken`, `ratiosRoundOnceAtTokenPrecision`. Candidate for `/canton-daml-props` and `/canton-daml-verify`.
+- Test: property over random reserves, supply and budgets: amounts taken never exceed the budgets, reserves per share after the deposit are at least those before on both sides, and shares below `minLpOut` skip the request; existing `test_rounding_favours_pool`, `test_precision_follows_each_token`, `test_ratio_rounds_once_at_precision`. Candidate for `/canton-daml-props` and `/canton-daml-verify`.
 
 **Violation scenario:** a rounding direction flips and a depositor mints shares worth more than paid.
 
@@ -928,7 +928,7 @@ All amounts are `Decimal` (`Numeric 10`). Every division names its rounding dire
 
 **Enforcement mechanism:**
 - Runtime check: the skips `ExceedsSupply` (against `lockedSupply`) and `BelowMinPayout`; `PoolState.ensure`.
-- Test: existing `roundingFavoursThePool`, `withdrawalLimitsAreEnforced`, `lifecycleMintsRefundsAndBurns`. Candidate for `/canton-daml-props` and `/canton-daml-verify`.
+- Test: existing `test_rounding_favours_pool`, `test_withdrawal_limits_supply_and_dust`, `test_liquidity_lifecycle_mints_refunds_burns`. Candidate for `/canton-daml-props` and `/canton-daml-verify`.
 
 **Violation scenario:** payouts rounded up let the last provider take more than the pool holds.
 
@@ -956,7 +956,7 @@ Each rounding happens once, at the final precision, from an exact rational inter
 
 **Enforcement mechanism:**
 - Type system: `Rounding` is total; `mulDiv` keeps an exact remainder.
-- Test: existing `ratiosRoundOnceAtTokenPrecision`, `largeOperandsStayExact`, `ratioBoundsAreEnforcedAtSettlement`.
+- Test: existing `test_ratio_rounds_once_at_precision`, `test_ratio_large_operands_exact`, `test_ratio_bounds_enforced_at_settlement`.
 
 **Violation scenario:** a direction flips in a refactor and INV-35, INV-36 or INV-54 silently inverts.
 
@@ -972,7 +972,7 @@ Each rounding happens once, at the final precision, from an exact rational inter
 
 **Enforcement mechanism:**
 - Runtime check: the skip `RatioOutOfBand` (`depositAmountsSkip`).
-- Test: existing `ratioBoundsAreEnforcedAtSettlement`.
+- Test: existing `test_ratio_bounds_enforced_at_settlement`.
 
 **Violation scenario:** the price moves between request and settlement and the trader deposits at a price they never approved; the share count cannot reveal a falling ratio.
 
@@ -988,7 +988,7 @@ Each rounding happens once, at the final precision, from an exact rational inter
 
 **Enforcement mechanism:**
 - Runtime check: the skips `BelowMinLpOut`, `BelowMinPayout`, `BelowMinOut`; registry refund via budget.
-- Test: existing `lifecycleMintsRefundsAndBurns`, `withdrawalLimitsAreEnforced`, `settlementChecksTermsAndAuthority`.
+- Test: existing `test_liquidity_lifecycle_mints_refunds_burns`, `test_withdrawal_limits_supply_and_dust`, `test_settlement_checks_terms_and_authority`.
 
 **Violation scenario:** a stale quote settles below the trader's minimum.
 
@@ -1020,7 +1020,7 @@ Each rounding happens once, at the final precision, from an exact rational inter
 
 **Enforcement mechanism:**
 - Runtime check: `eInvalidAmountPrecision`.
-- Test: existing `precisionFollowsEachToken`.
+- Test: existing `test_precision_follows_each_token`.
 
 **Violation scenario:** a leg with more decimals than the registry supports is rounded by the registry and reserves drift from holdings.
 
@@ -1086,7 +1086,7 @@ Each rounding happens once, at the final precision, from an exact rational inter
 
 **Enforcement mechanism:**
 - Ledger model: contention only on consumed contracts.
-- Test: existing `traderUsesPoolUntilAccessIsRevoked`; add: a request between two settlements of one pool succeeds.
+- Test: existing `test_access_revoked_blocks_pool_only`; add: a request between two settlements of one pool succeeds.
 
 **Violation scenario:** a request that fetched `PoolState` for a quote fails whenever a batch lands first and leaks reserves.
 
@@ -1319,8 +1319,8 @@ Baseline: HEAD 1871511 on `feat/daml-liquidity`. Extension: the uncommitted work
 - INV-37, INV-40: two-value rounding type; exact ratio bound; explicit initial root bound; swap rows (r3).
 - INV-2, INV-15, INV-44, INV-46: the operator is now "the current operator" rather than a lifetime constant (decision of 2026-11-19), which the code does not yet implement; see INV-47 to INV-51 and the Step-Back Suggestion.
 - INV-7, INV-8, INV-19, INV-25, INV-29, INV-34, INV-38, INV-39, INV-45, INV-54, INV-55, INV-58: reworded or extended in r3 from the design review (Revision Log).
-- r4 (second round): INV-2 (delegation, no `dvv` submission), INV-12, INV-14, INV-24, INV-34, INV-37, INV-38 (no `initialRatio`; operator seed), INV-20 (configured maximum), INV-22 (metadata by key), INV-25, INV-15, INV-17, INV-18, INV-64 (any per-request failure skips), INV-35, INV-36 (stated in English), INV-52, INV-53, INV-54 (operator-attached output, fee-exclusive check), INV-56 (per-request settlement ids), INV-62, INV-60 (auditor not implemented), INV-47, INV-48, INV-51 (delegation shape). The existing batch rollback tests (`depositBatchSkipsAndSettles`, `withdrawalBatchSkipsAndSettles`) assert behaviour r4 reverses and are re-targeted by the tests stage.
-- r5 (third round): INV-7 (operator observes `PoolState`), INV-8 (registry confirmed), INV-9 and INV-11 (`Pool` keeps its operator field, informational after a handover; r6), INV-13 (funded only), INV-14, INV-16, INV-24, INV-28, INV-31, INV-34, INV-38 (seed settled inside acceptance), INV-18 (registry deadline not relied on), INV-47, INV-48, INV-49, INV-51 (handover keeps requests and replaces configuration and state), INV-56, INV-58, INV-62, INV-64 (keys, codes, formats, result shape), INV-46 (CI gate). OFF-11, OFF-14, OFF-17, OFF-22, OFF-31, OFF-35, OFF-37 follow. `acceptanceSeedsAndLocksThePool` and the initial-deposit scripts are replaced by seed-in-acceptance scripts.
+- r4 (second round): INV-2 (delegation, no `dvv` submission), INV-12, INV-14, INV-24, INV-34, INV-37, INV-38 (no `initialRatio`; operator seed), INV-20 (configured maximum), INV-22 (metadata by key), INV-25, INV-15, INV-17, INV-18, INV-64 (any per-request failure skips), INV-35, INV-36 (stated in English), INV-52, INV-53, INV-54 (operator-attached output, fee-exclusive check), INV-56 (per-request settlement ids), INV-62, INV-60 (auditor not implemented), INV-47, INV-48, INV-51 (delegation shape). The existing batch rollback tests (`test_deposit_batch_skips_below_min_lp`, `test_withdrawal_batch_skips_below_min_payout`) assert behaviour r4 reverses and are re-targeted by the tests stage.
+- r5 (third round): INV-7 (operator observes `PoolState`), INV-8 (registry confirmed), INV-9 and INV-11 (`Pool` keeps its operator field, informational after a handover; r6), INV-13 (funded only), INV-14, INV-16, INV-24, INV-28, INV-31, INV-34, INV-38 (seed settled inside acceptance), INV-18 (registry deadline not relied on), INV-47, INV-48, INV-49, INV-51 (handover keeps requests and replaces configuration and state), INV-56, INV-58, INV-62, INV-64 (keys, codes, formats, result shape), INV-46 (CI gate). OFF-11, OFF-14, OFF-17, OFF-22, OFF-31, OFF-35, OFF-37 follow. `test_acceptance_seeds_and_locks_pool` and the initial-deposit scripts are replaced by seed-in-acceptance scripts.
 
 ### New
 - INV-15 (settlement-time grant check), INV-3, INV-5, INV-7, INV-8, INV-10, INV-17, INV-18, INV-24, INV-27, INV-28, INV-29, INV-30, INV-33, INV-42, INV-43, INV-45, INV-46 (stated for the first time in revision 1).
@@ -1334,42 +1334,42 @@ Baseline: HEAD 1871511 on `feat/daml-liquidity`. Extension: the uncommitted work
 
 | Function | Invariants | Enforcement | Existing tests |
 |---|---|---|---|
-| `PoolFactory_ProposePool` | INV-1, INV-5, INV-14, INV-16, INV-24, INV-29, INV-48 | controller operator; `requirePoolSettings`; seed fields | `proposalChecksSettingsSeedAndActors` |
-| `PoolProposal_Accept` | INV-1, INV-5, INV-11 to INV-14, INV-16, INV-18, INV-22, INV-24, INV-28, INV-29, INV-31, INV-34, INV-37, INV-45 | controller `settings.dvv`; factory fetch; `validateToken`; seed settlement without mint; `Pool.lockedSupply`; funded `PoolState` | `acceptanceChecksFactoryTokensAndDeadline`, `acceptanceSeedsAndLocksThePool` |
-| `PoolProposal_Reject`, `PoolProposal_Withdraw` | INV-31, INV-58 (seed cancel, `rejected`) | consuming; controllers; `Allocation_Cancel` on reject | `rejectionReturnsTheSeedAndWithdrawalLeavesIt` |
+| `PoolFactory_ProposePool` | INV-1, INV-5, INV-14, INV-16, INV-24, INV-29, INV-48 | controller operator; `requirePoolSettings`; seed fields | `test_proposal_checks_settings_and_seed` |
+| `PoolProposal_Accept` | INV-1, INV-5, INV-11 to INV-14, INV-16, INV-18, INV-22, INV-24, INV-28, INV-29, INV-31, INV-34, INV-37, INV-45 | controller `settings.dvv`; factory fetch; `validateToken`; seed settlement without mint; `Pool.lockedSupply`; funded `PoolState` | `test_acceptance_checks_factory_tokens_deadline`, `test_acceptance_seeds_and_locks_pool` |
+| `PoolProposal_Reject`, `PoolProposal_Withdraw` | INV-31, INV-58 (seed cancel, `rejected`) | consuming; controllers; `Allocation_Cancel` on reject | `test_rejection_returns_seed_withdrawal_keeps_it` |
 | `Pool.ensure` | INV-11, INV-34 | creation-time structure; `lockedSupply > 0` | none (add) |
 | delegation choices, revocation and handover (target) | INV-1, INV-2, INV-5, INV-47 to INV-51, INV-58, INV-63 | signatory dvv; controller operator; consuming revoke; `PoolFactory`, `PoolConfig` and `PoolState` replaced at handover | `Delegation` (5) |
 | `Pool_SettleSwaps` (stub → target) | INV-2, INV-5, INV-8, INV-15 to INV-22, INV-25, INV-27, INV-28, INV-37, INV-39 to INV-41, INV-43, INV-44, INV-52 to INV-57, INV-60, INV-61, INV-64 | `settleBatch` → swap settler | `SwapTests` (4) |
 | `Pool_SettleDeposits` | INV-2, INV-5, INV-8, INV-15 to INV-25, INV-27, INV-28, INV-33 to INV-35, INV-37 to INV-41, INV-43, INV-44, INV-60, INV-61, INV-64 | `settleBatch` → `settleDepositRequest` | `LiquidityTests` (8), `SettlementChecks` (10) |
 | `Pool_SettleWithdrawals` | INV-2, INV-5, INV-8, INV-15 to INV-23, INV-25, INV-27, INV-28, INV-33, INV-36 to INV-41, INV-43, INV-44, INV-60, INV-61, INV-63, INV-64 | `settleBatch` → `settleWithdrawalRequest` | lifecycle, batch, limits, terms, expiry scripts |
-| `VenueDelegation_CancelRequest`, `Pool_CancelRequest`, `PoolProposal_Reject` | INV-5, INV-6, INV-15, INV-18, INV-43, INV-58, INV-59, INV-66, INV-67 | delegation authority; `cancelAllocations`: admin pinned to the pool's token admins and among the signatories, settlement id check | `swapIsCancelledOrRecovered`, `depositBatchSkipsAndSettles`, `withdrawalBatchSkipsAndSettles`, `foreignAllocationsAreNeverCancelled` |
-| `VenueDelegation_AdoptPools`, `adoptPool` | INV-1, INV-47, INV-51, INV-65 | controller dvv; identical successors | `omittedPoolIsAdoptedLater` |
-| `PoolConfig.ensure`, `PoolConfig_Update` | INV-1, INV-12, INV-44, INV-45 | `ensure`; `eInvalidFee`; consuming; factory re-validation (target); `initialRatio` removed (target) | `dvvUpdatesFee`, `invalidFeesPreserveConfiguration` |
-| `PoolConfig_GetPool` | INV-5, INV-9 | controller operator; authority match | `operatorReadsPool`, `getPoolRejectsWrongAuthority` |
-| `PoolState.ensure`, observer, disclosure | INV-7, INV-13, INV-36, INV-53, INV-61 | funded-only structure (target); observer operator (target); disclosed-contract authentication | `acceptanceSeedsAndLocksThePool`, `traderCannotObservePoolState` |
-| `PoolAccess` (create) | INV-4, INV-30, INV-50 | signatory `dvv` | `onlyOperatorGrantsAndOnlyTraderUsesAccess` |
+| `VenueDelegation_CancelRequest`, `Pool_CancelRequest`, `PoolProposal_Reject` | INV-5, INV-6, INV-15, INV-18, INV-43, INV-58, INV-59, INV-66, INV-67 | delegation authority; `cancelAllocations`: admin pinned to the pool's token admins and among the signatories, settlement id check | `test_swap_cancelled_or_recovered`, `test_deposit_batch_skips_below_min_lp`, `test_withdrawal_batch_skips_below_min_payout`, `test_cancel_refuses_foreign_allocation` |
+| `VenueDelegation_AdoptPools`, `adoptPool` | INV-1, INV-47, INV-51, INV-65 | controller dvv; identical successors | `test_adopt_recovers_pool_omitted_from_handover` |
+| `PoolConfig.ensure`, `PoolConfig_Update` | INV-1, INV-12, INV-44, INV-45 | `ensure`; `eInvalidFee`; consuming; factory re-validation (target); `initialRatio` removed (target) | `test_fee_update_dvv_only`, `test_fee_update_rejects_invalid_fees` |
+| `PoolConfig_GetPool` | INV-5, INV-9 | controller operator; authority match | `test_get_pool_operator_only`, `test_get_pool_rejects_wrong_dvv` |
+| `PoolState.ensure`, observer, disclosure | INV-7, INV-13, INV-36, INV-53, INV-61 | funded-only structure (target); observer operator (target); disclosed-contract authentication | `test_acceptance_seeds_and_locks_pool`, `test_pool_state_hidden_from_traders` |
+| `PoolAccess` (create) | INV-4, INV-30, INV-50 | signatory `dvv` | `test_access_granted_by_operator_used_by_trader` |
 | `PoolAccess_RequestSwap` (stub → target) | INV-4 to INV-7, INV-15 to INV-18, INV-22, INV-26, INV-39, INV-41, INV-42, INV-43, INV-52, INV-62 | `loadPool`; swap request | `Onboarding` (3) |
-| `PoolAccess_RequestLiquidityDeposit` | INV-4 to INV-7, INV-15 to INV-18, INV-22, INV-26, INV-39, INV-41, INV-42, INV-43, INV-62 | `loadPool`; `requestDeposit` | `Onboarding`, `invalidDepositTermsAreRejected`, lifecycle |
-| `PoolAccess_RequestLiquidityWithdrawal` | same as deposit | `loadPool`; `requestWithdrawal` | `Onboarding`, `invalidWithdrawalTermsAreRejected`, lifecycle |
+| `PoolAccess_RequestLiquidityDeposit` | INV-4 to INV-7, INV-15 to INV-18, INV-22, INV-26, INV-39, INV-41, INV-42, INV-43, INV-62 | `loadPool`; `requestDeposit` | `Onboarding`, `test_deposit_terms_rejected_at_request`, lifecycle |
+| `PoolAccess_RequestLiquidityWithdrawal` | same as deposit | `loadPool`; `requestWithdrawal` | `Onboarding`, `test_withdrawal_terms_rejected_at_request`, lifecycle |
 | `loadPool`, `checkAccess` | INV-9, INV-10, INV-15, INV-48, INV-50 | mismatch assertions; grant fetch | access scripts |
-| `loadConfig`, `loadConfigAndState` | INV-9, INV-10, INV-19 | mismatch assertions; cid addressing | `staleOrForeignStateIsRejected` |
-| `validateBatch` | INV-20, INV-27 | size and uniqueness | `batchShapeIsValidated` |
-| `validateBacking`, `holdingAmount` | INV-21, INV-28, INV-41 | holding fetch and equality on the recorded cids | `forgedStateIsRejected`, `assertBacking` |
+| `loadConfig`, `loadConfigAndState` | INV-9, INV-10, INV-19 | mismatch assertions; cid addressing | `test_stale_or_foreign_state_rejected` |
+| `validateBatch` | INV-20, INV-27 | size and uniqueness | `test_batch_shape_validated` |
+| `validateBacking`, `holdingAmount` | INV-21, INV-28, INV-41 | holding fetch and equality on the recorded cids | `test_forged_state_rejected`, `assertBacking` |
 | `settleBatch`, `settleRequests` | INV-8, INV-15, INV-16, INV-25, INV-28, INV-60, INV-61, INV-64 | fold; receipts with state cid (target); skip list (target); one state replacement | batch and receipt scripts |
-| `settleDepositRequest` | INV-17, INV-24, INV-33 to INV-35, INV-38, INV-39, INV-64 | term re-validation; amounts; per-request checks before registry calls | `LiquidityTests`, `ratioBoundsAreEnforcedAtSettlement` |
-| `settleWithdrawalRequest` | INV-17, INV-33, INV-36, INV-39, INV-64 | term re-validation; amounts; per-request checks before registry calls | `withdrawalLimitsAreEnforced`, `roundingFavoursThePool` |
+| `settleDepositRequest` | INV-17, INV-24, INV-33 to INV-35, INV-38, INV-39, INV-64 | term re-validation; amounts; per-request checks before registry calls | `LiquidityTests`, `test_ratio_bounds_enforced_at_settlement` |
+| `settleWithdrawalRequest` | INV-17, INV-33, INV-36, INV-39, INV-64 | term re-validation; amounts; per-request checks before registry calls | `test_withdrawal_limits_supply_and_dust`, `test_rounding_favours_pool` |
 | swap settler (target) | INV-17, INV-52 to INV-57, INV-64 | attached-output checks (`minOut`, positivity, fee-exclusive curve bound); two `settleAsset` moves | none |
 | `requestDeposit`, `requestWithdrawal`, swap request (target) | INV-6, INV-16, INV-17, INV-18, INV-22, INV-32, INV-39, INV-49, INV-52, INV-62 | `requireTraderDistinct`; validation; allocation specs with metadata keys | `Onboarding`, `SettlementChecks` |
 | `depositAmounts`, `validateDepositAmounts` | INV-34, INV-35, INV-37, INV-38, INV-39 | pure math plus limit checks | clamp, rounding, precision scripts |
-| `withdrawalAmounts` | INV-36, INV-37 | pure math | `roundingFavoursThePool` |
+| `withdrawalAmounts` | INV-36, INV-37 | pure math | `test_rounding_favours_pool` |
 | swap check and reference math (target) | INV-37, INV-40, INV-53, INV-54 | wide helpers; `mulDiv` with floors | none |
-| `settleMint`, `settleBurn` | INV-3, INV-11, INV-22, INV-23, INV-33 | mint/burn account allocations; delivery checks | `lifecycleMintsRefundsAndBurns` |
-| `settleAsset`, `allocate`, `settlePair`, `checkAllocation` | INV-3, INV-6, INV-21, INV-22, INV-27, INV-45, INV-57, INV-59 | field comparison, metadata by key (target); `Settled None`; `singleHolding`; recorded-cid inputs only | `settlementChecksTermsAndAuthority`, lifecycle |
-| `depositId`, `withdrawalId`, swap id, `poolSettlement`, `minimumMetadata` | INV-22, INV-49, INV-52, INV-60, INV-62 | term encoding; `cid = poolCid`; `executors = [dvv]`; metadata keys | `settlementChecksTermsAndAuthority` |
-| `validateToken` | INV-14, INV-45 | admin equality via public fetch | `acceptanceChecksFactoryTokensAndDeadline` |
+| `settleMint`, `settleBurn` | INV-3, INV-11, INV-22, INV-23, INV-33 | mint/burn account allocations; delivery checks | `test_liquidity_lifecycle_mints_refunds_burns` |
+| `settleAsset`, `allocate`, `settlePair`, `checkAllocation` | INV-3, INV-6, INV-21, INV-22, INV-27, INV-45, INV-57, INV-59 | field comparison, metadata by key (target); `Settled None`; `singleHolding`; recorded-cid inputs only | `test_settlement_checks_terms_and_authority`, lifecycle |
+| `depositId`, `withdrawalId`, swap id, `poolSettlement`, `minimumMetadata` | INV-22, INV-49, INV-52, INV-60, INV-62 | term encoding; `cid = poolCid`; `executors = [dvv]`; metadata keys | `test_settlement_checks_terms_and_authority` |
+| `validateToken` | INV-14, INV-45 | admin equality via public fetch | `test_acceptance_checks_factory_tokens_deadline` |
 | `liquidityRatio`, `mulDiv`, wide helpers, `integerSquareRoot`, `initialLpSupply` | INV-37, INV-40 | guards and exact arithmetic | `MathTests` (6) |
 | `quantized`, `validFee` | INV-12, INV-41 | floor-equality checks | precision and fee scripts |
-| `LiquidityReceipt`, `SwapReceipt` (target) | INV-1, INV-8, INV-25, INV-60, INV-61 | signatory dvv; observers operator and trader; consumed state cid (target) | `receiptsRecordEachSettlement` |
+| `LiquidityReceipt`, `SwapReceipt` (target) | INV-1, INV-8, INV-25, INV-60, INV-61 | signatory dvv; observers operator and trader; consumed state cid (target) | `test_receipts_record_each_settlement` |
 
 ### Off-chain, by user story
 
@@ -1457,7 +1457,7 @@ None. The last one, folding `PoolFactory` into the delegation and dropping the o
 
 ## Revision Log
 
-- **r10 (2026-11-20, dev's code pass):** two dev decisions. Any party may lock a seed, the operator and `dvv` included: the seed-provider sentence of INV-16 is reversed, INV-24 and OFF-37 follow, `requireSeed` and `PoolProposal.ensure` drop the distinctness check (`anyPartyMayLockTheSeed`). Added INV-67: an allocation is cancelled only if its reported admin is one of the pool's token admins and signed it, because `Allocation_Cancel` runs the implementation's code with `dvv`'s authority; PR #49's check compared the reported admin with the signatories only, which a self-signed foreign template passes (probe). The pin lives in `cancelAllocations`, used by `Pool_CancelRequest` (three admins) and `PoolProposal_Reject` (two admins); INV-58 and INV-66 cite it; `dvv` tooling's review of factory cids is recorded as a consumer obligation. Coverage row for the cancel updated; the suite is 52 scripts (`PoolCreation` 5, `ForeignAllocations` 1).
+- **r10 (2026-11-20, dev's code pass):** two dev decisions. Any party may lock a seed, the operator and `dvv` included: the seed-provider sentence of INV-16 is reversed, INV-24 and OFF-37 follow, `requireSeed` and `PoolProposal.ensure` drop the distinctness check (`test_seed_locked_by_any_party`). Added INV-67: an allocation is cancelled only if its reported admin is one of the pool's token admins and signed it, because `Allocation_Cancel` runs the implementation's code with `dvv`'s authority; PR #49's check compared the reported admin with the signatories only, which a self-signed foreign template passes (probe). The pin lives in `cancelAllocations`, used by `Pool_CancelRequest` (three admins) and `PoolProposal_Reject` (two admins); INV-58 and INV-66 cite it; `dvv` tooling's review of factory cids is recorded as a consumer obligation. Coverage row for the cancel updated; the suite is 52 scripts (`PoolCreation` 5, `ForeignAllocations` 1).
 - **r9 (2026-11-20):** Grants issued through `VenueDelegation` are signed by `dvv` and keep their cids across operator replacement (INV-50), superseding the per-operator grants recorded in the Step-Back Suggestion.
 - **r8 (2026-11-20, code-stage review pass):** every on-chain invariant the code stage implemented is tagged implemented; INV-3, INV-29, INV-33, INV-46, INV-62 and INV-63 keep their tags. Added INV-65 (no pool is stranded by a handover: `VenueDelegation_AdoptPools`, and the handover no longer requires listed pools to name the outgoing operator) and INV-66 (the seed can be returned only by the DVV or its provider). INV-9 restated: the operator comparison is gone and `PoolConfig_GetPool` lends the fetch authority to a trader's request. INV-47 notes that single-delegation is a tooling obligation. Enforcement lines now name the skip reasons that replaced the settlement-time error constants (INV-10, INV-15, INV-18, INV-33 to INV-36, INV-38, INV-39, INV-55). Test names updated to the rewritten suite (50 scripts, all passing): `PoolCreation` (4), `Delegation` (5), `LiquidityTests` (8), `SettlementChecks` (12), `SwapTests` (4), `PoolComponents` (5), `Onboarding` (3), `MathTests` (9).
 - **r7 (2026-11-20):** the dev asked what stops the operator's organization from withdrawing its seed and emptying the pool; nothing did. The seed is now locked, never minted: acceptance raises `lpTokenSupply` by the root of the seed's product and records it as `Pool.lockedSupply`; withdrawals are bounded by the circulating supply above it; `minimumLiquidity` and the seed's LP receipt allocation are removed; the seed receipt carries `LiquiditySeeded`. Edited INV-11, INV-13, INV-14, INV-24, INV-33, INV-34, INV-36, INV-46, OFF-37, the authorization table and the coverage matrix. Code-stage notes: on INV-25, a batch in which every request is skipped leaves the state in place; on INV-52, `minOut` rides on the output (receiving) allocation, consistent with the liquidity minima; on INV-54, the bound is checked as `amountOut <= reference output` computed with `mulDiv`, which is equivalent to the fee-exclusive inequality for an output on the token grid and avoids forming a product of two reserves. No open questions remain.

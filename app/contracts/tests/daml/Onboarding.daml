@@ -33,14 +33,16 @@ accessCommands accessCid configCid holdingCid now =
         baseAllocationArgs = emptyArgs; quoteAllocationArgs = emptyArgs; lpAllocationArgs = emptyArgs
     ]
 
--- | A revoked grant blocks its pool while the trader can still use another pool,
+-- | Revoking a trader's access to one pool blocks that pool only; other grants keep working and expired requests can still be recovered.
+-- Verifies INV-15, INV-30, INV-32, INV-42. A revoked grant blocks its pool while the trader can still use another pool,
 -- and expired allocations are recovered without any grant.
-traderUsesPoolUntilAccessIsRevoked : Script ()
-traderUsesPoolUntilAccessIsRevoked = script do
+test_access_revoked_blocks_pool_only : Script ()
+test_access_revoked_blocks_pool_only = script do
   f@PoolFixture{parties, pool} <- setupWithReserves 1.0 1.0
   other <- poolFixture f.venue 1.0 1.0
   alice <- allocateParty "Alice"
   accessCid <- accessFixture f alice
+  spare <- accessFixture f alice
   otherAccessCid <- accessFixture other alice
   let access = PoolAccess parties.dvv alice pool.poolCid
 
@@ -56,7 +58,7 @@ traderUsesPoolUntilAccessIsRevoked = script do
           then Some <$> prepareRedemption fixture alice grant "onboarding-withdrawal" 1.0
           else pure None
         pure (withState fixture stateCid, pending)
-  (_, Some pending) <- useAccess f accessCid True
+  (seeded, Some pending) <- useAccess f accessCid True
   (otherSeeded, _) <- useAccess other otherAccessCid True
   queryContractId alice accessCid >>= (=== Some access)
 
@@ -70,15 +72,19 @@ traderUsesPoolUntilAccessIsRevoked = script do
     ContractNotFound _ _ <- submitWithError (actAs alice) commands
     pure ()
   _ <- useAccess otherSeeded otherAccessCid False
+  -- A second grant for the same pool is independent: revoking one leaves the other usable (INV-30).
+  _ <- useAccess seeded spare False
 
   -- Recovery is a CIP-0112 right of the trader, so it needs no grant.
   setTime (laterBy pending.request.terms.settlementDeadline)
   recoverDirectly f alice (requestAllocations pending.request)
-  availableBalance alice f.poolValue.lpToken.instrument >>= (=== 10.0)
+  -- 10 LP from the first deposit, back from the recovered withdrawal, plus 10 from the spare grant's deposit.
+  availableBalance alice f.poolValue.lpToken.instrument >>= (=== 20.0)
 
--- | Only the operator, through the delegation, can grant access, and only the named trader can use it.
-onlyOperatorGrantsAndOnlyTraderUsesAccess : Script ()
-onlyOperatorGrantsAndOnlyTraderUsesAccess = script do
+-- | Only the operator can grant access, and only the trader named in a grant can use it.
+-- Verifies INV-1, INV-4, INV-5, INV-6. Only the operator, through the delegation, can grant access, and only the named trader can use it.
+test_access_granted_by_operator_used_by_trader : Script ()
+test_access_granted_by_operator_used_by_trader = script do
   f@PoolFixture{parties, pool, poolValue} <- setupWithReserves 1.0 1.0
   trader <- allocateParty "Trader"
   stranger <- allocateParty "Stranger"
@@ -96,9 +102,10 @@ onlyOperatorGrantsAndOnlyTraderUsesAccess = script do
     forA_ (accessCommands accessCid pool.configCid holding now) $
       submitFailsAuthorization (actAs actor <> readAs trader)
 
--- | Rejects configurations for a different pool or DVV.
-accessRequiresMatchingConfiguration : Script ()
-accessRequiresMatchingConfiguration = script do
+-- | A request must cite its own pool's configuration; another pool's or another venue's is refused.
+-- Verifies INV-10, INV-15. Rejects configurations for a different pool or DVV.
+test_access_requires_matching_configuration : Script ()
+test_access_requires_matching_configuration = script do
   f@PoolFixture{parties, pool, poolValue} <- setupWithReserves 1.0 1.0
   other <- poolFixture f.venue 1.0 1.0
   trader <- allocateParty "Trader"

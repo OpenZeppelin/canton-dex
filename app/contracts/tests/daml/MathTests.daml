@@ -32,9 +32,10 @@ template MathProbe
       controller p
       do pure (initialLpSupply base quote)
 
--- | Results are exact at the requested precision, rounding down or up only when something was discarded.
-ratiosRoundOnceAtTokenPrecision : Script ()
-ratiosRoundOnceAtTokenPrecision = script do
+-- | Proportional math rounds exactly once, in the requested direction, at the requested precision.
+-- Verifies INV-37, INV-40. Results are exact at the requested precision, rounding down or up only when something was discarded.
+test_ratio_rounds_once_at_precision : Script ()
+test_ratio_rounds_once_at_precision = script do
   forA_
     [ ((10, RoundDown), 1.0, 1.0, 3.0, 0.3333333333)
     , ((10, RoundUp), 1.0, 1.0, 3.0, 0.3333333334)
@@ -52,9 +53,10 @@ ratiosRoundOnceAtTokenPrecision = script do
     ] $ \((decimals, rounding), amount, numerator, denominator, expected) ->
       liquidityRatio decimals rounding amount numerator denominator === expected
 
--- | Operands beyond one limb and results near the Decimal limit stay exact.
-largeOperandsStayExact : Script ()
-largeOperandsStayExact = script do
+-- | Proportional math stays exact even with very large numbers.
+-- Verifies INV-40. Operands beyond one limb and results near the Decimal limit stay exact.
+test_ratio_large_operands_exact : Script ()
+test_ratio_large_operands_exact = script do
   liquidityRatio 10 RoundDown 123456789.123456789 98765432109876543210.5 3.3333333333
     === 3657978937439414686475674435.5711810697
   liquidityRatio 10 RoundUp 123456789.123456789 98765432109876543210.5 3.3333333333
@@ -64,9 +66,10 @@ largeOperandsStayExact = script do
   liquidityRatio 10 RoundDown largest 1.0 largest === 1.0
   liquidityRatio 0 RoundUp largest 1.0 largest === 1.0
 
--- | Limb arithmetic carries, borrows and divides exactly.
-wideArithmeticIsExact : Script ()
-wideArithmeticIsExact = script do
+-- | The big-integer helpers add, subtract and divide without losing digits.
+-- Verifies INV-40. Limb arithmetic carries, borrows and divides exactly.
+test_wide_arithmetic_exact : Script ()
+test_wide_arithmetic_exact = script do
   toWide 0.0 === (0.0, 0.0)
   toWide 9999999999999999999.0 === (0.0, 9999999999999999999.0)
   toWide 10000000000000000000.0 === (1.0, 0.0)
@@ -88,9 +91,10 @@ wideArithmeticIsExact = script do
   fractionalMulDiv 10000000000000000000000000000000000000.0 (toWide 1.0) (toWide 3.0)
     === (3333333333333333333333333333333333333.0, (0.0, 1.0))
 
--- | Integer division and the square root are exact floors, including where nearest rounding would differ.
-integerHelpersFloorExactly : Script ()
-integerHelpersFloorExactly = script do
+-- | Integer division and square root always round down, even at the largest values.
+-- Verifies INV-34, INV-40. Integer division and the square root are exact floors, including where nearest rounding would differ.
+test_integer_helpers_floor : Script ()
+test_integer_helpers_floor = script do
   forA_ [(7.0, 2.0, 3.0), (8.0, 2.0, 4.0), (0.0, 5.0, 0.0), (5.0, 10.0, 0.0), (19.0, 10.0, 1.0), (10.0, 10.0, 1.0)
     , (9999999999999999999999999999999999999.0, 10.0, 999999999999999999999999999999999999.0)] $ \(top, bottom, expected) ->
     integerFloorDivision top bottom === expected
@@ -107,18 +111,20 @@ integerHelpersFloorExactly = script do
   forA_ (filter (\(value, _) -> value < 10000000000000000000000000000000000000.0) roots) $ \(value, root) ->
     assert ((root + 1.0) * (root + 1.0) > value)
 
--- | The initial LP supply is the exact floor of sqrt(base * quote) at ten decimals.
-initialSupplyIsExactRoot : Script ()
-initialSupplyIsExactRoot = script do
+-- | The locked seed supply is exactly the square root of base times quote, rounded down.
+-- Verifies INV-34, INV-40. The initial LP supply is the exact floor of sqrt(base * quote) at ten decimals.
+test_initial_supply_exact_root : Script ()
+test_initial_supply_exact_root = script do
   forA_
     [ (100.0, 100.0, 100.0), (100.0, 300.0, 173.2050807568), (10.0, 25.5, 15.9687194226)
     , (0.000001, 0.000001, 0.000001), (999999999.0, 999999999.0, 999999999.0), (2.0, 3.0, 2.4494897427)
     , (0.0000000001, 0.0000000001, 0.0000000001) ] $ \(base, quote, expected) ->
       initialLpSupply base quote === expected
 
--- | Invalid inputs and results outside the Decimal range fail instead of wrapping.
-invalidMathInputsFail : Script ()
-invalidMathInputsFail = script do
+-- | Bad inputs and results that do not fit make the math fail loudly instead of returning wrong numbers.
+-- Verifies INV-40. Invalid inputs and results outside the Decimal range fail instead of wrapping.
+test_math_invalid_inputs_fail : Script ()
+test_math_invalid_inputs_fail = script do
   p <- allocateParty "MathProbe"
   probe <- submit p $ createCmd MathProbe with p
   let mulDivWith decimals rounding amount numerator denominator =
@@ -137,10 +143,11 @@ invalidMathInputsFail = script do
   submitFailsWith eNegativeMathAmount (actAs p) $
     exerciseCmd probe MathProbe_InitialLp with base = -1.0; quote = 1.0
 
--- | The swap reference: the fee is taken on the input at its precision and the output floors,
+-- | The reference swap price rounds against the trader, so it never gives away more than the curve allows.
+-- Verifies INV-37, INV-53, INV-54. The swap reference: the fee is taken on the input at its precision and the output floors,
 -- so the reference satisfies the fee-exclusive bound and one unit more violates it.
-swapReferenceRoundsDown : Script ()
-swapReferenceRoundsDown = script do
+test_swap_reference_rounds_down : Script ()
+test_swap_reference_rounds_down = script do
   amountInWithFee 6 30.0 10.0 === 9.97
   amountInWithFee 0 30.0 1.0 === 0.0
   calculateSwapOutput 6 6 30.0 100.0 300.0 10.0 === 27.198326
