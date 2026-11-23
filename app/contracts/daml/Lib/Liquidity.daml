@@ -9,15 +9,20 @@ import Splice.Api.Token.AllocationV2 qualified as A
 import Splice.Api.Token.MetadataV1 (emptyMetadata)
 import Splice.TokenStandard.Utils (basicAccount, mintAccount, burnAccount, senderSide, receiverSide)
 
+-- | Key under which a deposit's LP receipt allocation carries the signed minimum share count.
 minLpOutKey : Text
 minLpOutKey = metadataPrefix <> "min-lp-out-amount"
 
+-- | Key under which a withdrawal's base receipt allocation carries the signed minimum payout.
 minBaseOutKey : Text
 minBaseOutKey = metadataPrefix <> "min-base-out-amount"
 
+-- | Key under which a withdrawal's quote receipt allocation carries the signed minimum payout.
 minQuoteOutKey : Text
 minQuoteOutKey = metadataPrefix <> "min-quote-out-amount"
 
+-- | Signed deposit terms: the base and quote budgets, the minimum share count, the band for
+-- the pool's quote-per-base ratio at settlement and the deadline.
 data DepositTerms = DepositTerms with
     requestId : Text
     maxBaseAmount : Decimal
@@ -28,6 +33,7 @@ data DepositTerms = DepositTerms with
     settlementDeadline : Time
   deriving (Eq, Show)
 
+-- | Signed withdrawal terms: the LP amount to burn, the minimum payouts and the deadline.
 data WithdrawalTerms = WithdrawalTerms with
     requestId : Text
     lpAmount : Decimal
@@ -53,6 +59,7 @@ data PoolSeed = PoolSeed with
     quoteAllocation : ContractId A.Allocation
   deriving (Eq, Show)
 
+-- | The base and quote allocations of a seed.
 seedAllocations : PoolSeed -> [ContractId A.Allocation]
 seedAllocations seed = [seed.baseAllocation, seed.quoteAllocation]
 
@@ -68,6 +75,7 @@ data LiquidityRequest terms = LiquidityRequest with
 type DepositRequest = LiquidityRequest DepositTerms
 type WithdrawalRequest = LiquidityRequest WithdrawalTerms
 
+-- | The base, quote and LP allocations of a liquidity request.
 requestAllocations : LiquidityRequest terms -> [ContractId A.Allocation]
 requestAllocations request = [request.baseAllocation, request.quoteAllocation, request.lpAllocation]
 
@@ -84,6 +92,7 @@ data SeedTokenArgs = SeedTokenArgs with
     quote : AssetArgs
   deriving (Eq, Show)
 
+-- | What a settled deposit moved: the amounts taken, the budget refunded and the shares minted.
 data DepositOutcome = DepositOutcome with
     baseAmount : Decimal
     quoteAmount : Decimal
@@ -92,6 +101,7 @@ data DepositOutcome = DepositOutcome with
     lpAmount : Decimal
   deriving (Eq, Show)
 
+-- | What a settled withdrawal moved: the payouts and the shares burned.
 data WithdrawalOutcome = WithdrawalOutcome with
     baseAmount : Decimal
     quoteAmount : Decimal
@@ -105,6 +115,7 @@ data SeedOutcome = SeedOutcome with
     lockedSupply : Decimal
   deriving (Eq, Show)
 
+-- | The outcome a liquidity receipt records: a deposit, a withdrawal or the seed.
 data LiquidityOutcome
   = LiquidityDeposited DepositOutcome
   | LiquidityWithdrawn WithdrawalOutcome

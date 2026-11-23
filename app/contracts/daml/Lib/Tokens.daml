@@ -36,6 +36,7 @@ data Token = Token with
     decimals : Int
   deriving (Eq, Show)
 
+-- | A pool token combined with a registry's current factories.
 tokenWith : PoolToken -> TokenFactories -> Token
 tokenWith token factories = Token with
   instrument = token.instrument; decimals = token.decimals
@@ -92,6 +93,7 @@ quantizedAt decimals amount = Numeric.roundNumeric decimals Numeric.RoundingFloo
 quantized : HasField "decimals" t Int => t -> Decimal -> Bool
 quantized token = quantizedAt (getField @"decimals" token)
 
+-- | Prefix of every metadata key the DEX writes or reads.
 metadataPrefix : Text
 metadataPrefix = "dex.reference.openzeppelin.com/"
 
@@ -109,6 +111,7 @@ excludedNoConfirmationKey = metadataPrefix <> "excluded-no-confirmation"
 data CancelReason = Screening | Limit | Access | Terms | Deadline | Retired | Rejected
   deriving (Eq, Show)
 
+-- | The code written under `cancelReasonKey` for a reason.
 cancelReasonCode : CancelReason -> Text
 cancelReasonCode reason = case reason of
   Screening -> "screening"

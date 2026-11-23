@@ -64,7 +64,9 @@ seedSettlement factoryCid settings terms = A.SettlementInfo with
   executors = [settings.dvv]; id = seedId settings.poolId terms
   cid = Some (toAnyContractId factoryCid); meta = emptyMetadata
 
--- | Provides a reusable entry point for proposing pools.
+-- | Provides a reusable entry point for proposing pools. The DVV creates one per venue; a
+-- handover replaces it with one naming the new operator, and a proposal whose factory is
+-- archived can no longer be accepted.
 template PoolFactory
   with
     dvv : Party
@@ -74,10 +76,10 @@ template PoolFactory
     observer venueOperator
     ensure dvv /= venueOperator
 
-    -- | Checks the proposed settings and seed and creates a proposal tied to this factory.
-    -- The seed's two allocations must already exist and match the seed terms; the DVV,
-    -- their executor, reads them here so a malformed seed fails before review.
     nonconsuming choice PoolFactory_ProposePool : ContractId PoolProposal
+      -- ^ Checks the proposed settings and seed and creates a proposal tied to this factory.
+      -- The seed's two allocations must already exist and match the seed terms; the DVV,
+      -- their executor, reads them here so a malformed seed fails before review.
       with
         settings : PoolSettings
         seed : PoolSeed
@@ -90,7 +92,7 @@ template PoolFactory
           factoryCid = self
           ..
 
--- | Holds proposed pool settings and the operator's seed until acceptance, rejection or withdrawal.
+-- | Holds proposed pool settings and the seed until acceptance, rejection or withdrawal.
 template PoolProposal
   with
     factoryCid : ContractId PoolFactory
@@ -104,12 +106,12 @@ template PoolProposal
       && validSeedTerms settings seed.terms
       && unique (seedAllocations seed)
 
-    -- | Accepts the proposal: verifies the factory, the token setup and the seed's deadline
-    -- (its terms were verified when the proposal was created), then creates the pool and its
-    -- configuration, settles the seed and creates the funded reserve state and the seed
-    -- receipt, all in one transaction. The seed's LP supply is locked, never minted.
-    -- `seedArgs` carries the issuer arguments the two reserve registries need.
     choice PoolProposal_Accept : PoolContracts
+      -- ^ Accepts the proposal: verifies the factory, the token setup and the seed's deadline
+      -- (its terms were verified when the proposal was created), then creates the pool and its
+      -- configuration, settles the seed and creates the funded reserve state and the seed
+      -- receipt, all in one transaction. The seed's LP supply is locked, never minted.
+      -- `seedArgs` carries the issuer arguments the two reserve registries need.
       with seedArgs : SeedTokenArgs
       controller settings.dvv
       do
@@ -131,11 +133,11 @@ template PoolProposal
           settleSeed tokens pool poolCid (seedSettlement factoryCid settings seed.terms) seed seedArgs
         pure PoolContracts with ..
 
-    -- | Rejects a pending proposal and returns the seed at once: the DVV cancels the two
-    -- allocations as executor with the reason `rejected`. Only allocations signed by the base
-    -- or quote admin and bound to this proposal's seed settlement are reached, so a proposal
-    -- carrying foreign contracts cannot run them with `dvv`'s authority.
     choice PoolProposal_Reject : ()
+      -- ^ Rejects a pending proposal and returns the seed at once: the DVV cancels the two
+      -- allocations as executor with the reason `rejected`. Only allocations signed by the base
+      -- or quote admin and bound to this proposal's seed settlement are reached, so a proposal
+      -- carrying foreign contracts cannot run them with `dvv`'s authority.
       with cancelArgs : ExtraArgs
       controller settings.dvv
       do
@@ -143,9 +145,9 @@ template PoolProposal
         cancelAllocations (seedAdmins settings) (seedSettlement factoryCid settings seed.terms)
           settings.dvv Rejected cancelArgs (seedAllocations seed)
 
-    -- | Cancels a pending proposal and archives it. The seed stays locked until its deadline,
-    -- after which the seed provider withdraws it at the registries.
     choice PoolProposal_Withdraw : ()
+      -- ^ Cancels a pending proposal and archives it. The seed stays locked until its deadline,
+      -- after which the seed provider withdraws it at the registries.
       controller venueOperator
       do pure ()
 

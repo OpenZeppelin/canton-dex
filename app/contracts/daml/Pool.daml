@@ -1,6 +1,8 @@
 -- | Defines the pool's tokens, settings, reserve state and the trader's access grant.
 -- Includes receipts, batch types and the request and settlement workflow for swaps,
--- deposits and withdrawals.
+-- deposits and withdrawals. Traders request through `PoolAccess`; the operator settles
+-- and cancels only through `VenueDelegation`, which supplies the operator argument the
+-- `Pool` choices name beside the DVV.
 module Pool where
 
 import DA.Action (when)
@@ -36,6 +38,7 @@ data PoolTokens = PoolTokens with
     lp : Token
   deriving (Eq, Show)
 
+-- | The pool's three tokens combined with the configuration's current factories.
 poolTokens : Pool -> PoolConfig -> PoolTokens
 poolTokens pool config = PoolTokens with
   base = tokenWith pool.baseToken config.factories.base
@@ -105,12 +108,12 @@ template Pool
     -- which supplies the operator from its own field. The argument shadows the founding
     -- operator recorded in the template, and every check below uses the argument.
 
-    -- | Settles a batch of swaps in arrival order. The operator attaches each swap's output;
-    -- the pool checks it against the trader's minimum and the curve and books it. A request
-    -- that fails one of its own checks is skipped and listed in the result.
-    -- `meta` carries batch annotations under documented keys (`excludedNoConfirmationKey`);
-    -- the pool does not read it.
     nonconsuming choice Pool_SettleSwaps : SwapBatchResult
+      -- ^ Settles a batch of swaps in arrival order. The operator attaches each swap's output;
+      -- the pool checks it against the trader's minimum and the curve and books it. A request
+      -- that fails one of its own checks is skipped and listed in the result.
+      -- `meta` carries batch annotations under documented keys (`excludedNoConfirmationKey`);
+      -- the pool does not read it.
       with
         venueOperator : Party
         configCid : ContractId PoolConfig
@@ -121,10 +124,10 @@ template Pool
       do
         settleBatch this self venueOperator configCid stateCid requests swapKind
 
-    -- | Settles a batch of deposits in arrival order and mints LP tokens.
-    -- Each request must carry an active access grant for its trader.
-    -- A request that fails one of its own checks is skipped and listed in the result.
     nonconsuming choice Pool_SettleDeposits : DepositBatchResult
+      -- ^ Settles a batch of deposits in arrival order and mints LP tokens.
+      -- Each request must carry an active access grant for its trader.
+      -- A request that fails one of its own checks is skipped and listed in the result.
       with
         venueOperator : Party
         configCid : ContractId PoolConfig
@@ -136,10 +139,10 @@ template Pool
         settleBatch this self venueOperator configCid stateCid requests
           (liquidityKind settleDepositRequest LiquidityDeposited)
 
-    -- | Settles a batch of withdrawals in arrival order and burns the redeemed LP tokens.
-    -- Each request must carry an active access grant for its trader.
-    -- A request that fails one of its own checks is skipped and listed in the result.
     nonconsuming choice Pool_SettleWithdrawals : WithdrawalBatchResult
+      -- ^ Settles a batch of withdrawals in arrival order and burns the redeemed LP tokens.
+      -- Each request must carry an active access grant for its trader.
+      -- A request that fails one of its own checks is skipped and listed in the result.
       with
         venueOperator : Party
         configCid : ContractId PoolConfig
@@ -151,13 +154,13 @@ template Pool
         settleBatch this self venueOperator configCid stateCid requests
           (liquidityKind settleWithdrawalRequest LiquidityWithdrawn)
 
-    -- | Returns one request's locked funds early: cancels its remaining allocations as the DVV
-    -- executor with the reason recorded under the documented key. Every allocation must be
-    -- signed by one of the pool's token admins and bound to this pool and the given settlement
-    -- id, so one request can never cancel another's funds and no foreign implementation of the
-    -- allocation interface ever runs with `dvv`'s authority. A swap's input and receipt are
-    -- cancelled together for the same trader. No state is cited; reserves and supply are untouched.
     nonconsuming choice Pool_CancelRequest : ()
+      -- ^ Returns one request's locked funds early: cancels its remaining allocations as the DVV
+      -- executor with the reason recorded under the documented key. Every allocation must be
+      -- signed by one of the pool's token admins and bound to this pool and the given settlement
+      -- id, so one request can never cancel another's funds and no foreign implementation of the
+      -- allocation interface ever runs with `dvv`'s authority. A swap's input and receipt are
+      -- cancelled together for the same trader. No state is cited; reserves and supply are untouched.
       with
         venueOperator : Party
         settlementId : Text
@@ -192,22 +195,22 @@ template PoolConfig
     observer venueOperator
     ensure dvv /= venueOperator && validFee feeBps
 
-    -- | Returns the pool's details after checking that the pool and configuration share the
-    -- same DVV. The current operator can read the pool through this choice: the configuration's
-    -- signatory lends the authority to fetch `Pool`, which the current operator need not
-    -- observe after a handover. The pool's own operator field is the founding operator and
-    -- is not compared.
     nonconsuming choice PoolConfig_GetPool : Pool
+      -- ^ Returns the pool's details after checking that the pool and configuration share the
+      -- same DVV. The current operator can read the pool through this choice: the configuration's
+      -- signatory lends the authority to fetch `Pool`, which the current operator need not
+      -- observe after a handover. The pool's own operator field is the founding operator and
+      -- is not compared.
       controller venueOperator
       do
         pool <- fetch poolCid
         assertMsg eConfigurationAuthorityMismatch (pool.dvv == dvv)
         pure pool
 
-    -- | Replaces the configuration with a valid swap fee and, when they change, new registry
-    -- factories re-validated against each instrument's admin. Pending allocations stay valid:
-    -- they bind the pool, not a factory. Archives the old configuration and returns the new one.
     choice PoolConfig_Update : ContractId PoolConfig
+      -- ^ Replaces the configuration with a valid swap fee and, when they change, new registry
+      -- factories re-validated against each instrument's admin. Pending allocations stay valid:
+      -- they bind the pool, not a factory. Archives the old configuration and returns the new one.
       with
         newFeeBps : Decimal
         newFactories : PoolFactories
@@ -245,9 +248,12 @@ template PoolState
 -- Original work: Copyright (c) 2026 Moonsong Labs.
 -- https://github.com/Moonsong-Labs/canton-vaults/tree/main/patterns/01-vault-access
 
--- | Records the operator's permission for one trader to use one pool and is the
--- trader's entry point for requests. Settlement re-checks the grant, so archiving
--- it blocks both new requests and the settlement of pending ones.
+-- | Records the venue's permission for one trader to use one pool and is the trader's
+-- entry point for requests. The DVV signs it; the current operator issues and revokes it
+-- through `VenueDelegation_GrantPoolAccess` and `VenueDelegation_RevokePoolAccess`, and
+-- it keeps its contract id across a handover. Settlement re-checks the grant: a mismatch
+-- skips the request and an archived grant aborts the batch, so revoking it blocks both
+-- new requests and the settlement of pending ones.
 template PoolAccess
   with
     dvv : Party
@@ -257,9 +263,10 @@ template PoolAccess
     signatory dvv
     observer trader
 
-    -- | Requests a swap of one pool token for the other.
-    -- Validates access and creates the input and output allocations for settlement.
     nonconsuming choice PoolAccess_RequestSwap : SwapRequest
+      -- ^ Requests a swap of one pool token for the other.
+      -- Validates access and creates the input allocation, a fixed leg of the full amount,
+      -- and the receipt-only output allocation carrying `minOut`, for settlement.
       with
         configCid : ContractId PoolConfig
         terms : SwapTerms
@@ -271,9 +278,9 @@ template PoolAccess
         (pool, config) <- loadPool this configCid
         requestSwap pool config trader terms inputHoldingCid inputAllocationArgs outputAllocationArgs
 
-    -- | Requests a deposit of base and quote tokens in exchange for LP shares.
-    -- Validates access and creates the deposit and LP allocations for settlement.
     nonconsuming choice PoolAccess_RequestLiquidityDeposit : DepositRequest
+      -- ^ Requests a deposit of base and quote tokens in exchange for LP shares.
+      -- Validates access and creates the deposit and LP allocations for settlement.
       with
         configCid : ContractId PoolConfig
         terms : DepositTerms
@@ -288,9 +295,9 @@ template PoolAccess
         requestDeposit pool config trader terms baseHoldingCid quoteHoldingCid
           baseAllocationArgs quoteAllocationArgs lpAllocationArgs
 
-    -- | Requests a withdrawal of base and quote tokens in exchange for LP shares.
-    -- Validates access and creates the LP and payout allocations for settlement.
     nonconsuming choice PoolAccess_RequestLiquidityWithdrawal : WithdrawalRequest
+      -- ^ Requests a withdrawal of base and quote tokens in exchange for LP shares.
+      -- Validates access and creates the LP and payout allocations for settlement.
       with
         configCid : ContractId PoolConfig
         terms : WithdrawalTerms
@@ -304,7 +311,8 @@ template PoolAccess
         requestWithdrawal pool config trader terms lpHoldingCid
           baseAllocationArgs quoteAllocationArgs lpAllocationArgs
 
--- | Loads the pool and its configuration after matching the operator's access grant.
+-- | Loads the pool and its configuration after checking that the trader's grant names the
+-- configuration's pool and DVV.
 loadPool : PoolAccess -> ContractId PoolConfig -> Update (Pool, PoolConfig)
 loadPool access configCid = do
   config <- fetch configCid
@@ -313,6 +321,7 @@ loadPool access configCid = do
   pool <- fetchConfigPool config
   pure (pool, config)
 
+-- | Fetches the configuration's pool and checks that both name the same DVV.
 fetchConfigPool : PoolConfig -> Update Pool
 fetchConfigPool config = do
   pool <- fetch config.poolCid
@@ -353,6 +362,7 @@ settlementForPool dvv poolCid id = A.SettlementInfo with
   executors = [dvv]; id
   cid = Some (toAnyContractId poolCid); meta = emptyMetadata
 
+-- | The settlement that binds a request's allocations to the configuration's pool and DVV.
 poolSettlement : PoolConfig -> Text -> A.SettlementInfo
 poolSettlement config = settlementForPool config.dvv config.poolCid
 
@@ -542,11 +552,13 @@ type DepositBatchResult = BatchResult LiquidityReceipt DepositOutcome
 type WithdrawalBatchResult = BatchResult LiquidityReceipt WithdrawalOutcome
 type SwapBatchResult = BatchResult SwapReceipt Decimal
 
+-- | The receipts of the settled requests, in batch order.
 settledReceipts : [RequestOutcome receipt outcome] -> [ContractId receipt]
 settledReceipts = mapOptional $ \item -> case item of
   Settled cid _ -> Some cid
   Skipped _ -> None
 
+-- | The outcomes of the settled requests, in batch order.
 settledOutcomes : [RequestOutcome receipt outcome] -> [outcome]
 settledOutcomes = mapOptional $ \item -> case item of
   Settled _ outcome -> Some outcome
@@ -604,6 +616,8 @@ data BatchKind item receipt outcome = BatchKind with
 type Settler terms outcome =
   BatchContext -> PoolState -> LiquidityBatchRequest terms -> Update (Either SkipReason (PoolState, outcome))
 
+-- | How a liquidity batch plugs into the shared fold: the request's three allocations, the
+-- given settler, and a liquidity receipt recording the outcome under the given constructor.
 liquidityKind : HasField "requestId" terms Text
   => Settler terms outcome -> (outcome -> LiquidityOutcome)
   -> BatchKind (LiquidityBatchRequest terms) LiquidityReceipt outcome
@@ -619,6 +633,8 @@ liquidityKind settle record = BatchKind with
       poolCid = batch.poolCid; requestId = getField @"requestId" item.request.terms
       outcome = record outcome; settledAt; stateCid = Some batch.stateCid
 
+-- | How a swap batch plugs into the shared fold: the request's two allocations, the swap
+-- settler, and a swap receipt recording the output paid.
 swapKind : BatchKind SwapBatchRequest SwapReceipt Decimal
 swapKind = BatchKind with
   allocations = \item -> swapAllocations item.request

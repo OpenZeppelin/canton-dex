@@ -5,9 +5,11 @@ import Lib.Math
 import Lib.Tokens
 import Splice.Api.Token.AllocationV2 qualified as A
 
+-- | Key under which the output allocation's metadata carries the trader's signed minimum output.
 minOutKey : Text
 minOutKey = metadataPrefix <> "min-out-amount"
 
+-- | Which pool token the trader sends: base for quote, or quote for base.
 data SwapDirection = BaseToQuote | QuoteToBase
   deriving (Eq, Show)
 
@@ -29,6 +31,7 @@ data SwapRequest = SwapRequest with
     outputAllocation : ContractId A.Allocation
   deriving (Eq, Show)
 
+-- | The input and output allocations of a swap request.
 swapAllocations : SwapRequest -> [ContractId A.Allocation]
 swapAllocations request = [request.inputAllocation, request.outputAllocation]
 

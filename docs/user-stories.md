@@ -90,18 +90,20 @@ Example:
 ### Pool Creation
 
 - **Request pool creation.** Can submit a pool proposal with a token pair, fee and pool settings
-  for `dvv` acceptance, together with the seed: the operator organization's own liquidity party
-  locks both seed amounts and an LP receipt in allocations naming `dvv` as executor, at the price
-  the operator chooses and at or above the venue's minimum seed. Can track the proposal's status.
+  for `dvv` acceptance, together with the seed: a party of the operator's choosing (the operator
+  itself included) locks both seed amounts in allocations naming `dvv` as executor, at the price
+  the operator chooses and at or above the venue's minimum seed. The seed buys no LP tokens: its
+  share of the pool stays locked for the pool's lifetime and can never be withdrawn. Can track
+  the proposal's status.
   **(Required role: `venue_operator`)**
 
   - **Frontend:** Collects pool settings and the seed amounts, and shows pending, created,
     rejected, withdrawn or lapsed proposals.
-  - **Client:** Obtains the liquidity party's wallet signatures for the seed allocations and
+  - **Client:** Obtains the seed provider's wallet signatures for the seed allocations and
     sends pool proposals to the backend; fetches proposal status.
   - **Backend:** Checks settings and the minimum seed, submits the seed allocations and then the
     proposal naming them through the authorized participant, and tracks their ledger status.
-  - **DAML:** Records the operator's proposal with its seed allocations; `dvv` can reject it,
+  - **DAML:** Checks the settings and the locked seed and records the operator's proposal; `dvv` can reject it,
     which returns the seed, or the operator can withdraw it, after which the seed returns at
     its deadline.
 
@@ -178,11 +180,14 @@ Example:
   - **Frontend:** Each queue's Requests panel offers manual batch execution and its own automatic mode and batch size. Shows settlement previews and results.
   - **Client:** Sends settlement requests to the backend and fetches results.
   - **Backend:** Selects an eligible queue in turn, preserves its arrival order for batches,
-    and submits one settlement per pool at a time. A blocked family does not
+    computes each swap's output and attaches it to the batch, and submits one settlement per
+    pool at a time. A blocked family does not
     stop the others. Automatic mode, batch size and policy version are independent per queue.
   - **DAML:** The operator settles swaps and liquidity with active permission from `dvv`.
-    Each liquidity request names the trader's pool access grant, which settlement
-    re-checks on ledger. Each batch contains only swaps, deposits or withdrawals.
+    Each request names the trader's pool access grant, which settlement
+    re-checks on ledger. Each batch contains only swaps, deposits or withdrawals. The operator
+    supplies each swap's output and the pool verifies it against the trader's minimum and the
+    price curve.
     The pool atomically updates reserves and LP supply while enforcing signed limits and
     deadlines; a request that fails any of its own checks (signed limits, the curve bound on
     an attached swap output, deadline, grant, terms) is skipped, reported in the result and
@@ -211,8 +216,10 @@ Example:
     completion from ledger evidence that every allocation was recovered or cancelled.
     An uncertain settlement must reconcile first.
   - **DAML:** The operator uses `dvv`'s permission to cancel the request's remaining
-    allocations atomically, returning reserved funds
-    and releasing receipt permissions without changing reserves or LP supply.
+    allocations atomically, recording the reason, returning reserved funds
+    and releasing receipt permissions without changing reserves or LP supply. A swap's input
+    and receipt are always cancelled together, and only allocations that the pool's own token
+    registries issued for the request can be cancelled this way.
 
   A single skip for a transient cause (a signed limit, the curve bound), for swaps and
   liquidity alike, does not trigger this early return: the contract skips the request and
@@ -238,8 +245,8 @@ Example:
     and quote deposits, plus an unfunded LP receipt allocation. Deposit settlement
     recalculates against current state, checks signed limits and the trader's active
     pool access, and settles the deposits
-    and LP mint through CIP-0112 atomically. Initial mint leaves a permanent
-    `0.0000001 LP` minimum in supply without a redeemable holding.
+    and LP mint through CIP-0112 atomically. There is no special first deposit: the pool
+    is funded by its seed, so every deposit is proportional to the current reserves.
 
 - **Watch the position.** Can view the LP-token balance, pool share, and current
   redemption value for each pool. **(Required role: `venue_user`)**
@@ -316,7 +323,10 @@ Example:
   - **Backend:** Pauses intake and keeps every pending request; once the handover is on the
     ledger it re-keys to the new operator, passes on the existing grant IDs and disclosures and resumes the
     queues in their original order.
-  - **DAML:** `dvv` revokes the delegation contract that names the operator, issues one to
-    the successor and replaces the pool factory and each pool's configuration and state with
-    identical successors observed by the new operator; `Pool` is not recreated, so pending allocations stay valid.
-    Active grants keep their contract IDs across the handover.
+  - **DAML:** In one transaction, `dvv` revokes the delegation contract that names the operator,
+    issues one to the successor and replaces the pool factory and each pool's configuration and
+    state with identical successors observed by the new operator; `Pool` is not recreated, so
+    pending allocations stay valid. Active grants keep their contract IDs across the handover.
+    A pool missed by the handover can be brought under the new operator afterwards. `dvv` can
+    also remove an operator without naming a successor; settlement then stops until a new
+    delegation is issued.

@@ -68,9 +68,11 @@ mulDiv decimals rounding amount numerator denominator
 -- values that exceed the range of a single Numeric 0.
 type Wide = (Numeric 0, Numeric 0)
 
+-- | The limb base, 10^19.
 wideBase : Numeric 0
 wideBase = 10000000000000000000.0
 
+-- | Whether both limbs are nonnegative and the low limb is below the base.
 wideValid : Wide -> Bool
 wideValid (high, low) = high >= 0.0 && low >= 0.0 && low < wideBase
 
