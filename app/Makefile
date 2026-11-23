@@ -65,7 +65,7 @@ run-frontend:
 	@npm --prefix frontend run dev
 
 # --- Daml contracts ----------------------------------------------------------
-.PHONY: build-contracts test-contracts contracts-lint
+.PHONY: build-contracts test-contracts lint-contracts
 
 build-contracts:
 	@./scripts/build-contracts.sh
@@ -74,7 +74,7 @@ test-contracts: build-contracts
 	@./scripts/test-contracts.sh
 
 # The test package imports the contract DAR when initializing its package database.
-contracts-lint:
+lint-contracts:
 	@cd contracts && dpm install package && DAML_PACKAGE=. dpm build
 	@cd contracts/tests && dpm damlc init && dpm damlc lint
 	@cd contracts && dpm damlc lint

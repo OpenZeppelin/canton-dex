@@ -56,7 +56,7 @@ jobs:
       - *install-dpm
       - *dpm-path
       - name: Lint contracts
-        run: make -C app contracts-lint
+        run: make -C app lint-contracts
 
   test:
     needs: build
