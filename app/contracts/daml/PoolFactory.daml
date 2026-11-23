@@ -1,31 +1,72 @@
--- | Creates pools through a proposal and acceptance workflow.
+-- | Creates pools through a proposal and acceptance workflow. The proposal carries a seed,
+-- locked by any party, and acceptance settles it, so every pool is born funded and the seed's
+-- share of the reserves can never be withdrawn.
 module PoolFactory where
 
+import DA.Assert (assertWithinDeadline)
+import DA.List (unique)
 import Errors
-import Splice.Api.Token.HoldingV2 (Account(..), InstrumentId(..))
-import Pool
+import Lib.Liquidity
+import Lib.Math (initialLpSupply, validFee)
 import Lib.Tokens
+import Pool
 import Splice.Api.Token.AllocationV2 qualified as A
-import Splice.Api.Token.AllocationInstructionV2 qualified as AI
-import Lib.Math (validFee)
+import Splice.Api.Token.HoldingV2 (Account(..), InstrumentId(..))
+import Splice.Api.Token.MetadataV1 (ExtraArgs, emptyMetadata)
+import Splice.TokenStandard.Utils (basicAccount, toAnyContractId)
 
--- | Describes the pool requested by a proposal.
+-- | Describes the pool requested by a proposal: the traded instruments, the three registries'
+-- factories (which go into the configuration) and the fee.
 data PoolSettings = PoolSettings with
     dvv : Party
     poolId : Text
-    baseToken : Token
-    quoteToken : Token
+    baseToken : PoolToken
+    quoteToken : PoolToken
+    factories : PoolFactories
     feeBps : Decimal
   deriving (Eq, Show)
 
--- | Identifies the pool, configuration and reserve state created by accepting a proposal.
+-- | Identifies the pool, configuration, funded reserve state and seed receipt created by
+-- accepting a proposal.
 data PoolContracts = PoolContracts with
     poolCid : ContractId Pool
     configCid : ContractId PoolConfig
     stateCid : ContractId PoolState
+    receiptCid : ContractId LiquidityReceipt
   deriving (Eq, Show)
 
--- | Provides a reusable entry point for proposing pools.
+-- | The LP instrument of a proposed pool: administered by the DVV, named after the pool, ten decimals.
+lpPoolToken : PoolSettings -> PoolToken
+lpPoolToken settings = PoolToken with
+  instrument = InstrumentId with admin = settings.dvv; id = "lp:" <> settings.poolId
+  decimals = 10
+
+-- | The three settlement tokens a proposal describes.
+settingsTokens : PoolSettings -> PoolTokens
+settingsTokens settings = PoolTokens with
+  base = tokenWith settings.baseToken settings.factories.base
+  quote = tokenWith settings.quoteToken settings.factories.quote
+  lp = tokenWith (lpPoolToken settings) settings.factories.lp
+
+-- | The admins of the two reserve instruments: the only parties whose allocations a rejection cancels.
+seedAdmins : PoolSettings -> [Party]
+seedAdmins settings = [settings.baseToken.instrument.admin, settings.quoteToken.instrument.admin]
+
+-- | The account that holds a pool's reserves.
+poolAccountFor : PoolSettings -> Account
+poolAccountFor settings = Account with
+  owner = Some settings.dvv; provider = None; id = "pool:" <> settings.poolId
+
+-- | Bind the seed allocations to the factory, the pool ID and the seed terms, with the DVV
+-- as executor. The seed provider signs them before the proposal is made.
+seedSettlement : ContractId PoolFactory -> PoolSettings -> SeedTerms -> A.SettlementInfo
+seedSettlement factoryCid settings terms = A.SettlementInfo with
+  executors = [settings.dvv]; id = seedId settings.poolId terms
+  cid = Some (toAnyContractId factoryCid); meta = emptyMetadata
+
+-- | Provides a reusable entry point for proposing pools. The DVV creates one per venue; a
+-- handover replaces it with one naming the new operator, and a proposal whose factory is
+-- archived can no longer be accepted.
 template PoolFactory
   with
     dvv : Party
@@ -35,70 +76,78 @@ template PoolFactory
     observer venueOperator
     ensure dvv /= venueOperator
 
-    -- | Checks the proposed settings and creates a proposal tied to this factory.
     nonconsuming choice PoolFactory_ProposePool : ContractId PoolProposal
-      with settings : PoolSettings
+      -- ^ Checks the proposed settings and seed and creates a proposal tied to this factory.
+      -- The seed's two allocations must already exist and match the seed terms; the DVV,
+      -- their executor, reads them here so a malformed seed fails before review.
+      with
+        settings : PoolSettings
+        seed : PoolSeed
       controller venueOperator
       do
         requirePoolSettings dvv settings
+        requireSeed settings seed
+        checkSeedAllocations self settings seed
         create PoolProposal with
           factoryCid = self
           ..
 
--- | Holds proposed pool settings until acceptance, rejection or withdrawal.
+-- | Holds proposed pool settings and the seed until acceptance, rejection or withdrawal.
 template PoolProposal
   with
     factoryCid : ContractId PoolFactory
     venueOperator : Party
     settings : PoolSettings
+    seed : PoolSeed
   where
     signatory venueOperator
     observer settings.dvv
     ensure validSettings settings && settings.dvv /= venueOperator
+      && validSeedTerms settings seed.terms
+      && unique (seedAllocations seed)
 
-    -- | Accepts the proposal and creates the pool, configuration and an empty reserve state.
-    -- Verifies the factory and token setup before creating the contracts.
     choice PoolProposal_Accept : PoolContracts
-      with
-        initialRatio : Decimal
-        lpAllocationFactory : ContractId AI.AllocationFactory
-        lpSettlementFactory : ContractId A.SettlementFactory
+      -- ^ Accepts the proposal: verifies the factory, the token setup and the seed's deadline
+      -- (its terms were verified when the proposal was created), then creates the pool and its
+      -- configuration, settles the seed and creates the funded reserve state and the seed
+      -- receipt, all in one transaction. The seed's LP supply is locked, never minted.
+      -- `seedArgs` carries the issuer arguments the two reserve registries need.
+      with seedArgs : SeedTokenArgs
       controller settings.dvv
       do
         -- Archiving the factory prevents pending proposals from being accepted.
         factory <- fetch factoryCid
         assertMsg eFactoryOperatorMismatch (factory.venueOperator == venueOperator)
         assertMsg eFactoryAuthorityMismatch (settings.dvv == factory.dvv)
-        assertMsg eInvalidInitialRatio (initialRatio > 0.0)
         let PoolSettings{..} = settings
-        let lpToken = Token with
-              instrument = InstrumentId with admin = dvv; id = "lp:" <> poolId
-              allocationFactory = lpAllocationFactory
-              settlementFactory = lpSettlementFactory
-              decimals = 10
-        validateToken dvv baseToken
-        validateToken dvv quoteToken
-        validateToken dvv lpToken
-        poolCid <- create Pool with
-          account = Account with owner = Some dvv; provider = None; id = "pool:" <> poolId
-          ..
+            lpToken = lpPoolToken settings
+            account = poolAccountFor settings
+            tokens = settingsTokens settings
+        validatePoolTokens dvv tokens
+        assertWithinDeadline liquiditySettlementDeadlineLabel seed.terms.settlementDeadline
+        let lockedSupply = seedLockedSupply seed.terms
+            pool = Pool with ..
+        poolCid <- create pool
         configCid <- create PoolConfig with ..
-        stateCid <- create PoolState with
-          baseReserve = 0.0
-          quoteReserve = 0.0
-          lpTokenSupply = 0.0
-          baseHoldingCid = None
-          quoteHoldingCid = None
-          ..
-        pure PoolContracts with poolCid; configCid; stateCid
+        (stateCid, receiptCid) <-
+          settleSeed tokens pool poolCid (seedSettlement factoryCid settings seed.terms) seed seedArgs
+        pure PoolContracts with ..
 
-    -- | Rejects a pending proposal and archives it.
     choice PoolProposal_Reject : ()
+      -- ^ Rejects a pending proposal and returns the seed at once: the DVV cancels the two
+      -- allocations as executor with the reason `rejected`. Only allocations signed by the base
+      -- or quote admin and bound to this proposal's seed settlement are reached, so a proposal
+      -- carrying foreign contracts cannot run them with `dvv`'s authority.
+      with cancelArgs : ExtraArgs
       controller settings.dvv
-      do pure ()
+      do
+        checkSeedAllocations factoryCid settings seed
+        cancelAllocations (seedAdmins settings) (seedSettlement factoryCid settings seed.terms)
+          settings.dvv Rejected cancelArgs (seedAllocations seed)
 
-    -- | Cancels a pending proposal and archives it.
     choice PoolProposal_Withdraw : ()
+      -- ^ Cancels a pending proposal and archives it. The seed stays locked until its deadline,
+      -- after which the seed provider withdraws it at the registries.
       controller venueOperator
       do pure ()
 
@@ -114,3 +163,68 @@ validSettings settings =
   settings.poolId /= "" && settings.baseToken.instrument /= settings.quoteToken.instrument
     && validFee settings.feeBps
     && all (\token -> token.decimals >= 0 && token.decimals <= 10) [settings.baseToken, settings.quoteToken]
+
+-- | The LP supply the seed locks: the root of its product, floored to the LP precision.
+seedLockedSupply : SeedTerms -> Decimal
+seedLockedSupply t = initialLpSupply t.baseAmount t.quoteAmount
+
+-- | Whether the seed terms are well formed: positive amounts at each token's precision that
+-- lock a positive supply. Enforced by the proposal's `ensure`, so acceptance need not repeat it.
+validSeedTerms : PoolSettings -> SeedTerms -> Bool
+validSeedTerms settings t = t.baseAmount > 0.0 && t.quoteAmount > 0.0
+  && quantized settings.baseToken t.baseAmount && quantized settings.quoteToken t.quoteAmount
+  && seedLockedSupply t > 0.0
+
+-- | The named checks of the proposal's `ensure`, plus the deadline, raised one by one so the
+-- operator learns why a seed is refused. Any party may lock a seed, the operator included:
+-- acceptance is the DVV's own choice at a reviewed price, and the seed is never redeemable.
+requireSeed : PoolSettings -> PoolSeed -> Update ()
+requireSeed settings seed = do
+  let t = seed.terms
+  assertMsg eInvalidSeedAmounts (t.baseAmount > 0.0 && t.quoteAmount > 0.0)
+  assertMsg eInvalidAmountPrecision
+    (quantized settings.baseToken t.baseAmount && quantized settings.quoteToken t.quoteAmount)
+  assertMsg eSeedTooSmall (seedLockedSupply t > 0.0)
+  assertMsg eDuplicateAllocation (unique (seedAllocations seed))
+  assertWithinDeadline liquiditySettlementDeadlineLabel t.settlementDeadline
+
+-- | Checks the two seed allocations against the settlement and terms the proposal names,
+-- field by field: each carries its full amount as funding.
+checkSeedAllocations : ContractId PoolFactory -> PoolSettings -> PoolSeed -> Update ()
+checkSeedAllocations factoryCid settings seed = do
+  let t = seed.terms
+      tokens = settingsTokens settings
+      settlement = seedSettlement factoryCid settings t
+      account = basicAccount seed.provider
+      check token budget cid = do
+        allocation <- fetch cid
+        assertMsg eAllocationAdminNotSignatory (token.instrument.admin `elem` signatory allocation)
+        checkAllocation token settlement account t.settlementDeadline [] (iterationFunding token budget) emptyMetadata cid
+  check tokens.base t.baseAmount seed.baseAllocation
+  check tokens.quote t.quoteAmount seed.quoteAllocation
+
+-- | Settles the seed: takes both amounts in full into the pool account and creates the funded
+-- state, whose supply is the locked supply, and the receipt. No LP token is minted: the
+-- locked supply has no holding and is never redeemable, so the seed never leaves the pool.
+settleSeed : PoolTokens -> Pool -> ContractId Pool -> A.SettlementInfo -> PoolSeed -> SeedTokenArgs
+  -> Update (ContractId PoolState, ContractId LiquidityReceipt)
+settleSeed tokens pool poolCid settlement seed args = do
+  let t = seed.terms
+      context = MoveContext with
+        poolAccount = pool.account; trader = seed.provider; settlement; deadline = t.settlementDeadline
+      move token label amount allocationCid assetArgs = settleAsset context AssetMove with
+        token; label; flow = DepositAsset amount; amount; reserve = 0.0; holdingCid = None
+        allocationCid; args = assetArgs
+  baseHoldingCid <- move tokens.base "base" t.baseAmount seed.baseAllocation args.base
+  quoteHoldingCid <- move tokens.quote "quote" t.quoteAmount seed.quoteAllocation args.quote
+  stateCid <- create PoolState with
+    poolCid; dvv = pool.dvv; venueOperator = pool.venueOperator
+    baseReserve = t.baseAmount; quoteReserve = t.quoteAmount; lpTokenSupply = pool.lockedSupply
+    baseHoldingCid; quoteHoldingCid
+  settledAt <- getTime
+  receiptCid <- create LiquidityReceipt with
+    dvv = pool.dvv; venueOperator = pool.venueOperator; trader = seed.provider; poolCid
+    requestId = settlement.id; settledAt; stateCid = None
+    outcome = LiquiditySeeded SeedOutcome with
+      baseAmount = t.baseAmount; quoteAmount = t.quoteAmount; lockedSupply = pool.lockedSupply
+  pure (stateCid, receiptCid)

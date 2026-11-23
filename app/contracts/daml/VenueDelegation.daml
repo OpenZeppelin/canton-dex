@@ -1,0 +1,157 @@
+-- | Carries the DVV's authority to the current venue operator.
+-- The operator settles and cancels through this contract alone; the DVV never submits a batch.
+module VenueDelegation where
+
+import Errors
+import Lib.Tokens (CancelReason(..))
+import Pool
+import PoolFactory
+
+-- | The configuration and reserve state of one pool, replaced together at a handover.
+data PoolHandover = PoolHandover with
+    configCid : ContractId PoolConfig
+    stateCid : ContractId PoolState
+  deriving (Eq, Show)
+
+-- | The successor contracts a handover creates.
+data HandoverResult = HandoverResult with
+    delegationCid : ContractId VenueDelegation
+    factoryCid : ContractId PoolFactory
+    pools : [PoolHandover]
+  deriving (Eq, Show)
+
+-- | Names the current venue operator and lets it exercise the pool choices the DVV signs for.
+-- The authorizers of a choice are the contract's signatories plus its controllers, so a
+-- choice here carries `dvv` and `venueOperator` into the `Pool` choices it exercises.
+-- Exactly one delegation is meant to be active per venue; only the DVV replaces or revokes it.
+template VenueDelegation
+  with
+    dvv : Party
+    venueOperator : Party
+  where
+    signatory dvv
+    observer venueOperator
+    ensure dvv /= venueOperator
+
+    nonconsuming choice VenueDelegation_GrantPoolAccess : ContractId PoolAccess
+      -- ^ Grants a trader access to this pool until the venue revokes it.
+      with
+        configCid : ContractId PoolConfig
+        trader : Party
+      controller venueOperator
+      do
+        config <- delegatedConfig this configCid
+        _ <- fetchConfigPool config
+        create PoolAccess with poolCid = config.poolCid; ..
+
+    nonconsuming choice VenueDelegation_RevokePoolAccess : ()
+      -- ^ Revokes a grant even if a previous operator issued it.
+      with
+        configCid : ContractId PoolConfig
+        accessCid : ContractId PoolAccess
+      controller venueOperator
+      do
+        config <- delegatedConfig this configCid
+        access <- fetch accessCid
+        assertMsg eAccessRequestMismatch (access.dvv == dvv && access.poolCid == config.poolCid)
+        archive accessCid
+
+    nonconsuming choice VenueDelegation_SettleSwaps : SwapBatchResult
+      -- ^ Settles a batch of swaps on one pool. The delegation supplies the operator;
+      -- the operator named in `batch` is replaced by this contract's field.
+      with
+        poolCid : ContractId Pool
+        batch : Pool_SettleSwaps
+      controller venueOperator
+      do exercise poolCid batch with venueOperator
+
+    nonconsuming choice VenueDelegation_SettleDeposits : DepositBatchResult
+      -- ^ Settles a batch of liquidity deposits on one pool.
+      with
+        poolCid : ContractId Pool
+        batch : Pool_SettleDeposits
+      controller venueOperator
+      do exercise poolCid batch with venueOperator
+
+    nonconsuming choice VenueDelegation_SettleWithdrawals : WithdrawalBatchResult
+      -- ^ Settles a batch of liquidity withdrawals on one pool.
+      with
+        poolCid : ContractId Pool
+        batch : Pool_SettleWithdrawals
+      controller venueOperator
+      do exercise poolCid batch with venueOperator
+
+    nonconsuming choice VenueDelegation_CancelRequest : ()
+      -- ^ Returns one request's locked funds early with a documented reason, under the DVV's
+      -- authority. `rejected` is the proposal's own code and is refused here.
+      with
+        poolCid : ContractId Pool
+        cancel : Pool_CancelRequest
+      controller venueOperator
+      do
+        assertMsg eCancelReasonReserved (cancel.reason /= Rejected)
+        exercise poolCid cancel with venueOperator
+
+    choice VenueDelegation_Revoke : ()
+      -- ^ Revokes the operator without naming a successor: the venue's emergency brake.
+      -- Pools, states and pending allocations are untouched; nothing can settle until the
+      -- DVV issues a new delegation, to this operator or, with `VenueDelegation_AdoptPools`
+      -- and a new factory, to another.
+      controller dvv
+      do pure ()
+
+    choice VenueDelegation_Handover : HandoverResult
+      -- ^ Replaces the operator in one transaction: this delegation, the factory and every
+      -- listed pool's configuration and state are archived and recreated with the new
+      -- operator, otherwise identical. `Pool` is never recreated, so pending allocations,
+      -- which bind the pool cid, stay valid. A pool left out of the list keeps contracts
+      -- naming the old operator until the DVV adopts it with `VenueDelegation_AdoptPools`.
+      with
+        newOperator : Party
+        factoryCid : ContractId PoolFactory
+        pools : [PoolHandover]
+      controller dvv
+      do
+        assertMsg eHandoverOperatorUnchanged (newOperator /= venueOperator && newOperator /= dvv)
+        factory <- fetch factoryCid
+        assertMsg eFactoryAuthorityMismatch (factory.dvv == dvv)
+        assertMsg eFactoryOperatorMismatch (factory.venueOperator == venueOperator)
+        archive factoryCid
+        successorFactoryCid <- create factory with venueOperator = newOperator
+        successors <- forA pools (adoptPool dvv newOperator)
+        delegationCid <- create this with venueOperator = newOperator
+        pure HandoverResult with delegationCid; factoryCid = successorFactoryCid; pools = successors
+
+    nonconsuming choice VenueDelegation_AdoptPools : [PoolHandover]
+      -- ^ Brings pools whose configuration and state name another operator under this
+      -- delegation's operator: the repair for a pool left out of a handover, so no pool stays
+      -- unsettleable. Nothing else changes.
+      with pools : [PoolHandover]
+      controller dvv
+      do forA pools (adoptPool dvv venueOperator)
+
+-- | Fetches a configuration and checks that it names this delegation's DVV and operator.
+delegatedConfig : VenueDelegation -> ContractId PoolConfig -> Update PoolConfig
+delegatedConfig delegation configCid = do
+  config <- fetch configCid
+  assertMsg eConfigurationAuthorityMismatch
+    (config.dvv == delegation.dvv && config.venueOperator == delegation.venueOperator)
+  pure config
+
+-- | Replaces one pool's configuration and state with identical successors naming the operator.
+-- Both must belong to the DVV and to each other; the operator they name today does not
+-- matter, only that it changes.
+adoptPool : Party -> Party -> PoolHandover -> Update PoolHandover
+adoptPool dvv operator pool = do
+  config <- fetch pool.configCid
+  assertMsg eConfigurationAuthorityMismatch (config.dvv == dvv)
+  assertMsg ePoolAlreadyAdopted (config.venueOperator /= operator)
+  state <- fetch pool.stateCid
+  assertMsg eStatePoolMismatch (state.poolCid == config.poolCid)
+  assertMsg eStateAuthorityMismatch (state.dvv == dvv && state.venueOperator == config.venueOperator)
+  -- A pool listed twice fails here: its contracts are already consumed.
+  archive pool.configCid
+  archive pool.stateCid
+  configCid <- create config with venueOperator = operator
+  stateCid <- create state with venueOperator = operator
+  pure PoolHandover with configCid; stateCid

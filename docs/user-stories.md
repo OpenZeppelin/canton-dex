@@ -19,17 +19,20 @@ Roles define what a user can do in the app. These backend roles are assigned to 
   It is multi-hosted on several participants with a confirmation threshold above one.
 - **`venueOperator`**: the venue operator that proposes pools, grants trader
   access, settles requests, and returns rejected funds with permission from `dvv`.
-  One operator serves every pool for the venue's lifetime. Replacing it is an
-  off-ledger decision; on the ledger the venue's contracts are archived and
-  recreated with the new operator.
+  One operator serves every pool at a time. `dvv` can replace it on the ledger;
+  every operator check reads the current operator, and the new operator can revoke
+  the existing access grants.
 - **`trader`**: the user's party that owns the tokens used to trade and
   authorizes swap requests.
 
 ### Hosting
 
 - `dvv` acts only when enough of its hosting participants confirm; no single participant controls it.
-- Choices controlled by `dvv` and `venueOperator` together are submitted by one participant
-  that hosts both with submission rights; `dvv`'s other hosts confirm them.
+- Venue flows (settlements and early cancels) are submitted by the operator's participant as
+  `venueOperator` alone; `dvv`'s authority reaches them through the delegation contract it
+  signed. No participant hosts `dvv` with submission rights for venue flows: the operator's
+  participant hosts `dvv` with confirmation rights at most, and `dvv`'s hosts confirm each
+  flow up to the threshold.
 - Traders are external parties: their keys stay in their wallets and their requests use
   interactive submission.
 
@@ -86,16 +89,23 @@ Example:
 
 ### Pool Creation
 
-- **Request pool creation.** Can submit a pool proposal creation with a token pair, fee and initial pool settings
-  for `dvv` acceptance. Can track the proposal's status.
+- **Request pool creation.** Can submit a pool proposal with a token pair, fee and pool settings
+  for `dvv` acceptance, together with the seed: a party of the operator's choosing (the operator
+  itself included) locks both seed amounts in allocations naming `dvv` as executor, at the price
+  the operator chooses and at or above the venue's minimum seed. The seed buys no LP tokens: its
+  share of the pool stays locked for the pool's lifetime and can never be withdrawn. Can track
+  the proposal's status.
   **(Required role: `venue_operator`)**
 
-  - **Frontend:** Collects pool settings and shows pending, created, rejected,
-    or withdrawn proposals.
-  - **Client:** Sends pool proposals to the backend and fetches proposal status.
-  - **Backend:** Checks settings, submits proposals through the authorized participant,
-    and tracks their ledger status.
-  - **DAML:** Records the operator's proposal, allows `dvv` to reject it or the operator to withdraw it.
+  - **Frontend:** Collects pool settings and the seed amounts, and shows pending, created,
+    rejected, withdrawn or lapsed proposals.
+  - **Client:** Obtains the seed provider's wallet signatures for the seed allocations and
+    sends pool proposals to the backend; fetches proposal status.
+  - **Backend:** Checks settings and the minimum seed, submits the seed allocations and then the
+    proposal naming them through the authorized participant, and tracks their ledger status.
+  - **DAML:** Checks the settings and the locked seed and records the operator's proposal; `dvv` can reject it,
+    which returns the seed, or the operator can withdraw it, after which the seed returns at
+    its deadline.
 
 - **Track pool creation.** Can follow `dvv`'s decision and see when an accepted
   proposal becomes a pool.
@@ -105,17 +115,18 @@ Example:
   - **Client:** Fetches proposal status and created pool details.
   - **Backend:** Detects `dvv` decisions on the ledger and records confirmed
     pools.
-  - **DAML:** Consumes the proposal and creates all needed contracts
-    atomically.
+  - **DAML:** Consumes the proposal, settles the seed and creates all needed
+    contracts, already funded, atomically.
 
-- **Review pool proposals.** Can inspect the proposer, token pair and
-  fixed settings, then accept with an initial price or reject the proposal.
+- **Review pool proposals.** Can inspect the proposer, token pair, fixed settings and the
+  locked seed (amounts and the price they imply), then accept or reject the proposal.
   **(Required role: `DVV`)**
 
   - **Frontend:** Shows all active proposals with their configuration details and decision controls for each one.
   - **Client:** Lists proposals and submits acceptance or rejection through the governance API.
   - **Backend:** Lists and submits the DVV's decision and tracks the result.
-  - **DAML:** Acceptance creates the pool contracts atomically, rejection archives the proposal.
+  - **DAML:** Acceptance settles the seed and creates the pool contracts, already funded,
+    atomically; rejection archives the proposal and returns the seed.
 
 ### Pool Discovery
 
@@ -154,27 +165,35 @@ Example:
   - **Client:** Requests recovery preparation and sends the wallet signature
     to the backend.
   - **Backend:** Checks ownership, deadlines, and ledger status; prepares the recovery
-    and records it after confirmed ledger results. Current pool access is
-    required.
-  - **DAML:** Allows recovery of unsettled allocations after the deadline.
+    and records it after confirmed ledger results. No pool access is required.
+  - **DAML:** No venue choice is involved: after the deadline the trader withdraws each
+    unsettled allocation directly at its token registry through CIP-0112
+    `Allocation_Withdraw`, without any grant.
 
 ### Settlement
 
 - **Run settlements.** Can settle swaps, proportional deposits and withdrawals in batches,
   manually or automatically. Each batch takes its pool's swap, deposit or withdrawal queue
   in arrival order; the operator cannot hand-pick, skip or reorder requests.
-  Initial funding settles alone.
   **(Required role: `venue_operator`)**
 
   - **Frontend:** Each queue's Requests panel offers manual batch execution and its own automatic mode and batch size. Shows settlement previews and results.
   - **Client:** Sends settlement requests to the backend and fetches results.
   - **Backend:** Selects an eligible queue in turn, preserves its arrival order for batches,
-    and submits one settlement per pool at a time. A blocked family does not
+    computes each swap's output and attaches it to the batch, and submits one settlement per
+    pool at a time. A blocked family does not
     stop the others. Automatic mode, batch size and policy version are independent per queue.
-  - **DAML:** The operator settles swaps and liquidity with active permission from `dvv`
-    after access checks. Each batch contains only swaps, deposits or withdrawals.
+  - **DAML:** The operator settles swaps and liquidity with active permission from `dvv`.
+    Each request names the trader's pool access grant, which settlement
+    re-checks on ledger. Each batch contains only swaps, deposits or withdrawals. The operator
+    supplies each swap's output and the pool verifies it against the trader's minimum and the
+    price curve.
     The pool atomically updates reserves and LP supply while enforcing signed limits and
-    deadlines. Settlement requires `dvv` and the venue operator together.
+    deadlines; a request that fails any of its own checks (signed limits, the curve bound on
+    an attached swap output, deadline, grant, terms) is skipped, reported in the result and
+    requeued or cancelled by the backend, and the others settle; only pool-level checks or
+    unexpected errors fail a batch. Settlement is submitted by the operator alone and carries
+    `dvv`'s authority through the delegation.
 
 - **Review a batch before dispatch.** Can inspect projected reserves, payouts and signed limits.
   Can defer a request only when it fails a transient check against current state, such as
@@ -183,25 +202,29 @@ Example:
   Deferral preserves locked funds and deadlines. **(Required role: `venue_operator`)**
 
 - **Receive funds back after rejection.** Can see funds returned automatically
-  when a swap fails its minimum output during dispatch, a swap, deposit or
-  withdrawal fails the current pool access check, or the venue operator
-  is replaced before settlement. No new wallet signature or wait for expiry is needed,
-  including after access is revoked.
+  when a swap, deposit or withdrawal has exhausted its retries after repeatedly
+  missing its signed limits or fails the current pool access check. No new wallet signature or wait for expiry is
+  needed, including after access is revoked.
   **(Required role: `venue_user`)**
 
   - **Frontend:** Shows **Releasing funds**, then **Cancelled, funds returned**
     after confirmation.
-  - **Client:** Fetches the request's cancellation status and reason.
+  - **Client:** Fetches the request's cancellation status and reason code (`screening`,
+    `limit`, `access`, `terms`, `deadline` or `retired`).
   - **Backend:** Stores the cancellation before releasing the rejected batch,
     returns funds independently of automatic settlement settings, and confirms
     completion from ledger evidence that every allocation was recovered or cancelled.
     An uncertain settlement must reconcile first.
   - **DAML:** The operator uses `dvv`'s permission to cancel the request's remaining
-    allocations atomically, returning reserved funds
-    and releasing receipt permissions without changing reserves or LP supply.
+    allocations atomically, recording the reason, returning reserved funds
+    and releasing receipt permissions without changing reserves or LP supply. A swap's input
+    and receipt are always cancelled together, and only allocations that the pool's own token
+    registries issued for the request can be cancelled this way.
 
-  Other failures, including liquidity output and ratio limits, do not trigger
-  this early return. Previewing or deferring a request does not release funds.
+  A single skip for a transient cause (a signed limit, the curve bound), for swaps and
+  liquidity alike, does not trigger this early return: the contract skips the request and
+  the backend requeues it. A skip for a non-transient cause (grant mismatch, altered terms,
+  expiry) does. Previewing or deferring a request does not release funds.
 
 ### Provide Liquidity
 
@@ -215,15 +238,15 @@ Example:
     quoted deposit amounts and expected and minimum LP tokens, and requests approval before wallet signing.
   - **Client:** Requests quotes, obtains wallet signatures for the deposit and
     LP receipt allocations, and sends signed transactions to the backend.
-  - **Backend:** Quotes deposits within available balances and amount limits using
-    `dvv`'s initial ratio for an empty pool or the current reserve ratio otherwise;
-    prepares allocations, submits signed transactions,
+  - **Backend:** Quotes deposits within available balances and amount limits at the
+    current reserve ratio (a pool is never empty: it is born funded); prepares allocations, submits signed transactions,
     and stores deposit requests in the internal database for later settlement.
   - **DAML:** Creates two allocations at the token registries to lock the base
     and quote deposits, plus an unfunded LP receipt allocation. Deposit settlement
-    recalculates against current state, checks signed limits and settles the deposits
-    and LP mint through CIP-0112 atomically. Initial mint leaves a permanent
-    `0.0000001 LP` minimum in supply without a redeemable holding.
+    recalculates against current state, checks signed limits and the trader's active
+    pool access, and settles the deposits
+    and LP mint through CIP-0112 atomically. There is no special first deposit: the pool
+    is funded by its seed, so every deposit is proportional to the current reserves.
 
 - **Watch the position.** Can view the LP-token balance, pool share, and current
   redemption value for each pool. **(Required role: `venue_user`)**
@@ -252,7 +275,8 @@ Example:
 
 - **Recover expired liquidity allocations.** Can sign recovery of the remaining
   allocations after the settlement deadline, including when some were already
-  recovered directly through CIP-0112. Current pool access is required.
+  recovered directly through CIP-0112. No pool access is required: recovery is
+  the trader's CIP-0112 right, exercised directly at each token registry.
   The UI distinguishes returned funds from released receipt permissions, and
   confirms recovery only from ledger evidence. **(Required role: `venue_user`)**
 
@@ -285,18 +309,24 @@ Example:
 
   - **Frontend:** Offers Pause/Resume a pool.
   - **Client:** Changes the pause through the admin API.
-  - **Backend:** Stops new trading and settlements while allowing authorized batches to finish and funds to be recovered.
-  - **DAML:** -
+  - **Backend:** Stops new trading and settlements while allowing authorized batches to finish and funds to be recovered. Pause lives only in the backend.
+  - **DAML:** - (no on-ledger pause flag)
 
 ### Authority Management
 
-- **Replace the venue operator.** One operator serves all pools for the venue's lifetime.
-  Replacing it is decided off-ledger; on the ledger the venue's contracts are archived and
-  recreated with the new operator. **(Required parties: `dvv` and the new `venueOperator`)**
+- **Replace the venue operator.** One operator serves all pools at a time. `dvv` decides
+  the replacement and performs it on the ledger; every on-chain operator check follows the current
+  operator. **(Required parties: `dvv` and the new `venueOperator`)**
 
   - **Frontend:** Shows the venue's current operator and the status of a replacement.
   - **Client:** Reads governance status.
-  - **Backend:** Pauses the pools and returns funds from the previous operator's pending
-    requests, then archives and recreates the venue's contracts with the new operator.
-  - **DAML:** No handover choice. `dvv` archives and recreates the contracts it signs; the
-    new operator recreates the access grants it signs.
+  - **Backend:** Pauses intake and keeps every pending request; once the handover is on the
+    ledger it re-keys to the new operator, passes on the existing grant IDs and disclosures and resumes the
+    queues in their original order.
+  - **DAML:** In one transaction, `dvv` revokes the delegation contract that names the operator,
+    issues one to the successor and replaces the pool factory and each pool's configuration and
+    state with identical successors observed by the new operator; `Pool` is not recreated, so
+    pending allocations stay valid. Active grants keep their contract IDs across the handover.
+    A pool missed by the handover can be brought under the new operator afterwards. `dvv` can
+    also remove an operator without naming a successor; settlement then stops until a new
+    delegation is issued.

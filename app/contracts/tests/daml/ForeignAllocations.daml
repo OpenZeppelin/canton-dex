@@ -1,0 +1,98 @@
+-- | A hostile implementation of the allocation interface, and the proof that neither cancel
+-- path of the DEX ever exercises one: the pool's cancel and a proposal's rejection reach only
+-- contracts signed by one of the pool's token admins.
+module ForeignAllocations where
+
+import DA.Assert ((===))
+import DA.Foldable (forA_)
+import DA.Map qualified as Map
+import DA.TextMap qualified as TextMap
+import Daml.Script
+import Errors
+import Fixtures
+import Lib.Liquidity
+import Lib.Tokens (CancelReason(..))
+import Pool
+import PoolFactory
+import Splice.Api.Token.AllocationV2 qualified as A
+import Splice.Api.Token.MetadataV1 (emptyMetadata)
+import Splice.TokenStandard.Utils (basicAccount)
+import VenueDelegation
+
+-- | An allocation template of the attacker's own, signed by the attacker alone. Its view claims
+-- whatever the attacker writes, including a registry admin that never signed it. Its cancel body
+-- shows what an unguarded `Allocation_Cancel` with `actors = [dvv]` would hand it: the choice
+-- runs the implementation's code with the actors' authority.
+template ForeignAllocation
+  with
+    attacker : Party
+    dvv : Party
+    claimedAdmin : Party
+    settlement : A.SettlementInfo
+    createdAt : Time
+  where
+    signatory attacker
+    observer dvv
+
+    interface instance A.Allocation for ForeignAllocation where
+      view = A.AllocationView with
+        originalAllocationCid = None; settlement; allocation = foreignSpecification this
+        holdingCids = []; createdAt; numIterations = 0; expiresAt = None
+        availableActions = Map.empty; meta = emptyMetadata
+      allocation_settleExtraObservers _ = []
+      allocation_cancelExtraObservers _ = []
+      allocation_withdrawExtraObservers _ = []
+      allocation_settleImpl _ _ = abort "a foreign allocation never settles"
+      allocation_withdrawImpl _ _ = abort "a foreign allocation never withdraws"
+      allocation_cancelImpl _ _ = do
+        -- With `actors = [dvv]` this create would be authorized: the attacker becomes an operator.
+        _ <- create VenueDelegation with dvv; venueOperator = attacker
+        pure A.AllocationResult with
+          output = A.AllocationResult_Cancelled; authorizerHoldingCids = TextMap.empty; meta = emptyMetadata
+
+-- | The specification the foreign contract reports: a receive-only allocation of the attacker
+-- under the admin it claims.
+foreignSpecification : ForeignAllocation -> A.AllocationSpecification
+foreignSpecification foreign = A.AllocationSpecification with
+  admin = foreign.claimedAdmin; authorizer = basicAccount foreign.attacker; transferLegSides = []
+  settlementDeadline = None; nextIterationFunding = Some TextMap.empty; committed = True; meta = emptyMetadata
+
+-- | The venue never runs a stranger's contract with the DVV's authority: a fake allocation cannot be cancelled through the pool or a rejection.
+-- Verifies INV-58, INV-67. Neither cancel path exercises a foreign allocation: the pool's cancel and a proposal's
+-- rejection both require the admin of one of the pool's tokens to have signed the contract,
+-- which a foreign template cannot carry, whether it names its own admin or impersonates one.
+test_cancel_refuses_foreign_allocation : Script ()
+test_cancel_refuses_foreign_allocation = script do
+  (f, mallory) <- traderFixture (setupWithReserves 100.0 300.0) "Mallory"
+  let parties = f.parties
+      forge settlement claimedAdmin = do
+        createdAt <- getTime
+        cid <- submit mallory $ createCmd ForeignAllocation with
+          attacker = mallory; dvv = parties.dvv; claimedAdmin; settlement; createdAt
+        pure (toInterfaceContractId @A.Allocation cid)
+
+  -- Through the pool: a self-signed claim and an impersonation of the base admin both fail.
+  let settlementId = "swap:forged"
+      settlement = settlementForPool parties.dvv f.pool.poolCid settlementId
+  selfSigned <- forge settlement mallory
+  impersonating <- forge settlement parties.baseRegistrar
+  disclosures <- rulesDisclosures f
+  forA_ [selfSigned, impersonating] $ \cid ->
+    submitFailsWith eAllocationAdminNotSignatory (settlementOptions f disclosures) $
+      cancelCmd f settlementId [cid] Screening
+
+  -- Through a rejection: a proposal whose seed is two foreign allocations is refused the same way.
+  settings <- settingsFor parties
+  terms <- seedTerms 100.0 200.0
+  let seedInfo = seedSettlement f.venue.factoryCid settings terms
+  baseAllocation <- forge seedInfo parties.baseRegistrar
+  quoteAllocation <- forge seedInfo parties.quoteRegistrar
+  let seed = PoolSeed with provider = mallory; terms; baseAllocation; quoteAllocation
+  proposal <- submit parties.venueOperator $ createCmd PoolProposal with
+    factoryCid = f.venue.factoryCid; venueOperator = parties.venueOperator; settings; seed
+  submitFailsWith eAllocationAdminNotSignatory (actAs parties.dvv) $
+    exerciseCmd proposal PoolProposal_Reject with cancelArgs = emptyArgs
+
+  -- Nothing ran with dvv's authority: no delegation names the attacker.
+  delegations <- query @VenueDelegation parties.dvv
+  all (\(_, delegation) -> delegation.venueOperator /= mallory) delegations === True
