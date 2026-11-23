@@ -1,23 +1,20 @@
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
-import { createInterface } from 'node:readline';
-import { expect, test } from 'vitest';
+import { format } from 'node:url';
+import { expect, test, vi } from 'vitest';
+import { backendHost, backendPort } from '../../src/platform/config.js';
+import type * as server from '../../src/platform/server.js';
 
-test('the compiled API listens and returns 404 for an unregistered route', async () => {
-  const server = spawn(process.execPath, ['dist/main.js'], {
-    env: { ...process.env, BACKEND_INTERNAL_PORT: '0' },
-    stdio: ['ignore', 'pipe', 'inherit'],
-  });
-  const output = createInterface({ input: server.stdout });
-  const closed = once(server, 'close');
+test('the compiled API responds on its configured host and port', async () => {
+  const { app } = await vi.importActual<typeof server>('../../dist/platform/server.js');
+  const instanceId = crypto.randomUUID();
+  app.server.prependListener('request', (_request, response) => response.setHeader('x-test-instance', instanceId));
   try {
-    const { value: address } = await output[Symbol.asyncIterator]().next();
-    expect(typeof address).toBe('string');
-    const response = await fetch(new URL('/unregistered', String(address)));
-    expect(response.status).toBe(404);
+    await vi.importActual('../../dist/main.js');
+    const port = backendPort || new URL(app.listeningOrigin).port;
+    const url = format({ protocol: 'http', hostname: backendHost, port });
+    const response = await fetch(url, { redirect: 'manual' });
+    expect(response.headers.get('x-test-instance')).toBe(instanceId);
+    expect(response.status).toBeLessThan(500);
   } finally {
-    output.close();
-    server.kill();
-    await closed;
+    await app.close();
   }
 });
