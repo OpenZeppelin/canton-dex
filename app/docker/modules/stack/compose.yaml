@@ -10,7 +10,7 @@ services:
     build: ./backend
     init: true
     environment:
-      PORT: "${BACKEND_INTERNAL_PORT}"
+      BACKEND_INTERNAL_PORT: "${BACKEND_INTERNAL_PORT}"
       DEX_LEDGER_API_URL: http://canton:3${PARTICIPANT_JSON_API_PORT_SUFFIX}
     volumes:
       - ./backend:/app/backend
@@ -20,7 +20,7 @@ services:
     depends_on:
       splice: {condition: service_healthy}
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:' + process.env.PORT).then(r => process.exit(r.status === 404 ? 0 : 1), () => process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:' + process.env.BACKEND_INTERNAL_PORT).then(r => process.exit(r.status === 404 ? 0 : 1), () => process.exit(1))"]
       interval: 5s
       timeout: 3s
       start_period: 60s
