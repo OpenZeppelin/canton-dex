@@ -10,7 +10,7 @@ services:
     build: ./backend
     init: true
     environment:
-      BACKEND_HOST: "${BACKEND_HOST:-0.0.0.0}"
+      BACKEND_HOST: 0.0.0.0
       BACKEND_INTERNAL_PORT: "${BACKEND_INTERNAL_PORT}"
       DEX_LEDGER_API_URL: http://canton:3${PARTICIPANT_JSON_API_PORT_SUFFIX}
     volumes:

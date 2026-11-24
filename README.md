@@ -39,6 +39,10 @@ cd app
 make docker-run
 ```
 
+LocalNet ships with public development credentials, including the Keycloak realm export and its
+client secrets under `app/docker/modules/keycloak/conf/data/`; they exist for LocalNet only and must
+never be reused anywhere else. Every port the stack publishes binds to `127.0.0.1`.
+
 ## Develop locally
 
 From `app/`, install dependencies for the layers you use.
