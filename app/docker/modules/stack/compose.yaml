@@ -1,0 +1,68 @@
+services:
+  canton:
+    environment:
+      LOG_LEVEL_STDOUT: WARN
+
+  splice:
+    attach: false
+
+  backend:
+    build: ./backend
+    init: true
+    environment:
+      BACKEND_HOST: 0.0.0.0
+      BACKEND_INTERNAL_PORT: "${BACKEND_INTERNAL_PORT}"
+      DEX_LEDGER_API_URL: http://canton:3${PARTICIPANT_JSON_API_PORT_SUFFIX}
+    volumes:
+      - ./backend:/app/backend
+      - backend-node-modules:/app/backend/node_modules
+    ports:
+      - "127.0.0.1:${BACKEND_PORT}:${BACKEND_INTERNAL_PORT}"
+    depends_on:
+      splice: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:' + process.env.BACKEND_INTERNAL_PORT, { redirect: 'manual' }).then(r => process.exit(r.status < 500 ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      start_period: 60s
+      start_interval: 1s
+      retries: 10
+
+  client:
+    build: ./client
+    volumes:
+      - ./client:/app/client
+      - client-node-modules:/app/client/node_modules
+      - client-dist:/app/client/dist
+    depends_on:
+      backend: {condition: service_healthy}
+
+  frontend:
+    build: ./frontend
+    init: true
+    environment:
+      FRONTEND_INTERNAL_PORT: "${FRONTEND_INTERNAL_PORT}"
+      FRONTEND_PUBLISHED_PORT: "${FRONTEND_PORT:-}"
+      DEX_API_ORIGIN: http://backend:${BACKEND_INTERNAL_PORT}
+    volumes:
+      - ./frontend:/app/frontend
+      - ./client/package.json:/app/client/package.json:ro
+      - client-dist:/app/client/dist:ro
+      - frontend-node-modules:/app/frontend/node_modules
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-${FRONTEND_INTERNAL_PORT}}:${FRONTEND_INTERNAL_PORT}"
+    depends_on:
+      client: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:' + process.env.FRONTEND_INTERNAL_PORT).then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      start_period: 60s
+      start_interval: 1s
+      retries: 10
+
+volumes:
+  backend-node-modules:
+  client-node-modules:
+  client-dist:
+  frontend-node-modules:

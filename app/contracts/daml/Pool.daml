@@ -9,7 +9,7 @@ import DA.Action (when)
 import DA.Assert (assertWithinDeadline)
 import DA.Foldable (forA_)
 import DA.List (unique)
-import DA.Optional (mapOptional)
+import DA.Optional (isNone, mapOptional)
 import DA.Text qualified as Text
 import DA.TextMap qualified as TextMap
 import Errors
@@ -101,7 +101,7 @@ template Pool
       && lpToken.instrument /= baseToken.instrument
       && lpToken.instrument /= quoteToken.instrument
       && account.owner == Some dvv
-      && account.provider == None
+      && isNone account.provider
 
     -- The settle and cancel choices name `venueOperator` as a choice argument beside `dvv`,
     -- so they are reachable only where both authorities are present: the venue delegation,
@@ -381,7 +381,7 @@ checkSwapCancellation Pool{..} settlementId allocations = forA_ (Text.stripPrefi
       -- The input pays this pool. The receipt names the other token's admin and can only receive funds.
       assertMsg eAllocationTermsMismatch (isBasicAccount input.authorizer && input.authorizer == receipt.authorizer
         && input.committed && receipt.committed && input.settlementDeadline == receipt.settlementDeadline
-        && input.nextIterationFunding == None && receipt.nextIterationFunding == Some TextMap.empty
+        && isNone input.nextIterationFunding && receipt.nextIterationFunding == Some TextMap.empty
         && receipt.admin == outputToken.instrument.admin && leg.side == A.SenderSide && leg.otherside == account
         && leg.transferLegId == legId "input" (SwapInput leg.amount) && leg.meta == emptyMetadata)
       -- If settlement has already used either leg, the pair can no longer be cancelled.
