@@ -5,6 +5,7 @@ import Errors
 import DA.Date (date, Month(Jan))
 import DA.Foldable (forA_)
 import DA.Numeric qualified as Numeric
+import DA.Optional (optionalToList)
 import DA.Text qualified as Text
 import DA.TextMap qualified as TextMap
 import DA.Time (time, subTime, convertRelTimeToMicroseconds, isLedgerTimeLT)
@@ -57,7 +58,7 @@ firstError checks = snd <$> find (not . fst) checks
 
 -- | Raise the message, if any, as an assertion failure.
 requireNone : Optional Text -> Update ()
-requireNone = optional (pure ()) (\message -> assertMsg message False)
+requireNone = optional (pure ()) (`assertMsg` False)
 
 -- | Require supported precision and factories with the same admin as the instrument.
 validateToken : Party -> Token -> Update ()
@@ -332,7 +333,7 @@ settleAsset ctx move = do
       leg = transferLeg (legId move.label move.flow) sender receiver move.token move.amount
   assetAllocationMismatch ctx move.token move.label move.flow move.allocationCid >>= requireNone
   (poolAllocation, change) <- allocate move.token ctx.settlement ctx.poolAccount ctx.deadline
-    [] (iterationFunding move.token move.reserve) emptyMetadata (optional [] (\cid -> [cid]) move.holdingCid) move.args.allocation
+    [] (iterationFunding move.token move.reserve) emptyMetadata (optionalToList move.holdingCid) move.args.allocation
   (_, retained) <- settlePair move.token ctx.settlement [leg] move.allocationCid (traderSides leg)
     poolAllocation [poolSide leg] move.args.settlement
   pure (singleHolding (eReserveNotConsolidated move.label) (change <> retained))

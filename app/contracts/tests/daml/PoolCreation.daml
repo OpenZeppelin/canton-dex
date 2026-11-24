@@ -2,7 +2,7 @@
 -- a proposal ends without a pool.
 module PoolCreation where
 
-import DA.Assert ((===))
+import DA.Assert ((===), (=/=))
 import DA.Time (addRelTime, minutes)
 import Daml.Script
 import Errors
@@ -212,5 +212,5 @@ test_duplicate_pool_id_not_prevented_on_ledger = script do
   second <- poolFromSettings venue 100.0 200.0 settings
   Some a <- queryContractId venue.parties.dvv first.poolCid
   Some b <- queryContractId venue.parties.dvv second.poolCid
-  assert (first.poolCid /= second.poolCid)
+  first.poolCid =/= second.poolCid
   (a.lpToken, a.account) === (b.lpToken, b.account)

@@ -2,6 +2,7 @@
 -- grants for DEX tests. Settlement goes through the delegation as the operator alone.
 module Fixtures where
 
+import DA.Action ((>=>))
 import DA.Assert ((===))
 import DA.Foldable (forA_)
 import DA.Optional (isNone)
@@ -474,8 +475,8 @@ assertAllocationsPending trader cids = forA_ cids $ \cid -> do
   pure ()
 
 assertAllocationsGone : Party -> [ContractId A.Allocation] -> Script ()
-assertAllocationsGone trader cids = forA_ cids $ \cid ->
-  queryInterfaceContractId @A.Allocation trader cid >>= (=== None)
+assertAllocationsGone trader cids =
+  forA_ cids (queryInterfaceContractId @A.Allocation trader >=> (=== None))
 
 availableHoldings : Party -> H.InstrumentId -> Script [(ContractId TokenHolding, TokenHolding)]
 availableHoldings owner instrument = queryFilter owner $ \h ->

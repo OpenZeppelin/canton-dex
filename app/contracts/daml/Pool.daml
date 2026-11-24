@@ -381,7 +381,7 @@ checkSwapCancellation Pool{..} settlementId allocations = forA_ (Text.stripPrefi
       -- The input pays this pool. The receipt names the other token's admin and can only receive funds.
       assertMsg eAllocationTermsMismatch (isBasicAccount input.authorizer && input.authorizer == receipt.authorizer
         && input.committed && receipt.committed && input.settlementDeadline == receipt.settlementDeadline
-        && input.nextIterationFunding == None && receipt.nextIterationFunding == Some TextMap.empty
+        && isNone input.nextIterationFunding && receipt.nextIterationFunding == Some TextMap.empty
         && receipt.admin == outputToken.instrument.admin && leg.side == A.SenderSide && leg.otherside == account
         && leg.transferLegId == legId "input" (SwapInput leg.amount) && leg.meta == emptyMetadata)
       -- If settlement has already used either leg, the pair can no longer be cancelled.
