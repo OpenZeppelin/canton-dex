@@ -534,12 +534,8 @@
     "optionalClientScopes" : [ "address", "phone", "organization", "offline_access", "microprofile-jwt" ]
   }, {
     "clientId" : "${DEX_OPERATOR_CLIENT_ID}",
-    "enabled" : true,
-    "protocol" : "openid-connect",
     "secret" : "${DEX_OPERATOR_CLIENT_SECRET}",
-    "publicClient" : false,
     "standardFlowEnabled" : false,
-    "directAccessGrantsEnabled" : false,
     "serviceAccountsEnabled" : true,
     "defaultClientScopes" : [ "basic", "audience_canton_network" ]
   }, {

@@ -13,7 +13,7 @@ import {
   ledgerApiUrl, operatorCredentials, registryDarPath, required,
 } from '../platform/config.js';
 import { createDatabase, initializeDatabase } from '../platform/database.js';
-import { ensureKeycloakIdentities } from './keycloak.js';
+import { ensureProvisionerClient } from './keycloak.js';
 import { ensureOperatorUser, ensureParty, loadBootstrapIntent, recoverBootstrapRights, VenueBootstrap, withBootstrapRights } from './venue.js';
 
 loadEnvFile(new URL('../../../docker/modules/keycloak/env/app-provider/on/oauth2.env', import.meta.url));
@@ -45,7 +45,7 @@ async function enableBrowserIdentities(operatorSubject: string): Promise<void> {
   }
   const adminRight = { kind: { IdentityProviderAdmin: { value: {} } } };
   await ensureDexLedgerUser(administrator.provider, operatorSubject);
-  await ensureKeycloakIdentities(operatorSubject);
+  await ensureProvisionerClient();
   const token = await provisionerToken();
   const { payload } = await jwtVerify(token, createRemoteJWKSet(keycloakJwksUrl), {
     issuer: keycloakIssuer, audience: dexAudience, algorithms: ['RS256'], requiredClaims: ['sub', 'exp'],

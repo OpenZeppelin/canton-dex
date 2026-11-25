@@ -1,8 +1,8 @@
 import { object, text } from '../canton/ledger.js';
 import { dexAudience, dexIdentityProviderId, keycloakInternalUrl, required } from '../platform/config.js';
 
-/** Completes the operator profile and provisions the service client in the DEX realm. */
-export async function ensureKeycloakIdentities(operatorSubject: string): Promise<void> {
+/** Creates the trader provisioning client or verifies its authentication settings on restart. */
+export async function ensureProvisionerClient(): Promise<void> {
   const admin = await fetch(`${keycloakInternalUrl}/realms/master/protocol/openid-connect/token`, {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
     body: new URLSearchParams({
@@ -11,24 +11,8 @@ export async function ensureKeycloakIdentities(operatorSubject: string): Promise
   });
   if (!admin.ok) throw new Error(`Keycloak bootstrap authentication failed (HTTP ${String(admin.status)})`);
   const token = text(object(await admin.json()).access_token);
-  const realm = `${keycloakInternalUrl}/admin/realms/${encodeURIComponent(dexIdentityProviderId)}`;
+  const clients = new URL(`${keycloakInternalUrl}/admin/realms/${encodeURIComponent(dexIdentityProviderId)}/clients`);
   const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
-  await ensureOperatorEmail(`${realm}/users/${encodeURIComponent(operatorSubject)}`, headers);
-  await ensureProvisionerClient(new URL(`${realm}/clients`), headers);
-}
-
-async function ensureOperatorEmail(url: string, headers: Record<string, string>): Promise<void> {
-  const profile = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(10_000) });
-  if (!profile.ok) throw new Error(`Keycloak operator lookup failed (HTTP ${String(profile.status)})`);
-  if (object(await profile.json()).email) return;
-  const updated = await fetch(url, {
-    method: 'PUT', headers, redirect: 'error', signal: AbortSignal.timeout(10_000),
-    body: JSON.stringify({ email: required('DEX_DEMO_OPERATOR_EMAIL') }),
-  });
-  if (!updated.ok) throw new Error(`Could not set the operator email (HTTP ${String(updated.status)})`);
-}
-
-async function ensureProvisionerClient(clients: URL, headers: Record<string, string>): Promise<void> {
   const clientId = required('DEX_PROVISIONER_CLIENT_ID');
   const lookup = new URL(clients);
   lookup.searchParams.set('clientId', clientId);

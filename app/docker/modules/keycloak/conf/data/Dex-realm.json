@@ -1,25 +1,19 @@
 {
   "realm": "${KEYCLOAK_REALM}",
   "enabled": true,
-  "sslRequired": "none",
   "registrationAllowed": true,
   "loginTheme": "canton-dex",
   "clients": [
     {
       "clientId": "${KEYCLOAK_CLIENT_ID}",
-      "enabled": true,
       "publicClient": true,
-      "standardFlowEnabled": true,
-      "directAccessGrantsEnabled": false,
-      "protocol": "openid-connect",
       "redirectUris": [
         "http://localhost:${DEX_WEB_PORT}/*",
         "http://127.0.0.1:${DEX_WEB_PORT}/*"
       ],
       "webOrigins": ["+"],
       "attributes": {
-        "pkce.code.challenge.method": "S256",
-        "post.logout.redirect.uris": "+"
+        "pkce.code.challenge.method": "S256"
       },
       "protocolMappers": [
         {
@@ -45,8 +39,7 @@
       "credentials": [
         {
           "type": "password",
-          "value": "${DEX_DEMO_OPERATOR_PASSWORD}",
-          "temporary": false
+          "value": "${DEX_DEMO_OPERATOR_PASSWORD}"
         }
       ]
     }
