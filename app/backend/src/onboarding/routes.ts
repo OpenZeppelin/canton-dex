@@ -4,7 +4,7 @@ import { sendJson } from '../platform/problems.js';
 import { pathUuid } from '../platform/request.js';
 import { checkKyc } from './kyc.js';
 import { onboardingApplication, partyKey, partySubmission, reviewDecision } from './requests.js';
-import type { OnboardingStore, ReviewPool } from './store.js';
+import type { OnboardingStore, ReviewPools } from './store.js';
 import type { OnboardingWorkflow } from './workflow.js';
 
 interface OnboardingParams {
@@ -15,13 +15,13 @@ interface OnboardingParams {
 export function registerOnboardingRoutes(
   app: FastifyInstance,
   store: OnboardingStore,
-  operatorPools: (caller: Caller) => Promise<readonly ReviewPool[]>,
+  operatorPools: (caller: Caller) => Promise<ReviewPools>,
   workflow: OnboardingWorkflow,
 ): void {
   /** Lists pools the operator may approve. Authenticated traders currently receive an empty list. */
   app.get('/v1/pools', async (request, reply) => {
     const caller = requireCaller(request);
-    return sendJson(reply, 200, caller.account.role === 'OPERATOR' ? await operatorPools(caller) : []);
+    return sendJson(reply, 200, caller.account.role === 'OPERATOR' ? await operatorPools(caller) ?? [] : []);
   });
 
   /** Returns 200 with null when the trader has not submitted an application. */
@@ -57,10 +57,11 @@ export function registerOnboardingRoutes(
     return sendJson(reply, 200, await workflow.submit(id, requireCaller(request), partySubmission(request.body)));
   });
 
-  /** Returns all applications to operators, including those with a saved decision. */
-  app.get('/v1/admin/onboardings', async (request, reply) =>
-    sendJson(reply, 200, await store.list(requireCaller(request).account)),
-  );
+  /** Returns all applications to currently delegated operators, including those with a saved decision. */
+  app.get('/v1/admin/onboardings', async (request, reply) => {
+    const caller = requireCaller(request);
+    return sendJson(reply, 200, await store.list(caller.account, () => operatorPools(caller)));
+  });
 
   /** Returns the saved review with status 200. Approval leaves party registration pending. */
   app.post<{ Params: OnboardingParams }>('/v1/admin/onboardings/:onboardingId/review', async (request, reply) => {

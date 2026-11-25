@@ -7,7 +7,7 @@ import type { Db } from '../platform/database.js';
 
 const EXTRA_ARGS = { context: { values: {} }, meta: { values: {} } };
 const ASSET_ARGS = { allocation: EXTRA_ARGS, settlement: EXTRA_ARGS };
-const RESERVE_AMOUNT = '1000';
+const RESERVE_AMOUNT = '1000.0000000000';
 const SEED_DURATION_MS = 15 * 60_000;
 
 /** Saved funding deadline and ledger offset shared by retries for one pool. */
@@ -166,6 +166,33 @@ interface Actors {
   readonly registrar: string;
 }
 
+// Canton omits the fractional part for whole seconds.
+function ledgerTime(iso: string): string {
+  return iso.replace(/\.000Z$/, 'Z');
+}
+
+function seedFunding(actors: Actors, poolId: string, factoryCid: string, deadline: string, symbol: string) {
+  const units = RESERVE_AMOUNT.replace('.', '');
+  const settlement = {
+    executors: [actors.dvv], id: `seed:${poolId}:${units}:${units}:${String(BigInt(Date.parse(deadline)) * 1_000n)}`,
+    cid: factoryCid, meta: { values: {} },
+  };
+  const allocation = {
+    admin: actors.registrar, authorizer: { owner: actors.operator, provider: null, id: '' },
+    transferLegSides: [], settlementDeadline: ledgerTime(deadline), nextIterationFunding: { [symbol]: RESERVE_AMOUNT },
+    committed: true, meta: { values: {} },
+  };
+  return { settlement, allocation };
+}
+
+function fundsSeed(state: JsonObject | undefined, funding: ReturnType<typeof seedFunding>): boolean {
+  if (!state || !isDeepStrictEqual(state.settlement, funding.settlement)) return false;
+  const allocation = object(state.allocation);
+  return typeof allocation.settlementDeadline === 'string' && isDeepStrictEqual({
+    ...allocation, settlementDeadline: ledgerTime(allocation.settlementDeadline),
+  }, funding.allocation);
+}
+
 /** Creates or resumes the local venue and its funded BASE/QUOTE pool. */
 export class VenueBootstrap {
   /** Keeps the selected packages, parties and saved intent for this bootstrap attempt. */
@@ -210,7 +237,6 @@ export class VenueBootstrap {
     const { dvv, operator, registrar } = this.actors;
     const venue = { dvv, venueOperator: operator };
     const isPool = (c: Contract) => object(object(c.value.lpToken).instrument).id === `lp:${poolId}`;
-    const isProposal = (c: Contract) => object(c.value.settings).poolId === poolId;
     const venueContracts = async (templates: readonly Template[]) =>
       (await this.ledger.contracts(dvv, templates)).filter((c) => c.value.dvv === dvv);
     const contracts = await venueContracts([this.p.factory, this.p.delegation, this.p.pool]);
@@ -243,9 +269,26 @@ export class VenueBootstrap {
       baseToken: { instrument: { admin: registrar, id: 'BASE' }, decimals: '6' },
       quoteToken: { instrument: { admin: registrar, id: 'QUOTE' }, decimals: '6' },
       factories: { base: factories(registry.contractId), quote: factories(registry.contractId), lp: factories(lpRegistry.contractId) },
-      feeBps: '30',
+      feeBps: '30.0000000000',
     };
-    let proposal = one(await this.matching(dvv, this.p.proposal, isProposal), 'demo pool proposal');
+    const factoryCid = factory.contractId;
+    const pendingProposal = async () => {
+      const candidates = await this.matching(dvv, this.p.proposal, ({ value }) => value.venueOperator === operator
+        && value.factoryCid === factoryCid && isDeepStrictEqual(value.settings, settings));
+      if (!candidates.length) return undefined;
+      const allocations = new Map((await this.ledger.contracts(operator, [this.p.allocation]))
+        .map((c) => [c.contractId, object(c.value.state)]));
+      return one(candidates.filter(({ value }) => {
+        const seed = object(value.seed);
+        const terms = object(seed.terms);
+        const deadline = text(terms.settlementDeadline);
+        if (seed.provider !== operator || terms.baseAmount !== RESERVE_AMOUNT || terms.quoteAmount !== RESERVE_AMOUNT
+          || (!expired(deadline) && ledgerTime(deadline) !== ledgerTime(this.intent.deadline))) return false;
+        return fundsSeed(allocations.get(text(seed.baseAllocation)), seedFunding(this.actors, poolId, factoryCid, deadline, 'BASE'))
+          && fundsSeed(allocations.get(text(seed.quoteAllocation)), seedFunding(this.actors, poolId, factoryCid, deadline, 'QUOTE'));
+      }), 'demo pool proposal');
+    };
+    let proposal = await pendingProposal();
     if (proposal && expired(object(object(proposal.value.seed).terms).settlementDeadline)) {
       await this.submit(`reject:${proposal.contractId}`, [dvv], [registrar], [exercise(this.p.proposal, proposal.contractId, 'PoolProposal_Reject', { cancelArgs: EXTRA_ARGS })]);
       proposal = undefined;
@@ -253,7 +296,7 @@ export class VenueBootstrap {
     if (!proposal) {
       const seed = await this.seed(poolId, factory.contractId, registry.contractId);
       await this.submit(`propose:${factory.contractId}:${this.intent.deadline}`, [operator], [dvv], [exercise(this.p.factory, factory.contractId, 'PoolFactory_ProposePool', { settings, seed })]);
-      proposal = one(await this.matching(dvv, this.p.proposal, isProposal), 'demo pool proposal');
+      proposal = await pendingProposal();
     }
     if (!proposal) throw new Error('The pool proposal is missing after submission');
     await this.submit(`accept:${proposal.contractId}`, [dvv], [registrar], [exercise(this.p.proposal, proposal.contractId, 'PoolProposal_Accept', {
@@ -267,42 +310,26 @@ export class VenueBootstrap {
   private async seed(poolId: string, factoryCid: string, rulesCid: string): Promise<JsonObject> {
     const { operator, dvv, registrar } = this.actors;
     const { deadline } = this.intent;
-    const prefix = `seed:${poolId}:`;
-    const isSeed = (c: Contract) => text(object(object(c.value.state).settlement).id).startsWith(prefix);
-    for (const allocation of await this.matching(operator, this.p.allocation, isSeed)) {
-      if (expired(object(object(allocation.value.state).allocation).settlementDeadline)) {
-        await this.submit(`cancel:${allocation.contractId}`, [dvv], [registrar], [exercise(this.p.allocationInterface, allocation.contractId, 'Allocation_Cancel', { actors: [dvv], extraArgs: EXTRA_ARGS })]);
+    const allocations = await this.ledger.contracts(operator, [this.p.allocation]);
+    for (const c of allocations) {
+      const state = object(c.value.state);
+      const oldDeadline = object(state.allocation).settlementDeadline;
+      if (typeof oldDeadline === 'string' && expired(oldDeadline) && ['BASE', 'QUOTE'].some((symbol) =>
+        fundsSeed(state, seedFunding(this.actors, poolId, factoryCid, oldDeadline, symbol)))) {
+        await this.submit(`cancel:${c.contractId}`, [dvv], [registrar], [exercise(this.p.allocationInterface, c.contractId, 'Allocation_Cancel', { actors: [dvv], extraArgs: EXTRA_ARGS })]);
       }
     }
-    const allocations = await this.matching(operator, this.p.allocation, isSeed);
     const terms = { baseAmount: RESERVE_AMOUNT, quoteAmount: RESERVE_AMOUNT, settlementDeadline: deadline };
-    const amountUnits = String(BigInt(RESERVE_AMOUNT) * 10_000_000_000n);
-    const settlement = {
-      executors: [dvv], id: `${prefix}${amountUnits}:${amountUnits}:${String(BigInt(Date.parse(deadline)) * 1_000n)}`,
-      cid: factoryCid, meta: { values: {} },
-    };
-    const account = { owner: operator, provider: null, id: '' };
     const requestedAt = new Date(Date.parse(deadline) - SEED_DURATION_MS).toISOString();
-    const funds = (c: Contract, symbol: string) =>
-      symbol in object(object(object(c.value.state).allocation).nextIterationFunding);
     const allocate = async (symbol: string): Promise<string> => {
-      const found = one(allocations.filter((c) => funds(c, symbol)), `${symbol} seed allocation`);
-      if (found) {
-        const state = object(found.value.state);
-        if (!isDeepStrictEqual(state.settlement, settlement)) throw new Error('Existing seed has different settlement terms');
-        return found.contractId;
-      }
+      const funding = seedFunding(this.actors, poolId, factoryCid, deadline, symbol);
+      const matches = (c: Contract) => fundsSeed(object(c.value.state), funding);
+      const found = one(allocations.filter(matches), `${symbol} seed allocation`);
+      if (found) return found.contractId;
       const holding = await this.mint(symbol, rulesCid, requestedAt);
-      const input = {
-        settlement, requestedAt, inputHoldingCids: [holding], actors: [operator], extraArgs: EXTRA_ARGS,
-        allocation: {
-          admin: registrar, authorizer: account, transferLegSides: [], settlementDeadline: deadline,
-          nextIterationFunding: { [symbol]: RESERVE_AMOUNT }, committed: true, meta: { values: {} },
-        },
-      };
+      const input = { ...funding, requestedAt, inputHoldingCids: [holding], actors: [operator], extraArgs: EXTRA_ARGS };
       await this.submit(`allocate:${operator}:${symbol}:${deadline}`, [operator], [registrar], [exercise(this.p.allocationFactory, rulesCid, 'AllocationFactory_Allocate', input)]);
-      const allocated = one(await this.matching(operator, this.p.allocation, (c) =>
-        object(object(c.value.state).settlement).id === settlement.id && funds(c, symbol)), `${symbol} seed allocation`);
+      const allocated = one(await this.matching(operator, this.p.allocation, matches), `${symbol} seed allocation`);
       if (!allocated) throw new Error('The allocation is missing after submission');
       return allocated.contractId;
     };

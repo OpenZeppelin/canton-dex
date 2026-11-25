@@ -281,6 +281,47 @@ describe('venue bootstrap', () => {
     expect(submit).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['2026-11-24T15:30:00Z', 'PoolProposal_Accept'],
+    ['2026-11-24T15:10:00Z', 'PoolProposal_Reject'],
+  ])('reviews only the matching funded proposal for deadline %s', async (deadline, choice) => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-11-24T15:20:00Z'));
+    const client = ledger();
+    const { operator, dvv, registrar } = actors;
+    const contract = (type: Template, contractId: string, value: Contract['value']): Contract =>
+      ({ templateId: type.id, contractId, createdEventBlob: 'blob', value });
+    const rule = (admin: string) => contract(p.rules, admin, {
+      config: { admin, maxTTL: { microseconds: '86400000000' }, lockGrace: { microseconds: '3600000000' } },
+    });
+    const token = (id: string) => ({ decimals: '6', instrument: { admin: registrar, id } });
+    const factories = (id: string) => ({ allocationFactory: id, settlementFactory: id });
+    const settings = { dvv, poolId: 'demo-pool', baseToken: token('BASE'), quoteToken: token('QUOTE'),
+      feeBps: '30.0000000000', factories: { base: factories(registrar), quote: factories(registrar), lp: factories(dvv) } };
+    const amount = '1000.0000000000';
+    const seed = { provider: operator, baseAllocation: 'BASE', quoteAllocation: 'QUOTE',
+      terms: { baseAmount: amount, quoteAmount: amount, settlementDeadline: deadline } };
+    const proposal = { venueOperator: operator, factoryCid: 'factory', settings, seed };
+    const settlement = { cid: 'factory', executors: [dvv], meta: { values: {} },
+      id: `seed:demo-pool:10000000000000:10000000000000:${String(Date.parse(deadline) * 1_000)}` };
+    const allocation = (symbol: string) => contract(p.allocation, symbol, { state: { settlement, allocation: {
+      admin: registrar, authorizer: { owner: operator, provider: null, id: '' }, transferLegSides: [], settlementDeadline: deadline,
+      nextIterationFunding: { [symbol]: amount }, committed: true, meta: { values: {} },
+    } } });
+    const contracts = [factory(operator), delegation(operator), allocation('BASE'), allocation('QUOTE'),
+      contract(p.proposal, 'mine', proposal),
+      contract(p.proposal, 'other-operator', { ...proposal, venueOperator: 'other' }),
+      contract(p.proposal, 'other-factory', { ...proposal, factoryCid: 'previous' }),
+      contract(p.proposal, 'other-fee', { ...proposal, settings: { ...settings, feeBps: '30.0000000001' } }),
+      contract(p.proposal, 'other-allocation', { ...proposal, seed: { ...seed, quoteAllocation: 'previous' } }),
+    ];
+    vi.spyOn(client, 'contracts').mockImplementation((party, templates) => Promise.resolve(
+      [...contracts, rule(party)].filter((c) => templates.some((t) => t.id === c.templateId))));
+    const submit = vi.spyOn(client, 'submit').mockRejectedValue(new Error('participant unavailable'));
+    await expect(new VenueBootstrap(client, p, actors, intent).initialize('demo-pool')).rejects.toThrow('participant unavailable');
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(submit.mock.calls[0]?.[2]).toMatchObject([{ ExerciseCommand: { contractId: 'mine', choice } }]);
+  });
+
   it('reuses the command and original deduplication offset after a response is lost before the commit is visible', async () => {
     const client = ledger();
     vi.spyOn(client, 'contracts').mockResolvedValue(otherVenue);

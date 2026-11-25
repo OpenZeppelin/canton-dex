@@ -19,9 +19,14 @@ import {
   type ReviewDecision,
 } from './model.js';
 
-export interface ReviewPool {
-  readonly poolId: string;
-  readonly name: string;
+/** Null means the operator has no delegation. A delegated venue can have zero pools. */
+export type ReviewPools = readonly { readonly poolId: string; readonly name: string }[] | null;
+
+async function requireDelegation(caller: Account, operatorPools: () => Promise<ReviewPools>) {
+  requireRole(caller, 'OPERATOR');
+  const pools = await operatorPools();
+  if (pools === null) throw new AccessDenied();
+  return pools;
 }
 
 function readParty(row: Selectable<OnboardingsTable>): PartyPreparation | null {
@@ -144,21 +149,21 @@ export class OnboardingStore {
     return row ? toOnboarding(row) : null;
   }
 
-  /** Lists all applications for an operator, oldest first, with IDs breaking timestamp ties. */
-  async list(caller: Account): Promise<Onboarding[]> {
-    requireRole(caller, 'OPERATOR');
+  /** Lists all applications for a currently delegated operator, oldest first, with IDs breaking timestamp ties. */
+  async list(caller: Account, operatorPools: () => Promise<ReviewPools>): Promise<Onboarding[]> {
+    await requireDelegation(caller, operatorPools);
     const rows = await this.db.selectFrom('onboardings').selectAll().orderBy('created_at').orderBy('id').execute();
     return rows.map(toOnboarding);
   }
 
-  /** Records one operator decision, verifying pool eligibility before approval. Identical retries return the saved review. */
+  /** Checks live delegation before recording a decision and pool eligibility for approval. Identical retries return the saved review. */
   async review(
     id: string,
     caller: Account,
     decision: ReviewDecision,
-    operatorPools: () => Promise<readonly ReviewPool[]>,
+    operatorPools: () => Promise<ReviewPools>,
   ): Promise<Onboarding> {
-    requireRole(caller, 'OPERATOR');
+    const pools = await requireDelegation(caller, operatorPools);
     validateReview(decision);
     const approvedPools = [...new Set(decision.approvedPoolIds)].sort();
     const query = this.db.selectFrom('onboardings').selectAll().where('id', '=', id);
@@ -171,7 +176,7 @@ export class OnboardingStore {
         if (current.party?.confirmed && decision.partyHint && decision.partyHint !== current.suggestedPartyHint) {
           throw new HttpError(409, 'This application already has a registered party with a different name');
         }
-        const eligible = new Set((await operatorPools()).map((pool) => pool.poolId));
+        const eligible = new Set(pools.map((pool) => pool.poolId));
         if (!approvedPools.every((pool) => eligible.has(pool))) {
           throw new HttpError(400, 'Unknown or incompatible pool', 'UNKNOWN_ONBOARDING_POOL');
         }

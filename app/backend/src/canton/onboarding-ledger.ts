@@ -115,7 +115,7 @@ export const onboardingLedger: OnboardingLedger = {
     const recover = () => history(commandId, begin, operator, trader, poolIds, p);
     const previous = await recover();
     if (previous.result) return previous.result;
-    const selected = (await delegatedPools(operator)).filter((pool) => poolIds.includes(pool.poolId));
+    const selected = (await delegatedPools(operator))?.filter((pool) => poolIds.includes(pool.poolId)) ?? [];
     if (new Set(selected.map((pool) => pool.poolId)).size !== selected.length) {
       throw new HttpError(503, 'The participant has multiple active authorities for an approved pool');
     }

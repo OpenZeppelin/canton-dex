@@ -7,7 +7,7 @@ import { registerAuthentication, type Caller } from '../iam/authentication.js';
 import { registerIamRoutes } from '../iam/routes.js';
 import { registerLedgerRoutes } from '../ledger/routes.js';
 import { registerOnboardingRoutes } from '../onboarding/routes.js';
-import { OnboardingStore, type ReviewPool } from '../onboarding/store.js';
+import { OnboardingStore, type ReviewPools } from '../onboarding/store.js';
 import { OnboardingWorkflow, type ExternalParties } from '../onboarding/workflow.js';
 import type { Db } from './database.js';
 import { HttpError } from './errors.js';
@@ -17,7 +17,7 @@ interface ApplicationOptions {
   readonly db: Db;
   readonly parties: ExternalParties;
   readonly issuance: OnboardingLedger;
-  readonly operatorPools: (caller: Caller) => Promise<readonly ReviewPool[]>;
+  readonly operatorPools: (caller: Caller) => Promise<ReviewPools>;
   readonly issuer: string;
   readonly keys: JWTVerifyGetKey;
 }
@@ -38,7 +38,8 @@ export async function createApp({ db, parties, issuance, operatorPools, issuer, 
     request.log.error({ err: error }, REQUEST_FAILED);
     return sendProblem(reply, 500, REQUEST_FAILED);
   });
-  await app.register(rateLimit);
+  await app.register(rateLimit, { global: false });
+  app.addHook('onRequest', app.rateLimit());
   registerAuthentication(app, {
     issuer,
     keys,

@@ -26,7 +26,12 @@ test('the compiled API starts and protects the onboarding routes', async () => {
     const response = await fetch(url, { redirect: 'manual' });
     expect(response.headers.get('x-test-instance')).toBe(instanceId);
     expect(response.status).toBe(401);
-    expect((await fetch(new URL('/v1/onboardings/mine', url))).status).toBe(401);
+    const mine = await fetch(new URL('/v1/onboardings/mine', url));
+    expect(mine.status).toBe(401);
+    const limit = Number(response.headers.get('x-ratelimit-limit'));
+    expect(limit).toBeGreaterThan(1);
+    expect(response.headers.get('x-ratelimit-remaining')).toBe(String(limit - 1));
+    expect(mine.headers.get('x-ratelimit-remaining')).toBe(String(limit - 2));
   } finally {
     await app.close();
   }

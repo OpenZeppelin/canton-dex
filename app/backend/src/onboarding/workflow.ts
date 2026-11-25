@@ -9,7 +9,7 @@ import type { Db, OnboardingsTable } from '../platform/database.js';
 import { HttpError, NotFound } from '../platform/errors.js';
 import type { LedgerStep, Onboarding, ReviewDecision } from './model.js';
 import { verifyTopology } from './signatures.js';
-import { toOnboarding, type OnboardingStore, type ReviewPool } from './store.js';
+import { toOnboarding, type OnboardingStore, type ReviewPools } from './store.js';
 
 export type ExternalParties = Pick<CantonExternalParties, 'prepare' | 'allocate' | 'confirmed' | 'enableUser'>;
 
@@ -41,8 +41,8 @@ export class OnboardingWorkflow {
     private readonly log?: Pick<FastifyBaseLogger, 'warn'>,
   ) {}
 
-  /** Saves the authenticated operator's decision after checking the pools they may approve. */
-  review(id: string, caller: Caller, decision: ReviewDecision, operatorPools: () => Promise<readonly ReviewPool[]>) {
+  /** Saves the authenticated operator's decision under the current venue delegation. */
+  review(id: string, caller: Caller, decision: ReviewDecision, operatorPools: () => Promise<ReviewPools>) {
     return this.store.review(id, caller.account, decision, operatorPools);
   }
 

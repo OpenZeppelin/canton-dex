@@ -14,6 +14,7 @@ import * as catalogue from '../../src/canton/pools.js';
 import { authenticate } from '../../src/iam/accounts.js';
 import * as kyc from '../../src/onboarding/kyc.js';
 import type { Onboarding } from '../../src/onboarding/model.js';
+import type { ReviewPools } from '../../src/onboarding/store.js';
 import type { ExternalParties } from '../../src/onboarding/workflow.js';
 import { createDatabase, initializeDatabase, type Db } from '../../src/platform/database.js';
 import { HttpError } from '../../src/platform/errors.js';
@@ -52,7 +53,7 @@ it('only recovers the party when its wallet still controls the active venue-host
 describe.skipIf(!connectionString)('onboarding runtime with PostgreSQL', () => {
   const issuer = 'https://onboarding.test';
   const schema = `onboarding_${randomUUID().replaceAll('-', '')}`;
-  const operatorPools = vi.fn(() => Promise.resolve([{ poolId: 'operator-pool', name: 'Operator pool' }]));
+  const operatorPools = vi.fn<() => Promise<ReviewPools>>().mockResolvedValue([{ poolId: 'operator-pool', name: 'Operator pool' }]);
   const parties = {
     enableUser: vi.fn<ExternalParties['enableUser']>().mockResolvedValue(undefined),
     prepare: vi.fn<ExternalParties['prepare']>(),
@@ -202,7 +203,9 @@ describe.skipIf(!connectionString)('onboarding runtime with PostgreSQL', () => {
     vi.restoreAllMocks();
   });
 
-  it.each(['active', 'revoked', 'handed over'] as const)('scopes eligible pools to the venue while delegation is %s', async (state) => {
+  it.each([
+    ['active', [{ poolId: 'pool', name: 'BASE/QUOTE' }]], ['active without pools', []], ['revoked', null], ['handed over', null],
+  ] as const)('scopes eligible pools to the venue while delegation is %s', async (state, expected) => {
     const account = await authenticate(db, issuer, 'operator', 'Operator');
     const ledger = catalogue.operatorLedger;
     const reader = await bootstrapLedger();
@@ -217,13 +220,13 @@ describe.skipIf(!connectionString)('onboarding runtime with PostgreSQL', () => {
     const contracts = vi.spyOn(ledger, 'contracts').mockResolvedValue([
       contract('other-delegation', delegation.id, { ...venue, dvv: 'other-dvv' }),
       ...(state === 'revoked' ? [] : [contract('delegation', delegation.id, {
-        ...venue, venueOperator: state === 'active' ? 'operator' : 'successor',
+        ...venue, venueOperator: state === 'handed over' ? 'successor' : 'operator',
       })]),
       contract('pool', pool.id, { dvv: 'dvv', baseToken: { instrument: { id: 'BASE' } }, quoteToken: { instrument: { id: 'QUOTE' } } }),
-      contract('config', config.id, { ...venue, poolCid: 'pool' }),
+      ...(state === 'active without pools' ? [] : [contract('config', config.id, { ...venue, poolCid: 'pool' })]),
     ]);
     const list = () => catalogue.operatorPools(db, { account, accessToken: 'verified-test-token' });
-    expect(await list()).toEqual(state === 'active' ? [{ poolId: 'pool', name: 'BASE/QUOTE' }] : []);
+    expect(await list()).toEqual(expected);
     expect(contracts).toHaveBeenCalledExactlyOnceWith('dvv', [delegation, pool, config]);
     if (state === 'active') {
       for (const readers of [['operator'], ['dvv', 'other-dvv']]) {
@@ -507,7 +510,7 @@ describe.skipIf(!connectionString)('onboarding runtime with PostgreSQL', () => {
     vi.spyOn(packageManifest, 'packages').mockResolvedValue(templates);
     vi.spyOn(catalogue.operatorLedger, 'ledgerEnd').mockResolvedValue(100);
     vi.spyOn(catalogue.operatorLedger, 'primaryParty').mockResolvedValue('operator');
-    vi.spyOn(catalogue, 'delegatedPools').mockResolvedValue([]);
+    vi.spyOn(catalogue, 'delegatedPools').mockResolvedValue(null);
     const ledgerSubmit = vi.spyOn(catalogue.operatorLedger, 'submit');
     issuance.issue.mockImplementationOnce((...args) => onboardingLedger.issue(...args));
     expect((await submit(preparationId)).json<Onboarding>()).toMatchObject({
@@ -515,8 +518,8 @@ describe.skipIf(!connectionString)('onboarding runtime with PostgreSQL', () => {
     });
     const successor = await authenticate(db, issuer, 'successor', 'Successor');
     await db.updateTable('accounts').set({ role: 'OPERATOR', party_id: 'new-operator' }).where('id', '=', successor.id).execute();
-    operatorPools.mockResolvedValueOnce([]);
-    expect((await review('operator', id, APPROVE)).statusCode).toBe(400);
+    operatorPools.mockResolvedValueOnce(null);
+    expect((await review('operator', id, APPROVE)).statusCode).toBe(403);
     expect((await review('successor', id, APPROVE)).statusCode).toBe(200);
     issuance.issue.mockResolvedValueOnce({
       updateId: 'reviewed-grant', attestationId: 'new-operator-receipt',
@@ -634,7 +637,18 @@ describe.skipIf(!connectionString)('onboarding runtime with PostgreSQL', () => {
 
   it('serializes competing reviews and keeps rejection after the server restarts', async () => {
     const onboarding = await apply('rejected-trader');
-    expect((await review('operator', onboarding.id, REJECT)).statusCode).toBe(200);
+    operatorPools.mockResolvedValueOnce(null);
+    expect((await request('operator', 'GET', '/v1/pools')).json()).toEqual([]);
+    operatorPools.mockResolvedValueOnce(null);
+    expect((await request('operator', 'GET', '/v1/admin/onboardings')).statusCode).toBe(403);
+    operatorPools.mockResolvedValueOnce(null);
+    expect((await review('operator', onboarding.id, REJECT)).statusCode).toBe(403);
+    operatorPools.mockResolvedValueOnce([]);
+    const rejected = await review('operator', onboarding.id, REJECT);
+    expect(rejected.statusCode).toBe(200);
+    expect((await review('operator', onboarding.id, REJECT)).json()).toEqual(rejected.json());
+    operatorPools.mockResolvedValueOnce(null);
+    expect((await review('operator', onboarding.id, REJECT)).statusCode).toBe(403);
     expect((await review('operator', onboarding.id, APPROVE)).statusCode).toBe(409);
     const concurrent = await apply('concurrent-trader');
     const competing = await Promise.all([
