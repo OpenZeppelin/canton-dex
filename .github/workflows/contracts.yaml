@@ -94,11 +94,12 @@ jobs:
         shell: bash
         run: |
           published_url() {
-            ./scripts/compose.sh ps --format json "$1" | jq -ser '
-              flatten[] | .Publishers[] | select(.PublishedPort > 0) | "http://\(.URL):\(.PublishedPort)"'
+            local port
+            port=$(./scripts/compose.sh config --environment | grep "^$1=" | cut -d= -f2)
+            printf 'http://127.0.0.1:%s\n' "${port:?Missing published port for $1}"
           }
-          keycloak=$(published_url nginx-keycloak)
-          ledger=$(published_url canton)
+          keycloak=$(published_url KEYCLOAK_PORT)
+          ledger=$(published_url APP_PROVIDER_LEDGER_PORT)
           credentials=$(jq -er '.clients[] | select(.clientId == "app-provider-validator") | "\(.clientId):\(.secret)"' \
             docker/modules/keycloak/conf/data/AppProvider-realm.json)
           token=$(curl -fsS --user "$credentials" -d grant_type=client_credentials \
