@@ -67,10 +67,7 @@ export function createDatabase(config: pg.PoolConfig, onError: (error: Error) =>
   return new Kysely<Database>({ dialect: new PostgresDialect({ pool }) });
 }
 
-/**
- * Applies schema.sql in one transaction, serializing concurrent initialization.
- * Existing local installations pick up the same additive schema changes as fresh databases.
- */
+/** Creates the schema in one transaction and serializes concurrent startup attempts. */
 export async function initializeDatabase(db: Db): Promise<void> {
   const schema = readFileSync(new URL('../../db/schema.sql', import.meta.url), 'utf8');
   await db.transaction().execute(async (trx) => {

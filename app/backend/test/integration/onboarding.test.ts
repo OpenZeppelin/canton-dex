@@ -377,6 +377,8 @@ describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runt
   it('accepts applications without pools and only approves eligible nonempty selections', async () => {
     operatorPools.mockResolvedValueOnce([]);
     const onboarding = await apply('approval-trader');
+    await expect(db.updateTable('onboardings').set({ approved_pools: JSON.stringify(APPROVE.approvedPoolIds) })
+      .where('id', '=', onboarding.id).execute()).rejects.toMatchObject({ code: '23514' });
     for (const invalid of [
       APPROVE,
       { ...APPROVE, approvedPoolIds: [] },
@@ -399,6 +401,10 @@ describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runt
     const { id, partyId, mine, prepare, submit, retry } = await approvedSigner(trader, pools);
     const prepared = await prepare();
     expect(prepared.statusCode).toBe(200);
+    for (const topology of [{}, { partyId: null }, { partyId: 42 }, { partyId: ' ' }]) {
+      await expect(db.updateTable('onboardings').set({ topology: JSON.stringify(topology), party_signature: 'signed' })
+        .where('id', '=', id).execute()).rejects.toMatchObject({ code: '23514' });
+    }
     let preparationId = prepared.json<Onboarding>().party?.preparationId;
     expect(preparationId).toBeTypeOf('string');
     await sql`UPDATE onboardings SET preparation_expires_at = now() WHERE id = ${id}`.execute(db);
