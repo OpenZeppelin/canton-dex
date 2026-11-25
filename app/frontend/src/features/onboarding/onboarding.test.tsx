@@ -99,7 +99,7 @@ it('sends the eligible pools selected by the operator and validates the suggeste
   expect(screen.queryByText(/p1|p2/)).toBeNull();
 });
 
-it('rejects from an empty venue and shows the decision to the trader without ledger access', async () => {
+it('rejects from an empty venue and shows the decision to the trader', async () => {
   const client = clientForTest();
   const rejected: Onboarding = {
     ...pending, status: 'REJECTED',
@@ -127,7 +127,6 @@ it('rejects from an empty venue and shows the decision to the trader without led
   await screen.findByText('Application rejected by the venue.');
   expect(screen.queryByRole('button', { name: 'Connect MetaMask' })).toBeNull();
   expect(screen.getByText('Application rejected: stopped')).toBeDefined();
-  expect(screen.queryByRole('button', { name: 'Get ledger version' })).toBeNull();
 });
 
 const signer = { publicKey: 'public-key', fingerprint: 'wallet-fingerprint' };
@@ -171,12 +170,10 @@ it('registers the approved party and resumes confirmation without another wallet
     .mockImplementationOnce(() => report({ ...prepared, party: { ...prepared.party, status: 'UNRESOLVED' }, status: 'PARTY_UNRESOLVED' }))
     .mockImplementationOnce(() => report({ ...prepared, party: registered, status: 'LEDGER_UNRESOLVED' }))
     .mockImplementationOnce(() => report({ ...prepared, party: registered, status: 'COMPLETED' }));
-  const version = vi.spyOn(client, 'getLedgerVersion').mockResolvedValue({ version: '3.7.1' });
   await screen.findByText('Connect MetaMask to register your party.');
   expect(screen.getByText('2 pools approved.')).toBeDefined();
   expect(screen.getByText('Register party: current')).toBeDefined();
   expect(screen.queryByText(/p1|p2/)).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Get ledger version' })).toBeNull();
   await clickButton('Connect MetaMask');
   await clickButton('Prepare party');
   await screen.findByText(hashHex);
@@ -196,19 +193,16 @@ it('registers the approved party and resumes confirmation without another wallet
   page.unmount();
   renderTrader(client);
   await screen.findByText('Canton has not confirmed your pool access yet.');
-  expect(screen.queryByRole('button', { name: 'Get ledger version' })).toBeNull();
   mine.mockClear();
   await clickButton('Check for updates');
   await waitFor(() => { expect(mine).toHaveBeenCalledOnce(); });
   expect(confirm).toHaveBeenCalledTimes(2);
   await clickButton('Retry pool access');
-  await clickButton('Get ledger version');
+  await screen.findByRole('heading', { name: 'Trader home' });
   expect(screen.queryByRole('button', { name: 'Connect MetaMask' })).toBeNull();
   expect(confirm).toHaveBeenCalledTimes(3);
   expect(confirm).toHaveBeenLastCalledWith(approved.id, { preparationId: 'prep' });
   expect(signTopology).toHaveBeenCalledOnce();
-  await screen.findByText('Canton Ledger API 3.7.1');
-  expect(version).toHaveBeenCalledOnce();
 });
 
 it('discards signatures for a malformed hash, changed wallet key or superseded registration', async () => {

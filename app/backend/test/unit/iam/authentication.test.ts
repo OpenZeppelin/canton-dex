@@ -38,18 +38,15 @@ function setup(overrides: Partial<AuthenticationOptions> = {}) {
   const app = Fastify();
   apps.push(app);
   registerAuthentication(app, { issuer, keys, authenticate, ...overrides });
-  app.get('/v1/ledger/version', () => ({ version: 'test' }));
   app.get('/v1/me', (request) => requireCaller(request));
   return { app, authenticate };
 }
 
 describe('account authentication', () => {
-  it('keeps ledger version public and requires a verified token for account routes', async () => {
+  it('requires a verified token for account routes', async () => {
     const { app, authenticate } = setup();
-    expect((await app.inject('/v1/ledger/version')).statusCode).toBe(200);
     expect((await app.inject('/v1/me')).statusCode).toBe(401);
-    expect((await app.inject({ url: '/v1/ledger/version', headers: { authorization: 'Bearer invalid' } })).statusCode)
-      .toBe(401);
+    expect((await me(app, 'invalid')).statusCode).toBe(401);
     expect(authenticate).not.toHaveBeenCalled();
   });
 

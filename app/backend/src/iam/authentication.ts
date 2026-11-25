@@ -37,7 +37,7 @@ export interface AuthenticationOptions {
   readonly authenticate: (issuer: string, subject: string, name: string | undefined) => Promise<Account>;
 }
 
-type Access = 'public' | 'authenticated' | Role | 'deny';
+type Access = 'authenticated' | Role | 'deny';
 
 function requestPath(url: string): string {
   const path = url.split('?')[0] ?? '';
@@ -50,7 +50,6 @@ function requestPath(url: string): string {
 
 function accessRule(path: string): Access {
   const under = (prefix: string) => path === prefix || path.startsWith(`${prefix}/`);
-  if (path === '/v1/ledger/version') return 'public';
   if (path === '/v1/me' || path === '/v1/pools') return 'authenticated';
   if (under('/v1/admin/onboardings')) return 'OPERATOR';
   if (under('/v1/onboardings')) return 'TRADER';
@@ -69,7 +68,7 @@ export function requireCaller(request: FastifyRequest): Caller {
 
 /**
  * Installs token validation and route access checks using the account's stored role.
- * Unlisted routes are denied. Supplied bearer tokens are checked even on public routes.
+ * Unlisted routes are denied.
  */
 export function registerAuthentication(app: FastifyInstance, options: AuthenticationOptions): void {
   async function verify(token: string): Promise<JWTPayload | undefined> {
@@ -90,20 +89,16 @@ export function registerAuthentication(app: FastifyInstance, options: Authentica
 
   app.decorateRequest('caller', null);
   app.addHook('onRequest', async (request, reply) => {
-    const authorization = request.headers.authorization;
-    if (authorization?.toLowerCase().startsWith('bearer')) {
-      const token = BEARER.exec(authorization)?.groups?.token;
-      const claims = token === undefined ? undefined : await verify(token);
-      if (token === undefined || claims?.iss === undefined || typeof claims.sub !== 'string' || !claims.sub.trim()) {
-        return deny(request, reply);
-      }
-      const name = typeof claims.name === 'string' ? claims.name : undefined;
-      request.caller = { account: await options.authenticate(claims.iss, claims.sub, name), accessToken: token };
+    const token = BEARER.exec(request.headers.authorization ?? '')?.groups?.token;
+    if (!token) return deny(request, reply);
+    const claims = await verify(token);
+    if (claims?.iss === undefined || typeof claims.sub !== 'string' || !claims.sub.trim()) {
+      return deny(request, reply);
     }
+    const name = typeof claims.name === 'string' ? claims.name : undefined;
+    request.caller = { account: await options.authenticate(claims.iss, claims.sub, name), accessToken: token };
     const access = accessRule(requestPath(request.url));
-    if (access === 'public') return;
-    if (request.caller && (access === 'authenticated' || access === request.caller.account.role)) return;
-    return deny(request, reply);
+    if (access !== 'authenticated' && access !== request.caller.account.role) return deny(request, reply);
   });
   app.setNotFoundHandler(deny);
 }

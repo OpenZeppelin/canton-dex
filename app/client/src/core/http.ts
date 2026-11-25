@@ -17,8 +17,6 @@ export interface HttpRequest {
   body?: unknown;
   /** Allows JSON `null` as a successful result, as on `GET /v1/onboardings/mine` before the caller applies. */
   nullable?: boolean;
-  /** Skips the access token provider and sends no Authorization header. */
-  public?: boolean;
   /** Returns undefined for any successful response, including `204 No Content`, and discards the body. */
   empty?: boolean;
 }
@@ -71,7 +69,7 @@ function resolveBase(baseUrl: string): string {
 async function bearerToken(config: DexClientConfig, signal: AbortSignal | undefined): Promise<string> {
   let token: string | null;
   try {
-    token = await config.getAccessToken?.() ?? null;
+    token = await config.getAccessToken();
   } catch (cause) {
     // An aborted signal takes precedence over a provider failure.
     signal?.throwIfAborted();
@@ -112,8 +110,10 @@ export function createSend(config: DexClientConfig): Send {
     const signal = options?.signal;
     signal?.throwIfAborted();
 
-    const headers: Record<string, string> = { accept: 'application/json, application/problem+json' };
-    if (!request.public) headers.authorization = `Bearer ${await bearerToken(config, signal)}`;
+    const headers: Record<string, string> = {
+      accept: 'application/json, application/problem+json',
+      authorization: `Bearer ${await bearerToken(config, signal)}`,
+    };
     const hasBody = request.body !== undefined;
     if (hasBody) headers['content-type'] = 'application/json';
 

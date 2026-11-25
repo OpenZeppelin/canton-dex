@@ -2,7 +2,6 @@ import type { DexClient, OnboardingStatus } from '@canton-dex/client';
 import { Banner, Button, Card, CardContent, CardHeader } from '@openzeppelin/ui-components';
 import { useAction, useAsync } from '../../app/useAsync';
 import { MetaMaskConnection, useWalletConnection } from '../../app/walletConnection';
-import { LedgerVersion } from '../ledger/LedgerVersion';
 import { OnboardingJourney } from './OnboardingJourney';
 import { ApplicationForm } from './ApplicationForm';
 import { ApplicationDetails, ApprovedPoolCount } from './ApplicationDetails';
@@ -46,7 +45,6 @@ export function TraderOnboarding({ client }: { client: DexClient }) {
         <h1>Trader home</h1>
         <p role="status">Your venue access is ready.</p>
         {walletControl}
-        <LedgerVersion client={client} />
       </section>
     );
   }

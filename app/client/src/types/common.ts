@@ -13,8 +13,8 @@ export interface DexClientConfig {
    * query/fragment delimiters, and ASCII controls inside the trimmed value are rejected.
    */
   baseUrl: string;
-  /** Read for each authenticated request; the caller manages token refresh. */
-  getAccessToken?: () => string | null | Promise<string | null>;
+  /** Supplies the current access token for each request. */
+  getAccessToken: () => string | null | Promise<string | null>;
   /** Fetch implementation; defaults to the runtime's global fetch. */
   fetchImpl?: typeof fetch;
 }

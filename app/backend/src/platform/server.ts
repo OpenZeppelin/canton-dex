@@ -5,7 +5,6 @@ import type { OnboardingLedger } from '../canton/onboarding-ledger.js';
 import { authenticate } from '../iam/accounts.js';
 import { registerAuthentication, type Caller } from '../iam/authentication.js';
 import { registerIamRoutes } from '../iam/routes.js';
-import { registerLedgerRoutes } from '../ledger/routes.js';
 import { registerOnboardingRoutes } from '../onboarding/routes.js';
 import { OnboardingStore, type ReviewPools } from '../onboarding/store.js';
 import { OnboardingWorkflow, type ExternalParties } from '../onboarding/workflow.js';
@@ -49,6 +48,5 @@ export async function createApp({ db, parties, issuance, operatorPools, issuer, 
   const store = new OnboardingStore(db);
   const workflow = new OnboardingWorkflow(db, parties, issuance, store, app.log);
   registerOnboardingRoutes(app, store, operatorPools, workflow);
-  registerLedgerRoutes(app);
   return app;
 }

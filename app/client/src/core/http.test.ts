@@ -50,7 +50,7 @@ describe('request destination', () => {
   it('requires an injected fetch when the runtime has none', () => {
     vi.stubGlobal('fetch', undefined);
     try {
-      expect(() => createSend({ baseUrl: '/api' })).toThrow(TypeError);
+      expect(() => createSend({ baseUrl: '/api', getAccessToken: () => TOKEN })).toThrow(TypeError);
     } finally {
       vi.unstubAllGlobals();
     }

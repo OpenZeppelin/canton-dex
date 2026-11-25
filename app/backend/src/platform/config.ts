@@ -29,6 +29,11 @@ export const backendHost = process.env.BACKEND_HOST || DEFAULT_BACKEND_HOST;
 export const backendPort = port('BACKEND_INTERNAL_PORT');
 export const ledgerApiUrl = process.env.DEX_LEDGER_API_URL ??
   `http://127.0.0.1:${String(port('APP_PROVIDER_LEDGER_PORT'))}`;
+const ledgerApi = new URL(ledgerApiUrl);
+if (!['http:', 'https:'].includes(ledgerApi.protocol) || ledgerApi.username || ledgerApi.password) {
+  throw new Error('DEX_LEDGER_API_URL must be an HTTP(S) URL without credentials');
+}
+
 /** Resolves the topology reader's address when an application needs to check party hosting. */
 export function topologyReadEndpoint(): string {
   return process.env.DEX_TOPOLOGY_READ_ENDPOINT ?? `127.0.0.1:${String(port('DEX_TOPOLOGY_READ_PORT'))}`;

@@ -23,7 +23,7 @@ function setup(initial = anonymous) {
     logout: vi.fn(async () => {}),
     accessToken: vi.fn(() => Promise.resolve('access-token')),
   } satisfies AuthAdapter;
-  const client = createDexClient({ baseUrl: '/api' });
+  const client = createDexClient({ baseUrl: '/api', getAccessToken: auth.accessToken });
   const show = () => render(<App auth={auth} client={client} />);
   return { auth, client, show, emit: (state: AuthState) => { publish?.(state); } };
 }
@@ -43,7 +43,6 @@ it('offers signup and retries failed sign-in without loading protected data', as
   fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
   expect(auth.login).toHaveBeenCalledTimes(2);
   expect(me).not.toHaveBeenCalled();
-  expect(screen.queryByRole('button', { name: 'Get ledger version' })).toBeNull();
 });
 
 it('uses the backend operator role to open the review queue and can sign out', async () => {

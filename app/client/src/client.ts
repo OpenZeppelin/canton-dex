@@ -7,26 +7,12 @@ import type { Profile } from './types/profile.js';
 
 /**
  * Creates a client for the DEX backend at `baseUrl`. It reads the access token for
- * each authenticated request and never retries a request. Invalid configuration
+ * each request and never retries a request. Invalid configuration
  * throws `TypeError` before any request is sent.
  */
 export function createDexClient(config: DexClientConfig) {
   const send = createSend(config);
   return {
-    /**
-     * Reads the Canton Ledger API version without an access token. Uses a ten-second
-     * timeout unless the caller supplies an abort signal. Rejects a missing or blank version.
-     */
-    async getLedgerVersion(options?: RequestOptions) {
-      const { version } = await send<{ version?: unknown }>(
-        { method: 'GET', path: '/v1/ledger/version', public: true },
-        { signal: options?.signal ?? AbortSignal.timeout(10_000) },
-      );
-      if (typeof version !== 'string' || !version.trim()) {
-        throw new Error('DEX API returned an invalid ledger version');
-      }
-      return { version };
-    },
     /** Returns the signed-in account's stored role and current party binding. */
     me: (options?: RequestOptions) => get<Profile>(send, '/v1/me', options),
     onboarding: createOnboardingApi(send),
