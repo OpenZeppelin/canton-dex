@@ -18,6 +18,18 @@ jobs:
       fail-fast: false
       matrix:
         check: [build, lint, test]
+    env:
+      PGPASSWORD: backend-ci
+    services:
+      postgres:
+        image: ${{ matrix.check == 'test' && 'postgres:14' || '' }}
+        env:
+          POSTGRES_PASSWORD: ${{ env.PGPASSWORD }}
+        ports:
+          - 127.0.0.1::5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 2s --health-timeout 3s --health-retries 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -25,18 +37,8 @@ jobs:
           node-version: 26.13.1
           package-manager-cache: false
       - run: npm --prefix app/backend ci
-      - name: Start test database
-        if: matrix.check == 'test'
-        working-directory: app
-        run: |
-          ./scripts/compose.sh up --wait --wait-timeout 60 database
-          node --env-file=.env.example --input-type=module <<'JS'
-          import { appendFileSync } from 'node:fs';
-          const env = process.env;
-          const url = new URL(`postgresql://127.0.0.1:${env.DEX_DATABASE_PORT}`);
-          url.username = env.DEX_DATABASE_USER;
-          url.password = env.DEX_DATABASE_PASSWORD;
-          url.pathname = encodeURIComponent(env.DEX_DATABASE_NAME);
-          appendFileSync(env.GITHUB_ENV, `DEX_TEST_DATABASE_URL=${url.href}\n`);
-          JS
       - run: make -C app ${{ matrix.check }}-backend
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: ${{ job.services.postgres.ports['5432'] }}
+          PGUSER: postgres

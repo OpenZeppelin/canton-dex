@@ -61,7 +61,7 @@ it('verifies the prepared and effective mappings against the wallet and venue', 
   }
 });
 
-describe.skipIf(!connectionString)('onboarding runtime with PostgreSQL', () => {
+describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runtime with PostgreSQL', () => {
   const issuer = 'https://onboarding.test';
   const schema = `onboarding_${randomUUID().replaceAll('-', '')}`;
   const operatorPools = vi.fn<() => Promise<ReviewPools>>().mockResolvedValue([{ poolId: 'operator-pool', name: 'Operator pool' }]);
@@ -187,7 +187,7 @@ describe.skipIf(!connectionString)('onboarding runtime with PostgreSQL', () => {
   }
 
   beforeAll(async () => {
-    if (!connectionString) throw new Error('DEX_TEST_DATABASE_URL is required');
+    if (!connectionString && !process.env.PGPORT) throw new Error('PostgreSQL service port is missing in CI');
     const onError = (error: Error) => { throw error; };
     administrator = createDatabase({ connectionString }, onError);
     cleanup.push(() => administrator.destroy());
