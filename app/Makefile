@@ -77,9 +77,8 @@ build-contracts:
 test-contracts: build-contracts
 	@./scripts/test-contracts.sh
 
-# Build the DARs imported by the test package before linting it.
+# The test package imports the contract DAR when initializing its package database.
 lint-contracts:
-	@cd contracts && dpm install package && DAML_PACKAGE=onboarding dpm build
-	@cd contracts/onboarding && dpm damlc lint
+	@cd contracts && dpm install package && DAML_PACKAGE=. dpm build
 	@cd contracts/tests && dpm damlc init && dpm damlc lint
-	@cd contracts && dpm damlc init && dpm damlc lint
+	@cd contracts && dpm damlc lint

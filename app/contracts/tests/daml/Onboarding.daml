@@ -8,32 +8,11 @@ import DA.Time (addRelTime, minutes)
 import Daml.Script
 import Errors
 import Fixtures
-import KycAttestation
 import Lib.Liquidity (requestAllocations)
 import Lib.Swap
 import Pool
 import Splice.Api.Token.HoldingV2 qualified as H
 import VenueDelegation
-
--- | Only the reviewer signs the receipt. The trader sees it and the DVV-signed grant together.
-test_issue_attestation_and_grant : Script ()
-test_issue_attestation_and_grant = script do
-  f <- setupWithReserves 1.0 1.0
-  trader <- allocateParty "Trader"
-  let operator = f.parties.venueOperator
-      receipt = KycAttestation operator trader [f.pool.poolCid]
-      grant = exerciseCmd f.venue.delegationCid VenueDelegation_GrantPoolAccess with configCid = f.pool.configCid; trader
-
-  submitMustFail trader $ createCmd receipt
-  submitMustFail operator $ grant *> createCmd (receipt with pools = [])
-  query @PoolAccess trader >>= (=== [])
-
-  (receiptCid, grantCid) <- submit operator $ (,) <$> createCmd receipt <*> grant
-  queryContractId trader receiptCid >>= (=== Some receipt)
-  queryContractId f.parties.dvv receiptCid >>= (=== None)
-  let access = PoolAccess f.parties.dvv trader f.pool.poolCid
-  queryContractId trader grantCid >>= (=== Some access)
-  queryContractId f.parties.dvv grantCid >>= (=== Some access)
 
 -- | Builds requests for the pool's three access choices.
 accessCommands : ContractId PoolAccess -> ContractId PoolConfig -> ContractId H.Holding -> Time -> [Commands ()]

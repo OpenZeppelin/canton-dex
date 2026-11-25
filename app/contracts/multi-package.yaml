@@ -1,5 +1,4 @@
 sdk-version: 3.7.1
 packages:
   - .
-  - onboarding
   - tests

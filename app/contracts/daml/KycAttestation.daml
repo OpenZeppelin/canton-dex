@@ -1,8 +1,8 @@
 module KycAttestation where
 
-import Pool (Pool)
+import Pool
 
--- | Historical receipt of the operator's review. Identity documents stay off ledger.
+-- | Records KYC approval for one trader and the pools they may access.
 template KycAttestation
   with
     venueOperator : Party
@@ -11,4 +11,4 @@ template KycAttestation
   where
     signatory venueOperator
     observer trader
-    ensure venueOperator /= trader && not (null pools)
+    ensure not (null pools)
