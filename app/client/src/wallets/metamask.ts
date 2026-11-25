@@ -32,7 +32,7 @@ interface SnapEntry {
   readonly enabled?: boolean;
 }
 
-function isMetaMaskProvider(candidate: unknown): candidate is Eip1193Provider {
+function isCompatibleProvider(candidate: unknown): candidate is Eip1193Provider {
   if (candidate === null || typeof candidate !== 'object') return false;
   const provider = candidate as Record<string, unknown>;
   return typeof provider.request === 'function' && typeof provider.on === 'function' &&
@@ -44,7 +44,7 @@ function announcedFlask(scope: Window): Eip1193Provider | undefined {
   let flask: Eip1193Provider | undefined;
   const collect = (event: Event) => {
     const detail = (event as CustomEvent<AnnouncedProvider | undefined>).detail;
-    if (detail?.info?.rdns === FLASK_RDNS && isMetaMaskProvider(detail.provider)) flask ??= detail.provider;
+    if (detail?.info?.rdns === FLASK_RDNS && isCompatibleProvider(detail.provider)) flask ??= detail.provider;
   };
   scope.addEventListener('eip6963:announceProvider', collect);
   scope.dispatchEvent(new Event('eip6963:requestProvider'));
@@ -52,7 +52,6 @@ function announcedFlask(scope: Window): Eip1193Provider | undefined {
   return flask;
 }
 
-/** A provider can throw synchronously or reject; either failure means it is not Flask. */
 async function reportsFlask(provider: Eip1193Provider): Promise<boolean> {
   try {
     const version = await provider.request({ method: 'web3_clientVersion' });
@@ -62,7 +61,7 @@ async function reportsFlask(provider: Eip1193Provider): Promise<boolean> {
   }
 }
 
-/** Finds MetaMask Flask by its EIP-6963 announcement, then as a genuine injected MetaMask. */
+/** Uses Flask's EIP-6963 identifier. Legacy providers must report both the MetaMask flag and a Flask version. */
 async function requireFlask(scope: Window): Promise<Eip1193Provider> {
   const announced = announcedFlask(scope);
   if (announced) return announced;
@@ -70,7 +69,7 @@ async function requireFlask(scope: Window): Promise<Eip1193Provider> {
   const candidates = new Set<unknown>(Array.isArray(injected?.providers) ? injected.providers : []);
   candidates.add(injected);
   for (const provider of candidates) {
-    if (isMetaMaskProvider(provider) && provider.isMetaMask && await reportsFlask(provider)) return provider;
+    if (isCompatibleProvider(provider) && provider.isMetaMask && await reportsFlask(provider)) return provider;
   }
   throw new WalletError('missing', 'MetaMask Flask was not found in this browser. Install it, then reload this page.');
 }

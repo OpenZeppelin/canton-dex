@@ -35,8 +35,11 @@ export function MetaMaskConnection() {
   return (
     <div className="grid gap-3">
       {error && <Banner variant="error" dismissible={false}>{error.message}</Banner>}
-      <Button variant={session ? 'secondary' : 'default'} disabled={connecting}
-        onClick={session ? disconnect : () => { void connect(); }}>
+      <Button variant={session ? 'secondary' : 'default'} aria-disabled={connecting} onClick={() => {
+        if (connecting) return;
+        if (session) disconnect();
+        else void connect();
+      }}>
         {connecting ? 'Finish or dismiss the prompt in MetaMask' : session ? 'Disconnect MetaMask' : 'Connect MetaMask'}
       </Button>
     </div>

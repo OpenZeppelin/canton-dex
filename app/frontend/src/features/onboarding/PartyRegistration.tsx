@@ -4,6 +4,8 @@ import { Banner, Input, Label, LoadingButton } from '@openzeppelin/ui-components
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useAction, useLive } from '../../app/useAsync';
 
+const invalidHashMessage = 'The venue returned an invalid registration hash.';
+
 interface PartyRegistrationProps {
   client: DexClient;
   request: Onboarding;
@@ -38,7 +40,7 @@ export function PartyRegistration({ client, request, session, onChanged }: Party
   const action = useAction(async () => {
     if (!current() || !keyIndex || !isKeyIndex(index)) return;
     if (party && matchingKey) {
-      if (!party.multiHash || !hash) return;
+      if (!party.multiHash || !hash) throw new Error(invalidHashMessage);
       if (!unexpired(party)) throw new Error('The registration expired. Prepare it again.');
       const signed = await session.wallet.signTopology(party.multiHash, index);
       if (!current()) return;
@@ -89,8 +91,9 @@ export function PartyRegistration({ client, request, session, onChanged }: Party
           </dl>
         )}
       </details>
-      {action.error && <Banner variant="error" dismissible={false}>{action.error.message}</Banner>}
-      {invalidHash && <p role="alert">The venue returned an invalid registration hash.</p>}
+      {invalidHash ? <p role="alert">{invalidHashMessage}</p> : action.error && (
+        <Banner variant="error" dismissible={false}>{action.error.message}</Banner>
+      )}
       <LoadingButton loading={action.pending} disabled={action.pending || keyIndex === '' || !isKeyIndex(index) || invalidHash} onClick={() => { void action.perform(); }}>
         {!party ? 'Prepare party' : matchingKey ? 'Sign and register with MetaMask' : 'Verify wallet key'}
       </LoadingButton>

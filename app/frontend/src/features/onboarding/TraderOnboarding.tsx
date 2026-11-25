@@ -27,6 +27,8 @@ export function TraderOnboarding({ client }: { client: DexClient }) {
   });
   const request = onboarding.data;
   const review = request?.review;
+  const registerParty = request?.status === 'AWAITING_PARTY' || request?.status === 'PARTY_REJECTED';
+  const walletControl = (registerParty || session) && <MetaMaskConnection />;
   const retryLabel = request?.status === 'PARTY_UNRESOLVED' ? 'Retry signed registration'
     : request?.status === 'LEDGER_UNRESOLVED' && request.party?.confirmed ? 'Retry pool access' : undefined;
   const retry = useAction(async () => {
@@ -43,7 +45,7 @@ export function TraderOnboarding({ client }: { client: DexClient }) {
       <section className="flex flex-col gap-4">
         <h1>Trader home</h1>
         <p role="status">Your venue access is ready.</p>
-        <MetaMaskConnection />
+        {walletControl}
         <LedgerVersion client={client} />
       </section>
     );
@@ -52,7 +54,7 @@ export function TraderOnboarding({ client }: { client: DexClient }) {
   return (
     <section className="onboarding-page flex flex-col gap-6">
       <h1>Trader onboarding</h1>
-      <MetaMaskConnection />
+      {!request && walletControl}
       {onboarding.error && (
         <Banner variant="error" dismissible={false}>
           {onboarding.error.message} <Button variant="link" onClick={onboarding.reload}>Try again</Button>
@@ -74,7 +76,9 @@ export function TraderOnboarding({ client }: { client: DexClient }) {
                   </>
                 )}
               {progressMessages[request.status] && <p role="status">{progressMessages[request.status]}</p>}
-              {session && (request.status === 'AWAITING_PARTY' || request.status === 'PARTY_REJECTED') && (
+              {registerParty && !session && <p>Connect MetaMask to register your party.</p>}
+              {walletControl}
+              {registerParty && session && (
                 <PartyRegistration client={client} request={request} session={session} onChanged={onboarding.reload} />
               )}
               {request.status === 'PARTY_CONFLICT' && <p role="alert">This party could not be linked to your account. Contact the venue operator.</p>}

@@ -45,6 +45,7 @@ it('sends selected document metadata and resumes the saved application on a new 
   const submit = vi.spyOn(client.onboarding, 'submitApplication').mockResolvedValue(pending);
   const page = renderTrader(client);
   const submitButton = await screen.findByRole('button', { name: 'Submit application' });
+  expect(screen.queryByRole('button', { name: 'Connect MetaMask' })).toBeNull();
   fireEvent.change(screen.getByRole('textbox', { name: 'Legal name' }), { target: { value: '  Patagonia Markets ' } });
   const country = screen.getByRole('textbox', { name: 'Country of incorporation' });
   fireEvent.change(country, { target: { value: 'ARG' } });
@@ -67,6 +68,7 @@ it('sends selected document metadata and resumes the saved application on a new 
   page.unmount();
   renderTrader(client);
   await screen.findByText('Patagonia Markets');
+  expect(screen.queryByRole('button', { name: 'Connect MetaMask' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Submit application' })).toBeNull();
 });
 
@@ -123,107 +125,120 @@ it('rejects from an empty venue and shows the decision to the trader without led
   page.unmount();
   renderTrader(client);
   await screen.findByText('Application rejected by the venue.');
+  expect(screen.queryByRole('button', { name: 'Connect MetaMask' })).toBeNull();
   expect(screen.getByText('Application rejected: stopped')).toBeDefined();
   expect(screen.queryByRole('button', { name: 'Get ledger version' })).toBeNull();
 });
 
-it('registers the matching wallet key and opens trader home after ledger confirmation', async () => {
+const signer = { publicKey: 'public-key', fingerprint: 'wallet-fingerprint' };
+const hashHex = '1220' + 'ab'.repeat(32);
+const hashBase64 = btoa(String.fromCharCode(0x12, 0x20) + '\xab'.repeat(32));
+const signButton = 'Sign and register with MetaMask';
+
+function setupRegistration() {
   const client = clientForTest();
-  let record = approved;
-  const mine = vi.spyOn(client.onboarding, 'mine').mockImplementation(() => Promise.resolve(record));
-  const signer = { publicKey: 'public-key', fingerprint: 'wallet-fingerprint' };
-  const hashBytes = String.fromCharCode(0x12, 0x20) + '\xab'.repeat(32);
+  const mine = vi.spyOn(client.onboarding, 'mine').mockResolvedValue(approved);
+  function report(next: Onboarding) {
+    mine.mockResolvedValue(next);
+    return Promise.resolve(next);
+  }
+  const prepared = { ...approved, party: {
+    preparationId: 'prep', partyId: 'trader::namespace', publicKey: signer.publicKey, publicKeyFingerprint: signer.fingerprint,
+    expiresAt: new Date(Date.now() + 600_000).toISOString(), multiHash: hashBase64, synchronizerId: 'venue-network',
+    participantId: 'venue-node', status: 'PREPARED', topologyTransactions: ['topology'], confirmed: false,
+  } } satisfies Onboarding;
+  const prepare = vi.spyOn(client.onboarding, 'prepareParty').mockImplementation(() => report(prepared));
   let walletChanged = () => {};
-  const signTopology = vi.fn().mockResolvedValueOnce({ signature: 'wrong', fingerprint: 'other' })
-    .mockImplementationOnce(() => { walletChanged(); return Promise.resolve({ signature: 'stale', fingerprint: signer.fingerprint }); })
-    .mockResolvedValue({ signature: 'signature', fingerprint: signer.fingerprint });
-  const snap: CantonWallet = {
+  const signature = { signature: 'signature', fingerprint: signer.fingerprint };
+  const signTopology = vi.fn<CantonWallet['signTopology']>().mockResolvedValue(signature);
+  const connection = createWalletConnection('trader', () => ({
     status: () => Promise.resolve('connected'), connect: () => Promise.resolve(),
     subscribe: (listener) => { walletChanged = listener; return Promise.resolve(() => {}); },
     publicKey: () => Promise.resolve(signer), signTopology,
-  };
-  const connection = createWalletConnection('trader', () => snap);
-  const prepare = vi.spyOn(client.onboarding, 'prepareParty').mockImplementation(() => {
-    record = { ...approved, party: {
-      preparationId: 'prep', partyId: 'trader::namespace', publicKey: signer.publicKey, publicKeyFingerprint: signer.fingerprint,
-      expiresAt: new Date(Date.now() + 600_000).toISOString(),
-      multiHash: btoa(hashBytes), synchronizerId: 'venue-network', participantId: 'venue-node', status: 'PREPARED',
-      topologyTransactions: ['topology'], confirmed: false,
-    } };
-    return Promise.resolve(record);
-  });
-  const confirm = vi.spyOn(client.onboarding, 'confirmParty').mockImplementation((_id, submission) => {
-    if (!record.party) throw new Error('Expected the signed party.');
-    if (submission.signature) record = { ...record, party: { ...record.party, status: 'UNRESOLVED' }, status: 'PARTY_UNRESOLVED' };
-    else if (!record.party.confirmed) record = { ...record, party: { ...record.party, status: 'CONFIRMED', confirmed: true }, status: 'LEDGER_UNRESOLVED' };
-    else record = { ...record, status: 'COMPLETED' };
-    return Promise.resolve(record);
-  });
-  const version = vi.spyOn(client, 'getLedgerVersion').mockResolvedValue({ version: '3.7.1' });
+  }));
   const page = renderTrader(client, connection);
-  await screen.findByText('Application approved.');
-  await screen.findByText('2 pools approved.');
+  return { client, prepared, mine, report, prepare, signTopology, signature, changeWallet: () => { walletChanged(); }, page };
+}
+
+async function clickButton(name: string) {
+  fireEvent.click(await screen.findByRole('button', { name }));
+}
+
+it('registers the approved party and resumes confirmation without another wallet signature', async () => {
+  const { client, prepared, mine, report, prepare, signTopology, page } = setupRegistration();
+  const registered = { ...prepared.party, status: 'CONFIRMED', confirmed: true } as const;
+  const confirm = vi.spyOn(client.onboarding, 'confirmParty')
+    .mockImplementationOnce(() => report({ ...prepared, party: { ...prepared.party, status: 'UNRESOLVED' }, status: 'PARTY_UNRESOLVED' }))
+    .mockImplementationOnce(() => report({ ...prepared, party: registered, status: 'LEDGER_UNRESOLVED' }))
+    .mockImplementationOnce(() => report({ ...prepared, party: registered, status: 'COMPLETED' }));
+  const version = vi.spyOn(client, 'getLedgerVersion').mockResolvedValue({ version: '3.7.1' });
+  await screen.findByText('Connect MetaMask to register your party.');
+  expect(screen.getByText('2 pools approved.')).toBeDefined();
   expect(screen.getByText('Register party: current')).toBeDefined();
   expect(screen.queryByText(/p1|p2/)).toBeNull();
   expect(screen.queryByRole('button', { name: 'Get ledger version' })).toBeNull();
-  async function connect() {
-    fireEvent.click(await screen.findByRole('button', { name: 'Connect MetaMask' }));
-  }
-  await connect();
-  fireEvent.click(await screen.findByRole('button', { name: 'Prepare party' }));
-  await screen.findByText('venue-network');
-  expect(screen.getByText('1220' + 'ab'.repeat(32))).toBeDefined();
+  await clickButton('Connect MetaMask');
+  await clickButton('Prepare party');
+  await screen.findByText(hashHex);
   expect(prepare).toHaveBeenCalledWith(approved.id, { publicKey: signer.publicKey });
-  const sign = screen.getByRole('button', { name: 'Sign and register with MetaMask' });
-  if (!record.party) throw new Error('Expected the prepared party.');
-  mine.mockResolvedValueOnce({ ...record, party: { ...record.party, multiHash: 'malformed' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }));
-  await screen.findByText('The venue returned an invalid registration hash.');
-  fireEvent.click(sign);
-  expect(signTopology).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }));
-  await screen.findByText('1220' + 'ab'.repeat(32));
-  fireEvent.click(sign);
-  await screen.findByText('The signature came from a different wallet key.');
-  expect(confirm).not.toHaveBeenCalled();
-  fireEvent.click(sign);
-  await screen.findByText('The wallet account or network changed. Connect again.');
-  expect(confirm).not.toHaveBeenCalled();
-  await connect();
-  fireEvent.click(await screen.findByRole('button', { name: 'Verify wallet key' }));
-  let finishSignature!: () => void;
-  const pendingSignature = new Promise<void>((resolve) => { finishSignature = resolve; })
-    .then(() => ({ signature: 'obsolete', fingerprint: signer.fingerprint }));
-  signTopology.mockReturnValueOnce(pendingSignature);
-  fireEvent.click(await screen.findByRole('button', { name: 'Sign and register with MetaMask' }));
-  record = { ...record, party: { ...record.party, preparationId: 'replacement', synchronizerId: 'updated-network' } };
-  fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }));
-  await screen.findByText('updated-network');
-  await act(async () => { finishSignature(); await pendingSignature; });
-  expect(screen.getByText('The registration changed or expired. Review it and try again.')).toBeDefined();
-  expect(confirm).not.toHaveBeenCalled();
-  fireEvent.click(await screen.findByRole('button', { name: 'Sign and register with MetaMask' }));
-  expect(signTopology).toHaveBeenCalledWith(btoa(hashBytes), 0);
-  const retry = await screen.findByRole('button', { name: 'Retry signed registration' });
-  expect(confirm).toHaveBeenCalledWith(approved.id, { preparationId: 'replacement', signature: 'signature' });
-  expect(screen.queryByRole('button', { name: 'Sign and register with MetaMask' })).toBeNull();
-  fireEvent.click(retry);
+  await clickButton(signButton);
+  await screen.findByRole('button', { name: 'Retry signed registration' });
+  expect(confirm).toHaveBeenCalledWith(approved.id, { preparationId: 'prep', signature: 'signature' });
+  expect(signTopology).toHaveBeenCalledWith(hashBase64, 0);
+  expect(screen.queryByRole('button', { name: signButton })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Disconnect MetaMask' })).toBeDefined();
+  await clickButton('Retry signed registration');
   await screen.findByText('Canton has not confirmed your pool access yet.');
-  expect(confirm).toHaveBeenLastCalledWith(approved.id, { preparationId: 'replacement' });
+  expect(confirm).toHaveBeenLastCalledWith(approved.id, { preparationId: 'prep' });
   page.unmount();
   renderTrader(client);
   await screen.findByText('Canton has not confirmed your pool access yet.');
   expect(screen.queryByRole('button', { name: 'Get ledger version' })).toBeNull();
   mine.mockClear();
-  fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }));
+  await clickButton('Check for updates');
   await waitFor(() => { expect(mine).toHaveBeenCalledOnce(); });
   expect(confirm).toHaveBeenCalledTimes(2);
-  const signCount = signTopology.mock.calls.length;
-  fireEvent.click(screen.getByRole('button', { name: 'Retry pool access' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Get ledger version' }));
+  await clickButton('Retry pool access');
+  await clickButton('Get ledger version');
+  expect(screen.queryByRole('button', { name: 'Connect MetaMask' })).toBeNull();
   expect(confirm).toHaveBeenCalledTimes(3);
-  expect(confirm).toHaveBeenLastCalledWith(approved.id, { preparationId: 'replacement' });
-  expect(signTopology).toHaveBeenCalledTimes(signCount);
+  expect(confirm).toHaveBeenLastCalledWith(approved.id, { preparationId: 'prep' });
+  expect(signTopology).toHaveBeenCalledOnce();
   await screen.findByText('Canton Ledger API 3.7.1');
   expect(version).toHaveBeenCalledOnce();
+});
+
+it('discards signatures for a malformed hash, changed wallet key or superseded registration', async () => {
+  const { client, mine, prepared, signTopology, signature, changeWallet } = setupRegistration();
+  const confirm = vi.spyOn(client.onboarding, 'confirmParty').mockResolvedValue(prepared);
+  await clickButton('Connect MetaMask');
+  await clickButton('Prepare party');
+  await screen.findByText(hashHex);
+  mine.mockResolvedValueOnce({ ...prepared, party: { ...prepared.party, multiHash: 'malformed' } });
+  await clickButton('Check for updates');
+  await screen.findByText('The venue returned an invalid registration hash.');
+  await clickButton(signButton);
+  expect(signTopology).not.toHaveBeenCalled();
+  await clickButton('Check for updates');
+  await screen.findByText(hashHex);
+  signTopology.mockResolvedValueOnce({ ...signature, fingerprint: 'other' });
+  await clickButton(signButton);
+  await screen.findByText('The signature came from a different wallet key.');
+  signTopology.mockImplementationOnce(() => { changeWallet(); return Promise.resolve(signature); });
+  await clickButton(signButton);
+  await screen.findByText('The wallet account or network changed. Connect again.');
+  await clickButton('Connect MetaMask');
+  await clickButton('Verify wallet key');
+  let finishSignature!: () => void;
+  const pendingSignature = new Promise<void>((resolve) => { finishSignature = resolve; }).then(() => signature);
+  signTopology.mockReturnValueOnce(pendingSignature);
+  await clickButton(signButton);
+  mine.mockResolvedValue({ ...prepared, party: { ...prepared.party, preparationId: 'replacement', synchronizerId: 'updated-network' } });
+  await clickButton('Check for updates');
+  await screen.findByText('updated-network');
+  await act(async () => { finishSignature(); await pendingSignature; });
+  expect(screen.getByText('The registration changed or expired. Review it and try again.')).toBeDefined();
+  expect(confirm).not.toHaveBeenCalled();
+  await clickButton(signButton);
+  await waitFor(() => { expect(confirm).toHaveBeenCalledWith(approved.id, { preparationId: 'replacement', signature: 'signature' }); });
 });

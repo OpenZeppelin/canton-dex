@@ -4,6 +4,7 @@ import { MIN_SNAP_VERSION, SNAP_ID, SNAP_VERSION_RANGE } from './snap.js';
 import { WalletError } from './types.js';
 
 const installed = { id: SNAP_ID, version: MIN_SNAP_VERSION, blocked: false, enabled: true };
+const topologyHash = 'EiCrq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urqw==';
 const failureModes = [
   (cause: unknown): Promise<never> => { throw cause; },
   async (cause: unknown): Promise<never> => {
@@ -99,25 +100,15 @@ it('requests the required Snap once without exporting keys or signing', async ()
   ]);
 });
 
-it('checks the exported key and signs with the connected provider after the browser replaces its injected wallet', async () => {
+it('validates the exported key and signature and sends the full topology hash for the requested key index', async () => {
   const keyHex = '3056301006072a8648ce3d020106052b8104000a03420004' +
     '79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798' +
     '483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8';
   const keyBase64 = 'MFYwEAYHKoZIzj0CAQYFK4EEAAoDQgAEeb5mfvncu6xVoGKVzocLBwKb/NstzijZWfKBWxb4F5hIOtp3JqPEZV2k+/wOEQio/Re0SKaFVBmcR9CP+xDUuA==';
   const fingerprint = '1220ea5e78baa16cdeb93bf877a8315ad593365186631f161cf6e5f40b1e87766f6f';
-  const topologyHash = 'EiCrq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urqw==';
   const wallet = createMetaMaskWallet();
-  const { provider, emit } = flask({ [SNAP_ID]: installed });
+  const { provider } = flask({ [SNAP_ID]: installed });
   await wallet.connect();
-  const replacement = flask();
-  const changed = vi.fn();
-  const unsubscribe = await wallet.subscribe(changed);
-  replacement.emit('accountsChanged');
-  expect(changed).not.toHaveBeenCalled();
-  emit('accountsChanged');
-  expect(changed).toHaveBeenCalledOnce();
-  unsubscribe();
-  expect(await wallet.status()).toBe('connected');
   const reply = (value: unknown) => provider.request.mockResolvedValueOnce(value);
 
   reply({ spkiDer: keyHex, fingerprint });
@@ -138,7 +129,6 @@ it('checks the exported key and signs with the connected provider after the brow
   await expect(wallet.signTopology(topologyHash, 7)).rejects.toMatchObject({ kind: 'response' });
   provider.request.mockRejectedValueOnce({ data: { message: 'User rejected topology signing' } });
   await expect(wallet.signTopology(topologyHash, 7)).rejects.toMatchObject({ kind: 'rejected' });
-  expect(replacement.provider.request).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -182,14 +172,24 @@ it('rejects a malformed Snap installation result', async () => {
   await expect(createMetaMaskWallet().connect()).rejects.toMatchObject({ kind: 'response' });
 });
 
-it('removes all account, network, and disconnect listeners', async () => {
-  const { provider, emit } = flask();
+it('keeps Snap requests and event listeners on the authorized provider when another wallet takes its place', async () => {
+  const { provider, emit } = flask({ [SNAP_ID]: installed });
+  const wallet = createMetaMaskWallet();
+  await wallet.connect();
+  const replacement = flask();
+  expect(await wallet.status()).toBe('connected');
   const changed = vi.fn();
-  const unsubscribe = await createMetaMaskWallet().subscribe(changed);
+  const unsubscribe = await wallet.subscribe(changed);
+  replacement.emit('accountsChanged');
+  expect(changed).not.toHaveBeenCalled();
   for (const event of ['accountsChanged', 'chainChanged', 'disconnect']) emit(event);
   expect(changed).toHaveBeenCalledTimes(3);
   unsubscribe();
   for (const event of ['accountsChanged', 'chainChanged', 'disconnect']) emit(event);
   expect(changed).toHaveBeenCalledTimes(3);
   expect(provider.removeListener).toHaveBeenCalledTimes(3);
+  provider.request.mockRejectedValue({ code: 4001 });
+  await expect(wallet.publicKey(7)).rejects.toMatchObject({ kind: 'rejected' });
+  await expect(wallet.signTopology(topologyHash, 7)).rejects.toMatchObject({ kind: 'rejected' });
+  expect(replacement.provider.request).not.toHaveBeenCalled();
 });

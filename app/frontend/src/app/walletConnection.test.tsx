@@ -16,17 +16,20 @@ it('connects directly, discards a previous login’s pending prompt and allows r
     publicKey: vi.fn<CantonWallet['publicKey']>(), signTopology: vi.fn<CantonWallet['signTopology']>(),
   };
   const connection = createWalletConnection('alice', () => wallet);
-  const workspace = (identity: string) => (
+  const workspace = (identity: string | null) => (
     <StrictMode>
       <WalletConnectionProvider identity={identity} connection={connection}><MetaMaskConnection /></WalletConnectionProvider>
     </StrictMode>
   );
   const page = render(workspace('alice'));
   const connect = () => fireEvent.click(screen.getByRole('button', { name: 'Connect MetaMask' }));
-  connect();
+  const button = screen.getByRole('button', { name: 'Connect MetaMask' });
+  button.focus();
+  act(() => { fireEvent.click(button); fireEvent.click(button); });
   await waitFor(() => { expect(wallet.connect).toHaveBeenCalledOnce(); });
+  expect(document.activeElement).toBe(button);
   page.rerender(workspace('bob'));
-  expect(screen.getByRole('button', { name: 'Finish or dismiss the prompt in MetaMask' }).hasAttribute('disabled')).toBe(true);
+  expect(screen.getByRole('button', { name: 'Finish or dismiss the prompt in MetaMask' }).getAttribute('aria-disabled')).toBe('true');
   await act(async () => { finishPrompt(); await pending; });
   expect(wallet.subscribe).not.toHaveBeenCalled();
   connect();
@@ -34,5 +37,16 @@ it('connects directly, discards a previous login’s pending prompt and allows r
   connect();
   fireEvent.click(await screen.findByRole('button', { name: 'Disconnect MetaMask' }));
   expect(unsubscribe).toHaveBeenCalledOnce();
-  expect(screen.getByRole('button', { name: 'Connect MetaMask' })).toBeDefined();
+  connect();
+  await screen.findByRole('button', { name: 'Disconnect MetaMask' });
+  const beforeLogout = connection.getSnapshot().session;
+  page.rerender(workspace(null));
+  expect(beforeLogout?.isCurrent()).toBe(false);
+  expect(unsubscribe).toHaveBeenCalledTimes(2);
+  page.rerender(workspace('alice'));
+  connect();
+  await screen.findByRole('button', { name: 'Disconnect MetaMask' });
+  page.unmount();
+  expect(connection.getSnapshot().session).toBeNull();
+  expect(unsubscribe).toHaveBeenCalledTimes(3);
 });
