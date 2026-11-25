@@ -40,6 +40,16 @@ jobs:
         run: echo "$HOME/.dpm/bin" >> "$GITHUB_PATH"
       - name: Build contracts
         run: ./app/scripts/build-contracts.sh
+
+  localnet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build and deploy contracts to LocalNet
+        run: make -C app docker-localnet
+      - name: Check Canton synchronizer connection
+        run: ./app/scripts/check-localnet.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: contract-dars
@@ -59,7 +69,7 @@ jobs:
         run: make -C app lint-contracts
 
   test:
-    needs: build
+    needs: [build, localnet]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -71,37 +81,9 @@ jobs:
       - *cache-dpm
       - *install-dpm
       - *dpm-path
-      - &download-dars
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: contract-dars
           path: app/build/dars
       - name: Test contracts
         run: ./app/scripts/test-contracts.sh
-
-  deploy:
-    name: Deploy contracts to LocalNet
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - *download-dars
-      - name: Start LocalNet
-        run: make -C app docker-localnet
-      - name: Upload DARs to the AppProvider participant
-        working-directory: app
-        shell: bash
-        run: |
-          published_url() {
-            local port
-            port=$(./scripts/compose.sh config --environment | grep "^$1=" | cut -d= -f2)
-            printf 'http://127.0.0.1:%s\n' "${port:?Missing published port for $1}"
-          }
-          keycloak=$(published_url KEYCLOAK_PORT)
-          ledger=$(published_url APP_PROVIDER_LEDGER_PORT)
-          credentials=$(jq -er '.clients[] | select(.clientId == "app-provider-validator") | "\(.clientId):\(.secret)"' \
-            docker/modules/keycloak/conf/data/AppProvider-realm.json)
-          token=$(curl -fsS --user "$credentials" -d grant_type=client_credentials \
-            "$keycloak/realms/AppProvider/protocol/openid-connect/token" | jq -er .access_token)
-          DEX_LEDGER_API_URL="$ledger" LEDGER_ACCESS_TOKEN="$token" ./scripts/deploy-contracts.sh build/dars
