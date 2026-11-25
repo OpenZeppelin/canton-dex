@@ -38,6 +38,7 @@
     {
       "id": "${DEX_DEMO_OPERATOR_SUBJECT}",
       "username": "${DEX_DEMO_OPERATOR_USERNAME}",
+      "email": "${DEX_DEMO_OPERATOR_EMAIL}",
       "enabled": true,
       "firstName": "Venue",
       "lastName": "Operator",
