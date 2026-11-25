@@ -533,6 +533,16 @@
     "defaultClientScopes" : [ "web-origins", "service_account", "audience_canton_network", "acr", "roles", "profile", "basic", "email" ],
     "optionalClientScopes" : [ "address", "phone", "organization", "offline_access", "microprofile-jwt" ]
   }, {
+    "clientId" : "${DEX_OPERATOR_CLIENT_ID}",
+    "enabled" : true,
+    "protocol" : "openid-connect",
+    "secret" : "${DEX_OPERATOR_CLIENT_SECRET}",
+    "publicClient" : false,
+    "standardFlowEnabled" : false,
+    "directAccessGrantsEnabled" : false,
+    "serviceAccountsEnabled" : true,
+    "defaultClientScopes" : [ "basic", "audience_canton_network" ]
+  }, {
     "id" : "c5552a41-37a1-46fc-979f-7b99e984e54a",
     "clientId" : "app-provider-validator",
     "name" : "client_app-provider-validator",

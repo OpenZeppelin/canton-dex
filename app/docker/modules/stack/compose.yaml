@@ -1,4 +1,33 @@
+x-application-environment: &application-environment
+  BACKEND_HOST: 0.0.0.0
+  BACKEND_INTERNAL_PORT: "${BACKEND_INTERNAL_PORT}"
+  DEX_LEDGER_API_URL: http://canton:3${PARTICIPANT_JSON_API_PORT_SUFFIX}
+  DEX_DATABASE_HOST: database
+  DEX_DATABASE_PORT: "${DEX_DATABASE_INTERNAL_PORT}"
+  DEX_DATABASE_NAME: ${DEX_DATABASE_NAME}
+  DEX_DATABASE_USER: ${DEX_DATABASE_USER}
+  DEX_DATABASE_PASSWORD: ${DEX_DATABASE_PASSWORD}
+  KEYCLOAK_PORT: "${KEYCLOAK_PORT}"
+  KEYCLOAK_REALM: ${KEYCLOAK_REALM}
+  KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID}
+  DEX_KEYCLOAK_URL: http://keycloak:8082
+  DEX_KEYCLOAK_ISSUER: http://keycloak.localhost:${KEYCLOAK_PORT}/realms/${KEYCLOAK_REALM}
+  DEX_OPERATOR_CLIENT_ID: ${DEX_OPERATOR_CLIENT_ID}
+  DEX_OPERATOR_CLIENT_SECRET: ${DEX_OPERATOR_CLIENT_SECRET}
+  DEX_OPERATOR_USER_ID: ${DEX_OPERATOR_USER_ID}
+  DEX_CONTRACT_DAR: ${DEX_CONTRACT_DAR}
+  DEX_ONBOARDING_DAR: ${DEX_ONBOARDING_DAR}
+  DEX_REGISTRY_DAR: ${DEX_REGISTRY_DAR}
+
 services:
+  contracts:
+    build:
+      context: .
+      dockerfile: contracts/Dockerfile
+    network_mode: none
+    volumes:
+      - contract-dars:/dars
+
   canton:
     environment:
       LOG_LEVEL_STDOUT: WARN
@@ -6,20 +35,58 @@ services:
   splice:
     attach: false
 
-  backend:
+  database:
+    image: "postgres:${POSTGRES_VERSION}"
+    environment:
+      POSTGRES_DB: ${DEX_DATABASE_NAME}
+      POSTGRES_USER: ${DEX_DATABASE_USER}
+      POSTGRES_PASSWORD: ${DEX_DATABASE_PASSWORD}
+    command: ["postgres", "-p", "${DEX_DATABASE_INTERNAL_PORT}"]
+    volumes:
+      - database:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${DEX_DATABASE_PORT}:${DEX_DATABASE_INTERNAL_PORT}"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "${DEX_DATABASE_USER}", "-d", "${DEX_DATABASE_NAME}", "-p", "${DEX_DATABASE_INTERNAL_PORT}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  bootstrap:
     build: ./backend
     init: true
+    command: ["sh", "-ec", "npm ci --no-audit --no-fund && exec npm run bootstrap"]
     environment:
-      BACKEND_HOST: 0.0.0.0
-      BACKEND_INTERNAL_PORT: "${BACKEND_INTERNAL_PORT}"
-      DEX_LEDGER_API_URL: http://canton:3${PARTICIPANT_JSON_API_PORT_SUFFIX}
+      <<: *application-environment
+      PARTY_HINT: ${PARTY_HINT}
+      DEX_DEMO_OPERATOR_USERNAME: ${DEX_DEMO_OPERATOR_USERNAME}
+      DEX_DEMO_OPERATOR_SUBJECT: ${DEX_DEMO_OPERATOR_SUBJECT}
     volumes:
       - ./backend:/app/backend
       - backend-node-modules:/app/backend/node_modules
+      - contract-dars:/app/build/dars:ro
+      - ./docker/modules/keycloak/env/app-provider/on/oauth2.env:/app/docker/modules/keycloak/env/app-provider/on/oauth2.env:ro
+    depends_on:
+      contracts: {condition: service_completed_successfully, restart: true}
+      splice: {condition: service_healthy}
+      database: {condition: service_healthy}
+
+  backend:
+    build: ./backend
+    init: true
+    command: ["npm", "run", "dev"]
+    environment:
+      <<: *application-environment
+      DEX_TOPOLOGY_READ_ENDPOINT: nginx-keycloak:${DEX_TOPOLOGY_READ_PORT}
+    volumes:
+      - ./backend:/app/backend
+      - backend-node-modules:/app/backend/node_modules
+      - contract-dars:/app/build/dars:ro
     ports:
       - "127.0.0.1:${BACKEND_PORT}:${BACKEND_INTERNAL_PORT}"
     depends_on:
-      splice: {condition: service_healthy}
+      contracts: {condition: service_completed_successfully, restart: true}
+      bootstrap: {condition: service_completed_successfully, restart: true}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:' + process.env.BACKEND_INTERNAL_PORT, { redirect: 'manual' }).then(r => process.exit(r.status < 500 ? 0 : 1), () => process.exit(1))"]
       interval: 5s
@@ -44,6 +111,10 @@ services:
       FRONTEND_INTERNAL_PORT: "${FRONTEND_INTERNAL_PORT}"
       FRONTEND_PUBLISHED_PORT: "${FRONTEND_PORT:-}"
       DEX_API_ORIGIN: http://backend:${BACKEND_INTERNAL_PORT}
+      KEYCLOAK_PORT: "${KEYCLOAK_PORT}"
+      KEYCLOAK_REALM: ${KEYCLOAK_REALM}
+      KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID}
+      VITE_KEYCLOAK_URL: ${VITE_KEYCLOAK_URL:-}
     volumes:
       - ./frontend:/app/frontend
       - ./client/package.json:/app/client/package.json:ro
@@ -61,7 +132,13 @@ services:
       start_interval: 1s
       retries: 10
 
+networks:
+  default:
+    name: ${COMPOSE_PROJECT_NAME}
+
 volumes:
+  contract-dars:
+  database:
   backend-node-modules:
   client-node-modules:
   client-dist:

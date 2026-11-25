@@ -4,20 +4,24 @@
 
 compose := ./scripts/compose.sh
 
-.PHONY: docker-build docker-run docker-localnet docker-stop docker-logs
+.PHONY: docker-build docker-run docker-localnet docker-stop docker-clean docker-logs
 
 docker-build:
 	@$(compose) build
 
 docker-run:
 	@mkdir -p backend/node_modules client/node_modules client/dist frontend/node_modules
-	@$(compose) --progress plain up --build --remove-orphans --no-attach keycloak --no-attach nginx-keycloak --no-attach postgres $(DOCKER_RUN_FLAGS)
+	@$(compose) --progress plain up --build --wait --wait-timeout 1200 --remove-orphans $(DOCKER_RUN_FLAGS)
+	@$(compose) ps --format '{{title .Service}}: {{range .Publishers}}{{if .PublishedPort}}http://localhost:{{.PublishedPort}}{{end}}{{end}}' frontend backend
 
 docker-localnet:
-	@$(compose) up --wait --wait-timeout 600 splice
+	@$(compose) up --wait --wait-timeout 600 splice database
 
 docker-stop:
 	@$(compose) down --remove-orphans
+
+docker-clean:
+	@$(compose) down --volumes --remove-orphans
 
 docker-logs:
 	@$(compose) logs
@@ -73,8 +77,9 @@ build-contracts:
 test-contracts: build-contracts
 	@./scripts/test-contracts.sh
 
-# The test package imports the contract DAR when initializing its package database.
+# Build the DARs imported by the test package before linting it.
 lint-contracts:
-	@cd contracts && dpm install package && DAML_PACKAGE=. dpm build
+	@cd contracts && dpm install package && DAML_PACKAGE=onboarding dpm build
+	@cd contracts/onboarding && dpm damlc lint
 	@cd contracts/tests && dpm damlc init && dpm damlc lint
-	@cd contracts && dpm damlc lint
+	@cd contracts && dpm damlc init && dpm damlc lint

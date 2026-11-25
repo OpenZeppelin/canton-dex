@@ -1,0 +1,6 @@
+**
+!contracts/
+!contracts/**
+**/.daml
+!scripts/
+!scripts/build-contracts.sh

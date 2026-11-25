@@ -6,7 +6,10 @@ if (!['http:', 'https:'].includes(ledgerApi.protocol) || ledgerApi.username || l
 }
 const versionUrl = `${ledgerApi.origin}${ledgerApi.pathname.replace(/\/$/, '')}/v2/version`;
 
-/** Reads the Ledger API version from the configured Canton participant. */
+/**
+ * Reads the configured participant's Ledger API version with a three-second timeout.
+ * Rejects failed responses and missing or blank versions.
+ */
 export async function getLedgerVersion(): Promise<string> {
   const response = await fetch(versionUrl, { signal: AbortSignal.timeout(3_000) });
   if (!response.ok) {

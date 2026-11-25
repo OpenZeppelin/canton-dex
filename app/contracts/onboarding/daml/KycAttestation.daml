@@ -1,0 +1,14 @@
+module KycAttestation where
+
+import Pool (Pool)
+
+-- | Historical receipt of the operator's review. Identity documents stay off ledger.
+template KycAttestation
+  with
+    venueOperator : Party
+    trader : Party
+    pools : [ContractId Pool]
+  where
+    signatory venueOperator
+    observer trader
+    ensure venueOperator /= trader && not (null pools)

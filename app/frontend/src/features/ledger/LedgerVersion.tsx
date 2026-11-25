@@ -1,4 +1,5 @@
 import type { DexClient } from '@canton-dex/client';
+import { Button } from '@openzeppelin/ui-components';
 import { useState, useTransition } from 'react';
 
 export function LedgerVersion({ client }: { client: DexClient }) {
@@ -18,9 +19,9 @@ export function LedgerVersion({ client }: { client: DexClient }) {
 
   return (
     <>
-      <button type="button" disabled={loading} onClick={loadVersion}>
+      <Button type="button" disabled={loading} onClick={loadVersion}>
         Get ledger version
-      </button>
+      </Button>
       <output>{loading ? 'Checking ledger version…' : message}</output>
     </>
   );

@@ -1,0 +1,55 @@
+.onboarding-journey {
+  --selected: var(--success);
+  padding: 1.5rem;
+  border: 1px solid color-mix(in oklab, var(--success) 35%, var(--border));
+  border-radius: var(--radius-xl);
+  background: color-mix(in oklab, var(--success) 8%, var(--card));
+}
+
+.onboarding-journey[data-stopped] {
+  border-color: color-mix(in oklab, var(--destructive) 35%, var(--border));
+  background: color-mix(in oklab, var(--destructive) 8%, var(--card));
+}
+
+.onboarding-journey-steps {
+  --muted-foreground: color-mix(in oklab, var(--foreground) 78%, var(--card));
+  --muted: color-mix(in oklab, var(--foreground) 8%, var(--card));
+  --border: color-mix(in oklab, var(--foreground) 40%, var(--card));
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.onboarding-journey[data-stopped] .onboarding-journey-steps {
+  --destructive: #b91c1c;
+}
+
+.onboarding-journey-steps button {
+  flex: 1;
+  justify-content: center;
+  min-width: 0;
+  padding-inline: 0.5rem;
+  background: transparent;
+  cursor: default;
+  opacity: 1;
+}
+
+.onboarding-journey-steps > div > div {
+  flex: 0 0 1.5rem;
+  height: 2px;
+  border-radius: 999px;
+}
+
+.onboarding-journey-steps button > span[class~='bg-muted'] {
+  border: 1px solid color-mix(in oklab, var(--foreground) 32%, var(--card));
+}
+
+.onboarding-journey[data-confirming] button[aria-current='step'] {
+  --selected: #8a4b00;
+  --selected-foreground: white;
+}
+
+.onboarding-journey[data-stopped] .onboarding-journey-steps > div > div:first-of-type,
+.onboarding-journey[data-stopped][data-approved] .onboarding-journey-steps > div > div:nth-of-type(2) {
+  background: var(--success);
+}

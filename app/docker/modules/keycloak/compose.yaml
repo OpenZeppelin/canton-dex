@@ -7,7 +7,9 @@ services:
     image: "nginx:${NGINX_VERSION}"
     environment:
       KEYCLOAK_PORT: ${KEYCLOAK_PORT}
-      NGINX_ENVSUBST_FILTER: ^KEYCLOAK_PORT$
+      DEX_TOPOLOGY_READ_PORT: ${DEX_TOPOLOGY_READ_PORT}
+      PARTICIPANT_ADMIN_API_PORT_SUFFIX: ${PARTICIPANT_ADMIN_API_PORT_SUFFIX}
+      NGINX_ENVSUBST_FILTER: ^(KEYCLOAK_PORT|DEX_TOPOLOGY_READ_PORT|PARTICIPANT_ADMIN_API_PORT_SUFFIX)$
       NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx
     volumes:
       - ${MODULES_DIR}/keycloak/conf/nginx.conf:/etc/nginx/templates/nginx.conf.template:ro
@@ -29,8 +31,21 @@ services:
 
   keycloak:
     image: "${KEYCLOAK_IMAGE}:${KEYCLOAK_VERSION}"
+    environment:
+      DEX_WEB_PORT: ${FRONTEND_PORT:-${FRONTEND_INTERNAL_PORT}}
+      KEYCLOAK_REALM: ${KEYCLOAK_REALM}
+      KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID}
+      DEX_DEMO_OPERATOR_USERNAME: ${DEX_DEMO_OPERATOR_USERNAME}
+      DEX_DEMO_OPERATOR_SUBJECT: ${DEX_DEMO_OPERATOR_SUBJECT}
+      DEX_DEMO_OPERATOR_PASSWORD: ${DEX_DEMO_OPERATOR_PASSWORD}
+      DEX_OPERATOR_CLIENT_ID: ${DEX_OPERATOR_CLIENT_ID}
+      DEX_OPERATOR_CLIENT_SECRET: ${DEX_OPERATOR_CLIENT_SECRET}
+      DEX_OPERATOR_USER_ID: ${DEX_OPERATOR_USER_ID}
     volumes:
       - ${MODULES_DIR}/keycloak/conf/data:/opt/keycloak/data/import:ro
+      - ${MODULES_DIR}/keycloak/themes/canton-dex:/opt/keycloak/themes/canton-dex:ro
+      - ./frontend/src/styles:/opt/keycloak/themes/canton-dex/login/resources/shared:ro
+      - ./frontend/src/assets:/opt/keycloak/themes/canton-dex/login/resources/img:ro
     env_file:
       - ${LOCALNET_ENV_DIR}/common.env
       - ${MODULES_DIR}/keycloak/env/keycloak.env

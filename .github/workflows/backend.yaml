@@ -25,4 +25,18 @@ jobs:
           node-version: 26.13.1
           package-manager-cache: false
       - run: npm --prefix app/backend ci
+      - name: Start test database
+        if: matrix.check == 'test'
+        working-directory: app
+        run: |
+          ./scripts/compose.sh up --wait --wait-timeout 60 database
+          node --env-file=.env.example --input-type=module <<'JS'
+          import { appendFileSync } from 'node:fs';
+          const env = process.env;
+          const url = new URL(`postgresql://127.0.0.1:${env.DEX_DATABASE_PORT}`);
+          url.username = env.DEX_DATABASE_USER;
+          url.password = env.DEX_DATABASE_PASSWORD;
+          url.pathname = encodeURIComponent(env.DEX_DATABASE_NAME);
+          appendFileSync(env.GITHUB_ENV, `DEX_TEST_DATABASE_URL=${url.href}\n`);
+          JS
       - run: make -C app ${{ matrix.check }}-backend

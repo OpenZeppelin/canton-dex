@@ -1,0 +1,96 @@
+html.login-pf { font-size: 16px; background: var(--background); }
+.login-pf body {
+  min-height: 100dvh;
+  height: auto;
+  background: var(--background);
+  color: var(--foreground);
+  font: 0.9375rem/1.5 var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+.login-pf-page { padding: 0 0 2rem; }
+#kc-header {
+  margin: 0;
+  padding: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--card);
+  color: var(--foreground);
+}
+#kc-header-wrapper {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  max-width: 70rem;
+  margin: auto;
+  padding: 0.875rem clamp(1rem, 5vw, 3rem);
+  color: inherit;
+  font: 600 0.9375rem/1.5 var(--font-sans);
+  letter-spacing: normal;
+  text-transform: none;
+}
+#kc-header-wrapper::before {
+  content: '';
+  width: 2rem;
+  height: 2rem;
+  background: url('../img/venue-mark.svg') center / contain no-repeat;
+}
+.login-pf-page .card-pf {
+  width: min(calc(100% - 2rem), 30rem);
+  margin: clamp(1.5rem, 8vh, 6rem) auto 0;
+  padding: clamp(1.25rem, 4vw, 1.75rem);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: none;
+}
+.login-pf-page .login-pf-header { margin-bottom: 1.5rem; }
+h1#kc-page-title {
+  margin: 0;
+  font: 600 clamp(1.875rem, 4vw, 2.25rem)/1.25 var(--font-sans);
+  letter-spacing: -0.02em;
+  text-align: left;
+}
+.login-pf-header > div { display: flex; flex-direction: column-reverse; }
+.login-pf-header .col-md-10 { width: 100%; padding: 0; }
+.login-pf-header .subtitle { margin: 0.5rem 0 0; padding: 0; text-align: left; }
+.login-pf-page .form-group { margin: 0 0 1rem; }
+.form-horizontal .form-group > [class*='col-'] { width: 100%; padding: 0; }
+.login-pf-page .pf-c-form__label {
+  padding: 0 0 0.375rem;
+  color: var(--foreground);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+.login-pf-page .pf-c-form-control, .login-pf-page .pf-c-button.pf-m-control {
+  height: 2.75rem;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-md);
+  background: var(--card);
+  color: var(--foreground);
+  font: inherit;
+}
+.login-pf-page .pf-c-form-control { padding: 0.5rem 0.75rem; }
+.login-pf-page .pf-c-form-control[aria-invalid='true'] { border-color: var(--destructive); }
+.login-pf-page .pf-c-form-control:focus { border-color: var(--ring); }
+.login-pf-page :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.login-pf-page .pf-c-input-group { background: transparent; }
+.pf-c-input-group .pf-c-form-control { border-radius: var(--radius-md) 0 0 var(--radius-md); }
+.login-pf-page .pf-c-button.pf-m-control { border-left: 0; border-radius: 0 var(--radius-md) var(--radius-md) 0; }
+.login-pf-page .pf-c-button::after { border: 0; }
+.login-pf-page .pf-c-button.pf-m-primary {
+  min-height: 2.75rem;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font: 500 0.875rem/1.5 var(--font-sans);
+}
+.login-pf-page .pf-c-button.pf-m-primary:hover { background: color-mix(in srgb, var(--primary) 90%, black); }
+.login-pf a { color: var(--primary); }
+.login-pf a:hover { text-decoration: underline; }
+#kc-info { margin: 1.25rem 0 0; }
+#kc-info-wrapper { padding: 1rem 0 0; border-top: 1px solid var(--border); background: transparent; }
+#kc-info-wrapper, .login-pf-header .subtitle { color: var(--muted-foreground); font-size: var(--text-xs); }
+#kc-register-form > .form-group:last-of-type { display: flex; flex-direction: column-reverse; gap: 1rem; margin: 0; }
+#kc-form-options { margin: 0; }
+.login-pf-page .required, .login-pf-page .pf-m-error { color: var(--destructive); }
+.login-pf-page .pf-c-alert { border-radius: var(--radius-md); }

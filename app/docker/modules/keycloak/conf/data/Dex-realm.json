@@ -1,0 +1,53 @@
+{
+  "realm": "${KEYCLOAK_REALM}",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": true,
+  "loginTheme": "canton-dex",
+  "clients": [
+    {
+      "clientId": "${KEYCLOAK_CLIENT_ID}",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "protocol": "openid-connect",
+      "redirectUris": [
+        "http://localhost:${DEX_WEB_PORT}/*",
+        "http://127.0.0.1:${DEX_WEB_PORT}/*"
+      ],
+      "webOrigins": ["+"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "+"
+      },
+      "protocolMappers": [
+        {
+          "name": "backend-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "backend",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "id": "${DEX_DEMO_OPERATOR_SUBJECT}",
+      "username": "${DEX_DEMO_OPERATOR_USERNAME}",
+      "enabled": true,
+      "firstName": "Venue",
+      "lastName": "Operator",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${DEX_DEMO_OPERATOR_PASSWORD}",
+          "temporary": false
+        }
+      ]
+    }
+  ]
+}
