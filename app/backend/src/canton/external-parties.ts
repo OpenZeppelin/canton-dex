@@ -6,7 +6,7 @@ import { dexIdentityProviderId, keycloakIssuer, ledgerApiUrl } from '../platform
 import { AccessDenied, HttpError } from '../platform/errors.js';
 import { ledgerForCaller, text } from './ledger.js';
 import { packages } from './packages.js';
-import { effectiveParty, verifyEffectiveParty } from './party-topology.js';
+import { effectiveParty, isHostActive, verifyEffectiveParty, verifyPreparedTopology } from './party-topology.js';
 import { operatorLedger } from './pools.js';
 import { ensureDexLedgerUser, provisionerToken } from './users.js';
 
@@ -90,16 +90,14 @@ export class CantonExternalParties {
         },
       },
     } });
-    const { partyId, publicKeyFingerprint, topologyTransactions } = generated;
-    const hash = Buffer.from(generated.multiHash, 'base64');
-    if (publicKeyFingerprint !== key.fingerprint || partyId !== expectedParty || hash.length !== 34 || hash[0] !== 0x12 ||
-      hash[1] !== 0x20 || !topologyTransactions.length) {
-      throw new Error('Invalid generated external topology');
-    }
-    return {
-      partyId, publicKey, publicKeyFingerprint, multiHash: hash.toString('base64'), topologyTransactions,
+    const { partyId, publicKeyFingerprint, multiHash, topologyTransactions } = generated;
+    if (publicKeyFingerprint !== key.fingerprint || partyId !== expectedParty) throw new Error('Unexpected generated party identity');
+    const topology = {
+      partyId, publicKey, publicKeyFingerprint, multiHash, topologyTransactions,
       participantId: text(participant.participantId), synchronizerId,
     };
+    await verifyPreparedTopology(topology, key.algorithm);
+    return topology;
   }
 
   /** Submits the stored topology and wallet signature. Canton grants actAs to the initiating trader. */
@@ -107,6 +105,7 @@ export class CantonExternalParties {
     const client = provider(trader, 'TRADER');
     const key = signingIdentity(party.publicKey);
     if (key.fingerprint !== party.publicKeyFingerprint) throw new Error('Stored topology fingerprint differs from its signing key');
+    await verifyPreparedTopology(party, key.algorithm);
     const ed25519 = key.algorithm === 'ED25519';
     try {
       const result = await client.request<Ops.PostV2PartiesExternalAllocate>({ method: 'ledgerApi', params: {
@@ -144,7 +143,7 @@ export class CantonExternalParties {
     ]);
     if (!mapping && !canActAs) return false;
     if (mapping) verifyEffectiveParty(mapping, party);
-    if (!mapping || !canActAs || mapping.participants[0]?.onboarding) {
+    if (!mapping || !canActAs || !isHostActive(mapping)) {
       throw new HttpError(503, 'The participant has not confirmed this user’s party assignment', 'PARTY_ALLOCATION_UNCONFIRMED');
     }
     const { dexId } = await packages();

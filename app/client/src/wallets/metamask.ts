@@ -1,5 +1,5 @@
 import satisfies from 'semver/functions/satisfies.js';
-import { SNAP_ID, MIN_SNAP_VERSION, SNAP_VERSION_RANGE, snapPublicKey, snapSignature, topologyHex } from './snap.js';
+import { SNAP_ID, MIN_SNAP_VERSION, SNAP_VERSION_RANGE, snapPublicKey, snapSignature } from './snap.js';
 import { isKeyIndex, MAX_KEY_INDEX, WalletError, type CantonWallet } from './types.js';
 
 const FLASK_RDNS = 'io.metamask.flask';
@@ -207,9 +207,9 @@ export function createMetaMaskWallet(scope: Window = window): CantonWallet {
       return snapPublicKey(await invoke('canton_getPublicKey', keyIndex));
     },
 
-    async signTopology(multiHashBase64, keyIndex) {
-      const hash = topologyHex(multiHashBase64);
-      if (!hash) throw new WalletError('response', 'The venue sent an invalid topology hash.');
+    async signTopology(registration, key, keyIndex) {
+      const { verifyRegistration } = await import('./topology.js');
+      const hash = await verifyRegistration(registration, key);
       return snapSignature(await invoke('canton_signTopology', keyIndex, `0x${hash}`));
     },
   };

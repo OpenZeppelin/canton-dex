@@ -16,6 +16,19 @@ export function isKeyIndex(value: number): boolean {
   return Number.isInteger(value) && value >= 0 && value <= MAX_KEY_INDEX;
 }
 
+export interface WalletKey {
+  readonly publicKey: string;
+  readonly fingerprint: string;
+}
+
+export interface TopologyRegistration {
+  readonly partyHint: string;
+  readonly partyId: string;
+  readonly participantId: string;
+  readonly topologyTransactions: readonly string[];
+  readonly multiHash: string;
+}
+
 export interface CantonWallet {
   /** Reads the current connection without prompting the user. */
   status(): Promise<WalletConnectionStatus>;
@@ -24,7 +37,7 @@ export interface CantonWallet {
   /** Reports account, network and disconnect events until the returned function is called. */
   subscribe(onChange: () => void): Promise<() => void>;
   /** Asks the wallet for the selected key's base64-encoded SPKI and Canton fingerprint. */
-  publicKey(keyIndex: number): Promise<{ publicKey: string; fingerprint: string }>;
-  /** Signs the venue's topology multihash and returns the DER signature in base64. */
-  signTopology(multiHashBase64: string, keyIndex: number): Promise<{ signature: string; fingerprint: string }>;
+  publicKey(keyIndex: number): Promise<WalletKey>;
+  /** Checks the registration against the approved party name and wallet key, then asks the Snap to sign. */
+  signTopology(registration: TopologyRegistration, key: WalletKey, keyIndex: number): Promise<{ signature: string; fingerprint: string }>;
 }

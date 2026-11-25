@@ -106,10 +106,7 @@ export interface PartyPreparation {
   status: PartyStatus;
   /** The participant that hosts the external party. */
   participantId: string | null;
-  /**
-   * The original participant-generated topology transactions, base64 encoded.
-   * The wallet flow signs `multiHash` without inspecting them.
-   */
+  /** Original base64-encoded topology transactions that the client verifies before signing. */
   topologyTransactions: readonly string[];
 }
 

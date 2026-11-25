@@ -143,7 +143,7 @@ function setupRegistration() {
     return Promise.resolve(next);
   }
   const prepared = { ...approved, party: {
-    preparationId: 'prep', partyId: 'trader::namespace', publicKey: signer.publicKey, publicKeyFingerprint: signer.fingerprint,
+    preparationId: 'prep', partyId: `dex_patagonia::${signer.fingerprint}`, publicKey: signer.publicKey, publicKeyFingerprint: signer.fingerprint,
     expiresAt: new Date(Date.now() + 600_000).toISOString(), multiHash: hashBase64, synchronizerId: 'venue-network',
     participantId: 'venue-node', status: 'PREPARED', topologyTransactions: ['topology'], confirmed: false,
   } } satisfies Onboarding;
@@ -184,7 +184,10 @@ it('registers the approved party and resumes confirmation without another wallet
   await clickButton(signButton);
   await screen.findByRole('button', { name: 'Retry signed registration' });
   expect(confirm).toHaveBeenCalledWith(approved.id, { preparationId: 'prep', signature: 'signature' });
-  expect(signTopology).toHaveBeenCalledWith(hashBase64, 0);
+  expect(signTopology).toHaveBeenCalledWith({
+    partyHint: 'dex_patagonia', partyId: prepared.party.partyId, participantId: 'venue-node',
+    multiHash: hashBase64, topologyTransactions: prepared.party.topologyTransactions,
+  }, signer, 0);
   expect(screen.queryByRole('button', { name: signButton })).toBeNull();
   expect(screen.getByRole('button', { name: 'Disconnect MetaMask' })).toBeDefined();
   await clickButton('Retry signed registration');
@@ -217,6 +220,10 @@ it('discards signatures for a malformed hash, changed wallet key or superseded r
   mine.mockResolvedValueOnce({ ...prepared, party: { ...prepared.party, multiHash: 'malformed' } });
   await clickButton('Check for updates');
   await screen.findByText('The venue returned an invalid registration hash.');
+  await clickButton(signButton);
+  mine.mockResolvedValueOnce({ ...prepared, party: { ...prepared.party, participantId: null } });
+  await clickButton('Check for updates');
+  await screen.findByText('The venue returned incomplete registration details.');
   await clickButton(signButton);
   expect(signTopology).not.toHaveBeenCalled();
   await clickButton('Check for updates');

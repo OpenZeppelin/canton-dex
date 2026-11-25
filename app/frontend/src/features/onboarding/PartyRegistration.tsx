@@ -4,8 +4,6 @@ import { Banner, Input, Label, LoadingButton } from '@openzeppelin/ui-components
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useAction, useLive } from '../../app/useAsync';
 
-const invalidHashMessage = 'The venue returned an invalid registration hash.';
-
 interface PartyRegistrationProps {
   client: DexClient;
   request: Onboarding;
@@ -31,8 +29,19 @@ export function PartyRegistration({ client, request, session, onChanged }: Party
     return () => { window.clearTimeout(timer); };
   }, [expiresAt, onChanged]);
 
+  const partyHint = request.review?.partyHint ?? request.suggestedPartyHint;
   const hash = topologyHex(party?.multiHash);
-  const invalidHash = !!party && !hash;
+  const transactions = party?.topologyTransactions;
+  const signingRequest = transactions?.length && party?.multiHash && hash && partyHint && party.partyId && party.participantId ? {
+    partyHint,
+    partyId: party.partyId,
+    participantId: party.participantId,
+    multiHash: party.multiHash,
+    topologyTransactions: transactions,
+  } : null;
+  const preparationError = party && !signingRequest
+    ? (hash ? 'The venue returned incomplete registration details.' : 'The venue returned an invalid registration hash.')
+    : null;
   const matchingKey = !!key && key.publicKey === party?.publicKey && key.fingerprint === party.publicKeyFingerprint;
   const index = Number(keyIndex);
   const current = () => live() && session.isCurrent();
@@ -40,9 +49,9 @@ export function PartyRegistration({ client, request, session, onChanged }: Party
   const action = useAction(async () => {
     if (!current() || !keyIndex || !isKeyIndex(index)) return;
     if (party && matchingKey) {
-      if (!party.multiHash || !hash) throw new Error(invalidHashMessage);
+      if (!signingRequest) return;
       if (!unexpired(party)) throw new Error('The registration expired. Prepare it again.');
-      const signed = await session.wallet.signTopology(party.multiHash, index);
+      const signed = await session.wallet.signTopology(signingRequest, key, index);
       if (!current()) return;
       const latest = unexpired(latestParty.current);
       if (latest?.preparationId !== party.preparationId || latest.expiresAt !== party.expiresAt || latest.multiHash !== party.multiHash) {
@@ -72,7 +81,7 @@ export function PartyRegistration({ client, request, session, onChanged }: Party
       <h3>Register your party</h3>
       <dl className="grid gap-1 break-all text-sm">
         <dt>{party ? 'Party ID' : 'Party name'}</dt>
-        <dd>{party?.partyId ?? request.review?.partyHint ?? request.suggestedPartyHint}</dd>
+        <dd>{party?.partyId ?? partyHint}</dd>
         {party?.synchronizerId && <><dt>Synchronizer</dt><dd>{party.synchronizerId}</dd></>}
         {hash && <><dt>Registration hash</dt><dd className="font-mono">{hash}</dd></>}
       </dl>
@@ -88,13 +97,14 @@ export function PartyRegistration({ client, request, session, onChanged }: Party
         {party && (
           <dl className="mt-2 grid gap-1 break-all text-sm">
             <dt>Signing key fingerprint</dt><dd>{party.publicKeyFingerprint}</dd>
+            {party.participantId && <><dt>Hosting participant</dt><dd>{party.participantId}</dd></>}
           </dl>
         )}
       </details>
-      {invalidHash ? <p role="alert">{invalidHashMessage}</p> : action.error && (
+      {preparationError ? <p role="alert">{preparationError}</p> : action.error && (
         <Banner variant="error" dismissible={false}>{action.error.message}</Banner>
       )}
-      <LoadingButton loading={action.pending} disabled={action.pending || keyIndex === '' || !isKeyIndex(index) || invalidHash} onClick={() => { void action.perform(); }}>
+      <LoadingButton loading={action.pending} disabled={action.pending || keyIndex === '' || !isKeyIndex(index) || !!preparationError} onClick={() => { void action.perform(); }}>
         {!party ? 'Prepare party' : matchingKey ? 'Sign and register with MetaMask' : 'Verify wallet key'}
       </LoadingButton>
     </div>

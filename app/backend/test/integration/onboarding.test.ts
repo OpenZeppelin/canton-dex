@@ -1,6 +1,7 @@
 import { generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { CryptoKeyFormat, Enums_ParticipantPermission, PartyToParticipant, SigningKeyUsage } from '@canton-network/core-ledger-proto';
+import { CryptoKeyFormat, SigningKeySpec, SigningKeyUsage, UntypedVersionedMessage, v30_topology } from '@canton-network/core-ledger-proto';
+import { SDK } from '@canton-network/wallet-sdk';
 import type { FastifyInstance } from 'fastify';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { sql } from 'kysely';
@@ -9,7 +10,7 @@ import { actAs, loadBootstrapIntent, recoverBootstrapRights, withBootstrapRights
 import { Ledger } from '../../src/canton/ledger.js';
 import { onboardingLedger, type OnboardingLedger } from '../../src/canton/onboarding-ledger.js';
 import * as packageManifest from '../../src/canton/packages.js';
-import { verifyEffectiveParty } from '../../src/canton/party-topology.js';
+import { verifyEffectiveParty, verifyPreparedTopology } from '../../src/canton/party-topology.js';
 import * as catalogue from '../../src/canton/pools.js';
 import { authenticate } from '../../src/iam/accounts.js';
 import * as kyc from '../../src/onboarding/kyc.js';
@@ -32,13 +33,23 @@ const revokeRequest = (userId: string, party: string) => ({
   },
 });
 
-it('only recovers the party when its wallet still controls the active venue-hosted mapping', () => {
+it('verifies the prepared and effective mappings against the wallet and venue', async () => {
+  const { Enums_ParticipantPermission, PartyToParticipant } = v30_topology;
   const spki = generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'der' });
   const prepared = { partyId: 'trader', participantId: 'venue', publicKey: spki.toString('base64') };
   const host = { participantUid: 'venue', permission: Enums_ParticipantPermission.CONFIRMATION };
-  const key = { format: CryptoKeyFormat.DER_X509_SUBJECT_PUBLIC_KEY_INFO, publicKey: spki, usage: [SigningKeyUsage.PROTOCOL] };
-  const original = { party: 'trader', participants: [host], threshold: 1, partySigningKeys: { threshold: 1, keys: [key] } };
-  verifyEffectiveParty(PartyToParticipant.create(original), prepared);
+  const key = { format: CryptoKeyFormat.DER_X509_SUBJECT_PUBLIC_KEY_INFO, publicKey: spki, keySpec: SigningKeySpec.EC_CURVE25519,
+    usage: [SigningKeyUsage.NAMESPACE, SigningKeyUsage.PROOF_OF_OWNERSHIP, SigningKeyUsage.PROTOCOL] };
+  const original = PartyToParticipant.create({ party: 'trader', participants: [host], threshold: 1, partySigningKeys: { threshold: 1, keys: [key] } });
+  verifyEffectiveParty(original, prepared);
+  const tx = v30_topology.TopologyTransaction.create({ operation: v30_topology.Enums_TopologyChangeOp.ADD_REPLACE, serial: 1,
+    mapping: { mapping: { oneofKind: 'partyToParticipant', partyToParticipant: original } } });
+  const bytes = UntypedVersionedMessage.toBinary({ version: 30, wrapper: { oneofKind: 'data', data: v30_topology.TopologyTransaction.toBinary(tx) } });
+  const topology = { ...prepared, topologyTransactions: [Buffer.from(bytes).toString('base64')],
+    multiHash: await SDK.createOffline().utils.hash.topologyTransaction([bytes]) };
+  await verifyPreparedTopology(topology, 'ED25519');
+  await expect(verifyPreparedTopology({ ...topology, multiHash: '' }, 'ED25519')).rejects.toThrow('Invalid generated');
+  await expect(verifyPreparedTopology({ ...topology, partyId: 'different-party' }, 'ED25519')).rejects.toMatchObject({ code: 'PARTY_TOPOLOGY_CHANGED' });
   for (const change of [
     { partySigningKeys: { threshold: 1, keys: [{ ...key, publicKey: randomBytes(spki.length) }] } },
     { partySigningKeys: { threshold: 2, keys: [key, { ...key, publicKey: randomBytes(spki.length) }] } },

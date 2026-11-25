@@ -25,6 +25,8 @@
     "test": "npm run typecheck && vitest run"
   },
   "dependencies": {
+    "@canton-network/core-ledger-proto": "1.18.0",
+    "@canton-network/core-tx-visualizer": "1.18.0",
     "semver": "7.8.6"
   },
   "devDependencies": {
