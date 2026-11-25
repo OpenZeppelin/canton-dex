@@ -56,7 +56,7 @@ services:
   bootstrap:
     build: ./backend
     init: true
-    command: ["sh", "-ec", "npm ci --no-audit --no-fund && exec npm run bootstrap"]
+    command: ["npm", "run", "bootstrap"]
     environment:
       <<: *application-environment
       PARTY_HINT: ${PARTY_HINT}
@@ -66,8 +66,6 @@ services:
       DEX_DEMO_OPERATOR_EMAIL: ${DEX_DEMO_OPERATOR_EMAIL}
       DEX_DEMO_OPERATOR_SUBJECT: ${DEX_DEMO_OPERATOR_SUBJECT}
     volumes:
-      - ./backend:/app/backend
-      - backend-node-modules:/app/backend/node_modules
       - contract-dars:/app/build/dars:ro
       - ./docker/modules/keycloak/env/app-provider/on/oauth2.env:/app/docker/modules/keycloak/env/app-provider/on/oauth2.env:ro
     depends_on:
@@ -78,13 +76,13 @@ services:
   backend:
     build: ./backend
     init: true
-    command: ["npm", "run", "dev"]
     environment:
       <<: *application-environment
       DEX_TOPOLOGY_READ_ENDPOINT: nginx-keycloak:${DEX_TOPOLOGY_READ_PORT}
     volumes:
-      - ./backend:/app/backend
-      - backend-node-modules:/app/backend/node_modules
+      - ./backend/src:/app/backend/src:ro
+      - ./backend/db:/app/backend/db:ro
+      - ./backend/tsconfig.json:/app/backend/tsconfig.json:ro
       - contract-dars:/app/build/dars:ro
     ports:
       - "127.0.0.1:${BACKEND_PORT}:${BACKEND_INTERNAL_PORT}"
@@ -102,14 +100,16 @@ services:
   client:
     build: ./client
     volumes:
-      - ./client:/app/client
-      - client-node-modules:/app/client/node_modules
+      - ./client/src:/app/client/src:ro
       - client-dist:/app/client/dist
     depends_on:
       backend: {condition: service_healthy}
 
   frontend:
-    build: ./frontend
+    build:
+      context: ./frontend
+      additional_contexts:
+        dex-client: service:client
     init: true
     environment:
       FRONTEND_INTERNAL_PORT: "${FRONTEND_INTERNAL_PORT}"
@@ -120,11 +120,11 @@ services:
       KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID}
       VITE_KEYCLOAK_URL: ${VITE_KEYCLOAK_URL:-}
     volumes:
-      - ./frontend:/app/frontend
-      - ./client/package.json:/app/client/package.json:ro
-      - client-node-modules:/app/client/node_modules:ro
+      - ./frontend/src:/app/frontend/src:ro
+      - ./frontend/index.html:/app/frontend/index.html:ro
+      - ./frontend/vite.config.ts:/app/frontend/vite.config.ts:ro
+      - ./frontend/tsconfig.json:/app/frontend/tsconfig.json:ro
       - client-dist:/app/client/dist:ro
-      - frontend-node-modules:/app/frontend/node_modules
     ports:
       - "127.0.0.1:${FRONTEND_PORT:-${FRONTEND_INTERNAL_PORT}}:${FRONTEND_INTERNAL_PORT}"
     depends_on:
@@ -144,7 +144,4 @@ networks:
 volumes:
   contract-dars:
   database:
-  backend-node-modules:
-  client-node-modules:
   client-dist:
-  frontend-node-modules:

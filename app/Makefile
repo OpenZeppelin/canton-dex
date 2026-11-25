@@ -10,7 +10,6 @@ docker-build:
 	@$(compose) build
 
 docker-run:
-	@mkdir -p backend/node_modules client/node_modules client/dist frontend/node_modules
 	@$(compose) --progress plain up --build --wait --wait-timeout 1200 --remove-orphans $(DOCKER_RUN_FLAGS)
 	@$(compose) ps --format '{{title .Service}}: {{range .Publishers}}{{if .PublishedPort}}http://localhost:{{.PublishedPort}}{{end}}{{end}}' frontend backend
 
