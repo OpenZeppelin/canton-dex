@@ -1,6 +1,6 @@
 import satisfies from 'semver/functions/satisfies.js';
-import { SNAP_ID, MIN_SNAP_VERSION, SNAP_VERSION_RANGE, snapPublicKey, snapSignature, topologyHex } from './snap';
-import { isKeyIndex, MAX_KEY_INDEX, WalletError, type CantonWallet } from './types';
+import { SNAP_ID, MIN_SNAP_VERSION, SNAP_VERSION_RANGE, snapPublicKey, snapSignature, topologyHex } from './snap.js';
+import { isKeyIndex, MAX_KEY_INDEX, WalletError, type CantonWallet } from './types.js';
 
 const FLASK_RDNS = 'io.metamask.flask';
 const USER_REJECTED = 4001;
@@ -13,16 +13,15 @@ type RequestArgs = { method: string; params?: unknown };
 
 interface Eip1193Provider {
   request(args: RequestArgs): Promise<unknown>;
-  on?(event: string, listener: () => void): unknown;
-  removeListener?(event: string, listener: () => void): unknown;
+  on(event: string, listener: () => void): unknown;
+  removeListener(event: string, listener: () => void): unknown;
   isMetaMask?: boolean;
-  providers?: Eip1193Provider[];
   readonly [flag: string]: unknown;
 }
 
 interface AnnouncedProvider {
   info?: { rdns?: string };
-  provider?: Eip1193Provider;
+  provider?: unknown;
 }
 
 interface SnapEntry {
@@ -33,23 +32,24 @@ interface SnapEntry {
   readonly enabled?: boolean;
 }
 
+function isMetaMaskProvider(candidate: unknown): candidate is Eip1193Provider {
+  if (candidate === null || typeof candidate !== 'object') return false;
+  const provider = candidate as Record<string, unknown>;
+  return typeof provider.request === 'function' && typeof provider.on === 'function' &&
+    typeof provider.removeListener === 'function' && (provider.isMetaMask === undefined || provider.isMetaMask === true) &&
+    !OTHER_WALLET_FLAGS.some((flag) => provider[flag] === true);
+}
+
 function announcedFlask(scope: Window): Eip1193Provider | undefined {
   let flask: Eip1193Provider | undefined;
   const collect = (event: Event) => {
     const detail = (event as CustomEvent<AnnouncedProvider | undefined>).detail;
-    if (detail?.info?.rdns === FLASK_RDNS) flask ??= detail.provider;
+    if (detail?.info?.rdns === FLASK_RDNS && isMetaMaskProvider(detail.provider)) flask ??= detail.provider;
   };
   scope.addEventListener('eip6963:announceProvider', collect);
   scope.dispatchEvent(new Event('eip6963:requestProvider'));
   scope.removeEventListener('eip6963:announceProvider', collect);
   return flask;
-}
-
-export function injectedMetaMask(scope: Window): Eip1193Provider | null {
-  const injected = (scope as Window & { ethereum?: Eip1193Provider }).ethereum;
-  if (!injected) return null;
-  return (injected.providers ?? [injected]).find((one) =>
-    one.isMetaMask === true && !OTHER_WALLET_FLAGS.some((flag) => one[flag] === true)) ?? null;
 }
 
 /** A provider can throw synchronously or reject; either failure means it is not Flask. */
@@ -66,8 +66,12 @@ async function reportsFlask(provider: Eip1193Provider): Promise<boolean> {
 async function requireFlask(scope: Window): Promise<Eip1193Provider> {
   const announced = announcedFlask(scope);
   if (announced) return announced;
-  const injected = injectedMetaMask(scope);
-  if (injected && (await reportsFlask(injected))) return injected;
+  const injected = (scope as Window & { ethereum?: { providers?: unknown } }).ethereum;
+  const candidates = new Set<unknown>(Array.isArray(injected?.providers) ? injected.providers : []);
+  candidates.add(injected);
+  for (const provider of candidates) {
+    if (isMetaMaskProvider(provider) && provider.isMetaMask && await reportsFlask(provider)) return provider;
+  }
   throw new WalletError('missing', 'MetaMask Flask was not found in this browser. Install it, then reload this page.');
 }
 
@@ -81,9 +85,9 @@ function messagesIn(cause: unknown, depth = 0): string[] {
 }
 
 /** Joins up to three distinct messages from an error and its nested causes. */
-export function describeFailure(cause: unknown): string {
+function describeFailure(cause: unknown, messages = messagesIn(cause)): string {
   let found: string[] = [];
-  for (const message of messagesIn(cause)) {
+  for (const message of messages) {
     const text = message.trim();
     if (found.length >= 3) break;
     if (!text || found.some((seen) => seen.includes(text))) continue;
@@ -101,11 +105,12 @@ async function requestObject(provider: Eip1193Provider, args: RequestArgs, actio
     answer = await provider.request(args);
   } catch (cause) {
     if (cause instanceof WalletError) throw cause;
+    const messages = messagesIn(cause);
     if ((cause as { code?: unknown } | null)?.code === USER_REJECTED ||
-      messagesIn(cause).some((message) => /(?:^|: )User rejected (?:public key export|topology signing)$/.test(message))) {
+      messages.some((message) => /(?:^|: )User rejected (?:public key export|topology signing)$/.test(message))) {
       throw new WalletError('rejected', 'You dismissed the MetaMask prompt.', { cause });
     }
-    throw new WalletError('snap', `MetaMask could not ${action}: ${describeFailure(cause)}`, { cause });
+    throw new WalletError('snap', `MetaMask could not ${action}: ${describeFailure(cause, messages)}`, { cause });
   }
   if (typeof answer !== 'object' || answer === null || Array.isArray(answer)) {
     throw new WalletError('response', `The Canton Snap gave no answer to ${args.method}.`);
@@ -142,10 +147,25 @@ function snapProblem(entry: SnapEntry): string | undefined {
   return undefined;
 }
 
+/** Keeps the MetaMask provider that authorized this instance's Canton Snap connection. */
 export function createMetaMaskWallet(scope: Window = window): CantonWallet {
+  let connection: Promise<Eip1193Provider> | undefined;
+  const currentProvider = () => connection ?? requireFlask(scope);
+
+  async function authorize() {
+    const provider = await requireFlask(scope);
+    const entry = await listSnaps(provider) ?? await requestSnap(provider, {
+      method: 'wallet_requestSnaps',
+      params: { [SNAP_ID]: { version: SNAP_VERSION_RANGE } },
+    }, 'install the Canton Snap');
+    const problem = entry ? snapProblem(entry) : 'MetaMask did not install the Canton Snap.';
+    if (problem) throw new WalletError('snap', problem);
+    return provider;
+  }
+
   async function invoke(method: string, keyIndex: number, hash?: string) {
     if (!isKeyIndex(keyIndex)) throw new WalletError('response', `Choose a key index between 0 and ${String(MAX_KEY_INDEX)}.`);
-    const provider = await requireFlask(scope);
+    const provider = await currentProvider();
     const params = hash === undefined ? { keyIndex } : { keyIndex, hash };
     return requestObject(provider, {
       method: 'wallet_invokeSnap', params: { snapId: SNAP_ID, request: { method, params } },
@@ -156,7 +176,7 @@ export function createMetaMaskWallet(scope: Window = window): CantonWallet {
     async status() {
       let provider: Eip1193Provider;
       try {
-        provider = await requireFlask(scope);
+        provider = await currentProvider();
       } catch {
         return 'missing';
       }
@@ -169,25 +189,18 @@ export function createMetaMaskWallet(scope: Window = window): CantonWallet {
     },
 
     async connect() {
-      const provider = await requireFlask(scope);
-      // Reuse the site's connected Snap without another installation prompt.
-      const entry = await listSnaps(provider) ?? await requestSnap(provider, {
-        method: 'wallet_requestSnaps',
-        params: { [SNAP_ID]: { version: SNAP_VERSION_RANGE } },
-      }, 'install the Canton Snap');
-      // MetaMask can return a per-Snap error instead of throwing.
-      const problem = entry ? snapProblem(entry) : 'MetaMask did not install the Canton Snap.';
-      if (problem) throw new WalletError('snap', problem);
+      connection ??= authorize().catch((cause: unknown) => {
+        connection = undefined;
+        throw cause;
+      });
+      await connection;
     },
 
     async subscribe(onChange) {
-      const provider = await requireFlask(scope);
-      if (!provider.on || !provider.removeListener) {
-        throw new WalletError('response', 'MetaMask cannot report wallet changes. Reload and try again.');
-      }
+      const provider = await currentProvider();
       for (const event of WALLET_EVENTS) provider.on(event, onChange);
       return () => {
-        for (const event of WALLET_EVENTS) provider.removeListener?.(event, onChange);
+        for (const event of WALLET_EVENTS) provider.removeListener(event, onChange);
       };
     },
 

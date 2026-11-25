@@ -1,8 +1,7 @@
-import { createHash, webcrypto } from 'node:crypto';
-import { afterEach, expect, it, vi } from 'vitest';
-import { createMetaMaskWallet } from './metamask';
-import { MIN_SNAP_VERSION, SNAP_ID, SNAP_VERSION_RANGE } from './snap';
-import { WalletError } from './types';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createMetaMaskWallet } from './metamask.js';
+import { MIN_SNAP_VERSION, SNAP_ID, SNAP_VERSION_RANGE } from './snap.js';
+import { WalletError } from './types.js';
 
 const installed = { id: SNAP_ID, version: MIN_SNAP_VERSION, blocked: false, enabled: true };
 const failureModes = [
@@ -31,14 +30,14 @@ function flask(snaps: unknown = {}) {
     }),
     removeListener: vi.fn((event: string, listener: () => void) => { listeners.get(event)?.delete(listener); }),
   };
-  vi.stubGlobal('ethereum', provider);
+  Object.assign(window, { ethereum: provider });
   return { provider, emit: (event: string) => { listeners.get(event)?.forEach((listener) => { listener(); }); } };
 }
 
+beforeEach(() => { vi.stubGlobal('window', new EventTarget()); });
 afterEach(() => { vi.unstubAllGlobals(); });
 
 it('reports a missing wallet passively and explains it when selected', async () => {
-  vi.stubGlobal('ethereum', undefined);
   const wallet = createMetaMaskWallet();
   expect(await wallet.status()).toBe('missing');
   await expect(wallet.connect()).rejects.toMatchObject({ kind: 'missing' });
@@ -50,24 +49,33 @@ it('reports a missing wallet passively and explains it when selected', async () 
   }
 });
 
-it('rejects ordinary MetaMask and impersonating injected wallets', async () => {
+it('skips standard MetaMask and other wallets while looking for an injected Flask provider', async () => {
   const { provider } = flask();
   provider.request.mockResolvedValue('MetaMask/v13');
   await expect(createMetaMaskWallet().connect()).rejects.toMatchObject({ kind: 'missing' });
-  vi.stubGlobal('ethereum', { ...provider, isRabby: true });
+  Object.assign(window, { ethereum: { ...provider, isRabby: true } });
   provider.request.mockClear();
   await expect(createMetaMaskWallet().connect()).rejects.toMatchObject({ kind: 'missing' });
   expect(provider.request).not.toHaveBeenCalled();
+  const actualFlask = flask({ [SNAP_ID]: installed }).provider;
+  Object.assign(window, { ethereum: { providers: [null, provider, actualFlask] } });
+  await createMetaMaskWallet().connect();
+  expect(provider.request.mock.calls).toEqual([[{ method: 'web3_clientVersion' }]]);
+  expect(actualFlask.request).toHaveBeenCalledWith({ method: 'wallet_getSnaps' });
 });
 
 it('prefers announced Flask and reuses its compatible Snap without an installation prompt', async () => {
   const { provider } = flask({ [SNAP_ID]: installed });
   const otherWallet = vi.fn();
-  vi.stubGlobal('ethereum', { isMetaMask: true, isRabby: true, request: otherWallet });
+  Object.assign(window, { ethereum: { isMetaMask: true, isRabby: true, request: otherWallet } });
   const announce = () => {
-    window.dispatchEvent(new CustomEvent('eip6963:announceProvider', {
-      detail: { info: { rdns: 'io.metamask.flask' }, provider },
-    }));
+    const candidates = [null, { request: otherWallet }, { ...provider, isRabby: true, request: otherWallet },
+      { ...provider, isMetaMask: undefined }];
+    for (const candidate of candidates) {
+      window.dispatchEvent(new CustomEvent('eip6963:announceProvider', {
+        detail: { info: { rdns: 'io.metamask.flask' }, provider: candidate },
+      }));
+    }
   };
   window.addEventListener('eip6963:requestProvider', announce);
   try {
@@ -91,36 +99,46 @@ it('requests the required Snap once without exporting keys or signing', async ()
   ]);
 });
 
-it('checks the exported key and passes the original topology hash to the selected Snap key', async () => {
-  vi.stubGlobal('crypto', webcrypto);
-  const publicKey = Buffer.from('3056301006072a8648ce3d020106052b8104000a03420004' +
+it('checks the exported key and signs with the connected provider after the browser replaces its injected wallet', async () => {
+  const keyHex = '3056301006072a8648ce3d020106052b8104000a03420004' +
     '79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798' +
-    '483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8', 'hex');
-  const fingerprint = '1220' + createHash('sha256').update(Buffer.from([0, 0, 0, 12])).update(publicKey).digest('hex');
-  const digest = Buffer.from('1220' + 'ab'.repeat(32), 'hex');
-  const signature = Buffer.from('3006020101020102', 'hex');
+    '483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8';
+  const keyBase64 = 'MFYwEAYHKoZIzj0CAQYFK4EEAAoDQgAEeb5mfvncu6xVoGKVzocLBwKb/NstzijZWfKBWxb4F5hIOtp3JqPEZV2k+/wOEQio/Re0SKaFVBmcR9CP+xDUuA==';
+  const fingerprint = '1220ea5e78baa16cdeb93bf877a8315ad593365186631f161cf6e5f40b1e87766f6f';
+  const topologyHash = 'EiCrq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urqw==';
   const wallet = createMetaMaskWallet();
-  const { provider } = flask();
-  const reply = (value: unknown) => provider.request.mockResolvedValueOnce('MetaMask/flask').mockResolvedValueOnce(value);
+  const { provider, emit } = flask({ [SNAP_ID]: installed });
+  await wallet.connect();
+  const replacement = flask();
+  const changed = vi.fn();
+  const unsubscribe = await wallet.subscribe(changed);
+  replacement.emit('accountsChanged');
+  expect(changed).not.toHaveBeenCalled();
+  emit('accountsChanged');
+  expect(changed).toHaveBeenCalledOnce();
+  unsubscribe();
+  expect(await wallet.status()).toBe('connected');
+  const reply = (value: unknown) => provider.request.mockResolvedValueOnce(value);
 
-  reply({ spkiDer: publicKey.toString('hex'), fingerprint });
-  await expect(wallet.publicKey(7)).resolves.toEqual({ publicKey: publicKey.toString('base64'), fingerprint });
-  reply({ derSignature: '0x' + signature.toString('hex'), fingerprint });
-  await expect(wallet.signTopology(digest.toString('base64'), 7)).resolves.toEqual({ signature: signature.toString('base64'), fingerprint });
+  reply({ spkiDer: keyHex, fingerprint });
+  await expect(wallet.publicKey(7)).resolves.toEqual({ publicKey: keyBase64, fingerprint });
+  reply({ derSignature: '0x3006020101020102', fingerprint });
+  await expect(wallet.signTopology(topologyHash, 7)).resolves.toEqual({ signature: 'MAYCAQECAQI=', fingerprint });
   expect(provider.request.mock.calls.filter(([call]) => call.method === 'wallet_invokeSnap').map(([call]) => call.params)).toEqual([
     { snapId: SNAP_ID, request: { method: 'canton_getPublicKey', params: { keyIndex: 7 } } },
-    { snapId: SNAP_ID, request: { method: 'canton_signTopology', params: { keyIndex: 7, hash: '0x' + digest.toString('hex') } } },
+    { snapId: SNAP_ID, request: { method: 'canton_signTopology', params: { keyIndex: 7, hash: '0x1220' + 'ab'.repeat(32) } } },
   ]);
   provider.request.mockClear();
   await expect(wallet.publicKey(-1)).rejects.toMatchObject({ kind: 'response' });
-  await expect(wallet.signTopology(Buffer.alloc(34).toString('base64'), 7)).rejects.toMatchObject({ kind: 'response' });
+  await expect(wallet.signTopology(btoa('\0'.repeat(34)), 7)).rejects.toMatchObject({ kind: 'response' });
   expect(provider.request).not.toHaveBeenCalled();
-  reply({ spkiDer: publicKey.toString('hex'), fingerprint: '1220' + '00'.repeat(32) });
+  reply({ spkiDer: keyHex, fingerprint: '1220' + '00'.repeat(32) });
   await expect(wallet.publicKey(7)).rejects.toMatchObject({ kind: 'response' });
   reply({ derSignature: 'abcd', fingerprint });
-  await expect(wallet.signTopology(digest.toString('base64'), 7)).rejects.toMatchObject({ kind: 'response' });
-  provider.request.mockResolvedValueOnce('MetaMask/flask').mockRejectedValueOnce({ data: { message: 'User rejected topology signing' } });
-  await expect(wallet.signTopology(digest.toString('base64'), 7)).rejects.toMatchObject({ kind: 'rejected' });
+  await expect(wallet.signTopology(topologyHash, 7)).rejects.toMatchObject({ kind: 'response' });
+  provider.request.mockRejectedValueOnce({ data: { message: 'User rejected topology signing' } });
+  await expect(wallet.signTopology(topologyHash, 7)).rejects.toMatchObject({ kind: 'rejected' });
+  expect(replacement.provider.request).not.toHaveBeenCalled();
 });
 
 it.each([

@@ -7,7 +7,6 @@ import { useWalletConnection, WalletConnectionProvider } from './app/walletConne
 import type { AuthAdapter, AuthState } from './auth/types';
 import { OperatorOnboarding } from './features/onboarding/OperatorOnboarding';
 import { TraderOnboarding } from './features/onboarding/TraderOnboarding';
-import { WalletPicker } from './features/onboarding/WalletPicker';
 
 type AppProps = { auth: AuthAdapter; client: DexClient };
 
@@ -69,7 +68,6 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
           </Card>
         )}
       </main>
-      <WalletPicker />
     </div>
   );
 }

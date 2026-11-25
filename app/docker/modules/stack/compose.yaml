@@ -121,6 +121,7 @@ services:
     volumes:
       - ./frontend:/app/frontend
       - ./client/package.json:/app/client/package.json:ro
+      - client-node-modules:/app/client/node_modules:ro
       - client-dist:/app/client/dist:ro
       - frontend-node-modules:/app/frontend/node_modules
     ports:

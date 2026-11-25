@@ -1,27 +1,35 @@
 {
   "name": "@canton-dex/client",
   "version": "0.0.0",
-  "description": "TypeScript client for the Canton DEX HTTP API.",
+  "description": "TypeScript client for the Canton DEX HTTP API and MetaMask Canton Snap.",
   "type": "module",
   "private": true,
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./wallets": {
+      "types": "./dist/wallets/index.d.ts",
+      "import": "./dist/wallets/index.js"
     }
   },
   "files": [
     "dist"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "out=$(mktemp -d) && trap 'rm -rf \"$out\"' EXIT && tsc -p tsconfig.build.json --outDir \"$out\" && mkdir -p dist && rm -rf dist/* && cp -R \"$out\"/. dist/",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "pretest": "npm run build",
     "test": "npm run typecheck && vitest run"
   },
+  "dependencies": {
+    "semver": "7.8.6"
+  },
   "devDependencies": {
     "@eslint/js": "10.0.1",
+    "@types/semver": "7.8.0",
     "eslint": "10.15.0",
     "typescript": "6.0.3",
     "typescript-eslint": "8.73.0",

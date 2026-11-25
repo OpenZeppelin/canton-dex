@@ -1,4 +1,4 @@
-import { WalletError } from './types';
+import { WalletError } from './types.js';
 
 export const SNAP_ID = 'npm:@chainsafe/canton-snap';
 export const MIN_SNAP_VERSION = '1.0.1';

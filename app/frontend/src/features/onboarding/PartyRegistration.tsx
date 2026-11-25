@@ -1,61 +1,61 @@
 import type { DexClient, Onboarding } from '@canton-dex/client';
+import { isKeyIndex, MAX_KEY_INDEX, topologyHex, type CantonWallet, type WalletSession } from '@canton-dex/client/wallets';
 import { Banner, Input, Label, LoadingButton } from '@openzeppelin/ui-components';
-import { useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useAction, useLive } from '../../app/useAsync';
-import { useWalletConnection, type SelectedWallet } from '../../app/walletConnection';
-import { topologyHex } from '../../wallet/snap';
-import { isKeyIndex, MAX_KEY_INDEX, type CantonWallet } from '../../wallet/types';
-import { WalletConnection } from './WalletPicker';
 
-interface RegistrationProps {
+interface PartyRegistrationProps {
   client: DexClient;
   request: Onboarding;
   onChanged: () => void;
+  session: WalletSession;
 }
 
-export function PartyRegistration(props: RegistrationProps) {
-  const { session } = useWalletConnection();
-  return (
-    <>
-      <WalletConnection />
-      {session?.kind === 'snap' && <SnapRegistration {...props} session={session} />}
-      {session?.kind === 'cip103' && <p>To register a new party at this venue, connect MetaMask with the Canton Snap.</p>}
-    </>
-  );
+function unexpired(party: Onboarding['party']) {
+  return party?.status === 'PREPARED' && Date.parse(party.expiresAt) > Date.now() ? party : null;
 }
 
-function SnapRegistration({ client, request, session, onChanged }: RegistrationProps & {
-  session: Extract<SelectedWallet, { kind: 'snap' }>;
-}) {
+export function PartyRegistration({ client, request, session, onChanged }: PartyRegistrationProps) {
   const [keyIndex, setKeyIndex] = useState('0');
   const [key, setKey] = useState<Awaited<ReturnType<CantonWallet['publicKey']>>>();
   const live = useLive();
-  const party = request.party?.status === 'PREPARED' ? request.party : null;
+  const party = unexpired(request.party);
+  const latestParty = useRef(party);
+  useLayoutEffect(() => { latestParty.current = party; }, [party]);
+  const expiresAt = party?.expiresAt;
+  useEffect(() => {
+    if (!expiresAt) return;
+    const timer = window.setTimeout(onChanged, Math.max(0, Date.parse(expiresAt) - Date.now()));
+    return () => { window.clearTimeout(timer); };
+  }, [expiresAt, onChanged]);
+
   const hash = topologyHex(party?.multiHash);
-  const unexpiredPreparation = () => party && Date.parse(party.expiresAt) > Date.now() ? party : null;
-  const invalidHash = !!unexpiredPreparation() && !hash;
+  const invalidHash = !!party && !hash;
   const matchingKey = !!key && key.publicKey === party?.publicKey && key.fingerprint === party.publicKeyFingerprint;
   const index = Number(keyIndex);
   const current = () => live() && session.isCurrent();
 
   const action = useAction(async () => {
     if (!current() || !keyIndex || !isKeyIndex(index)) return;
-    const prepared = unexpiredPreparation();
-    if (prepared && matchingKey) {
-      if (!prepared.multiHash) throw new Error('The venue has not provided a registration hash.');
-      const signed = await session.wallet.signTopology(prepared.multiHash, index);
+    if (party && matchingKey) {
+      if (!party.multiHash || !hash) return;
+      if (!unexpired(party)) throw new Error('The registration expired. Prepare it again.');
+      const signed = await session.wallet.signTopology(party.multiHash, index);
       if (!current()) return;
-      if (!unexpiredPreparation()) throw new Error('The registration expired. Prepare it again to sign the new request.');
+      const latest = unexpired(latestParty.current);
+      if (latest?.preparationId !== party.preparationId || latest.expiresAt !== party.expiresAt || latest.multiHash !== party.multiHash) {
+        throw new Error('The registration changed or expired. Review it and try again.');
+      }
       if (signed.fingerprint !== key.fingerprint) throw new Error('The signature came from a different wallet key.');
       try {
-        await client.onboarding.confirmParty(request.id, { preparationId: prepared.preparationId, signature: signed.signature });
+        await client.onboarding.confirmParty(request.id, { preparationId: party.preparationId, signature: signed.signature });
       } finally {
         if (current()) onChanged();
       }
     } else {
       const signer = key ?? await session.wallet.publicKey(index);
       if (!current()) return;
-      const next = unexpiredPreparation() ?? (await client.onboarding.prepareParty(request.id, { publicKey: signer.publicKey })).party;
+      const next = unexpired(latestParty.current) ?? (await client.onboarding.prepareParty(request.id, { publicKey: signer.publicKey })).party;
       if (!current()) return;
       if (!next || signer.publicKey !== next.publicKey || signer.fingerprint !== next.publicKeyFingerprint) {
         throw new Error('Choose the wallet and key index used to prepare this party.');
@@ -92,7 +92,7 @@ function SnapRegistration({ client, request, session, onChanged }: RegistrationP
       {action.error && <Banner variant="error" dismissible={false}>{action.error.message}</Banner>}
       {invalidHash && <p role="alert">The venue returned an invalid registration hash.</p>}
       <LoadingButton loading={action.pending} disabled={action.pending || keyIndex === '' || !isKeyIndex(index) || invalidHash} onClick={() => { void action.perform(); }}>
-        {!unexpiredPreparation() ? 'Prepare party' : matchingKey ? 'Sign and register with MetaMask' : 'Verify wallet key'}
+        {!party ? 'Prepare party' : matchingKey ? 'Sign and register with MetaMask' : 'Verify wallet key'}
       </LoadingButton>
     </div>
   );

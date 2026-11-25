@@ -1,6 +1,7 @@
 import type { DexClient, OnboardingStatus } from '@canton-dex/client';
 import { Banner, Button, Card, CardContent, CardHeader } from '@openzeppelin/ui-components';
 import { useAction, useAsync } from '../../app/useAsync';
+import { MetaMaskConnection, useWalletConnection } from '../../app/walletConnection';
 import { LedgerVersion } from '../ledger/LedgerVersion';
 import { OnboardingJourney } from './OnboardingJourney';
 import { ApplicationForm } from './ApplicationForm';
@@ -20,6 +21,7 @@ const progressMessages: Partial<Record<OnboardingStatus, string>> = {
 const terminal: readonly OnboardingStatus[] = ['REJECTED', 'PARTY_CONFLICT', 'COMPLETED'];
 
 export function TraderOnboarding({ client }: { client: DexClient }) {
+  const { session } = useWalletConnection();
   const onboarding = useAsync((signal) => client.onboarding.mine({ signal }), [client], {
     pollWhile: (item) => item !== null && !terminal.includes(item.status),
   });
@@ -41,6 +43,7 @@ export function TraderOnboarding({ client }: { client: DexClient }) {
       <section className="flex flex-col gap-4">
         <h1>Trader home</h1>
         <p role="status">Your venue access is ready.</p>
+        <MetaMaskConnection />
         <LedgerVersion client={client} />
       </section>
     );
@@ -49,6 +52,7 @@ export function TraderOnboarding({ client }: { client: DexClient }) {
   return (
     <section className="onboarding-page flex flex-col gap-6">
       <h1>Trader onboarding</h1>
+      <MetaMaskConnection />
       {onboarding.error && (
         <Banner variant="error" dismissible={false}>
           {onboarding.error.message} <Button variant="link" onClick={onboarding.reload}>Try again</Button>
@@ -70,8 +74,8 @@ export function TraderOnboarding({ client }: { client: DexClient }) {
                   </>
                 )}
               {progressMessages[request.status] && <p role="status">{progressMessages[request.status]}</p>}
-              {(request.status === 'AWAITING_PARTY' || request.status === 'PARTY_REJECTED') && (
-                <PartyRegistration client={client} request={request} onChanged={onboarding.reload} />
+              {session && (request.status === 'AWAITING_PARTY' || request.status === 'PARTY_REJECTED') && (
+                <PartyRegistration client={client} request={request} session={session} onChanged={onboarding.reload} />
               )}
               {request.status === 'PARTY_CONFLICT' && <p role="alert">This party could not be linked to your account. Contact the venue operator.</p>}
               {retryLabel && request.party && (
