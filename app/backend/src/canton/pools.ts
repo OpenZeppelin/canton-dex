@@ -3,32 +3,35 @@ import type { Caller } from '../iam/authentication.js';
 import type { ReviewPool } from '../onboarding/store.js';
 import { ledgerApiUrl, operatorCredentials } from '../platform/config.js';
 import type { Db } from '../platform/database.js';
-import { AccessDenied } from '../platform/errors.js';
+import { AccessDenied, HttpError } from '../platform/errors.js';
 import { Ledger, object, text } from './ledger.js';
 import { packages } from './packages.js';
 
 export const operatorLedger = new Ledger(ledgerApiUrl, operatorCredentials);
 
-/** Resolves the current configuration and delegation used to grant each pool. */
+/** Reads pool authorities as the DVV provisioned through the operator service's CanReadAs right. */
 export async function delegatedPools(party: string) {
+  const { rights = [] } = await (await operatorLedger.sdk()).user.rights.list();
+  if (!rights.some(({ kind }) => kind && 'CanActAs' in kind && kind.CanActAs.value.party === party)) return [];
+  const readers = rights.flatMap(({ kind }) => kind && 'CanReadAs' in kind ? [kind.CanReadAs.value.party] : [])
+    .filter((reader) => reader !== party);
+  const [dvv] = readers;
+  if (!dvv || readers.length !== 1) throw new HttpError(503, 'Expected one venue DVV in the operator service read rights');
+
   const p = await packages();
-  const delegations = (await operatorLedger.contracts(party, [p.delegation]))
-    .filter((contract) => contract.value.venueOperator === party);
-  const byVenue = await Promise.all(delegations.map(async (delegation) => {
-    const dvv = text(delegation.value.dvv);
-    const contracts = await operatorLedger.contracts(dvv, [p.pool, p.config]);
-    const pools = new Map(contracts.filter((c) => c.templateId === p.pool.id).map((c) => [c.contractId, c]));
-    return contracts.flatMap((config) => {
-      if (config.templateId !== p.config.id || config.value.venueOperator !== party || config.value.dvv !== dvv) return [];
-      const poolId = text(config.value.poolCid);
-      const pool = pools.get(poolId);
-      if (!pool || pool.value.dvv !== dvv) return [];
-      const base = text(object(object(pool.value.baseToken).instrument).id);
-      const quote = text(object(object(pool.value.quoteToken).instrument).id);
-      return [{ poolId, name: `${base}/${quote}`, dvv, configCid: config.contractId, delegationCid: delegation.contractId }];
-    });
-  }));
-  return byVenue.flat();
+  const contracts = (await operatorLedger.contracts(dvv, [p.delegation, p.pool, p.config])).filter((c) => c.value.dvv === dvv);
+  const delegations = contracts.filter((c) => c.templateId === p.delegation.id && c.value.venueOperator === party);
+  if (!delegations.length) return [];
+  const pools = new Map(contracts.filter((c) => c.templateId === p.pool.id).map((c) => [c.contractId, c]));
+  return contracts.flatMap((config) => {
+    if (config.templateId !== p.config.id || config.value.venueOperator !== party) return [];
+    const poolId = text(config.value.poolCid);
+    const pool = pools.get(poolId);
+    if (!pool) return [];
+    const base = text(object(object(pool.value.baseToken).instrument).id);
+    const quote = text(object(object(pool.value.quoteToken).instrument).id);
+    return delegations.map(({ contractId: delegationCid }) => ({ poolId, name: `${base}/${quote}`, dvv, configCid: config.contractId, delegationCid }));
+  });
 }
 
 /**

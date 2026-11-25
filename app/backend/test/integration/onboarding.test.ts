@@ -23,6 +23,7 @@ const connectionString = process.env.DEX_TEST_DATABASE_URL;
 type ProviderRequest = Parameters<Ledger['provider']['request']>[0];
 const APPROVE = { decision: 'APPROVED', approvedPoolIds: ['operator-pool'], partyHint: null };
 const REJECT = { decision: 'REJECTED', approvedPoolIds: [], partyHint: null };
+const readAs = (party: string) => ({ kind: { CanReadAs: { value: { party } } } });
 const revokeRequest = (userId: string, party: string) => ({
   method: 'ledgerApi', params: {
     requestMethod: 'patch', resource: '/v2/users/{user-id}/rights', path: { 'user-id': userId },
@@ -201,18 +202,36 @@ describe.skipIf(!connectionString)('onboarding runtime with PostgreSQL', () => {
     vi.restoreAllMocks();
   });
 
-  it.each(['revocation', 'handover'] as const)('lists no eligible pools after delegation %s', async (change) => {
+  it.each(['active', 'revoked', 'handed over'] as const)('scopes eligible pools to the venue while delegation is %s', async (state) => {
     const account = await authenticate(db, issuer, 'operator', 'Operator');
-    await db.updateTable('accounts').set({ party_id: 'operator' }).where('id', '=', account.id).execute();
-    const { delegation } = templates;
+    const ledger = catalogue.operatorLedger;
+    const reader = await bootstrapLedger();
+    vi.spyOn(ledger, 'sdk').mockResolvedValue(await reader.sdk());
+    const rights = vi.spyOn(reader.provider, 'request').mockResolvedValue({ rights: [actAs('operator'), readAs('operator'), readAs('dvv')] });
+    const { delegation, pool, config } = templates;
     vi.spyOn(packageManifest, 'packages').mockResolvedValue(templates);
-    vi.spyOn(Ledger.prototype, 'primaryParty').mockResolvedValue('operator');
-    const contracts = vi.spyOn(Ledger.prototype, 'contracts').mockResolvedValue(change === 'handover' ? [{
-      contractId: 'successor-delegation', templateId: delegation.id, createdEventBlob: 'blob',
-      value: { dvv: 'dvv', venueOperator: 'successor' },
-    }] : []);
-    expect(await catalogue.operatorPools(db, { account, accessToken: 'verified-test-token' })).toEqual([]);
-    expect(contracts).toHaveBeenCalledExactlyOnceWith('operator', [delegation]);
+    vi.spyOn(ledger, 'primaryParty').mockResolvedValue('operator');
+    const contract = (contractId: string, templateId: string, value: Record<string, unknown>) =>
+      ({ contractId, templateId, value, createdEventBlob: 'blob' });
+    const venue = { dvv: 'dvv', venueOperator: 'operator' };
+    const contracts = vi.spyOn(ledger, 'contracts').mockResolvedValue([
+      contract('other-delegation', delegation.id, { ...venue, dvv: 'other-dvv' }),
+      ...(state === 'revoked' ? [] : [contract('delegation', delegation.id, {
+        ...venue, venueOperator: state === 'active' ? 'operator' : 'successor',
+      })]),
+      contract('pool', pool.id, { dvv: 'dvv', baseToken: { instrument: { id: 'BASE' } }, quoteToken: { instrument: { id: 'QUOTE' } } }),
+      contract('config', config.id, { ...venue, poolCid: 'pool' }),
+    ]);
+    const list = () => catalogue.operatorPools(db, { account, accessToken: 'verified-test-token' });
+    expect(await list()).toEqual(state === 'active' ? [{ poolId: 'pool', name: 'BASE/QUOTE' }] : []);
+    expect(contracts).toHaveBeenCalledExactlyOnceWith('dvv', [delegation, pool, config]);
+    if (state === 'active') {
+      for (const readers of [['operator'], ['dvv', 'other-dvv']]) {
+        rights.mockResolvedValueOnce({ rights: [actAs('operator'), ...readers.map(readAs)] });
+        await expect(list()).rejects.toMatchObject({ status: 503 });
+      }
+      expect(contracts).toHaveBeenCalledTimes(1);
+    }
   });
 
   it('retains the bootstrap intent until expiry, then renews only its deadline', async () => {
@@ -390,7 +409,7 @@ describe.skipIf(!connectionString)('onboarding runtime with PostgreSQL', () => {
     const ledger = catalogue.operatorLedger;
     const reader = await bootstrapLedger();
     vi.spyOn(ledger, 'sdk').mockResolvedValue(await reader.sdk());
-    vi.spyOn(reader.provider, 'request').mockResolvedValue({ rights: [actAs('operator'), { kind: { CanReadAs: { value: { party: 'dvv' } } } }] });
+    vi.spyOn(reader.provider, 'request').mockResolvedValue({ rights: [actAs('operator'), readAs('dvv')] });
     vi.spyOn(packageManifest, 'packages').mockResolvedValue(templates);
     vi.spyOn(ledger, 'primaryParty').mockResolvedValue('operator');
     vi.spyOn(ledger, 'ledgerEnd').mockResolvedValueOnce(104).mockResolvedValue(105);

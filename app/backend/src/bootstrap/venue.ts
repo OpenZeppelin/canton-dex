@@ -211,7 +211,9 @@ export class VenueBootstrap {
     const venue = { dvv, venueOperator: operator };
     const isPool = (c: Contract) => object(object(c.value.lpToken).instrument).id === `lp:${poolId}`;
     const isProposal = (c: Contract) => object(c.value.settings).poolId === poolId;
-    const contracts = await this.ledger.contracts(dvv, [this.p.factory, this.p.delegation, this.p.pool]);
+    const venueContracts = async (templates: readonly Template[]) =>
+      (await this.ledger.contracts(dvv, templates)).filter((c) => c.value.dvv === dvv);
+    const contracts = await venueContracts([this.p.factory, this.p.delegation, this.p.pool]);
     let factory = one(contracts.filter((c) => c.templateId === this.p.factory.id), 'venue factory');
     const delegation = one(contracts.filter((c) => c.templateId === this.p.delegation.id), 'venue delegation');
     const existing = one(contracts.filter((c) => c.templateId === this.p.pool.id && isPool(c)), 'demo pool');
@@ -227,7 +229,7 @@ export class VenueBootstrap {
       if (existing) return existing.contractId;
     } else {
       await this.submit(`venue:${this.p.dexId}:${dvv}`, [dvv], [], [create(this.p.factory, venue), create(this.p.delegation, venue)]);
-      factory = one(await this.matching(dvv, this.p.factory), 'venue factory');
+      factory = one(await venueContracts([this.p.factory]), 'venue factory');
       if (!factory) throw new Error('The venue factory is missing after creation');
     }
     const rules = (admin: string) => this.ensureContract(this.p.rules, admin, {
@@ -257,7 +259,7 @@ export class VenueBootstrap {
     await this.submit(`accept:${proposal.contractId}`, [dvv], [registrar], [exercise(this.p.proposal, proposal.contractId, 'PoolProposal_Accept', {
       seedArgs: { base: ASSET_ARGS, quote: ASSET_ARGS },
     })]);
-    const pool = one(await this.matching(dvv, this.p.pool, isPool), 'demo pool');
+    const pool = one((await venueContracts([this.p.pool])).filter(isPool), 'demo pool');
     if (!pool) throw new Error('The funded pool is missing after acceptance');
     return pool.contractId;
   }

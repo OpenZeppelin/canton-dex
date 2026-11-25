@@ -33,12 +33,12 @@ const p: Packages = {
 const actors = { operator: 'operator', dvv: 'dvv', registrar: 'issuer' };
 const readRights = ['operator', 'dvv'].map((party) => ({ kind: { CanReadAs: { value: { party } } } }));
 const operatorRights = [readRights[1], { kind: { CanActAs: { value: { party: 'operator' } } } }];
-const venueContract = (contractId: string, templateId: string, venueOperator: string): Contract => ({
-  contractId, templateId, createdEventBlob: 'blob', value: { dvv: 'dvv', venueOperator },
+const venueContract = (contractId: string, templateId: string, venueOperator: string, dvv = actors.dvv): Contract => ({
+  contractId, templateId, createdEventBlob: 'blob', value: { dvv, venueOperator },
 });
 const demoPool: Contract = {
   contractId: 'pool', templateId: p.pool.id, createdEventBlob: 'blob',
-  value: { lpToken: { instrument: { id: 'lp:demo-pool' } } },
+  value: { dvv: actors.dvv, lpToken: { instrument: { id: 'lp:demo-pool' } } },
 };
 afterEach(() => vi.restoreAllMocks());
 
@@ -263,6 +263,10 @@ describe('venue bootstrap', () => {
     expect(request.mock.calls.at(-1)?.[0].params.requestMethod).toBe('get');
   });
   const delegation = (operator: string) => venueContract('delegation', p.delegation.id, operator);
+  const otherVenue = [
+    venueContract('other-factory', p.factory.id, actors.dvv, 'other-dvv'),
+    venueContract('other-delegation', p.delegation.id, actors.dvv, 'other-dvv'),
+  ];
   it.each([
     ['reuses the venue and funded pool on restart', [factory('operator'), delegation('operator'), demoPool], 'pool'],
     ['does not restore a delegation revoked after pool creation', [factory('operator'), demoPool], null],
@@ -271,7 +275,7 @@ describe('venue bootstrap', () => {
   ])('%s without submitting ledger commands', async (_case, contracts: Contract[], expected) => {
     const client = ledger();
     vi.spyOn(client, 'contracts').mockImplementation((_owner, templates) => Promise.resolve(
-      contracts.filter((contract) => templates.some((selected) => selected.id === contract.templateId))));
+      [...otherVenue, ...contracts].filter((contract) => templates.some((selected) => selected.id === contract.templateId))));
     const submit = vi.spyOn(client, 'submit');
     await expect(new VenueBootstrap(client, p, actors, intent).initialize('demo-pool')).resolves.toBe(expected);
     expect(submit).not.toHaveBeenCalled();
@@ -279,7 +283,7 @@ describe('venue bootstrap', () => {
 
   it('reuses the command and original deduplication offset after a response is lost before the commit is visible', async () => {
     const client = ledger();
-    vi.spyOn(client, 'contracts').mockResolvedValue([]);
+    vi.spyOn(client, 'contracts').mockResolvedValue(otherVenue);
     const submit = vi.spyOn(client, 'submit').mockRejectedValue(new Error('connection lost'));
     await expect(new VenueBootstrap(client, p, actors, intent).initialize('demo-pool')).rejects.toThrow('connection lost');
     await expect(new VenueBootstrap(client, p, actors, intent).initialize('demo-pool')).rejects.toThrow('connection lost');
