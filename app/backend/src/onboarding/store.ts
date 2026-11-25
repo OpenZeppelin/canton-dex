@@ -40,7 +40,7 @@ function readParty(row: Selectable<OnboardingsTable>): PartyPreparation | null {
       participantId: storedText(fields.participantId),
       topologyTransactions: present(list(fields.topologyTransactions, storedText), 'topology transactions'),
       confirmed: row.party_confirmed,
-      status: row.party_confirmed ? 'CONFIRMED' : row.party_signature ? 'SUBMITTING' : 'PREPARED',
+      status: row.party_confirmed ? 'CONFIRMED' : row.registration_failure ?? (row.party_signature ? 'SUBMITTING' : 'PREPARED'),
     };
   });
 }
@@ -54,12 +54,14 @@ function readStep(value: unknown): LedgerStep {
   };
 }
 
-function status(row: Selectable<OnboardingsTable>): Onboarding['status'] {
+function status(row: Selectable<OnboardingsTable>, complete: boolean): Onboarding['status'] {
   if (row.review_decision === null) return row.party_confirmed ? 'AWAITING_REVIEW' : 'AWAITING_REVIEW_AND_PARTY';
   if (row.review_decision === 'REJECTED') return 'REJECTED';
-  if (row.ledger_steps !== null) return 'COMPLETED';
+  if (row.ledger_steps !== null) return complete ? 'COMPLETED' : 'LEDGER_UNRESOLVED';
+  if (row.issuance_unresolved) return 'LEDGER_UNRESOLVED';
   if (row.issuance_command_id !== null) return 'LEDGER_SUBMITTING';
   if (row.party_confirmed) return 'LEDGER_PENDING';
+  if (row.registration_failure) return `PARTY_${row.registration_failure}`;
   return row.party_signature ? 'PARTY_SUBMITTING' : 'AWAITING_PARTY';
 }
 
@@ -78,17 +80,25 @@ export function toOnboarding(row: Selectable<OnboardingsTable>): Onboarding {
           reviewedAt: isoInstant(present(row.reviewed_at, 'reviewed_at')),
           partyHint: row.party_hint,
         };
+  const steps = row.ledger_steps === null ? [] : stored('ledger steps', row.ledger_steps, (value) => list(value, readStep));
+  const expected = review?.approvedPoolIds.map((pool) => `access:${pool}`) ?? [];
+  // Earlier applications issued only pool grants. Keep their original evidence.
+  if (steps.some((step) => step.key === 'attestation')) expected.push('attestation');
+  const complete = !!review && row.party_confirmed && steps.length > 0 &&
+    isDeepStrictEqual(steps.map((step) => step.key).sort(), expected.sort()) &&
+    new Set(steps.map((step) => step.contractId)).size === steps.length &&
+    steps.every((step) => step.commandId === row.issuance_command_id && step.updateId === steps[0]?.updateId);
   return {
     id: row.id,
     accountId: row.account_id,
     application,
     kycResult: row.kyc_result,
-    status: status(row),
+    status: status(row, complete),
     partyMode: row.party_mode,
     createdAt: isoInstant(row.created_at),
     review,
     party,
-    ledgerSteps: row.ledger_steps === null ? [] : stored('ledger steps', row.ledger_steps, (value) => list(value, readStep)),
+    ledgerSteps: steps,
     suggestedPartyHint: (party?.confirmed && row.party_hint) || suggestHint(application.legalName),
   };
 }
@@ -141,63 +151,43 @@ export class OnboardingStore {
     return rows.map(toOnboarding);
   }
 
-  /**
-   * Saves an operator decision under a row lock and checks eligible pools before first approval.
-   * Repeating the same review by the same operator returns the saved result; a different review
-   * causes a 409 conflict. Operators cannot review their own applications. This does not issue ledger grants.
-   *
-   * @param operatorPools Loads the reviewing operator's currently eligible pools.
-   */
+  /** Records one operator decision, verifying pool eligibility before approval. Identical retries return the saved review. */
   async review(
     id: string,
     caller: Account,
     decision: ReviewDecision,
     operatorPools: () => Promise<readonly ReviewPool[]>,
-    enableTrader?: (trader: Account) => Promise<void>,
   ): Promise<Onboarding> {
     requireRole(caller, 'OPERATOR');
     validateReview(decision);
     const approvedPools = [...new Set(decision.approvedPoolIds)].sort();
-    return this.db.transaction().execute(async (trx) => {
-      const row = await trx.selectFrom('onboardings').selectAll().where('id', '=', id).forUpdate().executeTakeFirst();
-      if (!row) throw new NotFound();
-      if (row.account_id === caller.id) throw new AccessDenied();
-      const current = toOnboarding(row);
-      if (current.review !== null) {
-        const review = current.review;
-        if (
-          review.reviewedBy !== caller.id ||
-          review.decision !== decision.decision ||
-          !isDeepStrictEqual(review.approvedPoolIds, approvedPools) ||
-          review.partyHint !== decision.partyHint
-        ) throw new HttpError(409, 'This request already has a different review');
-        if (!enableTrader || decision.decision === 'REJECTED') return current;
-      }
+    const query = this.db.selectFrom('onboardings').selectAll().where('id', '=', id);
+    const row = await query.executeTakeFirst();
+    if (!row) throw new NotFound();
+    if (row.account_id === caller.id) throw new AccessDenied();
+    const current = toOnboarding(row);
+    if (!current.review) {
       if (decision.decision === 'APPROVED') {
         if (current.party?.confirmed && decision.partyHint && decision.partyHint !== current.suggestedPartyHint) {
           throw new HttpError(409, 'This application already has a registered party with a different name');
         }
-        if (!current.review) {
-          const available = new Set((await operatorPools()).map((pool) => pool.poolId));
-          if (!approvedPools.every((pool) => available.has(pool))) {
-            throw new HttpError(400, 'Unknown or incompatible pool', 'UNKNOWN_ONBOARDING_POOL');
-          }
-        }
-        if (enableTrader) {
-          const trader = await trx.selectFrom('accounts').select(['id', 'issuer', 'subject', 'display_name as displayName', 'role'])
-            .where('id', '=', row.account_id).executeTakeFirstOrThrow();
-          await enableTrader(trader);
+        const eligible = new Set((await operatorPools()).map((pool) => pool.poolId));
+        if (!approvedPools.every((pool) => eligible.has(pool))) {
+          throw new HttpError(400, 'Unknown or incompatible pool', 'UNKNOWN_ONBOARDING_POOL');
         }
       }
-      if (current.review) return current;
-      const updated = await trx.updateTable('onboardings').set({
-        review_decision: decision.decision,
-        reviewed_by: caller.id,
-        reviewed_at: sql<string>`now()`,
-        approved_pools: JSON.stringify(approvedPools),
-        party_hint: decision.partyHint,
-      }).where('id', '=', id).returningAll().executeTakeFirstOrThrow();
-      return toOnboarding(updated);
-    });
+      const updated = await this.db.updateTable('onboardings').set({
+        review_decision: decision.decision, reviewed_by: caller.id, reviewed_at: sql<string>`now()`,
+        approved_pools: JSON.stringify(approvedPools), party_hint: decision.partyHint,
+      }).where('id', '=', id).where('review_decision', 'is', null).returningAll().executeTakeFirst();
+      if (updated) return toOnboarding(updated);
+    }
+    const saved = current.review ? current : toOnboarding(await query.executeTakeFirstOrThrow());
+    const review = saved.review;
+    if (review?.reviewedBy !== caller.id || review.decision !== decision.decision ||
+        !isDeepStrictEqual(review.approvedPoolIds, approvedPools) || review.partyHint !== decision.partyHint) {
+      throw new HttpError(409, 'This request already has a different review');
+    }
+    return saved;
   }
 }

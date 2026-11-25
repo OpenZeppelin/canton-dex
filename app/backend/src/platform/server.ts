@@ -1,13 +1,14 @@
 import rateLimit from '@fastify/rate-limit';
 import Fastify from 'fastify';
 import type { JWTVerifyGetKey } from 'jose';
+import type { OnboardingLedger } from '../canton/onboarding-ledger.js';
 import { authenticate } from '../iam/accounts.js';
 import { registerAuthentication, type Caller } from '../iam/authentication.js';
 import { registerIamRoutes } from '../iam/routes.js';
 import { registerLedgerRoutes } from '../ledger/routes.js';
 import { registerOnboardingRoutes } from '../onboarding/routes.js';
 import { OnboardingStore, type ReviewPool } from '../onboarding/store.js';
-import { OnboardingWorkflow, type ExternalParties, type OnboardingIssuance } from '../onboarding/workflow.js';
+import { OnboardingWorkflow, type ExternalParties } from '../onboarding/workflow.js';
 import type { Db } from './database.js';
 import { HttpError } from './errors.js';
 import { REQUEST_FAILED, sendProblem } from './problems.js';
@@ -15,7 +16,7 @@ import { REQUEST_FAILED, sendProblem } from './problems.js';
 interface ApplicationOptions {
   readonly db: Db;
   readonly parties: ExternalParties;
-  readonly issuance: OnboardingIssuance;
+  readonly issuance: OnboardingLedger;
   readonly operatorPools: (caller: Caller) => Promise<readonly ReviewPool[]>;
   readonly issuer: string;
   readonly keys: JWTVerifyGetKey;
@@ -44,7 +45,9 @@ export async function createApp({ db, parties, issuance, operatorPools, issuer, 
     authenticate: (issuer, subject, name) => authenticate(db, issuer, subject, name),
   });
   registerIamRoutes(app, db);
-  registerOnboardingRoutes(app, new OnboardingStore(db), operatorPools, new OnboardingWorkflow(db, parties, issuance));
+  const store = new OnboardingStore(db);
+  const workflow = new OnboardingWorkflow(db, parties, issuance, store, app.log);
+  registerOnboardingRoutes(app, store, operatorPools, workflow);
   registerLedgerRoutes(app);
   return app;
 }

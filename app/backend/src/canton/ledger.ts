@@ -91,6 +91,14 @@ export interface Contract {
   readonly createdEventBlob: string;
 }
 
+/** Uses the Wallet SDK to obtain and cache this OAuth client's access token. */
+export function serviceTokens(identity: Omit<ServiceIdentity, 'userId'>): AuthTokenProvider {
+  return new AuthTokenProvider({
+    method: 'client_credentials', configUrl: identity.configUrl.href,
+    credentials: { clientId: identity.clientId, clientSecret: identity.clientSecret, scope: 'openid' },
+  });
+}
+
 /** Keeps DEX package and recovery rules around one service's Wallet SDK connection. */
 export class Ledger {
   readonly provider: LedgerProviderWithOperations;
@@ -100,10 +108,7 @@ export class Ledger {
   constructor(baseUrl: string, readonly identity: ServiceIdentity) {
     this.provider = new SDKLedgerProvider({
       baseUrl,
-      accessTokenProvider: new AuthTokenProvider({
-        method: 'client_credentials', configUrl: identity.configUrl.href,
-        credentials: { clientId: identity.clientId, clientSecret: identity.clientSecret, scope: 'openid' },
-      }),
+      accessTokenProvider: serviceTokens(identity),
     });
   }
 

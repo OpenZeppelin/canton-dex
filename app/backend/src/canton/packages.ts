@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { contractDarPath, onboardingDarPath, registryDarPath } from '../platform/config.js';
+import { contractDarPath, registryDarPath } from '../platform/config.js';
 import { object, text, type Template } from './ledger.js';
 
 async function manifest(path: string) {
@@ -9,8 +9,8 @@ async function manifest(path: string) {
 }
 
 async function loadPackages() {
-  const [dex, registry, onboarding] = await Promise.all([manifest(contractDarPath), manifest(registryDarPath), manifest(onboardingDarPath)]);
-  const all = { ...dex.packages, ...registry.packages, ...onboarding.packages };
+  const [dex, registry] = await Promise.all([manifest(contractDarPath), manifest(registryDarPath)]);
+  const all = { ...dex.packages, ...registry.packages };
   function template(name: string, module: string, entity: string): Template {
     const matches = Object.entries(all).filter(([, item]) => object(item).name === name);
     if (matches.length !== 1 || !matches[0]) throw new Error(`Expected one package named ${name} in the built DARs`);
@@ -25,7 +25,7 @@ async function loadPackages() {
     pool: template('canton-dex-ri', 'Pool', 'Pool'),
     config: template('canton-dex-ri', 'Pool', 'PoolConfig'),
     access: template('canton-dex-ri', 'Pool', 'PoolAccess'),
-    attestation: template('canton-dex-onboarding', 'KycAttestation', 'KycAttestation'),
+    attestation: template('canton-dex-ri', 'KycAttestation', 'KycAttestation'),
     rules: template('openzeppelin-token-cip112-v1', 'OpenZeppelin.Token.Cip112.V1.Registry', 'TokenRules'),
     holding: template('openzeppelin-token-cip112-v1', 'OpenZeppelin.Token.Cip112.V1.Holding', 'TokenHolding'),
     transfer: template('openzeppelin-token-cip112-v1', 'OpenZeppelin.Token.Cip112.V1.Transfer', 'TokenTransferInstruction'),

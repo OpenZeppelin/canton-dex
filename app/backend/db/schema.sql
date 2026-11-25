@@ -42,10 +42,31 @@ ALTER TABLE onboardings
     ADD COLUMN IF NOT EXISTS topology JSONB,
     ADD COLUMN IF NOT EXISTS preparation_expires_at TIMESTAMPTZ,
     ADD COLUMN IF NOT EXISTS party_signature TEXT,
+    ADD COLUMN IF NOT EXISTS registration_attempts INTEGER CHECK (registration_attempts > 0),
+    ADD COLUMN IF NOT EXISTS registration_failure TEXT CHECK (registration_failure IN ('REJECTED', 'CONFLICT', 'UNRESOLVED')),
     ADD COLUMN IF NOT EXISTS party_confirmed BOOLEAN NOT NULL DEFAULT false,
     ADD COLUMN IF NOT EXISTS issuance_command_id UUID,
     ADD COLUMN IF NOT EXISTS issuance_begin_offset BIGINT CHECK (issuance_begin_offset >= 0),
+    ADD COLUMN IF NOT EXISTS issuance_unresolved BOOLEAN NOT NULL DEFAULT false,
     ADD COLUMN IF NOT EXISTS ledger_steps JSONB CHECK (jsonb_typeof(ledger_steps) = 'array' AND jsonb_array_length(ledger_steps) > 0);
 
 CREATE UNIQUE INDEX IF NOT EXISTS onboarding_signed_party
     ON onboardings ((topology->>'partyId')) WHERE party_signature IS NOT NULL;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid = 'onboardings'::regclass AND conname = 'onboarding_progress') THEN
+        ALTER TABLE onboardings ADD CONSTRAINT onboarding_progress CHECK (
+            num_nulls(preparation_id, topology, preparation_expires_at) IN (0, 3)
+            AND (party_signature IS NULL OR preparation_id IS NOT NULL)
+            AND (NOT party_confirmed OR party_signature IS NOT NULL)
+            AND (registration_attempts IS NULL OR party_signature IS NOT NULL)
+            AND (registration_failure IS NULL OR
+                (NOT party_confirmed AND preparation_id IS NOT NULL AND (registration_failure = 'REJECTED') = (party_signature IS NULL)))
+            AND num_nulls(issuance_command_id, issuance_begin_offset) IN (0, 2)
+            AND (issuance_command_id IS NULL OR (party_confirmed AND review_decision IS NOT DISTINCT FROM 'APPROVED'))
+            AND (ledger_steps IS NULL OR issuance_command_id IS NOT NULL)
+            AND (NOT issuance_unresolved OR (party_confirmed AND ledger_steps IS NULL))
+        );
+    END IF;
+END $$;

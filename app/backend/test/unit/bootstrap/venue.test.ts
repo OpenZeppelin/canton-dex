@@ -25,7 +25,7 @@ const intent = { deadline: '2026-11-24T15:30:00.000Z', beginOffset: 123 };
 const p: Packages = {
   dexId: 'dex', registryId: 'registry', factory: template('factory'), delegation: template('delegation'),
   rules: template('rules'), pool: template('pool'), config: template('config'), proposal: template('proposal'),
-  attestation: template('attestation'), access: template('access'),
+  access: template('access'), attestation: template('attestation'),
   holding: template('holding'), transfer: template('transfer'), allocation: template('allocation'),
   transferInterface: template('transferInterface'), allocationFactory: template('allocationFactory'),
   allocationInterface: template('allocationInterface'),
@@ -226,16 +226,17 @@ describe('venue bootstrap', () => {
   });
 
   const factory = (operator: string) => venueContract('factory', p.factory.id, operator);
-  it('scopes the browser operator and reuses only an active trader in the DEX identity provider', async () => {
+  it('scopes the provisioning service and reuses only an active trader in the DEX identity provider', async () => {
     const client = ledger();
     let deactivated = false;
-    let operatorExists = false;
+    const adminRight = { kind: { IdentityProviderAdmin: { value: {} } } };
+    let provisionerExists = false;
     const request = mockProvider(client, ({ params }) => {
       if (params.resource === '/v2/users' && params.requestMethod === 'post') {
-        if (params.body.user.id === 'trader' || operatorExists) {
+        if (params.body.user.id === 'trader' || provisionerExists) {
           throw Object.assign(new Error('User exists'), { code: 'USER_ALREADY_EXISTS' });
         }
-        operatorExists = true;
+        provisionerExists = true;
         return { user: params.body.user };
       }
       if (params.resource === '/v2/users/{user-id}') {
@@ -243,23 +244,22 @@ describe('venue bootstrap', () => {
       }
       return {};
     });
-    await ensureDexLedgerUser(client.provider, 'operator', true);
+    await ensureDexLedgerUser(client.provider, 'provisioner', [adminRight]);
     await ensureDexLedgerUser(client.provider, 'trader');
-    const adminRight = { kind: { IdentityProviderAdmin: { value: {} } } };
     expect(request.mock.calls.map(([{ params }]) => 'body' in params ? params.body : params)).toEqual([
-      { user: { id: 'operator', identityProviderId: dexIdentityProviderId }, rights: [adminRight] },
+      { user: { id: 'provisioner', identityProviderId: dexIdentityProviderId }, rights: [adminRight] },
       { user: { id: 'trader', identityProviderId: dexIdentityProviderId }, rights: [] },
       { requestMethod: 'get', resource: '/v2/users/{user-id}', path: { 'user-id': 'trader' },
         query: { 'identity-provider-id': dexIdentityProviderId } },
     ]);
-    await ensureDexLedgerUser(client.provider, 'operator', true);
+    await ensureDexLedgerUser(client.provider, 'provisioner', [adminRight]);
     expect(request.mock.calls.at(-1)?.[0].params).toEqual({
-      requestMethod: 'post', resource: '/v2/users/{user-id}/rights', path: { 'user-id': 'operator' },
-      body: { userId: 'operator', identityProviderId: dexIdentityProviderId, rights: [adminRight] },
+      requestMethod: 'post', resource: '/v2/users/{user-id}/rights', path: { 'user-id': 'provisioner' },
+      body: { userId: 'provisioner', identityProviderId: dexIdentityProviderId, rights: [adminRight] },
     });
     deactivated = true;
     await expect(ensureDexLedgerUser(client.provider, 'trader')).rejects.toThrow('active DEX identity');
-    await expect(ensureDexLedgerUser(client.provider, 'operator', true)).rejects.toThrow('active DEX identity');
+    await expect(ensureDexLedgerUser(client.provider, 'provisioner', [adminRight])).rejects.toThrow('active DEX identity');
     expect(request.mock.calls.at(-1)?.[0].params.requestMethod).toBe('get');
   });
   const delegation = (operator: string) => venueContract('delegation', p.delegation.id, operator);

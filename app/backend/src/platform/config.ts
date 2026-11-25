@@ -29,7 +29,10 @@ export const backendHost = process.env.BACKEND_HOST || DEFAULT_BACKEND_HOST;
 export const backendPort = port('BACKEND_INTERNAL_PORT');
 export const ledgerApiUrl = process.env.DEX_LEDGER_API_URL ??
   `http://127.0.0.1:${String(port('APP_PROVIDER_LEDGER_PORT'))}`;
-export const topologyReadEndpoint = process.env.DEX_TOPOLOGY_READ_ENDPOINT;
+/** Resolves the topology reader's address when an application needs to check party hosting. */
+export function topologyReadEndpoint(): string {
+  return process.env.DEX_TOPOLOGY_READ_ENDPOINT ?? `127.0.0.1:${String(port('DEX_TOPOLOGY_READ_PORT'))}`;
+}
 
 export const databaseConfig = {
   host: process.env.DEX_DATABASE_HOST ?? DEFAULT_BACKEND_HOST,
@@ -41,10 +44,12 @@ export const databaseConfig = {
 
 export const dexIdentityProviderId = required('KEYCLOAK_REALM');
 export const dexAudience = 'backend';
-const publicKeycloakUrl = `http://keycloak.localhost:${String(port('KEYCLOAK_PORT'))}`;
-const keycloakInternalUrl = process.env.DEX_KEYCLOAK_URL ?? publicKeycloakUrl;
+const keycloakPort = port('KEYCLOAK_PORT');
+const publicKeycloakUrl = `http://keycloak.localhost:${String(keycloakPort)}`;
+export const keycloakInternalUrl = process.env.DEX_KEYCLOAK_URL ?? `http://127.0.0.1:${String(keycloakPort)}`;
 export const keycloakIssuer = process.env.DEX_KEYCLOAK_ISSUER ?? `${publicKeycloakUrl}/realms/${dexIdentityProviderId}`;
 export const keycloakJwksUrl = new URL(`${keycloakInternalUrl}/realms/${dexIdentityProviderId}/protocol/openid-connect/certs`);
+export const dexDiscoveryUrl = new URL(`${keycloakInternalUrl}/realms/${dexIdentityProviderId}/.well-known/openid-configuration`);
 export const operatorCredentials = {
   configUrl: new URL(`${keycloakInternalUrl}/realms/AppProvider/.well-known/openid-configuration`),
   userId: required('DEX_OPERATOR_USER_ID'),
@@ -52,5 +57,4 @@ export const operatorCredentials = {
   clientSecret: required('DEX_OPERATOR_CLIENT_SECRET'),
 };
 export const contractDarPath = fileURLToPath(new URL(required('DEX_CONTRACT_DAR'), appDirectory));
-export const onboardingDarPath = fileURLToPath(new URL(required('DEX_ONBOARDING_DAR'), appDirectory));
 export const registryDarPath = fileURLToPath(new URL(required('DEX_REGISTRY_DAR'), appDirectory));

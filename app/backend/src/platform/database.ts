@@ -31,9 +31,12 @@ export interface OnboardingsTable {
   topology: Nullable<string>;
   preparation_expires_at: Nullable<string>;
   party_signature: Nullable<string>;
+  registration_attempts: Nullable<number>;
+  registration_failure: Nullable<'REJECTED' | 'CONFLICT' | 'UNRESOLVED'>;
   party_confirmed: Generated<boolean>;
   issuance_command_id: Nullable<string>;
   issuance_begin_offset: Nullable<string>;
+  issuance_unresolved: Generated<boolean>;
   ledger_steps: Nullable<string>;
 }
 

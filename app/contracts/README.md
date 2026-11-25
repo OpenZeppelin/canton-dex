@@ -90,10 +90,7 @@ The sequence is the lifecycle the test suite runs; every block mirrors
        seedArgs = SeedTokenArgs with base = assetArgs; quote = assetArgs
    ```
 
-4. The operator grants a trader access to the pool through the delegation. The DEX onboarding
-   service groups this choice for all approved pools in one transaction with a
-   `KycAttestation` from the separate `canton-dex-onboarding` package. The operator signs the
-   receipt and the trader observes it. The grant below remains the authorization the pool checks.
+4. The operator grants a trader access to the pool through the delegation.
 
    ```daml
    accessCid <- submit (actAs venueOperator <> readAs dvv) $

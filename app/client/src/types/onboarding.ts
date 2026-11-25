@@ -15,15 +15,16 @@ export type OnboardingStatus =
   | 'PARTY_SUBMITTING'
   | 'PARTY_UNRESOLVED'
   | 'PARTY_CONFLICT'
+  | 'PARTY_REJECTED'
   | 'LEDGER_PENDING'
   | 'LEDGER_SUBMITTING'
   | 'LEDGER_UNRESOLVED'
   | 'COMPLETED';
 
-export type LedgerStepStatus = 'PENDING' | 'SUBMITTING' | 'CONFIRMED' | 'UNRESOLVED';
+export type LedgerStepStatus = 'CONFIRMED';
 
 /** External party registration status. */
-export type PartyStatus = 'PREPARED' | 'SUBMITTING' | 'CONFIRMED' | 'UNRESOLVED' | 'CONFLICT';
+export type PartyStatus = 'PREPARED' | 'SUBMITTING' | 'CONFIRMED' | 'UNRESOLVED' | 'CONFLICT' | 'REJECTED';
 
 export type ReviewDecisionValue = 'APPROVED' | 'REJECTED';
 
@@ -66,16 +67,15 @@ export interface OnboardingApplication {
 }
 
 export interface LedgerStep {
-  /** `attestation`, or `access:<poolId>`. Opaque to this client. */
+  /** `attestation` identifies the KYC receipt. `access:<poolId>` identifies a pool grant. */
   key: string;
   commandId: string;
   status: LedgerStepStatus;
-  /** Null until the step reaches `CONFIRMED`. */
-  contractId: string | null;
-  /** The ledger update that confirmed the step, once there is one. */
-  updateId: string | null;
-  /** The party that issued the contract, once the step confirms. */
-  issuer: string | null;
+  /** The contract ID that Canton returned for this receipt or grant. */
+  contractId: string;
+  updateId: string;
+  /** The operator that signed the receipt or the DVV that signed the pool grant. */
+  issuer: string;
 }
 
 export interface OnboardingReview {
@@ -118,16 +118,18 @@ export interface PartyPreparationInput {
   publicKey: string;
 }
 
-/** The wallet's base64 signature over the named preparation's multihash. */
+/** Identifies the topology the wallet approved. */
 export interface PartySubmissionInput {
   preparationId: string;
-  signature: string;
+  /** Base64 signature over the multihash. Omit it only to retry a previously submitted signature. */
+  signature?: string;
 }
 
 export interface Onboarding {
   id: string;
   accountId: string;
   application: OnboardingApplication;
+  /** The off-ledger check of the submitted application. */
   kycResult: 'PASS';
   status: OnboardingStatus;
   partyMode: PartyMode;
@@ -136,7 +138,7 @@ export interface Onboarding {
   review: OnboardingReview | null;
   /** Null until the trader prepares their party. */
   party: PartyPreparation | null;
-  /** Empty until review approval and confirmed party registration. */
+  /** The confirmed KYC receipt and pool grants. Earlier grants-only transactions contain just their grants. */
   ledgerSteps: LedgerStep[];
   /** The backend proposes dex_<normalized legal name>; edits must keep the dex_ prefix. */
   suggestedPartyHint: string;

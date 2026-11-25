@@ -65,7 +65,7 @@ export interface PartyPreparation extends PartyTopology {
   readonly preparationId: string;
   readonly expiresAt: string;
   readonly confirmed: boolean;
-  readonly status: 'PREPARED' | 'SUBMITTING' | 'CONFIRMED';
+  readonly status: 'PREPARED' | 'SUBMITTING' | 'CONFIRMED' | 'REJECTED' | 'CONFLICT' | 'UNRESOLVED';
 }
 
 export interface LedgerStep {
@@ -83,7 +83,8 @@ export interface Onboarding {
   readonly accountId: string;
   readonly application: OnboardingApplication;
   readonly status: 'AWAITING_REVIEW_AND_PARTY' | 'AWAITING_REVIEW' | 'REJECTED' | 'AWAITING_PARTY'
-    | 'PARTY_SUBMITTING' | 'LEDGER_PENDING' | 'LEDGER_SUBMITTING' | 'COMPLETED';
+    | 'PARTY_SUBMITTING' | 'PARTY_REJECTED' | 'PARTY_CONFLICT' | 'PARTY_UNRESOLVED'
+    | 'LEDGER_PENDING' | 'LEDGER_SUBMITTING' | 'LEDGER_UNRESOLVED' | 'COMPLETED';
   readonly kycResult: 'PASS';
   readonly partyMode: 'external';
   readonly createdAt: string;

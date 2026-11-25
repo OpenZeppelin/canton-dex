@@ -10,14 +10,15 @@ import type { PartyTopology } from './external-parties.js';
 
 /** Reads the effective authorized mapping for this exact party through the venue's read-only proxy. */
 export async function effectiveParty(party: string, synchronizer: string): Promise<PartyToParticipant | undefined> {
-  if (!topologyReadEndpoint) throw new HttpError(503, 'The venue topology reader is not configured');
-  const transport = new GrpcTransport({ host: topologyReadEndpoint, channelCredentials: credentials.createInsecure() });
+  const transport = new GrpcTransport({ host: topologyReadEndpoint(), channelCredentials: credentials.createInsecure() });
   try {
+    const now = Date.now();
+    const snapshot = { seconds: BigInt(Math.floor(now / 1000)), nanos: (now % 1000) * 1_000_000 };
     const request = ListPartyToParticipantRequest.create({
       baseQuery: {
         store: { store: { oneofKind: 'synchronizer', synchronizer: { kind: { oneofKind: 'id', id: synchronizer } } } },
         operation: Enums_TopologyChangeOp.ADD_REPLACE,
-        timeQuery: { oneofKind: 'headState', headState: {} },
+        timeQuery: { oneofKind: 'snapshot', snapshot },
       },
       filterParty: party,
     });
@@ -32,7 +33,7 @@ export async function effectiveParty(party: string, synchronizer: string): Promi
 }
 
 /** Compares the effective protocol signing keys and participant threshold with the venue-hosted preparation. */
-export function verifyEffectiveParty(mapping: PartyToParticipant, prepared: PartyTopology): void {
+export function verifyEffectiveParty(mapping: PartyToParticipant, prepared: Pick<PartyTopology, 'partyId' | 'participantId' | 'publicKey'>): void {
   const signing = mapping.partySigningKeys;
   const host = mapping.participants[0];
   const key = signing?.keys[0];

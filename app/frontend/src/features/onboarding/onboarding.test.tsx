@@ -148,12 +148,15 @@ it('registers the matching wallet key and opens trader home after ledger confirm
     } };
     return Promise.resolve(record);
   });
-  const confirm = vi.spyOn(client.onboarding, 'confirmParty').mockImplementation(() => {
-    record = { ...record, status: 'COMPLETED' };
+  const confirm = vi.spyOn(client.onboarding, 'confirmParty').mockImplementation((_id, submission) => {
+    if (!record.party) throw new Error('Expected the signed party.');
+    if (submission.signature) record = { ...record, party: { ...record.party, status: 'UNRESOLVED' }, status: 'PARTY_UNRESOLVED' };
+    else if (!record.party.confirmed) record = { ...record, party: { ...record.party, status: 'CONFIRMED', confirmed: true }, status: 'LEDGER_UNRESOLVED' };
+    else record = { ...record, status: 'COMPLETED' };
     return Promise.resolve(record);
   });
   const version = vi.spyOn(client, 'getLedgerVersion').mockResolvedValue({ version: '3.7.1' });
-  renderTrader(client);
+  const page = renderTrader(client);
   await screen.findByText('Application approved.');
   await screen.findByText('2 pools approved.');
   expect(screen.getByText('Register party: current')).toBeDefined();
@@ -186,9 +189,27 @@ it('registers the matching wallet key and opens trader home after ledger confirm
   await connect();
   fireEvent.click(await screen.findByRole('button', { name: 'Verify wallet key' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Sign and register with MetaMask' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Get ledger version' }));
   expect(signTopology).toHaveBeenCalledWith(btoa(hashBytes), 0);
+  const retry = await screen.findByRole('button', { name: 'Retry signed registration' });
   expect(confirm).toHaveBeenCalledWith(approved.id, { preparationId: 'prep', signature: 'signature' });
+  expect(screen.queryByRole('button', { name: 'Sign and register with MetaMask' })).toBeNull();
+  fireEvent.click(retry);
+  await screen.findByText('Canton has not confirmed your pool access yet.');
+  expect(confirm).toHaveBeenLastCalledWith(approved.id, { preparationId: 'prep' });
+  page.unmount();
+  renderTrader(client);
+  await screen.findByText('Canton has not confirmed your pool access yet.');
+  expect(screen.queryByRole('button', { name: 'Get ledger version' })).toBeNull();
+  mine.mockClear();
+  fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }));
+  await waitFor(() => { expect(mine).toHaveBeenCalledOnce(); });
+  expect(confirm).toHaveBeenCalledTimes(2);
+  const signCount = signTopology.mock.calls.length;
+  fireEvent.click(screen.getByRole('button', { name: 'Retry pool access' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Get ledger version' }));
+  expect(confirm).toHaveBeenCalledTimes(3);
+  expect(confirm).toHaveBeenLastCalledWith(approved.id, { preparationId: 'prep' });
+  expect(signTopology).toHaveBeenCalledTimes(signCount);
   await screen.findByText('Canton Ledger API 3.7.1');
   expect(version).toHaveBeenCalledOnce();
 });

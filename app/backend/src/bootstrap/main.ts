@@ -2,14 +2,18 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { loadEnvFile } from 'node:process';
 import { sql } from 'kysely';
-import { array, Ledger, object } from '../canton/ledger.js';
+import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { isDeepStrictEqual } from 'node:util';
+import type { V3_6Provider as Ops } from '@canton-network/core-ledger-client-types';
+import { array, Ledger, ledgerForCaller, object } from '../canton/ledger.js';
 import { packages } from '../canton/packages.js';
-import { ensureDexLedgerUser } from '../canton/users.js';
+import { ensureDexLedgerUser, provisionerToken } from '../canton/users.js';
 import {
   contractDarPath, databaseConfig, dexAudience, dexIdentityProviderId, keycloakIssuer, keycloakJwksUrl,
-  ledgerApiUrl, onboardingDarPath, operatorCredentials, registryDarPath, required,
+  ledgerApiUrl, operatorCredentials, registryDarPath, required,
 } from '../platform/config.js';
 import { createDatabase, initializeDatabase } from '../platform/database.js';
+import { ensureProvisionerClient } from './keycloak.js';
 import { ensureOperatorUser, ensureParty, loadBootstrapIntent, recoverBootstrapRights, VenueBootstrap, withBootstrapRights } from './venue.js';
 
 loadEnvFile(new URL('../../../docker/modules/keycloak/env/app-provider/on/oauth2.env', import.meta.url));
@@ -39,20 +43,41 @@ async function enableBrowserIdentities(operatorSubject: string): Promise<void> {
     provider.audience !== desired.audience || provider.isDeactivated === true) {
     throw new Error('The participant identity provider does not match the DEX realm');
   }
-  await ensureDexLedgerUser(administrator.provider, operatorSubject, true);
-
-  // Approvals saved before party registration was available have no Ledger API user.
-  const traders = await db.selectFrom('onboardings').innerJoin('accounts', 'accounts.id', 'onboardings.account_id')
-    .select('accounts.subject').where('accounts.issuer', '=', keycloakIssuer).where('accounts.role', '=', 'TRADER')
-    .where('accounts.party_id', 'is', null).where('onboardings.review_decision', '=', 'APPROVED').execute();
-  for (const trader of traders) await ensureDexLedgerUser(administrator.provider, trader.subject);
+  const adminRight = { kind: { IdentityProviderAdmin: { value: {} } } };
+  await ensureDexLedgerUser(administrator.provider, operatorSubject);
+  await ensureProvisionerClient();
+  const token = await provisionerToken();
+  const { payload } = await jwtVerify(token, createRemoteJWKSet(keycloakJwksUrl), {
+    issuer: keycloakIssuer, audience: dexAudience, algorithms: ['RS256'], requiredClaims: ['sub', 'exp'],
+  });
+  if (!payload.sub || payload.sub === operatorSubject || payload.azp !== required('DEX_PROVISIONER_CLIENT_ID')) {
+    throw new Error('Keycloak returned a different identity for the trader provisioning client');
+  }
+  await ensureDexLedgerUser(administrator.provider, payload.sub, [adminRight]);
+  const scoped = ledgerForCaller(ledgerApiUrl, token);
+  async function rightsOf(userId: string) {
+    const { rights } = await scoped.request<Ops.GetV2UsersUserIdRights>({ method: 'ledgerApi', params: {
+      requestMethod: 'get', resource: '/v2/users/{user-id}/rights', path: { 'user-id': userId },
+    } });
+    return rights ?? [];
+  }
+  if (!isDeepStrictEqual(await rightsOf(payload.sub), [adminRight])) throw new Error('Unexpected DEX provisioner rights');
+  // Earlier deployments granted the browser operator CanActAs or IdentityProviderAdmin.
+  const obsolete = await rightsOf(operatorSubject);
+  if (obsolete.length) {
+    await administrator.provider.request({ method: 'ledgerApi', params: {
+      requestMethod: 'patch', resource: '/v2/users/{user-id}/rights', path: { 'user-id': operatorSubject },
+      body: { userId: operatorSubject, identityProviderId: dexIdentityProviderId, rights: obsolete },
+    } });
+    if ((await rightsOf(operatorSubject)).length) throw new Error('The browser operator still has Ledger API rights');
+  }
 }
 
 async function bootstrap(): Promise<void> {
   await initializeDatabase(db);
   await recoverBootstrapRights(administrator, db);
   const p = await packages();
-  for (const path of [contractDarPath, registryDarPath, onboardingDarPath]) {
+  for (const path of [contractDarPath, registryDarPath]) {
     await administrator.provider.request({
       method: 'ledgerApi', params: {
         requestMethod: 'post', resource: '/v2/packages', query: { vetAllPackages: true },

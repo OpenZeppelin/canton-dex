@@ -112,11 +112,10 @@ export function partyKey(body: unknown): string {
   return boundedText(typeof publicKey === 'string' ? publicKey : null, 200);
 }
 
-/** Reads the preparation ID and the wallet's base64 signature. */
+/** Reads a signed preparation, or its ID alone when retrying a saved submission. */
 export function partySubmission(body: unknown) {
   const { preparationId, signature } = required(object(body));
-  return {
-    preparationId: required(uuid(preparationId)),
-    signature: boundedText(typeof signature === 'string' ? signature : null, 100),
-  };
+  const id = required(uuid(preparationId));
+  if (signature === undefined) return { preparationId: id };
+  return { preparationId: id, signature: boundedText(typeof signature === 'string' ? signature : null, 100) };
 }

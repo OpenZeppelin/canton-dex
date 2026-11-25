@@ -30,7 +30,7 @@ function SnapRegistration({ client, request, session, onChanged }: RegistrationP
   const [keyIndex, setKeyIndex] = useState('0');
   const [key, setKey] = useState<Awaited<ReturnType<CantonWallet['publicKey']>>>();
   const live = useLive();
-  const party = request.party;
+  const party = request.party?.status === 'PREPARED' ? request.party : null;
   const hash = topologyHex(party?.multiHash);
   const unexpiredPreparation = () => party && Date.parse(party.expiresAt) > Date.now() ? party : null;
   const invalidHash = !!unexpiredPreparation() && !hash;

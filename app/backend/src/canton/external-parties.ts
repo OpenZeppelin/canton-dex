@@ -8,7 +8,7 @@ import { ledgerForCaller, text } from './ledger.js';
 import { packages } from './packages.js';
 import { effectiveParty, verifyEffectiveParty } from './party-topology.js';
 import { operatorLedger } from './pools.js';
-import { ensureDexLedgerUser } from './users.js';
+import { ensureDexLedgerUser, provisionerToken } from './users.js';
 
 export interface PartyTopology {
   readonly partyId: string;
@@ -53,11 +53,11 @@ async function hasPartyRight(client: ReturnType<typeof ledgerForCaller>, userId:
 
 /** Registers a wallet-controlled party on the venue participant with the trader's own token. */
 export class CantonExternalParties {
-  /** Creates the trader's Ledger API user under the approving operator's DEX identity provider. */
-  async enableUser(operator: Caller, trader: Account): Promise<void> {
+  /** Creates the approved trader's Ledger API user when they prepare their party. */
+  async enableUser(trader: Account): Promise<void> {
     requireRole(trader, 'TRADER');
     if (trader.issuer !== keycloakIssuer) throw new AccessDenied();
-    await ensureDexLedgerUser(provider(operator, 'OPERATOR'), trader.subject);
+    await ensureDexLedgerUser(ledgerForCaller(ledgerApiUrl, await provisionerToken()), trader.subject);
   }
 
   /** Returns the participant's exact topology transactions and multihash for the wallet's public key. */
@@ -122,21 +122,31 @@ export class CantonExternalParties {
       } });
       if (result.partyId !== party.partyId) throw new Error('Allocated party differs from the signed topology');
     } catch (error) {
-      if (!isPartyConflict(error)) throw error;
-      if (!await hasPartyRight(client, trader.account.subject, party.partyId)) {
-        throw new HttpError(409, 'The party exists but the participant has not assigned it to this user', 'PARTY_ALREADY_EXISTS');
+      // A lost response can surface as a conflict. The caller still has to confirm the effective mapping.
+      if (isPartyConflict(error)) return;
+      if (typeof error === 'object' && error && 'grpcCodeValue' in error) {
+        if (error.grpcCodeValue === 3) {
+          throw new HttpError(400, 'Canton rejected the signed party topology', 'PARTY_ALLOCATION_REJECTED');
+        }
+        if (error.grpcCodeValue === 7 || error.grpcCodeValue === 16) {
+          throw new HttpError(403, 'Canton rejected the trader’s registration authorization', 'PARTY_ALLOCATION_REJECTED');
+        }
       }
+      throw error;
     }
   }
 
-  /** Checks local confirmation rights, the trader's own actAs grant and current package vetting before binding. */
+  /** Returns false for an absent party. A registered party awaits its rights and package vetting before binding. */
   async confirmed(trader: Caller, party: PartyTopology): Promise<boolean> {
     const client = provider(trader, 'TRADER');
-    // Before allocation the trader has no party rights, including permission to look up its hosts.
-    if (!await hasPartyRight(client, trader.account.subject, party.partyId)) return false;
-    const mapping = await effectiveParty(party.partyId, party.synchronizerId);
-    if (!mapping) return false;
-    verifyEffectiveParty(mapping, party);
+    const [mapping, canActAs] = await Promise.all([
+      effectiveParty(party.partyId, party.synchronizerId), hasPartyRight(client, trader.account.subject, party.partyId),
+    ]);
+    if (!mapping && !canActAs) return false;
+    if (mapping) verifyEffectiveParty(mapping, party);
+    if (!mapping || !canActAs || mapping.participants[0]?.onboarding) {
+      throw new HttpError(503, 'The participant has not confirmed this user’s party assignment', 'PARTY_ALLOCATION_UNCONFIRMED');
+    }
     const { dexId } = await packages();
     const [participant, details] = await Promise.all([
       client.request<Ops.GetV2PartiesParticipantId>({ method: 'ledgerApi', params: {
@@ -148,7 +158,9 @@ export class CantonExternalParties {
       } }),
     ]);
     if (participant.participantId !== party.participantId ||
-      !details.partyDetails.some((p) => p.party === party.partyId && p.isLocal === true && p.identityProviderId === dexIdentityProviderId)) return false;
+      !details.partyDetails.some((p) => p.party === party.partyId && p.isLocal === true && p.identityProviderId === dexIdentityProviderId)) {
+      throw new HttpError(503, 'The participant has not confirmed this party in the DEX identity provider', 'PARTY_ALLOCATION_UNCONFIRMED');
+    }
     const [host, status, vetted] = await Promise.all([
       client.request<Ops.GetV2StateConnectedSynchronizers>({ method: 'ledgerApi', params: {
         resource: '/v2/state/connected-synchronizers', requestMethod: 'get',
@@ -165,10 +177,14 @@ export class CantonExternalParties {
       } }),
     ]);
     const now = BigInt(Date.now()) * 1_000_000n;
-    return status.packageStatus === 'PACKAGE_STATUS_REGISTERED' &&
-      !!host.connectedSynchronizers?.some((s) => s.synchronizerId === party.synchronizerId && s.permission === 'PARTICIPANT_PERMISSION_CONFIRMATION') &&
-      !!vetted.vettedPackages?.some((v) => v.participantId === party.participantId && v.synchronizerId === party.synchronizerId &&
+    const hasPermission = host.connectedSynchronizers?.some((s) =>
+      s.synchronizerId === party.synchronizerId && s.permission === 'PARTICIPANT_PERMISSION_CONFIRMATION');
+    const isVetted = vetted.vettedPackages?.some((v) => v.participantId === party.participantId && v.synchronizerId === party.synchronizerId &&
         v.packages.some((p) => p.packageId === dexId && (!p.validFromInclusive || instant(p.validFromInclusive) <= now) &&
           (!p.validUntilExclusive || now < instant(p.validUntilExclusive))));
+    if (!hasPermission || status.packageStatus !== 'PACKAGE_STATUS_REGISTERED' || !isVetted) {
+      throw new HttpError(503, 'The venue has not confirmed hosting permissions and DEX package vetting', 'PARTY_ALLOCATION_UNCONFIRMED');
+    }
+    return true;
   }
 }

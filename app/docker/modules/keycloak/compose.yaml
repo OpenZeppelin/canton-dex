@@ -41,6 +41,8 @@ services:
       DEX_OPERATOR_CLIENT_ID: ${DEX_OPERATOR_CLIENT_ID}
       DEX_OPERATOR_CLIENT_SECRET: ${DEX_OPERATOR_CLIENT_SECRET}
       DEX_OPERATOR_USER_ID: ${DEX_OPERATOR_USER_ID}
+      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
     volumes:
       - ${MODULES_DIR}/keycloak/conf/data:/opt/keycloak/data/import:ro
       - ${MODULES_DIR}/keycloak/themes/canton-dex:/opt/keycloak/themes/canton-dex:ro

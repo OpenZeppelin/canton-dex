@@ -15,15 +15,16 @@ x-application-environment: &application-environment
   DEX_OPERATOR_CLIENT_ID: ${DEX_OPERATOR_CLIENT_ID}
   DEX_OPERATOR_CLIENT_SECRET: ${DEX_OPERATOR_CLIENT_SECRET}
   DEX_OPERATOR_USER_ID: ${DEX_OPERATOR_USER_ID}
+  DEX_PROVISIONER_CLIENT_ID: ${DEX_PROVISIONER_CLIENT_ID}
+  DEX_PROVISIONER_CLIENT_SECRET: ${DEX_PROVISIONER_CLIENT_SECRET}
   DEX_CONTRACT_DAR: ${DEX_CONTRACT_DAR}
-  DEX_ONBOARDING_DAR: ${DEX_ONBOARDING_DAR}
   DEX_REGISTRY_DAR: ${DEX_REGISTRY_DAR}
 
 services:
   contracts:
     build:
       context: .
-      dockerfile: contracts/Dockerfile
+      dockerfile: docker/modules/stack/contracts.Dockerfile
     network_mode: none
     volumes:
       - contract-dars:/dars
@@ -59,6 +60,8 @@ services:
     environment:
       <<: *application-environment
       PARTY_HINT: ${PARTY_HINT}
+      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
       DEX_DEMO_OPERATOR_USERNAME: ${DEX_DEMO_OPERATOR_USERNAME}
       DEX_DEMO_OPERATOR_SUBJECT: ${DEX_DEMO_OPERATOR_SUBJECT}
     volumes:

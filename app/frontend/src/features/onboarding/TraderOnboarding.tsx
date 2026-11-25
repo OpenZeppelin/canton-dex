@@ -1,6 +1,6 @@
-import type { DexClient } from '@canton-dex/client';
+import type { DexClient, OnboardingStatus } from '@canton-dex/client';
 import { Banner, Button, Card, CardContent, CardHeader } from '@openzeppelin/ui-components';
-import { useAsync } from '../../app/useAsync';
+import { useAction, useAsync } from '../../app/useAsync';
 import { LedgerVersion } from '../ledger/LedgerVersion';
 import { OnboardingJourney } from './OnboardingJourney';
 import { ApplicationForm } from './ApplicationForm';
@@ -8,12 +8,33 @@ import { ApplicationDetails, ApprovedPoolCount } from './ApplicationDetails';
 import { PartyRegistration } from './PartyRegistration';
 import './onboarding.css';
 
+const progressMessages: Partial<Record<OnboardingStatus, string>> = {
+  PARTY_SUBMITTING: 'Waiting for the participant to confirm your signed registration.',
+  PARTY_UNRESOLVED: 'Your signature is saved. You can check for confirmation or retry the same signed registration.',
+  PARTY_REJECTED: 'The participant rejected the registration. Prepare a new request with your wallet.',
+  LEDGER_PENDING: 'Your party is registered. Pool access is pending.',
+  LEDGER_SUBMITTING: 'Waiting for Canton to confirm your pool access.',
+  LEDGER_UNRESOLVED: 'Canton has not confirmed your pool access yet.',
+};
+
+const terminal: readonly OnboardingStatus[] = ['REJECTED', 'PARTY_CONFLICT', 'COMPLETED'];
+
 export function TraderOnboarding({ client }: { client: DexClient }) {
   const onboarding = useAsync((signal) => client.onboarding.mine({ signal }), [client], {
-    pollWhile: (item) => item !== null && item.status !== 'REJECTED' && item.status !== 'COMPLETED',
+    pollWhile: (item) => item !== null && !terminal.includes(item.status),
   });
   const request = onboarding.data;
   const review = request?.review;
+  const retryLabel = request?.status === 'PARTY_UNRESOLVED' ? 'Retry signed registration'
+    : request?.status === 'LEDGER_UNRESOLVED' && request.party?.confirmed ? 'Retry pool access' : undefined;
+  const retry = useAction(async () => {
+    if (!retryLabel || !request?.party) return;
+    try {
+      await client.onboarding.confirmParty(request.id, { preparationId: request.party.preparationId });
+    } finally {
+      onboarding.reload();
+    }
+  });
 
   if (request?.status === 'COMPLETED') {
     return (
@@ -48,13 +69,18 @@ export function TraderOnboarding({ client }: { client: DexClient }) {
                     <ApprovedPoolCount review={review} />
                   </>
                 )}
-              {request.status === 'AWAITING_PARTY' && <PartyRegistration client={client} request={request} onChanged={onboarding.reload} />}
-              {request.status === 'PARTY_CONFLICT' && <p role="alert">This party is already registered. Contact the venue operator.</p>}
-              {(request.status === 'PARTY_SUBMITTING' || request.status === 'PARTY_UNRESOLVED') && (
-                <p role="status">Waiting for the participant to confirm your party registration.</p>
+              {progressMessages[request.status] && <p role="status">{progressMessages[request.status]}</p>}
+              {(request.status === 'AWAITING_PARTY' || request.status === 'PARTY_REJECTED') && (
+                <PartyRegistration client={client} request={request} onChanged={onboarding.reload} />
               )}
-              {request.party?.confirmed && <p role="status">Your party is registered. Waiting for the ledger to confirm your pool access.</p>}
-              {review?.decision !== 'REJECTED' && (
+              {request.status === 'PARTY_CONFLICT' && <p role="alert">This party could not be linked to your account. Contact the venue operator.</p>}
+              {retryLabel && request.party && (
+                <>
+                  {retry.error && <Banner variant="error" dismissible={false}>{retry.error.message}</Banner>}
+                  <Button disabled={retry.pending} onClick={() => { void retry.perform(); }}>{retryLabel}</Button>
+                </>
+              )}
+              {!terminal.includes(request.status) && (
                 <Button variant="secondary" onClick={onboarding.reload}>Check for updates</Button>
               )}
             </CardContent>

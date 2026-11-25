@@ -6,6 +6,7 @@ const partyTitles: Partial<Record<OnboardingStatus, string>> = {
   PARTY_CONFLICT: 'Registration stopped',
   PARTY_UNRESOLVED: 'Confirming party',
   PARTY_SUBMITTING: 'Registering party',
+  PARTY_REJECTED: 'Prepare registration again',
 };
 
 export function OnboardingJourney({ onboarding }: { onboarding: Onboarding | null }) {

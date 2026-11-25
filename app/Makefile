@@ -15,7 +15,7 @@ docker-run:
 	@$(compose) ps --format '{{title .Service}}: {{range .Publishers}}{{if .PublishedPort}}http://localhost:{{.PublishedPort}}{{end}}{{end}}' frontend backend
 
 docker-localnet:
-	@$(compose) up --wait --wait-timeout 600 splice database
+	@$(compose) -f docker/modules/stack/native.yaml run --build --rm bootstrap
 
 docker-stop:
 	@$(compose) down --remove-orphans
