@@ -54,9 +54,9 @@ const publicKeycloakUrl = `http://keycloak.localhost:${String(keycloakPort)}`;
 export const keycloakInternalUrl = process.env.DEX_KEYCLOAK_URL ?? `http://127.0.0.1:${String(keycloakPort)}`;
 export const keycloakIssuer = process.env.DEX_KEYCLOAK_ISSUER ?? `${publicKeycloakUrl}/realms/${dexIdentityProviderId}`;
 export const keycloakJwksUrl = new URL(`${keycloakInternalUrl}/realms/${dexIdentityProviderId}/protocol/openid-connect/certs`);
-export const dexDiscoveryUrl = new URL(`${keycloakInternalUrl}/realms/${dexIdentityProviderId}/.well-known/openid-configuration`);
+/** The venue's one service identity: it signs as the operator, reads as the DVV and manages the DEX realm's Ledger API users. */
 export const operatorCredentials = {
-  configUrl: new URL(`${keycloakInternalUrl}/realms/AppProvider/.well-known/openid-configuration`),
+  configUrl: new URL(`${keycloakInternalUrl}/realms/${dexIdentityProviderId}/.well-known/openid-configuration`),
   userId: required('DEX_OPERATOR_USER_ID'),
   clientId: required('DEX_OPERATOR_CLIENT_ID'),
   clientSecret: required('DEX_OPERATOR_CLIENT_SECRET'),

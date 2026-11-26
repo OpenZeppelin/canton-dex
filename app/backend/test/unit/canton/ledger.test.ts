@@ -43,12 +43,8 @@ it('keeps SDK credentials isolated, refreshes expired tokens, and preserves the 
     const token = (request.headers.get('authorization') ?? '').slice('Bearer '.length);
     const identity = (JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString()) as { sub: string }).sub;
     if (url.pathname === '/v2/version') return Response.json({ version: '3.7.3' });
-    if (url.pathname === '/v2/authenticated-user') return Response.json({ user: { id: identity } });
+    if (url.pathname === '/v2/authenticated-user') return Response.json({ user: { id: identity, primaryParty: `${identity}-party` } });
     if (url.pathname === '/v2/state/connected-synchronizers') return Response.json({ connectedSynchronizers: [{ synchronizerId: 'sync' }] });
-    if (url.pathname.startsWith('/v2/users/')) {
-      expect(url.pathname).toBe(`/v2/users/${identity}`);
-      return Response.json({ user: { primaryParty: `${identity}-party` } });
-    }
     if (url.pathname === '/v2/state/ledger-end') return Response.json({ offset: 123 });
     if (url.pathname === '/v2/state/active-contracts-page') {
       const body = await request.json() as Record<string, unknown>;
@@ -123,7 +119,7 @@ it('aborts stalled authentication and ledger response bodies at the HTTP deadlin
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('Missing HTTP test port');
     origin = `http://127.0.0.1:${String(address.port)}`;
-    for (const path of ['/token', '/v2/users/operator']) {
+    for (const path of ['/token', '/v2/authenticated-user']) {
       stalled = path;
       closed = Promise.withResolvers<undefined>();
       const client = ledger('operator', origin);

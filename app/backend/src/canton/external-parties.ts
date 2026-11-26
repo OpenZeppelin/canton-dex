@@ -2,9 +2,9 @@ import type { LedgerCommonSchemas } from '@canton-network/wallet-sdk';
 import type { PartyTopology } from '@canton-dex/shared';
 import { isHostActive } from '@canton-dex/shared/topology';
 import type { Caller } from '../iam/authentication.js';
-import { dexDiscoveryUrl, dexIdentityProviderId, ledgerApiUrl, required } from '../platform/config.js';
+import { dexIdentityProviderId, ledgerApiUrl } from '../platform/config.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
-import { ledgerForCaller, serviceTokens, userRights, type LedgerApi } from './ledger.js';
+import { ledgerForCaller, userRights, type LedgerApi } from './ledger.js';
 import { packages } from './packages.js';
 import { effectiveParty, signingIdentity, verifyEffectiveParty, verifyPreparedTopology } from './party-topology.js';
 import { operatorLedger } from './pools.js';
@@ -14,32 +14,25 @@ function cantonError(error: unknown): { code?: unknown; cause?: unknown; grpcCod
   return typeof error === 'object' && error !== null ? error : {};
 }
 
-let provisionerTokens: ReturnType<typeof serviceTokens> | undefined;
-
-/** Gets the provisioning service's short-lived token for managing users in the DEX identity provider. */
-export function provisionerToken(): Promise<string> {
-  provisionerTokens ??= serviceTokens({
-    configUrl: dexDiscoveryUrl, clientId: required('DEX_PROVISIONER_CLIENT_ID'), clientSecret: required('DEX_PROVISIONER_CLIENT_SECRET'),
-  });
-  return provisionerTokens.getAccessToken();
-}
-
 /**
- * Creates a Ledger API user under the DEX issuer. Human accounts start with no rights. When
- * provisioning a service account, verifies any existing identity before granting the requested rights.
+ * Creates a Ledger API user under the DEX issuer. Human accounts start with no rights and no party.
+ * For the operator service it verifies any existing identity before granting the requested rights.
  */
-export async function ensureDexLedgerUser(api: LedgerApi, userId: string, rights: LedgerCommonSchemas['Right'][] = []): Promise<void> {
+export async function ensureDexLedgerUser(
+  api: LedgerApi, userId: string, rights: LedgerCommonSchemas['Right'][] = [], primaryParty?: string,
+): Promise<void> {
   let user: LedgerCommonSchemas['User'];
   let alreadyExisted = false;
   try {
-    ({ user } = await api.post('/v2/users', { body: { user: { id: userId, identityProviderId: dexIdentityProviderId }, rights } }));
+    const identity = { id: userId, identityProviderId: dexIdentityProviderId, ...(primaryParty ? { primaryParty } : {}) };
+    ({ user } = await api.post('/v2/users', { body: { user: identity, rights } }));
   } catch (error) {
     const { code } = cantonError(error);
     if (code !== 'USER_ALREADY_EXISTS' && code !== 6) throw error;
     ({ user } = await api.get('/v2/users/{user-id}', { path: { 'user-id': userId }, query: { 'identity-provider-id': dexIdentityProviderId } }));
     alreadyExisted = true;
   }
-  if (user.id !== userId || user.identityProviderId !== dexIdentityProviderId || user.isDeactivated === true) {
+  if (user.id !== userId || user.identityProviderId !== dexIdentityProviderId || user.isDeactivated === true || (user.primaryParty || undefined) !== primaryParty) {
     throw new Error('The Ledger API user does not match the active DEX identity');
   }
   if (alreadyExisted && rights.length) {
@@ -67,11 +60,11 @@ function isPartyAlreadyAllocated(error: unknown): boolean {
 
 const unconfirmed = (detail: string) => new HttpError(503, detail, 'PARTY_ALLOCATION_UNCONFIRMED');
 
-/** Registers a wallet-controlled party on the venue participant. Every call uses the trader's own token. */
+/** Registers a wallet-controlled party on the venue participant. Except for creating the user, every call uses the trader's own token. */
 export const externalParties = {
-  /** Creates the approved trader's Ledger API user, without rights, when they prepare their party. */
+  /** Creates the approved trader's Ledger API user, without rights, when they prepare their party. The operator service creates it. */
   async enableUser(trader: Caller): Promise<void> {
-    await ensureDexLedgerUser(ledgerForCaller(ledgerApiUrl, await provisionerToken()), trader.account.subject);
+    await ensureDexLedgerUser(operatorLedger.api, trader.account.subject);
   },
 
   /** Returns the participant's exact topology transactions and multihash for the wallet's public key. */

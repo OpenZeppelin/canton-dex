@@ -276,7 +276,7 @@ async function registerParty({ db, parties, log }: OnboardingServices, trader: C
 }
 
 /**
- * Issues the KYC receipt and pool grants once the party is registered and the application approved.
+ * Issues the pool grants once the party is registered and the application approved.
  * With `maySubmit` it claims a command ID and submits; without, it only looks for a command already claimed.
  */
 async function issueAccess({ db, ledger, log }: OnboardingServices, row: OnboardingRow, maySubmit: boolean): Promise<void> {
@@ -329,15 +329,10 @@ async function issueAccess({ db, ledger, log }: OnboardingServices, row: Onboard
     }
     warnUnresolved(log, row.id, 'Confirming pool access', error);
   }
-  if (!issuance?.attestationId) {
+  if (!issuance?.grants.length) {
     await thisClaim.set({ issuance_unresolved: true }).execute();
     return;
   }
-  const { updateId } = issuance;
-  const steps: LedgerStep[] = [
-    { key: 'attestation', commandId, updateId, issuer: operator, contractId: issuance.attestationId },
-    ...issuance.grants.map((grant): LedgerStep =>
-      ({ key: `access:${grant.poolId}`, commandId, updateId, issuer: grant.issuer, contractId: grant.contractId })),
-  ];
+  const steps: LedgerStep[] = issuance.grants.map((grant) => ({ ...grant, commandId, updateId: issuance.updateId }));
   await thisClaim.set({ ledger_steps: JSON.stringify(steps), issuance_unresolved: false }).execute();
 }

@@ -75,7 +75,6 @@ describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runt
     pool: { id: 'dex:Pool:Pool', query: '#dex:Pool:Pool' },
     config: { id: 'dex:Pool:PoolConfig', query: '#dex:Pool:PoolConfig' },
     access: { id: 'dex:Pool:PoolAccess', query: '#dex:Pool:PoolAccess' },
-    attestation: { id: 'dex:KycAttestation:KycAttestation', query: '#canton-dex-ri:KycAttestation:KycAttestation' },
   };
   const cleanup: (() => Promise<void>)[] = [];
   let db: Db;
@@ -286,7 +285,7 @@ describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runt
     expect((await review('operator', onboarding.id, decision)).json()).toEqual(approved.json());
   });
 
-  it('recovers the signed party, KYC receipt and all grants from one operator command', async () => {
+  it('recovers the signed party and all grants from one operator command', async () => {
     const trader = 'signing-trader';
     const pools = ['first-pool', 'second-pool'];
     const { id, partyId, mine, prepare, submit, retry } = await approvedSigner(trader, pools);
@@ -334,28 +333,25 @@ describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runt
       expect(params.resource).toBe('/v2/updates/get-updates-page');
       return Promise.resolve(history.shift());
     });
-    const grantEvents = pools.flatMap((poolId) => [
-      { ExercisedEvent: {
-        templateId: templates.delegation.id, contractId: 'delegation', choice: 'VenueDelegation_GrantPoolAccess',
-        choiceArgument: { trader: partyId, configCid: poolId + '-config' }, actingParties: ['operator'], exerciseResult: poolId + '-cid',
-      } },
-      { CreatedEvent: {
-        templateId: templates.access.id, contractId: poolId + '-cid', signatories: ['dvv'], observers: [partyId],
-        createArgument: { dvv: 'dvv', trader: partyId, poolCid: poolId },
-      } },
-    ]);
-    const receiptArguments = { venueOperator: 'operator', trader: partyId, pools };
-    const receipt = { templateId: templates.attestation.id, contractId: 'receipt-cid',
-      signatories: ['operator'], observers: [partyId], createArgument: receiptArguments };
-    // The submit response has grants but omits the receipt. Its outcome must be recovered from the ledger.
+    const exercises = pools.map((poolId) => ({ ExercisedEvent: {
+      templateId: templates.delegation.id, contractId: 'delegation', choice: 'VenueDelegation_GrantPoolAccess',
+      choiceArgument: { trader: partyId, configCid: poolId + '-config' }, actingParties: ['operator'], exerciseResult: poolId + '-cid',
+    } }));
+    const grant = (poolId: string, changes: object = {}) => ({
+      templateId: templates.access.id, contractId: poolId + '-cid', signatories: ['dvv'], observers: [partyId],
+      createArgument: { dvv: 'dvv', trader: partyId, poolCid: poolId }, ...changes,
+    });
+    const firstGrant = grant('first-pool');
+    const grants = [firstGrant, grant('second-pool')];
+    // The submit response lacks one grant. Its outcome must be recovered from the ledger.
     const ledgerSubmit = vi.spyOn(ledger, 'submit').mockImplementation((_actAs, _readAs, _commands, opts) =>
-      Promise.resolve({ commandId: opts?.commandId, updateId: 'issuance-update', events: grantEvents.filter((e) => e.CreatedEvent) } as unknown as Transaction));
+      Promise.resolve({ commandId: opts?.commandId, updateId: 'issuance-update', events: [{ CreatedEvent: firstGrant }] } as unknown as Transaction));
     expect((await submit(preparationId)).json<Onboarding>()).toMatchObject({ status: 'LEDGER_UNRESOLVED', ledgerSteps: [] });
     const [commandId] = issuance.issue.mock.calls[0] ?? [];
-    const transactionPage = (receipts: object[]) => ({
+    const transactionPage = (created: object[]) => ({
       lowestPageOffsetExclusive: 104, highestPageOffsetInclusive: 105,
       updates: [{ update: { Transaction: { value: { commandId, updateId: 'issuance-update',
-        events: [...receipts.map((CreatedEvent) => ({ CreatedEvent })), ...grantEvents] } } } }],
+        events: [...created.map((CreatedEvent) => ({ CreatedEvent })), ...exercises] } } } }],
     });
     prunedOffset = 104;
     history.push(
@@ -369,39 +365,33 @@ describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runt
     await app.close();
     await startApp();
     expect((await mine()).json<Onboarding>().status).toBe('LEDGER_UNRESOLVED');
-    // A prior grant-only transaction with the same command prevents even an explicit resubmission.
-    history.push(transactionPage([]));
+    // A committed transaction with the same command prevents even an explicit resubmission, although it lacks a grant.
+    history.push(transactionPage([firstGrant]));
     expect((await retry(preparationId)).json<Onboarding>()).toMatchObject({ status: 'LEDGER_UNRESOLVED', ledgerSteps: [] });
     for (const invalid of [
-      [receipt, receipt], [{ ...receipt, templateId: 'old-package:KycAttestation:KycAttestation' }],
-      [{ ...receipt, signatories: ['dvv'] }], [{ ...receipt, observers: [partyId, 'unrelated'] }],
-      [{ ...receipt, createArgument: { ...receiptArguments, pools: [pools[0], pools[0]] } }],
+      [firstGrant, grant('second-pool', { templateId: 'old-package:Pool:PoolAccess' })],
+      [firstGrant, grant('second-pool', { signatories: ['operator'] })], [firstGrant, grant('second-pool', { observers: ['unrelated'] })],
+      [firstGrant, firstGrant], [...grants, grant('unapproved-pool')],
     ]) {
       history.push(transactionPage(invalid));
       expect((await mine()).json<Onboarding>()).toMatchObject({ status: 'LEDGER_UNRESOLVED', ledgerSteps: [] });
     }
     expect(ledgerSubmit).toHaveBeenCalledTimes(1);
-    history.push(transactionPage([receipt]));
+    history.push(transactionPage(grants));
     const completed = (await mine()).json<Onboarding>();
     expect(completed.status).toBe('COMPLETED');
     expect(completed.party).toMatchObject({ partyId, status: 'CONFIRMED' });
-    const expectedSteps = [
-      { key: 'attestation', issuer: 'operator', contractId: receipt.contractId },
-      ...pools.map((poolId) => ({ key: 'access:' + poolId, issuer: 'dvv', contractId: poolId + '-cid' })),
-    ].map((step) => ({ ...step, updateId: 'issuance-update', commandId }));
-    expect(completed.ledgerSteps).toEqual(expectedSteps);
+    expect(completed.ledgerSteps).toEqual(pools.map((poolId) =>
+      ({ poolId, issuer: 'dvv', contractId: poolId + '-cid', updateId: 'issuance-update', commandId })));
     expect((await request(trader, 'GET', '/v1/me')).json()).toMatchObject({ partyId });
     expect(issuance.issue.mock.calls.map((call) => call[0])).toEqual([commandId, commandId]);
     const first = issuance.issue.mock.calls[0]?.slice(0, 5);
     expect(first).toEqual([expect.any(String), 100, 'operator', partyId, pools]);
     expect(issuance.recover.mock.calls).toContainEqual([commandId, 104, 'operator', partyId, pools]);
-    expect(ledgerSubmit).toHaveBeenCalledExactlyOnceWith(['operator'], ['dvv'], [
-      { CreateCommand: { templateId: templates.attestation.id, createArguments: receiptArguments } },
-      ...pools.map((poolId) => ({ ExerciseCommand: {
-        templateId: templates.delegation.id, contractId: 'delegation', choice: 'VenueDelegation_GrantPoolAccess',
-        choiceArgument: { configCid: poolId + '-config', trader: partyId },
-      } })),
-    ], { commandId, deduplicationOffset: 104 });
+    expect(ledgerSubmit).toHaveBeenCalledExactlyOnceWith(['operator'], ['dvv'], pools.map((poolId) => ({ ExerciseCommand: {
+      templateId: templates.delegation.id, contractId: 'delegation', choice: 'VenueDelegation_GrantPoolAccess',
+      choiceArgument: { configCid: poolId + '-config', trader: partyId },
+    } })), { commandId, deduplicationOffset: 104 });
     expect(parties.allocate).toHaveBeenCalledTimes(1);
   });
 
@@ -424,16 +414,13 @@ describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runt
     expect((await review('operator', id, APPROVE)).statusCode).toBe(403);
     // The party is already registered, so the new operator's approval issues the access itself.
     issuance.issue.mockResolvedValueOnce({
-      updateId: 'reviewed-grant', attestationId: 'new-operator-receipt',
+      updateId: 'reviewed-grant',
       grants: [{ issuer: 'dvv', poolId: 'operator-pool', contractId: 'granted' }],
     });
     expect((await review('successor', id, APPROVE)).json<Onboarding>().status).toBe('COMPLETED');
     expect((await mine()).json<Onboarding>()).toMatchObject({
       status: 'COMPLETED', party: { partyId }, review: { reviewedBy: successor.id },
-      ledgerSteps: [
-        { key: 'attestation', contractId: 'new-operator-receipt', issuer: 'new-operator', updateId: 'reviewed-grant' },
-        { contractId: 'granted', updateId: 'reviewed-grant', issuer: 'dvv' },
-      ],
+      ledgerSteps: [{ poolId: 'operator-pool', contractId: 'granted', updateId: 'reviewed-grant', issuer: 'dvv' }],
     });
     expect(issuance.issue.mock.calls.map((call) => call[2])).toEqual(['operator', 'new-operator']);
     expect(ledgerSubmit).not.toHaveBeenCalled();

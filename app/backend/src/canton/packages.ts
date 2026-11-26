@@ -24,7 +24,6 @@ async function loadPackages() {
     pool: template('Pool:Pool'),
     config: template('Pool:PoolConfig'),
     access: template('Pool:PoolAccess'),
-    attestation: template('KycAttestation:KycAttestation'),
   };
 }
 

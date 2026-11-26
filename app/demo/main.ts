@@ -10,13 +10,13 @@ import { Ledger, requireObject, serviceTokens, type Contract } from '../backend/
 import { packages } from '../backend/src/canton/packages.js';
 import { databaseConfig, ledgerApiUrl, operatorCredentials, required } from '../backend/src/platform/config.js';
 import { createDatabase, type Db } from '../backend/src/platform/database.js';
-import { connectSeeder, provisionIdentities } from './identities.js';
+import { appProviderDiscoveryUrl, connectSeeder, provisionIdentities } from './identities.js';
 
 const archive = fileURLToPath(new URL('./.daml/dist/canton-dex-demo-0.1.0.dar', import.meta.url));
 const prefix = required('PARTY_HINT');
 const poolId = `${prefix}:base-quote`;
 const administrator = new Ledger(ledgerApiUrl, {
-  configUrl: operatorCredentials.configUrl,
+  configUrl: appProviderDiscoveryUrl,
   clientId: required('AUTH_APP_PROVIDER_VALIDATOR_CLIENT_ID'),
   clientSecret: required('AUTH_APP_PROVIDER_VALIDATOR_CLIENT_SECRET'),
   userId: required('AUTH_APP_PROVIDER_VALIDATOR_USER_ID'),

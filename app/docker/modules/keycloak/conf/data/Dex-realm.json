@@ -28,8 +28,8 @@
       ]
     },
     {
-      "clientId": "${DEX_PROVISIONER_CLIENT_ID}",
-      "secret": "${DEX_PROVISIONER_CLIENT_SECRET}",
+      "clientId": "${DEX_OPERATOR_CLIENT_ID}",
+      "secret": "${DEX_OPERATOR_CLIENT_SECRET}",
       "standardFlowEnabled": false,
       "serviceAccountsEnabled": true,
       "fullScopeAllowed": false,
@@ -46,6 +46,14 @@
           }
         }
       ]
+    }
+  ],
+  "users": [
+    {
+      "id": "${DEX_OPERATOR_USER_ID}",
+      "username": "service-account-${DEX_OPERATOR_CLIENT_ID}",
+      "enabled": true,
+      "serviceAccountClientId": "${DEX_OPERATOR_CLIENT_ID}"
     }
   ]
 }

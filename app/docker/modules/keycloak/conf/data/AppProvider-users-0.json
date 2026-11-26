@@ -28,10 +28,5 @@
     "realmRoles" : [ "default-roles-quickstart" ],
     "notBefore" : 0,
     "groups" : [ ]
-  }, {
-    "id" : "${DEX_OPERATOR_USER_ID}",
-    "username" : "service-account-${DEX_OPERATOR_CLIENT_ID}",
-    "enabled" : true,
-    "serviceAccountClientId" : "${DEX_OPERATOR_CLIENT_ID}"
   } ]
 }

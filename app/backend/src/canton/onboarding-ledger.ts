@@ -1,14 +1,14 @@
 import { isDeepStrictEqual } from 'node:util';
 import { HttpError } from '../platform/errors.js';
-import { create, exercise, requireObject, requireText, type Transaction } from './ledger.js';
+import { exercise, requireObject, requireText, type Transaction } from './ledger.js';
 import { packages, type Packages } from './packages.js';
 import { delegatedPools, operatorLedger } from './pools.js';
 
 const GRANT_CHOICE = 'VenueDelegation_GrantPoolAccess';
 
+/** The pool grants created by one issuance transaction. Each grant is signed by its pool's DVV. */
 export interface Issuance {
   readonly updateId: string;
-  readonly attestationId: string;
   readonly grants: { poolId: string; contractId: string; issuer: string }[];
 }
 
@@ -17,38 +17,26 @@ export interface OnboardingLedger {
   ledgerEnd(): Promise<number>;
   /** Finds a committed issuance without submitting a command. Undefined means the covered history contains none. */
   recover(commandId: string, beginOffset: number, operator: string, trader: string, poolIds: readonly string[]): Promise<Issuance | undefined>;
-  /** Issues the KYC receipt and approved pool grants atomically, retaining the same command ID on retry. */
+  /** Issues the approved pool grants in one transaction, retaining the same command ID on retry. */
   issue(commandId: string, beginOffset: number, operator: string, trader: string, poolIds: readonly string[],
     onHistoryChecked?: (throughOffset: number) => Promise<void>): Promise<Issuance>;
 }
 
-/** Reads the KYC receipt and the pool grants from an issuance transaction and rejects anything else it created. */
-function parseIssuance(transaction: Transaction, templates: Packages, operator: string, trader: string, poolIds: readonly string[]): Issuance {
-  const created = transaction.events.filter((event) => !('ExercisedEvent' in event)).map((event) => {
+/** Reads the pool grants from an issuance transaction and rejects anything else it created. */
+function parseIssuance(transaction: Transaction, templates: Packages, trader: string, poolIds: readonly string[]): Issuance {
+  const grants = transaction.events.filter((event) => !('ExercisedEvent' in event)).map((event) => {
     if (!('CreatedEvent' in event)) throw new Error('Unexpected archive in issuance transaction');
-    return event.CreatedEvent;
-  });
-  const receipts = created.filter(({ templateId }) => templateId === templates.attestation.id);
-  const [receipt] = receipts;
-  const receiptPayload = receipt && requireObject(receipt.createArgument);
-  const approvedPoolIds = poolIds.toSorted();
-  if (receipts.length !== 1 || !receipt || !receiptPayload || receiptPayload.venueOperator !== operator || receiptPayload.trader !== trader
-    || !Array.isArray(receiptPayload.pools) || !isDeepStrictEqual(receiptPayload.pools.toSorted(), approvedPoolIds)
-    || !isDeepStrictEqual(receipt.signatories, [operator]) || !isDeepStrictEqual(receipt.observers, [trader])) {
-    // Grants committed without a matching receipt must never be submitted again.
-    throw new HttpError(409, 'The committed transaction has no matching KYC receipt', 'ISSUANCE_RECEIPT_UNVERIFIED');
-  }
-  const grants = created.filter((event) => event !== receipt).map((event) => {
-    const grant = requireObject(event.createArgument);
+    const { templateId, contractId, createArgument, signatories, observers } = event.CreatedEvent;
+    const grant = requireObject(createArgument);
     const issuer = requireText(grant.dvv);
-    if (event.templateId !== templates.access.id || grant.trader !== trader || !isDeepStrictEqual(event.signatories, [issuer])
-      || !event.observers?.includes(trader)) throw new Error('Unexpected pool access in issuance transaction');
-    return { issuer, poolId: requireText(grant.poolCid), contractId: event.contractId };
+    if (templateId !== templates.access.id || grant.trader !== trader || !isDeepStrictEqual(signatories, [issuer])
+      || !observers?.includes(trader)) throw new Error('Unexpected pool access in issuance transaction');
+    return { issuer, poolId: requireText(grant.poolCid), contractId };
   });
-  if (!isDeepStrictEqual(grants.map((grant) => grant.poolId).sort(), approvedPoolIds)) {
+  if (!isDeepStrictEqual(grants.map((grant) => grant.poolId).sort(), poolIds.toSorted())) {
     throw new Error('Committed grants differ from the approved pools');
   }
-  return { updateId: transaction.updateId, attestationId: receipt.contractId, grants };
+  return { updateId: transaction.updateId, grants };
 }
 
 function historyUnavailable(): HttpError {
@@ -68,7 +56,7 @@ async function findIssuance(commandId: string, beginOffset: number, operator: st
     (await operatorLedger.sdk()).party.list(),
   ]);
   if (!Number.isSafeInteger(prunedOffset) || prunedOffset < 0) throw historyUnavailable();
-  const cumulative = [templates.attestation, templates.delegation, templates.access].map((template) => ({
+  const cumulative = [templates.delegation, templates.access].map((template) => ({
     identifierFilter: { TemplateFilter: { value: { templateId: template.query } } },
   }));
   const filtersByParty = Object.fromEntries([operator, ...readers].map((party) => [party, { cumulative }]));
@@ -86,7 +74,7 @@ async function findIssuance(commandId: string, beginOffset: number, operator: st
     for (const { update } of page.updates ?? []) {
       if (!update || !('Transaction' in update) || update.Transaction.value.commandId !== commandId) continue;
       const transaction = update.Transaction.value;
-      const issuance = parseIssuance(transaction, templates, operator, trader, poolIds);
+      const issuance = parseIssuance(transaction, templates, trader, poolIds);
       const grantedContractIds = transaction.events.flatMap((event) => 'ExercisedEvent' in event ? [event.ExercisedEvent] : []).map((exercised) => {
         if (exercised.templateId !== templates.delegation.id || exercised.choice !== GRANT_CHOICE
           || !isDeepStrictEqual(exercised.actingParties, [operator]) || requireObject(exercised.choiceArgument).trader !== trader) {
@@ -128,16 +116,14 @@ export const onboardingLedger: OnboardingLedger = {
       throw new HttpError(409, 'The venue operator must review the selected pools again', 'REVIEW_AUTHORITY_CHANGED');
     }
     if (await operatorLedger.primaryParty() !== operator) throw new HttpError(503, 'The reviewing operator is unavailable');
-    const commands = [
-      create(templates.attestation, { venueOperator: operator, trader, pools: poolIds }),
-      ...approvedPools.map((pool) => exercise(templates.delegation, pool.delegationCid, GRANT_CHOICE, { configCid: pool.configCid, trader })),
-    ];
+    const commands = approvedPools.map((pool) =>
+      exercise(templates.delegation, pool.delegationCid, GRANT_CHOICE, { configCid: pool.configCid, trader }));
     const dvvs = [...new Set(approvedPools.map((pool) => pool.dvv))];
     // No matching command committed through this offset. Canton deduplicates anything still in flight after it.
     if (history.end > beginOffset) await onHistoryChecked?.(history.end);
     const transaction = await operatorLedger.submit([operator], dvvs, commands, { commandId, deduplicationOffset: history.end });
     if (transaction.commandId !== commandId) throw new Error('Unexpected command in issuance response');
-    const issuance = parseIssuance(transaction, templates, operator, trader, poolIds);
+    const issuance = parseIssuance(transaction, templates, trader, poolIds);
     if (!issuance.grants.every((grant) => approvedPools.some((pool) => pool.poolId === grant.poolId && pool.dvv === grant.issuer))) {
       throw new Error('The pool grant was signed by a different DVV');
     }

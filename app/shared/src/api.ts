@@ -101,13 +101,13 @@ export interface PartyPreparation extends PartyTopology {
   status: PartyStatus;
 }
 
-/** A contract created by the issuance transaction: the KYC receipt or one pool grant. */
+/** One pool grant created by the issuance transaction. The grant is the on-ledger evidence of the approval. */
 export interface LedgerStep {
-  key: 'attestation' | `access:${string}`;
+  poolId: string;
   commandId: string;
   contractId: string;
   updateId: string;
-  /** The operator that signed the receipt or the DVV that signed the grant. */
+  /** The DVV that signed the grant. */
   issuer: string;
 }
 

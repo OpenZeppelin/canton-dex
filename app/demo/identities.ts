@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import { ensureDexLedgerUser, provisionerToken } from '../backend/src/canton/external-parties.js';
+import { ensureDexLedgerUser } from '../backend/src/canton/external-parties.js';
 import { Ledger, ledgerForCaller, serviceTokens, userRights, type LedgerApi } from '../backend/src/canton/ledger.js';
 import {
   dexAudience, dexIdentityProviderId, keycloakInternalUrl, keycloakIssuer, keycloakJwksUrl,
@@ -9,30 +9,19 @@ import {
 } from '../backend/src/platform/config.js';
 import type { Db } from '../backend/src/platform/database.js';
 
-async function defaultServiceRights(
-  ledger: Ledger, userId: string, primaryParty: string, initialRights: { actAs?: string[]; readAs?: string[] } = {},
-) {
-  const user = await (await ledger.sdk()).user.create({ userId, primaryParty, userRights: initialRights });
-  if (user.id !== userId || (user.primaryParty ?? '') !== primaryParty || user.isDeactivated === true || user.identityProviderId) {
-    throw new Error('The Ledger service user must be active in the default identity provider with the expected primary party');
-  }
-  return userRights(ledger.api, userId);
-}
+/** The validator administrator and the demo seeder authenticate in the participant's own realm. */
+export const appProviderDiscoveryUrl = new URL(`${keycloakInternalUrl}/realms/AppProvider/.well-known/openid-configuration`);
 
-/** Binds the venue service to its operator party and grants read access to the DVV. */
-async function ensureOperatorUser(ledger: Ledger, party: string, dvv: string): Promise<void> {
+/** Lets the operator service sign as the operator, read as the DVV and manage the DEX realm's Ledger API users. */
+async function ensureOperatorUser(administrator: Ledger, operatorApi: LedgerApi, party: string, dvv: string): Promise<void> {
   const userId = operatorCredentials.userId;
-  const requiredRights = { actAs: [party], readAs: [dvv] };
-  const rights = await defaultServiceRights(ledger, userId, party, requiredRights);
-  const canAct = { kind: { CanActAs: { value: { party } } } };
-  const readAs = (reader: string) => ({ kind: { CanReadAs: { value: { party: reader } } } });
-  const needed = [canAct, readAs(dvv)];
-  const allowed = [...needed, readAs(party)];
-  if (rights.some((right) => !allowed.some((entry) => isDeepStrictEqual(entry, right)))) {
+  const rights = [
+    { kind: { IdentityProviderAdmin: { value: {} } } }, { kind: { CanActAs: { value: { party } } } }, { kind: { CanReadAs: { value: { party: dvv } } } },
+  ];
+  await ensureDexLedgerUser(administrator.api, userId, rights, party);
+  const held = await userRights(operatorApi, userId);
+  if (held.length !== rights.length || rights.some((right) => !held.some((entry) => isDeepStrictEqual(entry, right)))) {
     throw new Error('The operator service has unexpected Ledger API rights');
-  }
-  if (needed.some((entry) => !rights.some((right) => isDeepStrictEqual(right, entry)))) {
-    await (await ledger.sdk()).user.rights.grant({ userId, userRights: requiredRights });
   }
 }
 
@@ -121,11 +110,13 @@ async function importDemoOperator(admin: KeycloakAdmin, subject: string, usernam
   }
 }
 
-async function traderProvisioner(admin: KeycloakAdmin) {
-  const client = await machineClient(admin, dexIdentityProviderId, required('DEX_PROVISIONER_CLIENT_ID'));
-  const token = await provisionerToken();
+/** Checks that the realm's declared operator client is the configured service identity, and returns its Ledger API access. */
+async function operatorService(admin: KeycloakAdmin): Promise<LedgerApi> {
+  const client = await machineClient(admin, dexIdentityProviderId, operatorCredentials.clientId);
+  if (client.userId !== operatorCredentials.userId) throw new Error('The operator client has a different service account than DEX_OPERATOR_USER_ID');
+  const token = await serviceTokens(operatorCredentials).getAccessToken();
   await verifyServiceToken(client, token, keycloakIssuer, dexAudience);
-  return { userId: client.userId, api: ledgerForCaller(ledgerApiUrl, token) };
+  return ledgerForCaller(ledgerApiUrl, token);
 }
 
 /** Authenticates the seed service before recovering any grants left by an interrupted run. */
@@ -138,7 +129,7 @@ export async function connectSeeder(administrator: Ledger) {
   }
   const secret = await admin<{ value: string }>(realm, `${client.path}/client-secret`);
   const credentials = {
-    configUrl: operatorCredentials.configUrl, clientId: client.clientId, clientSecret: secret.value, userId: client.userId,
+    configUrl: appProviderDiscoveryUrl, clientId: client.clientId, clientSecret: secret.value, userId: client.userId,
   };
   await verifyServiceToken(client, await serviceTokens(credentials).getAccessToken(),
     new URL(realm, keycloakIssuer).href, required('AUTH_APP_PROVIDER_AUDIENCE'));
@@ -152,19 +143,13 @@ export async function provisionIdentities(
   await clearSeederRights(administrator, seeder.identity.userId, [operator, dvv]);
   const subject = required('DEX_DEMO_OPERATOR_SUBJECT');
   const username = required('DEX_DEMO_OPERATOR_USERNAME');
-  const provisioner = await traderProvisioner(admin);
-  const principals = [subject, operatorCredentials.userId, administrator.identity.userId, provisioner.userId, seeder.identity.userId];
+  const operatorApi = await operatorService(admin);
+  const principals = [subject, operatorCredentials.userId, administrator.identity.userId, seeder.identity.userId];
   if (new Set(principals).size !== principals.length) throw new Error('The demo requires separate browser and service identities');
   await importDemoOperator(admin, subject, username);
-  await ensureOperatorUser(administrator, operator, dvv);
   await ensureIdentityProvider(administrator);
-
-  const adminRight = { kind: { IdentityProviderAdmin: { value: {} } } };
-  await ensureDexLedgerUser(administrator.api, provisioner.userId, [adminRight]);
-  if (!isDeepStrictEqual(await userRights(provisioner.api, provisioner.userId), [adminRight])) {
-    throw new Error('Unexpected DEX provisioner rights');
-  }
-  await clearBrowserRights(administrator, provisioner.api, subject);
+  await ensureOperatorUser(administrator, operatorApi, operator, dvv);
+  await clearBrowserRights(administrator, operatorApi, subject);
   const account = await db.insertInto('accounts').values({
     id: randomUUID(), issuer: keycloakIssuer, subject, display_name: username, role: 'OPERATOR', party_id: operator,
   }).onConflict((conflict) => conflict.columns(['issuer', 'subject']).doUpdateSet({ role: 'OPERATOR', party_id: operator })
@@ -174,7 +159,11 @@ export async function provisionIdentities(
 }
 
 async function clearSeederRights(administrator: Ledger, userId: string, parties: string[]): Promise<void> {
-  const rights = await defaultServiceRights(administrator, userId, '');
+  const user = await (await administrator.sdk()).user.create({ userId, primaryParty: '', userRights: {} });
+  if (user.id !== userId || user.primaryParty || user.isDeactivated === true || user.identityProviderId) {
+    throw new Error('The seed service user must be active in the default identity provider without a primary party');
+  }
+  const rights = await userRights(administrator.api, userId);
   const allowed = parties.map(party => ({ kind: { CanActAs: { value: { party } } } }));
   if (rights.some(right => !allowed.some(entry => isDeepStrictEqual(entry, right)))) {
     throw new Error('The seed service has rights outside the demo venue');

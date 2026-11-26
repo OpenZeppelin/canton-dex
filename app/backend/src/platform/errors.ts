@@ -5,7 +5,7 @@ import type { FastifyReply } from 'fastify';
 export type ErrorCode =
   | 'INVALID_REQUEST' | 'UNKNOWN_ONBOARDING_POOL' | 'INVALID_PARTY_KEY' | 'INVALID_PREPARATION_SIGNATURE'
   | 'PARTY_ALREADY_EXISTS' | 'PARTY_ALLOCATION_REJECTED' | 'PARTY_ALLOCATION_UNCONFIRMED' | 'PARTY_TOPOLOGY_CHANGED'
-  | 'ISSUANCE_RECEIPT_UNVERIFIED' | 'ISSUANCE_HISTORY_UNAVAILABLE' | 'REVIEW_AUTHORITY_CHANGED';
+  | 'ISSUANCE_HISTORY_UNAVAILABLE' | 'REVIEW_AUTHORITY_CHANGED';
 
 /** An API error. The response carries the status, the message as its detail and the code. */
 export class HttpError extends Error {

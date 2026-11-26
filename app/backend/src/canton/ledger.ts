@@ -143,7 +143,7 @@ export class Ledger {
 
   /** Reads this service user's primary party and fails if none is assigned. */
   async primaryParty(): Promise<string> {
-    const { user } = await this.api.get('/v2/users/{user-id}', { path: { 'user-id': this.identity.userId }, query: {} });
+    const { user } = await this.api.get('/v2/authenticated-user', { query: {} });
     if (!user.primaryParty) throw new Error('The service user has no primary party');
     return user.primaryParty;
   }
@@ -222,11 +222,6 @@ export class Ledger {
 /** Uses the authenticated caller's Ledger API rights for this request only. */
 export function ledgerForCaller(baseUrl: string, accessToken: string): LedgerApi {
   return ledgerApi(new SDKLedgerProvider({ baseUrl, accessTokenProvider: AuthTokenProvider.fromToken(accessToken) }));
-}
-
-/** Builds a create command for the exact package ID; it does not submit anything. */
-export function create(template: Template, createArguments: JsonObject): Command {
-  return { CreateCommand: { templateId: template.id, createArguments } };
 }
 
 /** Builds an exercise command for the exact package ID; it does not submit anything. */
