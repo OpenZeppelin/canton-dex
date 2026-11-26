@@ -6,7 +6,11 @@ import { ErrorBanner } from './async';
 type WalletContextValue = WalletConnectionState & Pick<WalletConnection, 'connect' | 'disconnect'>;
 const WalletContext = createContext<WalletContextValue | null>(null);
 
-export function WalletConnectionProvider({ identity, children, connection }: {
+export function WalletConnectionProvider({
+  identity,
+  children,
+  connection,
+}: {
   identity: string | null;
   children: ReactNode;
   connection?: WalletConnection | undefined;
@@ -15,8 +19,15 @@ export function WalletConnectionProvider({ identity, children, connection }: {
   const state = useSyncExternalStore(wallet.subscribe, wallet.getSnapshot);
 
   // Declared before the dispose effect: StrictMode's remount disposes first, and this then restores the identity.
-  useLayoutEffect(() => { wallet.setIdentity(identity); }, [wallet, identity]);
-  useLayoutEffect(() => () => { wallet.dispose(); }, [wallet]);
+  useLayoutEffect(() => {
+    wallet.setIdentity(identity);
+  }, [wallet, identity]);
+  useLayoutEffect(
+    () => () => {
+      wallet.dispose();
+    },
+    [wallet],
+  );
 
   if (state.identity !== identity) return null;
   return (
@@ -37,11 +48,15 @@ export function MetaMaskConnection() {
   return (
     <div className="grid gap-3">
       <ErrorBanner error={error} />
-      <Button variant={session ? 'secondary' : 'default'} aria-disabled={connecting} onClick={() => {
-        if (connecting) return;
-        if (session) disconnect();
-        else void connect();
-      }}>
+      <Button
+        variant={session ? 'secondary' : 'default'}
+        aria-disabled={connecting}
+        onClick={() => {
+          if (connecting) return;
+          if (session) disconnect();
+          else void connect();
+        }}
+      >
         {connecting ? 'Finish or dismiss the prompt in MetaMask' : session ? 'Disconnect MetaMask' : 'Connect MetaMask'}
       </Button>
     </div>

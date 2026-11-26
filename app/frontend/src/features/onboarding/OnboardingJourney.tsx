@@ -20,7 +20,11 @@ export function OnboardingJourney({ onboarding }: { onboarding: Onboarding | nul
   // Rejection and conflict stop the journey; unresolved commands still need confirmation.
   const currentStepIndex = rejected || conflict ? -1 : furthestStepIndex;
   const steps: WizardStepDef[] = [
-    { id: 'details', title: onboarding ? 'Details sent' : 'Your details', status: onboarding ? 'completed' : 'pending' },
+    {
+      id: 'details',
+      title: onboarding ? 'Details sent' : 'Your details',
+      status: onboarding ? 'completed' : 'pending',
+    },
     {
       id: 'review',
       title: rejected ? 'Application rejected' : approved ? 'Venue approved' : 'Venue review',
@@ -29,7 +33,7 @@ export function OnboardingJourney({ onboarding }: { onboarding: Onboarding | nul
     },
     {
       id: 'party',
-      title: partyReady ? 'Party ready' : (status && partyTitles[status]) ?? 'Register party',
+      title: partyReady ? 'Party ready' : ((status && partyTitles[status]) ?? 'Register party'),
       status: partyReady ? 'completed' : 'pending',
       isInvalid: conflict,
     },

@@ -1,5 +1,12 @@
 import type {
-  Onboarding, OnboardingApplication, PartyKey, PartySubmission, PoolSummary, ProblemDetails, Profile, ReviewDecision,
+  Onboarding,
+  OnboardingApplication,
+  PartyKey,
+  PartySubmission,
+  PoolSummary,
+  ProblemDetails,
+  Profile,
+  ReviewDecision,
 } from '@canton-dex/shared';
 
 export interface RequestOptions {
@@ -32,8 +39,13 @@ export class DexClientError extends Error {
   readonly problem: Partial<ProblemDetails> | undefined;
 
   constructor(
-    readonly kind: DexClientErrorKind, message: string,
-    { status, problem, cause }: { status?: number; problem?: Partial<ProblemDetails> | undefined; cause?: unknown } = {},
+    readonly kind: DexClientErrorKind,
+    message: string,
+    {
+      status,
+      problem,
+      cause,
+    }: { status?: number; problem?: Partial<ProblemDetails> | undefined; cause?: unknown } = {},
   ) {
     super(message, { cause });
     this.name = 'DexClientError';
@@ -117,7 +129,10 @@ export function createDexClient({ baseUrl, getAccessToken, fetchImpl = globalThi
       const problem = readProblem(result);
       const detail = problem?.detail ?? problem?.title;
       const status = `HTTP ${String(response.status)}`;
-      throw new DexClientError('http', detail === undefined ? status : `${status}: ${detail}`, { status: response.status, problem });
+      throw new DexClientError('http', detail === undefined ? status : `${status}: ${detail}`, {
+        status: response.status,
+        problem,
+      });
     }
     if (typeof result !== 'object' || (result === null && !nullable)) {
       throw new DexClientError('response', 'The venue returned a body that is not JSON');
@@ -131,7 +146,8 @@ export function createDexClient({ baseUrl, getAccessToken, fetchImpl = globalThi
     me: async (options?: RequestOptions) => send<Profile>('/v1/me', options),
     onboarding: {
       /** The trader's own onboarding, or null before they have applied. */
-      mine: async (options?: RequestOptions) => send<Onboarding | null>('/v1/onboardings/mine', options, undefined, true),
+      mine: async (options?: RequestOptions) =>
+        send<Onboarding | null>('/v1/onboardings/mine', options, undefined, true),
       /** Fails with HTTP 409 when the account already has an application or a party. */
       submitApplication: async (application: OnboardingApplication, options?: RequestOptions) =>
         send<Onboarding>('/v1/onboardings', options, application),

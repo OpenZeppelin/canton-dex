@@ -6,14 +6,22 @@ import { backendHost, databaseConfig, keycloakIssuer, keycloakJwksUrl, port } fr
 import { createDatabase } from './platform/database.js';
 import { createApp } from './platform/server.js';
 
-const db = createDatabase(databaseConfig, (error) => { console.error('Database connection failed', error); });
+const db = createDatabase(databaseConfig, (error) => {
+  console.error('Database connection failed', error);
+});
 const app = await createApp({
-  db, parties: externalParties, ledger: onboardingLedger, operatorPools: (operator) => operatorPools(db, operator),
-  issuer: keycloakIssuer, jwks: createRemoteJWKSet(keycloakJwksUrl),
+  db,
+  parties: externalParties,
+  ledger: onboardingLedger,
+  operatorPools: (operator) => operatorPools(db, operator),
+  issuer: keycloakIssuer,
+  jwks: createRemoteJWKSet(keycloakJwksUrl),
 });
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
-  process.once(signal, () => { void app.close(); });
+  process.once(signal, () => {
+    void app.close();
+  });
 }
 
 try {

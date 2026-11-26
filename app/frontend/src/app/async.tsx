@@ -31,7 +31,7 @@ export function useAsync<T>(
 
     const load = async () => {
       if (inFlight || document.visibilityState === 'hidden') return;
-      const controller = inFlight = new AbortController();
+      const controller = (inFlight = new AbortController());
       try {
         const next = await latest.current.read(controller.signal);
         if (controller.signal.aborted) return;
@@ -44,7 +44,10 @@ export function useAsync<T>(
       }
       inFlight = undefined;
       // A failed poll keeps the shown data and tries again.
-      if (shouldPoll()) pollTimer = setTimeout(() => { if (shouldPoll()) void load(); }, POLL_MS);
+      if (shouldPoll())
+        pollTimer = setTimeout(() => {
+          if (shouldPoll()) void load();
+        }, POLL_MS);
     };
     const onVisibilityChange = () => {
       clearTimeout(pollTimer);
@@ -61,7 +64,13 @@ export function useAsync<T>(
     };
   }, [reloads, enabled]);
 
-  return { data, error, reload: useCallback(() => { setReloads((count) => count + 1); }, []) };
+  return {
+    data,
+    error,
+    reload: useCallback(() => {
+      setReloads((count) => count + 1);
+    }, []),
+  };
 }
 
 /** Runs one call at a time, so a double click cannot submit twice: a call made while another runs returns undefined. */
@@ -85,17 +94,33 @@ export function useAction<A extends unknown[], T>(run: (...args: A) => Promise<T
       setPending(false);
     }
   }
-  return { perform, pending, error, clearError: () => { setError(undefined); } };
+  return {
+    perform,
+    pending,
+    error,
+    clearError: () => {
+      setError(undefined);
+    },
+  };
 }
 
-export function ErrorBanner({ error, onRetry, ...banner }: {
+export function ErrorBanner({
+  error,
+  onRetry,
+  ...banner
+}: {
   error: Error | null | undefined;
   onRetry?: () => void;
 } & Pick<ComponentProps<typeof Banner>, 'title' | 'size'>) {
   if (!error) return null;
   return (
     <Banner variant="error" dismissible={false} {...banner}>
-      {error.message} {onRetry && <Button variant="link" onClick={onRetry}>Try again</Button>}
+      {error.message}{' '}
+      {onRetry && (
+        <Button variant="link" onClick={onRetry}>
+          Try again
+        </Button>
+      )}
     </Banner>
   );
 }

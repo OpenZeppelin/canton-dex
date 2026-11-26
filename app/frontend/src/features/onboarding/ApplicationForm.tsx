@@ -21,14 +21,23 @@ const applicationResolver: Resolver<ApplicationFields> = (values) => {
   const errors: FieldErrors<ApplicationFields> = {};
   const name = values.legalName.trim();
   if (!name) errors.legalName = fieldError('Legal name is required');
-  else if (!Value.Check(legalName, name)) errors.legalName = fieldError(`Legal name must be at most ${String(legalName.maxLength)} characters`);
-  if (!Value.Check(countryCode, values.countryCode)) errors.countryCode = fieldError('Use a two-letter ISO country code');
-  if (values.chosenFileNames.length === 0) errors.chosenFileNames = fieldError('Choose at least one supporting document');
+  else if (!Value.Check(legalName, name))
+    errors.legalName = fieldError(`Legal name must be at most ${String(legalName.maxLength)} characters`);
+  if (!Value.Check(countryCode, values.countryCode))
+    errors.countryCode = fieldError('Use a two-letter ISO country code');
+  if (values.chosenFileNames.length === 0)
+    errors.chosenFileNames = fieldError('Choose at least one supporting document');
   return Object.keys(errors).length === 0 ? { values, errors: {} } : { values: {}, errors };
 };
 
 export function ApplicationForm({ client, onSubmitted }: { client: DexClient; onSubmitted: () => void }) {
-  const { control, setValue, handleSubmit, watch, formState: { errors } } = useForm<ApplicationFields>({
+  const {
+    control,
+    setValue,
+    handleSubmit,
+    watch,
+    formState: { errors },
+  } = useForm<ApplicationFields>({
     defaultValues: { legalName: '', countryCode: '', chosenFileNames: [] },
     resolver: applicationResolver,
     mode: 'onTouched',
@@ -36,20 +45,32 @@ export function ApplicationForm({ client, onSubmitted }: { client: DexClient; on
   const chosenFileNames = watch('chosenFileNames');
   const submit = useAction(async (fields: ApplicationFields) => {
     await client.onboarding.submitApplication({
-      legalName: fields.legalName.trim(), countryCode: fields.countryCode,
-      documents: documentTemplates.filter((template) => fields.chosenFileNames.includes(template.fileName)).map(toDocument),
+      legalName: fields.legalName.trim(),
+      countryCode: fields.countryCode,
+      documents: documentTemplates
+        .filter((template) => fields.chosenFileNames.includes(template.fileName))
+        .map(toDocument),
     });
     onSubmitted();
   });
   const toggle = (fileName: string) => {
-    const next = chosenFileNames.includes(fileName) ? chosenFileNames.filter((name) => name !== fileName) : [...chosenFileNames, fileName];
+    const next = chosenFileNames.includes(fileName)
+      ? chosenFileNames.filter((name) => name !== fileName)
+      : [...chosenFileNames, fileName];
     setValue('chosenFileNames', next, { shouldValidate: true });
   };
 
   return (
     <Card>
-      <CardHeader><h2>Submit your application</h2></CardHeader>
-      <form className="flex flex-col gap-6 p-6" onSubmit={(event) => { void handleSubmit(submit.perform)(event); }}>
+      <CardHeader>
+        <h2>Submit your application</h2>
+      </CardHeader>
+      <form
+        className="flex flex-col gap-6 p-6"
+        onSubmit={(event) => {
+          void handleSubmit(submit.perform)(event);
+        }}
+      >
         <div className="application-fields">
           <TextField control={control} id="application-legal-name" name="legalName" label="Legal name" />
           <TextField
@@ -58,7 +79,9 @@ export function ApplicationForm({ client, onSubmitted }: { client: DexClient; on
             name="countryCode"
             label="Country of incorporation"
             placeholder="Country code"
-            onUserEdit={(value) => { setValue('countryCode', value.toUpperCase()); }}
+            onUserEdit={(value) => {
+              setValue('countryCode', value.toUpperCase());
+            }}
           />
         </div>
         <fieldset className="flex flex-col gap-2">
@@ -68,7 +91,9 @@ export function ApplicationForm({ client, onSubmitted }: { client: DexClient; on
               <Checkbox
                 aria-label={template.fileName}
                 checked={chosenFileNames.includes(template.fileName)}
-                onCheckedChange={() => { toggle(template.fileName); }}
+                onCheckedChange={() => {
+                  toggle(template.fileName);
+                }}
               />
               <span className="flex min-w-0 flex-1 flex-col gap-1">
                 <span className="break-words">{template.fileName}</span>
@@ -76,11 +101,15 @@ export function ApplicationForm({ client, onSubmitted }: { client: DexClient; on
               </span>
             </Label>
           ))}
-          {errors.chosenFileNames && <p className="text-destructive text-[0.75rem]">{errors.chosenFileNames.message}</p>}
+          {errors.chosenFileNames && (
+            <p className="text-destructive text-[0.75rem]">{errors.chosenFileNames.message}</p>
+          )}
         </fieldset>
         <ErrorBanner error={submit.error} size="compact" />
         <div className="flex flex-col items-center gap-3">
-          <LoadingButton type="submit" loading={submit.pending} disabled={submit.pending} className="w-full">Submit application</LoadingButton>
+          <LoadingButton type="submit" loading={submit.pending} disabled={submit.pending} className="w-full">
+            Submit application
+          </LoadingButton>
           <span className="text-muted-foreground text-xs">{plural(chosenFileNames.length, 'document')} selected</span>
         </div>
       </form>

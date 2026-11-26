@@ -3,7 +3,13 @@
  * and the wallet adapter runs them again before signing, because neither side trusts the other's copy.
  */
 import {
-  CryptoKeyFormat, SigningKeySpec, SigningKeyUsage, SigningPublicKey, UntypedVersionedMessage, v30_topology as v30, v31_topology as v31,
+  CryptoKeyFormat,
+  SigningKeySpec,
+  SigningKeyUsage,
+  SigningPublicKey,
+  UntypedVersionedMessage,
+  v30_topology as v30,
+  v31_topology as v31,
 } from '@canton-network/core-ledger-proto';
 import { computeMultiHashForTopology, computeSha256CantonHash } from '@canton-network/core-tx-visualizer';
 import type { PartyTopology } from './api.js';
@@ -22,7 +28,9 @@ const MULTI_TOPOLOGY_TRANSACTION = 55;
 /** Canton's fingerprint of a signing key, which is also the namespace of the external party it controls. */
 export async function signingKeyFingerprint(spki: Uint8Array, algorithm: SigningAlgorithm): Promise<string> {
   // Canton fingerprints the raw 32-byte Ed25519 key and the whole secp256k1 SubjectPublicKeyInfo.
-  return bytesToHex(await computeSha256CantonHash(PUBLIC_KEY_FINGERPRINT, algorithm === 'ED25519' ? spki.subarray(-32) : spki));
+  return bytesToHex(
+    await computeSha256CantonHash(PUBLIC_KEY_FINGERPRINT, algorithm === 'ED25519' ? spki.subarray(-32) : spki),
+  );
 }
 
 /** Whether the mapping gives the party exactly one host, with confirmation rights, and exactly this protocol signing key. */
@@ -30,16 +38,27 @@ export function isRegistrationOf(mapping: PartyMapping, party: RegisteredParty):
   const signing = mapping.partySigningKeys;
   const [host] = mapping.participants;
   const key = signing?.keys[0];
-  return mapping.party === party.partyId && mapping.threshold === 1 && mapping.participants.length === 1 &&
-    host?.participantUid === party.participantId && host.permission === v30.Enums_ParticipantPermission.CONFIRMATION &&
-    signing?.threshold === 1 && signing.keys.length === 1 && key?.format === CryptoKeyFormat.DER_X509_SUBJECT_PUBLIC_KEY_INFO &&
-    key.usage.includes(SigningKeyUsage.PROTOCOL) && bytesToBase64(key.publicKey) === bytesToBase64(base64ToBytes(party.publicKey));
+  return (
+    mapping.party === party.partyId &&
+    mapping.threshold === 1 &&
+    mapping.participants.length === 1 &&
+    host?.participantUid === party.participantId &&
+    host.permission === v30.Enums_ParticipantPermission.CONFIRMATION &&
+    signing?.threshold === 1 &&
+    signing.keys.length === 1 &&
+    key?.format === CryptoKeyFormat.DER_X509_SUBJECT_PUBLIC_KEY_INFO &&
+    key.usage.includes(SigningKeyUsage.PROTOCOL) &&
+    bytesToBase64(key.publicKey) === bytesToBase64(base64ToBytes(party.publicKey))
+  );
 }
 
 /** Whether the sole host has completed onboarding, in either topology protocol version. */
 export function isHostActive(mapping: PartyMapping): boolean {
   const [host] = mapping.participants;
-  return !!host && ('state' in host ? host.state === v31.PartyToParticipant_HostingParticipant_HostingState.ACTIVE : !host.onboarding);
+  return (
+    !!host &&
+    ('state' in host ? host.state === v31.PartyToParticipant_HostingParticipant_HostingState.ACTIVE : !host.onboarding)
+  );
 }
 
 /** The topology is well formed but registers a different party, host or key. */
@@ -51,7 +70,8 @@ export class TopologyMismatch extends Error {}
  * a different party, host or key, and a plain error for anything malformed.
  */
 export async function verifyPreparedTopology(
-  topology: RegisteredParty & Pick<PartyTopology, 'topologyTransactions' | 'multiHash'>, algorithm: SigningAlgorithm,
+  topology: RegisteredParty & Pick<PartyTopology, 'topologyTransactions' | 'multiHash'>,
+  algorithm: SigningAlgorithm,
 ): Promise<void> {
   const invalid = new Error('Invalid generated external party topology');
   const [encoded] = topology.topologyTransactions;
@@ -62,18 +82,32 @@ export async function verifyPreparedTopology(
   const schema = version === 30 ? v30 : version === 31 ? v31 : undefined;
   if (!schema || wrapper.oneofKind !== 'data') throw invalid;
   const transaction = schema.TopologyTransaction.fromBinary(wrapper.data, rejectUnknownFields);
-  if (transaction.serial !== 1 || transaction.operation !== v30.Enums_TopologyChangeOp.ADD_REPLACE ||
-    transaction.mapping?.mapping.oneofKind !== 'partyToParticipant') throw invalid;
+  if (
+    transaction.serial !== 1 ||
+    transaction.operation !== v30.Enums_TopologyChangeOp.ADD_REPLACE ||
+    transaction.mapping?.mapping.oneofKind !== 'partyToParticipant'
+  )
+    throw invalid;
   const mapping = transaction.mapping.mapping.partyToParticipant;
-  if (!isRegistrationOf(mapping, topology)) throw new TopologyMismatch('The topology registers a different party, host or signing key');
+  if (!isRegistrationOf(mapping, topology))
+    throw new TopologyMismatch('The topology registers a different party, host or signing key');
   const key = mapping.partySigningKeys?.keys[0];
   const expectedKey = SigningPublicKey.create({
-    format: CryptoKeyFormat.DER_X509_SUBJECT_PUBLIC_KEY_INFO, publicKey: base64ToBytes(topology.publicKey),
+    format: CryptoKeyFormat.DER_X509_SUBJECT_PUBLIC_KEY_INFO,
+    publicKey: base64ToBytes(topology.publicKey),
     keySpec: algorithm === 'ED25519' ? SigningKeySpec.EC_CURVE25519 : SigningKeySpec.EC_SECP256K1,
     usage: [SigningKeyUsage.NAMESPACE, SigningKeyUsage.PROTOCOL, SigningKeyUsage.PROOF_OF_OWNERSHIP],
   });
   const transactionHash = await computeSha256CantonHash(TOPOLOGY_TRANSACTION_SIGNATURE, bytes);
-  const multiHash = await computeSha256CantonHash(MULTI_TOPOLOGY_TRANSACTION, await computeMultiHashForTopology([transactionHash]));
-  if (!isHostActive(mapping) || !key || !SigningPublicKey.equals({ ...key, usage: key.usage.toSorted((a, b) => a - b) }, expectedKey) ||
-    bytesToBase64(multiHash) !== topology.multiHash) throw invalid;
+  const multiHash = await computeSha256CantonHash(
+    MULTI_TOPOLOGY_TRANSACTION,
+    await computeMultiHashForTopology([transactionHash]),
+  );
+  if (
+    !isHostActive(mapping) ||
+    !key ||
+    !SigningPublicKey.equals({ ...key, usage: key.usage.toSorted((a, b) => a - b) }, expectedKey) ||
+    bytesToBase64(multiHash) !== topology.multiHash
+  )
+    throw invalid;
 }

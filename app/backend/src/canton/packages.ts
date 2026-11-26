@@ -17,7 +17,10 @@ async function loadPackages() {
   if (named?.[0] !== dexId || duplicates.length) {
     throw new Error(`Expected ${DEX_PACKAGE} to be the unique main package in the configured DEX DAR`);
   }
-  const template = (qualifiedName: string): Template => ({ id: `${dexId}:${qualifiedName}`, query: `#${DEX_PACKAGE}:${qualifiedName}` });
+  const template = (qualifiedName: string): Template => ({
+    id: `${dexId}:${qualifiedName}`,
+    query: `#${DEX_PACKAGE}:${qualifiedName}`,
+  });
   return {
     dexId,
     delegation: template('VenueDelegation:VenueDelegation'),
@@ -33,8 +36,8 @@ let cached: Promise<Packages> | undefined;
 
 /** Resolves the onboarding templates from the DEX DAR manifest. A successful lookup is cached until restart; a failed one can be retried. */
 export function packages(): Promise<Packages> {
-  return cached ??= loadPackages().catch((error: unknown) => {
+  return (cached ??= loadPackages().catch((error: unknown) => {
     cached = undefined;
     throw error;
-  });
+  }));
 }

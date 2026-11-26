@@ -18,10 +18,14 @@ const pending: Onboarding = {
   suggestedPartyHint: 'dex_patagonia_markets',
 };
 const approved: Onboarding = {
-  ...pending, status: 'AWAITING_PARTY',
+  ...pending,
+  status: 'AWAITING_PARTY',
   review: {
-    decision: 'APPROVED', approvedPoolIds: ['p1', 'p2'], partyHint: 'dex_patagonia',
-    reviewedAt: pending.createdAt, reviewedBy: 'operator',
+    decision: 'APPROVED',
+    approvedPoolIds: ['p1', 'p2'],
+    partyHint: 'dex_patagonia',
+    reviewedAt: pending.createdAt,
+    reviewedBy: 'operator',
   },
 };
 
@@ -56,11 +60,17 @@ it('sends selected document metadata and resumes the saved application on a new 
   fireEvent.click(submitButton);
   await screen.findByText(/Waiting for the venue operator/);
   expect(submit.mock.calls[0]?.[0]).toMatchObject({
-    legalName: 'Patagonia Markets', countryCode: 'AR',
-    documents: [{
-      category: 'IDENTITY', fileName: 'passport.pdf',
-      mediaType: 'application/pdf', sizeBytes: 182_311, simulated: true,
-    }],
+    legalName: 'Patagonia Markets',
+    countryCode: 'AR',
+    documents: [
+      {
+        category: 'IDENTITY',
+        fileName: 'passport.pdf',
+        mediaType: 'application/pdf',
+        sizeBytes: 182_311,
+        simulated: true,
+      },
+    ],
   });
   expect(submit.mock.calls[0]?.[0].documents[0]?.id).toMatch(/^[0-9a-f-]{36}$/);
   page.unmount();
@@ -73,7 +83,10 @@ it('sends selected document metadata and resumes the saved application on a new 
 it('sends the eligible pools selected by the operator and validates the suggested party name', async () => {
   const client = clientForTest();
   vi.spyOn(client.admin, 'listOnboardings').mockResolvedValueOnce([pending]).mockResolvedValue([approved]);
-  vi.spyOn(client.pools, 'list').mockResolvedValue([{ poolId: 'p1', name: 'USD / EUR' }, { poolId: 'p2', name: 'USD / GBP' }]);
+  vi.spyOn(client.pools, 'list').mockResolvedValue([
+    { poolId: 'p1', name: 'USD / EUR' },
+    { poolId: 'p2', name: 'USD / GBP' },
+  ]);
   const decide = vi.spyOn(client.admin, 'reviewOnboarding').mockResolvedValue(approved);
   render(<OperatorOnboarding client={client} />);
   fireEvent.click(await screen.findByRole('button', { name: pending.application.legalName }));
@@ -90,7 +103,9 @@ it('sends the eligible pools selected by the operator and validates the suggeste
   fireEvent.click(screen.getByRole('button', { name: 'Accept with 2 pools' }));
   await waitFor(() => {
     expect(decide).toHaveBeenCalledWith(pending.id, {
-      decision: 'APPROVED', approvedPoolIds: ['p1', 'p2'], partyHint: 'dex_patagonia',
+      decision: 'APPROVED',
+      approvedPoolIds: ['p1', 'p2'],
+      partyHint: 'dex_patagonia',
     });
   });
   await screen.findByText('2 pools approved.');
@@ -100,8 +115,15 @@ it('sends the eligible pools selected by the operator and validates the suggeste
 it('rejects from an empty venue and shows the decision to the trader', async () => {
   const client = clientForTest();
   const rejected: Onboarding = {
-    ...pending, status: 'REJECTED',
-    review: { decision: 'REJECTED', approvedPoolIds: [], reviewedAt: pending.createdAt, reviewedBy: 'operator', partyHint: null },
+    ...pending,
+    status: 'REJECTED',
+    review: {
+      decision: 'REJECTED',
+      approvedPoolIds: [],
+      reviewedAt: pending.createdAt,
+      reviewedBy: 'operator',
+      partyHint: null,
+    },
   };
   vi.spyOn(client.admin, 'listOnboardings').mockResolvedValue([pending]);
   vi.spyOn(client.pools, 'list').mockResolvedValue([]);
@@ -117,7 +139,9 @@ it('rejects from an empty venue and shows the decision to the trader', async () 
   fireEvent.click(within(dialog).getByRole('button', { name: 'Yes, reject' }));
   await waitFor(() => {
     expect(decide).toHaveBeenCalledWith(pending.id, {
-      decision: 'REJECTED', approvedPoolIds: [], partyHint: null,
+      decision: 'REJECTED',
+      approvedPoolIds: [],
+      partyHint: null,
     });
   });
   page.unmount();
@@ -139,22 +163,49 @@ function setupRegistration() {
     mine.mockResolvedValue(next);
     return Promise.resolve(next);
   }
-  const prepared = { ...approved, party: {
-    preparationId: 'prep', partyId: `dex_patagonia::${signer.fingerprint}`, publicKey: signer.publicKey, publicKeyFingerprint: signer.fingerprint,
-    expiresAt: new Date(Date.now() + 600_000).toISOString(), multiHash: hashBase64, synchronizerId: 'venue-network',
-    participantId: 'venue-node', status: 'PREPARED', topologyTransactions: ['topology'],
-  } } satisfies Onboarding;
+  const prepared = {
+    ...approved,
+    party: {
+      preparationId: 'prep',
+      partyId: `dex_patagonia::${signer.fingerprint}`,
+      publicKey: signer.publicKey,
+      publicKeyFingerprint: signer.fingerprint,
+      expiresAt: new Date(Date.now() + 600_000).toISOString(),
+      multiHash: hashBase64,
+      synchronizerId: 'venue-network',
+      participantId: 'venue-node',
+      status: 'PREPARED',
+      topologyTransactions: ['topology'],
+    },
+  } satisfies Onboarding;
   const prepare = vi.spyOn(client.onboarding, 'prepareParty').mockImplementation(() => report(prepared));
   let walletChanged = () => {};
   const signature = { signature: 'signature', fingerprint: signer.fingerprint };
   const signTopology = vi.fn<CantonWallet['signTopology']>().mockResolvedValue(signature);
   const connection = createWalletConnection('trader', () => ({
-    status: () => Promise.resolve('connected'), connect: () => Promise.resolve(),
-    subscribe: (listener) => { walletChanged = listener; return Promise.resolve(() => {}); },
-    publicKey: () => Promise.resolve(signer), signTopology,
+    status: () => Promise.resolve('connected'),
+    connect: () => Promise.resolve(),
+    subscribe: (listener) => {
+      walletChanged = listener;
+      return Promise.resolve(() => {});
+    },
+    publicKey: () => Promise.resolve(signer),
+    signTopology,
   }));
   const page = renderTrader(client, connection);
-  return { client, prepared, mine, report, prepare, signTopology, signature, changeWallet: () => { walletChanged(); }, page };
+  return {
+    client,
+    prepared,
+    mine,
+    report,
+    prepare,
+    signTopology,
+    signature,
+    changeWallet: () => {
+      walletChanged();
+    },
+    page,
+  };
 }
 
 async function clickButton(name: string) {
@@ -164,8 +215,11 @@ async function clickButton(name: string) {
 it('registers the approved party and resumes confirmation without another wallet signature', async () => {
   const { client, prepared, mine, report, prepare, signTopology, page } = setupRegistration();
   const registered = { ...prepared.party, status: 'CONFIRMED' } as const;
-  const confirm = vi.spyOn(client.onboarding, 'confirmParty')
-    .mockImplementationOnce(() => report({ ...prepared, party: { ...prepared.party, status: 'UNRESOLVED' }, status: 'PARTY_UNRESOLVED' }))
+  const confirm = vi
+    .spyOn(client.onboarding, 'confirmParty')
+    .mockImplementationOnce(() =>
+      report({ ...prepared, party: { ...prepared.party, status: 'UNRESOLVED' }, status: 'PARTY_UNRESOLVED' }),
+    )
     .mockImplementationOnce(() => report({ ...prepared, party: registered, status: 'LEDGER_UNRESOLVED' }))
     .mockImplementationOnce(() => report({ ...prepared, party: registered, status: 'COMPLETED' }));
   await screen.findByText('Connect MetaMask to register your party.');
@@ -179,10 +233,17 @@ it('registers the approved party and resumes confirmation without another wallet
   await clickButton(signButton);
   await screen.findByRole('button', { name: 'Retry signed registration' });
   expect(confirm).toHaveBeenCalledWith(approved.id, { preparationId: 'prep', signature: 'signature' });
-  expect(signTopology).toHaveBeenCalledWith(expect.objectContaining({
-    partyHint: 'dex_patagonia', partyId: prepared.party.partyId, participantId: 'venue-node',
-    multiHash: hashBase64, topologyTransactions: prepared.party.topologyTransactions,
-  }), signer, 0);
+  expect(signTopology).toHaveBeenCalledWith(
+    expect.objectContaining({
+      partyHint: 'dex_patagonia',
+      partyId: prepared.party.partyId,
+      participantId: 'venue-node',
+      multiHash: hashBase64,
+      topologyTransactions: prepared.party.topologyTransactions,
+    }),
+    signer,
+    0,
+  );
   expect(screen.queryByRole('button', { name: signButton })).toBeNull();
   expect(screen.getByRole('button', { name: 'Disconnect MetaMask' })).toBeDefined();
   await clickButton('Retry signed registration');
@@ -193,7 +254,9 @@ it('registers the approved party and resumes confirmation without another wallet
   await screen.findByText('Canton has not confirmed your pool access yet.');
   mine.mockClear();
   await clickButton('Check for updates');
-  await waitFor(() => { expect(mine).toHaveBeenCalledOnce(); });
+  await waitFor(() => {
+    expect(mine).toHaveBeenCalledOnce();
+  });
   expect(confirm).toHaveBeenCalledTimes(2);
   await clickButton('Retry pool access');
   await screen.findByRole('heading', { name: 'Trader home' });
@@ -219,21 +282,34 @@ it('refuses a malformed hash and discards signatures for a changed wallet key or
   signTopology.mockResolvedValueOnce({ ...signature, fingerprint: 'other' });
   await clickButton(signButton);
   await screen.findByText('The signature came from a different wallet key.');
-  signTopology.mockImplementationOnce(() => { changeWallet(); return Promise.resolve(signature); });
+  signTopology.mockImplementationOnce(() => {
+    changeWallet();
+    return Promise.resolve(signature);
+  });
   await clickButton(signButton);
   await screen.findByText('The wallet account or network changed. Connect again.');
   await clickButton('Connect MetaMask');
   await clickButton('Verify wallet key');
   let finishSignature!: () => void;
-  const pendingSignature = new Promise<void>((resolve) => { finishSignature = resolve; }).then(() => signature);
+  const pendingSignature = new Promise<void>((resolve) => {
+    finishSignature = resolve;
+  }).then(() => signature);
   signTopology.mockReturnValueOnce(pendingSignature);
   await clickButton(signButton);
-  mine.mockResolvedValue({ ...prepared, party: { ...prepared.party, preparationId: 'replacement', synchronizerId: 'updated-network' } });
+  mine.mockResolvedValue({
+    ...prepared,
+    party: { ...prepared.party, preparationId: 'replacement', synchronizerId: 'updated-network' },
+  });
   await clickButton('Check for updates');
   await screen.findByText('updated-network');
-  await act(async () => { finishSignature(); await pendingSignature; });
+  await act(async () => {
+    finishSignature();
+    await pendingSignature;
+  });
   expect(screen.getByText('The registration changed or expired. Review it and try again.')).toBeDefined();
   expect(confirm).not.toHaveBeenCalled();
   await clickButton(signButton);
-  await waitFor(() => { expect(confirm).toHaveBeenCalledWith(approved.id, { preparationId: 'replacement', signature: 'signature' }); });
+  await waitFor(() => {
+    expect(confirm).toHaveBeenCalledWith(approved.id, { preparationId: 'replacement', signature: 'signature' });
+  });
 });

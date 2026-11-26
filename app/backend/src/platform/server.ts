@@ -4,7 +4,13 @@ import type { JWTVerifyGetKey } from 'jose';
 import type { PoolSummary, Profile } from '@canton-dex/shared';
 import type { ExternalParties } from '../canton/external-parties.js';
 import type { OnboardingLedger } from '../canton/onboarding-ledger.js';
-import { accountParty, findOrCreateAccount, registerAuthentication, requireCaller, type Caller } from '../iam/authentication.js';
+import {
+  accountParty,
+  findOrCreateAccount,
+  registerAuthentication,
+  requireCaller,
+  type Caller,
+} from '../iam/authentication.js';
 import { registerOnboardingRoutes } from '../onboarding/routes.js';
 import type { Db } from './database.js';
 import { HttpError, sendProblem } from './errors.js';
@@ -38,11 +44,19 @@ export async function createApp({ db, parties, ledger, operatorPools, issuer, jw
   await app.register(rateLimit, { global: false });
   app.addHook('onRequest', app.rateLimit());
   registerAuthentication(app, {
-    issuer, keys: jwks, findOrCreateAccount: (tokenIssuer, subject, displayName) => findOrCreateAccount(db, tokenIssuer, subject, displayName),
+    issuer,
+    keys: jwks,
+    findOrCreateAccount: (tokenIssuer, subject, displayName) =>
+      findOrCreateAccount(db, tokenIssuer, subject, displayName),
   });
   app.get('/v1/me', { config: { access: 'authenticated' } }, async (request): Promise<Profile> => {
     const { account } = requireCaller(request);
-    return { accountId: account.id, displayName: account.displayName, role: account.role, partyId: await accountParty(db, account.id) };
+    return {
+      accountId: account.id,
+      displayName: account.displayName,
+      role: account.role,
+      partyId: await accountParty(db, account.id),
+    };
   });
   registerOnboardingRoutes(app, { db, parties, ledger, log: app.log }, operatorPools);
   return app;

@@ -28,8 +28,12 @@ export function TraderOnboarding({ client }: { client: DexClient }) {
   const onboarding = mine.data;
   const awaitingRegistration = onboarding?.status === 'AWAITING_PARTY' || onboarding?.status === 'PARTY_REJECTED';
   const walletControl = (awaitingRegistration || session) && <MetaMaskConnection />;
-  const retryLabel = onboarding?.status === 'PARTY_UNRESOLVED' ? 'Retry signed registration'
-    : onboarding?.status === 'LEDGER_UNRESOLVED' || onboarding?.status === 'LEDGER_PENDING' ? 'Retry pool access' : undefined;
+  const retryLabel =
+    onboarding?.status === 'PARTY_UNRESOLVED'
+      ? 'Retry signed registration'
+      : onboarding?.status === 'LEDGER_UNRESOLVED' || onboarding?.status === 'LEDGER_PENDING'
+        ? 'Retry pool access'
+        : undefined;
   // Reads never send ledger commands, so an interrupted registration or issuance resumes only from here.
   // It resubmits the saved signature: the wallet is never asked to sign the same preparation twice.
   const retry = useAction(async () => {
@@ -62,25 +66,41 @@ export function TraderOnboarding({ client }: { client: DexClient }) {
       {onboarding && (
         <>
           <Card>
-            <CardHeader><h2>Venue review</h2></CardHeader>
+            <CardHeader>
+              <h2>Venue review</h2>
+            </CardHeader>
             <CardContent className="flex flex-col items-start gap-3">
-              {onboarding.review ? <ReviewOutcome review={onboarding.review} />
-                : <p>Waiting for the venue operator to review your application.</p>}
+              {onboarding.review ? (
+                <ReviewOutcome review={onboarding.review} />
+              ) : (
+                <p>Waiting for the venue operator to review your application.</p>
+              )}
               {progressMessages[onboarding.status] && <p role="status">{progressMessages[onboarding.status]}</p>}
               {awaitingRegistration && !session && <p>Connect MetaMask to register your party.</p>}
               {walletControl}
               {awaitingRegistration && session && (
                 <PartyRegistration client={client} onboarding={onboarding} session={session} onChanged={mine.reload} />
               )}
-              {onboarding.status === 'PARTY_CONFLICT' && <p role="alert">This party could not be linked to your account. Contact the venue operator.</p>}
+              {onboarding.status === 'PARTY_CONFLICT' && (
+                <p role="alert">This party could not be linked to your account. Contact the venue operator.</p>
+              )}
               {retryLabel && (
                 <>
                   <ErrorBanner error={retry.error} />
-                  <Button disabled={retry.pending} onClick={() => { void retry.perform(); }}>{retryLabel}</Button>
+                  <Button
+                    disabled={retry.pending}
+                    onClick={() => {
+                      void retry.perform();
+                    }}
+                  >
+                    {retryLabel}
+                  </Button>
                 </>
               )}
               {!FINAL_STATUSES.includes(onboarding.status) && (
-                <Button variant="secondary" onClick={mine.reload}>Check for updates</Button>
+                <Button variant="secondary" onClick={mine.reload}>
+                  Check for updates
+                </Button>
               )}
             </CardContent>
           </Card>

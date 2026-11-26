@@ -25,8 +25,6 @@ export function toDocument(template: DocumentTemplate): OnboardingDocument {
 /** Returns the category and size of a document, for example "Identity · 178 KB". */
 export function describeDocument({ category, sizeBytes }: DocumentTemplate): string {
   const kilobytes = sizeBytes / 1024;
-  const size = kilobytes >= 1024
-    ? `${(kilobytes / 1024).toFixed(1)} MB`
-    : `${String(Math.round(kilobytes))} KB`;
+  const size = kilobytes >= 1024 ? `${(kilobytes / 1024).toFixed(1)} MB` : `${String(Math.round(kilobytes))} KB`;
   return `${categoryLabels[category]} · ${size}`;
 }

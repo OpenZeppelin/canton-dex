@@ -27,8 +27,8 @@ export function port(name: string): number {
 }
 
 export const backendHost = process.env.BACKEND_HOST || DEFAULT_BACKEND_HOST;
-export const ledgerApiUrl = process.env.DEX_LEDGER_API_URL ??
-  `http://127.0.0.1:${String(port('APP_PROVIDER_LEDGER_PORT'))}`;
+export const ledgerApiUrl =
+  process.env.DEX_LEDGER_API_URL ?? `http://127.0.0.1:${String(port('APP_PROVIDER_LEDGER_PORT'))}`;
 const ledgerApi = new URL(ledgerApiUrl);
 if (!['http:', 'https:'].includes(ledgerApi.protocol) || ledgerApi.username || ledgerApi.password) {
   throw new Error('DEX_LEDGER_API_URL must be an HTTP(S) URL without credentials');
@@ -53,7 +53,9 @@ const keycloakPort = port('KEYCLOAK_PORT');
 const publicKeycloakUrl = `http://keycloak.localhost:${String(keycloakPort)}`;
 export const keycloakInternalUrl = process.env.DEX_KEYCLOAK_URL ?? `http://127.0.0.1:${String(keycloakPort)}`;
 export const keycloakIssuer = process.env.DEX_KEYCLOAK_ISSUER ?? `${publicKeycloakUrl}/realms/${dexIdentityProviderId}`;
-export const keycloakJwksUrl = new URL(`${keycloakInternalUrl}/realms/${dexIdentityProviderId}/protocol/openid-connect/certs`);
+export const keycloakJwksUrl = new URL(
+  `${keycloakInternalUrl}/realms/${dexIdentityProviderId}/protocol/openid-connect/certs`,
+);
 /** The venue's one service identity: it signs as the operator, reads as the DVV and manages the DEX realm's Ledger API users. */
 export const operatorCredentials = {
   configUrl: new URL(`${keycloakInternalUrl}/realms/${dexIdentityProviderId}/.well-known/openid-configuration`),

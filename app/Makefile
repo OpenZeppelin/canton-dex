@@ -28,12 +28,15 @@ docker-logs:
 # --- Node workspace ----------------------------------------------------------
 # One `npm ci` in this directory installs the shared, client, backend and frontend packages.
 # The packages import the built output of `shared`, and the frontend that of `client`.
-.PHONY: build-shared lint
+.PHONY: build-shared lint format
 build-shared:
 	@npm run build -w shared
 
 lint: build-client
-	@npx eslint .
+	@npx eslint . && npx prettier --check "**/*.{ts,tsx,js}"
+
+format:
+	@npm run format
 
 # --- Backend -----------------------------------------------------------------
 .PHONY: build-backend test-backend lint-backend run-backend
@@ -45,7 +48,7 @@ test-backend: build-shared
 	@npm --prefix backend run test
 
 lint-backend: build-shared
-	@npx eslint backend shared
+	@npx eslint backend shared demo && npx prettier --check "{backend,shared,demo}/**/*.{ts,js}" "*.js"
 
 run-backend: build-shared
 	@npm --prefix backend run dev
@@ -60,7 +63,7 @@ test-client: build-shared
 	@npm --prefix client run test
 
 lint-client: build-shared
-	@npx eslint client
+	@npx eslint client && npx prettier --check "client/**/*.ts"
 
 # --- Frontend ----------------------------------------------------------------
 .PHONY: build-frontend test-frontend lint-frontend run-frontend
@@ -72,7 +75,7 @@ test-frontend: build-client
 	@npm --prefix frontend run test
 
 lint-frontend: build-client
-	@npx eslint frontend
+	@npx eslint frontend && npx prettier --check "frontend/**/*.{ts,tsx}"
 
 run-frontend: build-client
 	@npm --prefix frontend run dev

@@ -1,7 +1,12 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { registerAuthentication, requireCaller, type Account, type AuthenticationOptions } from '../../../src/iam/authentication.js';
+import {
+  registerAuthentication,
+  requireCaller,
+  type Account,
+  type AuthenticationOptions,
+} from '../../../src/iam/authentication.js';
 
 const issuer = 'https://identity.test';
 const apps: FastifyInstance[] = [];
@@ -11,7 +16,7 @@ let privateKey: CryptoKey;
 beforeAll(async () => {
   const pair = await generateKeyPair('RS256');
   privateKey = pair.privateKey;
-  keys = createLocalJWKSet({ keys: [{ ...await exportJWK(pair.publicKey), kid: 'test-key', alg: 'RS256' }] });
+  keys = createLocalJWKSet({ keys: [{ ...(await exportJWK(pair.publicKey)), kid: 'test-key', alg: 'RS256' }] });
 });
 
 afterEach(async () => {
@@ -21,11 +26,17 @@ afterEach(async () => {
 function token(claims: Record<string, unknown> = {}) {
   const now = Math.floor(Date.now() / 1_000);
   return new SignJWT({ iss: issuer, aud: 'backend', sub: 'trader', exp: now + 120, ...claims })
-    .setProtectedHeader({ alg: 'RS256', kid: 'test-key' }).sign(privateKey);
+    .setProtectedHeader({ alg: 'RS256', kid: 'test-key' })
+    .sign(privateKey);
 }
 
-const trader = (validatedIssuer: string, subject: string, displayName = subject): Account =>
-  ({ id: subject, issuer: validatedIssuer, subject, displayName, role: 'TRADER' });
+const trader = (validatedIssuer: string, subject: string, displayName = subject): Account => ({
+  id: subject,
+  issuer: validatedIssuer,
+  subject,
+  displayName,
+  role: 'TRADER',
+});
 
 function me(app: FastifyInstance, accessToken: string) {
   return app.inject({ url: '/v1/me', headers: { authorization: `Bearer ${accessToken}` } });
@@ -33,7 +44,8 @@ function me(app: FastifyInstance, accessToken: string) {
 
 function setup(overrides: Partial<AuthenticationOptions> = {}) {
   const findOrCreateAccount = vi.fn((validatedIssuer: string, subject: string, name: string | undefined) =>
-    Promise.resolve(trader(validatedIssuer, subject, name)));
+    Promise.resolve(trader(validatedIssuer, subject, name)),
+  );
   const app = Fastify();
   apps.push(app);
   registerAuthentication(app, { issuer, keys, findOrCreateAccount, ...overrides });
@@ -65,7 +77,9 @@ describe('account authentication', () => {
 
   it('keeps each token with its caller during overlapping requests', async () => {
     let release!: () => void;
-    const pending = new Promise<void>((resolve) => { release = resolve; });
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     const { app } = setup({
       findOrCreateAccount: async (validatedIssuer, subject) => {
         if (subject === 'first') await pending;

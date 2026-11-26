@@ -54,7 +54,11 @@ export function createDatabase(config: pg.PoolConfig, onError: (error: Error) =>
   const types = new pg.TypeOverrides();
   types.setTypeParser(pg.types.builtins.TIMESTAMPTZ, (timestamp) => timestamp);
   const pool = new pg.Pool({
-    ...config, max: 8, connectionTimeoutMillis: 30_000, options: `${config.options ?? ''} -c TimeZone=UTC`, types,
+    ...config,
+    max: 8,
+    connectionTimeoutMillis: 30_000,
+    options: `${config.options ?? ''} -c TimeZone=UTC`,
+    types,
   });
   pool.on('error', onError);
   return new Kysely<Database>({ dialect: new PostgresDialect({ pool }) });

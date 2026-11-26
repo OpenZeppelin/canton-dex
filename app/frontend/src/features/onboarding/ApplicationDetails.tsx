@@ -10,12 +10,19 @@ export function plural(count: number, noun: string): string {
 export function ApplicationDetails({ onboarding: { application, createdAt } }: { onboarding: Onboarding }) {
   return (
     <Card>
-      <CardHeader><h2>Submitted information</h2></CardHeader>
+      <CardHeader>
+        <h2>Submitted information</h2>
+      </CardHeader>
       <CardContent>
         <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-3 text-sm">
-          <dt>Legal name</dt><dd>{application.legalName}</dd>
-          <dt>Country</dt><dd>{application.countryCode}</dd>
-          <dt>Submitted</dt><dd><time dateTime={createdAt}>{new Date(createdAt).toLocaleString()}</time></dd>
+          <dt>Legal name</dt>
+          <dd>{application.legalName}</dd>
+          <dt>Country</dt>
+          <dd>{application.countryCode}</dd>
+          <dt>Submitted</dt>
+          <dd>
+            <time dateTime={createdAt}>{new Date(createdAt).toLocaleString()}</time>
+          </dd>
           <dt>Documents</dt>
           <dd>
             <ul className="flex flex-col gap-2 break-all text-xs">

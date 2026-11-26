@@ -27,15 +27,21 @@ describe('request destination, credentials and body', () => {
     const { client, calls } = clientAnswering(() => jsonResponse(200, {}), { getAccessToken: () => TOKEN });
     const signal = new AbortController().signal;
     await (method === 'GET' ? client.me({ signal }) : client.onboarding.submitApplication(APPLICATION, { signal }));
-    expect(calls).toEqual([{
-      url: `https://venue.example.com/v1/${method === 'GET' ? 'me' : 'onboardings'}`, method,
-      body: method === 'GET' ? undefined : JSON.stringify(APPLICATION),
-      headers: {
-        accept: 'application/json, application/problem+json', authorization: `Bearer ${TOKEN}`,
-        ...(method === 'GET' ? {} : { 'content-type': 'application/json' }),
+    expect(calls).toEqual([
+      {
+        url: `https://venue.example.com/v1/${method === 'GET' ? 'me' : 'onboardings'}`,
+        method,
+        body: method === 'GET' ? undefined : JSON.stringify(APPLICATION),
+        headers: {
+          accept: 'application/json, application/problem+json',
+          authorization: `Bearer ${TOKEN}`,
+          ...(method === 'GET' ? {} : { 'content-type': 'application/json' }),
+        },
+        credentials: 'omit',
+        redirect: 'error',
+        signal,
       },
-      credentials: 'omit', redirect: 'error', signal,
-    }]);
+    ]);
   });
 
   const expired = new Error('Session expired');
@@ -52,9 +58,19 @@ describe('request destination, credentials and body', () => {
 
 describe('response failures', () => {
   it('keeps the recognized Problem Details fields without adding request credentials', async () => {
-    const problem = { title: 'Conflict', status: 409, detail: 'This application already has a different review', code: 'REVIEW_CONFLICT' };
+    const problem = {
+      title: 'Conflict',
+      status: 409,
+      detail: 'This application already has a different review',
+      code: 'REVIEW_CONFLICT',
+    };
     const { client, calls } = clientAnswering(
-      () => jsonResponse(409, { ...problem, type: 'about:blank', code: problem.code, extra: 1 }, 'application/problem+json'),
+      () =>
+        jsonResponse(
+          409,
+          { ...problem, type: 'about:blank', code: problem.code, extra: 1 },
+          'application/problem+json',
+        ),
       { getAccessToken: () => TOKEN },
     );
     const error: unknown = await client.onboarding.submitApplication(APPLICATION).catch((failure: unknown) => failure);
@@ -73,7 +89,10 @@ describe('response failures', () => {
   ] as const)('preserves HTTP %i even without a usable problem body', async (status, reply) => {
     const { client } = clientAnswering(reply);
     await expect(client.onboarding.mine()).rejects.toMatchObject({
-      kind: 'http', status, problem: undefined, message: `HTTP ${String(status)}`,
+      kind: 'http',
+      status,
+      problem: undefined,
+      message: `HTTP ${String(status)}`,
     });
   });
 
@@ -92,8 +111,12 @@ describe('response failures', () => {
   it.each(['GET', 'POST'] as const)('reports a network failure without retrying %s', async (method) => {
     const cause = new TypeError('Failed to fetch');
     const { client, calls } = clientAnswering(() => Promise.reject(cause));
-    await expect(method === 'GET' ? client.me() : client.onboarding.submitApplication(APPLICATION)).rejects.toMatchObject({
-      kind: 'network', status: undefined, cause,
+    await expect(
+      method === 'GET' ? client.me() : client.onboarding.submitApplication(APPLICATION),
+    ).rejects.toMatchObject({
+      kind: 'network',
+      status: undefined,
+      cause,
     });
     expect(calls).toHaveLength(1);
   });
@@ -117,7 +140,10 @@ describe('cancellation', () => {
   ] as const)('preserves the abort when the token provider %s', async (_name, answer) => {
     const controller = new AbortController();
     const { client, calls } = clientAnswering(() => jsonResponse(200, {}), {
-      getAccessToken: () => { controller.abort(reason); return answer(); },
+      getAccessToken: () => {
+        controller.abort(reason);
+        return answer();
+      },
     });
     await expect(client.me({ signal: controller.signal })).rejects.toBe(reason);
     expect(calls).toHaveLength(0);
@@ -125,7 +151,10 @@ describe('cancellation', () => {
 
   it.each(['fetch', 'body'] as const)('preserves the abort over a %s read failure', async (stage) => {
     const controller = new AbortController();
-    const fail = () => { controller.abort(reason); return Promise.reject(new TypeError('Connection dropped')); };
+    const fail = () => {
+      controller.abort(reason);
+      return Promise.reject(new TypeError('Connection dropped'));
+    };
     const { client, calls } = clientAnswering(() => {
       if (stage === 'fetch') return fail();
       const response = new Response('{}');

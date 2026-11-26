@@ -1,8 +1,21 @@
 import type { Decision, DexClient, Onboarding } from '@canton-dex/client';
 import { PartyHint } from '@canton-dex/shared';
 import {
-  Button, Card, CardContent, CardHeader, Checkbox, DataTable, Dialog, DialogContent,
-  DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger, Input, Label,
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  Checkbox,
+  DataTable,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+  Input,
+  Label,
 } from '@openzeppelin/ui-components';
 import { Value } from '@sinclair/typebox/value';
 import { useState } from 'react';
@@ -18,7 +31,16 @@ export function OperatorOnboarding({ client }: { client: DexClient }) {
     <section className="flex flex-col gap-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1>{open ? open.application.legalName : 'Onboarding requests'}</h1>
-        {openId && <Button variant="secondary" onClick={() => { setOpenId(null); }}>All requests</Button>}
+        {openId && (
+          <Button
+            variant="secondary"
+            onClick={() => {
+              setOpenId(null);
+            }}
+          >
+            All requests
+          </Button>
+        )}
       </header>
       <ErrorBanner error={applications.error} onRetry={applications.reload} />
       {!applications.data && !applications.error && <p role="status">Loading requests…</p>}
@@ -27,44 +49,69 @@ export function OperatorOnboarding({ client }: { client: DexClient }) {
           <ApplicationDetails onboarding={open} />
           <ReviewPanel key={open.id} client={client} onboarding={open} onReviewed={applications.reload} />
         </div>
-      ) : applications.data && (
-        <DataTable
-          caption="Onboarding requests"
-          rows={applications.data}
-          getRowKey={(onboarding) => onboarding.id}
-          emptyState={<p className="p-4">No applications yet.</p>}
-          columns={[
-            {
-              id: 'applicant', header: 'Applicant',
-              cell: ({ id, application }) => (
-                <Button variant="link" size="sm" className="h-auto p-0" onClick={() => { setOpenId(id); }}>
-                  {application.legalName}
-                </Button>
-              ),
-            },
-            { id: 'country', header: 'Country', cell: ({ application }) => application.countryCode },
-            { id: 'submitted', header: 'Submitted', cell: ({ createdAt }) => new Date(createdAt).toLocaleString() },
-            {
-              id: 'review', header: 'Review',
-              cell: ({ review }) => review?.decision === 'REJECTED' ? 'Rejected' : review ? 'Approved' : 'Pending review',
-            },
-          ]}
-        />
+      ) : (
+        applications.data && (
+          <DataTable
+            caption="Onboarding requests"
+            rows={applications.data}
+            getRowKey={(onboarding) => onboarding.id}
+            emptyState={<p className="p-4">No applications yet.</p>}
+            columns={[
+              {
+                id: 'applicant',
+                header: 'Applicant',
+                cell: ({ id, application }) => (
+                  <Button
+                    variant="link"
+                    size="sm"
+                    className="h-auto p-0"
+                    onClick={() => {
+                      setOpenId(id);
+                    }}
+                  >
+                    {application.legalName}
+                  </Button>
+                ),
+              },
+              { id: 'country', header: 'Country', cell: ({ application }) => application.countryCode },
+              { id: 'submitted', header: 'Submitted', cell: ({ createdAt }) => new Date(createdAt).toLocaleString() },
+              {
+                id: 'review',
+                header: 'Review',
+                cell: ({ review }) =>
+                  review?.decision === 'REJECTED' ? 'Rejected' : review ? 'Approved' : 'Pending review',
+              },
+            ]}
+          />
+        )
       )}
     </section>
   );
 }
 
-function ReviewPanel({ client, onboarding, onReviewed }: { client: DexClient; onboarding: Onboarding; onReviewed: () => void }) {
+function ReviewPanel({
+  client,
+  onboarding,
+  onReviewed,
+}: {
+  client: DexClient;
+  onboarding: Onboarding;
+  onReviewed: () => void;
+}) {
   const pools = useAsync((signal) => client.pools.list({ signal }), { enabled: !onboarding.review });
   const [approvedPoolIds, setApprovedPoolIds] = useState<string[]>([]);
   const [partyHint, setPartyHint] = useState(onboarding.suggestedPartyHint);
   const [confirmingReject, setConfirmingReject] = useState(false);
   const [showValidation, setShowValidation] = useState(false);
   const partyHintValid = Value.Check(PartyHint, partyHint.trim());
-  const review = useAction((decision: Decision) => client.admin.reviewOnboarding(onboarding.id, decision === 'APPROVED'
-    ? { decision, approvedPoolIds, partyHint: partyHint.trim() }
-    : { decision, approvedPoolIds: [], partyHint: null }));
+  const review = useAction((decision: Decision) =>
+    client.admin.reviewOnboarding(
+      onboarding.id,
+      decision === 'APPROVED'
+        ? { decision, approvedPoolIds, partyHint: partyHint.trim() }
+        : { decision, approvedPoolIds: [], partyHint: null },
+    ),
+  );
 
   async function submitDecision(decision: Decision) {
     setShowValidation(true);
@@ -77,9 +124,13 @@ function ReviewPanel({ client, onboarding, onReviewed }: { client: DexClient; on
 
   return (
     <Card className="review-panel">
-      <CardHeader><h2>{onboarding.review ? 'Venue decision' : 'Review this application'}</h2></CardHeader>
+      <CardHeader>
+        <h2>{onboarding.review ? 'Venue decision' : 'Review this application'}</h2>
+      </CardHeader>
       <CardContent className="flex flex-col gap-5">
-        {onboarding.review ? <ReviewOutcome review={onboarding.review} /> : (
+        {onboarding.review ? (
+          <ReviewOutcome review={onboarding.review} />
+        ) : (
           <>
             {pools.error ? (
               <ErrorBanner error={pools.error} title="Could not load pools" onRetry={pools.reload} />
@@ -95,7 +146,9 @@ function ReviewPanel({ client, onboarding, onReviewed }: { client: DexClient; on
                     <Checkbox
                       checked={approvedPoolIds.includes(pool.poolId)}
                       onCheckedChange={(checked) => {
-                        setApprovedPoolIds((ids) => checked === true ? [...ids, pool.poolId] : ids.filter((id) => id !== pool.poolId));
+                        setApprovedPoolIds((ids) =>
+                          checked === true ? [...ids, pool.poolId] : ids.filter((id) => id !== pool.poolId),
+                        );
                       }}
                     />
                     {pool.name}
@@ -106,15 +159,38 @@ function ReviewPanel({ client, onboarding, onReviewed }: { client: DexClient; on
             )}
             <div className="grid gap-2">
               <Label htmlFor="party-hint">Party name</Label>
-              <Input id="party-hint" value={partyHint} maxLength={64} onChange={(event) => { setPartyHint(event.target.value); }} />
-              {showValidation && !partyHintValid && <p role="alert">Start with dex_ and use lowercase letters, digits or underscores.</p>}
+              <Input
+                id="party-hint"
+                value={partyHint}
+                maxLength={64}
+                onChange={(event) => {
+                  setPartyHint(event.target.value);
+                }}
+              />
+              {showValidation && !partyHintValid && (
+                <p role="alert">Start with dex_ and use lowercase letters, digits or underscores.</p>
+              )}
             </div>
             {!confirmingReject && <ErrorBanner error={review.error} />}
-            <Button disabled={review.pending || !!pools.error || !pools.data?.length} onClick={() => { void submitDecision('APPROVED'); }}>
+            <Button
+              disabled={review.pending || !!pools.error || !pools.data?.length}
+              onClick={() => {
+                void submitDecision('APPROVED');
+              }}
+            >
               Accept with {plural(approvedPoolIds.length, 'pool')}
             </Button>
-            <Dialog open={confirmingReject} onOpenChange={(isOpen) => { if (!review.pending) setConfirmingReject(isOpen); }}>
-              <DialogTrigger asChild><Button variant="ghost" disabled={review.pending}>Reject</Button></DialogTrigger>
+            <Dialog
+              open={confirmingReject}
+              onOpenChange={(isOpen) => {
+                if (!review.pending) setConfirmingReject(isOpen);
+              }}
+            >
+              <DialogTrigger asChild>
+                <Button variant="ghost" disabled={review.pending}>
+                  Reject
+                </Button>
+              </DialogTrigger>
               <DialogContent>
                 <DialogHeader>
                   <DialogTitle>Reject this application?</DialogTitle>
@@ -122,8 +198,24 @@ function ReviewPanel({ client, onboarding, onReviewed }: { client: DexClient; on
                 </DialogHeader>
                 <ErrorBanner error={review.error} />
                 <DialogFooter>
-                  <Button variant="ghost" disabled={review.pending} onClick={() => { setConfirmingReject(false); }}>Keep reviewing</Button>
-                  <Button variant="destructive" disabled={review.pending} onClick={() => { void submitDecision('REJECTED'); }}>Yes, reject</Button>
+                  <Button
+                    variant="ghost"
+                    disabled={review.pending}
+                    onClick={() => {
+                      setConfirmingReject(false);
+                    }}
+                  >
+                    Keep reviewing
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    disabled={review.pending}
+                    onClick={() => {
+                      void submitDecision('REJECTED');
+                    }}
+                  >
+                    Yes, reject
+                  </Button>
                 </DialogFooter>
               </DialogContent>
             </Dialog>

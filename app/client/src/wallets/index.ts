@@ -1,5 +1,16 @@
-export { createWalletConnection, type WalletConnection, type WalletConnectionState, type WalletSession } from './connection.js';
 export {
-  isKeyIndex, MAX_KEY_INDEX, multiHashHex, WalletError,
-  type CantonWallet, type TopologyRegistration, type WalletErrorKind, type WalletKey,
+  createWalletConnection,
+  type WalletConnection,
+  type WalletConnectionState,
+  type WalletSession,
+} from './connection.js';
+export {
+  isKeyIndex,
+  MAX_KEY_INDEX,
+  multiHashHex,
+  WalletError,
+  type CantonWallet,
+  type TopologyRegistration,
+  type WalletErrorKind,
+  type WalletKey,
 } from './wallet.js';

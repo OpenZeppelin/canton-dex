@@ -12,8 +12,12 @@ test('the compiled API starts and protects the onboarding routes', async () => {
   const app = await createApp({
     db,
     issuer: keycloakIssuer,
-    jwks: () => { throw new Error('Anonymous requests do not load signing keys'); },
-    operatorPools: () => { throw new Error('Anonymous requests do not read pools'); },
+    jwks: () => {
+      throw new Error('Anonymous requests do not load signing keys');
+    },
+    operatorPools: () => {
+      throw new Error('Anonymous requests do not read pools');
+    },
     parties: externalParties,
     ledger: onboardingLedger,
   });

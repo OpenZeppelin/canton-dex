@@ -13,7 +13,9 @@ export default defineConfig(({ mode }) => {
   };
   return {
     define: {
-      'import.meta.env.VITE_KEYCLOAK_URL': JSON.stringify(env.VITE_KEYCLOAK_URL || `http://keycloak.localhost:${String(env.KEYCLOAK_PORT)}`),
+      'import.meta.env.VITE_KEYCLOAK_URL': JSON.stringify(
+        env.VITE_KEYCLOAK_URL || `http://keycloak.localhost:${String(env.KEYCLOAK_PORT)}`,
+      ),
       'import.meta.env.VITE_KEYCLOAK_REALM': JSON.stringify(env.VITE_KEYCLOAK_REALM || env.KEYCLOAK_REALM),
       'import.meta.env.VITE_KEYCLOAK_CLIENT_ID': JSON.stringify(env.VITE_KEYCLOAK_CLIENT_ID || env.KEYCLOAK_CLIENT_ID),
     },

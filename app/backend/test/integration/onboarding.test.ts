@@ -1,7 +1,13 @@
 import { generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
-import { CryptoKeyFormat, SigningKeySpec, SigningKeyUsage, UntypedVersionedMessage, v30_topology } from '@canton-network/core-ledger-proto';
+import {
+  CryptoKeyFormat,
+  SigningKeySpec,
+  SigningKeyUsage,
+  UntypedVersionedMessage,
+  v30_topology,
+} from '@canton-network/core-ledger-proto';
 import { SDK } from '@canton-network/wallet-sdk';
 import type { FastifyInstance } from 'fastify';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
@@ -31,33 +37,56 @@ it('verifies the prepared and effective mappings against the wallet and venue', 
   const spki = generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'der' });
   const prepared = { partyId: 'trader', participantId: 'venue', publicKey: spki.toString('base64') };
   const host = { participantUid: 'venue', permission: Enums_ParticipantPermission.CONFIRMATION };
-  const key = { format: CryptoKeyFormat.DER_X509_SUBJECT_PUBLIC_KEY_INFO, publicKey: spki, keySpec: SigningKeySpec.EC_CURVE25519,
-    usage: [SigningKeyUsage.NAMESPACE, SigningKeyUsage.PROOF_OF_OWNERSHIP, SigningKeyUsage.PROTOCOL] };
-  const original = PartyToParticipant.create({ party: 'trader', participants: [host], threshold: 1, partySigningKeys: { threshold: 1, keys: [key] } });
+  const key = {
+    format: CryptoKeyFormat.DER_X509_SUBJECT_PUBLIC_KEY_INFO,
+    publicKey: spki,
+    keySpec: SigningKeySpec.EC_CURVE25519,
+    usage: [SigningKeyUsage.NAMESPACE, SigningKeyUsage.PROOF_OF_OWNERSHIP, SigningKeyUsage.PROTOCOL],
+  };
+  const original = PartyToParticipant.create({
+    party: 'trader',
+    participants: [host],
+    threshold: 1,
+    partySigningKeys: { threshold: 1, keys: [key] },
+  });
   verifyEffectiveParty(original, prepared);
-  const tx = v30_topology.TopologyTransaction.create({ operation: v30_topology.Enums_TopologyChangeOp.ADD_REPLACE, serial: 1,
-    mapping: { mapping: { oneofKind: 'partyToParticipant', partyToParticipant: original } } });
-  const bytes = UntypedVersionedMessage.toBinary({ version: 30, wrapper: { oneofKind: 'data', data: v30_topology.TopologyTransaction.toBinary(tx) } });
-  const topology = { ...prepared, topologyTransactions: [Buffer.from(bytes).toString('base64')],
-    multiHash: await SDK.createOffline().utils.hash.topologyTransaction([bytes]) };
+  const tx = v30_topology.TopologyTransaction.create({
+    operation: v30_topology.Enums_TopologyChangeOp.ADD_REPLACE,
+    serial: 1,
+    mapping: { mapping: { oneofKind: 'partyToParticipant', partyToParticipant: original } },
+  });
+  const bytes = UntypedVersionedMessage.toBinary({
+    version: 30,
+    wrapper: { oneofKind: 'data', data: v30_topology.TopologyTransaction.toBinary(tx) },
+  });
+  const topology = {
+    ...prepared,
+    topologyTransactions: [Buffer.from(bytes).toString('base64')],
+    multiHash: await SDK.createOffline().utils.hash.topologyTransaction([bytes]),
+  };
   await verifyPreparedTopology(topology, 'ED25519');
   await expect(verifyPreparedTopology({ ...topology, multiHash: '' }, 'ED25519')).rejects.toThrow('Invalid generated');
-  await expect(verifyPreparedTopology({ ...topology, partyId: 'different-party' }, 'ED25519')).rejects.toMatchObject({ code: 'PARTY_TOPOLOGY_CHANGED' });
+  await expect(verifyPreparedTopology({ ...topology, partyId: 'different-party' }, 'ED25519')).rejects.toMatchObject({
+    code: 'PARTY_TOPOLOGY_CHANGED',
+  });
   for (const change of [
     { partySigningKeys: { threshold: 1, keys: [{ ...key, publicKey: randomBytes(spki.length) }] } },
     { partySigningKeys: { threshold: 2, keys: [key, { ...key, publicKey: randomBytes(spki.length) }] } },
     { partySigningKeys: { threshold: 1, keys: [{ ...key, usage: [SigningKeyUsage.NAMESPACE] }] } },
     { participants: [{ ...host, permission: Enums_ParticipantPermission.OBSERVATION }] },
   ]) {
-    expect(() => { verifyEffectiveParty(PartyToParticipant.create({ ...original, ...change }), prepared); })
-      .toThrow(expect.objectContaining({ code: 'PARTY_TOPOLOGY_CHANGED' }));
+    expect(() => {
+      verifyEffectiveParty(PartyToParticipant.create({ ...original, ...change }), prepared);
+    }).toThrow(expect.objectContaining({ code: 'PARTY_TOPOLOGY_CHANGED' }));
   }
 });
 
 describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runtime with PostgreSQL', () => {
   const issuer = 'https://onboarding.test';
   const schema = `onboarding_${randomUUID().replaceAll('-', '')}`;
-  const operatorPools = vi.fn<() => Promise<PoolSummary[] | null>>().mockResolvedValue([{ poolId: 'operator-pool', name: 'Operator pool' }]);
+  const operatorPools = vi
+    .fn<() => Promise<PoolSummary[] | null>>()
+    .mockResolvedValue([{ poolId: 'operator-pool', name: 'Operator pool' }]);
   const parties = {
     enableUser: vi.fn<ExternalParties['enableUser']>().mockResolvedValue(undefined),
     prepare: vi.fn<ExternalParties['prepare']>(),
@@ -86,11 +115,15 @@ describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runt
   async function ledgerReader() {
     const userId = 'operator-user';
     const ledger = new Ledger('http://ledger.test', {
-      configUrl: new URL('http://auth.test/discovery'), userId, clientId: 'operator', clientSecret: 'local',
+      configUrl: new URL('http://auth.test/discovery'),
+      userId,
+      clientId: 'operator',
+      clientSecret: 'local',
     });
     const request = vi.spyOn(ledger.provider, 'request').mockImplementation(({ params }: ProviderRequest) => {
       if (params.resource === '/v2/authenticated-user') return Promise.resolve({ user: { id: userId } });
-      if (params.resource === '/v2/state/connected-synchronizers') return Promise.resolve({ connectedSynchronizers: [{ synchronizerId: 'sync' }] });
+      if (params.resource === '/v2/state/connected-synchronizers')
+        return Promise.resolve({ connectedSynchronizers: [{ synchronizerId: 'sync' }] });
       throw new Error(`Unexpected SDK initialization request: ${params.resource}`);
     });
     await ledger.sdk();
@@ -101,13 +134,20 @@ describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runt
   async function token(subject: string) {
     return new SignJWT({ name: `Display ${subject}`, roles: ['OPERATOR'] })
       .setProtectedHeader({ alg: 'RS256', kid: 'onboarding-test' })
-      .setIssuer(issuer).setSubject(subject).setAudience('backend')
-      .setExpirationTime('5m').sign(privateKey);
+      .setIssuer(issuer)
+      .setSubject(subject)
+      .setAudience('backend')
+      .setExpirationTime('5m')
+      .sign(privateKey);
   }
 
   async function request(subject: string, method: 'GET' | 'POST', url: string, payload?: object) {
-    return app.inject({ method, url, headers: { authorization: `Bearer ${await token(subject)}` },
-      ...(payload === undefined ? {} : { payload }) });
+    return app.inject({
+      method,
+      url,
+      headers: { authorization: `Bearer ${await token(subject)}` },
+      ...(payload === undefined ? {} : { payload }),
+    });
   }
 
   function review(subject: string, onboardingId: string, payload: object) {
@@ -115,9 +155,18 @@ describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runt
   }
 
   const application = {
-    legalName: 'Browser Trader', countryCode: 'AR', documents: [{
-      id: randomUUID(), category: 'IDENTITY', fileName: 'identity.pdf', mediaType: 'application/pdf', sizeBytes: 1024, simulated: true,
-    }],
+    legalName: 'Browser Trader',
+    countryCode: 'AR',
+    documents: [
+      {
+        id: randomUUID(),
+        category: 'IDENTITY',
+        fileName: 'identity.pdf',
+        mediaType: 'application/pdf',
+        sizeBytes: 1024,
+        simulated: true,
+      },
+    ],
   };
 
   async function apply(subject: string): Promise<Onboarding> {
@@ -136,29 +185,41 @@ describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runt
     const publicKey = key.publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
     const partyId = partyHint + '::participant-namespace';
     parties.prepare.mockResolvedValue({
-      publicKey, partyId, multiHash: challenge.toString('base64'), publicKeyFingerprint: 'signing-key',
-      participantId: 'participant', synchronizerId: 'sync', topologyTransactions: ['dG9wb2xvZ3k='],
+      publicKey,
+      partyId,
+      multiHash: challenge.toString('base64'),
+      publicKeyFingerprint: 'signing-key',
+      participantId: 'participant',
+      synchronizerId: 'sync',
+      topologyTransactions: ['dG9wb2xvZ3k='],
     });
     const route = `/v1/onboardings/${id}/party`;
     return {
-      id, partyId,
+      id,
+      partyId,
       mine: () => request(trader, 'GET', '/v1/onboardings/mine'),
       prepare: () => request(trader, 'POST', `${route}/prepare`, { publicKey }),
-      submit: (preparationId: string | undefined, as = trader, hash = challenge) => request(as, 'POST', `${route}/submit`, {
-        preparationId, signature: sign('sha256', hash, key.privateKey).toString('base64'),
-      }),
+      submit: (preparationId: string | undefined, as = trader, hash = challenge) =>
+        request(as, 'POST', `${route}/submit`, {
+          preparationId,
+          signature: sign('sha256', hash, key.privateKey).toString('base64'),
+        }),
       retry: (preparationId: string | undefined) => request(trader, 'POST', `${route}/submit`, { preparationId }),
     };
   }
 
   async function startApp() {
-    db = createDatabase({ connectionString, options: `-c search_path=${schema}` }, (error) => { throw error; });
+    db = createDatabase({ connectionString, options: `-c search_path=${schema}` }, (error) => {
+      throw error;
+    });
     app = await createApp({ db, issuer, jwks: keys, operatorPools, parties, ledger: issuance });
   }
 
   beforeAll(async () => {
     if (!connectionString && !process.env.PGPORT) throw new Error('PostgreSQL service port is missing in CI');
-    const onError = (error: Error) => { throw error; };
+    const onError = (error: Error) => {
+      throw error;
+    };
     administrator = createDatabase({ connectionString }, onError);
     cleanup.push(() => administrator.destroy());
     const ddl = await readFile(new URL('../../db/schema.sql', import.meta.url), 'utf8');
@@ -170,11 +231,15 @@ describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runt
     cleanup.push(() => administrator.schema.dropSchema(schema).cascade().execute());
     const pair = await generateKeyPair('RS256');
     privateKey = pair.privateKey;
-    keys = createLocalJWKSet({ keys: [{ ...await exportJWK(pair.publicKey), kid: 'onboarding-test' }] });
+    keys = createLocalJWKSet({ keys: [{ ...(await exportJWK(pair.publicKey)), kid: 'onboarding-test' }] });
     await startApp();
     cleanup.push(() => app.close());
     const operator = await findOrCreateAccount(db, issuer, 'operator', 'Operator');
-    await db.updateTable('accounts').set({ role: 'OPERATOR', party_id: 'operator' }).where('id', '=', operator.id).execute();
+    await db
+      .updateTable('accounts')
+      .set({ role: 'OPERATOR', party_id: 'operator' })
+      .where('id', '=', operator.id)
+      .execute();
   });
 
   afterAll(async () => {
@@ -189,25 +254,43 @@ describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runt
   });
 
   it.each([
-    ['active', [{ poolId: 'pool', name: 'BASE/QUOTE' }]], ['active without pools', []], ['revoked', null], ['handed over', null],
+    ['active', [{ poolId: 'pool', name: 'BASE/QUOTE' }]],
+    ['active without pools', []],
+    ['revoked', null],
+    ['handed over', null],
   ] as const)('scopes eligible pools to the venue while delegation is %s', async (state, expected) => {
     const account = await findOrCreateAccount(db, issuer, 'operator', 'Operator');
     const ledger = catalogue.operatorLedger;
     const reader = await ledgerReader();
     vi.spyOn(ledger, 'sdk').mockResolvedValue(await reader.sdk());
-    const rights = vi.spyOn(reader.provider, 'request').mockResolvedValue({ rights: [actAs('operator'), readAs('operator'), readAs('dvv')] });
+    const rights = vi
+      .spyOn(reader.provider, 'request')
+      .mockResolvedValue({ rights: [actAs('operator'), readAs('operator'), readAs('dvv')] });
     const { delegation, pool, config } = templates;
     vi.spyOn(packageManifest, 'packages').mockResolvedValue(templates);
     vi.spyOn(ledger, 'primaryParty').mockResolvedValue('operator');
-    const contract = (contractId: string, templateId: string, value: Record<string, unknown>) =>
-      ({ contractId, templateId, value, createdEventBlob: 'blob' });
+    const contract = (contractId: string, templateId: string, value: Record<string, unknown>) => ({
+      contractId,
+      templateId,
+      value,
+      createdEventBlob: 'blob',
+    });
     const venue = { dvv: 'dvv', venueOperator: 'operator' };
     const contracts = vi.spyOn(ledger, 'contracts').mockResolvedValue([
       contract('other-delegation', delegation.id, { ...venue, dvv: 'other-dvv' }),
-      ...(state === 'revoked' ? [] : [contract('delegation', delegation.id, {
-        ...venue, venueOperator: state === 'handed over' ? 'successor' : 'operator',
-      })]),
-      contract('pool', pool.id, { dvv: 'dvv', baseToken: { instrument: { id: 'BASE' } }, quoteToken: { instrument: { id: 'QUOTE' } } }),
+      ...(state === 'revoked'
+        ? []
+        : [
+            contract('delegation', delegation.id, {
+              ...venue,
+              venueOperator: state === 'handed over' ? 'successor' : 'operator',
+            }),
+          ]),
+      contract('pool', pool.id, {
+        dvv: 'dvv',
+        baseToken: { instrument: { id: 'BASE' } },
+        quoteToken: { instrument: { id: 'QUOTE' } },
+      }),
       ...(state === 'active without pools' ? [] : [contract('config', config.id, { ...venue, poolCid: 'pool' })]),
     ]);
     const list = () => catalogue.operatorPools(db, { account, accessToken: 'verified-test-token' });
@@ -239,7 +322,10 @@ describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runt
     expect(onboarding.status).toBe('AWAITING_REVIEW_AND_PARTY');
     expect((await request('other-trader', 'GET', `/v1/onboardings/${onboarding.id}`)).statusCode).toBe(404);
     expect((await review('private-trader', onboarding.id, APPROVE)).statusCode).toBe(403);
-    expect((await request('private-trader', 'GET', '/v1/me')).json()).toMatchObject({ role: 'TRADER', displayName: 'Display private-trader' });
+    expect((await request('private-trader', 'GET', '/v1/me')).json()).toMatchObject({
+      role: 'TRADER',
+      displayName: 'Display private-trader',
+    });
     expect((await request('private-trader', 'GET', '/v1/swaps')).statusCode).toBe(403);
     expect((await request('operator', 'GET', '/v1/onboardings/mine')).statusCode).toBe(403);
     expect((await request('operator', 'POST', '/v1/onboardings', application)).statusCode).toBe(403);
@@ -250,25 +336,50 @@ describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runt
 
   it('validates simulated documents and persists their size boundaries', async () => {
     const documents = [0, 10_485_760].map((sizeBytes) => ({
-      id: randomUUID(), category: 'IDENTITY', fileName: 'identity.pdf', mediaType: 'application/pdf', sizeBytes, simulated: true,
+      id: randomUUID(),
+      category: 'IDENTITY',
+      fileName: 'identity.pdf',
+      mediaType: 'application/pdf',
+      sizeBytes,
+      simulated: true,
     }));
-    for (const invalid of [{ documents: [] }, { documents: documents.map((document) => ({ ...document, simulated: false })) }]) {
-      expect((await request('document-trader', 'POST', '/v1/onboardings', {
-        legalName: application.legalName, countryCode: application.countryCode, ...invalid,
-      })).statusCode).toBe(400);
+    for (const invalid of [
+      { documents: [] },
+      { documents: documents.map((document) => ({ ...document, simulated: false })) },
+    ]) {
+      expect(
+        (
+          await request('document-trader', 'POST', '/v1/onboardings', {
+            legalName: application.legalName,
+            countryCode: application.countryCode,
+            ...invalid,
+          })
+        ).statusCode,
+      ).toBe(400);
     }
     const response = await request('document-trader', 'POST', '/v1/onboardings', {
-      legalName: application.legalName, countryCode: application.countryCode, documents,
+      legalName: application.legalName,
+      countryCode: application.countryCode,
+      documents,
     });
     expect(response.statusCode).toBe(201);
-    expect(response.json<Onboarding>().application).toEqual({ legalName: application.legalName, countryCode: application.countryCode, documents });
+    expect(response.json<Onboarding>().application).toEqual({
+      legalName: application.legalName,
+      countryCode: application.countryCode,
+      documents,
+    });
   });
 
   it('accepts applications without pools and only approves eligible nonempty selections', async () => {
     operatorPools.mockResolvedValueOnce([]);
     const onboarding = await apply('approval-trader');
-    await expect(db.updateTable('onboardings').set({ approved_pools: JSON.stringify(APPROVE.approvedPoolIds) })
-      .where('id', '=', onboarding.id).execute()).rejects.toMatchObject({ code: '23514' });
+    await expect(
+      db
+        .updateTable('onboardings')
+        .set({ approved_pools: JSON.stringify(APPROVE.approvedPoolIds) })
+        .where('id', '=', onboarding.id)
+        .execute(),
+    ).rejects.toMatchObject({ code: '23514' });
     for (const invalid of [
       APPROVE,
       { ...APPROVE, approvedPoolIds: [] },
@@ -292,8 +403,13 @@ describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runt
     const prepared = await prepare();
     expect(prepared.statusCode).toBe(200);
     for (const topology of [{}, { partyId: null }, { partyId: 42 }, { partyId: ' ' }]) {
-      await expect(db.updateTable('onboardings').set({ topology: JSON.stringify(topology), party_signature: 'signed', party_status: 'SUBMITTING' })
-        .where('id', '=', id).execute()).rejects.toMatchObject({ code: '23514' });
+      await expect(
+        db
+          .updateTable('onboardings')
+          .set({ topology: JSON.stringify(topology), party_signature: 'signed', party_status: 'SUBMITTING' })
+          .where('id', '=', id)
+          .execute(),
+      ).rejects.toMatchObject({ code: '23514' });
     }
     let preparationId = prepared.json<Onboarding>().party?.preparationId;
     expect(preparationId).toBeTypeOf('string');
@@ -323,35 +439,74 @@ describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runt
     vi.spyOn(packageManifest, 'packages').mockResolvedValue(templates);
     vi.spyOn(ledger, 'primaryParty').mockResolvedValue('operator');
     vi.spyOn(ledger, 'ledgerEnd').mockResolvedValueOnce(104).mockResolvedValue(105);
-    vi.spyOn(catalogue, 'delegatedPools').mockResolvedValue(pools.map((poolId) => ({
-      name: poolId, poolId, dvv: 'dvv', delegationCid: 'delegation', configCid: poolId + '-config',
-    })));
-    const history: Record<string, unknown>[] = [{ lowestPageOffsetExclusive: 100, highestPageOffsetInclusive: 104, updates: [] }];
+    vi.spyOn(catalogue, 'delegatedPools').mockResolvedValue(
+      pools.map((poolId) => ({
+        name: poolId,
+        poolId,
+        dvv: 'dvv',
+        delegationCid: 'delegation',
+        configCid: poolId + '-config',
+      })),
+    );
+    const history: Record<string, unknown>[] = [
+      { lowestPageOffsetExclusive: 100, highestPageOffsetInclusive: 104, updates: [] },
+    ];
     let prunedOffset = 100;
     vi.spyOn(ledger.provider, 'request').mockImplementation(({ params }: ProviderRequest) => {
-      if (params.resource === '/v2/state/latest-pruned-offsets') return Promise.resolve({ participantPrunedUpToInclusive: prunedOffset });
+      if (params.resource === '/v2/state/latest-pruned-offsets')
+        return Promise.resolve({ participantPrunedUpToInclusive: prunedOffset });
       expect(params.resource).toBe('/v2/updates/get-updates-page');
       return Promise.resolve(history.shift());
     });
-    const exercises = pools.map((poolId) => ({ ExercisedEvent: {
-      templateId: templates.delegation.id, contractId: 'delegation', choice: 'VenueDelegation_GrantPoolAccess',
-      choiceArgument: { trader: partyId, configCid: poolId + '-config' }, actingParties: ['operator'], exerciseResult: poolId + '-cid',
-    } }));
+    const exercises = pools.map((poolId) => ({
+      ExercisedEvent: {
+        templateId: templates.delegation.id,
+        contractId: 'delegation',
+        choice: 'VenueDelegation_GrantPoolAccess',
+        choiceArgument: { trader: partyId, configCid: poolId + '-config' },
+        actingParties: ['operator'],
+        exerciseResult: poolId + '-cid',
+      },
+    }));
     const grant = (poolId: string, changes: object = {}) => ({
-      templateId: templates.access.id, contractId: poolId + '-cid', signatories: ['dvv'], observers: [partyId],
-      createArgument: { dvv: 'dvv', trader: partyId, poolCid: poolId }, ...changes,
+      templateId: templates.access.id,
+      contractId: poolId + '-cid',
+      signatories: ['dvv'],
+      observers: [partyId],
+      createArgument: { dvv: 'dvv', trader: partyId, poolCid: poolId },
+      ...changes,
     });
     const firstGrant = grant('first-pool');
     const grants = [firstGrant, grant('second-pool')];
     // The submit response lacks one grant. Its outcome must be recovered from the ledger.
     const ledgerSubmit = vi.spyOn(ledger, 'submit').mockImplementation((_actAs, _readAs, _commands, opts) =>
-      Promise.resolve({ commandId: opts?.commandId, updateId: 'issuance-update', events: [{ CreatedEvent: firstGrant }] } as unknown as Transaction));
-    expect((await submit(preparationId)).json<Onboarding>()).toMatchObject({ status: 'LEDGER_UNRESOLVED', ledgerSteps: [] });
+      Promise.resolve({
+        commandId: opts?.commandId,
+        updateId: 'issuance-update',
+        events: [{ CreatedEvent: firstGrant }],
+      } as unknown as Transaction),
+    );
+    expect((await submit(preparationId)).json<Onboarding>()).toMatchObject({
+      status: 'LEDGER_UNRESOLVED',
+      ledgerSteps: [],
+    });
     const [commandId] = issuance.issue.mock.calls[0] ?? [];
     const transactionPage = (created: object[]) => ({
-      lowestPageOffsetExclusive: 104, highestPageOffsetInclusive: 105,
-      updates: [{ update: { Transaction: { value: { commandId, updateId: 'issuance-update',
-        events: [...created.map((CreatedEvent) => ({ CreatedEvent })), ...exercises] } } } }],
+      lowestPageOffsetExclusive: 104,
+      highestPageOffsetInclusive: 105,
+      updates: [
+        {
+          update: {
+            Transaction: {
+              value: {
+                commandId,
+                updateId: 'issuance-update',
+                events: [...created.map((CreatedEvent) => ({ CreatedEvent })), ...exercises],
+              },
+            },
+          },
+        },
+      ],
     });
     prunedOffset = 104;
     history.push(
@@ -359,19 +514,25 @@ describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runt
       { lowestPageOffsetExclusive: 104, highestPageOffsetInclusive: 104, updates: [] },
     );
     vi.mocked(catalogue.delegatedPools).mockResolvedValue([]);
-    await expect(onboardingLedger.issue('older-command', 100, 'operator', partyId, pools))
-      .rejects.toMatchObject({ code: 'ISSUANCE_HISTORY_UNAVAILABLE' });
+    await expect(onboardingLedger.issue('older-command', 100, 'operator', partyId, pools)).rejects.toMatchObject({
+      code: 'ISSUANCE_HISTORY_UNAVAILABLE',
+    });
     // An orphaned ledger response must resume the same command after a process restart.
     await app.close();
     await startApp();
     expect((await mine()).json<Onboarding>().status).toBe('LEDGER_UNRESOLVED');
     // A committed transaction with the same command prevents even an explicit resubmission, although it lacks a grant.
     history.push(transactionPage([firstGrant]));
-    expect((await retry(preparationId)).json<Onboarding>()).toMatchObject({ status: 'LEDGER_UNRESOLVED', ledgerSteps: [] });
+    expect((await retry(preparationId)).json<Onboarding>()).toMatchObject({
+      status: 'LEDGER_UNRESOLVED',
+      ledgerSteps: [],
+    });
     for (const invalid of [
       [firstGrant, grant('second-pool', { templateId: 'old-package:Pool:PoolAccess' })],
-      [firstGrant, grant('second-pool', { signatories: ['operator'] })], [firstGrant, grant('second-pool', { observers: ['unrelated'] })],
-      [firstGrant, firstGrant], [...grants, grant('unapproved-pool')],
+      [firstGrant, grant('second-pool', { signatories: ['operator'] })],
+      [firstGrant, grant('second-pool', { observers: ['unrelated'] })],
+      [firstGrant, firstGrant],
+      [...grants, grant('unapproved-pool')],
     ]) {
       history.push(transactionPage(invalid));
       expect((await mine()).json<Onboarding>()).toMatchObject({ status: 'LEDGER_UNRESOLVED', ledgerSteps: [] });
@@ -381,17 +542,33 @@ describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runt
     const completed = (await mine()).json<Onboarding>();
     expect(completed.status).toBe('COMPLETED');
     expect(completed.party).toMatchObject({ partyId, status: 'CONFIRMED' });
-    expect(completed.ledgerSteps).toEqual(pools.map((poolId) =>
-      ({ poolId, issuer: 'dvv', contractId: poolId + '-cid', updateId: 'issuance-update', commandId })));
+    expect(completed.ledgerSteps).toEqual(
+      pools.map((poolId) => ({
+        poolId,
+        issuer: 'dvv',
+        contractId: poolId + '-cid',
+        updateId: 'issuance-update',
+        commandId,
+      })),
+    );
     expect((await request(trader, 'GET', '/v1/me')).json()).toMatchObject({ partyId });
     expect(issuance.issue.mock.calls.map((call) => call[0])).toEqual([commandId, commandId]);
     const first = issuance.issue.mock.calls[0]?.slice(0, 5);
     expect(first).toEqual([expect.any(String), 100, 'operator', partyId, pools]);
     expect(issuance.recover.mock.calls).toContainEqual([commandId, 104, 'operator', partyId, pools]);
-    expect(ledgerSubmit).toHaveBeenCalledExactlyOnceWith(['operator'], ['dvv'], pools.map((poolId) => ({ ExerciseCommand: {
-      templateId: templates.delegation.id, contractId: 'delegation', choice: 'VenueDelegation_GrantPoolAccess',
-      choiceArgument: { configCid: poolId + '-config', trader: partyId },
-    } })), { commandId, deduplicationOffset: 104 });
+    expect(ledgerSubmit).toHaveBeenCalledExactlyOnceWith(
+      ['operator'],
+      ['dvv'],
+      pools.map((poolId) => ({
+        ExerciseCommand: {
+          templateId: templates.delegation.id,
+          contractId: 'delegation',
+          choice: 'VenueDelegation_GrantPoolAccess',
+          choiceArgument: { configCid: poolId + '-config', trader: partyId },
+        },
+      })),
+      { commandId, deduplicationOffset: 104 },
+    );
     expect(parties.allocate).toHaveBeenCalledTimes(1);
   });
 
@@ -406,10 +583,17 @@ describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runt
     const ledgerSubmit = vi.spyOn(catalogue.operatorLedger, 'submit');
     issuance.issue.mockImplementationOnce((...args) => onboardingLedger.issue(...args));
     expect((await submit(preparationId)).json<Onboarding>()).toMatchObject({
-      status: 'AWAITING_REVIEW', review: null, party: { partyId, status: 'CONFIRMED' }, ledgerSteps: [],
+      status: 'AWAITING_REVIEW',
+      review: null,
+      party: { partyId, status: 'CONFIRMED' },
+      ledgerSteps: [],
     });
     const successor = await findOrCreateAccount(db, issuer, 'successor', 'Successor');
-    await db.updateTable('accounts').set({ role: 'OPERATOR', party_id: 'new-operator' }).where('id', '=', successor.id).execute();
+    await db
+      .updateTable('accounts')
+      .set({ role: 'OPERATOR', party_id: 'new-operator' })
+      .where('id', '=', successor.id)
+      .execute();
     operatorPools.mockResolvedValueOnce(null);
     expect((await review('operator', id, APPROVE)).statusCode).toBe(403);
     // The party is already registered, so the new operator's approval issues the access itself.
@@ -419,7 +603,9 @@ describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runt
     });
     expect((await review('successor', id, APPROVE)).json<Onboarding>().status).toBe('COMPLETED');
     expect((await mine()).json<Onboarding>()).toMatchObject({
-      status: 'COMPLETED', party: { partyId }, review: { reviewedBy: successor.id },
+      status: 'COMPLETED',
+      party: { partyId },
+      review: { reviewedBy: successor.id },
       ledgerSteps: [{ poolId: 'operator-pool', contractId: 'granted', updateId: 'reviewed-grant', issuer: 'dvv' }],
     });
     expect(issuance.issue.mock.calls.map((call) => call[2])).toEqual(['operator', 'new-operator']);
@@ -444,11 +630,16 @@ describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runt
     expect((await submit(next)).json<Onboarding>().status).toBe('PARTY_UNRESOLVED');
     expect((await mine()).json<Onboarding>().status).toBe('PARTY_UNRESOLVED');
     expect(parties.allocate).toHaveBeenCalledTimes(2);
-    parties.isRegistered.mockRejectedValueOnce(new HttpError(503, 'Package vetting is pending', 'PARTY_ALLOCATION_UNCONFIRMED'));
+    parties.isRegistered.mockRejectedValueOnce(
+      new HttpError(503, 'Package vetting is pending', 'PARTY_ALLOCATION_UNCONFIRMED'),
+    );
     expect((await retry(next)).json<Onboarding>().status).toBe('PARTY_UNRESOLVED');
     expect(parties.allocate).toHaveBeenCalledTimes(2);
     parties.allocate.mockRejectedValueOnce(denied);
-    expect((await retry(next)).json<Onboarding>()).toMatchObject({ status: 'PARTY_UNRESOLVED', party: { preparationId: next } });
+    expect((await retry(next)).json<Onboarding>()).toMatchObject({
+      status: 'PARTY_UNRESOLVED',
+      party: { preparationId: next },
+    });
     expect(parties.allocate.mock.calls[2]?.[2]).toBe(parties.allocate.mock.calls[1]?.[2]);
     parties.isRegistered.mockRejectedValueOnce(new HttpError(409, 'Wallet topology differs', 'PARTY_TOPOLOGY_CHANGED'));
     expect((await mine()).json<Onboarding>().status).toBe('PARTY_CONFLICT');
@@ -476,10 +667,7 @@ describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runt
     const submitted = Promise.all(submitters.map((submit) => submit()));
     try {
       expect(await Promise.race([blocked.promise.then(() => true), delay(2000, false, { ref: false })])).toBe(true);
-      const profile = await Promise.race([
-        request('other-trader', 'GET', '/v1/me'),
-        delay(2000, null, { ref: false }),
-      ]);
+      const profile = await Promise.race([request('other-trader', 'GET', '/v1/me'), delay(2000, null, { ref: false })]);
       expect(profile?.statusCode).toBe(200);
     } finally {
       release.resolve(undefined);
@@ -491,7 +679,10 @@ describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runt
     const onboarding = await apply('promoted-trader');
     await db.updateTable('accounts').set({ role: 'OPERATOR' }).where('id', '=', onboarding.accountId).execute();
     expect((await review('promoted-trader', onboarding.id, APPROVE)).statusCode).toBe(403);
-    const row = await db.selectFrom('onboardings').select('review_decision').where('id', '=', onboarding.id)
+    const row = await db
+      .selectFrom('onboardings')
+      .select('review_decision')
+      .where('id', '=', onboarding.id)
       .executeTakeFirstOrThrow();
     expect(row.review_decision).toBeNull();
   });

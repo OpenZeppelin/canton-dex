@@ -13,7 +13,12 @@ function setup(initial: AuthState = { status: 'anonymous' }) {
   let notify = () => {};
   const auth = {
     start: vi.fn(),
-    subscribe: (onChange: () => void) => { notify = onChange; return () => { notify = () => {}; }; },
+    subscribe: (onChange: () => void) => {
+      notify = onChange;
+      return () => {
+        notify = () => {};
+      };
+    },
     getSnapshot: () => state,
     login: vi.fn(async () => {}),
     register: vi.fn(async () => {}),
@@ -22,7 +27,15 @@ function setup(initial: AuthState = { status: 'anonymous' }) {
   } satisfies AuthAdapter;
   const client = createDexClient({ baseUrl: '/api', getAccessToken: auth.accessToken });
   const show = () => render(<App auth={auth} client={client} />);
-  return { auth, client, show, emit: (next: AuthState) => { state = next; notify(); } };
+  return {
+    auth,
+    client,
+    show,
+    emit: (next: AuthState) => {
+      state = next;
+      notify();
+    },
+  };
 }
 
 const trader: Profile = { accountId: 'account-a', displayName: 'Trader A', role: 'TRADER', partyId: null };
@@ -69,17 +82,30 @@ it('waits for a successful account read before opening the trader application', 
 it('removes the previous account screen immediately when the login subject changes', async () => {
   const { client, show, emit } = setup(signedIn('subject-a'));
   let resolveNext!: (profile: Profile) => void;
-  vi.spyOn(client, 'me').mockResolvedValueOnce(trader).mockImplementationOnce(() => new Promise((resolve) => { resolveNext = resolve; }));
+  vi.spyOn(client, 'me')
+    .mockResolvedValueOnce(trader)
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveNext = resolve;
+        }),
+    );
   vi.spyOn(client.onboarding, 'mine').mockResolvedValue(null);
   show();
   await screen.findByRole('button', { name: 'Submit application' });
-  fireEvent.change(screen.getByRole('textbox', { name: 'Legal name' }), { target: { value: 'Private application draft' } });
+  fireEvent.change(screen.getByRole('textbox', { name: 'Legal name' }), {
+    target: { value: 'Private application draft' },
+  });
 
-  act(() => { emit(signedIn('subject-b')); });
+  act(() => {
+    emit(signedIn('subject-b'));
+  });
   expect(screen.queryByText('Trader A')).toBeNull();
   expect(screen.queryByDisplayValue('Private application draft')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Submit application' })).toBeNull();
-  act(() => { resolveNext({ ...trader, accountId: 'account-b', displayName: 'Trader B' }); });
+  act(() => {
+    resolveNext({ ...trader, accountId: 'account-b', displayName: 'Trader B' });
+  });
   await screen.findByText('Trader B');
   const legalName = await screen.findByRole<HTMLInputElement>('textbox', { name: 'Legal name' });
   expect(legalName.value).toBe('');

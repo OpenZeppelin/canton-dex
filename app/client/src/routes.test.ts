@@ -3,16 +3,28 @@ import type { Onboarding, ReviewDecision } from '@canton-dex/shared';
 import { clientAnswering, clientWith, jsonResponse } from './test-support.js';
 
 const onboarding: Onboarding = {
-  id: '7f1c3d9e-0000-4000-8000-000000000001', accountId: 'trader',
+  id: '7f1c3d9e-0000-4000-8000-000000000001',
+  accountId: 'trader',
   application: {
-    legalName: 'Acme Trading Ltd', countryCode: 'PT',
-    documents: [{
-      id: 'passport', category: 'IDENTITY', fileName: 'passport.pdf',
-      mediaType: 'application/pdf', sizeBytes: 123, simulated: true,
-    }],
+    legalName: 'Acme Trading Ltd',
+    countryCode: 'PT',
+    documents: [
+      {
+        id: 'passport',
+        category: 'IDENTITY',
+        fileName: 'passport.pdf',
+        mediaType: 'application/pdf',
+        sizeBytes: 123,
+        simulated: true,
+      },
+    ],
   },
   status: 'AWAITING_REVIEW_AND_PARTY',
-  createdAt: '2026-09-17T22:12:00Z', review: null, party: null, ledgerSteps: [], suggestedPartyHint: 'dex_acme',
+  createdAt: '2026-09-17T22:12:00Z',
+  review: null,
+  party: null,
+  ledgerSteps: [],
+  suggestedPartyHint: 'dex_acme',
 };
 const review: ReviewDecision = { decision: 'REJECTED', approvedPoolIds: [], partyHint: null };
 const id = '../admin?x#y';
@@ -47,10 +59,14 @@ describe('onboarding routes', () => {
     const profile = { accountId: 'operator', displayName: 'Operator', role: 'OPERATOR', partyId: null };
     const pools = [{ poolId: 'pool-usdc-eurc', name: 'USDC / EURC' }];
     const reviewed: Onboarding = {
-      ...onboarding, status: 'REJECTED',
+      ...onboarding,
+      status: 'REJECTED',
       review: {
-        decision: 'REJECTED', approvedPoolIds: [], partyHint: null,
-        reviewedBy: profile.accountId, reviewedAt: onboarding.createdAt,
+        decision: 'REJECTED',
+        approvedPoolIds: [],
+        partyHint: null,
+        reviewedBy: profile.accountId,
+        reviewedAt: onboarding.createdAt,
       },
     };
     const replies = [profile, pools, [onboarding], reviewed];
@@ -70,10 +86,16 @@ describe('onboarding routes', () => {
 
   it('rejects null on every non-nullable route, including submissions and reviews', async () => {
     const { client } = clientWith(null);
-    await Promise.all([
-      client.me(), client.pools.list(), client.onboarding.get(id), client.admin.listOnboardings(),
-      client.onboarding.submitApplication(onboarding.application), client.admin.reviewOnboarding(id, review),
-    ].map((request) => expect(request).rejects.toMatchObject({ kind: 'response' })));
+    await Promise.all(
+      [
+        client.me(),
+        client.pools.list(),
+        client.onboarding.get(id),
+        client.admin.listOnboardings(),
+        client.onboarding.submitApplication(onboarding.application),
+        client.admin.reviewOnboarding(id, review),
+      ].map((request) => expect(request).rejects.toMatchObject({ kind: 'response' })),
+    );
   });
 
   it.each([

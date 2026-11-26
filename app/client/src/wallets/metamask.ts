@@ -1,6 +1,14 @@
 import satisfies from 'semver/functions/satisfies.js';
 import {
-  isKeyIndex, MAX_KEY_INDEX, MIN_SNAP_VERSION, multiHashHex, parseSnapPublicKey, parseSnapSignature, SNAP_ID, WalletError, type CantonWallet,
+  isKeyIndex,
+  MAX_KEY_INDEX,
+  MIN_SNAP_VERSION,
+  multiHashHex,
+  parseSnapPublicKey,
+  parseSnapSignature,
+  SNAP_ID,
+  WalletError,
+  type CantonWallet,
 } from './wallet.js';
 
 const FLASK_RDNS = 'io.metamask.flask';
@@ -25,9 +33,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isFlaskProvider(candidate: unknown): candidate is Eip1193Provider {
-  return isRecord(candidate) && typeof candidate.request === 'function' && typeof candidate.on === 'function' &&
-    typeof candidate.removeListener === 'function' && (candidate.isMetaMask === undefined || candidate.isMetaMask === true) &&
-    !OTHER_WALLET_FLAGS.some((flag) => candidate[flag] === true);
+  return (
+    isRecord(candidate) &&
+    typeof candidate.request === 'function' &&
+    typeof candidate.on === 'function' &&
+    typeof candidate.removeListener === 'function' &&
+    (candidate.isMetaMask === undefined || candidate.isMetaMask === true) &&
+    !OTHER_WALLET_FLAGS.some((flag) => candidate[flag] === true)
+  );
 }
 
 /** Finds Flask by its EIP-6963 identifier, so another wallet's injected provider is never used. */
@@ -35,14 +48,23 @@ function requireFlask(page: Window): Eip1193Provider {
   let flask: Eip1193Provider | undefined;
   const collect = (event: Event) => {
     const detail: unknown = event instanceof CustomEvent ? event.detail : undefined;
-    if (isRecord(detail) && isRecord(detail.info) && detail.info.rdns === FLASK_RDNS && isFlaskProvider(detail.provider)) {
+    if (
+      isRecord(detail) &&
+      isRecord(detail.info) &&
+      detail.info.rdns === FLASK_RDNS &&
+      isFlaskProvider(detail.provider)
+    ) {
       flask ??= detail.provider;
     }
   };
   page.addEventListener('eip6963:announceProvider', collect);
   page.dispatchEvent(new Event('eip6963:requestProvider'));
   page.removeEventListener('eip6963:announceProvider', collect);
-  if (!flask) throw new WalletError('missing', 'MetaMask Flask was not found in this browser. Install it, then reload this page.');
+  if (!flask)
+    throw new WalletError(
+      'missing',
+      'MetaMask Flask was not found in this browser. Install it, then reload this page.',
+    );
   return flask;
 }
 
@@ -50,8 +72,9 @@ function requireFlask(page: Window): Eip1193Provider {
 function failureMessages(cause: unknown, depth = 0): string[] {
   if (typeof cause === 'string') return [cause];
   if (!isRecord(cause) || depth > 4) return [];
-  return (typeof cause.message === 'string' ? [cause.message] : [])
-    .concat(...['data', 'cause', 'originalError', 'error'].map((field) => failureMessages(cause[field], depth + 1)));
+  return (typeof cause.message === 'string' ? [cause.message] : []).concat(
+    ...['data', 'cause', 'originalError', 'error'].map((field) => failureMessages(cause[field], depth + 1)),
+  );
 }
 
 function describeFailure(messages: readonly string[]): string {
@@ -59,15 +82,21 @@ function describeFailure(messages: readonly string[]): string {
   return distinct.slice(0, 3).join(' ') || 'no reason given';
 }
 
-async function requestRecord(provider: Eip1193Provider, args: RequestArgs, action: string): Promise<Record<string, unknown>> {
+async function requestRecord(
+  provider: Eip1193Provider,
+  args: RequestArgs,
+  action: string,
+): Promise<Record<string, unknown>> {
   let answer: unknown;
   try {
     answer = await provider.request(args);
   } catch (cause) {
     if (cause instanceof WalletError) throw cause;
     const messages = failureMessages(cause);
-    if (isRecord(cause) && cause.code === USER_REJECTED ||
-      messages.some((message) => /(?:^|: )User rejected (?:public key export|topology signing)$/.test(message))) {
+    if (
+      (isRecord(cause) && cause.code === USER_REJECTED) ||
+      messages.some((message) => /(?:^|: )User rejected (?:public key export|topology signing)$/.test(message))
+    ) {
       throw new WalletError('rejected', 'You dismissed the MetaMask prompt.', { cause });
     }
     throw new WalletError('snap', `MetaMask could not ${action}: ${describeFailure(messages)}`, { cause });
@@ -77,7 +106,11 @@ async function requestRecord(provider: Eip1193Provider, args: RequestArgs, actio
 }
 
 /** Returns MetaMask's entry for the Canton Snap, or null when the answer does not mention it. */
-async function cantonSnapEntry(provider: Eip1193Provider, args: RequestArgs, action: string): Promise<Record<string, unknown> | null> {
+async function cantonSnapEntry(
+  provider: Eip1193Provider,
+  args: RequestArgs,
+  action: string,
+): Promise<Record<string, unknown> | null> {
   const entry = (await requestRecord(provider, args, action))[SNAP_ID];
   if (entry === undefined) return null;
   if (isRecord(entry)) return entry;
@@ -112,20 +145,35 @@ export function createMetaMaskWallet(page: Window = window): CantonWallet {
 
   async function authorize() {
     const flask = requireFlask(page);
-    const entry = await installedCantonSnap(flask) ?? await cantonSnapEntry(flask, {
-      method: 'wallet_requestSnaps', params: { [SNAP_ID]: { version: SNAP_VERSION_RANGE } },
-    }, 'install the Canton Snap');
+    const entry =
+      (await installedCantonSnap(flask)) ??
+      (await cantonSnapEntry(
+        flask,
+        {
+          method: 'wallet_requestSnaps',
+          params: { [SNAP_ID]: { version: SNAP_VERSION_RANGE } },
+        },
+        'install the Canton Snap',
+      ));
     const problem = entry ? snapProblem(entry) : 'MetaMask did not install the Canton Snap.';
     if (problem) throw new WalletError('snap', problem);
     return flask;
   }
 
   async function invokeSnap(method: string, keyIndex: number, hash?: string) {
-    if (!isKeyIndex(keyIndex)) throw new WalletError('response', `Choose a key index between 0 and ${String(MAX_KEY_INDEX)}.`);
-    return requestRecord(await provider(), {
-      method: 'wallet_invokeSnap',
-      params: { snapId: SNAP_ID, request: { method, params: hash === undefined ? { keyIndex } : { keyIndex, hash } } },
-    }, `run ${method}`);
+    if (!isKeyIndex(keyIndex))
+      throw new WalletError('response', `Choose a key index between 0 and ${String(MAX_KEY_INDEX)}.`);
+    return requestRecord(
+      await provider(),
+      {
+        method: 'wallet_invokeSnap',
+        params: {
+          snapId: SNAP_ID,
+          request: { method, params: hash === undefined ? { keyIndex } : { keyIndex, hash } },
+        },
+      },
+      `run ${method}`,
+    );
   }
 
   return {
@@ -164,7 +212,8 @@ export function createMetaMaskWallet(page: Window = window): CantonWallet {
       // Loaded on demand: the protobuf codecs are large and only the wallet flow needs them.
       const { verifyPreparedTopology } = await import('@canton-dex/shared/topology');
       try {
-        if (registration.partyId !== `${registration.partyHint}::${key.fingerprint}`) throw new Error('The party is not named after this key');
+        if (registration.partyId !== `${registration.partyHint}::${key.fingerprint}`)
+          throw new Error('The party is not named after this key');
         await verifyPreparedTopology({ ...registration, publicKey: key.publicKey }, 'SECP256K1');
       } catch (cause) {
         throw new WalletError('response', 'The topology does not match this party registration.', { cause });

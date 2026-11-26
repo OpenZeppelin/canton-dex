@@ -17,7 +17,10 @@ export interface WalletConnectionState {
 export type WalletConnection = ReturnType<typeof createWalletConnection>;
 
 /** Connects MetaMask for one signed-in trader at a time. */
-export function createWalletConnection(identity: string | null = null, createWallet: () => CantonWallet = createMetaMaskWallet) {
+export function createWalletConnection(
+  identity: string | null = null,
+  createWallet: () => CantonWallet = createMetaMaskWallet,
+) {
   let state: WalletConnectionState = { identity, connecting: false, session: null, error: null };
   let attempts = 0;
   let connecting: Promise<void> | null = null;
@@ -42,7 +45,9 @@ export function createWalletConnection(identity: string | null = null, createWal
     /** Watches for state changes until the caller unsubscribes. */
     subscribe: (listener: () => void) => {
       listeners.add(listener);
-      return () => { listeners.delete(listener); };
+      return () => {
+        listeners.delete(listener);
+      };
     },
     /** Drops the previous trader's session and ignores replies to their outstanding prompts. */
     setIdentity: (identity: string | null) => {
@@ -61,17 +66,25 @@ export function createWalletConnection(identity: string | null = null, createWal
           await wallet.connect();
           if (!isCurrent()) return;
           const stop = await wallet.subscribe(() => {
-            if (isCurrent()) reset(state.identity, new WalletError('snap', 'The wallet account or network changed. Connect again.'));
+            if (isCurrent())
+              reset(state.identity, new WalletError('snap', 'The wallet account or network changed. Connect again.'));
           });
           if (!isCurrent()) {
             stop();
             return;
           }
           unsubscribe = stop;
-          if (await wallet.status() !== 'connected') throw new WalletError('snap', 'The Canton Snap is not connected. Try again.');
+          if ((await wallet.status()) !== 'connected')
+            throw new WalletError('snap', 'The Canton Snap is not connected. Try again.');
           if (isCurrent()) update({ session: { wallet, isCurrent } });
         } catch (cause) {
-          if (isCurrent()) reset(state.identity, cause instanceof Error ? cause : new WalletError('snap', 'Could not connect MetaMask. Try again.', { cause }));
+          if (isCurrent())
+            reset(
+              state.identity,
+              cause instanceof Error
+                ? cause
+                : new WalletError('snap', 'Could not connect MetaMask. Try again.', { cause }),
+            );
         } finally {
           connecting = null;
           update({ connecting: false });
@@ -81,7 +94,9 @@ export function createWalletConnection(identity: string | null = null, createWal
       return connecting;
     },
     /** Disconnects locally and ignores replies from the previous session. */
-    disconnect: () => { reset(state.identity); },
+    disconnect: () => {
+      reset(state.identity);
+    },
     /** Removes the MetaMask listeners and releases this connection's subscribers. */
     dispose: () => {
       reset(null);

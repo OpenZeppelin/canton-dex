@@ -33,7 +33,8 @@ export function createKeycloakAuth(config: KeycloakServerConfig): AuthAdapter {
   function publishSession() {
     const claims = keycloak.tokenParsed;
     if (!keycloak.authenticated || !claims) publish({ status: 'anonymous' });
-    else if (!claims.sub || !claims.iss) publish({ status: 'failed', error: new Error('Your sign-in could not be verified. Please sign in again.') });
+    else if (!claims.sub || !claims.iss)
+      publish({ status: 'failed', error: new Error('Your sign-in could not be verified. Please sign in again.') });
     else publish({ status: 'authenticated', issuer: claims.iss, subject: claims.sub });
   }
 
@@ -42,17 +43,25 @@ export function createKeycloakAuth(config: KeycloakServerConfig): AuthAdapter {
       keycloak.onAuthSuccess = publishSession;
       keycloak.onAuthLogout = publishSession;
       keycloak.onTokenExpired = () => {
-        void keycloak.updateToken(30).catch(() => { keycloak.clearToken(); });
+        void keycloak.updateToken(30).catch(() => {
+          keycloak.clearToken();
+        });
       };
       // The app has no silent-check page, so the login iframe is off.
-      keycloak.init({ onLoad: 'check-sso', pkceMethod: 'S256', checkLoginIframe: false, redirectUri }).then(
-        publishSession,
-        (cause: unknown) => { publish({ status: 'failed', error: new Error('Could not connect to the sign-in service. Please try again.', { cause }) }); },
-      );
+      keycloak
+        .init({ onLoad: 'check-sso', pkceMethod: 'S256', checkLoginIframe: false, redirectUri })
+        .then(publishSession, (cause: unknown) => {
+          publish({
+            status: 'failed',
+            error: new Error('Could not connect to the sign-in service. Please try again.', { cause }),
+          });
+        });
     },
     subscribe(onChange) {
       listeners.add(onChange);
-      return () => { listeners.delete(onChange); };
+      return () => {
+        listeners.delete(onChange);
+      };
     },
     getSnapshot: () => state,
     login: () => keycloak.login({ redirectUri }),
@@ -60,7 +69,10 @@ export function createKeycloakAuth(config: KeycloakServerConfig): AuthAdapter {
     logout: () => keycloak.logout({ redirectUri }),
     async accessToken() {
       if (!keycloak.authenticated) return null;
-      return keycloak.updateToken(30).then(() => keycloak.token ?? null, () => null);
+      return keycloak.updateToken(30).then(
+        () => keycloak.token ?? null,
+        () => null,
+      );
     },
   };
 }

@@ -38,7 +38,14 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
           <img src={venueMark} alt="Canton DEX" width={96} height={96} />
           <span className="font-semibold">Canton DEX</span>
           {identity && (
-            <Button variant="secondary" size="sm" disabled={authAction.pending} onClick={() => { void authAction.perform('logout'); }}>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={authAction.pending}
+              onClick={() => {
+                void authAction.perform('logout');
+              }}
+            >
               Sign out
             </Button>
           )}
@@ -46,16 +53,39 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
       </header>
       <main className="venue-main">
         <ErrorBanner error={authAction.error} />
-        {state.status === 'starting' ? <p role="status">Starting…</p> : state.status === 'failed' ? (
-          <ErrorBanner error={state.error} title="Could not sign in" onRetry={() => { window.location.reload(); }} />
+        {state.status === 'starting' ? (
+          <p role="status">Starting…</p>
+        ) : state.status === 'failed' ? (
+          <ErrorBanner
+            error={state.error}
+            title="Could not sign in"
+            onRetry={() => {
+              window.location.reload();
+            }}
+          />
         ) : identity ? (
           <SignedInApp key={identity} client={client} />
         ) : (
           <Card className="sign-in-panel">
-            <CardHeader><h1>Sign in to Canton DEX</h1></CardHeader>
+            <CardHeader>
+              <h1>Sign in to Canton DEX</h1>
+            </CardHeader>
             <CardContent className="grid gap-3">
-              <Button disabled={authAction.pending} onClick={() => { void authAction.perform('login'); }}>Sign in</Button>
-              <Button variant="secondary" disabled={authAction.pending} onClick={() => { void authAction.perform('register'); }}>
+              <Button
+                disabled={authAction.pending}
+                onClick={() => {
+                  void authAction.perform('login');
+                }}
+              >
+                Sign in
+              </Button>
+              <Button
+                variant="secondary"
+                disabled={authAction.pending}
+                onClick={() => {
+                  void authAction.perform('register');
+                }}
+              >
                 Create an account
               </Button>
             </CardContent>
@@ -68,7 +98,8 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
 
 function SignedInApp({ client }: { client: DexClient }) {
   const profile = useAsync((signal) => client.me({ signal }));
-  if (profile.error) return <ErrorBanner error={profile.error} title="Could not load your account" onRetry={profile.reload} />;
+  if (profile.error)
+    return <ErrorBanner error={profile.error} title="Could not load your account" onRetry={profile.reload} />;
   if (!profile.data) return <p role="status">Loading your account…</p>;
   return (
     <div className="grid gap-6">
