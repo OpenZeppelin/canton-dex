@@ -5,7 +5,7 @@ type DocumentTemplate = Pick<OnboardingDocument, 'category' | 'fileName' | 'size
 const categoryLabels: Record<DocumentCategory, string> = { IDENTITY: 'Identity', ADDRESS: 'Address', OTHER: 'Other' };
 
 /**
- * Hardcoded mock PDFs for the application picker; no file contents are uploaded.
+ * For demonstration only. The picker sends hardcoded PDF names and sizes without uploading files.
  * For real uploads, replace this catalog with user-selected files, upload them to
  * an authenticated storage endpoint, and submit its file IDs and metadata.
  * Update `toDocument` and the API's `simulated: true` contract together.

@@ -35,8 +35,7 @@ export type PartyMode = 'external';
 export type DocumentCategory = 'IDENTITY' | 'ADDRESS' | 'OTHER';
 
 /**
- * Metadata for one supporting document that the venue would ask for. The API
- * receives no file contents, so `simulated` is always true.
+ * Metadata for a simulated document in the demo. The API receives only this metadata.
  */
 export interface OnboardingDocument {
   id: string;
@@ -126,7 +125,7 @@ export interface Onboarding {
   id: string;
   accountId: string;
   application: OnboardingApplication;
-  /** The off-ledger check of the submitted application. */
+  /** The demo assigns PASS to every application before the operator reviews it. */
   kycResult: 'PASS';
   status: OnboardingStatus;
   partyMode: PartyMode;
