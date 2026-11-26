@@ -1,5 +1,4 @@
-import { readFileSync } from 'node:fs';
-import { Kysely, PostgresDialect, sql, type ColumnType, type Generated } from 'kysely';
+import { Kysely, PostgresDialect, type ColumnType, type Generated } from 'kysely';
 import pg from 'pg';
 import type { Role } from '../iam/accounts.js';
 import type { Decision } from '../onboarding/model.js';
@@ -65,13 +64,4 @@ export function createDatabase(config: pg.PoolConfig, onError: (error: Error) =>
   });
   pool.on('error', onError);
   return new Kysely<Database>({ dialect: new PostgresDialect({ pool }) });
-}
-
-/** Creates the schema in one transaction and serializes concurrent startup attempts. */
-export async function initializeDatabase(db: Db): Promise<void> {
-  const schema = readFileSync(new URL('../../db/schema.sql', import.meta.url), 'utf8');
-  await db.transaction().execute(async (trx) => {
-    await sql`SELECT pg_advisory_xact_lock(hashtext('canton-dex-schema'))`.execute(trx);
-    await sql.raw(schema).execute(trx);
-  });
 }

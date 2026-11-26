@@ -110,7 +110,6 @@ export function toOnboarding(row: Selectable<OnboardingsTable>): Onboarding {
 
 /** Persists applications and operator decisions, checking the caller's role and ownership. */
 export class OnboardingStore {
-  /** Uses the supplied database connection; schema initialization belongs to bootstrap. */
   constructor(private readonly db: Db) {}
 
   /**

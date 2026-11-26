@@ -3,5 +3,3 @@
 !tsconfig*.json
 !eslint.config.js
 !src
-!db
-!test

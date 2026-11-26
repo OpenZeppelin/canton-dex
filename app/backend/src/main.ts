@@ -2,7 +2,7 @@ import { createRemoteJWKSet } from 'jose';
 import { CantonExternalParties } from './canton/external-parties.js';
 import { onboardingLedger } from './canton/onboarding-ledger.js';
 import { operatorPools } from './canton/pools.js';
-import { backendHost, backendPort, databaseConfig, keycloakIssuer, keycloakJwksUrl } from './platform/config.js';
+import { backendHost, databaseConfig, keycloakIssuer, keycloakJwksUrl, port } from './platform/config.js';
 import { createDatabase } from './platform/database.js';
 import { createApp } from './platform/server.js';
 
@@ -21,7 +21,7 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
 }
 
 try {
-  await app.listen({ host: backendHost, port: backendPort });
+  await app.listen({ host: backendHost, port: port('BACKEND_INTERNAL_PORT') });
 } catch (error) {
   await app.close();
   throw error;

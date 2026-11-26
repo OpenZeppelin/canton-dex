@@ -26,20 +26,24 @@
           }
         }
       ]
-    }
-  ],
-  "users": [
+    },
     {
-      "id": "${DEX_DEMO_OPERATOR_SUBJECT}",
-      "username": "${DEX_DEMO_OPERATOR_USERNAME}",
-      "email": "${DEX_DEMO_OPERATOR_EMAIL}",
-      "enabled": true,
-      "firstName": "Venue",
-      "lastName": "Operator",
-      "credentials": [
+      "clientId": "${DEX_PROVISIONER_CLIENT_ID}",
+      "secret": "${DEX_PROVISIONER_CLIENT_SECRET}",
+      "standardFlowEnabled": false,
+      "serviceAccountsEnabled": true,
+      "fullScopeAllowed": false,
+      "defaultClientScopes": ["basic"],
+      "optionalClientScopes": [],
+      "protocolMappers": [
         {
-          "type": "password",
-          "value": "${DEX_DEMO_OPERATOR_PASSWORD}"
+          "name": "ledger-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "backend",
+            "access.token.claim": "true"
+          }
         }
       ]
     }

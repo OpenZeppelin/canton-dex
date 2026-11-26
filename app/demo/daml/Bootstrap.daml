@@ -1,0 +1,104 @@
+-- | Provision a local demo venue using the DEX and token registry contracts.
+module Bootstrap where
+
+import DA.Text qualified as Text
+import DA.Time (addRelTime, days, hours, minutes)
+import Daml.Script (PartyDetails, PartyIdHint(..), Script, allocatePartyByHint, listKnownParties)
+import Lib.Liquidity
+import Lib.Tokens
+import OpenZeppelin.Token.Cip112.TypesV1 (RegistryConfig(..))
+import OpenZeppelin.Token.Cip112.V1.Registry (TokenRules(..), TokenRules_OfferMint(..))
+import Pool
+import PoolFactory
+import Splice.Api.Token.HoldingV2 qualified as H
+import Splice.Api.Token.MetadataV1 (ExtraArgs(..), emptyChoiceContext, emptyMetadata)
+import Splice.Api.Token.TransferInstructionV2 qualified as T
+import Splice.TokenStandard.Utils (basicAccount)
+import VenueDelegation
+
+data Parties = Parties with
+    operator : Party
+    dvv : Party
+  deriving (Eq, Show)
+
+eUnverifiedParty : Text -> Text
+eUnverifiedParty hint = "Expected one local party for " <> hint
+
+eSeedMintIncomplete : Text
+eSeedMintIncomplete = "The seed mint must settle into one holding"
+
+-- | Return this participant's operator and DVV. Each missing hint is allocated
+-- through the party management API, which grants no user rights.
+ensureParties : Text -> Script Parties
+ensureParties prefix = do
+  known <- listKnownParties
+  operator <- localParty known (prefix <> "-operator")
+  dvv <- localParty known (prefix <> "-dvv")
+  pure Parties with ..
+
+localParty : [PartyDetails] -> Text -> Script Party
+localParty known hint = do
+  let lookupHint details =
+        case filter (\p -> Text.isPrefixOf (hint <> "::") (partyToText p.party)) details of
+          [] -> None
+          [p] | p.isLocal -> Some p.party
+          _ -> error (eUnverifiedParty hint)
+  case lookupHint known of
+    Some party -> pure party
+    None -> do
+      party <- allocatePartyByHint (PartyIdHint hint)
+      confirmed <- lookupHint <$> listKnownParties
+      assertMsg (eUnverifiedParty hint) (confirmed == Some party)
+      pure party
+
+-- | Both parties authorize one transaction that sets up governance and funds
+-- the BASE/QUOTE pool. Exercising a ticket consumes it.
+template BootstrapTicket
+  with
+    operator : Party
+    dvv : Party
+    poolId : Text
+  where
+    signatory operator, dvv
+    ensure dvv /= operator
+
+    choice Initialize : PoolContracts
+      controller operator, dvv
+      do
+        factory <- create PoolFactory with dvv; venueOperator = operator
+        create VenueDelegation with dvv; venueOperator = operator
+        registry <- create TokenRules with
+          config = RegistryConfig with admin = dvv; maxTTL = days 1; lockGrace = hours 1
+        let factories = TokenFactories with
+              allocationFactory = toInterfaceContractId registry
+              settlementFactory = toInterfaceContractId registry
+            poolToken id = PoolToken with
+              instrument = H.InstrumentId with admin = dvv; id
+              decimals = 6
+            settings = PoolSettings with
+              dvv; poolId; baseToken = poolToken "BASE"; quoteToken = poolToken "QUOTE"
+              factories = PoolFactories with base = factories; quote = factories; lp = factories
+              feeBps = 30.0
+        now <- getTime
+        let reserveAmount = 1000.0
+            account = basicAccount operator
+            deadline = addRelTime now (minutes 15)
+            terms = SeedTerms with baseAmount = reserveAmount; quoteAmount = reserveAmount; settlementDeadline = deadline
+            settlement = seedSettlement factory settings terms
+            args = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
+            assetArgs = AssetArgs with allocation = args; settlement = args
+            fund token = do
+              offer <- exercise registry TokenRules_OfferMint with
+                receiver = account; instrumentId = token.instrument.id; amount = reserveAmount
+                requestedAt = now; executeBefore = deadline; reason = "Initial venue liquidity"
+              accepted <- exercise offer T.TransferInstruction_Accept with actors = [operator]; extraArgs = args
+              holding <- case accepted.output of
+                T.TransferInstructionResult_Completed [cid] -> pure cid
+                _ -> abort eSeedMintIncomplete
+              fst <$> allocate token settlement account deadline [] (iterationFunding token reserveAmount) emptyMetadata [holding] args
+            tokens = settingsTokens settings
+        baseAllocation <- fund tokens.base
+        quoteAllocation <- fund tokens.quote
+        let seed = PoolSeed with provider = operator; terms; baseAllocation; quoteAllocation
+        proposal <- exercise factory PoolFactory_ProposePool with settings; seed
+        exercise proposal PoolProposal_Accept with seedArgs = SeedTokenArgs with base = assetArgs; quote = assetArgs

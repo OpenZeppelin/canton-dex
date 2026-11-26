@@ -2,7 +2,7 @@
 
 .DEFAULT_GOAL := docker-run
 
-compose := ./scripts/compose.sh
+compose := ./scripts/compose.sh -f demo/compose.yaml
 
 .PHONY: docker-build docker-run docker-localnet docker-stop docker-clean docker-logs
 

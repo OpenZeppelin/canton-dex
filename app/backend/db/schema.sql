@@ -8,18 +8,6 @@ CREATE TABLE IF NOT EXISTS accounts (
     UNIQUE (issuer, subject)
 );
 
-CREATE TABLE IF NOT EXISTS venue_bootstrap (
-    pool_id TEXT PRIMARY KEY,
-    settlement_deadline TIMESTAMPTZ NOT NULL,
-    begin_offset BIGINT NOT NULL CHECK (begin_offset >= 0)
-);
-
-CREATE TABLE IF NOT EXISTS bootstrap_grants (
-    user_id TEXT NOT NULL,
-    party_id TEXT NOT NULL,
-    PRIMARY KEY (user_id, party_id)
-);
-
 CREATE TABLE IF NOT EXISTS onboardings (
     id UUID PRIMARY KEY,
     account_id UUID NOT NULL UNIQUE REFERENCES accounts(id),

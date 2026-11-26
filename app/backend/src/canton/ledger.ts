@@ -158,7 +158,7 @@ export class Ledger {
         const event = object(object(entry.JsActiveContract).createdEvent);
         const templateId = text(event.templateId);
         if (!ids.has(templateId)) {
-          throw new Error(`Ledger contract uses ${templateId}, outside the built package IDs; see README#recreate-the-demo to reset the local demo before restarting`);
+          throw new Error(`Ledger contract template ${templateId} does not match the configured package IDs`);
         }
         contracts.push({
           contractId: text(event.contractId), templateId, value: object(event.createArgument),

@@ -1,4 +1,5 @@
 import { generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { CryptoKeyFormat, SigningKeySpec, SigningKeyUsage, UntypedVersionedMessage, v30_topology } from '@canton-network/core-ledger-proto';
 import { SDK } from '@canton-network/wallet-sdk';
@@ -6,7 +7,6 @@ import type { FastifyInstance } from 'fastify';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { sql } from 'kysely';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { actAs, loadBootstrapIntent, recoverBootstrapRights, withBootstrapRights } from '../../src/bootstrap/venue.js';
 import { Ledger } from '../../src/canton/ledger.js';
 import { onboardingLedger, type OnboardingLedger } from '../../src/canton/onboarding-ledger.js';
 import * as packageManifest from '../../src/canton/packages.js';
@@ -17,7 +17,7 @@ import * as kyc from '../../src/onboarding/kyc.js';
 import type { Onboarding } from '../../src/onboarding/model.js';
 import type { ReviewPools } from '../../src/onboarding/store.js';
 import type { ExternalParties } from '../../src/onboarding/workflow.js';
-import { createDatabase, initializeDatabase, type Db } from '../../src/platform/database.js';
+import { createDatabase, type Db } from '../../src/platform/database.js';
 import { HttpError } from '../../src/platform/errors.js';
 import { createApp } from '../../src/platform/server.js';
 
@@ -25,14 +25,8 @@ const connectionString = process.env.DEX_TEST_DATABASE_URL;
 type ProviderRequest = Parameters<Ledger['provider']['request']>[0];
 const APPROVE = { decision: 'APPROVED', approvedPoolIds: ['operator-pool'], partyHint: null };
 const REJECT = { decision: 'REJECTED', approvedPoolIds: [], partyHint: null };
+const actAs = (party: string) => ({ kind: { CanActAs: { value: { party } } } });
 const readAs = (party: string) => ({ kind: { CanReadAs: { value: { party } } } });
-const revokeRequest = (userId: string, party: string) => ({
-  method: 'ledgerApi', params: {
-    requestMethod: 'patch', resource: '/v2/users/{user-id}/rights', path: { 'user-id': userId },
-    body: { identityProviderId: '', userId, rights: [actAs(party)] },
-  },
-});
-
 it('verifies the prepared and effective mappings against the wallet and venue', async () => {
   const { Enums_ParticipantPermission, PartyToParticipant } = v30_topology;
   const spki = generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'der' });
@@ -76,16 +70,14 @@ describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runt
     issue: vi.fn<OnboardingLedger['issue']>(),
     recover: vi.fn<OnboardingLedger['recover']>(),
   };
-  const unused = { id: 'unused', query: '#unused' };
+  const template = (name: string) => ({ id: `dex:${name}`, query: `#canton-dex-ri:${name}` });
   const templates = {
-    dexId: 'dex', registryId: 'registry',
-    delegation: { id: 'dex:VenueDelegation:VenueDelegation', query: '#dex:VenueDelegation:VenueDelegation' },
-    pool: { id: 'dex:Pool:Pool', query: '#dex:Pool:Pool' },
-    config: { id: 'dex:Pool:PoolConfig', query: '#dex:Pool:PoolConfig' },
-    access: { id: 'dex:Pool:PoolAccess', query: '#dex:Pool:PoolAccess' },
-    attestation: { id: 'dex:KycAttestation:KycAttestation', query: '#canton-dex-ri:KycAttestation:KycAttestation' },
-    factory: unused, proposal: unused, rules: unused, holding: unused, transfer: unused,
-    allocation: unused, transferInterface: unused, allocationFactory: unused, allocationInterface: unused,
+    dexId: 'dex',
+    delegation: template('VenueDelegation:VenueDelegation'),
+    pool: template('Pool:Pool'),
+    config: template('Pool:PoolConfig'),
+    access: template('Pool:PoolAccess'),
+    attestation: template('KycAttestation:KycAttestation'),
   };
   const cleanup: (() => Promise<void>)[] = [];
   let db: Db;
@@ -94,9 +86,10 @@ describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runt
   let privateKey: CryptoKey;
   let keys: ReturnType<typeof createLocalJWKSet>;
 
-  async function bootstrapLedger(userId: string = randomUUID()) {
+  async function ledgerReader() {
+    const userId = 'operator-user';
     const ledger = new Ledger('http://ledger.test', {
-      configUrl: new URL('http://auth.test/discovery'), userId, clientId: 'bootstrap', clientSecret: 'local',
+      configUrl: new URL('http://auth.test/discovery'), userId, clientId: 'operator', clientSecret: 'local',
     });
     const request = vi.spyOn(ledger.provider, 'request').mockImplementation(({ params }: ProviderRequest) => {
       if (params.resource === '/v2/authenticated-user') return Promise.resolve({ user: { id: userId } });
@@ -106,12 +99,6 @@ describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runt
     await ledger.sdk();
     request.mockReset();
     return ledger;
-  }
-
-  async function journaledParties(userId: string): Promise<readonly string[]> {
-    const { rows } = await sql<{ party_id: string }>`
-      SELECT party_id FROM bootstrap_grants WHERE user_id = ${userId} ORDER BY party_id`.execute(db);
-    return rows.map((row) => row.party_id);
   }
 
   async function token(subject: string) {
@@ -182,7 +169,6 @@ describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runt
 
   async function startApp() {
     db = createDatabase({ connectionString, options: `-c search_path=${schema}` }, (error) => { throw error; });
-    await initializeDatabase(db);
     app = await createApp({ db, issuer, keys, operatorPools, parties, issuance });
   }
 
@@ -191,13 +177,17 @@ describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runt
     const onError = (error: Error) => { throw error; };
     administrator = createDatabase({ connectionString }, onError);
     cleanup.push(() => administrator.destroy());
-    await administrator.schema.createSchema(schema).execute();
+    const ddl = await readFile(new URL('../../db/schema.sql', import.meta.url), 'utf8');
+    await administrator.transaction().execute(async (trx) => {
+      await trx.schema.createSchema(schema).execute();
+      await sql`SET LOCAL search_path TO ${sql.id(schema)}`.execute(trx);
+      await sql.raw(ddl).execute(trx);
+    });
     cleanup.push(() => administrator.schema.dropSchema(schema).cascade().execute());
     const pair = await generateKeyPair('RS256');
     privateKey = pair.privateKey;
     keys = createLocalJWKSet({ keys: [{ ...await exportJWK(pair.publicKey), kid: 'onboarding-test' }] });
     await startApp();
-    await initializeDatabase(db);
     cleanup.push(() => app.close());
     const operator = await authenticate(db, issuer, 'operator', 'Operator');
     await db.updateTable('accounts').set({ role: 'OPERATOR', party_id: 'operator' }).where('id', '=', operator.id).execute();
@@ -219,7 +209,7 @@ describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runt
   ] as const)('scopes eligible pools to the venue while delegation is %s', async (state, expected) => {
     const account = await authenticate(db, issuer, 'operator', 'Operator');
     const ledger = catalogue.operatorLedger;
-    const reader = await bootstrapLedger();
+    const reader = await ledgerReader();
     vi.spyOn(ledger, 'sdk').mockResolvedValue(await reader.sdk());
     const rights = vi.spyOn(reader.provider, 'request').mockResolvedValue({ rights: [actAs('operator'), readAs('operator'), readAs('dvv')] });
     const { delegation, pool, config } = templates;
@@ -246,85 +236,6 @@ describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runt
       }
       expect(contracts).toHaveBeenCalledTimes(1);
     }
-  });
-
-  it('retains the bootstrap intent until expiry, then renews only its deadline', async () => {
-    const poolId = randomUUID();
-    const deadline = new Date(Date.now() + 30_000).toISOString();
-    await sql`INSERT INTO venue_bootstrap (pool_id, settlement_deadline, begin_offset)
-      VALUES (${poolId}, ${deadline}, 123)`.execute(db);
-    const intent = await loadBootstrapIntent(db, poolId, 999);
-    expect(Date.parse(intent.deadline)).toBe(Date.parse(deadline));
-    expect(intent.beginOffset).toBe(123);
-    const before = Date.now();
-    await sql`UPDATE venue_bootstrap SET settlement_deadline=${new Date(before - 30_000).toISOString()}
-      WHERE pool_id=${poolId}`.execute(db);
-    const renewed = await loadBootstrapIntent(db, poolId, 999);
-    expect(Date.parse(renewed.deadline)).toBeGreaterThan(before);
-    expect(renewed.beginOffset).toBe(123);
-    const repeated = await loadBootstrapIntent(db, poolId, 1_234);
-    expect(repeated).toEqual(renewed);
-  });
-
-  it('preserves existing rights and removes only its temporary grant after a bootstrap failure', async () => {
-    const ledger = await bootstrapLedger();
-    const userId = ledger.identity.userId;
-    const call = vi.spyOn(ledger.provider, 'request').mockResolvedValue({ rights: [actAs('already-held')] });
-    const failure = new Error('pool creation failed');
-    await expect(withBootstrapRights(ledger, db, ['already-held', 'new-party'], () => Promise.reject(failure)))
-      .rejects.toBe(failure);
-    expect(call).toHaveBeenLastCalledWith(revokeRequest(userId, 'new-party'));
-    expect(await journaledParties(userId)).toEqual([]);
-  });
-
-  it('journals before an ambiguous grant and attempts cleanup without running bootstrap', async () => {
-    const ledger = await bootstrapLedger();
-    const userId = ledger.identity.userId;
-    const call = vi.spyOn(ledger.provider, 'request').mockImplementation(async ({ params }: ProviderRequest) => {
-      if (params.requestMethod === 'get') return { rights: [] };
-      if (params.requestMethod === 'post') {
-        expect(await journaledParties(userId)).toEqual(['operator']);
-        throw new Error('connection lost');
-      }
-      return {};
-    });
-    const run = vi.fn().mockResolvedValue(undefined);
-    await expect(withBootstrapRights(ledger, db, ['operator'], run)).rejects.toThrow('connection lost');
-    expect(run).not.toHaveBeenCalled();
-    expect(call).toHaveBeenLastCalledWith(revokeRequest(userId, 'operator'));
-    expect(await journaledParties(userId)).toEqual([]);
-  });
-
-  it('recovers an ambiguous revoke in a new process without touching another service user', async () => {
-    const ledger = await bootstrapLedger();
-    const userId = ledger.identity.userId;
-    const otherUser = randomUUID();
-    await sql`INSERT INTO bootstrap_grants (user_id, party_id) VALUES (${otherUser}, 'unrelated-party')`.execute(db);
-    vi.spyOn(ledger.provider, 'request').mockImplementation(({ params }: ProviderRequest) => {
-      if (params.requestMethod === 'patch') return Promise.reject(new Error('revoke response lost'));
-      return Promise.resolve({ rights: [] });
-    });
-    await expect(withBootstrapRights(ledger, db, ['operator'], () => Promise.resolve())).rejects.toThrow('revoke response lost');
-    expect(await journaledParties(userId)).toEqual(['operator']);
-    const restarted = await bootstrapLedger(userId);
-    const call = vi.spyOn(restarted.provider, 'request').mockResolvedValue({});
-    await recoverBootstrapRights(restarted, db);
-    expect(call).toHaveBeenCalledExactlyOnceWith(revokeRequest(userId, 'operator'));
-    expect(await journaledParties(userId)).toEqual([]);
-    expect(await journaledParties(otherUser)).toEqual(['unrelated-party']);
-  });
-
-  it('preserves the bootstrap error and cleanup error while keeping the grant journal', async () => {
-    const ledger = await bootstrapLedger();
-    const userId = ledger.identity.userId;
-    const failure = new Error('pool creation failed');
-    const cleanupFailure = new Error('revoke response lost');
-    vi.spyOn(ledger.provider, 'request').mockImplementation(({ params }: ProviderRequest) =>
-      params.requestMethod === 'patch' ? Promise.reject(cleanupFailure) : Promise.resolve({ rights: [] }));
-    const result = withBootstrapRights(ledger, db, ['operator'], () => Promise.reject(failure));
-    await expect(result).rejects.toBeInstanceOf(AggregateError);
-    await expect(result).rejects.toMatchObject({ errors: [failure, cleanupFailure] });
-    expect(await journaledParties(userId)).toEqual(['operator']);
   });
 
   it('keys accounts by issuer and subject, including concurrent first requests', async () => {
@@ -427,7 +338,7 @@ describe.skipIf(!connectionString && process.env.CI !== 'true')('onboarding runt
     issuance.issue.mockImplementation((...args) => onboardingLedger.issue(...args));
     issuance.recover.mockImplementation((...args) => onboardingLedger.recover(...args));
     const ledger = catalogue.operatorLedger;
-    const reader = await bootstrapLedger();
+    const reader = await ledgerReader();
     vi.spyOn(ledger, 'sdk').mockResolvedValue(await reader.sdk());
     vi.spyOn(reader.provider, 'request').mockResolvedValue({ rights: [actAs('operator'), readAs('dvv')] });
     vi.spyOn(packageManifest, 'packages').mockResolvedValue(templates);

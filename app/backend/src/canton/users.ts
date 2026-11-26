@@ -14,8 +14,8 @@ export function provisionerToken(): Promise<string> {
 
 /**
  * Creates a Ledger API user under the DEX issuer. Human accounts start with no rights.
- * Bootstrap supplies the provisioner's scoped right. A retry verifies the identity
- * before granting missing rights.
+ * When provisioning a service account, verifies any existing identity before granting
+ * the requested rights.
  */
 export async function ensureDexLedgerUser(provider: Ledger['provider'], userId: string, rights: LedgerCommonSchemas['Right'][] = []): Promise<void> {
   const user = { id: userId, identityProviderId: dexIdentityProviderId };

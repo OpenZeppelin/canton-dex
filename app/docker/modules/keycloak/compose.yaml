@@ -35,17 +35,17 @@ services:
       DEX_WEB_PORT: ${FRONTEND_PORT:-${FRONTEND_INTERNAL_PORT}}
       KEYCLOAK_REALM: ${KEYCLOAK_REALM}
       KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID}
-      DEX_DEMO_OPERATOR_USERNAME: ${DEX_DEMO_OPERATOR_USERNAME}
-      DEX_DEMO_OPERATOR_EMAIL: ${DEX_DEMO_OPERATOR_EMAIL}
-      DEX_DEMO_OPERATOR_SUBJECT: ${DEX_DEMO_OPERATOR_SUBJECT}
-      DEX_DEMO_OPERATOR_PASSWORD: ${DEX_DEMO_OPERATOR_PASSWORD}
+      DEX_PROVISIONER_CLIENT_ID: ${DEX_PROVISIONER_CLIENT_ID}
+      DEX_PROVISIONER_CLIENT_SECRET: ${DEX_PROVISIONER_CLIENT_SECRET}
       DEX_OPERATOR_CLIENT_ID: ${DEX_OPERATOR_CLIENT_ID}
       DEX_OPERATOR_CLIENT_SECRET: ${DEX_OPERATOR_CLIENT_SECRET}
       DEX_OPERATOR_USER_ID: ${DEX_OPERATOR_USER_ID}
       KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN}
       KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
     volumes:
-      - ${MODULES_DIR}/keycloak/conf/data:/opt/keycloak/data/import:ro
+      - ${MODULES_DIR}/keycloak/conf/data/AppProvider-realm.json:/opt/keycloak/data/import/AppProvider-realm.json:ro
+      - ${MODULES_DIR}/keycloak/conf/data/AppProvider-users-0.json:/opt/keycloak/data/import/AppProvider-users-0.json:ro
+      - ${MODULES_DIR}/keycloak/conf/data/Dex-realm.json:/opt/keycloak/data/import/${KEYCLOAK_REALM}-realm.json:ro
       - ${MODULES_DIR}/keycloak/themes/canton-dex:/opt/keycloak/themes/canton-dex:ro
       - ./frontend/src/styles:/opt/keycloak/themes/canton-dex/login/resources/shared:ro
       - ./frontend/src/assets:/opt/keycloak/themes/canton-dex/login/resources/img:ro

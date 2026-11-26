@@ -7,7 +7,6 @@
     "node": ">=26"
   },
   "scripts": {
-    "bootstrap": "tsx src/bootstrap/main.ts",
     "dev": "tsx watch src/main.ts",
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/main.js",

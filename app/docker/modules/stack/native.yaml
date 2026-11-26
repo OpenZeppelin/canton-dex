@@ -6,7 +6,3 @@ services:
   contracts:
     volumes:
       - ./build/dars:/dars
-
-  bootstrap:
-    volumes:
-      - ./build/dars:/app/build/dars:ro

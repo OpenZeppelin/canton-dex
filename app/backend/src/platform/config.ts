@@ -17,7 +17,8 @@ export function required(name: string): string {
   return value;
 }
 
-function port(name: string): number {
+/** Reads a TCP port from the environment. Zero lets the OS choose a free port. */
+export function port(name: string): number {
   const value = Number(required(name));
   if (!Number.isInteger(value) || value < 0 || value > 65535) {
     throw new Error(`${name} must be a port number between 0 and 65535`);
@@ -26,7 +27,6 @@ function port(name: string): number {
 }
 
 export const backendHost = process.env.BACKEND_HOST || DEFAULT_BACKEND_HOST;
-export const backendPort = port('BACKEND_INTERNAL_PORT');
 export const ledgerApiUrl = process.env.DEX_LEDGER_API_URL ??
   `http://127.0.0.1:${String(port('APP_PROVIDER_LEDGER_PORT'))}`;
 const ledgerApi = new URL(ledgerApiUrl);
@@ -62,4 +62,3 @@ export const operatorCredentials = {
   clientSecret: required('DEX_OPERATOR_CLIENT_SECRET'),
 };
 export const contractDarPath = fileURLToPath(new URL(required('DEX_CONTRACT_DAR'), appDirectory));
-export const registryDarPath = fileURLToPath(new URL(required('DEX_REGISTRY_DAR'), appDirectory));

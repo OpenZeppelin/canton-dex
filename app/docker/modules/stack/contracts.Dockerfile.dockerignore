@@ -1,6 +1,10 @@
 **
-!contracts/
 !contracts/**
-**/.daml
-!scripts/
 !scripts/build-contracts.sh
+!backend/package*.json
+!backend/tsconfig*.json
+!backend/src/**
+!demo/*.ts
+!demo/daml.yaml
+!demo/daml/**
+**/.daml
