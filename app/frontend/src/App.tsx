@@ -1,6 +1,6 @@
 import type { DexClient } from '@canton-dex/client';
 import { Button, Card, CardContent, CardHeader } from '@openzeppelin/ui-components';
-import { useSyncExternalStore } from 'react';
+import { useSyncExternalStore, type ComponentProps } from 'react';
 import { ErrorBanner, useAction, useAsync } from './app/async';
 import { useWalletConnection, WalletConnectionProvider } from './app/walletConnection';
 import venueMark from './assets/venue-mark.svg';
@@ -24,12 +24,25 @@ export function App({ auth, client }: AppProps) {
   );
 }
 
+type AuthAction = 'login' | 'register' | 'logout';
+
 function AppContent({ auth, client, state, identity }: AppProps & { state: AuthState; identity: string | null }) {
   const wallet = useWalletConnection();
-  const authAction = useAction((name: 'login' | 'register' | 'logout') => {
+  const authAction = useAction((name: AuthAction) => {
     if (name === 'logout') wallet.disconnect();
     return auth[name]();
   });
+  const authButton = (name: AuthAction, label: string, props?: ComponentProps<typeof Button>) => (
+    <Button
+      disabled={authAction.pending}
+      onClick={() => {
+        void authAction.perform(name);
+      }}
+      {...props}
+    >
+      {label}
+    </Button>
+  );
 
   return (
     <div className="min-h-screen">
@@ -37,18 +50,7 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
         <div>
           <img src={venueMark} alt="Canton DEX" width={96} height={96} />
           <span className="font-semibold">Canton DEX</span>
-          {identity && (
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={authAction.pending}
-              onClick={() => {
-                void authAction.perform('logout');
-              }}
-            >
-              Sign out
-            </Button>
-          )}
+          {identity && authButton('logout', 'Sign out', { variant: 'secondary', size: 'sm' })}
         </div>
       </header>
       <main className="venue-main">
@@ -71,23 +73,8 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
               <h1>Sign in to Canton DEX</h1>
             </CardHeader>
             <CardContent className="grid gap-3">
-              <Button
-                disabled={authAction.pending}
-                onClick={() => {
-                  void authAction.perform('login');
-                }}
-              >
-                Sign in
-              </Button>
-              <Button
-                variant="secondary"
-                disabled={authAction.pending}
-                onClick={() => {
-                  void authAction.perform('register');
-                }}
-              >
-                Create an account
-              </Button>
+              {authButton('login', 'Sign in')}
+              {authButton('register', 'Create an account', { variant: 'secondary' })}
             </CardContent>
           </Card>
         )}

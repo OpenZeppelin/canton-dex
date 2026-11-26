@@ -2,7 +2,6 @@ import type { Onboarding, Review } from '@canton-dex/client';
 import { Card, CardContent, CardHeader } from '@openzeppelin/ui-components';
 import { describeDocument } from './documents';
 
-/** Formats a count with its noun, such as "1 pool" or "2 pools". */
 export function plural(count: number, noun: string): string {
   return `${String(count)} ${noun}${count === 1 ? '' : 's'}`;
 }

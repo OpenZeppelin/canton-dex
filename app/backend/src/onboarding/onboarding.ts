@@ -30,14 +30,9 @@ export interface OnboardingServices {
 type OnboardingRow = Selectable<OnboardingsTable>;
 
 const PREPARATION_LIFETIME_MS = 10 * 60_000;
-/** Statuses in which a read re-checks, or resumes, a registration or issuance whose outcome is unknown. */
-const RESUMABLE = new Set<OnboardingStatus>([
-  'PARTY_SUBMITTING',
-  'PARTY_UNRESOLVED',
-  'LEDGER_PENDING',
-  'LEDGER_SUBMITTING',
-  'LEDGER_UNRESOLVED',
-]);
+/** Column values that clear a review, and the issuance claimed under it. */
+const NO_REVIEW = { review_decision: null, reviewed_by: null, reviewed_at: null, approved_pools: '[]' };
+const NO_ISSUANCE_CLAIM = { issuance_command_id: null, issuance_begin_offset: null, issuance_unresolved: false };
 
 /** Formats PostgreSQL UTC `timestamptz` text, such as `2026-09-23 10:11:12.1234+00`, as an ISO instant. */
 function isoInstant(timestamptz: string): string {
@@ -52,21 +47,15 @@ function isExpired(isoTimestamp: string): boolean {
   return Date.parse(isoTimestamp) <= Date.now();
 }
 
-function onboardingStatus({
-  review_decision: decision,
-  party_status: partyStatus,
-  ...row
-}: OnboardingRow): OnboardingStatus {
+function onboardingStatus(row: OnboardingRow): OnboardingStatus {
+  const { review_decision: decision, party_status: partyStatus } = row;
   if (decision === null) return partyStatus === 'CONFIRMED' ? 'AWAITING_REVIEW' : 'AWAITING_REVIEW_AND_PARTY';
   if (decision === 'REJECTED') return 'REJECTED';
   if (row.ledger_steps) return 'COMPLETED';
-  if (partyStatus === 'CONFIRMED')
-    return row.issuance_unresolved
-      ? 'LEDGER_UNRESOLVED'
-      : row.issuance_command_id
-        ? 'LEDGER_SUBMITTING'
-        : 'LEDGER_PENDING';
-  return partyStatus === null || partyStatus === 'PREPARED' ? 'AWAITING_PARTY' : `PARTY_${partyStatus}`;
+  if (partyStatus === null || partyStatus === 'PREPARED') return 'AWAITING_PARTY';
+  if (partyStatus !== 'CONFIRMED') return `PARTY_${partyStatus}`;
+  if (row.issuance_unresolved) return 'LEDGER_UNRESOLVED';
+  return row.issuance_command_id ? 'LEDGER_SUBMITTING' : 'LEDGER_PENDING';
 }
 
 /** An ASCII party hint suggested from the legal name, within the approved hint syntax. */
@@ -113,8 +102,10 @@ function toOnboarding(row: OnboardingRow): Onboarding {
   };
 }
 
-function ownOnboarding(db: Db, account: Account) {
-  return db.selectFrom('onboardings').selectAll().where('account_id', '=', account.id);
+/** Selects the account's onboarding. With an ID, another account's record is simply not found. */
+function ownOnboarding(db: Db, account: Account, id?: string) {
+  const own = db.selectFrom('onboardings').selectAll().where('account_id', '=', account.id);
+  return id === undefined ? own : own.where('id', '=', id);
 }
 
 function requireApproval(onboarding: Onboarding): Review {
@@ -226,7 +217,7 @@ export async function prepareParty(
   publicKey: string,
 ): Promise<Onboarding> {
   const { db, parties } = services;
-  const row = await ownOnboarding(db, trader.account).where('id', '=', id).executeTakeFirst();
+  const row = await ownOnboarding(db, trader.account, id).executeTakeFirst();
   if (!row) throw new NotFound();
   const onboarding = toOnboarding(row);
   const review = requireApproval(onboarding);
@@ -254,9 +245,7 @@ export async function prepareParty(
     .returningAll()
     .executeTakeFirst();
   if (prepared) return toOnboarding(prepared);
-  const concurrent = toOnboarding(
-    await ownOnboarding(db, trader.account).where('id', '=', id).executeTakeFirstOrThrow(),
-  );
+  const concurrent = toOnboarding(await ownOnboarding(db, trader.account, id).executeTakeFirstOrThrow());
   requireApproval(concurrent);
   if (concurrent.party?.publicKey !== publicKey) throw new HttpError(409, 'Another request changed this preparation');
   return concurrent;
@@ -273,7 +262,7 @@ export async function submitParty(
   let allocationAttempt: number | undefined;
   try {
     await db.transaction().execute(async (trx) => {
-      const row = await ownOnboarding(trx, trader.account).where('id', '=', id).forUpdate().executeTakeFirst();
+      const row = await ownOnboarding(trx, trader.account, id).forUpdate().executeTakeFirst();
       if (!row) throw new NotFound();
       const onboarding = toOnboarding(row);
       requireApproval(onboarding);
@@ -303,7 +292,7 @@ export async function submitParty(
     }
     throw error;
   }
-  const row = await ownOnboarding(db, trader.account).where('id', '=', id).executeTakeFirstOrThrow();
+  const row = await ownOnboarding(db, trader.account, id).executeTakeFirstOrThrow();
   return resume(services, trader, row, { allocationAttempt });
 }
 
@@ -313,15 +302,15 @@ export async function readOwnApplication(
   trader: Caller,
   id?: string,
 ): Promise<Onboarding | null> {
-  const query = ownOnboarding(services.db, trader.account);
-  const row = await (id === undefined ? query : query.where('id', '=', id)).executeTakeFirst();
+  const row = await ownOnboarding(services.db, trader.account, id).executeTakeFirst();
   if (!row && id !== undefined) throw new NotFound();
   return row ? resume(services, trader, row) : null;
 }
 
 /**
- * Moves a signed registration towards issued pool access. A read only looks for evidence on the ledger.
- * `dispatch` is set by the request that submitted the preparation, which alone may send commands.
+ * Moves an approved application towards issued pool access: first the party registration, then the grants.
+ * A read only looks for evidence on the ledger. `dispatch` is passed by the request that submitted the
+ * preparation, which alone may send commands; its `allocationAttempt` must still be the current one.
  */
 async function resume(
   services: OnboardingServices,
@@ -329,22 +318,24 @@ async function resume(
   row: OnboardingRow,
   dispatch?: { allocationAttempt: number | undefined },
 ): Promise<Onboarding> {
-  if (!RESUMABLE.has(onboardingStatus(row))) return toOnboarding(row);
-  const reload = () => ownOnboarding(services.db, trader.account).where('id', '=', row.id).executeTakeFirstOrThrow();
-  if (row.party_status !== 'CONFIRMED') {
-    await registerParty(
-      services,
-      trader,
-      row,
-      dispatch?.allocationAttempt === row.registration_attempts ? dispatch.allocationAttempt : undefined,
-    );
+  const isRegistering = row.party_status === 'SUBMITTING' || row.party_status === 'UNRESOLVED';
+  const isIssuing = row.party_status === 'CONFIRMED' && !row.ledger_steps;
+  if (row.review_decision !== 'APPROVED' || !(isRegistering || isIssuing)) return toOnboarding(row);
+
+  const reload = () => ownOnboarding(services.db, trader.account, row.id).executeTakeFirstOrThrow();
+  if (isRegistering) {
+    const mayAllocate = dispatch?.allocationAttempt === row.registration_attempts;
+    await registerParty(services, trader, row, mayAllocate ? dispatch.allocationAttempt : undefined);
     row = await reload();
   }
   await issueAccess(services, row, dispatch !== undefined);
   return toOnboarding(await reload());
 }
 
-/** Confirms the party on the ledger and binds it to the account. `allocationAttempt` permits dispatching the saved signature. */
+/**
+ * Confirms the signed party on the ledger and binds it to the account. With an `allocationAttempt` it also
+ * sends the saved signature to Canton when the party is not registered yet.
+ */
 async function registerParty(
   { db, parties, log }: OnboardingServices,
   trader: Caller,
@@ -352,8 +343,8 @@ async function registerParty(
   allocationAttempt?: number,
 ): Promise<void> {
   const { party } = toOnboarding(row);
-  if (!party || !row.party_signature) throw new Error('Missing signed party topology');
-  if (party.status === 'CONFLICT' || party.status === 'REJECTED') return;
+  const signature = row.party_signature;
+  if (!party || !signature) throw new Error('Missing signed party topology');
   const undecided = (executor: Db) =>
     executor
       .updateTable('onboardings')
@@ -362,12 +353,13 @@ async function registerParty(
       .where('party_status', 'in', ['SUBMITTING', 'UNRESOLVED']);
   // Scoped to this attempt, so a late error cannot release a claim that a retry has taken over.
   const thisAttempt = undecided(db).where('registration_attempts', '=', row.registration_attempts);
+
   let isAllocating = false;
   try {
     let isRegistered = await parties.isRegistered(trader, party);
     if (!isRegistered && allocationAttempt !== undefined) {
       isAllocating = true;
-      await parties.allocate(trader, party, row.party_signature);
+      await parties.allocate(trader, party, signature);
       isAllocating = false;
       isRegistered = await parties.isRegistered(trader, party);
     }
@@ -378,6 +370,7 @@ async function registerParty(
   } catch (error) {
     warnUnresolved(log, row.id, 'Confirming party registration', error);
     const code = error instanceof HttpError ? error.code : undefined;
+    // Only a refusal of the very first allocation proves that Canton never saw this signature.
     if (isAllocating && allocationAttempt === 1 && code === 'PARTY_ALLOCATION_REJECTED') {
       await thisAttempt.set({ party_status: 'REJECTED', party_signature: null, registration_attempts: null }).execute();
     } else {
@@ -385,6 +378,7 @@ async function registerParty(
     }
     return;
   }
+
   await db.transaction().execute(async (trx) => {
     const confirmed = await undecided(trx).set({ party_status: 'CONFIRMED' }).returning('id').executeTakeFirst();
     if (!confirmed) return;
@@ -400,83 +394,81 @@ async function registerParty(
 }
 
 /**
- * Issues the pool grants once the party is registered and the application approved.
- * With `maySubmit` it claims a command ID and submits; without, it only looks for a command already claimed.
+ * Reserves the command ID and the ledger offset from which this issuance is searched for and deduplicated.
+ * Returns nothing when the offset is unavailable or another request claimed first.
  */
-async function issueAccess(
+async function claimIssuance(
   { db, ledger, log }: OnboardingServices,
   row: OnboardingRow,
-  maySubmit: boolean,
-): Promise<void> {
-  if (row.party_status !== 'CONFIRMED' || row.review_decision !== 'APPROVED' || row.ledger_steps) return;
-  if (!row.issuance_command_id) {
-    if (!maySubmit) return;
-    const unclaimed = db
-      .updateTable('onboardings')
-      .where('id', '=', row.id)
-      .where('issuance_command_id', 'is', null)
-      .where('review_decision', '=', 'APPROVED')
-      .where('reviewed_at', '=', row.reviewed_at);
-    let ledgerEnd: number;
-    try {
-      ledgerEnd = await ledger.ledgerEnd();
-    } catch (error) {
-      warnUnresolved(log, row.id, 'Capturing the issuance offset', error);
-      await unclaimed.set({ issuance_unresolved: true }).execute();
-      return;
-    }
-    const claimed = await unclaimed
-      .set({ issuance_command_id: randomUUID(), issuance_begin_offset: String(ledgerEnd), issuance_unresolved: false })
-      .returningAll()
-      .executeTakeFirst();
-    if (!claimed) return;
-    row = claimed;
+): Promise<OnboardingRow | undefined> {
+  const unclaimed = db
+    .updateTable('onboardings')
+    .where('id', '=', row.id)
+    .where('issuance_command_id', 'is', null)
+    .where('review_decision', '=', 'APPROVED')
+    .where('reviewed_at', '=', row.reviewed_at);
+  let ledgerEnd: number;
+  try {
+    ledgerEnd = await ledger.ledgerEnd();
+  } catch (error) {
+    warnUnresolved(log, row.id, 'Capturing the issuance offset', error);
+    await unclaimed.set({ issuance_unresolved: true }).execute();
+    return undefined;
   }
-  const onboarding = toOnboarding(row);
+  return unclaimed
+    .set({ issuance_command_id: randomUUID(), issuance_begin_offset: String(ledgerEnd), issuance_unresolved: false })
+    .returningAll()
+    .executeTakeFirst();
+}
+
+/**
+ * Issues the pool grants once the party is registered and the application approved. With `maySubmit`
+ * it claims a command and submits it; without, it only searches the ledger for a command already claimed.
+ */
+async function issueAccess(services: OnboardingServices, row: OnboardingRow, maySubmit: boolean): Promise<void> {
+  const { db, ledger, log } = services;
+  if (row.party_status !== 'CONFIRMED' || row.review_decision !== 'APPROVED' || row.ledger_steps) return;
+  const claim = row.issuance_command_id ? row : maySubmit ? await claimIssuance(services, row) : undefined;
+  if (!claim) return;
+
+  const onboarding = toOnboarding(claim);
   const review = requireApproval(onboarding);
   const operator = await accountParty(db, review.reviewedBy);
-  const commandId = row.issuance_command_id;
-  const beginOffset = Number(row.issuance_begin_offset);
-  if (!operator || !commandId || !onboarding.party || row.issuance_begin_offset === null)
+  const commandId = claim.issuance_command_id;
+  const beginOffset = Number(claim.issuance_begin_offset);
+  if (!operator || !commandId || !onboarding.party || claim.issuance_begin_offset === null)
     throw new Error('Incomplete ledger issuance claim');
   const trader = onboarding.party.partyId;
   const thisClaim = db
     .updateTable('onboardings')
-    .where('id', '=', row.id)
+    .where('id', '=', claim.id)
     .where('issuance_command_id', '=', commandId)
     .where('ledger_steps', 'is', null);
+
+  /** History before a checked offset holds no such command, so a later attempt starts its search there. */
+  const saveCheckedOffset = async (checkedOffset: number) => {
+    if (!Number.isSafeInteger(checkedOffset) || checkedOffset < beginOffset)
+      throw new Error('Invalid checked issuance offset');
+    const advanced = await thisClaim
+      .where('issuance_begin_offset', '<=', String(checkedOffset))
+      .set({ issuance_begin_offset: String(checkedOffset) })
+      .returning('id')
+      .executeTakeFirst();
+    if (!advanced) throw new HttpError(409, 'This issuance claim has changed');
+  };
+
   let issuance: Issuance | undefined;
   try {
     issuance = maySubmit
-      ? await ledger.issue(commandId, beginOffset, operator, trader, review.approvedPoolIds, async (checkedOffset) => {
-          if (!Number.isSafeInteger(checkedOffset) || checkedOffset < beginOffset)
-            throw new Error('Invalid checked issuance offset');
-          // History before this offset holds no such command, so a later attempt can start its search here.
-          const advanced = await thisClaim
-            .where('issuance_begin_offset', '<=', String(checkedOffset))
-            .set({ issuance_begin_offset: String(checkedOffset) })
-            .returning('id')
-            .executeTakeFirst();
-          if (!advanced) throw new HttpError(409, 'This issuance claim has changed');
-        })
+      ? await ledger.issue(commandId, beginOffset, operator, trader, review.approvedPoolIds, saveCheckedOffset)
       : await ledger.recover(commandId, beginOffset, operator, trader, review.approvedPoolIds);
   } catch (error) {
     if (error instanceof HttpError && error.code === 'REVIEW_AUTHORITY_CHANGED') {
-      // The delegation changed after the review. The current operator has to review again.
-      await thisClaim
-        .set({
-          review_decision: null,
-          reviewed_by: null,
-          reviewed_at: null,
-          approved_pools: '[]',
-          issuance_command_id: null,
-          issuance_begin_offset: null,
-          issuance_unresolved: false,
-        })
-        .execute();
+      // The delegation changed after the review. The current operator has to review again, under a new command.
+      await thisClaim.set({ ...NO_REVIEW, ...NO_ISSUANCE_CLAIM }).execute();
       return;
     }
-    warnUnresolved(log, row.id, 'Confirming pool access', error);
+    warnUnresolved(log, claim.id, 'Confirming pool access', error);
   }
   if (!issuance?.grants.length) {
     await thisClaim.set({ issuance_unresolved: true }).execute();

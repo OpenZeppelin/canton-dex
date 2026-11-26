@@ -22,4 +22,5 @@ it('mounts the Canton DEX logo on the home page', async () => {
 
   const logo = screen.getByRole('img', { name: 'Canton DEX' });
   expect(logo.getAttribute('src')).toBe(venueMark);
-});
+  // Importing the whole application can exceed the default five seconds on a busy machine.
+}, 20_000);

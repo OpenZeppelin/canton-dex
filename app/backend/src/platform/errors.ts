@@ -2,7 +2,7 @@ import { STATUS_CODES } from 'node:http';
 import type { FastifyReply } from 'fastify';
 
 /** Codes that separate failures sharing an HTTP status. The onboarding workflow branches on some of them. */
-export type ErrorCode =
+type ErrorCode =
   | 'INVALID_REQUEST'
   | 'UNKNOWN_ONBOARDING_POOL'
   | 'INVALID_PARTY_KEY'

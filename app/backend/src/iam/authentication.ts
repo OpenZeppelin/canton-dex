@@ -21,7 +21,7 @@ export interface Caller {
 }
 
 /** Who may call a route. A route that declares nothing is denied to everyone. */
-export type RouteAccess = 'authenticated' | Role;
+type RouteAccess = 'authenticated' | Role;
 
 declare module 'fastify' {
   interface FastifyRequest {

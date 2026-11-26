@@ -40,9 +40,7 @@ export function createWalletConnection(
   }
 
   return {
-    /** Returns the same snapshot until a connection event occurs. */
     getSnapshot: () => state,
-    /** Watches for state changes until the caller unsubscribes. */
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => {
@@ -97,7 +95,6 @@ export function createWalletConnection(
     disconnect: () => {
       reset(state.identity);
     },
-    /** Removes the MetaMask listeners and releases this connection's subscribers. */
     dispose: () => {
       reset(null);
       listeners.clear();

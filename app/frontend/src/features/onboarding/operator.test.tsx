@@ -1,0 +1,215 @@
+import type { DexClient, Onboarding } from '@canton-dex/client';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { applied, clickButton, clientForTest, onboardingIn } from '../../test/onboarding';
+import { OperatorOnboarding } from './OperatorOnboarding';
+
+const pools = [
+  { poolId: 'p1', name: 'USD / EUR' },
+  { poolId: 'p2', name: 'USD / GBP' },
+];
+
+function setup(applications: Onboarding[] = [applied]) {
+  const client: DexClient = clientForTest();
+  const list = vi.spyOn(client.admin, 'listOnboardings').mockResolvedValue(applications);
+  const listPools = vi.spyOn(client.pools, 'list').mockResolvedValue(pools);
+  const review = vi.spyOn(client.admin, 'reviewOnboarding').mockResolvedValue(onboardingIn('AWAITING_PARTY'));
+  render(<OperatorOnboarding client={client} />);
+  return { client, list, listPools, review };
+}
+
+async function openApplication(name = applied.application.legalName) {
+  await clickButton(name);
+  await screen.findByRole('heading', { name: 'Review this application' });
+}
+
+describe('the list of applications', () => {
+  it('shows a loading line and then an empty list', async () => {
+    setup([]);
+    expect(screen.getByRole('status').textContent).toBe('Loading requests…');
+    await screen.findByText('No applications yet.');
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('shows a failure with a retry that loads the list', async () => {
+    const client = clientForTest();
+    const list = vi
+      .spyOn(client.admin, 'listOnboardings')
+      .mockRejectedValueOnce(new Error('HTTP 403: This account cannot perform that operation'))
+      .mockResolvedValue([applied]);
+    render(<OperatorOnboarding client={client} />);
+    await screen.findByText(/This account cannot perform that operation/);
+    expect(screen.queryByRole('status')).toBeNull();
+    await clickButton('Try again');
+    await screen.findByRole('button', { name: applied.application.legalName });
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['AWAITING_REVIEW_AND_PARTY', 'Pending review'],
+    ['AWAITING_PARTY', 'Approved'],
+    ['COMPLETED', 'Approved'],
+    ['REJECTED', 'Rejected'],
+  ] as const)('labels an application in %s as %s', async (status, label) => {
+    setup([onboardingIn(status)]);
+    const row = (await screen.findByRole('button', { name: applied.application.legalName })).closest('tr');
+    expect(row).not.toBeNull();
+    expect(within(row as HTMLElement).getByText(label)).toBeDefined();
+    expect(within(row as HTMLElement).getByText('AR')).toBeDefined();
+  });
+
+  it('opens an application and returns to the list', async () => {
+    const other = {
+      ...applied,
+      id: 'application-2',
+      application: { ...applied.application, legalName: 'Andes Capital' },
+    };
+    setup([applied, other]);
+    await openApplication('Andes Capital');
+    expect(screen.getByRole('heading', { name: 'Andes Capital' })).toBeDefined();
+    expect(screen.queryByRole('button', { name: applied.application.legalName })).toBeNull();
+    expect(screen.getByText('passport.pdf')).toBeDefined();
+    await clickButton('All requests');
+    expect(screen.getByRole('heading', { name: 'Onboarding requests' })).toBeDefined();
+    expect(screen.getByRole('button', { name: applied.application.legalName })).toBeDefined();
+  });
+
+  it('shows the saved decision instead of the review controls', async () => {
+    const { listPools } = setup([onboardingIn('AWAITING_PARTY')]);
+    await clickButton(applied.application.legalName);
+    await screen.findByRole('heading', { name: 'Venue decision' });
+    expect(screen.getByText('Application approved.')).toBeDefined();
+    expect(screen.getByText('2 pools approved.')).toBeDefined();
+    expect(screen.queryByRole('button', { name: /Accept with/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Reject' })).toBeNull();
+    expect(listPools).not.toHaveBeenCalled();
+  });
+});
+
+describe('reviewing an application', () => {
+  it('offers the suggested party name and requires a pool', async () => {
+    const { review } = setup();
+    await openApplication();
+    await screen.findByRole('checkbox', { name: 'USD / EUR' });
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Party name' }).value).toBe(
+      applied.suggestedPartyHint,
+    );
+    expect(screen.queryByRole('alert')).toBeNull();
+    await clickButton('Accept with 0 pools');
+    expect((await screen.findByRole('alert')).textContent).toBe('Select at least one pool.');
+    expect(review).not.toHaveBeenCalled();
+  });
+
+  it.each(['invalid-name', 'dex_', 'dex_Upper', 'DEX_acme', 'dex_' + 'a'.repeat(61), ''])(
+    'refuses the party name %j',
+    async (partyHint) => {
+      const { review } = setup();
+      await openApplication();
+      fireEvent.click(await screen.findByRole('checkbox', { name: 'USD / EUR' }));
+      fireEvent.change(screen.getByRole('textbox', { name: 'Party name' }), { target: { value: partyHint } });
+      await clickButton('Accept with 1 pool');
+      await screen.findByText('Start with dex_ and use lowercase letters, digits or underscores.');
+      expect(review).not.toHaveBeenCalled();
+    },
+  );
+
+  it('trims the party name and approves the chosen pools only', async () => {
+    const { review, list } = setup();
+    await openApplication();
+    const first = await screen.findByRole('checkbox', { name: 'USD / EUR' });
+    fireEvent.click(first);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'USD / GBP' }));
+    fireEvent.click(first);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Party name' }), { target: { value: '  dex_acme_1  ' } });
+    list.mockResolvedValue([onboardingIn('AWAITING_PARTY')]);
+    await clickButton('Accept with 1 pool');
+    await waitFor(() => {
+      expect(review).toHaveBeenCalledExactlyOnceWith(applied.id, {
+        decision: 'APPROVED',
+        approvedPoolIds: ['p2'],
+        partyHint: 'dex_acme_1',
+      });
+    });
+    await screen.findByRole('heading', { name: 'Venue decision' });
+  });
+
+  it('shows why an approval failed and keeps the choices for another attempt', async () => {
+    const { review } = setup();
+    review.mockRejectedValueOnce(new Error('HTTP 400: Unknown or incompatible pool'));
+    await openApplication();
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'USD / EUR' }));
+    await clickButton('Accept with 1 pool');
+    await screen.findByText(/Unknown or incompatible pool/);
+    expect(screen.getByRole('checkbox', { name: 'USD / EUR' }).getAttribute('aria-checked')).toBe('true');
+    await clickButton('Accept with 1 pool');
+    await waitFor(() => {
+      expect(review).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it('shows a pool loading failure, blocks approval and retries', async () => {
+    const { listPools } = setup();
+    listPools.mockReset().mockRejectedValueOnce(new Error('HTTP 503: Ledger unavailable')).mockResolvedValue(pools);
+    await openApplication();
+    await screen.findByText(/Ledger unavailable/);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Accept with 0 pools' }).disabled).toBe(true);
+    // A rejection needs no pool, so it stays available.
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Reject' }).disabled).toBe(false);
+    await clickButton('Try again');
+    await screen.findByRole('checkbox', { name: 'USD / EUR' });
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Accept with 0 pools' }).disabled).toBe(false);
+  });
+
+  it('blocks approval while the venue has no pool', async () => {
+    const { listPools, review } = setup();
+    listPools.mockResolvedValue([]);
+    await openApplication();
+    await screen.findByText('No eligible pools. Approval requires a pool managed by your venue.');
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Accept with 0 pools' }).disabled).toBe(true);
+    expect(review).not.toHaveBeenCalled();
+  });
+
+  it('asks before rejecting and sends nothing when the operator keeps reviewing', async () => {
+    const { review } = setup();
+    await openApplication();
+    await clickButton('Reject');
+    const dialog = await screen.findByRole('dialog', { name: 'Reject this application?' });
+    expect(within(dialog).getByText('This decision is final. The applicant will see the rejection.')).toBeDefined();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Keep reviewing' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(review).not.toHaveBeenCalled();
+    expect(screen.getByRole('heading', { name: 'Review this application' })).toBeDefined();
+  });
+
+  it('rejects without pools or a party name, whatever was selected', async () => {
+    const { review, list } = setup();
+    await openApplication();
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'USD / EUR' }));
+    list.mockResolvedValue([onboardingIn('REJECTED')]);
+    await clickButton('Reject');
+    const dialog = await screen.findByRole('dialog', { name: 'Reject this application?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Yes, reject' }));
+    await waitFor(() => {
+      expect(review).toHaveBeenCalledExactlyOnceWith(applied.id, {
+        decision: 'REJECTED',
+        approvedPoolIds: [],
+        partyHint: null,
+      });
+    });
+    await screen.findByText('Application rejected by the venue.');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('keeps the confirmation open and explains a failed rejection', async () => {
+    const { review } = setup();
+    review.mockRejectedValueOnce(new Error('HTTP 409: This request already has a different review'));
+    await openApplication();
+    await clickButton('Reject');
+    const dialog = await screen.findByRole('dialog', { name: 'Reject this application?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Yes, reject' }));
+    await within(dialog).findByText(/This request already has a different review/);
+    expect(screen.getAllByText(/This request already has a different review/)).toHaveLength(1);
+  });
+});

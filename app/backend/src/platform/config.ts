@@ -10,7 +10,6 @@ for (const file of ['.env.local', '.env', '.env.example']) {
   if (existsSync(path)) loadEnvFile(path);
 }
 
-/** Reads an environment value, failing when it is absent or empty. */
 export function required(name: string): string {
   const value = process.env[name];
   if (!value) throw new Error(`${name} is not set`);

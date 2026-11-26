@@ -21,6 +21,13 @@ function unexpiredPreparation(party: Onboarding['party']) {
   return party?.status === 'PREPARED' && Date.parse(party.expiresAt) > Date.now() ? party : null;
 }
 
+/** The trader prepares a party, then proves the wallet holds its key, then signs. */
+const STEP_LABELS = {
+  prepare: 'Prepare party',
+  verify: 'Verify wallet key',
+  sign: 'Sign and register with MetaMask',
+};
+
 export function PartyRegistration({ client, onboarding, session, onChanged }: PartyRegistrationProps) {
   const [keyIndexText, setKeyIndexText] = useState('0');
   const [walletKey, setWalletKey] = useState<WalletKey>();
@@ -48,52 +55,58 @@ export function PartyRegistration({ client, onboarding, session, onChanged }: Pa
   const partyHint = onboarding.review?.partyHint ?? onboarding.suggestedPartyHint;
   const hashHex = party && multiHashHex(party.multiHash);
   const invalidHash = !!party && !hashHex;
-  const keyMatchesPreparation =
-    !!walletKey && walletKey.publicKey === party?.publicKey && walletKey.fingerprint === party.publicKeyFingerprint;
   const keyIndex = Number(keyIndexText);
   const validKeyIndex = keyIndexText !== '' && isKeyIndex(keyIndex);
+  const verifiedKey =
+    walletKey?.publicKey === party?.publicKey && walletKey?.fingerprint === party?.publicKeyFingerprint
+      ? walletKey
+      : undefined;
+  const step = !party ? 'prepare' : verifiedKey ? 'sign' : 'verify';
   // A result that arrives after this screen closed or the wallet session changed must not be used.
   const stillWanted = () => mounted.current && session.isCurrent();
 
+  async function prepareOrVerify() {
+    const key = walletKey ?? (await session.wallet.publicKey(keyIndex));
+    if (!stillWanted()) return;
+    const prepared =
+      unexpiredPreparation(latestParty.current) ??
+      (await client.onboarding.prepareParty(onboarding.id, { publicKey: key.publicKey })).party;
+    if (!stillWanted()) return;
+    if (key.publicKey !== prepared?.publicKey || key.fingerprint !== prepared.publicKeyFingerprint) {
+      throw new Error('Choose the wallet and key index used to prepare this party.');
+    }
+    setWalletKey(key);
+    onChanged();
+  }
+
+  async function sign(prepared: NonNullable<typeof party>, key: WalletKey) {
+    if (!unexpiredPreparation(prepared)) throw new Error('The registration expired. Prepare it again.');
+    const signed = await session.wallet.signTopology({ ...prepared, partyHint }, key, keyIndex);
+    if (!stillWanted()) return;
+    // The signature is only for the preparation that was on screen when the wallet was asked.
+    const latest = unexpiredPreparation(latestParty.current);
+    if (
+      latest?.preparationId !== prepared.preparationId ||
+      latest.expiresAt !== prepared.expiresAt ||
+      latest.multiHash !== prepared.multiHash
+    ) {
+      throw new Error('The registration changed or expired. Review it and try again.');
+    }
+    if (signed.fingerprint !== key.fingerprint) throw new Error('The signature came from a different wallet key.');
+    try {
+      await client.onboarding.confirmParty(onboarding.id, {
+        preparationId: prepared.preparationId,
+        signature: signed.signature,
+      });
+    } finally {
+      if (stillWanted()) onChanged();
+    }
+  }
+
   const register = useAction(async () => {
     if (!stillWanted() || !validKeyIndex) return;
-    if (party && keyMatchesPreparation) {
-      if (invalidHash) return;
-      if (!unexpiredPreparation(party)) throw new Error('The registration expired. Prepare it again.');
-      const signed = await session.wallet.signTopology({ ...party, partyHint }, walletKey, keyIndex);
-      if (!stillWanted()) return;
-      // The signature is only for the preparation that was on screen when the wallet was asked.
-      const latest = unexpiredPreparation(latestParty.current);
-      if (
-        latest?.preparationId !== party.preparationId ||
-        latest.expiresAt !== party.expiresAt ||
-        latest.multiHash !== party.multiHash
-      ) {
-        throw new Error('The registration changed or expired. Review it and try again.');
-      }
-      if (signed.fingerprint !== walletKey.fingerprint)
-        throw new Error('The signature came from a different wallet key.');
-      try {
-        await client.onboarding.confirmParty(onboarding.id, {
-          preparationId: party.preparationId,
-          signature: signed.signature,
-        });
-      } finally {
-        if (stillWanted()) onChanged();
-      }
-    } else {
-      const key = walletKey ?? (await session.wallet.publicKey(keyIndex));
-      if (!stillWanted()) return;
-      const prepared =
-        unexpiredPreparation(latestParty.current) ??
-        (await client.onboarding.prepareParty(onboarding.id, { publicKey: key.publicKey })).party;
-      if (!stillWanted()) return;
-      if (!prepared || key.publicKey !== prepared.publicKey || key.fingerprint !== prepared.publicKeyFingerprint) {
-        throw new Error('Choose the wallet and key index used to prepare this party.');
-      }
-      setWalletKey(key);
-      onChanged();
-    }
+    if (!party || !verifiedKey) await prepareOrVerify();
+    else if (!invalidHash) await sign(party, verifiedKey);
   });
 
   return (
@@ -152,7 +165,7 @@ export function PartyRegistration({ client, onboarding, session, onChanged }: Pa
           void register.perform();
         }}
       >
-        {!party ? 'Prepare party' : keyMatchesPreparation ? 'Sign and register with MetaMask' : 'Verify wallet key'}
+        {STEP_LABELS[step]}
       </LoadingButton>
     </div>
   );

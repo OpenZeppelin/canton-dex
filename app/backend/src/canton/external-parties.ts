@@ -77,6 +77,60 @@ function isPartyAlreadyAllocated(error: unknown): boolean {
   );
 }
 
+/** Whether the trader is connected to the venue participant and it knows the party as a local one of the DEX identity provider. */
+async function isLocalDexParty(traderLedger: LedgerApi, party: PartyTopology): Promise<boolean> {
+  const [{ participantId }, { partyDetails }] = await Promise.all([
+    traderLedger.get('/v2/parties/participant-id'),
+    traderLedger.get('/v2/parties/{party}', {
+      path: { party: party.partyId },
+      query: { 'identity-provider-id': dexIdentityProviderId },
+    }),
+  ]);
+  return (
+    participantId === party.participantId &&
+    partyDetails.some(
+      (details) =>
+        details.party === party.partyId &&
+        details.isLocal === true &&
+        details.identityProviderId === dexIdentityProviderId,
+    )
+  );
+}
+
+/** Whether the participant hosts the party with confirmation rights and has the DEX package vetted right now. */
+async function isHostedAndVetted(traderLedger: LedgerApi, party: PartyTopology, dexId: string): Promise<boolean> {
+  const [{ connectedSynchronizers = [] }, { packageStatus }, { vettedPackages = [] }] = await Promise.all([
+    traderLedger.get('/v2/state/connected-synchronizers', {
+      query: { party: party.partyId, identityProviderId: dexIdentityProviderId },
+    }),
+    traderLedger.get('/v2/packages/{package-id}/status', { path: { 'package-id': dexId } }),
+    traderLedger.post('/v2/package-vetting/list', {
+      body: {
+        packageMetadataFilter: { packageIds: [dexId] },
+        topologyStateFilter: { participantIds: [party.participantId], synchronizerIds: [party.synchronizerId] },
+      },
+    }),
+  ]);
+  const now = BigInt(Date.now()) * 1_000_000n;
+  const mayConfirm = connectedSynchronizers.some(
+    (synchronizer) =>
+      synchronizer.synchronizerId === party.synchronizerId &&
+      synchronizer.permission === 'PARTICIPANT_PERMISSION_CONFIRMATION',
+  );
+  const isVetted = vettedPackages.some(
+    (vetting) =>
+      vetting.participantId === party.participantId &&
+      vetting.synchronizerId === party.synchronizerId &&
+      vetting.packages.some(
+        (vetted) =>
+          vetted.packageId === dexId &&
+          (!vetted.validFromInclusive || epochNanos(vetted.validFromInclusive) <= now) &&
+          (!vetted.validUntilExclusive || now < epochNanos(vetted.validUntilExclusive)),
+      ),
+  );
+  return mayConfirm && packageStatus === 'PACKAGE_STATUS_REGISTERED' && isVetted;
+}
+
 const unconfirmed = (detail: string) => new HttpError(503, detail, 'PARTY_ALLOCATION_UNCONFIRMED');
 
 /** Registers a wallet-controlled party on the venue participant. Except for creating the user, every call uses the trader's own token. */
@@ -197,54 +251,10 @@ export const externalParties = {
     if (!mapping || !canActAs || !isHostActive(mapping))
       throw unconfirmed('The participant has not confirmed this user’s party assignment');
     const { dexId } = await packages();
-    const [{ participantId }, { partyDetails }] = await Promise.all([
-      traderLedger.get('/v2/parties/participant-id'),
-      traderLedger.get('/v2/parties/{party}', {
-        path: { party: party.partyId },
-        query: { 'identity-provider-id': dexIdentityProviderId },
-      }),
-    ]);
-    if (
-      participantId !== party.participantId ||
-      !partyDetails.some(
-        (details) =>
-          details.party === party.partyId &&
-          details.isLocal === true &&
-          details.identityProviderId === dexIdentityProviderId,
-      )
-    ) {
+    if (!(await isLocalDexParty(traderLedger, party))) {
       throw unconfirmed('The participant has not confirmed this party in the DEX identity provider');
     }
-    const [{ connectedSynchronizers }, { packageStatus }, { vettedPackages }] = await Promise.all([
-      traderLedger.get('/v2/state/connected-synchronizers', {
-        query: { party: party.partyId, identityProviderId: dexIdentityProviderId },
-      }),
-      traderLedger.get('/v2/packages/{package-id}/status', { path: { 'package-id': dexId } }),
-      traderLedger.post('/v2/package-vetting/list', {
-        body: {
-          packageMetadataFilter: { packageIds: [dexId] },
-          topologyStateFilter: { participantIds: [party.participantId], synchronizerIds: [party.synchronizerId] },
-        },
-      }),
-    ]);
-    const now = BigInt(Date.now()) * 1_000_000n;
-    const mayConfirm = connectedSynchronizers?.some(
-      (synchronizer) =>
-        synchronizer.synchronizerId === party.synchronizerId &&
-        synchronizer.permission === 'PARTICIPANT_PERMISSION_CONFIRMATION',
-    );
-    const isVetted = vettedPackages?.some(
-      (vetting) =>
-        vetting.participantId === party.participantId &&
-        vetting.synchronizerId === party.synchronizerId &&
-        vetting.packages.some(
-          (vetted) =>
-            vetted.packageId === dexId &&
-            (!vetted.validFromInclusive || epochNanos(vetted.validFromInclusive) <= now) &&
-            (!vetted.validUntilExclusive || now < epochNanos(vetted.validUntilExclusive)),
-        ),
-    );
-    if (!mayConfirm || packageStatus !== 'PACKAGE_STATUS_REGISTERED' || !isVetted) {
+    if (!(await isHostedAndVetted(traderLedger, party, dexId))) {
       throw unconfirmed('The venue has not confirmed hosting permissions and DEX package vetting');
     }
     return true;

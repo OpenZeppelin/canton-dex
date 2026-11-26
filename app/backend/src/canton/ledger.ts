@@ -97,13 +97,12 @@ function ledgerApi(provider: LedgerProviderWithOperations) {
 }
 export type LedgerApi = ReturnType<typeof ledgerApi>;
 
-/** Lists the user's Ledger API rights. */
 export async function userRights(api: LedgerApi, userId: string) {
   return (await api.get('/v2/users/{user-id}/rights', { path: { 'user-id': userId } })).rights ?? [];
 }
 
-export type JsonObject = Record<string, unknown>;
-export type Command = LedgerCommonSchemas['Command'];
+type JsonObject = Record<string, unknown>;
+type Command = LedgerCommonSchemas['Command'];
 
 export type Transaction = LedgerCommonSchemas['JsTransaction'];
 
@@ -120,7 +119,7 @@ export function requireText(value: unknown): string {
   return value;
 }
 
-export interface ServiceIdentity {
+interface ServiceIdentity {
   readonly configUrl: URL;
   readonly clientId: string;
   readonly clientSecret: string;
@@ -139,7 +138,7 @@ export interface Contract {
   readonly createdEventBlob: string;
 }
 
-/** Uses the Wallet SDK to obtain and cache this OAuth client's access token. */
+/** A client-credentials token source for one OAuth client. The Wallet SDK caches and refreshes the token. */
 export function serviceTokens(identity: Omit<ServiceIdentity, 'userId'>): AuthTokenProvider {
   return new AuthTokenProvider({
     method: 'client_credentials',
@@ -148,13 +147,12 @@ export function serviceTokens(identity: Omit<ServiceIdentity, 'userId'>): AuthTo
   });
 }
 
-/** Keeps DEX package and recovery rules around one service's Wallet SDK connection. */
+/** One service identity's connection to the participant: typed Ledger API calls, the Wallet SDK and snapshot reads. */
 export class Ledger {
   readonly provider: LedgerProviderWithOperations;
   readonly api: LedgerApi;
   private connecting: Promise<SDKInterface> | undefined;
 
-  /** Creates an isolated SDK token provider; authentication starts on the first request. */
   constructor(
     baseUrl: string,
     readonly identity: ServiceIdentity,
@@ -163,7 +161,7 @@ export class Ledger {
     this.api = ledgerApi(this.provider);
   }
 
-  /** Shares SDK initialization for this identity; a failed connection can be retried. */
+  /** The Wallet SDK, initialized once. A failed initialization is retried on the next call. */
   sdk(): Promise<SDKInterface> {
     this.connecting ??= SDK.create<LedgerTypes>({ ledgerProvider: this.provider }).catch((error: unknown) => {
       this.connecting = undefined;
@@ -172,7 +170,6 @@ export class Ledger {
     return this.connecting;
   }
 
-  /** Reads this service user's primary party and fails if none is assigned. */
   async primaryParty(): Promise<string> {
     const { user } = await this.api.get('/v2/authenticated-user', { query: {} });
     if (!user.primaryParty) throw new Error('The service user has no primary party');
@@ -277,7 +274,7 @@ export function ledgerForCaller(baseUrl: string, accessToken: string): LedgerApi
   return ledgerApi(new SDKLedgerProvider({ baseUrl, accessTokenProvider: AuthTokenProvider.fromToken(accessToken) }));
 }
 
-/** Builds an exercise command for the exact package ID; it does not submit anything. */
+/** An exercise command pinned to the template's exact package ID. */
 export function exercise(template: Template, contractId: string, choice: string, choiceArgument: JsonObject): Command {
   return { ExerciseCommand: { templateId: template.id, contractId, choice, choiceArgument } };
 }

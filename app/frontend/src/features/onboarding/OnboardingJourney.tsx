@@ -2,15 +2,52 @@ import type { Onboarding, OnboardingStatus } from '@canton-dex/client';
 import { WizardStepper, type WizardStepDef } from '@openzeppelin/ui-components';
 import './onboarding-journey.css';
 
-const partyTitles: Partial<Record<OnboardingStatus, string>> = {
-  PARTY_CONFLICT: 'Registration stopped',
-  PARTY_UNRESOLVED: 'Confirming party',
-  PARTY_SUBMITTING: 'Registering party',
-  PARTY_REJECTED: 'Prepare registration again',
+/** What the trader sees in each status. Every status is listed, so a new one cannot be forgotten. */
+interface StatusView {
+  message?: string;
+  /** Resubmits the saved signature. Reads never send ledger commands, so nothing else resumes these statuses. */
+  retryLabel?: string;
+  /** The trader can prepare and sign a party. */
+  registersParty?: true;
+  /** No further read can change it. */
+  final?: true;
+  partyStep?: string;
+  accessStep?: string;
+}
+
+export const statusViews: Record<OnboardingStatus, StatusView> = {
+  AWAITING_REVIEW_AND_PARTY: {},
+  AWAITING_REVIEW: {},
+  REJECTED: { final: true },
+  AWAITING_PARTY: { registersParty: true },
+  PARTY_SUBMITTING: {
+    message: 'Waiting for the participant to confirm your signed registration.',
+    partyStep: 'Registering party',
+  },
+  PARTY_REJECTED: {
+    message: 'The participant rejected the registration. Prepare a new request with your wallet.',
+    registersParty: true,
+    partyStep: 'Prepare registration again',
+  },
+  PARTY_CONFLICT: { final: true, partyStep: 'Registration stopped' },
+  PARTY_UNRESOLVED: {
+    message: 'Your signature is saved. You can check for confirmation or retry the same signed registration.',
+    retryLabel: 'Retry signed registration',
+    partyStep: 'Confirming party',
+  },
+  LEDGER_PENDING: { message: 'Your party is registered. Pool access is pending.', retryLabel: 'Retry pool access' },
+  LEDGER_SUBMITTING: { message: 'Waiting for Canton to confirm your pool access.' },
+  LEDGER_UNRESOLVED: {
+    message: 'Canton has not confirmed your pool access yet.',
+    retryLabel: 'Retry pool access',
+    accessStep: 'Confirming access',
+  },
+  COMPLETED: { final: true, accessStep: 'Access confirmed' },
 };
 
 export function OnboardingJourney({ onboarding }: { onboarding: Onboarding | null }) {
   const status = onboarding?.status;
+  const view = status ? statusViews[status] : {};
   const approved = onboarding?.review?.decision === 'APPROVED';
   const rejected = onboarding?.review?.decision === 'REJECTED';
   const partyReady = onboarding?.party?.status === 'CONFIRMED';
@@ -33,13 +70,13 @@ export function OnboardingJourney({ onboarding }: { onboarding: Onboarding | nul
     },
     {
       id: 'party',
-      title: partyReady ? 'Party ready' : ((status && partyTitles[status]) ?? 'Register party'),
+      title: partyReady ? 'Party ready' : (view.partyStep ?? 'Register party'),
       status: partyReady ? 'completed' : 'pending',
       isInvalid: conflict,
     },
     {
       id: 'access',
-      title: complete ? 'Access confirmed' : status === 'LEDGER_UNRESOLVED' ? 'Confirming access' : 'Confirm access',
+      title: view.accessStep ?? 'Confirm access',
       status: complete ? 'completed' : 'pending',
     },
   ];

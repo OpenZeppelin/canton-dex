@@ -48,7 +48,7 @@ test-backend: build-shared
 	@npm --prefix backend run test
 
 lint-backend: build-shared
-	@npx eslint backend shared demo && npx prettier --check "{backend,shared,demo}/**/*.{ts,js}" "*.js"
+	@npx eslint backend shared demo e2e && npx prettier --check "{backend,shared,demo,e2e}/**/*.{ts,js}" "*.js"
 
 run-backend: build-shared
 	@npm --prefix backend run dev
@@ -79,6 +79,12 @@ lint-frontend: build-client
 
 run-frontend: build-client
 	@npm --prefix frontend run dev
+
+# --- End to end --------------------------------------------------------------
+# Drives the running stack through Keycloak, the backend and Canton. Start it first with `make docker-run`.
+.PHONY: test-e2e
+test-e2e: build-client
+	@npx vitest run --root e2e
 
 # --- Daml contracts ----------------------------------------------------------
 .PHONY: build-contracts test-contracts lint-contracts

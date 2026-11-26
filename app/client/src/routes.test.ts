@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Onboarding, ReviewDecision } from '@canton-dex/shared';
 import { clientAnswering, clientWith, jsonResponse } from './test-support.js';
 
@@ -111,5 +111,72 @@ describe('onboarding routes', () => {
     await expect(client.onboarding.get(id)).rejects.toThrow(TypeError);
     await expect(client.admin.reviewOnboarding(id, review)).rejects.toThrow(TypeError);
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe('identifiers in paths', () => {
+  const key = { publicKey: 'wallet-key' };
+  const signed = { preparationId: 'preparation-id' };
+
+  it.each(['.', '..'])('rejects %j as a promise on every route that takes an identifier', async (dots) => {
+    const getAccessToken = vi.fn(() => 'token');
+    const { client, calls } = clientAnswering(() => jsonResponse(200, onboarding), { getAccessToken });
+    const requests = [
+      () => client.onboarding.get(dots),
+      () => client.onboarding.prepareParty(dots, key),
+      () => client.onboarding.confirmParty(dots, signed),
+      () => client.admin.reviewOnboarding(dots, review),
+    ];
+    for (const request of requests) {
+      let pending: Promise<unknown> | undefined;
+      // The failure arrives through the promise, never as a synchronous throw.
+      expect(() => (pending = request())).not.toThrow();
+      await expect(pending).rejects.toThrow(TypeError);
+    }
+    expect(getAccessToken).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(0);
+  });
+
+  it.each([
+    ['a slash', 'a/b', 'a%2Fb'],
+    ['a space', 'a b', 'a%20b'],
+    ['a percent sign', '100%', '100%25'],
+    ['three dots', '...', '...'],
+    ['unicode', 'ñ', '%C3%B1'],
+    ['an empty identifier', '', ''],
+  ])('encodes %s so it cannot change the route', async (_name, raw, encoded) => {
+    const { client, calls } = clientAnswering(() => jsonResponse(200, onboarding));
+    await client.onboarding.get(raw);
+    await client.onboarding.prepareParty(raw, key);
+    await client.onboarding.confirmParty(raw, signed);
+    await client.admin.reviewOnboarding(raw, review);
+    expect(calls.map((call) => call.url)).toEqual([
+      `https://venue.example.com/v1/onboardings/${encoded}`,
+      `https://venue.example.com/v1/onboardings/${encoded}/party/prepare`,
+      `https://venue.example.com/v1/onboardings/${encoded}/party/submit`,
+      `https://venue.example.com/v1/admin/onboardings/${encoded}/review`,
+    ]);
+  });
+
+  it('retries a saved signature by sending the preparation alone', async () => {
+    const { client, calls } = clientAnswering(() => jsonResponse(200, onboarding));
+    await client.onboarding.confirmParty(onboarding.id, signed);
+    expect(calls[0]?.body).toBe(JSON.stringify(signed));
+  });
+
+  it('passes the abort signal of every operation to fetch', async () => {
+    const { signal } = new AbortController();
+    const { client, calls } = clientAnswering(() => jsonResponse(200, onboarding));
+    await client.me({ signal });
+    await client.pools.list({ signal });
+    await client.admin.listOnboardings({ signal });
+    await client.onboarding.mine({ signal });
+    await client.onboarding.get(onboarding.id, { signal });
+    await client.onboarding.submitApplication(onboarding.application, { signal });
+    await client.onboarding.prepareParty(onboarding.id, key, { signal });
+    await client.onboarding.confirmParty(onboarding.id, signed, { signal });
+    await client.admin.reviewOnboarding(onboarding.id, review, { signal });
+    expect(calls).toHaveLength(9);
+    expect(calls.every((call) => call.signal === signal)).toBe(true);
   });
 });

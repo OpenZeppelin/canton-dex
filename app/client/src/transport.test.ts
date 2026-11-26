@@ -166,3 +166,121 @@ describe('cancellation', () => {
     expect(calls[0]?.signal).toBe(controller.signal);
   });
 });
+
+describe('problem details', () => {
+  it.each([
+    [400, 'INVALID_REQUEST', 'body/legalName must NOT have more than 120 characters'],
+    [401, undefined, 'A valid access token is required'],
+    [403, undefined, 'This account cannot perform that operation'],
+    [404, undefined, 'Resource not found'],
+    [409, 'PARTY_ALREADY_EXISTS', 'This party is already registered on the synchronizer'],
+    [500, undefined, 'The request could not be completed'],
+    [503, 'PARTY_ALLOCATION_UNCONFIRMED', 'The participant has not confirmed this party'],
+  ] as const)('exposes the status, code and detail of HTTP %i', async (status, code, detail) => {
+    const { client, calls } = clientAnswering(() =>
+      jsonResponse(status, { status, detail, ...(code ? { code } : {}) }, 'application/problem+json'),
+    );
+    const error: unknown = await client.onboarding.submitApplication(APPLICATION).catch((failure: unknown) => failure);
+    expect(error).toBeInstanceOf(DexClientError);
+    expect(error).toMatchObject({ kind: 'http', status, message: `HTTP ${String(status)}: ${detail}` });
+    expect((error as DexClientError).problem).toEqual({ status, detail, ...(code ? { code } : {}) });
+    // A failed POST is never repeated: the caller decides.
+    expect(calls).toHaveLength(1);
+  });
+
+  it('describes the failure with the title when the problem has no detail', async () => {
+    const { client } = clientAnswering(() => jsonResponse(404, { title: 'Not Found', status: 404 }));
+    await expect(client.me()).rejects.toMatchObject({
+      message: 'HTTP 404: Not Found',
+      problem: { title: 'Not Found' },
+    });
+  });
+
+  it.each([
+    ['fields of the wrong type', { title: 5, detail: ['leaked'], code: null, status: '409' }],
+    ['an array', [{ detail: 'not a problem' }]],
+    ['a string', 'Conflict'],
+    ['an empty object', {}],
+  ])('ignores a problem body made of %s', async (_name, body) => {
+    const { client } = clientAnswering(() => jsonResponse(409, body));
+    await expect(client.me()).rejects.toMatchObject({
+      kind: 'http',
+      status: 409,
+      problem: undefined,
+      message: 'HTTP 409',
+    });
+  });
+
+  it('keeps the well-typed fields of a partly malformed problem', async () => {
+    const { client } = clientAnswering(() => jsonResponse(400, { detail: 7, code: 'INVALID_REQUEST', status: 400 }));
+    const error: unknown = await client.me().catch((failure: unknown) => failure);
+    expect((error as DexClientError).problem).toEqual({ code: 'INVALID_REQUEST', status: 400 });
+    expect((error as DexClientError).message).toBe('HTTP 400');
+  });
+});
+
+describe('token provider and base URL corner cases', () => {
+  it('reports authentication for an empty token', async () => {
+    const { client, calls } = clientAnswering(() => jsonResponse(200, {}), { getAccessToken: () => '' });
+    await expect(client.me()).rejects.toMatchObject({
+      kind: 'authentication',
+      message: 'No access token is available',
+    });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('reports authentication when the token provider throws synchronously', async () => {
+    const cause = new Error('Keycloak is not initialised');
+    const { client, calls } = clientAnswering(() => jsonResponse(200, {}), {
+      getAccessToken: () => {
+        throw cause;
+      },
+    });
+    await expect(client.me()).rejects.toMatchObject({ kind: 'authentication', cause });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('reads the token again for every request', async () => {
+    const getAccessToken = vi.fn<() => string>().mockReturnValueOnce('first').mockReturnValueOnce('second');
+    const { client, calls } = clientAnswering(() => jsonResponse(200, {}), { getAccessToken });
+    await client.me();
+    await client.me();
+    expect(calls.map((call) => call.headers.authorization)).toEqual(['Bearer first', 'Bearer second']);
+  });
+
+  it.each([
+    ['  /api//  ', '/api/v1/me'],
+    ['https://venue.example.com///', 'https://venue.example.com/v1/me'],
+    ['/', '/v1/me'],
+  ])('trims whitespace and trailing slashes from %j', async (baseUrl, expected) => {
+    const { client, calls } = clientAnswering(() => jsonResponse(200, {}), { baseUrl });
+    await client.me();
+    expect(calls[0]?.url).toBe(expected);
+  });
+});
+
+describe('successful bodies', () => {
+  it.each([
+    ['an object', { accountId: 'a' }],
+    ['an array', [{ poolId: 'p', name: 'BASE/QUOTE' }]],
+    ['an empty array', []],
+  ])('returns %s unchanged', async (_name, body) => {
+    const { client } = clientAnswering(() => jsonResponse(200, body));
+    await expect(client.me()).resolves.toEqual(body);
+  });
+
+  it.each([
+    ['a number', 0],
+    ['a boolean', false],
+    ['an empty string', ''],
+  ])('rejects %s as a response', async (_name, body) => {
+    const { client } = clientAnswering(() => jsonResponse(200, body));
+    await expect(client.me()).rejects.toMatchObject({ kind: 'response' });
+    await expect(client.onboarding.mine()).rejects.toMatchObject({ kind: 'response' });
+  });
+
+  it('accepts any 2xx status', async () => {
+    const { client } = clientAnswering(() => jsonResponse(201, { id: 'created' }));
+    await expect(client.onboarding.submitApplication(APPLICATION)).resolves.toEqual({ id: 'created' });
+  });
+});

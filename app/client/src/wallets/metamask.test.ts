@@ -240,3 +240,212 @@ it('keeps Snap requests and event listeners on the authorized provider when anot
   await expect(wallet.signTopology(registration, signer, 7)).rejects.toMatchObject({ kind: 'rejected' });
   expect(replacement.provider.request).not.toHaveBeenCalled();
 });
+
+const keyHex = Array.from(atob(signer.publicKey), (char) => char.charCodeAt(0).toString(16).padStart(2, '0')).join('');
+
+async function connectedWallet() {
+  const { provider } = flask({ [SNAP_ID]: installed });
+  const wallet = createMetaMaskWallet();
+  await wallet.connect();
+  provider.request.mockClear();
+  return { wallet, provider };
+}
+
+it.each([-1, 1001, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
+  'refuses key index %s before asking the Snap',
+  async (keyIndex) => {
+    const { wallet, provider } = await connectedWallet();
+    await expect(wallet.publicKey(keyIndex)).rejects.toMatchObject({ kind: 'response' });
+    await expect(wallet.signTopology(registration, signer, keyIndex)).rejects.toMatchObject({ kind: 'response' });
+    expect(provider.request).not.toHaveBeenCalled();
+  },
+);
+
+it.each([0, 1000])('accepts the boundary key index %i', async (keyIndex) => {
+  const { wallet, provider } = await connectedWallet();
+  provider.request.mockResolvedValueOnce({ spkiDer: keyHex, fingerprint: signer.fingerprint });
+  await expect(wallet.publicKey(keyIndex)).resolves.toEqual(signer);
+  expect(provider.request.mock.lastCall?.[0].params).toMatchObject({ request: { params: { keyIndex } } });
+});
+
+it.each([
+  ['no key', { fingerprint: signer.fingerprint }],
+  ['a key that is not text', { spkiDer: 42, fingerprint: signer.fingerprint }],
+  ['a truncated key', { spkiDer: keyHex.slice(0, -2), fingerprint: signer.fingerprint }],
+  ['a key with trailing bytes', { spkiDer: keyHex + '00', fingerprint: signer.fingerprint }],
+  ['a key on another curve', { spkiDer: keyHex.replace('2b8104000a', '2a8648ce3d'), fingerprint: signer.fingerprint }],
+  ['a compressed curve point', { spkiDer: keyHex.replace('03420004', '03420002'), fingerprint: signer.fingerprint }],
+  ['a key that is not hexadecimal', { spkiDer: 'zz' + keyHex.slice(2), fingerprint: signer.fingerprint }],
+  ['no fingerprint', { spkiDer: keyHex }],
+  ['the fingerprint of another key', { spkiDer: keyHex, fingerprint: '1220' + 'ab'.repeat(32) }],
+  ['an uppercase fingerprint', { spkiDer: keyHex, fingerprint: signer.fingerprint.toUpperCase() }],
+])('rejects a public key answer with %s', async (_name, answer) => {
+  const { wallet, provider } = await connectedWallet();
+  provider.request.mockResolvedValueOnce(answer);
+  await expect(wallet.publicKey(0)).rejects.toMatchObject({ kind: 'response' });
+});
+
+it('accepts a key with a 0x prefix and uppercase digits', async () => {
+  const { wallet, provider } = await connectedWallet();
+  provider.request.mockResolvedValueOnce({ spkiDer: '0X' + keyHex.toUpperCase(), fingerprint: signer.fingerprint });
+  await expect(wallet.publicKey(0)).resolves.toEqual(signer);
+});
+
+it.each([
+  ['no signature', { fingerprint: signer.fingerprint }],
+  ['a signature that is not a DER sequence', { derSignature: '3106020101020102', fingerprint: signer.fingerprint }],
+  ['a declared length longer than the bytes', { derSignature: '3007020101020102', fingerprint: signer.fingerprint }],
+  ['a declared length shorter than the bytes', { derSignature: '3005020101020102', fingerprint: signer.fingerprint }],
+  ['an odd number of digits', { derSignature: '300602010102010', fingerprint: signer.fingerprint }],
+  ['too few bytes', { derSignature: '30020101', fingerprint: signer.fingerprint }],
+  ['too many bytes', { derSignature: '3047' + '01'.repeat(71), fingerprint: signer.fingerprint }],
+  ['no signing fingerprint', { derSignature: '3006020101020102' }],
+  ['a fingerprint without the multihash prefix', { derSignature: '3006020101020102', fingerprint: 'ab'.repeat(34) }],
+  ['a fingerprint that is too short', { derSignature: '3006020101020102', fingerprint: '1220abcd' }],
+  ['an uppercase fingerprint', { derSignature: '3006020101020102', fingerprint: signer.fingerprint.toUpperCase() }],
+])('rejects a signature answer with %s', async (_name, answer) => {
+  const { wallet, provider } = await connectedWallet();
+  provider.request.mockResolvedValueOnce(answer);
+  await expect(wallet.signTopology(registration, signer, 0)).rejects.toMatchObject({ kind: 'response' });
+});
+
+it.each([
+  ['null', null],
+  ['a string', 'ok'],
+  ['an array', [{ spkiDer: keyHex }]],
+])('rejects %s as a Snap answer', async (_name, answer) => {
+  const { wallet, provider } = await connectedWallet();
+  provider.request.mockResolvedValueOnce(answer);
+  await expect(wallet.publicKey(0)).rejects.toMatchObject({ kind: 'response' });
+  provider.request.mockResolvedValueOnce(answer);
+  await expect(wallet.signTopology(registration, signer, 0)).rejects.toMatchObject({ kind: 'response' });
+});
+
+const otherKey = {
+  publicKey: signer.publicKey.slice(0, -4) + 'AAA=',
+  fingerprint: '1220' + 'cd'.repeat(32),
+};
+
+it.each([
+  ['a multihash that is not base64', { multiHash: '***' }],
+  ['a multihash without padding', { multiHash: registration.multiHash.replace(/=+$/, '') }],
+  ['a multihash of 33 bytes', { multiHash: btoa('\x12\x20' + '\x01'.repeat(31)) }],
+  ['a multihash with another hash function', { multiHash: btoa('\x13\x20' + '\x01'.repeat(32)) }],
+  ['an empty multihash', { multiHash: '' }],
+  ['a transaction that is not base64', { topologyTransactions: ['***'] }],
+  ['a transaction that is not protobuf', { topologyTransactions: [btoa('not a topology transaction')] }],
+  ['a truncated transaction', { topologyTransactions: [registration.topologyTransactions[0]?.slice(0, 40) ?? ''] }],
+  ['a party ID with another namespace', { partyId: `topology-encoding-check::1220${'00'.repeat(32)}` }],
+  ['a party hint the operator did not approve', { partyHint: 'someone-else' }],
+  ['an empty participant', { participantId: '' }],
+])('refuses to sign a registration with %s', async (_name, change) => {
+  const { wallet, provider } = await connectedWallet();
+  await expect(wallet.signTopology({ ...registration, ...change }, signer, 0)).rejects.toMatchObject({
+    kind: 'response',
+  });
+  expect(provider.request).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['a different key with the same fingerprint claim', { ...otherKey, fingerprint: signer.fingerprint }],
+  ['a different fingerprint', { ...signer, fingerprint: otherKey.fingerprint }],
+  ['a key that is not base64', { ...signer, publicKey: '***' }],
+])('refuses to sign for %s', async (_name, key) => {
+  const { wallet, provider } = await connectedWallet();
+  await expect(wallet.signTopology(registration, key, 0)).rejects.toMatchObject({ kind: 'response' });
+  expect(provider.request).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['error code 4001', { code: 4001 }],
+  ['a nested public key refusal', { data: { cause: { message: 'Snap: User rejected public key export' } } }],
+  ['a topology signing refusal', new Error('User rejected topology signing')],
+])('reports %s as a dismissed prompt', async (_name, cause) => {
+  const { wallet, provider } = await connectedWallet();
+  provider.request.mockRejectedValueOnce(cause);
+  const error: unknown = await wallet.publicKey(0).catch((failure: unknown) => failure);
+  expect(error).toMatchObject({ kind: 'rejected', message: 'You dismissed the MetaMask prompt.', cause });
+});
+
+it.each([
+  ['an unrelated refusal', new Error('User rejected something else entirely'), 'User rejected something else entirely'],
+  ['a failure without a message', {}, 'no reason given'],
+  ['a text failure', 'Snap crashed', 'Snap crashed'],
+  [
+    'repeated nested messages',
+    { message: 'Outer', data: { message: 'Outer' }, cause: { message: ' Inner ' } },
+    'Outer Inner',
+  ],
+  [
+    'more than three messages',
+    { message: 'one', data: { message: 'two', cause: { message: 'three', error: { message: 'four' } } } },
+    'one two three',
+  ],
+])('explains %s as a Snap failure', async (_name, cause, reason) => {
+  const { wallet, provider } = await connectedWallet();
+  provider.request.mockRejectedValueOnce(cause);
+  await expect(wallet.publicKey(0)).rejects.toMatchObject({
+    kind: 'snap',
+    message: `MetaMask could not run canton_getPublicKey: ${reason}`,
+  });
+});
+
+it('reports a wallet without the Snap as disconnected and installs it only when asked', async () => {
+  const { provider } = flask({});
+  const wallet = createMetaMaskWallet();
+  expect(await wallet.status()).toBe('disconnected');
+  expect(provider.request.mock.calls.map(([call]) => call.method)).toEqual(['wallet_getSnaps']);
+});
+
+it.each([
+  ['an entry that is not an object', { [SNAP_ID]: 'installed' }, 'response'],
+  ['an answer that is not an object', 'none', 'response'],
+])('rejects a Snap listing with %s', async (_name, snaps, kind) => {
+  flask(snaps);
+  const wallet = createMetaMaskWallet();
+  expect(await wallet.status()).toBe('disconnected');
+  await expect(wallet.connect()).rejects.toMatchObject({ kind });
+});
+
+it('fails when MetaMask answers the installation without the Snap', async () => {
+  const { provider } = flask();
+  provider.request.mockResolvedValueOnce({}).mockResolvedValueOnce({ 'npm:another-snap': installed });
+  await expect(createMetaMaskWallet().connect()).rejects.toMatchObject({
+    kind: 'snap',
+    message: 'MetaMask did not install the Canton Snap.',
+  });
+});
+
+it('lets a failed connection be retried and then shares one authorization', async () => {
+  const { provider } = flask();
+  const wallet = createMetaMaskWallet();
+  provider.request.mockRejectedValueOnce({ code: 4001 });
+  await expect(wallet.connect()).rejects.toMatchObject({ kind: 'rejected' });
+  provider.request.mockClear();
+  await Promise.all([wallet.connect(), wallet.connect()]);
+  await wallet.connect();
+  expect(provider.request.mock.calls.filter(([call]) => call.method === 'wallet_requestSnaps')).toHaveLength(1);
+});
+
+it.each([
+  ['a different rdns', { info: { rdns: 'io.metamask' } }],
+  ['no info', {}],
+  ['a provider without event methods', { info: { rdns: 'io.metamask.flask' }, provider: { request: vi.fn() } }],
+  ['a provider that says it is not MetaMask', { info: { rdns: 'io.metamask.flask' }, isMetaMask: false }],
+])('does not use an announcement with %s', async (_name, announcement) => {
+  const { provider } = flask({ [SNAP_ID]: installed });
+  window.removeEventListener('eip6963:requestProvider', announceFlask ?? (() => undefined));
+  const { isMetaMask, ...detail } = { isMetaMask: true, provider, ...announcement };
+  window.addEventListener('eip6963:requestProvider', () => {
+    window.dispatchEvent(
+      new CustomEvent('eip6963:announceProvider', {
+        detail: { ...detail, provider: detail.provider === provider ? { ...provider, isMetaMask } : detail.provider },
+      }),
+    );
+  });
+  const wallet = createMetaMaskWallet();
+  expect(await wallet.status()).toBe('missing');
+  await expect(wallet.connect()).rejects.toMatchObject({ kind: 'missing' });
+  await expect(wallet.publicKey(0)).rejects.toMatchObject({ kind: 'missing' });
+  expect(provider.request).not.toHaveBeenCalled();
+});

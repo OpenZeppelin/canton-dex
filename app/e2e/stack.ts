@@ -1,0 +1,185 @@
+/**
+ * Drives the running LocalNet stack the way the web app does: Keycloak's login form, the client SDK and
+ * a wallet key. A software key stands in for the Canton Snap, whose prompts cannot be automated.
+ */
+import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign, type KeyObject } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { parseEnv } from 'node:util';
+import { createDexClient, DexClientError, type DexClient, type OnboardingDocument } from '@canton-dex/client';
+import { signingKeyFingerprint, type SigningAlgorithm } from '@canton-dex/shared/topology';
+import { expect } from 'vitest';
+
+const env = Object.assign(
+  {},
+  ...['.env.example', '.env', '.env.local'].map((file) => {
+    const path = new URL(`../${file}`, import.meta.url);
+    return existsSync(path) ? parseEnv(readFileSync(path, 'utf8')) : {};
+  }),
+) as Record<string, string | undefined>;
+
+function setting(name: string, fallback?: string): string {
+  const value = process.env[name] ?? env[name] ?? fallback;
+  if (!value) throw new Error(`${name} is not set`);
+  return value;
+}
+
+const keycloakUrl = `http://keycloak.localhost:${setting('KEYCLOAK_PORT')}`;
+const realm = setting('KEYCLOAK_REALM');
+const realmUrl = `${keycloakUrl}/realms/${realm}`;
+const clientId = setting('KEYCLOAK_CLIENT_ID');
+const redirectUri = `http://localhost:${setting('FRONTEND_PORT', setting('FRONTEND_INTERNAL_PORT'))}/`;
+export const backendUrl = `http://localhost:${setting('BACKEND_PORT')}`;
+export const ledgerUrl = `http://localhost:${setting('APP_PROVIDER_LEDGER_PORT')}`;
+export const partyPrefix = setting('PARTY_HINT');
+
+export interface Session {
+  readonly client: DexClient;
+  readonly accessToken: string;
+  /** The Keycloak subject, which is also the Ledger API user ID. */
+  readonly subject: string;
+}
+
+/** The browser's authorization-code flow with PKCE, through Keycloak's login form. */
+export async function signIn(username: string, password: string): Promise<Session> {
+  const verifier = randomBytes(32).toString('base64url');
+  const authorization = new URL(`${realmUrl}/protocol/openid-connect/auth`);
+  authorization.search = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    response_type: 'code',
+    scope: 'openid',
+    code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+    code_challenge_method: 'S256',
+  }).toString();
+  const loginPage = await fetch(authorization, { redirect: 'manual' });
+  const cookies = loginPage.headers
+    .getSetCookie()
+    .map((cookie) => cookie.split(';')[0])
+    .join('; ');
+  const formAction = /<form[^>]*action="([^"]+)"/.exec(await loginPage.text())?.[1]?.replaceAll('&amp;', '&');
+  if (!formAction) throw new Error(`Keycloak showed no login form for ${username} (HTTP ${String(loginPage.status)})`);
+  const submitted = await fetch(formAction, {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { cookie: cookies },
+    body: new URLSearchParams({ username, password }),
+  });
+  const code = new URL(submitted.headers.get('location') ?? 'http://no-redirect').searchParams.get('code');
+  if (!code) throw new Error(`Keycloak refused the login of ${username} (HTTP ${String(submitted.status)})`);
+  const response = await fetch(`${realmUrl}/protocol/openid-connect/token`, {
+    method: 'POST',
+    body: new URLSearchParams({
+      grant_type: 'authorization_code',
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      code,
+      code_verifier: verifier,
+    }),
+  });
+  const { access_token: accessToken } = (await response.json()) as { access_token?: string };
+  if (!accessToken) throw new Error(`Keycloak issued no token for ${username} (HTTP ${String(response.status)})`);
+  const { sub } = JSON.parse(Buffer.from(accessToken.split('.')[1] ?? '', 'base64url').toString()) as { sub: string };
+  return {
+    accessToken,
+    subject: sub,
+    client: createDexClient({ baseUrl: backendUrl, getAccessToken: () => accessToken }),
+  };
+}
+
+export function signInAsOperator(): Promise<Session> {
+  return signIn(
+    setting('DEX_DEMO_OPERATOR_USERNAME', 'operator'),
+    setting('DEX_DEMO_OPERATOR_PASSWORD', 'operator-local'),
+  );
+}
+
+/** Registers a new user in the DEX realm through Keycloak's admin API and signs them in. */
+export async function signUpTrader(): Promise<Session & { readonly name: string }> {
+  const name = `e2e-${randomUUID().slice(0, 8)}`;
+  const password = randomUUID();
+  const admin = await fetch(`${keycloakUrl}/realms/master/protocol/openid-connect/token`, {
+    method: 'POST',
+    body: new URLSearchParams({
+      grant_type: 'password',
+      client_id: 'admin-cli',
+      username: setting('KEYCLOAK_ADMIN'),
+      password: setting('KEYCLOAK_ADMIN_PASSWORD'),
+    }),
+  });
+  const { access_token: adminToken } = (await admin.json()) as { access_token?: string };
+  const created = await fetch(`${keycloakUrl}/admin/realms/${realm}/users`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${adminToken ?? ''}`, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      username: name,
+      enabled: true,
+      emailVerified: true,
+      email: `${name}@example.com`,
+      firstName: 'End',
+      lastName: 'To End',
+      credentials: [{ type: 'password', value: password, temporary: false }],
+    }),
+  });
+  if (created.status !== 201) throw new Error(`Keycloak did not create ${name} (HTTP ${String(created.status)})`);
+  return { ...(await signIn(name, password)), name };
+}
+
+export interface Wallet {
+  readonly algorithm: SigningAlgorithm;
+  /** Base64 DER SubjectPublicKeyInfo, as the Canton Snap exports it. */
+  readonly publicKey: string;
+  readonly fingerprint: string;
+  /** Signs the multihash as the wallet does: raw Ed25519, or DER ECDSA over SHA-256 for secp256k1. */
+  sign(multiHash: string): string;
+}
+
+export async function createWallet(algorithm: SigningAlgorithm): Promise<Wallet> {
+  const pair: { publicKey: KeyObject; privateKey: KeyObject } =
+    algorithm === 'ED25519' ? generateKeyPairSync('ed25519') : generateKeyPairSync('ec', { namedCurve: 'secp256k1' });
+  const spki = pair.publicKey.export({ format: 'der', type: 'spki' });
+  return {
+    algorithm,
+    publicKey: spki.toString('base64'),
+    fingerprint: await signingKeyFingerprint(spki, algorithm),
+    sign: (multiHash) =>
+      sign(algorithm === 'ED25519' ? null : 'sha256', Buffer.from(multiHash, 'base64'), pair.privateKey).toString(
+        'base64',
+      ),
+  };
+}
+
+export function simulatedDocument(changes: Partial<OnboardingDocument> = {}): OnboardingDocument {
+  return {
+    id: randomUUID(),
+    category: 'IDENTITY',
+    fileName: 'passport.pdf',
+    mediaType: 'application/pdf',
+    sizeBytes: 182_311,
+    simulated: true,
+    ...changes,
+  };
+}
+
+/** Expects the call to fail with this HTTP status and, when given, this problem code. Returns the problem detail. */
+export async function expectProblem(call: () => Promise<unknown>, status: number, code?: string): Promise<string> {
+  const failure = await call().then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  expect(failure, 'the call should have failed').toBeInstanceOf(DexClientError);
+  const error = failure as DexClientError;
+  expect({ status: error.status, code: error.problem?.code }).toEqual({ status, code });
+  return error.problem?.detail ?? '';
+}
+
+/** Calls the participant's JSON Ledger API with the session's own token, as a wallet or script would. */
+export async function ledger<T>(session: Session, path: string, body?: object): Promise<T> {
+  const response = await fetch(`${ledgerUrl}${path}`, {
+    method: body ? 'POST' : 'GET',
+    headers: { authorization: `Bearer ${session.accessToken}`, 'content-type': 'application/json' },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  if (!response.ok)
+    throw new Error(`Ledger API ${path} answered HTTP ${String(response.status)}: ${await response.text()}`);
+  return (await response.json()) as T;
+}
