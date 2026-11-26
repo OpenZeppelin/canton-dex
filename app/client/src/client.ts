@@ -1,35 +1,159 @@
-import { createSend, get, post, segment } from './core/http.js';
-import { createOnboardingApi } from './modules/onboarding/index.js';
-import type { DexClientConfig, RequestOptions } from './types/common.js';
-import type { Onboarding, ReviewDecisionInput } from './types/onboarding.js';
-import type { PoolSummary } from './types/pool.js';
-import type { Profile } from './types/profile.js';
+import type {
+  Onboarding, OnboardingApplication, PartyKey, PartySubmission, PoolSummary, ProblemDetails, Profile, ReviewDecision,
+} from '@canton-dex/shared';
+
+export interface RequestOptions {
+  /** Passed to fetch. An already aborted signal prevents dispatch. */
+  signal?: AbortSignal;
+}
+
+export interface DexClientConfig {
+  /** An absolute URL or a root-relative prefix such as `/api`. Trailing slashes are removed. */
+  baseUrl: string;
+  /** Supplies the current access token for each request. */
+  getAccessToken: () => string | null | Promise<string | null>;
+  fetchImpl?: typeof fetch;
+}
 
 /**
- * Creates a client for the DEX backend at `baseUrl`. It reads the access token for
- * each request and never retries a request. Invalid configuration
- * throws `TypeError` before any request is sent.
+ * - `authentication`: no usable token, so nothing was sent.
+ * - `http`: the server answered with a non-2xx status.
+ * - `network`: the request failed before a response was returned.
+ * - `response`: a 2xx body was unreadable or was not a JSON object or array.
  */
-export function createDexClient(config: DexClientConfig) {
-  const send = createSend(config);
+export type DexClientErrorKind = 'authentication' | 'http' | 'network' | 'response';
+
+/**
+ * A failed request. A cancelled request rejects with the caller's signal reason instead.
+ * `problem` and `cause` are copied from the server and the runtime without redaction.
+ */
+export class DexClientError extends Error {
+  readonly status: number | undefined;
+  readonly problem: Partial<ProblemDetails> | undefined;
+
+  constructor(
+    readonly kind: DexClientErrorKind, message: string,
+    { status, problem, cause }: { status?: number; problem?: Partial<ProblemDetails> | undefined; cause?: unknown } = {},
+  ) {
+    super(message, { cause });
+    this.name = 'DexClientError';
+    this.status = status;
+    this.problem = problem;
+  }
+}
+
+/** Keeps the Problem Details fields that have the expected type and drops everything else. */
+function readProblem(body: unknown): Partial<ProblemDetails> | undefined {
+  if (typeof body !== 'object' || body === null) return undefined;
+  const source: Record<string, unknown> = { ...body };
+  const problem: Partial<ProblemDetails> = {};
+  for (const field of ['title', 'detail', 'code'] as const) {
+    const value = source[field];
+    if (typeof value === 'string') problem[field] = value;
+  }
+  if (typeof source.status === 'number') problem.status = source.status;
+  return Object.keys(problem).length > 0 ? problem : undefined;
+}
+
+/** `.` and `..` are rejected because URL parsing would normalize them into another route. */
+function pathSegment(id: string): string {
+  if (id === '.' || id === '..') throw new TypeError('An identifier cannot be a dot segment');
+  return encodeURIComponent(id);
+}
+
+/**
+ * Creates a client for the DEX backend. Each call reads the access token, fetches once and never
+ * retries: after a lost POST response the caller decides whether to repeat it. Responses are not
+ * validated beyond being a JSON object or array.
+ */
+export function createDexClient({ baseUrl, getAccessToken, fetchImpl = globalThis.fetch }: DexClientConfig) {
+  const base = baseUrl.trim().replace(/\/+$/, '');
+
+  /** Sends a POST when `body` is given and a GET otherwise. `nullable` accepts a JSON `null` result. */
+  async function send<T>(path: string, { signal }: RequestOptions = {}, body?: unknown, nullable = false): Promise<T> {
+    signal?.throwIfAborted();
+    let token: string | null;
+    try {
+      token = await getAccessToken();
+    } catch (cause) {
+      // An aborted signal takes precedence over every later failure.
+      signal?.throwIfAborted();
+      throw new DexClientError('authentication', 'The access token provider failed', { cause });
+    }
+    signal?.throwIfAborted();
+    if (!token?.trim()) throw new DexClientError('authentication', 'No access token is available');
+
+    let response: Response;
+    try {
+      response = await fetchImpl(base + path, {
+        method: body === undefined ? 'GET' : 'POST',
+        headers: {
+          accept: 'application/json, application/problem+json',
+          authorization: `Bearer ${token}`,
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        },
+        body: body === undefined ? null : JSON.stringify(body),
+        signal: signal ?? null,
+        // Omit cookies and reject redirects to keep Authorization on this request.
+        credentials: 'omit',
+        redirect: 'error',
+      });
+    } catch (cause) {
+      signal?.throwIfAborted();
+      throw new DexClientError('network', 'The request did not complete', { cause });
+    }
+    // A failed body read keeps the HTTP status unless the caller aborted.
+    const text = await response.text().catch(() => {
+      signal?.throwIfAborted();
+      return '';
+    });
+    let result: unknown;
+    try {
+      result = JSON.parse(text);
+    } catch {
+      result = undefined;
+    }
+    if (!response.ok) {
+      const problem = readProblem(result);
+      const detail = problem?.detail ?? problem?.title;
+      const status = `HTTP ${String(response.status)}`;
+      throw new DexClientError('http', detail === undefined ? status : `${status}: ${detail}`, { status: response.status, problem });
+    }
+    if (typeof result !== 'object' || (result === null && !nullable)) {
+      throw new DexClientError('response', 'The venue returned a body that is not JSON');
+    }
+    return result as T;
+  }
+
+  const onboardingPath = (id: string) => `/v1/onboardings/${pathSegment(id)}`;
   return {
-    /** Returns the signed-in account's stored role and current party binding. */
-    me: (options?: RequestOptions) => get<Profile>(send, '/v1/me', options),
-    onboarding: createOnboardingApi(send),
+    /** The signed-in account's stored role and party binding. */
+    me: async (options?: RequestOptions) => send<Profile>('/v1/me', options),
+    onboarding: {
+      /** The trader's own onboarding, or null before they have applied. */
+      mine: async (options?: RequestOptions) => send<Onboarding | null>('/v1/onboardings/mine', options, undefined, true),
+      /** Fails with HTTP 409 when the account already has an application or a party. */
+      submitApplication: async (application: OnboardingApplication, options?: RequestOptions) =>
+        send<Onboarding>('/v1/onboardings', options, application),
+      /** Another account's record returns HTTP 404. */
+      get: async (id: string, options?: RequestOptions) => send<Onboarding>(onboardingPath(id), options),
+      /** Prepares the approved party for this key. The result holds the hash the wallet must sign. */
+      prepareParty: async (id: string, key: PartyKey, options?: RequestOptions) =>
+        send<Onboarding>(`${onboardingPath(id)}/party/prepare`, options, key),
+      /** Registers the party with the wallet's signature. Read the status to follow the ledger confirmation. */
+      confirmParty: async (id: string, submission: PartySubmission, options?: RequestOptions) =>
+        send<Onboarding>(`${onboardingPath(id)}/party/submit`, options, submission),
+    },
     pools: {
-      /** Returns pools the operator can approve for onboarding; other accounts receive an empty list. */
-      list: (options?: RequestOptions) => get<PoolSummary[]>(send, '/v1/pools', options),
+      /** Pools the operator can approve; other accounts receive an empty list. */
+      list: async (options?: RequestOptions) => send<PoolSummary[]>('/v1/pools', options),
     },
     admin: {
-      /** Lists all applications, oldest first. Requires an operator account. */
-      listOnboardings: (options?: RequestOptions) => get<Onboarding[]>(send, '/v1/admin/onboardings', options),
-      /**
-       * Records an operator's decision. Approval requires at least one pool under the
-       * operator's current authority and alone does not grant ledger access. An identical
-       * repeat by the same operator returns the saved review; a change fails with HTTP 409.
-       */
-      reviewOnboarding: (onboardingId: string, input: ReviewDecisionInput, options?: RequestOptions) =>
-        post<Onboarding>(send, `/v1/admin/onboardings/${segment(onboardingId)}/review`, input, options),
+      /** All applications, oldest first. */
+      listOnboardings: async (options?: RequestOptions) => send<Onboarding[]>('/v1/admin/onboardings', options),
+      /** An identical repeat by the same operator returns the saved review; a different one fails with HTTP 409. */
+      reviewOnboarding: async (id: string, decision: ReviewDecision, options?: RequestOptions) =>
+        send<Onboarding>(`/v1/admin/onboardings/${pathSegment(id)}/review`, options, decision),
     },
   };
 }

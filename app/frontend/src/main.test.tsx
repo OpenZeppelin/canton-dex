@@ -3,9 +3,13 @@ import { expect, it, vi } from 'vitest';
 import venueMark from './assets/venue-mark.svg';
 import * as keycloak from './auth/keycloak';
 
+const anonymous = { status: 'anonymous' } as const;
+
 it('mounts the Canton DEX logo on the home page', async () => {
   vi.spyOn(keycloak, 'createKeycloakAuth').mockReturnValue({
-    start: (publish) => { publish({ status: 'anonymous', principal: null, error: null }); return Promise.resolve(); },
+    start: () => {},
+    subscribe: () => () => {},
+    getSnapshot: () => anonymous,
     login: async () => {},
     register: async () => {},
     logout: async () => {},

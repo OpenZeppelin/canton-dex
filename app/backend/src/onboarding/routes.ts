@@ -1,73 +1,71 @@
+import { OnboardingApplication, PartyKey, PartySubmission, ReviewDecision, type PoolSummary } from '@canton-dex/shared';
+import { Type } from '@sinclair/typebox';
 import type { FastifyInstance } from 'fastify';
 import { requireCaller, type Caller } from '../iam/authentication.js';
-import { sendJson } from '../platform/problems.js';
-import { pathUuid } from '../platform/request.js';
-import { checkKyc } from './kyc.js';
-import { onboardingApplication, partyKey, partySubmission, reviewDecision } from './requests.js';
-import type { OnboardingStore, ReviewPools } from './store.js';
-import type { OnboardingWorkflow } from './workflow.js';
+import { AccessDenied } from '../platform/errors.js';
+import {
+  listApplications, prepareParty, readOwnApplication, reviewApplication, submitApplication, submitParty, type OnboardingServices,
+} from './onboarding.js';
 
-interface OnboardingParams {
-  readonly onboardingId: string;
+const onboardingId = Type.Object({ onboardingId: Type.String({ format: 'uuid' }) });
+const trader = { access: 'TRADER' } as const;
+const operator = { access: 'OPERATOR' } as const;
+
+interface OnboardingPath {
+  Params: { onboardingId: string };
 }
 
-/** Registers trader applications, party signing and operator reviews after the authentication hook. */
+/** Registers trader applications, party signing and operator reviews. */
 export function registerOnboardingRoutes(
-  app: FastifyInstance,
-  store: OnboardingStore,
-  operatorPools: (caller: Caller) => Promise<ReviewPools>,
-  workflow: OnboardingWorkflow,
+  app: FastifyInstance, services: OnboardingServices, operatorPools: (operator: Caller) => Promise<PoolSummary[] | null>,
 ): void {
-  /** Lists pools the operator may approve. Authenticated traders currently receive an empty list. */
-  app.get('/v1/pools', async (request, reply) => {
+  /** A null result means the venue has not delegated its pools to this operator. */
+  async function delegatedPools(caller: Caller): Promise<PoolSummary[]> {
+    const pools = await operatorPools(caller);
+    if (!pools) throw new AccessDenied();
+    return pools;
+  }
+
+  /** Lists pools the operator may approve. Traders receive an empty list. */
+  app.get('/v1/pools', { config: { access: 'authenticated' } }, async (request) => {
     const caller = requireCaller(request);
-    return sendJson(reply, 200, caller.account.role === 'OPERATOR' ? await operatorPools(caller) ?? [] : []);
+    return caller.account.role === 'OPERATOR' ? await operatorPools(caller) ?? [] : [];
   });
 
-  /** Returns 200 with null when the trader has not submitted an application. */
-  app.get('/v1/onboardings/mine', async (request, reply) =>
-    sendJson(reply, 200, await workflow.mine(requireCaller(request))),
-  );
+  /** Answers JSON `null` before the trader has applied. */
+  app.get('/v1/onboardings/mine', { config: trader }, async (request, reply) =>
+    reply.type('application/json').send(JSON.stringify(await readOwnApplication(services, requireCaller(request)))));
 
-  /**
-   * Runs the current KYC check and saves the application. Returns it with status 201 and its URL
-   * in Location. Duplicate submissions conflict; party creation is a separate step.
-   */
-  app.post('/v1/onboardings', async (request, reply) => {
-    const application = onboardingApplication(request.body);
-    const onboarding = await store.create(requireCaller(request).account, application, checkKyc(application));
-    return sendJson(reply.header('location', `/v1/onboardings/${onboarding.id}`), 201, onboarding);
+  app.post<{ Body: OnboardingApplication }>('/v1/onboardings', { config: trader, schema: { body: OnboardingApplication } }, async (request, reply) => {
+    const onboarding = await submitApplication(services, requireCaller(request).account, request.body);
+    return reply.code(201).header('location', `/v1/onboardings/${onboarding.id}`).send(onboarding);
   });
 
-  /** Returns the trader's application; another account's record is reported as 404. */
-  app.get<{ Params: OnboardingParams }>('/v1/onboardings/:onboardingId', async (request, reply) => {
-    const id = pathUuid(request.params.onboardingId);
-    return sendJson(reply, 200, await workflow.getOwned(id, requireCaller(request)));
-  });
+  app.get<OnboardingPath>('/v1/onboardings/:onboardingId', { config: trader, schema: { params: onboardingId } }, (request) =>
+    readOwnApplication(services, requireCaller(request), request.params.onboardingId));
 
   /** Prepares the topology for the trader's approved party and returns the hash to sign. */
-  app.post<{ Params: OnboardingParams }>('/v1/onboardings/:onboardingId/party/prepare', async (request, reply) => {
-    const id = pathUuid(request.params.onboardingId);
-    return sendJson(reply, 200, await workflow.prepare(id, requireCaller(request), partyKey(request.body)));
+  app.post<OnboardingPath & { Body: PartyKey }>(
+    '/v1/onboardings/:onboardingId/party/prepare', { config: trader, schema: { params: onboardingId, body: PartyKey } },
+    (request) => prepareParty(services, request.params.onboardingId, requireCaller(request), request.body.publicKey),
+  );
+
+  /** Verifies the wallet's signature, registers the party and issues the approved pool access. */
+  app.post<OnboardingPath & { Body: PartySubmission }>(
+    '/v1/onboardings/:onboardingId/party/submit', { config: trader, schema: { params: onboardingId, body: PartySubmission } },
+    (request) => submitParty(services, request.params.onboardingId, requireCaller(request), request.body),
+  );
+
+  app.get('/v1/admin/onboardings', { config: operator }, async (request) => {
+    await delegatedPools(requireCaller(request));
+    return listApplications(services);
   });
 
-  /** Verifies the wallet's signature and submits the saved topology to the participant. */
-  app.post<{ Params: OnboardingParams }>('/v1/onboardings/:onboardingId/party/submit', async (request, reply) => {
-    const id = pathUuid(request.params.onboardingId);
-    return sendJson(reply, 200, await workflow.submit(id, requireCaller(request), partySubmission(request.body)));
-  });
-
-  /** Returns all applications to currently delegated operators, including those with a saved decision. */
-  app.get('/v1/admin/onboardings', async (request, reply) => {
-    const caller = requireCaller(request);
-    return sendJson(reply, 200, await store.list(caller.account, () => operatorPools(caller)));
-  });
-
-  /** Returns the saved review with status 200. Approval leaves party registration pending. */
-  app.post<{ Params: OnboardingParams }>('/v1/admin/onboardings/:onboardingId/review', async (request, reply) => {
-    const id = pathUuid(request.params.onboardingId);
-    const caller = requireCaller(request);
-    const decision = reviewDecision(request.body);
-    return sendJson(reply, 200, await workflow.review(id, caller, decision, () => operatorPools(caller)));
-  });
+  app.post<OnboardingPath & { Body: ReviewDecision }>(
+    '/v1/admin/onboardings/:onboardingId/review', { config: operator, schema: { params: onboardingId, body: ReviewDecision } },
+    async (request) => {
+      const caller = requireCaller(request);
+      return reviewApplication(services, request.params.onboardingId, caller.account, request.body, await delegatedPools(caller));
+    },
+  );
 }

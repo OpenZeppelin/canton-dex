@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { sql } from 'kysely';
-import { Ledger, object, serviceTokens, text, type Contract } from '../backend/src/canton/ledger.js';
+import { Ledger, requireObject, serviceTokens, type Contract } from '../backend/src/canton/ledger.js';
 import { packages } from '../backend/src/canton/packages.js';
 import { databaseConfig, ledgerApiUrl, operatorCredentials, required } from '../backend/src/platform/config.js';
 import { createDatabase, type Db } from '../backend/src/platform/database.js';
@@ -32,8 +32,7 @@ async function venueParties() {
   await promisify(execFile)('java', ['-jar', '/opt/daml/script-runner.jar', '--dar', archive, '--script-name', 'Bootstrap:ensureParties',
     '--ledger-host', new URL(ledgerApiUrl).hostname, '--ledger-port', required('PARTICIPANT_LEDGER_PORT'),
     '--access-token-file', token, '--user-id', administrator.identity.userId, '--input-file', input, '--output-file', output]);
-  const parties = object(JSON.parse(await readFile(output, 'utf8')));
-  return { operator: text(parties.operator), dvv: text(parties.dvv) };
+  return JSON.parse(await readFile(output, 'utf8')) as { operator: string; dvv: string };
 }
 
 async function fundVenue(db: Db, seeder: Ledger, operator: string, dvv: string) {
@@ -44,7 +43,7 @@ async function fundVenue(db: Db, seeder: Ledger, operator: string, dvv: string) 
     (await reader.contracts(dvv, [dex.pool, dex.delegation, factory])).filter(contract => contract.value.dvv === dvv);
   function currentPool(contracts: readonly Contract[]) {
     const matches = contracts.filter(c => c.templateId === dex.pool.id
-      && object(object(c.value.lpToken).instrument).id === `lp:${poolId}`);
+      && requireObject(requireObject(c.value.lpToken).instrument).id === `lp:${poolId}`);
     if (matches.length > 1) throw new Error('Multiple pools match the demo venue');
     return matches[0];
   }
@@ -65,7 +64,7 @@ async function fundVenue(db: Db, seeder: Ledger, operator: string, dvv: string) 
     return;
   }
   const manifest = new URL('./.daml/dist/manifest.json', import.meta.url);
-  const packageId = state?.package_id ?? text(object(JSON.parse(await readFile(manifest, 'utf8'))).main_package_id);
+  const packageId = state?.package_id ?? (JSON.parse(await readFile(manifest, 'utf8')) as { main_package_id: string }).main_package_id;
   const commandId = createHash('sha256').update(JSON.stringify([packageId, ...actors, poolId])).digest('hex');
   const beginOffset = state ? Number(state.begin_offset) : offset;
   if (!pool) {
@@ -101,7 +100,7 @@ async function fundVenue(db: Db, seeder: Ledger, operator: string, dvv: string) 
     }
     // A lost reply or duplicate command can still correspond to a committed pool.
     pool = currentPool(await venueContracts());
-    if (!pool) throw submissionError ?? new Error('Canton did not return the funded pool');
+    if (!pool) throw submissionError instanceof Error ? submissionError : new Error('Canton did not return the funded pool', { cause: submissionError });
   }
   await sql`UPDATE demo.venue SET complete = true WHERE pool_id = ${poolId} AND NOT complete`.execute(db);
   console.log(existed ? `Preserved existing pool ${pool.contractId}` : `Funded demo pool ${pool.contractId}`);
@@ -133,7 +132,7 @@ async function bootstrap(db: Db) {
   await fundVenue(db, services.seeder, operator, dvv);
 }
 
-await using db = createDatabase(databaseConfig, error => console.error('Demo database connection failed', error));
+await using db = createDatabase(databaseConfig, (error) => { console.error('Demo database connection failed', error); });
 await db.connection().execute(async connection => {
   // This one-shot process holds the session lock until closing the database, across committed seed journal writes.
   await sql`SELECT pg_advisory_lock(hashtext('canton-dex-bootstrap'))`.execute(connection);

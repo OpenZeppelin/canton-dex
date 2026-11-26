@@ -1,22 +1,20 @@
-import { FORBIDDEN } from './problems.js';
+import { STATUS_CODES } from 'node:http';
+import type { FastifyReply } from 'fastify';
 
-/** An API error. The response includes the status, the message as its detail and an optional code. */
+/** Codes that separate failures sharing an HTTP status. The onboarding workflow branches on some of them. */
+export type ErrorCode =
+  | 'INVALID_REQUEST' | 'UNKNOWN_ONBOARDING_POOL' | 'INVALID_PARTY_KEY' | 'INVALID_PREPARATION_SIGNATURE'
+  | 'PARTY_ALREADY_EXISTS' | 'PARTY_ALLOCATION_REJECTED' | 'PARTY_ALLOCATION_UNCONFIRMED' | 'PARTY_TOPOLOGY_CHANGED'
+  | 'ISSUANCE_RECEIPT_UNVERIFIED' | 'ISSUANCE_HISTORY_UNAVAILABLE' | 'REVIEW_AUTHORITY_CHANGED';
+
+/** An API error. The response carries the status, the message as its detail and the code. */
 export class HttpError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-    readonly code?: string,
-  ) {
+  constructor(readonly status: number, message: string, readonly code?: ErrorCode) {
     super(message);
   }
 }
 
-/** Invalid input. The public detail does not name the invalid field. */
-export class InvalidRequest extends HttpError {
-  constructor() {
-    super(400, 'Invalid request fields or request body', 'INVALID_REQUEST');
-  }
-}
+export const FORBIDDEN = 'This account cannot perform that operation';
 
 /** A missing resource, or one that belongs to another account. */
 export class NotFound extends HttpError {
@@ -30,4 +28,11 @@ export class AccessDenied extends HttpError {
   constructor() {
     super(403, FORBIDDEN);
   }
+}
+
+/** Sends the `ProblemDetails` body declared in the shared API types. */
+export function sendProblem(reply: FastifyReply, status: number, detail: string, code?: ErrorCode): FastifyReply {
+  // A Buffer keeps Fastify from appending a charset to the problem media type.
+  return reply.code(status).header('content-type', 'application/problem+json')
+    .send(Buffer.from(JSON.stringify({ detail, status, title: STATUS_CODES[status], code })));
 }

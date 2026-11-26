@@ -1,55 +1,52 @@
-import type { DexClient, Onboarding, ReviewDecisionValue } from '@canton-dex/client';
+import type { Decision, DexClient, Onboarding } from '@canton-dex/client';
+import { PartyHint } from '@canton-dex/shared';
 import {
-  Banner, Button, Card, CardContent, CardHeader, Checkbox, DataTable, Dialog, DialogContent,
+  Button, Card, CardContent, CardHeader, Checkbox, DataTable, Dialog, DialogContent,
   DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger, Input, Label,
 } from '@openzeppelin/ui-components';
+import { Value } from '@sinclair/typebox/value';
 import { useState } from 'react';
-import { useAction, useAsync } from '../../app/useAsync';
-import { ApplicationDetails, ApprovedPoolCount } from './ApplicationDetails';
+import { ErrorBanner, useAction, useAsync } from '../../app/async';
+import { ApplicationDetails, plural, ReviewOutcome } from './ApplicationDetails';
 import './onboarding.css';
 
 export function OperatorOnboarding({ client }: { client: DexClient }) {
-  const queue = useAsync((signal) => client.admin.listOnboardings({ signal }), [client], { pollWhile: () => true });
-  const [id, setId] = useState<string | null>(null);
-  const selected = queue.data?.find((request) => request.id === id);
-
+  const applications = useAsync((signal) => client.admin.listOnboardings({ signal }), { pollWhile: () => true });
+  const [openId, setOpenId] = useState<string | null>(null);
+  const open = applications.data?.find((onboarding) => onboarding.id === openId);
   return (
     <section className="flex flex-col gap-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1>{selected ? selected.application.legalName : 'Onboarding requests'}</h1>
-        {id && <Button variant="secondary" onClick={() => { setId(null); }}>All requests</Button>}
+        <h1>{open ? open.application.legalName : 'Onboarding requests'}</h1>
+        {openId && <Button variant="secondary" onClick={() => { setOpenId(null); }}>All requests</Button>}
       </header>
-      {queue.error && (
-        <Banner variant="error" dismissible={false}>
-          {queue.error.message} <Button variant="link" onClick={queue.reload}>Try again</Button>
-        </Banner>
-      )}
-      {queue.loading && !queue.data && <p role="status">Loading requests…</p>}
-      {selected ? (
+      <ErrorBanner error={applications.error} onRetry={applications.reload} />
+      {!applications.data && !applications.error && <p role="status">Loading requests…</p>}
+      {open ? (
         <div className="onboarding-review-layout">
-          <ApplicationDetails onboarding={selected} />
-          <ReviewPanel key={selected.id} client={client} request={selected} onReviewed={queue.reload} />
+          <ApplicationDetails onboarding={open} />
+          <ReviewPanel key={open.id} client={client} onboarding={open} onReviewed={applications.reload} />
         </div>
-      ) : queue.data && (
+      ) : applications.data && (
         <DataTable
           caption="Onboarding requests"
-          rows={queue.data}
-          getRowKey={(request) => request.id}
+          rows={applications.data}
+          getRowKey={(onboarding) => onboarding.id}
           emptyState={<p className="p-4">No applications yet.</p>}
           columns={[
             {
               id: 'applicant', header: 'Applicant',
-              cell: (request) => (
-                <Button variant="link" size="sm" className="h-auto p-0" onClick={() => { setId(request.id); }}>
-                  {request.application.legalName}
+              cell: ({ id, application }) => (
+                <Button variant="link" size="sm" className="h-auto p-0" onClick={() => { setOpenId(id); }}>
+                  {application.legalName}
                 </Button>
               ),
             },
-            { id: 'country', header: 'Country', cell: (request) => request.application.countryCode },
-            { id: 'submitted', header: 'Submitted', cell: (request) => new Date(request.createdAt).toLocaleString() },
+            { id: 'country', header: 'Country', cell: ({ application }) => application.countryCode },
+            { id: 'submitted', header: 'Submitted', cell: ({ createdAt }) => new Date(createdAt).toLocaleString() },
             {
               id: 'review', header: 'Review',
-              cell: (request) => request.review?.decision === 'REJECTED' ? 'Rejected' : request.review ? 'Approved' : 'Pending review',
+              cell: ({ review }) => review?.decision === 'REJECTED' ? 'Rejected' : review ? 'Approved' : 'Pending review',
             },
           ]}
         />
@@ -58,24 +55,20 @@ export function OperatorOnboarding({ client }: { client: DexClient }) {
   );
 }
 
-function ReviewPanel({ client, request, onReviewed }: { client: DexClient; request: Onboarding; onReviewed: () => void }) {
-  const pools = useAsync((signal) => client.pools.list({ signal }), [client], { enabled: !request.review });
-  const [selected, setSelected] = useState<string[]>([]);
-  const [hint, setHint] = useState(request.suggestedPartyHint);
+function ReviewPanel({ client, onboarding, onReviewed }: { client: DexClient; onboarding: Onboarding; onReviewed: () => void }) {
+  const pools = useAsync((signal) => client.pools.list({ signal }), { enabled: !onboarding.review });
+  const [approvedPoolIds, setApprovedPoolIds] = useState<string[]>([]);
+  const [partyHint, setPartyHint] = useState(onboarding.suggestedPartyHint);
   const [confirmingReject, setConfirmingReject] = useState(false);
-  const [touched, setTouched] = useState(false);
-  const review = useAction((decision: ReviewDecisionValue) =>
-    client.admin.reviewOnboarding(request.id, {
-      decision,
-      approvedPoolIds: decision === 'APPROVED' ? selected : [],
-      partyHint: decision === 'APPROVED' ? hint.trim() : null,
-    }),
-  );
-  const hintValid = /^dex_[a-z0-9][a-z0-9_]{0,59}$/.test(hint.trim());
+  const [showValidation, setShowValidation] = useState(false);
+  const partyHintValid = Value.Check(PartyHint, partyHint.trim());
+  const review = useAction((decision: Decision) => client.admin.reviewOnboarding(onboarding.id, decision === 'APPROVED'
+    ? { decision, approvedPoolIds, partyHint: partyHint.trim() }
+    : { decision, approvedPoolIds: [], partyHint: null }));
 
-  async function decide(decision: ReviewDecisionValue) {
-    setTouched(true);
-    if (decision === 'APPROVED' && (!hintValid || selected.length === 0)) return;
+  async function submitDecision(decision: Decision) {
+    setShowValidation(true);
+    if (decision === 'APPROVED' && (!partyHintValid || approvedPoolIds.length === 0)) return;
     if (await review.perform(decision)) {
       setConfirmingReject(false);
       onReviewed();
@@ -84,19 +77,12 @@ function ReviewPanel({ client, request, onReviewed }: { client: DexClient; reque
 
   return (
     <Card className="review-panel">
-      <CardHeader><h2>{request.review ? 'Venue decision' : 'Review this application'}</h2></CardHeader>
+      <CardHeader><h2>{onboarding.review ? 'Venue decision' : 'Review this application'}</h2></CardHeader>
       <CardContent className="flex flex-col gap-5">
-        {request.review ? (
-          <>
-            <p>{request.review.decision === 'APPROVED' ? 'Approved' : 'Rejected'}</p>
-            {request.review.decision === 'APPROVED' && <ApprovedPoolCount review={request.review} />}
-          </>
-        ) : (
+        {onboarding.review ? <ReviewOutcome review={onboarding.review} /> : (
           <>
             {pools.error ? (
-              <Banner variant="error" title="Could not load pools" dismissible={false}>
-                {pools.error.message} <Button variant="link" onClick={pools.reload}>Try again</Button>
-              </Banner>
+              <ErrorBanner error={pools.error} title="Could not load pools" onRetry={pools.reload} />
             ) : !pools.data ? (
               <p role="status">Loading pools…</p>
             ) : pools.data.length === 0 ? (
@@ -107,37 +93,37 @@ function ReviewPanel({ client, request, onReviewed }: { client: DexClient; reque
                 {pools.data.map((pool) => (
                   <Label key={pool.poolId} className="onboarding-option">
                     <Checkbox
-                      checked={selected.includes(pool.poolId)}
+                      checked={approvedPoolIds.includes(pool.poolId)}
                       onCheckedChange={(checked) => {
-                        setSelected((current) => checked === true ? [...current, pool.poolId] : current.filter((id) => id !== pool.poolId));
+                        setApprovedPoolIds((ids) => checked === true ? [...ids, pool.poolId] : ids.filter((id) => id !== pool.poolId));
                       }}
                     />
                     {pool.name}
                   </Label>
                 ))}
-                {touched && selected.length === 0 && <p role="alert">Select at least one pool.</p>}
+                {showValidation && approvedPoolIds.length === 0 && <p role="alert">Select at least one pool.</p>}
               </fieldset>
             )}
             <div className="grid gap-2">
               <Label htmlFor="party-hint">Party name</Label>
-              <Input id="party-hint" value={hint} maxLength={64} onChange={(event) => { setHint(event.target.value); }} />
-              {touched && !hintValid && <p role="alert">Start with dex_ and use lowercase letters, digits or underscores.</p>}
+              <Input id="party-hint" value={partyHint} maxLength={64} onChange={(event) => { setPartyHint(event.target.value); }} />
+              {showValidation && !partyHintValid && <p role="alert">Start with dex_ and use lowercase letters, digits or underscores.</p>}
             </div>
-            {review.error && !confirmingReject && <Banner variant="error" dismissible={false}>{review.error.message}</Banner>}
-            <Button disabled={review.pending || !!pools.error || !pools.data?.length} onClick={() => { void decide('APPROVED'); }}>
-              Accept with {selected.length} pool{selected.length === 1 ? '' : 's'}
+            {!confirmingReject && <ErrorBanner error={review.error} />}
+            <Button disabled={review.pending || !!pools.error || !pools.data?.length} onClick={() => { void submitDecision('APPROVED'); }}>
+              Accept with {plural(approvedPoolIds.length, 'pool')}
             </Button>
-            <Dialog open={confirmingReject} onOpenChange={(open) => { if (!review.pending) setConfirmingReject(open); }}>
+            <Dialog open={confirmingReject} onOpenChange={(isOpen) => { if (!review.pending) setConfirmingReject(isOpen); }}>
               <DialogTrigger asChild><Button variant="ghost" disabled={review.pending}>Reject</Button></DialogTrigger>
               <DialogContent>
                 <DialogHeader>
                   <DialogTitle>Reject this application?</DialogTitle>
                   <DialogDescription>This decision is final. The applicant will see the rejection.</DialogDescription>
                 </DialogHeader>
-                {review.error && <Banner variant="error" dismissible={false}>{review.error.message}</Banner>}
+                <ErrorBanner error={review.error} />
                 <DialogFooter>
                   <Button variant="ghost" disabled={review.pending} onClick={() => { setConfirmingReject(false); }}>Keep reviewing</Button>
-                  <Button variant="destructive" disabled={review.pending} onClick={() => { void decide('REJECTED'); }}>Yes, reject</Button>
+                  <Button variant="destructive" disabled={review.pending} onClick={() => { void submitDecision('REJECTED'); }}>Yes, reject</Button>
                 </DialogFooter>
               </DialogContent>
             </Dialog>

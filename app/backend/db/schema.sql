@@ -13,8 +13,6 @@ CREATE TABLE IF NOT EXISTS onboardings (
     account_id UUID NOT NULL UNIQUE REFERENCES accounts(id),
     application JSONB NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    kyc_result TEXT NOT NULL CHECK (kyc_result = 'PASS'),
-    party_mode TEXT NOT NULL CHECK (party_mode = 'external'),
     review_decision TEXT CHECK (review_decision IN ('APPROVED', 'REJECTED')),
     reviewed_by UUID REFERENCES accounts(id),
     reviewed_at TIMESTAMPTZ,
@@ -25,8 +23,7 @@ CREATE TABLE IF NOT EXISTS onboardings (
     preparation_expires_at TIMESTAMPTZ,
     party_signature TEXT,
     registration_attempts INTEGER CHECK (registration_attempts > 0),
-    registration_failure TEXT CHECK (registration_failure IN ('REJECTED', 'CONFLICT', 'UNRESOLVED')),
-    party_confirmed BOOLEAN NOT NULL DEFAULT false,
+    party_status TEXT CHECK (party_status IN ('PREPARED', 'SUBMITTING', 'UNRESOLVED', 'REJECTED', 'CONFLICT', 'CONFIRMED')),
     issuance_command_id UUID,
     issuance_begin_offset BIGINT CHECK (issuance_begin_offset >= 0),
     issuance_unresolved BOOLEAN NOT NULL DEFAULT false,
@@ -39,15 +36,15 @@ CREATE TABLE IF NOT EXISTS onboardings (
         jsonb_typeof(topology->'partyId') IS NOT DISTINCT FROM 'string' AND (topology->>'partyId') ~ '[^[:space:]]'
     )),
     CONSTRAINT onboarding_progress CHECK (
-        num_nulls(preparation_id, topology, preparation_expires_at) IN (0, 3)
-        AND (NOT party_confirmed OR party_signature IS NOT NULL)
+        num_nulls(preparation_id, topology, preparation_expires_at, party_status) IN (0, 4)
+        -- A signature is kept exactly while the party is being registered or is registered.
+        AND (party_signature IS NOT NULL) = COALESCE(party_status IN ('SUBMITTING', 'UNRESOLVED', 'CONFLICT', 'CONFIRMED'), false)
         AND (registration_attempts IS NULL OR party_signature IS NOT NULL)
-        AND (registration_failure IS NULL OR
-            (NOT party_confirmed AND preparation_id IS NOT NULL AND (registration_failure = 'REJECTED') = (party_signature IS NULL)))
         AND num_nulls(issuance_command_id, issuance_begin_offset) IN (0, 2)
-        AND (issuance_command_id IS NULL OR (party_confirmed AND review_decision IS NOT DISTINCT FROM 'APPROVED'))
+        AND (issuance_command_id IS NULL
+            OR (party_status IS NOT DISTINCT FROM 'CONFIRMED' AND review_decision IS NOT DISTINCT FROM 'APPROVED'))
         AND (ledger_steps IS NULL OR issuance_command_id IS NOT NULL)
-        AND (NOT issuance_unresolved OR (party_confirmed AND ledger_steps IS NULL))
+        AND (NOT issuance_unresolved OR (party_status IS NOT DISTINCT FROM 'CONFIRMED' AND ledger_steps IS NULL))
     )
 );
 

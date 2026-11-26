@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { AuthTokenProvider } from '@canton-network/core-wallet-auth';
-import type { LedgerTypes } from '@canton-network/core-ledger-client-types';
+import type { LedgerTypes, V3_6Provider } from '@canton-network/core-ledger-client-types';
 import { LedgerProvider, SDK, type LedgerCommonSchemas, type SDKInterface, type SDKOptions } from '@canton-network/wallet-sdk';
 import { configureSync } from '@logtape/logtape';
 import { DecoratorHandler, getGlobalDispatcher, setGlobalDispatcher, type Dispatcher } from 'undici';
@@ -49,26 +49,47 @@ const SDKLedgerProvider = LedgerProvider as new (options: {
   baseUrl: string; accessTokenProvider: AuthTokenProvider;
 }) => LedgerProviderWithOperations;
 
+type Operation = V3_6Provider.LedgerTypes;
+type HttpMethod = Operation['ledgerApi']['params']['requestMethod'];
+/** Operations of one HTTP method, keyed by their resource path. */
+type Routes<M extends HttpMethod> = {
+  [O in Operation as O['ledgerApi']['params']['requestMethod'] extends M ? O['ledgerApi']['params']['resource'] : never]: O
+};
+type RouteArgs<O extends Operation> = Omit<O['ledgerApi']['params'], 'requestMethod' | 'resource'>;
+
+function route<T extends Record<string, Operation>>(provider: LedgerProviderWithOperations, requestMethod: HttpMethod) {
+  return <R extends keyof T & string>(resource: R, ...[args]: object extends RouteArgs<T[R]> ? [args?: RouteArgs<T[R]>] : [args: RouteArgs<T[R]>]) =>
+    provider.request<T[R]>({ method: 'ledgerApi', params: { ...args, requestMethod, resource } as T[R]['ledgerApi']['params'] });
+}
+
+/** Typed Ledger API calls for one provider. The resource path selects the request and response types. */
+function ledgerApi(provider: LedgerProviderWithOperations) {
+  return {
+    get: route<Routes<'get'>>(provider, 'get'), post: route<Routes<'post'>>(provider, 'post'),
+    patch: route<Routes<'patch'>>(provider, 'patch'),
+  };
+}
+export type LedgerApi = ReturnType<typeof ledgerApi>;
+
+/** Lists the user's Ledger API rights. */
+export async function userRights(api: LedgerApi, userId: string) {
+  return (await api.get('/v2/users/{user-id}/rights', { path: { 'user-id': userId } })).rights ?? [];
+}
+
 export type JsonObject = Record<string, unknown>;
 export type Command = LedgerCommonSchemas['Command'];
 
-/** Requires a non-null participant object; arrays and scalar values are rejected. */
-export function object(value: unknown): JsonObject {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new Error('Expected an object from the participant');
-  }
+export type Transaction = LedgerCommonSchemas['JsTransaction'];
+
+/** Narrows an untyped contract payload field to an object; arrays and scalars are rejected. */
+export function requireObject(value: unknown): JsonObject {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('Expected an object in the contract payload');
   return value as JsonObject;
 }
 
-/** Requires a nonempty string from the participant without trimming or coercing it. */
-export function text(value: unknown): string {
-  if (typeof value !== 'string' || !value) throw new Error('Expected a nonempty participant identifier');
-  return value;
-}
-
-/** Requires a participant response list; callers validate its entries. */
-export function array(value: unknown): unknown[] {
-  if (!Array.isArray(value)) throw new Error('Expected a participant response list');
+/** Narrows an untyped contract payload field to a nonempty string. */
+export function requireText(value: unknown): string {
+  if (typeof value !== 'string' || !value) throw new Error('Expected a nonempty string in the contract payload');
   return value;
 }
 
@@ -102,14 +123,13 @@ export function serviceTokens(identity: Omit<ServiceIdentity, 'userId'>): AuthTo
 /** Keeps DEX package and recovery rules around one service's Wallet SDK connection. */
 export class Ledger {
   readonly provider: LedgerProviderWithOperations;
+  readonly api: LedgerApi;
   private connecting: Promise<SDKInterface> | undefined;
 
   /** Creates an isolated SDK token provider; authentication starts on the first request. */
   constructor(baseUrl: string, readonly identity: ServiceIdentity) {
-    this.provider = new SDKLedgerProvider({
-      baseUrl,
-      accessTokenProvider: serviceTokens(identity),
-    });
+    this.provider = new SDKLedgerProvider({ baseUrl, accessTokenProvider: serviceTokens(identity) });
+    this.api = ledgerApi(this.provider);
   }
 
   /** Shares SDK initialization for this identity; a failed connection can be retried. */
@@ -123,10 +143,9 @@ export class Ledger {
 
   /** Reads this service user's primary party and fails if none is assigned. */
   async primaryParty(): Promise<string> {
-    const response = object(await this.provider.request({ method: 'ledgerApi', params: {
-      requestMethod: 'get', resource: '/v2/users/{user-id}', path: { 'user-id': this.identity.userId }, query: {},
-    } }));
-    return text(object(response.user).primaryParty);
+    const { user } = await this.api.get('/v2/users/{user-id}', { path: { 'user-id': this.identity.userId }, query: {} });
+    if (!user.primaryParty) throw new Error('The service user has no primary party');
+    return user.primaryParty;
   }
 
   /**
@@ -145,27 +164,20 @@ export class Ledger {
     // SDK 1.7's raw continuation filters on createArgument.owner; its paginated
     // reader has no cursor guard. Use the SDK provider to retain our snapshot checks.
     do {
-      const page = object(await this.provider.request({ method: 'ledgerApi', params: {
-        requestMethod: 'post', resource: '/v2/state/active-contracts-page', body: {
-          activeAtOffset, eventFormat: { filtersByParty: { [party]: { cumulative } }, verbose: true },
-          ...(pageToken ? { pageToken } : {}), maxPageSize: 1_000,
-        },
-      } }));
+      const page = await this.api.post('/v2/state/active-contracts-page', { body: {
+        activeAtOffset, eventFormat: { filtersByParty: { [party]: { cumulative } }, verbose: true },
+        ...(pageToken ? { pageToken } : {}), maxPageSize: 1_000,
+      } });
       if (page.activeAtOffset !== activeAtOffset) throw new Error('Participant changed the active-contract snapshot');
-      for (const item of array(page.activeContracts)) {
-        const entry = object(object(item).contractEntry);
-        if (entry.JsActiveContract === undefined) continue;
-        const event = object(object(entry.JsActiveContract).createdEvent);
-        const templateId = text(event.templateId);
+      for (const { contractEntry } of page.activeContracts) {
+        if (!contractEntry || !('JsActiveContract' in contractEntry)) continue;
+        const { contractId, templateId, createArgument, createdEventBlob } = contractEntry.JsActiveContract.createdEvent;
         if (!ids.has(templateId)) {
           throw new Error(`Ledger contract template ${templateId} does not match the configured package IDs`);
         }
-        contracts.push({
-          contractId: text(event.contractId), templateId, value: object(event.createArgument),
-          createdEventBlob: text(event.createdEventBlob),
-        });
+        contracts.push({ contractId, templateId, value: requireObject(createArgument), createdEventBlob: requireText(createdEventBlob) });
       }
-      pageToken = page.nextPageToken == null || page.nextPageToken === '' ? '' : text(page.nextPageToken);
+      pageToken = page.nextPageToken ?? '';
       if (pageToken && seen.has(pageToken)) throw new Error('Participant repeated the active-contract cursor');
       seen.add(pageToken);
     } while (pageToken);
@@ -191,27 +203,25 @@ export class Ledger {
     actAs: readonly string[], readAs: readonly string[], commands: readonly Command[],
     options: { readonly commandId?: string; readonly deduplicationOffset?: number;
       readonly disclosedContracts?: readonly LedgerCommonSchemas['DisclosedContract'][] } = {},
-  ): Promise<JsonObject> {
+  ): Promise<Transaction> {
     // SDK 1.7's internal.submit omits deduplicationPeriod and the transaction body.
-    const response = object(await this.provider.request({ method: 'ledgerApi', params: {
-      requestMethod: 'post', resource: '/v2/commands/submit-and-wait-for-transaction', body: {
-        commands: {
-          userId: this.identity.userId, commandId: options.commandId ?? randomUUID(),
-          actAs: [...actAs], readAs: [...readAs], commands: [...commands],
-          disclosedContracts: [...options.disclosedContracts ?? []],
-          ...(options.deduplicationOffset === undefined ? {} : {
-            deduplicationPeriod: { DeduplicationOffset: { value: options.deduplicationOffset } },
-          }),
-        },
+    const { transaction } = await this.api.post('/v2/commands/submit-and-wait-for-transaction', { body: {
+      commands: {
+        userId: this.identity.userId, commandId: options.commandId ?? randomUUID(),
+        actAs: [...actAs], readAs: [...readAs], commands: [...commands],
+        disclosedContracts: [...options.disclosedContracts ?? []],
+        ...(options.deduplicationOffset === undefined ? {} : {
+          deduplicationPeriod: { DeduplicationOffset: { value: options.deduplicationOffset } },
+        }),
       },
-    } }));
-    return object(response.transaction);
+    } });
+    return transaction;
   }
 }
 
 /** Uses the authenticated caller's Ledger API rights for this request only. */
-export function ledgerForCaller(baseUrl: string, accessToken: string) {
-  return new SDKLedgerProvider({ baseUrl, accessTokenProvider: AuthTokenProvider.fromToken(accessToken) });
+export function ledgerForCaller(baseUrl: string, accessToken: string): LedgerApi {
+  return ledgerApi(new SDKLedgerProvider({ baseUrl, accessTokenProvider: AuthTokenProvider.fromToken(accessToken) }));
 }
 
 /** Builds a create command for the exact package ID; it does not submit anything. */

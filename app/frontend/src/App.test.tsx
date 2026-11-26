@@ -2,22 +2,19 @@ import { createDexClient, type Profile } from '@canton-dex/client';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { App } from './App';
-import type { AuthAdapter, AuthState } from './auth/types';
-
-const anonymous: AuthState = { status: 'anonymous', principal: null, error: null };
+import type { AuthAdapter, AuthState } from './auth/keycloak';
 
 function signedIn(subject: string): AuthState {
-  return {
-    status: 'authenticated',
-    principal: { issuer: 'https://login.example/realms/Dex', subject, username: subject },
-    error: null,
-  };
+  return { status: 'authenticated', issuer: 'https://login.example/realms/Dex', subject };
 }
 
-function setup(initial = anonymous) {
-  let publish: ((state: AuthState) => void) | undefined;
+function setup(initial: AuthState = { status: 'anonymous' }) {
+  let state = initial;
+  let notify = () => {};
   const auth = {
-    start: vi.fn((onChange: (state: AuthState) => void) => { publish = onChange; publish(initial); return Promise.resolve(); }),
+    start: vi.fn(),
+    subscribe: (onChange: () => void) => { notify = onChange; return () => { notify = () => {}; }; },
+    getSnapshot: () => state,
     login: vi.fn(async () => {}),
     register: vi.fn(async () => {}),
     logout: vi.fn(async () => {}),
@@ -25,7 +22,7 @@ function setup(initial = anonymous) {
   } satisfies AuthAdapter;
   const client = createDexClient({ baseUrl: '/api', getAccessToken: auth.accessToken });
   const show = () => render(<App auth={auth} client={client} />);
-  return { auth, client, show, emit: (state: AuthState) => { publish?.(state); } };
+  return { auth, client, show, emit: (next: AuthState) => { state = next; notify(); } };
 }
 
 const trader: Profile = { accountId: 'account-a', displayName: 'Trader A', role: 'TRADER', partyId: null };

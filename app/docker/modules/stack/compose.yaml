@@ -33,8 +33,12 @@ services:
       retries: 10
 
   backend:
-    build: ./backend
+    build: &node-workspace
+      context: .
+      dockerfile: docker/modules/stack/node.Dockerfile
     init: true
+    working_dir: /app/backend
+    command: ["npm", "run", "dev"]
     environment:
       BACKEND_HOST: 0.0.0.0
       BACKEND_INTERNAL_PORT: "${BACKEND_INTERNAL_PORT}"
@@ -71,20 +75,11 @@ services:
       start_interval: 1s
       retries: 10
 
-  client:
-    build: ./client
-    volumes:
-      - ./client/src:/app/client/src:ro
-      - client-dist:/app/client/dist
-    depends_on:
-      backend: {condition: service_healthy}
-
   frontend:
-    build:
-      context: ./frontend
-      additional_contexts:
-        dex-client: service:client
+    build: *node-workspace
     init: true
+    working_dir: /app/frontend
+    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
     environment:
       FRONTEND_INTERNAL_PORT: "${FRONTEND_INTERNAL_PORT}"
       FRONTEND_PUBLISHED_PORT: "${FRONTEND_PORT:-}"
@@ -98,11 +93,10 @@ services:
       - ./frontend/index.html:/app/frontend/index.html:ro
       - ./frontend/vite.config.ts:/app/frontend/vite.config.ts:ro
       - ./frontend/tsconfig.json:/app/frontend/tsconfig.json:ro
-      - client-dist:/app/client/dist:ro
     ports:
       - "127.0.0.1:${FRONTEND_PORT:-${FRONTEND_INTERNAL_PORT}}:${FRONTEND_INTERNAL_PORT}"
     depends_on:
-      client: {condition: service_completed_successfully}
+      backend: {condition: service_healthy}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:' + process.env.FRONTEND_INTERNAL_PORT).then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
       interval: 5s
@@ -118,4 +112,3 @@ networks:
 volumes:
   contract-dars:
   database:
-  client-dist:

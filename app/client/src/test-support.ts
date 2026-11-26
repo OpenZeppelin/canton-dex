@@ -1,5 +1,4 @@
-import { createDexClient } from './client.js';
-import type { DexClientConfig } from './types/common.js';
+import { createDexClient, type DexClientConfig } from './client.js';
 
 export interface RecordedCall {
   url: string;

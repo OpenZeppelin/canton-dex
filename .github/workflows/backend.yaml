@@ -36,7 +36,7 @@ jobs:
         with:
           node-version: 26.13.1
           package-manager-cache: false
-      - run: npm --prefix app/backend ci
+      - run: npm --prefix app ci
       - run: make -C app ${{ matrix.check }}-backend
         env:
           PGHOST: 127.0.0.1

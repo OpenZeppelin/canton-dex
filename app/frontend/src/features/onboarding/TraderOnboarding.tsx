@@ -1,10 +1,10 @@
 import type { DexClient, OnboardingStatus } from '@canton-dex/client';
-import { Banner, Button, Card, CardContent, CardHeader } from '@openzeppelin/ui-components';
-import { useAction, useAsync } from '../../app/useAsync';
+import { Button, Card, CardContent, CardHeader } from '@openzeppelin/ui-components';
+import { ErrorBanner, useAction, useAsync } from '../../app/async';
 import { MetaMaskConnection, useWalletConnection } from '../../app/walletConnection';
 import { OnboardingJourney } from './OnboardingJourney';
 import { ApplicationForm } from './ApplicationForm';
-import { ApplicationDetails, ApprovedPoolCount } from './ApplicationDetails';
+import { ApplicationDetails, ReviewOutcome } from './ApplicationDetails';
 import { PartyRegistration } from './PartyRegistration';
 import './onboarding.css';
 
@@ -17,29 +17,31 @@ const progressMessages: Partial<Record<OnboardingStatus, string>> = {
   LEDGER_UNRESOLVED: 'Canton has not confirmed your pool access yet.',
 };
 
-const terminal: readonly OnboardingStatus[] = ['REJECTED', 'PARTY_CONFLICT', 'COMPLETED'];
+/** Statuses that no further read can change. */
+const FINAL_STATUSES: readonly OnboardingStatus[] = ['REJECTED', 'PARTY_CONFLICT', 'COMPLETED'];
 
 export function TraderOnboarding({ client }: { client: DexClient }) {
   const { session } = useWalletConnection();
-  const onboarding = useAsync((signal) => client.onboarding.mine({ signal }), [client], {
-    pollWhile: (item) => item !== null && !terminal.includes(item.status),
+  const mine = useAsync((signal) => client.onboarding.mine({ signal }), {
+    pollWhile: (latest) => latest !== null && !FINAL_STATUSES.includes(latest.status),
   });
-  const request = onboarding.data;
-  const review = request?.review;
-  const registerParty = request?.status === 'AWAITING_PARTY' || request?.status === 'PARTY_REJECTED';
-  const walletControl = (registerParty || session) && <MetaMaskConnection />;
-  const retryLabel = request?.status === 'PARTY_UNRESOLVED' ? 'Retry signed registration'
-    : request?.status === 'LEDGER_UNRESOLVED' && request.party?.confirmed ? 'Retry pool access' : undefined;
+  const onboarding = mine.data;
+  const awaitingRegistration = onboarding?.status === 'AWAITING_PARTY' || onboarding?.status === 'PARTY_REJECTED';
+  const walletControl = (awaitingRegistration || session) && <MetaMaskConnection />;
+  const retryLabel = onboarding?.status === 'PARTY_UNRESOLVED' ? 'Retry signed registration'
+    : onboarding?.status === 'LEDGER_UNRESOLVED' || onboarding?.status === 'LEDGER_PENDING' ? 'Retry pool access' : undefined;
+  // Reads never send ledger commands, so an interrupted registration or issuance resumes only from here.
+  // It resubmits the saved signature: the wallet is never asked to sign the same preparation twice.
   const retry = useAction(async () => {
-    if (!retryLabel || !request?.party) return;
+    if (!retryLabel || !onboarding?.party) return;
     try {
-      await client.onboarding.confirmParty(request.id, { preparationId: request.party.preparationId });
+      await client.onboarding.confirmParty(onboarding.id, { preparationId: onboarding.party.preparationId });
     } finally {
-      onboarding.reload();
+      mine.reload();
     }
   });
 
-  if (request?.status === 'COMPLETED') {
+  if (onboarding?.status === 'COMPLETED') {
     return (
       <section className="flex flex-col gap-4">
         <h1>Trader home</h1>
@@ -52,46 +54,37 @@ export function TraderOnboarding({ client }: { client: DexClient }) {
   return (
     <section className="onboarding-page flex flex-col gap-6">
       <h1>Trader onboarding</h1>
-      {!request && walletControl}
-      {onboarding.error && (
-        <Banner variant="error" dismissible={false}>
-          {onboarding.error.message} <Button variant="link" onClick={onboarding.reload}>Try again</Button>
-        </Banner>
-      )}
-      {request === undefined && onboarding.loading && <p role="status">Loading your application…</p>}
-      {request !== undefined && <OnboardingJourney onboarding={request} />}
-      {request === null && <ApplicationForm client={client} onSubmitted={onboarding.reload} />}
-      {request && (
+      {!onboarding && walletControl}
+      <ErrorBanner error={mine.error} onRetry={mine.reload} />
+      {onboarding === undefined && !mine.error && <p role="status">Loading your application…</p>}
+      {onboarding !== undefined && <OnboardingJourney onboarding={onboarding} />}
+      {onboarding === null && <ApplicationForm client={client} onSubmitted={mine.reload} />}
+      {onboarding && (
         <>
           <Card>
             <CardHeader><h2>Venue review</h2></CardHeader>
             <CardContent className="flex flex-col items-start gap-3">
-              {!review ? <p>Waiting for the venue operator to review your application.</p>
-                : review.decision === 'REJECTED' ? <p>Application rejected by the venue.</p> : (
-                  <>
-                    <p>Application approved.</p>
-                    <ApprovedPoolCount review={review} />
-                  </>
-                )}
-              {progressMessages[request.status] && <p role="status">{progressMessages[request.status]}</p>}
-              {registerParty && !session && <p>Connect MetaMask to register your party.</p>}
+              {onboarding.review ? <ReviewOutcome review={onboarding.review} />
+                : <p>Waiting for the venue operator to review your application.</p>}
+              {progressMessages[onboarding.status] && <p role="status">{progressMessages[onboarding.status]}</p>}
+              {awaitingRegistration && !session && <p>Connect MetaMask to register your party.</p>}
               {walletControl}
-              {registerParty && session && (
-                <PartyRegistration client={client} request={request} session={session} onChanged={onboarding.reload} />
+              {awaitingRegistration && session && (
+                <PartyRegistration client={client} onboarding={onboarding} session={session} onChanged={mine.reload} />
               )}
-              {request.status === 'PARTY_CONFLICT' && <p role="alert">This party could not be linked to your account. Contact the venue operator.</p>}
-              {retryLabel && request.party && (
+              {onboarding.status === 'PARTY_CONFLICT' && <p role="alert">This party could not be linked to your account. Contact the venue operator.</p>}
+              {retryLabel && (
                 <>
-                  {retry.error && <Banner variant="error" dismissible={false}>{retry.error.message}</Banner>}
+                  <ErrorBanner error={retry.error} />
                   <Button disabled={retry.pending} onClick={() => { void retry.perform(); }}>{retryLabel}</Button>
                 </>
               )}
-              {!terminal.includes(request.status) && (
-                <Button variant="secondary" onClick={onboarding.reload}>Check for updates</Button>
+              {!FINAL_STATUSES.includes(onboarding.status) && (
+                <Button variant="secondary" onClick={mine.reload}>Check for updates</Button>
               )}
             </CardContent>
           </Card>
-          <ApplicationDetails onboarding={request} />
+          <ApplicationDetails onboarding={onboarding} />
         </>
       )}
     </section>

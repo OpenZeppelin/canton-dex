@@ -1,16 +1,52 @@
+import { createPublicKey, verify, type KeyObject } from 'node:crypto';
+import type { PartyTopology } from '@canton-dex/shared';
 import {
-  CryptoKeyFormat, ListPartyToParticipantRequest, SigningKeySpec, SigningKeyUsage, SigningPublicKey,
-  TopologyManagerReadServiceClient, UntypedVersionedMessage, v30_topology as v30, v31_topology as v31,
-} from '@canton-network/core-ledger-proto';
-import { SDK } from '@canton-network/wallet-sdk';
+  isRegistrationOf, signingKeyFingerprint, TopologyMismatch, verifyPreparedTopology as verifySharedTopology,
+  type PartyMapping, type RegisteredParty, type SigningAlgorithm,
+} from '@canton-dex/shared/topology';
+import { ListPartyToParticipantRequest, TopologyManagerReadServiceClient, v30_topology as v30 } from '@canton-network/core-ledger-proto';
 import { credentials } from '@grpc/grpc-js';
 import { GrpcTransport } from '@protobuf-ts/grpc-transport';
 import { topologyReadEndpoint } from '../platform/config.js';
 import { HttpError } from '../platform/errors.js';
-import type { PartyTopology } from './external-parties.js';
-import type { Algorithm } from '../onboarding/signatures.js';
 
-type PartyMapping = v30.PartyToParticipant | v31.PartyToParticipant;
+/** Decodes standard base64 with or without padding; malformed or truncated text gives undefined. */
+function decodeBase64Strict(encoded: string): Buffer | undefined {
+  const decoded = Buffer.from(encoded, 'base64');
+  const canonical = decoded.toString('base64');
+  return decoded.length && (encoded === canonical || encoded === canonical.replace(/=+$/, '')) ? decoded : undefined;
+}
+
+/** Accepts only the canonical DER encoding of an Ed25519 or secp256k1 SubjectPublicKeyInfo. */
+function parseSigningKey(spkiBase64: string): { key: KeyObject; algorithm: SigningAlgorithm } {
+  try {
+    const der = decodeBase64Strict(spkiBase64);
+    const key = createPublicKey({ key: der ?? '', format: 'der', type: 'spki' });
+    const canonical = createPublicKey({ key: key.export({ format: 'jwk' }), format: 'jwk' }).export({ format: 'der', type: 'spki' });
+    if (der && canonical.equals(der)) {
+      if (key.asymmetricKeyType === 'ed25519') return { key, algorithm: 'ED25519' };
+      if (key.asymmetricKeyDetails?.namedCurve === 'secp256k1') return { key, algorithm: 'SECP256K1' };
+    }
+  } catch { /* An unreadable key is reported like an unsupported one. */ }
+  throw new HttpError(400, 'Expected an Ed25519 or secp256k1 SPKI public key', 'INVALID_PARTY_KEY');
+}
+
+/** Identifies the wallet key: its algorithm and its Canton fingerprint, which is the external party's namespace. */
+export async function signingIdentity(spkiBase64: string): Promise<{ algorithm: SigningAlgorithm; fingerprint: string }> {
+  const { algorithm } = parseSigningKey(spkiBase64);
+  return { algorithm, fingerprint: await signingKeyFingerprint(Buffer.from(spkiBase64, 'base64'), algorithm) };
+}
+
+/** Verifies the wallet's signature over the exact multihash that the participant returned for its key. */
+export function verifyTopologySignature(topology: Pick<PartyTopology, 'publicKey' | 'multiHash'>, signatureBase64: string): void {
+  const { key, algorithm } = parseSigningKey(topology.publicKey);
+  const hash = decodeBase64Strict(topology.multiHash);
+  const signature = decodeBase64Strict(signatureBase64);
+  const valid = hash && signature && (algorithm === 'ED25519'
+    ? signature.length === 64 && verify(null, hash, key, signature)
+    : signature.length >= 8 && signature.length <= 72 && verify('sha256', hash, { key, dsaEncoding: 'der' }, signature));
+  if (!valid) throw new HttpError(400, 'Invalid preparation signature', 'INVALID_PREPARATION_SIGNATURE');
+}
 
 /** Reads the effective authorized mapping for this exact party through the venue's read-only proxy. */
 export async function effectiveParty(party: string, synchronizer: string): Promise<PartyMapping | undefined> {
@@ -39,49 +75,19 @@ export async function effectiveParty(party: string, synchronizer: string): Promi
   }
 }
 
-/** Compares the effective protocol signing keys and participant threshold with the venue-hosted preparation. */
-export function verifyEffectiveParty(mapping: PartyMapping, prepared: Pick<PartyTopology, 'partyId' | 'participantId' | 'publicKey'>): void {
-  const signing = mapping.partySigningKeys;
-  const host = mapping.participants[0];
-  const key = signing?.keys[0];
-  if (mapping.party !== prepared.partyId || mapping.threshold !== 1 || mapping.participants.length !== 1 ||
-    host?.participantUid !== prepared.participantId || host.permission !== v30.Enums_ParticipantPermission.CONFIRMATION ||
-    signing?.threshold !== 1 || signing.keys.length !== 1 || key?.format !== CryptoKeyFormat.DER_X509_SUBJECT_PUBLIC_KEY_INFO ||
-    !key.usage.includes(SigningKeyUsage.PROTOCOL) || !Buffer.from(key.publicKey).equals(Buffer.from(prepared.publicKey, 'base64'))) {
+/** Rejects an effective mapping that no longer gives the party its venue host and the wallet's key. */
+export function verifyEffectiveParty(mapping: PartyMapping, registered: RegisteredParty): void {
+  if (!isRegistrationOf(mapping, registered)) {
     throw new HttpError(409, 'The active party signing keys or hosting permissions differ from this registration', 'PARTY_TOPOLOGY_CHANGED');
   }
 }
 
-/** Returns whether the sole host has completed onboarding in its topology protocol version. */
-export function isHostActive(mapping: PartyMapping): boolean {
-  const host = mapping.participants[0];
-  return !!host && ('state' in host ? host.state === v31.PartyToParticipant_HostingParticipant_HostingState.ACTIVE : !host.onboarding);
-}
-
-/** Validates the initial hosting grant and the exact bytes committed to by the wallet's multihash. */
-export async function verifyPreparedTopology(
-  party: Pick<PartyTopology, 'partyId' | 'participantId' | 'publicKey' | 'topologyTransactions' | 'multiHash'>,
-  algorithm: Algorithm,
-): Promise<void> {
-  const invalid = () => new Error('Invalid generated external party topology');
-  const [encoded] = party.topologyTransactions;
-  if (!encoded || party.topologyTransactions.length !== 1) throw invalid();
-  const strict = { readUnknownField: 'throw' } as const;
-  const bytes = Buffer.from(encoded, 'base64');
-  const { version, wrapper } = UntypedVersionedMessage.fromBinary(bytes, strict);
-  const schema = version === 30 ? v30 : version === 31 ? v31 : undefined;
-  if (!schema || wrapper.oneofKind !== 'data') throw invalid();
-  const tx = schema.TopologyTransaction.fromBinary(wrapper.data, strict);
-  if (tx.serial !== 1 || tx.operation !== v30.Enums_TopologyChangeOp.ADD_REPLACE ||
-    tx.mapping?.mapping.oneofKind !== 'partyToParticipant') throw invalid();
-  const mapping = tx.mapping.mapping.partyToParticipant;
-  verifyEffectiveParty(mapping, party);
-  const key = mapping.partySigningKeys?.keys[0];
-  const expectedKey = SigningPublicKey.create({
-    format: CryptoKeyFormat.DER_X509_SUBJECT_PUBLIC_KEY_INFO, publicKey: Buffer.from(party.publicKey, 'base64'),
-    keySpec: algorithm === 'ED25519' ? SigningKeySpec.EC_CURVE25519 : SigningKeySpec.EC_SECP256K1,
-    usage: [SigningKeyUsage.NAMESPACE, SigningKeyUsage.PROTOCOL, SigningKeyUsage.PROOF_OF_OWNERSHIP],
-  });
-  if (!isHostActive(mapping) || !key || !SigningPublicKey.equals({ ...key, usage: key.usage.toSorted((a, b) => a - b) }, expectedKey) ||
-    await SDK.createOffline().utils.hash.topologyTransaction([bytes]) !== party.multiHash) throw invalid();
+/** Runs the shared topology check and reports a different party, host or key with the code the workflow branches on. */
+export async function verifyPreparedTopology(topology: Parameters<typeof verifySharedTopology>[0], algorithm: SigningAlgorithm): Promise<void> {
+  try {
+    await verifySharedTopology(topology, algorithm);
+  } catch (error) {
+    if (error instanceof TopologyMismatch) throw new HttpError(409, error.message, 'PARTY_TOPOLOGY_CHANGED');
+    throw error;
+  }
 }

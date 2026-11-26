@@ -1,5 +1,5 @@
 import { createMetaMaskWallet } from './metamask.js';
-import type { CantonWallet } from './types.js';
+import { WalletError, type CantonWallet } from './wallet.js';
 
 export interface WalletSession {
   readonly wallet: CantonWallet;
@@ -19,8 +19,8 @@ export type WalletConnection = ReturnType<typeof createWalletConnection>;
 /** Connects MetaMask for one signed-in trader at a time. */
 export function createWalletConnection(identity: string | null = null, createWallet: () => CantonWallet = createMetaMaskWallet) {
   let state: WalletConnectionState = { identity, connecting: false, session: null, error: null };
-  let revision = 0;
-  let pending: Promise<void> | null = null;
+  let attempts = 0;
+  let connecting: Promise<void> | null = null;
   let unsubscribe: (() => void) | undefined;
   const listeners = new Set<() => void>();
 
@@ -30,7 +30,7 @@ export function createWalletConnection(identity: string | null = null, createWal
   }
 
   function reset(identity: string | null, error: Error | null = null) {
-    revision++;
+    attempts++;
     unsubscribe?.();
     unsubscribe = undefined;
     update({ identity, session: null, error });
@@ -50,35 +50,35 @@ export function createWalletConnection(identity: string | null = null, createWal
     },
     /** Connects the Canton Snap. Repeated clicks share one MetaMask prompt. */
     connect: (): Promise<void> => {
-      if (pending) return pending;
+      if (connecting) return connecting;
       if (!state.identity || state.session) return Promise.resolve();
-      const attempt = ++revision;
-      const isCurrent = () => revision === attempt;
-      pending = Promise.resolve().then(async () => {
+      const attempt = ++attempts;
+      const isCurrent = () => attempts === attempt;
+      connecting = Promise.resolve().then(async () => {
         try {
           if (!isCurrent()) return;
           const wallet = createWallet();
           await wallet.connect();
           if (!isCurrent()) return;
           const stop = await wallet.subscribe(() => {
-            if (isCurrent()) reset(state.identity, new Error('The wallet account or network changed. Connect again.'));
+            if (isCurrent()) reset(state.identity, new WalletError('snap', 'The wallet account or network changed. Connect again.'));
           });
           if (!isCurrent()) {
             stop();
             return;
           }
           unsubscribe = stop;
-          if (await wallet.status() !== 'connected') throw new Error('The Canton Snap is not connected. Try again.');
+          if (await wallet.status() !== 'connected') throw new WalletError('snap', 'The Canton Snap is not connected. Try again.');
           if (isCurrent()) update({ session: { wallet, isCurrent } });
         } catch (cause) {
-          if (isCurrent()) reset(state.identity, cause instanceof Error ? cause : new Error('Could not connect MetaMask. Try again.'));
+          if (isCurrent()) reset(state.identity, cause instanceof Error ? cause : new WalletError('snap', 'Could not connect MetaMask. Try again.', { cause }));
         } finally {
-          pending = null;
+          connecting = null;
           update({ connecting: false });
         }
       });
       update({ connecting: true, error: null });
-      return pending;
+      return connecting;
     },
     /** Disconnects locally and ignores replies from the previous session. */
     disconnect: () => { reset(state.identity); },

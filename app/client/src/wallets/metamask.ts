@@ -1,216 +1,175 @@
 import satisfies from 'semver/functions/satisfies.js';
-import { SNAP_ID, MIN_SNAP_VERSION, SNAP_VERSION_RANGE, snapPublicKey, snapSignature } from './snap.js';
-import { isKeyIndex, MAX_KEY_INDEX, WalletError, type CantonWallet } from './types.js';
+import {
+  isKeyIndex, MAX_KEY_INDEX, MIN_SNAP_VERSION, multiHashHex, parseSnapPublicKey, parseSnapSignature, SNAP_ID, WalletError, type CantonWallet,
+} from './wallet.js';
 
 const FLASK_RDNS = 'io.metamask.flask';
 const USER_REJECTED = 4001;
-const OTHER_WALLET_FLAGS = ['isBraveWallet', 'isPhantom', 'isRabby', 'isCoinbaseWallet'] as const;
-const WALLET_EVENTS = ['accountsChanged', 'chainChanged', 'disconnect'] as const;
-const NESTED_FIELDS = ['data', 'cause', 'originalError', 'error'] as const;
-const MAX_NESTING = 4;
+const OTHER_WALLET_FLAGS = ['isBraveWallet', 'isPhantom', 'isRabby', 'isCoinbaseWallet'];
+const WALLET_EVENTS = ['accountsChanged', 'chainChanged', 'disconnect'];
+export const SNAP_VERSION_RANGE = `>=${MIN_SNAP_VERSION}`;
 
-type RequestArgs = { method: string; params?: unknown };
+interface RequestArgs {
+  method: string;
+  params?: unknown;
+}
 
 interface Eip1193Provider {
   request(args: RequestArgs): Promise<unknown>;
   on(event: string, listener: () => void): unknown;
   removeListener(event: string, listener: () => void): unknown;
-  isMetaMask?: boolean;
-  readonly [flag: string]: unknown;
 }
 
-interface AnnouncedProvider {
-  info?: { rdns?: string };
-  provider?: unknown;
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-interface SnapEntry {
-  readonly error?: unknown;
-  readonly id?: string;
-  readonly version?: string;
-  readonly blocked?: boolean;
-  readonly enabled?: boolean;
+function isFlaskProvider(candidate: unknown): candidate is Eip1193Provider {
+  return isRecord(candidate) && typeof candidate.request === 'function' && typeof candidate.on === 'function' &&
+    typeof candidate.removeListener === 'function' && (candidate.isMetaMask === undefined || candidate.isMetaMask === true) &&
+    !OTHER_WALLET_FLAGS.some((flag) => candidate[flag] === true);
 }
 
-function isCompatibleProvider(candidate: unknown): candidate is Eip1193Provider {
-  if (candidate === null || typeof candidate !== 'object') return false;
-  const provider = candidate as Record<string, unknown>;
-  return typeof provider.request === 'function' && typeof provider.on === 'function' &&
-    typeof provider.removeListener === 'function' && (provider.isMetaMask === undefined || provider.isMetaMask === true) &&
-    !OTHER_WALLET_FLAGS.some((flag) => provider[flag] === true);
-}
-
-function announcedFlask(scope: Window): Eip1193Provider | undefined {
+/** Finds Flask by its EIP-6963 identifier, so another wallet's injected provider is never used. */
+function requireFlask(page: Window): Eip1193Provider {
   let flask: Eip1193Provider | undefined;
   const collect = (event: Event) => {
-    const detail = (event as CustomEvent<AnnouncedProvider | undefined>).detail;
-    if (detail?.info?.rdns === FLASK_RDNS && isCompatibleProvider(detail.provider)) flask ??= detail.provider;
+    const detail: unknown = event instanceof CustomEvent ? event.detail : undefined;
+    if (isRecord(detail) && isRecord(detail.info) && detail.info.rdns === FLASK_RDNS && isFlaskProvider(detail.provider)) {
+      flask ??= detail.provider;
+    }
   };
-  scope.addEventListener('eip6963:announceProvider', collect);
-  scope.dispatchEvent(new Event('eip6963:requestProvider'));
-  scope.removeEventListener('eip6963:announceProvider', collect);
+  page.addEventListener('eip6963:announceProvider', collect);
+  page.dispatchEvent(new Event('eip6963:requestProvider'));
+  page.removeEventListener('eip6963:announceProvider', collect);
+  if (!flask) throw new WalletError('missing', 'MetaMask Flask was not found in this browser. Install it, then reload this page.');
   return flask;
 }
 
-async function reportsFlask(provider: Eip1193Provider): Promise<boolean> {
-  try {
-    const version = await provider.request({ method: 'web3_clientVersion' });
-    return typeof version === 'string' && version.toLowerCase().includes('flask');
-  } catch {
-    return false;
-  }
-}
-
-/** Uses Flask's EIP-6963 identifier. Legacy providers must report both the MetaMask flag and a Flask version. */
-async function requireFlask(scope: Window): Promise<Eip1193Provider> {
-  const announced = announcedFlask(scope);
-  if (announced) return announced;
-  const injected = (scope as Window & { ethereum?: { providers?: unknown } }).ethereum;
-  const candidates = new Set<unknown>(Array.isArray(injected?.providers) ? injected.providers : []);
-  candidates.add(injected);
-  for (const provider of candidates) {
-    if (isCompatibleProvider(provider) && provider.isMetaMask && await reportsFlask(provider)) return provider;
-  }
-  throw new WalletError('missing', 'MetaMask Flask was not found in this browser. Install it, then reload this page.');
-}
-
-function messagesIn(cause: unknown, depth = 0): string[] {
-  if (depth > MAX_NESTING) return [];
+/** Collects the messages of an error and of the causes MetaMask nests inside it. */
+function failureMessages(cause: unknown, depth = 0): string[] {
   if (typeof cause === 'string') return [cause];
-  if (typeof cause !== 'object' || cause === null) return [];
-  const source = cause as Record<string, unknown>;
-  const own = typeof source.message === 'string' ? [source.message] : [];
-  return own.concat(...NESTED_FIELDS.map((field) => messagesIn(source[field], depth + 1)));
+  if (!isRecord(cause) || depth > 4) return [];
+  return (typeof cause.message === 'string' ? [cause.message] : [])
+    .concat(...['data', 'cause', 'originalError', 'error'].map((field) => failureMessages(cause[field], depth + 1)));
 }
 
-/** Joins up to three distinct messages from an error and its nested causes. */
-function describeFailure(cause: unknown, messages = messagesIn(cause)): string {
-  let found: string[] = [];
-  for (const message of messages) {
-    const text = message.trim();
-    if (found.length >= 3) break;
-    if (!text || found.some((seen) => seen.includes(text))) continue;
-    // A longer message replaces the shorter messages that it contains.
-    found = [...found.filter((seen) => !text.includes(seen)), text];
-  }
-  if (found.length > 0) return found.join(' ');
-  const text = String(cause);
-  return text === '[object Object]' ? 'no reason given' : text;
+function describeFailure(messages: readonly string[]): string {
+  const distinct = [...new Set(messages.map((message) => message.trim()).filter(Boolean))];
+  return distinct.slice(0, 3).join(' ') || 'no reason given';
 }
 
-async function requestObject(provider: Eip1193Provider, args: RequestArgs, action: string): Promise<Record<string, unknown>> {
+async function requestRecord(provider: Eip1193Provider, args: RequestArgs, action: string): Promise<Record<string, unknown>> {
   let answer: unknown;
   try {
     answer = await provider.request(args);
   } catch (cause) {
     if (cause instanceof WalletError) throw cause;
-    const messages = messagesIn(cause);
-    if ((cause as { code?: unknown } | null)?.code === USER_REJECTED ||
+    const messages = failureMessages(cause);
+    if (isRecord(cause) && cause.code === USER_REJECTED ||
       messages.some((message) => /(?:^|: )User rejected (?:public key export|topology signing)$/.test(message))) {
       throw new WalletError('rejected', 'You dismissed the MetaMask prompt.', { cause });
     }
-    throw new WalletError('snap', `MetaMask could not ${action}: ${describeFailure(cause, messages)}`, { cause });
+    throw new WalletError('snap', `MetaMask could not ${action}: ${describeFailure(messages)}`, { cause });
   }
-  if (typeof answer !== 'object' || answer === null || Array.isArray(answer)) {
-    throw new WalletError('response', `The Canton Snap gave no answer to ${args.method}.`);
-  }
-  return answer as Record<string, unknown>;
+  if (!isRecord(answer)) throw new WalletError('response', `The Canton Snap gave no answer to ${args.method}.`);
+  return answer;
 }
 
-async function requestSnap(provider: Eip1193Provider, args: RequestArgs, action: string): Promise<SnapEntry | null> {
-  const answer = await requestObject(provider, args, action);
-  const entry = answer[SNAP_ID];
+/** Returns MetaMask's entry for the Canton Snap, or null when the answer does not mention it. */
+async function cantonSnapEntry(provider: Eip1193Provider, args: RequestArgs, action: string): Promise<Record<string, unknown> | null> {
+  const entry = (await requestRecord(provider, args, action))[SNAP_ID];
   if (entry === undefined) return null;
-  if (typeof entry === 'object' && entry !== null) return entry;
+  if (isRecord(entry)) return entry;
   throw new WalletError('response', 'MetaMask described the Canton Snap in a form this app could not read.');
 }
 
-function listSnaps(provider: Eip1193Provider): Promise<SnapEntry | null> {
-  return requestSnap(provider, { method: 'wallet_getSnaps' }, 'list the Snaps it has');
+function installedCantonSnap(provider: Eip1193Provider) {
+  return cantonSnapEntry(provider, { method: 'wallet_getSnaps' }, 'list the Snaps it has');
 }
 
-/** Tells why this app cannot use the Snap entry, or returns undefined when it can. */
-function snapProblem(entry: SnapEntry): string | undefined {
-  if (entry.error) return `MetaMask refused the Canton Snap: ${describeFailure(entry.error)}`;
-  if (entry.id !== SNAP_ID) {
-    return `MetaMask answered for ${entry.id ?? 'no Snap this app can name'}, and this app asked for ${SNAP_ID}.`;
+/** Tells why this app cannot use the Snap, or returns undefined when it can. Unknown states are refused. */
+function snapProblem({ error, id, version, blocked, enabled }: Record<string, unknown>): string | undefined {
+  if (error) return `MetaMask refused the Canton Snap: ${describeFailure(failureMessages(error))}`;
+  if (id !== SNAP_ID) {
+    return `MetaMask answered for ${typeof id === 'string' ? id : 'no Snap this app can name'}, and this app asked for ${SNAP_ID}.`;
   }
-  if (typeof entry.version !== 'string' || !satisfies(entry.version, SNAP_VERSION_RANGE)) {
-    const found = entry.version ?? 'of an unnamed version';
-    return `MetaMask has Canton Snap ${found} installed, and this app needs ${MIN_SNAP_VERSION} or later.`;
+  if (typeof version !== 'string' || !satisfies(version, SNAP_VERSION_RANGE)) {
+    const installed = typeof version === 'string' ? version : 'of an unnamed version';
+    return `MetaMask has Canton Snap ${installed} installed, and this app needs ${MIN_SNAP_VERSION} or later.`;
   }
-  if (entry.blocked === true) return 'MetaMask has blocked this Snap, so it cannot be used.';
-  if (entry.blocked !== false) return 'MetaMask did not say whether this Snap is blocked, so this app will not use it.';
-  if (entry.enabled === false) return 'The Canton Snap is installed but turned off. Turn it on in MetaMask, then try again.';
-  if (entry.enabled !== true) return 'MetaMask did not say whether this Snap is turned on, so this app will not use it.';
+  if (blocked === true) return 'MetaMask has blocked this Snap, so it cannot be used.';
+  if (blocked !== false) return 'MetaMask did not say whether this Snap is blocked, so this app will not use it.';
+  if (enabled === false) return 'The Canton Snap is installed but turned off. Turn it on in MetaMask, then try again.';
+  if (enabled !== true) return 'MetaMask did not say whether this Snap is turned on, so this app will not use it.';
   return undefined;
 }
 
-/** Keeps the MetaMask provider that authorized this instance's Canton Snap connection. */
-export function createMetaMaskWallet(scope: Window = window): CantonWallet {
-  let connection: Promise<Eip1193Provider> | undefined;
-  const currentProvider = () => connection ?? requireFlask(scope);
+/** Keeps using the MetaMask provider that authorized this instance's Canton Snap connection. */
+export function createMetaMaskWallet(page: Window = window): CantonWallet {
+  let authorized: Promise<Eip1193Provider> | undefined;
+  const provider = async () => authorized ?? requireFlask(page);
 
   async function authorize() {
-    const provider = await requireFlask(scope);
-    const entry = await listSnaps(provider) ?? await requestSnap(provider, {
-      method: 'wallet_requestSnaps',
-      params: { [SNAP_ID]: { version: SNAP_VERSION_RANGE } },
+    const flask = requireFlask(page);
+    const entry = await installedCantonSnap(flask) ?? await cantonSnapEntry(flask, {
+      method: 'wallet_requestSnaps', params: { [SNAP_ID]: { version: SNAP_VERSION_RANGE } },
     }, 'install the Canton Snap');
     const problem = entry ? snapProblem(entry) : 'MetaMask did not install the Canton Snap.';
     if (problem) throw new WalletError('snap', problem);
-    return provider;
+    return flask;
   }
 
-  async function invoke(method: string, keyIndex: number, hash?: string) {
+  async function invokeSnap(method: string, keyIndex: number, hash?: string) {
     if (!isKeyIndex(keyIndex)) throw new WalletError('response', `Choose a key index between 0 and ${String(MAX_KEY_INDEX)}.`);
-    const provider = await currentProvider();
-    const params = hash === undefined ? { keyIndex } : { keyIndex, hash };
-    return requestObject(provider, {
-      method: 'wallet_invokeSnap', params: { snapId: SNAP_ID, request: { method, params } },
+    return requestRecord(await provider(), {
+      method: 'wallet_invokeSnap',
+      params: { snapId: SNAP_ID, request: { method, params: hash === undefined ? { keyIndex } : { keyIndex, hash } } },
     }, `run ${method}`);
   }
 
   return {
     async status() {
-      let provider: Eip1193Provider;
       try {
-        provider = await currentProvider();
-      } catch {
-        return 'missing';
-      }
-      try {
-        const connected = await listSnaps(provider);
-        return connected && !snapProblem(connected) ? 'connected' : 'disconnected';
-      } catch {
-        return 'disconnected';
+        const entry = await installedCantonSnap(await provider());
+        return entry && !snapProblem(entry) ? 'connected' : 'disconnected';
+      } catch (cause) {
+        return cause instanceof WalletError && cause.kind === 'missing' ? 'missing' : 'disconnected';
       }
     },
 
     async connect() {
-      connection ??= authorize().catch((cause: unknown) => {
-        connection = undefined;
+      authorized ??= authorize().catch((cause: unknown) => {
+        authorized = undefined;
         throw cause;
       });
-      await connection;
+      await authorized;
     },
 
     async subscribe(onChange) {
-      const provider = await currentProvider();
-      for (const event of WALLET_EVENTS) provider.on(event, onChange);
+      const flask = await provider();
+      for (const event of WALLET_EVENTS) flask.on(event, onChange);
       return () => {
-        for (const event of WALLET_EVENTS) provider.removeListener(event, onChange);
+        for (const event of WALLET_EVENTS) flask.removeListener(event, onChange);
       };
     },
 
     async publicKey(keyIndex) {
-      return snapPublicKey(await invoke('canton_getPublicKey', keyIndex));
+      return parseSnapPublicKey(await invokeSnap('canton_getPublicKey', keyIndex));
     },
 
     async signTopology(registration, key, keyIndex) {
-      const { verifyRegistration } = await import('./topology.js');
-      const hash = await verifyRegistration(registration, key);
-      return snapSignature(await invoke('canton_signTopology', keyIndex, `0x${hash}`));
+      const hash = multiHashHex(registration.multiHash);
+      if (!hash) throw new WalletError('response', 'The venue sent an invalid topology hash.');
+      // Loaded on demand: the protobuf codecs are large and only the wallet flow needs them.
+      const { verifyPreparedTopology } = await import('@canton-dex/shared/topology');
+      try {
+        if (registration.partyId !== `${registration.partyHint}::${key.fingerprint}`) throw new Error('The party is not named after this key');
+        await verifyPreparedTopology({ ...registration, publicKey: key.publicKey }, 'SECP256K1');
+      } catch (cause) {
+        throw new WalletError('response', 'The topology does not match this party registration.', { cause });
+      }
+      return parseSnapSignature(await invokeSnap('canton_signTopology', keyIndex, `0x${hash}`));
     },
   };
 }

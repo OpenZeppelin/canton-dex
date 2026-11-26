@@ -22,12 +22,16 @@ RUN dpm build && dpm damlc inspect-dar .daml/dist/*.dar --json > .daml/dist/mani
 
 FROM base AS demo-js
 WORKDIR /app
-COPY backend/package*.json ./
+COPY package.json package-lock.json tsconfig.base.json ./
+COPY shared shared
+COPY client/package.json client/
+COPY frontend/package.json frontend/
+COPY backend/package.json backend/tsconfig.json backend/
 RUN npm ci --no-audit --no-fund
-COPY backend/tsconfig*.json ./
-COPY backend/src src/backend/src
-COPY demo/*.ts src/demo/
-RUN npm run build && npm prune --omit=dev --no-audit --no-fund
+COPY backend/src backend/src
+COPY demo/*.ts demo/tsconfig.json demo/
+# The demo compiles together with the backend modules it imports, into dist/demo and dist/backend.
+RUN npm run build -w shared && npx tsc -p demo/tsconfig.json && npm prune --omit=dev --no-audit --no-fund
 
 FROM eclipse-temurin:21-jre-jammy@sha256:a8bff88f760e87e0c8844f8461f807c203fd5e8f78c951c843024647e965eaf5 AS jre
 
@@ -35,6 +39,7 @@ FROM base AS demo
 WORKDIR /app
 COPY --from=demo-js /app/package.json ./
 COPY --from=demo-js /app/node_modules node_modules
+COPY --from=demo-js /app/shared shared
 COPY --from=demo-js /app/dist ./
 COPY --from=jre /opt/java/openjdk /opt/java/openjdk
 ENV PATH="/opt/java/openjdk/bin:${PATH}"

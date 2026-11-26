@@ -1,20 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { clientAnswering, clientWith, jsonResponse } from '../../test-support.js';
-import type { Onboarding, ReviewDecisionInput } from '../../types/onboarding.js';
+import type { Onboarding, ReviewDecision } from '@canton-dex/shared';
+import { clientAnswering, clientWith, jsonResponse } from './test-support.js';
 
 const onboarding: Onboarding = {
   id: '7f1c3d9e-0000-4000-8000-000000000001', accountId: 'trader',
   application: {
-    legalName: 'Acme Trading Ltd', countryCode: 'PT', documentReferences: [],
+    legalName: 'Acme Trading Ltd', countryCode: 'PT',
     documents: [{
       id: 'passport', category: 'IDENTITY', fileName: 'passport.pdf',
       mediaType: 'application/pdf', sizeBytes: 123, simulated: true,
     }],
   },
-  status: 'AWAITING_REVIEW_AND_PARTY', partyMode: 'external', kycResult: 'PASS',
+  status: 'AWAITING_REVIEW_AND_PARTY',
   createdAt: '2026-09-17T22:12:00Z', review: null, party: null, ledgerSteps: [], suggestedPartyHint: 'dex_acme',
 };
-const review: ReviewDecisionInput = { decision: 'REJECTED', approvedPoolIds: [] };
+const review: ReviewDecision = { decision: 'REJECTED', approvedPoolIds: [], partyHint: null };
 const id = '../admin?x#y';
 const encodedId = '..%2Fadmin%3Fx%23y';
 
@@ -84,10 +84,10 @@ describe('onboarding routes', () => {
     await expect(client.onboarding.mine()).rejects.toMatchObject({ kind });
   });
 
-  it.each(['.', '..'])('rejects a normalized dot identifier %s before sending on either route', async (id) => {
+  it.each(['.', '..'])('rejects a dot identifier %s on either route before sending', async (id) => {
     const { client, calls } = clientWith(onboarding);
     await expect(client.onboarding.get(id)).rejects.toThrow(TypeError);
-    expect(() => client.admin.reviewOnboarding(id, review)).toThrow(TypeError);
+    await expect(client.admin.reviewOnboarding(id, review)).rejects.toThrow(TypeError);
     expect(calls).toHaveLength(0);
   });
 });

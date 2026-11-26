@@ -13,12 +13,12 @@ export function OnboardingJourney({ onboarding }: { onboarding: Onboarding | nul
   const status = onboarding?.status;
   const approved = onboarding?.review?.decision === 'APPROVED';
   const rejected = onboarding?.review?.decision === 'REJECTED';
-  const partyReady = onboarding?.party?.confirmed === true;
+  const partyReady = onboarding?.party?.status === 'CONFIRMED';
   const complete = status === 'COMPLETED';
   const conflict = status === 'PARTY_CONFLICT';
-  const current = complete ? 4 : !onboarding ? 0 : !approved ? 1 : !partyReady ? 2 : 3;
+  const furthestStepIndex = complete ? 4 : !onboarding ? 0 : !approved ? 1 : !partyReady ? 2 : 3;
   // Rejection and conflict stop the journey; unresolved commands still need confirmation.
-  const currentStepIndex = rejected || conflict ? -1 : current;
+  const currentStepIndex = rejected || conflict ? -1 : furthestStepIndex;
   const steps: WizardStepDef[] = [
     { id: 'details', title: onboarding ? 'Details sent' : 'Your details', status: onboarding ? 'completed' : 'pending' },
     {
@@ -55,7 +55,7 @@ export function OnboardingJourney({ onboarding }: { onboarding: Onboarding | nul
           className="onboarding-journey-steps"
           steps={steps}
           currentStepIndex={currentStepIndex}
-          furthestStepIndex={current}
+          furthestStepIndex={furthestStepIndex}
         />
       </div>
       <ol className="sr-only" aria-label="Onboarding steps">

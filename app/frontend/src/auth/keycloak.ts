@@ -1,54 +1,60 @@
 import Keycloak, { type KeycloakServerConfig } from 'keycloak-js';
-import type { AuthAdapter, AuthState } from './types';
 
-function failed(message: string, cause?: unknown): AuthState {
-  return { status: 'failed', principal: null, error: new Error(message, { cause }) };
+/** Who the identity provider says is signed in. Roles never come from here. */
+export type AuthState =
+  | { status: 'starting' | 'anonymous' }
+  | { status: 'authenticated'; issuer: string; subject: string }
+  | { status: 'failed'; error: Error };
+
+export interface AuthAdapter {
+  /** Checks for an existing session. Call once, before rendering. */
+  start: () => void;
+  subscribe: (onChange: () => void) => () => void;
+  getSnapshot: () => AuthState;
+  login: () => Promise<void>;
+  /** Sends the visitor to the provider's own sign-up page. */
+  register: () => Promise<void>;
+  logout: () => Promise<void>;
+  /** Only the API client calls this, before each request. Nothing stores its result. */
+  accessToken: () => Promise<string | null>;
 }
 
 export function createKeycloakAuth(config: KeycloakServerConfig): AuthAdapter {
   const keycloak = new Keycloak(config);
   const redirectUri = window.location.origin + window.location.pathname;
-  let subscriber: (state: AuthState) => void = () => {};
-  // keycloak-js refuses a second init, and StrictMode mounts effects twice.
-  let started: Promise<void> | null = null;
-  // A remounted subscriber receives the latest auth state.
-  let current: AuthState | null = null;
+  const listeners = new Set<() => void>();
+  let state: AuthState = { status: 'starting' };
 
-  function publish(state: AuthState) {
-    current = state;
-    subscriber(state);
+  function publish(next: AuthState) {
+    state = next;
+    for (const listener of listeners) listener();
   }
 
-  function snapshot(): AuthState {
+  function publishSession() {
     const claims = keycloak.tokenParsed;
-    if (!keycloak.authenticated || !claims) return { status: 'anonymous', principal: null, error: null };
-    if (!claims.sub || !claims.iss) return failed('Your sign-in could not be verified. Please sign in again.');
-    const username = typeof claims.preferred_username === 'string' ? claims.preferred_username : undefined;
-    return { status: 'authenticated', principal: { issuer: claims.iss, subject: claims.sub, username }, error: null };
+    if (!keycloak.authenticated || !claims) publish({ status: 'anonymous' });
+    else if (!claims.sub || !claims.iss) publish({ status: 'failed', error: new Error('Your sign-in could not be verified. Please sign in again.') });
+    else publish({ status: 'authenticated', issuer: claims.iss, subject: claims.sub });
   }
 
   return {
-    async start(onChange) {
-      subscriber = onChange;
-      if (current) onChange(current);
-      if (started) return started;
-      keycloak.onAuthSuccess = () => { publish(snapshot()); };
-      keycloak.onAuthLogout = () => { publish(snapshot()); };
+    start() {
+      keycloak.onAuthSuccess = publishSession;
+      keycloak.onAuthLogout = publishSession;
       keycloak.onTokenExpired = () => {
         void keycloak.updateToken(30).catch(() => { keycloak.clearToken(); });
       };
-      started = keycloak.init({
-        onLoad: 'check-sso',
-        pkceMethod: 'S256',
-        // The app has no silent-check page.
-        checkLoginIframe: false,
-        redirectUri,
-      }).then(
-        () => { publish(snapshot()); },
-        (cause: unknown) => { publish(failed('Could not connect to the sign-in service. Please try again.', cause)); },
+      // The app has no silent-check page, so the login iframe is off.
+      keycloak.init({ onLoad: 'check-sso', pkceMethod: 'S256', checkLoginIframe: false, redirectUri }).then(
+        publishSession,
+        (cause: unknown) => { publish({ status: 'failed', error: new Error('Could not connect to the sign-in service. Please try again.', { cause }) }); },
       );
-      return started;
     },
+    subscribe(onChange) {
+      listeners.add(onChange);
+      return () => { listeners.delete(onChange); };
+    },
+    getSnapshot: () => state,
     login: () => keycloak.login({ redirectUri }),
     register: () => keycloak.register({ redirectUri }),
     logout: () => keycloak.logout({ redirectUri }),

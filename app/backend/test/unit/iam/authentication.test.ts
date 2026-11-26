@@ -1,8 +1,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { Account } from '../../../src/iam/accounts.js';
-import { registerAuthentication, requireCaller, type AuthenticationOptions } from '../../../src/iam/authentication.js';
+import { registerAuthentication, requireCaller, type Account, type AuthenticationOptions } from '../../../src/iam/authentication.js';
 
 const issuer = 'https://identity.test';
 const apps: FastifyInstance[] = [];
@@ -33,21 +32,21 @@ function me(app: FastifyInstance, accessToken: string) {
 }
 
 function setup(overrides: Partial<AuthenticationOptions> = {}) {
-  const authenticate = vi.fn((validatedIssuer: string, subject: string, name: string | undefined) =>
+  const findOrCreateAccount = vi.fn((validatedIssuer: string, subject: string, name: string | undefined) =>
     Promise.resolve(trader(validatedIssuer, subject, name)));
   const app = Fastify();
   apps.push(app);
-  registerAuthentication(app, { issuer, keys, authenticate, ...overrides });
-  app.get('/v1/me', (request) => requireCaller(request));
-  return { app, authenticate };
+  registerAuthentication(app, { issuer, keys, findOrCreateAccount, ...overrides });
+  app.get('/v1/me', { config: { access: 'authenticated' } }, (request) => requireCaller(request));
+  return { app, findOrCreateAccount };
 }
 
 describe('account authentication', () => {
   it('requires a verified token for account routes', async () => {
-    const { app, authenticate } = setup();
+    const { app, findOrCreateAccount } = setup();
     expect((await app.inject('/v1/me')).statusCode).toBe(401);
     expect((await me(app, 'invalid')).statusCode).toBe(401);
-    expect(authenticate).not.toHaveBeenCalled();
+    expect(findOrCreateAccount).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -59,16 +58,16 @@ describe('account authentication', () => {
     { exp: undefined },
     { exp: 0 },
   ])('rejects invalid identity claims %j before creating an account', async (claims) => {
-    const { app, authenticate } = setup();
+    const { app, findOrCreateAccount } = setup();
     expect((await me(app, await token(claims))).statusCode).toBe(401);
-    expect(authenticate).not.toHaveBeenCalled();
+    expect(findOrCreateAccount).not.toHaveBeenCalled();
   });
 
   it('keeps each token with its caller during overlapping requests', async () => {
     let release!: () => void;
     const pending = new Promise<void>((resolve) => { release = resolve; });
     const { app } = setup({
-      authenticate: async (validatedIssuer, subject) => {
+      findOrCreateAccount: async (validatedIssuer, subject) => {
         if (subject === 'first') await pending;
         else release();
         return trader(validatedIssuer, subject);
@@ -84,8 +83,8 @@ describe('account authentication', () => {
   });
 
   it('reports a key-source failure as a server failure', async () => {
-    const { app, authenticate } = setup({ keys: () => Promise.reject(new Error('Key source unavailable')) });
+    const { app, findOrCreateAccount } = setup({ keys: () => Promise.reject(new Error('Key source unavailable')) });
     expect((await me(app, await token())).statusCode).toBe(500);
-    expect(authenticate).not.toHaveBeenCalled();
+    expect(findOrCreateAccount).not.toHaveBeenCalled();
   });
 });

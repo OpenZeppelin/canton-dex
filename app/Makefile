@@ -25,32 +25,42 @@ docker-clean:
 docker-logs:
 	@$(compose) logs
 
+# --- Node workspace ----------------------------------------------------------
+# One `npm ci` in this directory installs the shared, client, backend and frontend packages.
+# The packages import the built output of `shared`, and the frontend that of `client`.
+.PHONY: build-shared lint
+build-shared:
+	@npm run build -w shared
+
+lint: build-client
+	@npx eslint .
+
 # --- Backend -----------------------------------------------------------------
 .PHONY: build-backend test-backend lint-backend run-backend
 
-build-backend:
+build-backend: build-shared
 	@npm --prefix backend run build
 
-test-backend:
+test-backend: build-shared
 	@npm --prefix backend run test
 
-lint-backend:
-	@npm --prefix backend run lint
+lint-backend: build-shared
+	@npx eslint backend shared
 
-run-backend:
+run-backend: build-shared
 	@npm --prefix backend run dev
 
 # --- Client ------------------------------------------------------------------
 .PHONY: build-client test-client lint-client
 
-build-client:
+build-client: build-shared
 	@npm --prefix client run build
 
-test-client:
+test-client: build-shared
 	@npm --prefix client run test
 
-lint-client:
-	@npm --prefix client run lint
+lint-client: build-shared
+	@npx eslint client
 
 # --- Frontend ----------------------------------------------------------------
 .PHONY: build-frontend test-frontend lint-frontend run-frontend
@@ -62,7 +72,7 @@ test-frontend: build-client
 	@npm --prefix frontend run test
 
 lint-frontend: build-client
-	@npm --prefix frontend run lint
+	@npx eslint frontend
 
 run-frontend: build-client
 	@npm --prefix frontend run dev

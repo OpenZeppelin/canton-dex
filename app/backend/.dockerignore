@@ -1,5 +1,0 @@
-**
-!package*.json
-!tsconfig*.json
-!eslint.config.js
-!src

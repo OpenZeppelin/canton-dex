@@ -1,9 +1,10 @@
 import { Kysely, PostgresDialect, type ColumnType, type Generated } from 'kysely';
 import pg from 'pg';
-import type { Role } from '../iam/accounts.js';
-import type { Decision } from '../onboarding/model.js';
+import type { Decision, LedgerStep, OnboardingApplication, PartyStatus, PartyTopology, Role } from '@canton-dex/shared';
 
 type Nullable<T> = ColumnType<T | null, T | null | undefined, T | null>;
+/** A JSONB column: read as its parsed value, written as JSON text. */
+type Json<T> = ColumnType<T, string, string>;
 
 interface AccountsTable {
   id: string;
@@ -14,32 +15,31 @@ interface AccountsTable {
   party_id: Nullable<string>;
 }
 
+/** `schema.sql` constrains which of these columns are set together. */
 export interface OnboardingsTable {
   id: string;
   account_id: string;
-  application: string;
+  application: Json<OnboardingApplication>;
   created_at: Generated<string>;
-  kyc_result: 'PASS';
-  party_mode: 'external';
   review_decision: Nullable<Decision>;
   reviewed_by: Nullable<string>;
   reviewed_at: Nullable<string>;
-  approved_pools: ColumnType<string, string | undefined, string>;
+  approved_pools: ColumnType<string[], string | undefined, string>;
   party_hint: Nullable<string>;
   preparation_id: Nullable<string>;
-  topology: Nullable<string>;
+  topology: ColumnType<PartyTopology | null, string | null | undefined, string | null>;
   preparation_expires_at: Nullable<string>;
   party_signature: Nullable<string>;
   registration_attempts: Nullable<number>;
-  registration_failure: Nullable<'REJECTED' | 'CONFLICT' | 'UNRESOLVED'>;
-  party_confirmed: Generated<boolean>;
+  /** Null until the trader prepares a party. */
+  party_status: Nullable<PartyStatus>;
   issuance_command_id: Nullable<string>;
   issuance_begin_offset: Nullable<string>;
   issuance_unresolved: Generated<boolean>;
-  ledger_steps: Nullable<string>;
+  ledger_steps: ColumnType<LedgerStep[] | null, string | null | undefined, string | null>;
 }
 
-interface Database {
+export interface Database {
   accounts: AccountsTable;
   onboardings: OnboardingsTable;
 }
@@ -47,20 +47,14 @@ interface Database {
 export type Db = Kysely<Database>;
 
 /**
- * Creates a UTC connection pool that leaves timestamps and JSON as text for exact
- * decoding. onError handles idle-connection failures. The owner must call db.destroy().
+ * Creates a UTC connection pool. Timestamps stay text so that compare-and-set updates
+ * match their microseconds. onError handles idle-connection failures; the owner calls db.destroy().
  */
 export function createDatabase(config: pg.PoolConfig, onError: (error: Error) => void): Db {
   const types = new pg.TypeOverrides();
-  for (const oid of [pg.types.builtins.TIMESTAMPTZ, pg.types.builtins.JSON, pg.types.builtins.JSONB]) {
-    types.setTypeParser(oid, (value) => value);
-  }
+  types.setTypeParser(pg.types.builtins.TIMESTAMPTZ, (timestamp) => timestamp);
   const pool = new pg.Pool({
-    ...config,
-    max: 8,
-    connectionTimeoutMillis: 30_000,
-    options: `${config.options ?? ''} -c TimeZone=UTC`,
-    types,
+    ...config, max: 8, connectionTimeoutMillis: 30_000, options: `${config.options ?? ''} -c TimeZone=UTC`, types,
   });
   pool.on('error', onError);
   return new Kysely<Database>({ dialect: new PostgresDialect({ pool }) });
