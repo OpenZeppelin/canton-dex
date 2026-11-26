@@ -1,4 +1,5 @@
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 import { existsSync, readFileSync } from 'node:fs';
 import { parseEnv } from 'node:util';
 import { loadEnv } from 'vite';
@@ -8,10 +9,18 @@ export default defineConfig(({ mode }) => {
   const defaultsFile = '../.env.example';
   const env = {
     ...(existsSync(defaultsFile) ? parseEnv(readFileSync(defaultsFile, 'utf8')) : {}),
-    ...loadEnv(mode, '..', ['FRONTEND_', 'BACKEND_INTERNAL_PORT', 'DEX_API_ORIGIN']),
+    ...loadEnv(mode, '..', ['FRONTEND_', 'BACKEND_INTERNAL_PORT', 'DEX_API_ORIGIN', 'KEYCLOAK_', 'VITE_']),
   };
   return {
+    define: {
+      'import.meta.env.VITE_KEYCLOAK_URL': JSON.stringify(
+        env.VITE_KEYCLOAK_URL || `http://keycloak.localhost:${String(env.KEYCLOAK_PORT)}`,
+      ),
+      'import.meta.env.VITE_KEYCLOAK_REALM': JSON.stringify(env.VITE_KEYCLOAK_REALM || env.KEYCLOAK_REALM),
+      'import.meta.env.VITE_KEYCLOAK_CLIENT_ID': JSON.stringify(env.VITE_KEYCLOAK_CLIENT_ID || env.KEYCLOAK_CLIENT_ID),
+    },
     plugins: [
+      tailwindcss(),
       react(),
       {
         name: 'print-local-url',
@@ -39,6 +48,8 @@ export default defineConfig(({ mode }) => {
     },
     test: {
       environment: 'jsdom',
+      setupFiles: ['./src/test/setup.ts'],
+      restoreMocks: true,
     },
   };
 });

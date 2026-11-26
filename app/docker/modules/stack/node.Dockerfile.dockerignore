@@ -1,0 +1,9 @@
+**
+!package*.json
+!tsconfig.base.json
+!shared
+!client
+!backend
+!frontend
+**/node_modules
+**/dist

@@ -1,0 +1,43 @@
+import { readFile } from 'node:fs/promises';
+import { contractDarPath } from '../platform/config.js';
+import type { Template } from './ledger.js';
+
+const DEX_PACKAGE = 'canton-dex-ri';
+
+/** The manifest that the contracts build writes next to the DAR. */
+interface DarManifest {
+  main_package_id: string;
+  packages: Record<string, { name: string }>;
+}
+
+async function loadPackages() {
+  const manifest = JSON.parse(await readFile(contractDarPath.replace(/\.dar$/, '.json'), 'utf8')) as DarManifest;
+  const dexId = manifest.main_package_id;
+  const [named, ...duplicates] = Object.entries(manifest.packages).filter(([, { name }]) => name === DEX_PACKAGE);
+  if (named?.[0] !== dexId || duplicates.length) {
+    throw new Error(`Expected ${DEX_PACKAGE} to be the unique main package in the configured DEX DAR`);
+  }
+  const template = (qualifiedName: string): Template => ({
+    id: `${dexId}:${qualifiedName}`,
+    query: `#${DEX_PACKAGE}:${qualifiedName}`,
+  });
+  return {
+    dexId,
+    delegation: template('VenueDelegation:VenueDelegation'),
+    pool: template('Pool:Pool'),
+    config: template('Pool:PoolConfig'),
+    access: template('Pool:PoolAccess'),
+  };
+}
+
+export type Packages = Awaited<ReturnType<typeof loadPackages>>;
+
+let cached: Promise<Packages> | undefined;
+
+/** Resolves the onboarding templates from the DEX DAR manifest. A successful lookup is cached until restart; a failed one can be retried. */
+export function packages(): Promise<Packages> {
+  return (cached ??= loadPackages().catch((error: unknown) => {
+    cached = undefined;
+    throw error;
+  }));
+}

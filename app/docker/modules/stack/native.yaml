@@ -1,0 +1,8 @@
+services:
+  nginx-keycloak:
+    ports:
+      - "127.0.0.1:${DEX_TOPOLOGY_READ_PORT}:${DEX_TOPOLOGY_READ_PORT}"
+
+  contracts:
+    volumes:
+      - ./build/dars:/dars
