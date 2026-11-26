@@ -47,7 +47,7 @@ build-backend: build-shared
 test-backend: build-shared
 	@npm --prefix backend run test
 
-lint-backend: build-shared
+lint-backend: build-client
 	@npx eslint backend shared demo e2e && npx prettier --check "{backend,shared,demo,e2e}/**/*.{ts,js}" "*.js"
 
 run-backend: build-shared
