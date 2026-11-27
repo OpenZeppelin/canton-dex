@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import {
   decimalToUnits,
   unitsToDecimal,
@@ -7,15 +6,13 @@ import {
   type FaucetInstrument,
   type PartyTopology,
 } from '@canton-dex/shared';
+import { holdingTotals } from '../canton/holdings.js';
+import { executeSubmission, prepareSubmission } from '../canton/interactive-submission.js';
 import { exercise, ledgerForCaller, requireList, requireObject, requireText, type Contract } from '../canton/ledger.js';
-import { ledgerSignature, signingIdentity } from '../canton/party-topology.js';
 import type { Caller } from '../iam/authentication.js';
 import { ledgerApiUrl } from '../platform/config.js';
-import { faucetPackages, type FaucetPackages } from '../venue/packages.js';
 import { operatorLedger, venueDvv } from '../venue/pools.js';
-
-const HOLDING_INTERFACE = '#splice-api-token-holding-v2:Splice.Api.Token.HoldingV2:Holding';
-const HASHING_SCHEME = 'HASHING_SCHEME_VERSION_V3';
+import { faucetPackages, type FaucetPackages } from './packages.js';
 
 /** An unclaimed grant or the receipt of a claimed one. */
 type Grant = FaucetClaim & Pick<Contract, 'contractId'>;
@@ -117,89 +114,27 @@ export const faucetLedger = {
   /**
    * Prepares the trader's claim of a grant with the trader's own Ledger API rights. The registry is
    * disclosed, since the trader is not one of its stakeholders. Returns the transaction and the
-   * base64 hash the wallet signs; the participant refuses the transaction after `expiresAt`.
+   * base64 hash the wallet signs. The participant refuses the transaction after `expiresAt`.
    */
-  async prepareClaim(trader: Caller, party: PartyTopology, faucet: Faucet, grantCid: string, expiresAt: string) {
-    const { templates, rules } = faucet;
-    const { preparedTransaction, preparedTransactionHash } = await ledgerForCaller(
-      ledgerApiUrl,
-      trader.accessToken,
-    ).post('/v2/interactive-submission/prepare', {
-      body: {
-        commandId: randomUUID(),
-        commands: [exercise(templates.grant, grantCid, 'TestTokenGrant_Claim', {})],
-        actAs: [party.partyId],
-        disclosedContracts: [
-          { templateId: rules.templateId, contractId: rules.contractId, createdEventBlob: rules.createdEventBlob },
-        ],
-        // The participant requires both the party's synchronizer and an explicit, empty package preference.
-        synchronizerId: party.synchronizerId,
-        packageIdSelectionPreference: [],
-        hashingSchemeVersion: HASHING_SCHEME,
-        maxRecordTime: expiresAt,
-      },
-    });
-    return { preparedTransaction, hash: preparedTransactionHash };
+  prepareClaim(trader: Caller, party: PartyTopology, faucet: Faucet, grantCid: string, expiresAt: string) {
+    const claim = exercise(faucet.templates.grant, grantCid, 'TestTokenGrant_Claim', {});
+    return prepareSubmission(
+      ledgerForCaller(ledgerApiUrl, trader.accessToken),
+      party,
+      [claim],
+      [faucet.rules],
+      expiresAt,
+    );
   },
 
   /** Executes a prepared claim with the wallet's signature and waits for Canton to commit it. */
-  async executeClaim(trader: Caller, party: PartyTopology, preparedTransaction: string, signature: string) {
-    const { algorithm, fingerprint } = await signingIdentity(party.publicKey);
-    await ledgerForCaller(ledgerApiUrl, trader.accessToken).post('/v2/interactive-submission/executeAndWait', {
-      body: {
-        preparedTransaction,
-        partySignatures: {
-          signatures: [{ party: party.partyId, signatures: [ledgerSignature(algorithm, signature, fingerprint)] }],
-        },
-        // The participant requires the field; `Empty` selects its configured maximum.
-        deduplicationPeriod: { Empty: {} },
-        submissionId: randomUUID(),
-        hashingSchemeVersion: HASHING_SCHEME,
-      },
-    });
+  executeClaim(trader: Caller, party: PartyTopology, preparedTransaction: string, signature: string) {
+    return executeSubmission(ledgerForCaller(ledgerApiUrl, trader.accessToken), party, preparedTransaction, signature);
   },
 
   /** Totals the holdings the party owns, of any CIP-0112 registry, read with the trader's own rights. */
-  async balances(trader: Caller, party: string): Promise<Balance[]> {
-    const api = ledgerForCaller(ledgerApiUrl, trader.accessToken);
-    const { offset = 0 } = await api.get('/v2/state/ledger-end', { query: {} });
-    const holdings = await api.post('/v2/state/active-contracts', {
-      query: {},
-      body: {
-        activeAtOffset: offset,
-        eventFormat: {
-          filtersByParty: {
-            [party]: {
-              cumulative: [
-                {
-                  identifierFilter: {
-                    InterfaceFilter: { value: { interfaceId: HOLDING_INTERFACE, includeInterfaceView: true } },
-                  },
-                },
-              ],
-            },
-          },
-        },
-      },
-    });
-    const totals = new Map<string, { admin: string; instrumentId: string; available: bigint; locked: bigint }>();
-    for (const { contractEntry } of holdings) {
-      if (!contractEntry || !('JsActiveContract' in contractEntry)) continue;
-      const view = requireObject(contractEntry.JsActiveContract.createdEvent.interfaceViews?.[0]?.viewValue);
-      if (requireObject(view.account).owner !== party) continue;
-      const instrument = requireObject(view.instrumentId);
-      const admin = requireText(instrument.admin);
-      const instrumentId = requireText(instrument.id);
-      const key = JSON.stringify([admin, instrumentId]);
-      const total = totals.get(key) ?? { admin, instrumentId, available: 0n, locked: 0n };
-      total[view.lock ? 'locked' : 'available'] += decimalToUnits(requireText(view.amount));
-      totals.set(key, total);
-    }
-    return [...totals.values()].map((total) => ({
-      ...total,
-      available: unitsToDecimal(total.available),
-      locked: unitsToDecimal(total.locked),
-    }));
+  balances(trader: Caller, party: string): Promise<Balance[]> {
+    return holdingTotals(ledgerForCaller(ledgerApiUrl, trader.accessToken), party);
   },
 };
 

@@ -10,7 +10,7 @@ import { SigningKeyUsage, v30_topology as v30, v31_topology as v31 } from '@cant
 import { describe, expect, it } from 'vitest';
 import {
   InvalidSigningKey,
-  InvalidTopologySignature,
+  InvalidWalletSignature,
   signingIdentity,
   verifyWalletSignature,
 } from '../../../src/canton/party-topology.js';
@@ -118,7 +118,7 @@ describe('wallet signature over the multihash', () => {
     for (const candidate of candidates) {
       expect(() => {
         verifyWalletSignature(topology.publicKey, topology.multiHash, candidate);
-      }, candidate).toThrow(InvalidTopologySignature);
+      }, candidate).toThrow(InvalidWalletSignature);
     }
   });
 
@@ -127,7 +127,7 @@ describe('wallet signature over the multihash', () => {
     const { topology } = await registration(ed25519);
     expect(() => {
       verifyWalletSignature(topology.publicKey, topology.multiHash, walletSignature(secp256k1, topology.multiHash));
-    }).toThrow(InvalidTopologySignature);
+    }).toThrow(InvalidWalletSignature);
   });
 
   it('rejects everything when the stored multihash or key is unreadable', async () => {
@@ -136,7 +136,7 @@ describe('wallet signature over the multihash', () => {
     const signature = walletSignature(key, topology.multiHash);
     expect(() => {
       verifyWalletSignature(topology.publicKey, '', signature);
-    }).toThrow(InvalidTopologySignature);
+    }).toThrow(InvalidWalletSignature);
     expect(() => {
       verifyWalletSignature('AAAA', topology.multiHash, signature);
     }).toThrow(InvalidSigningKey);

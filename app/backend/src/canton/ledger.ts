@@ -156,7 +156,7 @@ export async function userRights(api: LedgerApi, userId: string) {
 }
 
 type JsonObject = Record<string, unknown>;
-type Command = LedgerCommonSchemas['Command'];
+export type Command = LedgerCommonSchemas['Command'];
 
 export type Transaction = LedgerCommonSchemas['JsTransaction'];
 

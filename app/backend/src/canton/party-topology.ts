@@ -10,8 +10,8 @@ import { GrpcTransport } from '@protobuf-ts/grpc-transport';
 
 /** The public key uses an unsupported key type or encoding. */
 export class InvalidSigningKey extends Error {}
-/** The multihash or signature could not be decoded, or the signature failed verification. */
-export class InvalidTopologySignature extends Error {}
+/** The hash or signature could not be decoded, or the signature failed verification. */
+export class InvalidWalletSignature extends Error {}
 
 /** Decodes nonempty canonical base64, with or without padding. Other inputs return undefined. */
 function decodeBase64Strict(encoded: string): Buffer | undefined {
@@ -65,7 +65,7 @@ export function verifyWalletSignature(publicKey: string, hashBase64: string, sig
       : signature.length >= 8 &&
         signature.length <= 72 &&
         verify('sha256', hash, { key, dsaEncoding: 'der' }, signature));
-  if (!valid) throw new InvalidTopologySignature('Invalid preparation signature');
+  if (!valid) throw new InvalidWalletSignature('Invalid preparation signature');
 }
 
 /** A wallet signature as the Ledger API takes it: the raw Ed25519 signature, or DER ECDSA over SHA-256. */

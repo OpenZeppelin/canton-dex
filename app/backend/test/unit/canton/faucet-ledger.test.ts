@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { faucetLedger, type Faucet } from '../../../src/faucet/faucet-ledger.js';
 import * as ledgerModule from '../../../src/canton/ledger.js';
 import type { Contract, LedgerApi, Transaction } from '../../../src/canton/ledger.js';
-import * as packageManifest from '../../../src/venue/packages.js';
+import * as packageManifest from '../../../src/faucet/packages.js';
 import * as catalogue from '../../../src/venue/pools.js';
 import type { Caller } from '../../../src/iam/authentication.js';
 import { registration, walletKey } from './topology-fixture.js';
