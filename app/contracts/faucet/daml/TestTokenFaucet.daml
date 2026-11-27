@@ -1,0 +1,171 @@
+-- | A development faucet for synthetic CIP-0112 tokens.
+--
+-- The registry admin (the issuer) approves, once, which instruments the venue operator may hand
+-- out and the maximum per grant. The operator then issues one grant per request, and only the
+-- named recipient can claim it: the claim mints at the issuer's registry with the issuer's
+-- authority carried by the grant, and the holdings land in the recipient's default account. A
+-- receipt records every claim, so the operator can reconcile from the ledger alone.
+--
+-- The faucet has no part in the venue: it mints at its own registry, never at the LP registry,
+-- and the pool treats faucet holdings like any other CIP-0112 holding. It exists for LocalNet
+-- and test networks only.
+module TestTokenFaucet where
+
+import DA.Foldable (forA_)
+import DA.List (dedupSort)
+import DA.Numeric qualified as Numeric
+import DA.Optional (fromOptional)
+import DA.Time (addRelTime)
+import OpenZeppelin.Token.Cip112.V1.Registry (TokenRules(..), TokenRules_OfferMint(..))
+import Splice.Api.Token.HoldingV2 qualified as H
+import Splice.Api.Token.MetadataV1 (ExtraArgs(..), emptyChoiceContext, emptyMetadata)
+import Splice.Api.Token.TransferInstructionV2 qualified as T
+import Splice.TokenStandard.Utils (basicAccount)
+import TestTokenFaucet.Errors
+
+-- | An instrument the issuer lets the operator hand out: its precision, the amount a grant
+-- carries when the request names none, and the most one grant may carry.
+data FaucetInstrument = FaucetInstrument with
+    instrumentId : Text
+    decimals : Int
+    defaultAmount : Decimal
+    maxAmount : Decimal
+  deriving (Eq, Show)
+
+-- | One instrument and the amount a grant mints of it.
+data TestTokenAmount = TestTokenAmount with
+    instrumentId : Text
+    amount : Decimal
+  deriving (Eq, Show)
+
+-- | What a claim produced: the receipt and one holding per granted instrument, in grant order.
+data TestTokenClaim = TestTokenClaim with
+    receiptCid : ContractId TestTokenReceipt
+    holdingCids : [ContractId H.Holding]
+  deriving (Eq, Show)
+
+-- | Whether the amount is exactly representable at the precision.
+quantizedAt : Int -> Decimal -> Bool
+quantizedAt decimals amount = Numeric.roundNumeric decimals Numeric.RoundingFloor amount == amount
+
+-- | Whether no instrument id repeats.
+uniqueInstruments : [Text] -> Bool
+uniqueInstruments ids = length ids == length (dedupSort ids)
+
+-- | The approved instrument for an id, if any.
+approved : [FaucetInstrument] -> Text -> Optional FaucetInstrument
+approved instruments instrumentId = find (\i -> i.instrumentId == instrumentId) instruments
+
+-- | Whether a grant's amounts are a non-empty list of positive amounts of distinct instruments.
+validAmounts : [TestTokenAmount] -> Bool
+validAmounts amounts =
+  not (null amounts)
+    && all (\a -> a.instrumentId /= "" && a.amount > 0.0) amounts
+    && uniqueInstruments (map (.instrumentId) amounts)
+
+-- | The issuer's approval of what the operator may hand out. Signed by the issuer alone; the
+-- operator observes it to issue grants from it.
+template TestTokenFaucet with
+    issuer : Party
+    operator : Party
+    rulesCid : ContractId TokenRules
+    instruments : [FaucetInstrument]
+  where
+    signatory issuer
+    observer operator
+    ensure issuer /= operator
+      && not (null instruments)
+      && uniqueInstruments (map (.instrumentId) instruments)
+      && all validInstrument instruments
+
+    -- | Issue a grant to a recipient: the requested amounts, or every instrument's default
+    -- when the request names none. Each amount must be of an approved instrument, positive,
+    -- at most the instrument's maximum, and at its precision.
+    nonconsuming choice TestTokenFaucet_IssueGrant : ContractId TestTokenGrant
+      with
+        recipient : Party
+        grantId : Text
+        requestedAmounts : Optional [TestTokenAmount]
+      controller operator
+      do
+        assertMsg eGrantIdRequired (grantId /= "")
+        let amounts = fromOptional (map defaultOf instruments) requestedAmounts
+        assertMsg eNoInstruments (not (null amounts))
+        assertMsg eDuplicateInstrument (uniqueInstruments (map (.instrumentId) amounts))
+        forA_ amounts $ \a -> case approved instruments a.instrumentId of
+          None -> abort eInstrumentNotApproved
+          Some instrument -> do
+            assertMsg eAmountNotPositive (a.amount > 0.0)
+            assertMsg eAmountAboveMaximum (a.amount <= instrument.maxAmount)
+            assertMsg eAmountPrecision (quantizedAt instrument.decimals a.amount)
+        create TestTokenGrant with issuer; operator; rulesCid; recipient; grantId; amounts
+
+-- | Whether an approved instrument is well formed.
+validInstrument : FaucetInstrument -> Bool
+validInstrument i =
+  i.instrumentId /= ""
+    && i.decimals >= 0 && i.decimals <= 10
+    && i.defaultAmount > 0.0 && i.defaultAmount <= i.maxAmount
+    && quantizedAt i.decimals i.defaultAmount && quantizedAt i.decimals i.maxAmount
+
+-- | The default grant amount of an approved instrument.
+defaultOf : FaucetInstrument -> TestTokenAmount
+defaultOf i = TestTokenAmount with instrumentId = i.instrumentId; amount = i.defaultAmount
+
+-- | A one-use grant: the recipient claims it once, or the operator withdraws it unclaimed.
+template TestTokenGrant with
+    issuer : Party
+    operator : Party
+    rulesCid : ContractId TokenRules
+    recipient : Party
+    grantId : Text
+    amounts : [TestTokenAmount]
+  where
+    signatory issuer
+    observer recipient, operator
+    ensure grantId /= "" && validAmounts amounts
+
+    -- | Mint every granted amount into the recipient's default account and record a receipt.
+    -- The registry's mint offer runs with the issuer's authority, which the grant carries, and
+    -- the acceptance with the recipient's, so neither party can mint without the other's grant.
+    choice TestTokenGrant_Claim : TestTokenClaim
+      controller recipient
+      do
+        rules <- fetch rulesCid
+        assertMsg eRegistryIssuerMismatch (rules.config.admin == issuer)
+        requestedAt <- getTime
+        let account = basicAccount recipient
+        holdingCids <- forA amounts $ \a -> do
+          offerCid <- exercise rulesCid TokenRules_OfferMint with
+            receiver = account
+            instrumentId = a.instrumentId
+            amount = a.amount
+            requestedAt
+            executeBefore = addRelTime requestedAt rules.config.maxTTL
+            reason = "Test-token grant " <> grantId
+          result <- exercise offerCid T.TransferInstruction_Accept with
+            actors = [recipient]
+            extraArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
+          case result.output of
+            T.TransferInstructionResult_Completed [holdingCid] -> pure holdingCid
+            _ -> abort eMintIncomplete
+        receiptCid <- create TestTokenReceipt with
+          issuer; operator; recipient; grantId; amounts; holdingCids
+        pure TestTokenClaim with receiptCid; holdingCids
+
+    -- | Retire a grant the recipient has not claimed, for example when the request changed.
+    choice TestTokenGrant_Withdraw : ()
+      controller operator
+      do pure ()
+
+-- | The record of a claim: what was granted, to whom, and the holdings it produced.
+template TestTokenReceipt with
+    issuer : Party
+    operator : Party
+    recipient : Party
+    grantId : Text
+    amounts : [TestTokenAmount]
+    holdingCids : [ContractId H.Holding]
+  where
+    signatory issuer
+    observer recipient, operator
