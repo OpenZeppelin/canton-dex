@@ -17,7 +17,7 @@ async function openRegistration(initial: Onboarding = approved) {
     mine.mockResolvedValue(prepared);
     return Promise.resolve(prepared);
   });
-  const confirm = vi.spyOn(client.onboarding, 'confirmParty').mockImplementation(() => {
+  const confirm = vi.spyOn(client.onboarding, 'submitPartySignature').mockImplementation(() => {
     const submitted = onboardingIn('PARTY_SUBMITTING');
     mine.mockResolvedValue(submitted);
     return Promise.resolve(submitted);
@@ -34,7 +34,8 @@ async function openRegistration(initial: Onboarding = approved) {
     signTopology,
   }));
   const page = renderTrader(client, connection);
-  await clickButton('Connect MetaMask');
+  await clickButton('Create a new party');
+  await clickButton('Connect MetaMask + Canton Snap');
   await screen.findByRole('heading', { name: 'Register your party' });
   return { client, mine, prepare, confirm, publicKey, signTopology, connection, page };
 }
@@ -121,6 +122,37 @@ describe('preparing the party', () => {
     expect(prepare).not.toHaveBeenCalled();
     expect(signTopology).not.toHaveBeenCalled();
   });
+
+  it.each(['expires', 'is replaced'])(
+    'discards the key when the saved preparation %s during verification',
+    async (change) => {
+      const { mine, publicKey, prepare, confirm, signTopology } = await openRegistration(prepared);
+      const prompt = Promise.withResolvers<typeof signer>();
+      publicKey.mockReturnValueOnce(prompt.promise);
+      await clickButton('Verify wallet key');
+      expect(publicKey).toHaveBeenCalledExactlyOnceWith(0);
+
+      if (change === 'expires') {
+        vi.spyOn(Date, 'now').mockReturnValue(Date.parse(preparedParty.expiresAt) + 1);
+      } else {
+        mine.mockResolvedValue({
+          ...prepared,
+          party: { ...preparedParty, preparationId: 'replacement', participantId: 'other-node' },
+        });
+        await clickButton('Check for updates');
+        await screen.findByText('other-node');
+      }
+      await act(async () => {
+        prompt.resolve(signer);
+        await prompt.promise;
+      });
+      await screen.findByText('The registration changed or expired. Review it and try again.');
+      expect(screen.queryByRole('button', { name: signButton })).toBeNull();
+      expect(prepare).not.toHaveBeenCalled();
+      expect(confirm).not.toHaveBeenCalled();
+      expect(signTopology).not.toHaveBeenCalled();
+    },
+  );
 
   it('refuses a wallet key that differs from the one a saved preparation was made for', async () => {
     const { publicKey, signTopology } = await openRegistration(prepared);
@@ -270,7 +302,7 @@ describe('signing and submitting', () => {
       await Promise.resolve();
     });
     expect(confirm).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Connect MetaMask' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Connect MetaMask + Canton Snap' })).toBeDefined();
   });
 
   it('discards a signature that arrives after the screen closed', async () => {

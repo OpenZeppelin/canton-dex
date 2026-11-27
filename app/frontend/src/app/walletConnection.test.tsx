@@ -2,18 +2,17 @@ import { createWalletConnection, type CantonWallet } from '@canton-dex/client/wa
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { expect, it, vi } from 'vitest';
-import { MetaMaskConnection, WalletConnectionProvider } from './walletConnection';
+import { PartyRegistration } from '../features/onboarding/PartyRegistration';
+import { clickButton, clientForTest, onboardingIn } from '../test/onboarding';
+import { WalletConnectionProvider } from './walletConnection';
 
-it('connects directly, discards a previous login’s pending prompt and allows retry and disconnect', async () => {
-  let finishPrompt!: () => void;
-  const pending = new Promise<void>((resolve) => {
-    finishPrompt = resolve;
-  });
+it('discards a previous login’s pending wallet prompt and allows retry and disconnect from the wizard', async () => {
+  const prompt = Promise.withResolvers<undefined>();
   const unsubscribe = vi.fn();
   const wallet = {
     connect: vi
       .fn<CantonWallet['connect']>()
-      .mockReturnValueOnce(pending)
+      .mockReturnValueOnce(prompt.promise)
       .mockRejectedValueOnce(new Error('MetaMask is locked.'))
       .mockResolvedValue(undefined),
     subscribe: vi.fn<CantonWallet['subscribe']>().mockResolvedValue(unsubscribe),
@@ -22,16 +21,27 @@ it('connects directly, discards a previous login’s pending prompt and allows r
     signTopology: vi.fn<CantonWallet['signTopology']>(),
   };
   const connection = createWalletConnection('alice', () => wallet);
+  const client = clientForTest();
+  const approved = onboardingIn('AWAITING_PARTY');
+  const onChanged = vi.fn();
   const workspace = (identity: string | null) => (
     <StrictMode>
       <WalletConnectionProvider identity={identity} connection={connection}>
-        <MetaMaskConnection />
+        {identity && (
+          <PartyRegistration
+            key={identity}
+            client={client}
+            request={{ ...approved, accountId: identity }}
+            onChanged={onChanged}
+          />
+        )}
       </WalletConnectionProvider>
     </StrictMode>
   );
   const page = render(workspace('alice'));
-  const connect = () => fireEvent.click(screen.getByRole('button', { name: 'Connect MetaMask' }));
-  const button = screen.getByRole('button', { name: 'Connect MetaMask' });
+  const connectLabel = 'Connect MetaMask + Canton Snap';
+  await clickButton('Create a new party');
+  const button = screen.getByRole('button', { name: connectLabel });
   button.focus();
   act(() => {
     fireEvent.click(button);
@@ -41,28 +51,28 @@ it('connects directly, discards a previous login’s pending prompt and allows r
     expect(wallet.connect).toHaveBeenCalledOnce();
   });
   expect(document.activeElement).toBe(button);
+  expect(button.getAttribute('aria-disabled')).toBe('true');
+  expect(screen.getByText('Continue in your wallet to connect.')).toBeDefined();
   page.rerender(workspace('bob'));
-  expect(
-    screen.getByRole('button', { name: 'Finish or dismiss the prompt in MetaMask' }).getAttribute('aria-disabled'),
-  ).toBe('true');
+  await clickButton('Create a new party');
   await act(async () => {
-    finishPrompt();
-    await pending;
+    prompt.resolve(undefined);
+    await prompt.promise;
   });
   expect(wallet.subscribe).not.toHaveBeenCalled();
-  connect();
+  await clickButton(connectLabel);
   await screen.findByText('MetaMask is locked.');
-  connect();
-  fireEvent.click(await screen.findByRole('button', { name: 'Disconnect MetaMask' }));
+  await clickButton(connectLabel);
+  await clickButton('Disconnect MetaMask');
   expect(unsubscribe).toHaveBeenCalledOnce();
-  connect();
+  await clickButton(connectLabel);
   await screen.findByRole('button', { name: 'Disconnect MetaMask' });
   const beforeLogout = connection.getSnapshot().session;
   page.rerender(workspace(null));
   expect(beforeLogout?.isCurrent()).toBe(false);
   expect(unsubscribe).toHaveBeenCalledTimes(2);
   page.rerender(workspace('alice'));
-  connect();
+  await clickButton(connectLabel);
   await screen.findByRole('button', { name: 'Disconnect MetaMask' });
   page.unmount();
   expect(connection.getSnapshot().session).toBeNull();

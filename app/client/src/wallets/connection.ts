@@ -19,10 +19,10 @@ export type WalletConnection = ReturnType<typeof createWalletConnection>;
 /** Connects MetaMask for one signed-in trader at a time. */
 export function createWalletConnection(
   identity: string | null = null,
-  createWallet: () => CantonWallet = createMetaMaskWallet,
+  createWallet: (lifetime: AbortSignal) => CantonWallet = (lifetime) => createMetaMaskWallet(undefined, lifetime),
 ) {
   let state: WalletConnectionState = { identity, connecting: false, session: null, error: null };
-  let attempts = 0;
+  let lifetime: AbortController | undefined;
   let connecting: Promise<void> | null = null;
   let unsubscribe: (() => void) | undefined;
   const listeners = new Set<() => void>();
@@ -33,10 +33,12 @@ export function createWalletConnection(
   }
 
   function reset(identity: string | null, error: Error | null = null) {
-    attempts++;
+    lifetime?.abort();
+    lifetime = undefined;
+    connecting = null;
     unsubscribe?.();
     unsubscribe = undefined;
-    update({ identity, session: null, error });
+    update({ identity, connecting: false, session: null, error });
   }
 
   return {
@@ -55,12 +57,13 @@ export function createWalletConnection(
     connect: (): Promise<void> => {
       if (connecting) return connecting;
       if (!state.identity || state.session) return Promise.resolve();
-      const attempt = ++attempts;
-      const isCurrent = () => attempts === attempt;
-      connecting = Promise.resolve().then(async () => {
+      lifetime = new AbortController();
+      const { signal } = lifetime;
+      const isCurrent = () => !signal.aborted;
+      const pending = Promise.resolve().then(async () => {
         try {
           if (!isCurrent()) return;
-          const wallet = createWallet();
+          const wallet = createWallet(signal);
           await wallet.connect();
           if (!isCurrent()) return;
           const stop = await wallet.subscribe(() => {
@@ -84,12 +87,15 @@ export function createWalletConnection(
                 : new WalletError('snap', 'Could not connect MetaMask. Try again.', { cause }),
             );
         } finally {
-          connecting = null;
-          update({ connecting: false });
+          if (isCurrent()) {
+            connecting = null;
+            update({ connecting: false });
+          }
         }
       });
+      connecting = pending;
       update({ connecting: true, error: null });
-      return connecting;
+      return pending;
     },
     /** Disconnects locally and ignores replies from the previous session. */
     disconnect: () => {

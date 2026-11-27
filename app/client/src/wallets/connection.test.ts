@@ -171,17 +171,31 @@ it.each([
   if (stage !== 'connect') expect(stop).toHaveBeenCalledTimes(1);
 });
 
-it('ignores a failure that arrives after the trader changed', async () => {
-  const pending = deferred();
-  const { wallet } = fakeWallet({ connect: vi.fn(() => pending.promise) });
-  const connection = createWalletConnection('first-trader', () => wallet);
-  const connecting = connection.connect();
-  await Promise.resolve();
-  connection.setIdentity('second-trader');
-  pending.reject(new Error('Late failure'));
-  await connecting;
-  expect(connection.getSnapshot()).toMatchObject({ identity: 'second-trader', error: null, session: null });
-});
+it.each(['disconnect', 'switch trader'] as const)(
+  'can reconnect before the discarded prompt settles after %s',
+  async (action) => {
+    const oldPrompt = deferred();
+    const newPrompt = deferred();
+    const oldWallet = fakeWallet({ connect: () => oldPrompt.promise });
+    const newWallet = fakeWallet({ connect: () => newPrompt.promise });
+    const createWallet = vi.fn().mockReturnValueOnce(oldWallet.wallet).mockReturnValueOnce(newWallet.wallet);
+    const connection = createWalletConnection('first', createWallet);
+    const first = connection.connect();
+    await Promise.resolve();
+    if (action === 'disconnect') connection.disconnect();
+    else connection.setIdentity('second');
+    expect(connection.getSnapshot().connecting).toBe(false);
+    const second = connection.connect();
+    expect(second).not.toBe(first);
+    oldPrompt.reject(new Error('Late failure'));
+    await first;
+    expect(connection.getSnapshot()).toMatchObject({ connecting: true, error: null, session: null });
+    expect(connection.connect()).toBe(second);
+    newPrompt.resolve();
+    await second;
+    expect(connection.getSnapshot().session?.wallet).toBe(newWallet.wallet);
+  },
+);
 
 it('keeps the session when the same identity is set again', async () => {
   const connection = createWalletConnection('trader', () => fakeWallet().wallet);

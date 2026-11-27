@@ -53,7 +53,7 @@ async function registerParty(trader: Session, id: string, wallet: Wallet): Promi
   const { party } = await trader.client.onboarding.prepareParty(id, { publicKey: wallet.publicKey });
   if (!party) throw new Error('The backend returned no preparation');
   await verifyPreparedTopology(party, wallet.algorithm);
-  return trader.client.onboarding.confirmParty(id, {
+  return trader.client.onboarding.submitPartySignature(id, {
     preparationId: party.preparationId,
     signature: wallet.sign(party.multiHash),
   });
@@ -247,7 +247,9 @@ describe('party registration on Canton', () => {
       // Nothing changes on later reads or on a retry, and the account cannot apply again.
       expect(await trader.client.onboarding.mine()).toEqual(completed);
       expect(
-        await trader.client.onboarding.confirmParty(id, { preparationId: completed.party?.preparationId ?? '' }),
+        await trader.client.onboarding.submitPartySignature(id, {
+          preparationId: completed.party?.preparationId ?? '',
+        }),
       ).toEqual(completed);
       await expectProblem(() => apply(trader), 409);
       const listed = (await operator.client.admin.listOnboardings()).find((onboarding) => onboarding.id === id);
@@ -304,27 +306,27 @@ describe('party registration on Canton', () => {
     const stranger = await createWallet('SECP256K1');
     for (const signature of [stranger.sign(party.multiHash), wallet.sign(randomBytes(34).toString('base64')), 'AAAA']) {
       await expectProblem(
-        () => trader.client.onboarding.confirmParty(id, { preparationId: party.preparationId, signature }),
+        () => trader.client.onboarding.submitPartySignature(id, { preparationId: party.preparationId, signature }),
         400,
         'INVALID_PREPARATION_SIGNATURE',
       );
     }
     await expectProblem(
       () =>
-        trader.client.onboarding.confirmParty(id, {
+        trader.client.onboarding.submitPartySignature(id, {
           preparationId: randomUUID(),
           signature: wallet.sign(party.multiHash),
         }),
       409,
     );
     await expectProblem(
-      () => trader.client.onboarding.confirmParty(id, { preparationId: party.preparationId }),
+      () => trader.client.onboarding.submitPartySignature(id, { preparationId: party.preparationId }),
       400,
       'INVALID_REQUEST',
     );
     expect((await trader.client.onboarding.mine())?.party?.status).toBe('PREPARED');
 
-    const completed = await trader.client.onboarding.confirmParty(id, {
+    const completed = await trader.client.onboarding.submitPartySignature(id, {
       preparationId: party.preparationId,
       signature: wallet.sign(party.multiHash),
     });
@@ -359,7 +361,7 @@ describe('party registration on Canton', () => {
     const intruder = await signUpTrader();
     const submission = { preparationId: party.preparationId, signature: wallet.sign(party.multiHash) };
     await expectProblem(() => intruder.client.onboarding.prepareParty(id, { publicKey: wallet.publicKey }), 404);
-    await expectProblem(() => intruder.client.onboarding.confirmParty(id, submission), 404);
+    await expectProblem(() => intruder.client.onboarding.submitPartySignature(id, submission), 404);
     await expectProblem(() => intruder.client.onboarding.get(id), 404);
     expect((await intruder.client.me()).partyId).toBeNull();
   });

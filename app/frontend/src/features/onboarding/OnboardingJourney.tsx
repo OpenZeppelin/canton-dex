@@ -5,12 +5,9 @@ import './onboarding-journey.css';
 /** What the trader sees in each status. Every status is listed, so a new one cannot be forgotten. */
 interface StatusView {
   message?: string;
-  /** Resubmits the saved signature. Reads never send ledger commands, so nothing else resumes these statuses. */
-  retryLabel?: string;
-  /** The trader can prepare and sign a party. */
+  /** The trader can create or link a party. */
   registersParty?: true;
-  /** No further read can change it. */
-  final?: true;
+  updatesPaused?: true;
   partyStep?: string;
   accessStep?: string;
 }
@@ -18,7 +15,7 @@ interface StatusView {
 export const statusViews: Record<OnboardingStatus, StatusView> = {
   AWAITING_REVIEW_AND_PARTY: {},
   AWAITING_REVIEW: {},
-  REJECTED: { final: true },
+  REJECTED: { updatesPaused: true },
   AWAITING_PARTY: { registersParty: true },
   PARTY_SUBMITTING: {
     message: 'Waiting for the participant to confirm your signed registration.',
@@ -29,20 +26,18 @@ export const statusViews: Record<OnboardingStatus, StatusView> = {
     registersParty: true,
     partyStep: 'Prepare registration again',
   },
-  PARTY_CONFLICT: { final: true, partyStep: 'Registration stopped' },
+  PARTY_CONFLICT: { updatesPaused: true, registersParty: true, partyStep: 'Choose another party' },
   PARTY_UNRESOLVED: {
     message: 'Your signature is saved. You can check for confirmation or retry the same signed registration.',
-    retryLabel: 'Retry signed registration',
     partyStep: 'Confirming party',
   },
-  LEDGER_PENDING: { message: 'Your party is registered. Pool access is pending.', retryLabel: 'Retry pool access' },
+  LEDGER_PENDING: { message: 'Your party is verified. Pool access is pending.' },
   LEDGER_SUBMITTING: { message: 'Waiting for Canton to confirm your pool access.' },
   LEDGER_UNRESOLVED: {
     message: 'Canton has not confirmed your pool access yet.',
-    retryLabel: 'Retry pool access',
     accessStep: 'Confirming access',
   },
-  COMPLETED: { final: true, accessStep: 'Access confirmed' },
+  COMPLETED: { updatesPaused: true, accessStep: 'Access confirmed' },
 };
 
 export function OnboardingJourney({ onboarding }: { onboarding: Onboarding | null }) {
@@ -50,12 +45,10 @@ export function OnboardingJourney({ onboarding }: { onboarding: Onboarding | nul
   const view = status ? statusViews[status] : {};
   const approved = onboarding?.review?.decision === 'APPROVED';
   const rejected = onboarding?.review?.decision === 'REJECTED';
-  const partyReady = onboarding?.party?.status === 'CONFIRMED';
+  const partyReady = !!onboarding?.verifiedPartyId;
   const complete = status === 'COMPLETED';
-  const conflict = status === 'PARTY_CONFLICT';
   const furthestStepIndex = complete ? 4 : !onboarding ? 0 : !approved ? 1 : !partyReady ? 2 : 3;
-  // Rejection and conflict stop the journey; unresolved commands still need confirmation.
-  const currentStepIndex = rejected || conflict ? -1 : furthestStepIndex;
+  const currentStepIndex = rejected ? -1 : furthestStepIndex;
   const steps: WizardStepDef[] = [
     {
       id: 'details',
@@ -70,9 +63,8 @@ export function OnboardingJourney({ onboarding }: { onboarding: Onboarding | nul
     },
     {
       id: 'party',
-      title: partyReady ? 'Party ready' : (view.partyStep ?? 'Register party'),
+      title: partyReady ? 'Party verified' : (view.partyStep ?? 'Choose a party'),
       status: partyReady ? 'completed' : 'pending',
-      isInvalid: conflict,
     },
     {
       id: 'access',
@@ -87,7 +79,7 @@ export function OnboardingJourney({ onboarding }: { onboarding: Onboarding | nul
       role="group"
       aria-label="Onboarding progress"
       data-confirming={status === 'PARTY_UNRESOLVED' || status === 'LEDGER_UNRESOLVED' || undefined}
-      data-stopped={rejected || conflict || undefined}
+      data-stopped={rejected || undefined}
       data-approved={approved || undefined}
     >
       {/* The kit renders navigation buttons; this journey is an informational list. */}

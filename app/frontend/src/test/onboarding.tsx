@@ -81,18 +81,29 @@ export function onboardingIn(status: OnboardingStatus): Onboarding {
     LEDGER_UNRESOLVED: { review: approval, party: party('CONFIRMED') },
     COMPLETED: { review: approval, party: party('CONFIRMED') },
   };
-  return { ...applied, ...shapes[status], status };
+  const state = shapes[status];
+  return {
+    ...applied,
+    ...state,
+    status,
+    verifiedPartyId: state.party?.status === 'CONFIRMED' ? state.party.partyId : null,
+  };
 }
 
-export function clientForTest() {
-  return createDexClient({ baseUrl: '/api', getAccessToken: () => 'token' });
+export function clientForTest(fetchImpl: typeof fetch = globalThis.fetch) {
+  return createDexClient({ baseUrl: '/api', getAccessToken: () => 'token', fetchImpl });
 }
 
-export function renderTrader(client: ReturnType<typeof clientForTest>, connection?: WalletConnection) {
+export function renderTrader(
+  client: ReturnType<typeof clientForTest>,
+  connection?: WalletConnection,
+  reactStrictMode = false,
+) {
   return render(
     <WalletConnectionProvider identity="trader" connection={connection}>
       <TraderOnboarding client={client} />
     </WalletConnectionProvider>,
+    { reactStrictMode },
   );
 }
 

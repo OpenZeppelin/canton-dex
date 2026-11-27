@@ -1,6 +1,9 @@
 import type {
   Onboarding,
   OnboardingApplication,
+  PartyChallenge,
+  PartyChallengeRequest,
+  PartyConfirmation,
   PartyKey,
   PartySubmission,
   PoolSummary,
@@ -84,8 +87,15 @@ function pathSegment(id: string): string {
 export function createDexClient({ baseUrl, getAccessToken, fetchImpl = globalThis.fetch }: DexClientConfig) {
   const base = baseUrl.trim().replace(/\/+$/, '');
 
-  /** Sends a POST when `body` is given and a GET otherwise. `nullable` accepts a JSON `null` result. */
-  async function send<T>(path: string, { signal }: RequestOptions = {}, body?: unknown, nullable = false): Promise<T> {
+  async function send<T>(
+    path: string,
+    { signal }: RequestOptions = {},
+    {
+      body,
+      nullable = false,
+      method = body === undefined ? 'GET' : 'POST',
+    }: { body?: unknown; nullable?: boolean; method?: 'POST' | 'GET' } = {},
+  ): Promise<T> {
     signal?.throwIfAborted();
     let token: string | null;
     try {
@@ -101,7 +111,7 @@ export function createDexClient({ baseUrl, getAccessToken, fetchImpl = globalThi
     let response: Response;
     try {
       response = await fetchImpl(base + path, {
-        method: body === undefined ? 'GET' : 'POST',
+        method,
         headers: {
           accept: 'application/json, application/problem+json',
           authorization: `Bearer ${token}`,
@@ -144,24 +154,42 @@ export function createDexClient({ baseUrl, getAccessToken, fetchImpl = globalThi
   }
 
   const onboardingPath = (id: string) => `/v1/onboardings/${pathSegment(id)}`;
+  const submitPartySignature = async (id: string, submission: PartySubmission, options?: RequestOptions) =>
+    send<Onboarding>(`${onboardingPath(id)}/party/submit`, options, { body: submission });
+  const issue = async (id: string, options?: RequestOptions) =>
+    send<Onboarding>(`${onboardingPath(id)}/issue`, options, { method: 'POST' });
   return {
     /** The signed-in account's stored role and party binding. */
     me: async (options?: RequestOptions) => send<Profile>('/v1/me', options),
     onboarding: {
       /** The trader's own onboarding, or null before they have applied. */
       mine: async (options?: RequestOptions) =>
-        send<Onboarding | null>('/v1/onboardings/mine', options, undefined, true),
+        send<Onboarding | null>('/v1/onboardings/mine', options, { nullable: true }),
       /** Fails with HTTP 409 when the account already has an application or a party. */
       submitApplication: async (application: OnboardingApplication, options?: RequestOptions) =>
-        send<Onboarding>('/v1/onboardings', options, application),
+        send<Onboarding>('/v1/onboardings', options, { body: application }),
       /** Another account's record returns HTTP 404. */
       get: async (id: string, options?: RequestOptions) => send<Onboarding>(onboardingPath(id), options),
       /** Prepares the approved party for this key. The result holds the hash the wallet must sign. */
       prepareParty: async (id: string, key: PartyKey, options?: RequestOptions) =>
-        send<Onboarding>(`${onboardingPath(id)}/party/prepare`, options, key),
+        send<Onboarding>(`${onboardingPath(id)}/party/prepare`, options, { body: key }),
       /** Registers the party with the wallet's signature. Read the status to follow the ledger confirmation. */
-      confirmParty: async (id: string, submission: PartySubmission, options?: RequestOptions) =>
-        send<Onboarding>(`${onboardingPath(id)}/party/submit`, options, submission),
+      submitPartySignature,
+      /** Resume reads the same unexpired challenge without replacing another tab's candidate. */
+      challengeParty: async (id: string, input: PartyChallengeRequest, options?: RequestOptions) =>
+        send<PartyChallenge>(`${onboardingPath(id)}/party/challenge`, options, { body: input }),
+      confirmPartyProof: async (id: string, input: PartyConfirmation, options?: RequestOptions) =>
+        send<Onboarding>(`${onboardingPath(id)}/party/confirm`, options, { body: input }),
+      issue,
+      retryAction(request: Onboarding) {
+        const preparationId = request.party?.preparationId;
+        if (request.status === 'PARTY_UNRESOLVED' && preparationId) {
+          return { kind: 'registration' as const, run: () => submitPartySignature(request.id, { preparationId }) };
+        }
+        if (request.status === 'LEDGER_PENDING' || request.status === 'LEDGER_UNRESOLVED') {
+          return { kind: 'issuance' as const, run: () => issue(request.id) };
+        }
+      },
     },
     pools: {
       /** Pools the operator can approve; other accounts receive an empty list. */
@@ -172,7 +200,7 @@ export function createDexClient({ baseUrl, getAccessToken, fetchImpl = globalThi
       listOnboardings: async (options?: RequestOptions) => send<Onboarding[]>('/v1/admin/onboardings', options),
       /** An identical repeat by the same operator returns the saved review; a different one fails with HTTP 409. */
       reviewOnboarding: async (id: string, decision: ReviewDecision, options?: RequestOptions) =>
-        send<Onboarding>(`/v1/admin/onboardings/${pathSegment(id)}/review`, options, decision),
+        send<Onboarding>(`/v1/admin/onboardings/${pathSegment(id)}/review`, options, { body: decision }),
     },
   };
 }
