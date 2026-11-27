@@ -118,7 +118,8 @@ describe.skipIf(!hasDatabase)('pool access issuance', () => {
       ledgerSteps: [],
     });
     const [commandId] = issuance.issue.mock.calls[0] ?? [];
-    const transactionPage = (created: object[]) => ({
+    if (!commandId) throw new Error('Expected an issuance command');
+    const transactionPage = (created: object[], offset = 105) => ({
       lowestPageOffsetExclusive: 104,
       highestPageOffsetInclusive: 105,
       updates: [
@@ -127,6 +128,7 @@ describe.skipIf(!hasDatabase)('pool access issuance', () => {
             Transaction: {
               value: {
                 commandId,
+                offset,
                 updateId: 'issuance-update',
                 events: [...created.map((CreatedEvent) => ({ CreatedEvent })), ...exercises],
               },

@@ -1,24 +1,31 @@
-import { OnboardingApplication, PartyKey, PartySubmission, ReviewDecision } from '@canton-dex/shared';
-import { Type } from '@sinclair/typebox';
+import {
+  OnboardingApplication,
+  OnboardingPath,
+  PartyChallengeRequest,
+  PartyConfirmation,
+  PartyKey,
+  PartySubmission,
+  ReviewDecision,
+} from '@canton-dex/shared';
 import type { FastifyInstance } from 'fastify';
 import { requireCaller } from '../iam/authentication.js';
 import {
+  challengeParty,
+  confirmParty,
   listApplications,
   prepareParty,
   readOwnApplication,
+  retryIssuance,
   reviewApplication,
   submitApplication,
   submitParty,
   type OnboardingServices,
 } from './workflow.js';
 
-const onboardingId = Type.Object({ onboardingId: Type.String({ format: 'uuid' }) });
 const trader = { access: 'TRADER' } as const;
 const operator = { access: 'OPERATOR' } as const;
 
-interface OnboardingPath {
-  Params: { onboardingId: string };
-}
+type OnboardingRoute = { Params: OnboardingPath };
 
 /** Registers trader applications, party signing and operator reviews. */
 export function registerOnboardingRoutes(app: FastifyInstance, services: OnboardingServices): void {
@@ -36,33 +43,51 @@ export function registerOnboardingRoutes(app: FastifyInstance, services: Onboard
     },
   );
 
-  app.get<OnboardingPath>(
+  app.get<OnboardingRoute>(
     '/v1/onboardings/:onboardingId',
-    { config: trader, schema: { params: onboardingId } },
+    { config: trader, schema: { params: OnboardingPath } },
     (request) => readOwnApplication(services, requireCaller(request), request.params.onboardingId),
   );
 
   /** Returns the onboarding record with the prepared topology and the multihash the wallet signs. */
-  app.post<OnboardingPath & { Body: PartyKey }>(
+  app.post<OnboardingRoute & { Body: PartyKey }>(
     '/v1/onboardings/:onboardingId/party/prepare',
-    { config: trader, schema: { params: onboardingId, body: PartyKey } },
+    { config: trader, schema: { params: OnboardingPath, body: PartyKey } },
     (request) => prepareParty(services, request.params.onboardingId, requireCaller(request), request.body.publicKey),
   );
 
   /** Accepts a new signature or retries a saved one. Returns the current registration and grant status. */
-  app.post<OnboardingPath & { Body: PartySubmission }>(
+  app.post<OnboardingRoute & { Body: PartySubmission }>(
     '/v1/onboardings/:onboardingId/party/submit',
-    { config: trader, schema: { params: onboardingId, body: PartySubmission } },
+    { config: trader, schema: { params: OnboardingPath, body: PartySubmission } },
     (request) => submitParty(services, request.params.onboardingId, requireCaller(request), request.body),
+  );
+
+  app.post<OnboardingRoute & { Body: PartyChallengeRequest }>(
+    '/v1/onboardings/:onboardingId/party/challenge',
+    { config: trader, schema: { params: OnboardingPath, body: PartyChallengeRequest } },
+    (request) => challengeParty(services, request.params.onboardingId, requireCaller(request), request.body),
+  );
+
+  app.post<OnboardingRoute & { Body: PartyConfirmation }>(
+    '/v1/onboardings/:onboardingId/party/confirm',
+    { config: trader, schema: { params: OnboardingPath, body: PartyConfirmation } },
+    (request) => confirmParty(services, request.params.onboardingId, requireCaller(request), request.body.partyId),
+  );
+
+  app.post<OnboardingRoute>(
+    '/v1/onboardings/:onboardingId/issue',
+    { config: trader, schema: { params: OnboardingPath } },
+    (request) => retryIssuance(services, request.params.onboardingId, requireCaller(request)),
   );
 
   app.get('/v1/admin/onboardings', { config: operator }, (request) =>
     listApplications(services, requireCaller(request)),
   );
 
-  app.post<OnboardingPath & { Body: ReviewDecision }>(
+  app.post<OnboardingRoute & { Body: ReviewDecision }>(
     '/v1/admin/onboardings/:onboardingId/review',
-    { config: operator, schema: { params: onboardingId, body: ReviewDecision } },
+    { config: operator, schema: { params: OnboardingPath, body: ReviewDecision } },
     (request) => reviewApplication(services, request.params.onboardingId, requireCaller(request), request.body),
   );
 }

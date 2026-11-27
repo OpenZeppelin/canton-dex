@@ -2,21 +2,19 @@ import { randomUUID } from 'node:crypto';
 import { sql, type Selectable } from 'kysely';
 import pg from 'pg';
 import {
-  preparationTimeRemaining,
+  PartyHint,
   type LedgerStep,
   type Onboarding,
   type OnboardingApplication,
   type OnboardingStatus,
-  type PartySubmission,
   type PartyTopology,
-  type Review,
   type ReviewDecision,
 } from '@canton-dex/shared';
-import type { Db, OnboardingsTable } from '../platform/database.js';
+import type { Db, OnboardingsTable, StoredPartyChallenge } from '../platform/database.js';
 import { HttpError, NotFound } from '../platform/errors.js';
-import { verifyTopologySignature } from './party-topology.js';
+import { bindAccountParty } from '../iam/store.js';
 
-const PREPARATION_LIFETIME_MS = 10 * 60_000;
+const PARTY_PROOF_LIFETIME_MS = 10 * 60_000;
 /** Column values that clear a review, and the issuance claimed under it. */
 const NO_REVIEW = { review_decision: null, reviewed_by: null, reviewed_at: null, approved_pools: '[]' };
 const NO_ISSUANCE_CLAIM = { issuance_command_id: null, issuance_begin_offset: null, issuance_unresolved: false };
@@ -52,11 +50,17 @@ function suggestPartyHint(legalName: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '');
-  return `dex_${name || 'trader'}`.slice(0, 64);
+  return `dex_${name || 'trader'}`.slice(0, PartyHint.maxLength);
+}
+
+function proofPartyId(row: OnboardingRow): string | null {
+  const challenge = readChallenge(row);
+  return row.topology?.partyId ?? challenge?.partyId ?? null;
 }
 
 /** Builds the API record. `schema.sql` guarantees that each group of columns read here is set together. */
 export function toOnboarding(row: OnboardingRow): Onboarding {
+  const partyId = proofPartyId(row);
   return {
     id: row.id,
     accountId: row.account_id,
@@ -82,21 +86,55 @@ export function toOnboarding(row: OnboardingRow): Onboarding {
             status: row.party_status,
           }
         : null,
+    pendingPartyId: row.party_challenge && row.party_status !== 'CONFIRMED' ? partyId : null,
+    verifiedPartyId: row.party_status === 'CONFIRMED' ? partyId : null,
     ledgerSteps: row.ledger_steps ?? [],
     suggestedPartyHint:
-      (row.party_status === 'CONFIRMED' && row.party_hint) || suggestPartyHint(row.application.legalName),
+      (row.topology && row.party_status === 'CONFIRMED' && row.party_hint) ||
+      suggestPartyHint(row.application.legalName),
   };
 }
 
-/** Selects the account's onboarding. With an ID, another account's record is simply not found. */
-export function ownOnboarding(db: Db, accountId: string, id?: string) {
+/** A malformed stored proof must never reach the ledger verifier. */
+export function readChallenge(row: OnboardingRow): StoredPartyChallenge | null {
+  const proof = row.party_challenge;
+  if (proof === null) return null;
+  if (
+    ![proof.partyId, proof.operator, proof.synchronizerId, proof.nonce, proof.expiresAt].every(
+      (value) => typeof value === 'string' && value.trim().length > 0,
+    ) ||
+    !Number.isSafeInteger(proof.beginOffset) ||
+    proof.beginOffset < 0 ||
+    new Date(proof.expiresAt).toISOString() !== proof.expiresAt
+  )
+    throw new Error('Invalid stored party challenge');
+  return proof;
+}
+
+function ownOnboarding(db: Db, accountId: string, id?: string) {
   const own = db.selectFrom('onboardings').selectAll().where('account_id', '=', accountId);
   return id === undefined ? own : own.where('id', '=', id);
 }
 
-/** Selects an application by ID across accounts. The caller must authorize access. */
+export function findOwnOnboarding(db: Db, accountId: string) {
+  return ownOnboarding(db, accountId).executeTakeFirst();
+}
+
+/** Another account's application is indistinguishable from a missing one. */
+export function getOwnOnboarding(db: Db, accountId: string, id: string) {
+  return ownOnboarding(db, accountId, id).executeTakeFirstOrThrow(NotFound);
+}
+
+/** A signed request must follow the same preparation through every reload. */
+export function getCurrentPreparation(db: Db, accountId: string, id: string, preparationId: string) {
+  return ownOnboarding(db, accountId, id)
+    .where('preparation_id', '=', preparationId)
+    .executeTakeFirstOrThrow(() => new HttpError(409, 'This preparation is no longer current'));
+}
+
+/** Reads an application by ID across accounts. The caller must authorize access. */
 export function applicationById(db: Db, id: string) {
-  return db.selectFrom('onboardings').selectAll().where('id', '=', id);
+  return db.selectFrom('onboardings').selectAll().where('id', '=', id).executeTakeFirstOrThrow(NotFound);
 }
 
 /** Lists every application in submission order, with IDs breaking timestamp ties. */
@@ -131,58 +169,84 @@ export function saveReview(db: Db, id: string, operatorId: string, decision: Rev
     .executeTakeFirst();
 }
 
-/**
- * Saves the unsigned topology for the approval and preparation in `row`. Returns undefined if that
- * approval or preparation is no longer current or another request has already saved a signature.
- */
-export function savePreparation(db: Db, row: OnboardingRow, topology: PartyTopology) {
+/** Matches the trader's original proof and approval, including a challenge renewed for the same party. */
+function updateCurrentProof(db: Db, row: OnboardingRow) {
   return db
     .updateTable('onboardings')
-    .set({
-      preparation_id: randomUUID(),
-      topology: JSON.stringify(topology),
-      party_status: 'PREPARED',
-      preparation_expires_at: new Date(Date.now() + PREPARATION_LIFETIME_MS).toISOString(),
-    })
     .where('id', '=', row.id)
-    .where('party_signature', 'is', null)
     .where('review_decision', '=', 'APPROVED')
     .where('reviewed_at', '=', row.reviewed_at)
-    .where('preparation_id', row.preparation_id === null ? 'is' : '=', row.preparation_id)
+    .where('preparation_id', 'is not distinct from', row.preparation_id)
+    .where('party_challenge', 'is not distinct from', row.party_challenge)
+    .where('party_status', 'is not distinct from', row.party_status)
+    .where('party_signature', 'is not distinct from', row.party_signature);
+}
+
+const NO_PARTY_PROOF = {
+  preparation_id: null,
+  topology: null,
+  preparation_expires_at: null,
+  party_challenge: null,
+  party_status: null,
+  party_signature: null,
+  registration_attempts: null,
+};
+
+export function savePartyProof(
+  db: Db,
+  row: OnboardingRow,
+  proof: Omit<StoredPartyChallenge, 'expiresAt'> | PartyTopology,
+) {
+  const expiresAt = new Date(Date.now() + PARTY_PROOF_LIFETIME_MS).toISOString();
+  const fields =
+    'nonce' in proof
+      ? { party_challenge: JSON.stringify({ ...proof, expiresAt }) }
+      : {
+          preparation_id: randomUUID(),
+          topology: JSON.stringify(proof),
+          party_status: 'PREPARED' as const,
+          preparation_expires_at: expiresAt,
+        };
+  return updateCurrentProof(db, row)
+    .set({ ...NO_PARTY_PROOF, ...fields })
     .returningAll()
     .executeTakeFirst();
 }
 
-/** Returns the approved review, or throws a 409 if the application is pending or rejected. */
-export function requireApproval(onboarding: Onboarding): Review {
-  if (onboarding.review?.decision !== 'APPROVED')
-    throw new HttpError(409, 'The venue must approve this application first');
-  return onboarding.review;
+export function reopenUnprovenReview(db: Db, row: OnboardingRow) {
+  return updateCurrentProof(db, row)
+    .set({ ...NO_REVIEW, ...NO_PARTY_PROOF })
+    .execute();
+}
+
+function throwRegistrationError(error: unknown): never {
+  if (
+    error instanceof pg.DatabaseError &&
+    error.code === '23505' &&
+    (error.constraint === 'onboarding_proven_or_signed_party' || error.constraint === 'accounts_party_id_key')
+  ) {
+    throw new HttpError(409, 'This party is already reserved for another application', 'PARTY_ALREADY_LINKED');
+  }
+  throw error;
 }
 
 /**
  * Locks the trader's application while checking the preparation and saving the signature.
  * Returns the attempt number allowed to allocate the party, or undefined if it is already submitting or confirmed.
  */
-export async function reserveRegistration(db: Db, accountId: string, id: string, submission: PartySubmission) {
-  try {
-    return await db.transaction().execute(async (trx) => {
+export function reserveRegistration(
+  db: Db,
+  accountId: string,
+  id: string,
+  signatureToReserve: (row: OnboardingRow) => string | undefined,
+) {
+  return db
+    .transaction()
+    .execute(async (trx) => {
       const row = await ownOnboarding(trx, accountId, id).forUpdate().executeTakeFirst();
       if (!row) throw new NotFound();
-      const onboarding = toOnboarding(row);
-      requireApproval(onboarding);
-      const { party } = onboarding;
-      if (party?.preparationId !== submission.preparationId)
-        throw new HttpError(409, 'This preparation is no longer current');
-      if (party.status === 'CONFLICT' || party.status === 'REJECTED')
-        throw new HttpError(409, 'This party preparation was rejected');
-      if (party.status === 'PREPARED' && preparationTimeRemaining(party.expiresAt, Date.now()) <= 0) {
-        throw new HttpError(409, 'The party preparation expired. Prepare it again before signing.');
-      }
-      if (submission.signature) verifyTopologySignature(party, submission.signature);
-      if (party.status === 'CONFIRMED' || party.status === 'SUBMITTING') return;
-      const signature = row.party_signature ?? submission.signature;
-      if (!signature) throw new HttpError(400, 'Sign the prepared topology before submitting it', 'INVALID_REQUEST');
+      const signature = signatureToReserve(row);
+      if (signature === undefined) return;
       const allocationAttempt = (row.registration_attempts ?? 0) + 1;
       await trx
         .updateTable('onboardings')
@@ -190,14 +254,8 @@ export async function reserveRegistration(db: Db, accountId: string, id: string,
         .where('id', '=', id)
         .execute();
       return allocationAttempt;
-    });
-  } catch (error) {
-    // The unique index on the signed party ID reports a party that another application reserved first.
-    if (error instanceof pg.DatabaseError && error.code === '23505') {
-      throw new HttpError(409, 'This party is already reserved for another application');
-    }
-    throw error;
-  }
+    })
+    .catch(throwRegistrationError);
 }
 
 /** Limits updates to the same preparation while its registration is submitting or unresolved. */
@@ -222,25 +280,25 @@ export function saveRegistrationFailure(db: Db, row: OnboardingRow, status: 'REJ
 }
 
 /**
- * Confirms the pending preparation and binds the party to the account in one transaction.
+ * Confirms the current signature or Ping proof and binds its party to the account in one transaction.
  * An existing binding to a different party rolls back the confirmation.
  */
-export function confirmRegistration(db: Db, row: OnboardingRow, partyId: string) {
-  return db.transaction().execute(async (trx) => {
-    const confirmed = await pendingRegistration(trx, row)
-      .set({ party_status: 'CONFIRMED' })
-      .returning('id')
-      .executeTakeFirst();
-    if (!confirmed) return;
-    const bound = await trx
-      .updateTable('accounts')
-      .set({ party_id: partyId })
-      .where('id', '=', row.account_id)
-      .where((eb) => eb.or([eb('party_id', 'is', null), eb('party_id', '=', partyId)]))
-      .returning('id')
-      .executeTakeFirst();
-    if (!bound) throw new HttpError(409, 'This account already has a different party');
-  });
+export function confirmRegistration(db: Db, row: OnboardingRow) {
+  return db
+    .transaction()
+    .execute(async (trx) => {
+      const proof = row.party_challenge
+        ? updateCurrentProof(trx, row)
+        : pendingRegistration(trx, row).where('registration_attempts', '=', row.registration_attempts);
+      const confirmed = await proof.set({ party_status: 'CONFIRMED' }).returningAll().executeTakeFirst();
+      if (!confirmed) return;
+      const partyId = proofPartyId(confirmed);
+      if (!partyId) throw new Error('Confirmed registration has no party ID');
+      if (!(await bindAccountParty(trx, confirmed.account_id, partyId)))
+        throw new HttpError(409, 'This account already has a different party', 'PARTY_ALREADY_LINKED');
+      return confirmed;
+    })
+    .catch(throwRegistrationError);
 }
 
 /**

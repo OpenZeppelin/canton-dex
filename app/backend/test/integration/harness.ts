@@ -7,7 +7,7 @@ import { sql } from 'kysely';
 import { afterAll, beforeAll, beforeEach, expect, vi } from 'vitest';
 import type { ExternalParties } from '../../src/onboarding/external-parties.js';
 import { Ledger } from '../../src/canton/ledger.js';
-import type { OnboardingLedger } from '../../src/onboarding/onboarding-ledger.js';
+import { onboardingLedger, type OnboardingLedger } from '../../src/onboarding/onboarding-ledger.js';
 import { findOrCreateAccount } from '../../src/iam/store.js';
 import { createDatabase, type Db } from '../../src/platform/database.js';
 import { createApp } from '../../src/platform/server.js';
@@ -77,6 +77,10 @@ export function useOnboardingApp() {
     isRegistered: vi.fn<ExternalParties['isRegistered']>(),
   };
   const issuance = {
+    pingTemplateId: onboardingLedger.pingTemplateId,
+    reviewTransferred: vi.fn<OnboardingLedger['reviewTransferred']>(),
+    pingContext: vi.fn<OnboardingLedger['pingContext']>(),
+    hasPing: vi.fn<OnboardingLedger['hasPing']>(),
     ledgerEnd: vi.fn<OnboardingLedger['ledgerEnd']>(),
     issue: vi.fn<OnboardingLedger['issue']>(),
     recover: vi.fn<OnboardingLedger['recover']>(),
@@ -127,7 +131,10 @@ export function useOnboardingApp() {
   // Every test starts from the same Canton behaviour: nothing is registered and nothing is issued.
   beforeEach(() => {
     vi.restoreAllMocks();
-    for (const mock of [operatorPools, ...Object.values(parties), ...Object.values(issuance)]) mock.mockReset();
+    for (const mock of [operatorPools, ...Object.values(parties), ...Object.values(issuance)]) {
+      if (vi.isMockFunction(mock)) mock.mockReset();
+    }
+    issuance.reviewTransferred.mockResolvedValue(true);
     operatorPools.mockResolvedValue([{ poolId: 'operator-pool', name: 'Operator pool' }]);
     parties.enableUser.mockResolvedValue(undefined);
     parties.isRegistered.mockResolvedValue(false);

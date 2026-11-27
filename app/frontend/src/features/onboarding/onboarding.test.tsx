@@ -14,6 +14,8 @@ const pending: Onboarding = {
   createdAt: '2026-11-24T12:00:00Z',
   review: null,
   party: null,
+  pendingPartyId: null,
+  verifiedPartyId: null,
   ledgerSteps: [],
   suggestedPartyHint: 'dex_patagonia_markets',
 };

@@ -1,5 +1,5 @@
 import type { PartyTopology } from '@canton-dex/shared';
-import { isHostActive } from '@canton-dex/shared/topology';
+import { externalPartyId, isHostActive } from '@canton-dex/shared/topology';
 import {
   allocateExternalParty,
   allocationFailure,
@@ -8,13 +8,13 @@ import {
   participantId,
   isHostedAndVetted,
 } from '../canton/external-parties.js';
-import { ledgerForCaller, userRights } from '../canton/ledger.js';
-import { externalPartyId, signingIdentity } from '../canton/party-topology.js';
+import { ledgerForCaller, LedgerUserAlreadyHasParty, userRights } from '../canton/ledger.js';
+import { signingIdentity } from '../canton/party-topology.js';
 import { ensureDexLedgerUser } from '../iam/ledger-user.js';
 import type { Caller } from '../iam/authentication.js';
 import { dexIdentityProviderId, ledgerApiUrl } from '../platform/config.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
-import { operatorLedger } from '../venue/pools.js';
+import { operatorLedger, venueSynchronizer } from '../venue/pools.js';
 import { packages } from '../venue/packages.js';
 import { effectiveParty, throwTopologyError, verifyEffectiveParty } from './party-topology.js';
 
@@ -27,20 +27,27 @@ const unconfirmed = (detail: string) => new HttpError(503, detail, 'PARTY_ALLOCA
 export const externalParties = {
   /** Creates or verifies the trader's Ledger API user without granting any rights. */
   async enableUser(trader: Caller): Promise<void> {
-    await ensureDexLedgerUser(operatorLedger.api, trader.account.subject);
+    try {
+      await ensureDexLedgerUser(operatorLedger.api, trader.account.subject);
+    } catch (error) {
+      if (error instanceof LedgerUserAlreadyHasParty) {
+        throw new HttpError(
+          409,
+          'Your Ledger API user already has a primary party. Choose “Use an existing party” to connect it.',
+        );
+      }
+      throw error;
+    }
   },
 
   /** Returns the participant's exact topology transactions and multihash for the wallet's public key. */
   async prepare(trader: Caller, partyHint: string, publicKey: string): Promise<PartyTopology> {
     const signer = await signingIdentity(publicKey).catch(throwTopologyError);
     const traderLedger = ledgerForCaller(ledgerApiUrl, trader.accessToken);
-    const [participant, synchronizers] = await Promise.all([
+    const [participant, synchronizerId] = await Promise.all([
       participantId(traderLedger),
-      operatorLedger.primaryParty().then((party) => operatorLedger.api.connectedSynchronizers({ party })),
+      operatorLedger.primaryParty().then(venueSynchronizer),
     ]);
-    const [venueSynchronizer] = synchronizers;
-    if (!venueSynchronizer || synchronizers.length !== 1) throw new Error('Expected exactly one venue synchronizer');
-    const { synchronizerId } = venueSynchronizer;
     const partyId = externalPartyId(partyHint, signer.fingerprint);
     if (await effectiveParty(partyId, synchronizerId)) {
       throw new HttpError(409, 'This party is already registered on the synchronizer', 'PARTY_ALREADY_EXISTS');
@@ -98,7 +105,7 @@ export const externalParties = {
     );
     if (!mapping && !canActAs) return false;
     if (mapping) verifyEffectiveParty(mapping, party);
-    if (!mapping || !canActAs || !isHostActive(mapping))
+    if (!mapping || !canActAs || !isHostActive(mapping.participants[0]))
       throw unconfirmed('The participant has not confirmed this user’s party assignment');
     const { dexId } = await packages();
     if (!(await isLocalParty(traderLedger, party, dexIdentityProviderId))) {

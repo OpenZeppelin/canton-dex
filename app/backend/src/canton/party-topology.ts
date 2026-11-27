@@ -48,11 +48,6 @@ export async function signingIdentity(
   return { algorithm, fingerprint: await signingKeyFingerprint(Buffer.from(spkiBase64, 'base64'), algorithm) };
 }
 
-/** Forms the party ID using the signing key's fingerprint as its namespace. */
-export function externalPartyId(partyHint: string, fingerprint: string): string {
-  return `${partyHint}::${fingerprint}`;
-}
-
 /** Verifies the wallet's signature over the exact multihash that the participant returned for its key. */
 export function verifyTopologySignature(
   topology: Pick<PartyTopology, 'publicKey' | 'multiHash'>,
@@ -79,13 +74,11 @@ export async function partyMappings(endpoint: string, party: string, synchronize
     channelCredentials: credentials.createInsecure(),
   });
   try {
-    const now = Date.now();
-    const snapshot = { seconds: BigInt(Math.floor(now / 1000)), nanos: (now % 1000) * 1_000_000 };
-    const request = ListPartyToParticipantRequest.create({
+    const request = ListPartyToParticipantRequest.fromJson({
       baseQuery: {
-        store: { store: { oneofKind: 'synchronizer', synchronizer: { kind: { oneofKind: 'id', id: synchronizer } } } },
+        store: { synchronizer: { id: synchronizer } },
         operation: v30.Enums_TopologyChangeOp.ADD_REPLACE,
-        timeQuery: { oneofKind: 'snapshot', snapshot },
+        snapshot: new Date().toISOString(),
       },
       filterParty: party,
     });

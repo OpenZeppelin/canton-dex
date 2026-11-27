@@ -20,6 +20,35 @@ export const appProviderDiscoveryUrl = new URL(
   `${keycloakInternalUrl}/realms/AppProvider/.well-known/openid-configuration`,
 );
 
+async function ensureServiceUserRights(
+  administrator: Ledger,
+  reader: LedgerApi,
+  {
+    userId,
+    expectedRights,
+    primaryParty,
+  }: {
+    userId: string;
+    expectedRights: Awaited<ReturnType<typeof userRights>>;
+    primaryParty?: string;
+  },
+) {
+  const mismatch = `The Ledger API rights for service user ${userId} do not match its configured rights`;
+  const identity = primaryParty ? { primaryParty } : {};
+  await ensureDexLedgerUser(administrator.api, userId, identity);
+  const missingRights = async () => {
+    const currentRights = await userRights(reader, userId);
+    if (currentRights.some((right) => !expectedRights.some((expected) => isDeepStrictEqual(expected, right)))) {
+      throw new Error(mismatch);
+    }
+    return expectedRights.filter((expected) => !currentRights.some((right) => isDeepStrictEqual(expected, right)));
+  };
+  const missing = await missingRights();
+  if (!missing.length) return;
+  await ensureDexLedgerUser(administrator.api, userId, { ...identity, rights: missing });
+  if ((await missingRights()).length) throw new Error(mismatch);
+}
+
 /** Lets the operator service sign as the operator, read as the DVV and manage the DEX realm's Ledger API users. */
 async function ensureOperatorUser(
   administrator: Ledger,
@@ -27,17 +56,15 @@ async function ensureOperatorUser(
   party: string,
   dvv: string,
 ): Promise<void> {
-  const userId = operatorCredentials.userId;
-  const rights = [
-    { kind: { IdentityProviderAdmin: { value: {} } } },
-    { kind: { CanActAs: { value: { party } } } },
-    { kind: { CanReadAs: { value: { party: dvv } } } },
-  ];
-  await ensureDexLedgerUser(administrator.api, userId, rights, party);
-  const held = await userRights(operatorApi, userId);
-  if (held.length !== rights.length || rights.some((right) => !held.some((entry) => isDeepStrictEqual(entry, right)))) {
-    throw new Error('The operator service has unexpected Ledger API rights');
-  }
+  await ensureServiceUserRights(administrator, operatorApi, {
+    userId: operatorCredentials.userId,
+    primaryParty: party,
+    expectedRights: [
+      { kind: { IdentityProviderAdmin: { value: {} } } },
+      { kind: { CanActAs: { value: { party } } } },
+      { kind: { CanReadAs: { value: { party: dvv } } } },
+    ],
+  });
 }
 
 /** Registers the DEX realm on the participant. An existing registration must match the realm's token settings. */

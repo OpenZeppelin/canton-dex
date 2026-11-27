@@ -1,9 +1,24 @@
 import { isDeepStrictEqual } from 'node:util';
-import { findCommandTransaction } from '../canton/history.js';
-import { exercise, requireObject, requireText, type Transaction } from '../canton/ledger.js';
+import { v30_topology as v30 } from '@canton-network/core-ledger-proto';
+import { pingArguments } from '@canton-dex/shared';
+import { isHostActive } from '@canton-dex/shared/topology';
+import { participantId } from '../canton/external-parties.js';
+import { findPing, pingPackageId, pingTemplateId } from '../canton/ping.js';
+import { effectiveParty } from './party-topology.js';
+import { scanHistory } from '../canton/history.js';
+import {
+  exercise,
+  packageRegistered,
+  readableParties,
+  requireObject,
+  requireText,
+  serviceUserRights,
+  type Transaction,
+} from '../canton/ledger.js';
 import { HttpError } from '../platform/errors.js';
+import type { StoredPartyChallenge } from '../platform/database.js';
 import { packages, type Packages } from '../venue/packages.js';
-import { delegatedPools, operatorLedger } from '../venue/pools.js';
+import { delegatedPools, operatorLedger, reviewTransferred, venueSynchronizer } from '../venue/pools.js';
 
 const GRANT_CHOICE = 'VenueDelegation_GrantPoolAccess';
 
@@ -14,6 +29,10 @@ export interface Issuance {
 }
 
 export interface OnboardingLedger {
+  readonly pingTemplateId: string;
+  reviewTransferred(reviewer: string, successor: string, poolIds: readonly string[]): Promise<boolean>;
+  pingContext(partyId: string): Promise<Pick<StoredPartyChallenge, 'operator' | 'synchronizerId' | 'beginOffset'>>;
+  hasPing(challenge: StoredPartyChallenge): Promise<boolean>;
   /** Reads the current ledger end so onboarding can save it before the first submission. */
   ledgerEnd(): Promise<number>;
   /** Finds a committed issuance without submitting a command. Undefined means the covered history contains none. */
@@ -67,6 +86,15 @@ function parseIssuance(
   return { updateId: transaction.updateId, grants };
 }
 
+async function operatorReaders(operator: string, unavailable: HttpError) {
+  const rights = await serviceUserRights(operatorLedger).catch(() => {
+    throw unavailable;
+  });
+  const parties = readableParties(rights);
+  if (parties !== 'any' && !parties.includes(operator)) throw unavailable;
+  return parties;
+}
+
 /**
  * Searches after `beginOffset` and checks the delegation exercises against the grants they created.
  * The operator can still see its exercise after a handover. The DVVs can see the grants.
@@ -79,14 +107,25 @@ async function findIssuance(
   poolIds: readonly string[],
   templates: Packages,
 ) {
-  const history = await findCommandTransaction(operatorLedger, commandId, beginOffset, operator, [
-    templates.delegation,
-    templates.access,
-  ]);
+  const history = await scanHistory(
+    operatorLedger,
+    beginOffset,
+    () =>
+      operatorReaders(
+        operator,
+        new HttpError(
+          503,
+          'The service cannot read the reviewing operator’s ledger history',
+          'ISSUANCE_HISTORY_UNAVAILABLE',
+        ),
+      ),
+    [templates.delegation.query, templates.access.query],
+    (tx) => (tx.commandId === commandId ? tx : undefined),
+  );
   if (history === 'incomplete') {
     throw new HttpError(503, 'The participant cannot verify the full issuance history', 'ISSUANCE_HISTORY_UNAVAILABLE');
   }
-  const { end, transaction } = history;
+  const { end, result: transaction } = history;
   if (!transaction) return { end };
   const issuance = parseIssuance(transaction, templates, trader, poolIds);
   const grantedContractIds = transaction.events
@@ -108,7 +147,63 @@ async function findIssuance(
   return { end, issuance };
 }
 
+async function requirePingPackage() {
+  if (!(await packageRegistered(operatorLedger.api, pingPackageId))) {
+    throw new HttpError(
+      503,
+      `The venue participant is missing the trusted Ping package ${pingPackageId}. Contact the venue operator.`,
+      'PARTY_PROOF_PACKAGE_UNAVAILABLE',
+    );
+  }
+}
+
 export const onboardingLedger: OnboardingLedger = {
+  pingTemplateId,
+  reviewTransferred,
+  async pingContext(partyId) {
+    const operator = await operatorLedger.primaryParty();
+    const [synchronizerId, venue] = await Promise.all([venueSynchronizer(operator), participantId(operatorLedger.api)]);
+    const mapping = await effectiveParty(partyId, synchronizerId);
+    const { CONFIRMATION, SUBMISSION } = v30.Enums_ParticipantPermission;
+    if (
+      !mapping?.participants.some(
+        (host) =>
+          host.participantUid === venue &&
+          isHostActive(host) &&
+          (host.permission === CONFIRMATION || host.permission === SUBMISSION),
+      )
+    ) {
+      throw new HttpError(
+        409,
+        'The venue participant cannot confirm transactions for this Party ID. Check the ID or choose another party.',
+        'PARTY_NOT_LOCAL',
+      );
+    }
+    const [beginOffset] = await Promise.all([operatorLedger.ledgerEnd(), requirePingPackage()]);
+    return { operator, synchronizerId, beginOffset };
+  },
+  async hasPing(challenge) {
+    const unavailable = new HttpError(503, 'The service cannot read the operator’s Ping history');
+    const result = await findPing(operatorLedger, {
+      ...pingArguments(challenge.partyId, challenge.operator, challenge.nonce),
+      synchronizerId: challenge.synchronizerId,
+      afterOffset: challenge.beginOffset,
+      recordedThrough: challenge.expiresAt,
+    }).catch(() => {
+      throw unavailable;
+    });
+    if (result === true) return true;
+    await operatorReaders(challenge.operator, unavailable);
+    if (result === 'incomplete')
+      throw new HttpError(
+        503,
+        'The participant cannot verify the party proof history',
+        'PARTY_PROOF_HISTORY_UNAVAILABLE',
+      );
+    // The participant may have been replaced since issuing the challenge.
+    await requirePingPackage();
+    return false;
+  },
   ledgerEnd: () => operatorLedger.ledgerEnd(),
   async recover(commandId, beginOffset, operator, trader, poolIds) {
     return (await findIssuance(commandId, beginOffset, operator, trader, poolIds, await packages())).issuance;

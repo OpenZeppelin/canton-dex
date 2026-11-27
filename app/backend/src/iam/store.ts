@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { Profile } from '@canton-dex/shared';
 import type { Db } from '../platform/database.js';
 import type { Account } from './authentication.js';
 
@@ -39,4 +40,24 @@ export async function accountParty(db: Db, accountId: string): Promise<string | 
     .where('id', '=', accountId)
     .executeTakeFirstOrThrow();
   return partyId;
+}
+
+export function accountProfile(db: Db, accountId: string): Promise<Profile> {
+  return db
+    .selectFrom('accounts')
+    .select(['id as accountId', 'display_name as displayName', 'role', 'party_id as partyId'])
+    .where('id', '=', accountId)
+    .executeTakeFirstOrThrow();
+}
+
+/** Binds the account without overwriting an existing assignment to another party. */
+export async function bindAccountParty(db: Db, accountId: string, partyId: string): Promise<boolean> {
+  const bound = await db
+    .updateTable('accounts')
+    .set({ party_id: partyId })
+    .where('id', '=', accountId)
+    .where((eb) => eb.or([eb('party_id', 'is', null), eb('party_id', '=', partyId)]))
+    .returning('id')
+    .executeTakeFirst();
+  return bound !== undefined;
 }

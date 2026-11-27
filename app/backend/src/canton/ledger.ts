@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { AuthTokenProvider } from '@canton-network/core-wallet-auth';
-import type { LedgerTypes, V3_6Provider } from '@canton-network/core-ledger-client-types';
+import { AuthTokenProvider, type AccessTokenProvider } from '@canton-network/core-wallet-auth';
+import { EventFilterBySetup, type LedgerTypes, type Provider } from '@canton-network/core-ledger-client-types';
 import {
   LedgerProvider,
   SDK,
@@ -9,6 +9,7 @@ import {
   type SDKInterface,
   type SDKOptions,
 } from '@canton-network/wallet-sdk';
+import { status } from '@grpc/grpc-js';
 import { configureSync } from '@logtape/logtape';
 import { DecoratorHandler, getGlobalDispatcher, setGlobalDispatcher, type Dispatcher } from 'undici';
 
@@ -64,10 +65,10 @@ type LedgerProviderWithOperations = SDKProvider & {
 };
 const SDKLedgerProvider = LedgerProvider as new (options: {
   baseUrl: string;
-  accessTokenProvider: AuthTokenProvider;
+  accessTokenProvider: AccessTokenProvider;
 }) => LedgerProviderWithOperations;
 
-type Operation = V3_6Provider.LedgerTypes;
+type Operation = Provider.LedgerTypes;
 type HttpMethod = Operation['ledgerApi']['params']['requestMethod'];
 /** Operations of one HTTP method, keyed by their resource path. */
 type Routes<M extends HttpMethod> = {
@@ -104,17 +105,24 @@ function ledgerApi(provider: LedgerProviderWithOperations) {
 }
 export type LedgerApi = ReturnType<typeof ledgerApi>;
 
+export type LedgerUserOptions =
+  | { primaryParty?: string; rights?: LedgerCommonSchemas['Right'][]; preservePrimaryParty?: never }
+  | { preservePrimaryParty: true; primaryParty?: never; rights?: never };
+
+export class LedgerUserAlreadyHasParty extends Error {}
+
 /**
  * Creates the user with the requested rights. If the user exists, grants those rights only after
- * checking its ID, identity provider, primary party and active status. Returns false on a mismatch.
+ * checking its ID, identity provider, primary party and active status. An active user with an
+ * unexpected existing primary party raises LedgerUserAlreadyHasParty when an unbound user is required.
  */
 export async function ensureActiveLedgerUser(
   api: LedgerApi,
   userId: string,
   identityProviderId: string,
-  rights: LedgerCommonSchemas['Right'][],
-  primaryParty?: string,
+  { rights = [], primaryParty, preservePrimaryParty }: LedgerUserOptions = {},
 ): Promise<boolean> {
+  if (preservePrimaryParty && rights.length) throw new Error('Preserving a primary party cannot grant user rights');
   let user: LedgerCommonSchemas['User'];
   let alreadyExisted = false;
   try {
@@ -126,19 +134,17 @@ export async function ensureActiveLedgerUser(
     ({ user } = await api.post('/v2/users', { body: { user: identity, rights } }));
   } catch (error) {
     const { code }: { code?: unknown } = typeof error === 'object' && error !== null ? error : {};
-    if (code !== 'USER_ALREADY_EXISTS' && code !== 6) throw error;
+    if (code !== 'USER_ALREADY_EXISTS' && code !== status.ALREADY_EXISTS) throw error;
     ({ user } = await api.get('/v2/users/{user-id}', {
       path: { 'user-id': userId },
       query: { 'identity-provider-id': identityProviderId },
     }));
     alreadyExisted = true;
   }
-  if (
-    user.id !== userId ||
-    user.identityProviderId !== identityProviderId ||
-    user.isDeactivated === true ||
-    (user.primaryParty || undefined) !== primaryParty
-  ) {
+  if (user.id !== userId || user.identityProviderId !== identityProviderId || user.isDeactivated === true) return false;
+  if (!preservePrimaryParty && (user.primaryParty || undefined) !== primaryParty) {
+    if (alreadyExisted && !primaryParty)
+      throw new LedgerUserAlreadyHasParty('The Ledger API user already has a primary party');
     return false;
   }
   if (alreadyExisted && rights.length) {
@@ -150,9 +156,42 @@ export async function ensureActiveLedgerUser(
   return true;
 }
 
+export async function packageRegistered(api: LedgerApi, packageId: string): Promise<boolean> {
+  const { packageStatus } = await api.get('/v2/packages/{package-id}/status', {
+    path: { 'package-id': packageId },
+  });
+  return packageStatus === 'PACKAGE_STATUS_REGISTERED';
+}
+
+export async function serviceUserRights(ledger: Ledger) {
+  const { rights = [] } = await (await ledger.sdk()).user.rights.list();
+  return rights;
+}
+
+export function readableParties(rights: readonly LedgerCommonSchemas['Right'][]): string[] | 'any' {
+  if (rights.some(({ kind }) => kind && ('CanReadAsAnyParty' in kind || 'CanActAsAnyParty' in kind))) return 'any';
+  const readers = rights.flatMap(({ kind }) => {
+    if (kind && 'CanReadAs' in kind) return [kind.CanReadAs.value.party];
+    if (kind && 'CanActAs' in kind) return [kind.CanActAs.value.party];
+    return [];
+  });
+  return [...new Set(readers)];
+}
+
 /** Reads the named user's rights with the credentials on this connection. */
 export async function userRights(api: LedgerApi, userId: string) {
   return (await api.get('/v2/users/{user-id}/rights', { path: { 'user-id': userId } })).rights ?? [];
+}
+
+/** Parses an RFC 3339 UTC timestamp with up to nine fraction digits. */
+export function epochNanos(timestamp: string): bigint {
+  const [, seconds, fraction = ''] = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?Z$/.exec(timestamp) ?? [];
+  if (!seconds) throw new Error('Invalid ledger timestamp');
+  const date = new Date(seconds + 'Z');
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 19) !== seconds) {
+    throw new Error('Invalid ledger timestamp');
+  }
+  return BigInt(date.getTime()) * 1_000_000n + BigInt(fraction.padEnd(9, '0'));
 }
 
 type JsonObject = Record<string, unknown>;
@@ -204,6 +243,12 @@ export function serviceTokens(identity: Omit<ServiceIdentity, 'userId'>): AuthTo
   });
 }
 
+async function authenticatedUser(api: LedgerApi, expectedId: string) {
+  const { user } = await api.get('/v2/authenticated-user', { query: {} });
+  if (user.id !== expectedId) throw new Error('The participant authenticated a different Ledger user');
+  return user;
+}
+
 /** One service identity's connection to the participant: typed Ledger API calls, the Wallet SDK and snapshot reads. */
 export class Ledger {
   readonly provider: LedgerProviderWithOperations;
@@ -215,7 +260,23 @@ export class Ledger {
     baseUrl: string,
     readonly identity: ServiceIdentity,
   ) {
-    this.provider = new SDKLedgerProvider({ baseUrl, accessTokenProvider: serviceTokens(identity) });
+    const tokens = serviceTokens(identity);
+    let verified: string | undefined;
+    const getAccessToken = async () => {
+      const token = await tokens.getAccessToken();
+      if (token !== verified) {
+        await authenticatedUser(ledgerForCaller(baseUrl, token), identity.userId);
+        verified = token;
+      }
+      return token;
+    };
+    this.provider = new SDKLedgerProvider({
+      baseUrl,
+      accessTokenProvider: {
+        getAccessToken,
+        getAuthContext: async () => ({ accessToken: await getAccessToken(), userId: identity.userId }),
+      },
+    });
     this.api = ledgerApi(this.provider);
   }
 
@@ -230,7 +291,7 @@ export class Ledger {
 
   /** Reads the authenticated service user's primary party. Throws if the user has none. */
   async primaryParty(): Promise<string> {
-    const { user } = await this.api.get('/v2/authenticated-user', { query: {} });
+    const user = await authenticatedUser(this.api, this.identity.userId);
     if (!user.primaryParty) throw new Error('The service user has no primary party');
     return user.primaryParty;
   }
@@ -243,9 +304,11 @@ export class Ledger {
   async contracts(party: string, templates: readonly Template[]): Promise<Contract[]> {
     const activeAtOffset = await this.ledgerEnd();
     const ids = new Set(templates.map((template) => template.id));
-    const cumulative = templates.map((template) => ({
-      identifierFilter: { TemplateFilter: { value: { templateId: template.query, includeCreatedEventBlob: true } } },
-    }));
+    const eventFormat = EventFilterBySetup({
+      partyId: party,
+      templateIds: templates.map((template) => template.query),
+      verbose: true,
+    });
     const contracts: Contract[] = [];
     let pageToken = '';
     const seen = new Set<string>();
@@ -255,7 +318,7 @@ export class Ledger {
       const page = await this.api.post('/v2/state/active-contracts-page', {
         body: {
           activeAtOffset,
-          eventFormat: { filtersByParty: { [party]: { cumulative } }, verbose: true },
+          eventFormat,
           ...(pageToken ? { pageToken } : {}),
           maxPageSize: 1_000,
         },

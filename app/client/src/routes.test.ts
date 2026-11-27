@@ -23,6 +23,8 @@ const onboarding: Onboarding = {
   createdAt: '2026-09-17T22:12:00Z',
   review: null,
   party: null,
+  pendingPartyId: null,
+  verifiedPartyId: null,
   ledgerSteps: [],
   suggestedPartyHint: 'dex_acme',
 };

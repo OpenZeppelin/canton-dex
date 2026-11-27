@@ -50,15 +50,20 @@ export const OnboardingApplication = Type.Object(
 );
 export type OnboardingApplication = Static<typeof OnboardingApplication>;
 
+export const OnboardingPath = Type.Object({ onboardingId: Type.String({ format: 'uuid' }) });
+export type OnboardingPath = Static<typeof OnboardingPath>;
+
 /** The name part of a party identifier, such as `dex_acme`. */
-export const PartyHint = Type.String({ pattern: '^dex_[a-z0-9][a-z0-9_]{0,59}$' });
+export const PartyHint = Type.String({ pattern: '^dex_[a-z0-9][a-z0-9_]*$', maxLength: 64 });
+
+export const ApprovedPoolIds = Type.Array(nonBlank(500), { minItems: 1, maxItems: 20 });
 
 /** The body of a review. An approval names one to twenty pools; a rejection names none and has no party hint. */
 export const ReviewDecision = Type.Union([
   Type.Object(
     {
       decision: Type.Literal('APPROVED'),
-      approvedPoolIds: Type.Array(nonBlank(500), { minItems: 1, maxItems: 20 }),
+      approvedPoolIds: ApprovedPoolIds,
       partyHint: Type.Union([PartyHint, Type.Null()]),
     },
     { additionalProperties: false },
@@ -158,6 +163,11 @@ export function preparationTimeRemaining(expiresAt: string, now: number): number
   return Date.parse(expiresAt) - now;
 }
 
+/** A proof is usable only while its deadline is valid and still in the future. */
+export function isPreparationExpired(expiresAt: string, now = Date.now()): boolean {
+  return !(preparationTimeRemaining(expiresAt, now) > 0);
+}
+
 /** One pool grant created by the issuance transaction. The grant is the on-ledger evidence of the approval. */
 export interface LedgerStep {
   poolId: string;
@@ -185,6 +195,8 @@ export interface Onboarding {
   createdAt: string;
   review: Review | null;
   party: PartyPreparation | null;
+  pendingPartyId: string | null;
+  verifiedPartyId: string | null;
   ledgerSteps: LedgerStep[];
   suggestedPartyHint: string;
 }
@@ -194,11 +206,31 @@ export function registrationPartyHint(onboarding: Onboarding): string {
   return onboarding.review?.partyHint ?? onboarding.suggestedPartyHint;
 }
 
-/** The `application/problem+json` body of every error response. */
-export interface ProblemDetails {
+/** Codes the DEX uses to distinguish failures that share an HTTP status. */
+export type ProblemCode =
+  | 'INVALID_REQUEST'
+  | 'UNKNOWN_ONBOARDING_POOL'
+  | 'INVALID_PARTY_KEY'
+  | 'INVALID_PREPARATION_SIGNATURE'
+  | 'PARTY_ALREADY_EXISTS'
+  | 'PARTY_ALREADY_LINKED'
+  | 'PARTY_ALLOCATION_REJECTED'
+  | 'PARTY_ALLOCATION_UNCONFIRMED'
+  | 'PARTY_CHALLENGE_EXPIRED'
+  | 'PARTY_CHALLENGE_REPLACED'
+  | 'PARTY_NOT_LOCAL'
+  | 'PARTY_PROOF_HISTORY_UNAVAILABLE'
+  | 'PARTY_PROOF_PACKAGE_UNAVAILABLE'
+  | 'PARTY_PROOF_PENDING'
+  | 'PARTY_TOPOLOGY_CHANGED'
+  | 'ISSUANCE_HISTORY_UNAVAILABLE'
+  | 'REVIEW_AUTHORITY_CHANGED';
+
+/** The `application/problem+json` body of an error response. Clients may receive codes from a newer server. */
+export interface ProblemDetails<Code extends string = ProblemCode> {
   status: number;
   title?: string;
   detail?: string;
   /** Separates failures that share an HTTP status, such as `PARTY_ALREADY_EXISTS`. */
-  code?: string;
+  code?: Code;
 }

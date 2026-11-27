@@ -80,7 +80,7 @@ describe('enabling a trader', () => {
     expect(traderTransport.post).not.toHaveBeenCalled();
   });
 
-  it('accepts an existing active user and refuses one that is deactivated, foreign or bound to a party', async () => {
+  it('accepts an existing active user and refuses deactivated or foreign identities', async () => {
     const existing = { id: 'trader-subject', identityProviderId: dexIdentityProviderId };
     for (const code of ['USER_ALREADY_EXISTS', 6]) {
       const { api, transport } = fakeLedger({
@@ -97,7 +97,6 @@ describe('enabling a trader', () => {
       { ...existing, isDeactivated: true },
       { ...existing, identityProviderId: '' },
       { ...existing, id: 'someone-else' },
-      { ...existing, primaryParty: 'operator::1220' },
     ]) {
       const { api } = fakeLedger({
         'POST /v2/users': () => Promise.reject(cantonError({ code: 'USER_ALREADY_EXISTS' })),
@@ -109,6 +108,35 @@ describe('enabling a trader', () => {
     }
   });
 
+  it('directs a Snap trader with an existing primary party to the existing-party flow', async () => {
+    connect(
+      {},
+      {
+        'POST /v2/users': () => Promise.reject(cantonError({ code: 'USER_ALREADY_EXISTS' })),
+        'GET /v2/users/{user-id}': {
+          user: {
+            id: trader.account.subject,
+            identityProviderId: dexIdentityProviderId,
+            primaryParty: 'existing::1220',
+          },
+        },
+      },
+    );
+    await expect(externalParties.enableUser(trader)).rejects.toMatchObject({
+      status: 409,
+      message: 'Your Ledger API user already has a primary party. Choose “Use an existing party” to connect it.',
+    });
+    expect(operatorTransport.post).toHaveBeenCalledOnce();
+  });
+
+  it('rejects a request to grant rights while preserving a wallet primary party before contacting the participant', async () => {
+    const { api, transport } = fakeLedger({});
+    // @ts-expect-error This also covers untyped callers of the provisioner.
+    const result = ensureDexLedgerUser(api, 'wallet-user', { preservePrimaryParty: true, rights: [canActAs('venue')] });
+    await expect(result).rejects.toThrow('Preserving a primary party cannot grant user rights');
+    expect(transport.post).not.toHaveBeenCalled();
+  });
+
   it('passes any other failure through', async () => {
     const failure = cantonError({ code: 'PERMISSION_DENIED', grpcCodeValue: 7 });
     const { api, transport } = fakeLedger({ 'POST /v2/users': () => Promise.reject(failure) });
@@ -116,11 +144,33 @@ describe('enabling a trader', () => {
     expect(transport.get).not.toHaveBeenCalled();
   });
 
+  it('preserves the primary party of a returning wallet user only for the same active identity', async () => {
+    const user = { id: 'wallet-user', identityProviderId: dexIdentityProviderId, primaryParty: 'trader::1220' };
+    for (const [existing, valid] of [
+      [user, true],
+      [{ ...user, id: 'another-user' }, false],
+      [{ ...user, identityProviderId: 'another-provider' }, false],
+      [{ ...user, isDeactivated: true }, false],
+    ] as const) {
+      const { api, transport } = fakeLedger({
+        'POST /v2/users': () => Promise.reject(cantonError({ code: 'USER_ALREADY_EXISTS' })),
+        'GET /v2/users/{user-id}': { user: existing },
+      });
+      const result = ensureDexLedgerUser(api, user.id, { preservePrimaryParty: true });
+      if (valid) await expect(result).resolves.toBeUndefined();
+      else await expect(result).rejects.toThrow('does not match the active DEX identity');
+      expect(transport.post).toHaveBeenCalledExactlyOnceWith('/v2/users', {
+        body: { user: { id: user.id, identityProviderId: dexIdentityProviderId }, rights: [] },
+      });
+      expect(transport.patch).not.toHaveBeenCalled();
+    }
+  });
+
   it('creates the operator user with its party and grants rights only to one that already existed', async () => {
     const rights = [{ kind: { IdentityProviderAdmin: { value: {} } } }, canActAs('operator::1220')];
     const user = { id: 'operator-user', identityProviderId: dexIdentityProviderId, primaryParty: 'operator::1220' };
     const created = fakeLedger({ 'POST /v2/users': { user } });
-    await ensureDexLedgerUser(created.api, 'operator-user', rights, 'operator::1220');
+    await ensureDexLedgerUser(created.api, 'operator-user', { rights, primaryParty: 'operator::1220' });
     expect(created.transport.post).toHaveBeenCalledExactlyOnceWith('/v2/users', { body: { user, rights } });
 
     const existed = fakeLedger({
@@ -128,7 +178,7 @@ describe('enabling a trader', () => {
       'GET /v2/users/{user-id}': { user },
       'POST /v2/users/{user-id}/rights': {},
     });
-    await ensureDexLedgerUser(existed.api, 'operator-user', rights, 'operator::1220');
+    await ensureDexLedgerUser(existed.api, 'operator-user', { rights, primaryParty: 'operator::1220' });
     expect(existed.transport.post).toHaveBeenLastCalledWith('/v2/users/{user-id}/rights', {
       path: { 'user-id': 'operator-user' },
       body: { userId: 'operator-user', identityProviderId: dexIdentityProviderId, rights },
@@ -137,9 +187,9 @@ describe('enabling a trader', () => {
       'POST /v2/users': () => Promise.reject(cantonError({ code: 'USER_ALREADY_EXISTS' })),
       'GET /v2/users/{user-id}': { user: { ...user, primaryParty: 'someone::1220' } },
     });
-    await expect(ensureDexLedgerUser(otherParty.api, 'operator-user', rights, 'operator::1220')).rejects.toThrow(
-      'does not match',
-    );
+    await expect(
+      ensureDexLedgerUser(otherParty.api, 'operator-user', { rights, primaryParty: 'operator::1220' }),
+    ).rejects.toThrow('does not match');
   });
 });
 
@@ -635,12 +685,10 @@ describe('confirming a registration', () => {
     expect(await externalParties.isRegistered(trader, fixture.topology)).toBe(true);
   });
 
-  it('fails on a vetting timestamp it cannot read, rather than guess', async () => {
+  it.each(['26/11/2026', '2026-02-30T12:00:00Z'])('rejects the invalid package vetting start %s', async (timestamp) => {
     const fixture = await registered();
-    traderTransport.post.mockResolvedValue(vetting(fixture.topology, { validFromInclusive: '26/11/2026' }));
-    await expect(externalParties.isRegistered(trader, fixture.topology)).rejects.toThrow(
-      'Invalid package vetting timestamp',
-    );
+    traderTransport.post.mockResolvedValue(vetting(fixture.topology, { validFromInclusive: timestamp }));
+    await expect(externalParties.isRegistered(trader, fixture.topology)).rejects.toThrow('Invalid ledger timestamp');
   });
 });
 

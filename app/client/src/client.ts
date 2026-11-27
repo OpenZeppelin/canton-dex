@@ -4,6 +4,7 @@ import type {
   PartyKey,
   PartySubmission,
   PoolSummary,
+  ProblemCode,
   ProblemDetails,
   Profile,
   ReviewDecision,
@@ -30,35 +31,37 @@ export interface DexClientConfig {
  */
 export type DexClientErrorKind = 'authentication' | 'http' | 'network' | 'response';
 
+type ReceivedProblem = Partial<ProblemDetails<string>>;
+
 /**
  * A failed request. A cancelled request rejects with the caller's signal reason instead.
  * `problem` and `cause` are copied from the server and the runtime without redaction.
  */
 export class DexClientError extends Error {
   readonly status: number | undefined;
-  readonly problem: Partial<ProblemDetails> | undefined;
+  readonly problem: ReceivedProblem | undefined;
 
   constructor(
     readonly kind: DexClientErrorKind,
     message: string,
-    {
-      status,
-      problem,
-      cause,
-    }: { status?: number; problem?: Partial<ProblemDetails> | undefined; cause?: unknown } = {},
+    { status, problem, cause }: { status?: number; problem?: ReceivedProblem | undefined; cause?: unknown } = {},
   ) {
     super(message, { cause });
     this.name = 'DexClientError';
     this.status = status;
     this.problem = problem;
   }
+
+  hasCode(...codes: ProblemCode[]): boolean {
+    return codes.some((code) => code === this.problem?.code);
+  }
 }
 
 /** Keeps the Problem Details fields that have the expected type and drops everything else. */
-function readProblem(body: unknown): Partial<ProblemDetails> | undefined {
+function readProblem(body: unknown): ReceivedProblem | undefined {
   if (typeof body !== 'object' || body === null) return undefined;
   const source: Record<string, unknown> = { ...body };
-  const problem: Partial<ProblemDetails> = {};
+  const problem: ReceivedProblem = {};
   for (const field of ['title', 'detail', 'code'] as const) {
     const value = source[field];
     if (typeof value === 'string') problem[field] = value;

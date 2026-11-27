@@ -150,6 +150,43 @@ it('keeps SDK credentials isolated, refreshes expired tokens, and preserves the 
   });
 });
 
+it('checks the participant’s authenticated user before the first command and after a token refresh', async () => {
+  let now = Date.now();
+  vi.spyOn(Date, 'now').mockImplementation(() => now);
+  let userId = 'someone-else';
+  const submit = vi.fn(() => Response.json({ transaction: { updateId: 'ok' } }));
+  vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+    switch (new URL(new Request(input, init).url).pathname) {
+      case '/discovery':
+        return Promise.resolve(Response.json({ token_endpoint: 'http://auth.test/token' }));
+      case '/token':
+        return Promise.resolve(Response.json({ access_token: accessToken('operator'), expires_in: 60 }));
+      case '/v2/version':
+        return Promise.resolve(Response.json({ version: '3.7.3' }));
+      case '/v2/authenticated-user':
+        return Promise.resolve(Response.json({ user: { id: userId } }));
+      case '/v2/commands/submit-and-wait-for-transaction':
+        return Promise.resolve(submit());
+      default:
+        throw new Error('Unexpected Ledger request');
+    }
+  });
+  const client = ledger('operator');
+  await expect(client.submit(['party'], [], [])).rejects.toThrow(
+    'The participant authenticated a different Ledger user',
+  );
+  await expect(client.sdk()).rejects.toThrow('The participant authenticated a different Ledger user');
+  expect(submit).not.toHaveBeenCalled();
+  userId = 'operator';
+  await client.submit(['party'], [], []);
+  now += 61_000;
+  userId = 'different-user';
+  await expect(client.submit(['party'], [], [])).rejects.toThrow(
+    'The participant authenticated a different Ledger user',
+  );
+  expect(submit).toHaveBeenCalledOnce();
+});
+
 it('aborts stalled authentication and ledger response bodies at the HTTP deadline', async () => {
   const schedule = globalThis.setTimeout;
   const timeout = vi
@@ -189,7 +226,9 @@ it('aborts stalled authentication and ledger response bodies at the HTTP deadlin
       stalled = path;
       closed = Promise.withResolvers<undefined>();
       const client = ledger('operator', origin);
-      await expect(client.primaryParty()).rejects.toThrow();
+      await expect(client.primaryParty()).rejects.toMatchObject({
+        cause: { message: 'Participant HTTP request timed out' },
+      });
       await closed.promise;
     }
     expect(timeout.mock.calls.filter(([, delay]) => delay === 60_000).length).toBeGreaterThanOrEqual(2);
@@ -230,10 +269,10 @@ it('creates users in the DEX identity provider and checks existing users before 
   });
 
   request.mockResolvedValueOnce({ user: provisioner });
-  await ensureDexLedgerUser(api, provisioner.id, adminRights);
+  await ensureDexLedgerUser(api, provisioner.id, { rights: adminRights });
   expect(request.mock.lastCall?.[0].params).toMatchObject({ body: { user: provisioner, rights: adminRights } });
   request.mockRejectedValueOnce(exists).mockResolvedValueOnce({ user: provisioner }).mockResolvedValueOnce({});
-  await ensureDexLedgerUser(api, provisioner.id, adminRights);
+  await ensureDexLedgerUser(api, provisioner.id, { rights: adminRights });
   expect(request.mock.lastCall?.[0].params).toEqual({
     requestMethod: 'post',
     resource: '/v2/users/{user-id}/rights',
@@ -241,12 +280,12 @@ it('creates users in the DEX identity provider and checks existing users before 
     body: { userId: provisioner.id, identityProviderId: dexIdentityProviderId, rights: adminRights },
   });
 
-  for (const [account, rights] of [
+  for (const [account, options] of [
     [user, undefined],
-    [provisioner, adminRights],
+    [provisioner, { rights: adminRights }],
   ] as const) {
     request.mockRejectedValueOnce(exists).mockResolvedValueOnce({ user: { ...account, isDeactivated: true } });
-    await expect(ensureDexLedgerUser(api, account.id, rights)).rejects.toThrow('active DEX identity');
+    await expect(ensureDexLedgerUser(api, account.id, options)).rejects.toThrow('active DEX identity');
     expect(request.mock.lastCall?.[0].params.requestMethod).toBe('get');
   }
 });

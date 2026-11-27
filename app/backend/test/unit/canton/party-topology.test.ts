@@ -6,11 +6,17 @@ import {
   TopologyMismatch,
   verifyPreparedTopology,
 } from '@canton-dex/shared/topology';
-import { SigningKeyUsage, v30_topology as v30, v31_topology as v31 } from '@canton-network/core-ledger-proto';
-import { describe, expect, it } from 'vitest';
+import {
+  SigningKeyUsage,
+  TopologyManagerReadServiceClient,
+  v30_topology as v30,
+  v31_topology as v31,
+} from '@canton-network/core-ledger-proto';
+import { describe, expect, it, vi } from 'vitest';
 import {
   InvalidSigningKey,
   InvalidTopologySignature,
+  partyMappings,
   signingIdentity,
   verifyTopologySignature,
 } from '../../../src/canton/party-topology.js';
@@ -38,6 +44,33 @@ function spkiOf(publicKey: import('node:crypto').KeyObject | Buffer, compress = 
   }
   return publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
 }
+
+it('sends the exact party filter, synchronizer store and snapshot in the gRPC topology request', async () => {
+  const unavailable = new Error('Participant unavailable');
+  const read = vi.spyOn(TopologyManagerReadServiceClient.prototype, 'listPartyToParticipant').mockImplementation(() => {
+    throw unavailable;
+  });
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const snapshot = new Date('2026-11-26T11:30:00.456Z');
+  vi.setSystemTime(snapshot);
+  try {
+    await expect(partyMappings('localhost:1', 'trader::123', 'sync::456')).rejects.toBe(unavailable);
+    expect(read.mock.calls[0]?.[0]).toMatchObject({
+      filterParty: 'trader::123',
+      baseQuery: {
+        store: { store: { oneofKind: 'synchronizer', synchronizer: { kind: { oneofKind: 'id', id: 'sync::456' } } } },
+        operation: v30.Enums_TopologyChangeOp.ADD_REPLACE,
+        timeQuery: {
+          oneofKind: 'snapshot',
+          snapshot: { seconds: BigInt(Math.floor(snapshot.getTime() / 1000)), nanos: 456_000_000 },
+        },
+      },
+    });
+  } finally {
+    read.mockRestore();
+    vi.useRealTimers();
+  }
+});
 
 describe('wallet key identity', () => {
   it.each(ALGORITHMS)('recognizes a %s key and computes its Canton fingerprint', async (algorithm) => {
@@ -155,7 +188,7 @@ describe('prepared topology', () => {
       const { topology, mapping } = await registration(walletKey(algorithm), { version });
       await expect(verifyPreparedTopology(topology, algorithm)).resolves.toBeUndefined();
       expect(isRegistrationOf(mapping, topology)).toBe(true);
-      expect(isHostActive(mapping)).toBe(true);
+      expect(isHostActive(mapping.participants[0])).toBe(true);
     },
   );
 
@@ -258,7 +291,7 @@ describe('prepared topology', () => {
         version: 31,
         mapping: { participants: [{ ...confirmingHost('venue::1220aa'), state }] },
       });
-      expect(isHostActive(mapping)).toBe(false);
+      expect(isHostActive(mapping.participants[0])).toBe(false);
       await expect(verifyPreparedTopology(topology, 'SECP256K1')).rejects.toThrow('Invalid generated');
     }
   });
