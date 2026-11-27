@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { status } from '@grpc/grpc-js';
 import type { FastifyBaseLogger } from 'fastify';
 import {
   isPreparationExpired,
@@ -10,11 +11,12 @@ import {
   type PartyChallengeRequest,
   type PartySubmission,
   type ReviewDecision,
+  type WalletUser,
 } from '@canton-dex/shared';
 import type { Account, Caller } from '../iam/authentication.js';
 import { accountParty } from '../iam/store.js';
 import type { Db, StoredPartyChallenge } from '../platform/database.js';
-import { AccessDenied, HttpError } from '../platform/errors.js';
+import { AccessDenied, HttpError, NotFound } from '../platform/errors.js';
 import type { OperatorPools } from '../venue/pools.js';
 import type { Issuance, OnboardingLedger } from './onboarding-ledger.js';
 import type { ExternalParties } from './external-parties.js';
@@ -36,8 +38,39 @@ function requireApproval(onboarding: Onboarding) {
   return onboarding.review;
 }
 
+/** Only canonical gRPC status values are safe to copy from the participant error into logs. */
+function ledgerErrorStatus(error: unknown): string {
+  const { grpcCodeValue, code }: { grpcCodeValue?: unknown; code?: unknown } =
+    typeof error === 'object' && error !== null ? error : {};
+  const value = grpcCodeValue ?? code;
+  return (
+    Object.entries(status).find(
+      ([name, number]) => typeof number === 'number' && (number === value || name === value),
+    )?.[0] ?? 'UNKNOWN'
+  );
+}
+
+export async function ensureWalletUser(
+  { db, parties, log }: Pick<OnboardingServices, 'db' | 'parties' | 'log'>,
+  trader: Caller,
+): Promise<WalletUser> {
+  await store.requirePartyCreationApproval(db, trader.account.id);
+  try {
+    await parties.enableUser(trader, { preservePrimaryParty: true });
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    log.warn(
+      { accountId: trader.account.id, grpcStatus: ledgerErrorStatus(error) },
+      'Could not provision the wallet user',
+    );
+    throw new HttpError(503, 'The venue could not enable your wallet user on Canton. Try again.');
+  }
+  return { userId: trader.account.subject };
+}
+
 async function approvedApplication(db: Db, accountId: string, id: string) {
-  const reload = () => store.getOwnOnboarding(db, accountId, id);
+  const own = store.ownOnboarding(db, accountId, id);
+  const reload = () => own.executeTakeFirstOrThrow(NotFound);
   const row = await reload();
   const onboarding = store.toOnboarding(row);
   return { reload, row, onboarding, review: requireApproval(onboarding) };
@@ -195,7 +228,8 @@ export async function reviewApplication(
   const delegatedPools = await requireDelegatedPools(services, caller);
   const operator = caller.account;
   const approvedPoolIds = [...new Set(decision.approvedPoolIds)].sort();
-  const reload = () => store.applicationById(db, id);
+  const application = store.applicationById(db, id);
+  const reload = () => application.executeTakeFirstOrThrow(NotFound);
   const row = await reload();
   if (row.account_id === operator.id) throw new AccessDenied();
   if (!row.review_decision) {
@@ -297,12 +331,11 @@ export async function readOwnApplication(
   trader: Caller,
   id?: string,
 ): Promise<Onboarding | null> {
-  const row =
-    id === undefined
-      ? await store.findOwnOnboarding(services.db, trader.account.id)
-      : await store.getOwnOnboarding(services.db, trader.account.id, id);
+  const row = await store.ownOnboarding(services.db, trader.account.id, id).executeTakeFirst();
+  if (!row && id !== undefined) throw new NotFound();
   if (!row) return null;
-  return resume(services, trader, row, () => store.getOwnOnboarding(services.db, trader.account.id, row.id));
+  const reload = () => store.ownOnboarding(services.db, trader.account.id, row.id).executeTakeFirstOrThrow(NotFound);
+  return resume(services, trader, row, reload);
 }
 
 /**

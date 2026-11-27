@@ -10,7 +10,7 @@ import {
 } from '../canton/external-parties.js';
 import { ledgerForCaller, LedgerUserAlreadyHasParty, userRights } from '../canton/ledger.js';
 import { signingIdentity } from '../canton/party-topology.js';
-import { ensureDexLedgerUser } from '../iam/ledger-user.js';
+import { ensureDexLedgerUser, InactiveOrMismatchedLedgerUser } from '../iam/ledger-user.js';
 import type { Caller } from '../iam/authentication.js';
 import { dexIdentityProviderId, ledgerApiUrl } from '../platform/config.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
@@ -26,9 +26,9 @@ const unconfirmed = (detail: string) => new HttpError(503, detail, 'PARTY_ALLOCA
  */
 export const externalParties = {
   /** Creates or verifies the trader's Ledger API user without granting any rights. */
-  async enableUser(trader: Caller): Promise<void> {
+  async enableUser(trader: Caller, options?: { preservePrimaryParty: true }): Promise<void> {
     try {
-      await ensureDexLedgerUser(operatorLedger.api, trader.account.subject);
+      await ensureDexLedgerUser(operatorLedger.api, trader.account.subject, options);
     } catch (error) {
       if (error instanceof LedgerUserAlreadyHasParty) {
         throw new HttpError(
@@ -36,6 +36,7 @@ export const externalParties = {
           'Your Ledger API user already has a primary party. Choose “Use an existing party” to connect it.',
         );
       }
+      if (error instanceof InactiveOrMismatchedLedgerUser) throw new HttpError(403, error.message);
       throw error;
     }
   },

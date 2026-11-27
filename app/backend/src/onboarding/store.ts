@@ -111,18 +111,19 @@ export function readChallenge(row: OnboardingRow): StoredPartyChallenge | null {
   return proof;
 }
 
-function ownOnboarding(db: Db, accountId: string, id?: string) {
+/** Selects the account's onboarding. With an ID, another account's record is simply not found. */
+export function ownOnboarding(db: Db, accountId: string, id?: string) {
   const own = db.selectFrom('onboardings').selectAll().where('account_id', '=', accountId);
   return id === undefined ? own : own.where('id', '=', id);
 }
 
-export function findOwnOnboarding(db: Db, accountId: string) {
-  return ownOnboarding(db, accountId).executeTakeFirst();
-}
-
-/** Another account's application is indistinguishable from a missing one. */
-export function getOwnOnboarding(db: Db, accountId: string, id: string) {
-  return ownOnboarding(db, accountId, id).executeTakeFirstOrThrow(NotFound);
+export async function requirePartyCreationApproval(db: Db, accountId: string): Promise<void> {
+  await db
+    .selectFrom('onboardings')
+    .select('id')
+    .where('account_id', '=', accountId)
+    .where('review_decision', '=', 'APPROVED')
+    .executeTakeFirstOrThrow(() => new HttpError(403, 'The venue must approve this application first'));
 }
 
 /** A signed request must follow the same preparation through every reload. */
@@ -132,9 +133,9 @@ export function getCurrentPreparation(db: Db, accountId: string, id: string, pre
     .executeTakeFirstOrThrow(() => new HttpError(409, 'This preparation is no longer current'));
 }
 
-/** Reads an application by ID across accounts. The caller must authorize access. */
+/** Selects an application by ID across accounts. The caller must authorize access. */
 export function applicationById(db: Db, id: string) {
-  return db.selectFrom('onboardings').selectAll().where('id', '=', id).executeTakeFirstOrThrow(NotFound);
+  return db.selectFrom('onboardings').selectAll().where('id', '=', id);
 }
 
 /** Lists every application in submission order, with IDs breaking timestamp ties. */

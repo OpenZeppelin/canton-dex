@@ -17,6 +17,11 @@ export interface Profile {
   partyId: string | null;
 }
 
+/** The active Canton Ledger API user that the approved trader's Gateway session must match. */
+export interface WalletUser {
+  userId: string;
+}
+
 export interface PoolSummary {
   poolId: string;
   name: string;

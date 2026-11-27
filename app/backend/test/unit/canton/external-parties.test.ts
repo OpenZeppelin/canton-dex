@@ -2,12 +2,15 @@ import { setImmediate } from 'node:timers/promises';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ensureDexLedgerUser } from '../../../src/iam/ledger-user.js';
 import { externalParties } from '../../../src/onboarding/external-parties.js';
+import * as onboardingStore from '../../../src/onboarding/store.js';
+import { ensureWalletUser } from '../../../src/onboarding/workflow.js';
 import * as ledgerModule from '../../../src/canton/ledger.js';
 import * as packageManifest from '../../../src/venue/packages.js';
 import * as partyTopology from '../../../src/onboarding/party-topology.js';
 import * as catalogue from '../../../src/venue/pools.js';
 import type { Caller } from '../../../src/iam/authentication.js';
 import { dexIdentityProviderId } from '../../../src/platform/config.js';
+import { createDatabase } from '../../../src/platform/database.js';
 import { registration, walletKey, walletSignature } from './topology-fixture.js';
 
 /** Maps each METHOD and resource to a fixed reply or a function of the request arguments. */
@@ -129,6 +132,31 @@ describe('enabling a trader', () => {
     expect(operatorTransport.post).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    [{ code: 'UNAVAILABLE' }, 'UNAVAILABLE'],
+    [{ grpcCodeValue: 7, code: 'arbitrary-participant-text' }, 'PERMISSION_DENIED'],
+    [{ code: 'arbitrary-participant-text' }, 'UNKNOWN'],
+  ] as const)('logs only the gRPC status of a Gateway provisioning failure (%j)', async (fields, grpcStatus) => {
+    const failure = cantonError({ ...fields, cause: trader.accessToken });
+    connect({}, { 'POST /v2/users': () => Promise.reject(failure) });
+    const db = createDatabase({}, () => {});
+    vi.spyOn(onboardingStore, 'requirePartyCreationApproval').mockResolvedValue(undefined);
+    const log = { warn: vi.fn() };
+    try {
+      await expect(ensureWalletUser({ db, parties: externalParties, log }, trader)).rejects.toMatchObject({
+        status: 503,
+        message: 'The venue could not enable your wallet user on Canton. Try again.',
+      });
+      expect(log.warn).toHaveBeenCalledExactlyOnceWith(
+        { accountId: trader.account.id, grpcStatus },
+        'Could not provision the wallet user',
+      );
+      await expect(externalParties.enableUser(trader)).rejects.toBe(failure);
+    } finally {
+      await db.destroy();
+    }
+  });
+
   it('rejects a request to grant rights while preserving a wallet primary party before contacting the participant', async () => {
     const { api, transport } = fakeLedger({});
     // @ts-expect-error This also covers untyped callers of the provisioner.
@@ -145,24 +173,31 @@ describe('enabling a trader', () => {
   });
 
   it('preserves the primary party of a returning wallet user only for the same active identity', async () => {
-    const user = { id: 'wallet-user', identityProviderId: dexIdentityProviderId, primaryParty: 'trader::1220' };
+    const user = {
+      id: trader.account.subject,
+      identityProviderId: dexIdentityProviderId,
+      primaryParty: 'trader::1220',
+    };
     for (const [existing, valid] of [
       [user, true],
       [{ ...user, id: 'another-user' }, false],
       [{ ...user, identityProviderId: 'another-provider' }, false],
       [{ ...user, isDeactivated: true }, false],
     ] as const) {
-      const { api, transport } = fakeLedger({
-        'POST /v2/users': () => Promise.reject(cantonError({ code: 'USER_ALREADY_EXISTS' })),
-        'GET /v2/users/{user-id}': { user: existing },
-      });
-      const result = ensureDexLedgerUser(api, user.id, { preservePrimaryParty: true });
+      connect(
+        {},
+        {
+          'POST /v2/users': () => Promise.reject(cantonError({ code: 'USER_ALREADY_EXISTS' })),
+          'GET /v2/users/{user-id}': { user: existing },
+        },
+      );
+      const result = externalParties.enableUser(trader, { preservePrimaryParty: true });
       if (valid) await expect(result).resolves.toBeUndefined();
-      else await expect(result).rejects.toThrow('does not match the active DEX identity');
-      expect(transport.post).toHaveBeenCalledExactlyOnceWith('/v2/users', {
+      else await expect(result).rejects.toMatchObject({ status: 403 });
+      expect(operatorTransport.post).toHaveBeenCalledExactlyOnceWith('/v2/users', {
         body: { user: { id: user.id, identityProviderId: dexIdentityProviderId }, rights: [] },
       });
-      expect(transport.patch).not.toHaveBeenCalled();
+      expect(operatorTransport.patch).not.toHaveBeenCalled();
     }
   });
 
