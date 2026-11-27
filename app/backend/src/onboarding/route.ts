@@ -22,7 +22,7 @@ interface OnboardingPath {
 
 /** Registers trader applications, party signing and operator reviews. */
 export function registerOnboardingRoutes(app: FastifyInstance, services: OnboardingServices): void {
-  /** Answers JSON `null` before the trader has applied. */
+  /** Sends the literal JSON body `null` before the trader has applied. */
   app.get('/v1/onboardings/mine', { config: trader }, async (request, reply) =>
     reply.type('application/json').send(JSON.stringify(await readOwnApplication(services, requireCaller(request)))),
   );
@@ -42,14 +42,14 @@ export function registerOnboardingRoutes(app: FastifyInstance, services: Onboard
     (request) => readOwnApplication(services, requireCaller(request), request.params.onboardingId),
   );
 
-  /** Prepares the topology for the trader's approved party and returns the hash to sign. */
+  /** Returns the onboarding record with the prepared topology and the multihash the wallet signs. */
   app.post<OnboardingPath & { Body: PartyKey }>(
     '/v1/onboardings/:onboardingId/party/prepare',
     { config: trader, schema: { params: onboardingId, body: PartyKey } },
     (request) => prepareParty(services, request.params.onboardingId, requireCaller(request), request.body.publicKey),
   );
 
-  /** Verifies the wallet's signature, registers the party and issues the approved pool access. */
+  /** Accepts a new signature or retries a saved one. Returns the current registration and grant status. */
   app.post<OnboardingPath & { Body: PartySubmission }>(
     '/v1/onboardings/:onboardingId/party/submit',
     { config: trader, schema: { params: onboardingId, body: PartySubmission } },

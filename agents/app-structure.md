@@ -5,7 +5,7 @@ The application lives in `app/`. The root `backend/` contains generated package 
 | Under `app/` | Responsibility |
 | --- | --- |
 | `backend/` | Fastify API |
-| `shared/` | API schemas, types and topology checks shared across packages |
+| `shared/` | API schemas, types and helpers used across packages |
 | `client/` | TypeScript API client and wallet connections |
 | `frontend/` | React UI |
 | `contracts/` | Daml contracts and Daml Script tests |
@@ -13,6 +13,8 @@ The application lives in `app/`. The root `backend/` contains generated package 
 | `docker/` | Compose modules for LocalNet and the application stack |
 | `scripts/` | Contract build, test and deployment scripts, plus LocalNet and Compose helpers |
 | `e2e/` | End-to-end tests |
+
+Define API schemas and types once in `app/shared/` and reuse them across the backend, client and frontend. When two packages need the same rule, define one helper in `app/shared/` and import it from the package entry point that exports it. For example, the backend and frontend use `registrationPartyHint` to select the party name for registration.
 
 ## Client wallets
 
@@ -41,11 +43,12 @@ The DEX equivalent of the testing guide’s `app.js` is `platform/server.ts`, wh
 
 Keep related endpoints in `<feature>/route.ts` and call its registration function explicitly from `createApp`. Add other files as needed. Keep feature-specific ledger code alongside them, as in `onboarding/onboarding-ledger.ts`.
 
+Skip feature-level `model.ts` files. Keep backend-only types and helpers with the code that owns them. A feature's store maps database rows to shared API types. Rules that throw HTTP errors stay in the backend.
+
 | Feature file | Responsibility |
 | --- | --- |
 | `route.ts` | Register Fastify routes with their TypeBox schemas and `config.access`. Handlers call the workflow or a query for a simple read. |
 | `workflow.ts` | Coordinate use cases, business authorization and state transitions. |
 | `store.ts` | Own feature SQL. Keep writes that must be atomic in the same transaction. |
-| `model.ts` | Define internal types, mappings and pure rules. |
 
 Backend tests live in `app/backend/test/unit/` and `app/backend/test/integration/`. Preserve existing test paths when reorganizing source files.

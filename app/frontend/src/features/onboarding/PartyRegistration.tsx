@@ -6,6 +6,7 @@ import {
   type WalletKey,
   type WalletSession,
 } from '@canton-dex/client/wallets';
+import { preparationTimeRemaining, registrationPartyHint } from '@canton-dex/shared';
 import { Input, Label, LoadingButton } from '@openzeppelin/ui-components';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ErrorBanner, useAction } from '../../app/async';
@@ -18,7 +19,7 @@ interface PartyRegistrationProps {
 }
 
 function unexpiredPreparation(party: Onboarding['party']) {
-  return party?.status === 'PREPARED' && Date.parse(party.expiresAt) > Date.now() ? party : null;
+  return party?.status === 'PREPARED' && preparationTimeRemaining(party.expiresAt, Date.now()) > 0 ? party : null;
 }
 
 /** The trader prepares a party, then proves the wallet holds its key, then signs. */
@@ -46,13 +47,13 @@ export function PartyRegistration({ client, onboarding, session, onChanged }: Pa
   const expiresAt = party?.expiresAt;
   useEffect(() => {
     if (!expiresAt) return;
-    const timer = window.setTimeout(onChanged, Math.max(0, Date.parse(expiresAt) - Date.now()));
+    const timer = window.setTimeout(onChanged, Math.max(0, preparationTimeRemaining(expiresAt, Date.now())));
     return () => {
       window.clearTimeout(timer);
     };
   }, [expiresAt, onChanged]);
 
-  const partyHint = onboarding.review?.partyHint ?? onboarding.suggestedPartyHint;
+  const partyHint = registrationPartyHint(onboarding);
   const hashHex = party && multiHashHex(party.multiHash);
   const invalidHash = !!party && !hashHex;
   const keyIndex = Number(keyIndexText);

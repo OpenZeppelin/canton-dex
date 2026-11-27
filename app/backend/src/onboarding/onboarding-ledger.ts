@@ -14,7 +14,7 @@ export interface Issuance {
 }
 
 export interface OnboardingLedger {
-  /** Captures the offset preceding any submission of this command. */
+  /** Reads the current ledger end so onboarding can save it before the first submission. */
   ledgerEnd(): Promise<number>;
   /** Finds a committed issuance without submitting a command. Undefined means the covered history contains none. */
   recover(
@@ -24,7 +24,10 @@ export interface OnboardingLedger {
     trader: string,
     poolIds: readonly string[],
   ): Promise<Issuance | undefined>;
-  /** Issues the approved pool grants in one transaction, retaining the same command ID on retry. */
+  /**
+   * Recovers a committed issuance or submits all approved grants in one transaction with the same command ID.
+   * Before submission, reports any newer offset through which the command was absent.
+   */
   issue(
     commandId: string,
     beginOffset: number,
@@ -65,8 +68,8 @@ function parseIssuance(
 }
 
 /**
- * Searches the ledger from `beginOffset` for this command's issuance. The delegation exercise stays
- * visible to its controller after a handover; the DVV readers supply the grant projection.
+ * Searches after `beginOffset` and checks the delegation exercises against the grants they created.
+ * The operator can still see its exercise after a handover. The DVVs can see the grants.
  */
 async function findIssuance(
   commandId: string,
