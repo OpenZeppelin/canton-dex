@@ -1,6 +1,6 @@
 import { DexClientError, type DexClient } from '../client.js';
 import { isPartyId, isPreparationExpired, type Onboarding, type PartyChallengeRequest } from '@canton-dex/shared';
-import { createWalletConnection, type WalletConnection } from './connection.js';
+import { createWalletConnection, type WalletConnection, type WalletSession } from './connection.js';
 import { gatewayWallet } from './gateway.js';
 import { selectCantonWallet } from './picker.js';
 import {
@@ -10,11 +10,10 @@ import {
   type PartyAccount,
   type PartyWallet,
 } from './party-wallet.js';
-import { createSnapRegistration } from './snap-registration.js';
 import { isUserRejection } from './wallet.js';
 
 type Intent = 'create' | 'existing';
-type Phase = 'intent' | 'wallet' | 'create' | 'party' | 'snap' | 'confirmed';
+type Phase = 'intent' | 'wallet' | 'party' | 'snap' | 'confirmed';
 type ProofCheck = 'pending' | 'confirmed' | 'stopped' | 'stale';
 type PendingProof = { partyId: string };
 interface WalletOption {
@@ -51,6 +50,7 @@ function options(intent: Intent | null, status: Onboarding['status']): readonly 
 }
 
 const emptySession = {
+  snapSession: null as WalletSession | null,
   accounts: [] as readonly string[],
   partyId: '',
   partyIdIssue: null as string | null,
@@ -88,7 +88,6 @@ export function createPartyWizard(config: Config) {
   };
   const listeners = new Set<() => void>();
   const snapConnection = config.snapConnection ?? createWalletConnection(accountId);
-  let snapRegistration: ReturnType<typeof createSnapRegistration> | undefined;
   let picker: AbortController | undefined;
   let wallet: PartyWallet | undefined;
   let accounts: readonly PartyAccount[] = [];
@@ -122,8 +121,6 @@ export function createPartyWizard(config: Config) {
     wallet?.dispose();
     wallet = undefined;
     if (leaveSnap) snapConnection.disconnect();
-    snapRegistration?.dispose();
-    snapRegistration = undefined;
     accounts = [];
   }
   function chooseIntent(intent: Intent | null, error: string | null = null) {
@@ -266,14 +263,13 @@ export function createPartyWizard(config: Config) {
     return result;
   }
   function openCreation() {
-    if (state.phase !== 'create' && !(state.phase === 'wallet' && state.offerManualCreation)) return;
+    if (state.phase !== 'wallet' || !state.offerManualCreation) return;
     return run(() => {
-      wallet?.create?.();
       writeWalletSession(attemptKey + ':opened', 'yes');
       update({
         phase: 'party',
         offerManualCreation: false,
-        creationInstructions: state.offerManualCreation ? manualCreation : state.creationInstructions,
+        creationInstructions: manualCreation,
       });
     });
   }
@@ -383,25 +379,15 @@ export function createPartyWizard(config: Config) {
     const { session, error } = snapConnection.getSnapshot();
     if (!session) throw error ?? new Error('Connect MetaMask to continue.');
     const snap = { wallet: session.wallet, isCurrent: () => current() && session.isCurrent() };
-    snapRegistration = createSnapRegistration(
-      onboarding,
-      snap,
-      () => {
-        update({});
-        onChanged();
-      },
-      request,
-    );
     unsubscribe = snapConnection.subscribe(() => {
       if (!snap.isCurrent()) disconnected();
     });
-    update({ phase: 'snap' });
+    update({ phase: 'snap', snapSession: snap });
   }
   async function connectCip103(current: () => boolean, resumingParty: string) {
     const controller = new AbortController();
     picker = controller;
     const choice = await selectCantonWallet(state.gatewayUrl, controller.signal);
-    if (picker === controller) picker = undefined;
     if (!choice) return;
     if (!current()) {
       if (choice.kind === 'gateway') choice.pickerWindow.close();
@@ -421,7 +407,19 @@ export function createPartyWizard(config: Config) {
       storageKeyPrefix +
       ':' +
       JSON.stringify([state.intent, choice.kind, choice.kind === 'gateway' ? new URL(choice.url).href : choice.id]);
-    await activeWallet.connect();
+    const partyId = resumingParty || readWalletSession(attemptKey + ':party') || '';
+    const creating = state.intent === 'create' && !partyId && !readWalletSession(attemptKey + ':opened');
+    if (state.intent === 'create' && choice.kind === 'gateway' && activeWallet.create) {
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]);
+      const user = await onboarding.ensureWalletUser({ signal });
+      if (!current()) return;
+      if (choice.pickerWindow.closed) throw new Error('Wallet window closed.');
+      await activeWallet.connect({ userId: user.userId, openForm: creating });
+      if (current() && creating) writeWalletSession(attemptKey + ':opened', 'yes');
+    } else {
+      await activeWallet.connect();
+    }
+    if (picker === controller) picker = undefined;
     if (!current()) return;
     unsubscribe = activeWallet.subscribe(
       () => {
@@ -435,8 +433,6 @@ export function createPartyWizard(config: Config) {
     );
     await refreshAccounts();
     if (!current()) return;
-    const partyId = resumingParty || readWalletSession(attemptKey + ':party') || '';
-    const creating = state.intent === 'create' && !readWalletSession(attemptKey + ':opened');
     if (creating && !activeWallet.create && !activeWallet.creationInstructions) {
       update({
         offerManualCreation: true,
@@ -446,13 +442,16 @@ export function createPartyWizard(config: Config) {
       return;
     }
     update({
-      phase: creating && activeWallet.create ? 'create' : 'party',
+      phase: 'party',
       partyId,
       canReopenCreation: state.intent === 'create' && !!activeWallet.create,
       offerManualCreation: false,
       creationInstructions:
         state.intent === 'create'
-          ? (activeWallet.creationInstructions ?? (activeWallet.create ? null : manualCreation))
+          ? (activeWallet.creationInstructions ??
+            (activeWallet.create
+              ? 'Set your new party as primary in Wallet Gateway, then return here and choose it to link.'
+              : manualCreation))
           : null,
     });
     if (state.submitted) void checkProof();
@@ -502,12 +501,6 @@ export function createPartyWizard(config: Config) {
       if (!wallet || state.busy) chooseIntent('existing');
       else update({ partyId: '', error: null });
     },
-    snapView: (index: string) => snapRegistration?.view(index),
-    changeSnapKeyIndex() {
-      snapRegistration?.changeKeyIndex();
-      update({ error: null });
-    },
-    submitSnap: (index: string) => run(() => snapRegistration?.submit(index)),
     syncRequest(next: Onboarding) {
       if (state.phase === 'confirmed' || next.id !== requestId || next.accountId !== accountId) return;
       const enteredConflict = request.status !== 'PARTY_CONFLICT' && next.status === 'PARTY_CONFLICT';
@@ -521,12 +514,8 @@ export function createPartyWizard(config: Config) {
         observedParty = candidate;
         if (candidate && state.phase === 'intent' && !state.busy && !proof) void resume(candidate);
       }
-      if (snapRegistration) {
-        snapRegistration.syncRequest(request);
-        update({});
-      }
     },
-    back() {
+    back: () => {
       chooseIntent(state.phase === 'wallet' && !state.busy ? null : state.intent);
     },
     dispose() {

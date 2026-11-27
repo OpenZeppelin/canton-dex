@@ -22,7 +22,7 @@ export type PartyAccount = Readonly<Pick<Wallet, 'partyId' | 'disabled'> & { pri
 export interface PartyWallet {
   /** The reference Gateway approves with its primary account. */
   readonly requiresPrimary: boolean;
-  connect(): Promise<void>;
+  connect(creation?: { userId: string; openForm: boolean }): Promise<void>;
   accounts(): Promise<readonly PartyAccount[]>;
   /** A failure after the promise settles is delivered to the callback while this command is current. */
   submit(params: PingCommands, onLateFailure?: (reason: Error) => void, resuming?: boolean): Promise<void>;

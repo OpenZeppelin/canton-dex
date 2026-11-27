@@ -88,6 +88,7 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
   let sessionToken: string | undefined;
   let approvalScope: string;
   let handshake: ReturnType<typeof setInterval> | undefined;
+  let creationPopupCheck: ReturnType<typeof setInterval> | undefined;
   let active: AbortController | undefined;
   let receiveToken: ((token: string) => void) | undefined;
   let lastOutcome: Pick<TxChangedEvent, 'commandId' | 'status'> | undefined;
@@ -123,6 +124,7 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
 
   function closePopup() {
     clearInterval(handshake);
+    clearInterval(creationPopupCheck);
     popup?.close();
     popup = null;
   }
@@ -139,6 +141,16 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
       if (win.closed || Date.now() > deadline) clearInterval(handshake);
       else win.postMessage(message, url.origin);
     }, handshakeIntervalMs);
+  }
+
+  function openCreationForm(win: Window, loginUrl: URL) {
+    navigate(win, new URL('../parties/add/', loginUrl));
+    clearInterval(creationPopupCheck);
+    creationPopupCheck = setInterval(() => {
+      if (!win.closed) return;
+      clearInterval(creationPopupCheck);
+      notifications.accountsChanged();
+    }, popupCheckIntervalMs);
   }
 
   function dispose() {
@@ -224,8 +236,9 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
     release() {
       if (!active) closePopup();
     },
-    async connect() {
-      const token = await prompt<string>(async (win, signal, resolve) => {
+    async connect(creation) {
+      const openForm = integratedCreation && creation?.openForm;
+      const token = await prompt<string>(async (win, signal, resolve, reject) => {
         const result = await rpc().request({ method: 'connect' });
         signal.throwIfAborted();
         if (!result.userUrl) throw new Error('The gateway did not provide a login URL.');
@@ -234,30 +247,52 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
           throw new Error('This wallet uses a different login origin. Enter its canonical gateway URL.');
         }
         login = target;
-        receiveToken = resolve;
+        let firstToken: string | undefined;
+        receiveToken = (token) => {
+          // Gateway 1.15 announces login before redirecting, then announces again on the authenticated landing page.
+          if (!openForm || firstToken === token) resolve(token);
+          else if (firstToken) reject(new Error('The wallet account changed during login. Connect again.'));
+          else firstToken = token;
+        };
         navigate(win, login);
       }, loginTimeoutMessage);
-      const status = await walletRequest(
-        lifetime.signal,
-        () => rpc(token).request({ method: 'status' }),
-        loginTimeoutMessage,
-      );
-      lifetime.signal.throwIfAborted();
-      if (!status.session) throw new Error('The wallet session is disconnected.');
-      if (typeof status.session.userId !== 'string' || !status.session.userId.trim())
-        throw new Error('The Gateway did not identify the signed-in wallet user.');
-      const approvalEndpoint = new URL(endpoint);
-      if (loopbackAlias) approvalEndpoint.hostname = configured.hostname;
-      approvalEndpoint.pathname = approvalEndpoint.pathname.replace(/\/$/, '');
-      approvalScope = await sha256Hex(
-        JSON.stringify([approvalEndpoint.href, status.session.userId, status.network?.networkId]),
-      );
-      lifetime.signal.throwIfAborted();
-      notifications.statusChanged(status);
-      lifetime.signal.throwIfAborted();
-      sessionToken = token;
-      // The Gateway's OAuth callback may still redirect its own window after announcing the session.
-      closePopup();
+      receiveToken = (nextToken) => {
+        if (nextToken !== token) notifications.disconnect();
+      };
+      try {
+        const status = await walletRequest(
+          lifetime.signal,
+          () => rpc(token).request({ method: 'status' }),
+          loginTimeoutMessage,
+        );
+        lifetime.signal.throwIfAborted();
+        if (!status.session) throw new Error('The wallet session is disconnected.');
+        if (typeof status.session.userId !== 'string' || !status.session.userId.trim())
+          throw new Error('The Gateway did not identify the signed-in wallet user.');
+        if (integratedCreation && creation && status.session.userId !== creation.userId) {
+          popup = null;
+          dispose();
+          throw new Error(
+            'Sign out in the open Wallet Gateway window, then reconnect here with the Keycloak account you used for the venue.',
+          );
+        }
+        const approvalEndpoint = new URL(endpoint);
+        if (loopbackAlias) approvalEndpoint.hostname = configured.hostname;
+        approvalEndpoint.pathname = approvalEndpoint.pathname.replace(/\/$/, '');
+        approvalScope = await sha256Hex(
+          JSON.stringify([approvalEndpoint.href, status.session.userId, status.network?.networkId]),
+        );
+        lifetime.signal.throwIfAborted();
+        notifications.statusChanged(status);
+        lifetime.signal.throwIfAborted();
+        if (openForm) {
+          if (!popup || popup.closed || !login) throw new Error('Wallet window closed.');
+          openCreationForm(popup, login);
+        } else closePopup();
+        sessionToken = token;
+      } finally {
+        receiveToken = undefined;
+      }
       const url = new URL(endpoint);
       url.pathname = url.pathname.replace(/\/?$/, '/events');
       stream = new EventSource(url, {
@@ -311,7 +346,7 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
     ...(integratedCreation && {
       create() {
         if (!login || !notifications.status) throw new Error('Connect the wallet first.');
-        navigate(reserve(), new URL('../parties/add/', login));
+        openCreationForm(reserve(), login);
       },
     }),
     async submit(params, onLateFailure, resuming) {

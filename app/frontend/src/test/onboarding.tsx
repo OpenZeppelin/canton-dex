@@ -90,8 +90,8 @@ export function onboardingIn(status: OnboardingStatus): Onboarding {
   };
 }
 
-export function clientForTest(fetchImpl: typeof fetch = globalThis.fetch) {
-  return createDexClient({ baseUrl: '/api', getAccessToken: () => 'token', fetchImpl });
+export function clientForTest() {
+  return createDexClient({ baseUrl: '/api', getAccessToken: () => 'token' });
 }
 
 export function renderTrader(

@@ -1,14 +1,24 @@
-import type { DexClient } from '@canton-dex/client';
+import type { DexClient, Onboarding } from '@canton-dex/client';
 import { Button, Card, CardContent, CardHeader } from '@openzeppelin/ui-components';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
 import { useWalletConnection } from '../../app/walletConnection';
 import { OnboardingJourney, statusViews } from './OnboardingJourney';
 import { ApplicationForm } from './ApplicationForm';
 import { ApplicationDetails, ReviewOutcome } from './ApplicationDetails';
-import { PartyRegistration } from './PartyRegistration';
+import { PartySetup } from './PartySetup';
 import './onboarding.css';
 
-const retryLabels = { registration: 'Retry signed registration', issuance: 'Retry pool access' };
+function retryFor({ id, status, party }: Onboarding, api: DexClient['onboarding']) {
+  if (status === 'PARTY_UNRESOLVED' && party?.preparationId) {
+    return {
+      label: 'Retry signed registration',
+      run: () => api.confirmParty(id, { preparationId: party.preparationId }),
+    };
+  }
+  if (status === 'LEDGER_PENDING' || status === 'LEDGER_UNRESOLVED') {
+    return { label: 'Retry pool access', run: () => api.issue(id) };
+  }
+}
 
 export function TraderOnboarding({ client }: { client: DexClient }) {
   const { session, connection } = useWalletConnection();
@@ -22,7 +32,7 @@ export function TraderOnboarding({ client }: { client: DexClient }) {
       Disconnect MetaMask
     </Button>
   );
-  const retryAction = onboarding && client.onboarding.retryAction(onboarding);
+  const retryAction = onboarding && retryFor(onboarding, client.onboarding);
   const retry = useAction(async () => {
     if (!retryAction) return;
     try {
@@ -65,7 +75,7 @@ export function TraderOnboarding({ client }: { client: DexClient }) {
               {view.message && <p role="status">{view.message}</p>}
               {walletControl}
               {view.registersParty && (
-                <PartyRegistration
+                <PartySetup
                   key={JSON.stringify([onboarding.accountId, onboarding.id])}
                   client={client}
                   request={onboarding}
@@ -81,7 +91,7 @@ export function TraderOnboarding({ client }: { client: DexClient }) {
                       void retry.perform();
                     }}
                   >
-                    {retryLabels[retryAction.kind]}
+                    {retryAction.label}
                   </Button>
                 </>
               )}

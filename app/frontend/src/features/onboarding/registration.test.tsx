@@ -17,7 +17,7 @@ async function openRegistration(initial: Onboarding = approved) {
     mine.mockResolvedValue(prepared);
     return Promise.resolve(prepared);
   });
-  const confirm = vi.spyOn(client.onboarding, 'submitPartySignature').mockImplementation(() => {
+  const confirm = vi.spyOn(client.onboarding, 'confirmParty').mockImplementation(() => {
     const submitted = onboardingIn('PARTY_SUBMITTING');
     mine.mockResolvedValue(submitted);
     return Promise.resolve(submitted);
@@ -55,8 +55,11 @@ describe('preparing the party', () => {
 
   it('falls back to the suggested name when the operator approved without one', async () => {
     const withoutHint = { ...approved, review: approved.review && { ...approved.review, partyHint: null } };
-    await openRegistration(withoutHint);
+    const { mine } = await openRegistration(withoutHint);
     expect(screen.getByText(approved.suggestedPartyHint)).toBeDefined();
+    mine.mockResolvedValue({ ...withoutHint, suggestedPartyHint: 'dex_updated' });
+    await clickButton('Check for updates');
+    await screen.findByText('dex_updated');
   });
 
   it('sends the key of the chosen index and then shows what will be signed', async () => {
@@ -103,6 +106,16 @@ describe('preparing the party', () => {
     expect(screen.getByRole('button', { name: 'Prepare party' })).toBeDefined();
     await clickButton('Prepare party');
     await screen.findByText(hashHex);
+  });
+
+  it('disables verification when the venue omits the topology', async () => {
+    const { publicKey } = await openRegistration({
+      ...prepared,
+      party: { ...preparedParty, topologyTransactions: [] },
+    });
+    expect(screen.getByText('The venue returned incomplete registration details.')).toBeDefined();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Verify wallet key' }).disabled).toBe(true);
+    expect(publicKey).not.toHaveBeenCalled();
   });
 
   it('refuses a preparation made for another wallet key', async () => {

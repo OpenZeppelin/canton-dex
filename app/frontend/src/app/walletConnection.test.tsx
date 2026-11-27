@@ -2,7 +2,7 @@ import { createWalletConnection, type CantonWallet } from '@canton-dex/client/wa
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { expect, it, vi } from 'vitest';
-import { PartyRegistration } from '../features/onboarding/PartyRegistration';
+import { PartySetup } from '../features/onboarding/PartySetup';
 import { clickButton, clientForTest, onboardingIn } from '../test/onboarding';
 import { WalletConnectionProvider } from './walletConnection';
 
@@ -28,7 +28,7 @@ it('discards a previous login’s pending wallet prompt and allows retry and dis
     <StrictMode>
       <WalletConnectionProvider identity={identity} connection={connection}>
         {identity && (
-          <PartyRegistration
+          <PartySetup
             key={identity}
             client={client}
             request={{ ...approved, accountId: identity }}

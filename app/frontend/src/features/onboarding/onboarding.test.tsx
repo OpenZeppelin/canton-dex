@@ -142,8 +142,8 @@ it('rejects from an empty venue and shows the decision to the trader', async () 
 
 const signButton = 'Sign and register with MetaMask';
 
-function setupRegistration(fetchImpl?: typeof fetch) {
-  const client = clientForTest(fetchImpl);
+function setupRegistration() {
+  const client = clientForTest();
   const mine = vi.spyOn(client.onboarding, 'mine').mockResolvedValue(approved);
   function report(next: Onboarding) {
     mine.mockResolvedValue(next);
@@ -328,18 +328,18 @@ it('describes why Snap creation is unavailable after a party conflict and still 
 });
 
 it('registers the approved party and resumes confirmation without another wallet signature', async () => {
-  const fetchRetry = vi.fn<typeof fetch>();
-  const { client, prepared, mine, report, prepare, signTopology, page } = setupRegistration(fetchRetry);
+  const { client, prepared, mine, report, prepare, signTopology, page } = setupRegistration();
   const registered = { ...prepared.party, status: 'CONFIRMED' } as const;
-  const confirm = vi
-    .spyOn(client.onboarding, 'submitPartySignature')
-    .mockImplementation(() =>
-      report({ ...prepared, party: { ...prepared.party, status: 'UNRESOLVED' }, status: 'PARTY_UNRESOLVED' }),
-    );
   const confirmed = { ...prepared, verifiedPartyId: registered.partyId, party: registered };
-  fetchRetry
-    .mockImplementationOnce(async () => Response.json(await report({ ...confirmed, status: 'LEDGER_UNRESOLVED' })))
-    .mockImplementationOnce(async () => Response.json(await report({ ...confirmed, status: 'COMPLETED' })));
+  const confirm = vi
+    .spyOn(client.onboarding, 'confirmParty')
+    .mockImplementationOnce(() =>
+      report({ ...prepared, party: { ...prepared.party, status: 'UNRESOLVED' }, status: 'PARTY_UNRESOLVED' }),
+    )
+    .mockImplementationOnce(() => report({ ...confirmed, status: 'LEDGER_UNRESOLVED' }));
+  const issue = vi
+    .spyOn(client.onboarding, 'issue')
+    .mockImplementation(() => report({ ...confirmed, status: 'COMPLETED' }));
   await screen.findByText('Would you like to create a new party or use an existing one?');
   expect(screen.getByText('2 pools approved.')).toBeDefined();
   expect(screen.getByText('Choose a party: current')).toBeDefined();
@@ -368,10 +368,7 @@ it('registers the approved party and resumes confirmation without another wallet
   expect(screen.queryByRole('button', { name: 'Disconnect MetaMask' })).toBeNull();
   await clickButton('Retry signed registration');
   await screen.findByText('Canton has not confirmed your pool access yet.');
-  expect(fetchRetry).toHaveBeenCalledExactlyOnceWith(
-    `/api/v1/onboardings/${approved.id}/party/submit`,
-    expect.objectContaining({ method: 'POST', body: JSON.stringify({ preparationId: 'prep' }) }),
-  );
+  expect(confirm).toHaveBeenLastCalledWith(approved.id, { preparationId: 'prep' });
   page.unmount();
   renderTrader(client);
   await screen.findByText('Canton has not confirmed your pool access yet.');
@@ -380,22 +377,19 @@ it('registers the approved party and resumes confirmation without another wallet
   await waitFor(() => {
     expect(mine).toHaveBeenCalledOnce();
   });
-  expect(confirm).toHaveBeenCalledOnce();
+  expect(confirm).toHaveBeenCalledTimes(2);
+  expect(issue).not.toHaveBeenCalled();
   await clickButton('Retry pool access');
   await screen.findByRole('heading', { name: 'Trader home' });
   expect(screen.queryByRole('button', { name: 'Connect MetaMask + Canton Snap' })).toBeNull();
-  expect(confirm).toHaveBeenCalledOnce();
-  expect(fetchRetry).toHaveBeenCalledTimes(2);
-  expect(fetchRetry).toHaveBeenLastCalledWith(
-    `/api/v1/onboardings/${approved.id}/issue`,
-    expect.objectContaining({ method: 'POST', body: null }),
-  );
+  expect(confirm).toHaveBeenCalledTimes(2);
+  expect(issue).toHaveBeenCalledExactlyOnceWith(approved.id);
   expect(signTopology).toHaveBeenCalledOnce();
 });
 
 it('refuses a malformed hash and discards signatures for a changed wallet key or superseded registration', async () => {
   const { client, mine, prepared, signTopology, signature, changeWallet } = setupRegistration();
-  const confirm = vi.spyOn(client.onboarding, 'submitPartySignature').mockResolvedValue(prepared);
+  const confirm = vi.spyOn(client.onboarding, 'confirmParty').mockResolvedValue(prepared);
   await clickButton('Create a new party');
   await clickButton('Connect MetaMask + Canton Snap');
   await clickButton('Prepare party');

@@ -45,6 +45,9 @@ function problem(code: string, message = code) {
 }
 function setup(initialAccounts: PartyAccount[] = [{ partyId: partyA, primary: true }, { partyId: partyB }]) {
   const { client } = clientWith(null);
+  const ensureWalletUser = vi
+    .spyOn(client.onboarding, 'ensureWalletUser')
+    .mockResolvedValue({ userId: 'trader-oidc-sub' });
   const request: Onboarding = {
     id: 'request',
     accountId: 'trader',
@@ -143,6 +146,7 @@ function setup(initialAccounts: PartyAccount[] = [{ partyId: partyA, primary: tr
     wizard,
     existing,
     unconfirmedPing,
+    ensureWalletUser,
     request,
     accounts,
     provider,
@@ -179,6 +183,38 @@ afterEach(() => {
 });
 
 describe('party onboarding through a CIP-0103 wallet', () => {
+  it('prepares the approved trader before opening the configured Gateway and lets the trader retry a failed setup', async () => {
+    const { wizard, provider, ensureWalletUser } = setup();
+    const flow = wizard();
+    flow.chooseIntent('create');
+    ensureWalletUser.mockRejectedValueOnce(new Error('Wallet setup is temporarily unavailable.'));
+    await flow.connect('cip103');
+    expect(flow.getSnapshot()).toMatchObject({ phase: 'wallet', error: 'Wallet setup is temporarily unavailable.' });
+    expect(provider.connect).not.toHaveBeenCalled();
+    await flow.connect('cip103');
+    expect(ensureWalletUser).toHaveBeenCalledTimes(2);
+    expect(provider.connect).toHaveBeenCalledExactlyOnceWith({ userId: 'trader-oidc-sub', openForm: true });
+    expect(flow.getSnapshot()).toMatchObject({ phase: 'party', partyId: '', accounts: [partyA, partyB] });
+  });
+
+  it('cancels a pending user preparation on Back without navigating the picker after it resolves', async () => {
+    const { wizard, provider, ensureWalletUser } = setup();
+    const prepared = Promise.withResolvers<{ userId: string }>();
+    ensureWalletUser.mockReturnValueOnce(prepared.promise);
+    const flow = wizard();
+    flow.chooseIntent('create');
+    const connecting = flow.connect('cip103');
+    await vi.waitFor(() => {
+      expect(ensureWalletUser).toHaveBeenCalledOnce();
+    });
+    const signal = ensureWalletUser.mock.calls[0]?.[0]?.signal;
+    flow.back();
+    expect(signal?.aborted).toBe(true);
+    prepared.resolve({ userId: 'trader-oidc-sub' });
+    await connecting;
+    expect(provider.connect).not.toHaveBeenCalled();
+  });
+
   it('connects only the extension picked by the trader and accepts a different wallet on the next attempt', async () => {
     const { wizard, provider } = setup();
     const flow = wizard();
@@ -222,7 +258,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
   });
 
   it('returns directly from the manual creation offer to link an explicitly selected party on the approved request', async () => {
-    const { wizard, provider, request, confirmPartyProof } = setup();
+    const { wizard, provider, request, confirmPartyProof, ensureWalletUser } = setup();
     const { create, ...manual } = provider;
     vi.mocked(gatewayWallet).mockReturnValue(manual);
     const flow = wizard();
@@ -230,6 +266,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     vi.mocked(selectCantonWallet).mockResolvedValueOnce(gatewayChoice('https://another.example/api/v0/dapp'));
     await flow.connect('cip103');
     expect(flow.getSnapshot()).toMatchObject({ phase: 'wallet', offerManualCreation: true });
+    expect(ensureWalletUser).not.toHaveBeenCalled();
     expect(create).not.toHaveBeenCalled();
     flow.back();
     expect(flow.getSnapshot().phase).toBe('intent');
@@ -238,6 +275,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     expect(flow.getSnapshot()).toMatchObject({ phase: 'wallet', error: null });
     await flow.connect('cip103');
     expect(flow.getSnapshot()).toMatchObject({ phase: 'party', accounts: [partyA, partyB], partyId: '' });
+    expect(ensureWalletUser).not.toHaveBeenCalled();
     flow.selectParty(partyA);
     await flow.link();
     expect(confirmPartyProof).toHaveBeenCalledExactlyOnceWith(request.id, { partyId: partyA }, expect.anything());
@@ -259,9 +297,9 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     await reloaded.connect('snap');
     expect(connectSnap).not.toHaveBeenCalled();
     await reloaded.connect('cip103');
-    expect(reloaded.getSnapshot().phase).toBe('create');
-    await reloaded.startCreation();
-    expect(provider.create).toHaveBeenCalledOnce();
+    expect(reloaded.getSnapshot().phase).toBe('party');
+    expect(provider.connect).toHaveBeenCalledExactlyOnceWith({ userId: 'trader-oidc-sub', openForm: true });
+    expect(provider.create).not.toHaveBeenCalled();
   });
 
   it('leaves Snap when a conflict arrives and lets the trader link an existing CIP-0103 party', async () => {
@@ -309,9 +347,13 @@ describe('party onboarding through a CIP-0103 wallet', () => {
       canLink: false,
       canReopenCreation: true,
     });
-    expect(provider.create).toHaveBeenCalledOnce();
+    expect(provider.connect.mock.calls).toEqual([
+      [{ userId: 'trader-oidc-sub', openForm: true }],
+      [{ userId: 'trader-oidc-sub', openForm: false }],
+    ]);
+    expect(provider.create).not.toHaveBeenCalled();
     await flow.reopenCreation();
-    expect(provider.create).toHaveBeenCalledTimes(2);
+    expect(provider.create).toHaveBeenCalledOnce();
     flow.selectParty('sam');
     expect(flow.getSnapshot()).toMatchObject({
       canLink: false,
@@ -772,16 +814,16 @@ describe('party onboarding through a CIP-0103 wallet', () => {
   });
 
   it('disconnects the shared MetaMask session when leaving Snap to select CIP-0103', async () => {
-    const { wizard, request } = setup();
+    const { wizard } = setup();
     const snap = snapConnection();
     const flow = wizard('trader', 'request', snap);
     flow.chooseIntent('create');
     await flow.connect('snap');
-    expect(snap.getSnapshot().session).toBeTruthy();
-    flow.syncRequest({ ...request, suggestedPartyHint: 'dex_updated' });
-    expect(flow.snapView('0')?.details[0]).toEqual(['Party name', 'dex_updated']);
+    const session = flow.getSnapshot().snapSession;
+    expect(session?.isCurrent()).toBe(true);
     flow.back();
     await flow.connect('cip103');
+    expect(session?.isCurrent()).toBe(false);
     expect(snap.getSnapshot().session).toBeNull();
   });
 

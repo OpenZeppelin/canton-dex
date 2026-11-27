@@ -11,6 +11,7 @@ import type {
   ProblemDetails,
   Profile,
   ReviewDecision,
+  WalletUser,
 } from '@canton-dex/shared';
 
 export interface RequestOptions {
@@ -154,10 +155,8 @@ export function createDexClient({ baseUrl, getAccessToken, fetchImpl = globalThi
   }
 
   const onboardingPath = (id: string) => `/v1/onboardings/${pathSegment(id)}`;
-  const submitPartySignature = async (id: string, submission: PartySubmission, options?: RequestOptions) =>
+  const confirmParty = async (id: string, submission: PartySubmission, options?: RequestOptions) =>
     send<Onboarding>(`${onboardingPath(id)}/party/submit`, options, { body: submission });
-  const issue = async (id: string, options?: RequestOptions) =>
-    send<Onboarding>(`${onboardingPath(id)}/issue`, options, { method: 'POST' });
   return {
     /** The signed-in account's stored role and party binding. */
     me: async (options?: RequestOptions) => send<Profile>('/v1/me', options),
@@ -165,6 +164,8 @@ export function createDexClient({ baseUrl, getAccessToken, fetchImpl = globalThi
       /** The trader's own onboarding, or null before they have applied. */
       mine: async (options?: RequestOptions) =>
         send<Onboarding | null>('/v1/onboardings/mine', options, { nullable: true }),
+      ensureWalletUser: async (options?: RequestOptions) =>
+        send<WalletUser>('/v1/onboardings/mine/wallet-user', options, { method: 'POST' }),
       /** Fails with HTTP 409 when the account already has an application or a party. */
       submitApplication: async (application: OnboardingApplication, options?: RequestOptions) =>
         send<Onboarding>('/v1/onboardings', options, { body: application }),
@@ -174,22 +175,15 @@ export function createDexClient({ baseUrl, getAccessToken, fetchImpl = globalThi
       prepareParty: async (id: string, key: PartyKey, options?: RequestOptions) =>
         send<Onboarding>(`${onboardingPath(id)}/party/prepare`, options, { body: key }),
       /** Registers the party with the wallet's signature. Read the status to follow the ledger confirmation. */
-      submitPartySignature,
+      confirmParty,
+      submitPartySignature: confirmParty,
       /** Resume reads the same unexpired challenge without replacing another tab's candidate. */
       challengeParty: async (id: string, input: PartyChallengeRequest, options?: RequestOptions) =>
         send<PartyChallenge>(`${onboardingPath(id)}/party/challenge`, options, { body: input }),
       confirmPartyProof: async (id: string, input: PartyConfirmation, options?: RequestOptions) =>
         send<Onboarding>(`${onboardingPath(id)}/party/confirm`, options, { body: input }),
-      issue,
-      retryAction(request: Onboarding) {
-        const preparationId = request.party?.preparationId;
-        if (request.status === 'PARTY_UNRESOLVED' && preparationId) {
-          return { kind: 'registration' as const, run: () => submitPartySignature(request.id, { preparationId }) };
-        }
-        if (request.status === 'LEDGER_PENDING' || request.status === 'LEDGER_UNRESOLVED') {
-          return { kind: 'issuance' as const, run: () => issue(request.id) };
-        }
-      },
+      issue: async (id: string, options?: RequestOptions) =>
+        send<Onboarding>(`${onboardingPath(id)}/issue`, options, { method: 'POST' }),
     },
     pools: {
       /** Pools the operator can approve; other accounts receive an empty list. */

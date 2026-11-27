@@ -173,38 +173,47 @@ describe('loading and retrying', () => {
     expect(mine).toHaveBeenCalledTimes(2);
   });
 
-  it.each([
-    {
-      onboarding: onboardingIn('PARTY_UNRESOLVED'),
-      path: 'party/submit',
-      body: JSON.stringify({ preparationId: 'prep' }),
-    },
-    { onboarding: { ...onboardingIn('LEDGER_PENDING'), party: null }, path: 'issue', body: null },
-    { onboarding: { ...onboardingIn('LEDGER_UNRESOLVED'), party: null }, path: 'issue', body: null },
-  ])('retries $onboarding.status without requesting a new signature', async ({ onboarding, path, body }) => {
-    const fetchRetry = vi.fn<typeof fetch>();
-    const client = clientForTest(fetchRetry);
-    const mine = vi.spyOn(client.onboarding, 'mine').mockResolvedValue(onboarding);
-    fetchRetry.mockResolvedValueOnce(Response.json(onboarding));
+  it('only offers signed registration retry for a saved preparation', async () => {
+    const client = clientForTest();
+    const onboarding = onboardingIn('PARTY_UNRESOLVED');
+    vi.spyOn(client.onboarding, 'mine').mockResolvedValue({ ...onboarding, party: null });
     renderTrader(client);
-    await clickButton(/^Retry /);
-    await waitFor(() => {
-      expect(mine).toHaveBeenCalledTimes(2);
-    });
-    expect(fetchRetry).toHaveBeenCalledExactlyOnceWith(
-      `/api/v1/onboardings/${onboarding.id}/${path}`,
-      expect.objectContaining({ method: 'POST', body }),
-    );
+    await screen.findByText('Confirming party: current');
+    expect(screen.queryByRole('button', { name: /^Retry / })).toBeNull();
   });
 
+  it.each(['PARTY_UNRESOLVED', 'LEDGER_PENDING', 'LEDGER_UNRESOLVED'] as const)(
+    'retries %s without requesting a new signature',
+    async (status) => {
+      const client = clientForTest();
+      const request = onboardingIn(status);
+      const onboarding = status === 'PARTY_UNRESOLVED' ? request : { ...request, party: null };
+      const mine = vi.spyOn(client.onboarding, 'mine').mockResolvedValue(onboarding);
+      const confirm = vi.spyOn(client.onboarding, 'confirmParty').mockResolvedValue(onboarding);
+      const issue = vi.spyOn(client.onboarding, 'issue').mockResolvedValue(onboarding);
+      renderTrader(client);
+      await clickButton(/^Retry /);
+      await waitFor(() => {
+        expect(mine).toHaveBeenCalledTimes(2);
+      });
+      if (status === 'PARTY_UNRESOLVED') {
+        expect(confirm).toHaveBeenCalledExactlyOnceWith(applied.id, { preparationId: 'prep' });
+        expect(issue).not.toHaveBeenCalled();
+      } else {
+        expect(issue).toHaveBeenCalledExactlyOnceWith(applied.id);
+        expect(confirm).not.toHaveBeenCalled();
+      }
+    },
+  );
+
   it('shows a failed retry, reloads the application and allows another attempt', async () => {
-    const fetchRetry = vi.fn<typeof fetch>();
-    const client = clientForTest(fetchRetry);
+    const client = clientForTest();
     const onboarding = onboardingIn('LEDGER_UNRESOLVED');
     const mine = vi.spyOn(client.onboarding, 'mine').mockResolvedValue(onboarding);
-    fetchRetry
-      .mockResolvedValueOnce(Response.json({ detail: 'The reviewing operator is unavailable' }, { status: 503 }))
-      .mockResolvedValueOnce(Response.json(onboardingIn('COMPLETED')));
+    const issue = vi
+      .spyOn(client.onboarding, 'issue')
+      .mockRejectedValueOnce(new Error('HTTP 503: The reviewing operator is unavailable'))
+      .mockResolvedValue(onboardingIn('COMPLETED'));
     renderTrader(client);
     await clickButton('Retry pool access');
     await screen.findByText(/The reviewing operator is unavailable/);
@@ -214,19 +223,18 @@ describe('loading and retrying', () => {
     mine.mockResolvedValue(onboardingIn('COMPLETED'));
     await clickButton('Retry pool access');
     await screen.findByRole('heading', { name: 'Trader home' });
-    expect(fetchRetry).toHaveBeenCalledTimes(2);
+    expect(issue).toHaveBeenCalledTimes(2);
   });
 
   it('sends one retry for a double click', async () => {
-    const fetchRetry = vi.fn<typeof fetch>();
-    const client = clientForTest(fetchRetry);
+    const client = clientForTest();
     const onboarding = onboardingIn('PARTY_UNRESOLVED');
     vi.spyOn(client.onboarding, 'mine').mockResolvedValue(onboarding);
     let finish!: () => void;
-    fetchRetry.mockReturnValue(
+    const confirm = vi.spyOn(client.onboarding, 'confirmParty').mockReturnValue(
       new Promise((resolve) => {
         finish = () => {
-          resolve(Response.json(onboarding));
+          resolve(onboarding);
         };
       }),
     );
@@ -241,7 +249,7 @@ describe('loading and retrying', () => {
     await waitFor(() => {
       expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Retry signed registration' }).disabled).toBe(false);
     });
-    expect(fetchRetry).toHaveBeenCalledOnce();
+    expect(confirm).toHaveBeenCalledOnce();
   });
 
   it('reads the application again on request', async () => {

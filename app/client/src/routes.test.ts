@@ -33,9 +33,23 @@ const id = '../admin?x#y';
 const encodedId = '..%2Fadmin%3Fx%23y';
 
 describe('onboarding routes', () => {
+  it('prepares the signed-in wallet user with an authenticated, bodyless POST', async () => {
+    const user = { userId: 'trader-oidc-sub' };
+    const { client, calls } = clientWith(user);
+    await expect(client.onboarding.ensureWalletUser()).resolves.toEqual(user);
+    expect(calls[0]).toMatchObject({
+      method: 'POST',
+      url: 'https://venue.example.com/v1/onboardings/mine/wallet-user',
+      headers: { authorization: 'Bearer token' },
+      body: undefined,
+    });
+    expect(calls[0]?.headers).not.toHaveProperty('content-type');
+  });
   it('sends application and wallet registration requests through the trader routes', async () => {
     const key = { publicKey: 'wallet-key' };
     const signed = { preparationId: 'preparation-id', signature: 'wallet-signature' };
+    const confirmation = { partyId: ' Alice:West::ns ' };
+    const challenge = { ...confirmation, resume: true };
     let applied = false;
     const { client, calls } = clientAnswering((call) => {
       if (call.method === 'POST') applied = true;
@@ -46,9 +60,10 @@ describe('onboarding routes', () => {
     await expect(client.onboarding.mine()).resolves.toEqual(onboarding);
     await expect(client.onboarding.get(id)).resolves.toEqual(onboarding);
     await expect(client.onboarding.prepareParty(id, key)).resolves.toEqual(onboarding);
-    await expect(client.onboarding.submitPartySignature(id, signed)).resolves.toEqual(onboarding);
-    await client.onboarding.challengeParty(id, { partyId: ' Alice:West::ns ', resume: true });
-    await client.onboarding.confirmPartyProof(id, { partyId: ' Alice:West::ns ' });
+    expect(client.onboarding.submitPartySignature).toBe(client.onboarding.confirmParty);
+    await expect(client.onboarding.confirmParty(id, signed)).resolves.toEqual(onboarding);
+    await client.onboarding.challengeParty(id, challenge);
+    await client.onboarding.confirmPartyProof(id, confirmation);
     await client.onboarding.issue(id);
     expect(calls.map(({ method, url, body }) => [method, url, body])).toEqual([
       ['GET', 'https://venue.example.com/v1/onboardings/mine', undefined],
@@ -57,16 +72,8 @@ describe('onboarding routes', () => {
       ['GET', `https://venue.example.com/v1/onboardings/${encodedId}`, undefined],
       ['POST', `https://venue.example.com/v1/onboardings/${encodedId}/party/prepare`, JSON.stringify(key)],
       ['POST', `https://venue.example.com/v1/onboardings/${encodedId}/party/submit`, JSON.stringify(signed)],
-      [
-        'POST',
-        `https://venue.example.com/v1/onboardings/${encodedId}/party/challenge`,
-        JSON.stringify({ partyId: ' Alice:West::ns ', resume: true }),
-      ],
-      [
-        'POST',
-        `https://venue.example.com/v1/onboardings/${encodedId}/party/confirm`,
-        JSON.stringify({ partyId: ' Alice:West::ns ' }),
-      ],
+      ['POST', `https://venue.example.com/v1/onboardings/${encodedId}/party/challenge`, JSON.stringify(challenge)],
+      ['POST', `https://venue.example.com/v1/onboardings/${encodedId}/party/confirm`, JSON.stringify(confirmation)],
       ['POST', `https://venue.example.com/v1/onboardings/${encodedId}/issue`, undefined],
     ]);
   });
@@ -98,21 +105,6 @@ describe('onboarding routes', () => {
       ['GET', 'https://venue.example.com/v1/admin/onboardings', undefined],
       ['POST', `https://venue.example.com/v1/admin/onboardings/${encodedId}/review`, JSON.stringify(review)],
     ]);
-  });
-
-  it('offers a retry only for a saved registration or an issuance that can be retried', async () => {
-    const { client, calls } = clientWith(onboarding);
-    expect(client.onboarding.retryAction(onboarding)).toBeUndefined();
-    expect(client.onboarding.retryAction({ ...onboarding, status: 'PARTY_UNRESOLVED' })).toBeUndefined();
-    expect(client.onboarding.retryAction({ ...onboarding, status: 'LEDGER_SUBMITTING' })).toBeUndefined();
-    for (const status of ['LEDGER_PENDING', 'LEDGER_UNRESOLVED'] as const) {
-      const action = client.onboarding.retryAction({ ...onboarding, status });
-      expect(action?.kind).toBe('issuance');
-      await action?.run();
-    }
-    expect(calls.map(({ url, method, body }) => [url, method, body])).toEqual(
-      Array(2).fill([`https://venue.example.com/v1/onboardings/${onboarding.id}/issue`, 'POST', undefined]),
-    );
   });
 
   it('rejects null on every non-nullable route, including submissions and reviews', async () => {
@@ -155,7 +147,7 @@ describe('identifiers in paths', () => {
     const requests = [
       () => client.onboarding.get(dots),
       () => client.onboarding.prepareParty(dots, key),
-      () => client.onboarding.submitPartySignature(dots, signed),
+      () => client.onboarding.confirmParty(dots, signed),
       () => client.onboarding.challengeParty(dots, { partyId: 'a::n' }),
       () => client.onboarding.confirmPartyProof(dots, { partyId: 'a::n' }),
       () => client.onboarding.issue(dots),
@@ -182,7 +174,7 @@ describe('identifiers in paths', () => {
     const { client, calls } = clientAnswering(() => jsonResponse(200, onboarding));
     await client.onboarding.get(raw);
     await client.onboarding.prepareParty(raw, key);
-    await client.onboarding.submitPartySignature(raw, signed);
+    await client.onboarding.confirmParty(raw, signed);
     await client.admin.reviewOnboarding(raw, review);
     expect(calls.map((call) => call.url)).toEqual([
       `https://venue.example.com/v1/onboardings/${encoded}`,
@@ -194,7 +186,7 @@ describe('identifiers in paths', () => {
 
   it('retries a saved signature by sending the preparation alone', async () => {
     const { client, calls } = clientAnswering(() => jsonResponse(200, onboarding));
-    await client.onboarding.submitPartySignature(onboarding.id, signed);
+    await client.onboarding.confirmParty(onboarding.id, signed);
     expect(calls[0]?.body).toBe(JSON.stringify(signed));
   });
 
@@ -208,12 +200,13 @@ describe('identifiers in paths', () => {
     await client.onboarding.get(onboarding.id, { signal });
     await client.onboarding.submitApplication(onboarding.application, { signal });
     await client.onboarding.prepareParty(onboarding.id, key, { signal });
-    await client.onboarding.submitPartySignature(onboarding.id, signed, { signal });
+    await client.onboarding.confirmParty(onboarding.id, signed, { signal });
     await client.onboarding.challengeParty(onboarding.id, { partyId: 'a::n' }, { signal });
     await client.onboarding.confirmPartyProof(onboarding.id, { partyId: 'a::n' }, { signal });
     await client.onboarding.issue(onboarding.id, { signal });
+    await client.onboarding.ensureWalletUser({ signal });
     await client.admin.reviewOnboarding(onboarding.id, review, { signal });
-    expect(calls).toHaveLength(12);
+    expect(calls).toHaveLength(13);
     expect(calls.every((call) => call.signal === signal)).toBe(true);
   });
 });
