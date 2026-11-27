@@ -14,11 +14,18 @@ The application lives in `app/`. The root `backend/` contains generated package 
 | `scripts/` | Contract build, test and deployment scripts, plus LocalNet and Compose helpers |
 | `e2e/` | End-to-end tests |
 
+## Client wallets
+
+For CIP-0103 wallets, use `@canton-network/dapp-sdk` in `app/client/src/wallets/`. Its picker connects users to compatible browser extensions or remote Wallet Gateways. Use the connected wallet to list the parties it exposes and request transaction signing and submission. [Canton dApp SDK](https://github.com/canton-network/wallet/blob/main/sdk/dapp-sdk/README.md)
+
+The existing MetaMask Canton Snap integration in `metamask.ts` uses MetaMask’s Snap API.
+
 ## Backend
 
 Under `app/backend/src/`, place code by responsibility.
 
-- `canton/` holds protocol operations another Canton app could reuse, including ledger access, command construction, history, signatures and topology. Prefer the Wallet SDK when it supports the complete operation. Reuse `@canton-dex/shared/topology` for shared checks.
+- `canton/` holds protocol operations another Canton app could reuse, including ledger access, command construction, history, signatures and topology. Reuse `@canton-dex/shared/topology` for shared checks.
+  - Use the official Wallet SDK (`@canton-network/wallet-sdk`) for every Canton primitive it supports. Start with its high-level API. If it cannot preserve the required behavior, use the SDK’s typed `LedgerProvider` where available. Use direct Canton APIs only for operations the SDK cannot cover.
 - `iam/` owns authentication, accounts and DEX Ledger API users.
 - `venue/` owns the operator connection, DEX templates, delegations and pools.
 - `onboarding/` owns applications, reviews, party registration and pool access issuance. It uses `canton/` to build an exercise command, chooses `VenueDelegation_GrantPoolAccess` and maps protocol failures to HTTP errors.
