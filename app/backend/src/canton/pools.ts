@@ -8,16 +8,23 @@ import { packages } from './packages.js';
 
 export const operatorLedger = new Ledger(ledgerApiUrl, operatorCredentials);
 
-/** Reads pools as the provisioned DVV. Returns null when the party has no active venue delegation. */
-export async function delegatedPools(party: string) {
+/** The venue DVV the operator service reads as, or null when the service cannot act as this operator party. */
+export async function venueDvv(operator: string): Promise<string | null> {
   const { rights = [] } = await (await operatorLedger.sdk()).user.rights.list();
-  if (!rights.some(({ kind }) => kind && 'CanActAs' in kind && kind.CanActAs.value.party === party)) return null;
+  if (!rights.some(({ kind }) => kind && 'CanActAs' in kind && kind.CanActAs.value.party === operator)) return null;
   const readers = rights
     .flatMap(({ kind }) => (kind && 'CanReadAs' in kind ? [kind.CanReadAs.value.party] : []))
-    .filter((reader) => reader !== party);
+    .filter((reader) => reader !== operator);
   const [dvv] = readers;
   if (!dvv || readers.length !== 1)
     throw new HttpError(503, 'Expected one venue DVV in the operator service read rights');
+  return dvv;
+}
+
+/** Reads pools as the provisioned DVV. Returns null when the party has no active venue delegation. */
+export async function delegatedPools(party: string) {
+  const dvv = await venueDvv(party);
+  if (!dvv) return null;
 
   const templates = await packages();
   const contracts = (

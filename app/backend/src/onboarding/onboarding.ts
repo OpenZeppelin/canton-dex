@@ -15,7 +15,7 @@ import type {
 } from '@canton-dex/shared';
 import type { ExternalParties } from '../canton/external-parties.js';
 import type { Issuance, OnboardingLedger } from '../canton/onboarding-ledger.js';
-import { verifyTopologySignature } from '../canton/party-topology.js';
+import { verifyWalletSignature } from '../canton/party-topology.js';
 import { accountParty, type Account, type Caller } from '../iam/authentication.js';
 import type { Db, OnboardingsTable } from '../platform/database.js';
 import { AccessDenied, HttpError, NotFound } from '../platform/errors.js';
@@ -274,7 +274,7 @@ export async function submitParty(
       if (party.status === 'PREPARED' && isExpired(party.expiresAt)) {
         throw new HttpError(409, 'The party preparation expired. Prepare it again before signing.');
       }
-      if (submission.signature) verifyTopologySignature(party, submission.signature);
+      if (submission.signature) verifyWalletSignature(party.publicKey, party.multiHash, submission.signature);
       if (party.status === 'CONFIRMED' || party.status === 'SUBMITTING') return;
       const signature = row.party_signature ?? submission.signature;
       if (!signature) throw new HttpError(400, 'Sign the prepared topology before submitting it', 'INVALID_REQUEST');

@@ -113,6 +113,12 @@ export function requireObject(value: unknown): JsonObject {
   return value as JsonObject;
 }
 
+/** Narrows an untyped contract payload field to a list. */
+export function requireList(value: unknown): unknown[] {
+  if (!Array.isArray(value)) throw new Error('Expected a list in the contract payload');
+  return value;
+}
+
 /** Narrows an untyped contract payload field to a nonempty string. */
 export function requireText(value: unknown): string {
   if (typeof value !== 'string' || !value) throw new Error('Expected a nonempty string in the contract payload');

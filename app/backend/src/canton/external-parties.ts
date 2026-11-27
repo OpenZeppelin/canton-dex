@@ -6,7 +6,13 @@ import { dexIdentityProviderId, ledgerApiUrl } from '../platform/config.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
 import { ledgerForCaller, userRights, type LedgerApi } from './ledger.js';
 import { packages } from './packages.js';
-import { effectiveParty, signingIdentity, verifyEffectiveParty, verifyPreparedTopology } from './party-topology.js';
+import {
+  effectiveParty,
+  ledgerSignature,
+  signingIdentity,
+  verifyEffectiveParty,
+  verifyPreparedTopology,
+} from './party-topology.js';
 import { operatorLedger } from './pools.js';
 
 /** Reads the fields of the participant's `JsCantonError` body, which the SDK rejects with. Thrown values are unverified. */
@@ -195,7 +201,6 @@ export const externalParties = {
     if (signer.fingerprint !== party.publicKeyFingerprint)
       throw new Error('Stored topology fingerprint differs from its signing key');
     await verifyPreparedTopology(party, signer.algorithm);
-    const isEd25519 = signer.algorithm === 'ED25519';
     try {
       const allocated = await ledgerForCaller(ledgerApiUrl, trader.accessToken).post('/v2/parties/external/allocate', {
         body: {
@@ -204,16 +209,7 @@ export const externalParties = {
           userId: trader.account.subject,
           waitForAllocation: true,
           onboardingTransactions: party.topologyTransactions.map((transaction) => ({ transaction })),
-          multiHashSignatures: [
-            {
-              format: isEd25519 ? 'SIGNATURE_FORMAT_CONCAT' : 'SIGNATURE_FORMAT_DER',
-              signature,
-              signedBy: party.publicKeyFingerprint,
-              signingAlgorithmSpec: isEd25519
-                ? 'SIGNING_ALGORITHM_SPEC_ED25519'
-                : 'SIGNING_ALGORITHM_SPEC_EC_DSA_SHA_256',
-            },
-          ],
+          multiHashSignatures: [ledgerSignature(signer.algorithm, signature, party.publicKeyFingerprint)],
         },
       });
       if (allocated.partyId !== party.partyId) throw new Error('Allocated party differs from the signed topology');

@@ -6,7 +6,7 @@ import {
   signingIdentity,
   verifyEffectiveParty,
   verifyPreparedTopology,
-  verifyTopologySignature,
+  verifyWalletSignature,
 } from '../../../src/canton/party-topology.js';
 import { ALL_USAGES, registration, signingKey, walletKey, walletSignature } from './topology-fixture.js';
 
@@ -90,8 +90,8 @@ describe('wallet signature over the multihash', () => {
     const { topology } = await registration(key);
     const signature = walletSignature(key, topology.multiHash);
     expect(() => {
-      verifyTopologySignature(topology, signature);
-      verifyTopologySignature(topology, signature.replace(/=+$/, ''));
+      verifyWalletSignature(topology.publicKey, topology.multiHash, signature);
+      verifyWalletSignature(topology.publicKey, topology.multiHash, signature.replace(/=+$/, ''));
     }).not.toThrow();
   });
 
@@ -114,7 +114,7 @@ describe('wallet signature over the multihash', () => {
     ];
     for (const candidate of candidates) {
       expect(() => {
-        verifyTopologySignature(topology, candidate);
+        verifyWalletSignature(topology.publicKey, topology.multiHash, candidate);
       }, candidate).toThrow(expect.objectContaining(invalidSignature));
     }
   });
@@ -123,7 +123,7 @@ describe('wallet signature over the multihash', () => {
     const [ed25519, secp256k1] = [walletKey('ED25519'), walletKey('SECP256K1')];
     const { topology } = await registration(ed25519);
     expect(() => {
-      verifyTopologySignature(topology, walletSignature(secp256k1, topology.multiHash));
+      verifyWalletSignature(topology.publicKey, topology.multiHash, walletSignature(secp256k1, topology.multiHash));
     }).toThrow(expect.objectContaining(invalidSignature));
   });
 
@@ -132,10 +132,10 @@ describe('wallet signature over the multihash', () => {
     const { topology } = await registration(key);
     const signature = walletSignature(key, topology.multiHash);
     expect(() => {
-      verifyTopologySignature({ ...topology, multiHash: '' }, signature);
+      verifyWalletSignature(topology.publicKey, '', signature);
     }).toThrow(expect.objectContaining(invalidSignature));
     expect(() => {
-      verifyTopologySignature({ ...topology, publicKey: 'AAAA' }, signature);
+      verifyWalletSignature('AAAA', topology.multiHash, signature);
     }).toThrow(expect.objectContaining(invalidKey));
   });
 });
