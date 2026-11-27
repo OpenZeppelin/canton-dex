@@ -22,6 +22,7 @@ const administrator = new Ledger(ledgerApiUrl, {
   userId: required('AUTH_APP_PROVIDER_VALIDATOR_USER_ID'),
 });
 
+/** Runs the demo Daml script and returns the operator and DVV party IDs. */
 async function venueParties() {
   await using dir = await mkdtempDisposable(join(tmpdir(), 'dex-demo-'));
   const token = join(dir.path, 'token');
@@ -52,6 +53,7 @@ async function venueParties() {
   return JSON.parse(await readFile(output, 'utf8')) as { operator: string; dvv: string };
 }
 
+/** Funds the demo pool once. Retries use the command ID and ledger offset recorded in Postgres. */
 async function fundVenue(db: Db, seeder: Ledger, operator: string, dvv: string) {
   const dex = await packages();
   const reader = new Ledger(ledgerApiUrl, operatorCredentials);
@@ -158,6 +160,7 @@ async function fundVenue(db: Db, seeder: Ledger, operator: string, dvv: string) 
   console.log(existed ? `Preserved existing pool ${pool.contractId}` : `Funded demo pool ${pool.contractId}`);
 }
 
+/** Revokes the seeder's pending grants, then clears the saved list for each pool. */
 async function revokePendingRights(db: Db, seederId: string): Promise<void> {
   const { rows } = await sql<{ pool_id: string; user_id: string; pending_rights: string[] }>`
     SELECT pool_id, user_id, pending_rights FROM demo.venue WHERE cardinality(pending_rights) > 0`.execute(db);
@@ -170,6 +173,7 @@ async function revokePendingRights(db: Db, seederId: string): Promise<void> {
   }
 }
 
+/** Sets up the demo identities and pool, then revokes the seeder's temporary signing rights. */
 async function bootstrap(db: Db) {
   await sql`CREATE SCHEMA IF NOT EXISTS demo`.execute(db);
   await sql`CREATE TABLE IF NOT EXISTS demo.venue (

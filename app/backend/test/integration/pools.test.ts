@@ -8,6 +8,19 @@ describe.skipIf(!hasDatabase)('operator pools', () => {
   const t = useOnboardingApp();
   const { issuer } = t;
 
+  it('lists delegated pools only for operators', async () => {
+    const trader = await t.request('trader', 'GET', '/v1/pools');
+    expect(trader.statusCode).toBe(200);
+    expect(trader.json()).toEqual([]);
+    expect(t.operatorPools).not.toHaveBeenCalled();
+
+    const pools = [{ poolId: 'pool', name: 'BASE/QUOTE' }];
+    t.operatorPools.mockResolvedValueOnce(pools);
+    const operator = await t.request('operator', 'GET', '/v1/pools');
+    expect(operator.statusCode).toBe(200);
+    expect(operator.json()).toEqual(pools);
+  });
+
   it.each([
     ['active', [{ poolId: 'pool', name: 'BASE/QUOTE' }]],
     ['active without pools', []],
