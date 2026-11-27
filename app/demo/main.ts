@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { sql } from 'kysely';
 import { Ledger, requireObject, serviceTokens, type Contract } from '../backend/src/canton/ledger.js';
-import { packages } from '../backend/src/canton/packages.js';
+import { packages } from '../backend/src/venue/packages.js';
 import { databaseConfig, ledgerApiUrl, operatorCredentials, required } from '../backend/src/platform/config.js';
 import { createDatabase, type Db } from '../backend/src/platform/database.js';
 import { appProviderDiscoveryUrl, connectSeeder, provisionIdentities } from './identities.js';

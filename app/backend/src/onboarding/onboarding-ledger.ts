@@ -1,8 +1,9 @@
 import { isDeepStrictEqual } from 'node:util';
+import { findCommandTransaction } from '../canton/history.js';
+import { exercise, requireObject, requireText, type Transaction } from '../canton/ledger.js';
 import { HttpError } from '../platform/errors.js';
-import { exercise, requireObject, requireText, type Transaction } from './ledger.js';
-import { packages, type Packages } from './packages.js';
-import { delegatedPools, operatorLedger } from './pools.js';
+import { packages, type Packages } from '../venue/packages.js';
+import { delegatedPools, operatorLedger } from '../venue/pools.js';
 
 const GRANT_CHOICE = 'VenueDelegation_GrantPoolAccess';
 
@@ -63,10 +64,6 @@ function parseIssuance(
   return { updateId: transaction.updateId, grants };
 }
 
-function historyUnavailable(): HttpError {
-  return new HttpError(503, 'The participant cannot verify the full issuance history', 'ISSUANCE_HISTORY_UNAVAILABLE');
-}
-
 /**
  * Searches the ledger from `beginOffset` for this command's issuance. The delegation exercise stays
  * visible to its controller after a handover; the DVV readers supply the grant projection.
@@ -79,69 +76,33 @@ async function findIssuance(
   poolIds: readonly string[],
   templates: Packages,
 ) {
-  const end = await operatorLedger.ledgerEnd();
-  if (!Number.isSafeInteger(beginOffset) || beginOffset < 0 || beginOffset > end) throw historyUnavailable();
-  if (beginOffset === end) return { end };
-  const [{ participantPrunedUpToInclusive: prunedOffset = 0 }, readers] = await Promise.all([
-    operatorLedger.api.get('/v2/state/latest-pruned-offsets'),
-    (await operatorLedger.sdk()).party.list(),
+  const history = await findCommandTransaction(operatorLedger, commandId, beginOffset, operator, [
+    templates.delegation,
+    templates.access,
   ]);
-  if (!Number.isSafeInteger(prunedOffset) || prunedOffset < 0) throw historyUnavailable();
-  const cumulative = [templates.delegation, templates.access].map((template) => ({
-    identifierFilter: { TemplateFilter: { value: { templateId: template.query } } },
-  }));
-  const filtersByParty = Object.fromEntries([operator, ...readers].map((party) => [party, { cumulative }]));
-  let cursor = Math.max(beginOffset, prunedOffset);
-  while (cursor < end) {
-    const page = await operatorLedger.api.post('/v2/updates/get-updates-page', {
-      body: {
-        beginOffsetExclusive: cursor,
-        endOffsetInclusive: end,
-        maxPageSize: 100,
-        updateFormat: {
-          includeTransactions: {
-            eventFormat: { filtersByParty, verbose: true },
-            transactionShape: 'TRANSACTION_SHAPE_LEDGER_EFFECTS',
-          },
-        },
-      },
-    });
-    const pageEnd = page.highestPageOffsetInclusive;
-    if (
-      page.lowestPageOffsetExclusive !== cursor ||
-      !Number.isSafeInteger(pageEnd) ||
-      pageEnd <= cursor ||
-      pageEnd > end ||
-      (!page.nextPageToken && pageEnd !== end)
-    )
-      throw historyUnavailable();
-    for (const { update } of page.updates ?? []) {
-      if (!update || !('Transaction' in update) || update.Transaction.value.commandId !== commandId) continue;
-      const transaction = update.Transaction.value;
-      const issuance = parseIssuance(transaction, templates, trader, poolIds);
-      const grantedContractIds = transaction.events
-        .flatMap((event) => ('ExercisedEvent' in event ? [event.ExercisedEvent] : []))
-        .map((exercised) => {
-          if (
-            exercised.templateId !== templates.delegation.id ||
-            exercised.choice !== GRANT_CHOICE ||
-            !isDeepStrictEqual(exercised.actingParties, [operator]) ||
-            requireObject(exercised.choiceArgument).trader !== trader
-          ) {
-            throw new Error('Unexpected delegation exercise in issuance history');
-          }
-          return requireText(exercised.exerciseResult);
-        });
-      if (!isDeepStrictEqual(grantedContractIds.sort(), issuance.grants.map((grant) => grant.contractId).sort())) {
-        throw new Error('Grant contracts differ from the delegation exercise results');
-      }
-      return { end, issuance };
-    }
-    cursor = pageEnd;
+  if (history === 'incomplete') {
+    throw new HttpError(503, 'The participant cannot verify the full issuance history', 'ISSUANCE_HISTORY_UNAVAILABLE');
   }
-  // A surviving update proves success. Missing events in a pruned range cannot prove non-execution.
-  if (prunedOffset > beginOffset) throw historyUnavailable();
-  return { end };
+  const { end, transaction } = history;
+  if (!transaction) return { end };
+  const issuance = parseIssuance(transaction, templates, trader, poolIds);
+  const grantedContractIds = transaction.events
+    .flatMap((event) => ('ExercisedEvent' in event ? [event.ExercisedEvent] : []))
+    .map((exercised) => {
+      if (
+        exercised.templateId !== templates.delegation.id ||
+        exercised.choice !== GRANT_CHOICE ||
+        !isDeepStrictEqual(exercised.actingParties, [operator]) ||
+        requireObject(exercised.choiceArgument).trader !== trader
+      ) {
+        throw new Error('Unexpected delegation exercise in issuance history');
+      }
+      return requireText(exercised.exerciseResult);
+    });
+  if (!isDeepStrictEqual(grantedContractIds.sort(), issuance.grants.map((grant) => grant.contractId).sort())) {
+    throw new Error('Grant contracts differ from the delegation exercise results');
+  }
+  return { end, issuance };
 }
 
 export const onboardingLedger: OnboardingLedger = {

@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ensureDexLedgerUser, externalParties } from '../../../src/canton/external-parties.js';
+import { ensureDexLedgerUser } from '../../../src/iam/ledger-user.js';
+import { externalParties } from '../../../src/onboarding/external-parties.js';
 import * as ledgerModule from '../../../src/canton/ledger.js';
 import type { LedgerApi } from '../../../src/canton/ledger.js';
-import * as packageManifest from '../../../src/canton/packages.js';
-import * as partyTopology from '../../../src/canton/party-topology.js';
-import * as catalogue from '../../../src/canton/pools.js';
+import * as packageManifest from '../../../src/venue/packages.js';
+import * as partyTopology from '../../../src/onboarding/party-topology.js';
+import * as catalogue from '../../../src/venue/pools.js';
 import type { Caller } from '../../../src/iam/authentication.js';
 import { dexIdentityProviderId } from '../../../src/platform/config.js';
 import { registration, walletKey, walletSignature } from './topology-fixture.js';

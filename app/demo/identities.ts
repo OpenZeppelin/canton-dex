@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import { ensureDexLedgerUser } from '../backend/src/canton/external-parties.js';
+import { ensureDexLedgerUser } from '../backend/src/iam/ledger-user.js';
 import { Ledger, ledgerForCaller, serviceTokens, userRights, type LedgerApi } from '../backend/src/canton/ledger.js';
 import {
   dexAudience,

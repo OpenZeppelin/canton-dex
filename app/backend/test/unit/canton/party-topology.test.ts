@@ -1,13 +1,18 @@
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
-import { isHostActive, isRegistrationOf, signingKeyFingerprint } from '@canton-dex/shared/topology';
+import {
+  isHostActive,
+  isRegistrationOf,
+  signingKeyFingerprint,
+  verifyPreparedTopology,
+} from '@canton-dex/shared/topology';
 import { SigningKeyUsage, v30_topology as v30, v31_topology as v31 } from '@canton-network/core-ledger-proto';
 import { describe, expect, it } from 'vitest';
+import { signingIdentity } from '../../../src/canton/party-topology.js';
 import {
-  signingIdentity,
+  throwTopologyError,
   verifyEffectiveParty,
-  verifyPreparedTopology,
   verifyTopologySignature,
-} from '../../../src/canton/party-topology.js';
+} from '../../../src/onboarding/party-topology.js';
 import { ALL_USAGES, registration, signingKey, walletKey, walletSignature } from './topology-fixture.js';
 
 const ALGORITHMS = ['ED25519', 'SECP256K1'] as const;
@@ -80,7 +85,7 @@ describe('wallet key identity', () => {
         ),
     ],
   ])('rejects %s as a wallet key', async (_case, publicKey) => {
-    await expect(signingIdentity(publicKey())).rejects.toMatchObject(invalidKey);
+    await expect(signingIdentity(publicKey()).catch(throwTopologyError)).rejects.toMatchObject(invalidKey);
   });
 });
 
@@ -167,9 +172,9 @@ describe('prepared topology', () => {
       { participantId: 'another-venue::1220' },
       { publicKey: walletKey('SECP256K1').publicKey },
     ]) {
-      await expect(verifyPreparedTopology({ ...topology, ...expected }, 'SECP256K1')).rejects.toMatchObject(
-        topologyChanged,
-      );
+      await expect(
+        verifyPreparedTopology({ ...topology, ...expected }, 'SECP256K1').catch(throwTopologyError),
+      ).rejects.toMatchObject(topologyChanged);
     }
   });
 
@@ -205,7 +210,9 @@ describe('prepared topology', () => {
     expect(() => {
       verifyEffectiveParty(changed, topology);
     }).toThrow(expect.objectContaining(topologyChanged));
-    await expect(verifyPreparedTopology(topology, 'SECP256K1')).rejects.toMatchObject(topologyChanged);
+    await expect(verifyPreparedTopology(topology, 'SECP256K1').catch(throwTopologyError)).rejects.toMatchObject(
+      topologyChanged,
+    );
   });
 
   it.each<[string, object]>([

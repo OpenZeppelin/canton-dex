@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import * as packageManifest from '../../src/canton/packages.js';
-import * as catalogue from '../../src/canton/pools.js';
-import { findOrCreateAccount } from '../../src/iam/authentication.js';
+import * as packageManifest from '../../src/venue/packages.js';
+import * as catalogue from '../../src/venue/pools.js';
+import { findOrCreateAccount } from '../../src/iam/store.js';
 import { actAs, hasDatabase, ledgerReader, readAs, templates, useOnboardingApp } from './harness.js';
 
 describe.skipIf(!hasDatabase)('operator pools', () => {

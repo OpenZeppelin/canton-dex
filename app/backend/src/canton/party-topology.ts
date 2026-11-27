@@ -1,14 +1,6 @@
 import { createPublicKey, verify, type KeyObject } from 'node:crypto';
 import type { PartyTopology } from '@canton-dex/shared';
-import {
-  isRegistrationOf,
-  signingKeyFingerprint,
-  TopologyMismatch,
-  verifyPreparedTopology as verifySharedTopology,
-  type PartyMapping,
-  type RegisteredParty,
-  type SigningAlgorithm,
-} from '@canton-dex/shared/topology';
+import { signingKeyFingerprint, type PartyMapping, type SigningAlgorithm } from '@canton-dex/shared/topology';
 import {
   ListPartyToParticipantRequest,
   TopologyManagerReadServiceClient,
@@ -16,8 +8,9 @@ import {
 } from '@canton-network/core-ledger-proto';
 import { credentials } from '@grpc/grpc-js';
 import { GrpcTransport } from '@protobuf-ts/grpc-transport';
-import { topologyReadEndpoint } from '../platform/config.js';
-import { HttpError } from '../platform/errors.js';
+
+export class InvalidSigningKey extends Error {}
+export class InvalidTopologySignature extends Error {}
 
 /** Decodes standard base64 with or without padding; malformed or truncated text gives undefined. */
 function decodeBase64Strict(encoded: string): Buffer | undefined {
@@ -42,7 +35,7 @@ function parseSigningKey(spkiBase64: string): { key: KeyObject; algorithm: Signi
   } catch {
     /* An unreadable key is reported like an unsupported one. */
   }
-  throw new HttpError(400, 'Expected an Ed25519 or secp256k1 SPKI public key', 'INVALID_PARTY_KEY');
+  throw new InvalidSigningKey('Expected an Ed25519 or secp256k1 SPKI public key');
 }
 
 /** Identifies the wallet key: its algorithm and its Canton fingerprint, which is the external party's namespace. */
@@ -51,6 +44,10 @@ export async function signingIdentity(
 ): Promise<{ algorithm: SigningAlgorithm; fingerprint: string }> {
   const { algorithm } = parseSigningKey(spkiBase64);
   return { algorithm, fingerprint: await signingKeyFingerprint(Buffer.from(spkiBase64, 'base64'), algorithm) };
+}
+
+export function externalPartyId(partyHint: string, fingerprint: string): string {
+  return `${partyHint}::${fingerprint}`;
 }
 
 /** Verifies the wallet's signature over the exact multihash that the participant returned for its key. */
@@ -69,13 +66,13 @@ export function verifyTopologySignature(
       : signature.length >= 8 &&
         signature.length <= 72 &&
         verify('sha256', hash, { key, dsaEncoding: 'der' }, signature));
-  if (!valid) throw new HttpError(400, 'Invalid preparation signature', 'INVALID_PREPARATION_SIGNATURE');
+  if (!valid) throw new InvalidTopologySignature('Invalid preparation signature');
 }
 
-/** Reads the effective authorized mapping for this exact party through the venue's read-only proxy. */
-export async function effectiveParty(party: string, synchronizer: string): Promise<PartyMapping | undefined> {
+/** Reads the effective authorized mappings for this exact party at the given topology endpoint. */
+export async function partyMappings(endpoint: string, party: string, synchronizer: string): Promise<PartyMapping[]> {
   const transport = new GrpcTransport({
-    host: topologyReadEndpoint(),
+    host: endpoint,
     channelCredentials: credentials.createInsecure(),
   });
   try {
@@ -92,38 +89,12 @@ export async function effectiveParty(party: string, synchronizer: string): Promi
     const { response } = await new TopologyManagerReadServiceClient(transport).listPartyToParticipant(request, {
       timeout: 10_000,
     });
-    // Canton treats filterParty as a prefix. A single exact active mapping is authoritative.
-    const exact = response.results.flatMap(({ item }) => {
+    // Canton treats filterParty as a prefix. Keep only exact matches.
+    return response.results.flatMap(({ item }) => {
       const mapping = item.oneofKind === 'v30' ? item.v30 : item.oneofKind === 'v31' ? item.v31 : undefined;
       return mapping?.party === party ? [mapping] : [];
     });
-    if (exact.length > 1) throw new Error('The venue returned multiple active party mappings');
-    return exact[0];
   } finally {
     transport.close();
-  }
-}
-
-/** Rejects an effective mapping that no longer gives the party its venue host and the wallet's key. */
-export function verifyEffectiveParty(mapping: PartyMapping, registered: RegisteredParty): void {
-  if (!isRegistrationOf(mapping, registered)) {
-    throw new HttpError(
-      409,
-      'The active party signing keys or hosting permissions differ from this registration',
-      'PARTY_TOPOLOGY_CHANGED',
-    );
-  }
-}
-
-/** Runs the shared topology check and reports a different party, host or key with the code the workflow branches on. */
-export async function verifyPreparedTopology(
-  topology: Parameters<typeof verifySharedTopology>[0],
-  algorithm: SigningAlgorithm,
-): Promise<void> {
-  try {
-    await verifySharedTopology(topology, algorithm);
-  } catch (error) {
-    if (error instanceof TopologyMismatch) throw new HttpError(409, error.message, 'PARTY_TOPOLOGY_CHANGED');
-    throw error;
   }
 }

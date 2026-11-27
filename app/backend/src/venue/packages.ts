@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { contractDarPath } from '../platform/config.js';
-import type { Template } from './ledger.js';
+import type { Template } from '../canton/ledger.js';
 
 const DEX_PACKAGE = 'canton-dex-ri';
 

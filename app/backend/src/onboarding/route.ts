@@ -1,8 +1,7 @@
-import { OnboardingApplication, PartyKey, PartySubmission, ReviewDecision, type PoolSummary } from '@canton-dex/shared';
+import { OnboardingApplication, PartyKey, PartySubmission, ReviewDecision } from '@canton-dex/shared';
 import { Type } from '@sinclair/typebox';
 import type { FastifyInstance } from 'fastify';
-import { requireCaller, type Caller } from '../iam/authentication.js';
-import { AccessDenied } from '../platform/errors.js';
+import { requireCaller } from '../iam/authentication.js';
 import {
   listApplications,
   prepareParty,
@@ -11,7 +10,7 @@ import {
   submitApplication,
   submitParty,
   type OnboardingServices,
-} from './onboarding.js';
+} from './workflow.js';
 
 const onboardingId = Type.Object({ onboardingId: Type.String({ format: 'uuid' }) });
 const trader = { access: 'TRADER' } as const;
@@ -22,24 +21,7 @@ interface OnboardingPath {
 }
 
 /** Registers trader applications, party signing and operator reviews. */
-export function registerOnboardingRoutes(
-  app: FastifyInstance,
-  services: OnboardingServices,
-  operatorPools: (operator: Caller) => Promise<PoolSummary[] | null>,
-): void {
-  /** A null result means the venue has not delegated its pools to this operator. */
-  async function delegatedPools(caller: Caller): Promise<PoolSummary[]> {
-    const pools = await operatorPools(caller);
-    if (!pools) throw new AccessDenied();
-    return pools;
-  }
-
-  /** Lists pools the operator may approve. Traders receive an empty list. */
-  app.get('/v1/pools', { config: { access: 'authenticated' } }, async (request) => {
-    const caller = requireCaller(request);
-    return caller.account.role === 'OPERATOR' ? ((await operatorPools(caller)) ?? []) : [];
-  });
-
+export function registerOnboardingRoutes(app: FastifyInstance, services: OnboardingServices): void {
   /** Answers JSON `null` before the trader has applied. */
   app.get('/v1/onboardings/mine', { config: trader }, async (request, reply) =>
     reply.type('application/json').send(JSON.stringify(await readOwnApplication(services, requireCaller(request)))),
@@ -74,23 +56,13 @@ export function registerOnboardingRoutes(
     (request) => submitParty(services, request.params.onboardingId, requireCaller(request), request.body),
   );
 
-  app.get('/v1/admin/onboardings', { config: operator }, async (request) => {
-    await delegatedPools(requireCaller(request));
-    return listApplications(services);
-  });
+  app.get('/v1/admin/onboardings', { config: operator }, (request) =>
+    listApplications(services, requireCaller(request)),
+  );
 
   app.post<OnboardingPath & { Body: ReviewDecision }>(
     '/v1/admin/onboardings/:onboardingId/review',
     { config: operator, schema: { params: onboardingId, body: ReviewDecision } },
-    async (request) => {
-      const caller = requireCaller(request);
-      return reviewApplication(
-        services,
-        request.params.onboardingId,
-        caller.account,
-        request.body,
-        await delegatedPools(caller),
-      );
-    },
+    (request) => reviewApplication(services, request.params.onboardingId, requireCaller(request), request.body),
   );
 }
