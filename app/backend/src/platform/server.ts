@@ -1,17 +1,14 @@
 import rateLimit from '@fastify/rate-limit';
 import Fastify, { type FastifyError } from 'fastify';
 import type { JWTVerifyGetKey } from 'jose';
-import type { PoolSummary, Profile } from '@canton-dex/shared';
-import type { ExternalParties } from '../canton/external-parties.js';
-import type { OnboardingLedger } from '../canton/onboarding-ledger.js';
-import {
-  accountParty,
-  findOrCreateAccount,
-  registerAuthentication,
-  requireCaller,
-  type Caller,
-} from '../iam/authentication.js';
-import { registerOnboardingRoutes } from '../onboarding/routes.js';
+import { registerAuthentication } from '../iam/authentication.js';
+import { registerIamRoutes } from '../iam/route.js';
+import { findOrCreateAccount } from '../iam/store.js';
+import type { OnboardingLedger } from '../onboarding/onboarding-ledger.js';
+import type { ExternalParties } from '../onboarding/external-parties.js';
+import { registerOnboardingRoutes } from '../onboarding/route.js';
+import type { OperatorPools } from '../venue/pools.js';
+import { registerVenueRoutes } from '../venue/route.js';
 import type { Db } from './database.js';
 import { HttpError, sendProblem } from './errors.js';
 
@@ -19,7 +16,7 @@ interface ApplicationOptions {
   readonly db: Db;
   readonly parties: ExternalParties;
   readonly ledger: OnboardingLedger;
-  readonly operatorPools: (operator: Caller) => Promise<PoolSummary[] | null>;
+  readonly operatorPools: OperatorPools;
   readonly issuer: string;
   readonly jwks: JWTVerifyGetKey;
 }
@@ -49,15 +46,8 @@ export async function createApp({ db, parties, ledger, operatorPools, issuer, jw
     findOrCreateAccount: (tokenIssuer, subject, displayName) =>
       findOrCreateAccount(db, tokenIssuer, subject, displayName),
   });
-  app.get('/v1/me', { config: { access: 'authenticated' } }, async (request): Promise<Profile> => {
-    const { account } = requireCaller(request);
-    return {
-      accountId: account.id,
-      displayName: account.displayName,
-      role: account.role,
-      partyId: await accountParty(db, account.id),
-    };
-  });
-  registerOnboardingRoutes(app, { db, parties, ledger, log: app.log }, operatorPools);
+  registerIamRoutes(app, db);
+  registerVenueRoutes(app, operatorPools);
+  registerOnboardingRoutes(app, { db, parties, ledger, operatorPools, log: app.log });
   return app;
 }

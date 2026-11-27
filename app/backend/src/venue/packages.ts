@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { contractDarPath, faucetDarPath } from '../platform/config.js';
-import type { Template } from './ledger.js';
+import type { Template } from '../canton/ledger.js';
 
 const DEX_PACKAGE = 'canton-dex-ri';
 
@@ -27,6 +27,7 @@ function namedPackage(manifest: DarManifest, name: string) {
   };
 }
 
+/** Checks that the DEX is the DAR's main package and uses its package ID to build the template IDs. */
 async function loadPackages() {
   const manifest = await readManifest(contractDarPath);
   const dex = namedPackage(manifest, DEX_PACKAGE);
@@ -55,10 +56,11 @@ async function loadFaucetPackages() {
   };
 }
 
+/** The main DEX package ID and the templates used to look up pools and issue pool access. */
 export type Packages = Awaited<ReturnType<typeof loadPackages>>;
 export type FaucetPackages = NonNullable<Awaited<ReturnType<typeof loadFaucetPackages>>>;
 
-/** A successful load is cached until restart; a failed one can be retried. */
+/** A successful load is cached until restart. If it fails, the next call tries again. */
 function cached<T>(load: () => Promise<T>): () => Promise<T> {
   let loading: Promise<T> | undefined;
   return () =>
@@ -68,7 +70,7 @@ function cached<T>(load: () => Promise<T>): () => Promise<T> {
     }));
 }
 
-/** Resolves the onboarding templates from the DEX DAR manifest. */
+/** Returns the cached DEX templates. */
 export const packages = cached(loadPackages);
-/** Resolves the test-token faucet and its registry from the faucet DAR manifest. Null when no faucet DAR is configured. */
+/** Returns the cached test-token faucet and registry templates. Null when no faucet DAR is configured. */
 export const faucetPackages = cached(loadFaucetPackages);

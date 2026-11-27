@@ -11,6 +11,8 @@ import {
 } from '@canton-network/core-ledger-proto';
 import { SDK } from '@canton-network/wallet-sdk';
 
+const offline = SDK.createOffline({ logAdapter: 'console' });
+
 export interface WalletKey {
   readonly algorithm: SigningAlgorithm;
   readonly privateKey: KeyObject;
@@ -102,7 +104,7 @@ export async function registration(key: WalletKey, options: RegistrationOptions 
     publicKey: key.publicKey,
     publicKeyFingerprint: key.fingerprint,
     topologyTransactions: [Buffer.from(bytes).toString('base64')],
-    multiHash: await SDK.createOffline().utils.hash.topologyTransaction([bytes]),
+    multiHash: await offline.utils.hash.topologyTransaction([bytes]),
     synchronizerId: 'global-domain::1220bb',
   };
   return { topology, mapping, host };

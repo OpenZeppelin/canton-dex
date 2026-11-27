@@ -4,6 +4,7 @@ import type { LedgerTypes, V3_6Provider } from '@canton-network/core-ledger-clie
 import {
   LedgerProvider,
   SDK,
+  SynchronizerResolver,
   type LedgerCommonSchemas,
   type SDKInterface,
   type SDKOptions,
@@ -76,6 +77,7 @@ type Routes<M extends HttpMethod> = {
 };
 type RouteArgs<O extends Operation> = Omit<O['ledgerApi']['params'], 'requestMethod' | 'resource'>;
 
+/** Binds an HTTP method to the provider. The caller supplies the resource and its arguments. */
 function route<T extends Record<string, Operation>>(provider: LedgerProviderWithOperations, requestMethod: HttpMethod) {
   return <R extends keyof T & string>(
     resource: R,
@@ -93,10 +95,62 @@ function ledgerApi(provider: LedgerProviderWithOperations) {
     get: route<Routes<'get'>>(provider, 'get'),
     post: route<Routes<'post'>>(provider, 'post'),
     patch: route<Routes<'patch'>>(provider, 'patch'),
+    /** Lists the party's synchronizers with an optional identity provider filter. A missing list becomes empty. */
+    async connectedSynchronizers(query: { party: string; identityProviderId?: string }) {
+      const { connectedSynchronizers = [] } = await SynchronizerResolver.fetchConnectedSynchronizers(provider, query);
+      return connectedSynchronizers;
+    },
   };
 }
 export type LedgerApi = ReturnType<typeof ledgerApi>;
 
+/**
+ * Creates the user with the requested rights. If the user exists, grants those rights only after
+ * checking its ID, identity provider, primary party and active status. Returns false on a mismatch.
+ */
+export async function ensureActiveLedgerUser(
+  api: LedgerApi,
+  userId: string,
+  identityProviderId: string,
+  rights: LedgerCommonSchemas['Right'][],
+  primaryParty?: string,
+): Promise<boolean> {
+  let user: LedgerCommonSchemas['User'];
+  let alreadyExisted = false;
+  try {
+    const identity = {
+      id: userId,
+      identityProviderId,
+      ...(primaryParty ? { primaryParty } : {}),
+    };
+    ({ user } = await api.post('/v2/users', { body: { user: identity, rights } }));
+  } catch (error) {
+    const { code }: { code?: unknown } = typeof error === 'object' && error !== null ? error : {};
+    if (code !== 'USER_ALREADY_EXISTS' && code !== 6) throw error;
+    ({ user } = await api.get('/v2/users/{user-id}', {
+      path: { 'user-id': userId },
+      query: { 'identity-provider-id': identityProviderId },
+    }));
+    alreadyExisted = true;
+  }
+  if (
+    user.id !== userId ||
+    user.identityProviderId !== identityProviderId ||
+    user.isDeactivated === true ||
+    (user.primaryParty || undefined) !== primaryParty
+  ) {
+    return false;
+  }
+  if (alreadyExisted && rights.length) {
+    await api.post('/v2/users/{user-id}/rights', {
+      path: { 'user-id': userId },
+      body: { userId, identityProviderId, rights },
+    });
+  }
+  return true;
+}
+
+/** Reads the named user's rights with the credentials on this connection. */
 export async function userRights(api: LedgerApi, userId: string) {
   return (await api.get('/v2/users/{user-id}/rights', { path: { 'user-id': userId } })).rights ?? [];
 }
@@ -125,6 +179,7 @@ export function requireText(value: unknown): string {
   return value;
 }
 
+/** The OAuth client supplies the credentials. The service user ID goes on submitted commands. */
 interface ServiceIdentity {
   readonly configUrl: URL;
   readonly clientId: string;
@@ -132,11 +187,13 @@ interface ServiceIdentity {
   readonly userId: string;
 }
 
+/** `query` selects the template when reading. `id` pins the exact template for response checks and commands. */
 export interface Template {
   readonly id: string;
   readonly query: string;
 }
 
+/** An active contract's payload and the creation event blob needed to disclose it in a command. */
 export interface Contract {
   readonly contractId: string;
   readonly templateId: string;
@@ -159,6 +216,7 @@ export class Ledger {
   readonly api: LedgerApi;
   private connecting: Promise<SDKInterface> | undefined;
 
+  /** Creates the provider for the service credentials and participant URL. The Wallet SDK initializes on demand. */
   constructor(
     baseUrl: string,
     readonly identity: ServiceIdentity,
@@ -176,6 +234,7 @@ export class Ledger {
     return this.connecting;
   }
 
+  /** Reads the authenticated service user's primary party. Throws if the user has none. */
   async primaryParty(): Promise<string> {
     const { user } = await this.api.get('/v2/authenticated-user', { query: {} });
     if (!user.primaryParty) throw new Error('The service user has no primary party');
@@ -183,8 +242,9 @@ export class Ledger {
   }
 
   /**
-   * Reads the party's contracts at one offset, including disclosure blobs. Requires
-   * read rights for that party. Rejects unexpected package IDs and repeated cursors.
+   * Reads active contracts for the supplied templates at one ledger offset, including disclosure
+   * blobs. Requires read access to the party. Rejects unexpected template IDs, a changed offset
+   * or a repeated page token.
    */
   async contracts(party: string, templates: readonly Template[]): Promise<Contract[]> {
     const activeAtOffset = await this.ledgerEnd();
@@ -228,7 +288,7 @@ export class Ledger {
     return contracts;
   }
 
-  /** Reads the SDK ledger offset, rejecting values JavaScript cannot represent exactly. */
+  /** Reads the ledger end and checks that it is a nonnegative safe integer. */
   async ledgerEnd(): Promise<number> {
     const end = await (await this.sdk()).ledger.ledgerEnd();
     if (!Number.isSafeInteger(end) || end < 0) {
@@ -275,7 +335,7 @@ export class Ledger {
   }
 }
 
-/** Uses the authenticated caller's Ledger API rights for this request only. */
+/** Creates a Ledger API client that authenticates with the caller's bearer token. */
 export function ledgerForCaller(baseUrl: string, accessToken: string): LedgerApi {
   return ledgerApi(new SDKLedgerProvider({ baseUrl, accessTokenProvider: AuthTokenProvider.fromToken(accessToken) }));
 }

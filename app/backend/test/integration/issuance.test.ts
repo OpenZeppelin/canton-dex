@@ -3,10 +3,10 @@ import type { Onboarding } from '@canton-dex/shared';
 import { sql } from 'kysely';
 import { describe, expect, it, vi } from 'vitest';
 import type { Transaction } from '../../src/canton/ledger.js';
-import { onboardingLedger } from '../../src/canton/onboarding-ledger.js';
-import * as packageManifest from '../../src/canton/packages.js';
-import * as catalogue from '../../src/canton/pools.js';
-import { findOrCreateAccount } from '../../src/iam/authentication.js';
+import { onboardingLedger } from '../../src/onboarding/onboarding-ledger.js';
+import * as packageManifest from '../../src/venue/packages.js';
+import * as catalogue from '../../src/venue/pools.js';
+import { findOrCreateAccount } from '../../src/iam/store.js';
 import { HttpError } from '../../src/platform/errors.js';
 import {
   actAs,

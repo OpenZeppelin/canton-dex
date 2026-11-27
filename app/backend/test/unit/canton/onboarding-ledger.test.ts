@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Transaction } from '../../../src/canton/ledger.js';
-import { onboardingLedger } from '../../../src/canton/onboarding-ledger.js';
-import * as packageManifest from '../../../src/canton/packages.js';
-import * as catalogue from '../../../src/canton/pools.js';
+import { onboardingLedger } from '../../../src/onboarding/onboarding-ledger.js';
+import * as packageManifest from '../../../src/venue/packages.js';
+import * as catalogue from '../../../src/venue/pools.js';
 
 const OPERATOR = 'operator::1220';
 const TRADER = 'dex_acme::1220ab';

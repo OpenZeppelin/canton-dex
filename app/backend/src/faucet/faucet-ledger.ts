@@ -7,12 +7,12 @@ import {
   type FaucetInstrument,
   type PartyTopology,
 } from '@canton-dex/shared';
+import { exercise, ledgerForCaller, requireList, requireObject, requireText, type Contract } from '../canton/ledger.js';
+import { ledgerSignature, signingIdentity } from '../canton/party-topology.js';
 import type { Caller } from '../iam/authentication.js';
 import { ledgerApiUrl } from '../platform/config.js';
-import { exercise, ledgerForCaller, requireList, requireObject, requireText, type Contract } from './ledger.js';
-import { faucetPackages, type FaucetPackages } from './packages.js';
-import { ledgerSignature, signingIdentity } from './party-topology.js';
-import { operatorLedger, venueDvv } from './pools.js';
+import { faucetPackages, type FaucetPackages } from '../venue/packages.js';
+import { operatorLedger, venueDvv } from '../venue/pools.js';
 
 const HOLDING_INTERFACE = '#splice-api-token-holding-v2:Splice.Api.Token.HoldingV2:Holding';
 const HASHING_SCHEME = 'HASHING_SCHEME_VERSION_V3';
