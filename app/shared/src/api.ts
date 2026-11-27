@@ -87,6 +87,38 @@ export interface Review {
 export const PartyKey = Type.Object({ publicKey: nonBlank(200) }, { additionalProperties: false });
 export type PartyKey = Static<typeof PartyKey>;
 
+// Canton splits on the first ::. Each component may contain a single colon or spaces.
+const partyIdPattern = /^(?:(?!::)[A-Za-z0-9:_ -]){1,185}::(?:(?!::)[A-Za-z0-9:_ -]){1,68}$/;
+export const PartyId = Type.String({ pattern: partyIdPattern.source });
+
+export function isPartyId(value: unknown): value is string {
+  return typeof value === 'string' && partyIdPattern.test(value);
+}
+
+export const PartyChallengeRequest = Type.Object(
+  { partyId: PartyId, resume: Type.Optional(Type.Boolean()) },
+  { additionalProperties: false },
+);
+export type PartyChallengeRequest = Static<typeof PartyChallengeRequest>;
+
+export const PartyConfirmation = Type.Object({ partyId: PartyId }, { additionalProperties: false });
+export type PartyConfirmation = Static<typeof PartyConfirmation>;
+
+/** The wallet creates a Ping using the exact operator, synchronizer, template and challenge supplied here. */
+export interface PartyChallenge {
+  partyId: string;
+  operator: string;
+  synchronizerId: string;
+  templateId: string;
+  challenge: string;
+  expiresAt: string;
+}
+
+/** The Ping arguments that the wallet submits and the venue verifies for this challenge. */
+export function pingArguments(partyId: string, operator: string, challenge: string) {
+  return { initiator: partyId, responder: operator, id: challenge };
+}
+
 /** The body of `POST /v1/onboardings/:id/party/submit`. Omit the signature only to retry a saved one. */
 export const PartySubmission = Type.Object(
   {
