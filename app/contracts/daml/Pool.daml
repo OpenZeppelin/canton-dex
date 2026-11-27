@@ -160,7 +160,10 @@ template Pool
       -- signed by one of the pool's token admins and bound to this pool and the given settlement
       -- id, so one request can never cancel another's funds and no foreign implementation of the
       -- allocation interface ever runs with `dvv`'s authority. A swap's input and receipt are
-      -- cancelled together for the same trader. No state is cited; reserves and supply are untouched.
+      -- cancelled together for the same trader. A liquidity request's three allocations carry no
+      -- such check: the pool cannot tell how many are still active, so the backend must pass every
+      -- remaining one and take the request out of its queue, or the next batch citing it aborts.
+      -- No state is cited; reserves and supply are untouched.
       with
         venueOperator : Party
         settlementId : Text
