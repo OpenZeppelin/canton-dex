@@ -1,7 +1,7 @@
 import { createRemoteJWKSet } from 'jose';
-import { externalParties } from './canton/external-parties.js';
-import { onboardingLedger } from './canton/onboarding-ledger.js';
-import { operatorPools } from './canton/pools.js';
+import { externalParties } from './onboarding/external-parties.js';
+import { onboardingLedger } from './onboarding/onboarding-ledger.js';
+import { operatorPools } from './venue/pools.js';
 import { backendHost, databaseConfig, keycloakIssuer, keycloakJwksUrl, port } from './platform/config.js';
 import { createDatabase } from './platform/database.js';
 import { createApp } from './platform/server.js';

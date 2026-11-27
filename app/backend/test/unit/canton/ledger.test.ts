@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { getLogger } from '@logtape/logtape';
 import { afterEach, expect, it, vi } from 'vitest';
 import { exercise, Ledger } from '../../../src/canton/ledger.js';
-import { ensureDexLedgerUser } from '../../../src/canton/external-parties.js';
+import { ensureDexLedgerUser } from '../../../src/iam/ledger-user.js';
 import { dexIdentityProviderId } from '../../../src/platform/config.js';
 
 function ledger(userId: string, origin?: string) {

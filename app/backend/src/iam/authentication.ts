@@ -1,11 +1,10 @@
-import { randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { errors, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from 'jose';
 import type { Role } from '@canton-dex/shared';
 import { dexAudience } from '../platform/config.js';
-import type { Db } from '../platform/database.js';
 import { AccessDenied, FORBIDDEN, sendProblem } from '../platform/errors.js';
 
+/** The DEX account for a token's issuer and subject. Its stored role controls access to routes. */
 export interface Account {
   readonly id: string;
   readonly issuer: string;
@@ -39,45 +38,6 @@ export interface AuthenticationOptions {
   readonly findOrCreateAccount: (issuer: string, subject: string, displayName: string | undefined) => Promise<Account>;
 }
 
-/**
- * Loads the account for a validated token, creating it as a TRADER on first use. Roles come from
- * the database; token claims cannot change them. Concurrent first requests create one account.
- */
-export async function findOrCreateAccount(
-  db: Db,
-  issuer: string,
-  subject: string,
-  displayName: string | undefined,
-): Promise<Account> {
-  await db
-    .insertInto('accounts')
-    .values({
-      id: randomUUID(),
-      issuer,
-      subject,
-      display_name: displayName?.trim() ? displayName : subject,
-      role: 'TRADER',
-    })
-    .onConflict((conflict) => conflict.columns(['issuer', 'subject']).doNothing())
-    .execute();
-  return db
-    .selectFrom('accounts')
-    .select(['id', 'issuer', 'subject', 'display_name as displayName', 'role'])
-    .where('issuer', '=', issuer)
-    .where('subject', '=', subject)
-    .executeTakeFirstOrThrow();
-}
-
-/** Reads the account's party binding, or null when unbound. The account must exist. */
-export async function accountParty(db: Db, accountId: string): Promise<string | null> {
-  const { partyId } = await db
-    .selectFrom('accounts')
-    .select('party_id as partyId')
-    .where('id', '=', accountId)
-    .executeTakeFirstOrThrow();
-  return partyId;
-}
-
 const BEARER = /^bearer (?<token>[a-zA-Z0-9\-._~+/]+=*)$/i;
 const INVALID_TOKEN_CODES = new Set([
   'ERR_JWT_EXPIRED',
@@ -91,6 +51,7 @@ const INVALID_TOKEN_CODES = new Set([
   'ERR_JOSE_NOT_SUPPORTED',
 ]);
 
+/** Sends 401 for an anonymous request or 403 when the caller lacks access. */
 function deny(request: FastifyRequest, reply: FastifyReply): FastifyReply {
   return request.caller
     ? sendProblem(reply, 403, FORBIDDEN)
@@ -105,6 +66,7 @@ export function requireCaller(request: FastifyRequest): Caller {
 
 /** Installs token validation and checks each route's declared `access` against the account's stored role. */
 export function registerAuthentication(app: FastifyInstance, options: AuthenticationOptions): void {
+  /** Returns the verified claims, or undefined for an invalid token. Other errors reach the server's error handler. */
   async function verifiedClaims(token: string): Promise<JWTPayload | undefined> {
     try {
       const { payload } = await jwtVerify(token, options.keys, {
@@ -127,7 +89,7 @@ export function registerAuthentication(app: FastifyInstance, options: Authentica
     if (authorization?.toLowerCase().startsWith('bearer')) {
       const token = BEARER.exec(authorization)?.groups?.token;
       const claims = token === undefined ? undefined : await verifiedClaims(token);
-      // jose checks that `sub` is present, not that it is text.
+      // jose checks that the token has a subject. The account lookup needs a nonblank string.
       if (token === undefined || claims?.iss === undefined || typeof claims.sub !== 'string' || !claims.sub.trim()) {
         return deny(request, reply);
       }

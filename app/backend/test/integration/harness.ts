@@ -5,10 +5,10 @@ import type { FastifyInstance } from 'fastify';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { sql } from 'kysely';
 import { afterAll, beforeAll, beforeEach, expect, vi } from 'vitest';
-import type { ExternalParties } from '../../src/canton/external-parties.js';
+import type { ExternalParties } from '../../src/onboarding/external-parties.js';
 import { Ledger } from '../../src/canton/ledger.js';
-import type { OnboardingLedger } from '../../src/canton/onboarding-ledger.js';
-import { findOrCreateAccount } from '../../src/iam/authentication.js';
+import type { OnboardingLedger } from '../../src/onboarding/onboarding-ledger.js';
+import { findOrCreateAccount } from '../../src/iam/store.js';
 import { createDatabase, type Db } from '../../src/platform/database.js';
 import { createApp } from '../../src/platform/server.js';
 
