@@ -47,8 +47,8 @@ export interface Database {
 export type Db = Kysely<Database>;
 
 /**
- * Creates a UTC connection pool. Timestamps stay text so that compare-and-set updates
- * match their microseconds. onError handles idle-connection failures; the owner calls db.destroy().
+ * Creates a PostgreSQL pool that uses UTC. Timestamps stay as text so updates can match the exact microsecond.
+ * Idle connection errors go to `onError`. Call `db.destroy()` to close the pool.
  */
 export function createDatabase(config: pg.PoolConfig, onError: (error: Error) => void): Db {
   const types = new pg.TypeOverrides();

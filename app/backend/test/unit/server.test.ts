@@ -1,7 +1,7 @@
 import { format } from 'node:url';
 import { expect, test, vi } from 'vitest';
-import { externalParties } from '../../src/canton/external-parties.js';
-import { onboardingLedger } from '../../src/canton/onboarding-ledger.js';
+import { externalParties } from '../../src/onboarding/external-parties.js';
+import { onboardingLedger } from '../../src/onboarding/onboarding-ledger.js';
 import { backendHost, databaseConfig, keycloakIssuer } from '../../src/platform/config.js';
 import { createDatabase } from '../../src/platform/database.js';
 import type * as server from '../../src/platform/server.js';

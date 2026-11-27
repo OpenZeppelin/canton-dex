@@ -1,29 +1,39 @@
+import { setImmediate } from 'node:timers/promises';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ensureDexLedgerUser, externalParties } from '../../../src/canton/external-parties.js';
+import { ensureDexLedgerUser } from '../../../src/iam/ledger-user.js';
+import { externalParties } from '../../../src/onboarding/external-parties.js';
 import * as ledgerModule from '../../../src/canton/ledger.js';
-import type { LedgerApi } from '../../../src/canton/ledger.js';
-import * as packageManifest from '../../../src/canton/packages.js';
-import * as partyTopology from '../../../src/canton/party-topology.js';
-import * as catalogue from '../../../src/canton/pools.js';
+import * as packageManifest from '../../../src/venue/packages.js';
+import * as partyTopology from '../../../src/onboarding/party-topology.js';
+import * as catalogue from '../../../src/venue/pools.js';
 import type { Caller } from '../../../src/iam/authentication.js';
 import { dexIdentityProviderId } from '../../../src/platform/config.js';
 import { registration, walletKey, walletSignature } from './topology-fixture.js';
 
-/** A fixed reply, or a function of the call's arguments that returns or throws one. */
-type Reply = unknown;
+/** Maps each METHOD and resource to a fixed reply or a function of the request arguments. */
+type Routes = Record<string, unknown>;
 
 /** A Ledger API that answers only the listed `METHOD resource` routes and fails on any other call. */
-function fakeLedger(routes: Record<string, Reply>) {
+function fakeLedger(routes: Routes) {
   const method = (name: string) =>
-    vi.fn((resource: string, args: Record<string, never> = {}) => {
+    vi.fn((resource: string, args: object = {}) => {
       const reply = routes[`${name} ${resource}`];
       if (reply === undefined) return Promise.reject(new Error(`Unexpected ${name} ${resource}`));
       return Promise.resolve().then(() =>
         typeof reply === 'function' ? (reply as (args: object) => unknown)(args) : reply,
       );
     });
-  const api = { get: method('GET'), post: method('POST'), patch: method('PATCH') };
-  return api as typeof api & LedgerApi;
+  const transport = { get: method('GET'), post: method('POST'), patch: method('PATCH') };
+  const ledger = new ledgerModule.Ledger('http://ledger.test', catalogue.operatorLedger.identity);
+  vi.spyOn(ledger.provider, 'request').mockImplementation(
+    ({ method, params: { requestMethod, resource, ...args } }) => {
+      expect(method).toBe('ledgerApi');
+      if (requestMethod === 'get' || requestMethod === 'post' || requestMethod === 'patch')
+        return transport[requestMethod](resource, args);
+      throw new Error(`Unexpected ${requestMethod} ${resource}`);
+    },
+  );
+  return { api: ledger.api, transport };
 }
 
 const trader: Caller = {
@@ -41,14 +51,16 @@ const DEX_PACKAGE = 'dex-package-id';
 const canActAs = (party: string) => ({ kind: { CanActAs: { value: { party } } } });
 const cantonError = (fields: object) => Object.assign(new Error('Canton error'), fields);
 
-let traderLedger: ReturnType<typeof fakeLedger>;
-let operatorApi: ReturnType<typeof fakeLedger>;
+let traderTransport: ReturnType<typeof fakeLedger>['transport'];
+let operatorTransport: ReturnType<typeof fakeLedger>['transport'];
 
-function connect(traderRoutes: Record<string, Reply>, operatorRoutes: Record<string, Reply> = {}) {
-  traderLedger = fakeLedger(traderRoutes);
-  operatorApi = fakeLedger(operatorRoutes);
-  const forCaller = vi.spyOn(ledgerModule, 'ledgerForCaller').mockReturnValue(traderLedger);
-  vi.spyOn(catalogue.operatorLedger, 'api', 'get').mockReturnValue(operatorApi);
+function connect(traderRoutes: Routes, operatorRoutes: Routes = {}) {
+  const traderLedger = fakeLedger(traderRoutes);
+  const operatorLedger = fakeLedger(operatorRoutes);
+  traderTransport = traderLedger.transport;
+  operatorTransport = operatorLedger.transport;
+  const forCaller = vi.spyOn(ledgerModule, 'ledgerForCaller').mockReturnValue(traderLedger.api);
+  vi.spyOn(catalogue.operatorLedger, 'api', 'get').mockReturnValue(operatorLedger.api);
   vi.spyOn(catalogue.operatorLedger, 'primaryParty').mockResolvedValue('operator::1220');
   return forCaller;
 }
@@ -62,21 +74,21 @@ describe('enabling a trader', () => {
   it('creates the Ledger API user as the operator service, without rights or a party', async () => {
     connect({}, { 'POST /v2/users': ({ body }: { body: { user: object } }) => ({ user: body.user }) });
     await externalParties.enableUser(trader);
-    expect(operatorApi.post).toHaveBeenCalledExactlyOnceWith('/v2/users', {
+    expect(operatorTransport.post).toHaveBeenCalledExactlyOnceWith('/v2/users', {
       body: { user: { id: 'trader-subject', identityProviderId: dexIdentityProviderId }, rights: [] },
     });
-    expect(traderLedger.post).not.toHaveBeenCalled();
+    expect(traderTransport.post).not.toHaveBeenCalled();
   });
 
   it('accepts an existing active user and refuses one that is deactivated, foreign or bound to a party', async () => {
     const existing = { id: 'trader-subject', identityProviderId: dexIdentityProviderId };
     for (const code of ['USER_ALREADY_EXISTS', 6]) {
-      const api = fakeLedger({
+      const { api, transport } = fakeLedger({
         'POST /v2/users': () => Promise.reject(cantonError({ code })),
         'GET /v2/users/{user-id}': { user: existing },
       });
       await expect(ensureDexLedgerUser(api, 'trader-subject')).resolves.toBeUndefined();
-      expect(api.get).toHaveBeenCalledWith('/v2/users/{user-id}', {
+      expect(transport.get).toHaveBeenCalledWith('/v2/users/{user-id}', {
         path: { 'user-id': 'trader-subject' },
         query: { 'identity-provider-id': dexIdentityProviderId },
       });
@@ -87,7 +99,7 @@ describe('enabling a trader', () => {
       { ...existing, id: 'someone-else' },
       { ...existing, primaryParty: 'operator::1220' },
     ]) {
-      const api = fakeLedger({
+      const { api } = fakeLedger({
         'POST /v2/users': () => Promise.reject(cantonError({ code: 'USER_ALREADY_EXISTS' })),
         'GET /v2/users/{user-id}': { user },
       });
@@ -99,25 +111,25 @@ describe('enabling a trader', () => {
 
   it('passes any other failure through', async () => {
     const failure = cantonError({ code: 'PERMISSION_DENIED', grpcCodeValue: 7 });
-    const api = fakeLedger({ 'POST /v2/users': () => Promise.reject(failure) });
+    const { api, transport } = fakeLedger({ 'POST /v2/users': () => Promise.reject(failure) });
     await expect(ensureDexLedgerUser(api, 'trader-subject')).rejects.toBe(failure);
-    expect(api.get).not.toHaveBeenCalled();
+    expect(transport.get).not.toHaveBeenCalled();
   });
 
   it('creates the operator user with its party and grants rights only to one that already existed', async () => {
     const rights = [{ kind: { IdentityProviderAdmin: { value: {} } } }, canActAs('operator::1220')];
     const user = { id: 'operator-user', identityProviderId: dexIdentityProviderId, primaryParty: 'operator::1220' };
     const created = fakeLedger({ 'POST /v2/users': { user } });
-    await ensureDexLedgerUser(created, 'operator-user', rights, 'operator::1220');
-    expect(created.post).toHaveBeenCalledExactlyOnceWith('/v2/users', { body: { user, rights } });
+    await ensureDexLedgerUser(created.api, 'operator-user', rights, 'operator::1220');
+    expect(created.transport.post).toHaveBeenCalledExactlyOnceWith('/v2/users', { body: { user, rights } });
 
     const existed = fakeLedger({
       'POST /v2/users': () => Promise.reject(cantonError({ code: 'USER_ALREADY_EXISTS' })),
       'GET /v2/users/{user-id}': { user },
       'POST /v2/users/{user-id}/rights': {},
     });
-    await ensureDexLedgerUser(existed, 'operator-user', rights, 'operator::1220');
-    expect(existed.post).toHaveBeenLastCalledWith('/v2/users/{user-id}/rights', {
+    await ensureDexLedgerUser(existed.api, 'operator-user', rights, 'operator::1220');
+    expect(existed.transport.post).toHaveBeenLastCalledWith('/v2/users/{user-id}/rights', {
       path: { 'user-id': 'operator-user' },
       body: { userId: 'operator-user', identityProviderId: dexIdentityProviderId, rights },
     });
@@ -125,7 +137,7 @@ describe('enabling a trader', () => {
       'POST /v2/users': () => Promise.reject(cantonError({ code: 'USER_ALREADY_EXISTS' })),
       'GET /v2/users/{user-id}': { user: { ...user, primaryParty: 'someone::1220' } },
     });
-    await expect(ensureDexLedgerUser(otherParty, 'operator-user', rights, 'operator::1220')).rejects.toThrow(
+    await expect(ensureDexLedgerUser(otherParty.api, 'operator-user', rights, 'operator::1220')).rejects.toThrow(
       'does not match',
     );
   });
@@ -157,11 +169,11 @@ describe('preparing a party', () => {
 
       expect(await externalParties.prepare(trader, 'dex_acme', key.publicKey)).toEqual(topology);
       expect(forCaller).toHaveBeenCalledWith(expect.any(String), 'trader-token');
-      expect(operatorApi.get).toHaveBeenCalledWith('/v2/state/connected-synchronizers', {
+      expect(operatorTransport.get).toHaveBeenCalledExactlyOnceWith('/v2/state/connected-synchronizers', {
         query: { party: 'operator::1220' },
       });
       expect(absent).toHaveBeenCalledExactlyOnceWith(topology.partyId, SYNCHRONIZER);
-      expect(traderLedger.post).toHaveBeenCalledExactlyOnceWith('/v2/parties/external/generate-topology', {
+      expect(traderTransport.post).toHaveBeenCalledExactlyOnceWith('/v2/parties/external/generate-topology', {
         body: {
           synchronizer: SYNCHRONIZER,
           partyHint: 'dex_acme',
@@ -175,14 +187,27 @@ describe('preparing a party', () => {
     },
   );
 
+  it('propagates a participant ID failure while the operator primary party is pending', async () => {
+    const failure = new Error('Participant ID unavailable');
+    connect({ 'GET /v2/parties/participant-id': () => Promise.reject(failure) }, venue);
+    const primaryParty = vi
+      .spyOn(catalogue.operatorLedger, 'primaryParty')
+      .mockImplementation(() => setImmediate('operator::1220'));
+
+    await expect(externalParties.prepare(trader, 'dex_acme', walletKey('ED25519').publicKey)).rejects.toBe(failure);
+    expect(primaryParty).toHaveBeenCalledOnce();
+    expect(operatorTransport.get).not.toHaveBeenCalled();
+    await setImmediate();
+  });
+
   it('rejects an unsupported key before any call', async () => {
     connect({});
     await expect(externalParties.prepare(trader, 'dex_acme', 'AAAA')).rejects.toMatchObject({
       status: 400,
       code: 'INVALID_PARTY_KEY',
     });
-    expect(traderLedger.get).not.toHaveBeenCalled();
-    expect(operatorApi.get).not.toHaveBeenCalled();
+    expect(traderTransport.get).not.toHaveBeenCalled();
+    expect(operatorTransport.get).not.toHaveBeenCalled();
   });
 
   it.each([[[]], [[{ synchronizerId: SYNCHRONIZER }, { synchronizerId: 'second::1220' }]]])(
@@ -195,7 +220,7 @@ describe('preparing a party', () => {
       await expect(externalParties.prepare(trader, 'dex_acme', walletKey('SECP256K1').publicKey)).rejects.toThrow(
         'exactly one venue synchronizer',
       );
-      expect(traderLedger.post).not.toHaveBeenCalled();
+      expect(traderTransport.post).not.toHaveBeenCalled();
     },
   );
 
@@ -208,7 +233,7 @@ describe('preparing a party', () => {
       status: 409,
       code: 'PARTY_ALREADY_EXISTS',
     });
-    expect(traderLedger.post).not.toHaveBeenCalled();
+    expect(traderTransport.post).not.toHaveBeenCalled();
   });
 
   it.each<[string, (key: ReturnType<typeof walletKey>) => object]>([
@@ -257,6 +282,7 @@ describe('preparing a party', () => {
     );
     vi.spyOn(partyTopology, 'effectiveParty').mockResolvedValue(undefined);
     await expect(externalParties.prepare(trader, 'dex_acme', key.publicKey)).rejects.toMatchObject({
+      status: 409,
       code: 'PARTY_TOPOLOGY_CHANGED',
     });
   });
@@ -274,7 +300,7 @@ describe('allocating a party', () => {
       const signature = walletSignature(key, topology.multiHash);
       connect({ 'POST /v2/parties/external/allocate': { partyId: topology.partyId } });
       await externalParties.allocate(trader, topology, signature);
-      expect(traderLedger.post).toHaveBeenCalledExactlyOnceWith('/v2/parties/external/allocate', {
+      expect(traderTransport.post).toHaveBeenCalledExactlyOnceWith('/v2/parties/external/allocate', {
         body: {
           synchronizer: topology.synchronizerId,
           identityProviderId: dexIdentityProviderId,
@@ -299,8 +325,8 @@ describe('allocating a party', () => {
     );
     await expect(
       externalParties.allocate(trader, { ...topology, participantId: 'elsewhere::1220' }, 'AAAA'),
-    ).rejects.toMatchObject({ code: 'PARTY_TOPOLOGY_CHANGED' });
-    expect(traderLedger.post).not.toHaveBeenCalled();
+    ).rejects.toMatchObject({ status: 409, code: 'PARTY_TOPOLOGY_CHANGED' });
+    expect(traderTransport.post).not.toHaveBeenCalled();
   });
 
   it('fails when Canton allocated another party than the signed one', async () => {
@@ -374,7 +400,7 @@ describe('confirming a registration', () => {
   const unconfirmed = { status: 503, code: 'PARTY_ALLOCATION_UNCONFIRMED' };
   const now = Date.parse('2026-11-26T12:00:00Z');
 
-  async function registered(changes: Record<string, Reply> = {}, options: Parameters<typeof registration>[1] = {}) {
+  async function registered(changes: Routes = {}, options: Parameters<typeof registration>[1] = {}) {
     const key = walletKey('SECP256K1');
     const fixture = await registration(key, options);
     const { topology } = fixture;
@@ -418,14 +444,17 @@ describe('confirming a registration', () => {
   it('confirms a party that is mapped, usable by the trader, local, hosted with confirmation rights and vetted', async () => {
     const { topology } = await registered();
     expect(await externalParties.isRegistered(trader, topology)).toBe(true);
-    expect(traderLedger.get).toHaveBeenCalledWith('/v2/users/{user-id}/rights', {
+    expect(traderTransport.get).toHaveBeenCalledWith('/v2/users/{user-id}/rights', {
       path: { 'user-id': 'trader-subject' },
     });
-    expect(traderLedger.get).toHaveBeenCalledWith('/v2/parties/{party}', {
+    expect(traderTransport.get).toHaveBeenCalledWith('/v2/state/connected-synchronizers', {
+      query: { party: topology.partyId, identityProviderId: dexIdentityProviderId },
+    });
+    expect(traderTransport.get).toHaveBeenCalledWith('/v2/parties/{party}', {
       path: { party: topology.partyId },
       query: { 'identity-provider-id': dexIdentityProviderId },
     });
-    expect(traderLedger.post).toHaveBeenCalledWith('/v2/package-vetting/list', {
+    expect(traderTransport.post).toHaveBeenCalledWith('/v2/package-vetting/list', {
       body: {
         packageMetadataFilter: { packageIds: [DEX_PACKAGE] },
         topologyStateFilter: { participantIds: [topology.participantId], synchronizerIds: [topology.synchronizerId] },
@@ -437,7 +466,7 @@ describe('confirming a registration', () => {
     const { topology } = await registered({ 'GET /v2/users/{user-id}/rights': { rights: [] } });
     vi.mocked(partyTopology.effectiveParty).mockResolvedValue(undefined);
     expect(await externalParties.isRegistered(trader, topology)).toBe(false);
-    expect(traderLedger.post).not.toHaveBeenCalled();
+    expect(traderTransport.post).not.toHaveBeenCalled();
   });
 
   it('treats a missing rights list like an empty one', async () => {
@@ -458,7 +487,7 @@ describe('confirming a registration', () => {
     'refuses a trader whose user holds the %s right',
     async (right) => {
       const { topology } = await registered();
-      traderLedger.get.mockImplementation((resource: string) =>
+      traderTransport.get.mockImplementation((resource: string) =>
         resource === '/v2/users/{user-id}/rights'
           ? Promise.resolve({ rights: [canActAs(topology.partyId), { kind: { [right]: { value: {} } } }] })
           : Promise.reject(new Error(`Unexpected ${resource}`)),
@@ -483,9 +512,7 @@ describe('confirming a registration', () => {
     await expect(externalParties.isRegistered(trader, topology)).rejects.toMatchObject(unconfirmed);
   });
 
-  it.each<
-    [string, (topology: { partyId: string; participantId: string; synchronizerId: string }) => Record<string, Reply>]
-  >([
+  it.each<[string, (topology: { partyId: string; participantId: string; synchronizerId: string }) => Routes]>([
     [
       'the trader is connected to another participant',
       () => ({ 'GET /v2/parties/participant-id': { participantId: 'elsewhere::1220' } }),
@@ -590,8 +617,8 @@ describe('confirming a registration', () => {
   ])('waits while %s', async (_case, change) => {
     const fixture = await registered();
     const routes = change(fixture.topology);
-    traderLedger.get.mockImplementation(fakeLedgerOver(traderLedger.get, routes, 'GET'));
-    traderLedger.post.mockImplementation(fakeLedgerOver(traderLedger.post, routes, 'POST'));
+    traderTransport.get.mockImplementation(fakeLedgerOver(traderTransport.get, routes, 'GET'));
+    traderTransport.post.mockImplementation(fakeLedgerOver(traderTransport.post, routes, 'POST'));
     await expect(externalParties.isRegistered(trader, fixture.topology)).rejects.toMatchObject(unconfirmed);
   });
 
@@ -604,13 +631,13 @@ describe('confirming a registration', () => {
     ['has open bounds', {}],
   ])('accepts a vetting that %s', async (_case, bounds) => {
     const fixture = await registered();
-    traderLedger.post.mockResolvedValue(vetting(fixture.topology, bounds));
+    traderTransport.post.mockResolvedValue(vetting(fixture.topology, bounds));
     expect(await externalParties.isRegistered(trader, fixture.topology)).toBe(true);
   });
 
   it('fails on a vetting timestamp it cannot read, rather than guess', async () => {
     const fixture = await registered();
-    traderLedger.post.mockResolvedValue(vetting(fixture.topology, { validFromInclusive: '26/11/2026' }));
+    traderTransport.post.mockResolvedValue(vetting(fixture.topology, { validFromInclusive: '26/11/2026' }));
     await expect(externalParties.isRegistered(trader, fixture.topology)).rejects.toThrow(
       'Invalid package vetting timestamp',
     );
@@ -618,7 +645,7 @@ describe('confirming a registration', () => {
 });
 
 /** Answers the listed routes and defers every other call to the mock's previous behaviour. */
-function fakeLedgerOver(original: ReturnType<typeof vi.fn>, routes: Record<string, Reply>, method: string) {
+function fakeLedgerOver(original: ReturnType<typeof vi.fn>, routes: Routes, method: string) {
   const previous = original.getMockImplementation() as (resource: string, args?: object) => Promise<unknown>;
   return (resource: string, args?: object) => {
     const reply = routes[`${method} ${resource}`];

@@ -113,9 +113,17 @@ export type PartyStatus = 'PREPARED' | 'SUBMITTING' | 'CONFIRMED' | 'REJECTED' |
 
 export interface PartyPreparation extends PartyTopology {
   preparationId: string;
-  /** An unsigned preparation cannot be submitted after this instant. */
+  /** An unsigned preparation expires at this instant. */
   expiresAt: string;
   status: PartyStatus;
+}
+
+/**
+ * Returns the milliseconds until expiry, measured from `now` in Unix milliseconds.
+ * Zero means the preparation has just expired. An invalid expiry returns `NaN`.
+ */
+export function preparationTimeRemaining(expiresAt: string, now: number): number {
+  return Date.parse(expiresAt) - now;
 }
 
 /** One pool grant created by the issuance transaction. The grant is the on-ledger evidence of the approval. */
@@ -147,6 +155,11 @@ export interface Onboarding {
   party: PartyPreparation | null;
   ledgerSteps: LedgerStep[];
   suggestedPartyHint: string;
+}
+
+/** Returns the party name chosen by the operator, or the suggested name when the review has none. */
+export function registrationPartyHint(onboarding: Onboarding): string {
+  return onboarding.review?.partyHint ?? onboarding.suggestedPartyHint;
 }
 
 /** The `application/problem+json` body of every error response. */

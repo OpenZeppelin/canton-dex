@@ -1,12 +1,25 @@
 import { describe, expect, it, vi } from 'vitest';
-import * as packageManifest from '../../src/canton/packages.js';
-import * as catalogue from '../../src/canton/pools.js';
-import { findOrCreateAccount } from '../../src/iam/authentication.js';
+import * as packageManifest from '../../src/venue/packages.js';
+import * as catalogue from '../../src/venue/pools.js';
+import { findOrCreateAccount } from '../../src/iam/store.js';
 import { actAs, hasDatabase, ledgerReader, readAs, templates, useOnboardingApp } from './harness.js';
 
 describe.skipIf(!hasDatabase)('operator pools', () => {
   const t = useOnboardingApp();
   const { issuer } = t;
+
+  it('lists delegated pools only for operators', async () => {
+    const trader = await t.request('trader', 'GET', '/v1/pools');
+    expect(trader.statusCode).toBe(200);
+    expect(trader.json()).toEqual([]);
+    expect(t.operatorPools).not.toHaveBeenCalled();
+
+    const pools = [{ poolId: 'pool', name: 'BASE/QUOTE' }];
+    t.operatorPools.mockResolvedValueOnce(pools);
+    const operator = await t.request('operator', 'GET', '/v1/pools');
+    expect(operator.statusCode).toBe(200);
+    expect(operator.json()).toEqual(pools);
+  });
 
   it.each([
     ['active', [{ poolId: 'pool', name: 'BASE/QUOTE' }]],

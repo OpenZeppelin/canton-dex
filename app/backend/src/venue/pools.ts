@@ -1,14 +1,19 @@
 import type { PoolSummary } from '@canton-dex/shared';
-import { accountParty, type Caller } from '../iam/authentication.js';
+import type { Caller } from '../iam/authentication.js';
+import { accountParty } from '../iam/store.js';
 import { ledgerApiUrl, operatorCredentials } from '../platform/config.js';
 import type { Db } from '../platform/database.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
-import { Ledger, requireObject, requireText } from './ledger.js';
+import { Ledger, requireObject, requireText } from '../canton/ledger.js';
 import { packages } from './packages.js';
 
+/** The participant connection shared by operations that use the venue operator's service credentials. */
 export const operatorLedger = new Ledger(ledgerApiUrl, operatorCredentials);
 
-/** Reads pools as the provisioned DVV. Returns null when the party has no active venue delegation. */
+/**
+ * Reads pools as the venue's DVV. Returns null if the service can't act as the party or the party has no
+ * active delegation. An active delegation can still yield an empty list.
+ */
 export async function delegatedPools(party: string) {
   const { rights = [] } = await (await operatorLedger.sdk()).user.rights.list();
   if (!rights.some(({ kind }) => kind && 'CanActAs' in kind && kind.CanActAs.value.party === party)) return null;
@@ -44,6 +49,9 @@ export async function delegatedPools(party: string) {
     }));
   });
 }
+
+/** Looks up the pools an operator may approve. A null result means the operator cannot review applications. */
+export type OperatorPools = (operator: Caller) => Promise<PoolSummary[] | null>;
 
 /** Lists pools the operator can review, or null when the venue has not delegated to the service's operator party. */
 export async function operatorPools(db: Db, caller: Caller): Promise<PoolSummary[] | null> {
