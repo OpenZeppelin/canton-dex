@@ -3,7 +3,6 @@ import { isHostActive } from '@canton-dex/shared/topology';
 import {
   allocateExternalParty,
   allocationFailure,
-  connectedSynchronizers,
   generatePartyTopology,
   isLocalParty,
   participantId,
@@ -21,9 +20,12 @@ import { effectiveParty, throwTopologyError, verifyEffectiveParty } from './part
 
 const unconfirmed = (detail: string) => new HttpError(503, detail, 'PARTY_ALLOCATION_UNCONFIRMED');
 
-/** Registers a wallet-controlled party on the venue participant. Except for creating the user, every call uses the trader's own token. */
+/**
+ * Registers wallet-controlled parties on the venue participant. The operator provisions users and
+ * identifies the venue synchronizer. The trader's token authorizes topology generation and allocation.
+ */
 export const externalParties = {
-  /** Creates the approved trader's Ledger API user, without rights, when they prepare their party. The operator service creates it. */
+  /** Creates or verifies the trader's Ledger API user without granting any rights. */
   async enableUser(trader: Caller): Promise<void> {
     await ensureDexLedgerUser(operatorLedger.api, trader.account.subject);
   },
@@ -34,7 +36,7 @@ export const externalParties = {
     const traderLedger = ledgerForCaller(ledgerApiUrl, trader.accessToken);
     const [participant, synchronizers] = await Promise.all([
       participantId(traderLedger),
-      connectedSynchronizers(operatorLedger.api, { party: await operatorLedger.primaryParty() }),
+      operatorLedger.primaryParty().then((party) => operatorLedger.api.connectedSynchronizers({ party })),
     ]);
     const [venueSynchronizer] = synchronizers;
     if (!venueSynchronizer || synchronizers.length !== 1) throw new Error('Expected exactly one venue synchronizer');
@@ -52,7 +54,7 @@ export const externalParties = {
     }).catch(throwTopologyError);
   },
 
-  /** Submits the stored topology and wallet signature. Canton grants actAs to the initiating trader. */
+  /** Submits the signed topology for the trader. A repeat allocation still requires confirmation. */
   async allocate(trader: Caller, party: PartyTopology, signature: string): Promise<void> {
     try {
       await allocateExternalParty(
@@ -79,7 +81,10 @@ export const externalParties = {
     }
   },
 
-  /** Returns false for an absent party. A registered party awaits its rights and package vetting before binding. */
+  /**
+   * Checks the party's mapping, trader rights, local identity and package vetting before binding.
+   * Returns false when both the mapping and the trader's actAs right are absent.
+   */
   async isRegistered(trader: Caller, party: PartyTopology): Promise<boolean> {
     const traderLedger = ledgerForCaller(ledgerApiUrl, trader.accessToken);
     const [mapping, rights] = await Promise.all([

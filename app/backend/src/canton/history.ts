@@ -1,9 +1,10 @@
 import type { Ledger, Template, Transaction } from './ledger.js';
 
 /**
- * Searches a fixed range as the given party and every party accessible to the ledger user.
- * An empty result at a checked end offset proves the command was absent from this projection.
- * An incomplete range cannot establish absence.
+ * Looks for the command after `beginOffset`, through the ledger end recorded at the start.
+ * Filters by the supplied templates, the given party and the parties listed by the SDK.
+ * Returns a match even if earlier updates were pruned. With no match, `{ end }` means the full
+ * range was checked. Invalid offsets, gaps in the pages or missing history yield `'incomplete'`.
  */
 export async function findCommandTransaction(
   ledger: Ledger,
@@ -17,7 +18,7 @@ export async function findCommandTransaction(
   if (beginOffset === end) return { end };
   const [{ participantPrunedUpToInclusive: prunedOffset = 0 }, readers] = await Promise.all([
     ledger.api.get('/v2/state/latest-pruned-offsets'),
-    (await ledger.sdk()).party.list(),
+    ledger.sdk().then((sdk) => sdk.party.list()),
   ]);
   if (!Number.isSafeInteger(prunedOffset) || prunedOffset < 0) return 'incomplete';
   const cumulative = templates.map((template) => ({
@@ -54,7 +55,7 @@ export async function findCommandTransaction(
     }
     cursor = pageEnd;
   }
-  // A surviving update proves success. Missing events in a pruned range cannot prove non-execution.
+  // Pruning may have removed a matching transaction from the requested range.
   if (prunedOffset > beginOffset) return 'incomplete';
   return { end };
 }

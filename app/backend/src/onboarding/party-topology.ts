@@ -14,6 +14,7 @@ import {
 import { topologyReadEndpoint } from '../platform/config.js';
 import { HttpError } from '../platform/errors.js';
 
+/** Maps invalid keys, invalid signatures and changed topology to onboarding HTTP errors. */
 export function throwTopologyError(error: unknown): never {
   if (error instanceof InvalidSigningKey) throw new HttpError(400, error.message, 'INVALID_PARTY_KEY');
   if (error instanceof InvalidTopologySignature)
@@ -34,7 +35,7 @@ export function verifyTopologySignature(
   }
 }
 
-/** A changed host, party or key conflicts with the topology this application signed. */
+/** Checks the active party, host and signing key against the registration signed by the wallet. */
 export function verifyEffectiveParty(mapping: PartyMapping, registered: RegisteredParty): void {
   if (!isRegistrationOf(mapping, registered)) {
     throw new HttpError(
@@ -45,6 +46,7 @@ export function verifyEffectiveParty(mapping: PartyMapping, registered: Register
   }
 }
 
+/** Reads the party's active mapping on the synchronizer. Multiple exact matches are an error. */
 export async function effectiveParty(partyId: string, synchronizerId: string) {
   const mappings = await partyMappings(topologyReadEndpoint(), partyId, synchronizerId);
   if (mappings.length > 1) throw new Error('The venue returned multiple active party mappings');

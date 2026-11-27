@@ -40,6 +40,7 @@ async function ensureOperatorUser(
   }
 }
 
+/** Registers the DEX realm on the participant. An existing registration must match the realm's token settings. */
 async function ensureIdentityProvider(administrator: Ledger): Promise<void> {
   const desired = {
     identityProviderId: dexIdentityProviderId,
@@ -61,6 +62,7 @@ async function ensureIdentityProvider(administrator: Ledger): Promise<void> {
   }
 }
 
+/** Signs in once and returns a client for Keycloak's realm administration API. */
 async function keycloakAdmin() {
   const admin = await fetch(`${keycloakInternalUrl}/realms/master/protocol/openid-connect/token`, {
     method: 'POST',
@@ -102,6 +104,7 @@ const machinePolicy = {
   directAccessGrantsEnabled: false,
 };
 
+/** Finds the client's enabled service account. Passing scopes allows bootstrap to create a missing client. */
 async function machineClient(admin: KeycloakAdmin, realm: string, clientId: string, createWithScopes?: string[]) {
   const query = `clients?${new URLSearchParams({ clientId }).toString()}`;
   type KeycloakClient = Record<string, unknown> & { id: string };
@@ -129,6 +132,7 @@ async function machineClient(admin: KeycloakAdmin, realm: string, clientId: stri
   return { realm, clientId, path, userId: user.id };
 }
 
+/** Checks that the expected realm issued this token for the service account, client and audience. */
 async function verifyServiceToken(
   client: Awaited<ReturnType<typeof machineClient>>,
   token: string,
@@ -149,6 +153,7 @@ async function verifyServiceToken(
     throw new Error(`Keycloak returned a token for a different client than ${client.clientId}`);
 }
 
+/** Imports the demo operator into Keycloak and checks the saved login, including when the user already exists. */
 async function importDemoOperator(admin: KeycloakAdmin, subject: string, username: string): Promise<void> {
   const email = required('DEX_DEMO_OPERATOR_EMAIL');
   await admin(dexIdentityProviderId, 'partialImport', {
@@ -187,7 +192,7 @@ async function operatorService(admin: KeycloakAdmin): Promise<LedgerApi> {
   return ledgerForCaller(ledgerApiUrl, token);
 }
 
-/** Authenticates the seed service before recovering any grants left by an interrupted run. */
+/** Authenticates the seeder so bootstrap can revoke any rights left by an interrupted run. */
 export async function connectSeeder(administrator: Ledger) {
   const admin = await keycloakAdmin();
   const realm = 'AppProvider';
@@ -255,6 +260,7 @@ export async function provisionIdentities(
   if (!account) throw new Error('The operator login is already bound to a different party');
 }
 
+/** Revokes the seeder's rights to act as the venue parties. Unexpected rights stop bootstrap for inspection. */
 async function clearSeederRights(administrator: Ledger, userId: string, parties: string[]): Promise<void> {
   const user = await (await administrator.sdk()).user.create({ userId, primaryParty: '', userRights: {} });
   if (user.id !== userId || user.primaryParty || user.isDeactivated === true || user.identityProviderId) {
@@ -268,6 +274,7 @@ async function clearSeederRights(administrator: Ledger, userId: string, parties:
   await revokeRights(administrator, administrator.api, '', userId, rights);
 }
 
+/** Removes any Ledger API rights held by the demo operator's browser login. A missing ledger user needs no cleanup. */
 async function clearBrowserRights(administrator: Ledger, scoped: LedgerApi, subject: string): Promise<void> {
   const rights = await userRights(scoped, subject).catch((error: unknown) => {
     if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'USER_NOT_FOUND') return [];
@@ -276,6 +283,7 @@ async function clearBrowserRights(administrator: Ledger, scoped: LedgerApi, subj
   await revokeRights(administrator, scoped, dexIdentityProviderId, subject, rights);
 }
 
+/** Revokes the listed rights and checks that the user has none left. */
 async function revokeRights(
   administrator: Ledger,
   reader: LedgerApi,

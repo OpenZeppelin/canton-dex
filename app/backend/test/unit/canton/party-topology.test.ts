@@ -3,22 +3,20 @@ import {
   isHostActive,
   isRegistrationOf,
   signingKeyFingerprint,
+  TopologyMismatch,
   verifyPreparedTopology,
 } from '@canton-dex/shared/topology';
 import { SigningKeyUsage, v30_topology as v30, v31_topology as v31 } from '@canton-network/core-ledger-proto';
 import { describe, expect, it } from 'vitest';
-import { signingIdentity } from '../../../src/canton/party-topology.js';
 import {
-  throwTopologyError,
-  verifyEffectiveParty,
+  InvalidSigningKey,
+  InvalidTopologySignature,
+  signingIdentity,
   verifyTopologySignature,
-} from '../../../src/onboarding/party-topology.js';
+} from '../../../src/canton/party-topology.js';
 import { ALL_USAGES, registration, signingKey, walletKey, walletSignature } from './topology-fixture.js';
 
 const ALGORITHMS = ['ED25519', 'SECP256K1'] as const;
-const invalidKey = { status: 400, code: 'INVALID_PARTY_KEY' };
-const invalidSignature = { status: 400, code: 'INVALID_PREPARATION_SIGNATURE' };
-const topologyChanged = { status: 409, code: 'PARTY_TOPOLOGY_CHANGED' };
 
 const fixedKey = walletKey('SECP256K1');
 
@@ -85,7 +83,7 @@ describe('wallet key identity', () => {
         ),
     ],
   ])('rejects %s as a wallet key', async (_case, publicKey) => {
-    await expect(signingIdentity(publicKey()).catch(throwTopologyError)).rejects.toMatchObject(invalidKey);
+    await expect(signingIdentity(publicKey())).rejects.toBeInstanceOf(InvalidSigningKey);
   });
 });
 
@@ -120,7 +118,7 @@ describe('wallet signature over the multihash', () => {
     for (const candidate of candidates) {
       expect(() => {
         verifyTopologySignature(topology, candidate);
-      }, candidate).toThrow(expect.objectContaining(invalidSignature));
+      }, candidate).toThrow(InvalidTopologySignature);
     }
   });
 
@@ -129,7 +127,7 @@ describe('wallet signature over the multihash', () => {
     const { topology } = await registration(ed25519);
     expect(() => {
       verifyTopologySignature(topology, walletSignature(secp256k1, topology.multiHash));
-    }).toThrow(expect.objectContaining(invalidSignature));
+    }).toThrow(InvalidTopologySignature);
   });
 
   it('rejects everything when the stored multihash or key is unreadable', async () => {
@@ -138,10 +136,10 @@ describe('wallet signature over the multihash', () => {
     const signature = walletSignature(key, topology.multiHash);
     expect(() => {
       verifyTopologySignature({ ...topology, multiHash: '' }, signature);
-    }).toThrow(expect.objectContaining(invalidSignature));
+    }).toThrow(InvalidTopologySignature);
     expect(() => {
       verifyTopologySignature({ ...topology, publicKey: 'AAAA' }, signature);
-    }).toThrow(expect.objectContaining(invalidKey));
+    }).toThrow(InvalidSigningKey);
   });
 });
 
@@ -158,13 +156,10 @@ describe('prepared topology', () => {
       await expect(verifyPreparedTopology(topology, algorithm)).resolves.toBeUndefined();
       expect(isRegistrationOf(mapping, topology)).toBe(true);
       expect(isHostActive(mapping)).toBe(true);
-      expect(() => {
-        verifyEffectiveParty(mapping, topology);
-      }).not.toThrow();
     },
   );
 
-  it('reports a different party, host or key with the code that marks the registration as conflicting', async () => {
+  it('reports a topology mismatch for a different party, host or key', async () => {
     const key = walletKey('SECP256K1');
     const { topology } = await registration(key);
     for (const expected of [
@@ -172,9 +167,9 @@ describe('prepared topology', () => {
       { participantId: 'another-venue::1220' },
       { publicKey: walletKey('SECP256K1').publicKey },
     ]) {
-      await expect(
-        verifyPreparedTopology({ ...topology, ...expected }, 'SECP256K1').catch(throwTopologyError),
-      ).rejects.toMatchObject(topologyChanged);
+      await expect(verifyPreparedTopology({ ...topology, ...expected }, 'SECP256K1')).rejects.toBeInstanceOf(
+        TopologyMismatch,
+      );
     }
   });
 
@@ -207,12 +202,7 @@ describe('prepared topology', () => {
   ])('rejects a mapping with %s, prepared or effective', async (_case, mapping) => {
     const { topology, mapping: changed } = await registration(fixedKey, { mapping });
     expect(isRegistrationOf(changed, topology)).toBe(false);
-    expect(() => {
-      verifyEffectiveParty(changed, topology);
-    }).toThrow(expect.objectContaining(topologyChanged));
-    await expect(verifyPreparedTopology(topology, 'SECP256K1').catch(throwTopologyError)).rejects.toMatchObject(
-      topologyChanged,
-    );
+    await expect(verifyPreparedTopology(topology, 'SECP256K1')).rejects.toBeInstanceOf(TopologyMismatch);
   });
 
   it.each<[string, object]>([

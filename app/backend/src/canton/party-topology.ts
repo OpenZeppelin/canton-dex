@@ -9,10 +9,12 @@ import {
 import { credentials } from '@grpc/grpc-js';
 import { GrpcTransport } from '@protobuf-ts/grpc-transport';
 
+/** The public key uses an unsupported key type or encoding. */
 export class InvalidSigningKey extends Error {}
+/** The multihash or signature could not be decoded, or the signature failed verification. */
 export class InvalidTopologySignature extends Error {}
 
-/** Decodes standard base64 with or without padding; malformed or truncated text gives undefined. */
+/** Decodes nonempty canonical base64, with or without padding. Other inputs return undefined. */
 function decodeBase64Strict(encoded: string): Buffer | undefined {
   const decoded = Buffer.from(encoded, 'base64');
   const canonical = decoded.toString('base64');
@@ -46,6 +48,7 @@ export async function signingIdentity(
   return { algorithm, fingerprint: await signingKeyFingerprint(Buffer.from(spkiBase64, 'base64'), algorithm) };
 }
 
+/** Forms the party ID using the signing key's fingerprint as its namespace. */
 export function externalPartyId(partyHint: string, fingerprint: string): string {
   return `${partyHint}::${fingerprint}`;
 }

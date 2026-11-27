@@ -1,55 +1,11 @@
 import type { PartyTopology } from '@canton-dex/shared';
-import type { LedgerCommonSchemas } from '@canton-network/wallet-sdk';
 import { verifyPreparedTopology, type SigningAlgorithm } from '@canton-dex/shared/topology';
 import type { LedgerApi } from './ledger.js';
 import { signingIdentity } from './party-topology.js';
 
-/** Reads the fields of the participant's `JsCantonError` body, which the SDK rejects with. Thrown values are unverified. */
+/** SDK calls can reject with a Canton error body. Each field still needs a type or value check. */
 function cantonError(error: unknown): { code?: unknown; cause?: unknown; grpcCodeValue?: unknown } {
   return typeof error === 'object' && error !== null ? error : {};
-}
-
-/** Returns false if the participant's user does not match the requested active identity. */
-export async function ensureActiveLedgerUser(
-  api: LedgerApi,
-  userId: string,
-  identityProviderId: string,
-  rights: LedgerCommonSchemas['Right'][],
-  primaryParty?: string,
-): Promise<boolean> {
-  let user: LedgerCommonSchemas['User'];
-  let alreadyExisted = false;
-  try {
-    const identity = {
-      id: userId,
-      identityProviderId,
-      ...(primaryParty ? { primaryParty } : {}),
-    };
-    ({ user } = await api.post('/v2/users', { body: { user: identity, rights } }));
-  } catch (error) {
-    const { code } = cantonError(error);
-    if (code !== 'USER_ALREADY_EXISTS' && code !== 6) throw error;
-    ({ user } = await api.get('/v2/users/{user-id}', {
-      path: { 'user-id': userId },
-      query: { 'identity-provider-id': identityProviderId },
-    }));
-    alreadyExisted = true;
-  }
-  if (
-    user.id !== userId ||
-    user.identityProviderId !== identityProviderId ||
-    user.isDeactivated === true ||
-    (user.primaryParty || undefined) !== primaryParty
-  ) {
-    return false;
-  }
-  if (alreadyExisted && rights.length) {
-    await api.post('/v2/users/{user-id}/rights', {
-      path: { 'user-id': userId },
-      body: { userId, identityProviderId, rights },
-    });
-  }
-  return true;
 }
 
 /** Parses an RFC 3339 UTC timestamp with up to nine fraction digits. */
@@ -59,7 +15,10 @@ function epochNanos(timestamp: string): bigint {
   return BigInt(Date.parse(seconds + 'Z')) * 1_000_000n + BigInt(fraction.padEnd(9, '0'));
 }
 
-/** A lost allocation response surfaces as "already exists" on retry. Other participant errors may be definitive. */
+/**
+ * Classifies known allocation errors. A retry can report an existing party after a lost response.
+ * Returns `undefined` when the error leaves the outcome unknown.
+ */
 export function allocationFailure(error: unknown) {
   const { code, cause, grpcCodeValue } = cantonError(error);
   // Canton can wrap EXTERNAL_PARTY_ALREADY_EXISTS in INVALID_ARGUMENT or ALREADY_EXISTS.
@@ -75,13 +34,9 @@ export function allocationFailure(error: unknown) {
   return undefined;
 }
 
+/** Identifies the participant serving this Ledger API connection. */
 export async function participantId(api: LedgerApi): Promise<string> {
   return (await api.get('/v2/parties/participant-id')).participantId;
-}
-
-export async function connectedSynchronizers(api: LedgerApi, query: { party: string; identityProviderId?: string }) {
-  const { connectedSynchronizers = [] } = await api.get('/v2/state/connected-synchronizers', { query });
-  return connectedSynchronizers;
 }
 
 /** Checks the participant and the local party record within the supplied identity provider. */
@@ -108,7 +63,10 @@ export async function isLocalParty(
   );
 }
 
-/** Reads the party's hosting permission and the package's registration and vetting at the current time. */
+/**
+ * Checks that the participant can confirm for the party on this synchronizer and that the package
+ * is registered and currently vetted there. The vetting end time is exclusive.
+ */
 export async function isHostedAndVetted(
   api: LedgerApi,
   party: Pick<PartyTopology, 'partyId' | 'participantId' | 'synchronizerId'>,
@@ -116,7 +74,7 @@ export async function isHostedAndVetted(
   packageId: string,
 ) {
   const [synchronizers, { packageStatus }, { vettedPackages = [] }] = await Promise.all([
-    connectedSynchronizers(api, { party: party.partyId, identityProviderId }),
+    api.connectedSynchronizers({ party: party.partyId, identityProviderId }),
     api.get('/v2/packages/{package-id}/status', { path: { 'package-id': packageId } }),
     api.post('/v2/package-vetting/list', {
       body: {
@@ -183,7 +141,10 @@ export async function generatePartyTopology(
   return topology;
 }
 
-/** Verifies the stored identity before connecting and submitting the signed topology for the specified user. */
+/**
+ * Rechecks the stored topology before submitting it with the wallet's signature. Waits for
+ * allocation and checks that the participant returned the expected party ID.
+ */
 export async function allocateExternalParty(
   connect: () => LedgerApi,
   party: PartyTopology,

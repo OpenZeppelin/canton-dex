@@ -3,8 +3,8 @@ import type { Db } from '../platform/database.js';
 import type { Account } from './authentication.js';
 
 /**
- * Loads the account for a validated token, creating it as a TRADER on first use. Roles come from
- * the database; token claims cannot change them. Concurrent first requests create one account.
+ * Loads the account for a verified token. The first request creates a TRADER account.
+ * Concurrent requests for the same issuer and subject get the same account and its stored role.
  */
 export async function findOrCreateAccount(
   db: Db,
