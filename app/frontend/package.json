@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "vitest run --no-cache"
+    "test": "vitest run"
   },
   "dependencies": {
     "@canton-dex/client": "0.0.0",

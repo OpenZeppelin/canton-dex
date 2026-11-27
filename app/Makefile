@@ -84,7 +84,7 @@ run-frontend: build-client
 # Drives the running stack through Keycloak, the backend and Canton. Start it first with `make docker-run`.
 .PHONY: test-e2e
 test-e2e: build-client
-	@npx vitest run --no-cache --root e2e
+	@npx vitest run --root e2e
 
 # --- Daml contracts ----------------------------------------------------------
 .PHONY: build-contracts test-contracts lint-contracts

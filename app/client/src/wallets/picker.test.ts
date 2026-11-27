@@ -10,6 +10,11 @@ function popup() {
     closed: false,
     location: { href: '' },
     focus: vi.fn(),
+    waitForPicker() {
+      return vi.waitFor(() => {
+        expect(this.location.href).toBe('blob:wallet-picker');
+      });
+    },
     close() {
       this.closed = true;
     },
@@ -50,9 +55,7 @@ it.each([gateway, 'https://wallet.example/api/v0/dapp'])(
     const { win, open } = popup();
     const result = selectCantonWallet(gateway);
     expect(open).toHaveBeenCalledWith('', 'wallet-popup', expect.any(String));
-    await vi.waitFor(() => {
-      expect(win.location.href).toBe('blob:wallet-picker');
-    });
+    await win.waitForPicker();
     expect(window.localStorage.getItem('splice_wallet_picker_entries')).toContain(gateway);
     choose(window, 'remote:other', 'remote', 'https://unselected.example');
     choose(win, 'remote:' + url, 'remote', url);
@@ -78,9 +81,7 @@ it('routes the selected announcement to its target and closes the picker', async
     { once: true },
   );
   const result = selectCantonWallet('');
-  await vi.waitFor(() => {
-    expect(win.location.href).toBe('blob:wallet-picker');
-  });
+  await win.waitForPicker();
   choose(win, 'browser:ext:second', 'browser');
   win.close();
   expect(await result).toEqual({ kind: 'extension', id: 'browser:ext:second', target: 'chosen-target' });
@@ -92,9 +93,7 @@ it('returns the injected provider without connecting it during selection', async
   const provider = { request: vi.fn() };
   vi.stubGlobal('canton', provider);
   const result = selectCantonWallet('');
-  await vi.waitFor(() => {
-    expect(win.location.href).toBe('blob:wallet-picker');
-  });
+  await win.waitForPicker();
   choose(win, 'browser', 'browser');
   expect(await result).toEqual({ kind: 'extension', id: 'browser', target: provider });
   expect(provider.request).not.toHaveBeenCalled();
@@ -105,9 +104,7 @@ it.each(['close', 'abort'])('cancels the active picker on %s', async (action) =>
   const { win } = popup();
   const controller = new AbortController();
   const result = selectCantonWallet(gateway, controller.signal);
-  await vi.waitFor(() => {
-    expect(win.location.href).toBe('blob:wallet-picker');
-  });
+  await win.waitForPicker();
   if (action === 'close') win.close();
   else controller.abort();
   expect(await result).toBeUndefined();
@@ -119,17 +116,13 @@ it('accepts a selection from the next picker immediately after cancelling the pr
   const first = popup();
   const controller = new AbortController();
   const cancelled = selectCantonWallet(gateway, controller.signal);
-  await vi.waitFor(() => {
-    expect(first.win.location.href).toBe('blob:wallet-picker');
-  });
+  await first.win.waitForPicker();
   controller.abort();
 
   const next = popup();
   const selected = vi.fn();
   const active = selectCantonWallet(gateway).then(selected);
-  await vi.waitFor(() => {
-    expect(next.win.location.href).toBe('blob:wallet-picker');
-  });
+  await next.win.waitForPicker();
   choose(first.win, 'remote:old', 'remote', 'https://old.example');
   choose(next.win, 'remote:' + gateway, 'remote', gateway);
   await vi.advanceTimersByTimeAsync(500);

@@ -21,7 +21,7 @@
     "build": "out=$(mktemp -d) && trap 'rm -rf \"$out\"' EXIT && tsc -p tsconfig.build.json --outDir \"$out\" && mkdir -p dist && rm -rf dist/* && cp -R \"$out\"/. dist/",
     "typecheck": "tsc --noEmit",
     "pretest": "npm run build",
-    "test": "npm run typecheck && vitest run --no-cache"
+    "test": "npm run typecheck && vitest run"
   },
   "dependencies": {
     "@canton-dex/shared": "0.0.0",

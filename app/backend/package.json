@@ -12,7 +12,7 @@
     "start": "node dist/main.js",
     "typecheck": "tsc -p tsconfig.json",
     "pretest": "npm run build",
-    "test": "vitest run --no-cache"
+    "test": "vitest run"
   },
   "dependencies": {
     "@canton-dex/shared": "0.0.0",

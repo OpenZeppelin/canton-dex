@@ -7,6 +7,7 @@ import {
   verifyPreparedTopology,
 } from '@canton-dex/shared/topology';
 import {
+  ListPartyToParticipantRequest,
   SigningKeyUsage,
   TopologyManagerReadServiceClient,
   v30_topology as v30,
@@ -47,25 +48,23 @@ function spkiOf(publicKey: import('node:crypto').KeyObject | Buffer, compress = 
 
 it('sends the exact party filter, synchronizer store and snapshot in the gRPC topology request', async () => {
   const unavailable = new Error('Participant unavailable');
-  const read = vi.spyOn(TopologyManagerReadServiceClient.prototype, 'listPartyToParticipant').mockImplementation(() => {
-    throw unavailable;
-  });
-  vi.useFakeTimers({ toFake: ['Date'] });
-  const snapshot = new Date('2026-11-26T11:30:00.456Z');
-  vi.setSystemTime(snapshot);
+  const snapshot = '2026-11-26T11:30:00.456Z';
+  const read = vi
+    .spyOn(TopologyManagerReadServiceClient.prototype, 'listPartyToParticipant')
+    .mockImplementation((request) => {
+      expect(ListPartyToParticipantRequest.toJson(request)).toEqual({
+        filterParty: 'trader::123',
+        baseQuery: {
+          store: { synchronizer: { id: 'sync::456' } },
+          operation: 'TOPOLOGY_CHANGE_OP_ADD_REPLACE',
+          snapshot,
+        },
+      });
+      throw unavailable;
+    });
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(snapshot) });
   try {
     await expect(partyMappings('localhost:1', 'trader::123', 'sync::456')).rejects.toBe(unavailable);
-    expect(read.mock.calls[0]?.[0]).toMatchObject({
-      filterParty: 'trader::123',
-      baseQuery: {
-        store: { store: { oneofKind: 'synchronizer', synchronizer: { kind: { oneofKind: 'id', id: 'sync::456' } } } },
-        operation: v30.Enums_TopologyChangeOp.ADD_REPLACE,
-        timeQuery: {
-          oneofKind: 'snapshot',
-          snapshot: { seconds: BigInt(Math.floor(snapshot.getTime() / 1000)), nanos: 456_000_000 },
-        },
-      },
-    });
   } finally {
     read.mockRestore();
     vi.useRealTimers();

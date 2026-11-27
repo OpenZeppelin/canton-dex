@@ -136,18 +136,12 @@ function injectedWallet(respond: (method: string) => unknown) {
 }
 
 it('supports injected providers without assuming a creation UI or transaction notifications', async () => {
-  const { events, request, wallet } = injectedWallet((method) =>
-    method === 'connect'
-      ? connection
-      : method === 'status'
-        ? {
-            ...initialStatus,
-            provider: { id: 'independent' },
-          }
-        : method === 'listAccounts'
-          ? [allocated]
-          : null,
-  );
+  const replies: Record<string, unknown> = {
+    connect: connection,
+    status: { ...initialStatus, provider: { id: 'independent' } },
+    listAccounts: [allocated],
+  };
+  const { events, request, wallet } = injectedWallet((method) => replies[method] ?? null);
   await wallet.connect();
   expect(wallet.creationInstructions).toBeUndefined();
   expect(await wallet.accounts()).toEqual([allocated]);
@@ -174,20 +168,15 @@ it('supports injected providers without assuming a creation UI or transaction no
 });
 
 it.each(['connect', 'status'])('ignores a late %s response after the user leaves the wallet', async (method) => {
-  let reply!: (value: unknown) => void;
-  const pending = new Promise((resolve) => {
-    reply = resolve;
-  });
-  const { wallet, request } = injectedWallet((name) => (name === method ? pending : connection));
+  const reply = Promise.withResolvers<unknown>();
+  const { wallet, request } = injectedWallet((name) => (name === method ? reply.promise : connection));
   const operation = wallet.connect();
-  await vi.waitFor(() => {
-    expect(request.mock.calls.at(-1)?.[0].method).toBe(method);
-  });
+  await expect.poll(() => request.mock.calls.at(-1)?.[0].method).toBe(method);
   const cancelled = expect(operation).rejects.toThrow('disconnected');
   wallet.dispose();
   await cancelled;
-  reply(method === 'status' ? { ...initialStatus, provider: { id: 'browser:ext:canton-wallet' } } : connection);
-  await pending;
+  reply.resolve(method === 'status' ? { ...initialStatus, provider: { id: 'browser:ext:canton-wallet' } } : connection);
+  await reply.promise;
   expect(wallet.creationInstructions).toBeUndefined();
   if (method === 'connect') expect(request).toHaveBeenCalledOnce();
 });
