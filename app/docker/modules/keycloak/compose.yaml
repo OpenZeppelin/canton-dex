@@ -14,9 +14,9 @@ services:
     volumes:
       - ${MODULES_DIR}/keycloak/conf/nginx.conf:/etc/nginx/templates/nginx.conf.template:ro
     ports:
-      - "127.0.0.1:${KEYCLOAK_PORT}:8082"
+      - "127.0.0.1:${KEYCLOAK_PORT}:${KEYCLOAK_PORT}"
     healthcheck:
-      test: ["CMD", "curl", "--noproxy", "*", "-fsS", "-o", "/dev/null", "http://nginx-keycloak:8082/realms/AppProvider/protocol/openid-connect/certs"]
+      test: ["CMD", "curl", "--noproxy", "*", "-fsS", "-o", "/dev/null", "http://nginx-keycloak:${KEYCLOAK_PORT}/realms/AppProvider/protocol/openid-connect/certs"]
       start_period: 60s
       start_interval: 1s
       interval: 30s

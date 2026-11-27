@@ -15,4 +15,4 @@ exec docker compose --project-directory . "${env_files[@]}" \
   --env-file docker/modules/keycloak/compose.env \
   -f docker/modules/localnet/compose.yaml -f docker/modules/localnet/resource-constraints.yaml \
   -f docker/modules/keycloak/compose.yaml -f docker/modules/keycloak/resource-constraints.yaml \
-  -f docker/modules/stack/compose.yaml "$@"
+  -f docker/modules/stack/compose.yaml -f docker/modules/stack/demo.yaml "$@"
