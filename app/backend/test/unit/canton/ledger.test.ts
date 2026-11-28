@@ -154,36 +154,30 @@ it('checks the participant’s authenticated user before the first command and a
   let now = Date.now();
   vi.spyOn(Date, 'now').mockImplementation(() => now);
   let userId = 'someone-else';
-  const submit = vi.fn(() => Response.json({ transaction: { updateId: 'ok' } }));
+  const submit = vi.fn(() => ({ transaction: { updateId: 'ok' } }));
+  const routes: Record<string, () => object> = {
+    '/discovery': () => ({ token_endpoint: 'http://auth.test/token' }),
+    '/token': () => ({ access_token: accessToken('operator'), expires_in: 60 }),
+    '/v2/version': () => ({ version: '3.7.3' }),
+    '/v2/authenticated-user': () => ({ user: { id: userId } }),
+    '/v2/commands/submit-and-wait-for-transaction': submit,
+  };
   vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
-    switch (new URL(new Request(input, init).url).pathname) {
-      case '/discovery':
-        return Promise.resolve(Response.json({ token_endpoint: 'http://auth.test/token' }));
-      case '/token':
-        return Promise.resolve(Response.json({ access_token: accessToken('operator'), expires_in: 60 }));
-      case '/v2/version':
-        return Promise.resolve(Response.json({ version: '3.7.3' }));
-      case '/v2/authenticated-user':
-        return Promise.resolve(Response.json({ user: { id: userId } }));
-      case '/v2/commands/submit-and-wait-for-transaction':
-        return Promise.resolve(submit());
-      default:
-        throw new Error('Unexpected Ledger request');
-    }
+    const path = new URL(new Request(input, init).url).pathname;
+    const respond = routes[path];
+    if (!respond) throw new Error(`Unexpected Ledger request: ${path}`);
+    return Promise.resolve(Response.json(respond()));
   });
   const client = ledger('operator');
-  await expect(client.submit(['party'], [], [])).rejects.toThrow(
-    'The participant authenticated a different Ledger user',
-  );
-  await expect(client.sdk()).rejects.toThrow('The participant authenticated a different Ledger user');
+  const mismatch = 'The participant authenticated a different Ledger user';
+  await expect(client.submit(['party'], [], [])).rejects.toThrow(mismatch);
+  await expect(client.sdk()).rejects.toThrow(mismatch);
   expect(submit).not.toHaveBeenCalled();
   userId = 'operator';
   await client.submit(['party'], [], []);
   now += 61_000;
   userId = 'different-user';
-  await expect(client.submit(['party'], [], [])).rejects.toThrow(
-    'The participant authenticated a different Ledger user',
-  );
+  await expect(client.submit(['party'], [], [])).rejects.toThrow(mismatch);
   expect(submit).toHaveBeenCalledOnce();
 });
 

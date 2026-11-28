@@ -7,12 +7,11 @@ import { isUserRejection } from './wallet.js';
 import {
   isWalletConnected,
   listAllocatedAccounts,
-  transactionListener,
+  transactionReply,
   walletReply,
   walletRequest,
   WalletNotifications,
   type PartyWallet,
-  type WalletMethod,
 } from './party-wallet.js';
 
 export function extensionWallet(target: string | NonNullable<Window['canton']>): PartyWallet {
@@ -21,10 +20,8 @@ export function extensionWallet(target: string | NonNullable<Window['canton']>):
   const provider =
     transport instanceof WindowTransport ? new DappSyncProvider({ submit: transport.submit }) : transport;
   // window.canton narrows the ledgerApi parameter type; the four wallet methods have identical signatures.
-  const client: Pick<DappClient, WalletMethod> = new DappClient(
-    provider as ConstructorParameters<typeof DappClient>[0],
-  );
-  let transaction: ReturnType<typeof transactionListener> | undefined;
+  const client = new DappClient(provider as ConstructorParameters<typeof DappClient>[0]);
+  let transaction: ReturnType<typeof transactionReply> | undefined;
   let submitting = false;
   const lifetime = new AbortController();
   const notifications = new WalletNotifications(dispose);
@@ -38,7 +35,7 @@ export function extensionWallet(target: string | NonNullable<Window['canton']>):
     accountsChanged: notifications.accountsChanged,
     statusChanged,
     disconnect: notifications.disconnect,
-    txChanged: (value) => transaction?.(value),
+    txChanged: (value) => transaction?.receive(value),
   };
   let unsubscribe: () => void;
   if ('onNotification' in transport) {
@@ -50,9 +47,13 @@ export function extensionWallet(target: string | NonNullable<Window['canton']>):
     };
   }
 
+  function clearTransaction() {
+    transaction = undefined;
+  }
+
   function dispose() {
     if (lifetime.signal.aborted) return;
-    transaction = undefined;
+    clearTransaction();
     notifications.status = undefined;
     unsubscribe();
     lifetime.abort(new Error('The wallet disconnected. Connect again.'));
@@ -85,28 +86,16 @@ export function extensionWallet(target: string | NonNullable<Window['canton']>):
       if (submitting) throw new Error('A wallet approval is already pending.');
       submitting = true;
       try {
-        await walletReply<undefined>(lifetime.signal, async (signal, resolve, reject) => {
-          const fail = (error: Error) => {
-            transaction = undefined;
-            if (signal.aborted) onLateFailure?.(error);
-            else reject(error);
-          };
-          const receive = transactionListener(
-            params.commandId,
-            () => {
-              transaction = undefined;
-              resolve(undefined);
-            },
-            fail,
-          );
-          transaction = receive;
+        await walletReply<undefined>(lifetime.signal, async (signal, reply) => {
+          const current = transactionReply(params.commandId, signal, reply, clearTransaction, onLateFailure);
+          transaction = current;
           try {
             await client.prepareExecute(params);
           } catch (cause) {
-            if (transaction === receive && isUserRejection(cause)) fail(toJsonRpcError(cause));
+            if (transaction === current && isUserRejection(cause)) current.fail(toJsonRpcError(cause));
             throw cause;
           }
-          if (!official()) resolve(undefined);
+          if (!official()) reply.resolve(undefined);
         });
       } finally {
         submitting = false;

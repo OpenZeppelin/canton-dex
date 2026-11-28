@@ -111,20 +111,20 @@ describe('enabling a trader', () => {
     }
   });
 
-  it('directs a Snap trader with an existing primary party to the existing-party flow', async () => {
+  const walletIdentity = { id: trader.account.subject, identityProviderId: dexIdentityProviderId };
+  const returningUser = { ...walletIdentity, primaryParty: 'existing::1220' };
+  function connectExistingUser(user: object) {
     connect(
       {},
       {
         'POST /v2/users': () => Promise.reject(cantonError({ code: 'USER_ALREADY_EXISTS' })),
-        'GET /v2/users/{user-id}': {
-          user: {
-            id: trader.account.subject,
-            identityProviderId: dexIdentityProviderId,
-            primaryParty: 'existing::1220',
-          },
-        },
+        'GET /v2/users/{user-id}': { user },
       },
     );
+  }
+
+  it('directs a Snap trader with an existing primary party to the existing-party flow', async () => {
+    connectExistingUser(returningUser);
     await expect(externalParties.enableUser(trader)).rejects.toMatchObject({
       status: 409,
       message: 'Your Ledger API user already has a primary party. Choose “Use an existing party” to connect it.',
@@ -172,33 +172,20 @@ describe('enabling a trader', () => {
     expect(transport.get).not.toHaveBeenCalled();
   });
 
-  it('preserves the primary party of a returning wallet user only for the same active identity', async () => {
-    const user = {
-      id: trader.account.subject,
-      identityProviderId: dexIdentityProviderId,
-      primaryParty: 'trader::1220',
-    };
-    for (const [existing, valid] of [
-      [user, true],
-      [{ ...user, id: 'another-user' }, false],
-      [{ ...user, identityProviderId: 'another-provider' }, false],
-      [{ ...user, isDeactivated: true }, false],
-    ] as const) {
-      connect(
-        {},
-        {
-          'POST /v2/users': () => Promise.reject(cantonError({ code: 'USER_ALREADY_EXISTS' })),
-          'GET /v2/users/{user-id}': { user: existing },
-        },
-      );
-      const result = externalParties.enableUser(trader, { preservePrimaryParty: true });
-      if (valid) await expect(result).resolves.toBeUndefined();
-      else await expect(result).rejects.toMatchObject({ status: 403 });
-      expect(operatorTransport.post).toHaveBeenCalledExactlyOnceWith('/v2/users', {
-        body: { user: { id: user.id, identityProviderId: dexIdentityProviderId }, rights: [] },
-      });
-      expect(operatorTransport.patch).not.toHaveBeenCalled();
-    }
+  it.each([
+    [returningUser, true],
+    [{ ...returningUser, id: 'another-user' }, false],
+    [{ ...returningUser, identityProviderId: 'another-provider' }, false],
+    [{ ...returningUser, isDeactivated: true }, false],
+  ] as const)('preserves the party only for the same active wallet user (%j)', async (existing, valid) => {
+    connectExistingUser(existing);
+    const result = externalParties.enableUser(trader, { preservePrimaryParty: true });
+    if (valid) await expect(result).resolves.toBeUndefined();
+    else await expect(result).rejects.toMatchObject({ status: 403 });
+    expect(operatorTransport.post).toHaveBeenCalledExactlyOnceWith('/v2/users', {
+      body: { user: walletIdentity, rights: [] },
+    });
+    expect(operatorTransport.patch).not.toHaveBeenCalled();
   });
 
   it('creates the operator user with its party and grants rights only to one that already existed', async () => {

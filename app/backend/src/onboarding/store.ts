@@ -7,6 +7,8 @@ import {
   type Onboarding,
   type OnboardingApplication,
   type OnboardingStatus,
+  type PartyPreparation,
+  type PartySubmission,
   type PartyTopology,
   type ReviewDecision,
 } from '@canton-dex/shared';
@@ -239,15 +241,18 @@ export function reserveRegistration(
   db: Db,
   accountId: string,
   id: string,
-  signatureToReserve: (row: OnboardingRow) => string | undefined,
+  submission: PartySubmission,
+  approvedPreparation: (onboarding: Onboarding, submission: PartySubmission) => PartyPreparation,
 ) {
   return db
     .transaction()
     .execute(async (trx) => {
       const row = await ownOnboarding(trx, accountId, id).forUpdate().executeTakeFirst();
       if (!row) throw new NotFound();
-      const signature = signatureToReserve(row);
-      if (signature === undefined) return;
+      const party = approvedPreparation(toOnboarding(row), submission);
+      if (party.status === 'CONFIRMED' || party.status === 'SUBMITTING') return;
+      const signature = row.party_signature ?? submission.signature;
+      if (!signature) throw new HttpError(400, 'Sign the prepared topology before submitting it', 'INVALID_REQUEST');
       const allocationAttempt = (row.registration_attempts ?? 0) + 1;
       await trx
         .updateTable('onboardings')
@@ -265,13 +270,13 @@ function pendingRegistration(db: Db, row: OnboardingRow) {
     .updateTable('onboardings')
     .where('id', '=', row.id)
     .where('preparation_id', '=', row.preparation_id)
+    .where('registration_attempts', '=', row.registration_attempts)
     .where('party_status', 'in', ['SUBMITTING', 'UNRESOLVED']);
 }
 
 /** Records a failure only for the current attempt. A rejection releases its signature so the trader can prepare again. */
 export function saveRegistrationFailure(db: Db, row: OnboardingRow, status: 'REJECTED' | 'CONFLICT' | 'UNRESOLVED') {
   return pendingRegistration(db, row)
-    .where('registration_attempts', '=', row.registration_attempts)
     .set(
       status === 'REJECTED'
         ? { party_status: status, party_signature: null, registration_attempts: null }
@@ -288,9 +293,7 @@ export function confirmRegistration(db: Db, row: OnboardingRow) {
   return db
     .transaction()
     .execute(async (trx) => {
-      const proof = row.party_challenge
-        ? updateCurrentProof(trx, row)
-        : pendingRegistration(trx, row).where('registration_attempts', '=', row.registration_attempts);
+      const proof = row.party_challenge ? updateCurrentProof(trx, row) : pendingRegistration(trx, row);
       const confirmed = await proof.set({ party_status: 'CONFIRMED' }).returningAll().executeTakeFirst();
       if (!confirmed) return;
       const partyId = proofPartyId(confirmed);

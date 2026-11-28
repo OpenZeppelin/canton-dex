@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { scanHistory } from './history.js';
-import { epochNanos, requireObject, type Ledger } from './ledger.js';
+import { epochNanos, requireObject, type Ledger, type Transaction } from './ledger.js';
 
 const pingName = 'Canton.Internal.Ping:Ping';
 const pingTemplate = `#canton-builtin-admin-workflow-ping:${pingName}`;
@@ -22,29 +22,24 @@ export async function findPing(
   ledger: Ledger,
   { initiator, responder, id, synchronizerId, afterOffset, recordedThrough }: PingQuery,
 ): Promise<boolean | 'incomplete'> {
-  const scan = await scanHistory(
-    ledger,
-    afterOffset,
-    () => [responder],
-    [pingTemplate],
-    (tx) => {
-      if (tx.synchronizerId !== synchronizerId || epochNanos(tx.recordTime) > epochNanos(recordedThrough)) return;
-      const found = tx.events.some((event) => {
-        if (!('CreatedEvent' in event)) return false;
-        const { templateId, signatories, observers, witnessParties, createArgument } = event.CreatedEvent;
-        if (
-          templateId !== pingTemplateId ||
-          !isDeepStrictEqual(signatories, [initiator]) ||
-          !isDeepStrictEqual(observers, [responder])
-        )
-          return false;
-        if (!Array.isArray(witnessParties)) throw new Error('Expected a list of witness parties');
-        if (!witnessParties.includes(responder)) return false;
-        const args = requireObject(createArgument);
-        return args.initiator === initiator && args.responder === responder && args.id === id;
-      });
-      if (found) return true;
-    },
-  );
+  function match(tx: Transaction) {
+    if (tx.synchronizerId !== synchronizerId || epochNanos(tx.recordTime) > epochNanos(recordedThrough)) return;
+    if (!Array.isArray(tx.events)) throw new Error('Expected a list of transaction events');
+    for (const event of tx.events) {
+      if (!('CreatedEvent' in event)) continue;
+      const { templateId, signatories, observers, witnessParties, createArgument } = event.CreatedEvent;
+      if (
+        templateId !== pingTemplateId ||
+        !isDeepStrictEqual(signatories, [initiator]) ||
+        !isDeepStrictEqual(observers, [responder])
+      )
+        continue;
+      if (!Array.isArray(witnessParties)) throw new Error('Expected a list of witness parties');
+      if (!witnessParties.includes(responder)) continue;
+      const args = requireObject(createArgument);
+      if (args.initiator === initiator && args.responder === responder && args.id === id) return true;
+    }
+  }
+  const scan = await scanHistory(ledger, afterOffset, () => [responder], [pingTemplate], match);
   return scan === 'incomplete' ? scan : scan.result === true;
 }

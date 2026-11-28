@@ -10,7 +10,7 @@ import {
 } from '../canton/external-parties.js';
 import { ledgerForCaller, LedgerUserAlreadyHasParty, userRights } from '../canton/ledger.js';
 import { signingIdentity } from '../canton/party-topology.js';
-import { ensureDexLedgerUser, InactiveOrMismatchedLedgerUser } from '../iam/ledger-user.js';
+import { ensureDexLedgerUser } from '../iam/ledger-user.js';
 import type { Caller } from '../iam/authentication.js';
 import { dexIdentityProviderId, ledgerApiUrl } from '../platform/config.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
@@ -36,7 +36,6 @@ export const externalParties = {
           'Your Ledger API user already has a primary party. Choose “Use an existing party” to connect it.',
         );
       }
-      if (error instanceof InactiveOrMismatchedLedgerUser) throw new HttpError(403, error.message);
       throw error;
     }
   },

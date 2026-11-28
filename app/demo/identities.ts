@@ -23,15 +23,9 @@ export const appProviderDiscoveryUrl = new URL(
 async function ensureServiceUserRights(
   administrator: Ledger,
   reader: LedgerApi,
-  {
-    userId,
-    expectedRights,
-    primaryParty,
-  }: {
-    userId: string;
-    expectedRights: Awaited<ReturnType<typeof userRights>>;
-    primaryParty?: string;
-  },
+  userId: string,
+  expectedRights: Awaited<ReturnType<typeof userRights>>,
+  primaryParty?: string,
 ) {
   const mismatch = `The Ledger API rights for service user ${userId} do not match its configured rights`;
   const identity = primaryParty ? { primaryParty } : {};
@@ -56,15 +50,13 @@ async function ensureOperatorUser(
   party: string,
   dvv: string,
 ): Promise<void> {
-  await ensureServiceUserRights(administrator, operatorApi, {
-    userId: operatorCredentials.userId,
-    primaryParty: party,
-    expectedRights: [
-      { kind: { IdentityProviderAdmin: { value: {} } } },
-      { kind: { CanActAs: { value: { party } } } },
-      { kind: { CanReadAs: { value: { party: dvv } } } },
-    ],
-  });
+  const userId = operatorCredentials.userId;
+  const rights = [
+    { kind: { IdentityProviderAdmin: { value: {} } } },
+    { kind: { CanActAs: { value: { party } } } },
+    { kind: { CanReadAs: { value: { party: dvv } } } },
+  ];
+  await ensureServiceUserRights(administrator, operatorApi, userId, rights, party);
 }
 
 /** Registers the DEX realm on the participant. An existing registration must match the realm's token settings. */
@@ -218,16 +210,8 @@ export async function ensureDemoLogin(
   ) {
     throw new Error(`The Keycloak login ${login.username} does not match its active demo identity`);
   }
-  await admin(
-    dexIdentityProviderId,
-    `users/${encodeURIComponent(login.id)}/reset-password`,
-    {
-      type: 'password',
-      value: password,
-      temporary: false,
-    },
-    'PUT',
-  );
+  const credential = { type: 'password', value: password, temporary: false };
+  await admin(dexIdentityProviderId, `users/${encodeURIComponent(login.id)}/reset-password`, credential, 'PUT');
 }
 
 /** Checks that the realm's declared operator client is the configured service identity, and returns its Ledger API access. */
@@ -240,15 +224,14 @@ async function operatorService(admin: KeycloakAdmin): Promise<LedgerApi> {
   return ledgerForCaller(ledgerApiUrl, token);
 }
 
-export const walletProvisionerSecretEnv = 'DEX_PROVISIONER_CLIENT_SECRET';
-
 export function walletProvisionerCredentials() {
   const clientId = required('DEX_PROVISIONER_CLIENT_ID');
-  const clientSecret = required(walletProvisionerSecretEnv);
+  const clientSecretEnv = 'DEX_PROVISIONER_CLIENT_SECRET';
+  const clientSecret = required(clientSecretEnv);
   if (clientId === operatorCredentials.clientId || clientSecret === operatorCredentials.clientSecret) {
     throw new Error('The wallet provisioner requires its own Keycloak client and secret');
   }
-  return { configUrl: operatorCredentials.configUrl, clientId, clientSecret };
+  return { configUrl: operatorCredentials.configUrl, clientId, clientSecret, clientSecretEnv };
 }
 
 async function ensureWalletProvisioner(administrator: Ledger, admin: KeycloakAdmin, reservedUsers: readonly string[]) {
@@ -261,10 +244,8 @@ async function ensureWalletProvisioner(administrator: Ledger, admin: KeycloakAdm
   if (reservedUsers.includes(client.userId)) throw new Error('The wallet provisioner must have its own Ledger user');
   const token = await serviceTokens(credentials).getAccessToken();
   await verifyServiceToken(client, token, keycloakIssuer, dexAudience);
-  await ensureServiceUserRights(administrator, ledgerForCaller(ledgerApiUrl, token), {
-    userId: client.userId,
-    expectedRights: [{ kind: { IdentityProviderAdmin: { value: {} } } }],
-  });
+  const rights = [{ kind: { IdentityProviderAdmin: { value: {} } } }];
+  await ensureServiceUserRights(administrator, ledgerForCaller(ledgerApiUrl, token), client.userId, rights);
 }
 
 /** Authenticates the seeder so bootstrap can revoke any rights left by an interrupted run. */

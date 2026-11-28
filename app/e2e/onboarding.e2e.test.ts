@@ -247,9 +247,7 @@ describe('party registration on Canton', () => {
       // Nothing changes on later reads or on a retry, and the account cannot apply again.
       expect(await trader.client.onboarding.mine()).toEqual(completed);
       expect(
-        await trader.client.onboarding.confirmParty(id, {
-          preparationId: completed.party?.preparationId ?? '',
-        }),
+        await trader.client.onboarding.confirmParty(id, { preparationId: completed.party?.preparationId ?? '' }),
       ).toEqual(completed);
       await expectProblem(() => apply(trader), 409);
       const listed = (await operator.client.admin.listOnboardings()).find((onboarding) => onboarding.id === id);

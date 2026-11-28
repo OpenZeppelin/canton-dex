@@ -87,9 +87,7 @@ function parseIssuance(
 }
 
 async function operatorReaders(operator: string, unavailable: HttpError) {
-  const rights = await serviceUserRights(operatorLedger).catch(() => {
-    throw unavailable;
-  });
+  const rights = await serviceUserRights(operatorLedger).catch(() => []);
   const parties = readableParties(rights);
   if (parties !== 'any' && !parties.includes(operator)) throw unavailable;
   return parties;
@@ -107,18 +105,15 @@ async function findIssuance(
   poolIds: readonly string[],
   templates: Packages,
 ) {
+  const unavailable = new HttpError(
+    503,
+    'The service cannot read the reviewing operator’s ledger history',
+    'ISSUANCE_HISTORY_UNAVAILABLE',
+  );
   const history = await scanHistory(
     operatorLedger,
     beginOffset,
-    () =>
-      operatorReaders(
-        operator,
-        new HttpError(
-          503,
-          'The service cannot read the reviewing operator’s ledger history',
-          'ISSUANCE_HISTORY_UNAVAILABLE',
-        ),
-      ),
+    () => operatorReaders(operator, unavailable),
     [templates.delegation.query, templates.access.query],
     (tx) => (tx.commandId === commandId ? tx : undefined),
   );
@@ -165,14 +160,11 @@ export const onboardingLedger: OnboardingLedger = {
     const [synchronizerId, venue] = await Promise.all([venueSynchronizer(operator), participantId(operatorLedger.api)]);
     const mapping = await effectiveParty(partyId, synchronizerId);
     const { CONFIRMATION, SUBMISSION } = v30.Enums_ParticipantPermission;
-    if (
-      !mapping?.participants.some(
-        (host) =>
-          host.participantUid === venue &&
-          isHostActive(host) &&
-          (host.permission === CONFIRMATION || host.permission === SUBMISSION),
-      )
-    ) {
+    const canConfirm = mapping?.participants.some(
+      (host) =>
+        host.participantUid === venue && isHostActive(host) && [CONFIRMATION, SUBMISSION].includes(host.permission),
+    );
+    if (!canConfirm) {
       throw new HttpError(
         409,
         'The venue participant cannot confirm transactions for this Party ID. Check the ID or choose another party.',

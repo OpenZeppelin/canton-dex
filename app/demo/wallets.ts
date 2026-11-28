@@ -12,13 +12,7 @@ import {
   port,
   required,
 } from '../backend/src/platform/config.js';
-import {
-  ensureDemoLogin,
-  keycloakAdmin,
-  ledgerAudienceMapper,
-  walletProvisionerCredentials,
-  walletProvisionerSecretEnv,
-} from './identities.js';
+import { ensureDemoLogin, keycloakAdmin, ledgerAudienceMapper, walletProvisionerCredentials } from './identities.js';
 
 const admin = await keycloakAdmin();
 const provisioner = walletProvisionerCredentials();
@@ -61,11 +55,10 @@ async function walletClient(publicClient: string, publicUrl: string) {
     webOrigins: ['+'],
     protocolMappers: [ledgerAudienceMapper],
   };
-  const found = await admin<(Record<string, unknown> & { id: string })[]>(
+  const [client] = await admin<(Record<string, unknown> & { id: string })[]>(
     realm,
     `clients?${new URLSearchParams({ clientId: publicClient }).toString()}`,
   );
-  const [client] = found;
   if (!client) {
     await admin(realm, 'clients', { ...policy, redirectUris });
     return;
@@ -120,7 +113,7 @@ async function setup() {
           adminAuth: {
             method: 'client_credentials',
             clientId: provisioner.clientId,
-            clientSecretEnv: walletProvisionerSecretEnv,
+            clientSecretEnv: provisioner.clientSecretEnv,
             audience: dexAudience,
             scope: 'openid',
           },

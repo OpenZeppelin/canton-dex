@@ -37,16 +37,14 @@ CREATE TABLE IF NOT EXISTS onboardings (
         jsonb_typeof(topology->'partyId') IS NOT DISTINCT FROM 'string' AND (topology->>'partyId') ~ '[^[:space:]]'
     )),
     CONSTRAINT onboarding_progress CHECK (
-        num_nulls(preparation_id, topology, preparation_expires_at) IN (0, 3)
-        AND (party_challenge IS NULL OR (
-            topology IS NULL AND jsonb_typeof(party_challenge->'partyId') IS NOT DISTINCT FROM 'string'
+        CASE WHEN party_challenge IS NULL THEN
+            num_nulls(preparation_id, topology, preparation_expires_at, party_status) IN (0, 4)
+            AND (party_signature IS NOT NULL) = COALESCE(party_status IN ('SUBMITTING', 'UNRESOLVED', 'CONFLICT', 'CONFIRMED'), false)
+        ELSE
+            num_nonnulls(preparation_id, topology, preparation_expires_at, party_signature) = 0
+            AND (party_status IS NULL OR party_status = 'CONFIRMED')
+            AND jsonb_typeof(party_challenge->'partyId') IS NOT DISTINCT FROM 'string'
             AND (party_challenge->>'partyId') ~ '[^[:space:]]'
-        ))
-        AND CASE
-            WHEN topology IS NOT NULL THEN party_status IS NOT NULL
-                AND (party_signature IS NOT NULL) = (party_status IN ('SUBMITTING', 'UNRESOLVED', 'CONFLICT', 'CONFIRMED'))
-            WHEN party_challenge IS NOT NULL THEN party_signature IS NULL AND (party_status IS NULL OR party_status = 'CONFIRMED')
-            ELSE party_signature IS NULL AND party_status IS NULL
         END
         AND (registration_attempts IS NULL OR party_signature IS NOT NULL)
         AND num_nulls(issuance_command_id, issuance_begin_offset) IN (0, 2)

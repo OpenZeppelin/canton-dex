@@ -1,23 +1,19 @@
 import { toJsonRpcError } from '@canton-network/core-rpc-errors';
 import { HttpTransport } from '@canton-network/core-rpc-transport';
 import { HttpUrl, WalletEvent, type SpliceMessageHandshake } from '@canton-network/core-types';
-import {
-  WalletJSONRPCRemoteDAppAPI,
-  type RpcTypes,
-  type TxChangedEvent,
-} from '@canton-network/core-wallet-dapp-remote-rpc-client';
+import { WalletJSONRPCRemoteDAppAPI, type TxChangedEvent } from '@canton-network/core-wallet-dapp-remote-rpc-client';
 import { EventSource } from 'eventsource';
 import {
   listAllocatedAccounts,
   readWalletSession,
   sha256Hex,
-  transactionListener,
+  transactionReply,
   walletReply,
   walletRequest,
   WalletNotifications,
   writeWalletSession,
   type PartyWallet,
-  type WalletRpc,
+  type WalletReply,
 } from './party-wallet.js';
 import { isUserRejection } from './wallet.js';
 
@@ -52,13 +48,17 @@ function httpUrl(value: string) {
 }
 
 // Remote Gateway streams each notification as a JSON array of RPC arguments.
-function notification(event: MessageEvent<string>): unknown {
-  try {
-    const value: unknown = JSON.parse(event.data);
-    return Array.isArray(value) ? value[0] : value;
-  } catch {
-    return undefined;
-  }
+function gatewayEvent(receive: (value: unknown) => void) {
+  return (event: MessageEvent<string>) => {
+    let value: unknown;
+    try {
+      value = JSON.parse(event.data);
+    } catch {
+      receive(undefined);
+      return;
+    }
+    receive(Array.isArray(value) ? value[0] : value);
+  };
 }
 
 export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindow?: Window): PartyWallet {
@@ -93,25 +93,43 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
   let receiveToken: ((token: string) => void) | undefined;
   let lastOutcome: Pick<TxChangedEvent, 'commandId' | 'status'> | undefined;
   let approval:
-    | {
+    | (ReturnType<typeof transactionReply> & {
         commandId: string;
         url: Promise<URL> | undefined;
-        receive: ReturnType<typeof transactionListener>;
-        fail: (error: Error) => void;
         missedEvents: boolean;
-      }
+      })
     | undefined;
 
-  const rpc = (token = sessionToken): WalletRpc<RpcTypes> => {
+  const rpc = (token = sessionToken) => {
     lifetime.signal.throwIfAborted();
     return new WalletJSONRPCRemoteDAppAPI(new HttpTransport(endpoint, token));
   };
 
   const approvalKey = (commandId: string) => 'canton-dex:gateway-approval:' + approvalScope + ':' + commandId;
 
+  function clearApproval() {
+    approval = undefined;
+  }
+
   function recordOutcome(commandId: string, status: 'executed' | 'failed') {
     lastOutcome = { commandId, status };
     writeWalletSession(approvalKey(commandId), status === 'executed' ? 'executed' : null);
+  }
+
+  function transactionChanged(value: unknown) {
+    const transaction = value as Partial<TxChangedEvent> | null;
+    if (typeof transaction?.commandId !== 'string' || typeof transaction.status !== 'string') {
+      notifications.disconnect();
+      return;
+    }
+    const { commandId, status } = transaction;
+    if (
+      (status === 'executed' || status === 'failed') &&
+      (approval?.commandId === commandId || readWalletSession(approvalKey(commandId)) === 'pending')
+    ) {
+      recordOutcome(commandId, status);
+    }
+    approval?.receive(transaction);
   }
 
   function reserve() {
@@ -161,7 +179,7 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
     closePopup();
     notifications.status = undefined;
     sessionToken = undefined;
-    approval = undefined;
+    clearApproval();
   }
 
   window.addEventListener(
@@ -191,12 +209,7 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
 
   // Reserve immediately while the click still grants permission to open a window.
   async function prompt<T>(
-    start: (
-      win: Window,
-      signal: AbortSignal,
-      resolve: (value: T) => void,
-      reject: (error: Error) => void,
-    ) => Promise<void>,
+    start: (win: Window, signal: AbortSignal, reply: WalletReply<T>) => Promise<void>,
     timeoutMessage?: string,
   ) {
     if (active) throw new Error('Finish the current wallet request first.');
@@ -208,11 +221,7 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
         operation.abort(new Error(approval ? 'Wallet window closed. ' + activityHelp : 'Wallet window closed.'));
     }, popupCheckIntervalMs);
     try {
-      return await walletReply<T>(
-        operation.signal,
-        (signal, resolve, reject) => start(win, signal, resolve, reject),
-        timeoutMessage,
-      );
+      return await walletReply<T>(operation.signal, (signal, reply) => start(win, signal, reply), timeoutMessage);
     } catch (error) {
       win.close();
       throw error;
@@ -238,7 +247,7 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
     },
     async connect(creation) {
       const openForm = integratedCreation && creation?.openForm;
-      const token = await prompt<string>(async (win, signal, resolve, reject) => {
+      const token = await prompt<string>(async (win, signal, { resolve, reject }) => {
         const result = await rpc().request({ method: 'connect' });
         signal.throwIfAborted();
         if (!result.userUrl) throw new Error('The gateway did not provide a login URL.');
@@ -309,32 +318,8 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
       };
       const options = { signal: lifetime.signal };
       stream.addEventListener('accountsChanged', notifications.accountsChanged, options);
-      stream.addEventListener(
-        'statusChanged',
-        (event: MessageEvent<string>) => {
-          notifications.statusChanged(notification(event));
-        },
-        options,
-      );
-      stream.addEventListener(
-        'txChanged',
-        (event: MessageEvent<string>) => {
-          const transaction = notification(event) as Partial<TxChangedEvent> | null | undefined;
-          if (typeof transaction?.commandId !== 'string' || typeof transaction.status !== 'string') {
-            notifications.disconnect();
-            return;
-          }
-          const key = approvalKey(transaction.commandId);
-          if (
-            (transaction.status === 'executed' || transaction.status === 'failed') &&
-            (approval?.commandId === transaction.commandId || readWalletSession(key) === 'pending')
-          ) {
-            recordOutcome(transaction.commandId, transaction.status);
-          }
-          approval?.receive(transaction);
-        },
-        options,
-      );
+      stream.addEventListener('statusChanged', gatewayEvent(notifications.statusChanged), options);
+      stream.addEventListener('txChanged', gatewayEvent(transactionChanged), options);
     },
     accounts() {
       return listAllocatedAccounts(
@@ -354,24 +339,11 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
       const key = approvalKey(params.commandId);
       const priorOutcome = lastOutcome?.commandId === params.commandId ? lastOutcome.status : undefined;
       if (priorOutcome === 'executed' || readWalletSession(key) === 'executed') return;
-      await prompt<undefined>(async (win, signal, resolve, reject) => {
-        const fail = (error: Error) => {
-          approval = undefined;
-          if (signal.aborted) onLateFailure?.(error);
-          else reject(error);
-        };
-        const receive = transactionListener(
-          params.commandId,
-          () => {
-            approval = undefined;
-            resolve(undefined);
-          },
-          fail,
-        );
+      await prompt<undefined>(async (win, signal, reply) => {
+        const listener = transactionReply(params.commandId, signal, reply, clearApproval, onLateFailure);
         // Gateway 1.15 allocates a new transaction ID on every prepare, even with the same command ID.
         if (approval?.commandId === params.commandId) {
-          approval.receive = receive;
-          approval.fail = fail;
+          Object.assign(approval, listener);
           if (approval.missedEvents) {
             throw new Error('The Gateway did not report an outcome. ' + activityHelp);
           }
@@ -379,8 +351,7 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
           approval = {
             commandId: params.commandId,
             url: undefined,
-            receive,
-            fail,
+            ...listener,
             missedEvents: stream?.readyState !== EventSource.OPEN,
           };
           if (!readWalletSession(key)) {

@@ -57,6 +57,10 @@ it('reads all Ping pages using only the operator projection', async () => {
   const post = mockHistory();
   expect(await findPing(ledger, query)).toBe(true);
   expect(post.mock.calls.map(([, { body }]) => body.beginOffsetExclusive)).toEqual([40, 41]);
+  const templateId = '#canton-builtin-admin-workflow-ping:Canton.Internal.Ping:Ping';
+  const cumulative = [{ identifierFilter: { TemplateFilter: { value: { templateId } } } }];
+  const eventFormat = { filtersByParty: { operator: { cumulative } }, verbose: true };
+  const includeTransactions = { eventFormat, transactionShape: 'TRANSACTION_SHAPE_LEDGER_EFFECTS' };
   expect(post.mock.calls[0]).toEqual([
     '/v2/updates/get-updates-page',
     {
@@ -64,27 +68,7 @@ it('reads all Ping pages using only the operator projection', async () => {
         beginOffsetExclusive: 40,
         endOffsetInclusive: 42,
         maxPageSize: 100,
-        updateFormat: {
-          includeTransactions: {
-            eventFormat: {
-              verbose: true,
-              filtersByParty: {
-                operator: {
-                  cumulative: [
-                    {
-                      identifierFilter: {
-                        TemplateFilter: {
-                          value: { templateId: '#canton-builtin-admin-workflow-ping:Canton.Internal.Ping:Ping' },
-                        },
-                      },
-                    },
-                  ],
-                },
-              },
-            },
-            transactionShape: 'TRANSACTION_SHAPE_LEDGER_EFFECTS',
-          },
-        },
+        updateFormat: { includeTransactions },
       },
     },
   ]);
@@ -118,7 +102,10 @@ it('requires complete history to establish absence but accepts a surviving valid
   expect(await findPing(ledger, query)).toBe(true);
 });
 
-it('requires the participant to return a list of witnesses', async () => {
-  mockHistory({ event: { witnessParties: query.responder } });
-  await expect(findPing(ledger, query)).rejects.toThrow('Expected a list of witness parties');
+it.each([
+  ['witness parties', { event: { witnessParties: query.responder } }],
+  ['transaction events', { tx: { events: '' } }],
+] as const)('requires the participant to return a list of %s', async (field, mutation) => {
+  mockHistory(mutation);
+  await expect(findPing(ledger, query)).rejects.toThrow(`Expected a list of ${field}`);
 });

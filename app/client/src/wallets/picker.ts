@@ -5,24 +5,19 @@ const DISCOVERY_WINDOW_MS = 300;
 type Extension = { kind: 'extension'; id: string; target: string | NonNullable<Window['canton']> };
 export type CantonWalletSelection = Extension | { kind: 'gateway'; url: string; pickerWindow: Window };
 
+function nonempty(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0;
+}
+
 async function announcedWallets() {
   const wallets = new Map<string, { id: string; name: string; target: string }>();
   const announce = (event: Event) => {
-    const info = (event as CustomEvent<unknown>).detail;
-    if (
-      !info ||
-      typeof info !== 'object' ||
-      !('id' in info) ||
-      typeof info.id !== 'string' ||
-      !info.id ||
-      !('name' in info) ||
-      typeof info.name !== 'string' ||
-      !info.name ||
-      wallets.has(info.id)
-    )
-      return;
-    const target = 'target' in info && typeof info.target === 'string' && info.target ? info.target : info.id;
-    wallets.set(info.id, { id: info.id, name: info.name, target });
+    const info = (event as CustomEvent<Record<string, unknown> | null>).detail;
+    if (!info || typeof info !== 'object') return;
+    const { id, name, target } = info;
+    if (nonempty(id) && nonempty(name) && !wallets.has(id)) {
+      wallets.set(id, { id, name, target: nonempty(target) ? target : id });
+    }
   };
   window.addEventListener(CANTON_ANNOUNCE_PROVIDER_EVENT, announce);
   try {

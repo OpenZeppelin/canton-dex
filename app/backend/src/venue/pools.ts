@@ -17,13 +17,13 @@ export async function venueSynchronizer(party: string): Promise<string> {
   return requireText(synchronizers[0]?.synchronizerId);
 }
 
-/** Reads one DVV's active contracts using the current signer's service credentials. */
-async function venueCatalogue(signer: string) {
+/** Reads the DVV's pool configurations and the pools delegated to the requesting operator in one snapshot. */
+async function venueCatalogue(party: string) {
   const rights = await serviceUserRights(operatorLedger);
-  if (!rights.some(({ kind }) => kind && 'CanActAs' in kind && kind.CanActAs.value.party === signer)) return null;
+  if (!rights.some(({ kind }) => kind && 'CanActAs' in kind && kind.CanActAs.value.party === party)) return null;
   const readers = rights
     .flatMap(({ kind }) => (kind && 'CanReadAs' in kind ? [kind.CanReadAs.value.party] : []))
-    .filter((reader) => reader !== signer);
+    .filter((reader) => reader !== party);
   const [dvv] = readers;
   if (!dvv || readers.length !== 1)
     throw new HttpError(503, 'Expected one venue DVV in the operator service read rights');
@@ -32,20 +32,14 @@ async function venueCatalogue(signer: string) {
   const contracts = (
     await operatorLedger.contracts(dvv, [templates.delegation, templates.pool, templates.config])
   ).filter((contract) => contract.value.dvv === dvv);
-  return { contracts, dvv, templates };
-}
-
-function poolsForOperator(
-  { contracts, dvv, templates }: NonNullable<Awaited<ReturnType<typeof venueCatalogue>>>,
-  party: string,
-) {
   const delegations = contracts.filter(
     (c) => c.templateId === templates.delegation.id && c.value.venueOperator === party,
   );
   if (!delegations.length) return null;
   const pools = new Map(contracts.filter((c) => c.templateId === templates.pool.id).map((c) => [c.contractId, c]));
-  return contracts.flatMap((config) => {
-    if (config.templateId !== templates.config.id || config.value.venueOperator !== party) return [];
+  const configs = contracts.filter((c) => c.templateId === templates.config.id);
+  const delegated = configs.flatMap((config) => {
+    if (config.value.venueOperator !== party) return [];
     const poolId = requireText(config.value.poolCid);
     const pool = pools.get(poolId);
     if (!pool) return [];
@@ -59,12 +53,12 @@ function poolsForOperator(
       delegationCid,
     }));
   });
+  return { delegated, configs };
 }
 
 /** Returns null if the service cannot act as the operator or the operator has no active delegation. */
 export async function delegatedPools(party: string) {
-  const catalogue = await venueCatalogue(party);
-  return catalogue && poolsForOperator(catalogue, party);
+  return (await venueCatalogue(party))?.delegated ?? null;
 }
 
 /** Requires positive evidence in one DVV snapshot that an approved pool passed to the current operator. */
@@ -76,12 +70,10 @@ export async function reviewTransferred(
   if (reviewer === successor) return false;
   const catalogue = await venueCatalogue(successor);
   if (!catalogue) return false;
-  const current = poolsForOperator(catalogue, successor) ?? [];
-  const configs = catalogue.contracts.filter((contract) => contract.templateId === catalogue.templates.config.id);
   return poolIds.some(
     (id) =>
-      current.filter((pool) => pool.poolId === id).length === 1 &&
-      configs.filter((config) => config.value.poolCid === id).length === 1,
+      catalogue.delegated.filter((pool) => pool.poolId === id).length === 1 &&
+      catalogue.configs.filter((config) => config.value.poolCid === id).length === 1,
   );
 }
 

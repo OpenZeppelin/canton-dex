@@ -43,11 +43,10 @@ function ledgerErrorStatus(error: unknown): string {
   const { grpcCodeValue, code }: { grpcCodeValue?: unknown; code?: unknown } =
     typeof error === 'object' && error !== null ? error : {};
   const value = grpcCodeValue ?? code;
-  return (
-    Object.entries(status).find(
-      ([name, number]) => typeof number === 'number' && (number === value || name === value),
-    )?.[0] ?? 'UNKNOWN'
-  );
+  for (const [name, number] of Object.entries(status)) {
+    if (typeof number === 'number' && (number === value || name === value)) return name;
+  }
+  return 'UNKNOWN';
 }
 
 export async function ensureWalletUser(
@@ -143,11 +142,10 @@ export async function confirmParty(
   partyId: string,
 ): Promise<Onboarding> {
   const { db, ledger } = services;
-  const approved = await approvedApplication(db, trader.account.id, id);
-  const { reload } = approved;
-  let { row } = approved;
+  const { row, reload } = await approvedApplication(db, trader.account.id, id);
   const proof = store.readChallenge(row);
   if (proof?.partyId !== partyId) throw replacedChallenge();
+  let confirmed = row;
   if (row.party_status !== 'CONFIRMED') {
     const observed = await ledger.hasPing(proof).catch((error: unknown) => {
       if (
@@ -162,10 +160,11 @@ export async function confirmParty(
       if (isPreparationExpired(proof.expiresAt)) throw expiredChallenge();
       throw new HttpError(409, 'Waiting for the wallet confirmation on Canton', 'PARTY_PROOF_PENDING');
     }
-    row = (await store.confirmRegistration(db, row)) ?? (await reload());
-    if (row.party_status !== 'CONFIRMED' || store.readChallenge(row)?.nonce !== proof.nonce) throw replacedChallenge();
+    confirmed = (await store.confirmRegistration(db, row)) ?? (await reload());
+    if (confirmed.party_status !== 'CONFIRMED' || store.readChallenge(confirmed)?.nonce !== proof.nonce)
+      throw replacedChallenge();
   }
-  await issueAccess(services, row, !row.issuance_command_id && !row.issuance_unresolved);
+  await issueAccess(services, confirmed, !confirmed.issuance_command_id && !confirmed.issuance_unresolved);
   return store.toOnboarding(await reload());
 }
 
@@ -289,8 +288,7 @@ export async function prepareParty(
   return concurrent;
 }
 
-function signatureToReserve(row: store.OnboardingRow, submission: PartySubmission): string | undefined {
-  const onboarding = store.toOnboarding(row);
+function approvedPreparation(onboarding: Onboarding, submission: PartySubmission) {
   requireApproval(onboarding);
   const { party } = onboarding;
   if (party?.preparationId !== submission.preparationId)
@@ -301,10 +299,7 @@ function signatureToReserve(row: store.OnboardingRow, submission: PartySubmissio
     throw new HttpError(409, 'The party preparation expired. Prepare it again before signing.');
   }
   if (submission.signature) verifyTopologySignature(party, submission.signature);
-  if (party.status === 'CONFIRMED' || party.status === 'SUBMITTING') return;
-  const signature = row.party_signature ?? submission.signature;
-  if (!signature) throw new HttpError(400, 'Sign the prepared topology before submitting it', 'INVALID_REQUEST');
-  return signature;
+  return party;
 }
 
 /** Saves the wallet's signature and resumes registration and pool issuance. A retry may reuse the saved signature. */
@@ -315,11 +310,9 @@ export async function submitParty(
   submission: PartySubmission,
 ): Promise<Onboarding> {
   const { db } = services;
-  const allocationAttempt = await store.reserveRegistration(db, trader.account.id, id, (row) =>
-    signatureToReserve(row, submission),
-  );
+  const allocationAttempt = await store.reserveRegistration(db, trader.account.id, id, submission, approvedPreparation);
   const reload = () => store.getCurrentPreparation(db, trader.account.id, id, submission.preparationId);
-  return resume(services, trader, await reload(), reload, { allocationAttempt });
+  return resume(services, trader, await reload(), { allocationAttempt, reload });
 }
 
 /**
@@ -333,9 +326,7 @@ export async function readOwnApplication(
 ): Promise<Onboarding | null> {
   const row = await store.ownOnboarding(services.db, trader.account.id, id).executeTakeFirst();
   if (!row && id !== undefined) throw new NotFound();
-  if (!row) return null;
-  const reload = () => store.ownOnboarding(services.db, trader.account.id, row.id).executeTakeFirstOrThrow(NotFound);
-  return resume(services, trader, row, reload);
+  return row ? resume(services, trader, row) : null;
 }
 
 /**
@@ -347,13 +338,15 @@ async function resume(
   services: OnboardingServices,
   trader: Caller,
   row: store.OnboardingRow,
-  reload: () => Promise<store.OnboardingRow>,
-  dispatch?: { allocationAttempt: number | undefined },
+  dispatch?: { allocationAttempt: number | undefined; reload: () => Promise<store.OnboardingRow> },
 ): Promise<Onboarding> {
   const isRegistering = row.party_status === 'SUBMITTING' || row.party_status === 'UNRESOLVED';
   const isIssuing = row.party_status === 'CONFIRMED' && !row.ledger_steps;
   if (row.review_decision !== 'APPROVED' || !(isRegistering || isIssuing)) return store.toOnboarding(row);
 
+  const reload =
+    dispatch?.reload ??
+    (() => store.ownOnboarding(services.db, trader.account.id, row.id).executeTakeFirstOrThrow(NotFound));
   if (isRegistering) {
     const mayAllocate = dispatch?.allocationAttempt === row.registration_attempts;
     await registerParty(services, trader, row, mayAllocate ? dispatch.allocationAttempt : undefined);
