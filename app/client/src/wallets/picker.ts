@@ -1,9 +1,38 @@
 import { CANTON_ANNOUNCE_PROVIDER_EVENT, CANTON_REQUEST_PROVIDER_EVENT } from '@canton-network/core-types';
 
+import { gatewayWallet } from './gateway.js';
+import type { PartyWallet } from './party-wallet.js';
+
 const DISCOVERY_WINDOW_MS = 300;
 
 type Extension = { kind: 'extension'; id: string; target: string | NonNullable<Window['canton']> };
 export type CantonWalletSelection = Extension | { kind: 'gateway'; url: string; pickerWindow: Window };
+
+/** A selection transfers popup ownership to the adapter until this session ends. */
+export async function walletForSelection(
+  choice: CantonWalletSelection,
+  gatewayUrl: string | undefined,
+  signal: AbortSignal,
+): Promise<PartyWallet> {
+  let wallet: PartyWallet;
+  if (choice.kind === 'gateway') {
+    if (signal.aborted) choice.pickerWindow.close();
+    signal.throwIfAborted();
+    wallet = gatewayWallet(choice.url, gatewayUrl, choice.pickerWindow);
+  } else {
+    const { extensionWallet } = await import('./extensions.js');
+    signal.throwIfAborted();
+    wallet = extensionWallet(choice.target);
+  }
+  signal.addEventListener(
+    'abort',
+    () => {
+      wallet.dispose();
+    },
+    { once: true },
+  );
+  return wallet;
+}
 
 function nonempty(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0;

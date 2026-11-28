@@ -94,13 +94,14 @@ describe('the trader screen for each onboarding status', () => {
     expect(screen.getByText('Patagonia Markets')).toBeDefined();
   });
 
-  it('COMPLETED', async () => {
+  it('keeps the trader home available when a completed application has no verified party', async () => {
     const client = clientForTest();
-    vi.spyOn(client.onboarding, 'mine').mockResolvedValue(onboardingIn('COMPLETED'));
+    vi.spyOn(client.onboarding, 'mine').mockResolvedValue({ ...onboardingIn('COMPLETED'), verifiedPartyId: null });
     renderTrader(client);
     await screen.findByRole('heading', { name: 'Trader home' });
     expect(screen.getByText('Your venue access is ready.')).toBeDefined();
-    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.getByRole('alert').textContent).toBe('Your account has no linked party.');
+    expect(screen.queryByRole('button', { name: /Connect/ })).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Trader onboarding' })).toBeNull();
   });
 

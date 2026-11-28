@@ -1,8 +1,7 @@
 import { DexClientError, type DexClient } from '../client.js';
 import { isPartyId, isPreparationExpired, type Onboarding, type PartyChallengeRequest } from '@canton-dex/shared';
 import { createWalletConnection, type WalletConnection, type WalletSession } from './connection.js';
-import { gatewayWallet } from './gateway.js';
-import { selectCantonWallet } from './picker.js';
+import { selectCantonWallet, walletForSelection } from './picker.js';
 import {
   pingCommands,
   readWalletSession,
@@ -114,7 +113,6 @@ export function createPartyWizard(config: Config) {
     stopChecking();
     unsubscribe?.();
     unsubscribe = undefined;
-    wallet?.dispose();
     wallet = undefined;
     if (leaveSnap) snapConnection.disconnect();
     accounts = [];
@@ -349,20 +347,13 @@ export function createPartyWizard(config: Config) {
   async function connectCip103(signal: AbortSignal, resumingParty: string) {
     const choice = await selectCantonWallet(state.gatewayUrl, signal);
     if (!choice) return;
-    if (signal.aborted) {
-      if (choice.kind === 'gateway') choice.pickerWindow.close();
-      return;
-    }
+    const activeWallet = await walletForSelection(choice, config.gatewayUrl, signal);
+    signal.throwIfAborted();
+    wallet = activeWallet;
     if (choice.kind === 'gateway') {
-      wallet = gatewayWallet(choice.url, config.gatewayUrl, choice.pickerWindow);
       update({ gatewayUrl: choice.url });
       writeWalletSession(storageKeyPrefix + ':gateway', choice.url);
-    } else {
-      const { extensionWallet } = await import('./extensions.js');
-      signal.throwIfAborted();
-      wallet = extensionWallet(choice.target);
     }
-    const activeWallet = wallet;
     attemptKey =
       storageKeyPrefix +
       ':' +

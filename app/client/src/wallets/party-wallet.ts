@@ -3,12 +3,14 @@ import type {
   PrepareExecuteParams,
   StatusEvent,
   TxChangedEvent,
+  TxChangedExecutedPayload,
   Wallet,
 } from '@canton-network/core-wallet-dapp-rpc-client';
 import { pingArguments, type PartyChallenge } from '@canton-dex/shared';
 import { bytesToHex } from '@canton-dex/shared/bytes';
 
-export type PingCommands = PrepareExecuteParams & { commandId: string };
+export type WalletCommands = PrepareExecuteParams & { commandId: string };
+export type WalletExecution = TxChangedExecutedPayload;
 export type WalletReply<T> = Pick<PromiseWithResolvers<T>, 'resolve' | 'reject'>;
 const walletReplyTimeoutMs = 5 * 60_000;
 
@@ -19,8 +21,13 @@ export interface PartyWallet {
   readonly requiresPrimary: boolean;
   connect(creation?: { userId: string; openForm: boolean }): Promise<void>;
   accounts(): Promise<readonly PartyAccount[]>;
-  /** A failure after the promise settles is delivered to the callback while this command is current. */
-  submit(params: PingCommands, onLateFailure?: (reason: Error) => void, resuming?: boolean): Promise<void>;
+  /** An acknowledgement can precede execution. The callbacks receive later outcomes for this command. */
+  submit(
+    params: WalletCommands,
+    onLateFailure?: (reason: Error) => void,
+    resuming?: boolean,
+    onLateExecution?: (execution: WalletExecution) => void,
+  ): Promise<WalletExecution | undefined>;
   create?(): void;
   readonly creationInstructions?: string | undefined;
   reserve?(): void;
@@ -97,11 +104,11 @@ export class WalletNotifications {
 
 /** Both wallet transports emit txChanged for all transactions, including intermediate states. */
 export function transactionReply(
-  commandId: string,
   signal: AbortSignal,
-  { resolve, reject }: WalletReply<undefined>,
+  { resolve, reject }: WalletReply<WalletExecution | undefined>,
   clear: () => void,
   onLateFailure?: (reason: Error) => void,
+  onLateExecution?: (execution: WalletExecution) => void,
 ) {
   function fail(error: Error) {
     clear();
@@ -110,18 +117,25 @@ export function transactionReply(
   }
   return {
     fail,
-    receive(value: unknown) {
-      const transaction = value as TxChangedEvent | null;
-      if (transaction?.commandId !== commandId) return;
+    receive(transaction: TxChangedEvent) {
       if (transaction.status === 'executed') {
         clear();
-        resolve(undefined);
+        const execution = walletExecution(transaction.payload);
+        if (!signal.aborted) resolve(execution);
+        else if (execution) onLateExecution?.(execution);
       } else if (transaction.status === 'failed') {
         const message = transaction.error?.message ?? 'The wallet transaction failed.';
         fail(transaction.error ? toJsonRpcError({ ...transaction.error, message }) : new Error(message));
       }
     },
   };
+}
+
+export function walletExecution(payload: Partial<WalletExecution> | undefined): WalletExecution | undefined {
+  if (typeof payload?.updateId !== 'string' || !payload.updateId.trim()) return;
+  const { updateId, completionOffset } = payload;
+  if (typeof completionOffset !== 'number' || !Number.isSafeInteger(completionOffset) || completionOffset < 0) return;
+  return { updateId, completionOffset };
 }
 
 /** A popup or extension can disappear without returning an RPC response. */
@@ -131,22 +145,32 @@ export async function walletReply<T>(
   timeoutMessage = 'The wallet request timed out. Check confirmation.',
 ) {
   lifetime.throwIfAborted();
-  const timeout = new AbortController();
-  const signal = AbortSignal.any([lifetime, timeout.signal]);
+  const operation = new AbortController();
+  const signal = AbortSignal.any([lifetime, operation.signal]);
   const timer = setTimeout(() => {
-    timeout.abort(new Error(timeoutMessage));
+    operation.abort(new Error(timeoutMessage));
   }, walletReplyTimeoutMs);
   try {
     return await new Promise<T>((resolve, reject) => {
       signal.onabort = () => {
         reject(signal.reason as Error);
       };
-      void start(signal, { resolve, reject }).catch(reject);
+      const reply: WalletReply<T> = {
+        resolve(value) {
+          signal.onabort = null;
+          resolve(value);
+          operation.abort();
+        },
+        reject(reason) {
+          operation.abort(reason);
+        },
+      };
+      void start(signal, reply).catch(reply.reject);
     });
   } finally {
     signal.onabort = null;
     clearTimeout(timer);
-    timeout.abort();
+    operation.abort();
   }
 }
 
@@ -158,10 +182,14 @@ export async function listAllocatedAccounts(
   lifetime: AbortSignal,
   listAccounts: () => Promise<Wallet[]>,
   timeoutMessage: string,
+  networkId?: string,
 ) {
   const accounts = await walletRequest(lifetime, listAccounts, timeoutMessage);
   lifetime.throwIfAborted();
-  return accounts.filter((account) => account.status === 'allocated');
+  return accounts.filter(
+    (account) =>
+      account.status === 'allocated' && (!networkId || !account.networkId || account.networkId === networkId),
+  );
 }
 
 export async function sha256Hex(text: string) {
@@ -169,7 +197,7 @@ export async function sha256Hex(text: string) {
   return bytesToHex(new Uint8Array(digest));
 }
 
-export async function pingCommands(input: PartyChallenge): Promise<PingCommands> {
+export async function pingCommands(input: PartyChallenge): Promise<WalletCommands> {
   const { partyId, operator, synchronizerId, challenge, templateId } = input;
   const createArguments = pingArguments(partyId, operator, challenge);
   return {

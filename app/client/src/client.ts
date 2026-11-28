@@ -12,6 +12,12 @@ import type {
   Profile,
   ReviewDecision,
   WalletUser,
+  WalletTransaction,
+  WalletExecute,
+  WalletCompletion,
+  WalletCompletionResult,
+  PreparedWalletTransaction,
+  WalletReceipt,
 } from '@canton-dex/shared';
 
 export interface RequestOptions {
@@ -160,6 +166,14 @@ export function createDexClient({ baseUrl, getAccessToken, fetchImpl = globalThi
   return {
     /** The signed-in account's stored role and party binding. */
     me: async (options?: RequestOptions) => send<Profile>('/v1/me', options),
+    transactions: {
+      prepare: (input: WalletTransaction, options?: RequestOptions) =>
+        send<PreparedWalletTransaction>('/v1/transactions/prepare', options, { body: input }),
+      execute: (input: WalletExecute, options?: RequestOptions) =>
+        send<WalletReceipt>('/v1/transactions/execute', options, { body: input }),
+      completion: (input: WalletCompletion, options?: RequestOptions) =>
+        send<WalletCompletionResult>('/v1/transactions/completion', options, { body: input }),
+    },
     onboarding: {
       /** The trader's own onboarding, or null before they have applied. */
       mine: async (options?: RequestOptions) =>

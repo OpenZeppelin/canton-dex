@@ -381,7 +381,8 @@ it('registers the approved party and resumes confirmation without another wallet
   expect(issue).not.toHaveBeenCalled();
   await clickButton('Retry pool access');
   await screen.findByRole('heading', { name: 'Trader home' });
-  expect(screen.queryByRole('button', { name: 'Connect MetaMask + Canton Snap' })).toBeNull();
+  expect(screen.getByText(registered.partyId)).toBeDefined();
+  expect(screen.getByRole('button', { name: 'Connect MetaMask + Canton Snap' })).toBeDefined();
   expect(confirm).toHaveBeenCalledTimes(2);
   expect(issue).toHaveBeenCalledExactlyOnceWith(approved.id);
   expect(signTopology).toHaveBeenCalledOnce();

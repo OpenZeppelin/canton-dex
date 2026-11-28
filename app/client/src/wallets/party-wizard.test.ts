@@ -7,11 +7,16 @@ import { gatewayWallet } from './gateway.js';
 import { extensionWallet } from './extensions.js';
 import { selectCantonWallet } from './picker.js';
 import { createWalletConnection, type WalletConnection } from './connection.js';
+import { connectLinkedWallet, resumeTransaction } from './index.js';
+import * as metamask from './metamask.js';
 import type { PartyAccount, PartyWallet } from './party-wallet.js';
 
 vi.mock('./gateway.js', () => ({ gatewayWallet: vi.fn() }));
 vi.mock('./extensions.js', () => ({ extensionWallet: vi.fn() }));
-vi.mock('./picker.js', () => ({ selectCantonWallet: vi.fn() }));
+vi.mock('./picker.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./picker.js')>()),
+  selectCantonWallet: vi.fn(),
+}));
 const partyA = ' Sam:Ops::namespace';
 const partyB = ' Sam:Ops::namespace ';
 const primaryRequired = 'Set this party as primary in your wallet before linking it.';
@@ -155,6 +160,7 @@ function setup(initialAccounts: PartyAccount[] = [{ partyId: partyA, primary: tr
     return flow;
   }
   return {
+    client,
     wizard,
     existing,
     unconfirmedPing,
@@ -203,6 +209,97 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+describe('reconnecting a linked wallet', () => {
+  const intent = {
+    partyId: partyB,
+    synchronizerId: 'sync',
+    commandId: 'disposable-ping',
+    commands: [{ CreateCommand: { templateId: challenge.templateId, createArguments: { id: 'disposable-ping' } } }],
+  };
+  function linked(accounts = onlyPartyB, partyId = partyB) {
+    const fixture = setup(accounts);
+    const profile = { accountId: 'trader', displayName: 'Sam', role: 'TRADER' as const, partyId };
+    vi.spyOn(fixture.client, 'me').mockResolvedValue(profile);
+    const local = storage();
+    Object.assign(window, { localStorage: local });
+    vi.stubGlobal('localStorage', local);
+    vi.stubGlobal('navigator', { locks: { request: (_key: string, run: () => unknown) => run() } });
+    const connect = () => connectLinkedWallet(fixture.client, { kind: 'cip103', partyId: partyB, gatewayUrl: gateway });
+    return { ...fixture, connect };
+  }
+
+  it('requires the linked primary account before sending', async () => {
+    const { connect, provider } = linked([{ partyId: partyA, primary: true }]);
+    await expect(connect()).rejects.toThrow();
+    expect(provider.submit).not.toHaveBeenCalled();
+  });
+
+  const ledgerReceipt = { updateId: 'wallet-update', completionOffset: 15 };
+  it.each([undefined, ledgerReceipt])('resumes a CIP submission with wallet receipt %j', async (walletReceipt) => {
+    const { client, connect, provider, ensureWalletUser } = linked();
+    provider.submit.mockResolvedValue(walletReceipt);
+    const session = await connect();
+    expect(await session?.executeTransaction(intent)).toMatchObject({ status: 'submitted' });
+    session?.dispose();
+    const reopened = await connect();
+    await reopened?.executeTransaction(intent);
+    expect(provider.submit).toHaveBeenCalledTimes(1);
+    const verify = vi.fn((hint?: typeof ledgerReceipt) =>
+      Promise.resolve(hint?.updateId === ledgerReceipt.updateId ? ledgerReceipt : null),
+    );
+    expect(await resumeTransaction(client, intent, verify)).toEqual(
+      walletReceipt ? { status: 'executed', ...walletReceipt } : { status: 'submitted' },
+    );
+    expect(verify).toHaveBeenCalledExactlyOnceWith(walletReceipt);
+    expect(await resumeTransaction(client, intent, () => Promise.resolve(ledgerReceipt))).toEqual({
+      status: 'executed',
+      ...ledgerReceipt,
+    });
+    const other = { CreateCommand: { templateId: challenge.templateId, createArguments: { id: 'another-ping' } } };
+    await expect(reopened?.executeTransaction({ ...intent, commands: [other] })).rejects.toThrow(/different/);
+    expect(ensureWalletUser).not.toHaveBeenCalled();
+    reopened?.dispose();
+  });
+
+  it('recovers a lost Snap execution response by the signed hash without a second signature', async () => {
+    const partyId = 'trader::key';
+    const { client } = linked([], partyId);
+    const snap = {
+      connect: vi.fn(),
+      status: () => Promise.resolve('connected' as const),
+      subscribe: () => Promise.resolve(() => {}),
+      publicKey: () => Promise.resolve({ publicKey: 'public', fingerprint: 'key' }),
+      signTopology: vi.fn(),
+      signTransaction: vi.fn().mockResolvedValue({ signature: 'signed', fingerprint: 'key' }),
+    };
+    vi.spyOn(metamask, 'createMetaMaskWallet').mockReturnValue(snap);
+    vi.spyOn(client.transactions, 'prepare').mockResolvedValue({
+      preparedTransaction: 'bytes',
+      preparedTransactionHash: 'hash',
+      hashingSchemeVersion: 'HASHING_SCHEME_VERSION_V2',
+    });
+    const execute = vi.spyOn(client.transactions, 'execute').mockRejectedValue(new Error('Response lost'));
+    const receipt = { updateId: 'actual-update', completionOffset: 42 };
+    const completion = vi
+      .spyOn(client.transactions, 'completion')
+      .mockResolvedValue({ status: 'confirmed', ...receipt });
+    const session = await connectLinkedWallet(client, { kind: 'snap', partyId, keyIndex: 3 });
+    const command = { ...intent, partyId };
+    await expect(session?.executeTransaction(command)).rejects.toThrow('Response lost');
+    session?.dispose();
+    expect(await resumeTransaction(client, command)).toMatchObject({ status: 'executed', ...receipt });
+    expect(completion).toHaveBeenCalledWith(
+      expect.objectContaining({
+        partyId,
+        preparedTransactionHash: 'hash',
+        submissionId: execute.mock.calls[0]?.[0].submissionId,
+      }),
+    );
+    expect(snap.signTransaction).toHaveBeenCalledTimes(1);
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('party onboarding through a CIP-0103 wallet', () => {

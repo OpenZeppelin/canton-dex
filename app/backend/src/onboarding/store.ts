@@ -128,6 +128,20 @@ export async function requirePartyCreationApproval(db: Db, accountId: string): P
     .executeTakeFirstOrThrow(() => new HttpError(403, 'The venue must approve this application first'));
 }
 
+/** Authorizes the same party and synchronizer for which the account completed onboarding. */
+export async function requireTradingParty(db: Db, accountId: string, partyId: string, synchronizerId: string) {
+  await db
+    .selectFrom('onboardings')
+    .innerJoin('accounts', 'accounts.id', 'onboardings.account_id')
+    .select('accounts.id')
+    .where('accounts.id', '=', accountId)
+    .where('accounts.party_id', '=', partyId)
+    .where('ledger_steps', 'is not', null)
+    .where(sql<string>`coalesce(topology, party_challenge)->>'partyId'`, '=', partyId)
+    .where(sql<string>`coalesce(topology, party_challenge)->>'synchronizerId'`, '=', synchronizerId)
+    .executeTakeFirstOrThrow(() => new HttpError(403, 'Complete onboarding for this party and synchronizer first'));
+}
+
 /** A signed request must follow the same preparation through every reload. */
 export function getCurrentPreparation(db: Db, accountId: string, id: string, preparationId: string) {
   return ownOnboarding(db, accountId, id)

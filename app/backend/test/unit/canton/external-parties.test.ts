@@ -1,4 +1,10 @@
 import { setImmediate } from 'node:timers/promises';
+import { PreparedTransaction } from '@canton-network/core-ledger-proto';
+import {
+  prepareWalletTransaction,
+  executeWalletTransaction,
+  walletTransactionCompletion,
+} from '../../../src/venue/workflow.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ensureDexLedgerUser } from '../../../src/iam/ledger-user.js';
 import { externalParties } from '../../../src/onboarding/external-parties.js';
@@ -38,6 +44,122 @@ function fakeLedger(routes: Routes) {
   );
   return { api: ledger.api, transport };
 }
+
+describe('interactive wallet submission', () => {
+  const partyId = 'trader::key';
+  const synchronizerId = 'sync::key';
+  const userId = 'trader-user';
+  const commandId = 'command-1';
+  const submissionId = 'submission-1';
+  const receipt = { updateId: 'update-1', completionOffset: 123 };
+  const encoded = (actAs: string[], sync: string) =>
+    Buffer.from(
+      PreparedTransaction.toBinary(
+        PreparedTransaction.create({ metadata: { synchronizerId: sync, submitterInfo: { actAs, commandId } } }),
+      ),
+    ).toString('base64');
+  const prepared = {
+    preparedTransaction: encoded([partyId], synchronizerId + '::37-0'),
+    preparedTransactionHash: 'dHhoYXNo',
+    hashingSchemeVersion: 'HASHING_SCHEME_VERSION_V3',
+  } as const;
+  const signed = { ...prepared, partyId, synchronizerId, submissionId, signature: 'U0lH', fingerprint: 'key' };
+  const completion = {
+    userId,
+    actAs: [partyId],
+    synchronizerTime: { synchronizerId: synchronizerId + '::37-0' },
+    submissionId,
+    offset: receipt.completionOffset,
+    updateId: receipt.updateId,
+  };
+
+  it('uses only the bound party for disclosures and the prepared scheme for a DER signature', async () => {
+    const prepare = '/v2/interactive-submission/prepare';
+    const execute = '/v2/interactive-submission/executeAndWait';
+    const { api, transport } = fakeLedger({ ['POST ' + prepare]: prepared, ['POST ' + execute]: receipt });
+    const templateId = 'a'.repeat(64) + ':Canton.Internal.Ping:Ping';
+    const commands = [
+      {
+        ExerciseCommand: { templateId, contractId: 'target', choice: 'AbortPing', choiceArgument: { anyone: partyId } },
+      },
+    ];
+    const disclosedContracts = [{ templateId, contractId: 'target', createdEventBlob: 'QUJD', synchronizerId }];
+    await expect(
+      prepareWalletTransaction(api, userId, { partyId, synchronizerId, commandId, commands, disclosedContracts }),
+    ).resolves.toEqual(prepared);
+    expect(transport.post).toHaveBeenCalledWith(prepare, {
+      body: {
+        userId,
+        actAs: [partyId],
+        readAs: [],
+        synchronizerId,
+        commandId,
+        commands,
+        disclosedContracts,
+        packageIdSelectionPreference: [],
+        prefetchContractKeys: [],
+      },
+    });
+    await expect(executeWalletTransaction(api, userId, signed)).resolves.toEqual(receipt);
+    expect(transport.post).toHaveBeenCalledWith(execute, {
+      body: {
+        userId,
+        submissionId,
+        preparedTransaction: prepared.preparedTransaction,
+        hashingSchemeVersion: prepared.hashingSchemeVersion,
+        deduplicationPeriod: { Empty: {} },
+        partySignatures: {
+          signatures: [
+            {
+              party: partyId,
+              signatures: [
+                {
+                  signature: signed.signature,
+                  signedBy: signed.fingerprint,
+                  format: 'SIGNATURE_FORMAT_DER',
+                  signingAlgorithmSpec: 'SIGNING_ALGORITHM_SPEC_EC_DSA_SHA_256',
+                },
+              ],
+            },
+          ],
+        },
+      },
+    });
+  });
+
+  it.each([
+    encoded([partyId, 'foreign'], synchronizerId),
+    encoded([partyId], 'other-sync::37-0'),
+    encoded([partyId], synchronizerId + '::not-a-version-0'),
+    'bad-data',
+  ])('refuses a preparation that cannot be scoped to the bound trader', async (preparedTransaction) => {
+    const { api, transport } = fakeLedger({});
+    await expect(executeWalletTransaction(api, userId, { ...signed, preparedTransaction })).rejects.toMatchObject({
+      status: 400,
+    });
+    expect(transport.post).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ acceptedCompletion: completion }, { status: 'confirmed', ...receipt }],
+    [{ lastRejectedCompletions: [completion] }, { status: 'rejected' }],
+    [{ lastRejectedCompletions: [{ ...completion, submissionId: 'old' }] }, { status: 'pending' }],
+    [{ acceptedCompletion: { ...completion, actAs: ['other'] } }, { status: 'pending' }],
+    [() => Promise.reject(cantonError({ code: 'COMPLETION_NOT_FOUND' })), { status: 'pending' }],
+  ])('resolves only a correlated completion on this participant', async (response, expected) => {
+    const path = '/v2/commands/completion-by-hash';
+    const { api, transport } = fakeLedger({ ['POST ' + path]: response });
+    await expect(
+      walletTransactionCompletion(api, userId, {
+        ...signed,
+        preparedTransactionHash: prepared.preparedTransactionHash,
+      }),
+    ).resolves.toEqual(expected);
+    expect(transport.post).toHaveBeenCalledExactlyOnceWith(path, {
+      body: { transactionHash: prepared.preparedTransactionHash },
+    });
+  });
+});
 
 const trader: Caller = {
   account: {

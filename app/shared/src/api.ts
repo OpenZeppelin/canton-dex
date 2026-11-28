@@ -105,6 +105,104 @@ export function isPartyId(value: unknown): value is string {
   return typeof value === 'string' && partyIdPattern.test(value);
 }
 
+/** Canton signs with a physical synchronizer ID: logical UID, protocol version and instance serial. */
+export function matchesSynchronizerId(expectedLogicalId: string, actualId: string | undefined): boolean {
+  if (actualId === expectedLogicalId) return true;
+  const physical = /^(.*)::(dev|[1-9][0-9]{0,9})-(0|[1-9][0-9]{0,9})$/.exec(actualId ?? '');
+  if (!physical || physical[1] !== expectedLogicalId) return false;
+  return (physical[2] === 'dev' || Number(physical[2]) <= 2_147_483_647) && Number(physical[3]) <= 2_147_483_647;
+}
+
+const exact = { additionalProperties: false };
+const templateId = Type.String({
+  pattern: '^[0-9a-f]{64}:[A-Za-z_$][A-Za-z0-9_$.]*:[A-Za-z_$][A-Za-z0-9_$.]*$',
+  maxLength: 1000,
+});
+const argument = Type.Record(Type.String(), Type.Unknown());
+const base64 = (maxLength: number) => Type.String({ minLength: 4, maxLength, pattern: '^[A-Za-z0-9+/]+={0,2}$' });
+const context = { partyId: PartyId, synchronizerId: nonBlank(512) };
+export const WalletHashingScheme = Type.Union([
+  Type.Literal('HASHING_SCHEME_VERSION_V2'),
+  Type.Literal('HASHING_SCHEME_VERSION_V3'),
+]);
+const submissionId = nonBlank(255);
+
+export const WalletTransaction = Type.Object(
+  {
+    ...context,
+    commandId: nonBlank(255),
+    commands: Type.Array(
+      Type.Union([
+        Type.Object({ CreateCommand: Type.Object({ templateId, createArguments: argument }, exact) }, exact),
+        Type.Object(
+          {
+            ExerciseCommand: Type.Object(
+              { templateId, contractId: nonBlank(1024), choice: nonBlank(255), choiceArgument: argument },
+              exact,
+            ),
+          },
+          exact,
+        ),
+      ]),
+      { minItems: 1 },
+    ),
+    disclosedContracts: Type.Optional(
+      Type.Array(
+        Type.Object(
+          {
+            templateId,
+            contractId: nonBlank(1024),
+            createdEventBlob: base64(1_400_000),
+            synchronizerId: Type.Optional(context.synchronizerId),
+          },
+          exact,
+        ),
+      ),
+    ),
+  },
+  exact,
+);
+export type WalletTransaction = Static<typeof WalletTransaction>;
+
+export function disclosuresMatchSynchronizer(
+  synchronizerId: string,
+  disclosedContracts: WalletTransaction['disclosedContracts'] = [],
+): boolean {
+  return disclosedContracts.every(
+    (contract) => contract.synchronizerId === undefined || contract.synchronizerId === synchronizerId,
+  );
+}
+
+export interface PreparedWalletTransaction {
+  preparedTransaction: string;
+  preparedTransactionHash: string;
+  hashingSchemeVersion: Static<typeof WalletHashingScheme>;
+}
+
+export const WalletExecute = Type.Object(
+  {
+    ...context,
+    submissionId,
+    preparedTransaction: base64(1_400_000),
+    hashingSchemeVersion: WalletHashingScheme,
+    signature: base64(100),
+    fingerprint: Type.String({ pattern: '^1220[0-9a-f]{64}$' }),
+  },
+  exact,
+);
+export type WalletExecute = Static<typeof WalletExecute>;
+
+export const WalletCompletion = Type.Object({ ...context, submissionId, preparedTransactionHash: base64(128) }, exact);
+export type WalletCompletion = Static<typeof WalletCompletion>;
+export interface WalletReceipt {
+  updateId: string;
+  completionOffset: number;
+}
+export type WalletCompletionResult =
+  | ({ status: 'confirmed' } & WalletReceipt)
+  | { status: 'rejected' }
+  | { status: 'pending' };
+
 export const PartyChallengeRequest = Type.Object(
   { partyId: PartyId, resume: Type.Optional(Type.Boolean()) },
   { additionalProperties: false },

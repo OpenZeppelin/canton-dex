@@ -1,8 +1,19 @@
+import type { DamlTransaction_Node, Identifier } from '@canton-network/core-ledger-proto';
+import {
+  disclosuresMatchSynchronizer,
+  matchesSynchronizerId,
+  WalletHashingScheme,
+  WalletTransaction,
+  type PreparedWalletTransaction,
+} from '@canton-dex/shared';
+import { base64ToBytes, bytesToHex } from '@canton-dex/shared/bytes';
+import { Value } from '@sinclair/typebox/value';
 import satisfies from 'semver/functions/satisfies.js';
 import {
   isKeyIndex,
   isUserRejection,
   MAX_KEY_INDEX,
+  matchesLedgerValue,
   MIN_SNAP_VERSION,
   multiHashHex,
   parseSnapPublicKey,
@@ -10,6 +21,7 @@ import {
   SNAP_ID,
   WalletError,
   type CantonWallet,
+  type WalletKey,
 } from './wallet.js';
 
 const FLASK_RDNS = 'io.metamask.flask';
@@ -95,7 +107,7 @@ async function requestRecord(
     const messages = failureMessages(cause);
     if (
       isUserRejection(cause) ||
-      messages.some((message) => /(?:^|: )User rejected (?:public key export|topology signing)$/.test(message))
+      messages.some((message) => /(?:^|: )User rejected (?:public key export|topology signing|signing)$/.test(message))
     ) {
       throw new WalletError('rejected', 'You dismissed the MetaMask prompt.', { cause });
     }
@@ -139,8 +151,9 @@ function snapProblem({ error, id, version, blocked, enabled }: Record<string, un
 }
 
 /** Keeps using the MetaMask provider that authorized this instance's Canton Snap connection. */
-export function createMetaMaskWallet(page: Window = window, lifetime?: AbortSignal): CantonWallet {
+export function createMetaMaskWallet(page: Window = window, lifetime?: AbortSignal): Required<CantonWallet> {
   let authorized: Promise<Eip1193Provider> | undefined;
+  let exportedKey: (WalletKey & { index: number }) | undefined;
   const provider = async () => authorized ?? requireFlask(page);
 
   async function authorize() {
@@ -179,6 +192,12 @@ export function createMetaMaskWallet(page: Window = window, lifetime?: AbortSign
     );
   }
 
+  async function publicKey(index: number) {
+    const key = await parseSnapPublicKey(await invokeSnap('canton_getPublicKey', index));
+    exportedKey = { ...key, index };
+    return key;
+  }
+
   return {
     async status() {
       try {
@@ -205,9 +224,7 @@ export function createMetaMaskWallet(page: Window = window, lifetime?: AbortSign
       };
     },
 
-    async publicKey(keyIndex) {
-      return parseSnapPublicKey(await invokeSnap('canton_getPublicKey', keyIndex));
-    },
+    publicKey,
 
     async signTopology(registration, key, keyIndex) {
       const hash = multiHashHex(registration.multiHash);
@@ -223,5 +240,113 @@ export function createMetaMaskWallet(page: Window = window, lifetime?: AbortSign
       }
       return parseSnapSignature(await invokeSnap('canton_signTopology', keyIndex, `0x${hash}`));
     },
+
+    async signTransaction(prepared, intent, { fingerprint, publicKey: expectedKey }, keyIndex) {
+      if (!intent.partyId.endsWith(`::${fingerprint}`))
+        throw new WalletError('response', 'The signing key does not control this party.');
+      const hash = await verifyPreparedTransaction(prepared, intent);
+      const signer = exportedKey?.index === keyIndex ? exportedKey : await publicKey(keyIndex);
+      if (signer.fingerprint !== fingerprint || signer.publicKey !== expectedKey)
+        throw new WalletError('response', 'Choose the MetaMask key index that controls this party.');
+      const signed = parseSnapSignature(await invokeSnap('canton_signHash', keyIndex, `0x${hash}`));
+      lifetime?.throwIfAborted();
+      if (signed.fingerprint !== fingerprint)
+        throw new WalletError('response', 'The signature came from a different wallet key.');
+      return signed;
+    },
   };
+}
+
+function identifier(id: Identifier | undefined) {
+  return id && `${id.packageId}:${id.moduleName}:${id.entityName}`;
+}
+
+function matchesRoot(
+  node: DamlTransaction_Node | undefined,
+  command: WalletTransaction['commands'][number],
+  party: string,
+) {
+  if (node?.versionedNode.oneofKind !== 'v1') return false;
+  const root = node.versionedNode.v1.nodeType;
+  if ('CreateCommand' in command) {
+    if (root.oneofKind !== 'create') return false;
+    const { templateId, signatories, argument } = root.create;
+    return (
+      identifier(templateId) === command.CreateCommand.templateId &&
+      signatories.length === 1 &&
+      signatories[0] === party &&
+      matchesLedgerValue(argument, command.CreateCommand.createArguments)
+    );
+  }
+  if (root.oneofKind !== 'exercise') return false;
+  const { templateId, interfaceId, actingParties, contractId, choiceId, chosenValue, byKey } = root.exercise;
+  const expected = command.ExerciseCommand;
+  return (
+    !byKey &&
+    identifier(interfaceId ?? templateId) === expected.templateId &&
+    contractId === expected.contractId &&
+    choiceId === expected.choice &&
+    actingParties.length === 1 &&
+    actingParties[0] === party &&
+    matchesLedgerValue(chosenValue, expected.choiceArgument)
+  );
+}
+
+/** Binds the signer's commands to the interpreted roots and returns Canton's locally computed transaction hash. */
+export async function verifyPreparedTransaction(
+  prepared: PreparedWalletTransaction,
+  intent: WalletTransaction,
+): Promise<string> {
+  const { preparedTransaction, preparedTransactionHash, hashingSchemeVersion } = prepared;
+  intent = structuredClone(intent);
+  const { decodePreparedTransaction, hashPreparedTransaction } = await import('@canton-network/core-tx-visualizer');
+  if (!Value.Check(WalletHashingScheme, hashingSchemeVersion)) throw new Error('Unsupported Canton hashing scheme.');
+  if (
+    !Value.Check(WalletTransaction, intent) ||
+    !disclosuresMatchSynchronizer(intent.synchronizerId, intent.disclosedContracts)
+  )
+    throw new Error('Invalid Canton transaction intent.');
+  const decoded = decodePreparedTransaction(preparedTransaction, { readUnknownField: 'throw' });
+  const { transaction, metadata } = decoded;
+  const submitter = metadata?.submitterInfo;
+  if (
+    !transaction ||
+    !metadata ||
+    !matchesSynchronizerId(intent.synchronizerId, metadata.synchronizerId) ||
+    submitter?.commandId !== intent.commandId ||
+    submitter.actAs.length !== 1 ||
+    submitter.actAs[0] !== intent.partyId ||
+    transaction.roots.length !== intent.commands.length
+  )
+    throw new Error('The prepared transaction does not match the requested party, synchronizer or commands.');
+  const nodes = new Map(transaction.nodes.map((node) => [node.nodeId, node]));
+  for (const [index, id] of transaction.roots.entries()) {
+    const command = intent.commands[index];
+    if (!command || !matchesRoot(nodes.get(id), command, intent.partyId))
+      throw new Error('A prepared transaction root does not match its requested command.');
+  }
+  // Canton also includes contracts read during interpretation. Match each caller disclosure against its signed Create.
+  const inputs = new Map(
+    metadata.inputContracts.map((input) => [
+      input.contract.oneofKind === 'v1' ? input.contract.v1.contractId : undefined,
+      input,
+    ]),
+  );
+  if (inputs.size !== metadata.inputContracts.length || inputs.has(undefined))
+    throw new Error('Ambiguous input contracts.');
+  for (const disclosed of intent.disclosedContracts ?? []) {
+    const input = inputs.get(disclosed.contractId);
+    const blob = base64ToBytes(disclosed.createdEventBlob);
+    if (
+      input?.contract.oneofKind !== 'v1' ||
+      identifier(input.contract.v1.templateId) !== disclosed.templateId ||
+      input.eventBlob.length !== blob.length ||
+      !input.eventBlob.every((byte, index) => byte === blob[index])
+    )
+      throw new Error('The prepared transaction does not match the disclosed contract.');
+    inputs.delete(disclosed.contractId);
+  }
+  const hash = await hashPreparedTransaction(decoded, 'base64', { hashingScheme: hashingSchemeVersion });
+  if (hash !== preparedTransactionHash) throw new Error('The prepared transaction hash does not match its contents.');
+  return bytesToHex(base64ToBytes(hash));
 }
