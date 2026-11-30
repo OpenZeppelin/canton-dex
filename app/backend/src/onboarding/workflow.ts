@@ -101,7 +101,7 @@ function publicChallenge(
   return { partyId, operator, synchronizerId, templateId, challenge: nonce, expiresAt, preparationId };
 }
 
-async function admitParty(
+async function admitOrReopenReview(
   { db, ledger }: Pick<OnboardingServices, 'db' | 'ledger'>,
   row: store.OnboardingRow,
   party: Parameters<OnboardingLedger['admitParty']>[0],
@@ -129,7 +129,7 @@ export async function challengeParty(
   if (row.party_status === 'CONFIRMED') throw replacedChallenge();
   if (prior?.partyId === partyId && !isPreparationExpired(prior.expiresAt)) {
     try {
-      await admitParty(services, row, prior, review.approvedPoolIds);
+      await admitOrReopenReview(services, row, prior, review.approvedPoolIds);
       return publicChallenge(prior, ledger.pingTemplateId);
     } catch (error) {
       if (!(error instanceof HttpError) || error.code !== 'PARTY_CHALLENGE_REPLACED') throw error;
@@ -152,7 +152,7 @@ export async function challengeParty(
     );
   }
   const proof = { ...context, partyId };
-  const { synchronizerId } = await admitParty(services, row, proof, review.approvedPoolIds);
+  const { synchronizerId } = await admitOrReopenReview(services, row, proof, review.approvedPoolIds);
   const saved = (await store.savePartyProof(db, row, { ...proof, synchronizerId })) ?? (await reload());
   const winner = store.readChallenge(saved);
   if (saved.party_status !== 'PREPARED' || winner?.partyId !== partyId || isPreparationExpired(winner.expiresAt))
@@ -185,7 +185,7 @@ export async function confirmParty(
       if (isPreparationExpired(proof.expiresAt)) throw expiredChallenge();
       throw new HttpError(409, 'Waiting for the wallet confirmation on Canton', 'PARTY_PROOF_PENDING');
     }
-    const { hosting } = await admitParty(services, row, proof, review.approvedPoolIds);
+    const { hosting } = await admitOrReopenReview(services, row, proof, review.approvedPoolIds);
     confirmed = (await store.confirmRegistration(db, row, hosting === 'remote')) ?? (await reload());
     if (confirmed.party_status !== 'CONFIRMED' || confirmed.preparation_id !== preparationId) throw replacedChallenge();
   }

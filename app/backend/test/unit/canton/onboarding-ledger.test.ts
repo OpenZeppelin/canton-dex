@@ -404,7 +404,7 @@ describe('proving a venue-hosted party', () => {
     beginOffset: 40,
   };
 
-  it('requires active hosting on the venue participant and checks the trusted package', async () => {
+  it('checks the trusted Ping package and the effective hosting on the venue synchronizer', async () => {
     const { SUBMISSION, CONFIRMATION, OBSERVATION } = v30.Enums_ParticipantPermission;
     const { ACTIVE, ONBOARDING } = v31.PartyToParticipant_HostingParticipant_HostingState;
     const partyDetails = { party: TRADER, threshold: 1 };
@@ -433,6 +433,8 @@ describe('proving a venue-hosted party', () => {
     }
     expect(synchronizer).toHaveBeenCalledWith(OPERATOR);
     expect(lookup).toHaveBeenCalledWith(TRADER, proof.synchronizerId);
+    synchronizer.mockResolvedValueOnce('new-sync');
+    await expect(admit()).rejects.toMatchObject({ status: 409, code: 'PARTY_CHALLENGE_REPLACED' });
     registered.mockResolvedValue(false);
     await expect(onboardingLedger.pingContext()).rejects.toMatchObject({
       status: 503,

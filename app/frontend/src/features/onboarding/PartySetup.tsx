@@ -86,7 +86,7 @@ function PartySteps({ wizard, client, request, onChanged }: SetupProps & { wizar
               <Button
                 variant="secondary"
                 onClick={() => {
-                  wizard.chooseIntent('remote');
+                  wizard.chooseIntent('existing');
                 }}
               >
                 Use a party hosted on another node
@@ -164,7 +164,7 @@ function WalletChoices({ wizard, state }: StepProps) {
 function LinkParty({ wizard, state, onChangeParty }: StepProps & { onChangeParty: () => void }) {
   return (
     <>
-      <h3>{state.intent === 'remote' ? 'Link your remote party' : 'Link your party'}</h3>
+      <h3>Link your party</h3>
       {state.creationInstructions && <p role="status">{state.creationInstructions}</p>}
       <Label htmlFor="party-id">Party ID</Label>
       <Input

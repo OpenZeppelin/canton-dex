@@ -46,13 +46,11 @@ async function remotePartyPackages(operator: string, poolIds: readonly string[])
     }
   }
   const registries = await Promise.all([...factoryReaders].map(([id, reader]) => factoryPackage(id, reader)));
-  const applicationPackages = await deployedDarPackages([...new Set([dexId, ...registries])]).catch(() => {
-    throw new HttpError(503, 'The venue could not read the required DEX and registry DAR manifests');
-  });
+  const applicationPackages = await deployedDarPackages([...new Set([dexId, ...registries])]);
   return [...new Set([pingPackageId, ...applicationPackages])];
 }
 
-/** Classifies the hosting and checks the required packages for a remote party. */
+/** Classifies hosting and checks the required packages when another participant hosts the party. */
 export async function admitParty(
   partyId: string,
   operator: string,
@@ -66,15 +64,18 @@ export async function admitParty(
   const active = mapping?.participants.filter(isHostActive) ?? [];
   const { CONFIRMATION, SUBMISSION } = v30.Enums_ParticipantPermission;
   const confirming = active.filter(({ permission }) => permission === CONFIRMATION || permission === SUBMISSION);
-  if (confirming.some(({ participantUid }) => participantUid === venue)) return 'venue';
-
   const { FREEZING } = v31.PartyToParticipant_HostingParticipant_HostingState;
+  const venueConfirms = confirming.some(({ participantUid }) => participantUid === venue);
+  const remoteHosts = active.filter(({ participantUid }) => participantUid !== venue);
+  const freezing = mapping?.participants.some((host) => 'state' in host && host.state === FREEZING);
+  if (venueConfirms && !remoteHosts.length && !freezing) return 'venue';
+
   if (
     !mapping ||
     mapping.threshold < 1 ||
     confirming.length < mapping.threshold ||
-    active.some(({ participantUid }) => participantUid === venue) ||
-    mapping.participants.some((host) => 'state' in host && host.state === FREEZING)
+    (!venueConfirms && active.length !== remoteHosts.length) ||
+    freezing
   ) {
     throw new HttpError(
       409,
@@ -84,7 +85,7 @@ export async function admitParty(
   }
 
   const required = await remotePartyPackages(operator, poolIds);
-  const participants = [venue, ...new Set(active.map(({ participantUid }) => participantUid))];
+  const participants = [venue, ...new Set(remoteHosts.map(({ participantUid }) => participantUid))];
   await Promise.all(
     participants.map(async (host) => {
       const missing = await missingVettedPackages(operatorLedger.api, host, synchronizerId, required);
@@ -97,5 +98,5 @@ export async function admitParty(
       }
     }),
   );
-  return 'remote';
+  return venueConfirms ? 'venue' : 'remote';
 }
