@@ -1,17 +1,17 @@
 import { setImmediate } from 'node:timers/promises';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ensureDexLedgerUser } from '../../../src/iam/ledger-user.js';
-import { externalParties } from '../../../src/onboarding/external-parties.js';
-import * as onboardingStore from '../../../src/onboarding/store.js';
-import { ensureWalletUser } from '../../../src/onboarding/workflow.js';
-import * as ledgerModule from '../../../src/canton/ledger.js';
-import * as packageManifest from '../../../src/venue/packages.js';
-import * as partyTopology from '../../../src/onboarding/party-topology.js';
-import * as catalogue from '../../../src/venue/pools.js';
-import type { Caller } from '../../../src/iam/authentication.js';
-import { dexIdentityProviderId } from '../../../src/platform/config.js';
-import { createDatabase } from '../../../src/platform/database.js';
-import { registration, walletKey, walletSignature } from './topology-fixture.js';
+import { ensureDexLedgerUser } from '../../src/iam/ledger-user.js';
+import { externalParties } from '../../src/onboarding/external-parties.js';
+import * as onboardingStore from '../../src/onboarding/store.js';
+import { ensureWalletUser } from '../../src/onboarding/workflow.js';
+import * as ledgerModule from '../../src/canton/ledger.js';
+import * as packageManifest from '../../src/venue/packages.js';
+import * as partyTopology from '../../src/onboarding/party-topology.js';
+import * as catalogue from '../../src/venue/pools.js';
+import type { Caller } from '../../src/iam/authentication.js';
+import { dexIdentityProviderId } from '../../src/platform/config.js';
+import { createDatabase } from '../../src/platform/database.js';
+import { registration, walletKey, walletSignature } from '../topology-fixture.js';
 
 /** Maps each METHOD and resource to a fixed reply or a function of the request arguments. */
 type Routes = Record<string, unknown>;
@@ -213,6 +213,58 @@ describe('enabling a trader', () => {
       ensureDexLedgerUser(otherParty.api, 'operator-user', { rights, primaryParty: 'operator::1220' }),
     ).rejects.toThrow('does not match');
   });
+});
+
+it('creates users in the DEX identity provider and checks existing users before granting rights', async () => {
+  const { provider, api } = new ledgerModule.Ledger('http://ledger.test', {
+    configUrl: new URL('http://auth.test/discovery'),
+    userId: 'provisioner',
+    clientId: 'provisioner',
+    clientSecret: 'local',
+  });
+  const user = { id: 'trader', identityProviderId: dexIdentityProviderId };
+  const provisioner = { ...user, id: 'provisioner' };
+  const adminRights = [{ kind: { IdentityProviderAdmin: { value: {} } } }];
+  const exists = Object.assign(new Error('User exists'), { code: 'USER_ALREADY_EXISTS' });
+  const request = vi.spyOn(provider, 'request');
+
+  request.mockResolvedValueOnce({ user });
+  await ensureDexLedgerUser(api, user.id);
+  expect(request.mock.lastCall?.[0].params).toEqual({
+    requestMethod: 'post',
+    resource: '/v2/users',
+    body: { user, rights: [] },
+  });
+
+  request.mockRejectedValueOnce(exists).mockResolvedValueOnce({ user });
+  await ensureDexLedgerUser(api, user.id);
+  expect(request.mock.lastCall?.[0].params).toEqual({
+    requestMethod: 'get',
+    resource: '/v2/users/{user-id}',
+    path: { 'user-id': user.id },
+    query: { 'identity-provider-id': dexIdentityProviderId },
+  });
+
+  request.mockResolvedValueOnce({ user: provisioner });
+  await ensureDexLedgerUser(api, provisioner.id, { rights: adminRights });
+  expect(request.mock.lastCall?.[0].params).toMatchObject({ body: { user: provisioner, rights: adminRights } });
+  request.mockRejectedValueOnce(exists).mockResolvedValueOnce({ user: provisioner }).mockResolvedValueOnce({});
+  await ensureDexLedgerUser(api, provisioner.id, { rights: adminRights });
+  expect(request.mock.lastCall?.[0].params).toEqual({
+    requestMethod: 'post',
+    resource: '/v2/users/{user-id}/rights',
+    path: { 'user-id': provisioner.id },
+    body: { userId: provisioner.id, identityProviderId: dexIdentityProviderId, rights: adminRights },
+  });
+
+  for (const [account, options] of [
+    [user, undefined],
+    [provisioner, { rights: adminRights }],
+  ] as const) {
+    request.mockRejectedValueOnce(exists).mockResolvedValueOnce({ user: { ...account, isDeactivated: true } });
+    await expect(ensureDexLedgerUser(api, account.id, options)).rejects.toThrow('active DEX identity');
+    expect(request.mock.lastCall?.[0].params.requestMethod).toBe('get');
+  }
 });
 
 describe('preparing a party', () => {

@@ -2,8 +2,6 @@ import { createServer } from 'node:http';
 import { getLogger } from '@logtape/logtape';
 import { afterEach, expect, it, vi } from 'vitest';
 import { exercise, Ledger } from '../../../src/canton/ledger.js';
-import { ensureDexLedgerUser } from '../../../src/iam/ledger-user.js';
-import { dexIdentityProviderId } from '../../../src/platform/config.js';
 
 function ledger(userId: string, origin?: string) {
   return new Ledger(origin ?? 'http://ledger.test', {
@@ -245,52 +243,5 @@ it('aborts stalled authentication and ledger response bodies at the HTTP deadlin
         else resolve();
       });
     });
-  }
-});
-
-it('creates users in the DEX identity provider and checks existing users before granting rights', async () => {
-  const { provider, api } = ledger('provisioner');
-  const user = { id: 'trader', identityProviderId: dexIdentityProviderId };
-  const provisioner = { ...user, id: 'provisioner' };
-  const adminRights = [{ kind: { IdentityProviderAdmin: { value: {} } } }];
-  const exists = Object.assign(new Error('User exists'), { code: 'USER_ALREADY_EXISTS' });
-  const request = vi.spyOn(provider, 'request');
-
-  request.mockResolvedValueOnce({ user });
-  await ensureDexLedgerUser(api, user.id);
-  expect(request.mock.lastCall?.[0].params).toEqual({
-    requestMethod: 'post',
-    resource: '/v2/users',
-    body: { user, rights: [] },
-  });
-
-  request.mockRejectedValueOnce(exists).mockResolvedValueOnce({ user });
-  await ensureDexLedgerUser(api, user.id);
-  expect(request.mock.lastCall?.[0].params).toEqual({
-    requestMethod: 'get',
-    resource: '/v2/users/{user-id}',
-    path: { 'user-id': user.id },
-    query: { 'identity-provider-id': dexIdentityProviderId },
-  });
-
-  request.mockResolvedValueOnce({ user: provisioner });
-  await ensureDexLedgerUser(api, provisioner.id, { rights: adminRights });
-  expect(request.mock.lastCall?.[0].params).toMatchObject({ body: { user: provisioner, rights: adminRights } });
-  request.mockRejectedValueOnce(exists).mockResolvedValueOnce({ user: provisioner }).mockResolvedValueOnce({});
-  await ensureDexLedgerUser(api, provisioner.id, { rights: adminRights });
-  expect(request.mock.lastCall?.[0].params).toEqual({
-    requestMethod: 'post',
-    resource: '/v2/users/{user-id}/rights',
-    path: { 'user-id': provisioner.id },
-    body: { userId: provisioner.id, identityProviderId: dexIdentityProviderId, rights: adminRights },
-  });
-
-  for (const [account, options] of [
-    [user, undefined],
-    [provisioner, { rights: adminRights }],
-  ] as const) {
-    request.mockRejectedValueOnce(exists).mockResolvedValueOnce({ user: { ...account, isDeactivated: true } });
-    await expect(ensureDexLedgerUser(api, account.id, options)).rejects.toThrow('active DEX identity');
-    expect(request.mock.lastCall?.[0].params.requestMethod).toBe('get');
   }
 });
