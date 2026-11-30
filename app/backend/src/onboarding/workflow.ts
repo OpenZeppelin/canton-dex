@@ -167,6 +167,20 @@ export async function confirmParty(
   return store.toOnboarding(await reload());
 }
 
+export async function discardPartyChallenge(
+  { db, ledger }: OnboardingServices,
+  id: string,
+  trader: Caller,
+  preparationId: string,
+): Promise<Onboarding> {
+  const accountId = trader.account.id;
+  const row =
+    (await store.discardPartyChallenge(db, accountId, id, preparationId)) ??
+    (await store.ownOnboarding(db, accountId, id).executeTakeFirstOrThrow(NotFound));
+  const proof = row.party_status === 'PREPARED' && store.readChallenge(row);
+  return store.toOnboarding(row, proof ? publicChallenge(proof, ledger.pingTemplateId) : null);
+}
+
 export async function retryIssuance(services: OnboardingServices, id: string, trader: Caller): Promise<Onboarding> {
   const { reload, row } = await approvedApplication(services.db, trader.account.id, id);
   if (row.party_status !== 'CONFIRMED')

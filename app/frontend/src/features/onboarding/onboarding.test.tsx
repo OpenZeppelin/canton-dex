@@ -268,9 +268,10 @@ it('keeps focus on Check confirmation and accepts Authorize again while reading 
 
 it('lets a returning trader choose another party while the previous confirmation is in flight', async () => {
   const client = clientForTest();
-  const mine = vi.spyOn(client.onboarding, 'mine').mockResolvedValue(awaitingProof);
+  const mine = vi.spyOn(client.onboarding, 'mine').mockResolvedValueOnce(awaitingProof).mockResolvedValue(approved);
   const checking = Promise.withResolvers<Onboarding>();
   const verify = vi.spyOn(client.onboarding, 'confirmPartyProof').mockReturnValue(checking.promise);
+  const discard = vi.spyOn(client.onboarding, 'discardPartyChallenge').mockResolvedValue(approved);
   renderTrader(client);
   await waitFor(() => {
     expect(verify).toHaveBeenCalledOnce();
@@ -282,6 +283,7 @@ it('lets a returning trader choose another party while the previous confirmation
   fireEvent.click(change);
   await screen.findByRole('heading', { name: 'Choose a wallet' });
   expect(signal?.aborted).toBe(true);
+  expect(discard.mock.calls[0]?.slice(0, 2)).toEqual([approved.id, { preparationId }]);
   expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Connect Canton wallet (CIP-0103)' }));
   expect(screen.queryByText(partyId)).toBeNull();
   mine.mockClear();

@@ -52,7 +52,7 @@ function PartySteps({ wizard, client, request, onChanged }: SetupProps & { wizar
 
   function changeParty() {
     focusAfterChange.current = true;
-    wizard.changeParty();
+    void wizard.changeParty();
   }
 
   return (
@@ -60,7 +60,10 @@ function PartySteps({ wizard, client, request, onChanged }: SetupProps & { wizar
       {request.status === 'PARTY_CONFLICT' && state.phase !== 'confirmed' && (
         <p role="alert">This party could not be linked to your account. Choose another party.</p>
       )}
-      <fieldset className="grid min-w-0 gap-3" disabled={state.busy && state.phase !== 'wallet' && !state.submitted}>
+      <fieldset
+        className="grid min-w-0 gap-3"
+        disabled={state.discarding || (state.busy && state.phase !== 'wallet' && !state.submitted)}
+      >
         {state.phase === 'intent' && (
           <>
             <h3>Would you like to create a new party or use an existing one?</h3>
@@ -103,7 +106,7 @@ function PartySteps({ wizard, client, request, onChanged }: SetupProps & { wizar
         </Banner>
       )}
       {state.phase !== 'intent' && state.phase !== 'confirmed' && (
-        <Button className="w-fit" variant="link" onClick={wizard.back}>
+        <Button className="w-fit" variant="link" disabled={state.discarding} onClick={wizard.back}>
           {state.phase === 'snap' ? 'Disconnect MetaMask' : 'Back'}
         </Button>
       )}

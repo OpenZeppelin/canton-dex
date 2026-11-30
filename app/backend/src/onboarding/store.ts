@@ -209,6 +209,19 @@ export function savePartyProof(db: Db, row: OnboardingRow, proof: StoredPartyCha
     .executeTakeFirst();
 }
 
+export function discardPartyChallenge(db: Db, accountId: string, id: string, preparationId: string) {
+  return db
+    .updateTable('onboardings')
+    .set(NO_PARTY_PROOF)
+    .where('account_id', '=', accountId)
+    .where('id', '=', id)
+    .where('preparation_id', '=', preparationId)
+    .where('party_status', '=', 'PREPARED')
+    .where('party_challenge', 'is not', null)
+    .returningAll()
+    .executeTakeFirst();
+}
+
 export function reopenUnprovenReview(db: Db, row: OnboardingRow) {
   return updateCurrentProof(db, row)
     .set({ ...NO_REVIEW, ...NO_PARTY_PROOF })

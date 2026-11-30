@@ -104,6 +104,13 @@ function setup(initialAccounts: PartyAccount[] = [{ partyId: partyA, primary: tr
       request.verifiedPartyId = current.partyId;
       return Promise.resolve(request);
     });
+  const discardPartyChallenge = vi
+    .spyOn(client.onboarding, 'discardPartyChallenge')
+    .mockImplementation((_id, { preparationId }) => {
+      if (request.pendingPartyChallenge?.preparationId === preparationId) request.pendingPartyChallenge = null;
+      return Promise.resolve(request);
+    });
+  const getOnboarding = vi.spyOn(client.onboarding, 'get').mockImplementation(() => Promise.resolve(request));
   const onChanged = vi.fn();
   const handlers = { accounts: () => {}, disconnected: () => {} };
   const accounts = vi.fn<() => Promise<PartyAccount[]>>().mockResolvedValue(initialAccounts);
@@ -166,6 +173,8 @@ function setup(initialAccounts: PartyAccount[] = [{ partyId: partyA, primary: tr
     handlers,
     challengeParty,
     confirmPartyProof,
+    discardPartyChallenge,
+    getOnboarding,
     onChanged,
   };
 }
@@ -969,7 +978,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     const oldCheck = flow.link();
     await waitForCalls(confirmPartyProof);
     const oldSignal = confirmPartyProof.mock.calls[0]?.[2]?.signal;
-    flow.changeParty();
+    await flow.changeParty();
     expect(oldSignal?.aborted).toBe(true);
     expect(flow.getSnapshot()).toMatchObject({ phase: 'party', partyId: '', submitted: false, checkingProof: false });
     expect(provider.dispose).not.toHaveBeenCalled();
@@ -983,12 +992,12 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     ]);
     oldProof.resolve({ ...request, pendingPartyChallenge: null, verifiedPartyId: partyA });
     await oldCheck;
-    expect(onChanged).not.toHaveBeenCalled();
+    expect(onChanged).toHaveBeenCalledOnce();
     expect(flow.getSnapshot()).toMatchObject({ phase: 'party', partyId: partyB, submitted: true, checkingProof: true });
     newProof.resolve({ ...request, pendingPartyChallenge: null, verifiedPartyId: partyB });
     await newCheck;
     expect(flow.getSnapshot()).toMatchObject({ phase: 'confirmed', partyId: partyB });
-    expect(onChanged).toHaveBeenCalledOnce();
+    expect(onChanged).toHaveBeenCalledTimes(2);
     expect(provider.connect).toHaveBeenCalledOnce();
   });
 
@@ -999,7 +1008,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     const flow = wizard();
     const checking = flow.link();
     await waitForCalls(confirmPartyProof);
-    flow.changeParty();
+    await flow.changeParty();
     expect(confirmPartyProof.mock.calls[0]?.[2]?.signal?.aborted).toBe(true);
     expect(flow.getSnapshot()).toMatchObject({ phase: 'wallet', intent: 'existing', submitted: false, partyId: '' });
     response.resolve({ ...request, pendingPartyChallenge: null, verifiedPartyId: partyA });
@@ -1007,16 +1016,17 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     await flow.connect('cip103');
     expect(flow.getSnapshot()).toMatchObject({ phase: 'party', partyId: '', submitted: false });
     expect(provider.approvePing).not.toHaveBeenCalled();
-    expect(onChanged).not.toHaveBeenCalled();
+    expect(onChanged).toHaveBeenCalledOnce();
   });
 
   it('respects a dismissed party after reload and ignores its stale onboarding while replacing it', async () => {
     const { unconfirmedPing, wizard, request, provider, accounts, confirmPartyProof, challengeParty } = setup();
     const first = await unconfirmedPing(partyA, 'Connection lost');
     const stale = { ...request };
-    first.changeParty();
+    await first.changeParty();
     first.dispose();
 
+    Object.assign(request, stale);
     const next = wizard();
     await Promise.resolve();
     expect(confirmPartyProof).not.toHaveBeenCalled();
@@ -1038,16 +1048,44 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     expect(provider.approvePing).toHaveBeenCalledTimes(2);
   });
 
-  it('checks the original proof if the trader explicitly links the dismissed party again', async () => {
+  it('asks for a new proof if the trader explicitly links the discarded party again', async () => {
     const { unconfirmedPing, provider, confirmPartyProof, challengeParty } = setup(onlyPartyB);
     const flow = await unconfirmedPing(partyB, 'Connection lost');
-    flow.changeParty();
+    await flow.changeParty();
     flow.selectParty(partyB);
     expect(confirmPartyProof).not.toHaveBeenCalled();
     await flow.link();
     expect(flow.getSnapshot()).toMatchObject({ phase: 'confirmed', partyId: partyB });
-    expect(challengeParty).toHaveBeenCalledOnce();
-    expect(provider.approvePing).toHaveBeenCalledOnce();
+    expect(challengeParty).toHaveBeenCalledTimes(2);
+    expect(provider.approvePing).toHaveBeenCalledTimes(2);
+    expect(confirmPartyProof.mock.calls.map(([, input]) => input.preparationId)).toEqual([preparationIdFor(partyB, 2)]);
+  });
+
+  it('shows the verified party when confirmation wins before the discard', async () => {
+    const { unconfirmedPing, request, discardPartyChallenge, onChanged } = setup();
+    const flow = await unconfirmedPing(partyA, 'Connection lost');
+    discardPartyChallenge.mockResolvedValueOnce({ ...request, pendingPartyChallenge: null, verifiedPartyId: partyA });
+
+    await flow.changeParty();
+
+    expect(discardPartyChallenge.mock.calls[0]?.slice(0, 2)).toEqual([
+      request.id,
+      { preparationId: preparationIdFor(partyA) },
+    ]);
+    expect(flow.getSnapshot()).toMatchObject({ phase: 'confirmed', partyId: partyA, discarding: false });
+    expect(onChanged).toHaveBeenCalledOnce();
+  });
+
+  it('reconciles a lost discard response with the current onboarding', async () => {
+    const { unconfirmedPing, request, discardPartyChallenge, getOnboarding } = setup();
+    const flow = await unconfirmedPing(partyA, 'Connection lost');
+    discardPartyChallenge.mockRejectedValueOnce(new DexClientError('network', 'Lost discard response'));
+    getOnboarding.mockResolvedValueOnce({ ...request, pendingPartyChallenge: null });
+
+    await flow.changeParty();
+
+    expect(getOnboarding.mock.calls[0]?.[0]).toBe(request.id);
+    expect(flow.getSnapshot()).toMatchObject({ phase: 'party', partyId: '', submitted: false, error: null });
   });
 
   it('closes a wallet prompt in progress when changing party and ignores its late approval', async () => {
@@ -1058,7 +1096,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     const first = flow.link();
     await waitForCalls(provider.approvePing);
     expect(flow.getSnapshot()).toMatchObject({ submitted: true, busy: true });
-    flow.changeParty();
+    await flow.changeParty();
     expect(provider.dispose).toHaveBeenCalledOnce();
     expect(flow.getSnapshot()).toMatchObject({ phase: 'wallet', intent: 'existing', partyId: '', busy: false });
 
@@ -1067,7 +1105,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     approval.resolve(undefined);
     await first;
     expect(confirmPartyProof).not.toHaveBeenCalled();
-    expect(onChanged).not.toHaveBeenCalled();
+    expect(onChanged).toHaveBeenCalledOnce();
     expect(flow.getSnapshot()).toMatchObject({ phase: 'party', partyId: partyB, canLink: true });
     await flow.link();
     expect(confirmPartyProof.mock.calls.map(([, input]) => input.preparationId)).toEqual([preparationIdFor(partyB)]);

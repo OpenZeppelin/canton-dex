@@ -12,6 +12,7 @@ import { requireCaller } from '../iam/authentication.js';
 import {
   challengeParty,
   confirmParty,
+  discardPartyChallenge,
   ensureWalletUser,
   listApplications,
   prepareParty,
@@ -81,6 +82,13 @@ export function registerOnboardingRoutes(app: FastifyInstance, services: Onboard
     { config: trader, schema: { params: OnboardingParams, body: PartyConfirmation } },
     (request) =>
       confirmParty(services, request.params.onboardingId, requireCaller(request), request.body.preparationId),
+  );
+
+  app.post<OnboardingPath & { Body: PartyConfirmation }>(
+    '/v1/onboardings/:onboardingId/party/discard',
+    { config: trader, schema: { params: OnboardingParams, body: PartyConfirmation } },
+    (request) =>
+      discardPartyChallenge(services, request.params.onboardingId, requireCaller(request), request.body.preparationId),
   );
 
   app.post<OnboardingPath>(

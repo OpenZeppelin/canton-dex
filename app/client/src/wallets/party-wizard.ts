@@ -48,6 +48,7 @@ const emptySession = {
   partyIdIssue: null as string | null,
   submitted: false,
   checkingProof: false,
+  discarding: false,
   canLink: false,
   creationInstructions: null as string | null,
   canReopenCreation: false,
@@ -66,9 +67,6 @@ export function createPartyWizard(config: Config) {
   let { status, pendingPartyChallenge } = config.request;
   const storageKeyPrefix = 'canton-dex:party:' + JSON.stringify([accountId, requestId]);
   const dismissedKey = storageKeyPrefix + ':dismissed';
-  const savedDismissal = readWalletSession(dismissedKey);
-  let dismissed: PartyChallenge | string | null =
-    pendingPartyChallenge?.preparationId === savedDismissal ? pendingPartyChallenge : savedDismissal;
   let proof: PartyChallenge | null = null;
   const lastIntent = status === 'PARTY_CONFLICT' ? null : readWalletSession(storageKeyPrefix + ':intent');
   const intent: Intent | null = lastIntent === 'create' || lastIntent === 'existing' ? lastIntent : null;
@@ -188,13 +186,14 @@ export function createPartyWizard(config: Config) {
     retryInterval = confirmationInterval;
     proof = next;
   }
-  function dismissedPreparationId() {
-    return typeof dismissed === 'string' ? dismissed : (dismissed?.preparationId ?? null);
-  }
-  function rememberDismissal(challenge: PartyChallenge | null) {
-    const id = challenge?.preparationId ?? null;
-    if (id !== dismissedPreparationId()) writeWalletSession(dismissedKey, id);
-    dismissed = challenge;
+  function markConfirmed(partyId: string) {
+    if (attemptKey) writeWalletSession(attemptKey + ':party', null);
+    writeWalletSession(storageKeyPrefix + ':intent', null);
+    writeWalletSession(dismissedKey, null);
+    proof = null;
+    resetSession();
+    update({ ...emptySession, phase: 'confirmed', partyId });
+    onChanged();
   }
   function scheduleConfirmation(delay = confirmationInterval) {
     clearTimeout(checkTimer);
@@ -217,14 +216,8 @@ export function createPartyWizard(config: Config) {
       try {
         await onboarding.confirmPartyProof(requestId, { preparationId: pending.preparationId }, { signal });
         if (cancelled()) return;
-        if (attemptKey) writeWalletSession(attemptKey + ':party', null);
-        writeWalletSession(storageKeyPrefix + ':intent', null);
-        rememberDismissal(null);
-        proof = null;
         confirmation = undefined;
-        resetSession();
-        update({ ...emptySession, phase: 'confirmed', partyId: pending.partyId });
-        onChanged();
+        markConfirmed(pending.partyId);
       } catch (error) {
         if (cancelled()) return;
         if (error instanceof DexClientError && error.hasCode('PARTY_PROOF_PENDING')) {
@@ -274,7 +267,6 @@ export function createPartyWizard(config: Config) {
       );
     // A reopened approval can reuse the preparation while the old reply is still in flight.
     const submitted = { ...challenge };
-    rememberDismissal(null);
     setProof(submitted);
     update({});
     const stillSubmitted = () => !signal.aborted && proof === submitted;
@@ -324,16 +316,10 @@ export function createPartyWizard(config: Config) {
       update({ error: issue });
       return;
     }
-    if (dismissed && typeof dismissed !== 'string' && dismissed.partyId === partyId) {
-      const challenge = dismissed;
-      rememberDismissal(null);
-      await resume(challenge);
-      return;
-    }
     await authorize(partyId);
   }
   function resume(challenge: PartyChallenge) {
-    if (challenge.preparationId === dismissedPreparationId()) return;
+    if (challenge.preparationId === readWalletSession(dismissedKey)) return;
     setProof(challenge);
     update({ phase: 'party', intent: state.intent ?? 'existing', partyId: challenge.partyId });
     return checkProof();
@@ -461,13 +447,51 @@ export function createPartyWizard(config: Config) {
     async authorizeAgain() {
       if (state.phase === 'party' && !state.busy && proof) await authorize(proof.partyId, proof);
     },
-    changeParty() {
-      if (!proof || state.phase !== 'party') return;
-      rememberDismissal(proof);
-      setProof(null);
-      if (attemptKey) writeWalletSession(attemptKey + ':party', null);
-      if (!wallet || state.busy) chooseIntent('existing');
-      else update({ partyId: '', error: null });
+    async changeParty() {
+      if (!proof || state.phase !== 'party' || state.discarding) return;
+      const { preparationId } = proof;
+      if (state.busy) {
+        resetSession();
+        update({ busy: false, accounts: [] });
+      }
+      stopChecking();
+      await run(async (signal) => {
+        update({ discarding: true });
+        try {
+          const timeout = AbortSignal.timeout(30_000);
+          const current = await onboarding
+            .discardPartyChallenge(requestId, { preparationId }, { signal: AbortSignal.any([signal, timeout]) })
+            .catch(async (error: unknown) => {
+              if (
+                signal.aborted ||
+                (!timeout.aborted &&
+                  !(error instanceof DexClientError && (error.kind === 'network' || error.kind === 'response')))
+              ) {
+                throw error;
+              }
+              const latest = await onboarding
+                .get(requestId, {
+                  signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+                })
+                .catch(() => null);
+              if (!latest || latest.pendingPartyChallenge?.preparationId === preparationId) throw error;
+              return latest;
+            });
+          signal.throwIfAborted();
+          if (current.verifiedPartyId) {
+            markConfirmed(current.verifiedPartyId);
+            return;
+          }
+          writeWalletSession(dismissedKey, preparationId);
+          setProof(null);
+          if (attemptKey) writeWalletSession(attemptKey + ':party', null);
+          if (!wallet) chooseIntent('existing');
+          else update({ partyId: '' });
+          onChanged();
+        } finally {
+          if (!signal.aborted) update({ discarding: false });
+        }
+      });
     },
     syncRequest(next: Onboarding) {
       if (state.phase === 'confirmed' || next.id !== requestId || next.accountId !== accountId) return;
@@ -477,7 +501,6 @@ export function createPartyWizard(config: Config) {
         next.pendingPartyChallenge;
       status = next.status;
       pendingPartyChallenge = next.pendingPartyChallenge;
-      if (pendingPartyChallenge?.preparationId === dismissedPreparationId()) dismissed = pendingPartyChallenge;
       if (enteredConflict) {
         setProof(null);
         chooseIntent(null);
@@ -485,7 +508,7 @@ export function createPartyWizard(config: Config) {
       if (newCandidate && state.phase === 'intent' && !state.busy && !proof) void resume(newCandidate);
     },
     back: () => {
-      chooseIntent(state.phase === 'wallet' && !state.busy ? null : state.intent);
+      if (!state.discarding) chooseIntent(state.phase === 'wallet' && !state.busy ? null : state.intent);
     },
     dispose() {
       proof = null;

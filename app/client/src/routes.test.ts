@@ -63,6 +63,7 @@ describe('onboarding routes', () => {
     await expect(client.onboarding.confirmParty(id, signed)).resolves.toEqual(onboarding);
     await client.onboarding.challengeParty(id, challenge);
     await client.onboarding.confirmPartyProof(id, confirmation);
+    await client.onboarding.discardPartyChallenge(id, confirmation);
     await client.onboarding.issue(id);
     expect(calls.map(({ method, url, body }) => [method, url, body])).toEqual([
       ['GET', 'https://venue.example.com/v1/onboardings/mine', undefined],
@@ -73,6 +74,7 @@ describe('onboarding routes', () => {
       ['POST', `https://venue.example.com/v1/onboardings/${encodedId}/party/submit`, JSON.stringify(signed)],
       ['POST', `https://venue.example.com/v1/onboardings/${encodedId}/party/challenge`, JSON.stringify(challenge)],
       ['POST', `https://venue.example.com/v1/onboardings/${encodedId}/party/confirm`, JSON.stringify(confirmation)],
+      ['POST', `https://venue.example.com/v1/onboardings/${encodedId}/party/discard`, JSON.stringify(confirmation)],
       ['POST', `https://venue.example.com/v1/onboardings/${encodedId}/issue`, undefined],
     ]);
   });
@@ -149,6 +151,7 @@ describe('identifiers in paths', () => {
       () => client.onboarding.confirmParty(dots, signed),
       () => client.onboarding.challengeParty(dots, { partyId: 'a::n' }),
       () => client.onboarding.confirmPartyProof(dots, signed),
+      () => client.onboarding.discardPartyChallenge(dots, signed),
       () => client.onboarding.issue(dots),
       () => client.admin.reviewOnboarding(dots, review),
     ];
@@ -202,10 +205,11 @@ describe('identifiers in paths', () => {
     await client.onboarding.confirmParty(onboarding.id, signed, { signal });
     await client.onboarding.challengeParty(onboarding.id, { partyId: 'a::n' }, { signal });
     await client.onboarding.confirmPartyProof(onboarding.id, signed, { signal });
+    await client.onboarding.discardPartyChallenge(onboarding.id, signed, { signal });
     await client.onboarding.issue(onboarding.id, { signal });
     await client.onboarding.ensureWalletUser({ signal });
     await client.admin.reviewOnboarding(onboarding.id, review, { signal });
-    expect(calls).toHaveLength(13);
+    expect(calls).toHaveLength(14);
     expect(calls.every((call) => call.signal === signal)).toBe(true);
   });
 });

@@ -180,6 +180,8 @@ export function createDexClient({ baseUrl, getAccessToken, fetchImpl = globalThi
         send<PartyChallenge>(`${onboardingPath(id)}/party/challenge`, options, { body: input }),
       confirmPartyProof: async (id: string, input: PartyConfirmation, options?: RequestOptions) =>
         send<Onboarding>(`${onboardingPath(id)}/party/confirm`, options, { body: input }),
+      discardPartyChallenge: async (id: string, input: PartyConfirmation, options?: RequestOptions) =>
+        send<Onboarding>(`${onboardingPath(id)}/party/discard`, options, { body: input }),
       issue: async (id: string, options?: RequestOptions) =>
         send<Onboarding>(`${onboardingPath(id)}/issue`, options, { method: 'POST' }),
     },
