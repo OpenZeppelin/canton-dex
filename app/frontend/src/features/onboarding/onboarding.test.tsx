@@ -13,7 +13,7 @@ const pending: Onboarding = {
   createdAt: '2026-11-24T12:00:00Z',
   review: null,
   party: null,
-  pendingPartyId: null,
+  pendingPartyChallenge: null,
   verifiedPartyId: null,
   ledgerSteps: [],
   suggestedPartyHint: 'dex_patagonia_markets',
@@ -206,7 +206,19 @@ it('opens the Canton picker only after a choice and preserves approval when the 
 });
 
 const partyId = 'trader::1220' + 'b'.repeat(64);
-const awaitingProof = { ...approved, pendingPartyId: partyId };
+const preparationId = '9fb84d79-c08a-4b2f-9cc6-9d8d17929dc6';
+const awaitingProof: Onboarding = {
+  ...approved,
+  pendingPartyChallenge: {
+    preparationId,
+    partyId,
+    operator: 'venue::operator',
+    synchronizerId: 'sync::namespace',
+    templateId: 'package:Canton.Internal.Ping:Ping',
+    challenge: 'Link this party to its approved account',
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  },
+};
 const verified: Onboarding = { ...approved, status: 'LEDGER_PENDING', verifiedPartyId: partyId };
 const pendingProof = new DexClientError('http', 'Waiting for proof', {
   status: 409,
@@ -242,7 +254,7 @@ it('keeps focus on Check confirmation and accepts Authorize again while reading 
   expect(document.activeElement).toBe(check);
   fireEvent.click(check);
   expect(verify).toHaveBeenCalledTimes(2);
-  expect(verify.mock.lastCall?.slice(0, 2)).toEqual([approved.id, { partyId }]);
+  expect(verify.mock.lastCall?.slice(0, 2)).toEqual([approved.id, { preparationId }]);
   const authorize = screen.getByRole('button', { name: 'Authorize again', description: /Waiting for Canton/ });
   expect(authorize.matches(':disabled')).toBe(false);
   fireEvent.click(authorize);
@@ -305,7 +317,7 @@ it('keeps a verified party on screen and retries a failed application read witho
   await clickButton('Try again');
   await screen.findByRole('heading', { name: 'Trader home' });
   expect(verify).toHaveBeenCalledOnce();
-  expect(verify.mock.lastCall?.slice(0, 2)).toEqual([approved.id, { partyId }]);
+  expect(verify.mock.lastCall?.slice(0, 2)).toEqual([approved.id, { preparationId }]);
 });
 
 it('describes why Snap creation is unavailable after a party conflict and still offers the Canton picker', async () => {
@@ -381,8 +393,7 @@ it('registers the approved party and resumes confirmation without another wallet
   expect(issue).not.toHaveBeenCalled();
   await clickButton('Retry pool access');
   await screen.findByRole('heading', { name: 'Trader home' });
-  expect(screen.getByText(registered.partyId)).toBeDefined();
-  expect(screen.getByRole('button', { name: 'Connect MetaMask + Canton Snap' })).toBeDefined();
+  expect(screen.queryByRole('button', { name: 'Connect MetaMask + Canton Snap' })).toBeNull();
   expect(confirm).toHaveBeenCalledTimes(2);
   expect(issue).toHaveBeenCalledExactlyOnceWith(approved.id);
   expect(signTopology).toHaveBeenCalledOnce();

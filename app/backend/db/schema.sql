@@ -37,12 +37,13 @@ CREATE TABLE IF NOT EXISTS onboardings (
         jsonb_typeof(topology->'partyId') IS NOT DISTINCT FROM 'string' AND (topology->>'partyId') ~ '[^[:space:]]'
     )),
     CONSTRAINT onboarding_progress CHECK (
-        CASE WHEN party_challenge IS NULL THEN
-            num_nulls(preparation_id, topology, preparation_expires_at, party_status) IN (0, 4)
-            AND (party_signature IS NOT NULL) = COALESCE(party_status IN ('SUBMITTING', 'UNRESOLVED', 'CONFLICT', 'CONFIRMED'), false)
+        num_nulls(preparation_id, preparation_expires_at, party_status) IN (0, 3)
+        AND num_nonnulls(topology, party_challenge) = num_nonnulls(preparation_id)
+        AND CASE WHEN party_challenge IS NULL THEN
+            (party_signature IS NOT NULL) = COALESCE(party_status IN ('SUBMITTING', 'UNRESOLVED', 'CONFLICT', 'CONFIRMED'), false)
         ELSE
-            num_nonnulls(preparation_id, topology, preparation_expires_at, party_signature) = 0
-            AND (party_status IS NULL OR party_status = 'CONFIRMED')
+            party_signature IS NULL
+            AND party_status IN ('PREPARED', 'CONFIRMED')
             AND jsonb_typeof(party_challenge->'partyId') IS NOT DISTINCT FROM 'string'
             AND (party_challenge->>'partyId') ~ '[^[:space:]]'
         END

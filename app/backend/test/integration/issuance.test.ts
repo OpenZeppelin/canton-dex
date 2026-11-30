@@ -68,7 +68,7 @@ describe.skipIf(!hasDatabase)('pool access issuance', () => {
     vi.spyOn(ledger, 'ledgerEnd').mockResolvedValueOnce(104).mockResolvedValue(105);
     vi.spyOn(catalogue, 'delegatedPools').mockResolvedValue(
       pools.map((poolId) => ({
-        name: poolId,
+        pool: {},
         poolId,
         dvv: 'dvv',
         delegationCid: 'delegation',

@@ -9,21 +9,11 @@ export default defineConfig(({ mode }) => {
   const defaultsFile = '../.env.example';
   const env = {
     ...(existsSync(defaultsFile) ? parseEnv(readFileSync(defaultsFile, 'utf8')) : {}),
-    ...loadEnv(mode, '..', [
-      'FRONTEND_',
-      'BACKEND_INTERNAL_PORT',
-      'DEX_API_ORIGIN',
-      'KEYCLOAK_',
-      'WALLET_GATEWAY_PORT',
-      'VITE_',
-    ]),
+    ...loadEnv(mode, '..', ['FRONTEND_', 'BACKEND_INTERNAL_PORT', 'DEX_API_ORIGIN', 'KEYCLOAK_', 'VITE_']),
   };
   return {
     define: {
-      'import.meta.env.VITE_WALLET_GATEWAY_URL': JSON.stringify(
-        env.VITE_WALLET_GATEWAY_URL ||
-          (mode === 'development' ? `http://localhost:${String(env.WALLET_GATEWAY_PORT)}/api/v0/dapp` : ''),
-      ),
+      'import.meta.env.VITE_WALLET_GATEWAY_URL': JSON.stringify(env.VITE_WALLET_GATEWAY_URL || ''),
       'import.meta.env.VITE_KEYCLOAK_URL': JSON.stringify(
         env.VITE_KEYCLOAK_URL || `http://keycloak.localhost:${String(env.KEYCLOAK_PORT)}`,
       ),

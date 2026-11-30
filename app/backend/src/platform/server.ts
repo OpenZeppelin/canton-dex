@@ -47,7 +47,7 @@ export async function createApp({ db, parties, ledger, operatorPools, issuer, jw
       findOrCreateAccount(db, tokenIssuer, subject, displayName),
   });
   registerIamRoutes(app, db);
-  registerVenueRoutes(app, db, operatorPools);
+  registerVenueRoutes(app, operatorPools);
   registerOnboardingRoutes(app, { db, parties, ledger, operatorPools, log: app.log });
   return app;
 }

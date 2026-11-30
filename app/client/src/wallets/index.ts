@@ -1,9 +1,5 @@
 export {
   createWalletConnection,
-  connectLinkedWallet,
-  resumeTransaction,
-  type LinkedWalletSession,
-  type TransactionResult,
   type WalletConnection,
   type WalletConnectionState,
   type WalletSession,

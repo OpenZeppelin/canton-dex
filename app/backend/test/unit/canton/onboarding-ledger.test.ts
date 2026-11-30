@@ -7,7 +7,6 @@ import * as party from '../../../src/canton/external-parties.js';
 import * as ping from '../../../src/canton/ping.js';
 import * as topology from '../../../src/onboarding/party-topology.js';
 import { onboardingLedger } from '../../../src/onboarding/onboarding-ledger.js';
-import type { StoredPartyChallenge } from '../../../src/platform/database.js';
 import * as packageManifest from '../../../src/venue/packages.js';
 import * as catalogue from '../../../src/venue/pools.js';
 
@@ -62,7 +61,7 @@ const page = (from: number, to: number, transactions: Transaction[] = [], nextPa
 const delegated = (poolIds = POOLS, changes: object = {}) =>
   poolIds.map((poolId) => ({
     poolId,
-    name: poolId,
+    pool: {},
     dvv: DVV,
     delegationCid: 'delegation',
     configCid: `${poolId}-config`,
@@ -395,7 +394,7 @@ describe('searching the ledger for an issuance', () => {
 });
 
 describe('proving a venue-hosted party', () => {
-  const proof: StoredPartyChallenge = {
+  const proof = {
     operator: OPERATOR,
     partyId: TRADER,
     nonce: 'one-time challenge',
@@ -508,8 +507,7 @@ describe('proving a venue-hosted party', () => {
       contract(templates.delegation.id, 'delegation-' + operator, { venueOperator: operator });
     const config = (operator: string, id: string) =>
       contract(templates.config.id, id, { venueOperator: operator, poolCid: 'pool-a' });
-    const token = { instrument: { id: 'TOKEN' } };
-    const pool = contract(templates.pool.id, 'pool-a', { baseToken: token, quoteToken: token });
+    const pool = contract(templates.pool.id, 'pool-a', {});
     const query = () => onboardingLedger.reviewTransferred(OPERATOR, successor, POOLS);
     const rights = vi.spyOn(ledgerApi, 'serviceUserRights').mockResolvedValue([actAs(successor), readAs(DVV)]);
     const contracts = vi.spyOn(catalogue.operatorLedger, 'contracts');

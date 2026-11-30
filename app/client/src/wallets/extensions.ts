@@ -2,17 +2,16 @@ import { DappSyncProvider } from '@canton-network/core-provider-dapp';
 import { DappClient } from '@canton-network/dapp-sdk';
 import { toJsonRpcError } from '@canton-network/core-rpc-errors';
 import { WindowTransport } from '@canton-network/core-rpc-transport';
-import type { StatusEvent, TxChangedEvent } from '@canton-network/core-wallet-dapp-rpc-client';
 import { isUserRejection } from './wallet.js';
 import {
   isWalletConnected,
   listAllocatedAccounts,
-  transactionReply,
+  pingCommands,
+  pingReply,
   walletReply,
   walletRequest,
   WalletNotifications,
   type PartyWallet,
-  type WalletExecution,
 } from './party-wallet.js';
 
 export function extensionWallet(target: string | NonNullable<Window['canton']>): PartyWallet {
@@ -22,24 +21,27 @@ export function extensionWallet(target: string | NonNullable<Window['canton']>):
     transport instanceof WindowTransport ? new DappSyncProvider({ submit: transport.submit }) : transport;
   // window.canton narrows the ledgerApi parameter type; the four wallet methods have identical signatures.
   const client = new DappClient(provider as ConstructorParameters<typeof DappClient>[0]);
-  const transactions = new Map<string, ReturnType<typeof transactionReply>>();
+  let pendingPing:
+    | (ReturnType<typeof pingReply> & { preparationId: string; onLateFailure: ((reason: Error) => void) | undefined })
+    | undefined;
+  let executedPingId: string | undefined;
   let submitting = false;
   const lifetime = new AbortController();
   const notifications = new WalletNotifications(dispose);
   const official = () => notifications.status?.provider?.id === 'browser:ext:canton-wallet';
   // The extension's status RPC can omit the identity already delivered by its connect event.
   const statusChanged = (value: unknown) => {
-    const update = value as Partial<StatusEvent>;
-    notifications.statusChanged({ ...notifications.status, ...update });
+    if (typeof value !== 'object' || value === null || !('connection' in value)) {
+      notifications.disconnect();
+      return;
+    }
+    notifications.statusChanged({ ...notifications.status, ...value });
   };
   const events: Record<string, (value: unknown) => void> = {
     accountsChanged: notifications.accountsChanged,
     statusChanged,
     disconnect: notifications.disconnect,
-    txChanged(value) {
-      const transaction = value as TxChangedEvent | null;
-      if (transaction) transactions.get(transaction.commandId)?.receive(transaction);
-    },
+    txChanged: (value) => pendingPing?.receive(value),
   };
   let unsubscribe: () => void;
   if ('onNotification' in transport) {
@@ -51,9 +53,13 @@ export function extensionWallet(target: string | NonNullable<Window['canton']>):
     };
   }
 
+  function clearPing() {
+    pendingPing = undefined;
+  }
+
   function dispose() {
     if (lifetime.signal.aborted) return;
-    transactions.clear();
+    clearPing();
     notifications.status = undefined;
     unsubscribe();
     lifetime.abort(new Error('The wallet disconnected. Connect again.'));
@@ -63,9 +69,14 @@ export function extensionWallet(target: string | NonNullable<Window['canton']>):
     requiresPrimary: false,
     async connect() {
       const connectTimeoutMessage = 'The wallet did not respond. Open your wallet and try connecting again.';
-      const result = await walletRequest(lifetime.signal, () => client.connect(), connectTimeoutMessage);
-      if (!isWalletConnected(result))
-        throw new Error(result.networkReason || 'Open your wallet, sign in and connect to the network.');
+      const result: unknown = await walletRequest(lifetime.signal, () => client.connect(), connectTimeoutMessage);
+      if (!isWalletConnected(result)) {
+        const reason =
+          result && typeof result === 'object' && 'networkReason' in result && typeof result.networkReason === 'string'
+            ? result.networkReason
+            : '';
+        throw new Error(reason || 'Open your wallet, sign in and connect to the network.');
+      }
       const status = await walletRequest(lifetime.signal, () => client.status(), connectTimeoutMessage);
       lifetime.signal.throwIfAborted();
       statusChanged(status);
@@ -82,25 +93,33 @@ export function extensionWallet(target: string | NonNullable<Window['canton']>):
         notifications.status?.network?.networkId,
       );
     },
-    async submit(params, onLateFailure, _resuming, onLateExecution) {
+    async approvePing(challenge, onLateFailure) {
       lifetime.signal.throwIfAborted();
       if (submitting) throw new Error('A wallet approval is already pending.');
-      const { commandId } = params;
+      const { preparationId } = challenge;
+      if (executedPingId === preparationId) return;
+      if (pendingPing?.preparationId === preparationId) {
+        pendingPing.onLateFailure = onLateFailure;
+        throw new Error('Check the existing Ping approval in your wallet.');
+      }
       submitting = true;
       try {
-        return await walletReply<WalletExecution | undefined>(lifetime.signal, async (signal, reply) => {
-          const current = transactionReply(
+        await walletReply<undefined>(lifetime.signal, async (signal, reply) => {
+          const handler = pingReply(
+            preparationId,
             signal,
             reply,
-            () => transactions.delete(commandId),
-            onLateFailure,
-            onLateExecution,
+            (outcome) => {
+              if (outcome === 'executed') executedPingId = preparationId;
+              clearPing();
+            },
+            (reason) => current.onLateFailure?.(reason),
           );
-          transactions.set(commandId, current);
+          const current = (pendingPing = { ...handler, preparationId, onLateFailure });
           try {
-            await client.prepareExecute(params);
+            await client.prepareExecute(pingCommands(challenge));
           } catch (cause) {
-            if (transactions.get(commandId) === current && isUserRejection(cause)) current.fail(toJsonRpcError(cause));
+            if (pendingPing === current && isUserRejection(cause)) current.fail(toJsonRpcError(cause));
             throw cause;
           }
           if (!official()) reply.resolve(undefined);

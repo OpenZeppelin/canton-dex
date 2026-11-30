@@ -1,5 +1,18 @@
+import type { PartyChallenge } from '@canton-dex/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { gatewayWallet } from './gateway.js';
+
+function ping(preparationId: string): PartyChallenge {
+  return {
+    preparationId,
+    partyId: 'Alice::first',
+    operator: 'Venue::operator',
+    synchronizerId: 'test::sync',
+    templateId: 'package:Canton.Internal.Ping:Ping',
+    challenge: 'Link Alice to the DEX.',
+    expiresAt: '2026-11-30T20:00:00.000Z',
+  };
+}
 
 const wallets: ReturnType<typeof gatewayWallet>[] = [];
 function gateway(endpoint: string, reference?: string, pickerWindow?: Window) {
@@ -198,6 +211,20 @@ it('disconnects the wallet and closes its authenticated stream when the network 
   await expect(connection).rejects.toThrow();
 });
 
+it('preserves the newer subscription when the old observer unsubscribes', async () => {
+  const wallet = await authenticatedGateway();
+  const oldChanged = vi.fn();
+  const unsubscribeOld = wallet.subscribe(oldChanged, vi.fn());
+  const changed = vi.fn();
+  const unsubscribe = wallet.subscribe(changed, vi.fn());
+  unsubscribeOld();
+  browser.dispatchEvent(new Event('focus'));
+  expect(oldChanged).not.toHaveBeenCalled();
+  expect(changed).toHaveBeenCalledOnce();
+  unsubscribe();
+  wallet.dispose();
+});
+
 it('requires the signed-in user before restoring Gateway approvals', async () => {
   request.mockReturnValueOnce({ userUrl: loginUrl }).mockReturnValueOnce({
     ...status,
@@ -232,7 +259,7 @@ it.each([
   const wallet = await authenticatedGateway();
   const disconnected = vi.fn();
   wallet.subscribe(vi.fn(), disconnected);
-  const submitted = wallet.submit({ commandId: 'ping', commands: [] });
+  const submitted = wallet.approvePing(ping('ping'));
   await waitForApproval();
   const interrupted = expect(submitted).rejects.toThrow('The wallet disconnected');
   events.enqueue(new TextEncoder().encode(`event: ${event}\ndata: ${data}\n\n`));
@@ -274,8 +301,8 @@ it('opens the official creation route in the picker, then refreshes the authenti
     expect(request).toHaveBeenCalledWith('status');
   });
   expect(picker.location.href).toBe(ui + '/gateway/parties/');
-  await wallet.accounts();
-  expect(new Headers(fetchRpc.mock.calls.at(-1)?.[1].headers).has('Authorization')).toBe(false);
+  await expect(wallet.accounts()).rejects.toThrow('Connect the wallet first');
+  expect(request).not.toHaveBeenCalledWith('listAccounts');
   verified.resolve(status);
   await connecting;
   expect(picker.location.href).toBe(ui + '/gateway/parties/add/');
@@ -384,7 +411,7 @@ it('opens the reference creation page and waits for the matching Ping execution'
   wallet.reserve?.();
   expect(creation?.closed).toBe(true);
   const approval = popups[2];
-  const submitted = wallet.submit({ commandId: 'ping', commands: [] });
+  const submitted = wallet.approvePing(ping('ping'));
   await expect.poll(() => approval?.location.href).toBe(approvalUrl);
   emit('txChanged', { commandId: 'other', status: 'failed' });
   emit('txChanged', { commandId: 'ping', status: 'executed' });
@@ -393,52 +420,27 @@ it('opens the reference creation page and waits for the matching Ping execution'
   expect(approval?.closed).toBe(true);
 });
 
-it('routes a dismissed approval’s late receipt to its command while another approval is open', async () => {
-  const wallet = await authenticatedGateway();
-  const command = {
-    commandId: 'exercise',
-    commands: [
-      { ExerciseCommand: { templateId: 'pkg:Market:Offer', contractId: 'cid', choice: 'Accept', choiceArgument: {} } },
-    ],
-  };
-  const onExecuted = vi.fn();
-  const submission = wallet.submit(command, undefined, false, onExecuted);
-  await waitForApproval();
-  popups.at(-1)?.close();
-  await expect(submission).rejects.toThrow('Wallet window closed');
-  const next = wallet.submit({ ...command, commandId: 'next' });
-  await waitForApproval();
-  const payload = { updateId: 'ledger-update', completionOffset: 41 };
-  emit('txChanged', { commandId: command.commandId, status: 'executed', payload });
-  await expect.poll(() => onExecuted.mock.calls).toEqual([[payload]]);
-  const nextReceipt = { updateId: 'next-update', completionOffset: 42 };
-  emit('txChanged', { commandId: 'next', status: 'executed', payload: nextReceipt });
-  await expect(next).resolves.toEqual(nextReceipt);
-  await expect(wallet.submit(command)).resolves.toEqual(payload);
-  expect(prepareCount()).toBe(2);
-});
-
 it('reopens a dismissed approval without preparing another transaction for the same challenge', async () => {
   const wallet = await authenticatedGateway();
   await interruptStream(); // A gap before this transaction does not affect its recovery.
-  const command = { commandId: 'same-ping', commands: [] };
-  const submitted = wallet.submit(command);
+  const command = ping('same-ping');
+  const submitted = wallet.approvePing(command);
   const popup = popups.at(-1);
   await expect.poll(() => popup?.location.href).toBe(approvalUrl);
   popup?.close();
-  await expect(submitted).rejects.toThrow('Check this transaction in your wallet’s activity');
+  await expect(submitted).rejects.toThrow('Check this Ping in your wallet’s activity');
 
   const lateFailure = vi.fn();
-  const reopened = wallet.submit(command, lateFailure);
+  const reopened = wallet.approvePing(command, lateFailure);
   await waitForApproval();
   expect(prepareCount()).toBe(1);
-  emit('txChanged', { commandId: command.commandId, status: 'failed', error: { code: 4001, message: 'Rejected' } });
+  emit('txChanged', { commandId: command.preparationId, status: 'failed', error: { code: 4001, message: 'Rejected' } });
   await expect(reopened).rejects.toMatchObject({ code: 4001 });
   expect(lateFailure).not.toHaveBeenCalled();
 
-  const next = wallet.submit(command);
+  const next = wallet.approvePing(command);
   expect(prepareCount()).toBe(2);
-  emit('txChanged', { commandId: command.commandId, status: 'executed' });
+  emit('txChanged', { commandId: command.preparationId, status: 'executed' });
   await next;
 });
 
@@ -446,13 +448,13 @@ it.each(['response lost', 'invalid URL', 'foreign URL'])(
   'keeps a single approval when the Gateway returns %s',
   async (outcome) => {
     const wallet = await authenticatedGateway();
-    const command = { commandId: 'one-ping', commands: [] };
+    const command = ping('one-ping');
     request.mockImplementationOnce(() => {
       if (outcome === 'response lost') throw new TypeError('simulated dropped response');
       return { userUrl: outcome === 'invalid URL' ? 'invalid' : 'https://other.example/approval' };
     });
-    await expect(wallet.submit(command)).rejects.toThrow('Check this transaction in your wallet’s activity');
-    await expect(wallet.submit(command)).rejects.toThrow('Check this transaction in your wallet’s activity');
+    await expect(wallet.approvePing(command)).rejects.toThrow('Check this Ping in your wallet’s activity');
+    await expect(wallet.approvePing(command)).rejects.toThrow('Check this Ping in your wallet’s activity');
     expect(prepareCount()).toBe(1);
     expect([...stored]).toEqual([
       [expect.stringMatching(/^canton-dex:gateway-approval:[a-f0-9]{64}:one-ping$/), 'pending'],
@@ -460,16 +462,16 @@ it.each(['response lost', 'invalid URL', 'foreign URL'])(
     wallet.dispose();
 
     const restored = await authenticatedGateway(rpc + '/');
-    await expect(restored.submit(command)).rejects.toThrow('Check this transaction in your wallet’s activity');
+    await expect(restored.approvePing(command)).rejects.toThrow('Check this Ping in your wallet’s activity');
     emit('txChanged', { commandId: 'unrelated', status: 'executed' });
-    emit('txChanged', { commandId: command.commandId, status: 'executed' });
+    emit('txChanged', { commandId: command.preparationId, status: 'executed' });
     await expect.poll(() => [...stored.values()]).toEqual(['executed']);
-    await restored.submit(command);
+    await restored.approvePing(command);
     restored.dispose();
 
     const reconnected = await authenticatedGateway();
     const windows = popups.length;
-    await reconnected.submit(command);
+    await reconnected.approvePing(command);
     expect(popups).toHaveLength(windows);
     expect(prepareCount()).toBe(1);
   },
@@ -479,9 +481,9 @@ it.each(['endpoint', 'user', 'network', 'command'])(
   'isolates uncertain approvals when the %s changes',
   async (scope) => {
     const wallet = await authenticatedGateway();
-    const command = { commandId: 'uncertain-ping', commands: [] };
+    const command = ping('uncertain-ping');
     request.mockRejectedValueOnce(new TypeError('simulated dropped response'));
-    await expect(wallet.submit(command)).rejects.toThrow('Check this transaction in your wallet’s activity');
+    await expect(wallet.approvePing(command)).rejects.toThrow('Check this Ping in your wallet’s activity');
     wallet.dispose();
 
     const other = gateway(scope === 'endpoint' ? rpc + '-other' : rpc);
@@ -491,10 +493,10 @@ it.each(['endpoint', 'user', 'network', 'command'])(
       network: { networkId: scope === 'network' ? 'second' : status.network.networkId },
     });
     await authenticate(other);
-    const nextCommand = scope === 'command' ? { ...command, commandId: 'next-ping' } : command;
-    const submitted = other.submit(nextCommand);
+    const nextCommand = scope === 'command' ? { ...command, preparationId: 'next-ping' } : command;
+    const submitted = other.approvePing(nextCommand);
     await waitForApproval();
-    emit('txChanged', { commandId: nextCommand.commandId, status: 'executed' });
+    emit('txChanged', { commandId: nextCommand.preparationId, status: 'executed' });
     await submitted;
     expect(prepareCount()).toBe(2);
     expect([...stored.values()].sort()).toEqual(['executed', 'pending']);
@@ -507,25 +509,29 @@ it('allows the first approval without session storage and resumes an uncertain c
   });
   try {
     const wallet = await authenticatedGateway();
-    const command = { commandId: 'no-storage-ping', commands: [] };
+    const command = ping('no-storage-ping');
     request.mockRejectedValueOnce(new TypeError('simulated dropped response'));
-    await expect(wallet.submit(command)).rejects.toThrow('Check this transaction in your wallet’s activity');
+    await expect(wallet.approvePing(command)).rejects.toThrow('Check this Ping in your wallet’s activity');
     expect(prepareCount()).toBe(1);
     wallet.dispose();
 
     const restored = await authenticatedGateway();
     const lateFailure = vi.fn();
-    await expect(restored.submit(command, lateFailure, true)).rejects.toThrow(
-      'Check this transaction in your wallet’s activity',
+    await expect(restored.approvePing(command, lateFailure, true)).rejects.toThrow(
+      'Check this Ping in your wallet’s activity',
     );
     expect(prepareCount()).toBe(1);
-    emit('txChanged', { commandId: command.commandId, status: 'failed', error: { code: 4001, message: 'Declined' } });
+    emit('txChanged', {
+      commandId: command.preparationId,
+      status: 'failed',
+      error: { code: 4001, message: 'Declined' },
+    });
     await expectLateRejection(lateFailure);
-    const retried = restored.submit(command, undefined, true);
+    const retried = restored.approvePing(command, undefined, true);
     await waitForApproval();
-    emit('txChanged', { commandId: command.commandId, status: 'executed' });
+    emit('txChanged', { commandId: command.preparationId, status: 'executed' });
     await retried;
-    await restored.submit(command, undefined, true);
+    await restored.approvePing(command, undefined, true);
     expect(prepareCount()).toBe(2);
   } finally {
     storage.mockRestore();
@@ -534,26 +540,30 @@ it('allows the first approval without session storage and resumes an uncertain c
 
 it('delivers a rejection received after the popup closes to the current command once', async () => {
   const wallet = await authenticatedGateway();
-  const command = { commandId: 'dismissed-ping', commands: [] };
+  const command = ping('dismissed-ping');
   const lateFailure = vi.fn();
-  const submitted = wallet.submit(command, lateFailure);
+  const submitted = wallet.approvePing(command, lateFailure);
   await waitForApproval();
   popups.at(-1)?.close();
   await expect(submitted).rejects.toThrow('Wallet window closed');
-  const rejected = { commandId: command.commandId, status: 'failed', error: { code: 4001, message: 'User declined' } };
+  const rejected = {
+    commandId: command.preparationId,
+    status: 'failed',
+    error: { code: 4001, message: 'User declined' },
+  };
   emit('txChanged', rejected);
   emit('txChanged', rejected);
   await expectLateRejection(lateFailure);
   expect(stored.size).toBe(0);
-  const next = wallet.submit(command);
+  const next = wallet.approvePing(command);
   await expect.poll(prepareCount).toBe(2);
-  emit('txChanged', { commandId: command.commandId, status: 'executed' });
+  emit('txChanged', { commandId: command.preparationId, status: 'executed' });
   await next;
 });
 
 it.each(['open', 'closed'])('delivers an explicit RPC rejection once with the popup %s', async (state) => {
   const wallet = await authenticatedGateway();
-  const command = { commandId: 'gateway-declined', commands: [] };
+  const command = ping('gateway-declined');
   const declined = { code: 4001, message: 'Declined in the wallet' };
   const reply = Promise.withResolvers<typeof declined>();
   fetchRpc.mockImplementationOnce(async (_url, init) => {
@@ -562,7 +572,7 @@ it.each(['open', 'closed'])('delivers an explicit RPC rejection once with the po
     return Response.json({ jsonrpc: '2.0', id, error: await reply.promise });
   });
   const lateFailure = vi.fn();
-  const submitted = wallet.submit(command, lateFailure);
+  const submitted = wallet.approvePing(command, lateFailure);
   if (state === 'closed') {
     popups.at(-1)?.close();
     await expect(submitted).rejects.toThrow('Wallet window closed');
@@ -574,9 +584,9 @@ it.each(['open', 'closed'])('delivers an explicit RPC rejection once with the po
     expect(lateFailure).not.toHaveBeenCalled();
   }
   expect(stored.size).toBe(0);
-  const retried = wallet.submit(command);
+  const retried = wallet.approvePing(command);
   await waitForApproval();
-  emit('txChanged', { commandId: command.commandId, status: 'executed' });
+  emit('txChanged', { commandId: command.preparationId, status: 'executed' });
   await retried;
 });
 
@@ -584,7 +594,7 @@ it.each(['before prepare', 'during prepare'])(
   'requires checking wallet activity after a stream gap %s',
   async (gap) => {
     const wallet = await authenticatedGateway();
-    const command = { commandId: 'unconfirmed-ping', commands: [] };
+    const command = ping('unconfirmed-ping');
     let reconnect: PromiseWithResolvers<Response> | undefined;
     if (gap === 'before prepare') {
       fetchRpc.mockImplementationOnce(() => {
@@ -597,7 +607,7 @@ it.each(['before prepare', 'during prepare'])(
     }
     const approval = Promise.withResolvers<{ userUrl: string }>();
     if (gap === 'during prepare') request.mockReturnValueOnce(approval.promise);
-    const submitted = wallet.submit(command);
+    const submitted = wallet.approvePing(command);
     reconnect?.resolve(new Response(new ReadableStream(), { headers: { 'Content-Type': 'text/event-stream' } }));
     const popup = popups.at(-1);
     if (gap === 'during prepare') {
@@ -608,22 +618,26 @@ it.each(['before prepare', 'during prepare'])(
     popup?.close();
     await expect(submitted).rejects.toThrow('Wallet window closed');
 
-    await expect(wallet.submit(command)).rejects.toThrow('If it is pending, approve it there');
+    await expect(wallet.approvePing(command)).rejects.toThrow('If it is pending, approve it there');
     expect(popups.at(-1)?.location.href).toBe('');
     expect(prepareCount()).toBe(1);
     wallet.dispose();
     const reconnected = await authenticatedGateway();
     const lateFailure = vi.fn();
-    await expect(reconnected.submit(command, lateFailure)).rejects.toThrow(
-      'Check this transaction in your wallet’s activity',
+    await expect(reconnected.approvePing(command, lateFailure)).rejects.toThrow(
+      'Check this Ping in your wallet’s activity',
     );
     expect(prepareCount()).toBe(1);
-    emit('txChanged', { commandId: command.commandId, status: 'failed', error: { code: 4001, message: 'Rejected' } });
+    emit('txChanged', {
+      commandId: command.preparationId,
+      status: 'failed',
+      error: { code: 4001, message: 'Rejected' },
+    });
     await expectLateRejection(lateFailure);
-    const retried = reconnected.submit(command);
+    const retried = reconnected.approvePing(command);
     await waitForApproval();
     expect(prepareCount()).toBe(2);
-    emit('txChanged', { commandId: command.commandId, status: 'executed' });
+    emit('txChanged', { commandId: command.preparationId, status: 'executed' });
     await retried;
   },
 );

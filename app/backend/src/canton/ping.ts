@@ -22,8 +22,9 @@ export async function findPing(
   ledger: Ledger,
   { initiator, responder, id, synchronizerId, afterOffset, recordedThrough }: PingQuery,
 ): Promise<boolean | 'incomplete'> {
+  const cutoff = epochNanos(recordedThrough);
   function match(tx: Transaction) {
-    if (tx.synchronizerId !== synchronizerId || epochNanos(tx.recordTime) > epochNanos(recordedThrough)) return;
+    if (tx.synchronizerId !== synchronizerId || epochNanos(tx.recordTime) > cutoff) return;
     if (!Array.isArray(tx.events)) throw new Error('Expected a list of transaction events');
     for (const event of tx.events) {
       if (!('CreatedEvent' in event)) continue;

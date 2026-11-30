@@ -26,7 +26,7 @@ export const statusViews: Record<OnboardingStatus, StatusView> = {
     registersParty: true,
     partyStep: 'Prepare registration again',
   },
-  PARTY_CONFLICT: { updatesPaused: true, registersParty: true, partyStep: 'Choose another party' },
+  PARTY_CONFLICT: { registersParty: true, partyStep: 'Choose another party' },
   PARTY_UNRESOLVED: {
     message: 'Your signature is saved. You can check for confirmation or retry the same signed registration.',
     partyStep: 'Confirming party',

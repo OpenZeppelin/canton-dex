@@ -154,12 +154,14 @@ it('checks the participant’s authenticated user before the first command and a
   let now = Date.now();
   vi.spyOn(Date, 'now').mockImplementation(() => now);
   let userId = 'someone-else';
+  const token = vi.fn(() => ({ access_token: accessToken('operator'), expires_in: 60 }));
+  const authenticate = vi.fn(() => ({ user: { id: userId } }));
   const submit = vi.fn(() => ({ transaction: { updateId: 'ok' } }));
   const routes: Record<string, () => object> = {
     '/discovery': () => ({ token_endpoint: 'http://auth.test/token' }),
-    '/token': () => ({ access_token: accessToken('operator'), expires_in: 60 }),
+    '/token': token,
     '/v2/version': () => ({ version: '3.7.3' }),
-    '/v2/authenticated-user': () => ({ user: { id: userId } }),
+    '/v2/authenticated-user': authenticate,
     '/v2/commands/submit-and-wait-for-transaction': submit,
   };
   vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
@@ -170,14 +172,23 @@ it('checks the participant’s authenticated user before the first command and a
   });
   const client = ledger('operator');
   const mismatch = 'The participant authenticated a different Ledger user';
-  await expect(client.submit(['party'], [], [])).rejects.toThrow(mismatch);
-  await expect(client.sdk()).rejects.toThrow(mismatch);
+  await Promise.all([
+    expect(client.submit(['party'], [], [])).rejects.toThrow(mismatch),
+    expect(client.sdk()).rejects.toThrow(mismatch),
+  ]);
+  expect(token).toHaveBeenCalledOnce();
+  expect(authenticate).toHaveBeenCalledOnce();
   expect(submit).not.toHaveBeenCalled();
   userId = 'operator';
   await client.submit(['party'], [], []);
   now += 61_000;
   userId = 'different-user';
-  await expect(client.submit(['party'], [], [])).rejects.toThrow(mismatch);
+  await Promise.all([
+    expect(client.submit(['party'], [], [])).rejects.toThrow(mismatch),
+    expect(client.sdk()).rejects.toThrow(mismatch),
+  ]);
+  expect(token).toHaveBeenCalledTimes(2);
+  expect(authenticate).toHaveBeenCalledTimes(3);
   expect(submit).toHaveBeenCalledOnce();
 });
 

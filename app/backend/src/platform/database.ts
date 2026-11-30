@@ -21,8 +21,6 @@ export interface StoredPartyChallenge {
   operator: string;
   synchronizerId: string;
   beginOffset: number;
-  nonce: string;
-  expiresAt: string;
 }
 
 /** `schema.sql` constrains which of these columns are set together. */
@@ -42,7 +40,6 @@ export interface OnboardingsTable {
   party_signature: Nullable<string>;
   party_challenge: NullableJson<StoredPartyChallenge>;
   registration_attempts: Nullable<number>;
-  /** A Ping challenge has no registration status until the party is confirmed. */
   party_status: Nullable<PartyStatus>;
   issuance_command_id: Nullable<string>;
   issuance_begin_offset: Nullable<string>;

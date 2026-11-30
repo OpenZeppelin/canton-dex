@@ -35,7 +35,7 @@ export const applied: Onboarding = {
   createdAt: '2026-11-24T12:00:00Z',
   review: null,
   party: null,
-  pendingPartyId: null,
+  pendingPartyChallenge: null,
   verifiedPartyId: null,
   ledgerSteps: [],
   suggestedPartyHint: 'dex_patagonia_markets',

@@ -12,12 +12,6 @@ import type {
   Profile,
   ReviewDecision,
   WalletUser,
-  WalletTransaction,
-  WalletExecute,
-  WalletCompletion,
-  WalletCompletionResult,
-  PreparedWalletTransaction,
-  WalletReceipt,
 } from '@canton-dex/shared';
 
 export interface RequestOptions {
@@ -161,19 +155,9 @@ export function createDexClient({ baseUrl, getAccessToken, fetchImpl = globalThi
   }
 
   const onboardingPath = (id: string) => `/v1/onboardings/${pathSegment(id)}`;
-  const confirmParty = async (id: string, submission: PartySubmission, options?: RequestOptions) =>
-    send<Onboarding>(`${onboardingPath(id)}/party/submit`, options, { body: submission });
   return {
     /** The signed-in account's stored role and party binding. */
     me: async (options?: RequestOptions) => send<Profile>('/v1/me', options),
-    transactions: {
-      prepare: (input: WalletTransaction, options?: RequestOptions) =>
-        send<PreparedWalletTransaction>('/v1/transactions/prepare', options, { body: input }),
-      execute: (input: WalletExecute, options?: RequestOptions) =>
-        send<WalletReceipt>('/v1/transactions/execute', options, { body: input }),
-      completion: (input: WalletCompletion, options?: RequestOptions) =>
-        send<WalletCompletionResult>('/v1/transactions/completion', options, { body: input }),
-    },
     onboarding: {
       /** The trader's own onboarding, or null before they have applied. */
       mine: async (options?: RequestOptions) =>
@@ -189,9 +173,9 @@ export function createDexClient({ baseUrl, getAccessToken, fetchImpl = globalThi
       prepareParty: async (id: string, key: PartyKey, options?: RequestOptions) =>
         send<Onboarding>(`${onboardingPath(id)}/party/prepare`, options, { body: key }),
       /** Registers the party with the wallet's signature. Read the status to follow the ledger confirmation. */
-      confirmParty,
-      submitPartySignature: confirmParty,
-      /** Resume reads the same unexpired challenge without replacing another tab's candidate. */
+      confirmParty: async (id: string, submission: PartySubmission, options?: RequestOptions) =>
+        send<Onboarding>(`${onboardingPath(id)}/party/submit`, options, { body: submission }),
+      /** Reuses an unexpired challenge for the selected party. */
       challengeParty: async (id: string, input: PartyChallengeRequest, options?: RequestOptions) =>
         send<PartyChallenge>(`${onboardingPath(id)}/party/challenge`, options, { body: input }),
       confirmPartyProof: async (id: string, input: PartyConfirmation, options?: RequestOptions) =>

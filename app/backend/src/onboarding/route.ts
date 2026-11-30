@@ -79,7 +79,8 @@ export function registerOnboardingRoutes(app: FastifyInstance, services: Onboard
   app.post<OnboardingPath & { Body: PartyConfirmation }>(
     '/v1/onboardings/:onboardingId/party/confirm',
     { config: trader, schema: { params: OnboardingParams, body: PartyConfirmation } },
-    (request) => confirmParty(services, request.params.onboardingId, requireCaller(request), request.body.partyId),
+    (request) =>
+      confirmParty(services, request.params.onboardingId, requireCaller(request), request.body.preparationId),
   );
 
   app.post<OnboardingPath>(

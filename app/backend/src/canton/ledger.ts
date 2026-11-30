@@ -262,7 +262,8 @@ export class Ledger {
   ) {
     const tokens = serviceTokens(identity);
     let verified: string | undefined;
-    const getAccessToken = async () => {
+    let authenticating: Promise<string> | undefined;
+    const verifyToken = async () => {
       const token = await tokens.getAccessToken();
       if (token !== verified) {
         await authenticatedUser(ledgerForCaller(baseUrl, token), identity.userId);
@@ -270,6 +271,10 @@ export class Ledger {
       }
       return token;
     };
+    const getAccessToken = () =>
+      (authenticating ??= verifyToken().finally(() => {
+        authenticating = undefined;
+      }));
     this.provider = new SDKLedgerProvider({
       baseUrl,
       accessTokenProvider: {

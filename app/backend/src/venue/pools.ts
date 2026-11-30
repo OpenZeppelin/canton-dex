@@ -43,11 +43,9 @@ async function venueCatalogue(party: string) {
     const poolId = requireText(config.value.poolCid);
     const pool = pools.get(poolId);
     if (!pool) return [];
-    const instrumentId = (token: unknown) => requireText(requireObject(requireObject(token).instrument).id);
-    const name = `${instrumentId(pool.value.baseToken)}/${instrumentId(pool.value.quoteToken)}`;
     return delegations.map(({ contractId: delegationCid }) => ({
       poolId,
-      name,
+      pool: pool.value,
       dvv,
       configCid: config.contractId,
       delegationCid,
@@ -84,5 +82,11 @@ export type OperatorPools = (operator: Caller) => Promise<PoolSummary[] | null>;
 export async function operatorPools(db: Db, caller: Caller): Promise<PoolSummary[] | null> {
   const party = await accountParty(db, caller.account.id);
   if (party === null || party !== (await operatorLedger.primaryParty())) throw new AccessDenied();
-  return (await delegatedPools(party))?.map(({ poolId, name }) => ({ poolId, name })) ?? null;
+  const instrumentId = (token: unknown) => requireText(requireObject(requireObject(token).instrument).id);
+  return (
+    (await delegatedPools(party))?.map(({ poolId, pool }) => ({
+      poolId,
+      name: `${instrumentId(pool.baseToken)}/${instrumentId(pool.quoteToken)}`,
+    })) ?? null
+  );
 }

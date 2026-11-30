@@ -1,15 +1,9 @@
 import { createDexClient, type Profile } from '@canton-dex/client';
-import { connectLinkedWallet } from '@canton-dex/client/wallets';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { AuthAdapter, AuthState } from './auth/keycloak';
-import { clickButton, onboardingIn } from './test/onboarding';
-
-vi.mock(import('@canton-dex/client/wallets'), async (original) => {
-  const wallets = await original();
-  return { ...wallets, connectLinkedWallet: vi.fn(wallets.connectLinkedWallet) };
-});
+import { onboardingIn } from './test/onboarding';
 
 const approvedOnboarding = onboardingIn('AWAITING_PARTY');
 const snap = { id: 'npm:@chainsafe/canton-snap', version: '1.0.1', blocked: false, enabled: true };
@@ -251,56 +245,4 @@ it('disconnects the wallet before it signs the trader out', async () => {
   } finally {
     window.removeEventListener('eip6963:requestProvider', announce);
   }
-});
-
-it('rechecks the completed party against /me when reconnecting a wallet', async () => {
-  const { client, auth, show } = setup(signedIn('trader'));
-  const partyId = 'trader::' + '12'.repeat(34);
-  const me = vi
-    .spyOn(client, 'me')
-    .mockResolvedValueOnce(trader)
-    .mockResolvedValue({ ...trader, partyId: 'another-party' });
-  vi.spyOn(client.onboarding, 'mine')
-    .mockResolvedValueOnce(onboardingIn('LEDGER_PENDING'))
-    .mockResolvedValue({ ...onboardingIn('COMPLETED'), verifiedPartyId: partyId });
-  show();
-  await screen.findByText('Confirm access: current');
-  await clickButton('Check for updates');
-  await screen.findByText(partyId);
-  expect(me).toHaveBeenCalledOnce();
-  await clickButton('Connect MetaMask + Canton Snap');
-  await screen.findByText('The party does not match the signed-in trader.');
-  expect(me).toHaveBeenCalledTimes(2);
-  const wallet = new AbortController();
-  const picker = Promise.withResolvers<null>();
-  vi.mocked(connectLinkedWallet)
-    .mockResolvedValueOnce({
-      kind: 'snap',
-      partyId,
-      signal: wallet.signal,
-      dispose: vi.fn(),
-      executeTransaction: vi.fn(),
-    })
-    .mockReturnValueOnce(picker.promise);
-  fireEvent.change(screen.getByLabelText('Canton key index'), { target: { value: '7' } });
-  await clickButton('Connect MetaMask + Canton Snap');
-  expect(connectLinkedWallet).toHaveBeenCalledWith(
-    client,
-    expect.objectContaining({ kind: 'snap', partyId, keyIndex: 7 }),
-  );
-  await screen.findByRole('button', { name: 'Disconnect wallet' });
-  act(() => {
-    wallet.abort();
-  });
-  await clickButton('Connect Canton wallet (CIP-0103)');
-  expect(connectLinkedWallet).toHaveBeenCalledWith(client, expect.objectContaining({ kind: 'cip103', partyId }));
-  expect(screen.queryByRole('button', { name: 'Disconnect wallet' })).toBeNull();
-  const attempt = vi.mocked(connectLinkedWallet).mock.lastCall?.[1].signal;
-  await clickButton('Sign out');
-  expect(auth.logout).toHaveBeenCalledOnce();
-  expect(attempt?.aborted).toBe(true);
-  await act(async () => {
-    picker.resolve(null);
-    await picker.promise;
-  });
 });

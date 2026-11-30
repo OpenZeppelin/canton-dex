@@ -32,7 +32,7 @@ export interface OnboardingLedger {
   readonly pingTemplateId: string;
   reviewTransferred(reviewer: string, successor: string, poolIds: readonly string[]): Promise<boolean>;
   pingContext(partyId: string): Promise<Pick<StoredPartyChallenge, 'operator' | 'synchronizerId' | 'beginOffset'>>;
-  hasPing(challenge: StoredPartyChallenge): Promise<boolean>;
+  hasPing(challenge: StoredPartyChallenge & { nonce: string; expiresAt: string }): Promise<boolean>;
   /** Reads the current ledger end so onboarding can save it before the first submission. */
   ledgerEnd(): Promise<number>;
   /** Finds a committed issuance without submitting a command. Undefined means the covered history contains none. */

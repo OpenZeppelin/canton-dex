@@ -8,7 +8,7 @@ import {
   participantId,
   isHostedAndVetted,
 } from '../canton/external-parties.js';
-import { ledgerForCaller, LedgerUserAlreadyHasParty, userRights } from '../canton/ledger.js';
+import { ledgerForCaller, userRights } from '../canton/ledger.js';
 import { signingIdentity } from '../canton/party-topology.js';
 import { ensureDexLedgerUser } from '../iam/ledger-user.js';
 import type { Caller } from '../iam/authentication.js';
@@ -26,18 +26,8 @@ const unconfirmed = (detail: string) => new HttpError(503, detail, 'PARTY_ALLOCA
  */
 export const externalParties = {
   /** Creates or verifies the trader's Ledger API user without granting any rights. */
-  async enableUser(trader: Caller, options?: { preservePrimaryParty: true }): Promise<void> {
-    try {
-      await ensureDexLedgerUser(operatorLedger.api, trader.account.subject, options);
-    } catch (error) {
-      if (error instanceof LedgerUserAlreadyHasParty) {
-        throw new HttpError(
-          409,
-          'Your Ledger API user already has a primary party. Choose “Use an existing party” to connect it.',
-        );
-      }
-      throw error;
-    }
+  enableUser(trader: Caller, options?: { preservePrimaryParty: true }): Promise<void> {
+    return ensureDexLedgerUser(operatorLedger.api, trader.account.subject, options);
   },
 
   /** Returns the participant's exact topology transactions and multihash for the wallet's public key. */

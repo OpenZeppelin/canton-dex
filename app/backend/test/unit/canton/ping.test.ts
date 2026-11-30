@@ -102,6 +102,12 @@ it('requires complete history to establish absence but accepts a surviving valid
   expect(await findPing(ledger, query)).toBe(true);
 });
 
+it('rejects an invalid proof deadline before reading ledger history', async () => {
+  const end = vi.spyOn(ledger, 'ledgerEnd');
+  await expect(findPing(ledger, { ...query, recordedThrough: 'invalid' })).rejects.toThrow('Invalid ledger timestamp');
+  expect(end).not.toHaveBeenCalled();
+});
+
 it.each([
   ['witness parties', { event: { witnessParties: query.responder } }],
   ['transaction events', { tx: { events: '' } }],

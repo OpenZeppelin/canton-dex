@@ -23,7 +23,7 @@ const onboarding: Onboarding = {
   createdAt: '2026-09-17T22:12:00Z',
   review: null,
   party: null,
-  pendingPartyId: null,
+  pendingPartyChallenge: null,
   verifiedPartyId: null,
   ledgerSteps: [],
   suggestedPartyHint: 'dex_acme',
@@ -48,8 +48,8 @@ describe('onboarding routes', () => {
   it('sends application and wallet registration requests through the trader routes', async () => {
     const key = { publicKey: 'wallet-key' };
     const signed = { preparationId: 'preparation-id', signature: 'wallet-signature' };
-    const confirmation = { partyId: ' Alice:West::ns ' };
-    const challenge = { ...confirmation, resume: true };
+    const confirmation = { preparationId: 'preparation-id' };
+    const challenge = { partyId: ' Alice:West::ns ' };
     let applied = false;
     const { client, calls } = clientAnswering((call) => {
       if (call.method === 'POST') applied = true;
@@ -60,7 +60,6 @@ describe('onboarding routes', () => {
     await expect(client.onboarding.mine()).resolves.toEqual(onboarding);
     await expect(client.onboarding.get(id)).resolves.toEqual(onboarding);
     await expect(client.onboarding.prepareParty(id, key)).resolves.toEqual(onboarding);
-    expect(client.onboarding.submitPartySignature).toBe(client.onboarding.confirmParty);
     await expect(client.onboarding.confirmParty(id, signed)).resolves.toEqual(onboarding);
     await client.onboarding.challengeParty(id, challenge);
     await client.onboarding.confirmPartyProof(id, confirmation);
@@ -149,7 +148,7 @@ describe('identifiers in paths', () => {
       () => client.onboarding.prepareParty(dots, key),
       () => client.onboarding.confirmParty(dots, signed),
       () => client.onboarding.challengeParty(dots, { partyId: 'a::n' }),
-      () => client.onboarding.confirmPartyProof(dots, { partyId: 'a::n' }),
+      () => client.onboarding.confirmPartyProof(dots, signed),
       () => client.onboarding.issue(dots),
       () => client.admin.reviewOnboarding(dots, review),
     ];
@@ -202,7 +201,7 @@ describe('identifiers in paths', () => {
     await client.onboarding.prepareParty(onboarding.id, key, { signal });
     await client.onboarding.confirmParty(onboarding.id, signed, { signal });
     await client.onboarding.challengeParty(onboarding.id, { partyId: 'a::n' }, { signal });
-    await client.onboarding.confirmPartyProof(onboarding.id, { partyId: 'a::n' }, { signal });
+    await client.onboarding.confirmPartyProof(onboarding.id, signed, { signal });
     await client.onboarding.issue(onboarding.id, { signal });
     await client.onboarding.ensureWalletUser({ signal });
     await client.admin.reviewOnboarding(onboarding.id, review, { signal });

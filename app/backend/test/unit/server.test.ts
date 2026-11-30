@@ -1,17 +1,13 @@
 import { format } from 'node:url';
 import { expect, test, vi } from 'vitest';
-import type * as parties from '../../src/onboarding/external-parties.js';
-import type * as onboarding from '../../src/onboarding/onboarding-ledger.js';
+import { externalParties } from '../../src/onboarding/external-parties.js';
+import { onboardingLedger } from '../../src/onboarding/onboarding-ledger.js';
 import { backendHost, databaseConfig, keycloakIssuer } from '../../src/platform/config.js';
 import { createDatabase } from '../../src/platform/database.js';
 import type * as server from '../../src/platform/server.js';
 
 test('the compiled API starts and protects the onboarding routes', async () => {
-  const [{ createApp }, { externalParties }, { onboardingLedger }] = await Promise.all([
-    vi.importActual<typeof server>('../../dist/platform/server.js'),
-    vi.importActual<typeof parties>('../../dist/onboarding/external-parties.js'),
-    vi.importActual<typeof onboarding>('../../dist/onboarding/onboarding-ledger.js'),
-  ]);
+  const { createApp } = await vi.importActual<typeof server>('../../dist/platform/server.js');
   const db = createDatabase(databaseConfig, () => {});
   const app = await createApp({
     db,

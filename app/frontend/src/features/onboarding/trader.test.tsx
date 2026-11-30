@@ -40,7 +40,6 @@ const views: Record<Exclude<OnboardingStatus, 'COMPLETED'>, StatusView> = {
   PARTY_CONFLICT: {
     step: 'Choose another party: current',
     review: approvedReview,
-    updatesPaused: true,
     offersWallet: true,
   },
   PARTY_UNRESOLVED: {
@@ -94,24 +93,29 @@ describe('the trader screen for each onboarding status', () => {
     expect(screen.getByText('Patagonia Markets')).toBeDefined();
   });
 
-  it('keeps the trader home available when a completed application has no verified party', async () => {
+  it('COMPLETED', async () => {
     const client = clientForTest();
-    vi.spyOn(client.onboarding, 'mine').mockResolvedValue({ ...onboardingIn('COMPLETED'), verifiedPartyId: null });
+    vi.spyOn(client.onboarding, 'mine').mockResolvedValue(onboardingIn('COMPLETED'));
     renderTrader(client);
     await screen.findByRole('heading', { name: 'Trader home' });
     expect(screen.getByText('Your venue access is ready.')).toBeDefined();
-    expect(screen.getByRole('alert').textContent).toBe('Your account has no linked party.');
-    expect(screen.queryByRole('button', { name: /Connect/ })).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Trader onboarding' })).toBeNull();
   });
 
-  it('offers another party after a registration conflict while preserving the approval', async () => {
+  it('offers another party after a conflict and can show a reopened venue review', async () => {
     const client = clientForTest();
-    vi.spyOn(client.onboarding, 'mine').mockResolvedValue(onboardingIn('PARTY_CONFLICT'));
+    vi.spyOn(client.onboarding, 'mine')
+      .mockResolvedValueOnce(onboardingIn('PARTY_CONFLICT'))
+      .mockResolvedValue(onboardingIn('AWAITING_REVIEW_AND_PARTY'));
     renderTrader(client);
     expect((await screen.findByRole('alert')).textContent).toBe(
       'This party could not be linked to your account. Choose another party.',
     );
+    expect(screen.getByText('2 pools approved.')).toBeDefined();
+    await clickButton('Check for updates');
+    await screen.findByText('Waiting for the venue operator to review your application.');
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it.each([

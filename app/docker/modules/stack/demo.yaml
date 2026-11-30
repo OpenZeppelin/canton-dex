@@ -19,7 +19,7 @@ services:
       DEX_DATABASE_PASSWORD: ${DEX_DATABASE_PASSWORD}
       KEYCLOAK_PORT: "${KEYCLOAK_PORT}"
       KEYCLOAK_REALM: ${KEYCLOAK_REALM}
-      DEX_KEYCLOAK_URL: http://keycloak:8082
+      DEX_KEYCLOAK_URL: http://keycloak:${KEYCLOAK_INTERNAL_PORT}
       DEX_OPERATOR_CLIENT_ID: ${DEX_OPERATOR_CLIENT_ID}
       DEX_OPERATOR_CLIENT_SECRET: ${DEX_OPERATOR_CLIENT_SECRET}
       DEX_OPERATOR_USER_ID: ${DEX_OPERATOR_USER_ID}
@@ -48,10 +48,9 @@ services:
 
   frontend:
     environment:
-      WALLET_GATEWAY_PORT: "${WALLET_GATEWAY_PORT}"
-      VITE_WALLET_GATEWAY_URL: ${VITE_WALLET_GATEWAY_URL:-}
+      VITE_WALLET_GATEWAY_URL: ${VITE_WALLET_GATEWAY_URL:-http://localhost:${WALLET_GATEWAY_PORT}/api/v0/dapp}
     depends_on:
-      bootstrap: {condition: service_completed_successfully}
+      wallet-gateway: {condition: service_healthy}
 
   wallet-gateway:
     image: ghcr.io/digital-asset/wallet-gateway/docker/wallet-gateway:v1.15.0@sha256:b8e922cb33b53baa603659d01f33ab1900c9ae54be851f2801af3326264625e4
@@ -64,7 +63,7 @@ services:
     ports:
       - "127.0.0.1:${WALLET_GATEWAY_PORT}:${WALLET_GATEWAY_PORT}"
     depends_on:
-      bootstrap: {condition: service_completed_successfully}
+      bootstrap: {condition: service_completed_successfully, restart: true}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:${WALLET_GATEWAY_PORT}/readyz').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
       interval: 10s
