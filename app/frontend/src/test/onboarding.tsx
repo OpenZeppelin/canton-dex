@@ -1,14 +1,10 @@
-import {
-  createDexClient,
-  type Onboarding,
-  type OnboardingStatus,
-  type PartyStatus,
-  type Review,
-} from '@canton-dex/client';
+import type { DexClient, Onboarding, OnboardingStatus, PartyStatus, Review } from '@canton-dex/client';
 import type { WalletConnection } from '@canton-dex/client/wallets';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { WalletConnectionProvider } from '../app/walletConnection';
 import { TraderOnboarding } from '../features/onboarding/TraderOnboarding';
+
+export { clientForTest } from './client';
 
 export const signer = { publicKey: 'public-key', fingerprint: 'wallet-fingerprint' };
 export const hashHex = '1220' + 'ab'.repeat(32);
@@ -90,15 +86,7 @@ export function onboardingIn(status: OnboardingStatus): Onboarding {
   };
 }
 
-export function clientForTest() {
-  return createDexClient({ baseUrl: '/api', getAccessToken: () => 'token' });
-}
-
-export function renderTrader(
-  client: ReturnType<typeof clientForTest>,
-  connection?: WalletConnection,
-  reactStrictMode = false,
-) {
+export function renderTrader(client: DexClient, connection?: WalletConnection, reactStrictMode = false) {
   return render(
     <WalletConnectionProvider identity="trader" connection={connection}>
       <TraderOnboarding client={client} />

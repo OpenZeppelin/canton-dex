@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { getLogger } from '@logtape/logtape';
 import { afterEach, expect, it, vi } from 'vitest';
-import { exercise, Ledger } from '../../../src/canton/ledger.js';
+import { activeContractPackageId, exercise, Ledger } from '../../../src/canton/ledger.js';
 
 function ledger(userId: string, origin?: string) {
   return new Ledger(origin ?? 'http://ledger.test', {
@@ -94,6 +94,16 @@ it('keeps SDK credentials isolated, refreshes expired tokens, and preserves the 
         nextPageToken: pageMode === 'cursor' || !body.pageToken ? 'page-2' : null,
       });
     }
+    if (url.pathname === '/v2/events/events-by-contract-id') {
+      expect(identity).toBe('operator');
+      expect(await request.json()).toEqual({
+        contractId: 'first',
+        eventFormat: {
+          filtersByParty: { dvv: { cumulative: [{ identifierFilter: { WildcardFilter: { value: {} } } }] } },
+        },
+      });
+      return Response.json({ created: { createdEvent: { contractId: 'first', templateId: delegation.id } } });
+    }
     if (url.pathname === '/v2/commands/submit-and-wait-for-transaction') return submit(identity, await request.json());
     throw new Error(`Unexpected request: ${request.method} ${url.pathname}`);
   });
@@ -117,6 +127,7 @@ it('keeps SDK credentials isolated, refreshes expired tokens, and preserves the 
       createdEventBlob: `blob-${id}`,
     })),
   );
+  await expect(activeContractPackageId(client.api, 'first', 'dvv')).resolves.toBe('package-id');
   pageMode = 'cursor';
   await expect(client.contracts('dvv', [delegation])).rejects.toThrow('repeated');
   pageMode = 'offset';

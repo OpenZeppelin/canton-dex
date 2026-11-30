@@ -1,12 +1,13 @@
-import { createDexClient, type Profile } from '@canton-dex/client';
+import type { Profile } from '@canton-dex/client';
+import { createWalletConnection } from '@canton-dex/client/wallets';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { AuthAdapter, AuthState } from './auth/keycloak';
-import { onboardingIn } from './test/onboarding';
+import { clientForTest, onboardingIn } from './test/onboarding';
+import { walletConnectionForTest } from './test/wallets';
 
 const approvedOnboarding = onboardingIn('AWAITING_PARTY');
-const snap = { id: 'npm:@chainsafe/canton-snap', version: '1.0.1', blocked: false, enabled: true };
 
 function signedIn(subject: string): AuthState {
   return { status: 'authenticated', issuer: 'https://login.example/realms/Dex', subject };
@@ -29,7 +30,7 @@ function setup(initial: AuthState = { status: 'anonymous' }) {
     logout: vi.fn(async () => {}),
     accessToken: vi.fn(() => Promise.resolve('access-token')),
   } satisfies AuthAdapter;
-  const client = createDexClient({ baseUrl: '/api', getAccessToken: auth.accessToken });
+  const client = clientForTest();
   const show = () => render(<App auth={auth} client={client} />);
   return {
     auth,
@@ -216,33 +217,15 @@ it('disconnects the wallet before it signs the trader out', async () => {
   });
   vi.spyOn(client, 'me').mockResolvedValue(trader);
   vi.spyOn(client.onboarding, 'mine').mockResolvedValue({ ...approvedOnboarding });
-  const provider = {
-    isMetaMask: true,
-    request: vi.fn(({ method }: { method: string }) =>
-      Promise.resolve(method === 'wallet_getSnaps' ? { 'npm:@chainsafe/canton-snap': snap } : {}),
-    ),
-    on: vi.fn(),
-    removeListener: vi.fn(() => {
-      if (!order.includes('wallet')) order.push('wallet');
-    }),
-  };
-  const announce = () => {
-    window.dispatchEvent(
-      new CustomEvent('eip6963:announceProvider', { detail: { info: { rdns: 'io.metamask.flask' }, provider } }),
-    );
-  };
-  window.addEventListener('eip6963:requestProvider', announce);
-  try {
-    show();
-    fireEvent.click(await screen.findByRole('button', { name: 'Create a new party' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Connect MetaMask + Canton Snap' }));
-    await screen.findByRole('button', { name: 'Disconnect MetaMask' });
-    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
-    await waitFor(() => {
-      expect(auth.logout).toHaveBeenCalledOnce();
-    });
-    expect(order).toEqual(['wallet', 'logout']);
-  } finally {
-    window.removeEventListener('eip6963:requestProvider', announce);
-  }
+  const connection = walletConnectionForTest();
+  connection.disconnect.mockImplementation(() => {
+    order.push('wallet');
+  });
+  vi.mocked(createWalletConnection).mockReturnValueOnce(connection);
+  show();
+  fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+  await waitFor(() => {
+    expect(auth.logout).toHaveBeenCalledOnce();
+  });
+  expect(order).toEqual(['wallet', 'logout']);
 });

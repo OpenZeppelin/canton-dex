@@ -2,14 +2,10 @@
 
 ## Unit tests
 
-Test the behavior owned by one module. Call its public interface from the test and mock the neighboring layers it calls. A frontend unit mocks the DEX client, a client unit mocks the backend and wallet, and a backend unit mocks its Canton and persistence dependencies as needed.
+Test one application layer through its public interface. The test acts as its caller and mocks the neighboring layers it calls. Mock the DEX client in frontend tests, the backend and wallet in client tests, and Canton in backend feature tests.
 
-Under `app/backend/test/unit/`, group tests by the source module that owns the behavior. In `canton/`, test reusable Canton operations directly with a fake SDK provider or participant. Onboarding owns DEX decisions such as whether to admit a party.
-
-## Integration tests
-
-Exercise the interaction between real modules. Fake dependencies outside the interaction under test. For example, a party admission test can run the real admission logic through the real Canton adapter with an SDK provider that supplies the participant's responses. An onboarding API test can run the real routes and store against PostgreSQL. Put backend integration tests in `app/backend/test/integration/`.
+Group backend tests under `app/backend/test/unit/` by the code that owns the behavior. Use `app.inject()` for backend route tests and a private PostgreSQL schema when testing the backend's SQL or persisted state. Tests under `canton/` exercise reusable Canton primitives with a fake SDK provider or participant.
 
 ## End-to-end tests
 
-Exercise a flow through the running stack and check its externally visible outcome. A full remote-party onboarding test uses the real wizard, client, signing wallet, backend, database and both Canton participants. End-to-end tests live in `app/e2e/`.
+Drive a user flow through the running application layers and services it needs. Check the result a user can observe. The client-driven suite in `app/e2e/` uses the real backend and a software wallet key for party registration. For a browser E2E, drive the wizard and wallet. Use both Canton participants when testing remote-party onboarding.

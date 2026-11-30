@@ -2,22 +2,23 @@ import { randomBytes } from 'node:crypto';
 import type { Onboarding } from '@canton-dex/shared';
 import { sql } from 'kysely';
 import { describe, expect, it, vi } from 'vitest';
-import type { Transaction } from '../../src/canton/ledger.js';
-import { onboardingLedger } from '../../src/onboarding/onboarding-ledger.js';
-import * as packageManifest from '../../src/venue/packages.js';
-import * as catalogue from '../../src/venue/pools.js';
-import { findOrCreateAccount } from '../../src/iam/store.js';
-import { HttpError } from '../../src/platform/errors.js';
-import {
-  actAs,
-  APPROVE,
-  hasDatabase,
-  ledgerReader,
-  readAs,
-  templates,
-  useOnboardingApp,
-  type ProviderRequest,
-} from './harness.js';
+import * as ledgerApi from '../../../src/canton/ledger.js';
+import type { Ledger, Transaction } from '../../../src/canton/ledger.js';
+import { onboardingLedger } from '../../../src/onboarding/onboarding-ledger.js';
+import * as packageManifest from '../../../src/venue/packages.js';
+import * as catalogue from '../../../src/venue/pools.js';
+import { findOrCreateAccount } from '../../../src/iam/store.js';
+import { HttpError } from '../../../src/platform/errors.js';
+import { APPROVE, hasDatabase, useOnboardingApp } from './harness.js';
+
+type ProviderRequest = Parameters<Ledger['provider']['request']>[0];
+const templates = {
+  dexId: 'dex',
+  delegation: { id: 'dex:VenueDelegation:VenueDelegation', query: '#dex:VenueDelegation:VenueDelegation' },
+  pool: { id: 'dex:Pool:Pool', query: '#dex:Pool:Pool' },
+  config: { id: 'dex:Pool:PoolConfig', query: '#dex:Pool:PoolConfig' },
+  access: { id: 'dex:Pool:PoolAccess', query: '#dex:Pool:PoolAccess' },
+};
 
 describe.skipIf(!hasDatabase)('pool access issuance', () => {
   const t = useOnboardingApp();
@@ -60,9 +61,10 @@ describe.skipIf(!hasDatabase)('pool access issuance', () => {
     issuance.issue.mockImplementation((...args) => onboardingLedger.issue(...args));
     issuance.recover.mockImplementation((...args) => onboardingLedger.recover(...args));
     const ledger = catalogue.operatorLedger;
-    const reader = await ledgerReader();
-    vi.spyOn(ledger, 'sdk').mockResolvedValue(await reader.sdk());
-    vi.spyOn(reader.provider, 'request').mockResolvedValue({ rights: [actAs('operator'), readAs('dvv')] });
+    vi.spyOn(ledgerApi, 'serviceUserRights').mockResolvedValue([
+      { kind: { CanActAs: { value: { party: 'operator' } } } },
+      { kind: { CanReadAs: { value: { party: 'dvv' } } } },
+    ]);
     vi.spyOn(packageManifest, 'packages').mockResolvedValue(templates);
     vi.spyOn(ledger, 'primaryParty').mockResolvedValue('operator');
     vi.spyOn(ledger, 'ledgerEnd').mockResolvedValueOnce(104).mockResolvedValue(105);
