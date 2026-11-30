@@ -48,9 +48,7 @@ never be reused anywhere else. Every port the stack publishes binds to `127.0.0.
 From `app/`, install dependencies for the layers you use.
 
 ```sh
-npm --prefix backend ci
-npm --prefix client ci
-npm --prefix frontend ci
+npm ci
 ```
 
 ### Build by layer

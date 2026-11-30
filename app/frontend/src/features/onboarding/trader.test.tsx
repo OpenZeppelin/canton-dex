@@ -1,0 +1,317 @@
+import type { OnboardingStatus } from '@canton-dex/client';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { applied, clickButton, clientForTest, onboardingIn, renderTrader } from '../../test/onboarding';
+
+interface StatusView {
+  /** The line that screen readers get for the step the trader is on. */
+  step: string;
+  review: RegExp;
+  message?: string;
+  offersWallet?: true;
+  retry?: string;
+  final?: true;
+}
+
+const approvedReview = /Application approved\./;
+const awaitingReview = /Waiting for the venue operator/;
+
+// Every status must be listed: adding one to the API fails this file until its screen is decided.
+const views: Record<Exclude<OnboardingStatus, 'COMPLETED'>, StatusView> = {
+  AWAITING_REVIEW_AND_PARTY: { step: 'Venue review: current', review: awaitingReview },
+  AWAITING_REVIEW: { step: 'Venue review: current', review: awaitingReview },
+  REJECTED: { step: 'Application rejected: stopped', review: /Application rejected by the venue\./, final: true },
+  AWAITING_PARTY: { step: 'Register party: current', review: approvedReview, offersWallet: true },
+  PARTY_SUBMITTING: {
+    step: 'Registering party: current',
+    review: approvedReview,
+    message: 'Waiting for the participant to confirm your signed registration.',
+  },
+  PARTY_REJECTED: {
+    step: 'Prepare registration again: current',
+    review: approvedReview,
+    message: 'The participant rejected the registration. Prepare a new request with your wallet.',
+    offersWallet: true,
+  },
+  PARTY_CONFLICT: { step: 'Registration stopped: stopped', review: approvedReview, final: true },
+  PARTY_UNRESOLVED: {
+    step: 'Confirming party: current',
+    review: approvedReview,
+    message: 'Your signature is saved. You can check for confirmation or retry the same signed registration.',
+    retry: 'Retry signed registration',
+  },
+  LEDGER_PENDING: {
+    step: 'Confirm access: current',
+    review: approvedReview,
+    message: 'Your party is registered. Pool access is pending.',
+    retry: 'Retry pool access',
+  },
+  LEDGER_SUBMITTING: {
+    step: 'Confirm access: current',
+    review: approvedReview,
+    message: 'Waiting for Canton to confirm your pool access.',
+  },
+  LEDGER_UNRESOLVED: {
+    step: 'Confirming access: current',
+    review: approvedReview,
+    message: 'Canton has not confirmed your pool access yet.',
+    retry: 'Retry pool access',
+  },
+};
+const allMessages = Object.values(views).flatMap((view) => (view.message ? [view.message] : []));
+const retryLabels = ['Retry signed registration', 'Retry pool access'];
+
+describe('the trader screen for each onboarding status', () => {
+  it.each(Object.entries(views))('%s', async (status, view) => {
+    const client = clientForTest();
+    vi.spyOn(client.onboarding, 'mine').mockResolvedValue(onboardingIn(status as OnboardingStatus));
+    renderTrader(client);
+    await screen.findByText(view.step);
+    expect(screen.getByRole('heading', { name: 'Trader onboarding' })).toBeDefined();
+    expect(screen.getByText(view.review)).toBeDefined();
+    for (const message of allMessages) {
+      expect(screen.queryByText(message) !== null, message).toBe(message === view.message);
+    }
+    for (const label of retryLabels) {
+      expect(screen.queryByRole('button', { name: label }) !== null, label).toBe(label === view.retry);
+    }
+    expect(screen.queryByRole('button', { name: 'Connect MetaMask' }) !== null).toBe(view.offersWallet === true);
+    expect(screen.queryByText('Connect MetaMask to register your party.') !== null).toBe(view.offersWallet === true);
+    expect(screen.queryByRole('button', { name: 'Check for updates' }) !== null).toBe(view.final !== true);
+    expect(screen.queryByRole('alert') !== null).toBe(status === 'PARTY_CONFLICT');
+    // The registration panel needs a connected wallet, and the application cannot be sent twice.
+    expect(screen.queryByRole('heading', { name: 'Register your party' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Submit application' })).toBeNull();
+    expect(screen.getByText('Patagonia Markets')).toBeDefined();
+  });
+
+  it('COMPLETED', async () => {
+    const client = clientForTest();
+    vi.spyOn(client.onboarding, 'mine').mockResolvedValue(onboardingIn('COMPLETED'));
+    renderTrader(client);
+    await screen.findByRole('heading', { name: 'Trader home' });
+    expect(screen.getByText('Your venue access is ready.')).toBeDefined();
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Trader onboarding' })).toBeNull();
+  });
+
+  it('tells a conflicting party to contact the operator', async () => {
+    const client = clientForTest();
+    vi.spyOn(client.onboarding, 'mine').mockResolvedValue(onboardingIn('PARTY_CONFLICT'));
+    renderTrader(client);
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'This party could not be linked to your account. Contact the venue operator.',
+    );
+  });
+
+  it.each([
+    [
+      'REJECTED',
+      ['Details sent: complete', 'Application rejected: stopped', 'Register party: pending', 'Confirm access: pending'],
+    ],
+    [
+      'PARTY_CONFLICT',
+      [
+        'Details sent: complete',
+        'Venue approved: complete',
+        'Registration stopped: stopped',
+        'Confirm access: pending',
+      ],
+    ],
+    [
+      'AWAITING_REVIEW',
+      ['Details sent: complete', 'Venue review: current', 'Party ready: complete', 'Confirm access: pending'],
+    ],
+    [
+      'LEDGER_UNRESOLVED',
+      ['Details sent: complete', 'Venue approved: complete', 'Party ready: complete', 'Confirming access: current'],
+    ],
+  ] as const)('lists the four journey steps for %s', async (status, steps) => {
+    const client = clientForTest();
+    vi.spyOn(client.onboarding, 'mine').mockResolvedValue(onboardingIn(status));
+    renderTrader(client);
+    const list = await screen.findByRole('list', { name: 'Onboarding steps' });
+    expect(Array.from(list.children, (item) => item.textContent)).toEqual(steps);
+    expect(list.querySelectorAll('[aria-current="step"]')).toHaveLength(
+      steps.some((step) => step.endsWith('current')) ? 1 : 0,
+    );
+  });
+
+  it('shows the first step before the trader has applied', async () => {
+    const client = clientForTest();
+    vi.spyOn(client.onboarding, 'mine').mockResolvedValue(null);
+    renderTrader(client);
+    await screen.findByText('Your details: current');
+    expect(screen.getByRole('button', { name: 'Submit application' })).toBeDefined();
+    expect(screen.queryByRole('heading', { name: 'Venue review' })).toBeNull();
+  });
+});
+
+describe('loading and retrying', () => {
+  it('shows a loading line, then the failure with a retry that loads the application', async () => {
+    const client = clientForTest();
+    const mine = vi
+      .spyOn(client.onboarding, 'mine')
+      .mockRejectedValueOnce(new Error('API unavailable'))
+      .mockResolvedValue(onboardingIn('AWAITING_PARTY'));
+    renderTrader(client);
+    expect(screen.getByRole('status').textContent).toBe('Loading your application…');
+    await screen.findByText(/API unavailable/);
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Submit application' })).toBeNull();
+    await clickButton('Try again');
+    await screen.findByText('Register party: current');
+    expect(mine).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['PARTY_UNRESOLVED', 'LEDGER_PENDING', 'LEDGER_UNRESOLVED'] as const)(
+    'retries %s with the saved preparation and no new signature',
+    async (status) => {
+      const client = clientForTest();
+      const onboarding = onboardingIn(status);
+      const mine = vi.spyOn(client.onboarding, 'mine').mockResolvedValue(onboarding);
+      const confirm = vi.spyOn(client.onboarding, 'confirmParty').mockResolvedValue(onboarding);
+      renderTrader(client);
+      await clickButton(/^Retry /);
+      await waitFor(() => {
+        expect(mine).toHaveBeenCalledTimes(2);
+      });
+      expect(confirm).toHaveBeenCalledExactlyOnceWith(applied.id, { preparationId: 'prep' });
+    },
+  );
+
+  it('shows a failed retry, reloads the application and allows another attempt', async () => {
+    const client = clientForTest();
+    const onboarding = onboardingIn('LEDGER_UNRESOLVED');
+    const mine = vi.spyOn(client.onboarding, 'mine').mockResolvedValue(onboarding);
+    const confirm = vi
+      .spyOn(client.onboarding, 'confirmParty')
+      .mockRejectedValueOnce(new Error('HTTP 503: The reviewing operator is unavailable'))
+      .mockResolvedValue(onboardingIn('COMPLETED'));
+    renderTrader(client);
+    await clickButton('Retry pool access');
+    await screen.findByText(/The reviewing operator is unavailable/);
+    await waitFor(() => {
+      expect(mine).toHaveBeenCalledTimes(2);
+    });
+    mine.mockResolvedValue(onboardingIn('COMPLETED'));
+    await clickButton('Retry pool access');
+    await screen.findByRole('heading', { name: 'Trader home' });
+    expect(confirm).toHaveBeenCalledTimes(2);
+  });
+
+  it('sends one retry for a double click', async () => {
+    const client = clientForTest();
+    const onboarding = onboardingIn('PARTY_UNRESOLVED');
+    vi.spyOn(client.onboarding, 'mine').mockResolvedValue(onboarding);
+    let finish!: () => void;
+    const confirm = vi.spyOn(client.onboarding, 'confirmParty').mockReturnValue(
+      new Promise((resolve) => {
+        finish = () => {
+          resolve(onboarding);
+        };
+      }),
+    );
+    renderTrader(client);
+    const retry = await screen.findByRole('button', { name: 'Retry signed registration' });
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+    await waitFor(() => {
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Retry signed registration' }).disabled).toBe(true);
+    });
+    finish();
+    await waitFor(() => {
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Retry signed registration' }).disabled).toBe(false);
+    });
+    expect(confirm).toHaveBeenCalledOnce();
+  });
+
+  it('reads the application again on request', async () => {
+    const client = clientForTest();
+    const mine = vi
+      .spyOn(client.onboarding, 'mine')
+      .mockResolvedValueOnce(onboardingIn('AWAITING_REVIEW_AND_PARTY'))
+      .mockResolvedValue(onboardingIn('AWAITING_PARTY'));
+    renderTrader(client);
+    await clickButton('Check for updates');
+    await screen.findByText('Register party: current');
+    expect(mine).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('the application form', () => {
+  async function openForm() {
+    const client = clientForTest();
+    vi.spyOn(client.onboarding, 'mine').mockResolvedValue(null);
+    const submit = vi.spyOn(client.onboarding, 'submitApplication').mockResolvedValue(applied);
+    renderTrader(client);
+    const button = await screen.findByRole('button', { name: 'Submit application' });
+    const fill = (name: string, value: string) => {
+      fireEvent.change(screen.getByRole('textbox', { name }), { target: { value } });
+    };
+    return { client, submit, button, fill };
+  }
+
+  it.each([
+    ['a blank legal name', '   ', 'AR', true, 'Legal name is required'],
+    ['a legal name of 121 characters', 'x'.repeat(121), 'AR', true, 'Legal name must be at most 120 characters'],
+    ['a three-letter country', 'Acme', 'ARG', true, 'Use a two-letter ISO country code'],
+    ['a country with a digit', 'Acme', 'A1', true, 'Use a two-letter ISO country code'],
+    ['no country', 'Acme', '', true, 'Use a two-letter ISO country code'],
+    ['no document', 'Acme', 'AR', false, 'Choose at least one supporting document'],
+  ])('refuses %s', async (_name, legalName, country, chooseDocument, message) => {
+    const { submit, button, fill } = await openForm();
+    fill('Legal name', legalName);
+    fill('Country of incorporation', country);
+    if (chooseDocument) fireEvent.click(screen.getByRole('checkbox', { name: 'passport.pdf' }));
+    fireEvent.click(button);
+    await screen.findByText(new RegExp(message));
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it('accepts a legal name of exactly 120 characters and upper-cases the country', async () => {
+    const { submit, button, fill } = await openForm();
+    fill('Legal name', 'x'.repeat(120));
+    fill('Country of incorporation', 'pt');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'utility-bill.pdf' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'source-of-funds.pdf' }));
+    expect(screen.getByText('2 documents selected')).toBeDefined();
+    fireEvent.click(button);
+    await waitFor(() => {
+      expect(submit).toHaveBeenCalledOnce();
+    });
+    const [application] = submit.mock.calls[0] ?? [];
+    expect(application).toMatchObject({ legalName: 'x'.repeat(120), countryCode: 'PT' });
+    expect(application?.documents.map(({ category, fileName, simulated }) => [category, fileName, simulated])).toEqual([
+      ['ADDRESS', 'utility-bill.pdf', true],
+      ['OTHER', 'source-of-funds.pdf', true],
+    ]);
+    expect(new Set(application?.documents.map((document) => document.id)).size).toBe(2);
+  });
+
+  it('counts documents as they are chosen and removed', async () => {
+    await openForm();
+    const passport = screen.getByRole('checkbox', { name: 'passport.pdf' });
+    expect(screen.getByText('0 documents selected')).toBeDefined();
+    fireEvent.click(passport);
+    expect(screen.getByText('1 document selected')).toBeDefined();
+    fireEvent.click(passport);
+    expect(screen.getByText('0 documents selected')).toBeDefined();
+    await screen.findByText('Choose at least one supporting document');
+  });
+
+  it('keeps the form and shows the reason when the venue refuses the application', async () => {
+    const { submit, button, fill } = await openForm();
+    submit.mockRejectedValueOnce(new Error('HTTP 409: An onboarding already exists for this account'));
+    fill('Legal name', 'Acme');
+    fill('Country of incorporation', 'AR');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'passport.pdf' }));
+    fireEvent.click(button);
+    await screen.findByText(/An onboarding already exists for this account/);
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Legal name' }).value).toBe('Acme');
+    fireEvent.click(button);
+    await waitFor(() => {
+      expect(submit).toHaveBeenCalledTimes(2);
+    });
+  });
+});

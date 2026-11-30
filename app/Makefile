@@ -2,52 +2,68 @@
 
 .DEFAULT_GOAL := docker-run
 
-compose := ./scripts/compose.sh
+compose := ./scripts/compose.sh -f demo/compose.yaml
 
-.PHONY: docker-build docker-run docker-localnet docker-stop docker-logs
+.PHONY: docker-build docker-run docker-localnet docker-stop docker-clean docker-logs
 
 docker-build:
 	@$(compose) build
 
 docker-run:
-	@mkdir -p backend/node_modules client/node_modules client/dist frontend/node_modules
-	@$(compose) --progress plain up --build --remove-orphans --no-attach keycloak --no-attach nginx-keycloak --no-attach postgres $(DOCKER_RUN_FLAGS)
+	@$(compose) --progress plain up --build --wait --wait-timeout 1200 --remove-orphans $(DOCKER_RUN_FLAGS)
+	@$(compose) ps --format '{{title .Service}}: {{range .Publishers}}{{if .PublishedPort}}http://localhost:{{.PublishedPort}}{{end}}{{end}}' frontend backend
 
 docker-localnet:
-	@$(compose) up --wait --wait-timeout 600 splice
+	@$(compose) -f docker/modules/stack/native.yaml run --build --rm bootstrap
 
 docker-stop:
 	@$(compose) down --remove-orphans
 
+docker-clean:
+	@$(compose) down --volumes --remove-orphans
+
 docker-logs:
 	@$(compose) logs
+
+# --- Node workspace ----------------------------------------------------------
+# One `npm ci` in this directory installs the shared, client, backend and frontend packages.
+# The packages import the built output of `shared`, and the frontend that of `client`.
+.PHONY: build-shared lint format
+build-shared:
+	@npm run build -w shared
+
+lint: build-client
+	@npx eslint . && npx prettier --check "**/*.{ts,tsx,js}"
+
+format:
+	@npm run format
 
 # --- Backend -----------------------------------------------------------------
 .PHONY: build-backend test-backend lint-backend run-backend
 
-build-backend:
+build-backend: build-shared
 	@npm --prefix backend run build
 
-test-backend:
+test-backend: build-shared
 	@npm --prefix backend run test
 
-lint-backend:
-	@npm --prefix backend run lint
+lint-backend: build-client
+	@npx eslint backend shared demo e2e && npx prettier --check "{backend,shared,demo,e2e}/**/*.{ts,js}" "*.js"
 
-run-backend:
+run-backend: build-shared
 	@npm --prefix backend run dev
 
 # --- Client ------------------------------------------------------------------
 .PHONY: build-client test-client lint-client
 
-build-client:
+build-client: build-shared
 	@npm --prefix client run build
 
-test-client:
+test-client: build-shared
 	@npm --prefix client run test
 
-lint-client:
-	@npm --prefix client run lint
+lint-client: build-shared
+	@npx eslint client && npx prettier --check "client/**/*.ts"
 
 # --- Frontend ----------------------------------------------------------------
 .PHONY: build-frontend test-frontend lint-frontend run-frontend
@@ -59,10 +75,16 @@ test-frontend: build-client
 	@npm --prefix frontend run test
 
 lint-frontend: build-client
-	@npm --prefix frontend run lint
+	@npx eslint frontend && npx prettier --check "frontend/**/*.{ts,tsx}"
 
 run-frontend: build-client
 	@npm --prefix frontend run dev
+
+# --- End to end --------------------------------------------------------------
+# Drives the running stack through Keycloak, the backend and Canton. Start it first with `make docker-run`.
+.PHONY: test-e2e
+test-e2e: build-client
+	@npx vitest run --root e2e
 
 # --- Daml contracts ----------------------------------------------------------
 .PHONY: build-contracts test-contracts lint-contracts

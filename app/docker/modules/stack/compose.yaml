@@ -1,4 +1,12 @@
 services:
+  contracts:
+    build:
+      context: .
+      dockerfile: docker/modules/stack/contracts.Dockerfile
+    network_mode: none
+    volumes:
+      - contract-dars:/dars
+
   canton:
     environment:
       LOG_LEVEL_STDOUT: WARN
@@ -6,20 +14,57 @@ services:
   splice:
     attach: false
 
+  database:
+    image: "postgres:${POSTGRES_VERSION}"
+    environment:
+      POSTGRES_DB: ${DEX_DATABASE_NAME}
+      POSTGRES_USER: ${DEX_DATABASE_USER}
+      POSTGRES_PASSWORD: ${DEX_DATABASE_PASSWORD}
+    command: ["postgres", "-p", "${DEX_DATABASE_INTERNAL_PORT}"]
+    volumes:
+      - database:/var/lib/postgresql/data
+      - ./backend/db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    ports:
+      - "127.0.0.1:${DEX_DATABASE_PORT}:${DEX_DATABASE_INTERNAL_PORT}"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "${DEX_DATABASE_USER}", "-d", "${DEX_DATABASE_NAME}", "-p", "${DEX_DATABASE_INTERNAL_PORT}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   backend:
-    build: ./backend
+    build: &node-workspace
+      context: .
+      dockerfile: docker/modules/stack/node.Dockerfile
     init: true
+    working_dir: /app/backend
+    command: ["npm", "run", "dev"]
     environment:
       BACKEND_HOST: 0.0.0.0
       BACKEND_INTERNAL_PORT: "${BACKEND_INTERNAL_PORT}"
       DEX_LEDGER_API_URL: http://canton:3${PARTICIPANT_JSON_API_PORT_SUFFIX}
+      DEX_DATABASE_HOST: database
+      DEX_DATABASE_PORT: "${DEX_DATABASE_INTERNAL_PORT}"
+      DEX_DATABASE_NAME: ${DEX_DATABASE_NAME}
+      DEX_DATABASE_USER: ${DEX_DATABASE_USER}
+      DEX_DATABASE_PASSWORD: ${DEX_DATABASE_PASSWORD}
+      KEYCLOAK_PORT: "${KEYCLOAK_PORT}"
+      KEYCLOAK_REALM: ${KEYCLOAK_REALM}
+      DEX_KEYCLOAK_URL: http://keycloak:8082
+      DEX_OPERATOR_CLIENT_ID: ${DEX_OPERATOR_CLIENT_ID}
+      DEX_OPERATOR_CLIENT_SECRET: ${DEX_OPERATOR_CLIENT_SECRET}
+      DEX_OPERATOR_USER_ID: ${DEX_OPERATOR_USER_ID}
+      DEX_CONTRACT_DAR: ${DEX_CONTRACT_DAR}
+      DEX_TOPOLOGY_READ_ENDPOINT: nginx-keycloak:${DEX_TOPOLOGY_READ_PORT}
     volumes:
-      - ./backend:/app/backend
-      - backend-node-modules:/app/backend/node_modules
+      - ./backend/src:/app/backend/src:ro
+      - ./backend/tsconfig.json:/app/backend/tsconfig.json:ro
+      - contract-dars:/app/build/dars:ro
     ports:
       - "127.0.0.1:${BACKEND_PORT}:${BACKEND_INTERNAL_PORT}"
     depends_on:
-      splice: {condition: service_healthy}
+      contracts: {condition: service_completed_successfully, restart: true}
+      database: {condition: service_healthy}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:' + process.env.BACKEND_INTERNAL_PORT, { redirect: 'manual' }).then(r => process.exit(r.status < 500 ? 0 : 1), () => process.exit(1))"]
       interval: 5s
@@ -28,31 +73,28 @@ services:
       start_interval: 1s
       retries: 10
 
-  client:
-    build: ./client
-    volumes:
-      - ./client:/app/client
-      - client-node-modules:/app/client/node_modules
-      - client-dist:/app/client/dist
-    depends_on:
-      backend: {condition: service_healthy}
-
   frontend:
-    build: ./frontend
+    build: *node-workspace
     init: true
+    working_dir: /app/frontend
+    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
     environment:
       FRONTEND_INTERNAL_PORT: "${FRONTEND_INTERNAL_PORT}"
       FRONTEND_PUBLISHED_PORT: "${FRONTEND_PORT:-}"
       DEX_API_ORIGIN: http://backend:${BACKEND_INTERNAL_PORT}
+      KEYCLOAK_PORT: "${KEYCLOAK_PORT}"
+      KEYCLOAK_REALM: ${KEYCLOAK_REALM}
+      KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID}
+      VITE_KEYCLOAK_URL: ${VITE_KEYCLOAK_URL:-}
     volumes:
-      - ./frontend:/app/frontend
-      - ./client/package.json:/app/client/package.json:ro
-      - client-dist:/app/client/dist:ro
-      - frontend-node-modules:/app/frontend/node_modules
+      - ./frontend/src:/app/frontend/src:ro
+      - ./frontend/index.html:/app/frontend/index.html:ro
+      - ./frontend/vite.config.ts:/app/frontend/vite.config.ts:ro
+      - ./frontend/tsconfig.json:/app/frontend/tsconfig.json:ro
     ports:
       - "127.0.0.1:${FRONTEND_PORT:-${FRONTEND_INTERNAL_PORT}}:${FRONTEND_INTERNAL_PORT}"
     depends_on:
-      client: {condition: service_completed_successfully}
+      backend: {condition: service_healthy}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:' + process.env.FRONTEND_INTERNAL_PORT).then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
       interval: 5s
@@ -61,8 +103,10 @@ services:
       start_interval: 1s
       retries: 10
 
+networks:
+  default:
+    name: ${COMPOSE_PROJECT_NAME}
+
 volumes:
-  backend-node-modules:
-  client-node-modules:
-  client-dist:
-  frontend-node-modules:
+  contract-dars:
+  database:

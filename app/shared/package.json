@@ -1,0 +1,29 @@
+{
+  "name": "@canton-dex/shared",
+  "version": "0.0.0",
+  "description": "API schemas, types and party topology checks shared by the Canton DEX backend, client and web app.",
+  "type": "module",
+  "private": true,
+  "exports": {
+    ".": {
+      "types": "./dist/api.d.ts",
+      "import": "./dist/api.js"
+    },
+    "./topology": {
+      "types": "./dist/topology.d.ts",
+      "import": "./dist/topology.js"
+    },
+    "./bytes": {
+      "types": "./dist/bytes.d.ts",
+      "import": "./dist/bytes.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@canton-network/core-ledger-proto": "1.18.0",
+    "@canton-network/core-tx-visualizer": "1.18.0",
+    "@sinclair/typebox": "0.34.52"
+  }
+}

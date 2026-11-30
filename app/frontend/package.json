@@ -6,27 +6,27 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "lint": "eslint .",
     "test": "vitest run"
   },
   "dependencies": {
-    "@canton-dex/client": "file:../client",
+    "@canton-dex/client": "0.0.0",
+    "@canton-dex/shared": "0.0.0",
+    "@openzeppelin/ui-components": "3.13.0",
+    "@openzeppelin/ui-styles": "1.2.0",
+    "@sinclair/typebox": "0.34.52",
+    "keycloak-js": "26.2.4",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "react-hook-form": "7.88.0"
   },
   "devDependencies": {
-    "@eslint/js": "10.0.1",
+    "@tailwindcss/vite": "4.3.4",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
-    "@types/node": "26.6.6",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
-    "eslint": "10.15.0",
     "jsdom": "31.0.1",
-    "typescript": "6.0.3",
-    "typescript-eslint": "8.73.0",
-    "vite": "8.3.8",
-    "vitest": "5.1.1"
+    "tailwindcss": "4.3.4"
   }
 }

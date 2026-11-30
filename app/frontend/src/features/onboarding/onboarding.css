@@ -1,0 +1,61 @@
+.onboarding-page {
+  width: 100%;
+  max-width: 56rem;
+  margin-inline: auto;
+}
+
+.onboarding-page,
+:has(> .onboarding-review-layout) {
+  container: onboarding / inline-size;
+}
+
+.onboarding-page > h1 {
+  text-align: center;
+}
+
+.application-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  gap: 1rem;
+}
+
+.onboarding-review-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(20rem, 1fr);
+  align-items: start;
+  gap: 1.5rem;
+}
+
+.onboarding-review-layout > .review-panel {
+  position: sticky;
+  top: 7rem;
+}
+
+.onboarding-option {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.875rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.onboarding-option:hover {
+  background: var(--surface);
+}
+
+.onboarding-option:has([data-state='checked']) {
+  border-color: var(--primary-border);
+  background: var(--primary-soft);
+}
+
+@container onboarding (max-width: 760px) {
+  .application-fields,
+  .onboarding-review-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .onboarding-review-layout > .review-panel {
+    position: static;
+  }
+}

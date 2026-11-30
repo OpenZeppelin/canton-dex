@@ -1,0 +1,59 @@
+{
+  "realm": "${KEYCLOAK_REALM}",
+  "enabled": true,
+  "registrationAllowed": true,
+  "loginTheme": "canton-dex",
+  "clients": [
+    {
+      "clientId": "${KEYCLOAK_CLIENT_ID}",
+      "publicClient": true,
+      "redirectUris": [
+        "http://localhost:${DEX_WEB_PORT}/*",
+        "http://127.0.0.1:${DEX_WEB_PORT}/*"
+      ],
+      "webOrigins": ["+"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "protocolMappers": [
+        {
+          "name": "backend-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "backend",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "${DEX_OPERATOR_CLIENT_ID}",
+      "secret": "${DEX_OPERATOR_CLIENT_SECRET}",
+      "standardFlowEnabled": false,
+      "serviceAccountsEnabled": true,
+      "fullScopeAllowed": false,
+      "defaultClientScopes": ["basic"],
+      "optionalClientScopes": [],
+      "protocolMappers": [
+        {
+          "name": "ledger-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "backend",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "id": "${DEX_OPERATOR_USER_ID}",
+      "username": "service-account-${DEX_OPERATOR_CLIENT_ID}",
+      "enabled": true,
+      "serviceAccountClientId": "${DEX_OPERATOR_CLIENT_ID}"
+    }
+  ]
+}

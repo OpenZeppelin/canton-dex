@@ -1,0 +1,38 @@
+/*
+ * Shared by the frontend and the Keycloak login theme. Keycloak loads these
+ * variables directly, including the OpenZeppelin colors used on its forms.
+ */
+:root {
+  --background: oklch(0.98 0.003 273.87);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --primary: oklch(55.43% 0.238 273.87);
+  --primary-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --accent: var(--surface);
+  --accent-foreground: var(--foreground);
+  /* A panel inside a card. */
+  --surface: oklch(0.973 0.004 273.87);
+  --primary-soft: oklch(96.5% 0.02 273.87);
+  --primary-border: oklch(88% 0.07 273.87);
+  --muted-foreground: oklch(0.52 0 0);
+  --warning: oklch(0.65 0.15 80);
+  --border: oklch(0.922 0.003 273.87);
+  --input: var(--border);
+  --ring: var(--primary);
+
+  /*
+   * A trading screen carries more small print than a marketing page, so the
+   * smallest step is a shade larger than the Tailwind default.
+   */
+  --text-xs: 0.8125rem;
+
+  --radius: 1rem;
+  --radius-sm: calc(var(--radius) - 6px);
+  --radius-md: calc(var(--radius) - 3px);
+
+  --font-sans:
+    'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
+    sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Code', 'Source Code Pro', Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+}
