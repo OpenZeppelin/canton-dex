@@ -1,26 +1,22 @@
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { requireObject, requireText, type Template } from '../canton/ledger.js';
 import { contractDarPath } from '../platform/config.js';
-import type { Template } from '../canton/ledger.js';
 
-const DEX_PACKAGE = 'canton-dex-ri';
-
-/** The manifest that the contracts build writes next to the DAR. */
-interface DarManifest {
-  main_package_id: string;
-  packages: Record<string, { name: string }>;
+async function readManifest(path: string) {
+  const manifest = requireObject(JSON.parse(await readFile(path, 'utf8')));
+  const main = requireText(manifest.main_package_id);
+  const packages = requireObject(manifest.packages);
+  if (!Object.hasOwn(packages, main)) throw new Error(`Missing main package in DAR manifest ${path}`);
+  return { main, packages };
 }
 
-/** Checks that the DEX is the DAR's main package and uses its package ID to build the template IDs. */
 async function loadPackages() {
-  const manifest = JSON.parse(await readFile(contractDarPath.replace(/\.dar$/, '.json'), 'utf8')) as DarManifest;
-  const dexId = manifest.main_package_id;
-  const [named, ...duplicates] = Object.entries(manifest.packages).filter(([, { name }]) => name === DEX_PACKAGE);
-  if (named?.[0] !== dexId || duplicates.length) {
-    throw new Error(`Expected ${DEX_PACKAGE} to be the unique main package in the configured DEX DAR`);
-  }
+  const { main: dexId, packages } = await readManifest(contractDarPath.replace(/\.dar$/, '.json'));
+  const dexName = requireText(requireObject(packages[dexId]).name);
   const template = (qualifiedName: string): Template => ({
     id: `${dexId}:${qualifiedName}`,
-    query: `#${DEX_PACKAGE}:${qualifiedName}`,
+    query: `#${dexName}:${qualifiedName}`,
   });
   return {
     dexId,
@@ -42,4 +38,19 @@ export function packages(): Promise<Packages> {
     cached = undefined;
     throw error;
   }));
+}
+
+/** Resolves the package IDs included in each deployed DAR whose main package is requested. */
+export async function deployedDarPackages(mainPackageIds: readonly string[]): Promise<string[]> {
+  const directory = dirname(contractDarPath);
+  const files = new Set(await readdir(directory));
+  const sidecars = [...files].filter((file) => file.endsWith('.json') && files.has(file.replace(/\.json$/, '.dar')));
+  const manifests = await Promise.all(sidecars.map((file) => readManifest(join(directory, file))));
+  const required = new Set<string>();
+  for (const packageId of mainPackageIds) {
+    const [matching, ...duplicates] = manifests.filter(({ main }) => main === packageId);
+    if (!matching || duplicates.length) throw new Error(`Expected one deployed DAR manifest for ${packageId}`);
+    for (const id of Object.keys(matching.packages)) required.add(id);
+  }
+  return [...required];
 }
