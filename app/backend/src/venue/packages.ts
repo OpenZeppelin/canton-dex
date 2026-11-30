@@ -7,7 +7,7 @@ async function readManifest(path: string) {
   const manifest = requireObject(JSON.parse(await readFile(path, 'utf8')));
   const main = requireText(manifest.main_package_id);
   const packages = requireObject(manifest.packages);
-  if (!Object.hasOwn(packages, main)) throw new Error(`Missing main package in DAR manifest ${path}`);
+  if (!Object.hasOwn(packages, main)) throw new Error(`DAR manifest ${path} does not list its main package`);
   return { main, packages };
 }
 
@@ -40,7 +40,7 @@ export function packages(): Promise<Packages> {
   }));
 }
 
-/** Resolves the package IDs included in each deployed DAR whose main package is requested. */
+/** Lists the package IDs in the deployed DARs for the given main package IDs. */
 export async function deployedDarPackages(mainPackageIds: readonly string[]): Promise<string[]> {
   const directory = dirname(contractDarPath);
   const files = new Set(await readdir(directory));
@@ -49,7 +49,8 @@ export async function deployedDarPackages(mainPackageIds: readonly string[]): Pr
   const required = new Set<string>();
   for (const packageId of mainPackageIds) {
     const [matching, ...duplicates] = manifests.filter(({ main }) => main === packageId);
-    if (!matching || duplicates.length) throw new Error(`Expected one deployed DAR manifest for ${packageId}`);
+    if (!matching || duplicates.length)
+      throw new Error(`Expected one deployed DAR manifest with main package ${packageId}`);
     for (const id of Object.keys(matching.packages)) required.add(id);
   }
   return [...required];

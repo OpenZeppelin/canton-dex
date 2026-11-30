@@ -387,7 +387,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     await flow.reopenCreation();
     expect(provider.create).toHaveBeenCalledOnce();
     flow.selectParty('sam');
-    await expectLinkBlocked(flow, challengeParty, 'Enter the complete Party ID, including its namespace.');
+    await expectLinkBlocked(flow, challengeParty, 'Enter the full Party ID, including the namespace after ::.');
     flow.selectParty(partyB);
     await expectLinkBlocked(flow, challengeParty, primaryRequired);
     accounts.mockResolvedValue([{ partyId: partyA }, { partyId: partyB, primary: true }]);
@@ -665,7 +665,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
   it('links a remote party through the existing proof flow without creating or provisioning a party', async () => {
     const { existing, request, provider, accounts, challengeParty, confirmPartyProof, ensureWalletUser } = setup();
     const flow = await existing(partyA);
-    const detail = 'The participant hosting the party must vet the required DEX packages.';
+    const detail = 'Ask your node operator to vet the missing packages. Then link the party again.';
     challengeParty.mockRejectedValueOnce(problem('PARTY_PACKAGES_MISSING', detail));
     await flow.link();
     expect(flow.getSnapshot()).toMatchObject({ phase: 'party', submitted: false, error: detail });

@@ -164,7 +164,7 @@ export const onboardingLedger: OnboardingLedger = {
   async admitParty({ partyId, operator, synchronizerId: expected }, poolIds) {
     const synchronizerId = await venueSynchronizer(operator);
     if (expected && expected !== synchronizerId) {
-      throw new HttpError(409, 'The venue synchronizer changed. Request a new challenge.', 'PARTY_CHALLENGE_REPLACED');
+      throw new HttpError(409, 'The venue synchronizer changed. Link the party again.', 'PARTY_CHALLENGE_REPLACED');
     }
     return { synchronizerId, hosting: await admitParty(partyId, operator, synchronizerId, poolIds) };
   },
@@ -203,7 +203,10 @@ export const onboardingLedger: OnboardingLedger = {
     if (history.issuance) return history.issuance;
     const approvedPools = (await delegatedPools(operator))?.filter((pool) => poolIds.includes(pool.poolId)) ?? [];
     if (new Set(approvedPools.map((pool) => pool.poolId)).size !== approvedPools.length) {
-      throw new HttpError(503, 'The participant has multiple active authorities for an approved pool');
+      throw new HttpError(
+        503,
+        'An approved pool has more than one active configuration or delegation. Contact the venue operator.',
+      );
     }
     if (approvedPools.length !== poolIds.length) {
       // The old delegation can have committed the grant immediately before the handover archived it.
