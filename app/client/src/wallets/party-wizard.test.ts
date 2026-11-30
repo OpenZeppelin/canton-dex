@@ -665,28 +665,32 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     expect(provider.approvePing).toHaveBeenCalledOnce();
   });
 
-  it('lets the trader select a local party when the venue declines the first candidate before signing', async () => {
-    const { existing, request, provider, accounts, challengeParty, confirmPartyProof } = setup();
-    challengeParty.mockRejectedValueOnce(problem('PARTY_NOT_LOCAL', 'Choose a party hosted on the venue participant.'));
-    const flow = await existing(partyA);
+  it('links a remote party through the existing proof flow without creating or provisioning a party', async () => {
+    const { wizard, request, provider, accounts, challengeParty, confirmPartyProof, ensureWalletUser } = setup();
+    const flow = wizard();
+    flow.chooseIntent('remote');
+    await flow.connect('cip103');
+    flow.selectParty(partyA);
+    const detail = 'The participant hosting the party must vet the required DEX packages.';
+    challengeParty.mockRejectedValueOnce(problem('PARTY_PACKAGES_MISSING', detail));
     await flow.link();
-    expect(flow.getSnapshot()).toMatchObject({
-      phase: 'party',
-      submitted: false,
-      error: 'Choose a party hosted on the venue participant.',
-    });
+    expect(flow.getSnapshot()).toMatchObject({ phase: 'party', submitted: false, error: detail });
     expect(provider.approvePing).not.toHaveBeenCalled();
     expect(confirmPartyProof).not.toHaveBeenCalled();
     accounts.mockResolvedValue(onlyPartyB);
     await flow.refreshAccounts();
     flow.selectParty(partyB);
     await flow.link();
+    expect(challengeParty).toHaveBeenLastCalledWith(request.id, { partyId: partyB });
     expect(provider.approvePing).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ partyId: partyB }),
       expect.any(Function),
       undefined,
     );
     expect(request.verifiedPartyId).toBe(partyB);
+    expect(provider.connect).toHaveBeenCalledExactlyOnceWith();
+    expect(ensureWalletUser).not.toHaveBeenCalled();
+    expect(provider.create).not.toHaveBeenCalled();
   });
 
   it('never submits a challenge for a different candidate, even when the names match', async () => {

@@ -14,6 +14,7 @@ interface AccountsTable {
   display_name: string;
   role: Role;
   party_id: Nullable<string>;
+  party_is_remote: Generated<boolean>;
 }
 
 export interface StoredPartyChallenge {

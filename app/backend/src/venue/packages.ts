@@ -1,3 +1,5 @@
+import { readdir } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { cachedLoad, namedPackage, readDarManifest } from '../canton/dar.js';
 import { contractDarPath } from '../platform/config.js';
 
@@ -23,3 +25,19 @@ export type Packages = Awaited<ReturnType<typeof loadPackages>>;
 
 /** Returns the cached DEX templates. If the manifest lookup fails, the next call tries again. */
 export const packages = cachedLoad(loadPackages);
+
+/** Lists the package IDs in the deployed DARs for the given main package IDs. */
+export async function deployedDarPackages(mainPackageIds: readonly string[]): Promise<string[]> {
+  const directory = dirname(contractDarPath);
+  const files = new Set(await readdir(directory));
+  const dars = [...files].filter((file) => file.endsWith('.dar') && files.has(file.replace(/\.dar$/, '.json')));
+  const manifests = await Promise.all(dars.map((file) => readDarManifest(join(directory, file))));
+  const required = new Set<string>();
+  for (const packageId of mainPackageIds) {
+    const [matching, ...duplicates] = manifests.filter(({ main_package_id }) => main_package_id === packageId);
+    if (!matching || duplicates.length)
+      throw new Error(`Expected one deployed DAR manifest with main package ${packageId}`);
+    for (const id of Object.keys(matching.packages)) required.add(id);
+  }
+  return [...required];
+}

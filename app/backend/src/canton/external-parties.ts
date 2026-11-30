@@ -58,44 +58,60 @@ export async function isLocalParty(
   );
 }
 
-/**
- * Checks that the participant can confirm for the party on this synchronizer and that the package
- * is registered and currently vetted there. The vetting end time is exclusive.
- */
+/** Returns the requested packages without effective vetting on this participant and synchronizer. */
+export async function missingVettedPackages(
+  api: LedgerApi,
+  participantId: string,
+  synchronizerId: string,
+  packageIds: readonly string[],
+): Promise<string[]> {
+  const missing = new Set(packageIds);
+  const now = BigInt(Date.now()) * 1_000_000n;
+  const seen = new Set<string>();
+  let pageToken = '';
+  do {
+    const page = await api.post('/v2/package-vetting/list', {
+      body: {
+        packageMetadataFilter: { packageIds: [...packageIds] },
+        topologyStateFilter: { participantIds: [participantId], synchronizerIds: [synchronizerId] },
+        ...(pageToken ? { pageToken } : {}),
+      },
+    });
+    for (const vetting of page.vettedPackages ?? []) {
+      if (vetting.participantId !== participantId || vetting.synchronizerId !== synchronizerId) continue;
+      for (const { packageId, validFromInclusive, validUntilExclusive } of vetting.packages) {
+        if (
+          (!validFromInclusive || epochNanos(validFromInclusive) <= now) &&
+          (!validUntilExclusive || now < epochNanos(validUntilExclusive))
+        )
+          missing.delete(packageId);
+      }
+    }
+    pageToken = page.nextPageToken ?? '';
+    if (pageToken && seen.has(pageToken)) throw new Error('Participant repeated the package-vetting cursor');
+    seen.add(pageToken);
+  } while (pageToken && missing.size);
+  return [...missing];
+}
+
+/** Checks that the participant can confirm for the party and that the package is registered and vetted there. */
 export async function isHostedAndVetted(
   api: LedgerApi,
   party: Pick<PartyTopology, 'partyId' | 'participantId' | 'synchronizerId'>,
   identityProviderId: string,
   packageId: string,
 ) {
-  const [synchronizers, registered, { vettedPackages = [] }] = await Promise.all([
+  const [synchronizers, registered, missing] = await Promise.all([
     api.connectedSynchronizers({ party: party.partyId, identityProviderId }),
     packageRegistered(api, packageId),
-    api.post('/v2/package-vetting/list', {
-      body: {
-        packageMetadataFilter: { packageIds: [packageId] },
-        topologyStateFilter: { participantIds: [party.participantId], synchronizerIds: [party.synchronizerId] },
-      },
-    }),
+    missingVettedPackages(api, party.participantId, party.synchronizerId, [packageId]),
   ]);
-  const now = BigInt(Date.now()) * 1_000_000n;
   const mayConfirm = synchronizers.some(
     (synchronizer) =>
       synchronizer.synchronizerId === party.synchronizerId &&
       synchronizer.permission === 'PARTICIPANT_PERMISSION_CONFIRMATION',
   );
-  const isVetted = vettedPackages.some(
-    (vetting) =>
-      vetting.participantId === party.participantId &&
-      vetting.synchronizerId === party.synchronizerId &&
-      vetting.packages.some(
-        (vetted) =>
-          vetted.packageId === packageId &&
-          (!vetted.validFromInclusive || epochNanos(vetted.validFromInclusive) <= now) &&
-          (!vetted.validUntilExclusive || now < epochNanos(vetted.validUntilExclusive)),
-      ),
-  );
-  return mayConfirm && registered && isVetted;
+  return mayConfirm && registered && missing.length === 0;
 }
 
 /** Generates and checks the participant's topology for this party identity and host. */
