@@ -94,7 +94,7 @@ export async function missingVettedPackages(
   return [...missing];
 }
 
-/** Checks that the participant can confirm for the party and that the package is registered and vetted there. */
+/** Checks that the participant can confirm on the synchronizer and that the package is registered and currently vetted there. */
 export async function isHostedAndVetted(
   api: LedgerApi,
   party: Pick<PartyTopology, 'partyId' | 'participantId' | 'synchronizerId'>,

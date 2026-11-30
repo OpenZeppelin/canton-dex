@@ -6,7 +6,7 @@ import { selectCantonWallet } from './picker.js';
 import { readWalletSession, writeWalletSession, type PartyAccount, type PartyWallet } from './party-wallet.js';
 import { isUserRejection } from './wallet.js';
 
-type Intent = 'create' | 'existing' | 'remote';
+type Intent = 'create' | 'existing';
 type Phase = 'intent' | 'wallet' | 'party' | 'snap' | 'confirmed';
 interface WalletOption {
   readonly id: 'snap' | 'cip103';
@@ -33,7 +33,7 @@ function options(intent: Intent | null, status: Onboarding['status']): readonly 
       disabledReason:
         status === 'PARTY_CONFLICT'
           ? 'This registration conflicts with another party. Choose a CIP-0103 wallet to continue.'
-          : intent !== 'create'
+          : intent === 'existing'
             ? 'The Canton Snap registers new parties. Choose a CIP-0103 wallet to link an existing party.'
             : undefined,
     },
@@ -69,8 +69,7 @@ export function createPartyWizard(config: Config) {
   const dismissedKey = storageKeyPrefix + ':dismissed';
   let proof: PartyChallenge | null = null;
   const lastIntent = status === 'PARTY_CONFLICT' ? null : readWalletSession(storageKeyPrefix + ':intent');
-  const intent: Intent | null =
-    lastIntent === 'create' || lastIntent === 'existing' || lastIntent === 'remote' ? lastIntent : null;
+  const intent: Intent | null = lastIntent === 'create' || lastIntent === 'existing' ? lastIntent : null;
   let state = {
     ...emptySession,
     intent,
@@ -294,7 +293,7 @@ export function createPartyWizard(config: Config) {
       try {
         if (pending && ((await checkProof(true)) !== 'pending' || signal.aborted || proof !== pending)) return;
         if (!activeWallet) {
-          chooseIntent(state.intent === 'remote' ? 'remote' : 'existing');
+          chooseIntent('existing');
           return;
         }
         return await submitProof(activeWallet, partyId, pending, signal);
@@ -486,7 +485,7 @@ export function createPartyWizard(config: Config) {
           writeWalletSession(dismissedKey, preparationId);
           setProof(null);
           if (attemptKey) writeWalletSession(attemptKey + ':party', null);
-          if (!wallet) chooseIntent(state.intent === 'remote' ? 'remote' : 'existing');
+          if (!wallet) chooseIntent('existing');
           else update({ partyId: '' });
           onChanged();
         } finally {

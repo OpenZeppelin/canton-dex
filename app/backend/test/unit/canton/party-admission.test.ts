@@ -69,13 +69,24 @@ function setup(mapping: Awaited<ReturnType<typeof topology.effectiveParty>>) {
   return { lookup, catalogue, dar, request, vet };
 }
 
-it('keeps a confirming venue-hosted party on the local path', async () => {
-  const { lookup, catalogue } = setup(
-    v30.PartyToParticipant.create({ participants: [host('venue'), host('remote')], threshold: 1 }),
-  );
+it('keeps a party hosted only at the venue on the local path', async () => {
+  const { lookup, catalogue } = setup(v30.PartyToParticipant.create({ participants: [host('venue')], threshold: 1 }));
   await expect(check()).resolves.toBe('venue');
   expect(lookup).toHaveBeenCalledWith(trader, synchronizerId);
   expect(catalogue).not.toHaveBeenCalled();
+});
+
+it('checks remote co-hosts while classifying a confirming venue-hosted party as local', async () => {
+  const { vet } = setup(v30.PartyToParticipant.create({ participants: [host('venue'), host('remote')], threshold: 2 }));
+  await expect(check()).resolves.toBe('venue');
+  expect(vet.mock.calls.map(([participant]) => participant)).toEqual(['venue', 'remote']);
+  vet.mockImplementationOnce((participant) => ({
+    vettedPackages: [
+      { participantId: participant, synchronizerId, packages: needed.map((packageId) => ({ packageId })) },
+    ],
+  }));
+  vet.mockReturnValueOnce({ vettedPackages: [] });
+  await expect(check()).rejects.toMatchObject({ status: 409, code: 'PARTY_PACKAGES_MISSING' });
 });
 
 it('checks the approved pool factories and exact DAR packages for each active participant', async () => {

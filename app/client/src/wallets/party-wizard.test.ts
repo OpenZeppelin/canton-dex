@@ -666,11 +666,8 @@ describe('party onboarding through a CIP-0103 wallet', () => {
   });
 
   it('links a remote party through the existing proof flow without creating or provisioning a party', async () => {
-    const { wizard, request, provider, accounts, challengeParty, confirmPartyProof, ensureWalletUser } = setup();
-    const flow = wizard();
-    flow.chooseIntent('remote');
-    await flow.connect('cip103');
-    flow.selectParty(partyA);
+    const { existing, request, provider, accounts, challengeParty, confirmPartyProof, ensureWalletUser } = setup();
+    const flow = await existing(partyA);
     const detail = 'The participant hosting the party must vet the required DEX packages.';
     challengeParty.mockRejectedValueOnce(problem('PARTY_PACKAGES_MISSING', detail));
     await flow.link();
