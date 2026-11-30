@@ -11,9 +11,23 @@ cd "$work"
 DAML_PACKAGE=. dpm install package
 DAML_PACKAGE=. dpm build
 
+shopt -s nullglob
+dex_dars=(.daml/dist/*.dar)
+token_dars=(dars/*.dar)
+if [[ ${#dex_dars[@]} -ne 1 || ${#token_dars[@]} -ne 1 ]]; then
+  printf 'Expected one freshly built DEX DAR and one vendored token DAR.\n' >&2
+  exit 1
+fi
+
 mkdir -p "$app_dir/build/dars"
-for dar in .daml/dist/*.dar dars/*.dar; do
+manifests=()
+for dar in "${dex_dars[@]}" "${token_dars[@]}"; do
   target="$app_dir/build/dars/$(basename "$dar")"
   install -m 0644 "$dar" "$target"
-  dpm damlc inspect-dar "$dar" --json > "${target%.dar}.json"
+  manifest="${dar%.dar}.json"
+  dpm damlc inspect-dar "$dar" --json > "$manifest"
+  install -m 0644 "$manifest" "${target%.dar}.json"
+  manifests+=("$manifest")
 done
+
+node "$app_dir/scripts/generate-package-ids.js" .daml/package-database/metadata.json "${manifests[@]}"

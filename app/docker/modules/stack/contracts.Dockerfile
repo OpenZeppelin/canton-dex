@@ -11,7 +11,7 @@ RUN sdk=$(awk '/^sdk-version:/ {print $2}' contracts/daml.yaml) \
     && rm /tmp/install-dpm.sh
 ENV PATH="/root/.dpm/bin:${PATH}"
 COPY contracts contracts
-COPY scripts/build-contracts.sh scripts/build-contracts.sh
+COPY scripts/build-contracts.sh scripts/generate-package-ids.js scripts/
 RUN ./scripts/build-contracts.sh
 
 FROM build AS demo-build
@@ -52,4 +52,5 @@ CMD ["node", "/app/demo/main.js"]
 
 FROM base AS contracts
 COPY --from=build /app/build/dars /app/build/dars
+COPY --from=build /app/dist/backend /app/dist/backend
 CMD ["sh", "-ec", "cp /app/build/dars/* /dars/"]

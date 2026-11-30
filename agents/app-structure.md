@@ -1,6 +1,6 @@
 # Application structure
 
-The application lives in `app/`. The root `backend/` contains generated package IDs.
+The application lives in `app/`. The contract build generates backend package IDs under `app/dist/backend/`.
 
 | Under `app/` | Responsibility |
 | --- | --- |
