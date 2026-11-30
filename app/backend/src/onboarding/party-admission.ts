@@ -1,7 +1,7 @@
 import { isHostActive } from '@canton-dex/shared/topology';
 import { v30_topology as v30, v31_topology as v31 } from '@canton-network/core-ledger-proto';
 import { missingVettedPackages, participantId } from '../canton/external-parties.js';
-import { requireObject, requireText } from '../canton/ledger.js';
+import { activeContractPackageId, requireObject, requireText } from '../canton/ledger.js';
 import { pingPackageId } from '../canton/ping.js';
 import { HttpError } from '../platform/errors.js';
 import { deployedDarPackages, packages } from '../venue/packages.js';
@@ -9,17 +9,8 @@ import { delegatedPools, operatorLedger } from '../venue/pools.js';
 import { effectiveParty } from './party-topology.js';
 
 async function factoryPackage(contractId: string, reader: string): Promise<string> {
-  const { created, archived } = await operatorLedger.api.post('/v2/events/events-by-contract-id', {
-    body: {
-      contractId,
-      eventFormat: {
-        filtersByParty: { [reader]: { cumulative: [{ identifierFilter: { WildcardFilter: { value: {} } } }] } },
-      },
-    },
-  });
-  const event = created?.createdEvent;
-  const packageId = event?.templateId.split(':')[0];
-  if (archived || event?.contractId !== contractId || !packageId) {
+  const packageId = await activeContractPackageId(operatorLedger.api, contractId, reader);
+  if (!packageId) {
     throw new HttpError(
       503,
       `The venue couldn't find an active registry factory with contract ID ${contractId}. Contact the venue operator.`,
