@@ -39,6 +39,12 @@ consumed is rejected by the ledger. Serve traders the current `PoolConfig` and `
 the ledger and never a cached, replaced one. After a handover the new operator receives `Pool`
 as a disclosed contract and observes the new configurations and states directly.
 
+For remote-party onboarding, set `DEX_REGISTRY_FACTORY_DISCLOSURES` on the venue backend to a JSON
+array of `contractId` and `templateId` pairs from registry-admin disclosures for factories the
+DVV cannot read. The backend matches the contract ID against the active `PoolConfig` and checks
+vetting for the corresponding deployed DAR and its dependencies. Update the entries when a
+registry rotates its factories.
+
 ### Preparing a request
 
 - The settlement id is `swapId`, `depositId` or `withdrawalId` of the signed terms. Store the
