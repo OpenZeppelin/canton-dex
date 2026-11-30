@@ -83,9 +83,9 @@ async function requireReplaceableProof(db: Db, row: store.OnboardingRow) {
   }
 }
 
-const replacedChallenge = () => new HttpError(409, 'This challenge is no longer current', 'PARTY_CHALLENGE_REPLACED');
+const replacedChallenge = () => new HttpError(409, 'This link request is out of date.', 'PARTY_CHALLENGE_REPLACED');
 const expiredChallenge = () =>
-  new HttpError(409, 'The challenge expired. Request a new challenge.', 'PARTY_CHALLENGE_EXPIRED');
+  new HttpError(409, 'The link request expired. Link the party again.', 'PARTY_CHALLENGE_EXPIRED');
 
 function publicChallenge(
   {
@@ -183,7 +183,7 @@ export async function confirmParty(
     });
     if (!observed) {
       if (isPreparationExpired(proof.expiresAt)) throw expiredChallenge();
-      throw new HttpError(409, 'Waiting for the wallet confirmation on Canton', 'PARTY_PROOF_PENDING');
+      throw new HttpError(409, 'Waiting for Canton to confirm the transaction.', 'PARTY_PROOF_PENDING');
     }
     const { hosting } = await admitOrReopenReview(services, row, proof, review.approvedPoolIds);
     confirmed = (await store.confirmRegistration(db, row, hosting === 'remote')) ?? (await reload());

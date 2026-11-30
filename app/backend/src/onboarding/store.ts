@@ -293,8 +293,8 @@ export function saveRegistrationFailure(db: Db, row: OnboardingRow, status: 'REJ
 }
 
 /**
- * Confirms the current signature or Ping proof and binds its party to the account in one transaction.
- * An existing binding to a different party rolls back the confirmation.
+ * Confirms the current signature or Ping proof and saves the Party ID and remote flag in one transaction.
+ * Rolls back if the account already has a different party.
  */
 export function confirmRegistration(db: Db, row: OnboardingRow, isRemote = false) {
   return db

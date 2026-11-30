@@ -34,7 +34,7 @@ function options(intent: Intent | null, status: Onboarding['status']): readonly 
         status === 'PARTY_CONFLICT'
           ? 'This registration conflicts with another party. Choose a CIP-0103 wallet to continue.'
           : intent === 'existing'
-            ? 'The Canton Snap registers new parties. Choose a CIP-0103 wallet to link an existing party.'
+            ? 'Choose a CIP-0103 wallet to link an existing party. In this wizard, Canton Snap is for creating a new party.'
             : undefined,
     },
     { id: 'cip103', label: 'Canton wallet (CIP-0103)' },
@@ -156,7 +156,7 @@ export function createPartyWizard(config: Config) {
     else update({ error }, source);
   }
   function partyIdIssue(partyId: string) {
-    if (!isPartyId(partyId)) return 'Enter the complete Party ID, including its namespace.';
+    if (!isPartyId(partyId)) return 'Enter the full Party ID, including the namespace after ::.';
     if (accounts.some((account) => account.partyId === partyId && account.disabled))
       return 'Your wallet has disabled this party.';
     if (wallet?.requiresPrimary && !accounts.some((account) => account.partyId === partyId && account.primary))

@@ -58,7 +58,7 @@ export async function isLocalParty(
   );
 }
 
-/** Returns the requested packages without effective vetting on this participant and synchronizer. */
+/** Lists the requested package IDs that lack current vetting on this participant and synchronizer. */
 export async function missingVettedPackages(
   api: LedgerApi,
   participantId: string,
@@ -88,13 +88,16 @@ export async function missingVettedPackages(
       }
     }
     pageToken = page.nextPageToken ?? '';
-    if (pageToken && seen.has(pageToken)) throw new Error('Participant repeated the package-vetting cursor');
+    if (pageToken && seen.has(pageToken)) throw new Error('The participant repeated a package vetting page token');
     seen.add(pageToken);
   } while (pageToken && missing.size);
   return [...missing];
 }
 
-/** Checks that the participant can confirm on the synchronizer and that the package is registered and currently vetted there. */
+/**
+ * Checks that the participant can confirm for the party on this synchronizer.
+ * The package must be registered and have current vetting there.
+ */
 export async function isHostedAndVetted(
   api: LedgerApi,
   party: Pick<PartyTopology, 'partyId' | 'participantId' | 'synchronizerId'>,

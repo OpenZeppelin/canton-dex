@@ -41,7 +41,7 @@ export async function accountParty(db: Db, accountId: string): Promise<string | 
   return partyId;
 }
 
-/** Binds the account without overwriting an existing assignment to another party. */
+/** Saves the Party ID and remote flag if the account is unbound or already uses that party. */
 export async function bindAccountParty(
   db: Db,
   accountId: string,

@@ -20,14 +20,18 @@ async function factoryPackage(contractId: string, reader: string): Promise<strin
   const event = created?.createdEvent;
   const packageId = event?.templateId.split(':')[0];
   if (archived || event?.contractId !== contractId || !packageId) {
-    throw new HttpError(503, `The venue could not find an active registry factory for ${contractId}`);
+    throw new HttpError(
+      503,
+      `The venue couldn't find an active registry factory with contract ID ${contractId}. Contact the venue operator.`,
+    );
   }
   return packageId;
 }
 
 async function remotePartyPackages(operator: string, poolIds: readonly string[]): Promise<string[]> {
   const [catalogue, { dexId }] = await Promise.all([delegatedPools(operator), packages()]);
-  if (!catalogue) throw new HttpError(503, 'The venue cannot read the approved pool configuration');
+  if (!catalogue)
+    throw new HttpError(503, "The venue couldn't read the approved pool configuration. Contact the venue operator.");
   const byPool = Map.groupBy(catalogue, (pool) => pool.poolId);
   const factoryReaders = new Map<string, string>();
   for (const poolId of poolIds) {
@@ -36,7 +40,10 @@ async function remotePartyPackages(operator: string, poolIds: readonly string[])
       throw new HttpError(409, 'The venue operator must review the selected pools again', 'REVIEW_AUTHORITY_CHANGED');
     }
     if (duplicates.length) {
-      throw new HttpError(503, 'The participant has multiple active authorities for an approved pool');
+      throw new HttpError(
+        503,
+        'An approved pool has more than one active configuration or delegation. Contact the venue operator.',
+      );
     }
     const factories = requireObject(pool.factories);
     for (const token of [factories.base, factories.quote, factories.lp]) {
@@ -50,7 +57,7 @@ async function remotePartyPackages(operator: string, poolIds: readonly string[])
   return [...new Set([pingPackageId, ...applicationPackages])];
 }
 
-/** Classifies hosting and checks the required packages when another participant hosts the party. */
+/** Identifies where the party is hosted and checks package vetting when another participant hosts it. */
 export async function admitParty(
   partyId: string,
   operator: string,
@@ -79,7 +86,7 @@ export async function admitParty(
   ) {
     throw new HttpError(
       409,
-      'The party has no compatible active hosting on the venue synchronizer',
+      "The venue can't link this party. Check the Party ID or ask your node operator to check the party's hosting on the venue synchronizer.",
       'PARTY_UNREACHABLE',
     );
   }
@@ -92,7 +99,7 @@ export async function admitParty(
       if (missing.length) {
         throw new HttpError(
           409,
-          `Participant ${host} must vet these required packages: ${missing.join(', ')}`,
+          `Ask the operator of participant ${host} to vet the missing packages (${missing.join(', ')}) on the venue synchronizer. Then link the party again.`,
           'PARTY_PACKAGES_MISSING',
         );
       }
