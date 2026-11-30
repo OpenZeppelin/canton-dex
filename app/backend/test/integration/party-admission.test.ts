@@ -1,11 +1,11 @@
 import { v30_topology as v30, v31_topology as v31 } from '@canton-network/core-ledger-proto';
 import { afterEach, expect, it, vi } from 'vitest';
-import { pingPackageId } from '../../../src/canton/ping.js';
-import { admitParty } from '../../../src/onboarding/party-admission.js';
-import * as topology from '../../../src/onboarding/party-topology.js';
-import * as manifests from '../../../src/venue/packages.js';
-import * as venue from '../../../src/venue/pools.js';
-import { templates, type ProviderRequest } from '../../integration/harness.js';
+import { pingPackageId } from '../../src/canton/ping.js';
+import { admitParty } from '../../src/onboarding/party-admission.js';
+import * as topology from '../../src/onboarding/party-topology.js';
+import * as manifests from '../../src/venue/packages.js';
+import * as venue from '../../src/venue/pools.js';
+import { templates, type ProviderRequest } from './harness.js';
 
 afterEach(() => {
   vi.restoreAllMocks();

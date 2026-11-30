@@ -21,7 +21,7 @@ import {
   signingIdentity,
   verifyWalletSignature,
 } from '../../../src/canton/party-topology.js';
-import { ALL_USAGES, registration, signingKey, walletKey, walletSignature } from './topology-fixture.js';
+import { ALL_USAGES, registration, signingKey, walletKey, walletSignature } from '../../topology-fixture.js';
 
 const ALGORITHMS = ['ED25519', 'SECP256K1'] as const;
 

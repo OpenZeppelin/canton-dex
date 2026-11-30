@@ -1,14 +1,14 @@
 import { v30_topology as v30, v31_topology as v31 } from '@canton-network/core-ledger-proto';
 import type { LedgerCommonSchemas } from '@canton-network/wallet-sdk';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import * as ledgerApi from '../../../src/canton/ledger.js';
-import type { Transaction } from '../../../src/canton/ledger.js';
-import * as party from '../../../src/canton/external-parties.js';
-import * as ping from '../../../src/canton/ping.js';
-import * as topology from '../../../src/onboarding/party-topology.js';
-import { onboardingLedger } from '../../../src/onboarding/onboarding-ledger.js';
-import * as packageManifest from '../../../src/venue/packages.js';
-import * as catalogue from '../../../src/venue/pools.js';
+import * as ledgerApi from '../../src/canton/ledger.js';
+import type { Transaction } from '../../src/canton/ledger.js';
+import * as party from '../../src/canton/external-parties.js';
+import * as ping from '../../src/canton/ping.js';
+import * as topology from '../../src/onboarding/party-topology.js';
+import { onboardingLedger } from '../../src/onboarding/onboarding-ledger.js';
+import * as packageManifest from '../../src/venue/packages.js';
+import * as catalogue from '../../src/venue/pools.js';
 
 const OPERATOR = 'operator::1220';
 const TRADER = 'dex_acme::1220ab';
