@@ -4,12 +4,12 @@ import { missingVettedPackages, participantId } from '../canton/external-parties
 import { activeContractPackageId, requireObject, requireText } from '../canton/ledger.js';
 import { pingPackageId } from '../canton/ping.js';
 import { HttpError } from '../platform/errors.js';
-import { deployedDarPackages, packages } from '../venue/packages.js';
+import { deployedDarPackages, packages, registryFactoryPackages } from '../venue/packages.js';
 import { delegatedPools, operatorLedger } from '../venue/pools.js';
 import { effectiveParty } from './party-topology.js';
 
-async function factoryPackage(contractId: string, reader: string): Promise<string> {
-  const packageId = await activeContractPackageId(operatorLedger.api, contractId, reader);
+async function factoryPackage(contractId: string, reader: string, disclosedPackage?: string): Promise<string> {
+  const packageId = disclosedPackage ?? (await activeContractPackageId(operatorLedger.api, contractId, reader));
   if (!packageId) {
     throw new HttpError(
       503,
@@ -43,7 +43,10 @@ async function remotePartyPackages(operator: string, poolIds: readonly string[])
       factoryReaders.set(requireText(settlementFactory), pool.dvv);
     }
   }
-  const registries = await Promise.all([...factoryReaders].map(([id, reader]) => factoryPackage(id, reader)));
+  const disclosed = registryFactoryPackages();
+  const registries = await Promise.all(
+    [...factoryReaders].map(([id, reader]) => factoryPackage(id, reader, disclosed.get(id))),
+  );
   const applicationPackages = await deployedDarPackages([...new Set([dexId, ...registries])]);
   return [...new Set([pingPackageId, ...applicationPackages])];
 }

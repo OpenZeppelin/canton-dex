@@ -7,7 +7,10 @@ import * as manifests from '../../../src/venue/packages.js';
 import * as venue from '../../../src/venue/pools.js';
 import { templates, type ProviderRequest } from '../../integration/harness.js';
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
 
 const { CONFIRMATION, OBSERVATION, SUBMISSION } = v30.Enums_ParticipantPermission;
 const host = (participantUid: string, permission = CONFIRMATION) => ({ participantUid, permission });
@@ -19,12 +22,20 @@ const dependencyId = 'registry-dependency';
 const needed = [pingPackageId, templates.dexId, registryId, dependencyId];
 const token = { allocationFactory: 'allocate', settlementFactory: 'settle' };
 
-function setup(mapping: Awaited<ReturnType<typeof topology.effectiveParty>>) {
+function setup(
+  mapping: Awaited<ReturnType<typeof topology.effectiveParty>>,
+  options: {
+    factories?: Record<'base' | 'quote' | 'lp', typeof token>;
+    requiredPackages?: string[];
+    visible?: string[];
+  } = {},
+) {
+  const { factories = { base: token, quote: token, lp: token }, requiredPackages = needed, visible } = options;
   const lookup = vi.spyOn(topology, 'effectiveParty').mockResolvedValue(mapping);
   const pool = {
     poolId: 'approved',
     pool: {},
-    factories: { base: token, quote: token, lp: token },
+    factories,
     dvv: 'dvv',
     configCid: 'config',
     delegationCid: 'delegation',
@@ -32,11 +43,11 @@ function setup(mapping: Awaited<ReturnType<typeof topology.effectiveParty>>) {
   const catalogue = vi
     .spyOn(venue, 'delegatedPools')
     .mockResolvedValue([pool, { ...pool, poolId: 'other', factories: undefined }]);
-  const dar = vi.spyOn(manifests, 'deployedDarPackages').mockResolvedValue(needed.slice(1));
+  const dar = vi.spyOn(manifests, 'deployedDarPackages').mockResolvedValue(requiredPackages.slice(1));
   vi.spyOn(manifests, 'packages').mockResolvedValue(templates);
   const vet = vi.fn((participant: string) => ({
     vettedPackages: [
-      { participantId: participant, synchronizerId, packages: needed.map((packageId) => ({ packageId })) },
+      { participantId: participant, synchronizerId, packages: requiredPackages.map((packageId) => ({ packageId })) },
     ],
   }));
   const request = vi
@@ -47,13 +58,14 @@ function setup(mapping: Awaited<ReturnType<typeof topology.effectiveParty>>) {
           return Promise.resolve({ participantId: 'venue' });
         case '/v2/events/events-by-contract-id':
           expect(Object.keys(params.body.eventFormat.filtersByParty ?? {})).toEqual(['dvv']);
+          if (visible && !visible.includes(params.body.contractId)) return Promise.resolve({});
           return Promise.resolve({
             created: {
               createdEvent: { contractId: params.body.contractId, templateId: `${registryId}:Registry:Factory` },
             },
           });
         case '/v2/package-vetting/list': {
-          expect(params.body.packageMetadataFilter?.packageIds).toEqual(needed);
+          expect(params.body.packageMetadataFilter?.packageIds).toEqual(requiredPackages);
           const [participant] = params.body.topologyStateFilter?.participantIds ?? [];
           if (!participant) throw new Error('Expected one specified host');
           expect(params.body.topologyStateFilter).toEqual({
@@ -104,6 +116,43 @@ it('checks the approved pool factories and exact DAR packages for each active pa
     ),
   ).toEqual(['allocate', 'settle']);
   expect(vet.mock.calls.map(([participant]) => participant)).toEqual(['venue', 'remote', 'observer']);
+});
+
+it('vets both issuers’ private factories using the disclosures for the current pool configuration', async () => {
+  const baseId = 'a'.repeat(64);
+  const quoteId = 'b'.repeat(64);
+  const staleId = 'c'.repeat(64);
+  const base = { allocationFactory: 'base-allocate', settlementFactory: 'base-settle' };
+  const quote = { allocationFactory: 'quote-allocate', settlementFactory: 'quote-settle' };
+  const disclosures = [
+    { contractId: 'old-base', templateId: `${staleId}:Rules:Factory` },
+    ...Object.values(base).map((contractId) => ({ contractId, templateId: `${baseId}:Rules:Factory` })),
+    ...Object.values(quote).map((contractId) => ({ contractId, templateId: `${quoteId}:Registry:Factory` })),
+  ];
+  vi.stubEnv('DEX_REGISTRY_FACTORY_DISCLOSURES', JSON.stringify(disclosures));
+  const mapping = v30.PartyToParticipant.create({ participants: [host('remote')], threshold: 1 });
+  const requiredPackages = [...needed, baseId, quoteId];
+  const { dar, request, vet } = setup(mapping, {
+    factories: { base, quote, lp: token },
+    requiredPackages,
+    visible: Object.values(token),
+  });
+
+  await expect(check()).resolves.toBe('remote');
+  expect(dar).toHaveBeenCalledWith([templates.dexId, baseId, quoteId, registryId]);
+  expect(
+    request.mock.calls.flatMap(([{ params }]) =>
+      params.resource === '/v2/events/events-by-contract-id' ? [params.body.contractId] : [],
+    ),
+  ).toEqual(Object.values(token));
+  expect(vet.mock.calls.map(([participant]) => participant)).toEqual(['venue', 'remote']);
+
+  vi.stubEnv(
+    'DEX_REGISTRY_FACTORY_DISCLOSURES',
+    JSON.stringify(disclosures.filter(({ contractId }) => contractId !== base.allocationFactory)),
+  );
+  await expect(check()).rejects.toMatchObject({ status: 503 });
+  expect(vet).toHaveBeenCalledTimes(2);
 });
 
 it('rejects a remote party when a registry dependency is no longer vetted on its host', async () => {

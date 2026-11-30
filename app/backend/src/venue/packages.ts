@@ -40,6 +40,24 @@ export function packages(): Promise<Packages> {
   }));
 }
 
+/** Reads the factory template IDs supplied by registry admins for the venue's listed pools. */
+export function registryFactoryPackages(): Map<string, string> {
+  const disclosures: unknown = JSON.parse(process.env.DEX_REGISTRY_FACTORY_DISCLOSURES || '[]');
+  if (!Array.isArray(disclosures)) throw new Error('Expected a JSON array of registry factory disclosures');
+  const packages = new Map<string, string>();
+  for (const disclosure of disclosures as unknown[]) {
+    const { contractId, templateId } = requireObject(disclosure);
+    const id = requireText(contractId);
+    const match = /^([0-9a-f]{64}):[^:]+:[^:]+$/.exec(requireText(templateId));
+    const packageId = match?.[1];
+    if (!packageId) throw new Error(`Expected a concrete template ID for registry factory ${id}`);
+    const prior = packages.get(id);
+    if (prior && prior !== packageId) throw new Error(`Conflicting packages for registry factory ${id}`);
+    packages.set(id, packageId);
+  }
+  return packages;
+}
+
 /** Lists the package IDs in the deployed DARs for the given main package IDs. */
 export async function deployedDarPackages(mainPackageIds: readonly string[]): Promise<string[]> {
   const directory = dirname(contractDarPath);
