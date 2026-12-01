@@ -23,6 +23,7 @@ const allocated = { partyId: 'Alice::first', status: 'allocated', primary: true 
 
 function extensionBrowser() {
   const browser = Object.assign(new EventTarget(), {
+    location: window.location,
     postMessage: vi.fn((message: SpliceMessage) => {
       if (message.type !== WalletEvent.SPLICE_WALLET_REQUEST) return;
       const { method, id } = message.request;
@@ -40,6 +41,8 @@ function extensionBrowser() {
         if (method === 'connect') notify('second', 'statusChanged', initialStatus);
         browser.dispatchEvent(
           new MessageEvent('message', {
+            source: window,
+            origin: window.location.origin,
             data: {
               type: WalletEvent.SPLICE_WALLET_RESPONSE,
               response: { jsonrpc: '2.0', id, result: results[method] },
@@ -53,6 +56,8 @@ function extensionBrowser() {
   const notify = (target: string, method: string, params: unknown) => {
     browser.dispatchEvent(
       new MessageEvent('message', {
+        source: window,
+        origin: window.location.origin,
         data: { type: WalletEvent.SPLICE_WALLET_REQUEST, request: { jsonrpc: '2.0', method, params }, target },
       }),
     );

@@ -2,6 +2,7 @@ import { DappSyncProvider } from '@canton-network/core-provider-dapp';
 import { DappClient } from '@canton-network/dapp-sdk';
 import { toJsonRpcError } from '@canton-network/core-rpc-errors';
 import { WindowTransport } from '@canton-network/core-rpc-transport';
+import { isSpliceMessageEvent, WalletEvent } from '@canton-network/core-types';
 import { isUserRejection } from './wallet.js';
 import {
   isWalletConnected,
@@ -45,6 +46,20 @@ export function extensionWallet(target: string | NonNullable<Window['canton']>):
   };
   let unsubscribe: () => void;
   if ('onNotification' in transport) {
+    // The SDK listens on window for both RPC responses and extension notifications.
+    window.addEventListener(
+      'message',
+      (event: MessageEvent<unknown>) => {
+        if (event.source === window && event.origin === window.location.origin) return;
+        if (
+          isSpliceMessageEvent(event) &&
+          (event.data.type === WalletEvent.SPLICE_WALLET_REQUEST ||
+            event.data.type === WalletEvent.SPLICE_WALLET_RESPONSE)
+        )
+          event.stopImmediatePropagation();
+      },
+      { capture: true, signal: lifetime.signal },
+    );
     unsubscribe = transport.onNotification((method, value) => events[method]?.(value));
   } else {
     for (const [event, listener] of Object.entries(events)) transport.on(event, listener);
