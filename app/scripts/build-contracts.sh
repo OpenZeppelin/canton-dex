@@ -21,13 +21,24 @@ fi
 
 mkdir -p "$app_dir/build/dars"
 manifests=()
-for dar in "${dex_dars[@]}" "${token_dars[@]}"; do
-  target="$app_dir/build/dars/$(basename "$dar")"
-  install -m 0644 "$dar" "$target"
+published_ids=()
+for dar in "${dex_dars[@]}" "${token_dars[@]}" dars/registries/*.dar; do
   manifest="${dar%.dar}.json"
   dpm damlc inspect-dar "$dar" --json > "$manifest"
-  install -m 0644 "$manifest" "${target%.dar}.json"
-  manifests+=("$manifest")
+  package_id=$(node -p 'require(process.argv[1]).main_package_id' "$PWD/$manifest")
+  if [[ $dar == dars/registries/* ]]; then
+    # Two DARs with different filenames can contain the same main package.
+    for id in "${published_ids[@]}"; do
+      if [[ $id == "$package_id" ]]; then continue 2; fi
+    done
+    name="registry-$package_id"
+  else
+    name=$(basename "$dar" .dar)
+    manifests+=("$manifest")
+  fi
+  published_ids+=("$package_id")
+  install -m 0644 "$dar" "$app_dir/build/dars/$name.dar"
+  install -m 0644 "$manifest" "$app_dir/build/dars/$name.json"
 done
 
 node "$app_dir/scripts/generate-package-ids.js" .daml/package-database/metadata.json "${manifests[@]}"
