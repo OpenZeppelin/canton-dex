@@ -61,7 +61,7 @@ export function ApplicationForm({ client, onSubmitted }: { client: DexClient; on
   };
 
   return (
-    <Card>
+    <Card className="workspace-card application-card">
       <CardHeader>
         <h2>Submit your application</h2>
       </CardHeader>
@@ -85,7 +85,8 @@ export function ApplicationForm({ client, onSubmitted }: { client: DexClient; on
           />
         </div>
         <fieldset className="flex flex-col gap-2">
-          <legend className="mb-2 text-xs font-medium">Supporting documents</legend>
+          <legend className="document-legend">Supporting documents</legend>
+          <p className="field-note">Select at least one sample document.</p>
           {documentTemplates.map((template) => (
             <Label key={template.fileName} className="onboarding-option">
               <Checkbox
@@ -107,7 +108,12 @@ export function ApplicationForm({ client, onSubmitted }: { client: DexClient; on
         </fieldset>
         <ErrorBanner error={submit.error} size="compact" />
         <div className="flex flex-col items-center gap-3">
-          <LoadingButton type="submit" loading={submit.pending} disabled={submit.pending} className="w-full">
+          <LoadingButton
+            type="submit"
+            loading={submit.pending}
+            disabled={submit.pending}
+            className="workspace-primary w-full"
+          >
             Submit application
           </LoadingButton>
           <span className="text-muted-foreground text-xs">{plural(chosenFileNames.length, 'document')} selected</span>

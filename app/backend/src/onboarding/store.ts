@@ -7,6 +7,7 @@ import {
   type Onboarding,
   type OnboardingApplication,
   type OnboardingStatus,
+  type PartyRegistrationBlock,
   type PartySubmission,
   type PartyTopology,
   type Review,
@@ -80,6 +81,7 @@ export function toOnboarding(row: OnboardingRow): Onboarding {
             preparationId: row.preparation_id,
             expiresAt: isoInstant(row.preparation_expires_at),
             status: row.party_status,
+            ...(row.registration_block && { registrationBlock: row.registration_block }),
           }
         : null,
     ledgerSteps: row.ledger_steps ?? [],
@@ -142,6 +144,7 @@ export function savePreparation(db: Db, row: OnboardingRow, topology: PartyTopol
       preparation_id: randomUUID(),
       topology: JSON.stringify(topology),
       party_status: 'PREPARED',
+      registration_block: null,
       preparation_expires_at: new Date(Date.now() + PREPARATION_LIFETIME_MS).toISOString(),
     })
     .where('id', '=', row.id)
@@ -210,12 +213,22 @@ function pendingRegistration(db: Db, row: OnboardingRow) {
 }
 
 /** Records a failure only for the current attempt. A rejection releases its signature so the trader can prepare again. */
-export function saveRegistrationFailure(db: Db, row: OnboardingRow, status: 'REJECTED' | 'CONFLICT' | 'UNRESOLVED') {
+export function saveRegistrationFailure(
+  db: Db,
+  row: OnboardingRow,
+  status: 'REJECTED' | 'CONFLICT' | 'UNRESOLVED',
+  block?: PartyRegistrationBlock,
+) {
   return pendingRegistration(db, row)
     .where('registration_attempts', '=', row.registration_attempts)
     .set(
       status === 'REJECTED'
-        ? { party_status: status, party_signature: null, registration_attempts: null }
+        ? {
+            party_status: status,
+            registration_block: block ?? null,
+            party_signature: null,
+            registration_attempts: null,
+          }
         : { party_status: status },
     )
     .execute();

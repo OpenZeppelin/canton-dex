@@ -1,61 +1,164 @@
-.onboarding-page {
-  width: 100%;
-  max-width: 56rem;
-  margin-inline: auto;
-}
-
 .onboarding-page,
-:has(> .onboarding-review-layout) {
+.operator-page {
   container: onboarding / inline-size;
 }
-
-.onboarding-page > h1 {
-  text-align: center;
+.onboarding-main,
+.onboarding-aside {
+  min-width: 0;
+  display: grid;
+  gap: 1.15rem;
 }
-
 .application-fields {
   display: grid;
-  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
   gap: 1rem;
 }
-
-.onboarding-review-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(20rem, 1fr);
-  align-items: start;
-  gap: 1.5rem;
+.application-card form {
+  padding-top: 1.25rem;
 }
-
-.onboarding-review-layout > .review-panel {
-  position: sticky;
-  top: 7rem;
+.application-card .document-legend {
+  font-size: 0.95rem;
+  font-weight: 650;
 }
-
+.field-note {
+  color: #575d72;
+  font-size: 0.86rem;
+  margin-bottom: 0.3rem;
+}
 .onboarding-option {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  padding: 0.875rem 1rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  gap: 0.85rem;
+  padding: 0.8rem 1rem;
+  border: 1px solid #e3e5ee;
+  border-radius: 0.85rem;
+  background: #f7f8fb;
+  cursor: pointer;
 }
-
 .onboarding-option:hover {
-  background: var(--surface);
+  border-color: #b6b6cf;
 }
-
 .onboarding-option:has([data-state='checked']) {
   border-color: var(--primary-border);
   background: var(--primary-soft);
 }
-
-@container onboarding (max-width: 760px) {
-  .application-fields,
+.onboarding-option:focus-within {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.application-summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  font-size: 0.87rem;
+}
+.application-summary dt,
+.application-summary dd {
+  padding-block: 0.7rem;
+  border-bottom: 1px solid var(--border);
+}
+.application-summary dt {
+  color: #5a5f71;
+  padding-right: 1rem;
+}
+.application-summary dd {
+  font-weight: 500;
+}
+.application-summary dd:last-child,
+.application-summary dt:last-of-type {
+  border: 0;
+}
+.application-summary ul {
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+.application-summary li span {
+  display: block;
+  font-weight: 400;
+}
+.party-registration {
+  padding-top: 1.15rem;
+  margin-top: 0.25rem;
+  border-top: 1px solid var(--border);
+}
+.party-registration h3 {
+  font-weight: 650;
+  font-size: 1.1rem;
+}
+.party-registration dl {
+  padding: 1rem;
+  border: 1px solid #e3e5ee;
+  border-radius: 0.85rem;
+  background: #f4f5f8;
+}
+.party-registration dt {
+  font-size: 0.78rem;
+  color: #51576b;
+}
+.party-registration dd {
+  font: 0.8rem/1.6 var(--font-mono);
+}
+.party-registration dd + dt {
+  margin-top: 0.55rem;
+}
+.party-registration summary {
+  padding-block: 0.5rem;
+  color: #4a438f;
+}
+.decision,
+.access-ready p {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  font-weight: 600;
+}
+.decision::before,
+.access-ready p::before {
+  content: '';
+  width: 0.56rem;
+  height: 0.56rem;
+  border-radius: 50%;
+  background: #268352;
+  flex: none;
+}
+.decision.rejected::before {
+  background: var(--destructive);
+}
+.access-ready {
+  padding: clamp(1.25rem, 3vw, 2rem);
+  display: flex;
+  flex-flow: row wrap;
+  gap: 1rem;
+  align-items: center;
+  justify-content: space-between;
+}
+.onboarding-review-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  align-items: start;
+  gap: 1.35rem;
+}
+.onboarding-review-layout > .review-panel {
+  position: sticky;
+  top: 1.5rem;
+}
+.operator-page [data-slot='data-table'] {
+  min-width: 0;
+  border-radius: 1.2rem;
+  background: var(--card);
+}
+.venue-workspace input:not([type='checkbox']) {
+  min-width: 0;
+}
+@container onboarding (max-width: 720px) {
   .onboarding-review-layout {
     grid-template-columns: minmax(0, 1fr);
   }
-
   .onboarding-review-layout > .review-panel {
     position: static;
+  }
+}
+@container onboarding (max-width: 520px) {
+  .application-fields {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

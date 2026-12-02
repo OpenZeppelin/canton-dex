@@ -1,10 +1,11 @@
-import type { Onboarding, OnboardingStatus } from '@canton-dex/client';
+import type { Onboarding, OnboardingStatus, PartyRegistrationBlock } from '@canton-dex/client';
 import { WizardStepper, type WizardStepDef } from '@openzeppelin/ui-components';
 import './onboarding-journey.css';
 
 /** What the trader sees in each status. Every status is listed, so a new one cannot be forgotten. */
 interface StatusView {
   message?: string;
+  block?: string;
   /** Resubmits the saved signature. Reads never send ledger commands, so nothing else resumes these statuses. */
   retryLabel?: string;
   /** The trader can prepare and sign a party. */
@@ -15,7 +16,7 @@ interface StatusView {
   accessStep?: string;
 }
 
-export const statusViews: Record<OnboardingStatus, StatusView> = {
+const statusViews: Record<OnboardingStatus, StatusView> = {
   AWAITING_REVIEW_AND_PARTY: {},
   AWAITING_REVIEW: {},
   REJECTED: { final: true },
@@ -45,14 +46,31 @@ export const statusViews: Record<OnboardingStatus, StatusView> = {
   COMPLETED: { final: true, accessStep: 'Access confirmed' },
 };
 
+const registrationBlocks: Record<PartyRegistrationBlock, string> = {
+  PARTY_ALLOCATION_LIMIT:
+    'Your account has reached its party allocation limit. Contact the venue operator before you try again.',
+  PARTY_ALLOCATION_DENIED:
+    'Canton declined the registration. Ask the venue operator to check your party allocation limit and registration permissions before you sign again.',
+  PARTY_SESSION_EXPIRED:
+    'Canton could not verify your session. Sign out and sign in again before you resume registration.',
+};
+
+export function onboardingView(onboarding: Onboarding | null | undefined): StatusView {
+  if (!onboarding) return {};
+  const reason = onboarding.party?.registrationBlock;
+  if (onboarding.status === 'PARTY_REJECTED' && reason)
+    return { block: registrationBlocks[reason], partyStep: 'Party registration blocked' };
+  return statusViews[onboarding.status];
+}
+
 export function OnboardingJourney({ onboarding }: { onboarding: Onboarding | null }) {
   const status = onboarding?.status;
-  const view = status ? statusViews[status] : {};
+  const view = onboardingView(onboarding);
   const approved = onboarding?.review?.decision === 'APPROVED';
   const rejected = onboarding?.review?.decision === 'REJECTED';
   const partyReady = onboarding?.party?.status === 'CONFIRMED';
   const complete = status === 'COMPLETED';
-  const conflict = status === 'PARTY_CONFLICT';
+  const conflict = status === 'PARTY_CONFLICT' || !!view.block;
   const furthestStepIndex = complete ? 4 : !onboarding ? 0 : !approved ? 1 : !partyReady ? 2 : 3;
   // Rejection and conflict stop the journey; unresolved commands still need confirmation.
   const currentStepIndex = rejected || conflict ? -1 : furthestStepIndex;
@@ -83,16 +101,18 @@ export function OnboardingJourney({ onboarding }: { onboarding: Onboarding | nul
 
   return (
     <div
-      className="onboarding-journey"
+      className="workspace-aside onboarding-journey"
       role="group"
       aria-label="Onboarding progress"
       data-confirming={status === 'PARTY_UNRESOLVED' || status === 'LEDGER_UNRESOLVED' || undefined}
       data-stopped={rejected || conflict || undefined}
       data-approved={approved || undefined}
     >
+      <h2>Application progress</h2>
       {/* The kit renders navigation buttons; this journey is an informational list. */}
       <div aria-hidden="true">
         <WizardStepper
+          variant="vertical"
           className="onboarding-journey-steps"
           steps={steps}
           currentStepIndex={currentStepIndex}

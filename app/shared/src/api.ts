@@ -111,11 +111,14 @@ export interface PartyTopology {
 
 export type PartyStatus = 'PREPARED' | 'SUBMITTING' | 'CONFIRMED' | 'REJECTED' | 'CONFLICT' | 'UNRESOLVED';
 
+export type PartyRegistrationBlock = 'PARTY_ALLOCATION_LIMIT' | 'PARTY_ALLOCATION_DENIED' | 'PARTY_SESSION_EXPIRED';
+
 export interface PartyPreparation extends PartyTopology {
   preparationId: string;
   /** An unsigned preparation expires at this instant. */
   expiresAt: string;
   status: PartyStatus;
+  registrationBlock?: PartyRegistrationBlock;
 }
 
 /**

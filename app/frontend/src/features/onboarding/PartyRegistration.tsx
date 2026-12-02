@@ -111,7 +111,7 @@ export function PartyRegistration({ client, onboarding, session, onChanged }: Pa
   });
 
   return (
-    <div className="grid w-full gap-3">
+    <div className="party-registration grid w-full gap-3">
       <h3>Register your party</h3>
       <dl className="grid gap-1 break-all text-sm">
         <dt>{party ? 'Party ID' : 'Party name'}</dt>
@@ -160,6 +160,7 @@ export function PartyRegistration({ client, onboarding, session, onChanged }: Pa
         <ErrorBanner error={register.error} />
       )}
       <LoadingButton
+        className="workspace-primary"
         loading={register.pending}
         disabled={register.pending || !validKeyIndex || invalidHash}
         onClick={() => {

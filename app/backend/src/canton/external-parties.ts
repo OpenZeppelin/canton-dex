@@ -30,7 +30,10 @@ export function allocationFailure(error: unknown) {
   )
     return 'already-allocated';
   if (grpcCodeValue === 3) return 'invalid-argument';
-  if (grpcCodeValue === 7 || grpcCodeValue === 16) return 'unauthorized';
+  if (grpcCodeValue === 7 && typeof cause === 'string' && /\bUser quota of party allocations exhausted\b/i.test(cause))
+    return 'allocation-limit';
+  if (grpcCodeValue === 7) return 'unauthorized';
+  if (grpcCodeValue === 16) return 'unauthenticated';
   return undefined;
 }
 
