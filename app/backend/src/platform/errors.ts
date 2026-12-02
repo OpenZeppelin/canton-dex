@@ -12,7 +12,11 @@ type ErrorCode =
   | 'PARTY_ALLOCATION_UNCONFIRMED'
   | 'PARTY_TOPOLOGY_CHANGED'
   | 'ISSUANCE_HISTORY_UNAVAILABLE'
-  | 'REVIEW_AUTHORITY_CHANGED';
+  | 'REVIEW_AUTHORITY_CHANGED'
+  | 'FAUCET_NOT_CONFIGURED'
+  | 'PARTY_REQUIRED'
+  | 'AMOUNT_NOT_GRANTED'
+  | 'CLAIM_EXPIRED';
 
 /** An API error. The response carries the status, the message as its detail and the code. */
 export class HttpError extends Error {

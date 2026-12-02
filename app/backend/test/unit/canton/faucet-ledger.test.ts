@@ -47,11 +47,17 @@ const issued = (kind: 'grant' | 'receipt', contractId: string, changes: object =
     ...changes,
   });
 
-/** Stubs what the operator service reads as the DVV, and its submissions. */
+/**
+ * Stubs the ledger: the operator service reads the faucet and its registry as the DVV, and a trader's
+ * token reads that trader's grants and receipts at offset 7. Returns the stub of the DVV's read.
+ */
 function venue(contracts: Contract[] = [venueFaucet(), rules]) {
+  const isIssued = (c: Contract) => c.templateId === templates.grant.id || c.templateId === templates.receipt.id;
   vi.spyOn(catalogue.operatorLedger, 'primaryParty').mockResolvedValue(OPERATOR);
   vi.spyOn(catalogue, 'venueDvv').mockResolvedValue(DVV);
-  return vi.spyOn(catalogue.operatorLedger, 'contracts').mockResolvedValue(contracts);
+  traderLedger({ get: { offset: 7 } });
+  vi.spyOn(ledgerModule, 'activeContracts').mockResolvedValue(contracts.filter(isIssued));
+  return vi.spyOn(catalogue.operatorLedger, 'contracts').mockResolvedValue(contracts.filter((c) => !isIssued(c)));
 }
 
 /** Stubs the Ledger API that is opened with the trader's token. */
@@ -61,7 +67,9 @@ function traderLedger(replies: { get?: unknown; post?: unknown }) {
   return { ...api, forCaller };
 }
 
-async function readFaucet(recipient?: string): Promise<Faucet> {
+const asTrader = { trader, party: TRADER };
+
+async function readFaucet(recipient?: typeof asTrader): Promise<Faucet> {
   const faucet = await faucetLedger.read(recipient);
   if (!faucet) throw new Error('Expected the venue faucet');
   return faucet;
@@ -87,20 +95,21 @@ describe('reading the faucet', () => {
       grants: [],
       claims: [],
     });
-    expect(contracts).toHaveBeenCalledExactlyOnceWith(DVV, Object.values(templates));
+    expect(contracts).toHaveBeenCalledExactlyOnceWith(DVV, [templates.faucet, templates.rules]);
+    expect(ledgerModule.activeContracts).not.toHaveBeenCalled();
   });
 
   it('has no faucet without a configured DAR, and then reads nothing', async () => {
     const contracts = venue();
     vi.spyOn(packageManifest, 'faucetPackages').mockResolvedValue(null);
-    expect(await faucetLedger.read(TRADER)).toBeNull();
+    expect(await faucetLedger.read(asTrader)).toBeNull();
     expect(contracts).not.toHaveBeenCalled();
   });
 
   it('has no faucet when the service cannot act as the operator', async () => {
     const contracts = venue();
     vi.spyOn(catalogue, 'venueDvv').mockResolvedValue(null);
-    expect(await faucetLedger.read(TRADER)).toBeNull();
+    expect(await faucetLedger.read(asTrader)).toBeNull();
     expect(contracts).not.toHaveBeenCalled();
   });
 
@@ -112,10 +121,10 @@ describe('reading the faucet', () => {
     ['its registry is another contract', [venueFaucet({ rulesCid: 'other-rules' }), rules]],
   ])('has no faucet when %s', async (_case, contracts) => {
     venue(contracts);
-    expect(await faucetLedger.read(TRADER)).toBeNull();
+    expect(await faucetLedger.read(asTrader)).toBeNull();
   });
 
-  it('lists only the recipient’s grants and claims of this venue', async () => {
+  it('reads the recipient’s grants and claims with the trader’s token, and keeps only those of this venue', async () => {
     venue([
       venueFaucet(),
       rules,
@@ -126,13 +135,20 @@ describe('reading the faucet', () => {
       issued('receipt', 'receipt-1', { amounts: [{ instrumentId: 'QUOTE', amount: '10.0000000000' }] }),
       issued('receipt', 'receipt-2', { recipient: 'someone::1220' }),
     ]);
-    const faucet = await readFaucet(TRADER);
+    const faucet = await readFaucet(asTrader);
     expect(faucet.grants).toEqual([
       { contractId: 'grant-1', grantId: 'grant-1-id', amounts: [{ instrumentId: 'BASE', amount: '250.5' }] },
     ]);
     expect(faucet.claims).toEqual([
       { contractId: 'receipt-1', grantId: 'receipt-1-id', amounts: [{ instrumentId: 'QUOTE', amount: '10' }] },
     ]);
+    expect(ledgerModule.ledgerForCaller).toHaveBeenCalledExactlyOnceWith(expect.any(String), 'trader-token');
+    expect(ledgerModule.activeContracts).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      TRADER,
+      [templates.grant, templates.receipt],
+      7,
+    );
     expect(await readFaucet()).toMatchObject({ grants: [], claims: [] });
   });
 
@@ -147,7 +163,7 @@ describe('reading the faucet', () => {
 
   it('fails on a grant whose amounts it cannot read', async () => {
     venue([venueFaucet(), rules, issued('grant', 'grant-1', { amounts: [{ instrumentId: 'BASE' }] })]);
-    await expect(faucetLedger.read(TRADER)).rejects.toThrow(/contract payload/);
+    await expect(faucetLedger.read(asTrader)).rejects.toThrow(/contract payload/);
   });
 });
 
@@ -160,7 +176,7 @@ describe('issuing a grant', () => {
   it('withdraws every unclaimed grant and issues the new one in a single operator transaction', async () => {
     venue([venueFaucet(), rules, issued('grant', 'old-1'), issued('grant', 'old-2')]);
     const submit = submitted([{ ArchivedEvent: {} }, created(templates.grant.id, 'new-grant-contract')]);
-    expect(await faucetLedger.issueGrant(await readFaucet(TRADER), TRADER, grant)).toBe('new-grant-contract');
+    expect(await faucetLedger.issueGrant(await readFaucet(asTrader), TRADER, grant)).toBe('new-grant-contract');
     const withdraw = (contractId: string) => ({
       ExerciseCommand: {
         templateId: templates.grant.id,
@@ -193,14 +209,16 @@ describe('issuing a grant', () => {
   ])('fails when the transaction created %s', async (_case, events) => {
     venue();
     submitted(events);
-    await expect(faucetLedger.issueGrant(await readFaucet(TRADER), TRADER, grant)).rejects.toThrow(/created no grant/);
+    await expect(faucetLedger.issueGrant(await readFaucet(asTrader), TRADER, grant)).rejects.toThrow(
+      /created no grant/,
+    );
   });
 
   it('passes a submit failure through', async () => {
     venue();
     const failure = new Error('participant unavailable');
     vi.spyOn(catalogue.operatorLedger, 'submit').mockRejectedValue(failure);
-    await expect(faucetLedger.issueGrant(await readFaucet(TRADER), TRADER, grant)).rejects.toBe(failure);
+    await expect(faucetLedger.issueGrant(await readFaucet(asTrader), TRADER, grant)).rejects.toBe(failure);
   });
 });
 
