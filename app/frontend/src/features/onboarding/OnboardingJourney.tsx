@@ -65,7 +65,7 @@ export function OnboardingJourney({ onboarding }: { onboarding: Onboarding | nul
   const rejected = onboarding?.review?.decision === 'REJECTED';
   const partyReady = !!onboarding?.verifiedPartyId;
   const complete = status === 'COMPLETED';
-  const conflict = status === 'PARTY_CONFLICT' || !!view.block;
+  const blocked = !!view.block;
   const furthestStepIndex = complete ? 4 : !onboarding ? 0 : !approved ? 1 : !partyReady ? 2 : 3;
   const currentStepIndex = rejected ? -1 : furthestStepIndex;
   const steps: WizardStepDef[] = [
@@ -83,7 +83,7 @@ export function OnboardingJourney({ onboarding }: { onboarding: Onboarding | nul
     {
       id: 'party',
       title: partyReady ? 'Party verified' : (view.partyStep ?? 'Choose a party'),
-      isInvalid: conflict,
+      isInvalid: blocked,
       status: partyReady ? 'completed' : 'pending',
     },
     {
@@ -99,7 +99,7 @@ export function OnboardingJourney({ onboarding }: { onboarding: Onboarding | nul
       role="group"
       aria-label="Onboarding progress"
       data-confirming={status === 'PARTY_UNRESOLVED' || status === 'LEDGER_UNRESOLVED' || undefined}
-      data-stopped={rejected || conflict || undefined}
+      data-stopped={rejected || blocked || undefined}
       data-approved={approved || undefined}
     >
       <h2>Application progress</h2>
