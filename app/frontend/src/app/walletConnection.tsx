@@ -1,9 +1,11 @@
-import { createWalletConnection, type WalletConnection, type WalletConnectionState } from '@canton-dex/client/wallets';
 import { Button } from '@openzeppelin/ui-components';
+import { createWalletConnection, type WalletConnection, type WalletConnectionState } from '@canton-dex/client/wallets';
 import { createContext, useContext, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { ErrorBanner } from './async';
 
-type WalletContextValue = WalletConnectionState & Pick<WalletConnection, 'connect' | 'disconnect'>;
+type WalletContextValue = WalletConnectionState & {
+  connection: WalletConnection;
+  disconnect: WalletConnection['disconnect'];
+};
 const WalletContext = createContext<WalletContextValue | null>(null);
 
 export function WalletConnectionProvider({
@@ -31,7 +33,7 @@ export function WalletConnectionProvider({
 
   if (state.identity !== identity) return null;
   return (
-    <WalletContext.Provider value={{ ...state, connect: wallet.connect, disconnect: wallet.disconnect }}>
+    <WalletContext.Provider value={{ connection: wallet, disconnect: wallet.disconnect, ...state }}>
       {children}
     </WalletContext.Provider>
   );
@@ -43,22 +45,52 @@ export function useWalletConnection(): WalletContextValue {
   return context;
 }
 
-export function MetaMaskConnection() {
-  const { error, session, connecting, connect, disconnect } = useWalletConnection();
+export function NavbarWallet() {
+  const { connection, session, partyWallet, connecting } = useWalletConnection();
+  const [choosing, setChoosing] = useState(false);
+  if (session || partyWallet)
+    return (
+      <Button size="sm" variant="secondary" onClick={connection.disconnect}>
+        Disconnect wallet
+      </Button>
+    );
   return (
-    <div className="grid gap-3">
-      <ErrorBanner error={error} />
+    <div className="wallet-picker">
       <Button
-        variant={session ? 'secondary' : 'default'}
-        aria-disabled={connecting}
+        size="sm"
+        variant="secondary"
+        aria-expanded={choosing}
+        disabled={connecting}
         onClick={() => {
-          if (connecting) return;
-          if (session) disconnect();
-          else void connect();
+          setChoosing(!choosing);
         }}
       >
-        {connecting ? 'Finish or dismiss the prompt in MetaMask' : session ? 'Disconnect MetaMask' : 'Connect MetaMask'}
+        {connecting ? 'Connecting…' : 'Connect wallet'}
       </Button>
+      {choosing && (
+        <div role="group" aria-label="Choose a wallet" className="wallet-options">
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setChoosing(false);
+              void connection.connectCanton(import.meta.env.VITE_WALLET_GATEWAY_URL);
+            }}
+          >
+            Canton wallet (CIP-0103)
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setChoosing(false);
+              void connection.connect();
+            }}
+          >
+            MetaMask + Canton Snap
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,4 +1,10 @@
-import { DexClientError, type DexClient, type FaucetPreparation, type FaucetSubmission } from '@canton-dex/client';
+import {
+  DexClientError,
+  type DexClient,
+  type FaucetPreparation,
+  type WalletFaucetGrant,
+  type FaucetSubmission,
+} from '@canton-dex/client';
 import { isGrantable, preparationTimeRemaining } from '@canton-dex/shared';
 import { isKeyIndex, MAX_KEY_INDEX } from '@canton-dex/client/wallets';
 import { Button, Card, Input, Label } from '@openzeppelin/ui-components';
@@ -11,10 +17,14 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
   const wallet = useWalletConnection();
   const account = useAsync((signal) => client.onboarding.mine({ signal }));
   const party = account.data?.party?.status === 'CONFIRMED' ? account.data.party : undefined;
+  const partyId = account.data?.verifiedPartyId;
   const tokens = useAsync((signal) => client.faucet.instruments({ signal }));
-  const balances = useAsync((signal) => client.faucet.balances({ signal }), { enabled: !!party });
+  const balances = useAsync((signal) => client.faucet.balances({ signal }), { enabled: !!partyId });
   const [values, setValues] = useState<Record<string, string>>({});
   const [prep, setPrep] = useState<FaucetPreparation>();
+  const [grant, setGrant] = useState<WalletFaucetGrant>();
+  const [requestedApproval, setRequestedApproval] = useState(false);
+  const review = grant ?? prep;
   const [signed, setSigned] = useState<FaucetSubmission>();
   const [notice, setNotice] = useState('');
   const [keyIndex, setKeyIndex] = useState('0');
@@ -33,6 +43,59 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
     amounts.every((a) => tokens.data?.some((t) => t.instrumentId === a.instrumentId && isGrantable(t, a.amount)));
   const action = useAction(async () => {
     const session = wallet.session;
+    const canton = wallet.partyWallet;
+    if (!partyId) return;
+    if (grant || (canton && !prep)) {
+      if (!canton) throw new Error('Reconnect your Canton wallet to continue.');
+      const current = () => mounted.current && wallet.connection.getSnapshot().partyWallet === canton;
+      if (!grant) {
+        const prepared = await client.faucet.walletGrant({ amounts });
+        if (current()) {
+          setGrant(prepared);
+          setNotice('');
+        }
+        return;
+      }
+      if (grant.partyId !== partyId) throw new Error('The claim belongs to another party.');
+      if (!requestedApproval) {
+        canton.reserve?.();
+        try {
+          const accounts = await canton.accounts();
+          if (!current()) return;
+          if (!accounts.some((a) => a.partyId === partyId && !a.disabled && (!canton.requiresPrimary || a.primary)))
+            throw new Error('Select your registered party in the wallet. Set it as primary in the Wallet Gateway.');
+          setRequestedApproval(true);
+          await canton.approveTransaction({
+            commandId: grant.grantId,
+            actAs: [partyId],
+            synchronizerId: grant.synchronizerId,
+            disclosedContracts: [grant.registry],
+            commands: [
+              {
+                ExerciseCommand: {
+                  templateId: grant.grantTemplateId,
+                  contractId: grant.grantContractId,
+                  choice: 'TestTokenGrant_Claim',
+                  choiceArgument: {},
+                },
+              },
+            ],
+          });
+        } finally {
+          canton.release?.();
+        }
+      }
+      if (!current()) return;
+      const receipt = await client.faucet.receipt(grant.grantId);
+      if (!current()) return;
+      if (!receipt)
+        throw new Error('Canton has not recorded the claim. Check your wallet activity and check the receipt again.');
+      setNotice('Claim confirmed: ' + receipt.amounts.map((a) => a.amount + ' ' + a.instrumentId).join(', '));
+      setGrant(undefined);
+      setRequestedApproval(false);
+      balances.reload();
+      return;
+    }
     if (!party || !session) return;
     setNotice('');
     if (!prep) {
@@ -70,8 +133,8 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
     balances.reload();
   });
   useEffect(() => {
-    onClaimActive(action.pending || !!prep);
-  }, [action.pending, prep, onClaimActive]);
+    onClaimActive(action.pending || !!review);
+  }, [action.pending, review, onClaimActive]);
   return (
     <section className="venue-workspace faucet-page">
       <h1>Faucet</h1>
@@ -94,7 +157,7 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
                 id={'claim-' + token.instrumentId}
                 aria-describedby={'claim-limit-' + token.instrumentId}
                 inputMode="decimal"
-                disabled={!!prep || action.pending}
+                disabled={!!review || action.pending}
                 value={values[token.instrumentId] ?? token.defaultAmount}
                 onChange={(e) => {
                   setValues({ ...values, [token.instrumentId]: e.target.value });
@@ -103,59 +166,82 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
               <small id={'claim-limit-' + token.instrumentId}>Maximum per claim · {token.maxAmount}</small>
             </div>
           ))}
-          {account.data !== undefined && !party && (
+          {account.data !== undefined && !partyId && (
             <p>
               Register your party in <a href="#account">Account</a> to claim tokens.
             </p>
           )}
-          {party && !wallet.session && <p>Connect your wallet in the navigation bar.</p>}
-          {prep && (
+          {partyId && !wallet.session && !wallet.partyWallet && <p>Connect your wallet in the navigation bar.</p>}
+          {partyId && !party && wallet.session && (
+            <p>Disconnect MetaMask and connect the Canton wallet for your registered party.</p>
+          )}
+          {review && (
             <div className="claim-review">
               <h3>Review claim</h3>
               <dl>
                 <dt>Recipient</dt>
-                <dd>{party?.partyId}</dd>
+                <dd>{partyId}</dd>
                 <dt>Tokens</dt>
-                <dd>{prep.amounts.map((a) => a.amount + ' ' + a.instrumentId).join(', ')}</dd>
+                <dd>{review.amounts.map((a) => a.amount + ' ' + a.instrumentId).join(', ')}</dd>
               </dl>
-              <Label htmlFor="claim-key">Wallet key index</Label>
-              <Input
-                id="claim-key"
-                type="number"
-                min={0}
-                max={MAX_KEY_INDEX}
-                value={keyIndex}
-                disabled={action.pending || !!signed}
-                onChange={(e) => {
-                  setKeyIndex(e.target.value);
-                }}
-              />
+              {prep && (
+                <>
+                  <Label htmlFor="claim-key">Wallet key index</Label>
+                  <Input
+                    id="claim-key"
+                    type="number"
+                    min={0}
+                    max={MAX_KEY_INDEX}
+                    value={keyIndex}
+                    disabled={action.pending || !!signed}
+                    onChange={(e) => {
+                      setKeyIndex(e.target.value);
+                    }}
+                  />
+                </>
+              )}
             </div>
           )}
           <ErrorBanner error={action.error} />
           <Button
             className="workspace-primary"
             disabled={
-              !wallet.session ||
-              !party ||
+              (prep
+                ? !wallet.session
+                : grant
+                  ? !wallet.partyWallet
+                  : !wallet.partyWallet && !(wallet.session && party)) ||
+              !partyId ||
               !valid ||
               action.pending ||
               (!!prep && (!keyIndex || !isKeyIndex(Number(keyIndex))))
             }
             onClick={() => void action.perform()}
           >
-            {action.pending ? 'Processing…' : signed ? 'Retry signed claim' : prep ? 'Sign and claim' : 'Prepare claim'}
+            {action.pending
+              ? 'Processing…'
+              : requestedApproval
+                ? 'Check claim receipt'
+                : grant
+                  ? 'Approve in wallet'
+                  : signed
+                    ? 'Retry signed claim'
+                    : prep
+                      ? 'Sign and claim'
+                      : 'Prepare claim'}
           </Button>
-          {prep && !signed && (
+          {review && !signed && (
             <Button
               variant="secondary"
               disabled={action.pending}
               onClick={() => {
                 setPrep(undefined);
+                setGrant(undefined);
+                setRequestedApproval(false);
                 action.clearError();
               }}
             >
-              Edit claim
+              {requestedApproval ? 'Start another claim' : 'Edit claim'}
             </Button>
           )}
           {notice && (
@@ -167,7 +253,7 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
         <Card className="workspace-aside balance-card">
           <h2>Balances</h2>
           <ErrorBanner error={balances.error} onRetry={balances.reload} />
-          {!party ? (
+          {!partyId ? (
             <p>Balances appear after party registration.</p>
           ) : !balances.data && !balances.error ? (
             <p>Loading balances…</p>
@@ -193,7 +279,7 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
           ) : (
             !balances.error && <p>No token holdings.</p>
           )}
-          {party && (
+          {partyId && (
             <Button className="balance-refresh" variant="outline" onClick={balances.reload}>
               Refresh balances
             </Button>

@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { requireCaller } from '../iam/authentication.js';
 import {
   listInstruments,
+  prepareWalletGrant,
   prepareClaim,
   readBalances,
   readClaim,
@@ -21,6 +22,12 @@ export function registerFaucetRoutes(app: FastifyInstance, services: FaucetServi
     '/v1/faucet/claims',
     { config: trader, schema: { body: FaucetRequest } },
     (request) => prepareClaim(services, requireCaller(request), request.body),
+  );
+
+  app.post<{ Body: FaucetRequest }>(
+    '/v1/faucet/wallet-grants',
+    { config: trader, schema: { body: FaucetRequest } },
+    (request) => prepareWalletGrant(services, requireCaller(request), request.body),
   );
 
   /** Verifies the wallet's signature and mints the granted tokens into the trader's holdings. */

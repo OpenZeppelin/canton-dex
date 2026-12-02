@@ -55,7 +55,7 @@ export const faucetLedger = {
    * fetched. Without one both lists are empty. Null when the venue has no faucet: its DAR is not
    * configured, or the ledger holds none.
    */
-  async read(recipient?: { trader: Caller; party: string }): Promise<Faucet | null> {
+  async read(recipient?: { trader: Caller; party: string; walletLinked?: boolean }): Promise<Faucet | null> {
     const templates = await faucetPackages();
     if (!templates) return null;
     const operator = await operatorLedger.primaryParty();
@@ -66,7 +66,10 @@ export const faucetLedger = {
     const rules = approved.find((c) => c.contractId === faucet?.value.rulesCid);
     if (!faucet || !rules) return null;
     let issued: Contract[] = [];
-    if (recipient) {
+    if (recipient?.walletLinked) {
+      // The operator observes each grant and receipt. The DEX login can differ from the wallet login.
+      issued = await operatorLedger.contracts(operator, [templates.grant, templates.receipt]);
+    } else if (recipient) {
       const api = ledgerForCaller(ledgerApiUrl, recipient.trader.accessToken);
       const { offset = 0 } = await api.get('/v2/state/ledger-end', { query: {} });
       issued = await activeContracts(api, recipient.party, [templates.grant, templates.receipt], offset);

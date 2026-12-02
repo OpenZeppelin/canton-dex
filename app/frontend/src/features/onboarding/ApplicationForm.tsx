@@ -7,9 +7,7 @@ import { ErrorBanner, useAction } from '../../app/async';
 import { plural } from './ApplicationDetails';
 import { describeDocument, documentTemplates, toDocument } from './documents';
 
-interface ApplicationFields {
-  legalName: string;
-  countryCode: string;
+interface ApplicationFields extends Pick<OnboardingApplication, 'legalName' | 'countryCode'> {
   chosenFileNames: string[];
 }
 
@@ -17,7 +15,7 @@ const fieldError = (message: string) => ({ type: 'venue', message });
 
 /** Checks the fields against the API's own schema, so the form and the backend cannot disagree. */
 const applicationResolver: Resolver<ApplicationFields> = (values) => {
-  const { legalName, countryCode } = OnboardingApplication.properties;
+  const { legalName, countryCode, documents } = OnboardingApplication.properties;
   const errors: FieldErrors<ApplicationFields> = {};
   const name = values.legalName.trim();
   if (!name) errors.legalName = fieldError('Legal name is required');
@@ -25,8 +23,15 @@ const applicationResolver: Resolver<ApplicationFields> = (values) => {
     errors.legalName = fieldError(`Legal name must be at most ${String(legalName.maxLength)} characters`);
   if (!Value.Check(countryCode, values.countryCode))
     errors.countryCode = fieldError('Use a two-letter ISO country code');
-  if (values.chosenFileNames.length === 0)
-    errors.chosenFileNames = fieldError('Choose at least one supporting document');
+  const chosen = values.chosenFileNames.length;
+  if (documents.minItems !== undefined && chosen < documents.minItems)
+    errors.chosenFileNames = fieldError(
+      documents.minItems === 1
+        ? 'Choose at least one supporting document'
+        : `Choose at least ${String(documents.minItems)} supporting documents`,
+    );
+  else if (documents.maxItems !== undefined && chosen > documents.maxItems)
+    errors.chosenFileNames = fieldError(`Choose at most ${String(documents.maxItems)} supporting documents`);
   return Object.keys(errors).length === 0 ? { values, errors: {} } : { values: {}, errors };
 };
 
@@ -84,7 +89,10 @@ export function ApplicationForm({ client, onSubmitted }: { client: DexClient; on
             }}
           />
         </div>
-        <fieldset className="flex flex-col gap-2">
+        <fieldset
+          className="flex flex-col gap-2"
+          aria-describedby={errors.chosenFileNames ? 'document-error' : undefined}
+        >
           <legend className="mb-2 text-xs font-medium">Supporting documents</legend>
           {documentTemplates.map((template) => (
             <Label key={template.fileName} className="onboarding-option">
@@ -102,7 +110,9 @@ export function ApplicationForm({ client, onSubmitted }: { client: DexClient; on
             </Label>
           ))}
           {errors.chosenFileNames && (
-            <p className="text-destructive text-[0.75rem]">{errors.chosenFileNames.message}</p>
+            <p id="document-error" role="alert" className="text-destructive text-[0.75rem]">
+              {errors.chosenFileNames.message}
+            </p>
           )}
         </fieldset>
         <ErrorBanner error={submit.error} size="compact" />

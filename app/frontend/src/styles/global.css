@@ -56,3 +56,6 @@
 @media (max-width:42rem) {
   .venue-header nav { order:1; flex-basis:100%; }
 }
+
+.wallet-picker { position: relative; }
+.wallet-options { position: absolute; z-index: 20; top: 100%; right: 0; display: grid; width: max-content; padding: 0.5rem; border: 1px solid var(--border); border-radius: 0.75rem; background: var(--card, white); box-shadow: 0 8px 20px #0002; }

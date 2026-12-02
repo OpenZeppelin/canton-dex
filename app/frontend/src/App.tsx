@@ -2,7 +2,7 @@ import type { DexClient } from '@canton-dex/client';
 import { Button, Card, CardContent, CardHeader } from '@openzeppelin/ui-components';
 import { useState, useSyncExternalStore, type ComponentProps } from 'react';
 import { ErrorBanner, useAction, useAsync } from './app/async';
-import { useWalletConnection, WalletConnectionProvider } from './app/walletConnection';
+import { NavbarWallet, useWalletConnection, WalletConnectionProvider } from './app/walletConnection';
 import { Faucet } from './features/faucet/Faucet';
 import venueMark from './assets/venue-mark.svg';
 import type { AuthAdapter, AuthState } from './auth/keycloak';
@@ -63,17 +63,7 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
                   </a>
                 </Button>
               ))}
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={wallet.connecting}
-                onClick={() => {
-                  if (wallet.session) wallet.disconnect();
-                  else void wallet.connect();
-                }}
-              >
-                {wallet.connecting ? 'Connecting…' : wallet.session ? 'Disconnect wallet' : 'Connect wallet'}
-              </Button>
+              <NavbarWallet />
             </nav>
           )}
           {state.status === 'authenticated' && state.username && (

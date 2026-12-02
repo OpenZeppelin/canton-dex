@@ -35,7 +35,8 @@ async function openRegistration(initial: Onboarding = approved) {
     signTopology,
   }));
   const page = renderTrader(client, connection);
-  await clickButton('Connect MetaMask');
+  await clickButton('Create a new party');
+  await clickButton('Connect MetaMask + Canton Snap');
   await screen.findByRole('heading', { name: 'Register your party' });
   return { client, mine, prepare, confirm, publicKey, signTopology, connection, page };
 }
@@ -55,8 +56,11 @@ describe('preparing the party', () => {
 
   it('falls back to the suggested name when the operator approved without one', async () => {
     const withoutHint = { ...approved, review: approved.review && { ...approved.review, partyHint: null } };
-    await openRegistration(withoutHint);
+    const { mine } = await openRegistration(withoutHint);
     expect(screen.getByText(approved.suggestedPartyHint)).toBeDefined();
+    mine.mockResolvedValue({ ...withoutHint, suggestedPartyHint: 'dex_updated' });
+    await clickButton('Check for updates');
+    await screen.findByText('dex_updated');
   });
 
   it('sends the key of the chosen index and then shows what will be signed', async () => {
@@ -105,6 +109,16 @@ describe('preparing the party', () => {
     await screen.findByText(hashHex);
   });
 
+  it('disables verification when the venue omits the topology', async () => {
+    const { publicKey } = await openRegistration({
+      ...prepared,
+      party: { ...preparedParty, topologyTransactions: [] },
+    });
+    expect(screen.getByText('The venue returned incomplete registration details.')).toBeDefined();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Verify wallet key' }).disabled).toBe(true);
+    expect(publicKey).not.toHaveBeenCalled();
+  });
+
   it('refuses a preparation made for another wallet key', async () => {
     const { prepare, signTopology } = await openRegistration();
     prepare.mockResolvedValueOnce({ ...prepared, party: { ...preparedParty, publicKey: 'another-key' } });
@@ -122,6 +136,37 @@ describe('preparing the party', () => {
     expect(prepare).not.toHaveBeenCalled();
     expect(signTopology).not.toHaveBeenCalled();
   });
+
+  it.each(['expires', 'is replaced'])(
+    'discards the key when the saved preparation %s during verification',
+    async (change) => {
+      const { mine, publicKey, prepare, confirm, signTopology } = await openRegistration(prepared);
+      const prompt = Promise.withResolvers<typeof signer>();
+      publicKey.mockReturnValueOnce(prompt.promise);
+      await clickButton('Verify wallet key');
+      expect(publicKey).toHaveBeenCalledExactlyOnceWith(0);
+
+      if (change === 'expires') {
+        vi.spyOn(Date, 'now').mockReturnValue(Date.parse(preparedParty.expiresAt) + 1);
+      } else {
+        mine.mockResolvedValue({
+          ...prepared,
+          party: { ...preparedParty, preparationId: 'replacement', participantId: 'other-node' },
+        });
+        await clickButton('Check for updates');
+        await screen.findByText('other-node');
+      }
+      await act(async () => {
+        prompt.resolve(signer);
+        await prompt.promise;
+      });
+      await screen.findByText('The registration changed or expired. Review it and try again.');
+      expect(screen.queryByRole('button', { name: signButton })).toBeNull();
+      expect(prepare).not.toHaveBeenCalled();
+      expect(confirm).not.toHaveBeenCalled();
+      expect(signTopology).not.toHaveBeenCalled();
+    },
+  );
 
   it('refuses a wallet key that differs from the one a saved preparation was made for', async () => {
     const { publicKey, signTopology } = await openRegistration(prepared);
@@ -271,7 +316,7 @@ describe('signing and submitting', () => {
       await Promise.resolve();
     });
     expect(confirm).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Connect MetaMask' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Connect MetaMask + Canton Snap' })).toBeDefined();
   });
 
   it('discards a signature that arrives after the screen closed', async () => {

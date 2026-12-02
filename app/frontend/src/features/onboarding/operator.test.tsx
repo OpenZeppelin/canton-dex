@@ -87,6 +87,31 @@ describe('the list of applications', () => {
 });
 
 describe('reviewing an application', () => {
+  it('blocks approval of 21 pools and accepts the 20 remaining after one is removed', async () => {
+    const { listPools, review } = setup();
+    const available = Array.from({ length: 21 }, (_, index) => ({
+      poolId: `pool-${String(index)}`,
+      name: `Pool ${String(index)}`,
+    }));
+    listPools.mockResolvedValue(available);
+    await openApplication();
+    const choices = await screen.findAllByRole('checkbox');
+    for (const choice of choices) fireEvent.click(choice);
+    await clickButton('Accept with 21 pools');
+    expect((await screen.findByRole('alert')).textContent).toBe('Select up to 20 eligible pools.');
+    expect(review).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Pool 0' }));
+    await clickButton('Accept with 20 pools');
+    await waitFor(() => {
+      expect(review).toHaveBeenCalledExactlyOnceWith(applied.id, {
+        decision: 'APPROVED',
+        approvedPoolIds: available.slice(1).map(({ poolId }) => poolId),
+        partyHint: applied.suggestedPartyHint,
+      });
+    });
+  });
+
   it('offers the suggested party name and requires a pool', async () => {
     const { review } = setup();
     await openApplication();

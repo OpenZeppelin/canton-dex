@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import type { FaucetPreparation, Onboarding } from '@canton-dex/shared';
+import type { FaucetPreparation, Onboarding, PartyChallenge, WalletFaucetGrant } from '@canton-dex/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Faucet } from '../../src/faucet/faucet-ledger.js';
 import { HttpError } from '../../src/platform/errors.js';
@@ -358,6 +358,40 @@ describe.skipIf(!hasDatabase)('test-token faucet', () => {
       expect((await prepare('faucet-unprepared')).statusCode).toBe(500);
       expect(faucet.issueGrant).toHaveBeenCalledTimes(2);
     });
+  });
+
+  it('issues a wallet grant only after the venue verifies the party Ping', async () => {
+    const trader = 'wallet-faucet-trader';
+    const { id, partyId } = await t.approvedSigner(trader);
+    const route = `/v1/onboardings/${id}/party`;
+    t.issuance.pingContext.mockResolvedValue({ operator: 'operator', synchronizerId: 'sync', beginOffset: 10 });
+    const { preparationId } = (await request(trader, 'POST', route + '/challenge', { partyId })).json<PartyChallenge>();
+    const grant = () => request(trader, 'POST', '/v1/faucet/wallet-grants', { amounts });
+    expect((await grant()).statusCode).toBe(409);
+    expect(faucet.issueGrant).not.toHaveBeenCalled();
+    t.issuance.hasPing.mockResolvedValue(true);
+    t.issuance.issue.mockResolvedValue({
+      updateId: 'access',
+      grants: [{ poolId: 'operator-pool', contractId: 'grant', issuer: 'dvv' }],
+    });
+    expect(
+      (await request(trader, 'POST', route + '/confirm', { preparationId })).json<Onboarding>().verifiedPartyId,
+    ).toBe(partyId);
+    const prepared = (await grant()).json<WalletFaucetGrant>();
+    expect(prepared).toMatchObject({
+      partyId,
+      amounts,
+      synchronizerId: 'sync',
+      grantContractId: 'grant-contract',
+      registry: { createdEventBlob: 'blob' },
+    });
+    expect(faucet.prepareClaim).not.toHaveBeenCalled();
+    recordClaim(prepared.grantId);
+    expect((await request(trader, 'GET', '/v1/faucet/claims/' + prepared.grantId)).json()).toEqual({
+      grantId: prepared.grantId,
+      amounts,
+    });
+    expect((await request('unlinked', 'GET', '/v1/faucet/claims/' + prepared.grantId)).statusCode).toBe(409);
   });
 
   it('looks up a receipt for the registered party after the claim response is lost', async () => {

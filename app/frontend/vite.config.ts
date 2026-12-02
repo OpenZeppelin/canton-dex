@@ -13,6 +13,7 @@ export default defineConfig(({ mode }) => {
   };
   return {
     define: {
+      'import.meta.env.VITE_WALLET_GATEWAY_URL': JSON.stringify(env.VITE_WALLET_GATEWAY_URL || ''),
       'import.meta.env.VITE_KEYCLOAK_URL': JSON.stringify(
         env.VITE_KEYCLOAK_URL || `http://keycloak.localhost:${String(env.KEYCLOAK_PORT)}`,
       ),

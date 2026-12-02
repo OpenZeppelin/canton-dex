@@ -1,7 +1,7 @@
-import { createWalletConnection, type CantonWallet } from '@canton-dex/client/wallets';
+import { createWalletConnection, type PartyWallet, type CantonWallet } from '@canton-dex/client/wallets';
 import { render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
-import { MetaMaskConnection, WalletConnectionProvider } from '../../app/walletConnection';
+import { NavbarWallet, WalletConnectionProvider } from '../../app/walletConnection';
 import { clickButton, clientForTest, onboardingIn, signer } from '../../test/onboarding';
 import { Faucet } from './Faucet';
 
@@ -29,12 +29,13 @@ it('recovers the signed claim from its receipt when the submission response is l
   }));
   render(
     <WalletConnectionProvider identity="trader" connection={connection}>
-      <MetaMaskConnection />
+      <NavbarWallet />
       <Faucet client={client} onClaimActive={vi.fn()} />
     </WalletConnectionProvider>,
   );
-  await clickButton('Connect MetaMask');
-  await screen.findByRole('button', { name: 'Disconnect MetaMask' });
+  await clickButton('Connect wallet');
+  await clickButton('MetaMask + Canton Snap');
+  await screen.findByRole('button', { name: 'Disconnect wallet' });
   await screen.findByLabelText('BASE');
   await clickButton('Prepare claim');
   await screen.findByRole('heading', { name: 'Review claim' });
@@ -44,4 +45,71 @@ it('recovers the signed claim from its receipt when the submission response is l
   expect(signClaim).toHaveBeenCalledOnce();
   expect(submit).toHaveBeenCalledExactlyOnceWith({ grantId: 'grant', signature: 'signed' });
   expect(receipt).toHaveBeenCalledExactlyOnceWith('grant');
+});
+
+it('checks the ledger receipt after wallet approval without submitting the grant twice', async () => {
+  const client = clientForTest();
+  const partyId = 'trader::funded';
+  const account = { ...onboardingIn('COMPLETED'), party: null, verifiedPartyId: partyId };
+  vi.spyOn(client.onboarding, 'mine').mockResolvedValue(account);
+  vi.spyOn(client.faucet, 'balances').mockResolvedValue([]);
+  vi.spyOn(client.faucet, 'instruments').mockResolvedValue([
+    { instrumentId: 'BASE', decimals: 6, defaultAmount: '10', maxAmount: '20' },
+  ]);
+  const amounts = [{ instrumentId: 'BASE', amount: '10' }];
+  const registry = { templateId: 'rules', contractId: 'registry', createdEventBlob: 'blob' };
+  const grant = {
+    amounts,
+    grantId: 'id',
+    partyId,
+    grantTemplateId: 'test-grant',
+    grantContractId: 'grant',
+    synchronizerId: 'sync',
+    registry,
+  };
+  vi.spyOn(client.faucet, 'walletGrant').mockResolvedValue(grant);
+  const receipt = vi
+    .spyOn(client.faucet, 'receipt')
+    .mockResolvedValueOnce(null)
+    .mockResolvedValue({ grantId: grant.grantId, amounts });
+  const approveTransaction = vi.fn<PartyWallet['approveTransaction']>().mockResolvedValue(undefined);
+  const connection = createWalletConnection('trader');
+  connection.usePartyWallet({
+    accounts: () => Promise.resolve([{ partyId, disabled: false, primary: true }]),
+    requiresPrimary: true,
+    connect: vi.fn(),
+    approvePing: vi.fn(),
+    approveTransaction,
+    subscribe: () => () => {},
+    dispose: vi.fn(),
+  });
+  render(
+    <WalletConnectionProvider identity="trader" connection={connection}>
+      <Faucet client={client} onClaimActive={vi.fn()} />
+    </WalletConnectionProvider>,
+  );
+  await screen.findByLabelText('BASE');
+  await clickButton('Prepare claim');
+  await clickButton('Approve in wallet');
+  await screen.findByText(/Canton has not recorded the claim/);
+  expect(approveTransaction).toHaveBeenCalledExactlyOnceWith({
+    commandId: 'id',
+    actAs: [partyId],
+    synchronizerId: 'sync',
+    disclosedContracts: [registry],
+    commands: [
+      {
+        ExerciseCommand: {
+          templateId: 'test-grant',
+          contractId: 'grant',
+          choice: 'TestTokenGrant_Claim',
+          choiceArgument: {},
+        },
+      },
+    ],
+  });
+  await clickButton('Check claim receipt');
+  await screen.findByText(/Claim confirmed.*10 BASE/);
+  expect(receipt).toHaveBeenCalledTimes(2);
+  expect(approveTransaction).toHaveBeenCalledOnce();
 });

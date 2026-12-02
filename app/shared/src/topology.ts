@@ -12,8 +12,9 @@ import {
   v31_topology as v31,
 } from '@canton-network/core-ledger-proto';
 import { computeMultiHashForTopology, computeSha256CantonHash } from '@canton-network/core-tx-visualizer';
+import { fingerprintPublicKey } from '@canton-network/core-types';
 import type { PartyTopology } from './api.js';
-import { base64ToBytes, bytesToBase64, bytesToHex } from './bytes.js';
+import { base64ToBytes, bytesToBase64 } from './bytes.js';
 
 export type SigningAlgorithm = 'ED25519' | 'SECP256K1';
 export type PartyMapping = v30.PartyToParticipant | v31.PartyToParticipant;
@@ -21,16 +22,18 @@ export type PartyMapping = v30.PartyToParticipant | v31.PartyToParticipant;
 export type RegisteredParty = Pick<PartyTopology, 'partyId' | 'participantId' | 'publicKey'>;
 
 // Canton prefixes every hash input with a four-byte purpose.
-const PUBLIC_KEY_FINGERPRINT = 12;
 const TOPOLOGY_TRANSACTION_SIGNATURE = 11;
 const MULTI_TOPOLOGY_TRANSACTION = 55;
 
 /** Canton's fingerprint of a signing key, which is also the namespace of the external party it controls. */
 export async function signingKeyFingerprint(spki: Uint8Array, algorithm: SigningAlgorithm): Promise<string> {
   // Canton fingerprints the raw 32-byte Ed25519 key and the whole secp256k1 SubjectPublicKeyInfo.
-  return bytesToHex(
-    await computeSha256CantonHash(PUBLIC_KEY_FINGERPRINT, algorithm === 'ED25519' ? spki.subarray(-32) : spki),
-  );
+  return fingerprintPublicKey(bytesToBase64(algorithm === 'ED25519' ? spki.subarray(-32) : spki));
+}
+
+/** Forms the party ID using the signing key's fingerprint as its namespace. */
+export function externalPartyId(partyHint: string, fingerprint: string): string {
+  return `${partyHint}::${fingerprint}`;
 }
 
 /** Whether the mapping gives the party exactly one host, with confirmation rights, and exactly this protocol signing key. */
@@ -52,9 +55,8 @@ export function isRegistrationOf(mapping: PartyMapping, party: RegisteredParty):
   );
 }
 
-/** Whether the sole host has completed onboarding, in either topology protocol version. */
-export function isHostActive(mapping: PartyMapping): boolean {
-  const [host] = mapping.participants;
+/** Whether this host has completed onboarding in either topology protocol version. */
+export function isHostActive(host: PartyMapping['participants'][number] | undefined): boolean {
   return (
     !!host &&
     ('state' in host ? host.state === v31.PartyToParticipant_HostingParticipant_HostingState.ACTIVE : !host.onboarding)
@@ -104,7 +106,7 @@ export async function verifyPreparedTopology(
     await computeMultiHashForTopology([transactionHash]),
   );
   if (
-    !isHostActive(mapping) ||
+    !isHostActive(mapping.participants[0]) ||
     !key ||
     !SigningPublicKey.equals({ ...key, usage: key.usage.toSorted((a, b) => a - b) }, expectedKey) ||
     bytesToBase64(multiHash) !== topology.multiHash
