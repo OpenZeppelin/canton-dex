@@ -2,5 +2,5 @@ sdk-version: 3.7.1
 packages:
   - .
   - tests
-  - faucet
-  - faucet/tests
+  - demo/faucet
+  - demo/faucet/tests

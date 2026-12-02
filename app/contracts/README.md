@@ -13,9 +13,10 @@ swaps, deposits and withdrawals over CIP-0112 V2 allocations.
 | Status | Pre-release; unaudited |
 
 The generated reference (see Build) carries every signature; this page names the symbols and
-says what a consumer does with them. The [test-token faucet](faucet/) is a separate package,
-`canton-dex-test-faucet`, for LocalNet only: it is not part of the venue, is built and tested by
-the same scripts, and is described in [`docs/contracts/flows/faucet.md`](../../docs/contracts/flows/faucet.md). Design rationale lives in [`docs/dex.md`](../../docs/dex.md),
+says what a consumer does with them. The [test-token faucet](demo/faucet/) is a separate
+demo package, `canton-dex-test-faucet`, for LocalNet only: it is not part of the venue, is tested by
+the same scripts, has its DAR written to `app/build/demo-dars/` so that deploying `app/build/dars/`
+never uploads it, and is described in [`docs/contracts/flows/faucet.md`](../../docs/contracts/flows/faucet.md). Design rationale lives in [`docs/dex.md`](../../docs/dex.md),
 the flows in [`docs/contracts/flows/`](../../docs/contracts/flows/), what a submitter must
 disclose and prepare in [`integration-guide.md`](integration-guide.md), and what the backend
 owes the contracts in the `OFF-n` list of `artifacts/03-invariants.md`.

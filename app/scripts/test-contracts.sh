@@ -7,9 +7,10 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 tar -C "$app_dir/contracts" --exclude=.daml -cf - . | tar -C "$work" -xf -
-mkdir -p "$work/.daml/dist" "$work/faucet/.daml/dist"
+mkdir -p "$work/.daml/dist"
 install -m 0644 "$app_dir"/build/dars/canton-dex-ri-*.dar "$work/.daml/dist/"
-install -m 0644 "$app_dir"/build/dars/canton-dex-test-faucet-*.dar "$work/faucet/.daml/dist/"
 cd "$work"
 DAML_PACKAGE=tests dpm test
-DAML_PACKAGE=faucet/tests dpm test
+# The demo faucet is not among the deployable DARs, so its tests build it from source.
+DAML_PACKAGE=demo/faucet dpm build
+DAML_PACKAGE=demo/faucet/tests dpm test
