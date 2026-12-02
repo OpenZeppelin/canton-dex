@@ -9,6 +9,7 @@ import {
 import { holdingTotals } from '../canton/holdings.js';
 import { executeSubmission, prepareSubmission } from '../canton/interactive-submission.js';
 import {
+  activeContracts,
   exercise,
   ledgerForCaller,
   requireList,
@@ -43,28 +44,36 @@ function readDecimal(value: unknown): string {
 }
 
 /**
- * The test-token faucet on the ledger. The DVV signs the faucet, its grants and their receipts, so the
- * operator service reads them as the DVV and the ledger is the faucet's only store.
+ * The test-token faucet on the ledger. The DVV signs the faucet, its grants and their receipts. The
+ * operator service reads the faucet as the DVV, each trader's grants and receipts are read as that
+ * trader, and the ledger is the faucet's only store.
  */
 export const faucetLedger = {
   /**
-   * Reads the faucet the DVV approved for this operator, with the recipient's unclaimed grants and
-   * claims, at one offset. Without a recipient both lists are empty. Null when the venue has no
-   * faucet: its DAR is not configured, or the ledger holds none.
+   * Reads the faucet the DVV approved for this operator. With a recipient it adds that party's
+   * unclaimed grants and claims, read with the trader's own rights so that no other party's are
+   * fetched. Without one both lists are empty. Null when the venue has no faucet: its DAR is not
+   * configured, or the ledger holds none.
    */
-  async read(recipient?: string): Promise<Faucet | null> {
+  async read(recipient?: { trader: Caller; party: string }): Promise<Faucet | null> {
     const templates = await faucetPackages();
     if (!templates) return null;
     const operator = await operatorLedger.primaryParty();
     const dvv = await venueDvv(operator);
-    const contracts = dvv ? await operatorLedger.contracts(dvv, Object.values(templates)) : [];
+    const approved = dvv ? await operatorLedger.contracts(dvv, [templates.faucet, templates.rules]) : [];
     const fromVenue = (contract: Contract) => contract.value.issuer === dvv && contract.value.operator === operator;
-    const faucet = contracts.find((c) => c.templateId === templates.faucet.id && fromVenue(c));
-    const rules = contracts.find((c) => c.contractId === faucet?.value.rulesCid);
+    const faucet = approved.find((c) => c.templateId === templates.faucet.id && fromVenue(c));
+    const rules = approved.find((c) => c.contractId === faucet?.value.rulesCid);
     if (!faucet || !rules) return null;
+    let issued: Contract[] = [];
+    if (recipient) {
+      const api = ledgerForCaller(ledgerApiUrl, recipient.trader.accessToken);
+      const { offset = 0 } = await api.get('/v2/state/ledger-end', { query: {} });
+      issued = await activeContracts(api, recipient.party, [templates.grant, templates.receipt], offset);
+    }
     const issuedToRecipient = (templateId: string): Grant[] =>
-      contracts
-        .filter((c) => c.templateId === templateId && fromVenue(c) && c.value.recipient === recipient)
+      issued
+        .filter((c) => c.templateId === templateId && fromVenue(c) && c.value.recipient === recipient?.party)
         .map((c) => ({
           contractId: c.contractId,
           grantId: requireText(c.value.grantId),

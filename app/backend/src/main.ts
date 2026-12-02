@@ -1,4 +1,5 @@
 import { createRemoteJWKSet } from 'jose';
+import { faucetLedger } from './faucet/faucet-ledger.js';
 import { externalParties } from './onboarding/external-parties.js';
 import { onboardingLedger } from './onboarding/onboarding-ledger.js';
 import { operatorPools } from './venue/pools.js';
@@ -13,6 +14,7 @@ const app = await createApp({
   db,
   parties: externalParties,
   ledger: onboardingLedger,
+  faucet: faucetLedger,
   operatorPools: (operator) => operatorPools(db, operator),
   issuer: keycloakIssuer,
   jwks: createRemoteJWKSet(keycloakJwksUrl),
