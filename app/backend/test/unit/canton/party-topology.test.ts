@@ -16,10 +16,10 @@ import {
 import { describe, expect, it, vi } from 'vitest';
 import {
   InvalidSigningKey,
-  InvalidTopologySignature,
+  InvalidWalletSignature,
   partyMappings,
   signingIdentity,
-  verifyTopologySignature,
+  verifyWalletSignature,
 } from '../../../src/canton/party-topology.js';
 import { ALL_USAGES, registration, signingKey, walletKey, walletSignature } from './topology-fixture.js';
 
@@ -125,8 +125,8 @@ describe('wallet signature over the multihash', () => {
     const { topology } = await registration(key);
     const signature = walletSignature(key, topology.multiHash);
     expect(() => {
-      verifyTopologySignature(topology, signature);
-      verifyTopologySignature(topology, signature.replace(/=+$/, ''));
+      verifyWalletSignature(topology.publicKey, topology.multiHash, signature);
+      verifyWalletSignature(topology.publicKey, topology.multiHash, signature.replace(/=+$/, ''));
     }).not.toThrow();
   });
 
@@ -149,8 +149,8 @@ describe('wallet signature over the multihash', () => {
     ];
     for (const candidate of candidates) {
       expect(() => {
-        verifyTopologySignature(topology, candidate);
-      }, candidate).toThrow(InvalidTopologySignature);
+        verifyWalletSignature(topology.publicKey, topology.multiHash, candidate);
+      }, candidate).toThrow(InvalidWalletSignature);
     }
   });
 
@@ -158,8 +158,8 @@ describe('wallet signature over the multihash', () => {
     const [ed25519, secp256k1] = [walletKey('ED25519'), walletKey('SECP256K1')];
     const { topology } = await registration(ed25519);
     expect(() => {
-      verifyTopologySignature(topology, walletSignature(secp256k1, topology.multiHash));
-    }).toThrow(InvalidTopologySignature);
+      verifyWalletSignature(topology.publicKey, topology.multiHash, walletSignature(secp256k1, topology.multiHash));
+    }).toThrow(InvalidWalletSignature);
   });
 
   it('rejects everything when the stored multihash or key is unreadable', async () => {
@@ -167,10 +167,10 @@ describe('wallet signature over the multihash', () => {
     const { topology } = await registration(key);
     const signature = walletSignature(key, topology.multiHash);
     expect(() => {
-      verifyTopologySignature({ ...topology, multiHash: '' }, signature);
-    }).toThrow(InvalidTopologySignature);
+      verifyWalletSignature(topology.publicKey, '', signature);
+    }).toThrow(InvalidWalletSignature);
     expect(() => {
-      verifyTopologySignature({ ...topology, publicKey: 'AAAA' }, signature);
+      verifyWalletSignature('AAAA', topology.multiHash, signature);
     }).toThrow(InvalidSigningKey);
   });
 });

@@ -52,5 +52,6 @@ CMD ["node", "/app/demo/main.js"]
 
 FROM base AS contracts
 COPY --from=build /app/build/dars /app/build/dars
+COPY --from=build /app/build/demo-dars /app/build/demo-dars
 COPY --from=build /app/dist/backend /app/dist/backend
-CMD ["sh", "-ec", "cp /app/build/dars/* /dars/"]
+CMD ["sh", "-ec", "cp /app/build/dars/* /dars/ && cp /app/build/demo-dars/* /demo-dars/"]

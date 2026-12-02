@@ -1,0 +1,36 @@
+@startuml faucet
+title Test-token faucet: issuer approves, operator grants, recipient claims
+
+actor Issuer as issuer
+participant "Operator backend" as backend
+actor Recipient as recipient
+participant "Recipient wallet" as wallet
+participant "TokenRules\n(issuer registry)" as rules
+participant "TestTokenFaucet" as faucet
+participant "TestTokenGrant" as grant
+participant "TestTokenReceipt" as receipt
+
+== Bootstrap (the demo's issuer is the venue DVV) ==
+issuer -> rules : create TokenRules
+issuer -> faucet : create TestTokenFaucet\n(operator, instruments: precision, default, maximum)
+
+== Claim ==
+recipient -> backend : POST /v1/faucet/claims {amounts}
+backend -> grant : TestTokenGrant_Withdraw\n(each unclaimed grant of the recipient)
+backend -> faucet : TestTokenFaucet_IssueGrant\n(recipient, grantId, amounts)
+faucet -> grant : create (signatory issuer)
+backend -> backend : prepare TestTokenGrant_Claim with the recipient's token\n(disclose TokenRules, maxRecordTime = now + 45 s)
+backend --> recipient : preparation {grantId, hash, expiresAt}
+recipient -> wallet : sign hash
+wallet --> recipient : signature
+recipient -> backend : POST /v1/faucet/claims/submit\n{grantId, signature}
+backend -> backend : verify the signature against\nthe party's registered key
+backend -> grant : execute TestTokenGrant_Claim\n(recipient's signature and token)
+grant -> rules : TokenRules_OfferMint (issuer authority from the grant)
+rules --> grant : TransferInstruction
+grant -> rules : TransferInstruction_Accept (recipient authority)
+rules --> grant : TokenHolding in the recipient's default account
+grant -> receipt : create (grantId, amounts, holdings)
+backend -> receipt : read the receipt of the grant (as the issuer's reader)
+backend --> recipient : {grantId, amounts}
+@enduml
