@@ -5,6 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { sql } from 'kysely';
 import { afterAll, beforeAll, beforeEach, expect, vi } from 'vitest';
+import type { FaucetLedger } from '../../src/faucet/faucet-ledger.js';
 import type { ExternalParties } from '../../src/onboarding/external-parties.js';
 import { Ledger } from '../../src/canton/ledger.js';
 import { onboardingLedger, type OnboardingLedger } from '../../src/onboarding/onboarding-ledger.js';
@@ -62,9 +63,10 @@ export async function ledgerReader() {
 }
 
 /**
- * Runs the real API against a private PostgreSQL schema. Canton is replaced at its two boundaries:
- * `parties` (party registration) and `issuance` (pool grants). The account `operator` is an operator
- * bound to the party `operator`; every other subject is created as a trader on first use.
+ * Runs the real API against a private PostgreSQL schema. Canton is replaced at its boundaries:
+ * `parties` (party registration), `issuance` (pool grants) and `faucet` (test tokens). The account
+ * `operator` is an operator bound to the party `operator`; every other subject is created as a
+ * trader on first use.
  */
 export function useOnboardingApp() {
   const issuer = 'https://onboarding.test';
@@ -85,6 +87,13 @@ export function useOnboardingApp() {
     issue: vi.fn<OnboardingLedger['issue']>(),
     recover: vi.fn<OnboardingLedger['recover']>(),
   };
+  const faucet = {
+    read: vi.fn<FaucetLedger['read']>(),
+    issueGrant: vi.fn<FaucetLedger['issueGrant']>(),
+    prepareClaim: vi.fn<FaucetLedger['prepareClaim']>(),
+    executeClaim: vi.fn<FaucetLedger['executeClaim']>(),
+    balances: vi.fn<FaucetLedger['balances']>(),
+  };
   const cleanup: (() => Promise<void>)[] = [];
   let db: Db;
   let app: FastifyInstance;
@@ -95,7 +104,7 @@ export function useOnboardingApp() {
     db = createDatabase({ connectionString, options: `-c search_path=${schema}` }, (error) => {
       throw error;
     });
-    app = await createApp({ db, issuer, jwks: keys, operatorPools, parties, ledger: issuance });
+    app = await createApp({ db, issuer, jwks: keys, operatorPools, parties, ledger: issuance, faucet });
   }
 
   beforeAll(async () => {
@@ -131,7 +140,12 @@ export function useOnboardingApp() {
   // Every test starts from the same Canton behaviour: nothing is registered and nothing is issued.
   beforeEach(() => {
     vi.restoreAllMocks();
-    for (const mock of [operatorPools, ...Object.values(parties), ...Object.values(issuance)]) {
+    for (const mock of [
+      operatorPools,
+      ...Object.values(parties),
+      ...Object.values(issuance),
+      ...Object.values(faucet),
+    ]) {
       if (vi.isMockFunction(mock)) mock.mockReset();
     }
     issuance.reviewTransferred.mockResolvedValue(true);
@@ -195,19 +209,31 @@ export function useOnboardingApp() {
       topologyTransactions: ['dG9wb2xvZ3k='],
     });
     const route = `/v1/onboardings/${id}/party`;
+    const signHash = (hash: Buffer) => sign('sha256', hash, key.privateKey).toString('base64');
     return {
       id,
       partyId,
       publicKey,
+      signHash,
       mine: () => request(trader, 'GET', '/v1/onboardings/mine'),
       prepare: () => request(trader, 'POST', `${route}/prepare`, { publicKey }),
       submit: (preparationId: string | undefined, as = trader, hash = challenge) =>
-        request(as, 'POST', `${route}/submit`, {
-          preparationId,
-          signature: sign('sha256', hash, key.privateKey).toString('base64'),
-        }),
+        request(as, 'POST', `${route}/submit`, { preparationId, signature: signHash(hash) }),
       retry: (preparationId: string | undefined) => request(trader, 'POST', `${route}/submit`, { preparationId }),
     };
+  }
+
+  /** An approved trader whose party Canton has registered and granted pool access. */
+  async function registeredSigner(trader: string) {
+    const signer = await approvedSigner(trader);
+    const prepared = (await signer.prepare()).json<Onboarding>();
+    parties.isRegistered.mockResolvedValue(true);
+    issuance.issue.mockResolvedValue({
+      updateId: 'update',
+      grants: [{ poolId: 'operator-pool', contractId: 'access', issuer: 'dvv' }],
+    });
+    expect((await signer.submit(prepared.party?.preparationId)).json<Onboarding>().status).toBe('COMPLETED');
+    return signer;
   }
 
   return {
@@ -215,11 +241,13 @@ export function useOnboardingApp() {
     operatorPools,
     parties,
     issuance,
+    faucet,
     application,
     request,
     review,
     apply,
     approvedSigner,
+    registeredSigner,
     /** Requests without a bearer token, or with a raw Authorization header. */
     anonymous: (method: 'GET' | 'POST', url: string, authorization?: string) =>
       app.inject({ method, url, ...(authorization ? { headers: { authorization } } : {}) }),

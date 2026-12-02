@@ -1,6 +1,8 @@
 import rateLimit from '@fastify/rate-limit';
 import Fastify, { type FastifyError } from 'fastify';
 import type { JWTVerifyGetKey } from 'jose';
+import type { FaucetLedger } from '../faucet/faucet-ledger.js';
+import { registerFaucetRoutes } from '../faucet/route.js';
 import { registerAuthentication } from '../iam/authentication.js';
 import { registerIamRoutes } from '../iam/route.js';
 import { findOrCreateAccount } from '../iam/store.js';
@@ -16,6 +18,7 @@ interface ApplicationOptions {
   readonly db: Db;
   readonly parties: ExternalParties;
   readonly ledger: OnboardingLedger;
+  readonly faucet: FaucetLedger;
   readonly operatorPools: OperatorPools;
   readonly issuer: string;
   readonly jwks: JWTVerifyGetKey;
@@ -25,7 +28,7 @@ interface ApplicationOptions {
  * Creates the API with authentication, routes, rate limits and public error handling.
  * The caller starts listening. Closing the app also destroys the supplied database pool.
  */
-export async function createApp({ db, parties, ledger, operatorPools, issuer, jwks }: ApplicationOptions) {
+export async function createApp({ db, parties, ledger, faucet, operatorPools, issuer, jwks }: ApplicationOptions) {
   // Request bodies must match their schema exactly: no coercion and no dropped fields.
   const app = Fastify({ logger: true, ajv: { customOptions: { coerceTypes: false, removeAdditional: false } } });
   app.addHook('onClose', () => db.destroy());
@@ -49,5 +52,6 @@ export async function createApp({ db, parties, ledger, operatorPools, issuer, jw
   registerIamRoutes(app, db);
   registerVenueRoutes(app, operatorPools);
   registerOnboardingRoutes(app, { db, parties, ledger, operatorPools, log: app.log });
+  registerFaucetRoutes(app, { db, ledger: faucet });
   return app;
 }

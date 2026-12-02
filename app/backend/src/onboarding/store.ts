@@ -56,6 +56,12 @@ export function suggestedPartyHint(row: OnboardingRow): string {
   return `dex_${name || 'trader'}`.slice(0, PartyHint.maxLength);
 }
 
+export function requireApproval(row: OnboardingRow) {
+  if (row.review_decision !== 'APPROVED' || !row.reviewed_by)
+    throw new HttpError(409, 'The venue must approve this application first');
+  return { reviewedBy: row.reviewed_by, approvedPoolIds: row.approved_pools };
+}
+
 export function verifiedPartyId(row: OnboardingRow): string | null {
   if (row.party_status !== 'CONFIRMED') return null;
   return row.topology?.partyId ?? row.party_challenge?.partyId ?? null;
