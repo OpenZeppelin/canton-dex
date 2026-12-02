@@ -190,6 +190,7 @@ function setupRegistration() {
       return Promise.resolve(() => {});
     },
     publicKey: () => Promise.resolve(signer),
+    signClaim: vi.fn<CantonWallet['signClaim']>(),
     signTopology,
   }));
   const page = renderTrader(client, connection);

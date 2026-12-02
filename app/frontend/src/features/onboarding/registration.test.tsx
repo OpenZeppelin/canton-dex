@@ -31,6 +31,7 @@ async function openRegistration(initial: Onboarding = approved) {
     connect: () => Promise.resolve(),
     subscribe: () => Promise.resolve(() => {}),
     publicKey,
+    signClaim: vi.fn<CantonWallet['signClaim']>(),
     signTopology,
   }));
   const page = renderTrader(client, connection);

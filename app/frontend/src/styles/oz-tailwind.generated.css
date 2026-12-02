@@ -5,8 +5,8 @@
 
 @source "./";
 @source "../";
-@source "../../node_modules/@openzeppelin/ui-components";
-@source "../../node_modules/@openzeppelin/ui-styles";
-@source "../../node_modules/@openzeppelin/ui-utils";
+@source "../../../node_modules/@openzeppelin/ui-components";
+@source "../../../node_modules/@openzeppelin/ui-styles";
+@source "../../../node_modules/@openzeppelin/ui-utils";
 
 @import '@openzeppelin/ui-styles/global.css';

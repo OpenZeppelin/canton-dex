@@ -1,7 +1,14 @@
 import { FaucetRequest, FaucetSubmission } from '@canton-dex/shared';
 import type { FastifyInstance } from 'fastify';
 import { requireCaller } from '../iam/authentication.js';
-import { listInstruments, prepareClaim, readBalances, submitClaim, type FaucetServices } from './workflow.js';
+import {
+  listInstruments,
+  prepareClaim,
+  readBalances,
+  readClaim,
+  submitClaim,
+  type FaucetServices,
+} from './workflow.js';
 
 const trader = { access: 'TRADER' } as const;
 
@@ -21,6 +28,12 @@ export function registerFaucetRoutes(app: FastifyInstance, services: FaucetServi
     '/v1/faucet/claims/submit',
     { config: trader, schema: { body: FaucetSubmission } },
     (request) => submitClaim(services, requireCaller(request), request.body),
+  );
+
+  app.get<{ Params: { id: string } }>('/v1/faucet/claims/:id', { config: trader }, async (request, reply) =>
+    reply
+      .type('application/json')
+      .send(JSON.stringify(await readClaim(services, requireCaller(request), request.params.id))),
   );
 
   app.get('/v1/balances', { config: trader }, (request) => readBalances(services, requireCaller(request)));

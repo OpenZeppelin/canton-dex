@@ -360,6 +360,18 @@ describe.skipIf(!hasDatabase)('test-token faucet', () => {
     });
   });
 
+  it('looks up a receipt for the registered party after the claim response is lost', async () => {
+    const signer = await registeredSigner('receipt-holder');
+    const grantId = randomUUID();
+    const read = () => request('receipt-holder', 'GET', '/v1/faucet/claims/' + grantId);
+    expect((await read()).json()).toBeNull();
+    recordClaim(grantId);
+    expect((await read()).json()).toEqual({ grantId, amounts });
+    const recipient = faucet.read.mock.lastCall?.[0];
+    expect(recipient?.trader.accessToken).toBeTruthy();
+    expect(recipient?.party).toBe(signer.partyId);
+  });
+
   it('reads the balances of the caller’s own party with the caller’s token', async () => {
     const signer = await registeredSigner('faucet-holder');
     const balances = [{ admin: 'dvv', instrumentId: 'BASE', available: '250.5', locked: '0' }];

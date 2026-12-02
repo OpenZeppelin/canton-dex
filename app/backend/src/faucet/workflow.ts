@@ -104,11 +104,24 @@ export async function submitClaim(
     (receipt) => receipt.grantId === grantId,
   );
   if (!claim) throw failure instanceof Error ? failure : new Error('Canton recorded no claim', { cause: failure });
-  preparations.delete(trader.account.id);
+  if (preparations.get(trader.account.id) === preparation) preparations.delete(trader.account.id);
   return { grantId, amounts: claim.amounts };
 }
 
 /** Totals what the trader's registered party holds of each instrument. */
 export async function readBalances({ db, ledger }: FaucetServices, trader: Caller): Promise<Balance[]> {
   return ledger.balances(trader, (await registeredParty(db, trader)).partyId);
+}
+
+/** Reads the current trader's ledger receipt after a submission loses its reply. */
+export async function readClaim(
+  { db, ledger }: FaucetServices,
+  trader: Caller,
+  grantId: string,
+): Promise<FaucetClaim | null> {
+  const party = await registeredParty(db, trader);
+  const receipt = (await ledger.read({ trader, party: party.partyId }))?.claims.find(
+    (claim) => claim.grantId === grantId,
+  );
+  return receipt ? { grantId, amounts: receipt.amounts } : null;
 }

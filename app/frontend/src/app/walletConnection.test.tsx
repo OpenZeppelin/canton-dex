@@ -19,6 +19,7 @@ it('connects directly, discards a previous login’s pending prompt and allows r
     subscribe: vi.fn<CantonWallet['subscribe']>().mockResolvedValue(unsubscribe),
     status: vi.fn<CantonWallet['status']>().mockResolvedValue('connected'),
     publicKey: vi.fn<CantonWallet['publicKey']>(),
+    signClaim: vi.fn<CantonWallet['signClaim']>(),
     signTopology: vi.fn<CantonWallet['signTopology']>(),
   };
   const connection = createWalletConnection('alice', () => wallet);

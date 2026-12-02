@@ -1,5 +1,6 @@
 @import './oz-tailwind.generated.css';
 @import './tokens.css';
+@import './workspace.css';
 
 @layer base {
   body {
@@ -37,11 +38,21 @@
   padding-block: 0.875rem;
 }
 
-.venue-header img { width: 2rem; height: 2rem; }
+.venue-header img { width: auto; height: 1.65rem; }
+.venue-username { color: var(--muted-foreground); font-size: .82rem; overflow-wrap: anywhere; }
 .venue-header button { margin-inline-start: auto; }
 .venue-main { padding-block: clamp(1.5rem, 5vw, 3.5rem); }
 
 .sign-in-panel {
   max-width: 30rem;
   margin: 8vh auto;
+}
+
+.venue-header > div { flex-wrap: wrap; }
+.venue-header nav { display:flex; flex:1; align-items:center; flex-wrap:wrap; gap:.3rem; }
+.venue-header nav a[aria-current="page"] { color:var(--primary); background:var(--primary-soft); }
+.venue-header nav a:hover { background:var(--surface); }
+.venue-header nav button { margin-left:auto; }
+@media (max-width:42rem) {
+  .venue-header nav { order:1; flex-basis:100%; }
 }

@@ -1,5 +1,5 @@
 import { createDexClient, type Profile } from '@canton-dex/client';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { AuthAdapter, AuthState } from './auth/keycloak';
@@ -243,5 +243,46 @@ it('disconnects the wallet before it signs the trader out', async () => {
     expect(order).toEqual(['wallet', 'logout']);
   } finally {
     window.removeEventListener('eip6963:requestProvider', announce);
+  }
+});
+
+it('keeps the connected trader wallet in the navbar on every trader screen', async () => {
+  const { client, show } = setup(signedIn('navbar-trader'));
+  vi.spyOn(client, 'me').mockResolvedValue(trader);
+  vi.spyOn(client.onboarding, 'mine').mockResolvedValue(null);
+  vi.spyOn(client.faucet, 'instruments').mockResolvedValue([]);
+  const provider = {
+    request: vi.fn(() => Promise.resolve({ 'npm:@chainsafe/canton-snap': snap })),
+    on: vi.fn(),
+    removeListener: vi.fn(),
+  };
+  const announce = () => {
+    window.dispatchEvent(
+      new CustomEvent('eip6963:announceProvider', { detail: { info: { rdns: 'io.metamask.flask' }, provider } }),
+    );
+  };
+  window.addEventListener('eip6963:requestProvider', announce);
+  try {
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect wallet' }));
+    for (const page of ['Faucet', 'Account']) {
+      const link = within(screen.getByRole('navigation', { name: 'Trader navigation' })).getByRole('link', {
+        name: page,
+      });
+      fireEvent.click(link);
+      await waitFor(() => {
+        expect(link.getAttribute('aria-current')).toBe('page');
+      });
+      expect(
+        screen
+          .getByRole('navigation', { name: 'Trader navigation' })
+          .contains(screen.getByRole('button', { name: 'Disconnect wallet' })),
+      ).toBe(true);
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect wallet' }));
+    expect(screen.getByRole('button', { name: 'Connect wallet' })).toBeDefined();
+  } finally {
+    window.removeEventListener('eip6963:requestProvider', announce);
+    window.history.replaceState(null, '', '/');
   }
 });

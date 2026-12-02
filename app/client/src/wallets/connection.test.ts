@@ -13,6 +13,7 @@ function fakeWallet(overrides: Partial<CantonWallet> = {}) {
       return Promise.resolve(stop);
     }),
     publicKey: vi.fn<CantonWallet['publicKey']>(),
+    signClaim: vi.fn<CantonWallet['signClaim']>(),
     signTopology: vi.fn<CantonWallet['signTopology']>(),
     ...overrides,
   };

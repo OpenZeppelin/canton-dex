@@ -1,3 +1,4 @@
+import { base64ToBytes, bytesToHex } from '@canton-dex/shared/bytes';
 import satisfies from 'semver/functions/satisfies.js';
 import {
   isKeyIndex,
@@ -160,7 +161,7 @@ export function createMetaMaskWallet(page: Window = window): CantonWallet {
     return flask;
   }
 
-  async function invokeSnap(method: string, keyIndex: number, hash?: string) {
+  async function invokeSnap(method: string, keyIndex: number, hash?: string, metadata?: Record<string, string>) {
     if (!isKeyIndex(keyIndex))
       throw new WalletError('response', `Choose a key index between 0 and ${String(MAX_KEY_INDEX)}.`);
     return requestRecord(
@@ -169,7 +170,10 @@ export function createMetaMaskWallet(page: Window = window): CantonWallet {
         method: 'wallet_invokeSnap',
         params: {
           snapId: SNAP_ID,
-          request: { method, params: hash === undefined ? { keyIndex } : { keyIndex, hash } },
+          request: {
+            method,
+            params: hash === undefined ? { keyIndex } : { keyIndex, hash, ...(metadata ? { metadata } : {}) },
+          },
         },
       },
       `run ${method}`,
@@ -204,6 +208,18 @@ export function createMetaMaskWallet(page: Window = window): CantonWallet {
 
     async publicKey(keyIndex) {
       return parseSnapPublicKey(await invokeSnap('canton_getPublicKey', keyIndex));
+    },
+
+    async signClaim(preparation, partyId, keyIndex) {
+      const hash = base64ToBytes(preparation.hash);
+      if (hash.length !== 32) throw new WalletError('response', 'The venue returned an invalid transaction hash.');
+      const metadata = {
+        operation: 'Test token claim',
+        recipient: partyId,
+        tokenSymbol: preparation.amounts.map((a) => a.instrumentId).join(', '),
+        amount: preparation.amounts.map((a) => a.amount + ' ' + a.instrumentId).join(', '),
+      };
+      return parseSnapSignature(await invokeSnap('canton_signHash', keyIndex, '0x' + bytesToHex(hash), metadata));
     },
 
     async signTopology(registration, key, keyIndex) {

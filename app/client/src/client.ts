@@ -1,4 +1,10 @@
 import type {
+  Balance,
+  FaucetClaim,
+  FaucetInstrument,
+  FaucetPreparation,
+  FaucetRequest,
+  FaucetSubmission,
   Onboarding,
   OnboardingApplication,
   PartyKey,
@@ -144,6 +150,16 @@ export function createDexClient({ baseUrl, getAccessToken, fetchImpl = globalThi
   return {
     /** The signed-in account's stored role and party binding. */
     me: async (options?: RequestOptions) => send<Profile>('/v1/me', options),
+    faucet: {
+      receipt: (grantId: string, options?: RequestOptions) =>
+        send<FaucetClaim | null>('/v1/faucet/claims/' + pathSegment(grantId), options, undefined, true),
+      instruments: (options?: RequestOptions) => send<FaucetInstrument[]>('/v1/faucet', options),
+      balances: (options?: RequestOptions) => send<Balance[]>('/v1/balances', options),
+      prepare: (request: FaucetRequest, options?: RequestOptions) =>
+        send<FaucetPreparation>('/v1/faucet/claims', options, request),
+      submit: (request: FaucetSubmission, options?: RequestOptions) =>
+        send<FaucetClaim>('/v1/faucet/claims/submit', options, request),
+    },
     onboarding: {
       /** The trader's own onboarding, or null before they have applied. */
       mine: async (options?: RequestOptions) =>

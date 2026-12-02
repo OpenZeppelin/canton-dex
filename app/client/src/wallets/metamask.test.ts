@@ -449,3 +449,41 @@ it.each([
   await expect(wallet.publicKey(0)).rejects.toMatchObject({ kind: 'missing' });
   expect(provider.request).not.toHaveBeenCalled();
 });
+
+it('sends the prepared faucet hash and claim details to the Snap', async () => {
+  const { provider } = flask();
+  const wallet = createMetaMaskWallet();
+  await wallet.connect();
+  const preparation = {
+    grantId: 'grant',
+    hash: btoa('x'.repeat(32)),
+    amounts: [{ instrumentId: 'BASE', amount: '10' }],
+    expiresAt: new Date(Date.now() + 45000).toISOString(),
+  };
+  provider.request.mockResolvedValueOnce({ derSignature: '3006020101020101', fingerprint: signer.fingerprint });
+  await wallet.signClaim(preparation, registration.partyId, 3);
+  expect(provider.request).toHaveBeenLastCalledWith({
+    method: 'wallet_invokeSnap',
+    params: {
+      snapId: SNAP_ID,
+      request: {
+        method: 'canton_signHash',
+        params: {
+          keyIndex: 3,
+          hash: '0x' + '78'.repeat(32),
+          metadata: {
+            operation: 'Test token claim',
+            amount: '10 BASE',
+            tokenSymbol: 'BASE',
+            recipient: registration.partyId,
+          },
+        },
+      },
+    },
+  });
+  provider.request.mockClear();
+  await expect(wallet.signClaim({ ...preparation, hash: btoa('x') }, registration.partyId, 3)).rejects.toMatchObject({
+    kind: 'response',
+  });
+  expect(provider.request).not.toHaveBeenCalled();
+});

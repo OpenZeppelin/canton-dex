@@ -43,6 +43,11 @@ export interface CantonWallet {
   /** Reports account, network and disconnect events until the returned function is called. */
   subscribe(onChange: () => void): Promise<() => void>;
   publicKey(keyIndex: number): Promise<WalletKey>;
+  signClaim(
+    preparation: import('@canton-dex/shared').FaucetPreparation,
+    partyId: string,
+    keyIndex: number,
+  ): Promise<{ signature: string; fingerprint: string }>;
   /** Checks the registration against the approved party name and wallet key, then asks the Snap to sign. */
   signTopology(
     registration: TopologyRegistration,
