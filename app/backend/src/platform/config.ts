@@ -64,3 +64,6 @@ export const operatorCredentials = {
   clientSecret: required('DEX_OPERATOR_CLIENT_SECRET'),
 };
 export const contractDarPath = fileURLToPath(new URL(required('DEX_CONTRACT_DAR'), appDirectory));
+/** Set on development networks only. Without it the venue has no test-token faucet. */
+export const faucetDarPath =
+  process.env.DEX_FAUCET_DAR && fileURLToPath(new URL(process.env.DEX_FAUCET_DAR, appDirectory));

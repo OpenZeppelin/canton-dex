@@ -31,12 +31,6 @@ export interface OnboardingServices {
   readonly log: Pick<FastifyBaseLogger, 'warn'>;
 }
 
-function requireApproval(row: store.OnboardingRow) {
-  if (row.review_decision !== 'APPROVED' || !row.reviewed_by)
-    throw new HttpError(409, 'The venue must approve this application first');
-  return { reviewedBy: row.reviewed_by, approvedPoolIds: row.approved_pools };
-}
-
 /** Only canonical gRPC status values are safe to copy from the participant error into logs. */
 function ledgerErrorStatus(error: unknown): string {
   const { grpcCodeValue, code }: { grpcCodeValue?: unknown; code?: unknown } =
@@ -70,7 +64,7 @@ async function approvedApplication(db: Db, accountId: string, id: string) {
   const own = store.ownOnboarding(db, accountId, id);
   const reload = () => own.executeTakeFirstOrThrow(NotFound);
   const row = await reload();
-  return { reload, row, review: requireApproval(row) };
+  return { reload, row, review: store.requireApproval(row) };
 }
 
 async function requireReplaceableProof(db: Db, row: store.OnboardingRow) {
@@ -330,14 +324,14 @@ export async function prepareParty(
   const prepared = await store.savePartyProof(db, row, topology);
   if (prepared) return store.toOnboarding(prepared);
   const latest = await reload();
-  requireApproval(latest);
+  store.requireApproval(latest);
   const concurrent = store.toOnboarding(latest);
   if (concurrent.party?.publicKey !== publicKey) throw new HttpError(409, 'Another request changed this preparation');
   return concurrent;
 }
 
 function approvedPreparation(row: store.OnboardingRow, submission: PartySubmission) {
-  requireApproval(row);
+  store.requireApproval(row);
   const party = store.topologyPreparation(row);
   if (party?.preparationId !== submission.preparationId)
     throw new HttpError(409, 'This preparation is no longer current');
@@ -471,7 +465,7 @@ async function issueAccess(services: OnboardingServices, row: store.OnboardingRo
     row = claim;
   }
 
-  const { reviewedBy, approvedPoolIds } = requireApproval(row);
+  const { reviewedBy, approvedPoolIds } = store.requireApproval(row);
   const operator = await accountParty(db, reviewedBy);
   const commandId = row.issuance_command_id;
   const beginOffset = Number(row.issuance_begin_offset);

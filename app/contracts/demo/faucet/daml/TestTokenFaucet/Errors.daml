@@ -1,0 +1,44 @@
+-- | Test-token faucet error messages, shared with its tests.
+module TestTokenFaucet.Errors where
+
+-- Faucet configuration
+
+eIssuerIsOperator : Text
+eIssuerIsOperator = "The faucet issuer and operator must be different parties"
+
+eNoInstruments : Text
+eNoInstruments = "A faucet must approve at least one instrument"
+
+eDuplicateInstrument : Text
+eDuplicateInstrument = "Each instrument can appear only once"
+
+eInvalidPrecision : Text
+eInvalidPrecision = "Precision must be between 0 and 10"
+
+eInvalidInstrumentAmounts : Text
+eInvalidInstrumentAmounts = "The default amount must be positive and at most the maximum, both at the instrument's precision"
+
+-- Grants
+
+eGrantIdRequired : Text
+eGrantIdRequired = "A grant id is required"
+
+eInstrumentNotApproved : Text
+eInstrumentNotApproved = "The instrument is not approved by the faucet issuer"
+
+eAmountNotPositive : Text
+eAmountNotPositive = "Each granted amount must be positive"
+
+eAmountAboveMaximum : Text
+eAmountAboveMaximum = "The granted amount exceeds the instrument's maximum per grant"
+
+eAmountPrecision : Text
+eAmountPrecision = "The granted amount has too many decimal places for its instrument"
+
+-- Claims
+
+eRegistryIssuerMismatch : Text
+eRegistryIssuerMismatch = "The registry is not administered by the grant's issuer"
+
+eMintIncomplete : Text
+eMintIncomplete = "The mint did not complete with exactly one holding"

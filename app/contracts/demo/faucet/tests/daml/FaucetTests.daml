@@ -1,0 +1,317 @@
+-- | Tests of the test-token faucet: who may configure, issue, claim and retire, that a claim mints
+-- exactly once into the recipient's default account, and that the holdings are ordinary CIP-0112
+-- holdings. The faucet invariants F-1 to F-8 are listed in docs/contracts/flows/faucet.md.
+module FaucetTests where
+
+import DA.Assert ((===))
+import DA.Foldable (forA_)
+import DA.Optional (isNone)
+import DA.TextMap qualified as TextMap
+import DA.Time (days, hours, minutes, addRelTime)
+import Daml.Script
+import OpenZeppelin.Token.Cip112.TypesV1 (RegistryConfig(..))
+import OpenZeppelin.Token.Cip112.V1.Holding (TokenHolding(..))
+import OpenZeppelin.Token.Cip112.V1.Registry (TokenRules(..))
+import OpenZeppelin.Token.Cip112.V1.Transfer (TokenTransferInstruction)
+import Splice.Api.Token.AllocationInstructionV2 qualified as AI
+import Splice.Api.Token.AllocationV2 qualified as A
+import Splice.Api.Token.HoldingV2 qualified as H
+import Splice.Api.Token.MetadataV1 (ExtraArgs(..), emptyChoiceContext, emptyMetadata)
+import Splice.TokenStandard.Utils (accountParties, basicAccount)
+import TestTokenFaucet
+import TestTokenFaucet.Errors
+
+-- Fixtures
+
+data Parties = Parties with
+    issuer : Party
+    operator : Party
+    trader : Party
+    stranger : Party
+  deriving (Eq, Show)
+
+data Faucet = Faucet with
+    parties : Parties
+    rulesCid : ContractId TokenRules
+    faucetCid : ContractId TestTokenFaucet
+    disclosures : [Disclosure]
+
+usdc, btc, eth : FaucetInstrument
+usdc = FaucetInstrument with instrumentId = "USDC"; decimals = 6; defaultAmount = 10000.0; maxAmount = 1000000.0
+btc = FaucetInstrument with instrumentId = "BTC"; decimals = 8; defaultAmount = 0.1; maxAmount = 100.0
+eth = FaucetInstrument with instrumentId = "ETH"; decimals = 10; defaultAmount = 2.0; maxAmount = 1000.0
+
+approvedInstruments : [FaucetInstrument]
+approvedInstruments = [usdc, btc, eth]
+
+defaults : [TestTokenAmount]
+defaults = [TestTokenAmount "USDC" 10000.0, TestTokenAmount "BTC" 0.1, TestTokenAmount "ETH" 2.0]
+
+emptyArgs : ExtraArgs
+emptyArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
+
+registryFor : Party -> Script (ContractId TokenRules)
+registryFor admin = submit admin $ createCmd TokenRules with
+  config = RegistryConfig with admin; maxTTL = days 1; lockGrace = hours 1
+
+-- | The issuer's registry and faucet naming the operator, with the registry disclosed for claims.
+faucetFixture : Script Faucet
+faucetFixture = do
+  issuer <- allocateParty "Issuer"
+  operator <- allocateParty "Operator"
+  trader <- allocateParty "Trader"
+  stranger <- allocateParty "Stranger"
+  let parties = Parties with ..
+  rulesCid <- registryFor issuer
+  faucetCid <- submit issuer $ createCmd TestTokenFaucet with issuer; operator; rulesCid; instruments = approvedInstruments
+  Some rules <- queryDisclosure @TokenRules issuer rulesCid
+  pure Faucet with parties; rulesCid; faucetCid; disclosures = [rules]
+
+issueGrant : Faucet -> Party -> Text -> Optional [TestTokenAmount] -> Script (ContractId TestTokenGrant)
+issueGrant f recipient grantId requestedAmounts = submit f.parties.operator $
+  exerciseCmd f.faucetCid TestTokenFaucet_IssueGrant with recipient; grantId; requestedAmounts
+
+-- | The recipient claims with the registry disclosed, as a wallet would.
+claimAs : Faucet -> Party -> ContractId TestTokenGrant -> Script TestTokenClaim
+claimAs f recipient grantCid =
+  submit (actAs recipient <> discloseMany f.disclosures) $ exerciseCmd grantCid TestTokenGrant_Claim
+
+submitFailsWith : Text -> SubmitOptions -> Commands a -> Script ()
+submitFailsWith expected options commands = do
+  FailureStatusError status <- submitWithError options commands
+  status.message === expected
+
+submitFailsAuthorization : SubmitOptions -> Commands a -> Script ()
+submitFailsAuthorization options commands = do
+  AuthorizationError {} <- submitWithError options commands
+  pure ()
+
+submitNotFound : SubmitOptions -> Commands a -> Script ()
+submitNotFound options commands = do
+  ContractNotFound _ _ <- submitWithError options commands
+  pure ()
+
+holdingsOf : Party -> Script [(ContractId TokenHolding, TokenHolding)]
+holdingsOf owner = query @TokenHolding owner
+
+-- | Every holding of the claim, read as the recipient, must match its grant: issuer's instrument,
+-- exact amount, the recipient's default account and no lock.
+assertClaimedHoldings : Party -> Party -> [TestTokenAmount] -> [ContractId H.Holding] -> Script ()
+assertClaimedHoldings issuer recipient amounts holdingCids = do
+  length holdingCids === length amounts
+  forA_ (zip amounts holdingCids) $ \(expected, holdingCid) -> do
+    Some actual <- queryContractId recipient (fromInterfaceContractId @TokenHolding holdingCid)
+    actual.holding.amount === expected.amount
+    actual.holding.instrumentId === H.InstrumentId issuer expected.instrumentId
+    actual.holding.account === basicAccount recipient
+    actual.holding.lock === None
+
+-- Tests
+
+-- | Only the named recipient claims (F-3); a claim mints exactly the granted amounts, once, into
+-- the recipient's default account (F-4); the receipt is visible to issuer, operator and recipient
+-- and cannot be archived by its observers (F-5).
+test_recipient_claims_exact_grant_once : Script ()
+test_recipient_claims_exact_grant_once = script do
+  f@Faucet{parties} <- faucetFixture
+  grantCid <- issueGrant f parties.trader "grant-1" None
+  Some grant <- queryContractId parties.trader grantCid
+  grant.amounts === defaults
+
+  -- The operator, the issuer and a stranger cannot claim, even reading as the recipient.
+  forA_ [parties.operator, parties.issuer, parties.stranger] $ \actor ->
+    submitFailsAuthorization (actAs actor <> readAs parties.trader <> discloseMany f.disclosures) $
+      exerciseCmd grantCid TestTokenGrant_Claim
+
+  claim <- claimAs f parties.trader grantCid
+  assertClaimedHoldings parties.issuer parties.trader defaults claim.holdingCids
+  -- The mint offers are consumed inside the claim: nothing pending remains at the registry.
+  [] <- query @TokenTransferInstruction parties.trader
+  [] <- query @TokenTransferInstruction parties.issuer
+
+  -- The grant is consumed: a replay mints nothing more.
+  None <- queryContractId parties.trader grantCid
+  submitNotFound (actAs parties.trader <> discloseMany f.disclosures) $ exerciseCmd grantCid TestTokenGrant_Claim
+  holdings <- holdingsOf parties.trader
+  length holdings === 3
+
+  -- The receipt records the grant for the three stakeholders only, and none of them can remove it
+  -- but the issuer.
+  forA_ [parties.issuer, parties.operator, parties.trader] $ \reader -> do
+    Some receipt <- queryContractId reader claim.receiptCid
+    receipt.grantId === "grant-1"
+    receipt.recipient === parties.trader
+    receipt.amounts === defaults
+    receipt.holdingCids === claim.holdingCids
+  None <- queryContractId parties.stranger claim.receiptCid
+  forA_ [parties.operator, parties.trader] $ \actor ->
+    submitFailsAuthorization (actAs actor) $ exerciseCmd claim.receiptCid Archive
+  pure ()
+
+-- | The operator issues the defaults when no amounts are requested, the requested amounts
+-- otherwise, and may issue again after a claim; each grant mints independently (F-2, F-4).
+test_operator_issues_defaults_and_requested_amounts : Script ()
+test_operator_issues_defaults_and_requested_amounts = script do
+  f@Faucet{parties} <- faucetFixture
+  let requests =
+        [ ("first", None, defaults)
+        , ("second", Some [TestTokenAmount "BTC" 1.23456789, TestTokenAmount "USDC" 42.000001],
+            [TestTokenAmount "BTC" 1.23456789, TestTokenAmount "USDC" 42.000001])
+        , ("third", Some [TestTokenAmount "ETH" 0.0000000001], [TestTokenAmount "ETH" 0.0000000001])
+        , ("fourth", Some [TestTokenAmount "USDC" 1000000.0], [TestTokenAmount "USDC" 1000000.0])
+        ]
+  forA_ requests $ \(grantId, requested, expected) -> do
+    grantCid <- issueGrant f parties.trader grantId requested
+    Some grant <- queryContractId parties.trader grantCid
+    grant.amounts === expected
+    claim <- claimAs f parties.trader grantCid
+    assertClaimedHoldings parties.issuer parties.trader expected claim.holdingCids
+    Some receipt <- queryContractId parties.operator claim.receiptCid
+    receipt.amounts === expected
+    -- The faucet is nonconsuming: it stays for the next grant.
+    Some _ <- queryContractId parties.operator f.faucetCid
+    pure ()
+  holdings <- holdingsOf parties.trader
+  length holdings === 3 + 2 + 1 + 1
+
+-- | Only the operator issues grants, and only within the issuer's approval: approved instruments,
+-- positive amounts at most the maximum, at the instrument's precision, no duplicates, a grant id (F-2).
+test_issue_rejects_invalid_requests : Script ()
+test_issue_rejects_invalid_requests = script do
+  f@Faucet{parties} <- faucetFixture
+  let issue actor recipient grantId requestedAmounts = submitWithError actor $
+        exerciseCmd f.faucetCid TestTokenFaucet_IssueGrant with recipient; grantId; requestedAmounts
+      rejects expected requestedAmounts = submitFailsWith expected (actAs parties.operator) $
+        exerciseCmd f.faucetCid TestTokenFaucet_IssueGrant with
+          recipient = parties.trader; grantId = "invalid"; requestedAmounts
+
+  -- The issuer, the recipient and a stranger cannot issue, even reading as the operator.
+  forA_ [parties.issuer, parties.trader, parties.stranger] $ \actor -> do
+    AuthorizationError {} <- issue (actAs actor <> readAs parties.operator) parties.trader "unauthorized" None
+    pure ()
+
+  submitFailsWith eGrantIdRequired (actAs parties.operator) $
+    exerciseCmd f.faucetCid TestTokenFaucet_IssueGrant with
+      recipient = parties.trader; grantId = ""; requestedAmounts = None
+  rejects eNoInstruments (Some [])
+  rejects eInstrumentNotApproved (Some [TestTokenAmount "OTHER" 1.0])
+  rejects eAmountNotPositive (Some [TestTokenAmount "USDC" 0.0])
+  rejects eAmountNotPositive (Some [TestTokenAmount "USDC" (-1.0)])
+  rejects eAmountAboveMaximum (Some [TestTokenAmount "USDC" 1000000.000001])
+  rejects eAmountAboveMaximum (Some [TestTokenAmount "BTC" 100.00000001])
+  rejects eAmountPrecision (Some [TestTokenAmount "USDC" 0.0000001])
+  rejects eAmountPrecision (Some [TestTokenAmount "BTC" 0.000000001])
+  rejects eDuplicateInstrument (Some [TestTokenAmount "USDC" 1.0, TestTokenAmount "USDC" 2.0])
+  -- One bad amount rejects the whole request.
+  rejects eInstrumentNotApproved (Some [TestTokenAmount "USDC" 1.0, TestTokenAmount "OTHER" 1.0])
+
+  [] <- query @TestTokenGrant parties.trader
+  Some _ <- queryContractId parties.operator f.faucetCid
+  pure ()
+
+-- | Only the issuer creates a faucet, naming a different operator, with well-formed approved
+-- instruments (F-1).
+test_faucet_requires_valid_configuration : Script ()
+test_faucet_requires_valid_configuration = script do
+  issuer <- allocateParty "Issuer"
+  operator <- allocateParty "Operator"
+  rulesCid <- registryFor issuer
+  let faucet = TestTokenFaucet with issuer; operator; rulesCid; instruments = approvedInstruments
+  submitFailsAuthorization (actAs operator <> readAs issuer) $ createCmd faucet
+  submitMustFail issuer $ createCmd faucet with operator = issuer
+  submitMustFail issuer $ createCmd faucet with instruments = []
+  submitMustFail issuer $ createCmd faucet with instruments = [usdc, usdc with decimals = 2]
+  submitMustFail issuer $ createCmd faucet with instruments = [usdc with instrumentId = ""]
+  submitMustFail issuer $ createCmd faucet with instruments = [usdc with decimals = 11]
+  submitMustFail issuer $ createCmd faucet with instruments = [usdc with decimals = -1]
+  submitMustFail issuer $ createCmd faucet with instruments = [usdc with defaultAmount = 0.0]
+  submitMustFail issuer $ createCmd faucet with instruments = [usdc with maxAmount = 9999.0]
+  submitMustFail issuer $ createCmd faucet with instruments = [usdc with defaultAmount = 0.0000001]
+  submitMustFail issuer $ createCmd faucet with instruments = [usdc with maxAmount = 1000000.0000001]
+  -- Grants are created only through the faucet: the operator cannot forge one.
+  submitFailsAuthorization (actAs operator <> readAs issuer) $ createCmd TestTokenGrant with
+    issuer; operator; rulesCid; recipient = operator; grantId = "forged"; amounts = defaults
+  faucetCid <- submit issuer $ createCmd faucet
+  Some _ <- queryContractId operator faucetCid
+  pure ()
+
+-- | A grant bound to a registry the issuer does not administer cannot mint: a recipient who is no
+-- stakeholder of that registry cannot even fetch it with the grant's authority, and a recipient
+-- who is fails the issuer check (F-7).
+test_grant_bound_to_foreign_registry_cannot_mint : Script ()
+test_grant_bound_to_foreign_registry_cannot_mint = script do
+  f@Faucet{parties} <- faucetFixture
+  foreign <- allocateParty "ForeignIssuer"
+  foreignRulesCid <- registryFor foreign
+  Some foreignRules <- queryDisclosure @TokenRules foreign foreignRulesCid
+  -- Only the issuer can sign a grant, so a foreign binding needs the issuer's own mistake.
+  let grant = TestTokenGrant with
+        issuer = parties.issuer; operator = parties.operator; rulesCid = foreignRulesCid
+        recipient = parties.trader; grantId = "foreign"; amounts = defaults
+  grantCid <- submit parties.issuer $ createCmd grant
+  submitFailsAuthorization (actAs parties.trader <> discloseMany [foreignRules]) $
+    exerciseCmd grantCid TestTokenGrant_Claim
+  Some _ <- queryContractId parties.trader grantCid
+  [] <- holdingsOf parties.trader
+  -- The foreign admin itself can fetch its registry, and the grant's issuer check stops it.
+  adminGrantCid <- submit parties.issuer $ createCmd grant with recipient = foreign
+  submitFailsWith eRegistryIssuerMismatch (actAs foreign) $ exerciseCmd adminGrantCid TestTokenGrant_Claim
+  Some _ <- queryContractId foreign adminGrantCid
+  [] <- holdingsOf foreign
+  pure ()
+
+-- | The operator withdraws an unclaimed grant; the recipient and a stranger cannot, and a claimed
+-- grant is gone before anyone can (F-6).
+test_operator_withdraws_unclaimed_grant_only : Script ()
+test_operator_withdraws_unclaimed_grant_only = script do
+  f@Faucet{parties} <- faucetFixture
+  grantCid <- issueGrant f parties.trader "withdrawn" None
+  forA_ [parties.trader, parties.stranger] $ \actor ->
+    submitFailsAuthorization (actAs actor <> readAs parties.operator) $ exerciseCmd grantCid TestTokenGrant_Withdraw
+  submit parties.operator $ exerciseCmd grantCid TestTokenGrant_Withdraw
+  None <- queryContractId parties.trader grantCid
+  submitNotFound (actAs parties.trader <> discloseMany f.disclosures) $ exerciseCmd grantCid TestTokenGrant_Claim
+  [] <- holdingsOf parties.trader
+
+  -- The issuer retires a grant by archiving it.
+  secondCid <- issueGrant f parties.trader "retired" None
+  submit parties.issuer $ exerciseCmd secondCid Archive
+  None <- queryContractId parties.trader secondCid
+
+  -- A claimed grant no longer exists to withdraw.
+  thirdCid <- issueGrant f parties.trader "claimed" None
+  _ <- claimAs f parties.trader thirdCid
+  submitNotFound (actAs parties.operator) $ exerciseCmd thirdCid TestTokenGrant_Withdraw
+
+-- | Faucet holdings are ordinary CIP-0112 holdings of the issuer's registry: the recipient can
+-- allocate them for a settlement, as a pool request does, and withdraw the allocation (F-8).
+test_claimed_holdings_are_allocatable : Script ()
+test_claimed_holdings_are_allocatable = script do
+  f@Faucet{parties} <- faucetFixture
+  grantCid <- issueGrant f parties.trader "allocatable" (Some [TestTokenAmount "USDC" 250.0])
+  claim <- claimAs f parties.trader grantCid
+  [holdingCid] <- pure claim.holdingCids
+  now <- getTime
+  let deadline = addRelTime now (minutes 10)
+      account = basicAccount parties.trader
+      settlement = A.SettlementInfo with
+        executors = [parties.operator]; id = "faucet-allocation"; cid = None; meta = emptyMetadata
+      allocation = A.AllocationSpecification with
+        admin = parties.issuer; authorizer = account; transferLegSides = []
+        nextIterationFunding = Some (TextMap.singleton "USDC" 250.0)
+        settlementDeadline = Some deadline; committed = True; meta = emptyMetadata
+  result <- submit (actAs parties.trader <> discloseMany f.disclosures) $
+    exerciseCmd (toInterfaceContractId @AI.AllocationFactory f.rulesCid) AI.AllocationFactory_Allocate with
+      settlement; requestedAt = now; inputHoldingCids = [holdingCid]; allocation
+      actors = accountParties parties.issuer account; extraArgs = emptyArgs
+  AI.AllocationInstructionResult_Completed allocationCid <- pure result.output
+  -- The holding is locked by the allocation and returns on withdrawal after the deadline, as
+  -- CIP-0112 allows without the venue.
+  [] <- queryFilter @TokenHolding parties.trader (\h -> isNone h.holding.lock)
+  setTime (addRelTime deadline (minutes 1))
+  withdrawn <- submit (actAs parties.trader <> discloseMany f.disclosures) $
+    exerciseCmd allocationCid A.Allocation_Withdraw with actors = [parties.trader]; extraArgs = emptyArgs
+  withdrawn.output === A.AllocationResult_Withdrawn
+  [(_, returned)] <- queryFilter @TokenHolding parties.trader (\h -> isNone h.holding.lock)
+  returned.holding.amount === 250.0
+  returned.holding.account === account

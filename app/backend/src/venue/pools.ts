@@ -17,16 +17,23 @@ export async function venueSynchronizer(party: string): Promise<string> {
   return requireText(synchronizers[0]?.synchronizerId);
 }
 
-/** Reads the DVV's pool configurations and the pools delegated to the requesting operator in one snapshot. */
-async function venueCatalogue(party: string) {
+/** The venue DVV the operator service reads as, or null when the service cannot act as this operator party. */
+export async function venueDvv(operator: string): Promise<string | null> {
   const rights = await serviceUserRights(operatorLedger);
-  if (!rights.some(({ kind }) => kind && 'CanActAs' in kind && kind.CanActAs.value.party === party)) return null;
+  if (!rights.some(({ kind }) => kind && 'CanActAs' in kind && kind.CanActAs.value.party === operator)) return null;
   const readers = rights
     .flatMap(({ kind }) => (kind && 'CanReadAs' in kind ? [kind.CanReadAs.value.party] : []))
-    .filter((reader) => reader !== party);
+    .filter((reader) => reader !== operator);
   const [dvv] = readers;
   if (!dvv || readers.length !== 1)
     throw new HttpError(503, 'Expected one venue DVV in the operator service read rights');
+  return dvv;
+}
+
+/** Reads the DVV's pool configurations and the pools delegated to the requesting operator in one snapshot. */
+async function venueCatalogue(party: string) {
+  const dvv = await venueDvv(party);
+  if (!dvv) return null;
 
   const templates = await packages();
   const contracts = (

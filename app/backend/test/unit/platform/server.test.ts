@@ -1,5 +1,6 @@
 import { format } from 'node:url';
 import { expect, test, vi } from 'vitest';
+import { faucetLedger } from '../../../src/faucet/faucet-ledger.js';
 import { externalParties } from '../../../src/onboarding/external-parties.js';
 import { onboardingLedger } from '../../../src/onboarding/onboarding-ledger.js';
 import { backendHost, keycloakIssuer } from '../../../src/platform/config.js';
@@ -19,6 +20,7 @@ test('the compiled API starts and protects the onboarding routes', async () => {
     },
     parties: vi.mockObject(externalParties),
     ledger: vi.mockObject(onboardingLedger),
+    faucet: vi.mockObject(faucetLedger),
   });
   const instanceId = crypto.randomUUID();
   app.server.prependListener('request', (_request, response) => response.setHeader('x-test-instance', instanceId));
