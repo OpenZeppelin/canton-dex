@@ -20,6 +20,29 @@ export const appProviderDiscoveryUrl = new URL(
   `${keycloakInternalUrl}/realms/AppProvider/.well-known/openid-configuration`,
 );
 
+async function ensureServiceUserRights(
+  administrator: Ledger,
+  reader: LedgerApi,
+  userId: string,
+  expectedRights: Awaited<ReturnType<typeof userRights>>,
+  primaryParty?: string,
+) {
+  const mismatch = `The Ledger API rights for service user ${userId} do not match its configured rights`;
+  const identity = primaryParty ? { primaryParty } : {};
+  await ensureDexLedgerUser(administrator.api, userId, identity);
+  const missingRights = async () => {
+    const currentRights = await userRights(reader, userId);
+    if (currentRights.some((right) => !expectedRights.some((expected) => isDeepStrictEqual(expected, right)))) {
+      throw new Error(mismatch);
+    }
+    return expectedRights.filter((expected) => !currentRights.some((right) => isDeepStrictEqual(expected, right)));
+  };
+  const missing = await missingRights();
+  if (!missing.length) return;
+  await ensureDexLedgerUser(administrator.api, userId, { ...identity, rights: missing });
+  if ((await missingRights()).length) throw new Error(mismatch);
+}
+
 /** Lets the operator service sign as the operator, read as the DVV and manage the DEX realm's Ledger API users. */
 async function ensureOperatorUser(
   administrator: Ledger,
@@ -33,11 +56,7 @@ async function ensureOperatorUser(
     { kind: { CanActAs: { value: { party } } } },
     { kind: { CanReadAs: { value: { party: dvv } } } },
   ];
-  await ensureDexLedgerUser(administrator.api, userId, rights, party);
-  const held = await userRights(operatorApi, userId);
-  if (held.length !== rights.length || rights.some((right) => !held.some((entry) => isDeepStrictEqual(entry, right)))) {
-    throw new Error('The operator service has unexpected Ledger API rights');
-  }
+  await ensureServiceUserRights(administrator, operatorApi, userId, rights, party);
 }
 
 /** Registers the DEX realm on the participant. An existing registration must match the realm's token settings. */
@@ -63,7 +82,7 @@ async function ensureIdentityProvider(administrator: Ledger): Promise<void> {
 }
 
 /** Signs in once and returns a client for Keycloak's realm administration API. */
-async function keycloakAdmin() {
+export async function keycloakAdmin() {
   const admin = await fetch(`${keycloakInternalUrl}/realms/master/protocol/openid-connect/token`, {
     method: 'POST',
     redirect: 'error',
@@ -77,12 +96,12 @@ async function keycloakAdmin() {
   });
   if (!admin.ok) throw new Error(`Keycloak bootstrap authentication failed (HTTP ${String(admin.status)})`);
   const { access_token: token } = (await admin.json()) as { access_token: string };
-  return async <T = undefined>(realm: string, path: string, body?: object): Promise<T> => {
+  return async <T = undefined>(realm: string, path: string, body?: object, method = 'POST'): Promise<T> => {
     const response = await fetch(`${keycloakInternalUrl}/admin/realms/${encodeURIComponent(realm)}/${path}`, {
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
       redirect: 'error',
       signal: AbortSignal.timeout(10_000),
-      ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
+      ...(body ? { method, body: JSON.stringify(body) } : {}),
     });
     if (!response.ok)
       throw new Error(`Keycloak identity ${body ? 'setup' : 'lookup'} failed (HTTP ${String(response.status)})`);
@@ -104,17 +123,33 @@ const machinePolicy = {
   directAccessGrantsEnabled: false,
 };
 
-/** Finds the client's enabled service account. Passing scopes allows bootstrap to create a missing client. */
-async function machineClient(admin: KeycloakAdmin, realm: string, clientId: string, createWithScopes?: string[]) {
+export const ledgerAudienceMapper = {
+  name: 'ledger-audience',
+  protocol: 'openid-connect',
+  protocolMapper: 'oidc-audience-mapper',
+  config: { 'included.custom.audience': dexAudience, 'access.token.claim': 'true' },
+};
+
+/** Finds the client's enabled service account, optionally creating it when missing. */
+async function machineClient(
+  admin: KeycloakAdmin,
+  realm: string,
+  clientId: string,
+  create?: {
+    defaultClientScopes: string[];
+    secret?: string;
+    protocolMappers?: (typeof ledgerAudienceMapper)[];
+  },
+) {
   const query = `clients?${new URLSearchParams({ clientId }).toString()}`;
   type KeycloakClient = Record<string, unknown> & { id: string };
   let clients = await admin<KeycloakClient[]>(realm, query);
   if (!clients.length) {
-    if (!createWithScopes) throw new Error(`The ${realm} realm is missing its declared client ${clientId}`);
+    if (!create) throw new Error(`The ${realm} realm is missing its declared client ${clientId}`);
     await admin(realm, 'clients', {
       ...machinePolicy,
       clientId,
-      defaultClientScopes: createWithScopes,
+      ...create,
       optionalClientScopes: [],
     });
     clients = await admin<KeycloakClient[]>(realm, query);
@@ -153,33 +188,30 @@ async function verifyServiceToken(
     throw new Error(`Keycloak returned a token for a different client than ${client.clientId}`);
 }
 
-/** Imports the demo operator into Keycloak and checks the saved login, including when the user already exists. */
-async function importDemoOperator(admin: KeycloakAdmin, subject: string, username: string): Promise<void> {
-  const email = required('DEX_DEMO_OPERATOR_EMAIL');
+/** Sets the configured password only after verifying that the login belongs to the expected demo subject. */
+export async function ensureDemoLogin(
+  admin: KeycloakAdmin,
+  login: { id: string; username: string; email: string; firstName: string; lastName: string; emailVerified?: boolean },
+  password: string,
+) {
   await admin(dexIdentityProviderId, 'partialImport', {
     ifResourceExists: 'SKIP',
-    users: [
-      {
-        id: subject,
-        username,
-        email,
-        firstName: 'Venue',
-        lastName: 'Operator',
-        enabled: true,
-        credentials: [{ type: 'password', value: required('DEX_DEMO_OPERATOR_PASSWORD') }],
-      },
-    ],
+    users: [{ ...login, enabled: true }],
   });
-  const user = await admin<Record<string, unknown>>(dexIdentityProviderId, `users/${encodeURIComponent(subject)}`);
+  const query = new URLSearchParams({ username: login.username, exact: 'true' });
+  const matches = await admin<Record<string, unknown>[]>(dexIdentityProviderId, `users?${query.toString()}`);
+  const user = matches.length === 1 ? matches[0] : undefined;
   if (
-    user.id !== subject ||
-    user.username !== username.toLowerCase() ||
-    user.email !== email.toLowerCase() ||
+    user?.id !== login.id ||
+    user.username !== login.username ||
+    user.email !== login.email ||
     user.enabled !== true ||
     user.serviceAccountClientId != null
   ) {
-    throw new Error('The imported Keycloak user does not match the demo operator');
+    throw new Error(`The Keycloak login ${login.username} does not match its active demo identity`);
   }
+  const credential = { type: 'password', value: password, temporary: false };
+  await admin(dexIdentityProviderId, `users/${encodeURIComponent(login.id)}/reset-password`, credential, 'PUT');
 }
 
 /** Checks that the realm's declared operator client is the configured service identity, and returns its Ledger API access. */
@@ -192,11 +224,37 @@ async function operatorService(admin: KeycloakAdmin): Promise<LedgerApi> {
   return ledgerForCaller(ledgerApiUrl, token);
 }
 
+export function walletProvisionerCredentials() {
+  const clientId = required('DEX_PROVISIONER_CLIENT_ID');
+  const clientSecretEnv = 'DEX_PROVISIONER_CLIENT_SECRET';
+  const clientSecret = required(clientSecretEnv);
+  if (clientId === operatorCredentials.clientId || clientSecret === operatorCredentials.clientSecret) {
+    throw new Error('The wallet provisioner requires its own Keycloak client and secret');
+  }
+  return { configUrl: operatorCredentials.configUrl, clientId, clientSecret, clientSecretEnv };
+}
+
+async function ensureWalletProvisioner(administrator: Ledger, admin: KeycloakAdmin, reservedUsers: readonly string[]) {
+  const credentials = walletProvisionerCredentials();
+  const client = await machineClient(admin, dexIdentityProviderId, credentials.clientId, {
+    defaultClientScopes: ['basic'],
+    secret: credentials.clientSecret,
+    protocolMappers: [ledgerAudienceMapper],
+  });
+  if (reservedUsers.includes(client.userId)) throw new Error('The wallet provisioner must have its own Ledger user');
+  const token = await serviceTokens(credentials).getAccessToken();
+  await verifyServiceToken(client, token, keycloakIssuer, dexAudience);
+  const rights = [{ kind: { IdentityProviderAdmin: { value: {} } } }];
+  await ensureServiceUserRights(administrator, ledgerForCaller(ledgerApiUrl, token), client.userId, rights);
+}
+
 /** Authenticates the seeder so bootstrap can revoke any rights left by an interrupted run. */
 export async function connectSeeder(administrator: Ledger) {
   const admin = await keycloakAdmin();
   const realm = 'AppProvider';
-  const client = await machineClient(admin, realm, 'dex-demo-seeder', ['basic', 'audience_canton_network']);
+  const client = await machineClient(admin, realm, 'dex-demo-seeder', {
+    defaultClientScopes: ['basic', 'audience_canton_network'],
+  });
   if (
     [required('DEX_DEMO_OPERATOR_SUBJECT'), operatorCredentials.userId, administrator.identity.userId].includes(
       client.userId,
@@ -230,13 +288,24 @@ export async function provisionIdentities(
 ): Promise<void> {
   await clearSeederRights(administrator, seeder.identity.userId, [operator, dvv]);
   const subject = required('DEX_DEMO_OPERATOR_SUBJECT');
-  const username = required('DEX_DEMO_OPERATOR_USERNAME');
+  const username = required('DEX_DEMO_OPERATOR_USERNAME').trim().toLowerCase();
   const operatorApi = await operatorService(admin);
   const principals = [subject, operatorCredentials.userId, administrator.identity.userId, seeder.identity.userId];
   if (new Set(principals).size !== principals.length)
     throw new Error('The demo requires separate browser and service identities');
-  await importDemoOperator(admin, subject, username);
+  await ensureDemoLogin(
+    admin,
+    {
+      id: subject,
+      username,
+      email: required('DEX_DEMO_OPERATOR_EMAIL').trim().toLowerCase(),
+      firstName: 'Venue',
+      lastName: 'Operator',
+    },
+    required('DEX_DEMO_OPERATOR_PASSWORD'),
+  );
   await ensureIdentityProvider(administrator);
+  if (process.env.WALLET_CLIENT_ID) await ensureWalletProvisioner(administrator, admin, principals);
   await ensureOperatorUser(administrator, operatorApi, operator, dvv);
   await clearBrowserRights(administrator, operatorApi, subject);
   const account = await db

@@ -249,6 +249,8 @@ describe.skipIf(!hasDatabase)('applications', () => {
         createdAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{3}(\d{3})?)?Z$/) as string,
         review: null,
         party: null,
+        pendingPartyChallenge: null,
+        verifiedPartyId: null,
         ledgerSteps: [],
         suggestedPartyHint: 'dex_browser_trader',
       });

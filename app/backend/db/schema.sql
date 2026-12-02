@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS onboardings (
     topology JSONB,
     preparation_expires_at TIMESTAMPTZ,
     party_signature TEXT,
+    party_challenge JSONB,
     registration_attempts INTEGER CHECK (registration_attempts > 0),
     party_status TEXT CHECK (party_status IN ('PREPARED', 'SUBMITTING', 'UNRESOLVED', 'REJECTED', 'CONFLICT', 'CONFIRMED')),
     issuance_command_id UUID,
@@ -36,9 +37,16 @@ CREATE TABLE IF NOT EXISTS onboardings (
         jsonb_typeof(topology->'partyId') IS NOT DISTINCT FROM 'string' AND (topology->>'partyId') ~ '[^[:space:]]'
     )),
     CONSTRAINT onboarding_progress CHECK (
-        num_nulls(preparation_id, topology, preparation_expires_at, party_status) IN (0, 4)
-        -- A signature is kept exactly while the party is being registered or is registered.
-        AND (party_signature IS NOT NULL) = COALESCE(party_status IN ('SUBMITTING', 'UNRESOLVED', 'CONFLICT', 'CONFIRMED'), false)
+        num_nulls(preparation_id, preparation_expires_at, party_status) IN (0, 3)
+        AND num_nonnulls(topology, party_challenge) = num_nonnulls(preparation_id)
+        AND CASE WHEN party_challenge IS NULL THEN
+            (party_signature IS NOT NULL) = COALESCE(party_status IN ('SUBMITTING', 'UNRESOLVED', 'CONFLICT', 'CONFIRMED'), false)
+        ELSE
+            party_signature IS NULL
+            AND party_status IN ('PREPARED', 'CONFIRMED')
+            AND jsonb_typeof(party_challenge->'partyId') IS NOT DISTINCT FROM 'string'
+            AND (party_challenge->>'partyId') ~ '[^[:space:]]'
+        END
         AND (registration_attempts IS NULL OR party_signature IS NOT NULL)
         AND num_nulls(issuance_command_id, issuance_begin_offset) IN (0, 2)
         AND (issuance_command_id IS NULL
@@ -52,5 +60,6 @@ ALTER TABLE onboardings ADD COLUMN IF NOT EXISTS registration_block TEXT
     CHECK (registration_block IS NULL OR (party_status IS NOT DISTINCT FROM 'REJECTED'
         AND registration_block IN ('PARTY_ALLOCATION_LIMIT', 'PARTY_ALLOCATION_DENIED', 'PARTY_SESSION_EXPIRED')));
 
-CREATE UNIQUE INDEX IF NOT EXISTS onboarding_signed_party
-    ON onboardings ((topology->>'partyId')) WHERE party_signature IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS onboarding_proven_or_signed_party
+    ON onboardings ((coalesce(topology->>'partyId', party_challenge->>'partyId')))
+    WHERE party_signature IS NOT NULL OR party_status = 'CONFIRMED';

@@ -1,18 +1,12 @@
+import { status } from '@grpc/grpc-js';
 import type { PartyTopology } from '@canton-dex/shared';
 import { verifyPreparedTopology, type SigningAlgorithm } from '@canton-dex/shared/topology';
-import type { LedgerApi } from './ledger.js';
+import { epochNanos, packageRegistered, type LedgerApi } from './ledger.js';
 import { ledgerSignature, signingIdentity } from './party-topology.js';
 
 /** SDK calls can reject with a Canton error body. Each field still needs a type or value check. */
 function cantonError(error: unknown): { code?: unknown; cause?: unknown; grpcCodeValue?: unknown } {
   return typeof error === 'object' && error !== null ? error : {};
-}
-
-/** Parses an RFC 3339 UTC timestamp with up to nine fraction digits. */
-function epochNanos(timestamp: string): bigint {
-  const [, seconds, fraction = ''] = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?Z$/.exec(timestamp) ?? [];
-  if (!seconds) throw new Error('Invalid package vetting timestamp');
-  return BigInt(Date.parse(seconds + 'Z')) * 1_000_000n + BigInt(fraction.padEnd(9, '0'));
 }
 
 /**
@@ -24,16 +18,21 @@ export function allocationFailure(error: unknown) {
   // Canton can wrap EXTERNAL_PARTY_ALREADY_EXISTS in INVALID_ARGUMENT or ALREADY_EXISTS.
   if (
     code === 'EXTERNAL_PARTY_ALREADY_EXISTS' ||
-    ((grpcCodeValue === 3 || grpcCodeValue === 6) &&
+    ((grpcCodeValue === status.INVALID_ARGUMENT || grpcCodeValue === status.ALREADY_EXISTS) &&
+      code !== undefined &&
       typeof cause === 'string' &&
       /\bEXTERNAL_PARTY_ALREADY_EXISTS\(\d+,[^)]*\):|\bParty \S+ already exists on synchronizer \S+$/.test(cause))
   )
     return 'already-allocated';
-  if (grpcCodeValue === 3) return 'invalid-argument';
-  if (grpcCodeValue === 7 && typeof cause === 'string' && /\bUser quota of party allocations exhausted\b/i.test(cause))
+  if (grpcCodeValue === status.INVALID_ARGUMENT) return 'invalid-argument';
+  if (
+    grpcCodeValue === status.PERMISSION_DENIED &&
+    typeof cause === 'string' &&
+    /\bUser quota of party allocations exhausted\b/i.test(cause)
+  )
     return 'allocation-limit';
-  if (grpcCodeValue === 7) return 'unauthorized';
-  if (grpcCodeValue === 16) return 'unauthenticated';
+  if (grpcCodeValue === status.PERMISSION_DENIED) return 'unauthorized';
+  if (grpcCodeValue === status.UNAUTHENTICATED) return 'unauthenticated';
   return undefined;
 }
 
@@ -76,9 +75,9 @@ export async function isHostedAndVetted(
   identityProviderId: string,
   packageId: string,
 ) {
-  const [synchronizers, { packageStatus }, { vettedPackages = [] }] = await Promise.all([
+  const [synchronizers, registered, { vettedPackages = [] }] = await Promise.all([
     api.connectedSynchronizers({ party: party.partyId, identityProviderId }),
-    api.get('/v2/packages/{package-id}/status', { path: { 'package-id': packageId } }),
+    packageRegistered(api, packageId),
     api.post('/v2/package-vetting/list', {
       body: {
         packageMetadataFilter: { packageIds: [packageId] },
@@ -103,7 +102,7 @@ export async function isHostedAndVetted(
           (!vetted.validUntilExclusive || now < epochNanos(vetted.validUntilExclusive)),
       ),
   );
-  return mayConfirm && packageStatus === 'PACKAGE_STATUS_REGISTERED' && isVetted;
+  return mayConfirm && registered && isVetted;
 }
 
 /** Generates and checks the participant's topology for this party identity and host. */

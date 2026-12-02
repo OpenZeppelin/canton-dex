@@ -17,6 +17,11 @@ export interface Profile {
   partyId: string | null;
 }
 
+/** The active Canton Ledger API user that the approved trader's Gateway session must match. */
+export interface WalletUser {
+  userId: string;
+}
+
 export interface PoolSummary {
   poolId: string;
   name: string;
@@ -50,15 +55,20 @@ export const OnboardingApplication = Type.Object(
 );
 export type OnboardingApplication = Static<typeof OnboardingApplication>;
 
+export const OnboardingPath = Type.Object({ onboardingId: Type.String({ format: 'uuid' }) });
+export type OnboardingPath = Static<typeof OnboardingPath>;
+
 /** The name part of a party identifier, such as `dex_acme`. */
-export const PartyHint = Type.String({ pattern: '^dex_[a-z0-9][a-z0-9_]{0,59}$' });
+export const PartyHint = Type.String({ pattern: '^dex_[a-z0-9][a-z0-9_]*$', maxLength: 64 });
+
+export const ApprovedPoolIds = Type.Array(nonBlank(500), { minItems: 1, maxItems: 20 });
 
 /** The body of a review. An approval names one to twenty pools; a rejection names none and has no party hint. */
 export const ReviewDecision = Type.Union([
   Type.Object(
     {
       decision: Type.Literal('APPROVED'),
-      approvedPoolIds: Type.Array(nonBlank(500), { minItems: 1, maxItems: 20 }),
+      approvedPoolIds: ApprovedPoolIds,
       partyHint: Type.Union([PartyHint, Type.Null()]),
     },
     { additionalProperties: false },
@@ -87,10 +97,41 @@ export interface Review {
 export const PartyKey = Type.Object({ publicKey: nonBlank(200) }, { additionalProperties: false });
 export type PartyKey = Static<typeof PartyKey>;
 
+// Canton splits on the first ::. Each component may contain a single colon or spaces.
+const partyIdPattern = /^(?:(?!::)[A-Za-z0-9:_ -]){1,185}::(?:(?!::)[A-Za-z0-9:_ -]){1,68}$/;
+export const PartyId = Type.String({ pattern: partyIdPattern.source });
+
+export function isPartyId(value: unknown): value is string {
+  return typeof value === 'string' && partyIdPattern.test(value);
+}
+
+export const PartyChallengeRequest = Type.Object({ partyId: PartyId }, { additionalProperties: false });
+export type PartyChallengeRequest = Static<typeof PartyChallengeRequest>;
+
+const preparationId = Type.String({ format: 'uuid' });
+export const PartyConfirmation = Type.Object({ preparationId }, { additionalProperties: false });
+export type PartyConfirmation = Static<typeof PartyConfirmation>;
+
+/** The wallet creates a Ping using the exact operator, synchronizer, template and challenge supplied here. */
+export interface PartyChallenge {
+  preparationId: string;
+  partyId: string;
+  operator: string;
+  synchronizerId: string;
+  templateId: string;
+  challenge: string;
+  expiresAt: string;
+}
+
+/** The Ping arguments that the wallet submits and the venue verifies for this challenge. */
+export function pingArguments(partyId: string, operator: string, challenge: string) {
+  return { initiator: partyId, responder: operator, id: challenge };
+}
+
 /** The body of `POST /v1/onboardings/:id/party/submit`. Omit the signature only to retry a saved one. */
 export const PartySubmission = Type.Object(
   {
-    preparationId: Type.String({ format: 'uuid' }),
+    preparationId,
     signature: Type.Optional(nonBlank(100)),
   },
   { additionalProperties: false },
@@ -129,6 +170,11 @@ export function preparationTimeRemaining(expiresAt: string, now: number): number
   return Date.parse(expiresAt) - now;
 }
 
+/** A proof is usable only while its deadline is valid and still in the future. */
+export function isPreparationExpired(expiresAt: string, now = Date.now()): boolean {
+  return !(preparationTimeRemaining(expiresAt, now) > 0);
+}
+
 /** One pool grant created by the issuance transaction. The grant is the on-ledger evidence of the approval. */
 export interface LedgerStep {
   poolId: string;
@@ -156,6 +202,8 @@ export interface Onboarding {
   createdAt: string;
   review: Review | null;
   party: PartyPreparation | null;
+  pendingPartyChallenge: PartyChallenge | null;
+  verifiedPartyId: string | null;
   ledgerSteps: LedgerStep[];
   suggestedPartyHint: string;
 }
@@ -217,6 +265,16 @@ export interface FaucetPreparation {
   expiresAt: string;
 }
 
+export interface WalletFaucetGrant {
+  grantId: string;
+  amounts: TokenAmount[];
+  partyId: string;
+  synchronizerId: string;
+  grantContractId: string;
+  grantTemplateId: string;
+  registry: { templateId: string; contractId: string; createdEventBlob: string };
+}
+
 /** The body of `POST /v1/faucet/claims/submit`. */
 export const FaucetSubmission = Type.Object(
   { grantId: Type.String({ format: 'uuid' }), signature: nonBlank(100) },
@@ -235,11 +293,36 @@ export interface Balance {
   locked: string;
 }
 
-/** The `application/problem+json` body of every error response. */
-export interface ProblemDetails {
+/** Codes the DEX uses to distinguish failures that share an HTTP status. */
+export type ProblemCode =
+  | PartyRegistrationBlock
+  | 'INVALID_REQUEST'
+  | 'UNKNOWN_ONBOARDING_POOL'
+  | 'INVALID_PARTY_KEY'
+  | 'INVALID_PREPARATION_SIGNATURE'
+  | 'PARTY_ALREADY_EXISTS'
+  | 'PARTY_ALREADY_LINKED'
+  | 'PARTY_ALLOCATION_REJECTED'
+  | 'PARTY_ALLOCATION_UNCONFIRMED'
+  | 'PARTY_CHALLENGE_EXPIRED'
+  | 'PARTY_CHALLENGE_REPLACED'
+  | 'PARTY_NOT_LOCAL'
+  | 'PARTY_PROOF_HISTORY_UNAVAILABLE'
+  | 'PARTY_PROOF_PACKAGE_UNAVAILABLE'
+  | 'PARTY_PROOF_PENDING'
+  | 'PARTY_TOPOLOGY_CHANGED'
+  | 'ISSUANCE_HISTORY_UNAVAILABLE'
+  | 'REVIEW_AUTHORITY_CHANGED'
+  | 'FAUCET_NOT_CONFIGURED'
+  | 'PARTY_REQUIRED'
+  | 'AMOUNT_NOT_GRANTED'
+  | 'CLAIM_EXPIRED';
+
+/** The `application/problem+json` body of an error response. Clients may receive codes from a newer server. */
+export interface ProblemDetails<Code extends string = ProblemCode> {
   status: number;
   title?: string;
   detail?: string;
   /** Separates failures that share an HTTP status, such as `PARTY_ALREADY_EXISTS`. */
-  code?: string;
+  code?: Code;
 }

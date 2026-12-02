@@ -2,7 +2,7 @@
 
 .DEFAULT_GOAL := docker-run
 
-compose := ./scripts/compose.sh -f demo/compose.yaml
+compose := ./scripts/compose.sh
 
 .PHONY: docker-build docker-run docker-localnet docker-stop docker-clean docker-logs
 
@@ -11,7 +11,7 @@ docker-build:
 
 docker-run:
 	@$(compose) --progress plain up --build --wait --wait-timeout 1200 --remove-orphans $(DOCKER_RUN_FLAGS)
-	@$(compose) ps --format '{{title .Service}}: {{range .Publishers}}{{if .PublishedPort}}http://localhost:{{.PublishedPort}}{{end}}{{end}}' frontend backend
+	@$(compose) ps --format '{{title .Service}}: {{range .Publishers}}{{if .PublishedPort}}http://localhost:{{.PublishedPort}}{{end}}{{end}}' frontend backend wallet-gateway
 
 docker-localnet:
 	@$(compose) -f docker/modules/stack/native.yaml run --build --rm bootstrap

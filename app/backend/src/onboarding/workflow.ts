@@ -1,12 +1,17 @@
 import { isDeepStrictEqual } from 'node:util';
+import { status } from '@grpc/grpc-js';
 import type { FastifyBaseLogger } from 'fastify';
 import {
-  preparationTimeRemaining,
+  isPreparationExpired,
   registrationPartyHint,
   type Onboarding,
   type OnboardingApplication,
+  type PartyChallenge,
+  type PartyChallengeRequest,
   type PartySubmission,
+  type PartyTopology,
   type ReviewDecision,
+  type WalletUser,
 } from '@canton-dex/shared';
 import type { Account, Caller } from '../iam/authentication.js';
 import { accountParty } from '../iam/store.js';
@@ -15,6 +20,7 @@ import { AccessDenied, HttpError, NotFound } from '../platform/errors.js';
 import type { OperatorPools } from '../venue/pools.js';
 import type { Issuance, OnboardingLedger } from './onboarding-ledger.js';
 import type { ExternalParties } from './external-parties.js';
+import { verifyTopologySignature } from './party-topology.js';
 import * as store from './store.js';
 
 export interface OnboardingServices {
@@ -23,6 +29,164 @@ export interface OnboardingServices {
   readonly ledger: OnboardingLedger;
   readonly operatorPools: OperatorPools;
   readonly log: Pick<FastifyBaseLogger, 'warn'>;
+}
+
+export function requireApproval(row: store.OnboardingRow) {
+  if (row.review_decision !== 'APPROVED' || !row.reviewed_by)
+    throw new HttpError(409, 'The venue must approve this application first');
+  return { reviewedBy: row.reviewed_by, approvedPoolIds: row.approved_pools };
+}
+
+/** Only canonical gRPC status values are safe to copy from the participant error into logs. */
+function ledgerErrorStatus(error: unknown): string {
+  const { grpcCodeValue, code }: { grpcCodeValue?: unknown; code?: unknown } =
+    typeof error === 'object' && error !== null ? error : {};
+  const value = grpcCodeValue ?? code;
+  for (const [name, number] of Object.entries(status)) {
+    if (typeof number === 'number' && (number === value || name === value)) return name;
+  }
+  return 'UNKNOWN';
+}
+
+export async function ensureWalletUser(
+  { db, parties, log }: Pick<OnboardingServices, 'db' | 'parties' | 'log'>,
+  trader: Caller,
+): Promise<WalletUser> {
+  await store.requirePartyCreationApproval(db, trader.account.id);
+  try {
+    await parties.enableUser(trader, { preservePrimaryParty: true });
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    log.warn(
+      { accountId: trader.account.id, grpcStatus: ledgerErrorStatus(error) },
+      'Could not provision the wallet user',
+    );
+    throw new HttpError(503, 'The venue could not enable your wallet user on Canton. Try again.');
+  }
+  return { userId: trader.account.subject };
+}
+
+async function approvedApplication(db: Db, accountId: string, id: string) {
+  const own = store.ownOnboarding(db, accountId, id);
+  const reload = () => own.executeTakeFirstOrThrow(NotFound);
+  const row = await reload();
+  return { reload, row, review: requireApproval(row) };
+}
+
+async function requireReplaceableProof(db: Db, row: store.OnboardingRow) {
+  if (
+    row.party_status === 'CONFIRMED' ||
+    (row.party_signature && row.party_status !== 'CONFLICT') ||
+    (await accountParty(db, row.account_id))
+  ) {
+    throw new HttpError(409, 'This application already has a signed or linked party');
+  }
+}
+
+const replacedChallenge = () => new HttpError(409, 'This challenge is no longer current', 'PARTY_CHALLENGE_REPLACED');
+const expiredChallenge = () =>
+  new HttpError(409, 'The challenge expired. Request a new challenge.', 'PARTY_CHALLENGE_EXPIRED');
+
+function publicChallenge(
+  {
+    partyId,
+    operator,
+    synchronizerId,
+    nonce,
+    expiresAt,
+    preparationId,
+  }: NonNullable<ReturnType<typeof store.readChallenge>>,
+  templateId: string,
+): PartyChallenge {
+  return { partyId, operator, synchronizerId, templateId, challenge: nonce, expiresAt, preparationId };
+}
+
+export async function challengeParty(
+  { db, ledger }: OnboardingServices,
+  id: string,
+  trader: Caller,
+  { partyId }: PartyChallengeRequest,
+): Promise<PartyChallenge> {
+  const { reload, row, review } = await approvedApplication(db, trader.account.id, id);
+  const prior = store.readChallenge(row);
+  if (row.party_status === 'CONFIRMED') throw replacedChallenge();
+  if (prior?.partyId === partyId && !isPreparationExpired(prior.expiresAt))
+    return publicChallenge(prior, ledger.pingTemplateId);
+  await requireReplaceableProof(db, row);
+  const context = await ledger.pingContext(partyId);
+  const reviewer = await accountParty(db, review.reviewedBy);
+  if (reviewer !== context.operator) {
+    if (
+      !reviewer ||
+      !(await ledger.reviewTransferred(reviewer, context.operator, review.approvedPoolIds).catch(() => false))
+    )
+      throw new HttpError(503, 'The reviewing operator is unavailable');
+    if (!(await store.reopenUnprovenReview(db, row))) throw replacedChallenge();
+    throw new HttpError(
+      409,
+      'The current venue operator must review the approved pools again',
+      'REVIEW_AUTHORITY_CHANGED',
+    );
+  }
+  const saved = (await store.savePartyProof(db, row, { ...context, partyId })) ?? (await reload());
+  const winner = store.readChallenge(saved);
+  if (saved.party_status !== 'PREPARED' || winner?.partyId !== partyId || isPreparationExpired(winner.expiresAt))
+    throw replacedChallenge();
+  return publicChallenge(winner, ledger.pingTemplateId);
+}
+
+export async function confirmParty(
+  services: OnboardingServices,
+  id: string,
+  trader: Caller,
+  preparationId: string,
+): Promise<Onboarding> {
+  const { db, ledger } = services;
+  const { row, reload } = await approvedApplication(db, trader.account.id, id);
+  const proof = store.readChallenge(row);
+  if (proof?.preparationId !== preparationId) throw replacedChallenge();
+  let confirmed = row;
+  if (row.party_status !== 'CONFIRMED') {
+    const observed = await ledger.hasPing(proof).catch((error: unknown) => {
+      if (
+        error instanceof HttpError &&
+        error.code === 'PARTY_PROOF_HISTORY_UNAVAILABLE' &&
+        isPreparationExpired(proof.expiresAt)
+      )
+        return false;
+      throw error;
+    });
+    if (!observed) {
+      if (isPreparationExpired(proof.expiresAt)) throw expiredChallenge();
+      throw new HttpError(409, 'Waiting for the wallet confirmation on Canton', 'PARTY_PROOF_PENDING');
+    }
+    confirmed = (await store.confirmRegistration(db, row)) ?? (await reload());
+    if (confirmed.party_status !== 'CONFIRMED' || confirmed.preparation_id !== preparationId) throw replacedChallenge();
+  }
+  await issueAccess(services, confirmed, !confirmed.issuance_command_id && !confirmed.issuance_unresolved);
+  return store.toOnboarding(await reload());
+}
+
+export async function discardPartyChallenge(
+  { db, ledger }: OnboardingServices,
+  id: string,
+  trader: Caller,
+  preparationId: string,
+): Promise<Onboarding> {
+  const accountId = trader.account.id;
+  const row =
+    (await store.discardPartyChallenge(db, accountId, id, preparationId)) ??
+    (await store.ownOnboarding(db, accountId, id).executeTakeFirstOrThrow(NotFound));
+  const proof = row.party_status === 'PREPARED' && store.readChallenge(row);
+  return store.toOnboarding(row, proof ? publicChallenge(proof, ledger.pingTemplateId) : null);
+}
+
+export async function retryIssuance(services: OnboardingServices, id: string, trader: Caller): Promise<Onboarding> {
+  const { reload, row } = await approvedApplication(services.db, trader.account.id, id);
+  if (row.party_status !== 'CONFIRMED')
+    throw new HttpError(409, 'Verify control of the party before issuing pool access');
+  await issueAccess(services, row, true);
+  return store.toOnboarding(await reload());
 }
 
 /** An operator needs an active delegation to list or review applications, even if it currently covers no pools. */
@@ -58,7 +222,7 @@ export async function submitApplication(
 /** Lists all applications, oldest first, for an operator with an active delegation. */
 export async function listApplications(services: OnboardingServices, operator: Caller): Promise<Onboarding[]> {
   await requireDelegatedPools(services, operator);
-  return (await store.listApplicationRows(services.db)).map(store.toOnboarding);
+  return (await store.listApplicationRows(services.db)).map((row) => store.toOnboarding(row));
 }
 
 /**
@@ -77,14 +241,15 @@ export async function reviewApplication(
   const operator = caller.account;
   const approvedPoolIds = [...new Set(decision.approvedPoolIds)].sort();
   const application = store.applicationById(db, id);
-  const row = await application.executeTakeFirst();
-  if (!row) throw new NotFound();
+  const reload = () => application.executeTakeFirstOrThrow(NotFound);
+  const row = await reload();
   if (row.account_id === operator.id) throw new AccessDenied();
   if (!row.review_decision) {
     if (
+      row.topology &&
       row.party_status === 'CONFIRMED' &&
       decision.partyHint &&
-      decision.partyHint !== store.toOnboarding(row).suggestedPartyHint
+      decision.partyHint !== store.suggestedPartyHint(row)
     ) {
       throw new HttpError(409, 'This application already has a registered party with a different name');
     }
@@ -94,11 +259,11 @@ export async function reviewApplication(
     const reviewed = await store.saveReview(db, id, operator.id, { ...decision, approvedPoolIds });
     if (reviewed) {
       await issueAccess(services, reviewed, true);
-      return store.toOnboarding(await application.executeTakeFirstOrThrow());
+      return store.toOnboarding(await reload());
     }
   }
   // Another review was saved first, possibly by a concurrent request.
-  const saved = store.toOnboarding(await application.executeTakeFirstOrThrow());
+  const saved = store.toOnboarding(await reload());
   if (
     saved.review?.reviewedBy !== operator.id ||
     saved.review.decision !== decision.decision ||
@@ -117,26 +282,46 @@ export async function prepareParty(
   trader: Caller,
   publicKey: string,
 ): Promise<Onboarding> {
-  const { db, parties } = services;
-  const own = store.ownOnboarding(db, trader.account.id, id);
-  const row = await own.executeTakeFirst();
-  if (!row) throw new NotFound();
+  const { db, parties, log } = services;
+  const { reload, row } = await approvedApplication(db, trader.account.id, id);
   const onboarding = store.toOnboarding(row);
-  store.requireApproval(onboarding);
   const { party } = onboarding;
-  const expired = party?.status === 'PREPARED' && preparationTimeRemaining(party.expiresAt, Date.now()) <= 0;
+  const expired = party?.status === 'PREPARED' && isPreparationExpired(party.expiresAt);
   if (party && party.status !== 'REJECTED' && !expired) {
     if (party.publicKey !== publicKey) throw new HttpError(409, 'A different wallet key is already prepared');
     return onboarding;
   }
-  await parties.enableUser(trader);
-  const topology = await parties.prepare(trader, registrationPartyHint(onboarding), publicKey);
-  const prepared = await store.savePreparation(db, row, topology);
+  await requireReplaceableProof(db, row);
+  let topology: PartyTopology;
+  try {
+    await parties.enableUser(trader);
+    topology = await parties.prepare(trader, registrationPartyHint(onboarding), publicKey);
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    log.warn({ onboardingId: id, grpcStatus: ledgerErrorStatus(error) }, 'Could not prepare party topology');
+    throw new HttpError(500, 'The request could not be completed');
+  }
+  const prepared = await store.savePartyProof(db, row, topology);
   if (prepared) return store.toOnboarding(prepared);
-  const concurrent = store.toOnboarding(await own.executeTakeFirstOrThrow());
-  store.requireApproval(concurrent);
+  const latest = await reload();
+  requireApproval(latest);
+  const concurrent = store.toOnboarding(latest);
   if (concurrent.party?.publicKey !== publicKey) throw new HttpError(409, 'Another request changed this preparation');
   return concurrent;
+}
+
+function approvedPreparation(row: store.OnboardingRow, submission: PartySubmission) {
+  requireApproval(row);
+  const party = store.topologyPreparation(row);
+  if (party?.preparationId !== submission.preparationId)
+    throw new HttpError(409, 'This preparation is no longer current');
+  if (party.status === 'CONFLICT' || party.status === 'REJECTED')
+    throw new HttpError(409, 'This party preparation was rejected');
+  if (party.status === 'PREPARED' && isPreparationExpired(party.expiresAt)) {
+    throw new HttpError(409, 'The party preparation expired. Prepare it again before signing.');
+  }
+  if (submission.signature) verifyTopologySignature(party, submission.signature);
+  return party;
 }
 
 /** Saves the wallet's signature and resumes registration and pool issuance. A retry may reuse the saved signature. */
@@ -147,9 +332,9 @@ export async function submitParty(
   submission: PartySubmission,
 ): Promise<Onboarding> {
   const { db } = services;
-  const allocationAttempt = await store.reserveRegistration(db, trader.account.id, id, submission);
-  const row = await store.ownOnboarding(db, trader.account.id, id).executeTakeFirstOrThrow();
-  return resume(services, trader, row, { allocationAttempt });
+  const allocationAttempt = await store.reserveRegistration(db, trader.account.id, id, submission, approvedPreparation);
+  const reload = () => store.getCurrentPreparation(db, trader.account.id, id, submission.preparationId);
+  return resume(services, trader, await reload(), { allocationAttempt, reload });
 }
 
 /**
@@ -163,25 +348,31 @@ export async function readOwnApplication(
 ): Promise<Onboarding | null> {
   const row = await store.ownOnboarding(services.db, trader.account.id, id).executeTakeFirst();
   if (!row && id !== undefined) throw new NotFound();
+  if (row?.party_status === 'PREPARED') {
+    const proof = store.readChallenge(row);
+    if (proof) return store.toOnboarding(row, publicChallenge(proof, services.ledger.pingTemplateId));
+  }
   return row ? resume(services, trader, row) : null;
 }
 
 /**
  * Reconciles party registration before pool issuance. Reads check the ledger for committed results.
- * The request that submitted the preparation can also send commands. Its allocation attempt must still
- * be current before it can register the party.
+ * A submission follows its original preparation through every reload. Its allocation attempt must
+ * still be current before it can register the party.
  */
 async function resume(
   services: OnboardingServices,
   trader: Caller,
   row: store.OnboardingRow,
-  dispatch?: { allocationAttempt: number | undefined },
+  dispatch?: { allocationAttempt: number | undefined; reload: () => Promise<store.OnboardingRow> },
 ): Promise<Onboarding> {
   const isRegistering = row.party_status === 'SUBMITTING' || row.party_status === 'UNRESOLVED';
   const isIssuing = row.party_status === 'CONFIRMED' && !row.ledger_steps;
   if (row.review_decision !== 'APPROVED' || !(isRegistering || isIssuing)) return store.toOnboarding(row);
 
-  const reload = () => store.ownOnboarding(services.db, trader.account.id, row.id).executeTakeFirstOrThrow();
+  const reload =
+    dispatch?.reload ??
+    (() => store.ownOnboarding(services.db, trader.account.id, row.id).executeTakeFirstOrThrow(NotFound));
   if (isRegistering) {
     const mayAllocate = dispatch?.allocationAttempt === row.registration_attempts;
     await registerParty(services, trader, row, mayAllocate ? dispatch.allocationAttempt : undefined);
@@ -201,22 +392,19 @@ async function registerParty(
   row: store.OnboardingRow,
   allocationAttempt?: number,
 ): Promise<void> {
-  const { party } = store.toOnboarding(row);
+  const party = store.topologyPreparation(row);
   const signature = row.party_signature;
   if (!party || !signature) throw new Error('Missing signed party topology');
 
   let isAllocating = false;
+  let isRegistered: boolean;
   try {
-    let isRegistered = await parties.isRegistered(trader, party);
+    isRegistered = await parties.isRegistered(trader, party);
     if (!isRegistered && allocationAttempt !== undefined) {
       isAllocating = true;
       await parties.allocate(trader, party, signature);
       isAllocating = false;
       isRegistered = await parties.isRegistered(trader, party);
-    }
-    if (!isRegistered) {
-      await store.saveRegistrationFailure(db, row, 'UNRESOLVED');
-      return;
     }
   } catch (error) {
     warnUnresolved(log, row.id, 'Confirming party registration', error);
@@ -234,7 +422,11 @@ async function registerParty(
     return;
   }
 
-  await store.confirmRegistration(db, row, party.partyId);
+  if (!isRegistered) {
+    await store.saveRegistrationFailure(db, row, 'UNRESOLVED');
+    return;
+  }
+  await store.confirmRegistration(db, row);
 }
 
 /**
@@ -257,14 +449,13 @@ async function issueAccess(services: OnboardingServices, row: store.OnboardingRo
     row = claim;
   }
 
-  const onboarding = store.toOnboarding(row);
-  const { reviewedBy, approvedPoolIds } = store.requireApproval(onboarding);
+  const { reviewedBy, approvedPoolIds } = requireApproval(row);
   const operator = await accountParty(db, reviewedBy);
   const commandId = row.issuance_command_id;
   const beginOffset = Number(row.issuance_begin_offset);
-  if (!operator || !commandId || !onboarding.party || row.issuance_begin_offset === null)
+  const trader = store.verifiedPartyId(row);
+  if (!operator || !commandId || !trader || row.issuance_begin_offset === null)
     throw new Error('Incomplete ledger issuance claim');
-  const trader = onboarding.party.partyId;
   const claim = store.issuanceClaim(db, row.id, commandId, beginOffset);
 
   let issuance: Issuance | undefined;

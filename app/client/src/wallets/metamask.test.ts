@@ -213,6 +213,17 @@ it('classifies failed Snap requests and preserves existing WalletErrors', async 
   }
 });
 
+it('drops a signing prompt when its session ends during topology verification', async () => {
+  const { provider } = flask({ [SNAP_ID]: installed });
+  const lifetime = new AbortController();
+  const wallet = createMetaMaskWallet(window, lifetime.signal);
+  await wallet.connect();
+  const signed = wallet.signTopology(registration, signer, 7);
+  lifetime.abort();
+  await expect(signed).rejects.toMatchObject({ name: 'AbortError' });
+  expect(provider.request).not.toHaveBeenCalledWith(expect.objectContaining({ method: 'wallet_invokeSnap' }));
+});
+
 it('rejects a malformed Snap installation result', async () => {
   const { provider } = flask();
   provider.request.mockResolvedValueOnce({}).mockResolvedValueOnce(null);

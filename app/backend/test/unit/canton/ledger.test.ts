@@ -150,6 +150,48 @@ it('keeps SDK credentials isolated, refreshes expired tokens, and preserves the 
   });
 });
 
+it('checks the participant’s authenticated user before the first command and after a token refresh', async () => {
+  let now = Date.now();
+  vi.spyOn(Date, 'now').mockImplementation(() => now);
+  let userId = 'someone-else';
+  const token = vi.fn(() => ({ access_token: accessToken('operator'), expires_in: 60 }));
+  const authenticate = vi.fn(() => ({ user: { id: userId } }));
+  const submit = vi.fn(() => ({ transaction: { updateId: 'ok' } }));
+  const routes: Record<string, () => object> = {
+    '/discovery': () => ({ token_endpoint: 'http://auth.test/token' }),
+    '/token': token,
+    '/v2/version': () => ({ version: '3.7.3' }),
+    '/v2/authenticated-user': authenticate,
+    '/v2/commands/submit-and-wait-for-transaction': submit,
+  };
+  vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+    const path = new URL(new Request(input, init).url).pathname;
+    const respond = routes[path];
+    if (!respond) throw new Error(`Unexpected Ledger request: ${path}`);
+    return Promise.resolve(Response.json(respond()));
+  });
+  const client = ledger('operator');
+  const mismatch = 'The participant authenticated a different Ledger user';
+  await Promise.all([
+    expect(client.submit(['party'], [], [])).rejects.toThrow(mismatch),
+    expect(client.sdk()).rejects.toThrow(mismatch),
+  ]);
+  expect(token).toHaveBeenCalledOnce();
+  expect(authenticate).toHaveBeenCalledOnce();
+  expect(submit).not.toHaveBeenCalled();
+  userId = 'operator';
+  await client.submit(['party'], [], []);
+  now += 61_000;
+  userId = 'different-user';
+  await Promise.all([
+    expect(client.submit(['party'], [], [])).rejects.toThrow(mismatch),
+    expect(client.sdk()).rejects.toThrow(mismatch),
+  ]);
+  expect(token).toHaveBeenCalledTimes(2);
+  expect(authenticate).toHaveBeenCalledTimes(3);
+  expect(submit).toHaveBeenCalledOnce();
+});
+
 it('aborts stalled authentication and ledger response bodies at the HTTP deadline', async () => {
   const schedule = globalThis.setTimeout;
   const timeout = vi
@@ -189,7 +231,9 @@ it('aborts stalled authentication and ledger response bodies at the HTTP deadlin
       stalled = path;
       closed = Promise.withResolvers<undefined>();
       const client = ledger('operator', origin);
-      await expect(client.primaryParty()).rejects.toThrow();
+      await expect(client.primaryParty()).rejects.toMatchObject({
+        cause: { message: 'Participant HTTP request timed out' },
+      });
       await closed.promise;
     }
     expect(timeout.mock.calls.filter(([, delay]) => delay === 60_000).length).toBeGreaterThanOrEqual(2);
@@ -230,10 +274,10 @@ it('creates users in the DEX identity provider and checks existing users before 
   });
 
   request.mockResolvedValueOnce({ user: provisioner });
-  await ensureDexLedgerUser(api, provisioner.id, adminRights);
+  await ensureDexLedgerUser(api, provisioner.id, { rights: adminRights });
   expect(request.mock.lastCall?.[0].params).toMatchObject({ body: { user: provisioner, rights: adminRights } });
   request.mockRejectedValueOnce(exists).mockResolvedValueOnce({ user: provisioner }).mockResolvedValueOnce({});
-  await ensureDexLedgerUser(api, provisioner.id, adminRights);
+  await ensureDexLedgerUser(api, provisioner.id, { rights: adminRights });
   expect(request.mock.lastCall?.[0].params).toEqual({
     requestMethod: 'post',
     resource: '/v2/users/{user-id}/rights',
@@ -241,12 +285,12 @@ it('creates users in the DEX identity provider and checks existing users before 
     body: { userId: provisioner.id, identityProviderId: dexIdentityProviderId, rights: adminRights },
   });
 
-  for (const [account, rights] of [
+  for (const [account, options] of [
     [user, undefined],
-    [provisioner, adminRights],
+    [provisioner, { rights: adminRights }],
   ] as const) {
     request.mockRejectedValueOnce(exists).mockResolvedValueOnce({ user: { ...account, isDeactivated: true } });
-    await expect(ensureDexLedgerUser(api, account.id, rights)).rejects.toThrow('active DEX identity');
+    await expect(ensureDexLedgerUser(api, account.id, options)).rejects.toThrow('active DEX identity');
     expect(request.mock.lastCall?.[0].params.requestMethod).toBe('get');
   }
 });

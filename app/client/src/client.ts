@@ -1,18 +1,24 @@
 import type {
   Balance,
   FaucetClaim,
+  WalletFaucetGrant,
   FaucetInstrument,
   FaucetPreparation,
   FaucetRequest,
   FaucetSubmission,
   Onboarding,
   OnboardingApplication,
+  PartyChallenge,
+  PartyChallengeRequest,
+  PartyConfirmation,
   PartyKey,
   PartySubmission,
   PoolSummary,
+  ProblemCode,
   ProblemDetails,
   Profile,
   ReviewDecision,
+  WalletUser,
 } from '@canton-dex/shared';
 
 export interface RequestOptions {
@@ -36,35 +42,37 @@ export interface DexClientConfig {
  */
 export type DexClientErrorKind = 'authentication' | 'http' | 'network' | 'response';
 
+type ReceivedProblem = Partial<ProblemDetails<string>>;
+
 /**
  * A failed request. A cancelled request rejects with the caller's signal reason instead.
  * `problem` and `cause` are copied from the server and the runtime without redaction.
  */
 export class DexClientError extends Error {
   readonly status: number | undefined;
-  readonly problem: Partial<ProblemDetails> | undefined;
+  readonly problem: ReceivedProblem | undefined;
 
   constructor(
     readonly kind: DexClientErrorKind,
     message: string,
-    {
-      status,
-      problem,
-      cause,
-    }: { status?: number; problem?: Partial<ProblemDetails> | undefined; cause?: unknown } = {},
+    { status, problem, cause }: { status?: number; problem?: ReceivedProblem | undefined; cause?: unknown } = {},
   ) {
     super(message, { cause });
     this.name = 'DexClientError';
     this.status = status;
     this.problem = problem;
   }
+
+  hasCode(...codes: ProblemCode[]): boolean {
+    return codes.some((code) => code === this.problem?.code);
+  }
 }
 
 /** Keeps the Problem Details fields that have the expected type and drops everything else. */
-function readProblem(body: unknown): Partial<ProblemDetails> | undefined {
+function readProblem(body: unknown): ReceivedProblem | undefined {
   if (typeof body !== 'object' || body === null) return undefined;
   const source: Record<string, unknown> = { ...body };
-  const problem: Partial<ProblemDetails> = {};
+  const problem: ReceivedProblem = {};
   for (const field of ['title', 'detail', 'code'] as const) {
     const value = source[field];
     if (typeof value === 'string') problem[field] = value;
@@ -87,8 +95,15 @@ function pathSegment(id: string): string {
 export function createDexClient({ baseUrl, getAccessToken, fetchImpl = globalThis.fetch }: DexClientConfig) {
   const base = baseUrl.trim().replace(/\/+$/, '');
 
-  /** Sends a POST when `body` is given and a GET otherwise. `nullable` accepts a JSON `null` result. */
-  async function send<T>(path: string, { signal }: RequestOptions = {}, body?: unknown, nullable = false): Promise<T> {
+  async function send<T>(
+    path: string,
+    { signal }: RequestOptions = {},
+    {
+      body,
+      nullable = false,
+      method = body === undefined ? 'GET' : 'POST',
+    }: { body?: unknown; nullable?: boolean; method?: 'POST' | 'GET' } = {},
+  ): Promise<T> {
     signal?.throwIfAborted();
     let token: string | null;
     try {
@@ -104,7 +119,7 @@ export function createDexClient({ baseUrl, getAccessToken, fetchImpl = globalThi
     let response: Response;
     try {
       response = await fetchImpl(base + path, {
-        method: body === undefined ? 'GET' : 'POST',
+        method,
         headers: {
           accept: 'application/json, application/problem+json',
           authorization: `Bearer ${token}`,
@@ -152,29 +167,42 @@ export function createDexClient({ baseUrl, getAccessToken, fetchImpl = globalThi
     me: async (options?: RequestOptions) => send<Profile>('/v1/me', options),
     faucet: {
       receipt: (grantId: string, options?: RequestOptions) =>
-        send<FaucetClaim | null>('/v1/faucet/claims/' + pathSegment(grantId), options, undefined, true),
+        send<FaucetClaim | null>('/v1/faucet/claims/' + pathSegment(grantId), options, { nullable: true }),
       instruments: (options?: RequestOptions) => send<FaucetInstrument[]>('/v1/faucet', options),
       balances: (options?: RequestOptions) => send<Balance[]>('/v1/balances', options),
       prepare: (request: FaucetRequest, options?: RequestOptions) =>
-        send<FaucetPreparation>('/v1/faucet/claims', options, request),
+        send<FaucetPreparation>('/v1/faucet/claims', options, { body: request }),
+      walletGrant: (request: FaucetRequest, options?: RequestOptions) =>
+        send<WalletFaucetGrant>('/v1/faucet/wallet-grants', options, { body: request }),
       submit: (request: FaucetSubmission, options?: RequestOptions) =>
-        send<FaucetClaim>('/v1/faucet/claims/submit', options, request),
+        send<FaucetClaim>('/v1/faucet/claims/submit', options, { body: request }),
     },
     onboarding: {
       /** The trader's own onboarding, or null before they have applied. */
       mine: async (options?: RequestOptions) =>
-        send<Onboarding | null>('/v1/onboardings/mine', options, undefined, true),
+        send<Onboarding | null>('/v1/onboardings/mine', options, { nullable: true }),
+      ensureWalletUser: async (options?: RequestOptions) =>
+        send<WalletUser>('/v1/onboardings/mine/wallet-user', options, { method: 'POST' }),
       /** Fails with HTTP 409 when the account already has an application or a party. */
       submitApplication: async (application: OnboardingApplication, options?: RequestOptions) =>
-        send<Onboarding>('/v1/onboardings', options, application),
+        send<Onboarding>('/v1/onboardings', options, { body: application }),
       /** Another account's record returns HTTP 404. */
       get: async (id: string, options?: RequestOptions) => send<Onboarding>(onboardingPath(id), options),
       /** Prepares the approved party for this key. The result holds the hash the wallet must sign. */
       prepareParty: async (id: string, key: PartyKey, options?: RequestOptions) =>
-        send<Onboarding>(`${onboardingPath(id)}/party/prepare`, options, key),
+        send<Onboarding>(`${onboardingPath(id)}/party/prepare`, options, { body: key }),
       /** Registers the party with the wallet's signature. Read the status to follow the ledger confirmation. */
       confirmParty: async (id: string, submission: PartySubmission, options?: RequestOptions) =>
-        send<Onboarding>(`${onboardingPath(id)}/party/submit`, options, submission),
+        send<Onboarding>(`${onboardingPath(id)}/party/submit`, options, { body: submission }),
+      /** Reuses an unexpired challenge for the selected party. */
+      challengeParty: async (id: string, input: PartyChallengeRequest, options?: RequestOptions) =>
+        send<PartyChallenge>(`${onboardingPath(id)}/party/challenge`, options, { body: input }),
+      confirmPartyProof: async (id: string, input: PartyConfirmation, options?: RequestOptions) =>
+        send<Onboarding>(`${onboardingPath(id)}/party/confirm`, options, { body: input }),
+      discardPartyChallenge: async (id: string, input: PartyConfirmation, options?: RequestOptions) =>
+        send<Onboarding>(`${onboardingPath(id)}/party/discard`, options, { body: input }),
+      issue: async (id: string, options?: RequestOptions) =>
+        send<Onboarding>(`${onboardingPath(id)}/issue`, options, { method: 'POST' }),
     },
     pools: {
       /** Pools the operator can approve; other accounts receive an empty list. */
@@ -185,7 +213,7 @@ export function createDexClient({ baseUrl, getAccessToken, fetchImpl = globalThi
       listOnboardings: async (options?: RequestOptions) => send<Onboarding[]>('/v1/admin/onboardings', options),
       /** An identical repeat by the same operator returns the saved review; a different one fails with HTTP 409. */
       reviewOnboarding: async (id: string, decision: ReviewDecision, options?: RequestOptions) =>
-        send<Onboarding>(`/v1/admin/onboardings/${pathSegment(id)}/review`, options, decision),
+        send<Onboarding>(`/v1/admin/onboardings/${pathSegment(id)}/review`, options, { body: decision }),
     },
   };
 }

@@ -8,7 +8,7 @@ import { afterAll, beforeAll, beforeEach, expect, vi } from 'vitest';
 import type { FaucetLedger } from '../../src/faucet/faucet-ledger.js';
 import type { ExternalParties } from '../../src/onboarding/external-parties.js';
 import { Ledger } from '../../src/canton/ledger.js';
-import type { OnboardingLedger } from '../../src/onboarding/onboarding-ledger.js';
+import { onboardingLedger, type OnboardingLedger } from '../../src/onboarding/onboarding-ledger.js';
 import { findOrCreateAccount } from '../../src/iam/store.js';
 import { createDatabase, type Db } from '../../src/platform/database.js';
 import { createApp } from '../../src/platform/server.js';
@@ -79,6 +79,10 @@ export function useOnboardingApp() {
     isRegistered: vi.fn<ExternalParties['isRegistered']>(),
   };
   const issuance = {
+    pingTemplateId: onboardingLedger.pingTemplateId,
+    reviewTransferred: vi.fn<OnboardingLedger['reviewTransferred']>(),
+    pingContext: vi.fn<OnboardingLedger['pingContext']>(),
+    hasPing: vi.fn<OnboardingLedger['hasPing']>(),
     ledgerEnd: vi.fn<OnboardingLedger['ledgerEnd']>(),
     issue: vi.fn<OnboardingLedger['issue']>(),
     recover: vi.fn<OnboardingLedger['recover']>(),
@@ -137,7 +141,10 @@ export function useOnboardingApp() {
   beforeEach(() => {
     vi.restoreAllMocks();
     const boundaries = [...Object.values(parties), ...Object.values(issuance), ...Object.values(faucet)];
-    for (const mock of [operatorPools, ...boundaries]) mock.mockReset();
+    for (const mock of [operatorPools, ...boundaries]) {
+      if (vi.isMockFunction(mock)) mock.mockReset();
+    }
+    issuance.reviewTransferred.mockResolvedValue(true);
     operatorPools.mockResolvedValue([{ poolId: 'operator-pool', name: 'Operator pool' }]);
     parties.enableUser.mockResolvedValue(undefined);
     parties.isRegistered.mockResolvedValue(false);

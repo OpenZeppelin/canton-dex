@@ -1,0 +1,526 @@
+import { DexClientError, type DexClient } from '../client.js';
+import { isPartyId, isPreparationExpired, type Onboarding, type PartyChallenge } from '@canton-dex/shared';
+import { createWalletConnection, type WalletConnection, type WalletSession } from './connection.js';
+import { selectCantonWallet, selectedPartyWallet } from './picker.js';
+import { readWalletSession, writeWalletSession, type PartyAccount, type PartyWallet } from './party-wallet.js';
+import { isUserRejection } from './wallet.js';
+
+type Intent = 'create' | 'existing';
+type Phase = 'intent' | 'wallet' | 'party' | 'snap' | 'confirmed';
+interface WalletOption {
+  readonly id: 'snap' | 'cip103';
+  readonly label: string;
+  readonly disabledReason?: string | undefined;
+}
+
+interface Config {
+  request: Onboarding;
+  onboarding: DexClient['onboarding'];
+  gatewayUrl?: string | undefined;
+  onChanged: () => void;
+  snapConnection?: WalletConnection | undefined;
+}
+
+const confirmationInterval = 2500;
+const maxRetryInterval = 10_000;
+
+function options(intent: Intent | null, status: Onboarding['status']): readonly WalletOption[] {
+  return [
+    {
+      id: 'snap',
+      label: 'MetaMask + Canton Snap',
+      disabledReason:
+        status === 'PARTY_CONFLICT'
+          ? 'This registration conflicts with another party. Choose a CIP-0103 wallet to continue.'
+          : intent === 'existing'
+            ? 'The Canton Snap registers new parties. Choose a CIP-0103 wallet to link an existing party.'
+            : undefined,
+    },
+    { id: 'cip103', label: 'Canton wallet (CIP-0103)' },
+  ];
+}
+
+const emptySession = {
+  snapSession: null as WalletSession | null,
+  accounts: [] as readonly string[],
+  partyId: '',
+  partyIdIssue: null as string | null,
+  submitted: false,
+  checkingProof: false,
+  discarding: false,
+  canLink: false,
+  creationInstructions: null as string | null,
+  canReopenCreation: false,
+  offerManualCreation: false,
+  busy: false,
+  error: null as string | null,
+};
+
+const manualCreation = 'Create the party in your wallet, return here and refresh your accounts.';
+const gatewayCreation = 'Set your new party as primary in Wallet Gateway, then return here and choose it to link.';
+
+/** Owns wallet selection, authorization and resumption for one trader's approved request. */
+export function createPartyWizard(config: Config) {
+  const { onboarding, onChanged } = config;
+  const { accountId, id: requestId } = config.request;
+  let { status, pendingPartyChallenge } = config.request;
+  const storageKeyPrefix = 'canton-dex:party:' + JSON.stringify([accountId, requestId]);
+  const dismissedKey = storageKeyPrefix + ':dismissed';
+  let proof: PartyChallenge | null = null;
+  const lastIntent = status === 'PARTY_CONFLICT' ? null : readWalletSession(storageKeyPrefix + ':intent');
+  const intent: Intent | null = lastIntent === 'create' || lastIntent === 'existing' ? lastIntent : null;
+  let state = {
+    ...emptySession,
+    intent,
+    phase: (intent ? 'wallet' : 'intent') as Phase,
+    options: options(intent, status),
+    gatewayUrl: readWalletSession(storageKeyPrefix + ':gateway') ?? config.gatewayUrl ?? '',
+  };
+  const listeners = new Set<() => void>();
+  const snapConnection = config.snapConnection ?? createWalletConnection(accountId);
+  let lifetime = new AbortController();
+  let wallet: PartyWallet | undefined;
+  let accounts: readonly PartyAccount[] = [];
+  let attemptKey = '';
+  let latestAccountReadId = 0;
+  let unsubscribe: (() => void) | undefined;
+  let checkTimer: ReturnType<typeof setTimeout> | undefined;
+
+  let confirmation: { controller: AbortController; result: Promise<'pending' | undefined> } | undefined;
+  let retryInterval = confirmationInterval;
+  let showingConfirmationError = false;
+
+  function update(changes: Partial<typeof state>, errorSource?: 'confirmation') {
+    if ('error' in changes) showingConfirmationError = errorSource === 'confirmation';
+    const next = { ...state, ...changes };
+    const { partyId } = next;
+    const submitted = !!partyId && proof?.partyId === partyId;
+    const issue = next.phase === 'party' && partyId && !submitted ? partyIdIssue(partyId) : null;
+    const checkingProof = confirmation !== undefined;
+    const canLink =
+      next.phase === 'party' && !next.busy && !checkingProof && (submitted || (!!wallet && !!partyId && !issue));
+    state = { ...next, submitted, checkingProof, partyIdIssue: issue, canLink };
+    for (const listener of listeners) listener();
+  }
+  function resetSession(leaveSnap = state.phase === 'snap' || snapConnection.getSnapshot().connecting) {
+    lifetime.abort();
+    lifetime = new AbortController();
+    stopChecking();
+    unsubscribe?.();
+    unsubscribe = undefined;
+    wallet?.dispose();
+    wallet = undefined;
+    if (leaveSnap) snapConnection.disconnect();
+    accounts = [];
+  }
+  function chooseIntent(intent: Intent | null, error: string | null = null) {
+    if (state.phase === 'confirmed') return;
+    resetSession();
+    writeWalletSession(storageKeyPrefix + ':intent', intent);
+    update({
+      ...emptySession,
+      intent,
+      phase: intent ? 'wallet' : 'intent',
+      options: options(intent, status),
+      error,
+      partyId: intent ? (proof?.partyId ?? '') : '',
+    });
+  }
+  function disconnected() {
+    chooseIntent(state.intent, 'The wallet account or network changed. Connect again.');
+  }
+  async function run<T>(work: (signal: AbortSignal) => T) {
+    if (state.busy) return;
+    const { signal } = lifetime;
+    update({ busy: true, error: null });
+    try {
+      signal.throwIfAborted();
+      const result = await work(signal);
+      if (!signal.aborted) return result;
+    } catch (cause) {
+      if (!signal.aborted) showError(cause);
+    } finally {
+      if (!signal.aborted) update({ busy: false });
+    }
+  }
+  function showError(cause: unknown, source?: 'confirmation') {
+    const invalidProof =
+      state.phase === 'party' &&
+      proof &&
+      cause instanceof DexClientError &&
+      cause.hasCode('PARTY_CHALLENGE_EXPIRED', 'PARTY_CHALLENGE_REPLACED', 'PARTY_ALREADY_LINKED');
+    if (invalidProof) setProof(null);
+    const error = cause instanceof Error ? cause.message : 'The wallet request failed.';
+    if (state.phase === 'wallet' || (invalidProof && !wallet)) chooseIntent(state.intent, error);
+    else update({ error }, source);
+  }
+  function partyIdIssue(partyId: string) {
+    if (!isPartyId(partyId)) return 'Enter the complete Party ID, including its namespace.';
+    if (accounts.some((account) => account.partyId === partyId && account.disabled))
+      return 'Your wallet has disabled this party.';
+    if (wallet?.requiresPrimary && !accounts.some((account) => account.partyId === partyId && account.primary))
+      return 'Set this party as primary in your wallet before linking it.';
+    return null;
+  }
+  async function refreshAccounts() {
+    const activeWallet = wallet;
+    if (!activeWallet) return;
+    const readId = ++latestAccountReadId;
+    const isCurrentRead = () => activeWallet === wallet && readId === latestAccountReadId;
+    const latest = await activeWallet.accounts().catch((cause: unknown) => {
+      if (isCurrentRead()) throw cause;
+    });
+    if (!latest || !isCurrentRead()) return;
+    accounts = latest;
+    update({ accounts: [...new Set(latest.filter((account) => !account.disabled).map((account) => account.partyId))] });
+    return readId;
+  }
+  function stopChecking() {
+    clearTimeout(checkTimer);
+    confirmation?.controller.abort();
+    confirmation = undefined;
+  }
+  function setProof(next: PartyChallenge | null) {
+    stopChecking();
+    retryInterval = confirmationInterval;
+    proof = next;
+  }
+  function markConfirmed(partyId: string) {
+    if (attemptKey) writeWalletSession(attemptKey + ':party', null);
+    writeWalletSession(storageKeyPrefix + ':intent', null);
+    writeWalletSession(dismissedKey, null);
+    proof = null;
+    if (wallet && config.snapConnection) {
+      unsubscribe?.();
+      unsubscribe = undefined;
+      config.snapConnection.usePartyWallet(wallet);
+      wallet = undefined;
+    }
+    resetSession();
+    update({ ...emptySession, phase: 'confirmed', partyId });
+    onChanged();
+  }
+  function scheduleConfirmation(delay = confirmationInterval) {
+    clearTimeout(checkTimer);
+    checkTimer = setTimeout(() => {
+      if (proof && state.phase === 'party') void checkProof();
+    }, delay);
+  }
+  function checkProof(manual = false): Promise<'pending' | undefined> {
+    const pending = proof;
+    if (!pending || pending.partyId !== state.partyId) return Promise.resolve(undefined);
+    if (confirmation) return confirmation.result;
+    if (manual) retryInterval = confirmationInterval;
+    clearTimeout(checkTimer);
+    const controller = new AbortController();
+    const cancelled = () => controller.signal.aborted;
+    const result = Promise.resolve().then(async (): Promise<'pending' | undefined> => {
+      if (cancelled()) return;
+      const timeout = AbortSignal.timeout(30_000);
+      const signal = AbortSignal.any([controller.signal, timeout]);
+      try {
+        await onboarding.confirmPartyProof(requestId, { preparationId: pending.preparationId }, { signal });
+        if (cancelled()) return;
+        confirmation = undefined;
+        markConfirmed(pending.partyId);
+      } catch (error) {
+        if (cancelled()) return;
+        if (error instanceof DexClientError && error.hasCode('PARTY_PROOF_PENDING')) {
+          retryInterval = confirmationInterval;
+          scheduleConfirmation();
+          if (showingConfirmationError) update({ error: null });
+          return 'pending';
+        }
+        const transient =
+          timeout.aborted ||
+          (error instanceof DexClientError &&
+            (error.kind === 'network' || [408, 429, 500, 502, 503, 504].includes(error.status ?? 0)));
+        showError(error, 'confirmation');
+        if (transient && !cancelled()) {
+          scheduleConfirmation(retryInterval);
+          retryInterval = Math.min(retryInterval * 2, maxRetryInterval);
+        }
+      } finally {
+        if (confirmation?.controller === controller) {
+          confirmation = undefined;
+          update({});
+        }
+      }
+    });
+    confirmation = { controller, result };
+    update({});
+    return result;
+  }
+  async function submitProof(
+    activeWallet: PartyWallet,
+    partyId: string,
+    pending: PartyChallenge | undefined,
+    signal: AbortSignal,
+  ) {
+    const challenge = pending ?? (await onboarding.challengeParty(requestId, { partyId }));
+    signal.throwIfAborted();
+    if (challenge.partyId !== partyId) throw new Error('The venue returned a challenge for another party.');
+    const accountReadId = await refreshAccounts();
+    signal.throwIfAborted();
+    if (accountReadId !== latestAccountReadId)
+      throw new Error('Wallet accounts changed. Review the Party ID and try again.');
+    const issue = partyIdIssue(partyId);
+    if (issue) throw new Error(issue);
+    if (isPreparationExpired(challenge.expiresAt))
+      throw new Error(
+        'The challenge expired before wallet approval. ' + (pending ? 'Check confirmation.' : 'Link the party again.'),
+      );
+    // A reopened approval can reuse the preparation while the old reply is still in flight.
+    const submitted = { ...challenge };
+    setProof(submitted);
+    update({});
+    const stillSubmitted = () => !signal.aborted && proof === submitted;
+    if (!stillSubmitted()) return;
+    const onFailure = (cause: unknown) => {
+      if (!stillSubmitted()) return;
+      const declined = isUserRejection(cause);
+      if (declined) setProof(null);
+      const fallback = declined ? 'The wallet declined the transaction.' : 'The wallet request failed.';
+      update({ error: cause instanceof Error ? cause.message : fallback });
+    };
+    try {
+      scheduleConfirmation();
+      await activeWallet.approvePing(challenge, onFailure, pending ? true : undefined);
+      return submitted;
+    } catch (cause) {
+      onFailure(cause);
+    }
+  }
+  async function authorize(partyId: string, pending?: PartyChallenge) {
+    const activeWallet = wallet;
+    const submitted = await run(async (signal) => {
+      activeWallet?.reserve?.();
+      try {
+        if (pending && ((await checkProof(true)) !== 'pending' || signal.aborted || proof !== pending)) return;
+        if (!activeWallet) {
+          chooseIntent('existing');
+          return;
+        }
+        return await submitProof(activeWallet, partyId, pending, signal);
+      } finally {
+        activeWallet?.release?.();
+      }
+    });
+    if (submitted && proof === submitted && state.phase === 'party') await checkProof();
+  }
+  async function link() {
+    if (state.phase !== 'party' || state.busy) return;
+    if (state.submitted) {
+      await checkProof(true);
+      return;
+    }
+    if (!wallet) return;
+    const { partyId } = state;
+    const issue = partyIdIssue(partyId);
+    if (issue) {
+      update({ error: issue });
+      return;
+    }
+    await authorize(partyId);
+  }
+  function resume(challenge: PartyChallenge) {
+    if (challenge.preparationId === readWalletSession(dismissedKey)) return;
+    setProof(challenge);
+    update({ phase: 'party', intent: state.intent ?? 'existing', partyId: challenge.partyId });
+    return checkProof();
+  }
+  async function connectSnap(signal: AbortSignal) {
+    await snapConnection.connect();
+    if (signal.aborted) return;
+    const { session, error } = snapConnection.getSnapshot();
+    if (!session) throw error ?? new Error('Connect MetaMask to continue.');
+    const snap = { wallet: session.wallet, isCurrent: () => !signal.aborted && session.isCurrent() };
+    unsubscribe = snapConnection.subscribe(() => {
+      if (!snap.isCurrent()) disconnected();
+    });
+    update({ phase: 'snap', snapSession: snap });
+  }
+  async function connectCip103(signal: AbortSignal, resumingParty: string) {
+    const choice = await selectCantonWallet(state.gatewayUrl, signal);
+    if (!choice) return;
+    if (signal.aborted) {
+      if (choice.kind === 'gateway') choice.pickerWindow.close();
+      return;
+    }
+    const selected = await selectedPartyWallet(choice, config.gatewayUrl, signal);
+    if (lifetime.signal !== signal || lifetime.signal.aborted) {
+      selected.dispose();
+      return;
+    }
+    wallet = selected;
+    if (choice.kind === 'gateway') {
+      update({ gatewayUrl: choice.url });
+      writeWalletSession(storageKeyPrefix + ':gateway', choice.url);
+    }
+    const activeWallet = wallet;
+    attemptKey =
+      storageKeyPrefix +
+      ':' +
+      JSON.stringify([state.intent, choice.kind, choice.kind === 'gateway' ? new URL(choice.url).href : choice.id]);
+    const partyId = resumingParty || readWalletSession(attemptKey + ':party') || '';
+    const create = state.intent === 'create';
+    const creating = create && !partyId && !readWalletSession(attemptKey + ':opened');
+    if (create && choice.kind === 'gateway' && activeWallet.create) {
+      const user = await onboarding.ensureWalletUser({
+        signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+      });
+      signal.throwIfAborted();
+      if (choice.pickerWindow.closed) throw new Error('Wallet window closed.');
+      await activeWallet.connect({ userId: user.userId, openForm: creating });
+      signal.throwIfAborted();
+      if (creating) writeWalletSession(attemptKey + ':opened', 'yes');
+    } else {
+      await activeWallet.connect();
+    }
+    signal.throwIfAborted();
+    unsubscribe = activeWallet.subscribe(
+      () => {
+        if (signal.aborted) return;
+        void refreshAccounts().catch(() => {
+          if (!signal.aborted) update({ error: 'Could not refresh your wallet accounts. Try again.' });
+        });
+      },
+      () => {
+        if (!signal.aborted) disconnected();
+      },
+    );
+    await refreshAccounts();
+    signal.throwIfAborted();
+    if (creating && !activeWallet.create && !activeWallet.creationInstructions) {
+      update({
+        offerManualCreation: true,
+        error:
+          'This wallet has no integrated party creation form. If you can create a party in your wallet, continue there, or choose another wallet.',
+      });
+      return;
+    }
+    const instructions = activeWallet.creationInstructions ?? (activeWallet.create ? gatewayCreation : manualCreation);
+    update({
+      phase: 'party',
+      partyId,
+      canReopenCreation: create && !!activeWallet.create,
+      creationInstructions: create ? instructions : null,
+    });
+    if (state.submitted) void checkProof();
+  }
+  if (pendingPartyChallenge) void resume(pendingPartyChallenge);
+  return {
+    getSnapshot: (): Readonly<typeof state> => state,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    chooseIntent,
+    connect(id: string) {
+      if (state.phase !== 'wallet' || !state.intent || state.busy) return Promise.resolve();
+      const selected = state.options.find((option) => option.id === id);
+      if (!selected || selected.disabledReason) return Promise.resolve();
+      const resumingParty = state.submitted ? state.partyId : '';
+      resetSession(selected.id !== 'snap');
+      update({ ...emptySession, partyId: resumingParty });
+      return run((signal) => (selected.id === 'snap' ? connectSnap(signal) : connectCip103(signal, resumingParty)));
+    },
+    startCreation() {
+      if (state.phase !== 'wallet' || !state.offerManualCreation) return;
+      return run(() => {
+        writeWalletSession(attemptKey + ':opened', 'yes');
+        update({ phase: 'party', offerManualCreation: false, creationInstructions: manualCreation });
+      });
+    },
+    reopenCreation() {
+      if (state.phase === 'party' && state.canReopenCreation && !state.submitted)
+        return run(() => {
+          wallet?.create?.();
+        });
+    },
+    selectParty(partyId: string) {
+      if (state.phase !== 'party' || state.busy || state.submitted) return;
+      writeWalletSession(attemptKey + ':party', partyId);
+      update({ partyId, error: null });
+    },
+    refreshAccounts: () =>
+      run(async () => {
+        await refreshAccounts();
+      }),
+    link,
+    async authorizeAgain() {
+      if (state.phase === 'party' && !state.busy && proof) await authorize(proof.partyId, proof);
+    },
+    async changeParty() {
+      if (!proof || state.phase !== 'party' || state.discarding) return;
+      const { preparationId } = proof;
+      if (state.busy) {
+        resetSession();
+        update({ busy: false, accounts: [] });
+      }
+      stopChecking();
+      await run(async (signal) => {
+        update({ discarding: true });
+        try {
+          const timeout = AbortSignal.timeout(30_000);
+          const current = await onboarding
+            .discardPartyChallenge(requestId, { preparationId }, { signal: AbortSignal.any([signal, timeout]) })
+            .catch(async (error: unknown) => {
+              if (
+                signal.aborted ||
+                (!timeout.aborted &&
+                  !(error instanceof DexClientError && (error.kind === 'network' || error.kind === 'response')))
+              ) {
+                throw error;
+              }
+              const latest = await onboarding
+                .get(requestId, {
+                  signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+                })
+                .catch(() => null);
+              if (!latest || latest.pendingPartyChallenge?.preparationId === preparationId) throw error;
+              return latest;
+            });
+          signal.throwIfAborted();
+          if (current.verifiedPartyId) {
+            markConfirmed(current.verifiedPartyId);
+            return;
+          }
+          writeWalletSession(dismissedKey, preparationId);
+          setProof(null);
+          if (attemptKey) writeWalletSession(attemptKey + ':party', null);
+          if (!wallet) chooseIntent('existing');
+          else update({ partyId: '' });
+          onChanged();
+        } finally {
+          if (!signal.aborted) update({ discarding: false });
+        }
+      });
+    },
+    syncRequest(next: Onboarding) {
+      if (state.phase === 'confirmed' || next.id !== requestId || next.accountId !== accountId) return;
+      const enteredConflict = status !== 'PARTY_CONFLICT' && next.status === 'PARTY_CONFLICT';
+      const newCandidate =
+        next.pendingPartyChallenge?.preparationId !== pendingPartyChallenge?.preparationId &&
+        next.pendingPartyChallenge;
+      status = next.status;
+      pendingPartyChallenge = next.pendingPartyChallenge;
+      if (enteredConflict) {
+        setProof(null);
+        chooseIntent(null);
+      }
+      if (newCandidate && state.phase === 'intent' && !state.busy && !proof) void resume(newCandidate);
+    },
+    back: () => {
+      if (!state.discarding) chooseIntent(state.phase === 'wallet' && !state.busy ? null : state.intent);
+    },
+    dispose() {
+      proof = null;
+      resetSession(snapConnection.getSnapshot().connecting);
+      listeners.clear();
+      if (!config.snapConnection) snapConnection.dispose();
+    },
+  };
+}

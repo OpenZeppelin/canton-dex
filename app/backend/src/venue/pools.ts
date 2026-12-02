@@ -4,15 +4,22 @@ import { accountParty } from '../iam/store.js';
 import { ledgerApiUrl, operatorCredentials } from '../platform/config.js';
 import type { Db } from '../platform/database.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
-import { Ledger, requireObject, requireText } from '../canton/ledger.js';
+import { Ledger, requireObject, requireText, serviceUserRights } from '../canton/ledger.js';
 import { packages } from './packages.js';
 
 /** The participant connection shared by operations that use the venue operator's service credentials. */
 export const operatorLedger = new Ledger(ledgerApiUrl, operatorCredentials);
 
+/** Selects the venue's unique synchronizer for registration and wallet proof. */
+export async function venueSynchronizer(party: string): Promise<string> {
+  const synchronizers = await operatorLedger.api.connectedSynchronizers({ party });
+  if (synchronizers.length !== 1) throw new HttpError(503, 'Expected exactly one venue synchronizer');
+  return requireText(synchronizers[0]?.synchronizerId);
+}
+
 /** The venue DVV the operator service reads as, or null when the service cannot act as this operator party. */
 export async function venueDvv(operator: string): Promise<string | null> {
-  const { rights = [] } = await (await operatorLedger.sdk()).user.rights.list();
+  const rights = await serviceUserRights(operatorLedger);
   if (!rights.some(({ kind }) => kind && 'CanActAs' in kind && kind.CanActAs.value.party === operator)) return null;
   const readers = rights
     .flatMap(({ kind }) => (kind && 'CanReadAs' in kind ? [kind.CanReadAs.value.party] : []))
@@ -23,11 +30,8 @@ export async function venueDvv(operator: string): Promise<string | null> {
   return dvv;
 }
 
-/**
- * Reads pools as the venue's DVV. Returns null if the service can't act as the party or the party has no
- * active delegation. An active delegation can still yield an empty list.
- */
-export async function delegatedPools(party: string) {
+/** Reads the DVV's pool configurations and the pools delegated to the requesting operator in one snapshot. */
+async function venueCatalogue(party: string) {
   const dvv = await venueDvv(party);
   if (!dvv) return null;
 
@@ -40,21 +44,42 @@ export async function delegatedPools(party: string) {
   );
   if (!delegations.length) return null;
   const pools = new Map(contracts.filter((c) => c.templateId === templates.pool.id).map((c) => [c.contractId, c]));
-  return contracts.flatMap((config) => {
-    if (config.templateId !== templates.config.id || config.value.venueOperator !== party) return [];
+  const configs = contracts.filter((c) => c.templateId === templates.config.id);
+  const delegated = configs.flatMap((config) => {
+    if (config.value.venueOperator !== party) return [];
     const poolId = requireText(config.value.poolCid);
     const pool = pools.get(poolId);
     if (!pool) return [];
-    const instrumentId = (token: unknown) => requireText(requireObject(requireObject(token).instrument).id);
-    const name = `${instrumentId(pool.value.baseToken)}/${instrumentId(pool.value.quoteToken)}`;
     return delegations.map(({ contractId: delegationCid }) => ({
       poolId,
-      name,
+      pool: pool.value,
       dvv,
       configCid: config.contractId,
       delegationCid,
     }));
   });
+  return { delegated, configs };
+}
+
+/** Returns null if the service cannot act as the operator or the operator has no active delegation. */
+export async function delegatedPools(party: string) {
+  return (await venueCatalogue(party))?.delegated ?? null;
+}
+
+/** Requires positive evidence in one DVV snapshot that an approved pool passed to the current operator. */
+export async function reviewTransferred(
+  reviewer: string,
+  successor: string,
+  poolIds: readonly string[],
+): Promise<boolean> {
+  if (reviewer === successor) return false;
+  const catalogue = await venueCatalogue(successor);
+  if (!catalogue) return false;
+  return poolIds.some(
+    (id) =>
+      catalogue.delegated.filter((pool) => pool.poolId === id).length === 1 &&
+      catalogue.configs.filter((config) => config.value.poolCid === id).length === 1,
+  );
 }
 
 /** Looks up the pools an operator may approve. A null result means the operator cannot review applications. */
@@ -64,5 +89,11 @@ export type OperatorPools = (operator: Caller) => Promise<PoolSummary[] | null>;
 export async function operatorPools(db: Db, caller: Caller): Promise<PoolSummary[] | null> {
   const party = await accountParty(db, caller.account.id);
   if (party === null || party !== (await operatorLedger.primaryParty())) throw new AccessDenied();
-  return (await delegatedPools(party))?.map(({ poolId, name }) => ({ poolId, name })) ?? null;
+  const instrumentId = (token: unknown) => requireText(requireObject(requireObject(token).instrument).id);
+  return (
+    (await delegatedPools(party))?.map(({ poolId, pool }) => ({
+      poolId,
+      name: `${instrumentId(pool.baseToken)}/${instrumentId(pool.quoteToken)}`,
+    })) ?? null
+  );
 }

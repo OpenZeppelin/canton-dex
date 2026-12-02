@@ -1,30 +1,46 @@
-import type { DexClient } from '@canton-dex/client';
+import type { DexClient, Onboarding } from '@canton-dex/client';
 import { useState } from 'react';
 import { Banner, Button, Card, CardContent, CardHeader } from '@openzeppelin/ui-components';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
-import { MetaMaskConnection, useWalletConnection } from '../../app/walletConnection';
+import { useWalletConnection } from '../../app/walletConnection';
 import { OnboardingJourney, onboardingView } from './OnboardingJourney';
 import { ApplicationForm } from './ApplicationForm';
 import { ApplicationDetails, ReviewOutcome } from './ApplicationDetails';
-import { PartyRegistration } from './PartyRegistration';
+import { PartySetup } from './PartySetup';
 import './onboarding.css';
 
+function retryFor({ id, status, party }: Onboarding, api: DexClient['onboarding']) {
+  if (status === 'PARTY_UNRESOLVED' && party?.preparationId) {
+    return {
+      label: 'Retry signed registration',
+      run: () => api.confirmParty(id, { preparationId: party.preparationId }),
+    };
+  }
+  if (status === 'LEDGER_PENDING' || status === 'LEDGER_UNRESOLVED') {
+    return { label: 'Retry pool access', run: () => api.issue(id) };
+  }
+}
+
 export function TraderOnboarding({ client }: { client: DexClient }) {
-  const { session } = useWalletConnection();
+  const { session, connection } = useWalletConnection();
   const mine = useAsync((signal) => client.onboarding.mine({ signal }), {
-    pollWhile: (latest) => latest !== null && !onboardingView(latest).final,
+    pollWhile: (latest) => latest !== null && !onboardingView(latest).updatesPaused,
   });
   const onboarding = mine.data;
   const view = onboardingView(onboarding);
   const [resumedPreparation, setResumedPreparation] = useState<string>();
   const preparationId = onboarding?.party?.preparationId;
   const showRegistration = view.registersParty || (!!view.block && preparationId === resumedPreparation);
-  const walletControl = (showRegistration || session) && <MetaMaskConnection />;
-  // The wallet is never asked to sign the same preparation twice: a retry sends the preparation alone.
+  const walletControl = session && !view.registersParty && (
+    <Button variant="secondary" onClick={connection.disconnect}>
+      Disconnect MetaMask
+    </Button>
+  );
+  const retryAction = onboarding && retryFor(onboarding, client.onboarding);
   const retry = useAction(async () => {
-    if (!onboarding?.party) return;
+    if (!retryAction) return;
     try {
-      await client.onboarding.confirmParty(onboarding.id, { preparationId: onboarding.party.preparationId });
+      await retryAction.run();
     } finally {
       mine.reload();
     }
@@ -78,20 +94,13 @@ export function TraderOnboarding({ client }: { client: DexClient }) {
                     Resume after resolving the issue
                   </Button>
                 )}
-                {showRegistration && !session && <p>Connect MetaMask to register your party.</p>}
                 {walletControl}
-                {showRegistration && session && (
-                  <PartyRegistration
-                    client={client}
-                    onboarding={onboarding}
-                    session={session}
-                    onChanged={mine.reload}
-                  />
+                {(view.registersParty || view.block) && (
+                  <div hidden={!showRegistration}>
+                    <PartySetup key={onboarding.id} client={client} request={onboarding} onChanged={mine.reload} />
+                  </div>
                 )}
-                {onboarding.status === 'PARTY_CONFLICT' && (
-                  <p role="alert">This party could not be linked to your account. Contact the venue operator.</p>
-                )}
-                {view.retryLabel && (
+                {retryAction && (
                   <>
                     <ErrorBanner error={retry.error} />
                     <Button
@@ -100,11 +109,11 @@ export function TraderOnboarding({ client }: { client: DexClient }) {
                         void retry.perform();
                       }}
                     >
-                      {view.retryLabel}
+                      {retryAction.label}
                     </Button>
                   </>
                 )}
-                {!view.final && (
+                {!view.updatesPaused && (
                   <Button variant="secondary" onClick={mine.reload}>
                     Check for updates
                   </Button>
