@@ -3,7 +3,8 @@
 The faucet is a development tool, not part of the venue: it hands out synthetic CIP-0112 tokens on
 LocalNet so that traders have something to trade and to provide as liquidity. It lives in its own
 Daml package, `canton-dex-test-faucet`, mints at whichever registry its issuer administers, and
-never touches a pool. A production deployment does not upload it.
+never touches a pool. The package sits under `app/contracts/demo/`, and its DAR is built into
+`app/build/demo-dars/`, apart from the DARs a deployment uploads from `app/build/dars/`.
 
 Three templates split the authority three ways: the registry admin (the **issuer**) approves what
 may be handed out, the **operator** issues one grant per request, and only the **recipient** can
