@@ -33,7 +33,13 @@ function deferred() {
 it('starts disconnected and connects the trader it was created for', async () => {
   const { wallet } = fakeWallet();
   const connection = createWalletConnection('trader', () => wallet);
-  expect(connection.getSnapshot()).toEqual({ identity: 'trader', partyWallet: null, connecting: false, session: null, error: null });
+  expect(connection.getSnapshot()).toEqual({
+    identity: 'trader',
+    partyWallet: null,
+    connecting: false,
+    session: null,
+    error: null,
+  });
   const connecting = connection.connect();
   expect(connection.getSnapshot()).toMatchObject({ connecting: true, session: null, error: null });
   await connecting;
