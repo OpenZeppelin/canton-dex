@@ -1,0 +1,114 @@
+import { randomUUID } from 'node:crypto';
+import {
+  isGrantable,
+  preparationTimeRemaining,
+  type Balance,
+  type FaucetClaim,
+  type FaucetInstrument,
+  type FaucetPreparation,
+  type FaucetRequest,
+  type FaucetSubmission,
+  type PartyTopology,
+} from '@canton-dex/shared';
+import { verifyWalletSignature } from '../canton/party-topology.js';
+import type { Caller } from '../iam/authentication.js';
+import { throwTopologyError } from '../onboarding/party-topology.js';
+import { ownOnboarding } from '../onboarding/store.js';
+import { requireApproval } from '../onboarding/workflow.js';
+import type { Db } from '../platform/database.js';
+import { HttpError } from '../platform/errors.js';
+import type { FaucetLedger } from './faucet-ledger.js';
+
+export interface FaucetServices {
+  readonly db: Db;
+  readonly ledger: FaucetLedger;
+}
+
+/**
+ * How long a prepared claim stays signable. The claim reads the ledger time, which the participant
+ * fixes at preparation, so Canton must sequence it within the synchronizer's one-minute tolerance.
+ */
+const SIGNING_WINDOW_MS = 45_000;
+
+/**
+ * The claim each account is signing. Only the prepared transaction lives here. Its grant and receipt
+ * are on the ledger, so a restart costs the trader one more request.
+ */
+const preparations = new Map<string, FaucetPreparation & { preparedTransaction: string }>();
+
+/**
+ * Returns the trader's registered party, with the wallet key and the synchronizer its topology was
+ * signed for. The venue's approval must still stand, so a cleared or rejected review closes the faucet.
+ */
+async function registeredParty(db: Db, trader: Caller): Promise<PartyTopology> {
+  const row = await ownOnboarding(db, trader.account.id).executeTakeFirst();
+  if (row) requireApproval(row);
+  if (row?.party_status !== 'CONFIRMED' || !row.topology)
+    throw new HttpError(409, 'Register your party before using the faucet', 'PARTY_REQUIRED');
+  return row.topology;
+}
+
+/** Lists the instruments a trader can claim. The list is empty on a venue without a faucet. */
+export async function listInstruments({ ledger }: FaucetServices): Promise<FaucetInstrument[]> {
+  return (await ledger.read())?.instruments ?? [];
+}
+
+/** Has the operator replace the trader's unclaimed grant with one of these amounts, and prepares its claim. */
+export async function prepareClaim(
+  { db, ledger }: FaucetServices,
+  trader: Caller,
+  { amounts }: FaucetRequest,
+): Promise<FaucetPreparation> {
+  const party = await registeredParty(db, trader);
+  const faucet = await ledger.read({ trader, party: party.partyId });
+  if (!faucet) throw new HttpError(409, 'This venue has no test-token faucet', 'FAUCET_NOT_CONFIGURED');
+  const requested = new Set<string>();
+  for (const { instrumentId, amount } of amounts) {
+    const instrument = faucet.instruments.find((candidate) => candidate.instrumentId === instrumentId);
+    if (!instrument || requested.has(instrumentId) || !isGrantable(instrument, amount))
+      throw new HttpError(400, `The faucet does not grant ${amount} ${instrumentId}`, 'AMOUNT_NOT_GRANTED');
+    requested.add(instrumentId);
+  }
+  const grantId = randomUUID();
+  const expiresAt = new Date(Date.now() + SIGNING_WINDOW_MS).toISOString();
+  const grantCid = await ledger.issueGrant(faucet, party.partyId, { grantId, amounts });
+  const { preparedTransaction, hash } = await ledger.prepareClaim(trader, party, faucet, grantCid, expiresAt);
+  const preparation = { grantId, amounts, hash, expiresAt };
+  preparations.set(trader.account.id, { ...preparation, preparedTransaction });
+  return preparation;
+}
+
+/** Executes the claim the trader's wallet signed and answers with its on-ledger receipt. */
+export async function submitClaim(
+  { db, ledger }: FaucetServices,
+  trader: Caller,
+  { grantId, signature }: FaucetSubmission,
+): Promise<FaucetClaim> {
+  const party = await registeredParty(db, trader);
+  const preparation = preparations.get(trader.account.id);
+  if (preparation?.grantId !== grantId || preparationTimeRemaining(preparation.expiresAt, Date.now()) <= 0)
+    throw new HttpError(409, 'This claim expired or was replaced. Request the tokens again.', 'CLAIM_EXPIRED');
+  try {
+    verifyWalletSignature(party.publicKey, preparation.hash, signature);
+  } catch (error) {
+    throwTopologyError(error);
+  }
+  let failure: unknown;
+  try {
+    await ledger.executeClaim(trader, party, preparation.preparedTransaction, signature);
+  } catch (error) {
+    failure = error;
+  }
+  // The receipt decides: a failure can be the lost reply, or the repeat, of a claim that Canton committed.
+  const claim = (await ledger.read({ trader, party: party.partyId }))?.claims.find(
+    (receipt) => receipt.grantId === grantId,
+  );
+  if (!claim) throw failure instanceof Error ? failure : new Error('Canton recorded no claim', { cause: failure });
+  preparations.delete(trader.account.id);
+  return { grantId, amounts: claim.amounts };
+}
+
+/** Totals what the trader's registered party holds of each instrument. */
+export async function readBalances({ db, ledger }: FaucetServices, trader: Caller): Promise<Balance[]> {
+  return ledger.balances(trader, (await registeredParty(db, trader)).partyId);
+}

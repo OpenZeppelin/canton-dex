@@ -10,10 +10,21 @@ tar -C "$app_dir/contracts" --exclude=.daml -cf - . | tar -C "$work" -xf -
 cd "$work"
 DAML_PACKAGE=. dpm install package
 DAML_PACKAGE=. dpm build
+DAML_PACKAGE=demo/faucet dpm build
 
-mkdir -p "$app_dir/build/dars"
-for dar in .daml/dist/*.dar dars/*.dar; do
-  target="$app_dir/build/dars/$(basename "$dar")"
-  install -m 0644 "$dar" "$target"
-  dpm damlc inspect-dar "$dar" --json > "${target%.dar}.json"
-done
+# Copies DARs and their manifests into a directory under app/build.
+publish() {
+  local out="$app_dir/build/$1"
+  shift
+  mkdir -p "$out"
+  for dar in "$@"; do
+    local target
+    target="$out/$(basename "$dar")"
+    install -m 0644 "$dar" "$target"
+    dpm damlc inspect-dar "$dar" --json > "${target%.dar}.json"
+  done
+}
+
+publish dars .daml/dist/*.dar dars/*.dar
+# Demo packages stay out of build/dars, so deploying that directory never uploads them.
+publish demo-dars demo/faucet/.daml/dist/*.dar

@@ -14,6 +14,7 @@ import Splice.Api.Token.HoldingV2 qualified as H
 import Splice.Api.Token.MetadataV1 (ExtraArgs(..), emptyChoiceContext, emptyMetadata)
 import Splice.Api.Token.TransferInstructionV2 qualified as T
 import Splice.TokenStandard.Utils (basicAccount)
+import TestTokenFaucet (FaucetInstrument(..), TestTokenFaucet(..))
 import VenueDelegation
 
 data Parties = Parties with
@@ -51,8 +52,9 @@ localParty known hint = do
       assertMsg (eUnverifiedParty hint) (confirmed == Some party)
       pure party
 
--- | Both parties authorize one transaction that sets up governance and funds
--- the BASE/QUOTE pool. Exercising a ticket consumes it.
+-- | Both parties authorize one transaction that sets up governance, funds the
+-- BASE/QUOTE pool and lets the operator hand out both tokens as test tokens.
+-- Exercising a ticket consumes it.
 template BootstrapTicket
   with
     operator : Party
@@ -97,6 +99,12 @@ template BootstrapTicket
                 _ -> abort eSeedMintIncomplete
               fst <$> allocate token settlement account deadline [] (iterationFunding token reserveAmount) emptyMetadata [holding] args
             tokens = settingsTokens settings
+            testToken token = FaucetInstrument with
+              instrumentId = token.instrument.id; decimals = token.decimals
+              defaultAmount = reserveAmount; maxAmount = 100.0 * reserveAmount
+        create TestTokenFaucet with
+          issuer = dvv; operator; rulesCid = registry
+          instruments = map testToken [settings.baseToken, settings.quoteToken]
         baseAllocation <- fund tokens.base
         quoteAllocation <- fund tokens.quote
         let seed = PoolSeed with provider = operator; terms; baseAllocation; quoteAllocation

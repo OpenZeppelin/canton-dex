@@ -7,9 +7,9 @@ import {
 } from '@canton-dex/shared/topology';
 import {
   InvalidSigningKey,
-  InvalidTopologySignature,
+  InvalidWalletSignature,
   partyMappings,
-  verifyTopologySignature as verifySignature,
+  verifyWalletSignature,
 } from '../canton/party-topology.js';
 import { topologyReadEndpoint } from '../platform/config.js';
 import { HttpError } from '../platform/errors.js';
@@ -17,8 +17,7 @@ import { HttpError } from '../platform/errors.js';
 /** Maps invalid keys, invalid signatures and changed topology to onboarding HTTP errors. */
 export function throwTopologyError(error: unknown): never {
   if (error instanceof InvalidSigningKey) throw new HttpError(400, error.message, 'INVALID_PARTY_KEY');
-  if (error instanceof InvalidTopologySignature)
-    throw new HttpError(400, error.message, 'INVALID_PREPARATION_SIGNATURE');
+  if (error instanceof InvalidWalletSignature) throw new HttpError(400, error.message, 'INVALID_PREPARATION_SIGNATURE');
   if (error instanceof TopologyMismatch) throw new HttpError(409, error.message, 'PARTY_TOPOLOGY_CHANGED');
   throw error;
 }
@@ -29,7 +28,7 @@ export function verifyTopologySignature(
   signature: string,
 ): void {
   try {
-    verifySignature(party, signature);
+    verifyWalletSignature(party.publicKey, party.multiHash, signature);
   } catch (error) {
     throwTopologyError(error);
   }

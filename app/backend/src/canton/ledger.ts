@@ -195,7 +195,7 @@ export function epochNanos(timestamp: string): bigint {
 }
 
 type JsonObject = Record<string, unknown>;
-type Command = LedgerCommonSchemas['Command'];
+export type Command = LedgerCommonSchemas['Command'];
 
 export type Transaction = LedgerCommonSchemas['JsTransaction'];
 
@@ -204,6 +204,12 @@ export function requireObject(value: unknown): JsonObject {
   if (typeof value !== 'object' || value === null || Array.isArray(value))
     throw new Error('Expected an object in the contract payload');
   return value as JsonObject;
+}
+
+/** Narrows an untyped contract payload field to a list. */
+export function requireList(value: unknown): unknown[] {
+  if (!Array.isArray(value)) throw new Error('Expected a list in the contract payload');
+  return value;
 }
 
 /** Narrows an untyped contract payload field to a nonempty string. */
@@ -247,6 +253,58 @@ async function authenticatedUser(api: LedgerApi, expectedId: string) {
   const { user } = await api.get('/v2/authenticated-user', { query: {} });
   if (user.id !== expectedId) throw new Error('The participant authenticated a different Ledger user');
   return user;
+}
+
+/**
+ * Reads the party's active contracts of the supplied templates at this ledger offset, including
+ * disclosure blobs. Requires read access to the party. Rejects unexpected template IDs, a changed
+ * offset or a repeated page token.
+ */
+export async function activeContracts(
+  api: LedgerApi,
+  party: string,
+  templates: readonly Template[],
+  activeAtOffset: number,
+): Promise<Contract[]> {
+  const ids = new Set(templates.map((template) => template.id));
+  const eventFormat = EventFilterBySetup({
+    partyId: party,
+    templateIds: templates.map((template) => template.query),
+    verbose: true,
+  });
+  const contracts: Contract[] = [];
+  let pageToken = '';
+  const seen = new Set<string>();
+  // SDK 1.7's raw continuation filters on createArgument.owner; its paginated
+  // reader has no cursor guard. Use the SDK provider to retain our snapshot checks.
+  do {
+    const page = await api.post('/v2/state/active-contracts-page', {
+      body: {
+        activeAtOffset,
+        eventFormat,
+        ...(pageToken ? { pageToken } : {}),
+        maxPageSize: 1_000,
+      },
+    });
+    if (page.activeAtOffset !== activeAtOffset) throw new Error('Participant changed the active-contract snapshot');
+    for (const { contractEntry } of page.activeContracts) {
+      if (!contractEntry || !('JsActiveContract' in contractEntry)) continue;
+      const { contractId, templateId, createArgument, createdEventBlob } = contractEntry.JsActiveContract.createdEvent;
+      if (!ids.has(templateId)) {
+        throw new Error(`Ledger contract template ${templateId} does not match the configured package IDs`);
+      }
+      contracts.push({
+        contractId,
+        templateId,
+        value: requireObject(createArgument),
+        createdEventBlob: requireText(createdEventBlob),
+      });
+    }
+    pageToken = page.nextPageToken ?? '';
+    if (pageToken && seen.has(pageToken)) throw new Error('Participant repeated the active-contract cursor');
+    seen.add(pageToken);
+  } while (pageToken);
+  return contracts;
 }
 
 /** One service identity's connection to the participant: typed Ledger API calls, the Wallet SDK and snapshot reads. */
@@ -301,53 +359,9 @@ export class Ledger {
     return user.primaryParty;
   }
 
-  /**
-   * Reads active contracts for the supplied templates at one ledger offset, including disclosure
-   * blobs. Requires read access to the party. Rejects unexpected template IDs, a changed offset
-   * or a repeated page token.
-   */
+  /** Reads the party's active contracts of the supplied templates at the current ledger end. */
   async contracts(party: string, templates: readonly Template[]): Promise<Contract[]> {
-    const activeAtOffset = await this.ledgerEnd();
-    const ids = new Set(templates.map((template) => template.id));
-    const eventFormat = EventFilterBySetup({
-      partyId: party,
-      templateIds: templates.map((template) => template.query),
-      verbose: true,
-    });
-    const contracts: Contract[] = [];
-    let pageToken = '';
-    const seen = new Set<string>();
-    // SDK 1.7's raw continuation filters on createArgument.owner; its paginated
-    // reader has no cursor guard. Use the SDK provider to retain our snapshot checks.
-    do {
-      const page = await this.api.post('/v2/state/active-contracts-page', {
-        body: {
-          activeAtOffset,
-          eventFormat,
-          ...(pageToken ? { pageToken } : {}),
-          maxPageSize: 1_000,
-        },
-      });
-      if (page.activeAtOffset !== activeAtOffset) throw new Error('Participant changed the active-contract snapshot');
-      for (const { contractEntry } of page.activeContracts) {
-        if (!contractEntry || !('JsActiveContract' in contractEntry)) continue;
-        const { contractId, templateId, createArgument, createdEventBlob } =
-          contractEntry.JsActiveContract.createdEvent;
-        if (!ids.has(templateId)) {
-          throw new Error(`Ledger contract template ${templateId} does not match the configured package IDs`);
-        }
-        contracts.push({
-          contractId,
-          templateId,
-          value: requireObject(createArgument),
-          createdEventBlob: requireText(createdEventBlob),
-        });
-      }
-      pageToken = page.nextPageToken ?? '';
-      if (pageToken && seen.has(pageToken)) throw new Error('Participant repeated the active-contract cursor');
-      seen.add(pageToken);
-    } while (pageToken);
-    return contracts;
+    return activeContracts(this.api, party, templates, await this.ledgerEnd());
   }
 
   /** Reads the ledger end and checks that it is a nonnegative safe integer. */
@@ -401,6 +415,15 @@ export class Ledger {
 export function ledgerForCaller(baseUrl: string, accessToken: string): LedgerApi {
   return ledgerApi(new SDKLedgerProvider({ baseUrl, accessTokenProvider: AuthTokenProvider.fromToken(accessToken) }));
 }
+
+/** Creates a Wallet SDK that authenticates with the caller's bearer token and can read token-standard contracts. */
+export async function sdkForCaller(baseUrl: string, accessToken: string) {
+  const sdk = await SDK.create<LedgerTypes>({
+    ledgerProvider: new SDKLedgerProvider({ baseUrl, accessTokenProvider: AuthTokenProvider.fromToken(accessToken) }),
+  });
+  return sdk.extend({ token: { auth: { method: 'static', token: accessToken }, registries: [] } });
+}
+export type CallerSdk = Awaited<ReturnType<typeof sdkForCaller>>;
 
 /** An exercise command pinned to the template's exact package ID. */
 export function exercise(template: Template, contractId: string, choice: string, choiceArgument: JsonObject): Command {

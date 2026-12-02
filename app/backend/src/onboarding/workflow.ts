@@ -31,7 +31,7 @@ export interface OnboardingServices {
   readonly log: Pick<FastifyBaseLogger, 'warn'>;
 }
 
-function requireApproval(row: store.OnboardingRow) {
+export function requireApproval(row: store.OnboardingRow) {
   if (row.review_decision !== 'APPROVED' || !row.reviewed_by)
     throw new HttpError(409, 'The venue must approve this application first');
   return { reviewedBy: row.reviewed_by, approvedPoolIds: row.approved_pools };

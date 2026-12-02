@@ -97,6 +97,8 @@ test-contracts: build-contracts
 
 # The test package imports the contract DAR when initializing its package database.
 lint-contracts:
-	@cd contracts && dpm install package && DAML_PACKAGE=. dpm build
+	@cd contracts && dpm install package && DAML_PACKAGE=. dpm build && DAML_PACKAGE=demo/faucet dpm build
 	@cd contracts/tests && dpm damlc init && dpm damlc lint
 	@cd contracts && dpm damlc lint
+	@cd contracts/demo/faucet/tests && dpm damlc init && dpm damlc lint
+	@cd contracts/demo/faucet && dpm damlc lint
