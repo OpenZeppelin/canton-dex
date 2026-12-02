@@ -1,5 +1,4 @@
 import { createPublicKey, verify, type KeyObject } from 'node:crypto';
-import type { PartyTopology } from '@canton-dex/shared';
 import { signingKeyFingerprint, type PartyMapping, type SigningAlgorithm } from '@canton-dex/shared/topology';
 import {
   ListPartyToParticipantRequest,
@@ -11,8 +10,8 @@ import { GrpcTransport } from '@protobuf-ts/grpc-transport';
 
 /** The public key uses an unsupported key type or encoding. */
 export class InvalidSigningKey extends Error {}
-/** The multihash or signature could not be decoded, or the signature failed verification. */
-export class InvalidTopologySignature extends Error {}
+/** The hash or signature could not be decoded, or the signature failed verification. */
+export class InvalidWalletSignature extends Error {}
 
 /** Decodes nonempty canonical base64, with or without padding. Other inputs return undefined. */
 function decodeBase64Strict(encoded: string): Buffer | undefined {
@@ -53,13 +52,10 @@ export function externalPartyId(partyHint: string, fingerprint: string): string 
   return `${partyHint}::${fingerprint}`;
 }
 
-/** Verifies the wallet's signature over the exact multihash that the participant returned for its key. */
-export function verifyTopologySignature(
-  topology: Pick<PartyTopology, 'publicKey' | 'multiHash'>,
-  signatureBase64: string,
-): void {
-  const { key, algorithm } = parseSigningKey(topology.publicKey);
-  const hash = decodeBase64Strict(topology.multiHash);
+/** Verifies the wallet's signature over the exact hash that the participant returned for it to sign. */
+export function verifyWalletSignature(publicKey: string, hashBase64: string, signatureBase64: string): void {
+  const { key, algorithm } = parseSigningKey(publicKey);
+  const hash = decodeBase64Strict(hashBase64);
   const signature = decodeBase64Strict(signatureBase64);
   const valid =
     hash &&
@@ -69,7 +65,18 @@ export function verifyTopologySignature(
       : signature.length >= 8 &&
         signature.length <= 72 &&
         verify('sha256', hash, { key, dsaEncoding: 'der' }, signature));
-  if (!valid) throw new InvalidTopologySignature('Invalid preparation signature');
+  if (!valid) throw new InvalidWalletSignature('Invalid preparation signature');
+}
+
+/** A wallet signature as the Ledger API takes it: the raw Ed25519 signature, or DER ECDSA over SHA-256. */
+export function ledgerSignature(algorithm: SigningAlgorithm, signature: string, signedBy: string) {
+  const isEd25519 = algorithm === 'ED25519';
+  return {
+    format: isEd25519 ? 'SIGNATURE_FORMAT_CONCAT' : 'SIGNATURE_FORMAT_DER',
+    signature,
+    signedBy,
+    signingAlgorithmSpec: isEd25519 ? 'SIGNING_ALGORITHM_SPEC_ED25519' : 'SIGNING_ALGORITHM_SPEC_EC_DSA_SHA_256',
+  };
 }
 
 /** Reads the effective authorized mappings for this exact party at the given topology endpoint. */

@@ -1,7 +1,7 @@
 import type { PartyTopology } from '@canton-dex/shared';
 import { verifyPreparedTopology, type SigningAlgorithm } from '@canton-dex/shared/topology';
 import type { LedgerApi } from './ledger.js';
-import { signingIdentity } from './party-topology.js';
+import { ledgerSignature, signingIdentity } from './party-topology.js';
 
 /** SDK calls can reject with a Canton error body. Each field still needs a type or value check. */
 function cantonError(error: unknown): { code?: unknown; cause?: unknown; grpcCodeValue?: unknown } {
@@ -156,7 +156,6 @@ export async function allocateExternalParty(
   if (signer.fingerprint !== party.publicKeyFingerprint)
     throw new Error('Stored topology fingerprint differs from its signing key');
   await verifyPreparedTopology(party, signer.algorithm);
-  const isEd25519 = signer.algorithm === 'ED25519';
   const allocated = await connect().post('/v2/parties/external/allocate', {
     body: {
       synchronizer: party.synchronizerId,
@@ -164,14 +163,7 @@ export async function allocateExternalParty(
       userId,
       waitForAllocation: true,
       onboardingTransactions: party.topologyTransactions.map((transaction) => ({ transaction })),
-      multiHashSignatures: [
-        {
-          format: isEd25519 ? 'SIGNATURE_FORMAT_CONCAT' : 'SIGNATURE_FORMAT_DER',
-          signature,
-          signedBy: party.publicKeyFingerprint,
-          signingAlgorithmSpec: isEd25519 ? 'SIGNING_ALGORITHM_SPEC_ED25519' : 'SIGNING_ALGORITHM_SPEC_EC_DSA_SHA_256',
-        },
-      ],
+      multiHashSignatures: [ledgerSignature(signer.algorithm, signature, party.publicKeyFingerprint)],
     },
   });
   if (allocated.partyId !== party.partyId) throw new Error('Allocated party differs from the signed topology');

@@ -162,6 +162,76 @@ export function registrationPartyHint(onboarding: Onboarding): string {
   return onboarding.review?.partyHint ?? onboarding.suggestedPartyHint;
 }
 
+/** A token amount as decimal text. A Daml `Decimal` has more digits than a JavaScript number can hold. */
+const DECIMAL = /^(?:0|[1-9]\d{0,27})(?:\.\d{1,10})?$/;
+
+/** The amount as integer units of 10^-10, for exact comparison and addition. */
+export function decimalToUnits(amount: string): bigint {
+  const [whole = '', fraction = ''] = amount.split('.');
+  return BigInt(whole + fraction.padEnd(10, '0'));
+}
+
+export function unitsToDecimal(units: bigint): string {
+  const digits = String(units).padStart(11, '0');
+  return `${digits.slice(0, -10)}.${digits.slice(-10)}`.replace(/\.?0+$/, '');
+}
+
+export const TokenAmount = Type.Object(
+  { instrumentId: nonBlank(100), amount: Type.String({ pattern: DECIMAL.source }) },
+  { additionalProperties: false },
+);
+export type TokenAmount = Static<typeof TokenAmount>;
+
+/** An instrument the test faucet hands out, with the amount a claim suggests and the most one claim may carry. */
+export interface FaucetInstrument {
+  instrumentId: string;
+  decimals: number;
+  defaultAmount: string;
+  maxAmount: string;
+}
+
+/** Whether the faucet grants this amount: decimal text that is positive, at most the instrument's maximum and within its precision. */
+export function isGrantable({ decimals, maxAmount }: FaucetInstrument, amount: string): boolean {
+  if (!DECIMAL.test(amount)) return false;
+  const units = decimalToUnits(amount);
+  return units > 0n && units <= decimalToUnits(maxAmount) && units % 10n ** BigInt(10 - decimals) === 0n;
+}
+
+/** The body of `POST /v1/faucet/claims`: grantable amounts of distinct instruments. */
+export const FaucetRequest = Type.Object(
+  { amounts: Type.Array(TokenAmount, { minItems: 1, maxItems: 20 }) },
+  { additionalProperties: false },
+);
+export type FaucetRequest = Static<typeof FaucetRequest>;
+
+/** A granted claim, prepared for the trader's wallet. */
+export interface FaucetPreparation {
+  grantId: string;
+  amounts: TokenAmount[];
+  /** Base64 of the 32-byte hash of the prepared transaction, which the wallet signs. */
+  hash: string;
+  /** The claim cannot be submitted after this instant. */
+  expiresAt: string;
+}
+
+/** The body of `POST /v1/faucet/claims/submit`. */
+export const FaucetSubmission = Type.Object(
+  { grantId: Type.String({ format: 'uuid' }), signature: nonBlank(100) },
+  { additionalProperties: false },
+);
+export type FaucetSubmission = Static<typeof FaucetSubmission>;
+
+/** A completed claim, as its on-ledger receipt records it. */
+export type FaucetClaim = Pick<FaucetPreparation, 'grantId' | 'amounts'>;
+
+/** What a party holds of one instrument. Locked holdings are committed to a pending settlement. */
+export interface Balance {
+  admin: string;
+  instrumentId: string;
+  available: string;
+  locked: string;
+}
+
 /** The `application/problem+json` body of every error response. */
 export interface ProblemDetails {
   status: number;

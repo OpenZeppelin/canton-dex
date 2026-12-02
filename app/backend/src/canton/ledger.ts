@@ -156,7 +156,7 @@ export async function userRights(api: LedgerApi, userId: string) {
 }
 
 type JsonObject = Record<string, unknown>;
-type Command = LedgerCommonSchemas['Command'];
+export type Command = LedgerCommonSchemas['Command'];
 
 export type Transaction = LedgerCommonSchemas['JsTransaction'];
 
@@ -165,6 +165,12 @@ export function requireObject(value: unknown): JsonObject {
   if (typeof value !== 'object' || value === null || Array.isArray(value))
     throw new Error('Expected an object in the contract payload');
   return value as JsonObject;
+}
+
+/** Narrows an untyped contract payload field to a list. */
+export function requireList(value: unknown): unknown[] {
+  if (!Array.isArray(value)) throw new Error('Expected a list in the contract payload');
+  return value;
 }
 
 /** Narrows an untyped contract payload field to a nonempty string. */
@@ -333,6 +339,15 @@ export class Ledger {
 export function ledgerForCaller(baseUrl: string, accessToken: string): LedgerApi {
   return ledgerApi(new SDKLedgerProvider({ baseUrl, accessTokenProvider: AuthTokenProvider.fromToken(accessToken) }));
 }
+
+/** Creates a Wallet SDK that authenticates with the caller's bearer token and can read token-standard contracts. */
+export async function sdkForCaller(baseUrl: string, accessToken: string) {
+  const sdk = await SDK.create<LedgerTypes>({
+    ledgerProvider: new SDKLedgerProvider({ baseUrl, accessTokenProvider: AuthTokenProvider.fromToken(accessToken) }),
+  });
+  return sdk.extend({ token: { auth: { method: 'static', token: accessToken }, registries: [] } });
+}
+export type CallerSdk = Awaited<ReturnType<typeof sdkForCaller>>;
 
 /** An exercise command pinned to the template's exact package ID. */
 export function exercise(template: Template, contractId: string, choice: string, choiceArgument: JsonObject): Command {

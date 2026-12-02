@@ -10,19 +10,26 @@ import { packages } from './packages.js';
 /** The participant connection shared by operations that use the venue operator's service credentials. */
 export const operatorLedger = new Ledger(ledgerApiUrl, operatorCredentials);
 
+/** The venue DVV the operator service reads as, or null when the service cannot act as this operator party. */
+export async function venueDvv(operator: string): Promise<string | null> {
+  const { rights = [] } = await (await operatorLedger.sdk()).user.rights.list();
+  if (!rights.some(({ kind }) => kind && 'CanActAs' in kind && kind.CanActAs.value.party === operator)) return null;
+  const readers = rights
+    .flatMap(({ kind }) => (kind && 'CanReadAs' in kind ? [kind.CanReadAs.value.party] : []))
+    .filter((reader) => reader !== operator);
+  const [dvv] = readers;
+  if (!dvv || readers.length !== 1)
+    throw new HttpError(503, 'Expected one venue DVV in the operator service read rights');
+  return dvv;
+}
+
 /**
  * Reads pools as the venue's DVV. Returns null if the service can't act as the party or the party has no
  * active delegation. An active delegation can still yield an empty list.
  */
 export async function delegatedPools(party: string) {
-  const { rights = [] } = await (await operatorLedger.sdk()).user.rights.list();
-  if (!rights.some(({ kind }) => kind && 'CanActAs' in kind && kind.CanActAs.value.party === party)) return null;
-  const readers = rights
-    .flatMap(({ kind }) => (kind && 'CanReadAs' in kind ? [kind.CanReadAs.value.party] : []))
-    .filter((reader) => reader !== party);
-  const [dvv] = readers;
-  if (!dvv || readers.length !== 1)
-    throw new HttpError(503, 'Expected one venue DVV in the operator service read rights');
+  const dvv = await venueDvv(party);
+  if (!dvv) return null;
 
   const templates = await packages();
   const contracts = (
