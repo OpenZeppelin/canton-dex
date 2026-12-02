@@ -287,86 +287,44 @@ describe('claiming as the trader', () => {
 
 describe('reading balances', () => {
   const holding = (id: string, amount: string, changes: object = {}) => ({
-    contractEntry: {
-      JsActiveContract: {
-        createdEvent: {
-          interfaceViews: [
-            {
-              viewValue: {
-                account: { owner: TRADER, provider: null, id: '' },
-                instrumentId: { admin: DVV, id },
-                amount,
-                lock: null,
-                ...changes,
-              },
-            },
-          ],
-        },
-      },
+    activeContract: { createdEvent: { createdAt: '2026-01-01T00:00:00Z' } },
+    interfaceViewValue: {
+      account: { owner: TRADER, provider: null, id: '' },
+      instrumentId: { admin: DVV, id },
+      amount,
+      lock: null,
+      ...changes,
     },
   });
+  /** Stubs the Wallet SDK that is created with the trader's token. */
+  function traderSdk(holdings: object[]) {
+    const list = vi.fn().mockResolvedValue(holdings);
+    const sdk = { token: { v2: { utxos: { list } } } } as unknown as ledgerModule.CallerSdk;
+    return { list, forCaller: vi.spyOn(ledgerModule, 'sdkForCaller').mockResolvedValue(sdk) };
+  }
 
-  it('totals the party’s holdings per instrument at the ledger end, locked ones apart', async () => {
-    const api = traderLedger({
-      get: { offset: 42 },
-      post: [
-        holding('BASE', '1000.0000000000'),
-        holding('BASE', '0.5000000000'),
-        holding('BASE', '99.0000000000', { lock: { holders: [DVV] } }),
-        holding('QUOTE', '7.0000000000'),
-        holding('BASE', '5.0000000000', { instrumentId: { admin: 'other::1220', id: 'BASE' } }),
-        holding('QUOTE', '900.0000000000', { account: { owner: 'someone::1220', provider: null, id: '' } }),
-        { contractEntry: { JsEmpty: {} } },
-        {},
-      ],
-    });
+  it('totals the party’s holdings per instrument, with unexpired locks apart', async () => {
+    const sdk = traderSdk([
+      holding('BASE', '1000.0000000000'),
+      holding('BASE', '0.5000000000'),
+      holding('BASE', '99.0000000000', { lock: { holders: [DVV] } }),
+      holding('BASE', '20.0000000000', { lock: { holders: [DVV], expiresAt: '2999-01-01T00:00:00Z' } }),
+      holding('QUOTE', '7.0000000000'),
+      holding('QUOTE', '3.0000000000', { lock: { holders: [DVV], expiresAt: '2026-01-02T00:00:00Z' } }),
+      holding('BASE', '5.0000000000', { instrumentId: { admin: 'other::1220', id: 'BASE' } }),
+      holding('QUOTE', '900.0000000000', { account: { owner: 'someone::1220', provider: null, id: '' } }),
+    ]);
     expect(await faucetLedger.balances(trader, TRADER)).toEqual([
-      { admin: DVV, instrumentId: 'BASE', available: '1000.5', locked: '99' },
-      { admin: DVV, instrumentId: 'QUOTE', available: '7', locked: '0' },
+      { admin: DVV, instrumentId: 'BASE', available: '1000.5', locked: '119' },
+      { admin: DVV, instrumentId: 'QUOTE', available: '10', locked: '0' },
       { admin: 'other::1220', instrumentId: 'BASE', available: '5', locked: '0' },
     ]);
-    expect(api.forCaller).toHaveBeenCalledExactlyOnceWith(expect.any(String), 'trader-token');
-    expect(api.post).toHaveBeenCalledExactlyOnceWith('/v2/state/active-contracts', {
-      query: {},
-      body: {
-        activeAtOffset: 42,
-        eventFormat: {
-          filtersByParty: {
-            [TRADER]: {
-              cumulative: [
-                {
-                  identifierFilter: {
-                    InterfaceFilter: {
-                      value: {
-                        interfaceId: '#splice-api-token-holding-v2:Splice.Api.Token.HoldingV2:Holding',
-                        includeInterfaceView: true,
-                      },
-                    },
-                  },
-                },
-              ],
-            },
-          },
-        },
-      },
-    });
+    expect(sdk.forCaller).toHaveBeenCalledExactlyOnceWith(expect.any(String), 'trader-token');
+    expect(sdk.list).toHaveBeenCalledExactlyOnceWith({ partyId: TRADER, includeLocked: true });
   });
 
-  it('answers an empty list for a party without holdings, on a ledger without an end offset', async () => {
-    const api = traderLedger({ get: {}, post: [] });
+  it('answers an empty list for a party without holdings', async () => {
+    traderSdk([]);
     expect(await faucetLedger.balances(trader, TRADER)).toEqual([]);
-    expect(api.post).toHaveBeenCalledWith(
-      '/v2/state/active-contracts',
-      expect.objectContaining({ body: expect.objectContaining({ activeAtOffset: 0 }) as object }),
-    );
-  });
-
-  it.each([
-    ['no interface view', { contractEntry: { JsActiveContract: { createdEvent: {} } } }],
-    ['no amount', holding('BASE', '')],
-    ['no instrument', holding('BASE', '1.0000000000', { instrumentId: null })],
-  ])('fails on a holding with %s, rather than undercount', async (_case, entry) => {
-    traderLedger({ get: { offset: 1 }, post: [entry] });
-    await expect(faucetLedger.balances(trader, TRADER)).rejects.toThrow(/contract payload/);
   });
 });

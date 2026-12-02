@@ -6,6 +6,7 @@ services:
     network_mode: none
     volumes:
       - contract-dars:/dars
+      - demo-dars:/demo-dars
 
   canton:
     environment:
@@ -61,6 +62,7 @@ services:
       - ./backend/src:/app/backend/src:ro
       - ./backend/tsconfig.json:/app/backend/tsconfig.json:ro
       - contract-dars:/app/build/dars:ro
+      - demo-dars:/app/build/demo-dars:ro
     ports:
       - "127.0.0.1:${BACKEND_PORT}:${BACKEND_INTERNAL_PORT}"
     depends_on:
@@ -110,4 +112,5 @@ networks:
 
 volumes:
   contract-dars:
+  demo-dars:
   database:

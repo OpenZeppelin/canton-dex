@@ -340,6 +340,15 @@ export function ledgerForCaller(baseUrl: string, accessToken: string): LedgerApi
   return ledgerApi(new SDKLedgerProvider({ baseUrl, accessTokenProvider: AuthTokenProvider.fromToken(accessToken) }));
 }
 
+/** Creates a Wallet SDK that authenticates with the caller's bearer token and can read token-standard contracts. */
+export async function sdkForCaller(baseUrl: string, accessToken: string) {
+  const sdk = await SDK.create<LedgerTypes>({
+    ledgerProvider: new SDKLedgerProvider({ baseUrl, accessTokenProvider: AuthTokenProvider.fromToken(accessToken) }),
+  });
+  return sdk.extend({ token: { auth: { method: 'static', token: accessToken }, registries: [] } });
+}
+export type CallerSdk = Awaited<ReturnType<typeof sdkForCaller>>;
+
 /** An exercise command pinned to the template's exact package ID. */
 export function exercise(template: Template, contractId: string, choice: string, choiceArgument: JsonObject): Command {
   return { ExerciseCommand: { templateId: template.id, contractId, choice, choiceArgument } };

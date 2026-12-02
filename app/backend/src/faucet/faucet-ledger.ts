@@ -8,7 +8,15 @@ import {
 } from '@canton-dex/shared';
 import { holdingTotals } from '../canton/holdings.js';
 import { executeSubmission, prepareSubmission } from '../canton/interactive-submission.js';
-import { exercise, ledgerForCaller, requireList, requireObject, requireText, type Contract } from '../canton/ledger.js';
+import {
+  exercise,
+  ledgerForCaller,
+  requireList,
+  requireObject,
+  requireText,
+  sdkForCaller,
+  type Contract,
+} from '../canton/ledger.js';
 import type { Caller } from '../iam/authentication.js';
 import { ledgerApiUrl } from '../platform/config.js';
 import { operatorLedger, venueDvv } from '../venue/pools.js';
@@ -133,8 +141,8 @@ export const faucetLedger = {
   },
 
   /** Totals the holdings the party owns, of any CIP-0112 registry, read with the trader's own rights. */
-  balances(trader: Caller, party: string): Promise<Balance[]> {
-    return holdingTotals(ledgerForCaller(ledgerApiUrl, trader.accessToken), party);
+  async balances(trader: Caller, party: string): Promise<Balance[]> {
+    return holdingTotals(await sdkForCaller(ledgerApiUrl, trader.accessToken), party);
   },
 };
 
