@@ -16,13 +16,17 @@ export class WalletError extends Error {
   }
 }
 
+function rpcErrorCode(cause: unknown): unknown {
+  return typeof cause === 'object' && cause !== null && 'code' in cause ? cause.code : undefined;
+}
+
 export function isUserRejection(cause: unknown): boolean {
-  return (
-    typeof cause === 'object' &&
-    cause !== null &&
-    'code' in cause &&
-    cause.code === errorCodes.provider.userRejectedRequest
-  );
+  return rpcErrorCode(cause) === errorCodes.provider.userRejectedRequest;
+}
+
+/** The wallet no longer accepts the session's credentials. The SDK reports HTTP 401 and 403 this way. */
+export function isUnauthorized(cause: unknown): boolean {
+  return rpcErrorCode(cause) === errorCodes.provider.unauthorized;
 }
 
 export const SNAP_ID = 'npm:@chainsafe/canton-snap';

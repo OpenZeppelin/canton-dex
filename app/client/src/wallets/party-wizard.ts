@@ -127,8 +127,8 @@ export function createPartyWizard(config: Config) {
       partyId: intent ? (proof?.partyId ?? '') : '',
     });
   }
-  function disconnected() {
-    chooseIntent(state.intent, 'The wallet account or network changed. Connect again.');
+  function disconnected(reason = 'The wallet account or network changed. Connect again.') {
+    chooseIntent(state.intent, reason);
   }
   async function run<T>(work: (signal: AbortSignal) => T) {
     if (state.busy) return;
@@ -346,7 +346,7 @@ export function createPartyWizard(config: Config) {
       wallet = gatewayWallet(choice.url, config.gatewayUrl, choice.pickerWindow);
       update({ gatewayUrl: choice.url });
       writeWalletSession(storageKeyPrefix + ':gateway', choice.url);
-    } else { // REVISIT
+    } else { 
       const { extensionWallet } = await import('./extensions.js');
       signal.throwIfAborted();
       wallet = extensionWallet(choice.target);
@@ -379,8 +379,8 @@ export function createPartyWizard(config: Config) {
           if (!signal.aborted) update({ error: 'Could not refresh your wallet accounts. Try again.' });
         });
       },
-      () => {
-        if (!signal.aborted) disconnected();
+      (reason) => {
+        if (!signal.aborted) disconnected(reason);
       },
     );
     await refreshAccounts();

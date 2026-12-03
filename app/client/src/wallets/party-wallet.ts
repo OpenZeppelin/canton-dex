@@ -12,6 +12,9 @@ const walletReplyTimeoutMs = 5 * 60_000;
 
 export type PartyAccount = Readonly<Pick<Wallet, 'partyId' | 'disabled'> & { primary?: Wallet['primary'] }>;
 
+export const sessionExpired = 'Your wallet session expired. Connect again.';
+type Disconnected = (reason?: string) => void;
+
 export interface PartyWallet {
   /** The reference Gateway approves with its primary account. */
   readonly requiresPrimary: boolean;
@@ -23,7 +26,8 @@ export interface PartyWallet {
   readonly creationInstructions?: string | undefined;
   reserve?(): void;
   release?(): void;
-  subscribe(changed: () => void, disconnected: () => void): () => void;
+  /** `disconnected` receives a reason when the wallet knows one, such as an expired session. */
+  subscribe(changed: () => void, disconnected: Disconnected): () => void;
   dispose(): void;
 }
 
@@ -58,10 +62,10 @@ export function isWalletConnected(connection: unknown): connection is { isConnec
 
 export class WalletNotifications {
   status: Partial<StatusEvent> | undefined;
-  private listeners: { changed: () => void; disconnected: () => void } | undefined;
-  constructor(private readonly dispose: () => void) {}
+  private listeners: { changed: () => void; disconnected: Disconnected } | undefined;
+  constructor(private readonly dispose: (reason?: string) => void) {}
 
-  subscribe = (changed: () => void, disconnected: () => void) => {
+  subscribe = (changed: () => void, disconnected: Disconnected) => {
     const listeners = { changed, disconnected };
     this.listeners = listeners;
     return () => {
@@ -72,12 +76,20 @@ export class WalletNotifications {
   accountsChanged = () => {
     this.listeners?.changed();
   };
+  // Window and stream events call this with their event, so it takes no reason.
   disconnect = () => {
+    this.end();
+  };
+  /** The wallet rejected the session's credentials. Pending requests fail with the same reason. */
+  expire = () => {
+    this.end(sessionExpired);
+  };
+  private end(reason?: string) {
     const listeners = this.listeners;
     this.listeners = undefined;
-    this.dispose();
-    listeners?.disconnected();
-  };
+    this.dispose(reason);
+    listeners?.disconnected(reason);
+  }
   statusChanged = (value: unknown) => {
     const next = value as Partial<StatusEvent> | null;
     const previous = this.status;

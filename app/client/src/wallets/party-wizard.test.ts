@@ -112,7 +112,10 @@ function setup(initialAccounts: PartyAccount[] = [{ partyId: partyA, primary: tr
     });
   const getOnboarding = vi.spyOn(client.onboarding, 'get').mockImplementation(() => Promise.resolve(request));
   const onChanged = vi.fn();
-  const handlers = { accounts: () => {}, disconnected: () => {} };
+  const handlers: { accounts: () => void; disconnected: (reason?: string) => void } = {
+    accounts: () => {},
+    disconnected: () => {},
+  };
   const accounts = vi.fn<() => Promise<PartyAccount[]>>().mockResolvedValue(initialAccounts);
   const provider = {
     requiresPrimary: true,
@@ -123,7 +126,7 @@ function setup(initialAccounts: PartyAccount[] = [{ partyId: partyA, primary: tr
     approvePing: vi.fn<PartyWallet['approvePing']>().mockResolvedValue(undefined),
     connect: vi.fn(),
     dispose: vi.fn(),
-    subscribe: (changed: () => void, disconnected: () => void) => {
+    subscribe: (changed: () => void, disconnected: (reason?: string) => void) => {
       handlers.accounts = changed;
       handlers.disconnected = disconnected;
       return () => {};
@@ -967,6 +970,20 @@ describe('party onboarding through a CIP-0103 wallet', () => {
       await fresh.connect('cip103');
       expect(fresh.getSnapshot().partyId).toBe('');
     }
+  });
+
+  it('shows the reason the wallet gives for ending the session and a default one otherwise', async () => {
+    const { existing, handlers } = setup(onlyPartyB);
+    const flow = await existing(partyB);
+    handlers.disconnected('Your wallet session expired. Connect again.');
+    expect(flow.getSnapshot()).toMatchObject({ phase: 'wallet', error: 'Your wallet session expired. Connect again.' });
+    await flow.connect('cip103');
+    expect(flow.getSnapshot()).toMatchObject({ phase: 'party', error: null });
+    handlers.disconnected();
+    expect(flow.getSnapshot()).toMatchObject({
+      phase: 'wallet',
+      error: 'The wallet account or network changed. Connect again.',
+    });
   });
 
   it('changes party without reconnecting and ignores a late confirmation for the abandoned party', async () => {
