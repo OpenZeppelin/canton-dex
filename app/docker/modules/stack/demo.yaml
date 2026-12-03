@@ -4,6 +4,7 @@ services:
       context: .
       dockerfile: docker/modules/stack/contracts.Dockerfile
       target: demo
+    command: ["sh", "-ec", "node main.js && exec node wallets.js"]
     init: true
     tmpfs:
       - /tmp
@@ -18,7 +19,7 @@ services:
       DEX_DATABASE_PASSWORD: ${DEX_DATABASE_PASSWORD}
       KEYCLOAK_PORT: "${KEYCLOAK_PORT}"
       KEYCLOAK_REALM: ${KEYCLOAK_REALM}
-      DEX_KEYCLOAK_URL: http://keycloak:8082
+      DEX_KEYCLOAK_URL: http://keycloak:${KEYCLOAK_INTERNAL_PORT}
       DEX_OPERATOR_CLIENT_ID: ${DEX_OPERATOR_CLIENT_ID}
       DEX_OPERATOR_CLIENT_SECRET: ${DEX_OPERATOR_CLIENT_SECRET}
       DEX_OPERATOR_USER_ID: ${DEX_OPERATOR_USER_ID}
@@ -31,11 +32,44 @@ services:
       DEX_DEMO_OPERATOR_SUBJECT: ${DEX_DEMO_OPERATOR_SUBJECT:-b60cd293-f5f0-4afb-a96b-5f336e34c15a}
       DEX_DEMO_OPERATOR_PASSWORD: ${DEX_DEMO_OPERATOR_PASSWORD:-operator-local}
       DEX_DEMO_OPERATOR_EMAIL: ${DEX_DEMO_OPERATOR_EMAIL:-operator@example.com}
+      WALLET_GATEWAY_PORT: ${WALLET_GATEWAY_PORT}
+      WALLET_CLIENT_ID: ${WALLET_CLIENT_ID}
+      DEX_PROVISIONER_CLIENT_ID: ${DEX_PROVISIONER_CLIENT_ID}
+      DEX_PROVISIONER_CLIENT_SECRET: ${DEX_PROVISIONER_CLIENT_SECRET}
+      DEX_WEB_PORT: ${FRONTEND_PORT:-${FRONTEND_INTERNAL_PORT}}
+      WALLET_USER_PASSWORD: ${WALLET_USER_PASSWORD}
+      WALLET_EXTENSION_CALLBACK: ${WALLET_EXTENSION_CALLBACK:-}
+    volumes:
+      - wallet-config:/config
     depends_on:
       contracts: {condition: service_completed_successfully}
       splice: {condition: service_healthy}
       database: {condition: service_healthy}
 
   frontend:
+    environment:
+      VITE_WALLET_GATEWAY_URL: ${VITE_WALLET_GATEWAY_URL:-http://localhost:${WALLET_GATEWAY_PORT}/api/v0/dapp}
     depends_on:
-      bootstrap: {condition: service_completed_successfully}
+      wallet-gateway: {condition: service_healthy}
+
+  wallet-gateway:
+    image: ghcr.io/digital-asset/wallet-gateway/docker/wallet-gateway:v1.15.0@sha256:b8e922cb33b53baa603659d01f33ab1900c9ae54be851f2801af3326264625e4
+    command: ["--config", "/config/gateway.json"]
+    environment:
+      DEX_PROVISIONER_CLIENT_SECRET: ${DEX_PROVISIONER_CLIENT_SECRET}
+    volumes:
+      - wallet-config:/config:ro
+      - wallet-store:/home/nonroot
+    ports:
+      - "127.0.0.1:${WALLET_GATEWAY_PORT}:${WALLET_GATEWAY_PORT}"
+    depends_on:
+      bootstrap: {condition: service_completed_successfully, restart: true}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:${WALLET_GATEWAY_PORT}/readyz').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 10s
+      start_period: 30s
+      start_interval: 1s
+
+volumes:
+  wallet-config:
+  wallet-store:

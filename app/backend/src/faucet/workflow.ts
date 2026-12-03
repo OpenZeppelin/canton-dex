@@ -13,7 +13,8 @@ import {
 import { verifyWalletSignature } from '../canton/party-topology.js';
 import type { Caller } from '../iam/authentication.js';
 import { throwTopologyError } from '../onboarding/party-topology.js';
-import { ownOnboarding, requireApproval, toOnboarding } from '../onboarding/store.js';
+import { ownOnboarding } from '../onboarding/store.js';
+import { requireApproval } from '../onboarding/workflow.js';
 import type { Db } from '../platform/database.js';
 import { HttpError } from '../platform/errors.js';
 import type { FaucetLedger } from './faucet-ledger.js';
@@ -41,11 +42,10 @@ const preparations = new Map<string, FaucetPreparation & { preparedTransaction: 
  */
 async function registeredParty(db: Db, trader: Caller): Promise<PartyTopology> {
   const row = await ownOnboarding(db, trader.account.id).executeTakeFirst();
-  const onboarding = row && toOnboarding(row);
-  if (onboarding) requireApproval(onboarding);
-  if (onboarding?.party?.status !== 'CONFIRMED')
+  if (row) requireApproval(row);
+  if (row?.party_status !== 'CONFIRMED' || !row.topology)
     throw new HttpError(409, 'Register your party before using the faucet', 'PARTY_REQUIRED');
-  return onboarding.party;
+  return row.topology;
 }
 
 /** Lists the instruments a trader can claim. The list is empty on a venue without a faucet. */

@@ -1,6 +1,7 @@
 import satisfies from 'semver/functions/satisfies.js';
 import {
   isKeyIndex,
+  isUserRejection,
   MAX_KEY_INDEX,
   MIN_SNAP_VERSION,
   multiHashHex,
@@ -12,7 +13,6 @@ import {
 } from './wallet.js';
 
 const FLASK_RDNS = 'io.metamask.flask';
-const USER_REJECTED = 4001;
 const OTHER_WALLET_FLAGS = ['isBraveWallet', 'isPhantom', 'isRabby', 'isCoinbaseWallet'];
 const WALLET_EVENTS = ['accountsChanged', 'chainChanged', 'disconnect'];
 export const SNAP_VERSION_RANGE = `>=${MIN_SNAP_VERSION}`;
@@ -94,7 +94,7 @@ async function requestRecord(
     if (cause instanceof WalletError) throw cause;
     const messages = failureMessages(cause);
     if (
-      (isRecord(cause) && cause.code === USER_REJECTED) ||
+      isUserRejection(cause) ||
       messages.some((message) => /(?:^|: )User rejected (?:public key export|topology signing)$/.test(message))
     ) {
       throw new WalletError('rejected', 'You dismissed the MetaMask prompt.', { cause });
@@ -139,22 +139,23 @@ function snapProblem({ error, id, version, blocked, enabled }: Record<string, un
 }
 
 /** Keeps using the MetaMask provider that authorized this instance's Canton Snap connection. */
-export function createMetaMaskWallet(page: Window = window): CantonWallet {
+export function createMetaMaskWallet(page: Window = window, lifetime?: AbortSignal): CantonWallet {
   let authorized: Promise<Eip1193Provider> | undefined;
   const provider = async () => authorized ?? requireFlask(page);
 
   async function authorize() {
     const flask = requireFlask(page);
-    const entry =
-      (await installedCantonSnap(flask)) ??
-      (await cantonSnapEntry(
+    let entry = await installedCantonSnap(flask);
+    lifetime?.throwIfAborted();
+    if (!entry)
+      entry = await cantonSnapEntry(
         flask,
         {
           method: 'wallet_requestSnaps',
           params: { [SNAP_ID]: { version: SNAP_VERSION_RANGE } },
         },
         'install the Canton Snap',
-      ));
+      );
     const problem = entry ? snapProblem(entry) : 'MetaMask did not install the Canton Snap.';
     if (problem) throw new WalletError('snap', problem);
     return flask;
@@ -163,8 +164,10 @@ export function createMetaMaskWallet(page: Window = window): CantonWallet {
   async function invokeSnap(method: string, keyIndex: number, hash?: string) {
     if (!isKeyIndex(keyIndex))
       throw new WalletError('response', `Choose a key index between 0 and ${String(MAX_KEY_INDEX)}.`);
+    const flask = await provider();
+    lifetime?.throwIfAborted();
     return requestRecord(
-      await provider(),
+      flask,
       {
         method: 'wallet_invokeSnap',
         params: {
@@ -210,9 +213,9 @@ export function createMetaMaskWallet(page: Window = window): CantonWallet {
       const hash = multiHashHex(registration.multiHash);
       if (!hash) throw new WalletError('response', 'The venue sent an invalid topology hash.');
       // Loaded on demand: the protobuf codecs are large and only the wallet flow needs them.
-      const { verifyPreparedTopology } = await import('@canton-dex/shared/topology');
+      const { externalPartyId, verifyPreparedTopology } = await import('@canton-dex/shared/topology');
       try {
-        if (registration.partyId !== `${registration.partyHint}::${key.fingerprint}`)
+        if (registration.partyId !== externalPartyId(registration.partyHint, key.fingerprint))
           throw new Error('The party is not named after this key');
         await verifyPreparedTopology({ ...registration, publicKey: key.publicKey }, 'SECP256K1');
       } catch (cause) {

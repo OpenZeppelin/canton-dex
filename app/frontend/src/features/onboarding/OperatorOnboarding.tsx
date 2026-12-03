@@ -1,5 +1,5 @@
 import type { Decision, DexClient, Onboarding } from '@canton-dex/client';
-import { PartyHint } from '@canton-dex/shared';
+import { ApprovedPoolIds, PartyHint } from '@canton-dex/shared';
 import {
   Button,
   Card,
@@ -46,7 +46,7 @@ export function OperatorOnboarding({ client }: { client: DexClient }) {
       {!applications.data && !applications.error && <p role="status">Loading requests…</p>}
       {open ? (
         <div className="onboarding-review-layout">
-          <ApplicationDetails onboarding={open} />
+          <ApplicationDetails onboarding={open} showParty />
           <ReviewPanel key={open.id} client={client} onboarding={open} onReviewed={applications.reload} />
         </div>
       ) : (
@@ -104,6 +104,8 @@ function ReviewPanel({
   const [confirmingReject, setConfirmingReject] = useState(false);
   const [showValidation, setShowValidation] = useState(false);
   const partyHintValid = Value.Check(PartyHint, partyHint.trim());
+  const poolCount = approvedPoolIds.length;
+  const poolsValid = Value.Check(ApprovedPoolIds, approvedPoolIds);
   const review = useAction((decision: Decision) =>
     client.admin.reviewOnboarding(
       onboarding.id,
@@ -115,7 +117,7 @@ function ReviewPanel({
 
   async function submitDecision(decision: Decision) {
     setShowValidation(true);
-    if (decision === 'APPROVED' && (!partyHintValid || approvedPoolIds.length === 0)) return;
+    if (decision === 'APPROVED' && (!partyHintValid || !poolsValid)) return;
     if (await review.perform(decision)) {
       setConfirmingReject(false);
       onReviewed();
@@ -139,7 +141,10 @@ function ReviewPanel({
             ) : pools.data.length === 0 ? (
               <p>No eligible pools. Approval requires a pool managed by your venue.</p>
             ) : (
-              <fieldset className="flex flex-col gap-2">
+              <fieldset
+                className="flex flex-col gap-2"
+                aria-describedby={showValidation && !poolsValid ? 'pool-error' : undefined}
+              >
                 <legend className="mb-2 text-sm font-medium">Permitted pools</legend>
                 {pools.data.map((pool) => (
                   <Label key={pool.poolId} className="onboarding-option">
@@ -154,7 +159,13 @@ function ReviewPanel({
                     {pool.name}
                   </Label>
                 ))}
-                {showValidation && approvedPoolIds.length === 0 && <p role="alert">Select at least one pool.</p>}
+                {showValidation && !poolsValid && (
+                  <p id="pool-error" role="alert">
+                    {poolCount === 0
+                      ? 'Select at least one pool.'
+                      : `Select up to ${String(ApprovedPoolIds.maxItems)} eligible pools.`}
+                  </p>
+                )}
               </fieldset>
             )}
             <div className="grid gap-2">
@@ -162,13 +173,17 @@ function ReviewPanel({
               <Input
                 id="party-hint"
                 value={partyHint}
-                maxLength={64}
+                maxLength={PartyHint.maxLength}
+                aria-invalid={showValidation && !partyHintValid}
+                aria-describedby={showValidation && !partyHintValid ? 'party-hint-error' : undefined}
                 onChange={(event) => {
                   setPartyHint(event.target.value);
                 }}
               />
               {showValidation && !partyHintValid && (
-                <p role="alert">Start with dex_ and use lowercase letters, digits or underscores.</p>
+                <p id="party-hint-error" role="alert">
+                  Start with dex_ and use lowercase letters, digits or underscores.
+                </p>
               )}
             </div>
             {!confirmingReject && <ErrorBanner error={review.error} />}
@@ -178,7 +193,7 @@ function ReviewPanel({
                 void submitDecision('APPROVED');
               }}
             >
-              Accept with {plural(approvedPoolIds.length, 'pool')}
+              Accept with {plural(poolCount, 'pool')}
             </Button>
             <Dialog
               open={confirmingReject}

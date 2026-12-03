@@ -40,3 +40,15 @@ export async function accountParty(db: Db, accountId: string): Promise<string | 
     .executeTakeFirstOrThrow();
   return partyId;
 }
+
+/** Binds the account without overwriting an existing assignment to another party. */
+export async function bindAccountParty(db: Db, accountId: string, partyId: string): Promise<boolean> {
+  const bound = await db
+    .updateTable('accounts')
+    .set({ party_id: partyId })
+    .where('id', '=', accountId)
+    .where((eb) => eb.or([eb('party_id', 'is', null), eb('party_id', '=', partyId)]))
+    .returning('id')
+    .executeTakeFirst();
+  return bound !== undefined;
+}

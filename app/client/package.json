@@ -1,7 +1,7 @@
 {
   "name": "@canton-dex/client",
   "version": "0.0.0",
-  "description": "TypeScript client for the Canton DEX HTTP API and MetaMask Canton Snap.",
+  "description": "TypeScript client for the Canton DEX HTTP API, CIP-0103 wallets and the MetaMask Canton Snap.",
   "type": "module",
   "private": true,
   "exports": {
@@ -25,9 +25,20 @@
   },
   "dependencies": {
     "@canton-dex/shared": "0.0.0",
+    "@canton-network/core-provider-dapp": "1.18.0",
+    "@canton-network/core-rpc-errors": "1.17.0",
+    "@canton-network/core-rpc-transport": "1.18.0",
+    "@canton-network/core-types": "2.4.0",
+    "@canton-network/core-wallet-dapp-remote-rpc-client": "1.18.0",
+    "@canton-network/core-wallet-dapp-rpc-client": "1.18.0",
+    "@canton-network/core-wallet-ui-components": "1.20.0",
+    "@canton-network/dapp-sdk": "1.10.0",
+    "@walletconnect/sign-client": "2.26.0",
+    "eventsource": "4.1.0",
     "semver": "7.8.6"
   },
   "devDependencies": {
-    "@types/semver": "7.8.0"
+    "@types/semver": "7.8.0",
+    "jsdom": "31.0.1"
   }
 }

@@ -1,3 +1,4 @@
+import { errorCodes } from '@canton-network/core-rpc-errors';
 import type { PartyTopology } from '@canton-dex/shared';
 import { base64ToBytes, bytesToBase64, bytesToHex } from '@canton-dex/shared/bytes';
 
@@ -13,6 +14,19 @@ export class WalletError extends Error {
     super(message, options);
     this.name = 'WalletError';
   }
+}
+
+function rpcErrorCode(cause: unknown): unknown {
+  return typeof cause === 'object' && cause !== null && 'code' in cause ? cause.code : undefined;
+}
+
+export function isUserRejection(cause: unknown): boolean {
+  return rpcErrorCode(cause) === errorCodes.provider.userRejectedRequest;
+}
+
+/** The wallet no longer accepts the session's credentials. The SDK reports HTTP 401 and 403 this way. */
+export function isUnauthorized(cause: unknown): boolean {
+  return rpcErrorCode(cause) === errorCodes.provider.unauthorized;
 }
 
 export const SNAP_ID = 'npm:@chainsafe/canton-snap';
@@ -59,6 +73,7 @@ function parseSnapHex(value: unknown, format: RegExp, label: string): Uint8Array
 
 /** The 34-byte SHA-256 multihash in hexadecimal, as the Snap's signature prompt displays it; null when malformed. */
 export function multiHashHex(multiHash: string): string | null {
+  if (typeof multiHash !== 'string' || multiHash.length !== 48) return null;
   let bytes: Uint8Array;
   try {
     bytes = base64ToBytes(multiHash);

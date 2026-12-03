@@ -1,12 +1,163 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import type { Onboarding } from '@canton-dex/shared';
+import type { Onboarding, PartyChallenge } from '@canton-dex/shared';
 import { describe, expect, it } from 'vitest';
 import { HttpError } from '../../src/platform/errors.js';
-import { hasDatabase, useOnboardingApp } from './harness.js';
+import { APPROVE, hasDatabase, useOnboardingApp } from './harness.js';
 
 describe.skipIf(!hasDatabase)('party registration', () => {
   const t = useOnboardingApp();
   const { parties, issuance, request, approvedSigner } = t;
+
+  it('discards the pending challenge across sessions and preserves a newer or verified party', async () => {
+    const trader = 'discarding-ping-trader';
+    const { id } = await t.apply(trader);
+    expect((await t.review('operator', id, APPROVE)).statusCode).toBe(200);
+    issuance.pingContext.mockResolvedValue({ operator: 'operator', synchronizerId: 'sync', beginOffset: 100 });
+    const route = `/v1/onboardings/${id}/party`;
+    const partyId = 'gateway::discarding-participant-namespace';
+    const challenge = () => request(trader, 'POST', `${route}/challenge`, { partyId });
+    const discard = (preparationId: string) => request(trader, 'POST', `${route}/discard`, { preparationId });
+    const confirm = (preparationId: string) => request(trader, 'POST', `${route}/confirm`, { preparationId });
+    const first = (await challenge()).json<PartyChallenge>();
+    expect(
+      (await request('other-trader', 'POST', `${route}/discard`, { preparationId: first.preparationId })).statusCode,
+    ).toBe(404);
+
+    const scanning = Promise.withResolvers<undefined>();
+    const release = Promise.withResolvers<boolean>();
+    issuance.hasPing.mockImplementationOnce(() => {
+      scanning.resolve(undefined);
+      return release.promise;
+    });
+    const confirming = confirm(first.preparationId);
+    try {
+      await Promise.race([scanning.promise, confirming]);
+      expect((await discard(first.preparationId)).json<Onboarding>()).toMatchObject({
+        pendingPartyChallenge: null,
+        verifiedPartyId: null,
+        review: { decision: 'APPROVED' },
+      });
+    } finally {
+      release.resolve(true);
+    }
+    expect((await confirming).json()).toMatchObject({ code: 'PARTY_CHALLENGE_REPLACED' });
+    expect((await request(trader, 'GET', '/v1/onboardings/mine')).json<Onboarding>().pendingPartyChallenge).toBeNull();
+
+    const next = (await challenge()).json<PartyChallenge>();
+    expect(next.preparationId).not.toBe(first.preparationId);
+    expect((await discard(first.preparationId)).json<Onboarding>().pendingPartyChallenge).toEqual(next);
+
+    issuance.hasPing.mockResolvedValue(true);
+    issuance.issue.mockResolvedValue({
+      updateId: 'pool-grants',
+      grants: [{ poolId: 'operator-pool', contractId: 'access', issuer: 'dvv' }],
+    });
+    expect((await confirm(next.preparationId)).json<Onboarding>().verifiedPartyId).toBe(partyId);
+    expect((await discard(next.preparationId)).json<Onboarding>()).toMatchObject({
+      pendingPartyChallenge: null,
+      verifiedPartyId: partyId,
+    });
+  });
+
+  it('resumes the saved Ping preparation and rejects a late confirmation after renewing it for the same party', async () => {
+    const trader = 'renewing-ping-trader';
+    const { id } = await t.apply(trader);
+    expect((await t.review('operator', id, APPROVE)).statusCode).toBe(200);
+    issuance.pingContext.mockResolvedValue({ operator: 'operator', synchronizerId: 'sync', beginOffset: 100 });
+    const partyId = 'gateway::participant-namespace';
+    const route = `/v1/onboardings/${id}/party`;
+    const challenge = () => request(trader, 'POST', `${route}/challenge`, { partyId });
+    const confirm = (preparationId: string) => request(trader, 'POST', `${route}/confirm`, { preparationId });
+    const first = (await challenge()).json<PartyChallenge>();
+    expect(first.partyId).toBe(partyId);
+    expect(first.preparationId).toBeTypeOf('string');
+    expect((await challenge()).json<PartyChallenge>()).toEqual(first);
+    expect((await request(trader, 'GET', '/v1/onboardings/mine')).json<Onboarding>().pendingPartyChallenge).toEqual(
+      first,
+    );
+    const operatorApplications = (await request('operator', 'GET', '/v1/admin/onboardings')).json<Onboarding[]>();
+    expect(operatorApplications.find((application) => application.id === id)?.pendingPartyChallenge).toBeNull();
+
+    const scanning = Promise.withResolvers<undefined>();
+    const release = Promise.withResolvers<boolean>();
+    issuance.hasPing.mockImplementationOnce(() => {
+      scanning.resolve(undefined);
+      return release.promise;
+    });
+    const late = confirm(first.preparationId);
+    let next: PartyChallenge;
+    try {
+      await Promise.race([scanning.promise, late]);
+      expect(issuance.hasPing).toHaveBeenCalledWith(
+        expect.objectContaining({ nonce: first.challenge, expiresAt: first.expiresAt }),
+      );
+      await t.db
+        .updateTable('onboardings')
+        .set({ preparation_expires_at: '2000-01-01T00:00:00.000Z' })
+        .where('id', '=', id)
+        .execute();
+      next = (await challenge()).json<PartyChallenge>();
+    } finally {
+      release.resolve(true);
+    }
+    expect(next.preparationId).not.toBe(first.preparationId);
+    expect(next.challenge).not.toBe(first.challenge);
+    expect((await late).json()).toMatchObject({ code: 'PARTY_CHALLENGE_REPLACED' });
+    expect((await request(trader, 'GET', '/v1/me')).json()).toMatchObject({ partyId: null });
+    expect(issuance.issue).not.toHaveBeenCalled();
+
+    issuance.hasPing.mockResolvedValue(true);
+    issuance.issue.mockResolvedValue({
+      updateId: 'pool-grants',
+      grants: [{ poolId: 'operator-pool', contractId: 'access', issuer: 'dvv' }],
+    });
+    expect((await confirm(next.preparationId)).json<Onboarding>()).toMatchObject({
+      status: 'COMPLETED',
+      pendingPartyChallenge: null,
+      verifiedPartyId: partyId,
+      ledgerSteps: [{ poolId: 'operator-pool', updateId: 'pool-grants' }],
+    });
+  });
+
+  it('keeps a confirmed party when reopening the review loses a race to its Ping', async () => {
+    const trader = 'handover-ping-trader';
+    const { id } = await t.apply(trader);
+    expect((await t.review('operator', id, APPROVE)).statusCode).toBe(200);
+    const route = `/v1/onboardings/${id}/party`;
+    const challenge = (partyId: string) => request(trader, 'POST', `${route}/challenge`, { partyId });
+    const partyId = 'gateway::first';
+    issuance.pingContext.mockResolvedValueOnce({ operator: 'operator', synchronizerId: 'sync', beginOffset: 100 });
+    const { preparationId } = (await challenge(partyId)).json<PartyChallenge>();
+
+    issuance.pingContext.mockResolvedValueOnce({ operator: 'successor', synchronizerId: 'sync', beginOffset: 101 });
+    const checkingHandover = Promise.withResolvers<undefined>();
+    const releaseHandover = Promise.withResolvers<boolean>();
+    issuance.reviewTransferred.mockImplementationOnce(() => {
+      checkingHandover.resolve(undefined);
+      return releaseHandover.promise;
+    });
+    const replacing = challenge('gateway::second');
+    try {
+      await Promise.race([checkingHandover.promise, replacing]);
+      issuance.hasPing.mockResolvedValue(true);
+      issuance.issue.mockResolvedValue({
+        updateId: 'pool-grants',
+        grants: [{ poolId: 'operator-pool', contractId: 'access', issuer: 'dvv' }],
+      });
+      const confirmed = await request(trader, 'POST', `${route}/confirm`, { preparationId });
+      expect(confirmed.json<Onboarding>().status).toBe('COMPLETED');
+    } finally {
+      releaseHandover.resolve(true);
+    }
+    const replaced = await replacing;
+    expect(replaced.statusCode).toBe(409);
+    expect(replaced.json()).toMatchObject({ code: 'PARTY_CHALLENGE_REPLACED' });
+    expect((await request(trader, 'GET', '/v1/onboardings/mine')).json<Onboarding>()).toMatchObject({
+      status: 'COMPLETED',
+      verifiedPartyId: partyId,
+      review: { decision: 'APPROVED' },
+    });
+  });
 
   it('releases rejected preparations but preserves an ambiguous signature until its owner explicitly retries', async () => {
     const { mine, prepare, submit, retry } = await approvedSigner('retry-trader');

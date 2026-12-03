@@ -234,7 +234,8 @@ it('disconnects the wallet before it signs the trader out', async () => {
   window.addEventListener('eip6963:requestProvider', announce);
   try {
     show();
-    fireEvent.click(await screen.findByRole('button', { name: 'Connect MetaMask' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Create a new party' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect MetaMask + Canton Snap' }));
     await screen.findByRole('button', { name: 'Disconnect MetaMask' });
     fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
     await waitFor(() => {

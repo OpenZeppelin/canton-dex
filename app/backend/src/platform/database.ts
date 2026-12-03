@@ -5,6 +5,7 @@ import type { Decision, LedgerStep, OnboardingApplication, PartyStatus, PartyTop
 type Nullable<T> = ColumnType<T | null, T | null | undefined, T | null>;
 /** A JSONB column: read as its parsed value, written as JSON text. */
 type Json<T> = ColumnType<T, string, string>;
+type NullableJson<T> = ColumnType<T | null, string | null | undefined, string | null>;
 
 interface AccountsTable {
   id: string;
@@ -13,6 +14,13 @@ interface AccountsTable {
   display_name: string;
   role: Role;
   party_id: Nullable<string>;
+}
+
+export interface StoredPartyChallenge {
+  partyId: string;
+  operator: string;
+  synchronizerId: string;
+  beginOffset: number;
 }
 
 /** `schema.sql` constrains which of these columns are set together. */
@@ -27,16 +35,16 @@ export interface OnboardingsTable {
   approved_pools: ColumnType<string[], string | undefined, string>;
   party_hint: Nullable<string>;
   preparation_id: Nullable<string>;
-  topology: ColumnType<PartyTopology | null, string | null | undefined, string | null>;
+  topology: NullableJson<PartyTopology>;
   preparation_expires_at: Nullable<string>;
   party_signature: Nullable<string>;
+  party_challenge: NullableJson<StoredPartyChallenge>;
   registration_attempts: Nullable<number>;
-  /** Null until the trader prepares a party. */
   party_status: Nullable<PartyStatus>;
   issuance_command_id: Nullable<string>;
   issuance_begin_offset: Nullable<string>;
   issuance_unresolved: Generated<boolean>;
-  ledger_steps: ColumnType<LedgerStep[] | null, string | null | undefined, string | null>;
+  ledger_steps: NullableJson<LedgerStep[]>;
 }
 
 export interface Database {

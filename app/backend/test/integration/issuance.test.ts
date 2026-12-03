@@ -68,7 +68,7 @@ describe.skipIf(!hasDatabase)('pool access issuance', () => {
     vi.spyOn(ledger, 'ledgerEnd').mockResolvedValueOnce(104).mockResolvedValue(105);
     vi.spyOn(catalogue, 'delegatedPools').mockResolvedValue(
       pools.map((poolId) => ({
-        name: poolId,
+        pool: {},
         poolId,
         dvv: 'dvv',
         delegationCid: 'delegation',
@@ -118,6 +118,7 @@ describe.skipIf(!hasDatabase)('pool access issuance', () => {
       ledgerSteps: [],
     });
     const [commandId] = issuance.issue.mock.calls[0] ?? [];
+    if (!commandId) throw new Error('Expected an issuance command');
     const transactionPage = (created: object[]) => ({
       lowestPageOffsetExclusive: 104,
       highestPageOffsetInclusive: 105,
@@ -127,6 +128,7 @@ describe.skipIf(!hasDatabase)('pool access issuance', () => {
             Transaction: {
               value: {
                 commandId,
+                offset: 105,
                 updateId: 'issuance-update',
                 events: [...created.map((CreatedEvent) => ({ CreatedEvent })), ...exercises],
               },

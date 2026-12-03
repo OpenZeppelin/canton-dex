@@ -27,9 +27,9 @@ export function App({ auth, client }: AppProps) {
 type AuthAction = 'login' | 'register' | 'logout';
 
 function AppContent({ auth, client, state, identity }: AppProps & { state: AuthState; identity: string | null }) {
-  const wallet = useWalletConnection();
+  const { connection } = useWalletConnection();
   const authAction = useAction((name: AuthAction) => {
-    if (name === 'logout') wallet.disconnect();
+    if (name === 'logout') connection.disconnect();
     return auth[name]();
   });
   const authButton = (name: AuthAction, label: string, props?: ComponentProps<typeof Button>) => (

@@ -1,10 +1,9 @@
-import { createDexClient, type Onboarding } from '@canton-dex/client';
-import { createWalletConnection, type CantonWallet, type WalletConnection } from '@canton-dex/client/wallets';
+import { DexClientError, type Onboarding } from '@canton-dex/client';
+import { createWalletConnection, type CantonWallet } from '@canton-dex/client/wallets';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { OperatorOnboarding } from './OperatorOnboarding';
-import { TraderOnboarding } from './TraderOnboarding';
-import { WalletConnectionProvider } from '../../app/walletConnection';
+import { clickButton, clientForTest, hashBase64, hashHex, party, renderTrader, signer } from '../../test/onboarding';
 
 const pending: Onboarding = {
   id: 'application-1',
@@ -14,6 +13,8 @@ const pending: Onboarding = {
   createdAt: '2026-11-24T12:00:00Z',
   review: null,
   party: null,
+  pendingPartyChallenge: null,
+  verifiedPartyId: null,
   ledgerSteps: [],
   suggestedPartyHint: 'dex_patagonia_markets',
 };
@@ -29,25 +30,13 @@ const approved: Onboarding = {
   },
 };
 
-function clientForTest() {
-  return createDexClient({ baseUrl: '/api', getAccessToken: () => 'token' });
-}
-
-function renderTrader(client: ReturnType<typeof clientForTest>, connection?: WalletConnection) {
-  return render(
-    <WalletConnectionProvider identity="trader" connection={connection}>
-      <TraderOnboarding client={client} />
-    </WalletConnectionProvider>,
-  );
-}
-
 it('sends selected document metadata and resumes the saved application on a new visit', async () => {
   const client = clientForTest();
   vi.spyOn(client.onboarding, 'mine').mockResolvedValueOnce(null).mockResolvedValue(pending);
   const submit = vi.spyOn(client.onboarding, 'submitApplication').mockResolvedValue(pending);
   const page = renderTrader(client);
   const submitButton = await screen.findByRole('button', { name: 'Submit application' });
-  expect(screen.queryByRole('button', { name: 'Connect MetaMask' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Connect MetaMask + Canton Snap' })).toBeNull();
   fireEvent.change(screen.getByRole('textbox', { name: 'Legal name' }), { target: { value: '  Patagonia Markets ' } });
   const country = screen.getByRole('textbox', { name: 'Country of incorporation' });
   fireEvent.change(country, { target: { value: 'ARG' } });
@@ -76,7 +65,7 @@ it('sends selected document metadata and resumes the saved application on a new 
   page.unmount();
   renderTrader(client);
   await screen.findByText('Patagonia Markets');
-  expect(screen.queryByRole('button', { name: 'Connect MetaMask' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Connect MetaMask + Canton Snap' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Submit application' })).toBeNull();
 });
 
@@ -147,13 +136,10 @@ it('rejects from an empty venue and shows the decision to the trader', async () 
   page.unmount();
   renderTrader(client);
   await screen.findByText('Application rejected by the venue.');
-  expect(screen.queryByRole('button', { name: 'Connect MetaMask' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Connect MetaMask + Canton Snap' })).toBeNull();
   expect(screen.getByText('Application rejected: stopped')).toBeDefined();
 });
 
-const signer = { publicKey: 'public-key', fingerprint: 'wallet-fingerprint' };
-const hashHex = '1220' + 'ab'.repeat(32);
-const hashBase64 = btoa(String.fromCharCode(0x12, 0x20) + '\xab'.repeat(32));
 const signButton = 'Sign and register with MetaMask';
 
 function setupRegistration() {
@@ -163,21 +149,7 @@ function setupRegistration() {
     mine.mockResolvedValue(next);
     return Promise.resolve(next);
   }
-  const prepared = {
-    ...approved,
-    party: {
-      preparationId: 'prep',
-      partyId: `dex_patagonia::${signer.fingerprint}`,
-      publicKey: signer.publicKey,
-      publicKeyFingerprint: signer.fingerprint,
-      expiresAt: new Date(Date.now() + 600_000).toISOString(),
-      multiHash: hashBase64,
-      synchronizerId: 'venue-network',
-      participantId: 'venue-node',
-      status: 'PREPARED',
-      topologyTransactions: ['topology'],
-    },
-  } satisfies Onboarding;
+  const prepared = { ...approved, party: party('PREPARED') };
   const prepare = vi.spyOn(client.onboarding, 'prepareParty').mockImplementation(() => report(prepared));
   let walletChanged = () => {};
   const signature = { signature: 'signature', fingerprint: signer.fingerprint };
@@ -208,25 +180,186 @@ function setupRegistration() {
   };
 }
 
-async function clickButton(name: string) {
-  fireEvent.click(await screen.findByRole('button', { name }));
-}
+it('opens the Canton picker only after a choice and preserves approval when the choice changes', async () => {
+  const open = vi.spyOn(window, 'open').mockReturnValue(null);
+  const client = clientForTest();
+  vi.spyOn(client.onboarding, 'mine').mockResolvedValue(approved);
+  renderTrader(client, undefined, true);
+  await screen.findByRole('button', { name: 'Create a new party' });
+  const option = (name: string) => screen.queryByRole<HTMLButtonElement>('button', { name });
+  const cip103 = 'Connect Canton wallet (CIP-0103)';
+  const snap = 'Connect MetaMask + Canton Snap';
+  expect(option(cip103)).toBeNull();
+  expect(option(snap)).toBeNull();
+  await clickButton('Use an existing party');
+  expect(option(snap)?.disabled).toBe(true);
+  expect(option(cip103)?.disabled).toBe(false);
+  expect(open).not.toHaveBeenCalled();
+  await clickButton(cip103);
+  await screen.findByText('Allow popups to choose a Canton wallet.');
+  expect(open).toHaveBeenCalledOnce();
+  await clickButton('Back');
+  await clickButton('Create a new party');
+  expect(option(snap)?.disabled).toBe(false);
+  expect(option(cip103)?.disabled).toBe(false);
+  expect(screen.getByText('2 pools approved.')).toBeDefined();
+});
+
+const partyId = 'trader::1220' + 'b'.repeat(64);
+const preparationId = '9fb84d79-c08a-4b2f-9cc6-9d8d17929dc6';
+const awaitingProof: Onboarding = {
+  ...approved,
+  pendingPartyChallenge: {
+    preparationId,
+    partyId,
+    operator: 'venue::operator',
+    synchronizerId: 'sync::namespace',
+    templateId: 'package:Canton.Internal.Ping:Ping',
+    challenge: 'Link this party to its approved account',
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  },
+};
+const verified: Onboarding = { ...approved, status: 'LEDGER_PENDING', verifiedPartyId: partyId };
+const pendingProof = new DexClientError('http', 'Waiting for proof', {
+  status: 409,
+  problem: { code: 'PARTY_PROOF_PENDING' },
+});
+
+it('keeps focus on Check confirmation and accepts Authorize again while reading an outstanding proof', async () => {
+  const client = clientForTest();
+  vi.spyOn(client.onboarding, 'mine').mockResolvedValue(awaitingProof);
+  const checking = Promise.withResolvers<Onboarding>();
+  const verify = vi
+    .spyOn(client.onboarding, 'confirmPartyProof')
+    .mockRejectedValueOnce(pendingProof)
+    .mockReturnValueOnce(checking.promise)
+    .mockRejectedValue(pendingProof);
+  renderTrader(client);
+  const check = await screen.findByRole<HTMLButtonElement>('button', { name: 'Check confirmation' });
+  await waitFor(() => {
+    expect(verify).toHaveBeenCalledOnce();
+    expect(check.getAttribute('aria-disabled')).not.toBe('true');
+  });
+  const field = screen.getByLabelText<HTMLInputElement>('Party ID');
+  expect(field.value).toBe(partyId);
+  expect(field.disabled).toBe(true);
+  expect(field.getAttribute('aria-invalid')).toBe('false');
+  expect(field.hasAttribute('aria-describedby')).toBe(false);
+  check.focus();
+  fireEvent.click(check);
+  await waitFor(() => {
+    expect(check.getAttribute('aria-disabled')).toBe('true');
+  });
+  expect(check.matches(':disabled')).toBe(false);
+  expect(document.activeElement).toBe(check);
+  fireEvent.click(check);
+  expect(verify).toHaveBeenCalledTimes(2);
+  expect(verify.mock.lastCall?.slice(0, 2)).toEqual([approved.id, { preparationId }]);
+  const authorize = screen.getByRole('button', { name: 'Authorize again', description: /Waiting for Canton/ });
+  expect(authorize.matches(':disabled')).toBe(false);
+  fireEvent.click(authorize);
+  await act(() => {
+    checking.reject(pendingProof);
+    return checking.promise.catch(() => undefined);
+  });
+  await screen.findByRole('heading', { name: 'Choose a wallet' });
+  expect(screen.getByText(partyId)).toBeDefined();
+});
+
+it('lets a returning trader choose another party while the previous confirmation is in flight', async () => {
+  const client = clientForTest();
+  const mine = vi.spyOn(client.onboarding, 'mine').mockResolvedValueOnce(awaitingProof).mockResolvedValue(approved);
+  const checking = Promise.withResolvers<Onboarding>();
+  const verify = vi.spyOn(client.onboarding, 'confirmPartyProof').mockReturnValue(checking.promise);
+  const discard = vi.spyOn(client.onboarding, 'discardPartyChallenge').mockResolvedValue(approved);
+  renderTrader(client);
+  await waitFor(() => {
+    expect(verify).toHaveBeenCalledOnce();
+  });
+  const signal = verify.mock.calls[0]?.[2]?.signal;
+  expect(signal?.aborted).toBe(false);
+  const change = screen.getByRole('button', { name: 'Choose another party' });
+  expect(change.matches(':disabled')).toBe(false);
+  fireEvent.click(change);
+  await screen.findByRole('heading', { name: 'Choose a wallet' });
+  expect(signal?.aborted).toBe(true);
+  expect(discard.mock.calls[0]?.slice(0, 2)).toEqual([approved.id, { preparationId }]);
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Connect Canton wallet (CIP-0103)' }));
+  expect(screen.queryByText(partyId)).toBeNull();
+  mine.mockClear();
+  await act(() => {
+    checking.resolve(verified);
+    return checking.promise;
+  });
+  expect(screen.getByRole('heading', { name: 'Choose a wallet' })).toBeDefined();
+  expect(screen.getByText('2 pools approved.')).toBeDefined();
+  expect(mine).not.toHaveBeenCalled();
+  expect(verify).toHaveBeenCalledOnce();
+});
+
+it('keeps a verified party on screen and retries a failed application read without another proof', async () => {
+  const client = clientForTest();
+  const refresh = Promise.withResolvers<Onboarding>();
+  vi.spyOn(client.onboarding, 'mine')
+    .mockResolvedValueOnce(awaitingProof)
+    .mockReturnValueOnce(refresh.promise)
+    .mockResolvedValue({ ...verified, status: 'COMPLETED' });
+  const verify = vi.spyOn(client.onboarding, 'confirmPartyProof').mockResolvedValue(verified);
+  renderTrader(client);
+  await screen.findByRole('heading', { name: 'Party verified' });
+  expect(screen.getByText(partyId)).toBeDefined();
+  const setup = within(screen.getByRole('region', { name: 'Party setup' }));
+  expect(setup.queryAllByRole('button')).toHaveLength(0);
+  await act(() => {
+    refresh.reject(new Error('Could not refresh application'));
+    return refresh.promise.catch(() => undefined);
+  });
+  await screen.findByText('Could not refresh application');
+  expect(screen.getByRole('heading', { name: 'Party verified' })).toBeDefined();
+  await clickButton('Try again');
+  await screen.findByRole('heading', { name: 'Trader home' });
+  expect(verify).toHaveBeenCalledOnce();
+  expect(verify.mock.lastCall?.slice(0, 2)).toEqual([approved.id, { preparationId }]);
+});
+
+it('describes why Snap creation is unavailable after a party conflict and still offers the Canton picker', async () => {
+  const client = clientForTest();
+  vi.spyOn(client.onboarding, 'mine').mockResolvedValue({
+    ...approved,
+    status: 'PARTY_CONFLICT',
+    party: party('CONFLICT'),
+  });
+  renderTrader(client);
+  await clickButton('Create a new party');
+  const snap = screen.getByRole<HTMLButtonElement>('button', {
+    name: 'Connect MetaMask + Canton Snap',
+    description: /registration conflicts.*Choose a CIP-0103 wallet/,
+  });
+  expect(snap.disabled).toBe(true);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Connect Canton wallet (CIP-0103)' }).disabled).toBe(
+    false,
+  );
+});
 
 it('registers the approved party and resumes confirmation without another wallet signature', async () => {
   const { client, prepared, mine, report, prepare, signTopology, page } = setupRegistration();
   const registered = { ...prepared.party, status: 'CONFIRMED' } as const;
+  const confirmed = { ...prepared, verifiedPartyId: registered.partyId, party: registered };
   const confirm = vi
     .spyOn(client.onboarding, 'confirmParty')
     .mockImplementationOnce(() =>
       report({ ...prepared, party: { ...prepared.party, status: 'UNRESOLVED' }, status: 'PARTY_UNRESOLVED' }),
     )
-    .mockImplementationOnce(() => report({ ...prepared, party: registered, status: 'LEDGER_UNRESOLVED' }))
-    .mockImplementationOnce(() => report({ ...prepared, party: registered, status: 'COMPLETED' }));
-  await screen.findByText('Connect MetaMask to register your party.');
+    .mockImplementationOnce(() => report({ ...confirmed, status: 'LEDGER_UNRESOLVED' }));
+  const issue = vi
+    .spyOn(client.onboarding, 'issue')
+    .mockImplementation(() => report({ ...confirmed, status: 'COMPLETED' }));
+  await screen.findByText('Would you like to create a new party or use an existing one?');
   expect(screen.getByText('2 pools approved.')).toBeDefined();
-  expect(screen.getByText('Register party: current')).toBeDefined();
+  expect(screen.getByText('Choose a party: current')).toBeDefined();
   expect(screen.queryByText(/p1|p2/)).toBeNull();
-  await clickButton('Connect MetaMask');
+  await clickButton('Create a new party');
+  await clickButton('Connect MetaMask + Canton Snap');
   await clickButton('Prepare party');
   await screen.findByText(hashHex);
   expect(prepare).toHaveBeenCalledWith(approved.id, { publicKey: signer.publicKey });
@@ -245,7 +378,8 @@ it('registers the approved party and resumes confirmation without another wallet
     0,
   );
   expect(screen.queryByRole('button', { name: signButton })).toBeNull();
-  expect(screen.getByRole('button', { name: 'Disconnect MetaMask' })).toBeDefined();
+  await clickButton('Disconnect MetaMask');
+  expect(screen.queryByRole('button', { name: 'Disconnect MetaMask' })).toBeNull();
   await clickButton('Retry signed registration');
   await screen.findByText('Canton has not confirmed your pool access yet.');
   expect(confirm).toHaveBeenLastCalledWith(approved.id, { preparationId: 'prep' });
@@ -258,18 +392,20 @@ it('registers the approved party and resumes confirmation without another wallet
     expect(mine).toHaveBeenCalledOnce();
   });
   expect(confirm).toHaveBeenCalledTimes(2);
+  expect(issue).not.toHaveBeenCalled();
   await clickButton('Retry pool access');
   await screen.findByRole('heading', { name: 'Trader home' });
-  expect(screen.queryByRole('button', { name: 'Connect MetaMask' })).toBeNull();
-  expect(confirm).toHaveBeenCalledTimes(3);
-  expect(confirm).toHaveBeenLastCalledWith(approved.id, { preparationId: 'prep' });
+  expect(screen.queryByRole('button', { name: 'Connect MetaMask + Canton Snap' })).toBeNull();
+  expect(confirm).toHaveBeenCalledTimes(2);
+  expect(issue).toHaveBeenCalledExactlyOnceWith(approved.id);
   expect(signTopology).toHaveBeenCalledOnce();
 });
 
 it('refuses a malformed hash and discards signatures for a changed wallet key or superseded registration', async () => {
   const { client, mine, prepared, signTopology, signature, changeWallet } = setupRegistration();
   const confirm = vi.spyOn(client.onboarding, 'confirmParty').mockResolvedValue(prepared);
-  await clickButton('Connect MetaMask');
+  await clickButton('Create a new party');
+  await clickButton('Connect MetaMask + Canton Snap');
   await clickButton('Prepare party');
   await screen.findByText(hashHex);
   mine.mockResolvedValueOnce({ ...prepared, party: { ...prepared.party, multiHash: 'malformed' } });
@@ -288,7 +424,7 @@ it('refuses a malformed hash and discards signatures for a changed wallet key or
   });
   await clickButton(signButton);
   await screen.findByText('The wallet account or network changed. Connect again.');
-  await clickButton('Connect MetaMask');
+  await clickButton('Connect MetaMask + Canton Snap');
   await clickButton('Verify wallet key');
   let finishSignature!: () => void;
   const pendingSignature = new Promise<void>((resolve) => {

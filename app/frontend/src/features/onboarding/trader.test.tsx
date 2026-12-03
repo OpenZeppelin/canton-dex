@@ -10,7 +10,7 @@ interface StatusView {
   message?: string;
   offersWallet?: true;
   retry?: string;
-  final?: true;
+  updatesPaused?: true;
 }
 
 const approvedReview = /Application approved\./;
@@ -20,8 +20,12 @@ const awaitingReview = /Waiting for the venue operator/;
 const views: Record<Exclude<OnboardingStatus, 'COMPLETED'>, StatusView> = {
   AWAITING_REVIEW_AND_PARTY: { step: 'Venue review: current', review: awaitingReview },
   AWAITING_REVIEW: { step: 'Venue review: current', review: awaitingReview },
-  REJECTED: { step: 'Application rejected: stopped', review: /Application rejected by the venue\./, final: true },
-  AWAITING_PARTY: { step: 'Register party: current', review: approvedReview, offersWallet: true },
+  REJECTED: {
+    step: 'Application rejected: stopped',
+    review: /Application rejected by the venue\./,
+    updatesPaused: true,
+  },
+  AWAITING_PARTY: { step: 'Choose a party: current', review: approvedReview, offersWallet: true },
   PARTY_SUBMITTING: {
     step: 'Registering party: current',
     review: approvedReview,
@@ -33,7 +37,11 @@ const views: Record<Exclude<OnboardingStatus, 'COMPLETED'>, StatusView> = {
     message: 'The participant rejected the registration. Prepare a new request with your wallet.',
     offersWallet: true,
   },
-  PARTY_CONFLICT: { step: 'Registration stopped: stopped', review: approvedReview, final: true },
+  PARTY_CONFLICT: {
+    step: 'Choose another party: current',
+    review: approvedReview,
+    offersWallet: true,
+  },
   PARTY_UNRESOLVED: {
     step: 'Confirming party: current',
     review: approvedReview,
@@ -43,7 +51,7 @@ const views: Record<Exclude<OnboardingStatus, 'COMPLETED'>, StatusView> = {
   LEDGER_PENDING: {
     step: 'Confirm access: current',
     review: approvedReview,
-    message: 'Your party is registered. Pool access is pending.',
+    message: 'Your party is verified. Pool access is pending.',
     retry: 'Retry pool access',
   },
   LEDGER_SUBMITTING: {
@@ -75,9 +83,9 @@ describe('the trader screen for each onboarding status', () => {
     for (const label of retryLabels) {
       expect(screen.queryByRole('button', { name: label }) !== null, label).toBe(label === view.retry);
     }
-    expect(screen.queryByRole('button', { name: 'Connect MetaMask' }) !== null).toBe(view.offersWallet === true);
-    expect(screen.queryByText('Connect MetaMask to register your party.') !== null).toBe(view.offersWallet === true);
-    expect(screen.queryByRole('button', { name: 'Check for updates' }) !== null).toBe(view.final !== true);
+    expect(screen.queryByRole('button', { name: 'Create a new party' }) !== null).toBe(view.offersWallet === true);
+    expect(screen.queryByRole('button', { name: 'Use an existing party' }) !== null).toBe(view.offersWallet === true);
+    expect(screen.queryByRole('button', { name: 'Check for updates' }) !== null).toBe(view.updatesPaused !== true);
     expect(screen.queryByRole('alert') !== null).toBe(status === 'PARTY_CONFLICT');
     // The registration panel needs a connected wallet, and the application cannot be sent twice.
     expect(screen.queryByRole('heading', { name: 'Register your party' })).toBeNull();
@@ -95,36 +103,42 @@ describe('the trader screen for each onboarding status', () => {
     expect(screen.queryByRole('heading', { name: 'Trader onboarding' })).toBeNull();
   });
 
-  it('tells a conflicting party to contact the operator', async () => {
+  it('offers another party after a conflict and can show a reopened venue review', async () => {
     const client = clientForTest();
-    vi.spyOn(client.onboarding, 'mine').mockResolvedValue(onboardingIn('PARTY_CONFLICT'));
+    vi.spyOn(client.onboarding, 'mine')
+      .mockResolvedValueOnce(onboardingIn('PARTY_CONFLICT'))
+      .mockResolvedValue(onboardingIn('AWAITING_REVIEW_AND_PARTY'));
     renderTrader(client);
     expect((await screen.findByRole('alert')).textContent).toBe(
-      'This party could not be linked to your account. Contact the venue operator.',
+      'This party could not be linked to your account. Choose another party.',
     );
+    expect(screen.getByText('2 pools approved.')).toBeDefined();
+    await clickButton('Check for updates');
+    await screen.findByText('Waiting for the venue operator to review your application.');
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it.each([
     [
       'REJECTED',
-      ['Details sent: complete', 'Application rejected: stopped', 'Register party: pending', 'Confirm access: pending'],
+      ['Details sent: complete', 'Application rejected: stopped', 'Choose a party: pending', 'Confirm access: pending'],
     ],
     [
       'PARTY_CONFLICT',
       [
         'Details sent: complete',
         'Venue approved: complete',
-        'Registration stopped: stopped',
+        'Choose another party: current',
         'Confirm access: pending',
       ],
     ],
     [
       'AWAITING_REVIEW',
-      ['Details sent: complete', 'Venue review: current', 'Party ready: complete', 'Confirm access: pending'],
+      ['Details sent: complete', 'Venue review: current', 'Party verified: complete', 'Confirm access: pending'],
     ],
     [
       'LEDGER_UNRESOLVED',
-      ['Details sent: complete', 'Venue approved: complete', 'Party ready: complete', 'Confirming access: current'],
+      ['Details sent: complete', 'Venue approved: complete', 'Party verified: complete', 'Confirming access: current'],
     ],
   ] as const)('lists the four journey steps for %s', async (status, steps) => {
     const client = clientForTest();
@@ -160,23 +174,40 @@ describe('loading and retrying', () => {
     expect(screen.queryByRole('status')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Submit application' })).toBeNull();
     await clickButton('Try again');
-    await screen.findByText('Register party: current');
+    await screen.findByText('Choose a party: current');
     expect(mine).toHaveBeenCalledTimes(2);
   });
 
+  it('only offers signed registration retry for a saved preparation', async () => {
+    const client = clientForTest();
+    const onboarding = onboardingIn('PARTY_UNRESOLVED');
+    vi.spyOn(client.onboarding, 'mine').mockResolvedValue({ ...onboarding, party: null });
+    renderTrader(client);
+    await screen.findByText('Confirming party: current');
+    expect(screen.queryByRole('button', { name: /^Retry / })).toBeNull();
+  });
+
   it.each(['PARTY_UNRESOLVED', 'LEDGER_PENDING', 'LEDGER_UNRESOLVED'] as const)(
-    'retries %s with the saved preparation and no new signature',
+    'retries %s without requesting a new signature',
     async (status) => {
       const client = clientForTest();
-      const onboarding = onboardingIn(status);
+      const request = onboardingIn(status);
+      const onboarding = status === 'PARTY_UNRESOLVED' ? request : { ...request, party: null };
       const mine = vi.spyOn(client.onboarding, 'mine').mockResolvedValue(onboarding);
       const confirm = vi.spyOn(client.onboarding, 'confirmParty').mockResolvedValue(onboarding);
+      const issue = vi.spyOn(client.onboarding, 'issue').mockResolvedValue(onboarding);
       renderTrader(client);
       await clickButton(/^Retry /);
       await waitFor(() => {
         expect(mine).toHaveBeenCalledTimes(2);
       });
-      expect(confirm).toHaveBeenCalledExactlyOnceWith(applied.id, { preparationId: 'prep' });
+      if (status === 'PARTY_UNRESOLVED') {
+        expect(confirm).toHaveBeenCalledExactlyOnceWith(applied.id, { preparationId: 'prep' });
+        expect(issue).not.toHaveBeenCalled();
+      } else {
+        expect(issue).toHaveBeenCalledExactlyOnceWith(applied.id);
+        expect(confirm).not.toHaveBeenCalled();
+      }
     },
   );
 
@@ -184,8 +215,8 @@ describe('loading and retrying', () => {
     const client = clientForTest();
     const onboarding = onboardingIn('LEDGER_UNRESOLVED');
     const mine = vi.spyOn(client.onboarding, 'mine').mockResolvedValue(onboarding);
-    const confirm = vi
-      .spyOn(client.onboarding, 'confirmParty')
+    const issue = vi
+      .spyOn(client.onboarding, 'issue')
       .mockRejectedValueOnce(new Error('HTTP 503: The reviewing operator is unavailable'))
       .mockResolvedValue(onboardingIn('COMPLETED'));
     renderTrader(client);
@@ -197,7 +228,7 @@ describe('loading and retrying', () => {
     mine.mockResolvedValue(onboardingIn('COMPLETED'));
     await clickButton('Retry pool access');
     await screen.findByRole('heading', { name: 'Trader home' });
-    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(issue).toHaveBeenCalledTimes(2);
   });
 
   it('sends one retry for a double click', async () => {
@@ -234,7 +265,7 @@ describe('loading and retrying', () => {
       .mockResolvedValue(onboardingIn('AWAITING_PARTY'));
     renderTrader(client);
     await clickButton('Check for updates');
-    await screen.findByText('Register party: current');
+    await screen.findByText('Choose a party: current');
     expect(mine).toHaveBeenCalledTimes(2);
   });
 });

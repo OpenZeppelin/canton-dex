@@ -14,3 +14,4 @@ export {
   type WalletErrorKind,
   type WalletKey,
 } from './wallet.js';
+export { createPartyWizard } from './party-wizard.js';
