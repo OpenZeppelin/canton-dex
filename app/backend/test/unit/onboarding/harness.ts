@@ -31,6 +31,10 @@ export function document(changes: object = {}) {
   };
 }
 
+export function reviewablePool(poolId: string): PoolSummary {
+  return { poolId, name: 'BASE/QUOTE', baseSymbol: 'BASE', quoteSymbol: 'QUOTE', hasPoolAccess: true };
+}
+
 /**
  * Drives the backend with injected HTTP requests and a private PostgreSQL schema.
  * Tests control the Canton responses through `parties`, `issuance` and `faucet`.
@@ -73,7 +77,16 @@ export function useOnboardingApp() {
     db = createDatabase({ connectionString, options: `-c search_path=${schema}` }, (error) => {
       throw error;
     });
-    app = await createApp({ db, issuer, jwks: keys, operatorPools, parties, ledger: issuance, faucet });
+    app = await createApp({
+      db,
+      issuer,
+      jwks: keys,
+      operatorPools,
+      traderPools: () => Promise.resolve([]),
+      parties,
+      ledger: issuance,
+      faucet,
+    });
   }
 
   beforeAll(async () => {
@@ -115,7 +128,7 @@ export function useOnboardingApp() {
     }
     issuance.reviewTransferred.mockResolvedValue(true);
     issuance.admitParty.mockResolvedValue({ synchronizerId: 'sync', hosting: 'venue' });
-    operatorPools.mockResolvedValue([{ poolId: 'operator-pool', name: 'Operator pool' }]);
+    operatorPools.mockResolvedValue([reviewablePool('operator-pool')]);
     parties.enableUser.mockResolvedValue(undefined);
     parties.isRegistered.mockResolvedValue(false);
     issuance.ledgerEnd.mockResolvedValue(100);
@@ -159,7 +172,7 @@ export function useOnboardingApp() {
   async function approvedSigner(trader: string, pools = APPROVE.approvedPoolIds, partyId?: string) {
     const { id } = await apply(trader);
     const partyHint = 'dex_' + trader.replaceAll('-', '_');
-    operatorPools.mockResolvedValueOnce(pools.map((poolId) => ({ poolId, name: poolId })));
+    operatorPools.mockResolvedValueOnce(pools.map(reviewablePool));
     expect((await review('operator', id, { ...APPROVE, approvedPoolIds: pools, partyHint })).statusCode).toBe(200);
     const key = generateKeyPairSync('ec', { namedCurve: 'secp256k1' });
     const challenge = Buffer.concat([Buffer.from([0x12, 0x20]), randomBytes(32)]);

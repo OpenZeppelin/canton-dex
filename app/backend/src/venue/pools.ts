@@ -10,6 +10,13 @@ import { packages } from './packages.js';
 /** The participant connection shared by operations that use the venue operator's service credentials. */
 export const operatorLedger = new Ledger(ledgerApiUrl, operatorCredentials);
 
+function poolSummary(poolId: string, pool: Record<string, unknown>, hasPoolAccess: boolean): PoolSummary {
+  const instrumentId = (token: unknown) => requireText(requireObject(requireObject(token).instrument).id);
+  const baseSymbol = instrumentId(pool.baseToken);
+  const quoteSymbol = instrumentId(pool.quoteToken);
+  return { poolId, name: `${baseSymbol}/${quoteSymbol}`, baseSymbol, quoteSymbol, hasPoolAccess };
+}
+
 /** Selects the venue's unique synchronizer for registration and wallet proof. */
 export async function venueSynchronizer(party: string): Promise<string> {
   const synchronizers = await operatorLedger.api.connectedSynchronizers({ party });
@@ -90,11 +97,31 @@ export type OperatorPools = (operator: Caller) => Promise<PoolSummary[] | null>;
 export async function operatorPools(db: Db, caller: Caller): Promise<PoolSummary[] | null> {
   const party = await accountParty(db, caller.account.id);
   if (party === null || party !== (await operatorLedger.primaryParty())) throw new AccessDenied();
-  const instrumentId = (token: unknown) => requireText(requireObject(requireObject(token).instrument).id);
-  return (
-    (await delegatedPools(party))?.map(({ poolId, pool }) => ({
-      poolId,
-      name: `${instrumentId(pool.baseToken)}/${instrumentId(pool.quoteToken)}`,
-    })) ?? null
+  return (await delegatedPools(party))?.map(({ poolId, pool }) => poolSummary(poolId, pool, true)) ?? null;
+}
+
+export type TraderPools = (trader: Caller) => Promise<PoolSummary[]>;
+
+/** Reads the venue's pools and the trader's current grants from one DVV snapshot. */
+export async function traderPools(db: Db, caller: Caller): Promise<PoolSummary[]> {
+  const [traderParty, dvv, templates] = await Promise.all([
+    accountParty(db, caller.account.id),
+    operatorLedger.primaryParty().then(venueDvv),
+    packages(),
+  ]);
+  if (dvv === null) return [];
+
+  const poolTemplates = traderParty === null ? [templates.pool] : [templates.pool, templates.access];
+  const contracts = await operatorLedger.contracts(dvv, poolTemplates);
+  const grantedPoolIds = new Set(
+    contracts
+      .filter(
+        ({ templateId, value }) =>
+          templateId === templates.access.id && value.dvv === dvv && value.trader === traderParty,
+      )
+      .map(({ value }) => requireText(value.poolCid)),
   );
+  return contracts
+    .filter(({ templateId, value }) => templateId === templates.pool.id && value.dvv === dvv)
+    .map(({ contractId, value }) => poolSummary(contractId, value, grantedPoolIds.has(contractId)));
 }

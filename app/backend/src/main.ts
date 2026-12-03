@@ -2,7 +2,7 @@ import { createRemoteJWKSet } from 'jose';
 import { faucetLedger } from './faucet/faucet-ledger.js';
 import { externalParties } from './onboarding/external-parties.js';
 import { onboardingLedger } from './onboarding/onboarding-ledger.js';
-import { operatorPools } from './venue/pools.js';
+import { operatorPools, traderPools } from './venue/pools.js';
 import { backendHost, databaseConfig, keycloakIssuer, keycloakJwksUrl, port } from './platform/config.js';
 import { createDatabase } from './platform/database.js';
 import { createApp } from './platform/server.js';
@@ -16,6 +16,7 @@ const app = await createApp({
   ledger: onboardingLedger,
   faucet: faucetLedger,
   operatorPools: (operator) => operatorPools(db, operator),
+  traderPools: (trader) => traderPools(db, trader),
   issuer: keycloakIssuer,
   jwks: createRemoteJWKSet(keycloakJwksUrl),
 });

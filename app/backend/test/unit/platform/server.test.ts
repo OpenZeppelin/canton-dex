@@ -18,6 +18,9 @@ test('the compiled API starts and protects the onboarding routes', async () => {
     operatorPools: () => {
       throw new Error('Anonymous requests do not read pools');
     },
+    traderPools: () => {
+      throw new Error('Anonymous requests do not read pools');
+    },
     parties: vi.mockObject(externalParties),
     ledger: vi.mockObject(onboardingLedger),
     faucet: vi.mockObject(faucetLedger),

@@ -1,6 +1,6 @@
 import type { Onboarding } from '@canton-dex/shared';
 import { describe, expect, it } from 'vitest';
-import { APPROVE, hasDatabase, REJECT, useOnboardingApp } from './harness.js';
+import { APPROVE, hasDatabase, REJECT, reviewablePool, useOnboardingApp } from './harness.js';
 
 describe.skipIf(!hasDatabase)('operator reviews', () => {
   const t = useOnboardingApp();
@@ -115,7 +115,7 @@ describe.skipIf(!hasDatabase)('operator reviews', () => {
 
     it('accepts a hint of 64 characters and twenty pools', async () => {
       const pools = Array.from({ length: 20 }, (_, index) => `pool-${String(index).padStart(2, '0')}`);
-      operatorPools.mockResolvedValue(pools.map((poolId) => ({ poolId, name: poolId })));
+      operatorPools.mockResolvedValue(pools.map(reviewablePool));
       const onboarding = await apply('review-limits-trader');
       const partyHint = `dex_${'a'.repeat(60)}`;
       const response = await review('operator', onboarding.id, {
@@ -135,7 +135,7 @@ describe.skipIf(!hasDatabase)('operator reviews', () => {
 
   describe('decisions', () => {
     it('stores the approved pools once, sorted, and treats a reordered repeat as the same review', async () => {
-      operatorPools.mockResolvedValue(['b-pool', 'a-pool'].map((poolId) => ({ poolId, name: poolId })));
+      operatorPools.mockResolvedValue(['b-pool', 'a-pool'].map(reviewablePool));
       const onboarding = await apply('sorted-pools-trader');
       const decision = { decision: 'APPROVED', approvedPoolIds: ['b-pool', 'a-pool', 'b-pool'], partyHint: null };
       const approved = (await review('operator', onboarding.id, decision)).json<Onboarding>();
@@ -155,7 +155,7 @@ describe.skipIf(!hasDatabase)('operator reviews', () => {
       ['another party hint', { partyHint: 'dex_other' }],
       ['a rejection', REJECT],
     ])('refuses a repeat with %s once a review is saved', async (_case, changes) => {
-      operatorPools.mockResolvedValue(['operator-pool', 'other-pool'].map((poolId) => ({ poolId, name: poolId })));
+      operatorPools.mockResolvedValue(['operator-pool', 'other-pool'].map(reviewablePool));
       const onboarding = await apply(`changed-review-${_case.replaceAll(' ', '-')}`);
       const first = { ...APPROVE, partyHint: 'dex_first' };
       expect((await review('operator', onboarding.id, first)).statusCode).toBe(200);

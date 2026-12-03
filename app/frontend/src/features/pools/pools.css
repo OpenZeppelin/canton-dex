@@ -1,0 +1,42 @@
+.pool-catalogue-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr));
+  gap: 20px;
+}
+
+.pool-catalogue-card {
+  gap: 16px;
+  min-width: 0;
+  padding: 24px;
+}
+
+.pool-catalogue-card h2 {
+  font-size: 22px;
+  overflow-wrap: anywhere;
+}
+
+.pool-card-actions {
+  width: 100%;
+  margin-top: auto;
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+
+.pool-card-actions .pool-open-button {
+  width: 100%;
+  justify-content: space-between;
+  padding-inline: 0;
+}
+
+.pool-page-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 24px;
+}
+
+@media (min-width: 1024px) {
+  .pool-page-layout {
+    grid-template-columns: minmax(0, 1fr) 280px;
+  }
+}

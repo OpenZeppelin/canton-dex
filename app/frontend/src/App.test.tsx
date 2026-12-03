@@ -1,6 +1,6 @@
 import type { Profile } from '@canton-dex/client';
 import { createWalletConnection } from '@canton-dex/client/wallets';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { AuthAdapter, AuthState } from './auth/keycloak';
@@ -68,6 +68,7 @@ it('uses the backend operator role to open the review queue and can sign out', a
   show();
   await screen.findByRole('heading', { name: 'Onboarding requests' });
   expect(mine).not.toHaveBeenCalled();
+  expect(screen.queryByRole('button', { name: 'Pools' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
   expect(auth.logout).toHaveBeenCalledOnce();
 });
@@ -82,6 +83,92 @@ it('waits for a successful account read before opening the trader application', 
   expect(screen.queryByRole('button', { name: 'Submit application' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
   await screen.findByRole('button', { name: 'Submit application' });
+});
+
+it('opens an editable deposit form for each pool, including pools without a grant', async () => {
+  const { client, show } = setup(signedIn('trader-subject'));
+  client.me.mockResolvedValue(trader);
+  client.onboarding.mine.mockResolvedValue(null);
+  client.pools.list.mockResolvedValue([
+    { poolId: 'btc-pool', name: 'dCBTC/dCC', baseSymbol: 'dCBTC', quoteSymbol: 'dCC', hasPoolAccess: true },
+    { poolId: 'gold-pool', name: 'deXAU/dCC', baseSymbol: 'deXAU', quoteSymbol: 'dCC', hasPoolAccess: false },
+  ]);
+  show();
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Legal name' }), {
+    target: { value: 'Trader draft' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Pools' }));
+
+  await screen.findByRole('heading', { name: 'dCBTC/dCC' });
+  expect(screen.getByRole('heading', { name: 'deXAU/dCC' })).toBeDefined();
+  expect(screen.getByText('Access approved')).toBeDefined();
+  expect(screen.getByText('Access required')).toBeDefined();
+
+  fireEvent.click(screen.getByRole('button', { name: 'View pool dCBTC/dCC' }));
+  expect(screen.getByRole('heading', { level: 1, name: 'dCBTC/dCC' })).toBe(document.activeElement);
+  const bitcoinDeposit = screen.getByRole('form', { name: 'Provide liquidity' });
+  const bitcoinAmount = within(bitcoinDeposit).getByRole<HTMLInputElement>('textbox', { name: 'Base amount (dCBTC)' });
+  const bitcoinQuoteAmount = within(bitcoinDeposit).getByRole<HTMLInputElement>('textbox', {
+    name: 'Quote amount (dCC)',
+  });
+  fireEvent.change(bitcoinAmount, { target: { value: '0.25' } });
+  fireEvent.change(bitcoinQuoteAmount, { target: { value: '100.5' } });
+  expect(bitcoinAmount.value).toBe('0.25');
+  expect(bitcoinQuoteAmount.value).toBe('100.5');
+  expect(within(bitcoinDeposit).getByRole<HTMLButtonElement>('button', { name: 'Deposit' }).disabled).toBe(true);
+  expect(fireEvent.submit(bitcoinDeposit)).toBe(false);
+
+  fireEvent.click(screen.getByRole('button', { name: 'All pools' }));
+  fireEvent.click(screen.getByRole('button', { name: 'View pool deXAU/dCC' }));
+  expect(screen.getByRole('heading', { level: 1, name: 'deXAU/dCC' })).toBe(document.activeElement);
+  const goldDeposit = screen.getByRole('form', { name: 'Provide liquidity' });
+  const goldAmount = within(goldDeposit).getByRole<HTMLInputElement>('textbox', { name: 'Base amount (deXAU)' });
+  const goldQuoteAmount = within(goldDeposit).getByRole<HTMLInputElement>('textbox', { name: 'Quote amount (dCC)' });
+  fireEvent.change(goldAmount, { target: { value: '1.5' } });
+  expect(goldAmount.value).toBe('1.5');
+  expect(goldQuoteAmount.value).toBe('');
+  expect(within(goldDeposit).getByRole<HTMLButtonElement>('button', { name: 'Deposit' }).disabled).toBe(true);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Onboarding' }));
+  expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Legal name' }).value).toBe('Trader draft');
+});
+
+it('offers a retry when the pool catalogue is unavailable', async () => {
+  const { client, show } = setup(signedIn('trader-subject'));
+  client.me.mockResolvedValue(trader);
+  client.onboarding.mine.mockResolvedValue(null);
+  client.pools.list.mockRejectedValueOnce(new Error('Catalogue unavailable')).mockResolvedValue([]);
+  show();
+  fireEvent.click(await screen.findByRole('button', { name: 'Pools' }));
+  await screen.findByText('Catalogue unavailable');
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  await screen.findByText('No pools available.');
+});
+
+it('reports a failed refresh on the open pool and replaces stale access on retry', async () => {
+  const { client, show } = setup(signedIn('trader-subject'));
+  const pool = { poolId: 'btc-pool', name: 'dCBTC/dCC', baseSymbol: 'dCBTC', quoteSymbol: 'dCC', hasPoolAccess: true };
+  client.me.mockResolvedValue(trader);
+  client.onboarding.mine.mockResolvedValue(null);
+  client.pools.list
+    .mockResolvedValueOnce([pool])
+    .mockRejectedValueOnce(new Error('Catalogue unavailable'))
+    .mockResolvedValue([{ ...pool, hasPoolAccess: false }]);
+  show();
+  fireEvent.click(await screen.findByRole('button', { name: 'Pools' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/dCC' }));
+  const baseAmount = screen.getByRole<HTMLInputElement>('textbox', { name: 'Base amount (dCBTC)' });
+  fireEvent.change(baseAmount, { target: { value: '1.25' } });
+  expect(screen.getByText('Access approved')).toBeDefined();
+
+  fireEvent(document, new Event('visibilitychange'));
+  await screen.findByText('Catalogue unavailable');
+  expect(screen.queryByText('Access approved')).toBeNull();
+  expect(screen.getByText('Access unavailable')).toBeDefined();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  await screen.findByText('Access required');
+  expect(baseAmount.value).toBe('1.25');
 });
 
 it('removes the previous account screen immediately when the login subject changes', async () => {

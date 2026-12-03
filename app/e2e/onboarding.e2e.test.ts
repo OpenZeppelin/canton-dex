@@ -87,15 +87,23 @@ async function activeContracts(trader: Session, party: string) {
 }
 
 describe('the seeded venue', () => {
-  it('gives the demo operator its party and one funded pool, and a new trader nothing', async () => {
+  it('shows both demo pools to the operator and to a new trader without a party', async () => {
     const profile = await operator.client.me();
     expect(profile.role).toBe('OPERATOR');
     expect(profile.partyId).toMatch(new RegExp(`^${partyPrefix}-operator::1220[0-9a-f]{64}$`));
-    expect(await operator.client.pools.list()).toEqual([{ poolId: expect.any(String) as string, name: 'BASE/QUOTE' }]);
+    const delegatedPools = (await operator.client.pools.list()).toSorted((leftPool, rightPool) =>
+      leftPool.name.localeCompare(rightPool.name),
+    );
+    expect(delegatedPools).toMatchObject([
+      { poolId: expect.any(String) as string, name: 'dCBTC/dCC' },
+      { poolId: expect.any(String) as string, name: 'deXAU/dCC' },
+    ]);
 
     const trader = await signUpTrader();
     expect(await trader.client.me()).toMatchObject({ role: 'TRADER', partyId: null, displayName: 'End To End' });
-    expect(await trader.client.pools.list()).toEqual([]);
+    expect((await trader.client.pools.list()).map(({ name }) => name).sort()).toEqual(
+      delegatedPools.map(({ name }) => name),
+    );
     expect(await trader.client.onboarding.mine()).toBeNull();
   });
 

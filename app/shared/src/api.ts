@@ -25,6 +25,10 @@ export interface WalletUser {
 export interface PoolSummary {
   poolId: string;
   name: string;
+  baseSymbol: string;
+  quoteSymbol: string;
+  /** True for a trader with an active grant or an operator with an active delegation covering the pool. */
+  hasPoolAccess: boolean;
 }
 
 export const DocumentCategory = Type.Union([Type.Literal('IDENTITY'), Type.Literal('ADDRESS'), Type.Literal('OTHER')]);
