@@ -346,7 +346,7 @@ export function createPartyWizard(config: Config) {
       wallet = gatewayWallet(choice.url, config.gatewayUrl, choice.pickerWindow);
       update({ gatewayUrl: choice.url });
       writeWalletSession(storageKeyPrefix + ':gateway', choice.url);
-    } else {
+    } else { // REVISIT
       const { extensionWallet } = await import('./extensions.js');
       signal.throwIfAborted();
       wallet = extensionWallet(choice.target);

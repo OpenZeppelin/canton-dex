@@ -1,7 +1,7 @@
 import type { DexClient, Onboarding } from '@canton-dex/client';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { applied, clickButton, clientForTest, onboardingIn } from '../../test/onboarding';
+import { applied, clickButton, clientForTest, onboardingIn, signer } from '../../test/onboarding';
 import { OperatorOnboarding } from './OperatorOnboarding';
 
 const pools = [
@@ -83,6 +83,20 @@ describe('the list of applications', () => {
     expect(screen.queryByRole('button', { name: /Accept with/ })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Reject' })).toBeNull();
     expect(listPools).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['no party before the trader verifies one', onboardingIn('AWAITING_PARTY'), 'None yet'],
+    ['a party registered with the Snap', onboardingIn('COMPLETED'), `dex_patagonia::${signer.fingerprint}`],
+    [
+      'a party linked from a wallet',
+      { ...onboardingIn('AWAITING_PARTY'), status: 'COMPLETED', verifiedPartyId: 'alice::1220ab' },
+      'alice::1220ab',
+    ],
+  ] as const)('shows %s', async (_, onboarding, party) => {
+    setup([onboarding]);
+    await clickButton(applied.application.legalName);
+    expect((await screen.findByText('Verified party')).nextElementSibling?.textContent).toBe(party);
   });
 });
 
