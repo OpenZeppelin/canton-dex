@@ -5,8 +5,8 @@ import { applied, clickButton, clientForTest, onboardingIn, signer } from '../..
 import { OperatorOnboarding } from './OperatorOnboarding';
 
 const pools = [
-  { poolId: 'p1', name: 'dCBTC/dCC', baseSymbol: 'dCBTC', quoteSymbol: 'dCC', hasPoolAccess: true },
-  { poolId: 'p2', name: 'deXAU/dCC', baseSymbol: 'deXAU', quoteSymbol: 'dCC', hasPoolAccess: true },
+  { poolId: 'p1', name: 'dCBTC/cUSDC', baseSymbol: 'dCBTC', quoteSymbol: 'cUSDC', hasPoolAccess: true },
+  { poolId: 'p2', name: 'deXAU/cUSDC', baseSymbol: 'deXAU', quoteSymbol: 'cUSDC', hasPoolAccess: true },
 ];
 
 function setup(applications: Onboarding[] = [applied]) {
@@ -132,7 +132,7 @@ describe('reviewing an application', () => {
   it('offers the suggested party name and requires a pool', async () => {
     const { review } = setup();
     await openApplication();
-    await screen.findByRole('checkbox', { name: 'dCBTC/dCC' });
+    await screen.findByRole('checkbox', { name: 'dCBTC/cUSDC' });
     expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Party name' }).value).toBe(
       applied.suggestedPartyHint,
     );
@@ -147,7 +147,7 @@ describe('reviewing an application', () => {
     async (partyHint) => {
       const { review } = setup();
       await openApplication();
-      fireEvent.click(await screen.findByRole('checkbox', { name: 'dCBTC/dCC' }));
+      fireEvent.click(await screen.findByRole('checkbox', { name: 'dCBTC/cUSDC' }));
       fireEvent.change(screen.getByRole('textbox', { name: 'Party name' }), { target: { value: partyHint } });
       await clickButton('Accept with 1 pool');
       await screen.findByText('Start with dex_ and use lowercase letters, digits or underscores.');
@@ -158,9 +158,9 @@ describe('reviewing an application', () => {
   it('trims the party name and approves the chosen pools only', async () => {
     const { review, list } = setup();
     await openApplication();
-    const first = await screen.findByRole('checkbox', { name: 'dCBTC/dCC' });
+    const first = await screen.findByRole('checkbox', { name: 'dCBTC/cUSDC' });
     fireEvent.click(first);
-    fireEvent.click(screen.getByRole('checkbox', { name: 'deXAU/dCC' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'deXAU/cUSDC' }));
     fireEvent.click(first);
     fireEvent.change(screen.getByRole('textbox', { name: 'Party name' }), { target: { value: '  dex_acme_1  ' } });
     list.mockResolvedValue([onboardingIn('AWAITING_PARTY')]);
@@ -179,10 +179,10 @@ describe('reviewing an application', () => {
     const { review } = setup();
     review.mockRejectedValueOnce(new Error('HTTP 400: Unknown or incompatible pool'));
     await openApplication();
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'dCBTC/dCC' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'dCBTC/cUSDC' }));
     await clickButton('Accept with 1 pool');
     await screen.findByText(/Unknown or incompatible pool/);
-    expect(screen.getByRole('checkbox', { name: 'dCBTC/dCC' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('checkbox', { name: 'dCBTC/cUSDC' }).getAttribute('aria-checked')).toBe('true');
     await clickButton('Accept with 1 pool');
     await waitFor(() => {
       expect(review).toHaveBeenCalledTimes(2);
@@ -198,7 +198,7 @@ describe('reviewing an application', () => {
     // A rejection needs no pool, so it stays available.
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Reject' }).disabled).toBe(false);
     await clickButton('Try again');
-    await screen.findByRole('checkbox', { name: 'dCBTC/dCC' });
+    await screen.findByRole('checkbox', { name: 'dCBTC/cUSDC' });
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Accept with 0 pools' }).disabled).toBe(false);
   });
 
@@ -228,7 +228,7 @@ describe('reviewing an application', () => {
   it('rejects without pools or a party name, whatever was selected', async () => {
     const { review, list } = setup();
     await openApplication();
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'dCBTC/dCC' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'dCBTC/cUSDC' }));
     list.mockResolvedValue([onboardingIn('REJECTED')]);
     await clickButton('Reject');
     const dialog = await screen.findByRole('dialog', { name: 'Reject this application?' });

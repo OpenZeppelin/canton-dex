@@ -74,13 +74,13 @@ it('sends the eligible pools selected by the operator and validates the suggeste
   const client = clientForTest();
   vi.spyOn(client.admin, 'listOnboardings').mockResolvedValueOnce([pending]).mockResolvedValue([approved]);
   vi.spyOn(client.pools, 'list').mockResolvedValue([
-    { poolId: 'p1', name: 'dCBTC/dCC', baseSymbol: 'dCBTC', quoteSymbol: 'dCC', hasPoolAccess: true },
-    { poolId: 'p2', name: 'deXAU/dCC', baseSymbol: 'deXAU', quoteSymbol: 'dCC', hasPoolAccess: true },
+    { poolId: 'p1', name: 'dCBTC/cUSDC', baseSymbol: 'dCBTC', quoteSymbol: 'cUSDC', hasPoolAccess: true },
+    { poolId: 'p2', name: 'deXAU/cUSDC', baseSymbol: 'deXAU', quoteSymbol: 'cUSDC', hasPoolAccess: true },
   ]);
   const decide = vi.spyOn(client.admin, 'reviewOnboarding').mockResolvedValue(approved);
   render(<OperatorOnboarding client={client} />);
   fireEvent.click(await screen.findByRole('button', { name: pending.application.legalName }));
-  const pool = await screen.findByRole('checkbox', { name: 'dCBTC/dCC' });
+  const pool = await screen.findByRole('checkbox', { name: 'dCBTC/cUSDC' });
   fireEvent.click(screen.getByRole('button', { name: 'Accept with 0 pools' }));
   expect(decide).not.toHaveBeenCalled();
   await screen.findByText('Select at least one pool.');
@@ -89,7 +89,7 @@ it('sends the eligible pools selected by the operator and validates the suggeste
   fireEvent.click(screen.getByRole('button', { name: 'Accept with 1 pool' }));
   expect(decide).not.toHaveBeenCalled();
   fireEvent.change(screen.getByRole('textbox', { name: 'Party name' }), { target: { value: 'dex_patagonia' } });
-  fireEvent.click(screen.getByRole('checkbox', { name: 'deXAU/dCC' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'deXAU/cUSDC' }));
   fireEvent.click(screen.getByRole('button', { name: 'Accept with 2 pools' }));
   await waitFor(() => {
     expect(decide).toHaveBeenCalledWith(pending.id, {

@@ -15,7 +15,7 @@ import { onboardDemoUser } from './users.js';
 
 const archive = fileURLToPath(new URL('./.daml/dist/canton-dex-demo-0.1.0.dar', import.meta.url));
 const prefix = required('PARTY_HINT');
-const demoQuoteInstrumentId = 'dCC';
+const demoQuoteInstrumentId = 'cUSDC';
 function demoPoolSpec(baseInstrumentId: string) {
   return {
     poolId: `${prefix}:${baseInstrumentId}-${demoQuoteInstrumentId}`,
@@ -24,7 +24,7 @@ function demoPoolSpec(baseInstrumentId: string) {
   };
 }
 const demoPools = [demoPoolSpec('dCBTC'), demoPoolSpec('deXAU')] as const;
-const seedJournalKey = `${prefix}:liquidity-pools`;
+const seedJournalKey = `${prefix}:liquidity-pools:${demoQuoteInstrumentId}`;
 const administrator = new Ledger(ledgerApiUrl, {
   configUrl: appProviderDiscoveryUrl,
   clientId: required('AUTH_APP_PROVIDER_VALIDATOR_CLIENT_ID'),

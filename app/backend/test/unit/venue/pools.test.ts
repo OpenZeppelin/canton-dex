@@ -39,16 +39,16 @@ const contract = (contractId: string, templateId: string, value: Record<string, 
 });
 const bitcoinPool = {
   poolId: 'bitcoin-pool',
-  name: 'dCBTC/dCC',
+  name: 'dCBTC/cUSDC',
   baseSymbol: 'dCBTC',
-  quoteSymbol: 'dCC',
+  quoteSymbol: 'cUSDC',
   hasPoolAccess: true,
 };
 const goldPool = {
   poolId: 'gold-pool',
-  name: 'deXAU/dCC',
+  name: 'deXAU/cUSDC',
   baseSymbol: 'deXAU',
-  quoteSymbol: 'dCC',
+  quoteSymbol: 'cUSDC',
   hasPoolAccess: false,
 };
 
@@ -115,7 +115,7 @@ describe('operator pools', () => {
       contract('bitcoin-pool', pool.id, {
         dvv: 'dvv',
         baseToken: { instrument: { id: 'dCBTC' } },
-        quoteToken: { instrument: { id: 'dCC' } },
+        quoteToken: { instrument: { id: 'cUSDC' } },
       }),
       ...(state === 'active without pools'
         ? []
@@ -148,13 +148,13 @@ describe('trader pools', () => {
       contract('bitcoin-pool', pool.id, {
         dvv: 'dvv',
         baseToken: { instrument: { id: 'dCBTC', admin: 'registry' } },
-        quoteToken: { instrument: { id: 'dCC', admin: 'registry' } },
+        quoteToken: { instrument: { id: 'cUSDC', admin: 'registry' } },
         lockedSupply: '100',
       }),
       contract('gold-pool', pool.id, {
         dvv: 'dvv',
         baseToken: { instrument: { id: 'deXAU' } },
-        quoteToken: { instrument: { id: 'dCC' } },
+        quoteToken: { instrument: { id: 'cUSDC' } },
       }),
       contract('another-venue-pool', pool.id, { dvv: 'another-dvv' }),
     ];

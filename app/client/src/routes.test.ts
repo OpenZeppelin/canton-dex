@@ -34,8 +34,8 @@ const encodedId = '..%2Fadmin%3Fx%23y';
 
 it('returns every reported pool and its access status from the authenticated catalogue', async () => {
   const pools: PoolSummary[] = [
-    { poolId: 'bitcoin-pool', name: 'dCBTC/dCC', baseSymbol: 'dCBTC', quoteSymbol: 'dCC', hasPoolAccess: true },
-    { poolId: 'gold-pool', name: 'deXAU/dCC', baseSymbol: 'deXAU', quoteSymbol: 'dCC', hasPoolAccess: false },
+    { poolId: 'bitcoin-pool', name: 'dCBTC/cUSDC', baseSymbol: 'dCBTC', quoteSymbol: 'cUSDC', hasPoolAccess: true },
+    { poolId: 'gold-pool', name: 'deXAU/cUSDC', baseSymbol: 'deXAU', quoteSymbol: 'cUSDC', hasPoolAccess: false },
   ];
   const { client, calls } = clientWith(pools);
   await expect(client.pools.list()).resolves.toEqual(pools);

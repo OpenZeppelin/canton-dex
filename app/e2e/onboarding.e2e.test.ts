@@ -95,8 +95,8 @@ describe('the seeded venue', () => {
       leftPool.name.localeCompare(rightPool.name),
     );
     expect(delegatedPools).toMatchObject([
-      { poolId: expect.any(String) as string, name: 'dCBTC/dCC' },
-      { poolId: expect.any(String) as string, name: 'deXAU/dCC' },
+      { poolId: expect.any(String) as string, name: 'dCBTC/cUSDC' },
+      { poolId: expect.any(String) as string, name: 'deXAU/cUSDC' },
     ]);
 
     const trader = await signUpTrader();

@@ -90,8 +90,8 @@ it('opens an editable deposit form for each pool, including pools without a gran
   client.me.mockResolvedValue(trader);
   client.onboarding.mine.mockResolvedValue(null);
   client.pools.list.mockResolvedValue([
-    { poolId: 'btc-pool', name: 'dCBTC/dCC', baseSymbol: 'dCBTC', quoteSymbol: 'dCC', hasPoolAccess: true },
-    { poolId: 'gold-pool', name: 'deXAU/dCC', baseSymbol: 'deXAU', quoteSymbol: 'dCC', hasPoolAccess: false },
+    { poolId: 'btc-pool', name: 'dCBTC/cUSDC', baseSymbol: 'dCBTC', quoteSymbol: 'cUSDC', hasPoolAccess: true },
+    { poolId: 'gold-pool', name: 'deXAU/cUSDC', baseSymbol: 'deXAU', quoteSymbol: 'cUSDC', hasPoolAccess: false },
   ]);
   show();
   fireEvent.change(await screen.findByRole('textbox', { name: 'Legal name' }), {
@@ -99,17 +99,17 @@ it('opens an editable deposit form for each pool, including pools without a gran
   });
   fireEvent.click(screen.getByRole('button', { name: 'Pools' }));
 
-  await screen.findByRole('heading', { name: 'dCBTC/dCC' });
-  expect(screen.getByRole('heading', { name: 'deXAU/dCC' })).toBeDefined();
+  await screen.findByRole('heading', { name: 'dCBTC/cUSDC' });
+  expect(screen.getByRole('heading', { name: 'deXAU/cUSDC' })).toBeDefined();
   expect(screen.getByText('Access approved')).toBeDefined();
   expect(screen.getByText('Access required')).toBeDefined();
 
-  fireEvent.click(screen.getByRole('button', { name: 'View pool dCBTC/dCC' }));
-  expect(screen.getByRole('heading', { level: 1, name: 'dCBTC/dCC' })).toBe(document.activeElement);
+  fireEvent.click(screen.getByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  expect(screen.getByRole('heading', { level: 1, name: 'dCBTC/cUSDC' })).toBe(document.activeElement);
   const bitcoinDeposit = screen.getByRole('form', { name: 'Provide liquidity' });
   const bitcoinAmount = within(bitcoinDeposit).getByRole<HTMLInputElement>('textbox', { name: 'Base amount (dCBTC)' });
   const bitcoinQuoteAmount = within(bitcoinDeposit).getByRole<HTMLInputElement>('textbox', {
-    name: 'Quote amount (dCC)',
+    name: 'Quote amount (cUSDC)',
   });
   fireEvent.change(bitcoinAmount, { target: { value: '0.25' } });
   fireEvent.change(bitcoinQuoteAmount, { target: { value: '100.5' } });
@@ -119,11 +119,11 @@ it('opens an editable deposit form for each pool, including pools without a gran
   expect(fireEvent.submit(bitcoinDeposit)).toBe(false);
 
   fireEvent.click(screen.getByRole('button', { name: 'All pools' }));
-  fireEvent.click(screen.getByRole('button', { name: 'View pool deXAU/dCC' }));
-  expect(screen.getByRole('heading', { level: 1, name: 'deXAU/dCC' })).toBe(document.activeElement);
+  fireEvent.click(screen.getByRole('button', { name: 'View pool deXAU/cUSDC' }));
+  expect(screen.getByRole('heading', { level: 1, name: 'deXAU/cUSDC' })).toBe(document.activeElement);
   const goldDeposit = screen.getByRole('form', { name: 'Provide liquidity' });
   const goldAmount = within(goldDeposit).getByRole<HTMLInputElement>('textbox', { name: 'Base amount (deXAU)' });
-  const goldQuoteAmount = within(goldDeposit).getByRole<HTMLInputElement>('textbox', { name: 'Quote amount (dCC)' });
+  const goldQuoteAmount = within(goldDeposit).getByRole<HTMLInputElement>('textbox', { name: 'Quote amount (cUSDC)' });
   fireEvent.change(goldAmount, { target: { value: '1.5' } });
   expect(goldAmount.value).toBe('1.5');
   expect(goldQuoteAmount.value).toBe('');
@@ -147,7 +147,13 @@ it('offers a retry when the pool catalogue is unavailable', async () => {
 
 it('reports a failed refresh on the open pool and replaces stale access on retry', async () => {
   const { client, show } = setup(signedIn('trader-subject'));
-  const pool = { poolId: 'btc-pool', name: 'dCBTC/dCC', baseSymbol: 'dCBTC', quoteSymbol: 'dCC', hasPoolAccess: true };
+  const pool = {
+    poolId: 'btc-pool',
+    name: 'dCBTC/cUSDC',
+    baseSymbol: 'dCBTC',
+    quoteSymbol: 'cUSDC',
+    hasPoolAccess: true,
+  };
   client.me.mockResolvedValue(trader);
   client.onboarding.mine.mockResolvedValue(null);
   client.pools.list
@@ -156,7 +162,7 @@ it('reports a failed refresh on the open pool and replaces stale access on retry
     .mockResolvedValue([{ ...pool, hasPoolAccess: false }]);
   show();
   fireEvent.click(await screen.findByRole('button', { name: 'Pools' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/dCC' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
   const baseAmount = screen.getByRole<HTMLInputElement>('textbox', { name: 'Base amount (dCBTC)' });
   fireEvent.change(baseAmount, { target: { value: '1.25' } });
   expect(screen.getByText('Access approved')).toBeDefined();
