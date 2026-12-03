@@ -11,6 +11,7 @@ import { packages } from '../backend/src/venue/packages.js';
 import { databaseConfig, ledgerApiUrl, operatorCredentials, required } from '../backend/src/platform/config.js';
 import { createDatabase, type Db } from '../backend/src/platform/database.js';
 import { appProviderDiscoveryUrl, connectSeeder, provisionIdentities } from './identities.js';
+import { onboardDemoUser } from './users.js';
 
 const archive = fileURLToPath(new URL('./.daml/dist/canton-dex-demo-0.1.0.dar', import.meta.url));
 const prefix = required('PARTY_HINT');
@@ -118,7 +119,7 @@ async function fundVenue(db: Db, seeder: Ledger, operator: string, dvv: string) 
         ? `Preserved existing demo pools: ${pools.map((pool) => pool.contractId).join(', ')}`
         : 'The previously seeded pools are no longer active.',
     );
-    return;
+    return pools.map((pool) => pool.contractId);
   }
   if (alreadySeeded && pools.length !== demoPools.length) {
     throw new Error('Only part of the demo pool catalog is active. Inspect the venue before retrying.');
@@ -152,11 +153,7 @@ async function fundVenue(db: Db, seeder: Ledger, operator: string, dvv: string) 
     );
   }
   if (!alreadySeeded) {
-    // Journal the exact grant before asking Canton, including a request whose reply is lost.
-    await sql`UPDATE demo.venue SET pending_rights = ${actors}::text[] WHERE pool_id = ${seedJournalKey}`.execute(db);
-    await (
-      await administrator.sdk()
-    ).user.rights.grant({ userId: seeder.identity.userId, userRights: { actAs: actors } });
+    await grantSeederRights(db, seeder, actors);
     let submissionError: unknown;
     try {
       await seeder.submit(
@@ -189,6 +186,20 @@ async function fundVenue(db: Db, seeder: Ledger, operator: string, dvv: string) 
   console.log(
     alreadySeeded ? `Preserved existing demo pools: ${poolContractIds}` : `Funded demo pools: ${poolContractIds}`,
   );
+  return pools.map((pool) => pool.contractId);
+}
+
+async function grantSeederRights(db: Db, seeder: Ledger, parties: string[]) {
+  // Journal the grant before asking Canton so a restart can revoke it after a lost reply.
+  const journal = await sql`UPDATE demo.venue SET pending_rights = pending_rights || ${parties}::text[]
+    WHERE pool_id = ${seedJournalKey}`.execute(db);
+  if (journal.numAffectedRows !== 1n) throw new Error('Could not record temporary seeder rights');
+  await (
+    await administrator.sdk()
+  ).user.rights.grant({
+    userId: seeder.identity.userId,
+    userRights: { actAs: parties },
+  });
 }
 
 /** Revokes the seeder's pending grants, then clears the journal entries. */
@@ -218,7 +229,15 @@ async function bootstrap(db: Db) {
   await provisionIdentities(administrator, db, operator, dvv, services);
   await using cleanup = new AsyncDisposableStack();
   cleanup.defer(() => revokePendingRights(db, seederId));
-  await fundVenue(db, services.seeder, operator, dvv);
+  const poolIds = await fundVenue(db, services.seeder, operator, dvv);
+  const demoUsers = {
+    db,
+    administrator,
+    ...services,
+    operator,
+    grantSeederRights: (parties: string[]) => grantSeederRights(db, services.seeder, parties),
+  };
+  await onboardDemoUser(demoUsers, 'bob', poolIds);
 }
 
 await using db = createDatabase(databaseConfig, (error) => {
