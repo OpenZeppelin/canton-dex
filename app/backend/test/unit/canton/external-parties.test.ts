@@ -438,14 +438,19 @@ describe('allocating a party', () => {
       { status: 400, code: 'PARTY_ALLOCATION_REJECTED' },
     ],
     [
+      'an exhausted allocation quota',
+      { code: 'PERMISSION_DENIED', grpcCodeValue: 7, cause: 'User quota of party allocations exhausted' },
+      { status: 403, code: 'PARTY_ALLOCATION_LIMIT' },
+    ],
+    [
       'a denied permission',
       { code: 'PERMISSION_DENIED', grpcCodeValue: 7 },
-      { status: 403, code: 'PARTY_ALLOCATION_REJECTED' },
+      { status: 403, code: 'PARTY_ALLOCATION_DENIED' },
     ],
     [
       'an unauthenticated call',
       { code: 'UNAUTHENTICATED', grpcCodeValue: 16 },
-      { status: 403, code: 'PARTY_ALLOCATION_REJECTED' },
+      { status: 401, code: 'PARTY_SESSION_EXPIRED' },
     ],
   ])('reports %s as a rejected allocation', async (_case, error, expected) => {
     const { topology } = await registration(walletKey('SECP256K1'));

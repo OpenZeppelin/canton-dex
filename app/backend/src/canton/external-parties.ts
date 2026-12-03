@@ -25,7 +25,14 @@ export function allocationFailure(error: unknown) {
   )
     return 'already-allocated';
   if (grpcCodeValue === status.INVALID_ARGUMENT) return 'invalid-argument';
-  if (grpcCodeValue === status.PERMISSION_DENIED || grpcCodeValue === status.UNAUTHENTICATED) return 'unauthorized';
+  if (
+    grpcCodeValue === status.PERMISSION_DENIED &&
+    typeof cause === 'string' &&
+    /\bUser quota of party allocations exhausted\b/i.test(cause)
+  )
+    return 'allocation-limit';
+  if (grpcCodeValue === status.PERMISSION_DENIED) return 'unauthorized';
+  if (grpcCodeValue === status.UNAUTHENTICATED) return 'unauthenticated';
   return undefined;
 }
 

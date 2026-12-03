@@ -152,11 +152,14 @@ export interface PartyTopology {
 
 export type PartyStatus = 'PREPARED' | 'SUBMITTING' | 'CONFIRMED' | 'REJECTED' | 'CONFLICT' | 'UNRESOLVED';
 
+export type PartyRegistrationBlock = 'PARTY_ALLOCATION_LIMIT' | 'PARTY_ALLOCATION_DENIED' | 'PARTY_SESSION_EXPIRED';
+
 export interface PartyPreparation extends PartyTopology {
   preparationId: string;
   /** An unsigned preparation expires at this instant. */
   expiresAt: string;
   status: PartyStatus;
+  registrationBlock?: PartyRegistrationBlock;
 }
 
 /**
@@ -292,6 +295,7 @@ export interface Balance {
 
 /** Codes the DEX uses to distinguish failures that share an HTTP status. */
 export type ProblemCode =
+  | PartyRegistrationBlock
   | 'INVALID_REQUEST'
   | 'UNKNOWN_ONBOARDING_POOL'
   | 'INVALID_PARTY_KEY'

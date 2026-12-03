@@ -67,12 +67,12 @@ export const externalParties = {
       if (reason === 'already-allocated') return;
       if (reason === 'invalid-argument')
         throw new HttpError(400, 'Canton rejected the signed party topology', 'PARTY_ALLOCATION_REJECTED');
+      if (reason === 'allocation-limit')
+        throw new HttpError(403, 'The account has reached its party allocation limit', 'PARTY_ALLOCATION_LIMIT');
+      if (reason === 'unauthenticated')
+        throw new HttpError(401, 'Canton could not authenticate this session', 'PARTY_SESSION_EXPIRED');
       if (reason === 'unauthorized') {
-        throw new HttpError(
-          403,
-          'Canton rejected the trader’s registration authorization',
-          'PARTY_ALLOCATION_REJECTED',
-        );
+        throw new HttpError(403, 'Canton rejected the trader’s registration authorization', 'PARTY_ALLOCATION_DENIED');
       }
       throwTopologyError(error);
     }

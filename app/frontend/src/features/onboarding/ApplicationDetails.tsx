@@ -8,12 +8,12 @@ export function plural(count: number, noun: string): string {
 
 export function ApplicationDetails({ onboarding: { application, createdAt } }: { onboarding: Onboarding }) {
   return (
-    <Card>
+    <Card className="workspace-card application-details">
       <CardHeader>
         <h2>Submitted information</h2>
       </CardHeader>
       <CardContent>
-        <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-3 text-sm">
+        <dl className="application-summary">
           <dt>Legal name</dt>
           <dd>{application.legalName}</dd>
           <dt>Country</dt>
@@ -40,10 +40,10 @@ export function ApplicationDetails({ onboarding: { application, createdAt } }: {
 
 /** Shows the venue's decision and how many pools it approved. Pool IDs stay hidden from both views. */
 export function ReviewOutcome({ review }: { review: Review }) {
-  if (review.decision === 'REJECTED') return <p>Application rejected by the venue.</p>;
+  if (review.decision === 'REJECTED') return <p className="decision rejected">Application rejected by the venue.</p>;
   return (
     <>
-      <p>Application approved.</p>
+      <p className="decision approved">Application approved.</p>
       <p className="text-sm">{plural(review.approvedPoolIds.length, 'pool')} approved.</p>
     </>
   );
