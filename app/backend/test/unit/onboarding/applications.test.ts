@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Onboarding } from '@canton-dex/shared';
 import { describe, expect, it } from 'vitest';
-import { findOrCreateAccount } from '../../src/iam/store.js';
+import { findOrCreateAccount } from '../../../src/iam/store.js';
 import { APPROVE, document, hasDatabase, useOnboardingApp } from './harness.js';
 
 describe.skipIf(!hasDatabase)('applications', () => {

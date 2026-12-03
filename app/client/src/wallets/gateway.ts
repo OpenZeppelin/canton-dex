@@ -5,10 +5,12 @@ import { HttpUrl, WalletEvent, type SpliceMessageHandshake } from '@canton-netwo
 import { WalletJSONRPCRemoteDAppAPI, type TxChangedEvent } from '@canton-network/core-wallet-dapp-remote-rpc-client';
 import { EventSource } from 'eventsource';
 import {
+  isWalletConnected,
   listAllocatedAccounts,
   pingCommands,
   pingReply,
   readWalletSession,
+  sessionExpired,
   walletReply,
   walletRequest,
   WalletNotifications,
@@ -16,7 +18,7 @@ import {
   type PartyWallet,
   type WalletReply,
 } from './party-wallet.js';
-import { isUserRejection } from './wallet.js';
+import { isUnauthorized, isUserRejection } from './wallet.js';
 
 const activityHelp = 'Check this transaction in your wallet’s activity. If it is pending, approve it there.';
 const loginTimeoutMessage = 'The gateway login timed out. Connect the gateway again.';
@@ -86,6 +88,7 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
   let login: URL | undefined;
   let stream: EventSource | undefined;
   let sessionToken: string | undefined;
+  let renewing: string | undefined;
   let approvalScope: string;
   let handshake: ReturnType<typeof setInterval> | undefined;
   let creationPopupCheck: ReturnType<typeof setInterval> | undefined;
@@ -171,15 +174,40 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
     }, popupCheckIntervalMs);
   }
 
-  function dispose() {
+  function dispose(reason = 'The wallet disconnected. Connect again.') {
     if (lifetime.signal.aborted) return;
-    lifetime.abort(new Error('The wallet disconnected. Connect again.'));
+    lifetime.abort(new Error(reason));
     active?.abort(lifetime.signal.reason);
     stream?.close();
     closePopup();
     notifications.status = undefined;
     sessionToken = undefined;
     clearApproval();
+  }
+
+  // The Gateway no longer accepts this login. Only a new login can continue.
+  function expire(cause: unknown) {
+    notifications.expire();
+    return new Error(sessionExpired, { cause });
+  }
+
+  // The Gateway window signs in again when its token expires. Only the same wallet user and network keep the session.
+  async function renew(token: string) {
+    renewing = token;
+    const status = await rpc(token)
+      .request({ method: 'status' })
+      .catch(() => undefined);
+    if (lifetime.signal.aborted || renewing !== token) return;
+    renewing = undefined;
+    const session = notifications.status?.session;
+    if (
+      session &&
+      isWalletConnected(status?.connection) &&
+      status.session?.userId === session.userId &&
+      status.network?.networkId === notifications.status?.network?.networkId
+    )
+      sessionToken = token;
+    else notifications.disconnect();
   }
 
   window.addEventListener(
@@ -194,8 +222,8 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
           break;
         case WalletEvent.SPLICE_WALLET_IDP_AUTH_SUCCESS:
           if (!('token' in data) || typeof data.token !== 'string' || !data.token) return;
-          if (sessionToken && sessionToken !== data.token) notifications.disconnect();
-          else receiveToken?.(data.token);
+          if (!sessionToken || sessionToken === data.token) receiveToken?.(data.token);
+          else if (renewing !== data.token) void renew(data.token);
           break;
         case WalletEvent.SPLICE_WALLET_LOGOUT:
           notifications.disconnect();
@@ -309,12 +337,15 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
           fetch(input, {
             ...init,
             redirect: 'error',
-            headers: { ...init.headers, Authorization: 'Bearer ' + token },
+            // A reconnect uses the token the Gateway window last renewed.
+            headers: { ...init.headers, Authorization: 'Bearer ' + (sessionToken ?? token) },
           }),
       });
-      stream.onerror = () => {
+      stream.onerror = (event) => {
         if (approval) approval.missedEvents = true;
-        if (stream?.readyState === EventSource.CLOSED) notifications.disconnect();
+        if (stream?.readyState !== EventSource.CLOSED) return;
+        if (event.code === 401) notifications.expire();
+        else notifications.disconnect();
       };
       const options = { signal: lifetime.signal };
       stream.addEventListener('accountsChanged', notifications.accountsChanged, options);
@@ -324,12 +355,17 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
     async accounts() {
       lifetime.signal.throwIfAborted();
       if (!sessionToken) throw new Error('Connect the wallet first.');
-      return listAllocatedAccounts(
-        lifetime.signal,
-        () => rpc().request({ method: 'listAccounts' }),
-        'The wallet did not return its accounts. Refresh accounts or reconnect the gateway.',
-        notifications.status?.network?.networkId,
-      );
+      try {
+        return await listAllocatedAccounts(
+          lifetime.signal,
+          () => rpc().request({ method: 'listAccounts' }),
+          'The wallet did not return its accounts. Refresh accounts or reconnect the gateway.',
+          notifications.status?.network?.networkId,
+        );
+      } catch (error) {
+        if (isUnauthorized(error)) throw expire(error);
+        throw error;
+      }
     },
     ...(integratedCreation && {
       create() {
@@ -386,6 +422,14 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
               pending.fail(toJsonRpcError(error));
             }
             throw error;
+          }
+          if (isUnauthorized(error)) {
+            // The Gateway refused the request, so the next login has no approval of this command to look for.
+            if (approval === pending) {
+              clearApproval();
+              writeWalletSession(key, null);
+            }
+            throw expire(error);
           }
           pending.url = undefined;
           throw new Error('The Gateway did not return an approval URL. ' + activityHelp, { cause: error });

@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     display_name TEXT NOT NULL,
     role TEXT NOT NULL CHECK (role IN ('TRADER', 'OPERATOR')),
     party_id TEXT UNIQUE,
+    party_is_remote BOOLEAN NOT NULL DEFAULT FALSE CHECK (NOT party_is_remote OR party_id IS NOT NULL),
     UNIQUE (issuer, subject)
 );
 

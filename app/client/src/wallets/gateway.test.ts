@@ -358,6 +358,95 @@ it('discards the connection if the account changes while Gateway checks the sess
   await expect(wallet.accounts()).rejects.toThrow('The wallet disconnected');
 });
 
+const expired = 'Your wallet session expired. Connect again.';
+const unauthorized = () => Promise.resolve(new Response('', { status: 401, statusText: 'Unauthorized' }));
+const lastAuthorization = () => new Headers(fetchRpc.mock.calls.at(-1)?.[1].headers).get('Authorization');
+
+it('ends the session with its reason when the Gateway stops accepting the token', async () => {
+  const wallet = await authenticatedGateway();
+  const disconnected = vi.fn();
+  wallet.subscribe(vi.fn(), disconnected);
+  fetchRpc.mockImplementationOnce(unauthorized);
+  await expect(wallet.accounts()).rejects.toThrow(expired);
+  expect(disconnected).toHaveBeenCalledExactlyOnceWith(expired);
+  expect(streamSignal?.aborted).toBe(true);
+  await expect(wallet.accounts()).rejects.toThrow(expired);
+});
+
+it('reports an expired session when the Gateway rejects the event stream', async () => {
+  const wallet = await authenticatedGateway();
+  const disconnected = vi.fn();
+  wallet.subscribe(vi.fn(), disconnected);
+  fetchRpc.mockImplementationOnce(unauthorized);
+  events.enqueue(new TextEncoder().encode('retry: 1\n\n'));
+  events.close();
+  await vi.waitFor(() => {
+    expect(disconnected).toHaveBeenCalledExactlyOnceWith(expired);
+  });
+});
+
+it('forgets a command the Gateway refused for an expired session so the next login can approve it', async () => {
+  const wallet = await authenticatedGateway();
+  const disconnected = vi.fn();
+  wallet.subscribe(vi.fn(), disconnected);
+  const command = ping('expired-session-ping');
+  fetchRpc.mockImplementationOnce(unauthorized);
+  await expect(wallet.approvePing(command)).rejects.toThrow(expired);
+  expect(disconnected).toHaveBeenCalledExactlyOnceWith(expired);
+  expect(stored.size).toBe(0);
+  expect(popups.at(-1)?.closed).toBe(true);
+
+  const next = await authenticatedGateway();
+  const approved = next.approvePing(command);
+  await waitForApproval();
+  emit('txChanged', { commandId: command.preparationId, status: 'executed' });
+  await approved;
+  expect(prepareCount()).toBe(1);
+});
+
+it('keeps the session when the Gateway window renews the token for the same wallet user', async () => {
+  const wallet = await authenticatedGateway();
+  const disconnected = vi.fn();
+  wallet.subscribe(vi.fn(), disconnected);
+  const command = ping('renewed-session-ping');
+  const submitted = wallet.approvePing(command);
+  await waitForApproval();
+  message(popups.at(-1) ?? null, ui, tokenMessage('session-b'));
+  await vi.waitFor(async () => {
+    await wallet.accounts();
+    expect(lastAuthorization()).toBe('Bearer session-b');
+  });
+  emit('txChanged', { commandId: command.preparationId, status: 'executed' });
+  await submitted;
+  await interruptStream();
+  expect(lastAuthorization()).toBe('Bearer session-b');
+  expect(disconnected).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['another wallet user', () => ({ ...status, session: { ...status.session, userId: 'bob' } })],
+  ['another network', () => ({ ...status, network: { networkId: 'second' } })],
+  [
+    'a session it cannot verify',
+    () => {
+      throw new TypeError('simulated dropped response');
+    },
+  ],
+])('ends the session when the Gateway window signs in to %s', async (_, renewed) => {
+  const wallet = await authenticatedGateway();
+  const disconnected = vi.fn();
+  wallet.subscribe(vi.fn(), disconnected);
+  const submitted = wallet.approvePing(ping('other-session-ping'));
+  await waitForApproval();
+  const interrupted = expect(submitted).rejects.toThrow('The wallet disconnected');
+  request.mockImplementationOnce(renewed);
+  message(popups.at(-1) ?? null, ui, tokenMessage('session-b'));
+  await interrupted;
+  expect(disconnected).toHaveBeenCalledOnce();
+  expect(popups.at(-1)?.closed).toBe(true);
+  expect(lastAuthorization()).toBe('Bearer session-b');
+});
+
 it('rejects a third-party login URL before navigation and never sends its token', async () => {
   request.mockReturnValue({ userUrl: 'https://another-wallet.example/login/' });
   await expect(gateway(rpc).connect()).rejects.toThrow('Enter its canonical gateway URL');

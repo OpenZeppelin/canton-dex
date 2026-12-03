@@ -46,7 +46,7 @@ export function OperatorOnboarding({ client }: { client: DexClient }) {
       {!applications.data && !applications.error && <p role="status">Loading requests…</p>}
       {open ? (
         <div className="onboarding-review-layout">
-          <ApplicationDetails onboarding={open} />
+          <ApplicationDetails onboarding={open} showParty />
           <ReviewPanel key={open.id} client={client} onboarding={open} onReviewed={applications.reload} />
         </div>
       ) : (

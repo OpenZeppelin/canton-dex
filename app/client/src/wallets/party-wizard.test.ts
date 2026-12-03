@@ -115,7 +115,10 @@ function setup(initialAccounts: PartyAccount[] = [{ partyId: partyA, primary: tr
     });
   const getOnboarding = vi.spyOn(client.onboarding, 'get').mockImplementation(() => Promise.resolve(request));
   const onChanged = vi.fn();
-  const handlers = { accounts: () => {}, disconnected: () => {} };
+  const handlers: { accounts: () => void; disconnected: (reason?: string) => void } = {
+    accounts: () => {},
+    disconnected: () => {},
+  };
   const accounts = vi.fn<() => Promise<PartyAccount[]>>().mockResolvedValue(initialAccounts);
   const provider = {
     requiresPrimary: true,
@@ -127,7 +130,7 @@ function setup(initialAccounts: PartyAccount[] = [{ partyId: partyA, primary: tr
     approvePing: vi.fn<PartyWallet['approvePing']>().mockResolvedValue(undefined),
     connect: vi.fn(),
     dispose: vi.fn(),
-    subscribe: (changed: () => void, disconnected: () => void) => {
+    subscribe: (changed: () => void, disconnected: (reason?: string) => void) => {
       handlers.accounts = changed;
       handlers.disconnected = disconnected;
       return () => {};
@@ -392,7 +395,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     await flow.reopenCreation();
     expect(provider.create).toHaveBeenCalledOnce();
     flow.selectParty('sam');
-    await expectLinkBlocked(flow, challengeParty, 'Enter the complete Party ID, including its namespace.');
+    await expectLinkBlocked(flow, challengeParty, 'Enter the full Party ID, including the namespace after ::.');
     flow.selectParty(partyB);
     await expectLinkBlocked(flow, challengeParty, primaryRequired);
     accounts.mockResolvedValue([{ partyId: partyA }, { partyId: partyB, primary: true }]);
@@ -667,28 +670,29 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     expect(provider.approvePing).toHaveBeenCalledOnce();
   });
 
-  it('lets the trader select a local party when the venue declines the first candidate before signing', async () => {
-    const { existing, request, provider, accounts, challengeParty, confirmPartyProof } = setup();
-    challengeParty.mockRejectedValueOnce(problem('PARTY_NOT_LOCAL', 'Choose a party hosted on the venue participant.'));
+  it('links a remote party through the existing proof flow without creating or provisioning a party', async () => {
+    const { existing, request, provider, accounts, challengeParty, confirmPartyProof, ensureWalletUser } = setup();
     const flow = await existing(partyA);
+    const detail = 'Ask your node operator to vet the missing packages. Then link the party again.';
+    challengeParty.mockRejectedValueOnce(problem('PARTY_PACKAGES_MISSING', detail));
     await flow.link();
-    expect(flow.getSnapshot()).toMatchObject({
-      phase: 'party',
-      submitted: false,
-      error: 'Choose a party hosted on the venue participant.',
-    });
+    expect(flow.getSnapshot()).toMatchObject({ phase: 'party', submitted: false, error: detail });
     expect(provider.approvePing).not.toHaveBeenCalled();
     expect(confirmPartyProof).not.toHaveBeenCalled();
     accounts.mockResolvedValue(onlyPartyB);
     await flow.refreshAccounts();
     flow.selectParty(partyB);
     await flow.link();
+    expect(challengeParty).toHaveBeenLastCalledWith(request.id, { partyId: partyB });
     expect(provider.approvePing).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ partyId: partyB }),
       expect.any(Function),
       undefined,
     );
     expect(request.verifiedPartyId).toBe(partyB);
+    expect(provider.connect).toHaveBeenCalledExactlyOnceWith();
+    expect(ensureWalletUser).not.toHaveBeenCalled();
+    expect(provider.create).not.toHaveBeenCalled();
   });
 
   it('never submits a challenge for a different candidate, even when the names match', async () => {
@@ -972,6 +976,20 @@ describe('party onboarding through a CIP-0103 wallet', () => {
       await fresh.connect('cip103');
       expect(fresh.getSnapshot().partyId).toBe('');
     }
+  });
+
+  it('shows the reason the wallet gives for ending the session and a default one otherwise', async () => {
+    const { existing, handlers } = setup(onlyPartyB);
+    const flow = await existing(partyB);
+    handlers.disconnected('Your wallet session expired. Connect again.');
+    expect(flow.getSnapshot()).toMatchObject({ phase: 'wallet', error: 'Your wallet session expired. Connect again.' });
+    await flow.connect('cip103');
+    expect(flow.getSnapshot()).toMatchObject({ phase: 'party', error: null });
+    handlers.disconnected();
+    expect(flow.getSnapshot()).toMatchObject({
+      phase: 'wallet',
+      error: 'The wallet account or network changed. Connect again.',
+    });
   });
 
   it('changes party without reconnecting and ignores a late confirmation for the abandoned party', async () => {

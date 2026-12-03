@@ -1,8 +1,9 @@
-import { createWalletConnection, type PartyWallet, type CantonWallet } from '@canton-dex/client/wallets';
+import type { CantonWallet, PartyWallet } from '@canton-dex/client/wallets';
 import { render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { NavbarWallet, WalletConnectionProvider } from '../../app/walletConnection';
 import { clickButton, clientForTest, onboardingIn, signer } from '../../test/onboarding';
+import { walletConnectionForTest } from '../../test/wallets';
 import { Faucet } from './Faucet';
 
 it('recovers the signed claim from its receipt when the submission response is lost', async () => {
@@ -19,14 +20,19 @@ it('recovers the signed claim from its receipt when the submission response is l
   const signClaim = vi
     .fn<CantonWallet['signClaim']>()
     .mockResolvedValue({ signature: 'signed', fingerprint: signer.fingerprint });
-  const connection = createWalletConnection('trader', () => ({
+  const wallet: CantonWallet = {
     status: () => Promise.resolve('connected'),
     connect: () => Promise.resolve(),
     subscribe: () => Promise.resolve(() => {}),
     publicKey: vi.fn<CantonWallet['publicKey']>(),
     signTopology: vi.fn<CantonWallet['signTopology']>(),
     signClaim,
-  }));
+  };
+  const connection = walletConnectionForTest('trader');
+  connection.connect.mockImplementation(() => {
+    connection.setSnapshot({ session: { wallet, isCurrent: () => true } });
+    return Promise.resolve();
+  });
   render(
     <WalletConnectionProvider identity="trader" connection={connection}>
       <NavbarWallet />
@@ -73,8 +79,7 @@ it('checks the ledger receipt after wallet approval without submitting the grant
     .mockResolvedValueOnce(null)
     .mockResolvedValue({ grantId: grant.grantId, amounts });
   const approveTransaction = vi.fn<PartyWallet['approveTransaction']>().mockResolvedValue(undefined);
-  const connection = createWalletConnection('trader');
-  connection.usePartyWallet({
+  const partyWallet: PartyWallet = {
     accounts: () => Promise.resolve([{ partyId, disabled: false, primary: true }]),
     requiresPrimary: true,
     connect: vi.fn(),
@@ -82,7 +87,9 @@ it('checks the ledger receipt after wallet approval without submitting the grant
     approveTransaction,
     subscribe: () => () => {},
     dispose: vi.fn(),
-  });
+  };
+  const connection = walletConnectionForTest('trader');
+  connection.setSnapshot({ partyWallet });
   render(
     <WalletConnectionProvider identity="trader" connection={connection}>
       <Faucet client={client} onClaimActive={vi.fn()} />

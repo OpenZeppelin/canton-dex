@@ -6,7 +6,14 @@ export function plural(count: number, noun: string): string {
   return `${String(count)} ${noun}${count === 1 ? '' : 's'}`;
 }
 
-export function ApplicationDetails({ onboarding: { application, createdAt } }: { onboarding: Onboarding }) {
+/** `showParty` adds the party the trader verified. The operator approves before the trader creates or links it. */
+export function ApplicationDetails({
+  onboarding: { application, createdAt, verifiedPartyId },
+  showParty = false,
+}: {
+  onboarding: Onboarding;
+  showParty?: boolean;
+}) {
   return (
     <Card className="workspace-card application-details">
       <CardHeader>
@@ -32,6 +39,12 @@ export function ApplicationDetails({ onboarding: { application, createdAt } }: {
               ))}
             </ul>
           </dd>
+          {showParty && (
+            <>
+              <dt>Verified party</dt>
+              <dd>{verifiedPartyId ? <code className="break-all">{verifiedPartyId}</code> : 'None yet'}</dd>
+            </>
+          )}
         </dl>
       </CardContent>
     </Card>

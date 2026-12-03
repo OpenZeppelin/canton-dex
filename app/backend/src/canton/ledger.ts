@@ -163,6 +163,25 @@ export async function packageRegistered(api: LedgerApi, packageId: string): Prom
   return packageStatus === 'PACKAGE_STATUS_REGISTERED';
 }
 
+/** Returns the package ID of an active contract the reader can see. */
+export async function activeContractPackageId(
+  api: LedgerApi,
+  contractId: string,
+  reader: string,
+): Promise<string | undefined> {
+  const { created, archived } = await api.post('/v2/events/events-by-contract-id', {
+    body: {
+      contractId,
+      eventFormat: {
+        filtersByParty: { [reader]: { cumulative: [{ identifierFilter: { WildcardFilter: { value: {} } } }] } },
+      },
+    },
+  });
+  const event = created?.createdEvent;
+  if (archived || event?.contractId !== contractId) return undefined;
+  return event.templateId.split(':')[0] || undefined;
+}
+
 export async function serviceUserRights(ledger: Ledger) {
   const { rights = [] } = await (await ledger.sdk()).user.rights.list();
   return rights;

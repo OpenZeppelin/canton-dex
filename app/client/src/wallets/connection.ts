@@ -51,10 +51,10 @@ export function createWalletConnection(
       return;
     }
     reset(state.identity);
-    const changed = () => {
-      reset(state.identity, new Error('The wallet account or network changed. Connect again.'));
+    const disconnected = (reason = 'The wallet account or network changed. Connect again.') => {
+      reset(state.identity, new Error(reason));
     };
-    unsubscribe = wallet.subscribe(changed, changed);
+    unsubscribe = wallet.subscribe(disconnected, disconnected);
     update({ partyWallet: wallet });
   }
 

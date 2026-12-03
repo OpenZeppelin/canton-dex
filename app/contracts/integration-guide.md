@@ -39,6 +39,18 @@ consumed is rejected by the ledger. Serve traders the current `PoolConfig` and `
 the ledger and never a cached, replaced one. After a handover the new operator receives `Pool`
 as a disclosed contract and observes the new configurations and states directly.
 
+If a pool uses a factory from an external registry, copy the DAR whose main package defines that
+factory to `app/contracts/dars/registries/`. Create the directory if needed. Run
+`make -C app docker-run` for Docker or `make -C app build-contracts` for a native backend.
+The build generates a manifest for each DAR and copies both files to the backend's DAR directory.
+If the factory moves to a new package, copy the new DAR and rebuild.
+
+If the DVV can't read a factory, get its `contractId` and `templateId` from the registry admin's
+disclosure. On the venue backend, list these pairs in `DEX_REGISTRY_FACTORY_DISCLOSURES` as a JSON
+array. During remote-party onboarding, the backend uses the contract IDs in the active `PoolConfig`
+to find the factory packages. It checks that the participants have vetted those packages and their dependencies.
+Update the pair when the registry replaces the factory.
+
 ### Preparing a request
 
 - The settlement id is `swapId`, `depositId` or `withdrawalId` of the signed terms. Store the

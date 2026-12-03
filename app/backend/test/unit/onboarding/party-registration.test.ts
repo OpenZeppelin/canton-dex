@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Onboarding, PartyChallenge } from '@canton-dex/shared';
 import { describe, expect, it } from 'vitest';
-import { HttpError } from '../../src/platform/errors.js';
+import { HttpError } from '../../../src/platform/errors.js';
 import { APPROVE, hasDatabase, useOnboardingApp } from './harness.js';
 
 describe.skipIf(!hasDatabase)('party registration', () => {
@@ -12,7 +12,7 @@ describe.skipIf(!hasDatabase)('party registration', () => {
     const trader = 'discarding-ping-trader';
     const { id } = await t.apply(trader);
     expect((await t.review('operator', id, APPROVE)).statusCode).toBe(200);
-    issuance.pingContext.mockResolvedValue({ operator: 'operator', synchronizerId: 'sync', beginOffset: 100 });
+    issuance.pingContext.mockResolvedValue({ operator: 'operator', beginOffset: 100 });
     const route = `/v1/onboardings/${id}/party`;
     const partyId = 'gateway::discarding-participant-namespace';
     const challenge = () => request(trader, 'POST', `${route}/challenge`, { partyId });
@@ -59,11 +59,82 @@ describe.skipIf(!hasDatabase)('party registration', () => {
     });
   });
 
+  it('rechecks remote compatibility after Ping and binds the remote Party ID only after it passes', async () => {
+    const trader = 'remote-ping-trader';
+    const { id, accountId } = await t.apply(trader);
+    expect((await t.review('operator', id, APPROVE)).statusCode).toBe(200);
+    const partyId = 'remote::participant-namespace';
+    const route = `/v1/onboardings/${id}/party`;
+    const binding = () =>
+      t.db
+        .selectFrom('accounts')
+        .select(['party_id', 'party_is_remote'])
+        .where('id', '=', accountId)
+        .executeTakeFirst();
+    issuance.pingContext.mockResolvedValue({ operator: 'operator', beginOffset: 100 });
+    const challenge = await request(trader, 'POST', `${route}/challenge`, { partyId });
+    expect(challenge.statusCode).toBe(200);
+    expect(issuance.admitParty).toHaveBeenCalledExactlyOnceWith(
+      { partyId, operator: 'operator', beginOffset: 100 },
+      APPROVE.approvedPoolIds,
+    );
+    const { preparationId } = challenge.json<PartyChallenge>();
+    const confirm = () => request(trader, 'POST', `${route}/confirm`, { preparationId });
+
+    issuance.hasPing.mockResolvedValueOnce(false).mockResolvedValue(true);
+    expect((await confirm()).json()).toMatchObject({ code: 'PARTY_PROOF_PENDING' });
+    expect(issuance.admitParty).toHaveBeenCalledOnce();
+    issuance.admitParty
+      .mockRejectedValueOnce(new HttpError(409, 'Vetting expired', 'PARTY_PACKAGES_MISSING'))
+      .mockResolvedValue({ synchronizerId: 'sync', hosting: 'remote' });
+    expect((await confirm()).json()).toMatchObject({ code: 'PARTY_PACKAGES_MISSING' });
+    expect(await binding()).toEqual({ party_id: null, party_is_remote: false });
+    expect(issuance.issue).not.toHaveBeenCalled();
+
+    issuance.issue.mockResolvedValue({
+      updateId: 'pool-grants',
+      grants: [{ poolId: 'operator-pool', contractId: 'remote-access', issuer: 'dvv' }],
+    });
+    expect((await confirm()).json()).toMatchObject({ status: 'COMPLETED', verifiedPartyId: partyId });
+    expect(await binding()).toEqual({ party_id: partyId, party_is_remote: true });
+    expect(parties.enableUser).not.toHaveBeenCalled();
+    expect(parties.allocate).not.toHaveBeenCalled();
+  });
+
+  it('replaces an unexpired challenge when the synchronizer changes', async () => {
+    const trader = 'moving-synchronizer-trader';
+    const { id } = await t.apply(trader);
+    expect((await t.review('operator', id, APPROVE)).statusCode).toBe(200);
+    const partyId = 'remote::participant-namespace';
+    const challenge = () => request(trader, 'POST', `/v1/onboardings/${id}/party/challenge`, { partyId });
+    issuance.pingContext.mockResolvedValue({ operator: 'operator', beginOffset: 100 });
+    const first = (await challenge()).json<PartyChallenge>();
+    issuance.admitParty
+      .mockRejectedValueOnce(new HttpError(409, 'Synchronizer changed', 'PARTY_CHALLENGE_REPLACED'))
+      .mockResolvedValue({ synchronizerId: 'new-sync', hosting: 'remote' });
+    const replacement = (await challenge()).json<PartyChallenge>();
+    expect(replacement).toMatchObject({ partyId, synchronizerId: 'new-sync' });
+    expect(replacement.preparationId).not.toBe(first.preparationId);
+  });
+
+  it('reopens the review when a pool approved for a remote party is no longer available', async () => {
+    const trader = 'stale-remote-review-trader';
+    const { id } = await t.apply(trader);
+    expect((await t.review('operator', id, APPROVE)).statusCode).toBe(200);
+    issuance.pingContext.mockResolvedValue({ operator: 'operator', beginOffset: 100 });
+    issuance.admitParty.mockRejectedValueOnce(new HttpError(409, 'Review stale', 'REVIEW_AUTHORITY_CHANGED'));
+    const challenge = await request(trader, 'POST', `/v1/onboardings/${id}/party/challenge`, {
+      partyId: 'remote::participant-namespace',
+    });
+    expect(challenge.json()).toMatchObject({ code: 'REVIEW_AUTHORITY_CHANGED' });
+    expect((await request(trader, 'GET', '/v1/onboardings/mine')).json()).toMatchObject({ review: null });
+  });
+
   it('resumes the saved Ping preparation and rejects a late confirmation after renewing it for the same party', async () => {
     const trader = 'renewing-ping-trader';
     const { id } = await t.apply(trader);
     expect((await t.review('operator', id, APPROVE)).statusCode).toBe(200);
-    issuance.pingContext.mockResolvedValue({ operator: 'operator', synchronizerId: 'sync', beginOffset: 100 });
+    issuance.pingContext.mockResolvedValue({ operator: 'operator', beginOffset: 100 });
     const partyId = 'gateway::participant-namespace';
     const route = `/v1/onboardings/${id}/party`;
     const challenge = () => request(trader, 'POST', `${route}/challenge`, { partyId });
@@ -126,10 +197,10 @@ describe.skipIf(!hasDatabase)('party registration', () => {
     const route = `/v1/onboardings/${id}/party`;
     const challenge = (partyId: string) => request(trader, 'POST', `${route}/challenge`, { partyId });
     const partyId = 'gateway::first';
-    issuance.pingContext.mockResolvedValueOnce({ operator: 'operator', synchronizerId: 'sync', beginOffset: 100 });
+    issuance.pingContext.mockResolvedValueOnce({ operator: 'operator', beginOffset: 100 });
     const { preparationId } = (await challenge(partyId)).json<PartyChallenge>();
 
-    issuance.pingContext.mockResolvedValueOnce({ operator: 'successor', synchronizerId: 'sync', beginOffset: 101 });
+    issuance.pingContext.mockResolvedValueOnce({ operator: 'successor', beginOffset: 101 });
     const checkingHandover = Promise.withResolvers<undefined>();
     const releaseHandover = Promise.withResolvers<boolean>();
     issuance.reviewTransferred.mockImplementationOnce(() => {

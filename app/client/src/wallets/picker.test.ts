@@ -93,9 +93,11 @@ it('routes the selected announcement to its target and closes the picker', async
 });
 
 it('returns the injected provider without connecting it during selection', async () => {
-  const { win } = popup();
+  const { win, open } = popup();
   const provider = { request: vi.fn() };
   vi.stubGlobal('canton', provider);
+  open.mockReturnValueOnce(null);
+  await expect(selectCantonWallet('')).rejects.toThrow('Allow popups to choose a Canton wallet.');
   const result = selectCantonWallet('');
   await win.waitForPicker();
   choose(win, 'browser', 'browser');

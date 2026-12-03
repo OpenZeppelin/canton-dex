@@ -1,9 +1,9 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { FaucetPreparation, Onboarding, PartyChallenge, WalletFaucetGrant } from '@canton-dex/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Faucet } from '../../src/faucet/faucet-ledger.js';
-import { HttpError } from '../../src/platform/errors.js';
-import { hasDatabase, useOnboardingApp } from './harness.js';
+import type { Faucet } from '../../../src/faucet/faucet-ledger.js';
+import { HttpError } from '../../../src/platform/errors.js';
+import { hasDatabase, useOnboardingApp } from '../onboarding/harness.js';
 
 const BASE = { instrumentId: 'BASE', decimals: 6, defaultAmount: '1000', maxAmount: '100000' };
 const QUOTE = { ...BASE, instrumentId: 'QUOTE' };
@@ -364,7 +364,7 @@ describe.skipIf(!hasDatabase)('test-token faucet', () => {
     const trader = 'wallet-faucet-trader';
     const { id, partyId } = await t.approvedSigner(trader);
     const route = `/v1/onboardings/${id}/party`;
-    t.issuance.pingContext.mockResolvedValue({ operator: 'operator', synchronizerId: 'sync', beginOffset: 10 });
+    t.issuance.pingContext.mockResolvedValue({ operator: 'operator', beginOffset: 10 });
     const { preparationId } = (await request(trader, 'POST', route + '/challenge', { partyId })).json<PartyChallenge>();
     const grant = () => request(trader, 'POST', '/v1/faucet/wallet-grants', { amounts });
     expect((await grant()).statusCode).toBe(409);

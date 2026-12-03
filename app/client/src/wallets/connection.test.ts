@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { createWalletConnection } from './connection.js';
+import { sessionExpired, WalletNotifications } from './party-wallet.js';
 import { WalletError, type CantonWallet } from './wallet.js';
 
 function fakeWallet(overrides: Partial<CantonWallet> = {}) {
@@ -128,6 +129,24 @@ it('drops the session and its listeners when the wallet account or network chang
   const snapshot = connection.getSnapshot();
   emitChange();
   expect(connection.getSnapshot()).toBe(snapshot);
+});
+
+it('reports an expired session after a connected Canton wallet is handed to the trader', () => {
+  const connection = createWalletConnection('trader');
+  const notifications = new WalletNotifications(vi.fn());
+  connection.usePartyWallet({
+    requiresPrimary: true,
+    connect: vi.fn(),
+    accounts: vi.fn(),
+    approvePing: vi.fn(),
+    approveTransaction: vi.fn(),
+    subscribe: notifications.subscribe,
+    dispose: vi.fn(),
+  });
+
+  notifications.expire();
+  expect(connection.getSnapshot().partyWallet).toBeNull();
+  expect(connection.getSnapshot().error?.message).toBe(sessionExpired);
 });
 
 it('disconnects locally without an error and can connect again', async () => {

@@ -5,30 +5,19 @@ import type { FastifyInstance } from 'fastify';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { sql } from 'kysely';
 import { afterAll, beforeAll, beforeEach, expect, vi } from 'vitest';
-import type { FaucetLedger } from '../../src/faucet/faucet-ledger.js';
-import type { ExternalParties } from '../../src/onboarding/external-parties.js';
-import { Ledger } from '../../src/canton/ledger.js';
-import { onboardingLedger, type OnboardingLedger } from '../../src/onboarding/onboarding-ledger.js';
-import { findOrCreateAccount } from '../../src/iam/store.js';
-import { createDatabase, type Db } from '../../src/platform/database.js';
-import { createApp } from '../../src/platform/server.js';
+import type { FaucetLedger } from '../../../src/faucet/faucet-ledger.js';
+import type { ExternalParties } from '../../../src/onboarding/external-parties.js';
+import { onboardingLedger, type OnboardingLedger } from '../../../src/onboarding/onboarding-ledger.js';
+import { findOrCreateAccount } from '../../../src/iam/store.js';
+import { createDatabase, type Db } from '../../../src/platform/database.js';
+import { createApp } from '../../../src/platform/server.js';
 
 const connectionString = process.env.DEX_TEST_DATABASE_URL;
 /** Suites that need PostgreSQL are skipped locally without a database and always run in CI. */
 export const hasDatabase = Boolean(connectionString) || process.env.CI === 'true';
 
-export type ProviderRequest = Parameters<Ledger['provider']['request']>[0];
 export const APPROVE = { decision: 'APPROVED', approvedPoolIds: ['operator-pool'], partyHint: null };
 export const REJECT = { decision: 'REJECTED', approvedPoolIds: [], partyHint: null };
-export const actAs = (party: string) => ({ kind: { CanActAs: { value: { party } } } });
-export const readAs = (party: string) => ({ kind: { CanReadAs: { value: { party } } } });
-export const templates = {
-  dexId: 'dex',
-  delegation: { id: 'dex:VenueDelegation:VenueDelegation', query: '#dex:VenueDelegation:VenueDelegation' },
-  pool: { id: 'dex:Pool:Pool', query: '#dex:Pool:Pool' },
-  config: { id: 'dex:Pool:PoolConfig', query: '#dex:Pool:PoolConfig' },
-  access: { id: 'dex:Pool:PoolAccess', query: '#dex:Pool:PoolAccess' },
-};
 
 export function document(changes: object = {}) {
   return {
@@ -42,31 +31,10 @@ export function document(changes: object = {}) {
   };
 }
 
-/** A Ledger whose SDK is initialized against a stubbed provider; the caller then stubs the calls it expects. */
-export async function ledgerReader() {
-  const userId = 'operator-user';
-  const ledger = new Ledger('http://ledger.test', {
-    configUrl: new URL('http://auth.test/discovery'),
-    userId,
-    clientId: 'operator',
-    clientSecret: 'local',
-  });
-  const request = vi.spyOn(ledger.provider, 'request').mockImplementation(({ params }: ProviderRequest) => {
-    if (params.resource === '/v2/authenticated-user') return Promise.resolve({ user: { id: userId } });
-    if (params.resource === '/v2/state/connected-synchronizers')
-      return Promise.resolve({ connectedSynchronizers: [{ synchronizerId: 'sync' }] });
-    throw new Error(`Unexpected SDK initialization request: ${params.resource}`);
-  });
-  await ledger.sdk();
-  request.mockReset();
-  return ledger;
-}
-
 /**
- * Runs the real API against a private PostgreSQL schema. Canton is replaced at its boundaries:
- * `parties` (party registration), `issuance` (pool grants) and `faucet` (test tokens). The account
- * `operator` is an operator bound to the party `operator`; every other subject is created as a
- * trader on first use.
+ * Drives the backend with injected HTTP requests and a private PostgreSQL schema.
+ * Tests control the Canton responses through `parties`, `issuance` and `faucet`.
+ * The account `operator` is bound to the party `operator`. Every other subject is created as a trader on first use.
  */
 export function useOnboardingApp() {
   const issuer = 'https://onboarding.test';
@@ -82,6 +50,7 @@ export function useOnboardingApp() {
     pingTemplateId: onboardingLedger.pingTemplateId,
     reviewTransferred: vi.fn<OnboardingLedger['reviewTransferred']>(),
     pingContext: vi.fn<OnboardingLedger['pingContext']>(),
+    admitParty: vi.fn<OnboardingLedger['admitParty']>(),
     hasPing: vi.fn<OnboardingLedger['hasPing']>(),
     ledgerEnd: vi.fn<OnboardingLedger['ledgerEnd']>(),
     issue: vi.fn<OnboardingLedger['issue']>(),
@@ -113,7 +82,7 @@ export function useOnboardingApp() {
       throw error;
     });
     cleanup.push(() => administrator.destroy());
-    const ddl = await readFile(new URL('../../db/schema.sql', import.meta.url), 'utf8');
+    const ddl = await readFile(new URL('../../../db/schema.sql', import.meta.url), 'utf8');
     await administrator.transaction().execute(async (trx) => {
       await trx.schema.createSchema(schema).execute();
       await sql`SET LOCAL search_path TO ${sql.id(schema)}`.execute(trx);
@@ -145,6 +114,7 @@ export function useOnboardingApp() {
       if (vi.isMockFunction(mock)) mock.mockReset();
     }
     issuance.reviewTransferred.mockResolvedValue(true);
+    issuance.admitParty.mockResolvedValue({ synchronizerId: 'sync', hosting: 'venue' });
     operatorPools.mockResolvedValue([{ poolId: 'operator-pool', name: 'Operator pool' }]);
     parties.enableUser.mockResolvedValue(undefined);
     parties.isRegistered.mockResolvedValue(false);

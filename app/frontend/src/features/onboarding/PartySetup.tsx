@@ -58,7 +58,7 @@ function PartySteps({ wizard, client, request, onChanged }: SetupProps & { wizar
   return (
     <section ref={section} className="grid w-full gap-3" aria-label="Party setup">
       {request.status === 'PARTY_CONFLICT' && state.phase !== 'confirmed' && (
-        <p role="alert">This party could not be linked to your account. Choose another party.</p>
+        <p role="alert">The DEX couldn’t link this party to your account. Choose another party.</p>
       )}
       <fieldset
         className="grid min-w-0 gap-3"
@@ -66,7 +66,7 @@ function PartySteps({ wizard, client, request, onChanged }: SetupProps & { wizar
       >
         {state.phase === 'intent' && (
           <>
-            <h3>Would you like to create a new party or use an existing one?</h3>
+            <h3>Create or link a party</h3>
             <div className="flex flex-wrap gap-2">
               <Button
                 onClick={() => {
@@ -83,6 +83,14 @@ function PartySteps({ wizard, client, request, onChanged }: SetupProps & { wizar
               >
                 Use an existing party
               </Button>
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  wizard.chooseIntent('existing');
+                }}
+              >
+                Use a party hosted on another node
+              </Button>
             </div>
           </>
         )}
@@ -95,7 +103,7 @@ function PartySteps({ wizard, client, request, onChanged }: SetupProps & { wizar
           <>
             <h3>Party verified</h3>
             <p role="status">
-              The venue verified your control of <code className="break-all">{state.partyId}</code>.
+              The venue verified that you control <code className="break-all">{state.partyId}</code>.
             </p>
           </>
         )}
@@ -120,8 +128,8 @@ function WalletChoices({ wizard, state }: StepProps) {
       <h3>Choose a wallet</h3>
       {state.submitted && (
         <p role="status">
-          Reconnect a wallet for <code className="break-all whitespace-break-spaces">{state.partyId}</code> to authorize
-          again.
+          Reconnect the wallet that controls <code className="break-all whitespace-break-spaces">{state.partyId}</code>{' '}
+          to approve again.
         </p>
       )}
       {state.options.map((option) => (
@@ -184,7 +192,8 @@ function LinkParty({ wizard, state, onChangeParty }: StepProps & { onChangeParty
       )}
       {state.submitted && (
         <p id="party-confirmation" role="status">
-          Waiting for Canton to confirm your proof. If you closed the wallet before approving, choose Authorize again.
+          Waiting for Canton to confirm the transaction. If you closed the wallet before approving, choose Authorize
+          again.
         </p>
       )}
       <div className="flex flex-wrap gap-2">

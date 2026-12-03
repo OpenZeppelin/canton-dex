@@ -1,6 +1,6 @@
 # Application structure
 
-The application lives in `app/`. The root `backend/` contains generated package IDs.
+The application lives in `app/`. The contract build generates backend package IDs under `app/dist/backend/`.
 
 | Under `app/` | Responsibility |
 | --- | --- |
@@ -51,4 +51,4 @@ Skip feature-level `model.ts` files. Keep backend-only types and helpers with th
 | `workflow.ts` | Coordinate use cases, business authorization and state transitions. |
 | `store.ts` | Own feature SQL. Keep writes that must be atomic in the same transaction. |
 
-Backend tests live in `app/backend/test/unit/` and `app/backend/test/integration/`. Preserve existing test paths when reorganizing source files.
+Backend unit tests live in `app/backend/test/unit/`. Preserve existing test paths when reorganizing source files.

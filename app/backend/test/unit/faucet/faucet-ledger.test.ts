@@ -5,7 +5,7 @@ import type { Contract, LedgerApi, Transaction } from '../../../src/canton/ledge
 import * as packageManifest from '../../../src/faucet/packages.js';
 import * as catalogue from '../../../src/venue/pools.js';
 import type { Caller } from '../../../src/iam/authentication.js';
-import { registration, walletKey } from './topology-fixture.js';
+import { registration, walletKey } from '../../topology-fixture.js';
 
 const OPERATOR = 'operator::1220';
 const DVV = 'dvv::1220';

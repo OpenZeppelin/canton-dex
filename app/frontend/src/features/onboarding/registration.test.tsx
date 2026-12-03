@@ -1,8 +1,9 @@
 import type { Onboarding } from '@canton-dex/client';
-import { createWalletConnection, WalletError, type CantonWallet } from '@canton-dex/client/wallets';
+import { createPartyWizard, WalletError, type CantonWallet } from '@canton-dex/client/wallets';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { clickButton, clientForTest, hashHex, onboardingIn, party, renderTrader, signer } from '../../test/onboarding';
+import { partyWizardForTest } from '../../test/wallets';
 
 const signButton = 'Sign and register with MetaMask';
 const approved = onboardingIn('AWAITING_PARTY');
@@ -26,19 +27,24 @@ async function openRegistration(initial: Onboarding = approved) {
   const signTopology = vi
     .fn<CantonWallet['signTopology']>()
     .mockResolvedValue({ signature: 'signature', fingerprint: signer.fingerprint });
-  const connection = createWalletConnection('trader', () => ({
+  const wallet: CantonWallet = {
     status: () => Promise.resolve('connected'),
     connect: () => Promise.resolve(),
     subscribe: () => Promise.resolve(() => {}),
     publicKey,
     signClaim: vi.fn<CantonWallet['signClaim']>(),
     signTopology,
-  }));
-  const page = renderTrader(client, connection);
-  await clickButton('Create a new party');
-  await clickButton('Connect MetaMask + Canton Snap');
+  };
+  const isCurrent = vi.fn(() => true);
+  const wizard = partyWizardForTest({ phase: 'snap', snapSession: { wallet, isCurrent } });
+  vi.mocked(createPartyWizard).mockReturnValue(wizard);
+  const page = renderTrader(client);
   await screen.findByRole('heading', { name: 'Register your party' });
-  return { client, mine, prepare, confirm, publicKey, signTopology, connection, page };
+  const disconnectWallet = () => {
+    isCurrent.mockReturnValue(false);
+    wizard.setSnapshot({ phase: 'wallet', snapSession: null });
+  };
+  return { client, mine, prepare, confirm, publicKey, signTopology, disconnectWallet, page };
 }
 
 afterEach(() => {
@@ -322,7 +328,7 @@ describe('signing and submitting', () => {
   });
 
   it('discards a signature that arrives after the trader disconnected the wallet', async () => {
-    const { confirm, signTopology, connection } = await readyToSign();
+    const { confirm, signTopology, disconnectWallet } = await readyToSign();
     let finish!: () => void;
     signTopology.mockReturnValueOnce(
       new Promise((resolve) => {
@@ -335,9 +341,7 @@ describe('signing and submitting', () => {
     await waitFor(() => {
       expect(signTopology).toHaveBeenCalledOnce();
     });
-    act(() => {
-      connection.disconnect();
-    });
+    act(disconnectWallet);
     await act(async () => {
       finish();
       await Promise.resolve();
