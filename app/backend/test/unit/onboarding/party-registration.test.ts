@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Onboarding, PartyChallenge } from '@canton-dex/shared';
 import { describe, expect, it } from 'vitest';
-import { HttpError } from '../../src/platform/errors.js';
+import { HttpError } from '../../../src/platform/errors.js';
 import { APPROVE, hasDatabase, useOnboardingApp } from './harness.js';
 
 describe.skipIf(!hasDatabase)('party registration', () => {

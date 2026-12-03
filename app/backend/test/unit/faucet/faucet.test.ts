@@ -1,9 +1,9 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { FaucetPreparation, Onboarding } from '@canton-dex/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Faucet } from '../../src/faucet/faucet-ledger.js';
-import { HttpError } from '../../src/platform/errors.js';
-import { hasDatabase, useOnboardingApp } from './harness.js';
+import type { Faucet } from '../../../src/faucet/faucet-ledger.js';
+import { HttpError } from '../../../src/platform/errors.js';
+import { hasDatabase, useOnboardingApp } from '../onboarding/harness.js';
 
 const BASE = { instrumentId: 'BASE', decimals: 6, defaultAmount: '1000', maxAmount: '100000' };
 const QUOTE = { ...BASE, instrumentId: 'QUOTE' };

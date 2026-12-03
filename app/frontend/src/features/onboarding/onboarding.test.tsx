@@ -1,9 +1,10 @@
-import { DexClientError, type Onboarding } from '@canton-dex/client';
-import { createWalletConnection, type CantonWallet } from '@canton-dex/client/wallets';
+import type { Onboarding } from '@canton-dex/client';
+import { createPartyWizard, type CantonWallet } from '@canton-dex/client/wallets';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { OperatorOnboarding } from './OperatorOnboarding';
 import { clickButton, clientForTest, hashBase64, hashHex, party, renderTrader, signer } from '../../test/onboarding';
+import { cantonWalletOption, partyWizardForTest, snapOption, walletConnectionForTest } from '../../test/wallets';
 
 const pending: Onboarding = {
   id: 'application-1',
@@ -151,19 +152,33 @@ function setupRegistration() {
   }
   const prepared = { ...approved, party: party('PREPARED') };
   const prepare = vi.spyOn(client.onboarding, 'prepareParty').mockImplementation(() => report(prepared));
-  let walletChanged = () => {};
   const signature = { signature: 'signature', fingerprint: signer.fingerprint };
   const signTopology = vi.fn<CantonWallet['signTopology']>().mockResolvedValue(signature);
-  const connection = createWalletConnection('trader', () => ({
+  const wallet: CantonWallet = {
     status: () => Promise.resolve('connected'),
     connect: () => Promise.resolve(),
-    subscribe: (listener) => {
-      walletChanged = listener;
-      return Promise.resolve(() => {});
-    },
+    subscribe: () => Promise.resolve(() => {}),
     publicKey: () => Promise.resolve(signer),
     signTopology,
-  }));
+  };
+  const connection = walletConnectionForTest('trader');
+  const wizard = partyWizardForTest();
+  const isCurrent = vi.fn(() => true);
+  const session = { wallet, isCurrent };
+  connection.disconnect.mockImplementation(() => {
+    isCurrent.mockReturnValue(false);
+    connection.setSnapshot({ session: null });
+  });
+  wizard.chooseIntent.mockImplementation(() => {
+    wizard.setSnapshot({ phase: 'wallet' });
+  });
+  wizard.connect.mockImplementation(() => {
+    isCurrent.mockReturnValue(true);
+    connection.setSnapshot({ session });
+    wizard.setSnapshot({ phase: 'snap', snapSession: session, error: null });
+    return Promise.resolve();
+  });
+  vi.mocked(createPartyWizard).mockReturnValue(wizard);
   const page = renderTrader(client, connection);
   return {
     client,
@@ -174,16 +189,22 @@ function setupRegistration() {
     signTopology,
     signature,
     changeWallet: () => {
-      walletChanged();
+      connection.disconnect();
+      wizard.setSnapshot({
+        phase: 'wallet',
+        snapSession: null,
+        error: 'The wallet account or network changed. Connect again.',
+      });
     },
     page,
   };
 }
 
-it('opens the Canton picker only after a choice and preserves approval when the choice changes', async () => {
-  const open = vi.spyOn(window, 'open').mockReturnValue(null);
+it('offers the wallet picker after a party choice and keeps the approval visible', async () => {
   const client = clientForTest();
   vi.spyOn(client.onboarding, 'mine').mockResolvedValue(approved);
+  const wizard = partyWizardForTest();
+  vi.mocked(createPartyWizard).mockReturnValue(wizard);
   renderTrader(client, undefined, true);
   await screen.findByRole('button', { name: 'Create a new party' });
   const option = (name: string) => screen.queryByRole<HTMLButtonElement>('button', { name });
@@ -192,19 +213,50 @@ it('opens the Canton picker only after a choice and preserves approval when the 
   expect(option(cip103)).toBeNull();
   expect(option(snap)).toBeNull();
   await clickButton('Use an existing party');
+  expect(wizard.chooseIntent).toHaveBeenLastCalledWith('existing');
+  const existingOptions = [{ ...snapOption, disabledReason: 'Choose a CIP-0103 wallet' }, cantonWalletOption];
+  act(() => {
+    wizard.setSnapshot({ phase: 'wallet', options: existingOptions });
+  });
   expect(option(snap)?.disabled).toBe(true);
   expect(option(cip103)?.disabled).toBe(false);
-  expect(open).not.toHaveBeenCalled();
+  expect(wizard.connect).not.toHaveBeenCalled();
+  option(cip103)?.focus();
   await clickButton(cip103);
+  expect(wizard.connect).toHaveBeenCalledExactlyOnceWith('cip103');
+  act(() => {
+    wizard.setSnapshot({ busy: true });
+  });
+  expect(document.activeElement).toBe(option(cip103));
+  expect(option(cip103)?.getAttribute('aria-disabled')).toBe('true');
+  expect(screen.getByText('Continue in your wallet to connect.')).toBeDefined();
+  act(() => {
+    wizard.setSnapshot({ busy: false, error: 'Allow popups to choose a Canton wallet.' });
+  });
   await screen.findByText('Allow popups to choose a Canton wallet.');
-  expect(open).toHaveBeenCalledOnce();
   await clickButton('Back');
+  expect(wizard.back).toHaveBeenCalledOnce();
+  act(() => {
+    wizard.setSnapshot({ phase: 'intent', error: null });
+  });
   await clickButton('Use a party hosted on another node');
+  expect(wizard.chooseIntent).toHaveBeenLastCalledWith('existing');
+  act(() => {
+    wizard.setSnapshot({ phase: 'wallet', options: existingOptions });
+  });
   expect(option(snap)?.disabled).toBe(true);
   expect(option(cip103)?.disabled).toBe(false);
-  expect(open).toHaveBeenCalledOnce();
+  expect(wizard.connect).toHaveBeenCalledOnce();
   await clickButton('Back');
+  expect(wizard.back).toHaveBeenCalledTimes(2);
+  act(() => {
+    wizard.setSnapshot({ phase: 'intent' });
+  });
   await clickButton('Create a new party');
+  expect(wizard.chooseIntent).toHaveBeenLastCalledWith('create');
+  act(() => {
+    wizard.setSnapshot({ phase: 'wallet', options: [snapOption, cantonWalletOption] });
+  });
   expect(option(snap)?.disabled).toBe(false);
   expect(option(cip103)?.disabled).toBe(false);
   expect(screen.getByText('2 pools approved.')).toBeDefined();
@@ -225,26 +277,14 @@ const awaitingProof: Onboarding = {
   },
 };
 const verified: Onboarding = { ...approved, status: 'LEDGER_PENDING', verifiedPartyId: partyId };
-const pendingProof = new DexClientError('http', 'Waiting for proof', {
-  status: 409,
-  problem: { code: 'PARTY_PROOF_PENDING' },
-});
 
-it('keeps focus on Check confirmation and accepts Authorize again while reading an outstanding proof', async () => {
+it('keeps focus on Check confirmation and lets the trader authorize again during a proof check', async () => {
   const client = clientForTest();
   vi.spyOn(client.onboarding, 'mine').mockResolvedValue(awaitingProof);
-  const checking = Promise.withResolvers<Onboarding>();
-  const verify = vi
-    .spyOn(client.onboarding, 'confirmPartyProof')
-    .mockRejectedValueOnce(pendingProof)
-    .mockReturnValueOnce(checking.promise)
-    .mockRejectedValue(pendingProof);
+  const wizard = partyWizardForTest({ phase: 'party', partyId, submitted: true, canLink: true });
+  vi.mocked(createPartyWizard).mockReturnValue(wizard);
   renderTrader(client);
   const check = await screen.findByRole<HTMLButtonElement>('button', { name: 'Check confirmation' });
-  await waitFor(() => {
-    expect(verify).toHaveBeenCalledOnce();
-    expect(check.getAttribute('aria-disabled')).not.toBe('true');
-  });
   const field = screen.getByLabelText<HTMLInputElement>('Party ID');
   expect(field.value).toBe(partyId);
   expect(field.disabled).toBe(true);
@@ -252,65 +292,75 @@ it('keeps focus on Check confirmation and accepts Authorize again while reading 
   expect(field.hasAttribute('aria-describedby')).toBe(false);
   check.focus();
   fireEvent.click(check);
-  await waitFor(() => {
-    expect(check.getAttribute('aria-disabled')).toBe('true');
+  expect(wizard.link).toHaveBeenCalledOnce();
+  act(() => {
+    wizard.setSnapshot({ checkingProof: true, canLink: false });
   });
+  expect(check.getAttribute('aria-disabled')).toBe('true');
+  expect(check.getAttribute('aria-busy')).toBe('true');
   expect(check.matches(':disabled')).toBe(false);
   expect(document.activeElement).toBe(check);
   fireEvent.click(check);
-  expect(verify).toHaveBeenCalledTimes(2);
-  expect(verify.mock.lastCall?.slice(0, 2)).toEqual([approved.id, { preparationId }]);
+  expect(wizard.link).toHaveBeenCalledOnce();
   const authorize = screen.getByRole('button', { name: 'Authorize again', description: /Waiting for Canton/ });
   expect(authorize.matches(':disabled')).toBe(false);
   fireEvent.click(authorize);
-  await act(() => {
-    checking.reject(pendingProof);
-    return checking.promise.catch(() => undefined);
+  expect(wizard.authorizeAgain).toHaveBeenCalledOnce();
+  act(() => {
+    wizard.setSnapshot({ phase: 'wallet', checkingProof: false });
   });
   await screen.findByRole('heading', { name: 'Choose a wallet' });
   expect(screen.getByText(partyId)).toBeDefined();
 });
 
-it('lets a returning trader choose another party while the previous confirmation is in flight', async () => {
+it('lets the trader choose another party during a proof check and focuses the wallet choice', async () => {
   const client = clientForTest();
-  const mine = vi.spyOn(client.onboarding, 'mine').mockResolvedValueOnce(awaitingProof).mockResolvedValue(approved);
-  const checking = Promise.withResolvers<Onboarding>();
-  const verify = vi.spyOn(client.onboarding, 'confirmPartyProof').mockReturnValue(checking.promise);
-  const discard = vi.spyOn(client.onboarding, 'discardPartyChallenge').mockResolvedValue(approved);
+  vi.spyOn(client.onboarding, 'mine').mockResolvedValue(awaitingProof);
+  const wizard = partyWizardForTest({ phase: 'party', partyId, submitted: true, checkingProof: true });
+  vi.mocked(createPartyWizard).mockReturnValue(wizard);
   renderTrader(client);
-  await waitFor(() => {
-    expect(verify).toHaveBeenCalledOnce();
-  });
-  const signal = verify.mock.calls[0]?.[2]?.signal;
-  expect(signal?.aborted).toBe(false);
-  const change = screen.getByRole('button', { name: 'Choose another party' });
+  const change = await screen.findByRole('button', { name: 'Choose another party' });
   expect(change.matches(':disabled')).toBe(false);
   fireEvent.click(change);
+  expect(wizard.changeParty).toHaveBeenCalledOnce();
+  act(() => {
+    wizard.setSnapshot({ discarding: true });
+  });
+  expect(change.matches(':disabled')).toBe(true);
+  expect(screen.getByRole('button', { name: 'Back' }).matches(':disabled')).toBe(true);
+  act(() => {
+    wizard.setSnapshot({
+      phase: 'wallet',
+      partyId: '',
+      submitted: false,
+      checkingProof: false,
+      discarding: false,
+      options: [{ ...snapOption, disabledReason: 'Choose a CIP-0103 wallet' }, cantonWalletOption],
+    });
+  });
   await screen.findByRole('heading', { name: 'Choose a wallet' });
-  expect(signal?.aborted).toBe(true);
-  expect(discard.mock.calls[0]?.slice(0, 2)).toEqual([approved.id, { preparationId }]);
   expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Connect Canton wallet (CIP-0103)' }));
   expect(screen.queryByText(partyId)).toBeNull();
-  mine.mockClear();
-  await act(() => {
-    checking.resolve(verified);
-    return checking.promise;
-  });
-  expect(screen.getByRole('heading', { name: 'Choose a wallet' })).toBeDefined();
   expect(screen.getByText('2 pools approved.')).toBeDefined();
-  expect(mine).not.toHaveBeenCalled();
-  expect(verify).toHaveBeenCalledOnce();
 });
 
-it('keeps a verified party on screen and retries a failed application read without another proof', async () => {
+it('keeps a verified party on screen and retries a failed application read', async () => {
   const client = clientForTest();
   const refresh = Promise.withResolvers<Onboarding>();
   vi.spyOn(client.onboarding, 'mine')
     .mockResolvedValueOnce(awaitingProof)
     .mockReturnValueOnce(refresh.promise)
     .mockResolvedValue({ ...verified, status: 'COMPLETED' });
-  const verify = vi.spyOn(client.onboarding, 'confirmPartyProof').mockResolvedValue(verified);
+  const wizard = partyWizardForTest({ phase: 'party', partyId, submitted: true });
+  vi.mocked(createPartyWizard).mockReturnValue(wizard);
   renderTrader(client);
+  await screen.findByRole('heading', { name: 'Link your party' });
+  const config = vi.mocked(createPartyWizard).mock.calls[0]?.[0];
+  expect(config?.request).toEqual(awaitingProof);
+  act(() => {
+    wizard.setSnapshot({ phase: 'confirmed', submitted: false });
+    config?.onChanged();
+  });
   await screen.findByRole('heading', { name: 'Party verified' });
   expect(screen.getByText(partyId)).toBeDefined();
   const setup = within(screen.getByRole('region', { name: 'Party setup' }));
@@ -323,20 +373,26 @@ it('keeps a verified party on screen and retries a failed application read witho
   expect(screen.getByRole('heading', { name: 'Party verified' })).toBeDefined();
   await clickButton('Try again');
   await screen.findByRole('heading', { name: 'Trader home' });
-  expect(verify).toHaveBeenCalledOnce();
-  expect(verify.mock.lastCall?.slice(0, 2)).toEqual([approved.id, { preparationId }]);
+  expect(wizard.link).not.toHaveBeenCalled();
 });
 
-it('describes why Snap creation is unavailable after a party conflict and still offers the Canton picker', async () => {
+it('describes an unavailable Snap option and still offers the Canton picker', async () => {
   const client = clientForTest();
   vi.spyOn(client.onboarding, 'mine').mockResolvedValue({
     ...approved,
     status: 'PARTY_CONFLICT',
     party: party('CONFLICT'),
   });
+  const wizard = partyWizardForTest({
+    phase: 'wallet',
+    options: [
+      { ...snapOption, disabledReason: 'This registration conflicts with another party. Choose a CIP-0103 wallet.' },
+      cantonWalletOption,
+    ],
+  });
+  vi.mocked(createPartyWizard).mockReturnValue(wizard);
   renderTrader(client);
-  await clickButton('Create a new party');
-  const snap = screen.getByRole<HTMLButtonElement>('button', {
+  const snap = await screen.findByRole<HTMLButtonElement>('button', {
     name: 'Connect MetaMask + Canton Snap',
     description: /registration conflicts.*Choose a CIP-0103 wallet/,
   });
