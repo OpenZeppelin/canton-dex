@@ -53,6 +53,7 @@ async function venueCatalogue(party: string) {
     return delegations.map(({ contractId: delegationCid }) => ({
       poolId,
       pool: pool.value,
+      factories: config.value.factories,
       dvv,
       configCid: config.contractId,
       delegationCid,

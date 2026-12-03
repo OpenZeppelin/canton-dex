@@ -62,6 +62,7 @@ const delegated = (poolIds = POOLS, changes: object = {}) =>
   poolIds.map((poolId) => ({
     poolId,
     pool: {},
+    factories: undefined,
     dvv: DVV,
     delegationCid: 'delegation',
     configCid: `${poolId}-config`,
@@ -403,7 +404,7 @@ describe('proving a venue-hosted party', () => {
     beginOffset: 40,
   };
 
-  it('requires active hosting on the venue participant and checks the trusted package', async () => {
+  it('checks the trusted Ping package and the effective hosting on the venue synchronizer', async () => {
     const { SUBMISSION, CONFIRMATION, OBSERVATION } = v30.Enums_ParticipantPermission;
     const { ACTIVE, ONBOARDING } = v31.PartyToParticipant_HostingParticipant_HostingState;
     const partyDetails = { party: TRADER, threshold: 1 };
@@ -417,27 +418,30 @@ describe('proving a venue-hosted party', () => {
     vi.spyOn(party, 'participantId').mockResolvedValue('venue');
     const registered = vi.spyOn(ledgerApi, 'packageRegistered').mockResolvedValue(true);
     const lookup = vi.spyOn(topology, 'effectiveParty').mockResolvedValue(mapping30({ permission: CONFIRMATION }));
-    const context = () => onboardingLedger.pingContext(TRADER);
-    await expect(context()).resolves.toEqual({
+    const admit = () => onboardingLedger.admitParty(proof, POOLS);
+    await expect(onboardingLedger.pingContext()).resolves.toEqual({
       operator: OPERATOR,
-      synchronizerId: proof.synchronizerId,
       beginOffset: 42,
     });
-    expect(synchronizer).toHaveBeenCalledExactlyOnceWith(OPERATOR);
-    expect(lookup).toHaveBeenCalledExactlyOnceWith(TRADER, proof.synchronizerId);
     expect(registered).toHaveBeenCalledExactlyOnceWith(catalogue.operatorLedger.api, ping.pingPackageId);
 
     for (const permission of [SUBMISSION, CONFIRMATION]) {
       for (const mapping of [mapping30({ permission }), mapping31({ permission, state: ACTIVE })]) {
         lookup.mockResolvedValueOnce(mapping);
-        await expect(context()).resolves.toMatchObject({ operator: OPERATOR });
+        await expect(admit()).resolves.toEqual({ synchronizerId: proof.synchronizerId, hosting: 'venue' });
       }
     }
+    expect(synchronizer).toHaveBeenCalledWith(OPERATOR);
+    expect(lookup).toHaveBeenCalledWith(TRADER, proof.synchronizerId);
+    synchronizer.mockResolvedValueOnce('new-sync');
+    await expect(admit()).rejects.toMatchObject({ status: 409, code: 'PARTY_CHALLENGE_REPLACED' });
     registered.mockResolvedValue(false);
-    await expect(context()).rejects.toMatchObject({ status: 503, code: 'PARTY_PROOF_PACKAGE_UNAVAILABLE' });
+    await expect(onboardingLedger.pingContext()).rejects.toMatchObject({
+      status: 503,
+      code: 'PARTY_PROOF_PACKAGE_UNAVAILABLE',
+    });
     for (const mapping of [
       undefined,
-      mapping30({ participantUid: 'other', permission: SUBMISSION }),
       mapping30({ permission: CONFIRMATION, onboarding: {} }),
       mapping30({ permission: OBSERVATION }),
       mapping30({}),
@@ -447,11 +451,11 @@ describe('proving a venue-hosted party', () => {
       mapping31({ permission: SUBMISSION }),
     ]) {
       lookup.mockResolvedValueOnce(mapping);
-      await expect(context()).rejects.toMatchObject({ status: 409, code: 'PARTY_NOT_LOCAL' });
+      await expect(admit()).rejects.toMatchObject({ status: 409, code: 'PARTY_UNREACHABLE' });
     }
     const unavailable = new Error('Venue topology unavailable');
     lookup.mockRejectedValueOnce(unavailable);
-    await expect(context()).rejects.toBe(unavailable);
+    await expect(admit()).rejects.toBe(unavailable);
   });
 
   it('distinguishes a verified Ping, a complete history without it, and unavailable ledger evidence', async () => {

@@ -199,6 +199,11 @@ it('opens the Canton picker only after a choice and preserves approval when the 
   await screen.findByText('Allow popups to choose a Canton wallet.');
   expect(open).toHaveBeenCalledOnce();
   await clickButton('Back');
+  await clickButton('Use a party hosted on another node');
+  expect(option(snap)?.disabled).toBe(true);
+  expect(option(cip103)?.disabled).toBe(false);
+  expect(open).toHaveBeenCalledOnce();
+  await clickButton('Back');
   await clickButton('Create a new party');
   expect(option(snap)?.disabled).toBe(false);
   expect(option(cip103)?.disabled).toBe(false);
@@ -354,7 +359,7 @@ it('registers the approved party and resumes confirmation without another wallet
   const issue = vi
     .spyOn(client.onboarding, 'issue')
     .mockImplementation(() => report({ ...confirmed, status: 'COMPLETED' }));
-  await screen.findByText('Would you like to create a new party or use an existing one?');
+  await screen.findByRole('heading', { name: 'Create or link a party' });
   expect(screen.getByText('2 pools approved.')).toBeDefined();
   expect(screen.getByText('Choose a party: current')).toBeDefined();
   expect(screen.queryByText(/p1|p2/)).toBeNull();

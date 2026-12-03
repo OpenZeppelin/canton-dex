@@ -293,10 +293,10 @@ export function saveRegistrationFailure(db: Db, row: OnboardingRow, status: 'REJ
 }
 
 /**
- * Confirms the current signature or Ping proof and binds its party to the account in one transaction.
- * An existing binding to a different party rolls back the confirmation.
+ * Confirms the current signature or Ping proof and saves the Party ID and remote flag in one transaction.
+ * Rolls back if the account already has a different party.
  */
-export function confirmRegistration(db: Db, row: OnboardingRow) {
+export function confirmRegistration(db: Db, row: OnboardingRow, isRemote = false) {
   return db
     .transaction()
     .execute(async (trx) => {
@@ -305,7 +305,7 @@ export function confirmRegistration(db: Db, row: OnboardingRow) {
       if (!confirmed) return;
       const partyId = verifiedPartyId(confirmed);
       if (!partyId) throw new Error('Confirmed registration has no party ID');
-      if (!(await bindAccountParty(trx, confirmed.account_id, partyId)))
+      if (!(await bindAccountParty(trx, confirmed.account_id, partyId, isRemote)))
         throw new HttpError(409, 'This account already has a different party', 'PARTY_ALREADY_LINKED');
       return confirmed;
     })

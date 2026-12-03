@@ -69,6 +69,7 @@ describe.skipIf(!hasDatabase)('pool access issuance', () => {
     vi.spyOn(catalogue, 'delegatedPools').mockResolvedValue(
       pools.map((poolId) => ({
         pool: {},
+        factories: undefined,
         poolId,
         dvv: 'dvv',
         delegationCid: 'delegation',

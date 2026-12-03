@@ -82,6 +82,7 @@ export function useOnboardingApp() {
     pingTemplateId: onboardingLedger.pingTemplateId,
     reviewTransferred: vi.fn<OnboardingLedger['reviewTransferred']>(),
     pingContext: vi.fn<OnboardingLedger['pingContext']>(),
+    admitParty: vi.fn<OnboardingLedger['admitParty']>(),
     hasPing: vi.fn<OnboardingLedger['hasPing']>(),
     ledgerEnd: vi.fn<OnboardingLedger['ledgerEnd']>(),
     issue: vi.fn<OnboardingLedger['issue']>(),
@@ -145,6 +146,7 @@ export function useOnboardingApp() {
       if (vi.isMockFunction(mock)) mock.mockReset();
     }
     issuance.reviewTransferred.mockResolvedValue(true);
+    issuance.admitParty.mockResolvedValue({ synchronizerId: 'sync', hosting: 'venue' });
     operatorPools.mockResolvedValue([{ poolId: 'operator-pool', name: 'Operator pool' }]);
     parties.enableUser.mockResolvedValue(undefined);
     parties.isRegistered.mockResolvedValue(false);

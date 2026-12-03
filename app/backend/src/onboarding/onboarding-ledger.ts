@@ -1,10 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
-import { v30_topology as v30 } from '@canton-network/core-ledger-proto';
 import { pingArguments } from '@canton-dex/shared';
-import { isHostActive } from '@canton-dex/shared/topology';
-import { participantId } from '../canton/external-parties.js';
 import { findPing, pingPackageId, pingTemplateId } from '../canton/ping.js';
-import { effectiveParty } from './party-topology.js';
 import { scanHistory } from '../canton/history.js';
 import {
   exercise,
@@ -19,6 +15,7 @@ import { HttpError } from '../platform/errors.js';
 import type { StoredPartyChallenge } from '../platform/database.js';
 import { packages, type Packages } from '../venue/packages.js';
 import { delegatedPools, operatorLedger, reviewTransferred, venueSynchronizer } from '../venue/pools.js';
+import { admitParty } from './party-admission.js';
 
 const GRANT_CHOICE = 'VenueDelegation_GrantPoolAccess';
 
@@ -31,7 +28,11 @@ export interface Issuance {
 export interface OnboardingLedger {
   readonly pingTemplateId: string;
   reviewTransferred(reviewer: string, successor: string, poolIds: readonly string[]): Promise<boolean>;
-  pingContext(partyId: string): Promise<Pick<StoredPartyChallenge, 'operator' | 'synchronizerId' | 'beginOffset'>>;
+  pingContext(): Promise<Pick<StoredPartyChallenge, 'operator' | 'beginOffset'>>;
+  admitParty(
+    party: Pick<StoredPartyChallenge, 'partyId' | 'operator'> & { synchronizerId?: string },
+    poolIds: readonly string[],
+  ): Promise<{ synchronizerId: string; hosting: 'venue' | 'remote' }>;
   hasPing(challenge: StoredPartyChallenge & { nonce: string; expiresAt: string }): Promise<boolean>;
   /** Reads the current ledger end so onboarding can save it before the first submission. */
   ledgerEnd(): Promise<number>;
@@ -155,24 +156,17 @@ async function requirePingPackage() {
 export const onboardingLedger: OnboardingLedger = {
   pingTemplateId,
   reviewTransferred,
-  async pingContext(partyId) {
+  async pingContext() {
     const operator = await operatorLedger.primaryParty();
-    const [synchronizerId, venue] = await Promise.all([venueSynchronizer(operator), participantId(operatorLedger.api)]);
-    const mapping = await effectiveParty(partyId, synchronizerId);
-    const { CONFIRMATION, SUBMISSION } = v30.Enums_ParticipantPermission;
-    const canConfirm = mapping?.participants.some(
-      (host) =>
-        host.participantUid === venue && isHostActive(host) && [CONFIRMATION, SUBMISSION].includes(host.permission),
-    );
-    if (!canConfirm) {
-      throw new HttpError(
-        409,
-        'The venue participant cannot confirm transactions for this Party ID. Check the ID or choose another party.',
-        'PARTY_NOT_LOCAL',
-      );
-    }
     const [beginOffset] = await Promise.all([operatorLedger.ledgerEnd(), requirePingPackage()]);
-    return { operator, synchronizerId, beginOffset };
+    return { operator, beginOffset };
+  },
+  async admitParty({ partyId, operator, synchronizerId: expected }, poolIds) {
+    const synchronizerId = await venueSynchronizer(operator);
+    if (expected && expected !== synchronizerId) {
+      throw new HttpError(409, 'The venue synchronizer changed. Link the party again.', 'PARTY_CHALLENGE_REPLACED');
+    }
+    return { synchronizerId, hosting: await admitParty(partyId, operator, synchronizerId, poolIds) };
   },
   async hasPing(challenge) {
     const unavailable = new HttpError(503, 'The service cannot read the operator’s Ping history');
@@ -209,7 +203,10 @@ export const onboardingLedger: OnboardingLedger = {
     if (history.issuance) return history.issuance;
     const approvedPools = (await delegatedPools(operator))?.filter((pool) => poolIds.includes(pool.poolId)) ?? [];
     if (new Set(approvedPools.map((pool) => pool.poolId)).size !== approvedPools.length) {
-      throw new HttpError(503, 'The participant has multiple active authorities for an approved pool');
+      throw new HttpError(
+        503,
+        'An approved pool has more than one active configuration or delegation. Contact the venue operator.',
+      );
     }
     if (approvedPools.length !== poolIds.length) {
       // The old delegation can have committed the grant immediately before the handover archived it.

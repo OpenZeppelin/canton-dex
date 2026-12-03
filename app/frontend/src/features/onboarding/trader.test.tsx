@@ -110,7 +110,7 @@ describe('the trader screen for each onboarding status', () => {
       .mockResolvedValue(onboardingIn('AWAITING_REVIEW_AND_PARTY'));
     renderTrader(client);
     expect((await screen.findByRole('alert')).textContent).toBe(
-      'This party could not be linked to your account. Choose another party.',
+      'The DEX couldn’t link this party to your account. Choose another party.',
     );
     expect(screen.getByText('2 pools approved.')).toBeDefined();
     await clickButton('Check for updates');
