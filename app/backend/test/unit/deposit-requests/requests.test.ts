@@ -2,16 +2,23 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import type { DepositRequest, DepositRequestPage, Profile } from '@canton-dex/shared';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { hasDatabase, reviewablePool, useOnboardingApp } from '../onboarding/harness.js';
+import {
+  createReviewablePool,
+  hasDatabase,
+  NOT_DELEGATED,
+  toSubject,
+  useOnboardingApp,
+} from '../onboarding/harness.js';
 
 const basePath = '/v1/deposit-requests';
-const bitcoin = reviewablePool('bitcoin-pool');
-const gold = reviewablePool('gold-pool');
+const bitcoin = createReviewablePool('bitcoin-pool');
+const gold = createReviewablePool('gold-pool');
 const deposit = { poolId: bitcoin.poolId, baseAmount: '1.50', quoteAmount: '45.25' };
+const conflictProblem = { status: 409, title: 'Conflict', detail: 'This deposit request ID is already in use' };
 
 describe.skipIf(!hasDatabase)('deposit requests', () => {
   const app = useOnboardingApp();
-  const { request, anonymous, traderPools, operatorPools } = app;
+  const { request, requestAnonymously, listTraderPools, loadOperatorPools } = app;
   const record = (trader: string, requestId: string, payload = deposit) =>
     request(trader, 'PUT', `${basePath}/${requestId}`, payload);
   const list = (operator = 'operator', query: Record<string, string> = {}) => {
@@ -43,7 +50,7 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
   }
 
   beforeEach(() => {
-    traderPools.mockResolvedValue([bitcoin, gold]);
+    listTraderPools.mockResolvedValue([bitcoin, gold]);
   });
 
   it('records once with full precision and returns the original request after a restart', async () => {
@@ -64,35 +71,39 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
     });
 
     await app.restart();
-    traderPools.mockReset().mockResolvedValue([]);
+    listTraderPools.mockReset().mockResolvedValue([]);
     const retried = await record('alice', requestId, input);
     expect(retried.statusCode).toBe(200);
     expect(retried.json()).toEqual(saved);
-    expect(traderPools).not.toHaveBeenCalled();
+    expect(listTraderPools).not.toHaveBeenCalled();
   });
 
-  it('rejects changed terms and other callers without revealing or replacing the recorded request', async () => {
+  it.each([
+    ['different base amount', { baseAmount: '1.51' }],
+    ['different quote amount', { quoteAmount: '45.26' }],
+    ['different pool', { poolId: gold.poolId }],
+  ] as const)('rejects a retry with a %s and keeps the original request', async (label, changes) => {
+    const trader = toSubject('deposit-conflict', label);
+    const requestId = randomUUID();
+    const original = await record(trader, requestId);
+    expect(original.statusCode).toBe(200);
+    const conflict = await record(trader, requestId, { ...deposit, ...changes });
+    expect(conflict.statusCode).toBe(409);
+    expect(conflict.json()).toEqual(conflictProblem);
+    expect((await record(trader, requestId)).json()).toEqual(original.json());
+  });
+
+  it('accepts equivalent amounts and keeps another trader from replacing the request', async () => {
     const requestId = randomUUID();
     const original = await record('alice', requestId);
     expect(original.statusCode).toBe(200);
     const equivalent = await record('alice', requestId, { ...deposit, baseAmount: '1.5000000000' });
     expect(equivalent.statusCode).toBe(200);
     expect(equivalent.json()).toEqual(original.json());
-    const conflicts = await Promise.all([
-      record('alice', requestId, { ...deposit, baseAmount: '1.51' }),
-      record('alice', requestId, { ...deposit, quoteAmount: '45.26' }),
-      record('alice', requestId, { ...deposit, poolId: gold.poolId }),
-      record('bob', requestId),
-    ]);
-    for (const conflict of conflicts) {
-      expect(conflict.statusCode).toBe(409);
-      expect(conflict.json()).toEqual({
-        status: 409,
-        title: 'Conflict',
-        detail: 'This deposit request ID is already in use',
-      });
-    }
-    traderPools.mockResolvedValue([]);
+    const conflict = await record('bob', requestId);
+    expect(conflict.statusCode).toBe(409);
+    expect(conflict.json()).toEqual(conflictProblem);
+    listTraderPools.mockResolvedValue([]);
     expect((await record('bob', requestId)).statusCode).toBe(403);
     expect((await record('alice', requestId)).json()).toEqual(original.json());
   });
@@ -101,7 +112,7 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
     async function race(requestId: string, competingQuoteAmount: string) {
       const ready = Promise.withResolvers<undefined>();
       let arrivals = 0;
-      traderPools.mockImplementation(async () => {
+      listTraderPools.mockImplementation(async () => {
         arrivals++;
         if (arrivals === 2) ready.resolve(undefined);
         await ready.promise;
@@ -129,37 +140,37 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
   });
 
   it('requires a trader grant for new requests and scopes reads to active delegated pools', async () => {
-    const first = reviewablePool(randomUUID());
-    const second = reviewablePool(randomUUID());
+    const first = createReviewablePool(randomUUID());
+    const second = createReviewablePool(randomUUID());
     const firstId = randomUUID();
     const secondId = randomUUID();
-    traderPools.mockResolvedValue([first, { ...second, hasPoolAccess: false }]);
+    listTraderPools.mockResolvedValue([first, { ...second, hasPoolAccess: false }]);
     const firstResponse = await record('alice', firstId, { ...deposit, poolId: first.poolId });
     expect(firstResponse.statusCode).toBe(200);
     expect((await record('alice', secondId, { ...deposit, poolId: second.poolId })).statusCode).toBe(403);
-    traderPools.mockResolvedValue([second]);
+    listTraderPools.mockResolvedValue([second]);
     const secondResponse = await record('bob', secondId, { ...deposit, poolId: second.poolId });
     expect(secondResponse.statusCode).toBe(200);
     expect((await list('alice')).statusCode).toBe(403);
-    expect((await anonymous('GET', basePath)).statusCode).toBe(401);
+    expect((await requestAnonymously('GET', basePath)).statusCode).toBe(401);
     expect((await record('operator', randomUUID())).statusCode).toBe(403);
 
-    operatorPools.mockResolvedValue([first]);
+    loadOperatorPools.mockResolvedValue({ outcome: 'delegated', pools: [first] });
     expect((await list()).json()).toEqual({ items: [firstResponse.json()], nextCursor: null, pools: [first] });
     expect((await list('operator', { cursor: secondId })).statusCode).toBe(400);
-    operatorPools.mockResolvedValue([second]);
+    loadOperatorPools.mockResolvedValue({ outcome: 'delegated', pools: [second] });
     expect((await list()).json()).toEqual({ items: [secondResponse.json()], nextCursor: null, pools: [second] });
     expect((await list('operator', { cursor: firstId })).statusCode).toBe(400);
-    operatorPools.mockResolvedValue(null);
+    loadOperatorPools.mockResolvedValue(NOT_DELEGATED);
     expect((await list()).json()).toEqual({ items: [], nextCursor: null, pools: [] });
     expect((await list('operator', { cursor: secondId })).statusCode).toBe(400);
   });
 
   it('pages by exact timestamp and ID through ties and a newer insert', async () => {
-    const pool = reviewablePool(randomUUID());
+    const pool = createReviewablePool(randomUUID());
     const tiedIds = Array.from({ length: 27 }, () => randomUUID()).sort();
     const olderId = randomUUID();
-    operatorPools.mockResolvedValue([pool]);
+    loadOperatorPools.mockResolvedValue({ outcome: 'delegated', pools: [pool] });
     await seedRequests('alice', pool.poolId, tiedIds, '2026-11-01T00:00:00.000002Z');
     await seedRequests('alice', pool.poolId, [olderId], '2026-11-01T00:00:00.000001Z');
 
@@ -183,28 +194,43 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
     expect(refreshed.items[0]?.requestId).toBe(newerId);
   });
 
-  it('finds case-insensitive literal matches beyond the first page in current delegated pools', async () => {
-    const newest = { ...reviewablePool(randomUUID()), name: 'Coffee/USDC' };
-    const target = { ...reviewablePool(`pool-gold-${randomUUID()}`), name: 'Gold %_/USDC' };
+  async function seedSearch(label: string) {
+    const newest = { ...createReviewablePool(randomUUID()), name: 'Coffee/USDC' };
+    const target = { ...createReviewablePool(`pool-gold-${randomUUID()}`), name: 'Gold %_/USDC' };
     const hidden = { ...target, poolId: `pool-gold-${randomUUID()}` };
     const newestIds = Array.from({ length: 26 }, () => randomUUID()).sort();
     const targetId = randomUUID();
-    operatorPools.mockResolvedValue([newest, target]);
-    await seedRequests('alice', newest.poolId, newestIds, '2026-11-01T00:00:01Z');
-    const traderAccountId = await seedRequests('bob', target.poolId, [targetId], '2026-11-01T00:00:00Z');
-    await seedRequests('bob', hidden.poolId, [randomUUID()], '2026-11-01T00:00:02Z');
+    loadOperatorPools.mockResolvedValue({ outcome: 'delegated', pools: [newest, target] });
+    const trader = toSubject('deposit-search', label);
+    await seedRequests(toSubject('newer', label), newest.poolId, newestIds, '2026-11-01T00:00:01Z');
+    const traderAccountId = await seedRequests(trader, target.poolId, [targetId], '2026-11-01T00:00:00Z');
+    await seedRequests(trader, hidden.poolId, [randomUUID()], '2026-11-01T00:00:02Z');
+    return { pools: [newest, target], newestIds, targetId, traderAccountId };
+  }
 
-    const firstPage = (await list()).json<DepositRequestPage>();
-    expect(firstPage.items.map(({ requestId }) => requestId)).toEqual(newestIds.slice(0, 25));
-    for (const search of [targetId.toUpperCase(), traderAccountId.toUpperCase(), '  POOL-GOLD  ', 'gOlD %_']) {
+  it.each(['request ID', 'trader account', 'pool ID', 'pool name'] as const)(
+    'finds literal case-insensitive matches on the %s beyond the first page in delegated pools',
+    async (label) => {
+      const { pools, targetId, traderAccountId } = await seedSearch(label);
+      const search = {
+        'request ID': targetId.toUpperCase(),
+        'trader account': traderAccountId.toUpperCase(),
+        'pool ID': '  POOL-GOLD  ',
+        'pool name': 'gOlD %_',
+      }[label];
       const response = await list('operator', { search });
       expect(response.statusCode).toBe(200);
       const page = response.json<DepositRequestPage>();
       expect(page.items.map(({ requestId }) => requestId)).toEqual([targetId]);
       expect(page.nextCursor).toBeNull();
-      expect(page.pools).toEqual([newest, target]);
-    }
+      expect(page.pools).toEqual(pools);
+    },
+  );
 
+  it('uses the cursor only for rows visible in the active search', async () => {
+    const { newestIds } = await seedSearch('paged');
+    const firstPage = (await list()).json<DepositRequestPage>();
+    expect(firstPage.items.map(({ requestId }) => requestId)).toEqual(newestIds.slice(0, 25));
     const filtered = (await list('operator', { search: 'coffee' })).json<DepositRequestPage>();
     assert(filtered.nextCursor);
     const tail = await list('operator', { search: 'COFFEE', cursor: filtered.nextCursor });
@@ -213,30 +239,47 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
     expect((await list('operator', { search: 'Gold', cursor: filtered.nextCursor })).statusCode).toBe(400);
   });
 
-  it('rejects malformed and unknown cursors as invalid requests', async () => {
-    operatorPools.mockResolvedValue([bitcoin]);
-    for (const cursor of ['not-a-uuid', randomUUID()]) {
-      const response = await list('operator', { cursor });
-      expect(response.statusCode).toBe(400);
-      expect(response.json()).toMatchObject({ code: 'INVALID_REQUEST' });
-    }
+  it.each([
+    ['malformed', 'not-a-uuid'],
+    ['unknown', randomUUID()],
+  ])('rejects a %s cursor as an invalid request', async (_label, cursor) => {
+    loadOperatorPools.mockResolvedValue({ outcome: 'delegated', pools: [bitcoin] });
+    const response = await list('operator', { cursor });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ code: 'INVALID_REQUEST' });
   });
 
-  it('validates positive decimal strings and rejects identity fields in the body', async () => {
-    const requestId = randomUUID();
-    for (const baseAmount of ['0', '0.000', '-1', '2e1', '0.00000000001', '10000000000000000000000000000', 5]) {
-      expect((await request('alice', 'PUT', `${basePath}/${requestId}`, { ...deposit, baseAmount })).statusCode).toBe(
-        400,
-      );
-    }
-    const spoofed = await request('alice', 'PUT', `${basePath}/${requestId}`, {
+  it.each([
+    ['zero', '0'],
+    ['fractional zero', '0.000'],
+    ['a negative amount', '-1'],
+    ['scientific notation', '2e1'],
+    ['too many decimal places', '0.00000000001'],
+    ['too many integer digits', '10000000000000000000000000000'],
+    ['a JSON number', 5],
+  ] as const)('rejects %s as the base amount', async (label, baseAmount) => {
+    const response = await request(toSubject('deposit-amount', label), 'PUT', `${basePath}/${randomUUID()}`, {
+      ...deposit,
+      baseAmount,
+    });
+    expect(response.statusCode).toBe(400);
+    expect(listTraderPools).not.toHaveBeenCalled();
+  });
+
+  it('rejects a trader account ID in the deposit body', async () => {
+    const spoofed = await request('alice', 'PUT', `${basePath}/${randomUUID()}`, {
       ...deposit,
       traderAccountId: randomUUID(),
     });
     expect(spoofed.statusCode).toBe(400);
-    for (const invalidId of ['not-a-uuid', `urn:uuid:${requestId}`]) {
-      expect((await record('alice', invalidId)).statusCode).toBe(400);
-    }
-    expect(traderPools).not.toHaveBeenCalled();
+    expect(listTraderPools).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['malformed', 'not-a-uuid'],
+    ['URN-formatted', `urn:uuid:${randomUUID()}`],
+  ])('rejects a %s request ID', async (label, invalidId) => {
+    expect((await record(toSubject('deposit-id', label), invalidId)).statusCode).toBe(400);
+    expect(listTraderPools).not.toHaveBeenCalled();
   });
 });

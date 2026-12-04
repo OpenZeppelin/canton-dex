@@ -23,14 +23,14 @@ afterEach(async () => {
   await Promise.all(apps.splice(0).map((app) => app.close()));
 });
 
-function token(claims: Record<string, unknown> = {}) {
+function createToken(claims: Record<string, unknown> = {}) {
   const now = Math.floor(Date.now() / 1_000);
   return new SignJWT({ iss: issuer, aud: 'backend', sub: 'trader', exp: now + 120, ...claims })
     .setProtectedHeader({ alg: 'RS256', kid: 'test-key' })
     .sign(privateKey);
 }
 
-const trader = (validatedIssuer: string, subject: string, displayName = subject): Account => ({
+const createTrader = (validatedIssuer: string, subject: string, displayName = subject): Account => ({
   id: subject,
   issuer: validatedIssuer,
   subject,
@@ -38,13 +38,13 @@ const trader = (validatedIssuer: string, subject: string, displayName = subject)
   role: 'TRADER',
 });
 
-function me(app: FastifyInstance, accessToken: string) {
+function requestProfile(app: FastifyInstance, accessToken: string) {
   return app.inject({ url: '/v1/me', headers: { authorization: `Bearer ${accessToken}` } });
 }
 
 function setup(overrides: Partial<AuthenticationOptions> = {}) {
   const findOrCreateAccount = vi.fn((validatedIssuer: string, subject: string, name: string | undefined) =>
-    Promise.resolve(trader(validatedIssuer, subject, name)),
+    Promise.resolve(createTrader(validatedIssuer, subject, name)),
   );
   const app = Fastify();
   apps.push(app);
@@ -57,7 +57,7 @@ describe('account authentication', () => {
   it('requires a verified token for account routes', async () => {
     const { app, findOrCreateAccount } = setup();
     expect((await app.inject('/v1/me')).statusCode).toBe(401);
-    expect((await me(app, 'invalid')).statusCode).toBe(401);
+    expect((await requestProfile(app, 'invalid')).statusCode).toBe(401);
     expect(findOrCreateAccount).not.toHaveBeenCalled();
   });
 
@@ -71,7 +71,7 @@ describe('account authentication', () => {
     { exp: 0 },
   ])('rejects invalid identity claims %j before creating an account', async (claims) => {
     const { app, findOrCreateAccount } = setup();
-    expect((await me(app, await token(claims))).statusCode).toBe(401);
+    expect((await requestProfile(app, await createToken(claims))).statusCode).toBe(401);
     expect(findOrCreateAccount).not.toHaveBeenCalled();
   });
 
@@ -84,21 +84,22 @@ describe('account authentication', () => {
       findOrCreateAccount: async (validatedIssuer, subject) => {
         if (subject === 'first') await pending;
         else release();
-        return trader(validatedIssuer, subject);
+        return createTrader(validatedIssuer, subject);
       },
     });
-    const tokens = await Promise.all([token({ sub: 'first' }), token({ sub: 'second' })]);
-    const responses = await Promise.all(tokens.map((accessToken) => me(app, accessToken)));
-    responses.forEach((response, index) => {
-      expect(response.statusCode).toBe(200);
-      expect(response.json<{ accessToken: string }>().accessToken).toBe(tokens[index]);
-      expect(response.json<{ account: Account }>().account.subject).toBe(index === 0 ? 'first' : 'second');
-    });
+    const tokens = await Promise.all([createToken({ sub: 'first' }), createToken({ sub: 'second' })]);
+    const responses = await Promise.all(tokens.map((accessToken) => requestProfile(app, accessToken)));
+    expect(responses.map((response) => response.statusCode)).toEqual([200, 200]);
+    expect(responses.map((response) => response.json<{ accessToken: string }>().accessToken)).toEqual(tokens);
+    expect(responses.map((response) => response.json<{ account: Account }>().account.subject)).toEqual([
+      'first',
+      'second',
+    ]);
   });
 
   it('reports a key-source failure as a server failure', async () => {
     const { app, findOrCreateAccount } = setup({ keys: () => Promise.reject(new Error('Key source unavailable')) });
-    expect((await me(app, await token())).statusCode).toBe(500);
+    expect((await requestProfile(app, await createToken())).statusCode).toBe(500);
     expect(findOrCreateAccount).not.toHaveBeenCalled();
   });
 });

@@ -10,18 +10,16 @@ import { findOrCreateAccount } from '../iam/store.js';
 import type { OnboardingLedger } from '../onboarding/onboarding-ledger.js';
 import type { ExternalParties } from '../onboarding/external-parties.js';
 import { registerOnboardingRoutes } from '../onboarding/route.js';
-import type { OperatorPools, TraderPools } from '../venue/pools.js';
+import type { PoolQueries } from '../venue/workflow.js';
 import { registerVenueRoutes } from '../venue/route.js';
 import type { Db } from './database.js';
-import { HttpError, sendProblem } from './errors.js';
+import { HttpError, REQUEST_FAILED_MESSAGE, sendProblem } from './errors.js';
 
-interface ApplicationOptions {
+interface ApplicationOptions extends PoolQueries {
   readonly db: Db;
   readonly parties: ExternalParties;
   readonly ledger: OnboardingLedger;
   readonly faucet: FaucetLedger;
-  readonly operatorPools: OperatorPools;
-  readonly traderPools: TraderPools;
   readonly issuer: string;
   readonly jwks: JWTVerifyGetKey;
 }
@@ -35,8 +33,8 @@ export async function createApp({
   parties,
   ledger,
   faucet,
-  operatorPools,
-  traderPools,
+  loadOperatorPools,
+  listTraderPools,
   issuer,
   jwks,
 }: ApplicationOptions) {
@@ -49,8 +47,8 @@ export async function createApp({
     if (error.statusCode !== undefined && error.statusCode >= 400 && error.statusCode < 500) {
       return sendProblem(reply, error.statusCode, error.message);
     }
-    request.log.error({ err: error }, 'The request could not be completed');
-    return sendProblem(reply, 500, 'The request could not be completed');
+    request.log.error({ err: error }, REQUEST_FAILED_MESSAGE);
+    return sendProblem(reply, 500, REQUEST_FAILED_MESSAGE);
   });
   await app.register(rateLimit, { global: false });
   app.addHook('onRequest', app.rateLimit());
@@ -61,9 +59,9 @@ export async function createApp({
       findOrCreateAccount(db, tokenIssuer, subject, displayName),
   });
   registerIamRoutes(app, db);
-  registerVenueRoutes(app, { operatorPools, traderPools });
-  registerDepositRequestRoutes(app, { db, operatorPools, traderPools });
-  registerOnboardingRoutes(app, { db, parties, ledger, operatorPools, log: app.log });
+  registerVenueRoutes(app, { loadOperatorPools, listTraderPools });
+  registerDepositRequestRoutes(app, { db, loadOperatorPools, listTraderPools });
+  registerOnboardingRoutes(app, { db, parties, ledger, loadOperatorPools, log: app.log });
   registerFaucetRoutes(app, { db, ledger: faucet });
   return app;
 }

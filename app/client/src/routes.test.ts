@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { DepositRequest, Onboarding, PoolSummary, ReviewDecision } from '@canton-dex/shared';
-import { clientAnswering, clientWith, jsonResponse } from './test-support.js';
+import { createClientAnswering, createClientWith, createJsonResponse } from './test-support.js';
 
 const onboarding: Onboarding = {
   id: '7f1c3d9e-0000-4000-8000-000000000001',
@@ -53,8 +53,8 @@ it('returns every reported pool and its access status from the authenticated cat
       spotPrice: null,
     },
   ];
-  const { client, calls } = clientWith(pools);
-  await expect(client.pools.list()).resolves.toEqual(pools);
+  const { client, calls } = createClientWith(pools);
+  await expect(client.pools.listPools()).resolves.toEqual(pools);
   expect(calls).toMatchObject([
     {
       method: 'GET',
@@ -74,9 +74,9 @@ describe('deposit requests', () => {
   };
 
   it('keeps the ID and amounts unchanged when the caller retries after losing the response', async () => {
-    const { client, calls } = clientAnswering(() => {
+    const { client, calls } = createClientAnswering(() => {
       if (calls.length === 1) throw new Error('Connection closed');
-      return jsonResponse(200, depositRequest);
+      return createJsonResponse(200, depositRequest);
     });
     await expect(client.depositRequests.record(requestId, amounts)).rejects.toMatchObject({ kind: 'network' });
     expect(calls).toHaveLength(1);
@@ -93,7 +93,7 @@ describe('deposit requests', () => {
   it('reads one page at a time and encodes the search and cursor on demand', async () => {
     const first = { items: [depositRequest], nextCursor: requestId, pools: [] };
     const last = { items: [], nextCursor: null, pools: [] };
-    const { client, calls } = clientAnswering(() => jsonResponse(200, calls.length <= 2 ? first : last));
+    const { client, calls } = createClientAnswering(() => createJsonResponse(200, calls.length <= 2 ? first : last));
     await expect(client.depositRequests.list()).resolves.toEqual(first);
     expect(calls).toHaveLength(1);
     await expect(client.depositRequests.list({ search: 'BTC / USD & EUR' })).resolves.toEqual(first);
@@ -103,14 +103,16 @@ describe('deposit requests', () => {
       'https://venue.example.com/v1/deposit-requests?search=BTC+%2F+USD+%26+EUR',
       `https://venue.example.com/v1/deposit-requests?cursor=${requestId}&search=BTC+%2F+USD+%26+EUR`,
     ]);
-    for (const call of calls) expect(call).toMatchObject({ method: 'GET', headers: { authorization: 'Bearer token' } });
+    expect(calls.map(({ method, headers }) => [method, headers.authorization])).toEqual(
+      Array.from({ length: 3 }, () => ['GET', 'Bearer token']),
+    );
   });
 });
 
 describe('onboarding routes', () => {
   it('prepares the signed-in wallet user with an authenticated, bodyless POST', async () => {
     const user = { userId: 'trader-oidc-sub' };
-    const { client, calls } = clientWith(user);
+    const { client, calls } = createClientWith(user);
     await expect(client.onboarding.ensureWalletUser()).resolves.toEqual(user);
     expect(calls[0]).toMatchObject({
       method: 'POST',
@@ -126,20 +128,20 @@ describe('onboarding routes', () => {
     const confirmation = { preparationId: 'preparation-id' };
     const challenge = { partyId: ' Alice:West::ns ' };
     let applied = false;
-    const { client, calls } = clientAnswering((call) => {
+    const { client, calls } = createClientAnswering((call) => {
       if (call.method === 'POST') applied = true;
-      return jsonResponse(call.method === 'POST' ? 201 : 200, applied ? onboarding : null);
+      return createJsonResponse(call.method === 'POST' ? 201 : 200, applied ? onboarding : null);
     });
-    await expect(client.onboarding.mine()).resolves.toBeNull();
+    await expect(client.onboarding.loadOwnOnboarding()).resolves.toBeNull();
     await expect(client.onboarding.submitApplication(onboarding.application)).resolves.toEqual(onboarding);
-    await expect(client.onboarding.mine()).resolves.toEqual(onboarding);
-    await expect(client.onboarding.get(id)).resolves.toEqual(onboarding);
+    await expect(client.onboarding.loadOwnOnboarding()).resolves.toEqual(onboarding);
+    await expect(client.onboarding.loadOnboarding(id)).resolves.toEqual(onboarding);
     await expect(client.onboarding.prepareParty(id, key)).resolves.toEqual(onboarding);
-    await expect(client.onboarding.confirmParty(id, signed)).resolves.toEqual(onboarding);
+    await expect(client.onboarding.submitParty(id, signed)).resolves.toEqual(onboarding);
     await client.onboarding.challengeParty(id, challenge);
-    await client.onboarding.confirmPartyProof(id, confirmation);
+    await client.onboarding.confirmPartyChallenge(id, confirmation);
     await client.onboarding.discardPartyChallenge(id, confirmation);
-    await client.onboarding.issue(id);
+    await client.onboarding.retryIssuance(id);
     expect(calls.map(({ method, url, body }) => [method, url, body])).toEqual([
       ['GET', 'https://venue.example.com/v1/onboardings/mine', undefined],
       ['POST', 'https://venue.example.com/v1/onboardings', JSON.stringify(onboarding.application)],
@@ -179,9 +181,9 @@ describe('onboarding routes', () => {
     };
     const replies = [profile, pools, [onboarding], reviewed];
     let index = 0;
-    const { client, calls } = clientAnswering(() => jsonResponse(200, replies[index++]));
-    await expect(client.me()).resolves.toEqual(profile);
-    await expect(client.pools.list()).resolves.toEqual(pools);
+    const { client, calls } = createClientAnswering(() => createJsonResponse(200, replies[index++]));
+    await expect(client.loadProfile()).resolves.toEqual(profile);
+    await expect(client.pools.listPools()).resolves.toEqual(pools);
     await expect(client.admin.listOnboardings()).resolves.toEqual([onboarding]);
     await expect(client.admin.reviewOnboarding(id, review)).resolves.toEqual(reviewed);
     expect(calls.map(({ method, url, body }) => [method, url, body])).toEqual([
@@ -193,12 +195,12 @@ describe('onboarding routes', () => {
   });
 
   it('rejects null on every non-nullable route, including submissions and reviews', async () => {
-    const { client } = clientWith(null);
+    const { client } = createClientWith(null);
     await Promise.all(
       [
-        client.me(),
-        client.pools.list(),
-        client.onboarding.get(id),
+        client.loadProfile(),
+        client.pools.listPools(),
+        client.onboarding.loadOnboarding(id),
         client.admin.listOnboardings(),
         client.onboarding.submitApplication(onboarding.application),
         client.admin.reviewOnboarding(id, review),
@@ -208,15 +210,15 @@ describe('onboarding routes', () => {
 
   it.each([
     ['an empty success', () => new Response(''), 'response'],
-    ['a missing record', () => jsonResponse(404, null), 'http'],
+    ['a missing record', () => createJsonResponse(404, null), 'http'],
   ] as const)('keeps %s distinct from a null application', async (_name, reply, kind) => {
-    const { client } = clientAnswering(reply);
-    await expect(client.onboarding.mine()).rejects.toMatchObject({ kind });
+    const { client } = createClientAnswering(reply);
+    await expect(client.onboarding.loadOwnOnboarding()).rejects.toMatchObject({ kind });
   });
 
   it.each(['.', '..'])('rejects a dot identifier %s on either route before sending', async (id) => {
-    const { client, calls } = clientWith(onboarding);
-    await expect(client.onboarding.get(id)).rejects.toThrow(TypeError);
+    const { client, calls } = createClientWith(onboarding);
+    await expect(client.onboarding.loadOnboarding(id)).rejects.toThrow(TypeError);
     await expect(client.admin.reviewOnboarding(id, review)).rejects.toThrow(TypeError);
     expect(calls).toHaveLength(0);
   });
@@ -226,29 +228,32 @@ describe('identifiers in paths', () => {
   const key = { publicKey: 'wallet-key' };
   const signed = { preparationId: 'preparation-id' };
 
-  it.each(['.', '..'])('rejects %j as a promise on every route that takes an identifier', async (dots) => {
-    const getAccessToken = vi.fn(() => 'token');
-    const { client, calls } = clientAnswering(() => jsonResponse(200, onboarding), { getAccessToken });
-    const requests = [
-      () => client.onboarding.get(dots),
-      () => client.onboarding.prepareParty(dots, key),
-      () => client.onboarding.confirmParty(dots, signed),
-      () => client.onboarding.challengeParty(dots, { partyId: 'a::n' }),
-      () => client.onboarding.confirmPartyProof(dots, signed),
-      () => client.onboarding.discardPartyChallenge(dots, signed),
-      () => client.onboarding.issue(dots),
-      () => client.admin.reviewOnboarding(dots, review),
-      () => client.depositRequests.record(dots, amounts),
-    ];
-    for (const request of requests) {
+  type Client = ReturnType<typeof createClientAnswering>['client'];
+  const identifiedRoutes: [string, (client: Client, id: string) => Promise<unknown>][] = [
+    ['loadOnboarding', (client, id) => client.onboarding.loadOnboarding(id)],
+    ['prepareParty', (client, id) => client.onboarding.prepareParty(id, key)],
+    ['submitParty', (client, id) => client.onboarding.submitParty(id, signed)],
+    ['challengeParty', (client, id) => client.onboarding.challengeParty(id, { partyId: 'a::n' })],
+    ['confirmPartyChallenge', (client, id) => client.onboarding.confirmPartyChallenge(id, signed)],
+    ['discardPartyChallenge', (client, id) => client.onboarding.discardPartyChallenge(id, signed)],
+    ['retryIssuance', (client, id) => client.onboarding.retryIssuance(id)],
+    ['recordDepositRequest', (client, id) => client.depositRequests.record(id, amounts)],
+    ['reviewOnboarding', (client, id) => client.admin.reviewOnboarding(id, review)],
+  ];
+
+  it.each(['.', '..'].flatMap((dots) => identifiedRoutes.map(([route, send]) => [dots, route, send] as const)))(
+    'rejects %j as a promise in %s',
+    async (dots, _route, send) => {
+      const loadAccessToken = vi.fn(() => 'token');
+      const { client, calls } = createClientAnswering(() => createJsonResponse(200, onboarding), { loadAccessToken });
       let pending: Promise<unknown> | undefined;
       // The failure arrives through the promise, never as a synchronous throw.
-      expect(() => (pending = request())).not.toThrow();
+      expect(() => (pending = send(client, dots))).not.toThrow();
       await expect(pending).rejects.toThrow(TypeError);
-    }
-    expect(getAccessToken).not.toHaveBeenCalled();
-    expect(calls).toHaveLength(0);
-  });
+      expect(loadAccessToken).not.toHaveBeenCalled();
+      expect(calls).toHaveLength(0);
+    },
+  );
 
   it.each([
     ['a slash', 'a/b', 'a%2Fb'],
@@ -258,10 +263,10 @@ describe('identifiers in paths', () => {
     ['unicode', 'ñ', '%C3%B1'],
     ['an empty identifier', '', ''],
   ])('encodes %s so it cannot change the route', async (_name, raw, encoded) => {
-    const { client, calls } = clientAnswering(() => jsonResponse(200, onboarding));
-    await client.onboarding.get(raw);
+    const { client, calls } = createClientAnswering(() => createJsonResponse(200, onboarding));
+    await client.onboarding.loadOnboarding(raw);
     await client.onboarding.prepareParty(raw, key);
-    await client.onboarding.confirmParty(raw, signed);
+    await client.onboarding.submitParty(raw, signed);
     await client.admin.reviewOnboarding(raw, review);
     expect(calls.map((call) => call.url)).toEqual([
       `https://venue.example.com/v1/onboardings/${encoded}`,
@@ -272,26 +277,26 @@ describe('identifiers in paths', () => {
   });
 
   it('retries a saved signature by sending the preparation alone', async () => {
-    const { client, calls } = clientAnswering(() => jsonResponse(200, onboarding));
-    await client.onboarding.confirmParty(onboarding.id, signed);
+    const { client, calls } = createClientAnswering(() => createJsonResponse(200, onboarding));
+    await client.onboarding.submitParty(onboarding.id, signed);
     expect(calls[0]?.body).toBe(JSON.stringify(signed));
   });
 
   it('passes the abort signal of every operation to fetch', async () => {
     const { signal } = new AbortController();
-    const { client, calls } = clientAnswering(() => jsonResponse(200, onboarding));
-    await client.me({ signal });
-    await client.pools.list({ signal });
+    const { client, calls } = createClientAnswering(() => createJsonResponse(200, onboarding));
+    await client.loadProfile({ signal });
+    await client.pools.listPools({ signal });
     await client.admin.listOnboardings({ signal });
-    await client.onboarding.mine({ signal });
-    await client.onboarding.get(onboarding.id, { signal });
+    await client.onboarding.loadOwnOnboarding({ signal });
+    await client.onboarding.loadOnboarding(onboarding.id, { signal });
     await client.onboarding.submitApplication(onboarding.application, { signal });
     await client.onboarding.prepareParty(onboarding.id, key, { signal });
-    await client.onboarding.confirmParty(onboarding.id, signed, { signal });
+    await client.onboarding.submitParty(onboarding.id, signed, { signal });
     await client.onboarding.challengeParty(onboarding.id, { partyId: 'a::n' }, { signal });
-    await client.onboarding.confirmPartyProof(onboarding.id, signed, { signal });
+    await client.onboarding.confirmPartyChallenge(onboarding.id, signed, { signal });
     await client.onboarding.discardPartyChallenge(onboarding.id, signed, { signal });
-    await client.onboarding.issue(onboarding.id, { signal });
+    await client.onboarding.retryIssuance(onboarding.id, { signal });
     await client.onboarding.ensureWalletUser({ signal });
     await client.admin.reviewOnboarding(onboarding.id, review, { signal });
     await client.depositRequests.record(requestId, amounts, { signal });

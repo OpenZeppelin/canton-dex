@@ -26,13 +26,13 @@ const TOPOLOGY_TRANSACTION_SIGNATURE = 11;
 const MULTI_TOPOLOGY_TRANSACTION = 55;
 
 /** Canton's fingerprint of a signing key, which is also the namespace of the external party it controls. */
-export async function signingKeyFingerprint(spki: Uint8Array, algorithm: SigningAlgorithm): Promise<string> {
+export async function computeSigningKeyFingerprint(spki: Uint8Array, algorithm: SigningAlgorithm): Promise<string> {
   // Canton fingerprints the raw 32-byte Ed25519 key and the whole secp256k1 SubjectPublicKeyInfo.
   return fingerprintPublicKey(bytesToBase64(algorithm === 'ED25519' ? spki.subarray(-32) : spki));
 }
 
 /** Forms the party ID using the signing key's fingerprint as its namespace. */
-export function externalPartyId(partyHint: string, fingerprint: string): string {
+export function formatExternalPartyId(partyHint: string, fingerprint: string): string {
   return `${partyHint}::${fingerprint}`;
 }
 

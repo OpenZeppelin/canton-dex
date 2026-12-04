@@ -8,7 +8,8 @@ import {
   type PoolSummary,
 } from '@canton-dex/shared';
 import { sql, type Selectable } from 'kysely';
-import { isoInstant, type Db, type DepositRequestsTable } from '../platform/database.js';
+import type { Db, DepositRequestsTable } from '../platform/database.js';
+import { toIsoInstant } from '../platform/helpers.js';
 
 const PAGE_SIZE = 25;
 
@@ -19,7 +20,7 @@ function toDepositRequest(row: Selectable<DepositRequestsTable>): DepositRequest
     poolId: row.pool_id,
     baseAmount: unitsToDecimal(decimalToUnits(row.base_amount)),
     quoteAmount: unitsToDecimal(decimalToUnits(row.quote_amount)),
-    createdAt: isoInstant(row.created_at),
+    createdAt: toIsoInstant(row.created_at),
   };
 }
 
@@ -53,7 +54,7 @@ export async function insertOrFindDepositRequest(
   return recorded;
 }
 
-export async function depositRequestsForPools(
+export async function loadDepositRequestPage(
   db: Db,
   pools: readonly PoolSummary[],
   { cursor, search }: DepositRequestListQuery,

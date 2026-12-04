@@ -8,10 +8,10 @@ import {
 import {
   InvalidSigningKey,
   InvalidWalletSignature,
-  partyMappings,
+  listPartyMappings,
   verifyWalletSignature,
 } from '../canton/party-topology.js';
-import { topologyReadEndpoint } from '../platform/config.js';
+import { getTopologyReadEndpoint } from '../platform/config.js';
 import { HttpError } from '../platform/errors.js';
 
 /** Maps invalid keys, invalid signatures and changed topology to onboarding HTTP errors. */
@@ -46,8 +46,8 @@ export function verifyEffectiveParty(mapping: PartyMapping, registered: Register
 }
 
 /** Reads the party's active mapping on the synchronizer. Multiple exact matches are an error. */
-export async function effectiveParty(partyId: string, synchronizerId: string) {
-  const mappings = await partyMappings(topologyReadEndpoint(), partyId, synchronizerId);
+export async function loadEffectiveParty(partyId: string, synchronizerId: string) {
+  const mappings = await listPartyMappings(getTopologyReadEndpoint(), partyId, synchronizerId);
   if (mappings.length > 1) throw new Error('The venue returned multiple active party mappings');
   return mappings[0];
 }

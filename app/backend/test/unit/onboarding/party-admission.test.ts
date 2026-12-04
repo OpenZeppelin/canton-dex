@@ -14,7 +14,7 @@ afterEach(() => {
 });
 
 const { CONFIRMATION, OBSERVATION, SUBMISSION } = v30.Enums_ParticipantPermission;
-const host = (participantUid: string, permission = CONFIRMATION) => ({ participantUid, permission });
+const createHost = (participantUid: string, permission = CONFIRMATION) => ({ participantUid, permission });
 const trader = 'trader::test';
 const synchronizerId = 'venue-sync';
 const check = () => admitParty(trader, 'operator', synchronizerId, ['approved']);
@@ -25,10 +25,10 @@ const needed = [pingPackageId, dexId, registryId, dependencyId];
 const token = { allocationFactory: 'allocate', settlementFactory: 'settle' };
 
 function setup(
-  mapping: Awaited<ReturnType<typeof topology.effectiveParty>>,
+  mapping: Awaited<ReturnType<typeof topology.loadEffectiveParty>>,
   factories = { base: token, quote: token, lp: token },
 ) {
-  const lookup = vi.spyOn(topology, 'effectiveParty').mockResolvedValue(mapping);
+  const lookup = vi.spyOn(topology, 'loadEffectiveParty').mockResolvedValue(mapping);
   const pool = {
     poolId: 'approved',
     pool: {},
@@ -38,18 +38,20 @@ function setup(
     delegationCid: 'delegation',
   };
   const catalogue = vi
-    .spyOn(venue, 'delegatedPools')
+    .spyOn(venue, 'listDelegatedPools')
     .mockResolvedValue([pool, { ...pool, poolId: 'other', factories: undefined }]);
-  const dar = vi.spyOn(manifests, 'deployedDarPackages').mockResolvedValue(needed.slice(1));
-  vi.spyOn(manifests, 'packages').mockResolvedValue({ dexId } as manifests.Packages);
-  vi.spyOn(parties, 'participantId').mockResolvedValue('venue');
-  const packageFor = vi.spyOn(ledger, 'activeContractPackageId').mockResolvedValue(registryId);
-  const missing = vi.spyOn(parties, 'missingVettedPackages').mockResolvedValue([]);
+  const dar = vi.spyOn(manifests, 'listDeployedDarPackages').mockResolvedValue(needed.slice(1));
+  vi.spyOn(manifests, 'loadPackages').mockResolvedValue({ dexId } as manifests.Packages);
+  vi.spyOn(parties, 'loadParticipantId').mockResolvedValue('venue');
+  const packageFor = vi.spyOn(ledger, 'findActiveContractPackageId').mockResolvedValue(registryId);
+  const missing = vi.spyOn(parties, 'listMissingVettedPackages').mockResolvedValue([]);
   return { lookup, catalogue, dar, packageFor, missing };
 }
 
 it('keeps a party hosted only at the venue on the local path', async () => {
-  const { lookup, catalogue } = setup(v30.PartyToParticipant.create({ participants: [host('venue')], threshold: 1 }));
+  const { lookup, catalogue } = setup(
+    v30.PartyToParticipant.create({ participants: [createHost('venue')], threshold: 1 }),
+  );
   await expect(check()).resolves.toBe('venue');
   expect(lookup).toHaveBeenCalledWith(trader, synchronizerId);
   expect(catalogue).not.toHaveBeenCalled();
@@ -57,7 +59,7 @@ it('keeps a party hosted only at the venue on the local path', async () => {
 
 it('checks remote co-hosts while classifying a confirming venue-hosted party as local', async () => {
   const { missing } = setup(
-    v30.PartyToParticipant.create({ participants: [host('venue'), host('remote')], threshold: 2 }),
+    v30.PartyToParticipant.create({ participants: [createHost('venue'), createHost('remote')], threshold: 2 }),
   );
   await expect(check()).resolves.toBe('venue');
   expect(missing.mock.calls.map(([, participant]) => participant)).toEqual(['venue', 'remote']);
@@ -68,7 +70,11 @@ it('checks remote co-hosts while classifying a confirming venue-hosted party as 
 it('checks the approved pool factories and exact DAR packages for each active participant', async () => {
   const { dar, packageFor, missing } = setup(
     v30.PartyToParticipant.create({
-      participants: [host('remote', SUBMISSION), { ...host('joining'), onboarding: {} }, host('observer', OBSERVATION)],
+      participants: [
+        createHost('remote', SUBMISSION),
+        { ...createHost('joining'), onboarding: {} },
+        createHost('observer', OBSERVATION),
+      ],
       threshold: 1,
     }),
   );
@@ -96,7 +102,7 @@ it('vets private factories from each issuer using disclosures for the current po
     ...Object.values(quote).map((contractId) => ({ contractId, templateId: `${quoteId}:Registry:Factory` })),
   ];
   vi.stubEnv('DEX_REGISTRY_FACTORY_DISCLOSURES', JSON.stringify(disclosures));
-  const mapping = v30.PartyToParticipant.create({ participants: [host('remote')], threshold: 1 });
+  const mapping = v30.PartyToParticipant.create({ participants: [createHost('remote')], threshold: 1 });
   const { dar, packageFor, missing } = setup(mapping, { base, quote, lp: token });
   const { api } = venue.operatorLedger;
   packageFor.mockImplementation((_api, contractId) =>
@@ -123,7 +129,7 @@ it('vets private factories from each issuer using disclosures for the current po
 });
 
 it('rejects a remote party when a registry dependency is missing from its host vetting', async () => {
-  const { missing } = setup(v30.PartyToParticipant.create({ participants: [host('remote')], threshold: 1 }));
+  const { missing } = setup(v30.PartyToParticipant.create({ participants: [createHost('remote')], threshold: 1 }));
   missing.mockResolvedValueOnce([]).mockResolvedValueOnce([dependencyId]);
   const result = check();
   await expect(result).rejects.toMatchObject({
@@ -138,18 +144,24 @@ it.each([
   ['no mapping', undefined],
   [
     'below the confirmation threshold',
-    v30.PartyToParticipant.create({ participants: [host('remote'), host('observer', OBSERVATION)], threshold: 2 }),
+    v30.PartyToParticipant.create({
+      participants: [createHost('remote'), createHost('observer', OBSERVATION)],
+      threshold: 2,
+    }),
   ],
   [
     'the venue observes and a remote host confirms',
-    v30.PartyToParticipant.create({ participants: [host('remote'), host('venue', OBSERVATION)], threshold: 1 }),
+    v30.PartyToParticipant.create({
+      participants: [createHost('remote'), createHost('venue', OBSERVATION)],
+      threshold: 1,
+    }),
   ],
   [
     'hosting is freezing',
     v31.PartyToParticipant.create({
       participants: [
-        { ...host('remote'), state: ACTIVE },
-        { ...host('joining'), state: FREEZING },
+        { ...createHost('remote'), state: ACTIVE },
+        { ...createHost('joining'), state: FREEZING },
       ],
       threshold: 1,
     }),

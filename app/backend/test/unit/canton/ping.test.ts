@@ -34,7 +34,7 @@ function mockHistory({ tx = {}, event = {}, pruned = 0 }: { tx?: object; event?:
     events: [{ CreatedEvent: { ...ping, ...event } }],
     ...tx,
   };
-  vi.spyOn(ledger, 'ledgerEnd').mockResolvedValue(42);
+  vi.spyOn(ledger, 'loadLedgerEnd').mockResolvedValue(42);
   vi.spyOn(ledger.api, 'get').mockResolvedValue({ participantPrunedUpToInclusive: pruned });
   const post = vi.fn((resource: string, { body }: { body: { beginOffsetExclusive: number } }) => {
     if (resource !== '/v2/updates/get-updates-page') throw new Error('Unexpected participant operation: ' + resource);
@@ -55,7 +55,7 @@ function mockHistory({ tx = {}, event = {}, pruned = 0 }: { tx?: object; event?:
 
 it('reads all Ping pages using only the operator projection', async () => {
   const post = mockHistory();
-  expect(await findPing(ledger, query)).toBe(true);
+  expect(await findPing(ledger, query)).toBe('found');
   expect(post.mock.calls.map(([, { body }]) => body.beginOffsetExclusive)).toEqual([40, 41]);
   const templateId = '#canton-builtin-admin-workflow-ping:Canton.Internal.Ping:Ping';
   const cumulative = [{ identifierFilter: { TemplateFilter: { value: { templateId } } } }];
@@ -87,7 +87,7 @@ it.each([
   ['archival alone', { tx: { events: [{ ArchivedEvent: { templateId: ping.templateId } }] } }],
 ] as const)('rejects Ping with %s', async (_, mutation) => {
   mockHistory(mutation);
-  expect(await findPing(ledger, query)).toBe(false);
+  expect(await findPing(ledger, query)).toBe('absent');
 });
 
 it.each([40, 43, 41.5, undefined])('rejects an inconsistent page with Ping offset %s', async (offset) => {
@@ -99,11 +99,11 @@ it('requires complete history to establish absence but accepts a surviving valid
   mockHistory({ pruned: 41, event: { observers: [] } });
   await expect(findPing(ledger, query)).resolves.toBe('incomplete');
   mockHistory({ pruned: 41 });
-  expect(await findPing(ledger, query)).toBe(true);
+  expect(await findPing(ledger, query)).toBe('found');
 });
 
 it('rejects an invalid proof deadline before reading ledger history', async () => {
-  const end = vi.spyOn(ledger, 'ledgerEnd');
+  const end = vi.spyOn(ledger, 'loadLedgerEnd');
   await expect(findPing(ledger, { ...query, recordedThrough: 'invalid' })).rejects.toThrow('Invalid ledger timestamp');
   expect(end).not.toHaveBeenCalled();
 });

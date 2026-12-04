@@ -12,6 +12,10 @@ import {
 import { status } from '@grpc/grpc-js';
 import { configureSync } from '@logtape/logtape';
 import { DecoratorHandler, getGlobalDispatcher, setGlobalDispatcher, type Dispatcher } from 'undici';
+import { type JsonObject, parseCantonError, requireObject, requireText } from './helpers.js';
+
+const HTTP_DEADLINE_MS = 60_000;
+const ACTIVE_CONTRACTS_PAGE_SIZE = 1_000;
 
 // The SDK uses Node fetch without a signal option. Abort at the HTTP transport
 // so token discovery and ledger calls keep the same deadline, including response bodies.
@@ -25,7 +29,7 @@ const deadline: Dispatcher.DispatchInterceptor = (dispatch) => (options, handler
     clearTimeout(timer);
     timer = setTimeout(() => {
       controller.abort(new Error('Participant HTTP request timed out'));
-    }, 60_000).unref();
+    }, HTTP_DEADLINE_MS).unref();
     handler.onRequestStart?.(controller, context);
   };
   bounded.onResponseEnd = (controller, trailers) => {
@@ -44,7 +48,7 @@ const deadline: Dispatcher.DispatchInterceptor = (dispatch) => (options, handler
 };
 setGlobalDispatcher(getGlobalDispatcher().compose(deadline));
 
-// wallet-auth 2.4 logs token responses at INFO. Keep this category disabled,
+// UPGRADE(core-wallet-auth 2.4): it logs token responses at INFO. Keep this category disabled,
 // including when application logging is enabled; request failures still propagate.
 configureSync({
   sinks: {},
@@ -54,7 +58,7 @@ configureSync({
   ],
 });
 
-// core-provider-ledger 1.18's declaration re-export omits .js under NodeNext.
+// UPGRADE(core-provider-ledger 1.18): its declaration re-export omits .js under NodeNext.
 // Keep its public constructor contract typed until that declaration is fixed.
 type SDKProvider = Extract<SDKOptions, { ledgerProvider: unknown }>['ledgerProvider'];
 type LedgerProviderWithOperations = SDKProvider & {
@@ -79,7 +83,10 @@ type Routes<M extends HttpMethod> = {
 type RouteArgs<O extends Operation> = Omit<O['ledgerApi']['params'], 'requestMethod' | 'resource'>;
 
 /** Binds an HTTP method to the provider. The caller supplies the resource and its arguments. */
-function route<T extends Record<string, Operation>>(provider: LedgerProviderWithOperations, requestMethod: HttpMethod) {
+function createRoute<T extends Record<string, Operation>>(
+  provider: LedgerProviderWithOperations,
+  requestMethod: HttpMethod,
+) {
   return <R extends keyof T & string>(
     resource: R,
     ...[args]: object extends RouteArgs<T[R]> ? [args?: RouteArgs<T[R]>] : [args: RouteArgs<T[R]>]
@@ -91,19 +98,19 @@ function route<T extends Record<string, Operation>>(provider: LedgerProviderWith
 }
 
 /** Typed Ledger API calls for one provider. The resource path selects the request and response types. */
-function ledgerApi(provider: LedgerProviderWithOperations) {
+function createLedgerApi(provider: LedgerProviderWithOperations) {
   return {
-    get: route<Routes<'get'>>(provider, 'get'),
-    post: route<Routes<'post'>>(provider, 'post'),
-    patch: route<Routes<'patch'>>(provider, 'patch'),
+    get: createRoute<Routes<'get'>>(provider, 'get'),
+    post: createRoute<Routes<'post'>>(provider, 'post'),
+    patch: createRoute<Routes<'patch'>>(provider, 'patch'),
     /** Lists the party's synchronizers with an optional identity provider filter. A missing list becomes empty. */
-    async connectedSynchronizers(query: { party: string; identityProviderId?: string }) {
+    async listConnectedSynchronizers(query: { party: string; identityProviderId?: string }) {
       const { connectedSynchronizers = [] } = await SynchronizerResolver.fetchConnectedSynchronizers(provider, query);
       return connectedSynchronizers;
     },
   };
 }
-export type LedgerApi = ReturnType<typeof ledgerApi>;
+export type LedgerApi = ReturnType<typeof createLedgerApi>;
 
 export type LedgerUserOptions =
   | { primaryParty?: string; rights?: LedgerCommonSchemas['Right'][]; preservePrimaryParty?: never }
@@ -133,7 +140,7 @@ export async function ensureActiveLedgerUser(
     };
     ({ user } = await api.post('/v2/users', { body: { user: identity, rights } }));
   } catch (error) {
-    const { code }: { code?: unknown } = typeof error === 'object' && error !== null ? error : {};
+    const { code } = parseCantonError(error);
     if (code !== 'USER_ALREADY_EXISTS' && code !== status.ALREADY_EXISTS) throw error;
     ({ user } = await api.get('/v2/users/{user-id}', {
       path: { 'user-id': userId },
@@ -156,7 +163,7 @@ export async function ensureActiveLedgerUser(
   return true;
 }
 
-export async function packageRegistered(api: LedgerApi, packageId: string): Promise<boolean> {
+export async function isPackageRegistered(api: LedgerApi, packageId: string): Promise<boolean> {
   const { packageStatus } = await api.get('/v2/packages/{package-id}/status', {
     path: { 'package-id': packageId },
   });
@@ -164,7 +171,7 @@ export async function packageRegistered(api: LedgerApi, packageId: string): Prom
 }
 
 /** Returns the package ID of an active contract the reader can see. */
-export async function activeContractPackageId(
+export async function findActiveContractPackageId(
   api: LedgerApi,
   contractId: string,
   reader: string,
@@ -182,60 +189,33 @@ export async function activeContractPackageId(
   return event.templateId.split(':')[0] || undefined;
 }
 
-export async function serviceUserRights(ledger: Ledger) {
-  const { rights = [] } = await (await ledger.sdk()).user.rights.list();
+export async function listServiceUserRights(ledger: Ledger) {
+  const { rights = [] } = await (await ledger.loadSdk()).user.rights.list();
   return rights;
 }
 
-export function readableParties(rights: readonly LedgerCommonSchemas['Right'][]): string[] | 'any' {
-  if (rights.some(({ kind }) => kind && ('CanReadAsAnyParty' in kind || 'CanActAsAnyParty' in kind))) return 'any';
+/** Whose contracts a ledger user may read: every party's, or those of the listed parties. */
+export type ReadableParties = { scope: 'any' } | { scope: 'parties'; parties: readonly string[] };
+
+export function getReadableParties(rights: readonly LedgerCommonSchemas['Right'][]): ReadableParties {
+  if (rights.some(({ kind }) => kind && ('CanReadAsAnyParty' in kind || 'CanActAsAnyParty' in kind))) {
+    return { scope: 'any' };
+  }
   const readers = rights.flatMap(({ kind }) => {
     if (kind && 'CanReadAs' in kind) return [kind.CanReadAs.value.party];
     if (kind && 'CanActAs' in kind) return [kind.CanActAs.value.party];
     return [];
   });
-  return [...new Set(readers)];
+  return { scope: 'parties', parties: [...new Set(readers)] };
 }
 
 /** Reads the named user's rights with the credentials on this connection. */
-export async function userRights(api: LedgerApi, userId: string) {
+export async function listUserRights(api: LedgerApi, userId: string) {
   return (await api.get('/v2/users/{user-id}/rights', { path: { 'user-id': userId } })).rights ?? [];
 }
-
-/** Parses an RFC 3339 UTC timestamp with up to nine fraction digits. */
-export function epochNanos(timestamp: string): bigint {
-  const [, seconds, fraction = ''] = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?Z$/.exec(timestamp) ?? [];
-  if (!seconds) throw new Error('Invalid ledger timestamp');
-  const date = new Date(seconds + 'Z');
-  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 19) !== seconds) {
-    throw new Error('Invalid ledger timestamp');
-  }
-  return BigInt(date.getTime()) * 1_000_000n + BigInt(fraction.padEnd(9, '0'));
-}
-
-type JsonObject = Record<string, unknown>;
 export type Command = LedgerCommonSchemas['Command'];
 
 export type Transaction = LedgerCommonSchemas['JsTransaction'];
-
-/** Narrows an untyped contract payload field to an object; arrays and scalars are rejected. */
-export function requireObject(value: unknown): JsonObject {
-  if (typeof value !== 'object' || value === null || Array.isArray(value))
-    throw new Error('Expected an object in the contract payload');
-  return value as JsonObject;
-}
-
-/** Narrows an untyped contract payload field to a list. */
-export function requireList(value: unknown): unknown[] {
-  if (!Array.isArray(value)) throw new Error('Expected a list in the contract payload');
-  return value;
-}
-
-/** Narrows an untyped contract payload field to a nonempty string. */
-export function requireText(value: unknown): string {
-  if (typeof value !== 'string' || !value) throw new Error('Expected a nonempty string in the contract payload');
-  return value;
-}
 
 /** The OAuth client supplies the credentials. The service user ID goes on submitted commands. */
 interface ServiceIdentity {
@@ -257,10 +237,12 @@ export interface Contract {
   readonly templateId: string;
   readonly value: JsonObject;
   readonly createdEventBlob: string;
+  /** When the contract was created. A lock that expires after a duration counts from this instant. */
+  readonly createdAt: string;
 }
 
 /** A client-credentials token source for one OAuth client. The Wallet SDK caches and refreshes the token. */
-export function serviceTokens(identity: Omit<ServiceIdentity, 'userId'>): AuthTokenProvider {
+export function createServiceTokens(identity: Omit<ServiceIdentity, 'userId'>): AuthTokenProvider {
   return new AuthTokenProvider({
     method: 'client_credentials',
     configUrl: identity.configUrl.href,
@@ -268,7 +250,7 @@ export function serviceTokens(identity: Omit<ServiceIdentity, 'userId'>): AuthTo
   });
 }
 
-async function authenticatedUser(api: LedgerApi, expectedId: string) {
+async function requireAuthenticatedUser(api: LedgerApi, expectedId: string) {
   const { user } = await api.get('/v2/authenticated-user', { query: {} });
   if (user.id !== expectedId) throw new Error('The participant authenticated a different Ledger user');
   return user;
@@ -279,7 +261,7 @@ async function authenticatedUser(api: LedgerApi, expectedId: string) {
  * disclosure blobs. Requires read access to the party. Rejects unexpected template IDs, a changed
  * offset or a repeated page token.
  */
-export async function activeContracts(
+export async function listActiveContracts(
   api: LedgerApi,
   party: string,
   templates: readonly Template[],
@@ -294,7 +276,7 @@ export async function activeContracts(
   const contracts: Contract[] = [];
   let pageToken = '';
   const seen = new Set<string>();
-  // SDK 1.7's raw continuation filters on createArgument.owner; its paginated
+  // UPGRADE(wallet-sdk 1.7): its raw continuation filters on createArgument.owner; its paginated
   // reader has no cursor guard. Use the SDK provider to retain our snapshot checks.
   do {
     const page = await api.post('/v2/state/active-contracts-page', {
@@ -302,13 +284,14 @@ export async function activeContracts(
         activeAtOffset,
         eventFormat,
         ...(pageToken ? { pageToken } : {}),
-        maxPageSize: 1_000,
+        maxPageSize: ACTIVE_CONTRACTS_PAGE_SIZE,
       },
     });
     if (page.activeAtOffset !== activeAtOffset) throw new Error('Participant changed the active-contract snapshot');
     for (const { contractEntry } of page.activeContracts) {
       if (!contractEntry || !('JsActiveContract' in contractEntry)) continue;
-      const { contractId, templateId, createArgument, createdEventBlob } = contractEntry.JsActiveContract.createdEvent;
+      const { contractId, templateId, createArgument, createdEventBlob, createdAt } =
+        contractEntry.JsActiveContract.createdEvent;
       if (!ids.has(templateId)) {
         throw new Error(`Ledger contract template ${templateId} does not match the configured package IDs`);
       }
@@ -317,6 +300,7 @@ export async function activeContracts(
         templateId,
         value: requireObject(createArgument),
         createdEventBlob: requireText(createdEventBlob),
+        createdAt: requireText(createdAt),
       });
     }
     pageToken = page.nextPageToken ?? '';
@@ -337,13 +321,13 @@ export class Ledger {
     baseUrl: string,
     readonly identity: ServiceIdentity,
   ) {
-    const tokens = serviceTokens(identity);
+    const tokens = createServiceTokens(identity);
     let verified: string | undefined;
     let authenticating: Promise<string> | undefined;
     const verifyToken = async () => {
       const token = await tokens.getAccessToken();
       if (token !== verified) {
-        await authenticatedUser(ledgerForCaller(baseUrl, token), identity.userId);
+        await requireAuthenticatedUser(createLedgerForCaller(baseUrl, token), identity.userId);
         verified = token;
       }
       return token;
@@ -359,11 +343,11 @@ export class Ledger {
         getAuthContext: async () => ({ accessToken: await getAccessToken(), userId: identity.userId }),
       },
     });
-    this.api = ledgerApi(this.provider);
+    this.api = createLedgerApi(this.provider);
   }
 
   /** The Wallet SDK, initialized once. A failed initialization is retried on the next call. */
-  sdk(): Promise<SDKInterface> {
+  loadSdk(): Promise<SDKInterface> {
     this.connecting ??= SDK.create<LedgerTypes>({ ledgerProvider: this.provider }).catch((error: unknown) => {
       this.connecting = undefined;
       throw error;
@@ -372,20 +356,20 @@ export class Ledger {
   }
 
   /** Reads the authenticated service user's primary party. Throws if the user has none. */
-  async primaryParty(): Promise<string> {
-    const user = await authenticatedUser(this.api, this.identity.userId);
+  async loadPrimaryParty(): Promise<string> {
+    const user = await requireAuthenticatedUser(this.api, this.identity.userId);
     if (!user.primaryParty) throw new Error('The service user has no primary party');
     return user.primaryParty;
   }
 
   /** Reads the party's active contracts of the supplied templates at the current ledger end. */
-  async contracts(party: string, templates: readonly Template[]): Promise<Contract[]> {
-    return activeContracts(this.api, party, templates, await this.ledgerEnd());
+  async listContracts(party: string, templates: readonly Template[]): Promise<Contract[]> {
+    return listActiveContracts(this.api, party, templates, await this.loadLedgerEnd());
   }
 
   /** Reads the ledger end and checks that it is a nonnegative safe integer. */
-  async ledgerEnd(): Promise<number> {
-    const end = await (await this.sdk()).ledger.ledgerEnd();
+  async loadLedgerEnd(): Promise<number> {
+    const end = await (await this.loadSdk()).ledger.ledgerEnd();
     if (!Number.isSafeInteger(end) || end < 0) {
       throw new Error('Participant ledger offset is not a safe nonnegative integer');
     }
@@ -408,7 +392,7 @@ export class Ledger {
       readonly disclosedContracts?: readonly LedgerCommonSchemas['DisclosedContract'][];
     } = {},
   ): Promise<Transaction> {
-    // SDK 1.7's internal.submit omits deduplicationPeriod and the transaction body.
+    // UPGRADE(wallet-sdk 1.7): its internal.submit omits deduplicationPeriod and the transaction body.
     const { transaction } = await this.api.post('/v2/commands/submit-and-wait-for-transaction', {
       body: {
         commands: {
@@ -431,20 +415,27 @@ export class Ledger {
 }
 
 /** Creates a Ledger API client that authenticates with the caller's bearer token. */
-export function ledgerForCaller(baseUrl: string, accessToken: string): LedgerApi {
-  return ledgerApi(new SDKLedgerProvider({ baseUrl, accessTokenProvider: AuthTokenProvider.fromToken(accessToken) }));
+export function createLedgerForCaller(baseUrl: string, accessToken: string): LedgerApi {
+  return createLedgerApi(
+    new SDKLedgerProvider({ baseUrl, accessTokenProvider: AuthTokenProvider.fromToken(accessToken) }),
+  );
 }
 
 /** Creates a Wallet SDK that authenticates with the caller's bearer token and can read token-standard contracts. */
-export async function sdkForCaller(baseUrl: string, accessToken: string) {
+export async function createSdkForCaller(baseUrl: string, accessToken: string) {
   const sdk = await SDK.create<LedgerTypes>({
     ledgerProvider: new SDKLedgerProvider({ baseUrl, accessTokenProvider: AuthTokenProvider.fromToken(accessToken) }),
   });
   return sdk.extend({ token: { auth: { method: 'static', token: accessToken }, registries: [] } });
 }
-export type CallerSdk = Awaited<ReturnType<typeof sdkForCaller>>;
+export type CallerSdk = Awaited<ReturnType<typeof createSdkForCaller>>;
 
 /** An exercise command pinned to the template's exact package ID. */
-export function exercise(template: Template, contractId: string, choice: string, choiceArgument: JsonObject): Command {
+export function createExerciseCommand(
+  template: Template,
+  contractId: string,
+  choice: string,
+  choiceArgument: JsonObject,
+): Command {
   return { ExerciseCommand: { templateId: template.id, contractId, choice, choiceArgument } };
 }

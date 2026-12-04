@@ -2,15 +2,15 @@ import { deepStrictEqual, partialDeepStrictEqual } from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
-import { ledgerForCaller, serviceTokens } from '../backend/src/canton/ledger.js';
+import { createLedgerForCaller, createServiceTokens } from '../backend/src/canton/ledger.js';
 import { ensureDexLedgerUser } from '../backend/src/iam/ledger-user.js';
 import {
   dexAudience,
   dexIdentityProviderId as realm,
   keycloakIssuer,
   ledgerApiUrl,
-  port,
-  required,
+  requirePort,
+  requireEnv,
 } from '../backend/src/platform/config.js';
 import { ensureDemoLogin, keycloakAdmin, ledgerAudienceMapper, walletProvisionerCredentials } from './identities.js';
 
@@ -32,10 +32,10 @@ async function walletUser(name: string) {
       firstName: 'Wallet',
       lastName: 'Trader',
     },
-    required('WALLET_USER_PASSWORD'),
+    requireEnv('WALLET_USER_PASSWORD'),
   );
-  const token = await serviceTokens(provisioner).getAccessToken();
-  await ensureDexLedgerUser(ledgerForCaller(ledgerApiUrl, token), id, { preservePrimaryParty: true });
+  const token = await createServiceTokens(provisioner).getAccessToken();
+  await ensureDexLedgerUser(createLedgerForCaller(ledgerApiUrl, token), id, { preservePrimaryParty: true });
   console.log(`Wallet user ${username} is available on the venue participant`);
 }
 
@@ -75,12 +75,12 @@ async function walletClient(publicClient: string, publicUrl: string) {
 }
 
 async function setup() {
-  const publicClient = required('WALLET_CLIENT_ID');
-  const gatewayPort = port('WALLET_GATEWAY_PORT');
+  const publicClient = requireEnv('WALLET_CLIENT_ID');
+  const gatewayPort = requirePort('WALLET_GATEWAY_PORT');
   const publicUrl = `http://localhost:${String(gatewayPort)}`;
   await walletClient(publicClient, publicUrl);
   const sqlite = (name: string) => ({ connection: { type: 'sqlite', database: `/home/nonroot/${name}.sqlite` } });
-  const webPort = port('DEX_WEB_PORT');
+  const webPort = requirePort('DEX_WEB_PORT');
   await writeFile(
     '/config/gateway.json',
     JSON.stringify({

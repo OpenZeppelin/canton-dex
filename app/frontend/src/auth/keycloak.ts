@@ -3,7 +3,7 @@ import Keycloak, { type KeycloakServerConfig } from 'keycloak-js';
 /** Who the identity provider says is signed in. Roles never come from here. */
 export type AuthState =
   | { status: 'starting' | 'anonymous' }
-  | { status: 'authenticated'; issuer: string; subject: string }
+  | { status: 'authenticated'; issuer: string; subject: string; username?: string }
   | { status: 'failed'; error: Error };
 
 export interface AuthAdapter {
@@ -16,8 +16,11 @@ export interface AuthAdapter {
   register: () => Promise<void>;
   logout: () => Promise<void>;
   /** Only the API client calls this, before each request. Nothing stores its result. */
-  accessToken: () => Promise<string | null>;
+  loadAccessToken: () => Promise<string | null>;
 }
+
+/** A token that expires sooner than this is refreshed before it is used. */
+const MIN_TOKEN_VALIDITY_SECONDS = 30;
 
 export function createKeycloakAuth(config: KeycloakServerConfig): AuthAdapter {
   const keycloak = new Keycloak(config);
@@ -35,7 +38,13 @@ export function createKeycloakAuth(config: KeycloakServerConfig): AuthAdapter {
     if (!keycloak.authenticated || !claims) publish({ status: 'anonymous' });
     else if (!claims.sub || !claims.iss)
       publish({ status: 'failed', error: new Error('Your sign-in could not be verified. Please sign in again.') });
-    else publish({ status: 'authenticated', issuer: claims.iss, subject: claims.sub });
+    else
+      publish({
+        status: 'authenticated',
+        issuer: claims.iss,
+        subject: claims.sub,
+        ...(typeof claims.preferred_username === 'string' && { username: claims.preferred_username }),
+      });
   }
 
   return {
@@ -43,7 +52,7 @@ export function createKeycloakAuth(config: KeycloakServerConfig): AuthAdapter {
       keycloak.onAuthSuccess = publishSession;
       keycloak.onAuthLogout = publishSession;
       keycloak.onTokenExpired = () => {
-        void keycloak.updateToken(30).catch(() => {
+        void keycloak.updateToken(MIN_TOKEN_VALIDITY_SECONDS).catch(() => {
           keycloak.clearToken();
         });
       };
@@ -67,9 +76,9 @@ export function createKeycloakAuth(config: KeycloakServerConfig): AuthAdapter {
     login: () => keycloak.login({ redirectUri }),
     register: () => keycloak.register({ redirectUri }),
     logout: () => keycloak.logout({ redirectUri }),
-    async accessToken() {
+    async loadAccessToken() {
       if (!keycloak.authenticated) return null;
-      return keycloak.updateToken(30).then(
+      return keycloak.updateToken(MIN_TOKEN_VALIDITY_SECONDS).then(
         () => keycloak.token ?? null,
         () => null,
       );

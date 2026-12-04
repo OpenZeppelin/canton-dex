@@ -1,13 +1,34 @@
 import type { Onboarding } from '@canton-dex/shared';
 import { describe, expect, it } from 'vitest';
-import { APPROVE, hasDatabase, REJECT, reviewablePool, useOnboardingApp } from './harness.js';
+import {
+  APPROVE,
+  createDelegated,
+  hasDatabase,
+  NOT_DELEGATED,
+  REJECT,
+  toSubject,
+  useOnboardingApp,
+} from './harness.js';
 
 describe.skipIf(!hasDatabase)('operator reviews', () => {
   const t = useOnboardingApp();
-  const { operatorPools, request, review, apply } = t;
+  const { loadOperatorPools, request, review, apply } = t;
 
-  it('accepts applications without pools and only approves eligible nonempty selections', async () => {
-    operatorPools.mockResolvedValueOnce([]);
+  const operatorPools = ['operator-pool'];
+
+  it.each([
+    ['approves a pool while the delegation covers none', APPROVE, []],
+    ['approves no pool', { ...APPROVE, approvedPoolIds: [] }, operatorPools],
+    ['approves a pool outside the delegation', { ...APPROVE, approvedPoolIds: ['unmanaged-pool'] }, operatorPools],
+    ['suggests an invalid party name', { ...APPROVE, partyHint: 'invalid' }, operatorPools],
+    ['rejects with approved pools', { ...REJECT, approvedPoolIds: ['operator-pool'] }, operatorPools],
+  ])('answers 400 to a review that %s', async (decision, payload, delegated) => {
+    const onboarding = await apply(toSubject('invalid-review', decision));
+    loadOperatorPools.mockResolvedValueOnce(createDelegated(delegated));
+    expect((await review('operator', onboarding.id, payload)).statusCode).toBe(400);
+  });
+
+  it('approves an eligible selection and answers a repeated review the same way', async () => {
     const onboarding = await apply('approval-trader');
     await expect(
       t.db
@@ -16,15 +37,6 @@ describe.skipIf(!hasDatabase)('operator reviews', () => {
         .where('id', '=', onboarding.id)
         .execute(),
     ).rejects.toMatchObject({ code: '23514' });
-    for (const invalid of [
-      APPROVE,
-      { ...APPROVE, approvedPoolIds: [] },
-      { ...APPROVE, approvedPoolIds: ['unmanaged-pool'] },
-      { ...APPROVE, partyHint: 'invalid' },
-      { ...REJECT, approvedPoolIds: ['operator-pool'] },
-    ]) {
-      expect((await review('operator', onboarding.id, invalid)).statusCode).toBe(400);
-    }
     const decision = { ...APPROVE, partyHint: 'dex_approved' };
     const approved = await review('operator', onboarding.id, decision);
     expect(approved.statusCode).toBe(200);
@@ -46,17 +58,17 @@ describe.skipIf(!hasDatabase)('operator reviews', () => {
 
   it('serializes competing reviews and keeps rejection after the server restarts', async () => {
     const onboarding = await apply('rejected-trader');
-    operatorPools.mockResolvedValueOnce(null);
+    loadOperatorPools.mockResolvedValueOnce(NOT_DELEGATED);
     expect((await request('operator', 'GET', '/v1/pools')).json()).toEqual([]);
-    operatorPools.mockResolvedValueOnce(null);
+    loadOperatorPools.mockResolvedValueOnce(NOT_DELEGATED);
     expect((await request('operator', 'GET', '/v1/admin/onboardings')).statusCode).toBe(403);
-    operatorPools.mockResolvedValueOnce(null);
+    loadOperatorPools.mockResolvedValueOnce(NOT_DELEGATED);
     expect((await review('operator', onboarding.id, REJECT)).statusCode).toBe(403);
-    operatorPools.mockResolvedValueOnce([]);
+    loadOperatorPools.mockResolvedValueOnce(createDelegated([]));
     const rejected = await review('operator', onboarding.id, REJECT);
     expect(rejected.statusCode).toBe(200);
     expect((await review('operator', onboarding.id, REJECT)).json()).toEqual(rejected.json());
-    operatorPools.mockResolvedValueOnce(null);
+    loadOperatorPools.mockResolvedValueOnce(NOT_DELEGATED);
     expect((await review('operator', onboarding.id, REJECT)).statusCode).toBe(403);
     expect((await review('operator', onboarding.id, APPROVE)).statusCode).toBe(409);
     const concurrent = await apply('concurrent-trader');
@@ -115,7 +127,7 @@ describe.skipIf(!hasDatabase)('operator reviews', () => {
 
     it('accepts a hint of 64 characters and twenty pools', async () => {
       const pools = Array.from({ length: 20 }, (_, index) => `pool-${String(index).padStart(2, '0')}`);
-      operatorPools.mockResolvedValue(pools.map(reviewablePool));
+      loadOperatorPools.mockResolvedValue(createDelegated(pools));
       const onboarding = await apply('review-limits-trader');
       const partyHint = `dex_${'a'.repeat(60)}`;
       const response = await review('operator', onboarding.id, {
@@ -135,7 +147,7 @@ describe.skipIf(!hasDatabase)('operator reviews', () => {
 
   describe('decisions', () => {
     it('stores the approved pools once, sorted, and treats a reordered repeat as the same review', async () => {
-      operatorPools.mockResolvedValue(['b-pool', 'a-pool'].map(reviewablePool));
+      loadOperatorPools.mockResolvedValue(createDelegated(['b-pool', 'a-pool']));
       const onboarding = await apply('sorted-pools-trader');
       const decision = { decision: 'APPROVED', approvedPoolIds: ['b-pool', 'a-pool', 'b-pool'], partyHint: null };
       const approved = (await review('operator', onboarding.id, decision)).json<Onboarding>();
@@ -155,7 +167,7 @@ describe.skipIf(!hasDatabase)('operator reviews', () => {
       ['another party hint', { partyHint: 'dex_other' }],
       ['a rejection', REJECT],
     ])('refuses a repeat with %s once a review is saved', async (_case, changes) => {
-      operatorPools.mockResolvedValue(['operator-pool', 'other-pool'].map(reviewablePool));
+      loadOperatorPools.mockResolvedValue(createDelegated(['operator-pool', 'other-pool']));
       const onboarding = await apply(`changed-review-${_case.replaceAll(' ', '-')}`);
       const first = { ...APPROVE, partyHint: 'dex_first' };
       expect((await review('operator', onboarding.id, first)).statusCode).toBe(200);
@@ -189,8 +201,8 @@ describe.skipIf(!hasDatabase)('operator reviews', () => {
     it('does not issue anything when it approves a trader without a registered party', async () => {
       const onboarding = await apply('approval-only-trader');
       expect((await review('operator', onboarding.id, APPROVE)).json<Onboarding>().status).toBe('AWAITING_PARTY');
-      expect(t.issuance.ledgerEnd).not.toHaveBeenCalled();
-      expect(t.issuance.issue).not.toHaveBeenCalled();
+      expect(t.ledger.loadLedgerEnd).not.toHaveBeenCalled();
+      expect(t.ledger.issue).not.toHaveBeenCalled();
     });
   });
 });

@@ -5,22 +5,21 @@ import { externalParties } from '../../../src/onboarding/external-parties.js';
 import { onboardingLedger } from '../../../src/onboarding/onboarding-ledger.js';
 import { backendHost, keycloakIssuer } from '../../../src/platform/config.js';
 import type * as server from '../../../src/platform/server.js';
-import { unusedDatabase } from '../../database-fixture.js';
+import { createUnusedDatabase } from '../../database-fixture.js';
 
 test('the compiled API starts and protects the onboarding routes', async () => {
   const { createApp } = await vi.importActual<typeof server>('../../../dist/platform/server.js');
+  const rejectPoolQuery = () => {
+    throw new Error('Anonymous requests do not read pools');
+  };
   const app = await createApp({
-    db: unusedDatabase(),
+    db: createUnusedDatabase(),
     issuer: keycloakIssuer,
     jwks: () => {
       throw new Error('Anonymous requests do not load signing keys');
     },
-    operatorPools: () => {
-      throw new Error('Anonymous requests do not read pools');
-    },
-    traderPools: () => {
-      throw new Error('Anonymous requests do not read pools');
-    },
+    loadOperatorPools: rejectPoolQuery,
+    listTraderPools: rejectPoolQuery,
     parties: vi.mockObject(externalParties),
     ledger: vi.mockObject(onboardingLedger),
     faucet: vi.mockObject(faucetLedger),

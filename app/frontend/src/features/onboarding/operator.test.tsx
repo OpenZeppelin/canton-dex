@@ -1,15 +1,15 @@
 import type { DexClient, Onboarding } from '@canton-dex/client';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { clientForTest, reviewablePools as pools } from '../../test/client';
-import { applied, clickButton, onboardingIn, signer } from '../../test/onboarding';
+import { reviewablePools } from '../../test/client';
+import { applied, clickButton, clientForTest, createOnboardingIn, signer } from '../../test/onboarding';
 import { OperatorOnboarding } from './OperatorOnboarding';
 
 function setup(applications: Onboarding[] = [applied]) {
   const client: DexClient = clientForTest();
   const list = vi.spyOn(client.admin, 'listOnboardings').mockResolvedValue(applications);
-  const listPools = vi.spyOn(client.pools, 'list').mockResolvedValue(pools);
-  const review = vi.spyOn(client.admin, 'reviewOnboarding').mockResolvedValue(onboardingIn('AWAITING_PARTY'));
+  const listPools = vi.spyOn(client.pools, 'listPools').mockResolvedValue(reviewablePools);
+  const review = vi.spyOn(client.admin, 'reviewOnboarding').mockResolvedValue(createOnboardingIn('AWAITING_PARTY'));
   render(<OperatorOnboarding client={client} />);
   return { client, list, listPools, review };
 }
@@ -47,7 +47,7 @@ describe('the list of applications', () => {
     ['COMPLETED', 'Approved'],
     ['REJECTED', 'Rejected'],
   ] as const)('labels an application in %s as %s', async (status, label) => {
-    setup([onboardingIn(status)]);
+    setup([createOnboardingIn(status)]);
     const row = (await screen.findByRole('button', { name: applied.application.legalName })).closest('tr');
     expect(row).not.toBeNull();
     expect(within(row as HTMLElement).getByText(label)).toBeDefined();
@@ -71,7 +71,7 @@ describe('the list of applications', () => {
   });
 
   it('shows the saved decision instead of the review controls', async () => {
-    const { listPools } = setup([onboardingIn('AWAITING_PARTY')]);
+    const { listPools } = setup([createOnboardingIn('AWAITING_PARTY')]);
     await clickButton(applied.application.legalName);
     await screen.findByRole('heading', { name: 'Venue decision' });
     expect(screen.getByText('Application approved.')).toBeDefined();
@@ -82,11 +82,11 @@ describe('the list of applications', () => {
   });
 
   it.each([
-    ['no party before the trader verifies one', onboardingIn('AWAITING_PARTY'), 'None yet'],
-    ['a party registered with the Snap', onboardingIn('COMPLETED'), `dex_patagonia::${signer.fingerprint}`],
+    ['no party before the trader verifies one', createOnboardingIn('AWAITING_PARTY'), 'None yet'],
+    ['a party registered with the Snap', createOnboardingIn('COMPLETED'), `dex_patagonia::${signer.fingerprint}`],
     [
       'a party linked from a wallet',
-      { ...onboardingIn('AWAITING_PARTY'), status: 'COMPLETED', verifiedPartyId: 'alice::1220ab' },
+      { ...createOnboardingIn('AWAITING_PARTY'), status: 'COMPLETED', verifiedPartyId: 'alice::1220ab' },
       'alice::1220ab',
     ],
   ] as const)('shows %s', async (_, onboarding, party) => {
@@ -160,7 +160,7 @@ describe('reviewing an application', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'deXAU/cUSDC' }));
     fireEvent.click(first);
     fireEvent.change(screen.getByRole('textbox', { name: 'Party name' }), { target: { value: '  dex_acme_1  ' } });
-    list.mockResolvedValue([onboardingIn('AWAITING_PARTY')]);
+    list.mockResolvedValue([createOnboardingIn('AWAITING_PARTY')]);
     await clickButton('Accept with 1 pool');
     await waitFor(() => {
       expect(review).toHaveBeenCalledExactlyOnceWith(applied.id, {
@@ -188,7 +188,10 @@ describe('reviewing an application', () => {
 
   it('shows a pool loading failure, blocks approval and retries', async () => {
     const { listPools } = setup();
-    listPools.mockReset().mockRejectedValueOnce(new Error('HTTP 503: Ledger unavailable')).mockResolvedValue(pools);
+    listPools
+      .mockReset()
+      .mockRejectedValueOnce(new Error('HTTP 503: Ledger unavailable'))
+      .mockResolvedValue(reviewablePools);
     await openApplication();
     await screen.findByText(/Ledger unavailable/);
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Accept with 0 pools' }).disabled).toBe(true);
@@ -226,7 +229,7 @@ describe('reviewing an application', () => {
     const { review, list } = setup();
     await openApplication();
     fireEvent.click(await screen.findByRole('checkbox', { name: 'dCBTC/cUSDC' }));
-    list.mockResolvedValue([onboardingIn('REJECTED')]);
+    list.mockResolvedValue([createOnboardingIn('REJECTED')]);
     await clickButton('Reject');
     const dialog = await screen.findByRole('dialog', { name: 'Reject this application?' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Yes, reject' }));

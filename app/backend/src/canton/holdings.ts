@@ -2,16 +2,20 @@ import { TokenStandardService } from '@canton-network/core-token-standard-servic
 import { decimalToUnits, unitsToDecimal, type Balance } from '@canton-dex/shared';
 import type { CallerSdk } from './ledger.js';
 
-/**
- * Totals the holdings the party owns at the ledger end, per instrument of any CIP-0112 registry.
- * A holding whose lock has expired counts as available.
- */
-export async function holdingTotals(sdk: CallerSdk, party: string): Promise<Balance[]> {
-  const holdings = await sdk.token.v2.utxos.list({ partyId: party, includeLocked: true });
+type SdkHolding = Awaited<ReturnType<CallerSdk['token']['v2']['utxos']['list']>>[number];
+
+/** The token standard's view of a holding, and when its contract was created: a relative lock counts from then. */
+export interface HoldingRecord {
+  readonly view: SdkHolding['interfaceViewValue'];
+  readonly createdAt: string;
+}
+
+/** Totals the owner's holdings among these, per instrument. A holding whose lock has expired counts as available. */
+export function sumHoldings(holdings: readonly HoldingRecord[], owner: string): Balance[] {
   const totals = new Map<string, { admin: string; instrumentId: string; available: bigint; locked: bigint }>();
-  for (const holding of holdings) {
-    const { account, instrumentId, amount } = holding.interfaceViewValue;
-    if (account.owner !== party) continue;
+  for (const { view, createdAt } of holdings) {
+    const { account, instrumentId, amount, lock } = view;
+    if (account.owner !== owner) continue;
     const key = JSON.stringify([instrumentId.admin, instrumentId.id]);
     const total = totals.get(key) ?? {
       admin: instrumentId.admin,
@@ -19,7 +23,7 @@ export async function holdingTotals(sdk: CallerSdk, party: string): Promise<Bala
       available: 0n,
       locked: 0n,
     };
-    total[TokenStandardService.isHoldingLocked(holding) ? 'locked' : 'available'] += decimalToUnits(amount);
+    total[TokenStandardService.checkLock(lock, createdAt) ? 'locked' : 'available'] += decimalToUnits(amount);
     totals.set(key, total);
   }
   return [...totals.values()].map((total) => ({
@@ -27,4 +31,16 @@ export async function holdingTotals(sdk: CallerSdk, party: string): Promise<Bala
     available: unitsToDecimal(total.available),
     locked: unitsToDecimal(total.locked),
   }));
+}
+
+/** Totals the holdings the party owns at the ledger end, per instrument of any CIP-0112 registry, read as that party. */
+export async function loadHoldingTotals(sdk: CallerSdk, party: string): Promise<Balance[]> {
+  const holdings = await sdk.token.v2.utxos.list({ partyId: party, includeLocked: true });
+  return sumHoldings(
+    holdings.map(({ interfaceViewValue, activeContract }) => ({
+      view: interfaceViewValue,
+      createdAt: activeContract.createdEvent.createdAt,
+    })),
+    party,
+  );
 }

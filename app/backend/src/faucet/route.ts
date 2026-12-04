@@ -1,11 +1,19 @@
 import { FaucetRequest, FaucetSubmission } from '@canton-dex/shared';
 import type { FastifyInstance } from 'fastify';
 import { requireCaller } from '../iam/authentication.js';
-import { listInstruments, prepareClaim, readBalances, submitClaim, type FaucetServices } from './workflow.js';
+import {
+  listInstruments,
+  prepareWalletGrant,
+  prepareClaim,
+  listBalances,
+  loadClaim,
+  submitClaim,
+  type FaucetServices,
+} from './workflow.js';
 
 const trader = { access: 'TRADER' } as const;
 
-/** Registers the test-token faucet and the trader's balances. Every route acts for the caller's registered party. */
+/** Registers the test-token faucet and the trader's balances. Every route acts for the caller's verified party. */
 export function registerFaucetRoutes(app: FastifyInstance, services: FaucetServices): void {
   app.get('/v1/faucet', { config: trader }, () => listInstruments(services));
 
@@ -16,6 +24,12 @@ export function registerFaucetRoutes(app: FastifyInstance, services: FaucetServi
     (request) => prepareClaim(services, requireCaller(request), request.body),
   );
 
+  app.post<{ Body: FaucetRequest }>(
+    '/v1/faucet/wallet-grants',
+    { config: trader, schema: { body: FaucetRequest } },
+    (request) => prepareWalletGrant(services, requireCaller(request), request.body),
+  );
+
   /** Verifies the wallet's signature and mints the granted tokens into the trader's holdings. */
   app.post<{ Body: FaucetSubmission }>(
     '/v1/faucet/claims/submit',
@@ -23,5 +37,11 @@ export function registerFaucetRoutes(app: FastifyInstance, services: FaucetServi
     (request) => submitClaim(services, requireCaller(request), request.body),
   );
 
-  app.get('/v1/balances', { config: trader }, (request) => readBalances(services, requireCaller(request)));
+  app.get<{ Params: { id: string } }>('/v1/faucet/claims/:id', { config: trader }, async (request, reply) =>
+    reply
+      .type('application/json')
+      .send(JSON.stringify(await loadClaim(services, requireCaller(request), request.params.id))),
+  );
+
+  app.get('/v1/balances', { config: trader }, (request) => listBalances(services, requireCaller(request)));
 }

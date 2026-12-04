@@ -1,20 +1,26 @@
+import { formatAmounts, type FaucetPreparation, type PartyTopology } from '@canton-dex/shared';
+import { bytesToHex } from '@canton-dex/shared/bytes';
 import satisfies from 'semver/functions/satisfies.js';
 import {
   isKeyIndex,
-  isUserRejection,
   MAX_KEY_INDEX,
   MIN_SNAP_VERSION,
-  multiHashHex,
+  toMultiHashHex,
   parseSnapPublicKey,
   parseSnapSignature,
   SNAP_ID,
-  WalletError,
-  type CantonWallet,
-} from './wallet.js';
+  type WalletKey,
+} from './snap-protocol.js';
+import { isRecord } from './helpers.js';
+import { isUserRejection, WalletError } from './wallet-errors.js';
 
 const FLASK_RDNS = 'io.metamask.flask';
+const EIP6963_ANNOUNCE_PROVIDER_EVENT = 'eip6963:announceProvider';
+const EIP6963_REQUEST_PROVIDER_EVENT = 'eip6963:requestProvider';
 const OTHER_WALLET_FLAGS = ['isBraveWallet', 'isPhantom', 'isRabby', 'isCoinbaseWallet'];
 const WALLET_EVENTS = ['accountsChanged', 'chainChanged', 'disconnect'];
+const MAX_CAUSE_DEPTH = 4;
+const MAX_FAILURE_MESSAGES = 3;
 export const SNAP_VERSION_RANGE = `>=${MIN_SNAP_VERSION}`;
 
 interface RequestArgs {
@@ -26,10 +32,6 @@ interface Eip1193Provider {
   request(args: RequestArgs): Promise<unknown>;
   on(event: string, listener: () => void): unknown;
   removeListener(event: string, listener: () => void): unknown;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function isFlaskProvider(candidate: unknown): candidate is Eip1193Provider {
@@ -57,9 +59,9 @@ function requireFlask(page: Window): Eip1193Provider {
       flask ??= detail.provider;
     }
   };
-  page.addEventListener('eip6963:announceProvider', collect);
-  page.dispatchEvent(new Event('eip6963:requestProvider'));
-  page.removeEventListener('eip6963:announceProvider', collect);
+  page.addEventListener(EIP6963_ANNOUNCE_PROVIDER_EVENT, collect);
+  page.dispatchEvent(new Event(EIP6963_REQUEST_PROVIDER_EVENT));
+  page.removeEventListener(EIP6963_ANNOUNCE_PROVIDER_EVENT, collect);
   if (!flask)
     throw new WalletError(
       'missing',
@@ -69,17 +71,17 @@ function requireFlask(page: Window): Eip1193Provider {
 }
 
 /** Collects the messages of an error and of the causes MetaMask nests inside it. */
-function failureMessages(cause: unknown, depth = 0): string[] {
+function collectFailureMessages(cause: unknown, depth = 0): string[] {
   if (typeof cause === 'string') return [cause];
-  if (!isRecord(cause) || depth > 4) return [];
+  if (!isRecord(cause) || depth > MAX_CAUSE_DEPTH) return [];
   return (typeof cause.message === 'string' ? [cause.message] : []).concat(
-    ...['data', 'cause', 'originalError', 'error'].map((field) => failureMessages(cause[field], depth + 1)),
+    ...['data', 'cause', 'originalError', 'error'].map((field) => collectFailureMessages(cause[field], depth + 1)),
   );
 }
 
 function describeFailure(messages: readonly string[]): string {
   const distinct = [...new Set(messages.map((message) => message.trim()).filter(Boolean))];
-  return distinct.slice(0, 3).join(' ') || 'no reason given';
+  return distinct.slice(0, MAX_FAILURE_MESSAGES).join(' ') || 'no reason given';
 }
 
 async function requestRecord(
@@ -92,7 +94,7 @@ async function requestRecord(
     answer = await provider.request(args);
   } catch (cause) {
     if (cause instanceof WalletError) throw cause;
-    const messages = failureMessages(cause);
+    const messages = collectFailureMessages(cause);
     if (
       isUserRejection(cause) ||
       messages.some((message) => /(?:^|: )User rejected (?:public key export|topology signing)$/.test(message))
@@ -106,7 +108,7 @@ async function requestRecord(
 }
 
 /** Returns MetaMask's entry for the Canton Snap, or null when the answer does not mention it. */
-async function cantonSnapEntry(
+async function loadCantonSnapEntry(
   provider: Eip1193Provider,
   args: RequestArgs,
   action: string,
@@ -117,13 +119,13 @@ async function cantonSnapEntry(
   throw new WalletError('response', 'MetaMask described the Canton Snap in a form this app could not read.');
 }
 
-function installedCantonSnap(provider: Eip1193Provider) {
-  return cantonSnapEntry(provider, { method: 'wallet_getSnaps' }, 'list the Snaps it has');
+function loadInstalledCantonSnap(provider: Eip1193Provider) {
+  return loadCantonSnapEntry(provider, { method: 'wallet_getSnaps' }, 'list the Snaps it has');
 }
 
 /** Tells why this app cannot use the Snap, or returns undefined when it can. Unknown states are refused. */
-function snapProblem({ error, id, version, blocked, enabled }: Record<string, unknown>): string | undefined {
-  if (error) return `MetaMask refused the Canton Snap: ${describeFailure(failureMessages(error))}`;
+function getSnapProblem({ error, id, version, blocked, enabled }: Record<string, unknown>): string | undefined {
+  if (error) return `MetaMask refused the Canton Snap: ${describeFailure(collectFailureMessages(error))}`;
   if (id !== SNAP_ID) {
     return `MetaMask answered for ${typeof id === 'string' ? id : 'no Snap this app can name'}, and this app asked for ${SNAP_ID}.`;
   }
@@ -138,17 +140,45 @@ function snapProblem({ error, id, version, blocked, enabled }: Record<string, un
   return undefined;
 }
 
-/** Keeps using the MetaMask provider that authorized this instance's Canton Snap connection. */
-export function createMetaMaskWallet(page: Window = window, lifetime?: AbortSignal): CantonWallet {
-  let authorized: Promise<Eip1193Provider> | undefined;
-  const provider = async () => authorized ?? requireFlask(page);
+/** The prepared topology and the party name the operator approved for it. */
+export interface TopologyRegistration
+  extends Pick<PartyTopology, 'partyId' | 'participantId' | 'topologyTransactions' | 'multiHash'> {
+  partyHint: string;
+}
 
-  async function authorize() {
+export interface SnapWallet {
+  /** Reads the current connection without prompting the user. */
+  loadStatus(): Promise<'missing' | 'disconnected' | 'connected'>;
+  /** Connects the Canton Snap, asking MetaMask to install it if needed. */
+  connect(): Promise<void>;
+  /** Reports account, network and disconnect events until the returned function is called. */
+  subscribe(onChange: () => void): Promise<() => void>;
+  loadPublicKey(keyIndex: number): Promise<WalletKey>;
+  /** Checks that the prepared transaction is this party's claim and that the hash is its own, then asks the Snap to sign. */
+  signClaim(
+    preparation: FaucetPreparation,
+    partyId: string,
+    keyIndex: number,
+  ): Promise<{ signature: string; fingerprint: string }>;
+  /** Checks the registration against the approved party name and wallet key, then asks the Snap to sign. */
+  signTopology(
+    registration: TopologyRegistration,
+    key: WalletKey,
+    keyIndex: number,
+  ): Promise<{ signature: string; fingerprint: string }>;
+}
+
+/** Keeps using the MetaMask provider that authorized this instance's Canton Snap connection. */
+export function createSnapWallet(page: Window = window, lifetime?: AbortSignal): SnapWallet {
+  let authorized: Promise<Eip1193Provider> | undefined;
+  const loadProvider = async () => authorized ?? requireFlask(page);
+
+  async function authorizeSnap() {
     const flask = requireFlask(page);
-    let entry = await installedCantonSnap(flask);
+    let entry = await loadInstalledCantonSnap(flask);
     lifetime?.throwIfAborted();
     if (!entry)
-      entry = await cantonSnapEntry(
+      entry = await loadCantonSnapEntry(
         flask,
         {
           method: 'wallet_requestSnaps',
@@ -156,15 +186,15 @@ export function createMetaMaskWallet(page: Window = window, lifetime?: AbortSign
         },
         'install the Canton Snap',
       );
-    const problem = entry ? snapProblem(entry) : 'MetaMask did not install the Canton Snap.';
+    const problem = entry ? getSnapProblem(entry) : 'MetaMask did not install the Canton Snap.';
     if (problem) throw new WalletError('snap', problem);
     return flask;
   }
 
-  async function invokeSnap(method: string, keyIndex: number, hash?: string) {
+  async function invokeSnap(method: string, keyIndex: number, hash?: string, metadata?: Record<string, string>) {
     if (!isKeyIndex(keyIndex))
       throw new WalletError('response', `Choose a key index between 0 and ${String(MAX_KEY_INDEX)}.`);
-    const flask = await provider();
+    const flask = await loadProvider();
     lifetime?.throwIfAborted();
     return requestRecord(
       flask,
@@ -172,7 +202,10 @@ export function createMetaMaskWallet(page: Window = window, lifetime?: AbortSign
         method: 'wallet_invokeSnap',
         params: {
           snapId: SNAP_ID,
-          request: { method, params: hash === undefined ? { keyIndex } : { keyIndex, hash } },
+          request: {
+            method,
+            params: hash === undefined ? { keyIndex } : { keyIndex, hash, ...(metadata ? { metadata } : {}) },
+          },
         },
       },
       `run ${method}`,
@@ -180,17 +213,17 @@ export function createMetaMaskWallet(page: Window = window, lifetime?: AbortSign
   }
 
   return {
-    async status() {
+    async loadStatus() {
       try {
-        const entry = await installedCantonSnap(await provider());
-        return entry && !snapProblem(entry) ? 'connected' : 'disconnected';
+        const entry = await loadInstalledCantonSnap(await loadProvider());
+        return entry && !getSnapProblem(entry) ? 'connected' : 'disconnected';
       } catch (cause) {
         return cause instanceof WalletError && cause.kind === 'missing' ? 'missing' : 'disconnected';
       }
     },
 
     async connect() {
-      authorized ??= authorize().catch((cause: unknown) => {
+      authorized ??= authorizeSnap().catch((cause: unknown) => {
         authorized = undefined;
         throw cause;
       });
@@ -198,24 +231,40 @@ export function createMetaMaskWallet(page: Window = window, lifetime?: AbortSign
     },
 
     async subscribe(onChange) {
-      const flask = await provider();
+      const flask = await loadProvider();
       for (const event of WALLET_EVENTS) flask.on(event, onChange);
       return () => {
         for (const event of WALLET_EVENTS) flask.removeListener(event, onChange);
       };
     },
 
-    async publicKey(keyIndex) {
+    async loadPublicKey(keyIndex) {
       return parseSnapPublicKey(await invokeSnap('canton_getPublicKey', keyIndex));
     },
 
+    async signClaim(preparation, partyId, keyIndex) {
+      // Loaded on demand: the protobuf codecs are large and only the wallet flow needs them.
+      const { verifyPreparedClaim } = await import('@canton-dex/shared/prepared-claim');
+      const claim = await verifyPreparedClaim(preparation, partyId).catch((cause: unknown) => {
+        throw new WalletError('response', 'The prepared transaction does not match this claim.', { cause });
+      });
+      // The Snap shows what the checked transaction grants, not what the venue said it grants.
+      const metadata = {
+        operation: 'Test token claim',
+        recipient: partyId,
+        tokenSymbol: claim.amounts.map(({ instrumentId }) => instrumentId).join(', '),
+        amount: formatAmounts(claim.amounts),
+      };
+      return parseSnapSignature(await invokeSnap('canton_signHash', keyIndex, '0x' + bytesToHex(claim.hash), metadata));
+    },
+
     async signTopology(registration, key, keyIndex) {
-      const hash = multiHashHex(registration.multiHash);
+      const hash = toMultiHashHex(registration.multiHash);
       if (!hash) throw new WalletError('response', 'The venue sent an invalid topology hash.');
       // Loaded on demand: the protobuf codecs are large and only the wallet flow needs them.
-      const { externalPartyId, verifyPreparedTopology } = await import('@canton-dex/shared/topology');
+      const { formatExternalPartyId, verifyPreparedTopology } = await import('@canton-dex/shared/topology');
       try {
-        if (registration.partyId !== externalPartyId(registration.partyHint, key.fingerprint))
+        if (registration.partyId !== formatExternalPartyId(registration.partyHint, key.fingerprint))
           throw new Error('The party is not named after this key');
         await verifyPreparedTopology({ ...registration, publicKey: key.publicKey }, 'SECP256K1');
       } catch (cause) {

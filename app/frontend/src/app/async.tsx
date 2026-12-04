@@ -1,11 +1,8 @@
 import { Banner, Button } from '@openzeppelin/ui-components';
 import { useCallback, useEffect, useRef, useState, type ComponentProps } from 'react';
+import { toError } from './helpers';
 
 const POLL_MS = 60_000;
-
-function toError(cause: unknown): Error {
-  return cause instanceof Error ? cause : new Error(String(cause));
-}
 
 /**
  * Reads data on mount and on `reload`, aborting a read that is no longer wanted. `data` stays
@@ -13,14 +10,14 @@ function toError(cause: unknown): Error {
  * true for the shown data. A hidden tab stops reading and reads again when it shows.
  */
 export function useAsync<T>(
-  read: (signal: AbortSignal) => Promise<T>,
+  load: (signal: AbortSignal) => Promise<T>,
   { pollWhile, enabled = true }: { pollWhile?: (data: T) => boolean; enabled?: boolean } = {},
 ) {
   const [data, setData] = useState<T>();
   const [error, setError] = useState<Error>();
   const [reloads, setReloads] = useState(0);
-  const latest = useRef({ read, pollWhile, data });
-  latest.current = { read, pollWhile, data };
+  const latest = useRef({ load, pollWhile, data });
+  latest.current = { load, pollWhile, data };
 
   useEffect(() => {
     if (!enabled) return;
@@ -29,11 +26,11 @@ export function useAsync<T>(
     let shown = latest.current.data;
     const shouldPoll = () => shown !== undefined && (latest.current.pollWhile?.(shown) ?? false);
 
-    const load = async () => {
+    const loadLatest = async () => {
       if (inFlight || document.visibilityState === 'hidden') return;
       const controller = (inFlight = new AbortController());
       try {
-        const next = await latest.current.read(controller.signal);
+        const next = await latest.current.load(controller.signal);
         if (controller.signal.aborted) return;
         shown = next;
         setData(next);
@@ -46,17 +43,17 @@ export function useAsync<T>(
       // A failed poll keeps the shown data and tries again.
       if (shouldPoll())
         pollTimer = setTimeout(() => {
-          if (shouldPoll()) void load();
+          if (shouldPoll()) void loadLatest();
         }, POLL_MS);
     };
     const onVisibilityChange = () => {
       clearTimeout(pollTimer);
       inFlight?.abort();
       inFlight = undefined;
-      void load();
+      void loadLatest();
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
-    void load();
+    void loadLatest();
     return () => {
       inFlight?.abort();
       clearTimeout(pollTimer);

@@ -1,19 +1,11 @@
-import type { DexClient, PoolSummary } from '@canton-dex/client';
+import type { DexClient } from '@canton-dex/client';
 import { Button, Card } from '@openzeppelin/ui-components';
 import { useEffect, useRef, useState } from 'react';
 import { ErrorBanner, useAsync } from '../../app/async';
+import { getPoolAccessLabel, formatPoolSpotPrice, poolLoadErrorMessage, poolsLoadingMessage } from './helpers';
 import { TraderPoolPage } from './TraderPoolPage';
 import type { RecordDepositRequest } from './useRecordDepositRequest';
 import './pools.css';
-
-function poolAccessLabel(hasPoolAccess: boolean, catalogueError?: Error) {
-  if (catalogueError) return 'Access unavailable';
-  return hasPoolAccess ? 'Access approved' : 'Access required';
-}
-
-function poolSpotPrice({ spotPrice, quoteSymbol, baseSymbol }: PoolSummary, catalogueError?: Error) {
-  return spotPrice === null || catalogueError ? null : `${spotPrice} ${quoteSymbol} per ${baseSymbol}`;
-}
 
 export function TraderPools({
   client,
@@ -22,7 +14,7 @@ export function TraderPools({
   client: DexClient;
   recordDepositRequest: RecordDepositRequest;
 }) {
-  const pools = useAsync((signal) => client.pools.list({ signal }), { pollWhile: () => true });
+  const pools = useAsync((signal) => client.pools.listPools({ signal }), { pollWhile: () => true });
   const [openPoolId, setOpenPoolId] = useState<string>();
   const catalogueHeading = useRef<HTMLHeadingElement>(null);
   const openPool = pools.data?.find(({ poolId }) => poolId === openPoolId);
@@ -31,7 +23,7 @@ export function TraderPools({
     if (!openPoolId) catalogueHeading.current?.focus();
   }, [openPoolId]);
 
-  const catalogueError = <ErrorBanner error={pools.error} title="Could not load pools" onRetry={pools.reload} />;
+  const catalogueError = <ErrorBanner error={pools.error} title={poolLoadErrorMessage} onRetry={pools.reload} />;
   if (openPool) {
     return (
       <>
@@ -41,7 +33,7 @@ export function TraderPools({
           pool={openPool}
           spotPrice={pools.error ? null : openPool.spotPrice}
           canDeposit={openPool.hasPoolAccess && !pools.error}
-          accessLabel={poolAccessLabel(openPool.hasPoolAccess, pools.error)}
+          accessLabel={getPoolAccessLabel(openPool.hasPoolAccess, pools.error)}
           recordDepositRequest={recordDepositRequest}
           onBack={() => {
             setOpenPoolId(undefined);
@@ -57,17 +49,15 @@ export function TraderPools({
         Pools
       </h1>
       {catalogueError}
-      {!pools.data && !pools.error && <p role="status">Loading pools…</p>}
-      {pools.data?.length === 0 && <p>No pools available.</p>}
+      {!pools.data && !pools.error && <p role="status">{poolsLoadingMessage}</p>}
+      {!pools.error && pools.data?.length === 0 && <p>No pools available.</p>}
       {pools.data && pools.data.length > 0 && (
         <div className="pool-catalogue-grid">
           {pools.data.map((pool) => (
-            <Card className="pool-catalogue-card" key={pool.poolId}>
+            <Card role="group" aria-label={pool.name} className="pool-catalogue-card" key={pool.poolId}>
               <h2>{pool.name}</h2>
-              <p className="text-sm text-muted-foreground">{poolAccessLabel(pool.hasPoolAccess, pools.error)}</p>
-              <p className="break-words text-sm text-muted-foreground">
-                {poolSpotPrice(pool, pools.error) ?? 'Spot price unavailable'}
-              </p>
+              <p className="text-sm text-muted-foreground">{getPoolAccessLabel(pool.hasPoolAccess, pools.error)}</p>
+              <p className="break-words text-sm text-muted-foreground">{formatPoolSpotPrice(pool, pools.error)}</p>
               <div className="pool-card-actions">
                 <Button
                   type="button"

@@ -1,38 +1,44 @@
 import type { DexClient, Onboarding } from '@canton-dex/client';
-import { Button, Card, CardContent, CardHeader } from '@openzeppelin/ui-components';
+import { useState } from 'react';
+import { Banner, Button, Card, CardContent, CardHeader } from '@openzeppelin/ui-components';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
 import { useWalletConnection } from '../../app/walletConnection';
-import { OnboardingJourney, statusViews } from './OnboardingJourney';
+import { OnboardingJourney, getOnboardingView } from './OnboardingJourney';
 import { ApplicationForm } from './ApplicationForm';
 import { ApplicationDetails, ReviewOutcome } from './ApplicationDetails';
+import { disconnectMetaMaskLabel, registrationBlockedLabel } from './labels';
 import { PartySetup } from './PartySetup';
 import './onboarding.css';
 
-function retryFor({ id, status, party }: Onboarding, api: DexClient['onboarding']) {
+function getRetryAction({ id, status, party }: Onboarding, api: DexClient['onboarding']) {
   if (status === 'PARTY_UNRESOLVED' && party?.preparationId) {
     return {
       label: 'Retry signed registration',
-      run: () => api.confirmParty(id, { preparationId: party.preparationId }),
+      run: () => api.submitParty(id, { preparationId: party.preparationId }),
     };
   }
   if (status === 'LEDGER_PENDING' || status === 'LEDGER_UNRESOLVED') {
-    return { label: 'Retry pool access', run: () => api.issue(id) };
+    return { label: 'Retry pool access', run: () => api.retryIssuance(id) };
   }
 }
 
-export function TraderOnboarding({ client }: { client: DexClient }) {
-  const { session, connection } = useWalletConnection();
-  const mine = useAsync((signal) => client.onboarding.mine({ signal }), {
-    pollWhile: (latest) => latest !== null && !statusViews[latest.status].updatesPaused,
+export function TraderOnboarding({ client, active = true }: { client: DexClient; active?: boolean }) {
+  const { snapSession, connection } = useWalletConnection();
+  const mine = useAsync((signal) => client.onboarding.loadOwnOnboarding({ signal }), {
+    enabled: active,
+    pollWhile: (latest) => latest !== null && !getOnboardingView(latest).updatesPaused,
   });
   const onboarding = mine.data;
-  const view = onboarding ? statusViews[onboarding.status] : {};
-  const walletControl = session && !view.registersParty && (
+  const view = getOnboardingView(onboarding);
+  const [resumedPreparation, setResumedPreparation] = useState<string>();
+  const preparationId = onboarding?.party?.preparationId;
+  const showPartySetup = view.setsUpParty || (!!view.block && preparationId === resumedPreparation);
+  const walletControl = snapSession && !view.setsUpParty && (
     <Button variant="secondary" onClick={connection.disconnect}>
-      Disconnect MetaMask
+      {disconnectMetaMaskLabel}
     </Button>
   );
-  const retryAction = onboarding && retryFor(onboarding, client.onboarding);
+  const retryAction = onboarding && getRetryAction(onboarding, client.onboarding);
   const retry = useAction(async () => {
     if (!retryAction) return;
     try {
@@ -42,69 +48,92 @@ export function TraderOnboarding({ client }: { client: DexClient }) {
     }
   });
 
+  // Only the application draft stays mounted while the trader browses pools.
+  if (!active && onboarding !== null) return null;
+
   if (onboarding?.status === 'COMPLETED') {
     return (
-      <section className="flex flex-col gap-4">
+      <section className="venue-workspace">
         <h1>Trader home</h1>
-        <p role="status">Your venue access is ready.</p>
-        {walletControl}
+        <Card className="workspace-card access-ready">
+          <p role="status">Your venue access is ready.</p>
+          {walletControl}
+        </Card>
       </section>
     );
   }
 
   return (
-    <section className="onboarding-page flex flex-col gap-6">
+    <section className="venue-workspace onboarding-page">
       <h1>Trader onboarding</h1>
       {!onboarding && walletControl}
       <ErrorBanner error={mine.error} onRetry={mine.reload} />
       {onboarding === undefined && !mine.error && <p role="status">Loading your application…</p>}
-      {onboarding !== undefined && <OnboardingJourney onboarding={onboarding} />}
-      {onboarding === null && <ApplicationForm client={client} onSubmitted={mine.reload} />}
-      {onboarding && (
-        <>
-          <Card>
-            <CardHeader>
-              <h2>Venue review</h2>
-            </CardHeader>
-            <CardContent className="flex flex-col items-start gap-3">
-              {onboarding.review ? (
-                <ReviewOutcome review={onboarding.review} />
-              ) : (
-                <p>Waiting for the venue operator to review your application.</p>
-              )}
-              {view.message && <p role="status">{view.message}</p>}
-              {walletControl}
-              {view.registersParty && (
-                <PartySetup
-                  key={JSON.stringify([onboarding.accountId, onboarding.id])}
-                  client={client}
-                  request={onboarding}
-                  onChanged={mine.reload}
-                />
-              )}
-              {retryAction && (
-                <>
-                  <ErrorBanner error={retry.error} />
+      <div className="workspace-columns onboarding-columns">
+        <div className="onboarding-main">
+          {onboarding === null && <ApplicationForm client={client} onSubmitted={mine.reload} />}
+          {onboarding && (
+            <Card className="workspace-card">
+              <CardHeader>
+                <h2>Venue review</h2>
+              </CardHeader>
+              <CardContent className="flex flex-col items-start gap-3">
+                {onboarding.review ? (
+                  <ReviewOutcome review={onboarding.review} />
+                ) : (
+                  <p>Waiting for the venue operator to review your application.</p>
+                )}
+                {view.message && <p role="status">{view.message}</p>}
+                {view.block && (
+                  <Banner variant="error" dismissible={false} title={registrationBlockedLabel}>
+                    {view.block}
+                  </Banner>
+                )}
+                {view.block && !showPartySetup && (
                   <Button
-                    disabled={retry.pending}
+                    variant="secondary"
                     onClick={() => {
-                      void retry.perform();
+                      setResumedPreparation(preparationId);
                     }}
                   >
-                    {retryAction.label}
+                    Resume after resolving the issue
                   </Button>
-                </>
-              )}
-              {!view.updatesPaused && (
-                <Button variant="secondary" onClick={mine.reload}>
-                  Check for updates
-                </Button>
-              )}
-            </CardContent>
-          </Card>
-          <ApplicationDetails onboarding={onboarding} />
-        </>
-      )}
+                )}
+                {walletControl}
+                {(view.setsUpParty || view.block) && (
+                  <div hidden={!showPartySetup}>
+                    <PartySetup key={onboarding.id} client={client} onboarding={onboarding} onChanged={mine.reload} />
+                  </div>
+                )}
+                {retryAction && (
+                  <>
+                    <ErrorBanner error={retry.error} />
+                    <Button
+                      disabled={retry.pending}
+                      onClick={() => {
+                        void retry.perform();
+                      }}
+                    >
+                      {retryAction.label}
+                    </Button>
+                  </>
+                )}
+                {!view.updatesPaused && (
+                  <Button variant="secondary" onClick={mine.reload}>
+                    Check for updates
+                  </Button>
+                )}
+              </CardContent>
+            </Card>
+          )}
+        </div>
+        {onboarding !== undefined && (
+          <aside className="onboarding-aside">
+            <OnboardingJourney onboarding={onboarding} />
+            {onboarding && <ApplicationDetails onboarding={onboarding} />}
+          </aside>
+        )}
+      </div>
     </section>
   );
 }

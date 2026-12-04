@@ -9,12 +9,12 @@ import type { Caller } from '../iam/authentication.js';
 import type { Db } from '../platform/database.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
 import type { PoolQueries } from '../venue/workflow.js';
-import { depositRequestsForPools, findDepositRequest, insertOrFindDepositRequest } from './store.js';
+import { findDepositRequest, insertOrFindDepositRequest, loadDepositRequestPage } from './store.js';
 
 export type DepositRequestServices = PoolQueries & { readonly db: Db };
 
 export async function recordDepositRequest(
-  { db, traderPools }: DepositRequestServices,
+  { db, listTraderPools }: DepositRequestServices,
   trader: Caller,
   requestId: string,
   input: DepositRequestInput,
@@ -22,7 +22,7 @@ export async function recordDepositRequest(
   const traderAccountId = trader.account.id;
   const existing = await findDepositRequest(db, requestId);
   if (existing?.traderAccountId !== traderAccountId) {
-    const pools = await traderPools(trader);
+    const pools = await listTraderPools(trader);
     if (!pools.some(({ poolId, hasPoolAccess }) => poolId === input.poolId && hasPoolAccess)) throw new AccessDenied();
   }
   const recorded = existing ?? (await insertOrFindDepositRequest(db, requestId, traderAccountId, input));
@@ -32,12 +32,13 @@ export async function recordDepositRequest(
 }
 
 export async function listDepositRequests(
-  { db, operatorPools }: DepositRequestServices,
+  { db, loadOperatorPools }: DepositRequestServices,
   operator: Caller,
   query: DepositRequestListQuery,
 ): Promise<DepositRequestPage> {
-  const pools = (await operatorPools(operator)) ?? [];
-  const page = await depositRequestsForPools(db, pools, query);
+  const result = await loadOperatorPools(operator);
+  const pools = result.outcome === 'delegated' ? result.pools : [];
+  const page = await loadDepositRequestPage(db, pools, query);
   if (!page) throw new HttpError(400, 'Invalid deposit request cursor', 'INVALID_REQUEST');
   return { ...page, pools };
 }

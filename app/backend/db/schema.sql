@@ -57,6 +57,11 @@ CREATE TABLE IF NOT EXISTS onboardings (
     )
 );
 
+-- The codes are PARTY_REGISTRATION_BLOCKS in app/shared/src/api.ts.
+ALTER TABLE onboardings ADD COLUMN IF NOT EXISTS registration_block TEXT
+    CHECK (registration_block IS NULL OR (party_status IS NOT DISTINCT FROM 'REJECTED'
+        AND registration_block IN ('PARTY_ALLOCATION_LIMIT', 'PARTY_ALLOCATION_DENIED', 'PARTY_SESSION_EXPIRED')));
+
 CREATE UNIQUE INDEX IF NOT EXISTS onboarding_proven_or_signed_party
     ON onboardings ((coalesce(topology->>'partyId', party_challenge->>'partyId')))
     WHERE party_signature IS NOT NULL OR party_status = 'CONFIRMED';

@@ -1,27 +1,15 @@
 // @vitest-environment jsdom
-import type { PartyChallenge } from '@canton-dex/shared';
 import { WalletEvent, type SpliceMessage } from '@canton-network/core-types';
 import { afterEach, expect, it, vi } from 'vitest';
-import { extensionWallet } from './extensions.js';
-import type { PartyWallet } from './party-wallet.js';
-
-function ping(preparationId: string): PartyChallenge {
-  return {
-    preparationId,
-    partyId: 'Alice::first',
-    operator: 'Venue::operator',
-    synchronizerId: 'test::sync',
-    templateId: 'package:Canton.Internal.Ping:Ping',
-    challenge: 'Link Alice to the DEX.',
-    expiresAt: '2026-11-30T20:00:00.000Z',
-  };
-}
+import { createExtensionWallet } from './extension-wallet.js';
+import type { Cip103Wallet } from './cip103-wallet.js';
+import { createPing } from '../test-support.js';
 
 const connection = { isConnected: true, isNetworkConnected: true };
 const initialStatus = { connection, network: { networkId: 'localnet' }, session: { userId: 'alice' } };
 const allocated = { partyId: 'Alice::first', status: 'allocated', primary: true };
 
-function extensionBrowser() {
+function createExtensionBrowser() {
   const browser = Object.assign(new EventTarget(), {
     location: window.location,
     postMessage: vi.fn((message: SpliceMessage) => {
@@ -62,7 +50,7 @@ function extensionBrowser() {
       }),
     );
   };
-  return { browser, wallet: extensionWallet('second'), notify };
+  return { browser, wallet: createExtensionWallet('second'), notify };
 }
 
 afterEach(() => {
@@ -71,7 +59,7 @@ afterEach(() => {
 });
 
 it('routes calls and events to the selected extension and retains the identity from its connect notification', async () => {
-  const { browser, wallet, notify } = extensionBrowser();
+  const { browser, wallet, notify } = createExtensionBrowser();
   expect(browser.postMessage).not.toHaveBeenCalled();
   const changed = vi.fn();
   const disconnected = vi.fn();
@@ -79,12 +67,12 @@ it('routes calls and events to the selected extension and retains the identity f
   await wallet.connect();
   expect(disconnected).not.toHaveBeenCalled();
   expect(wallet.creationInstructions).toContain('Open Canton Wallet, choose Parties, then New.');
-  expect(await wallet.accounts()).toEqual([allocated]);
+  expect(await wallet.listAccounts()).toEqual([allocated]);
   changed.mockClear();
   notify('first', 'accountsChanged', []);
   notify('second', 'accountsChanged', []);
   expect(changed).toHaveBeenCalledOnce();
-  const result = wallet.approvePing(ping('one'));
+  const result = wallet.approvePing(createPing('one'));
   notify('first', 'txChanged', { commandId: 'one', status: 'failed' });
   notify('second', 'txChanged', { commandId: 'other', status: 'failed' });
   notify('second', 'txChanged', { commandId: 'one', status: 'executed' });
@@ -96,7 +84,7 @@ it('routes calls and events to the selected extension and retains the identity f
   ).toEqual(['connect', 'status', 'listAccounts', 'prepareExecute'].map((method) => ['second', method]));
 
   const lateFailure = vi.fn();
-  const declined = wallet.approvePing(ping('two'), lateFailure);
+  const declined = wallet.approvePing(createPing('two'), lateFailure);
   notify('second', 'txChanged', {
     commandId: 'two',
     status: 'failed',
@@ -105,7 +93,7 @@ it('routes calls and events to the selected extension and retains the identity f
   await expect(declined).rejects.toMatchObject({ code: 4001, message: 'Rejected by the user' });
   expect(lateFailure).not.toHaveBeenCalled();
 
-  const interrupted = wallet.approvePing(ping('three'));
+  const interrupted = wallet.approvePing(createPing('three'));
   notify('second', 'statusChanged', { ...initialStatus, session: { userId: 'bob' } });
   expect(disconnected).toHaveBeenCalledOnce();
   await expect(interrupted).rejects.toThrow('disconnected');
@@ -115,10 +103,10 @@ it('routes calls and events to the selected extension and retains the identity f
 
 it('receives a late rejection after an official wallet timeout until the command or connection changes', async () => {
   vi.useFakeTimers();
-  const { wallet, notify } = extensionBrowser();
+  const { wallet, notify } = createExtensionBrowser();
   await wallet.connect();
   const lateFailure = vi.fn();
-  const rejected = expect(wallet.approvePing(ping('unknown'), lateFailure)).rejects.toThrow('timed out');
+  const rejected = expect(wallet.approvePing(createPing('unknown'), lateFailure)).rejects.toThrow('timed out');
   await vi.advanceTimersByTimeAsync(300_001);
   await rejected;
   const decline = (commandId: string) => {
@@ -130,7 +118,7 @@ it('receives a late rejection after an official wallet timeout until the command
   decline('unknown');
   expect(lateFailure).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: 4001 }));
   const nextFailure = vi.fn();
-  const approval = wallet.approvePing(ping('another'), nextFailure);
+  const approval = wallet.approvePing(createPing('another'), nextFailure);
   decline('unknown');
   wallet.dispose();
   await expect(approval).rejects.toThrow('disconnected');
@@ -138,7 +126,7 @@ it('receives a late rejection after an official wallet timeout until the command
   expect(nextFailure).not.toHaveBeenCalled();
 });
 
-function injectedWallet(respond: (method: string) => unknown) {
+function createInjectedWallet(respond: (method: string) => unknown) {
   const events = new Map<string, (value: unknown) => void>();
   const injected = {
     request: vi.fn(({ method }: { method: string }) => Promise.resolve(respond(method))),
@@ -151,7 +139,7 @@ function injectedWallet(respond: (method: string) => unknown) {
   };
   vi.stubGlobal('window', Object.assign(new EventTarget(), { canton: injected }));
   if (!window.canton) throw new Error('Expected the injected wallet.');
-  const wallet = extensionWallet(window.canton);
+  const wallet = createExtensionWallet(window.canton);
   return { wallet, request: injected.request, events };
 }
 
@@ -161,12 +149,12 @@ it('supports injected providers without assuming a creation UI or transaction no
     status: { ...initialStatus, provider: { id: 'independent' } },
     listAccounts: [allocated],
   };
-  const { events, request, wallet } = injectedWallet((method) => replies[method] ?? null);
+  const { events, request, wallet } = createInjectedWallet((method) => replies[method] ?? null);
   await wallet.connect();
   expect(wallet.creationInstructions).toBeUndefined();
-  expect(await wallet.accounts()).toEqual([allocated]);
+  expect(await wallet.listAccounts()).toEqual([allocated]);
   const failed = vi.fn();
-  await wallet.approvePing(ping('generic'), failed);
+  await wallet.approvePing(createPing('generic'), failed);
   expect(request).toHaveBeenLastCalledWith({
     method: 'prepareExecute',
     params: {
@@ -200,17 +188,17 @@ it('supports injected providers without assuming a creation UI or transaction no
 });
 
 it('keeps following the same Ping after an uncertain approval and only resubmits after a failure', async () => {
-  const { events, request, wallet } = injectedWallet((method) => {
+  const { events, request, wallet } = createInjectedWallet((method) => {
     if (method === 'connect') return connection;
     if (method === 'status') return initialStatus;
     return null;
   });
   await wallet.connect();
-  const challenge = ping('pending');
+  const challenge = createPing('pending');
   const initialFailure = vi.fn();
   await wallet.approvePing(challenge, initialFailure);
   const newFailure = vi.fn();
-  await expect(wallet.approvePing(challenge, newFailure, true)).rejects.toThrow('existing Ping approval');
+  await expect(wallet.approvePing(challenge, newFailure, true)).rejects.toThrow('existing transaction approval');
   expect(request.mock.calls.filter(([{ method }]) => method === 'prepareExecute')).toHaveLength(1);
 
   events.get('txChanged')?.({
@@ -229,24 +217,24 @@ it('keeps following the same Ping after an uncertain approval and only resubmits
 });
 
 it('disconnects on unreadable status rather than reusing a previous connected result', async () => {
-  const { wallet, events } = injectedWallet((method) => (method === 'connect' ? connection : initialStatus));
+  const { wallet, events } = createInjectedWallet((method) => (method === 'connect' ? connection : initialStatus));
   await wallet.connect();
   const disconnected = vi.fn();
   wallet.subscribe(vi.fn(), disconnected);
   events.get('statusChanged')?.(null);
   expect(disconnected).toHaveBeenCalledOnce();
-  await expect(wallet.approvePing(ping('disconnected'))).rejects.toThrow('disconnected');
+  await expect(wallet.approvePing(createPing('disconnected'))).rejects.toThrow('disconnected');
 });
 
 it('reports an unreadable connect response as a wallet connection error', async () => {
-  const { wallet } = injectedWallet(() => null);
+  const { wallet } = createInjectedWallet(() => null);
   await expect(wallet.connect()).rejects.toThrow('Open your wallet, sign in and connect to the network.');
   wallet.dispose();
 });
 
 it.each(['connect', 'status'])('ignores a late %s response after the user leaves the wallet', async (method) => {
   const reply = Promise.withResolvers<unknown>();
-  const { wallet, request } = injectedWallet((name) => (name === method ? reply.promise : connection));
+  const { wallet, request } = createInjectedWallet((name) => (name === method ? reply.promise : connection));
   const operation = wallet.connect();
   await expect.poll(() => request.mock.calls.at(-1)?.[0].method).toBe(method);
   const cancelled = expect(operation).rejects.toThrow('disconnected');
@@ -259,16 +247,16 @@ it.each(['connect', 'status'])('ignores a late %s response after the user leaves
 });
 
 it.each([
-  { method: 'connect', call: (wallet: PartyWallet) => wallet.connect(), message: 'try connecting again' },
-  { method: 'listAccounts', call: (wallet: PartyWallet) => wallet.accounts(), message: 'return its accounts' },
+  { method: 'connect', call: (wallet: Cip103Wallet) => wallet.connect(), message: 'try connecting again' },
+  { method: 'listAccounts', call: (wallet: Cip103Wallet) => wallet.listAccounts(), message: 'return its accounts' },
   {
     method: 'prepareExecute',
-    call: (wallet: PartyWallet) => wallet.approvePing(ping('timeout')),
+    call: (wallet: Cip103Wallet) => wallet.approvePing(createPing('timeout')),
     message: 'Check confirmation',
   },
 ])('times out if the injected provider never answers $method', async ({ method, call, message }) => {
   vi.useFakeTimers();
-  const { wallet } = injectedWallet((name) =>
+  const { wallet } = createInjectedWallet((name) =>
     name === method ? new Promise(() => {}) : name === 'connect' ? connection : initialStatus,
   );
   if (method !== 'connect') await wallet.connect();
@@ -282,7 +270,7 @@ it.each(['network', 'session'] as const)(
   'detects a changed %s when the provider reuses its status object',
   async (field) => {
     const status = structuredClone(initialStatus);
-    const { wallet, events } = injectedWallet((name) => (name === 'connect' ? connection : status));
+    const { wallet, events } = createInjectedWallet((name) => (name === 'connect' ? connection : status));
     const disconnected = vi.fn();
     wallet.subscribe(vi.fn(), disconnected);
     await wallet.connect();
@@ -298,7 +286,7 @@ it.each([
   ['status', 'isNetworkConnected', 'disconnected'],
 ])('rejects a non-boolean flag in the %s response', async (method, flag, message) => {
   const invalid = { ...connection, [flag]: 'false' };
-  const { wallet } = injectedWallet((name) =>
+  const { wallet } = createInjectedWallet((name) =>
     name === 'connect' ? (method === 'connect' ? invalid : connection) : { connection: invalid },
   );
   await expect(wallet.connect()).rejects.toThrow(message);

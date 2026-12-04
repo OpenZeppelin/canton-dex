@@ -1,10 +1,11 @@
 import { isDeepStrictEqual } from 'node:util';
 import { scanHistory } from './history.js';
-import { epochNanos, requireObject, type Ledger, type Transaction } from './ledger.js';
+import { type Ledger, type Transaction } from './ledger.js';
+import { parseEpochNanos, requireObject } from './helpers.js';
 
 const pingName = 'Canton.Internal.Ping:Ping';
 const pingTemplate = `#canton-builtin-admin-workflow-ping:${pingName}`;
-// Canton 3.7.3's built-in Ping requires the initiator's authorization.
+// UPGRADE(Canton 3.7.3): its built-in Ping requires the initiator's authorization.
 export const pingPackageId = 'de2cc2f90eb523414ff54e899951dadd8789a4c07e0f71f6d6c9eaf57d412a54';
 export const pingTemplateId = `${pingPackageId}:${pingName}`;
 
@@ -17,14 +18,14 @@ interface PingQuery {
   recordedThrough: string;
 }
 
-/** Looks for the named Ping in the responder's projection. */
+/** Looks for the named Ping in the responder's projection. `incomplete` means the history could not be read in full. */
 export async function findPing(
   ledger: Ledger,
   { initiator, responder, id, synchronizerId, afterOffset, recordedThrough }: PingQuery,
-): Promise<boolean | 'incomplete'> {
-  const cutoff = epochNanos(recordedThrough);
+): Promise<'found' | 'absent' | 'incomplete'> {
+  const cutoff = parseEpochNanos(recordedThrough);
   function match(tx: Transaction) {
-    if (tx.synchronizerId !== synchronizerId || epochNanos(tx.recordTime) > cutoff) return;
+    if (tx.synchronizerId !== synchronizerId || parseEpochNanos(tx.recordTime) > cutoff) return;
     if (!Array.isArray(tx.events)) throw new Error('Expected a list of transaction events');
     for (const event of tx.events) {
       if (!('CreatedEvent' in event)) continue;
@@ -41,6 +42,7 @@ export async function findPing(
       if (args.initiator === initiator && args.responder === responder && args.id === id) return true;
     }
   }
-  const scan = await scanHistory(ledger, afterOffset, () => [responder], [pingTemplate], match);
-  return scan === 'incomplete' ? scan : scan.result === true;
+  const readers = { scope: 'parties', parties: [responder] } as const;
+  const scan = await scanHistory(ledger, afterOffset, () => readers, [pingTemplate], match);
+  return scan.outcome;
 }

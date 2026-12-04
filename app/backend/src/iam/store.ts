@@ -31,8 +31,8 @@ export async function findOrCreateAccount(
     .executeTakeFirstOrThrow();
 }
 
-/** Reads the account's party binding, or null when unbound. The account must exist. */
-export async function accountParty(db: Db, accountId: string): Promise<string | null> {
+/** Reads the account's verified party, or null when it has none. The account must exist. */
+export async function loadAccountParty(db: Db, accountId: string): Promise<string | null> {
   const { partyId } = await db
     .selectFrom('accounts')
     .select('party_id as partyId')
@@ -41,19 +41,19 @@ export async function accountParty(db: Db, accountId: string): Promise<string | 
   return partyId;
 }
 
-/** Saves the Party ID and remote flag if the account is unbound or already uses that party. */
-export async function bindAccountParty(
+/** Saves the Party ID and remote flag if the account has no party or already uses that party. */
+export async function saveAccountParty(
   db: Db,
   accountId: string,
   partyId: string,
   isRemote: boolean,
 ): Promise<boolean> {
-  const bound = await db
+  const saved = await db
     .updateTable('accounts')
     .set({ party_id: partyId, party_is_remote: isRemote })
     .where('id', '=', accountId)
     .where((eb) => eb.or([eb('party_id', 'is', null), eb('party_id', '=', partyId)]))
     .returning('id')
     .executeTakeFirst();
-  return bound !== undefined;
+  return saved !== undefined;
 }

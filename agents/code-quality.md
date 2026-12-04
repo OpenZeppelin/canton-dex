@@ -1,0 +1,71 @@
+# Code quality
+
+## Naming
+
+Use these words for these things in identifiers, comments and docs.
+
+| Term | Meaning | Do not call it |
+| --- | --- | --- |
+| application | What a trader submits: legal name, country, documents. | |
+| onboarding | The record that follows an application through review, party and pool access. | application, request |
+| Snap wallet | MetaMask with the Canton Snap. | Canton wallet |
+| CIP-0103 wallet | A browser extension or Wallet Gateway that speaks CIP-0103. | Canton wallet, party wallet |
+| create a party | What a trader without a party asks for. A Snap wallet's party is registered. A CIP-0103 wallet creates its own party, which the DEX then links. | |
+| register a party | The venue allocates a new party from a topology the Snap wallet signed: prepare, sign, submit. | |
+| link a party | The DEX attaches a party held by a CIP-0103 wallet, new or existing, after a Ping proves control: challenge, Ping, confirm. | |
+| verified party | The account's party once it is registered or linked. | confirmed, bound |
+
+- Use one word per concept. Add a term to this table before you introduce a new one.
+- A name that belongs to one wallet kind or one party path says which: `SnapWallet`, `connectCip103`, `confirmPartyChallenge`.
+- A client method has the same name as the backend workflow function behind its route.
+- A function name is a verb with its object: `resumeChallenge`, not `resume`. A bare verb is fine for a method whose owner names the object: `wallet.connect()`.
+- Start a name with `use` only for a React hook.
+- Do not give an existing name a new meaning. Choose a name that was never used, so stale callers fail to compile.
+- Route paths, stored values and column names keep their spelling. Renaming them is an API or schema change and goes in its own pull request.
+
+### Verbs
+
+A function name starts with a verb, and the verb says what kind of work the function does.
+
+| Verb | The function | Example |
+| --- | --- | --- |
+| `get` | Returns a value that is already in memory. It does no I/O and is never async. | `getVerifiedPartyId(row)` |
+| `load` | Reads one thing from the database, the ledger, a file or the network. | `loadAccountParty(db, accountId)` |
+| `list` | Reads several things and returns an array. | `listPartyMappings(endpoint, party, synchronizer)` |
+| `find` | Searches for a match and says when there is none: `undefined`, `null` or an `absent` outcome. | `findIssuance(request, templates)` |
+| `require` | Returns the thing, or throws when it is missing or not allowed. | `requireVerifiedParty(db, trader)` |
+| `is`, `has` | Returns a boolean. | `isReviewTransferred(reviewer, successor, poolIds)` |
+| `ensure` | Creates the thing unless it already exists. | `ensureWalletUser(services, trader)` |
+| `create` | Builds a new object in memory. | `createGatewayWallet(rpcUrl)` |
+| `select` | Returns a query that the caller executes. | `selectOwnOnboarding(db, accountId)` |
+| `save`, `insert`, `mark`, `clear` | Changes stored state: the database, or session storage in the browser. | `saveReview(db, id, operatorId, decision)` |
+| `parse`, `to`, `format` | Converts a value without I/O. `parse` takes a value whose shape is not trusted. | `parseChallenge(row)` |
+| `verify` | Checks a value and throws when it is invalid. | `verifyWalletSignature(publicKey, hash, signature)` |
+
+- Do not use `read`, `fetch` or `retrieve`. Pick `get`, `load`, `list` or `find`.
+- A domain verb is fine when no row fits: `registerParty`, `issueAccess`, `approvePing`, `computeSigningIdentity`.
+- An event handler starts with `on`: `onDisconnected`.
+- React components and hooks keep React's conventions: `PartySetup`, `useAsync`.
+- A name that a library dictates keeps its spelling: `getAccessToken` on the Wallet SDK's token provider.
+
+## Files
+
+- A helper that does not depend on the logic of the file around it lives in the `helpers.ts` of that folder: `requireText` in `canton/helpers.ts`, `isRecord` in `wallets/helpers.ts`. Look there before you write a helper, and keep one copy of each.
+- A file is named after what it exports: `createGatewayWallet` lives in `gateway-wallet.ts`.
+
+## Duplication
+
+- A message is written once. Give it a name and import it: `sessionExpiredMessage`, `createReviewAuthorityChangedError()`.
+- One question has one function. Reuse or extend the helper that answers it; do not add a second one.
+- When code must tell variants apart, one function does it and returns the variant's name: `getPartyPath(row)`. Do not test for a field to guess the variant.
+- Values that travel together are one type: `IssuanceRequest`, not five parameters repeated in three signatures.
+
+## Control flow
+
+- A function that can end in more than one way returns a union of named outcomes: `'verified' | 'pending' | 'failed'`, or `{ outcome: 'delegated'; pools } | { outcome: 'not-delegated' }` when an outcome carries data. Do not add a marker string to another type, and do not let `null` or `undefined` carry a meaning the name does not state.
+
+## Constants
+
+- A duration or a size has a name that ends in its unit: `requestTimeoutMs`, `HISTORY_PAGE_SIZE`, `CLOCK_TOLERANCE_SECONDS`. Do not pass a bare number to a call.
+- A name that belongs to a protocol (a Daml choice or template, a wallet provider ID, an event name) is defined once and imported. Define it next to the adapter that speaks the protocol, or in `shared` when more than one package uses it: `FAUCET_CLAIM_CHOICE`.
+- Mark a workaround for a dependency version with `UPGRADE(<dependency> <version>)` in its comment: `// UPGRADE(wallet-sdk 1.7): its internal.submit omits deduplicationPeriod.` Name the dependency as its package or image is named, so a search lists what to check when the version changes.

@@ -1,26 +1,27 @@
 import type { DexClient, Onboarding } from '@canton-dex/client';
-import { createPartyWizard } from '@canton-dex/client/wallets';
+import { createPartySetupWizard } from '@canton-dex/client/wallets';
 import { Banner, Button, Input, Label, LoadingButton } from '@openzeppelin/ui-components';
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useWalletConnection } from '../../app/walletConnection';
+import { chooseAnotherPartyLabel, disconnectMetaMaskLabel } from './labels';
 import { PartyRegistration } from './PartyRegistration';
 
-type Wizard = ReturnType<typeof createPartyWizard>;
+type Wizard = ReturnType<typeof createPartySetupWizard>;
 
 interface SetupProps {
   client: DexClient;
-  request: Onboarding;
+  onboarding: Onboarding;
   onChanged: () => void;
 }
 
-export function PartySetup({ client, request, onChanged }: SetupProps) {
+export function PartySetup({ client, onboarding, onChanged }: SetupProps) {
   const { connection } = useWalletConnection();
-  const initialRequest = useRef(request);
+  const initialOnboarding = useRef(onboarding);
   const [wizard, setWizard] = useState<Wizard>();
   useLayoutEffect(() => {
-    const controller = createPartyWizard({
-      request: initialRequest.current,
-      onboarding: client.onboarding,
+    const controller = createPartySetupWizard({
+      onboarding: initialOnboarding.current,
+      api: client.onboarding,
       onChanged,
       gatewayUrl: import.meta.env.VITE_WALLET_GATEWAY_URL,
       snapConnection: connection,
@@ -31,15 +32,15 @@ export function PartySetup({ client, request, onChanged }: SetupProps) {
     };
   }, [client, connection, onChanged]);
   useLayoutEffect(() => {
-    wizard?.syncRequest(request);
-  }, [request, wizard]);
+    wizard?.syncOnboarding(onboarding);
+  }, [onboarding, wizard]);
 
-  return wizard && <PartySteps wizard={wizard} client={client} request={request} onChanged={onChanged} />;
+  return wizard && <PartySteps wizard={wizard} client={client} onboarding={onboarding} onChanged={onChanged} />;
 }
 
 type StepProps = { wizard: Wizard; state: ReturnType<Wizard['getSnapshot']> };
 
-function PartySteps({ wizard, client, request, onChanged }: SetupProps & { wizard: Wizard }) {
+function PartySteps({ wizard, client, onboarding, onChanged }: SetupProps & { wizard: Wizard }) {
   const state = useSyncExternalStore(wizard.subscribe, wizard.getSnapshot);
   const section = useRef<HTMLElement>(null);
   const focusAfterChange = useRef(false);
@@ -57,7 +58,7 @@ function PartySteps({ wizard, client, request, onChanged }: SetupProps & { wizar
 
   return (
     <section ref={section} className="grid w-full gap-3" aria-label="Party setup">
-      {request.status === 'PARTY_CONFLICT' && state.phase !== 'confirmed' && (
+      {onboarding.status === 'PARTY_CONFLICT' && state.phase !== 'verified' && (
         <p role="alert">The DEX couldn’t link this party to your account. Choose another party.</p>
       )}
       <fieldset
@@ -96,10 +97,15 @@ function PartySteps({ wizard, client, request, onChanged }: SetupProps & { wizar
         )}
         {state.phase === 'wallet' && <WalletChoices wizard={wizard} state={state} />}
         {state.snapSession && (
-          <PartyRegistration client={client} onboarding={request} session={state.snapSession} onChanged={onChanged} />
+          <PartyRegistration
+            client={client}
+            onboarding={onboarding}
+            session={state.snapSession}
+            onChanged={onChanged}
+          />
         )}
         {state.phase === 'party' && <LinkParty wizard={wizard} state={state} onChangeParty={changeParty} />}
-        {state.phase === 'confirmed' && (
+        {state.phase === 'verified' && (
           <>
             <h3>Party verified</h3>
             <p role="status">
@@ -113,9 +119,9 @@ function PartySteps({ wizard, client, request, onChanged }: SetupProps & { wizar
           {state.error}
         </Banner>
       )}
-      {state.phase !== 'intent' && state.phase !== 'confirmed' && (
-        <Button className="w-fit" variant="link" disabled={state.discarding} onClick={wizard.back}>
-          {state.phase === 'snap' ? 'Disconnect MetaMask' : 'Back'}
+      {state.phase !== 'intent' && state.phase !== 'verified' && (
+        <Button className="w-fit" variant="link" disabled={state.discarding} onClick={wizard.goBack}>
+          {state.phase === 'snap' ? disconnectMetaMaskLabel : 'Back'}
         </Button>
       )}
     </section>
@@ -176,7 +182,7 @@ function LinkParty({ wizard, state, onChangeParty }: StepProps & { onChangeParty
         aria-describedby={state.partyIdIssue ? 'party-id-issue' : undefined}
         placeholder="Select or enter the full Party ID"
         onChange={(event) => {
-          wizard.selectParty(event.target.value);
+          wizard.chooseParty(event.target.value);
         }}
       />
       <datalist id="wallet-parties">
@@ -219,7 +225,7 @@ function LinkParty({ wizard, state, onChangeParty }: StepProps & { onChangeParty
               Authorize again
             </Button>
             <Button variant="secondary" onClick={onChangeParty}>
-              Choose another party
+              {chooseAnotherPartyLabel}
             </Button>
           </>
         ) : (
