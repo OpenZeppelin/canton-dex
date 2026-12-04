@@ -10,6 +10,7 @@ import * as topology from '../../../src/onboarding/party-topology.js';
 import { onboardingLedger } from '../../../src/onboarding/onboarding-ledger.js';
 import * as packageManifest from '../../../src/venue/packages.js';
 import * as catalogue from '../../../src/venue/pools.js';
+import { createActAs, createReadAs } from '../../ledger-fixture.js';
 
 const OPERATOR = 'operator::1220';
 const TRADER = 'dex_acme::1220ab';
@@ -24,8 +25,6 @@ const templates = {
   access: { id: 'dex:Pool:PoolAccess', query: '#dex:Pool:PoolAccess' },
 };
 const unavailable = { status: 503, code: 'ISSUANCE_HISTORY_UNAVAILABLE' };
-const createActAs = (party: string) => ({ kind: { CanActAs: { value: { party } } } });
-const createReadAs = (party: string) => ({ kind: { CanReadAs: { value: { party } } } });
 
 const createGrant = (poolId: string, changes: object = {}) => ({
   CreatedEvent: {

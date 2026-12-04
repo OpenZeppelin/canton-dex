@@ -1,10 +1,7 @@
 import { expect, it } from 'vitest';
 import { ensureDexLedgerUser } from '../../../src/iam/ledger-user.js';
 import { dexIdentityProviderId } from '../../../src/platform/config.js';
-import { createFakeLedger } from '../../ledger-fixture.js';
-
-const canActAs = (party: string) => ({ kind: { CanActAs: { value: { party } } } });
-const createCantonError = (fields: object) => Object.assign(new Error('Canton error'), fields);
+import { createFakeLedger, createCantonError, createActAs } from '../../ledger-fixture.js';
 
 it('accepts an existing active user and refuses deactivated or foreign identities', async () => {
   const existing = { id: 'trader-subject', identityProviderId: dexIdentityProviderId };
@@ -34,8 +31,11 @@ it('accepts an existing active user and refuses deactivated or foreign identitie
 
 it('rejects a request to grant rights while preserving a wallet primary party before contacting the participant', async () => {
   const { api, transport } = createFakeLedger({});
-  // @ts-expect-error This also covers untyped callers of the provisioner.
-  const result = ensureDexLedgerUser(api, 'wallet-user', { preservePrimaryParty: true, rights: [canActAs('venue')] });
+  const result = ensureDexLedgerUser(api, 'wallet-user', {
+    preservePrimaryParty: true,
+    // @ts-expect-error This also covers untyped callers of the provisioner.
+    rights: [createActAs('venue')],
+  });
   await expect(result).rejects.toThrow('Preserving a primary party cannot grant user rights');
   expect(transport.post).not.toHaveBeenCalled();
 });
@@ -48,7 +48,7 @@ it('passes any other failure through', async () => {
 });
 
 it('creates the operator user with its party and grants rights only to one that already existed', async () => {
-  const rights = [{ kind: { IdentityProviderAdmin: { value: {} } } }, canActAs('operator::1220')];
+  const rights = [{ kind: { IdentityProviderAdmin: { value: {} } } }, createActAs('operator::1220')];
   const user = { id: 'operator-user', identityProviderId: dexIdentityProviderId, primaryParty: 'operator::1220' };
   const created = createFakeLedger({ 'POST /v2/users': { user } });
   await ensureDexLedgerUser(created.api, 'operator-user', { rights, primaryParty: 'operator::1220' });

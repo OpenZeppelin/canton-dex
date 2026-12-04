@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import * as ledgerApi from '../../../src/canton/ledger.js';
 import * as packageManifest from '../../../src/venue/packages.js';
 import * as catalogue from '../../../src/venue/pools.js';
+import { createActAs, createReadAs } from '../../ledger-fixture.js';
 
 const OPERATOR = 'operator::1220';
 const DVV = 'dvv::1220';
@@ -12,8 +13,6 @@ const templates = {
   config: { id: 'dex:Pool:PoolConfig', query: '#dex:Pool:PoolConfig' },
   access: { id: 'dex:Pool:PoolAccess', query: '#dex:Pool:PoolAccess' },
 };
-const createActAs = (party: string) => ({ kind: { CanActAs: { value: { party } } } });
-const createReadAs = (party: string) => ({ kind: { CanReadAs: { value: { party } } } });
 
 afterEach(() => vi.restoreAllMocks());
 

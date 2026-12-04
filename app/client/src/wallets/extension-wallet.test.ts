@@ -1,21 +1,9 @@
 // @vitest-environment jsdom
-import type { PartyChallenge } from '@canton-dex/shared';
 import { WalletEvent, type SpliceMessage } from '@canton-network/core-types';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createExtensionWallet } from './extension-wallet.js';
 import type { Cip103Wallet } from './cip103-wallet.js';
-
-function createPing(preparationId: string): PartyChallenge {
-  return {
-    preparationId,
-    partyId: 'Alice::first',
-    operator: 'Venue::operator',
-    synchronizerId: 'test::sync',
-    templateId: 'package:Canton.Internal.Ping:Ping',
-    challenge: 'Link Alice to the DEX.',
-    expiresAt: '2026-11-30T20:00:00.000Z',
-  };
-}
+import { createPing } from '../test-support.js';
 
 const connection = { isConnected: true, isNetworkConnected: true };
 const initialStatus = { connection, network: { networkId: 'localnet' }, session: { userId: 'alice' } };

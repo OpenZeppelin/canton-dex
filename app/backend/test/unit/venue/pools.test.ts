@@ -7,6 +7,7 @@ import * as packageManifest from '../../../src/venue/packages.js';
 import * as catalogue from '../../../src/venue/pools.js';
 import { registerVenueRoutes } from '../../../src/venue/route.js';
 import { createUnusedDatabase } from '../../database-fixture.js';
+import { createActAs, createReadAs } from '../../ledger-fixture.js';
 
 const operator: Caller = {
   account: {
@@ -22,8 +23,6 @@ const trader: Caller = {
   account: { ...operator.account, id: 'trader-account', subject: 'trader', role: 'TRADER' },
   accessToken: 'verified-trader-token',
 };
-const createActAs = (party: string) => ({ kind: { CanActAs: { value: { party } } } });
-const createReadAs = (party: string) => ({ kind: { CanReadAs: { value: { party } } } });
 const templates = {
   dexId: 'dex',
   delegation: { id: 'dex:VenueDelegation:VenueDelegation', query: '#dex:VenueDelegation:VenueDelegation' },

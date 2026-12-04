@@ -2,7 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { Onboarding, PartyChallenge } from '@canton-dex/shared';
 import { describe, expect, it } from 'vitest';
 import { HttpError } from '../../../src/platform/errors.js';
-import { APPROVE, hasDatabase, useOnboardingApp } from './harness.js';
+import { APPROVE, createGrantFor, hasDatabase, useOnboardingApp } from './harness.js';
 
 describe.skipIf(!hasDatabase)('party registration', () => {
   const t = useOnboardingApp();
@@ -295,8 +295,6 @@ describe.skipIf(!hasDatabase)('party registration', () => {
       await submitted;
     }
   });
-
-  const createGrantFor = (poolId: string) => ({ issuer: 'dvv', poolId, contractId: `${poolId}-grant` });
 
   describe('preparing a party', () => {
     it('refuses to prepare before the venue has reviewed the application', async () => {

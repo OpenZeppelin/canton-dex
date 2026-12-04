@@ -25,3 +25,9 @@ export function createFakeLedger(routes: Routes) {
   } as LedgerApi;
   return { api, transport };
 }
+
+export const createActAs = (party: string) => ({ kind: { CanActAs: { value: { party } } } });
+
+export const createReadAs = (party: string) => ({ kind: { CanReadAs: { value: { party } } } });
+
+export const createCantonError = (fields: object) => Object.assign(new Error('Canton error'), fields);

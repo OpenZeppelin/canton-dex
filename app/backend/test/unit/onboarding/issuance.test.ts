@@ -9,7 +9,7 @@ import * as packageManifest from '../../../src/venue/packages.js';
 import * as catalogue from '../../../src/venue/pools.js';
 import { findOrCreateAccount } from '../../../src/iam/store.js';
 import { HttpError } from '../../../src/platform/errors.js';
-import { APPROVE, hasDatabase, useOnboardingApp } from './harness.js';
+import { APPROVE, createGrantFor, hasDatabase, useOnboardingApp } from './harness.js';
 
 type ProviderRequest = Parameters<Ledger['provider']['request']>[0];
 const templates = {
@@ -247,7 +247,6 @@ describe.skipIf(!hasDatabase)('pool access issuance', () => {
   });
 
   describe('with the ledger boundary stubbed', () => {
-    const createGrantFor = (poolId: string) => ({ issuer: 'dvv', poolId, contractId: `${poolId}-grant` });
     const createIssued = (...poolIds: string[]) => ({ updateId: 'update-1', grants: poolIds.map(createGrantFor) });
 
     /** An approved trader whose party Canton already reports as registered. */

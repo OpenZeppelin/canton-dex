@@ -12,7 +12,7 @@ import {
 import { status } from '@grpc/grpc-js';
 import { configureSync } from '@logtape/logtape';
 import { DecoratorHandler, getGlobalDispatcher, setGlobalDispatcher, type Dispatcher } from 'undici';
-import { type JsonObject, requireObject, requireText } from './helpers.js';
+import { type JsonObject, parseCantonError, requireObject, requireText } from './helpers.js';
 
 // The SDK uses Node fetch without a signal option. Abort at the HTTP transport
 // so token discovery and ledger calls keep the same deadline, including response bodies.
@@ -137,7 +137,7 @@ export async function ensureActiveLedgerUser(
     };
     ({ user } = await api.post('/v2/users', { body: { user: identity, rights } }));
   } catch (error) {
-    const { code }: { code?: unknown } = typeof error === 'object' && error !== null ? error : {};
+    const { code } = parseCantonError(error);
     if (code !== 'USER_ALREADY_EXISTS' && code !== status.ALREADY_EXISTS) throw error;
     ({ user } = await api.get('/v2/users/{user-id}', {
       path: { 'user-id': userId },

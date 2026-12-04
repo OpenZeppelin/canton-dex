@@ -62,8 +62,7 @@ export function parseCantonError(error: unknown): { code?: unknown; cause?: unkn
 
 /** Only canonical gRPC status values are safe to copy from the participant error into logs. */
 export function getLedgerErrorStatus(error: unknown): string {
-  const { grpcCodeValue, code }: { grpcCodeValue?: unknown; code?: unknown } =
-    typeof error === 'object' && error !== null ? error : {};
+  const { grpcCodeValue, code } = parseCantonError(error);
   const value = grpcCodeValue ?? code;
   for (const [name, number] of Object.entries(status)) {
     if (typeof number === 'number' && (number === value || name === value)) return name;
