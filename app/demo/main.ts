@@ -6,20 +6,20 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { sql } from 'kysely';
-import { Ledger, requireObject, serviceTokens, type Contract } from '../backend/src/canton/ledger.js';
-import { packages } from '../backend/src/venue/packages.js';
-import { databaseConfig, ledgerApiUrl, operatorCredentials, required } from '../backend/src/platform/config.js';
+import { Ledger, requireObject, createServiceTokens, type Contract } from '../backend/src/canton/ledger.js';
+import { loadPackages } from '../backend/src/venue/packages.js';
+import { databaseConfig, ledgerApiUrl, operatorCredentials, requireEnv } from '../backend/src/platform/config.js';
 import { createDatabase, type Db } from '../backend/src/platform/database.js';
 import { appProviderDiscoveryUrl, connectSeeder, provisionIdentities } from './identities.js';
 
 const archive = fileURLToPath(new URL('./.daml/dist/canton-dex-demo-0.1.0.dar', import.meta.url));
-const prefix = required('PARTY_HINT');
+const prefix = requireEnv('PARTY_HINT');
 const poolId = `${prefix}:base-quote`;
 const administrator = new Ledger(ledgerApiUrl, {
   configUrl: appProviderDiscoveryUrl,
-  clientId: required('AUTH_APP_PROVIDER_VALIDATOR_CLIENT_ID'),
-  clientSecret: required('AUTH_APP_PROVIDER_VALIDATOR_CLIENT_SECRET'),
-  userId: required('AUTH_APP_PROVIDER_VALIDATOR_USER_ID'),
+  clientId: requireEnv('AUTH_APP_PROVIDER_VALIDATOR_CLIENT_ID'),
+  clientSecret: requireEnv('AUTH_APP_PROVIDER_VALIDATOR_CLIENT_SECRET'),
+  userId: requireEnv('AUTH_APP_PROVIDER_VALIDATOR_USER_ID'),
 });
 
 /** Runs the demo Daml script and returns the operator and DVV party IDs. */
@@ -28,7 +28,7 @@ async function venueParties() {
   const token = join(dir.path, 'token');
   const input = join(dir.path, 'prefix.json');
   const output = join(dir.path, 'parties.json');
-  await writeFile(token, await serviceTokens(administrator.identity).getAccessToken(), { mode: 0o600 });
+  await writeFile(token, await createServiceTokens(administrator.identity).getAccessToken(), { mode: 0o600 });
   await writeFile(input, JSON.stringify(prefix));
   await promisify(execFile)('java', [
     '-jar',
@@ -40,7 +40,7 @@ async function venueParties() {
     '--ledger-host',
     new URL(ledgerApiUrl).hostname,
     '--ledger-port',
-    required('PARTICIPANT_LEDGER_PORT'),
+    requireEnv('PARTICIPANT_LEDGER_PORT'),
     '--access-token-file',
     token,
     '--user-id',
@@ -55,11 +55,13 @@ async function venueParties() {
 
 /** Funds the demo pool once. Retries use the command ID and ledger offset recorded in Postgres. */
 async function fundVenue(db: Db, seeder: Ledger, operator: string, dvv: string) {
-  const dex = await packages();
+  const dex = await loadPackages();
   const reader = new Ledger(ledgerApiUrl, operatorCredentials);
   const factory = { id: `${dex.dexId}:PoolFactory:PoolFactory`, query: '#canton-dex-ri:PoolFactory:PoolFactory' };
   const venueContracts = async () =>
-    (await reader.contracts(dvv, [dex.pool, dex.delegation, factory])).filter((contract) => contract.value.dvv === dvv);
+    (await reader.listContracts(dvv, [dex.pool, dex.delegation, factory])).filter(
+      (contract) => contract.value.dvv === dvv,
+    );
   function currentPool(contracts: readonly Contract[]) {
     const matches = contracts.filter(
       (c) =>
@@ -70,7 +72,7 @@ async function fundVenue(db: Db, seeder: Ledger, operator: string, dvv: string) 
   }
 
   const actors = [dvv, operator];
-  const offset = await reader.ledgerEnd();
+  const offset = await reader.loadLedgerEnd();
   const {
     rows: [state],
   } = await sql<{
@@ -82,7 +84,7 @@ async function fundVenue(db: Db, seeder: Ledger, operator: string, dvv: string) 
   }>`SELECT package_id, command_id, user_id, begin_offset, complete FROM demo.venue WHERE pool_id = ${poolId}`.execute(
     db,
   );
-  const dar = (await administrator.sdk()).ledger.dar;
+  const dar = (await administrator.loadSdk()).ledger.dar;
   const hasDex = await dar.check(dex.dexId);
   if (state?.complete && !hasDex)
     throw new Error('The completed seed refers to a DEX package that is missing from the participant');
@@ -127,7 +129,7 @@ async function fundVenue(db: Db, seeder: Ledger, operator: string, dvv: string) 
     // Journal the exact grant before asking Canton, including a request whose reply is lost.
     await sql`UPDATE demo.venue SET pending_rights = ${actors}::text[] WHERE pool_id = ${poolId}`.execute(db);
     await (
-      await administrator.sdk()
+      await administrator.loadSdk()
     ).user.rights.grant({ userId: seeder.identity.userId, userRights: { actAs: actors } });
     let submissionError: unknown;
     try {
@@ -167,7 +169,7 @@ async function revokePendingRights(db: Db, seederId: string): Promise<void> {
   for (const row of rows) {
     if (row.user_id !== seederId) throw new Error('Outstanding grants belong to a different seeder');
     await (
-      await administrator.sdk()
+      await administrator.loadSdk()
     ).user.rights.revoke({ userId: seederId, userRights: { actAs: row.pending_rights } });
     await sql`UPDATE demo.venue SET pending_rights = '{}' WHERE pool_id = ${row.pool_id}`.execute(db);
   }

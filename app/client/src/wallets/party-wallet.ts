@@ -5,7 +5,7 @@ import type {
   TxChangedEvent,
   Wallet,
 } from '@canton-network/core-wallet-dapp-rpc-client';
-import { pingArguments, type PartyChallenge } from '@canton-dex/shared';
+import { createPingArguments, type PartyChallenge } from '@canton-dex/shared';
 
 export type WalletReply<T> = Pick<PromiseWithResolvers<T>, 'resolve' | 'reject'>;
 const walletReplyTimeoutMs = 5 * 60_000;
@@ -23,7 +23,7 @@ export interface Cip103Wallet {
   /** The reference Gateway approves with its primary account. */
   readonly requiresPrimary: boolean;
   connect(creation?: { userId: string; openForm: boolean }): Promise<void>;
-  accounts(): Promise<readonly PartyAccount[]>;
+  listAccounts(): Promise<readonly PartyAccount[]>;
   /** Requests wallet approval. The venue confirms the Ping in Canton. */
   approvePing(challenge: PartyChallenge, onLateFailure?: (reason: Error) => void, resuming?: boolean): Promise<void>;
   /**
@@ -35,7 +35,7 @@ export interface Cip103Wallet {
     onLateFailure?: (reason: Error) => void,
     resuming?: boolean,
   ): Promise<void>;
-  create?(): void;
+  openCreation?(): void;
   readonly creationInstructions?: string | undefined;
   reserve?(): void;
   release?(): void;
@@ -44,7 +44,7 @@ export interface Cip103Wallet {
   dispose(): void;
 }
 
-export function readWalletSession(key: string): string | null {
+export function loadWalletSession(key: string): string | null {
   try {
     return window.sessionStorage.getItem(key);
   } catch {
@@ -52,7 +52,7 @@ export function readWalletSession(key: string): string | null {
   }
 }
 
-export function writeWalletSession(key: string, value: string | null): boolean {
+export function saveWalletSession(key: string, value: string | null): boolean {
   try {
     if (value === null) window.sessionStorage.removeItem(key);
     else window.sessionStorage.setItem(key, value);
@@ -86,7 +86,7 @@ export class WalletNotifications {
     };
   };
 
-  accountsChanged = () => {
+  onAccountsChanged = () => {
     this.listeners?.changed();
   };
   // Window and stream events call this with their event, so it takes no reason.
@@ -103,7 +103,7 @@ export class WalletNotifications {
     this.dispose(reason);
     listeners?.disconnected(reason);
   }
-  statusChanged = (value: unknown) => {
+  onStatusChanged = (value: unknown) => {
     const next = value as Partial<StatusEvent> | null;
     const previous = this.status;
     if (
@@ -120,12 +120,12 @@ export class WalletNotifications {
       ...(next.network && { network: { ...next.network } }),
       ...(next.session && { session: { ...next.session } }),
     };
-    this.accountsChanged();
+    this.onAccountsChanged();
   };
 }
 
 /** Both wallet transports emit txChanged for all transactions, including intermediate states. */
-export function pingReply(
+export function createPingReply(
   commandId: string,
   signal: AbortSignal,
   { resolve, reject }: WalletReply<undefined>,
@@ -154,7 +154,7 @@ export function pingReply(
 }
 
 /** A popup or extension can disappear without returning an RPC response. */
-export async function walletReply<T>(
+export async function waitForWalletReply<T>(
   lifetime: AbortSignal,
   start: (signal: AbortSignal, reply: WalletReply<T>) => Promise<void>,
   timeoutMessage = 'The wallet request timed out. Check confirmation.',
@@ -179,8 +179,8 @@ export async function walletReply<T>(
   }
 }
 
-export function walletRequest<T>(lifetime: AbortSignal, request: () => Promise<T>, timeoutMessage?: string) {
-  return walletReply<T>(lifetime, (_, { resolve }) => request().then(resolve), timeoutMessage);
+export function sendWalletRequest<T>(lifetime: AbortSignal, request: () => Promise<T>, timeoutMessage?: string) {
+  return waitForWalletReply<T>(lifetime, (_, { resolve }) => request().then(resolve), timeoutMessage);
 }
 
 export async function listAllocatedAccounts(
@@ -189,7 +189,7 @@ export async function listAllocatedAccounts(
   timeoutMessage: string,
   networkId?: string,
 ) {
-  const accounts = await walletRequest(lifetime, listAccounts, timeoutMessage);
+  const accounts = await sendWalletRequest(lifetime, listAccounts, timeoutMessage);
   lifetime.throwIfAborted();
   return accounts.filter(
     (account) =>
@@ -197,7 +197,7 @@ export async function listAllocatedAccounts(
   );
 }
 
-export function pingCommands({
+export function createPingCommands({
   preparationId,
   partyId,
   operator,
@@ -209,6 +209,6 @@ export function pingCommands({
     commandId: preparationId,
     actAs: [partyId],
     synchronizerId,
-    commands: [{ CreateCommand: { templateId, createArguments: pingArguments(partyId, operator, challenge) } }],
+    commands: [{ CreateCommand: { templateId, createArguments: createPingArguments(partyId, operator, challenge) } }],
   } satisfies PrepareExecuteParams;
 }

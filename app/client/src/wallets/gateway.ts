@@ -7,14 +7,14 @@ import { EventSource } from 'eventsource';
 import {
   isWalletConnected,
   listAllocatedAccounts,
-  pingCommands,
-  pingReply,
-  readWalletSession,
+  createPingCommands,
+  createPingReply,
+  loadWalletSession,
   sessionExpired,
-  walletReply,
-  walletRequest,
+  waitForWalletReply,
+  sendWalletRequest,
   WalletNotifications,
-  writeWalletSession,
+  saveWalletSession,
   type Cip103Wallet,
   type WalletReply,
 } from './party-wallet.js';
@@ -43,14 +43,14 @@ function parseHttpUrl(value: string): URL | string {
   return url;
 }
 
-function httpUrl(value: string) {
+function requireHttpUrl(value: string) {
   const url = parseHttpUrl(value);
   if (typeof url === 'string') throw new Error(url);
   return url;
 }
 
 // Remote Gateway streams each notification as a JSON array of RPC arguments.
-function gatewayEvent(receive: (value: unknown) => void) {
+function createGatewayListener(receive: (value: unknown) => void) {
   return (event: MessageEvent<string>) => {
     let value: unknown;
     try {
@@ -63,7 +63,7 @@ function gatewayEvent(receive: (value: unknown) => void) {
   };
 }
 
-export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindow?: Window): Cip103Wallet {
+export function createGatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindow?: Window): Cip103Wallet {
   const endpoint = parseHttpUrl(rpcUrl);
   if (typeof endpoint === 'string') {
     pickerWindow?.close();
@@ -96,19 +96,19 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
   let receiveToken: ((token: string) => void) | undefined;
   let lastOutcome: Pick<TxChangedEvent, 'commandId' | 'status'> | undefined;
   let approval:
-    | (ReturnType<typeof pingReply> & {
+    | (ReturnType<typeof createPingReply> & {
         preparationId: string;
         url: Promise<URL> | undefined;
         missedEvents: boolean;
       })
     | undefined;
 
-  const rpc = (token = sessionToken) => {
+  const createRpc = (token = sessionToken) => {
     lifetime.signal.throwIfAborted();
     return new WalletJSONRPCRemoteDAppAPI(new HttpTransport(endpoint, token));
   };
 
-  const approvalKey = (commandId: string) => 'canton-dex:gateway-approval:' + approvalScope + ':' + commandId;
+  const formatApprovalKey = (commandId: string) => 'canton-dex:gateway-approval:' + approvalScope + ':' + commandId;
 
   function clearApproval() {
     approval = undefined;
@@ -116,10 +116,10 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
 
   function recordOutcome(commandId: string, status: 'executed' | 'failed') {
     lastOutcome = { commandId, status };
-    writeWalletSession(approvalKey(commandId), status === 'executed' ? 'executed' : null);
+    saveWalletSession(formatApprovalKey(commandId), status === 'executed' ? 'executed' : null);
   }
 
-  function transactionChanged(value: unknown) {
+  function onTransactionChanged(value: unknown) {
     const transaction = value as Partial<TxChangedEvent> | null;
     if (typeof transaction?.commandId !== 'string' || typeof transaction.status !== 'string') {
       notifications.disconnect();
@@ -128,7 +128,7 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
     const { commandId, status } = transaction;
     if (
       (status === 'executed' || status === 'failed') &&
-      (approval?.preparationId === commandId || readWalletSession(approvalKey(commandId)) === 'pending')
+      (approval?.preparationId === commandId || loadWalletSession(formatApprovalKey(commandId)) === 'pending')
     ) {
       recordOutcome(commandId, status);
     }
@@ -170,7 +170,7 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
     creationPopupCheck = setInterval(() => {
       if (!win.closed) return;
       clearInterval(creationPopupCheck);
-      notifications.accountsChanged();
+      notifications.onAccountsChanged();
     }, popupCheckIntervalMs);
   }
 
@@ -194,7 +194,7 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
   // The Gateway window signs in again when its token expires. Only the same wallet user and network keep the session.
   async function renew(token: string) {
     renewing = token;
-    const status = await rpc(token)
+    const status = await createRpc(token)
       .request({ method: 'status' })
       .catch(() => undefined);
     if (lifetime.signal.aborted || renewing !== token) return;
@@ -233,7 +233,7 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
     { signal: lifetime.signal },
   );
   window.addEventListener('pagehide', notifications.disconnect, { signal: lifetime.signal });
-  window.addEventListener('focus', notifications.accountsChanged, { signal: lifetime.signal });
+  window.addEventListener('focus', notifications.onAccountsChanged, { signal: lifetime.signal });
 
   // Reserve immediately while the click still grants permission to open a window.
   async function prompt<T>(
@@ -249,7 +249,11 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
         operation.abort(new Error(approval ? 'Wallet window closed. ' + activityHelp : 'Wallet window closed.'));
     }, popupCheckIntervalMs);
     try {
-      return await walletReply<T>(operation.signal, (signal, reply) => start(win, signal, reply), timeoutMessage);
+      return await waitForWalletReply<T>(
+        operation.signal,
+        (signal, reply) => start(win, signal, reply),
+        timeoutMessage,
+      );
     } catch (error) {
       win.close();
       throw error;
@@ -276,10 +280,10 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
     async connect(creation) {
       const openForm = integratedCreation && creation?.openForm;
       const token = await prompt<string>(async (win, signal, { resolve, reject }) => {
-        const result = await rpc().request({ method: 'connect' });
+        const result = await createRpc().request({ method: 'connect' });
         signal.throwIfAborted();
         if (!result.userUrl) throw new Error('The gateway did not provide a login URL.');
-        const target = httpUrl(result.userUrl);
+        const target = requireHttpUrl(result.userUrl);
         if (target.origin !== endpoint.origin && !(loopbackAlias && target.origin === configured.origin)) {
           throw new Error('This wallet uses a different login origin. Enter its canonical gateway URL.');
         }
@@ -297,9 +301,9 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
         if (nextToken !== token) notifications.disconnect();
       };
       try {
-        const status = await walletRequest(
+        const status = await sendWalletRequest(
           lifetime.signal,
-          () => rpc(token).request({ method: 'status' }),
+          () => createRpc(token).request({ method: 'status' }),
           loginTimeoutMessage,
         );
         lifetime.signal.throwIfAborted();
@@ -320,7 +324,7 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
         const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(scope));
         approvalScope = bytesToHex(new Uint8Array(digest));
         lifetime.signal.throwIfAborted();
-        notifications.statusChanged(status);
+        notifications.onStatusChanged(status);
         lifetime.signal.throwIfAborted();
         if (openForm) {
           if (!popup || popup.closed || !login) throw new Error('Wallet window closed.');
@@ -348,17 +352,17 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
         else notifications.disconnect();
       };
       const options = { signal: lifetime.signal };
-      stream.addEventListener('accountsChanged', notifications.accountsChanged, options);
-      stream.addEventListener('statusChanged', gatewayEvent(notifications.statusChanged), options);
-      stream.addEventListener('txChanged', gatewayEvent(transactionChanged), options);
+      stream.addEventListener('accountsChanged', notifications.onAccountsChanged, options);
+      stream.addEventListener('statusChanged', createGatewayListener(notifications.onStatusChanged), options);
+      stream.addEventListener('txChanged', createGatewayListener(onTransactionChanged), options);
     },
-    async accounts() {
+    async listAccounts() {
       lifetime.signal.throwIfAborted();
       if (!sessionToken) throw new Error('Connect the wallet first.');
       try {
         return await listAllocatedAccounts(
           lifetime.signal,
-          () => rpc().request({ method: 'listAccounts' }),
+          () => createRpc().request({ method: 'listAccounts' }),
           'The wallet did not return its accounts. Refresh accounts or reconnect the gateway.',
           notifications.status?.network?.networkId,
         );
@@ -368,22 +372,22 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
       }
     },
     ...(integratedCreation && {
-      create() {
+      openCreation() {
         if (!login || !notifications.status) throw new Error('Connect the wallet first.');
         openCreationForm(reserve(), login);
       },
     }),
     approvePing(challenge, onLateFailure, resuming) {
-      return this.approveTransaction(pingCommands(challenge), onLateFailure, resuming);
+      return this.approveTransaction(createPingCommands(challenge), onLateFailure, resuming);
     },
     async approveTransaction(transaction, onLateFailure, resuming) {
       if (!sessionToken) throw new Error('Connect the wallet first.');
       const preparationId = transaction.commandId;
-      const key = approvalKey(preparationId);
+      const key = formatApprovalKey(preparationId);
       const priorOutcome = lastOutcome?.commandId === preparationId ? lastOutcome.status : undefined;
-      if (priorOutcome === 'executed' || readWalletSession(key) === 'executed') return;
+      if (priorOutcome === 'executed' || loadWalletSession(key) === 'executed') return;
       await prompt<undefined>(async (win, signal, reply) => {
-        const listener = pingReply(preparationId, signal, reply, clearApproval, onLateFailure);
+        const listener = createPingReply(preparationId, signal, reply, clearApproval, onLateFailure);
         // Gateway 1.15 allocates a new transaction ID on every prepare, even with the same command ID.
         if (approval?.preparationId === preparationId) {
           Object.assign(approval, listener);
@@ -397,15 +401,15 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
             ...listener,
             missedEvents: stream?.readyState !== EventSource.OPEN,
           };
-          if (!readWalletSession(key)) {
+          if (!loadWalletSession(key)) {
             // Only the command marker survives reload; the approval URL and credentials stay in this session.
-            const saved = writeWalletSession(key, 'pending');
+            const saved = saveWalletSession(key, 'pending');
             if (saved || !resuming || priorOutcome === 'failed') {
               lastOutcome = undefined;
-              approval.url = rpc()
+              approval.url = createRpc()
                 .request({ method: 'prepareExecute', params: transaction })
                 .then((result) => {
-                  const target = httpUrl(result.userUrl);
+                  const target = requireHttpUrl(result.userUrl);
                   if (target.origin !== login?.origin)
                     throw new Error('The wallet returned an approval URL outside its login origin.');
                   return target;
@@ -427,7 +431,7 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
             // The Gateway refused the request, so the next login has no approval of this command to look for.
             if (approval === pending) {
               clearApproval();
-              writeWalletSession(key, null);
+              saveWalletSession(key, null);
             }
             throw expire(error);
           }

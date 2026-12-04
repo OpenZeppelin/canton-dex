@@ -4,34 +4,34 @@ import { Card, CardHeader, Checkbox, Label, LoadingButton, TextField } from '@op
 import { Value } from '@sinclair/typebox/value';
 import { useForm, type FieldErrors, type Resolver } from 'react-hook-form';
 import { ErrorBanner, useAction } from '../../app/async';
-import { plural } from './ApplicationDetails';
+import { formatCount } from './ApplicationDetails';
 import { describeDocument, documentTemplates, toDocument } from './documents';
 
 interface ApplicationFields extends Pick<OnboardingApplication, 'legalName' | 'countryCode'> {
   chosenFileNames: string[];
 }
 
-const fieldError = (message: string) => ({ type: 'venue', message });
+const createFieldError = (message: string) => ({ type: 'venue', message });
 
 /** Checks the fields against the API's own schema, so the form and the backend cannot disagree. */
 const applicationResolver: Resolver<ApplicationFields> = (values) => {
   const { legalName, countryCode, documents } = OnboardingApplication.properties;
   const errors: FieldErrors<ApplicationFields> = {};
   const name = values.legalName.trim();
-  if (!name) errors.legalName = fieldError('Legal name is required');
+  if (!name) errors.legalName = createFieldError('Legal name is required');
   else if (!Value.Check(legalName, name))
-    errors.legalName = fieldError(`Legal name must be at most ${String(legalName.maxLength)} characters`);
+    errors.legalName = createFieldError(`Legal name must be at most ${String(legalName.maxLength)} characters`);
   if (!Value.Check(countryCode, values.countryCode))
-    errors.countryCode = fieldError('Use a two-letter ISO country code');
+    errors.countryCode = createFieldError('Use a two-letter ISO country code');
   const chosen = values.chosenFileNames.length;
   if (documents.minItems !== undefined && chosen < documents.minItems)
-    errors.chosenFileNames = fieldError(
+    errors.chosenFileNames = createFieldError(
       documents.minItems === 1
         ? 'Choose at least one supporting document'
         : `Choose at least ${String(documents.minItems)} supporting documents`,
     );
   else if (documents.maxItems !== undefined && chosen > documents.maxItems)
-    errors.chosenFileNames = fieldError(`Choose at most ${String(documents.maxItems)} supporting documents`);
+    errors.chosenFileNames = createFieldError(`Choose at most ${String(documents.maxItems)} supporting documents`);
   return Object.keys(errors).length === 0 ? { values, errors: {} } : { values: {}, errors };
 };
 
@@ -126,7 +126,9 @@ export function ApplicationForm({ client, onSubmitted }: { client: DexClient; on
           >
             Submit application
           </LoadingButton>
-          <span className="text-muted-foreground text-xs">{plural(chosenFileNames.length, 'document')} selected</span>
+          <span className="text-muted-foreground text-xs">
+            {formatCount(chosenFileNames.length, 'document')} selected
+          </span>
         </div>
       </form>
     </Card>

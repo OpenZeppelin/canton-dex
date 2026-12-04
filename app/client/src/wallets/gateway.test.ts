@@ -1,8 +1,8 @@
 import type { PartyChallenge } from '@canton-dex/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { gatewayWallet } from './gateway.js';
+import { createGatewayWallet } from './gateway.js';
 
-function ping(preparationId: string): PartyChallenge {
+function createPing(preparationId: string): PartyChallenge {
   return {
     preparationId,
     partyId: 'Alice::first',
@@ -14,9 +14,9 @@ function ping(preparationId: string): PartyChallenge {
   };
 }
 
-const wallets: ReturnType<typeof gatewayWallet>[] = [];
-function gateway(endpoint: string, reference?: string, pickerWindow?: Window) {
-  const wallet = gatewayWallet(endpoint, reference, pickerWindow);
+const wallets: ReturnType<typeof createGatewayWallet>[] = [];
+function createGateway(endpoint: string, reference?: string, pickerWindow?: Window) {
+  const wallet = createGatewayWallet(endpoint, reference, pickerWindow);
   wallets.push(wallet);
   return wallet;
 }
@@ -24,7 +24,7 @@ function gateway(endpoint: string, reference?: string, pickerWindow?: Window) {
 const rpc = 'https://gateway.example/api/v0/dapp';
 it('accepts HTTPS and local HTTP gateway URLs and rejects unsafe destinations', () => {
   for (const url of [rpc, 'http://localhost:8080/api', 'http://127.0.0.1/api', 'http://[::1]/api']) {
-    expect(() => gateway(url)).not.toThrow();
+    expect(() => createGateway(url)).not.toThrow();
   }
   for (const url of [
     'invalid',
@@ -35,24 +35,24 @@ it('accepts HTTPS and local HTTP gateway URLs and rejects unsafe destinations', 
     rpc + '#',
     'http://localhost/api#fragment',
   ]) {
-    expect(() => gatewayWallet(url)).toThrow(/gateway URL/);
+    expect(() => createGatewayWallet(url)).toThrow(/gateway URL/);
   }
 });
 
 it('compares the configured creation endpoint without changing its query', () => {
   const reference = rpc + '?tenant=venue/';
-  expect(gateway(rpc + '/?tenant=venue/', reference)).toHaveProperty('create');
-  expect(gateway(rpc + '?tenant=venue', reference)).not.toHaveProperty('create');
+  expect(createGateway(rpc + '/?tenant=venue/', reference)).toHaveProperty('openCreation');
+  expect(createGateway(rpc + '?tenant=venue', reference)).not.toHaveProperty('openCreation');
 });
 
 it('treats an invalid demo URL as an unconfigured creation endpoint', () => {
-  expect(gateway(rpc, 'bad default')).not.toHaveProperty('create');
+  expect(createGateway(rpc, 'bad default')).not.toHaveProperty('openCreation');
 });
 
 it('offers reconnecting when the gateway login times out', async () => {
   vi.useFakeTimers();
   try {
-    const login = gateway(rpc).connect();
+    const login = createGateway(rpc).connect();
     const timedOut = expect(login).rejects.toThrow('Connect the gateway again');
     await vi.advanceTimersByTimeAsync(300_000);
     await timedOut;
@@ -110,7 +110,7 @@ async function interruptStream() {
   await expect.poll(() => events).not.toBe(prior);
 }
 
-function message(source: Popup | null, origin: string, data: unknown) {
+function sendMessage(source: Popup | null, origin: string, data: unknown) {
   browser.dispatchEvent(Object.assign(new Event('message'), { source, origin, data }));
 }
 
@@ -165,7 +165,7 @@ function waitForApproval() {
   return expect.poll(() => popups.at(-1)?.location.href).toBe(approvalUrl);
 }
 
-async function openLogin(wallet: ReturnType<typeof gateway>, login = loginUrl) {
+async function openLogin(wallet: ReturnType<typeof createGateway>, login = loginUrl) {
   const connected = wallet.connect();
   const popup = popups.at(-1);
   if (!popup) throw new Error('The login window must open synchronously.');
@@ -173,26 +173,26 @@ async function openLogin(wallet: ReturnType<typeof gateway>, login = loginUrl) {
   return { popup, connected };
 }
 
-const tokenMessage = (token: string) => ({ type: 'SPLICE_WALLET_IDP_AUTH_SUCCESS', token });
-async function authenticate(wallet: ReturnType<typeof gateway>) {
+const createTokenMessage = (token: string) => ({ type: 'SPLICE_WALLET_IDP_AUTH_SUCCESS', token });
+async function authenticate(wallet: ReturnType<typeof createGateway>) {
   const { popup, connected } = await openLogin(wallet);
-  message(popup, ui, tokenMessage('session-a'));
+  sendMessage(popup, ui, createTokenMessage('session-a'));
   await connected;
   return popup;
 }
 
-async function authenticatedGateway(endpoint = rpc) {
-  const wallet = gateway(endpoint);
+async function createAuthenticatedGateway(endpoint = rpc) {
+  const wallet = createGateway(endpoint);
   await authenticate(wallet);
   return wallet;
 }
 
 it('disconnects the wallet and closes its authenticated stream when the network goes offline', async () => {
-  const wallet = await authenticatedGateway();
+  const wallet = await createAuthenticatedGateway();
   const changed = vi.fn();
   const disconnected = vi.fn();
   const unsubscribe = wallet.subscribe(changed, disconnected);
-  expect(await wallet.accounts()).toEqual([expect.objectContaining({ primary: true })]);
+  expect(await wallet.listAccounts()).toEqual([expect.objectContaining({ primary: true })]);
   emit('accountsChanged', []);
   await vi.waitFor(() => {
     expect(changed).toHaveBeenCalledOnce();
@@ -204,7 +204,7 @@ it('disconnects the wallet and closes its authenticated stream when the network 
   expect(streamSignal?.aborted).toBe(true);
   expect(() => wallet.reserve?.()).toThrow();
   unsubscribe();
-  const other = gateway('https://other.example/api/v0/dapp');
+  const other = createGateway('https://other.example/api/v0/dapp');
   const connection = other.connect();
   expect(new Headers(fetchRpc.mock.calls.at(-1)?.[1].headers).has('Authorization')).toBe(false);
   other.dispose();
@@ -212,7 +212,7 @@ it('disconnects the wallet and closes its authenticated stream when the network 
 });
 
 it('preserves the newer subscription when the old observer unsubscribes', async () => {
-  const wallet = await authenticatedGateway();
+  const wallet = await createAuthenticatedGateway();
   const oldChanged = vi.fn();
   const unsubscribeOld = wallet.subscribe(oldChanged, vi.fn());
   const changed = vi.fn();
@@ -230,12 +230,12 @@ it('requires the signed-in user before restoring Gateway approvals', async () =>
     ...status,
     session: { accessToken: 'session-a' },
   });
-  await expect(authenticate(gateway(rpc))).rejects.toThrow('did not identify the signed-in wallet user');
+  await expect(authenticate(createGateway(rpc))).rejects.toThrow('did not identify the signed-in wallet user');
   expect(prepareCount()).toBe(0);
 });
 
 it('notifies the wizard when the page leaves so a restored page can reconnect', async () => {
-  const wallet = await authenticatedGateway();
+  const wallet = await createAuthenticatedGateway();
   const changed = vi.fn();
   const disconnected = vi.fn();
   wallet.subscribe(changed, disconnected);
@@ -247,8 +247,8 @@ it('notifies the wizard when the page leaves so a restored page can reconnect', 
   browser.dispatchEvent(new Event('focus'));
   expect(changed).not.toHaveBeenCalled();
 
-  const next = await authenticatedGateway();
-  expect(await next.accounts()).toEqual([expect.objectContaining({ primary: true })]);
+  const next = await createAuthenticatedGateway();
+  expect(await next.listAccounts()).toEqual([expect.objectContaining({ primary: true })]);
 });
 
 it.each([
@@ -256,10 +256,10 @@ it.each([
   ['txChanged', '{'],
   ['txChanged', '[]'],
 ])('ends a pending approval when %s contains an unreadable event (%s)', async (event, data) => {
-  const wallet = await authenticatedGateway();
+  const wallet = await createAuthenticatedGateway();
   const disconnected = vi.fn();
   wallet.subscribe(vi.fn(), disconnected);
-  const submitted = wallet.approvePing(ping('ping'));
+  const submitted = wallet.approvePing(createPing('ping'));
   await waitForApproval();
   const interrupted = expect(submitted).rejects.toThrow('The wallet disconnected');
   events.enqueue(new TextEncoder().encode(`event: ${event}\ndata: ${data}\n\n`));
@@ -271,37 +271,37 @@ it.each([
 
 it('moves the open SDK picker into the login flow without opening a second window', async () => {
   const invalid = new Popup();
-  expect(() => gateway('bad URL', rpc, invalid as unknown as Window)).toThrow('complete HTTP');
+  expect(() => createGateway('bad URL', rpc, invalid as unknown as Window)).toThrow('complete HTTP');
   expect(invalid.closed).toBe(true);
 
   const picker = new Popup();
-  const wallet = gateway(rpc, rpc, picker as unknown as Window);
+  const wallet = createGateway(rpc, rpc, picker as unknown as Window);
   const connected = wallet.connect();
   await expect.poll(() => picker.location.href).toBe(loginUrl);
   expect(browser.open).not.toHaveBeenCalled();
-  message(new Popup(), ui, tokenMessage('wrong-window'));
-  message(picker, ui, tokenMessage('session-a'));
+  sendMessage(new Popup(), ui, createTokenMessage('wrong-window'));
+  sendMessage(picker, ui, createTokenMessage('session-a'));
   await connected;
   expect(picker.closed).toBe(true);
-  wallet.create?.();
+  wallet.openCreation?.();
   expect(browser.open).toHaveBeenCalledOnce();
 });
 
 it('opens the official creation route in the picker, then refreshes the authenticated accounts when the trader returns', async () => {
   const picker = new Popup();
-  const wallet = gateway(rpc, rpc, picker as unknown as Window);
+  const wallet = createGateway(rpc, rpc, picker as unknown as Window);
   const verified = Promise.withResolvers<typeof status>();
   request.mockReturnValueOnce({ userUrl: loginUrl }).mockReturnValueOnce(verified.promise);
   const connecting = wallet.connect({ userId: 'alice', openForm: true });
   await expect.poll(() => picker.location.href).toBe(loginUrl);
-  message(picker, ui, tokenMessage('session-a'));
+  sendMessage(picker, ui, createTokenMessage('session-a'));
   picker.location.href = ui + '/gateway/parties/';
-  message(picker, ui, tokenMessage('session-a'));
+  sendMessage(picker, ui, createTokenMessage('session-a'));
   await vi.waitFor(() => {
     expect(request).toHaveBeenCalledWith('status');
   });
   expect(picker.location.href).toBe(ui + '/gateway/parties/');
-  await expect(wallet.accounts()).rejects.toThrow('Connect the wallet first');
+  await expect(wallet.listAccounts()).rejects.toThrow('Connect the wallet first');
   expect(request).not.toHaveBeenCalledWith('listAccounts');
   verified.resolve(status);
   await connecting;
@@ -313,30 +313,32 @@ it('opens the official creation route in the picker, then refreshes the authenti
   await vi.waitFor(() => {
     expect(changed).toHaveBeenCalledOnce();
   });
-  expect(await wallet.accounts()).toEqual([expect.objectContaining({ partyId: 'alice::fingerprint', primary: true })]);
+  expect(await wallet.listAccounts()).toEqual([
+    expect.objectContaining({ partyId: 'alice::fingerprint', primary: true }),
+  ]);
   expect(new Headers(fetchRpc.mock.calls.at(-1)?.[1].headers).get('Authorization')).toBe('Bearer session-a');
   expect(browser.open).not.toHaveBeenCalled();
 });
 
 it('leaves a mismatched account open only for sign-out and drops its token and subsequent popup messages', async () => {
   const picker = new Popup();
-  const wallet = gateway(rpc, rpc, picker as unknown as Window);
+  const wallet = createGateway(rpc, rpc, picker as unknown as Window);
   const connecting = wallet.connect({ userId: 'bob', openForm: true });
   await expect.poll(() => picker.location.href).toBe(loginUrl);
-  message(picker, ui, tokenMessage('session-a'));
+  sendMessage(picker, ui, createTokenMessage('session-a'));
   picker.location.href = ui + '/gateway/parties/';
-  message(picker, ui, tokenMessage('session-a'));
+  sendMessage(picker, ui, createTokenMessage('session-a'));
   await expect(connecting).rejects.toThrow('Sign out in the open Wallet Gateway window');
   expect(picker.location.href).toBe(ui + '/gateway/parties/');
   expect(picker.closed).toBe(false);
   const changed = vi.fn();
   const disconnected = vi.fn();
   wallet.subscribe(changed, disconnected);
-  message(picker, ui, tokenMessage('another-token'));
-  message(picker, ui, { type: 'SPLICE_WALLET_LOGOUT' });
+  sendMessage(picker, ui, createTokenMessage('another-token'));
+  sendMessage(picker, ui, { type: 'SPLICE_WALLET_LOGOUT' });
   expect(changed).not.toHaveBeenCalled();
   expect(disconnected).not.toHaveBeenCalled();
-  await expect(wallet.accounts()).rejects.toThrow('The wallet disconnected');
+  await expect(wallet.listAccounts()).rejects.toThrow('The wallet disconnected');
   expect(request.mock.calls).toEqual([['connect'], ['status']]);
   wallet.dispose();
   expect(picker.closed).toBe(false);
@@ -345,39 +347,39 @@ it('leaves a mismatched account open only for sign-out and drops its token and s
 it('discards the connection if the account changes while Gateway checks the session', async () => {
   const verified = Promise.withResolvers<typeof status>();
   request.mockReturnValueOnce({ userUrl: loginUrl }).mockReturnValueOnce(verified.promise);
-  const wallet = gateway(rpc);
+  const wallet = createGateway(rpc);
   const { popup, connected } = await openLogin(wallet);
-  message(popup, ui, tokenMessage('session-a'));
+  sendMessage(popup, ui, createTokenMessage('session-a'));
   await vi.waitFor(() => {
     expect(request).toHaveBeenCalledWith('status');
   });
-  message(popup, ui, tokenMessage('session-b'));
+  sendMessage(popup, ui, createTokenMessage('session-b'));
   await expect(connected).rejects.toThrow('The wallet disconnected');
   verified.resolve(status);
   expect(popup.closed).toBe(true);
-  await expect(wallet.accounts()).rejects.toThrow('The wallet disconnected');
+  await expect(wallet.listAccounts()).rejects.toThrow('The wallet disconnected');
 });
 
 const expired = 'Your wallet session expired. Connect again.';
-const unauthorized = () => Promise.resolve(new Response('', { status: 401, statusText: 'Unauthorized' }));
-const lastAuthorization = () => new Headers(fetchRpc.mock.calls.at(-1)?.[1].headers).get('Authorization');
+const createUnauthorizedResponse = () => Promise.resolve(new Response('', { status: 401, statusText: 'Unauthorized' }));
+const getLastAuthorization = () => new Headers(fetchRpc.mock.calls.at(-1)?.[1].headers).get('Authorization');
 
 it('ends the session with its reason when the Gateway stops accepting the token', async () => {
-  const wallet = await authenticatedGateway();
+  const wallet = await createAuthenticatedGateway();
   const disconnected = vi.fn();
   wallet.subscribe(vi.fn(), disconnected);
-  fetchRpc.mockImplementationOnce(unauthorized);
-  await expect(wallet.accounts()).rejects.toThrow(expired);
+  fetchRpc.mockImplementationOnce(createUnauthorizedResponse);
+  await expect(wallet.listAccounts()).rejects.toThrow(expired);
   expect(disconnected).toHaveBeenCalledExactlyOnceWith(expired);
   expect(streamSignal?.aborted).toBe(true);
-  await expect(wallet.accounts()).rejects.toThrow(expired);
+  await expect(wallet.listAccounts()).rejects.toThrow(expired);
 });
 
 it('reports an expired session when the Gateway rejects the event stream', async () => {
-  const wallet = await authenticatedGateway();
+  const wallet = await createAuthenticatedGateway();
   const disconnected = vi.fn();
   wallet.subscribe(vi.fn(), disconnected);
-  fetchRpc.mockImplementationOnce(unauthorized);
+  fetchRpc.mockImplementationOnce(createUnauthorizedResponse);
   events.enqueue(new TextEncoder().encode('retry: 1\n\n'));
   events.close();
   await vi.waitFor(() => {
@@ -386,17 +388,17 @@ it('reports an expired session when the Gateway rejects the event stream', async
 });
 
 it('forgets a command the Gateway refused for an expired session so the next login can approve it', async () => {
-  const wallet = await authenticatedGateway();
+  const wallet = await createAuthenticatedGateway();
   const disconnected = vi.fn();
   wallet.subscribe(vi.fn(), disconnected);
-  const command = ping('expired-session-ping');
-  fetchRpc.mockImplementationOnce(unauthorized);
+  const command = createPing('expired-session-ping');
+  fetchRpc.mockImplementationOnce(createUnauthorizedResponse);
   await expect(wallet.approvePing(command)).rejects.toThrow(expired);
   expect(disconnected).toHaveBeenCalledExactlyOnceWith(expired);
   expect(stored.size).toBe(0);
   expect(popups.at(-1)?.closed).toBe(true);
 
-  const next = await authenticatedGateway();
+  const next = await createAuthenticatedGateway();
   const approved = next.approvePing(command);
   await waitForApproval();
   emit('txChanged', { commandId: command.preparationId, status: 'executed' });
@@ -405,21 +407,21 @@ it('forgets a command the Gateway refused for an expired session so the next log
 });
 
 it('keeps the session when the Gateway window renews the token for the same wallet user', async () => {
-  const wallet = await authenticatedGateway();
+  const wallet = await createAuthenticatedGateway();
   const disconnected = vi.fn();
   wallet.subscribe(vi.fn(), disconnected);
-  const command = ping('renewed-session-ping');
+  const command = createPing('renewed-session-ping');
   const submitted = wallet.approvePing(command);
   await waitForApproval();
-  message(popups.at(-1) ?? null, ui, tokenMessage('session-b'));
+  sendMessage(popups.at(-1) ?? null, ui, createTokenMessage('session-b'));
   await vi.waitFor(async () => {
-    await wallet.accounts();
-    expect(lastAuthorization()).toBe('Bearer session-b');
+    await wallet.listAccounts();
+    expect(getLastAuthorization()).toBe('Bearer session-b');
   });
   emit('txChanged', { commandId: command.preparationId, status: 'executed' });
   await submitted;
   await interruptStream();
-  expect(lastAuthorization()).toBe('Bearer session-b');
+  expect(getLastAuthorization()).toBe('Bearer session-b');
   expect(disconnected).not.toHaveBeenCalled();
 });
 
@@ -433,26 +435,26 @@ it.each([
     },
   ],
 ])('ends the session when the Gateway window signs in to %s', async (_, renewed) => {
-  const wallet = await authenticatedGateway();
+  const wallet = await createAuthenticatedGateway();
   const disconnected = vi.fn();
   wallet.subscribe(vi.fn(), disconnected);
-  const submitted = wallet.approvePing(ping('other-session-ping'));
+  const submitted = wallet.approvePing(createPing('other-session-ping'));
   await waitForApproval();
   const interrupted = expect(submitted).rejects.toThrow('The wallet disconnected');
   request.mockImplementationOnce(renewed);
-  message(popups.at(-1) ?? null, ui, tokenMessage('session-b'));
+  sendMessage(popups.at(-1) ?? null, ui, createTokenMessage('session-b'));
   await interrupted;
   expect(disconnected).toHaveBeenCalledOnce();
   expect(popups.at(-1)?.closed).toBe(true);
-  expect(lastAuthorization()).toBe('Bearer session-b');
+  expect(getLastAuthorization()).toBe('Bearer session-b');
 });
 
 it('rejects a third-party login URL before navigation and never sends its token', async () => {
   request.mockReturnValue({ userUrl: 'https://another-wallet.example/login/' });
-  await expect(gateway(rpc).connect()).rejects.toThrow('Enter its canonical gateway URL');
+  await expect(createGateway(rpc).connect()).rejects.toThrow('Enter its canonical gateway URL');
   const popup = popups.at(-1) ?? null;
   expect(popup?.location.href).toBe('');
-  message(popup, 'https://another-wallet.example', tokenMessage('different-session'));
+  sendMessage(popup, 'https://another-wallet.example', createTokenMessage('different-session'));
   expect(request).toHaveBeenCalledExactlyOnceWith('connect');
 });
 
@@ -465,15 +467,15 @@ it('recognizes a configured loopback alias for login and primary-account checks 
       ? { userUrl: demo + '/login/' }
       : { ...status, provider: { id: 'remote-da', providerType: 'remote' } },
   );
-  const wallet = gateway(endpoint, reference);
+  const wallet = createGateway(endpoint, reference);
   const { popup, connected } = await openLogin(wallet, demo + '/login/');
-  message(new Popup(), demo, tokenMessage('wrong-window'));
-  message(popup, new URL(endpoint).origin, tokenMessage('wrong-origin'));
-  message(popup, demo, tokenMessage('session-a'));
+  sendMessage(new Popup(), demo, createTokenMessage('wrong-window'));
+  sendMessage(popup, new URL(endpoint).origin, createTokenMessage('wrong-origin'));
+  sendMessage(popup, demo, createTokenMessage('session-a'));
   await connected;
   expect(popup.closed).toBe(true);
   expect(wallet.requiresPrimary).toBe(true);
-  expect(wallet).not.toHaveProperty('create');
+  expect(wallet).not.toHaveProperty('openCreation');
   const sse = fetchRpc.mock.calls.at(-1);
   expect(String(sse?.[0])).toBe('http://127.0.0.1:8030/api/events?demo=1');
   expect(new Headers(sse?.[1].headers).get('Authorization')).toBe('Bearer session-a');
@@ -482,25 +484,25 @@ it('recognizes a configured loopback alias for login and primary-account checks 
     'http://127.0.0.1:8030/other?demo=1',
     'http://127.0.0.1:8030/api?demo=2',
   ]) {
-    const untrusted = gateway(other, reference);
+    const untrusted = createGateway(other, reference);
     await expect(untrusted.connect()).rejects.toThrow('Enter its canonical gateway URL');
   }
 });
 
 it('opens the reference creation page and waits for the matching Ping execution', async () => {
-  const wallet = gateway(rpc, rpc + '/');
+  const wallet = createGateway(rpc, rpc + '/');
   const login = await authenticate(wallet);
-  wallet.create?.();
+  wallet.openCreation?.();
   const creation = popups[1];
   expect(creation?.location.href).toBe(ui + '/gateway/parties/add/');
   // The OAuth callback finishes its own redirect after notifying the dApp.
   login.location.href = ui + '/gateway/parties/';
-  message(login, ui, { type: 'SPLICE_WALLET_LOGOUT' });
+  sendMessage(login, ui, { type: 'SPLICE_WALLET_LOGOUT' });
   expect(creation?.location.href).toBe(ui + '/gateway/parties/add/');
   wallet.reserve?.();
   expect(creation?.closed).toBe(true);
   const approval = popups[2];
-  const submitted = wallet.approvePing(ping('ping'));
+  const submitted = wallet.approvePing(createPing('ping'));
   await expect.poll(() => approval?.location.href).toBe(approvalUrl);
   emit('txChanged', { commandId: 'other', status: 'failed' });
   emit('txChanged', { commandId: 'ping', status: 'executed' });
@@ -510,9 +512,9 @@ it('opens the reference creation page and waits for the matching Ping execution'
 });
 
 it('reopens a dismissed approval without preparing another transaction for the same challenge', async () => {
-  const wallet = await authenticatedGateway();
+  const wallet = await createAuthenticatedGateway();
   await interruptStream(); // A gap before this transaction does not affect its recovery.
-  const command = ping('same-ping');
+  const command = createPing('same-ping');
   const submitted = wallet.approvePing(command);
   const popup = popups.at(-1);
   await expect.poll(() => popup?.location.href).toBe(approvalUrl);
@@ -536,8 +538,8 @@ it('reopens a dismissed approval without preparing another transaction for the s
 it.each(['response lost', 'invalid URL', 'foreign URL'])(
   'keeps a single approval when the Gateway returns %s',
   async (outcome) => {
-    const wallet = await authenticatedGateway();
-    const command = ping('one-ping');
+    const wallet = await createAuthenticatedGateway();
+    const command = createPing('one-ping');
     request.mockImplementationOnce(() => {
       if (outcome === 'response lost') throw new TypeError('simulated dropped response');
       return { userUrl: outcome === 'invalid URL' ? 'invalid' : 'https://other.example/approval' };
@@ -550,7 +552,7 @@ it.each(['response lost', 'invalid URL', 'foreign URL'])(
     ]);
     wallet.dispose();
 
-    const restored = await authenticatedGateway(rpc + '/');
+    const restored = await createAuthenticatedGateway(rpc + '/');
     await expect(restored.approvePing(command)).rejects.toThrow('Check this transaction in your wallet’s activity');
     emit('txChanged', { commandId: 'unrelated', status: 'executed' });
     emit('txChanged', { commandId: command.preparationId, status: 'executed' });
@@ -558,7 +560,7 @@ it.each(['response lost', 'invalid URL', 'foreign URL'])(
     await restored.approvePing(command);
     restored.dispose();
 
-    const reconnected = await authenticatedGateway();
+    const reconnected = await createAuthenticatedGateway();
     const windows = popups.length;
     await reconnected.approvePing(command);
     expect(popups).toHaveLength(windows);
@@ -569,13 +571,13 @@ it.each(['response lost', 'invalid URL', 'foreign URL'])(
 it.each(['endpoint', 'user', 'network', 'command'])(
   'isolates uncertain approvals when the %s changes',
   async (scope) => {
-    const wallet = await authenticatedGateway();
-    const command = ping('uncertain-ping');
+    const wallet = await createAuthenticatedGateway();
+    const command = createPing('uncertain-ping');
     request.mockRejectedValueOnce(new TypeError('simulated dropped response'));
     await expect(wallet.approvePing(command)).rejects.toThrow('Check this transaction in your wallet’s activity');
     wallet.dispose();
 
-    const other = gateway(scope === 'endpoint' ? rpc + '-other' : rpc);
+    const other = createGateway(scope === 'endpoint' ? rpc + '-other' : rpc);
     request.mockReturnValueOnce({ userUrl: loginUrl }).mockReturnValueOnce({
       ...status,
       session: { ...status.session, userId: scope === 'user' ? 'bob' : status.session.userId },
@@ -597,14 +599,14 @@ it('allows the first approval without session storage and resumes an uncertain c
     throw new Error('Storage unavailable');
   });
   try {
-    const wallet = await authenticatedGateway();
-    const command = ping('no-storage-ping');
+    const wallet = await createAuthenticatedGateway();
+    const command = createPing('no-storage-ping');
     request.mockRejectedValueOnce(new TypeError('simulated dropped response'));
     await expect(wallet.approvePing(command)).rejects.toThrow('Check this transaction in your wallet’s activity');
     expect(prepareCount()).toBe(1);
     wallet.dispose();
 
-    const restored = await authenticatedGateway();
+    const restored = await createAuthenticatedGateway();
     const lateFailure = vi.fn();
     await expect(restored.approvePing(command, lateFailure, true)).rejects.toThrow(
       'Check this transaction in your wallet’s activity',
@@ -628,8 +630,8 @@ it('allows the first approval without session storage and resumes an uncertain c
 });
 
 it('delivers a rejection received after the popup closes to the current command once', async () => {
-  const wallet = await authenticatedGateway();
-  const command = ping('dismissed-ping');
+  const wallet = await createAuthenticatedGateway();
+  const command = createPing('dismissed-ping');
   const lateFailure = vi.fn();
   const submitted = wallet.approvePing(command, lateFailure);
   await waitForApproval();
@@ -651,8 +653,8 @@ it('delivers a rejection received after the popup closes to the current command 
 });
 
 it.each(['open', 'closed'])('delivers an explicit RPC rejection once with the popup %s', async (state) => {
-  const wallet = await authenticatedGateway();
-  const command = ping('gateway-declined');
+  const wallet = await createAuthenticatedGateway();
+  const command = createPing('gateway-declined');
   const declined = { code: 4001, message: 'Declined in the wallet' };
   const reply = Promise.withResolvers<typeof declined>();
   fetchRpc.mockImplementationOnce(async (_url, init) => {
@@ -682,8 +684,8 @@ it.each(['open', 'closed'])('delivers an explicit RPC rejection once with the po
 it.each(['before prepare', 'during prepare'])(
   'requires checking wallet activity after a stream gap %s',
   async (gap) => {
-    const wallet = await authenticatedGateway();
-    const command = ping('unconfirmed-ping');
+    const wallet = await createAuthenticatedGateway();
+    const command = createPing('unconfirmed-ping');
     let reconnect: PromiseWithResolvers<Response> | undefined;
     if (gap === 'before prepare') {
       fetchRpc.mockImplementationOnce(() => {
@@ -711,7 +713,7 @@ it.each(['before prepare', 'during prepare'])(
     expect(popups.at(-1)?.location.href).toBe('');
     expect(prepareCount()).toBe(1);
     wallet.dispose();
-    const reconnected = await authenticatedGateway();
+    const reconnected = await createAuthenticatedGateway();
     const lateFailure = vi.fn();
     await expect(reconnected.approvePing(command, lateFailure)).rejects.toThrow(
       'Check this transaction in your wallet’s activity',

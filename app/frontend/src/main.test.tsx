@@ -13,7 +13,7 @@ it('mounts the OpenZeppelin logo on the home page', async () => {
     login: async () => {},
     register: async () => {},
     logout: async () => {},
-    accessToken: () => Promise.resolve(null),
+    loadAccessToken: () => Promise.resolve(null),
   });
   document.body.innerHTML = '<main id="root"></main>';
   await act(async () => {

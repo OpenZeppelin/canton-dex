@@ -1,15 +1,15 @@
 import { isHostActive } from '@canton-dex/shared/topology';
 import { v30_topology as v30, v31_topology as v31 } from '@canton-network/core-ledger-proto';
-import { missingVettedPackages, participantId } from '../canton/external-parties.js';
-import { activeContractPackageId, requireObject, requireText } from '../canton/ledger.js';
+import { listMissingVettedPackages, loadParticipantId } from '../canton/external-parties.js';
+import { findActiveContractPackageId, requireObject, requireText } from '../canton/ledger.js';
 import { pingPackageId } from '../canton/ping.js';
 import { HttpError } from '../platform/errors.js';
-import { deployedDarPackages, packages, registryFactoryPackages } from '../venue/packages.js';
-import { delegatedPools, operatorLedger } from '../venue/pools.js';
-import { effectiveParty } from './party-topology.js';
+import { listDeployedDarPackages, loadPackages, getRegistryFactoryPackages } from '../venue/packages.js';
+import { listDelegatedPools, operatorLedger } from '../venue/pools.js';
+import { loadEffectiveParty } from './party-topology.js';
 
-async function factoryPackage(contractId: string, reader: string, disclosedPackage?: string): Promise<string> {
-  const packageId = disclosedPackage ?? (await activeContractPackageId(operatorLedger.api, contractId, reader));
+async function requireFactoryPackage(contractId: string, reader: string, disclosedPackage?: string): Promise<string> {
+  const packageId = disclosedPackage ?? (await findActiveContractPackageId(operatorLedger.api, contractId, reader));
   if (!packageId) {
     throw new HttpError(
       503,
@@ -19,8 +19,8 @@ async function factoryPackage(contractId: string, reader: string, disclosedPacka
   return packageId;
 }
 
-async function remotePartyPackages(operator: string, poolIds: readonly string[]): Promise<string[]> {
-  const [catalogue, { dexId }] = await Promise.all([delegatedPools(operator), packages()]);
+async function listRemotePartyPackages(operator: string, poolIds: readonly string[]): Promise<string[]> {
+  const [catalogue, { dexId }] = await Promise.all([listDelegatedPools(operator), loadPackages()]);
   if (!catalogue)
     throw new HttpError(503, "The venue couldn't read the approved pool configuration. Contact the venue operator.");
   const byPool = Map.groupBy(catalogue, (pool) => pool.poolId);
@@ -43,11 +43,11 @@ async function remotePartyPackages(operator: string, poolIds: readonly string[])
       factoryReaders.set(requireText(settlementFactory), pool.dvv);
     }
   }
-  const disclosed = registryFactoryPackages();
+  const disclosed = getRegistryFactoryPackages();
   const registries = await Promise.all(
-    [...factoryReaders].map(([id, reader]) => factoryPackage(id, reader, disclosed.get(id))),
+    [...factoryReaders].map(([id, reader]) => requireFactoryPackage(id, reader, disclosed.get(id))),
   );
-  const applicationPackages = await deployedDarPackages([...new Set([dexId, ...registries])]);
+  const applicationPackages = await listDeployedDarPackages([...new Set([dexId, ...registries])]);
   return [...new Set([pingPackageId, ...applicationPackages])];
 }
 
@@ -59,8 +59,8 @@ export async function admitParty(
   poolIds: readonly string[],
 ): Promise<'venue' | 'remote'> {
   const [venue, mapping] = await Promise.all([
-    participantId(operatorLedger.api),
-    effectiveParty(partyId, synchronizerId),
+    loadParticipantId(operatorLedger.api),
+    loadEffectiveParty(partyId, synchronizerId),
   ]);
   const active = mapping?.participants.filter(isHostActive) ?? [];
   const { CONFIRMATION, SUBMISSION } = v30.Enums_ParticipantPermission;
@@ -85,11 +85,11 @@ export async function admitParty(
     );
   }
 
-  const required = await remotePartyPackages(operator, poolIds);
+  const required = await listRemotePartyPackages(operator, poolIds);
   const participants = [venue, ...new Set(remoteHosts.map(({ participantUid }) => participantUid))];
   await Promise.all(
     participants.map(async (host) => {
-      const missing = await missingVettedPackages(operatorLedger.api, host, synchronizerId, required);
+      const missing = await listMissingVettedPackages(operatorLedger.api, host, synchronizerId, required);
       if (missing.length) {
         throw new HttpError(
           409,

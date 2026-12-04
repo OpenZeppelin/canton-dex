@@ -2,7 +2,7 @@ import type { Onboarding, Review } from '@canton-dex/client';
 import { Card, CardContent, CardHeader } from '@openzeppelin/ui-components';
 import { describeDocument } from './documents';
 
-export function plural(count: number, noun: string): string {
+export function formatCount(count: number, noun: string): string {
   return `${String(count)} ${noun}${count === 1 ? '' : 's'}`;
 }
 
@@ -57,7 +57,7 @@ export function ReviewOutcome({ review }: { review: Review }) {
   return (
     <>
       <p className="decision approved">Application approved.</p>
-      <p className="text-sm">{plural(review.approvedPoolIds.length, 'pool')} approved.</p>
+      <p className="text-sm">{formatCount(review.approvedPoolIds.length, 'pool')} approved.</p>
     </>
   );
 }

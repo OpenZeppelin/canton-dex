@@ -7,7 +7,7 @@ export {
 export {
   isKeyIndex,
   MAX_KEY_INDEX,
-  multiHashHex,
+  toMultiHashHex,
   WalletError,
   type SnapWallet,
   type TopologyRegistration,

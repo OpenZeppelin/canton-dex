@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { scanHistory } from './history.js';
-import { epochNanos, requireObject, type Ledger, type Transaction } from './ledger.js';
+import { parseEpochNanos, requireObject, type Ledger, type Transaction } from './ledger.js';
 
 const pingName = 'Canton.Internal.Ping:Ping';
 const pingTemplate = `#canton-builtin-admin-workflow-ping:${pingName}`;
@@ -22,9 +22,9 @@ export async function findPing(
   ledger: Ledger,
   { initiator, responder, id, synchronizerId, afterOffset, recordedThrough }: PingQuery,
 ): Promise<boolean | 'incomplete'> {
-  const cutoff = epochNanos(recordedThrough);
+  const cutoff = parseEpochNanos(recordedThrough);
   function match(tx: Transaction) {
-    if (tx.synchronizerId !== synchronizerId || epochNanos(tx.recordTime) > cutoff) return;
+    if (tx.synchronizerId !== synchronizerId || parseEpochNanos(tx.recordTime) > cutoff) return;
     if (!Array.isArray(tx.events)) throw new Error('Expected a list of transaction events');
     for (const event of tx.events) {
       if (!('CreatedEvent' in event)) continue;

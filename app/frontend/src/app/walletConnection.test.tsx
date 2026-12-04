@@ -1,7 +1,7 @@
 import { act, render, screen } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { expect, it } from 'vitest';
-import { walletConnectionForTest } from '../test/wallets';
+import { createWalletConnectionForTest } from '../test/wallets';
 import { useWalletConnection, WalletConnectionProvider } from './walletConnection';
 
 function WalletStatus() {
@@ -10,22 +10,22 @@ function WalletStatus() {
 }
 
 it('hides the previous login’s wallet until the connection reports the new identity', () => {
-  const connection = walletConnectionForTest('alice');
+  const connection = createWalletConnectionForTest('alice');
   connection.setSnapshot({ connecting: true });
   connection.setIdentity.mockImplementation(() => {});
-  const workspace = (identity: string | null) => (
+  const createWorkspace = (identity: string | null) => (
     <StrictMode>
       <WalletConnectionProvider identity={identity} connection={connection}>
         <WalletStatus />
       </WalletConnectionProvider>
     </StrictMode>
   );
-  const page = render(workspace('alice'));
+  const page = render(createWorkspace('alice'));
   expect(screen.getByText('Waiting for wallet')).toBeDefined();
   expect(connection.setIdentity).toHaveBeenLastCalledWith('alice');
   connection.dispose.mockClear();
 
-  page.rerender(workspace('bob'));
+  page.rerender(createWorkspace('bob'));
   expect(connection.setIdentity).toHaveBeenLastCalledWith('bob');
   expect(page.container.textContent).toBe('');
   act(() => {
@@ -33,7 +33,7 @@ it('hides the previous login’s wallet until the connection reports the new ide
   });
   expect(screen.getByText('Wallet ready')).toBeDefined();
 
-  page.rerender(workspace(null));
+  page.rerender(createWorkspace(null));
   expect(connection.setIdentity).toHaveBeenLastCalledWith(null);
   expect(page.container.textContent).toBe('');
   page.unmount();

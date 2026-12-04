@@ -2,7 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { ensureDexLedgerUser } from '../backend/src/iam/ledger-user.js';
-import { Ledger, ledgerForCaller, serviceTokens, userRights, type LedgerApi } from '../backend/src/canton/ledger.js';
+import {
+  Ledger,
+  createLedgerForCaller,
+  createServiceTokens,
+  listUserRights,
+  type LedgerApi,
+} from '../backend/src/canton/ledger.js';
 import {
   dexAudience,
   dexIdentityProviderId,
@@ -11,7 +17,7 @@ import {
   keycloakJwksUrl,
   ledgerApiUrl,
   operatorCredentials,
-  required,
+  requireEnv,
 } from '../backend/src/platform/config.js';
 import type { Db } from '../backend/src/platform/database.js';
 
@@ -24,14 +30,14 @@ async function ensureServiceUserRights(
   administrator: Ledger,
   reader: LedgerApi,
   userId: string,
-  expectedRights: Awaited<ReturnType<typeof userRights>>,
+  expectedRights: Awaited<ReturnType<typeof listUserRights>>,
   primaryParty?: string,
 ) {
   const mismatch = `The Ledger API rights for service user ${userId} do not match its configured rights`;
   const identity = primaryParty ? { primaryParty } : {};
   await ensureDexLedgerUser(administrator.api, userId, identity);
   const missingRights = async () => {
-    const currentRights = await userRights(reader, userId);
+    const currentRights = await listUserRights(reader, userId);
     if (currentRights.some((right) => !expectedRights.some((expected) => isDeepStrictEqual(expected, right)))) {
       throw new Error(mismatch);
     }
@@ -90,8 +96,8 @@ export async function keycloakAdmin() {
     body: new URLSearchParams({
       grant_type: 'password',
       client_id: 'admin-cli',
-      username: required('KEYCLOAK_ADMIN'),
-      password: required('KEYCLOAK_ADMIN_PASSWORD'),
+      username: requireEnv('KEYCLOAK_ADMIN'),
+      password: requireEnv('KEYCLOAK_ADMIN_PASSWORD'),
     }),
   });
   if (!admin.ok) throw new Error(`Keycloak bootstrap authentication failed (HTTP ${String(admin.status)})`);
@@ -219,15 +225,15 @@ async function operatorService(admin: KeycloakAdmin): Promise<LedgerApi> {
   const client = await machineClient(admin, dexIdentityProviderId, operatorCredentials.clientId);
   if (client.userId !== operatorCredentials.userId)
     throw new Error('The operator client has a different service account than DEX_OPERATOR_USER_ID');
-  const token = await serviceTokens(operatorCredentials).getAccessToken();
+  const token = await createServiceTokens(operatorCredentials).getAccessToken();
   await verifyServiceToken(client, token, keycloakIssuer, dexAudience);
-  return ledgerForCaller(ledgerApiUrl, token);
+  return createLedgerForCaller(ledgerApiUrl, token);
 }
 
 export function walletProvisionerCredentials() {
-  const clientId = required('DEX_PROVISIONER_CLIENT_ID');
+  const clientId = requireEnv('DEX_PROVISIONER_CLIENT_ID');
   const clientSecretEnv = 'DEX_PROVISIONER_CLIENT_SECRET';
-  const clientSecret = required(clientSecretEnv);
+  const clientSecret = requireEnv(clientSecretEnv);
   if (clientId === operatorCredentials.clientId || clientSecret === operatorCredentials.clientSecret) {
     throw new Error('The wallet provisioner requires its own Keycloak client and secret');
   }
@@ -242,10 +248,10 @@ async function ensureWalletProvisioner(administrator: Ledger, admin: KeycloakAdm
     protocolMappers: [ledgerAudienceMapper],
   });
   if (reservedUsers.includes(client.userId)) throw new Error('The wallet provisioner must have its own Ledger user');
-  const token = await serviceTokens(credentials).getAccessToken();
+  const token = await createServiceTokens(credentials).getAccessToken();
   await verifyServiceToken(client, token, keycloakIssuer, dexAudience);
   const rights = [{ kind: { IdentityProviderAdmin: { value: {} } } }];
-  await ensureServiceUserRights(administrator, ledgerForCaller(ledgerApiUrl, token), client.userId, rights);
+  await ensureServiceUserRights(administrator, createLedgerForCaller(ledgerApiUrl, token), client.userId, rights);
 }
 
 /** Authenticates the seeder so bootstrap can revoke any rights left by an interrupted run. */
@@ -256,7 +262,7 @@ export async function connectSeeder(administrator: Ledger) {
     defaultClientScopes: ['basic', 'audience_canton_network'],
   });
   if (
-    [required('DEX_DEMO_OPERATOR_SUBJECT'), operatorCredentials.userId, administrator.identity.userId].includes(
+    [requireEnv('DEX_DEMO_OPERATOR_SUBJECT'), operatorCredentials.userId, administrator.identity.userId].includes(
       client.userId,
     )
   ) {
@@ -271,9 +277,9 @@ export async function connectSeeder(administrator: Ledger) {
   };
   await verifyServiceToken(
     client,
-    await serviceTokens(credentials).getAccessToken(),
+    await createServiceTokens(credentials).getAccessToken(),
     new URL(realm, keycloakIssuer).href,
-    required('AUTH_APP_PROVIDER_AUDIENCE'),
+    requireEnv('AUTH_APP_PROVIDER_AUDIENCE'),
   );
   return { admin, seeder: new Ledger(ledgerApiUrl, credentials) };
 }
@@ -287,8 +293,8 @@ export async function provisionIdentities(
   { admin, seeder }: Awaited<ReturnType<typeof connectSeeder>>,
 ): Promise<void> {
   await clearSeederRights(administrator, seeder.identity.userId, [operator, dvv]);
-  const subject = required('DEX_DEMO_OPERATOR_SUBJECT');
-  const username = required('DEX_DEMO_OPERATOR_USERNAME').trim().toLowerCase();
+  const subject = requireEnv('DEX_DEMO_OPERATOR_SUBJECT');
+  const username = requireEnv('DEX_DEMO_OPERATOR_USERNAME').trim().toLowerCase();
   const operatorApi = await operatorService(admin);
   const principals = [subject, operatorCredentials.userId, administrator.identity.userId, seeder.identity.userId];
   if (new Set(principals).size !== principals.length)
@@ -298,11 +304,11 @@ export async function provisionIdentities(
     {
       id: subject,
       username,
-      email: required('DEX_DEMO_OPERATOR_EMAIL').trim().toLowerCase(),
+      email: requireEnv('DEX_DEMO_OPERATOR_EMAIL').trim().toLowerCase(),
       firstName: 'Venue',
       lastName: 'Operator',
     },
-    required('DEX_DEMO_OPERATOR_PASSWORD'),
+    requireEnv('DEX_DEMO_OPERATOR_PASSWORD'),
   );
   await ensureIdentityProvider(administrator);
   if (process.env.WALLET_CLIENT_ID) await ensureWalletProvisioner(administrator, admin, principals);
@@ -331,11 +337,11 @@ export async function provisionIdentities(
 
 /** Revokes the seeder's rights to act as the venue parties. Unexpected rights stop bootstrap for inspection. */
 async function clearSeederRights(administrator: Ledger, userId: string, parties: string[]): Promise<void> {
-  const user = await (await administrator.sdk()).user.create({ userId, primaryParty: '', userRights: {} });
+  const user = await (await administrator.loadSdk()).user.create({ userId, primaryParty: '', userRights: {} });
   if (user.id !== userId || user.primaryParty || user.isDeactivated === true || user.identityProviderId) {
     throw new Error('The seed service user must be active in the default identity provider without a primary party');
   }
-  const rights = await userRights(administrator.api, userId);
+  const rights = await listUserRights(administrator.api, userId);
   const allowed = parties.map((party) => ({ kind: { CanActAs: { value: { party } } } }));
   if (rights.some((right) => !allowed.some((entry) => isDeepStrictEqual(entry, right)))) {
     throw new Error('The seed service has rights outside the demo venue');
@@ -345,7 +351,7 @@ async function clearSeederRights(administrator: Ledger, userId: string, parties:
 
 /** Removes any Ledger API rights held by the demo operator's browser login. A missing ledger user needs no cleanup. */
 async function clearBrowserRights(administrator: Ledger, scoped: LedgerApi, subject: string): Promise<void> {
-  const rights = await userRights(scoped, subject).catch((error: unknown) => {
+  const rights = await listUserRights(scoped, subject).catch((error: unknown) => {
     if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'USER_NOT_FOUND') return [];
     throw error;
   });
@@ -358,13 +364,13 @@ async function revokeRights(
   reader: LedgerApi,
   identityProviderId: string,
   userId: string,
-  rights: Awaited<ReturnType<typeof userRights>>,
+  rights: Awaited<ReturnType<typeof listUserRights>>,
 ): Promise<void> {
   if (!rights.length) return;
   await administrator.api.patch('/v2/users/{user-id}/rights', {
     path: { 'user-id': userId },
     body: { userId, identityProviderId, rights },
   });
-  if ((await userRights(reader, userId)).length)
+  if ((await listUserRights(reader, userId)).length)
     throw new Error('The account still has Ledger API rights after revocation');
 }

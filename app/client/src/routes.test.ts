@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Onboarding, ReviewDecision } from '@canton-dex/shared';
-import { clientAnswering, clientWith, jsonResponse } from './test-support.js';
+import { createClientAnswering, createClientWith, createJsonResponse } from './test-support.js';
 
 const onboarding: Onboarding = {
   id: '7f1c3d9e-0000-4000-8000-000000000001',
@@ -35,7 +35,7 @@ const encodedId = '..%2Fadmin%3Fx%23y';
 describe('onboarding routes', () => {
   it('prepares the signed-in wallet user with an authenticated, bodyless POST', async () => {
     const user = { userId: 'trader-oidc-sub' };
-    const { client, calls } = clientWith(user);
+    const { client, calls } = createClientWith(user);
     await expect(client.onboarding.ensureWalletUser()).resolves.toEqual(user);
     expect(calls[0]).toMatchObject({
       method: 'POST',
@@ -51,14 +51,14 @@ describe('onboarding routes', () => {
     const confirmation = { preparationId: 'preparation-id' };
     const challenge = { partyId: ' Alice:West::ns ' };
     let applied = false;
-    const { client, calls } = clientAnswering((call) => {
+    const { client, calls } = createClientAnswering((call) => {
       if (call.method === 'POST') applied = true;
-      return jsonResponse(call.method === 'POST' ? 201 : 200, applied ? onboarding : null);
+      return createJsonResponse(call.method === 'POST' ? 201 : 200, applied ? onboarding : null);
     });
-    await expect(client.onboarding.mine()).resolves.toBeNull();
+    await expect(client.onboarding.loadOwnOnboarding()).resolves.toBeNull();
     await expect(client.onboarding.submitApplication(onboarding.application)).resolves.toEqual(onboarding);
-    await expect(client.onboarding.mine()).resolves.toEqual(onboarding);
-    await expect(client.onboarding.get(id)).resolves.toEqual(onboarding);
+    await expect(client.onboarding.loadOwnOnboarding()).resolves.toEqual(onboarding);
+    await expect(client.onboarding.loadOnboarding(id)).resolves.toEqual(onboarding);
     await expect(client.onboarding.prepareParty(id, key)).resolves.toEqual(onboarding);
     await expect(client.onboarding.submitParty(id, signed)).resolves.toEqual(onboarding);
     await client.onboarding.challengeParty(id, challenge);
@@ -95,9 +95,9 @@ describe('onboarding routes', () => {
     };
     const replies = [profile, pools, [onboarding], reviewed];
     let index = 0;
-    const { client, calls } = clientAnswering(() => jsonResponse(200, replies[index++]));
-    await expect(client.me()).resolves.toEqual(profile);
-    await expect(client.pools.list()).resolves.toEqual(pools);
+    const { client, calls } = createClientAnswering(() => createJsonResponse(200, replies[index++]));
+    await expect(client.loadProfile()).resolves.toEqual(profile);
+    await expect(client.pools.listPools()).resolves.toEqual(pools);
     await expect(client.admin.listOnboardings()).resolves.toEqual([onboarding]);
     await expect(client.admin.reviewOnboarding(id, review)).resolves.toEqual(reviewed);
     expect(calls.map(({ method, url, body }) => [method, url, body])).toEqual([
@@ -109,12 +109,12 @@ describe('onboarding routes', () => {
   });
 
   it('rejects null on every non-nullable route, including submissions and reviews', async () => {
-    const { client } = clientWith(null);
+    const { client } = createClientWith(null);
     await Promise.all(
       [
-        client.me(),
-        client.pools.list(),
-        client.onboarding.get(id),
+        client.loadProfile(),
+        client.pools.listPools(),
+        client.onboarding.loadOnboarding(id),
         client.admin.listOnboardings(),
         client.onboarding.submitApplication(onboarding.application),
         client.admin.reviewOnboarding(id, review),
@@ -124,15 +124,15 @@ describe('onboarding routes', () => {
 
   it.each([
     ['an empty success', () => new Response(''), 'response'],
-    ['a missing record', () => jsonResponse(404, null), 'http'],
+    ['a missing record', () => createJsonResponse(404, null), 'http'],
   ] as const)('keeps %s distinct from a null application', async (_name, reply, kind) => {
-    const { client } = clientAnswering(reply);
-    await expect(client.onboarding.mine()).rejects.toMatchObject({ kind });
+    const { client } = createClientAnswering(reply);
+    await expect(client.onboarding.loadOwnOnboarding()).rejects.toMatchObject({ kind });
   });
 
   it.each(['.', '..'])('rejects a dot identifier %s on either route before sending', async (id) => {
-    const { client, calls } = clientWith(onboarding);
-    await expect(client.onboarding.get(id)).rejects.toThrow(TypeError);
+    const { client, calls } = createClientWith(onboarding);
+    await expect(client.onboarding.loadOnboarding(id)).rejects.toThrow(TypeError);
     await expect(client.admin.reviewOnboarding(id, review)).rejects.toThrow(TypeError);
     expect(calls).toHaveLength(0);
   });
@@ -143,10 +143,10 @@ describe('identifiers in paths', () => {
   const signed = { preparationId: 'preparation-id' };
 
   it.each(['.', '..'])('rejects %j as a promise on every route that takes an identifier', async (dots) => {
-    const getAccessToken = vi.fn(() => 'token');
-    const { client, calls } = clientAnswering(() => jsonResponse(200, onboarding), { getAccessToken });
+    const loadAccessToken = vi.fn(() => 'token');
+    const { client, calls } = createClientAnswering(() => createJsonResponse(200, onboarding), { loadAccessToken });
     const requests = [
-      () => client.onboarding.get(dots),
+      () => client.onboarding.loadOnboarding(dots),
       () => client.onboarding.prepareParty(dots, key),
       () => client.onboarding.submitParty(dots, signed),
       () => client.onboarding.challengeParty(dots, { partyId: 'a::n' }),
@@ -161,7 +161,7 @@ describe('identifiers in paths', () => {
       expect(() => (pending = request())).not.toThrow();
       await expect(pending).rejects.toThrow(TypeError);
     }
-    expect(getAccessToken).not.toHaveBeenCalled();
+    expect(loadAccessToken).not.toHaveBeenCalled();
     expect(calls).toHaveLength(0);
   });
 
@@ -173,8 +173,8 @@ describe('identifiers in paths', () => {
     ['unicode', 'ñ', '%C3%B1'],
     ['an empty identifier', '', ''],
   ])('encodes %s so it cannot change the route', async (_name, raw, encoded) => {
-    const { client, calls } = clientAnswering(() => jsonResponse(200, onboarding));
-    await client.onboarding.get(raw);
+    const { client, calls } = createClientAnswering(() => createJsonResponse(200, onboarding));
+    await client.onboarding.loadOnboarding(raw);
     await client.onboarding.prepareParty(raw, key);
     await client.onboarding.submitParty(raw, signed);
     await client.admin.reviewOnboarding(raw, review);
@@ -187,19 +187,19 @@ describe('identifiers in paths', () => {
   });
 
   it('retries a saved signature by sending the preparation alone', async () => {
-    const { client, calls } = clientAnswering(() => jsonResponse(200, onboarding));
+    const { client, calls } = createClientAnswering(() => createJsonResponse(200, onboarding));
     await client.onboarding.submitParty(onboarding.id, signed);
     expect(calls[0]?.body).toBe(JSON.stringify(signed));
   });
 
   it('passes the abort signal of every operation to fetch', async () => {
     const { signal } = new AbortController();
-    const { client, calls } = clientAnswering(() => jsonResponse(200, onboarding));
-    await client.me({ signal });
-    await client.pools.list({ signal });
+    const { client, calls } = createClientAnswering(() => createJsonResponse(200, onboarding));
+    await client.loadProfile({ signal });
+    await client.pools.listPools({ signal });
     await client.admin.listOnboardings({ signal });
-    await client.onboarding.mine({ signal });
-    await client.onboarding.get(onboarding.id, { signal });
+    await client.onboarding.loadOwnOnboarding({ signal });
+    await client.onboarding.loadOnboarding(onboarding.id, { signal });
     await client.onboarding.submitApplication(onboarding.application, { signal });
     await client.onboarding.prepareParty(onboarding.id, key, { signal });
     await client.onboarding.submitParty(onboarding.id, signed, { signal });

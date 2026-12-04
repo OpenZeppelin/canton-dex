@@ -11,7 +11,7 @@ export interface HoldingRecord {
 }
 
 /** Totals the owner's holdings among these, per instrument. A holding whose lock has expired counts as available. */
-export function totalHoldings(holdings: readonly HoldingRecord[], owner: string): Balance[] {
+export function sumHoldings(holdings: readonly HoldingRecord[], owner: string): Balance[] {
   const totals = new Map<string, { admin: string; instrumentId: string; available: bigint; locked: bigint }>();
   for (const { view, createdAt } of holdings) {
     const { account, instrumentId, amount, lock } = view;
@@ -34,9 +34,9 @@ export function totalHoldings(holdings: readonly HoldingRecord[], owner: string)
 }
 
 /** Totals the holdings the party owns at the ledger end, per instrument of any CIP-0112 registry, read as that party. */
-export async function holdingTotals(sdk: CallerSdk, party: string): Promise<Balance[]> {
+export async function loadHoldingTotals(sdk: CallerSdk, party: string): Promise<Balance[]> {
   const holdings = await sdk.token.v2.utxos.list({ partyId: party, includeLocked: true });
-  return totalHoldings(
+  return sumHoldings(
     holdings.map(({ interfaceViewValue, activeContract }) => ({
       view: interfaceViewValue,
       createdAt: activeContract.createdEvent.createdAt,

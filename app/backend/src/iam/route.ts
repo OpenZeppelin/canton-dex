@@ -2,7 +2,7 @@ import type { Profile } from '@canton-dex/shared';
 import type { FastifyInstance } from 'fastify';
 import type { Db } from '../platform/database.js';
 import { requireCaller } from './authentication.js';
-import { accountParty } from './store.js';
+import { loadAccountParty } from './store.js';
 
 /** Serves the caller's DEX profile at /v1/me, including the verified party's ID, if any. */
 export function registerIamRoutes(app: FastifyInstance, db: Db): void {
@@ -12,7 +12,7 @@ export function registerIamRoutes(app: FastifyInstance, db: Db): void {
       accountId: account.id,
       displayName: account.displayName,
       role: account.role,
-      partyId: await accountParty(db, account.id),
+      partyId: await loadAccountParty(db, account.id),
     };
   });
 }

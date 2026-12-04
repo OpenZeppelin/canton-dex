@@ -67,7 +67,7 @@ export function requireCaller(request: FastifyRequest): Caller {
 /** Installs token validation and checks each route's declared `access` against the account's stored role. */
 export function registerAuthentication(app: FastifyInstance, options: AuthenticationOptions): void {
   /** Returns the verified claims, or undefined for an invalid token. Other errors reach the server's error handler. */
-  async function verifiedClaims(token: string): Promise<JWTPayload | undefined> {
+  async function loadVerifiedClaims(token: string): Promise<JWTPayload | undefined> {
     try {
       const { payload } = await jwtVerify(token, options.keys, {
         issuer: options.issuer,
@@ -88,7 +88,7 @@ export function registerAuthentication(app: FastifyInstance, options: Authentica
     const authorization = request.headers.authorization;
     if (authorization?.toLowerCase().startsWith('bearer')) {
       const token = BEARER.exec(authorization)?.groups?.token;
-      const claims = token === undefined ? undefined : await verifiedClaims(token);
+      const claims = token === undefined ? undefined : await loadVerifiedClaims(token);
       // jose checks that the token has a subject. The account lookup needs a nonblank string.
       if (token === undefined || claims?.iss === undefined || typeof claims.sub !== 'string' || !claims.sub.trim()) {
         return deny(request, reply);

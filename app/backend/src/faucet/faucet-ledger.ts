@@ -6,22 +6,22 @@ import {
   type FaucetInstrument,
   type PartyTopology,
 } from '@canton-dex/shared';
-import { holdingTotals, totalHoldings, type HoldingRecord } from '../canton/holdings.js';
+import { loadHoldingTotals, sumHoldings, type HoldingRecord } from '../canton/holdings.js';
 import { executeSubmission, prepareSubmission } from '../canton/interactive-submission.js';
 import {
-  activeContracts,
-  exercise,
-  ledgerForCaller,
+  listActiveContracts,
+  createExerciseCommand,
+  createLedgerForCaller,
   requireList,
   requireObject,
   requireText,
-  sdkForCaller,
+  createSdkForCaller,
   type Contract,
 } from '../canton/ledger.js';
 import type { Caller } from '../iam/authentication.js';
 import { ledgerApiUrl } from '../platform/config.js';
-import { operatorLedger, venueDvv } from '../venue/pools.js';
-import { faucetPackages, type FaucetPackages } from './packages.js';
+import { operatorLedger, loadVenueDvv } from '../venue/pools.js';
+import { loadFaucetPackages, type FaucetPackages } from './packages.js';
 
 /** An unclaimed grant or the receipt of a claimed one. */
 type Grant = FaucetClaim & Pick<Contract, 'contractId'>;
@@ -39,7 +39,7 @@ export interface Faucet {
 }
 
 /** Reads a `Decimal` payload field, written without its trailing zeros. */
-function readDecimal(value: unknown): string {
+function parseDecimal(value: unknown): string {
   return unitsToDecimal(decimalToUnits(requireText(value)));
 }
 
@@ -55,34 +55,34 @@ export const faucetLedger = {
    * fetched. Without one both lists are empty. Null when the venue has no faucet: its DAR is not
    * configured, or the ledger holds none.
    */
-  async read(recipient?: { trader: Caller; party: string; isWalletLinked?: boolean }): Promise<Faucet | null> {
-    const templates = await faucetPackages();
+  async loadFaucet(recipient?: { trader: Caller; party: string; isWalletLinked?: boolean }): Promise<Faucet | null> {
+    const templates = await loadFaucetPackages();
     if (!templates) return null;
-    const operator = await operatorLedger.primaryParty();
-    const dvv = await venueDvv(operator);
-    const approved = dvv ? await operatorLedger.contracts(dvv, [templates.faucet, templates.rules]) : [];
-    const fromVenue = (contract: Contract) => contract.value.issuer === dvv && contract.value.operator === operator;
-    const faucet = approved.find((c) => c.templateId === templates.faucet.id && fromVenue(c));
+    const operator = await operatorLedger.loadPrimaryParty();
+    const dvv = await loadVenueDvv(operator);
+    const approved = dvv ? await operatorLedger.listContracts(dvv, [templates.faucet, templates.rules]) : [];
+    const isFromVenue = (contract: Contract) => contract.value.issuer === dvv && contract.value.operator === operator;
+    const faucet = approved.find((c) => c.templateId === templates.faucet.id && isFromVenue(c));
     const rules = approved.find((c) => c.contractId === faucet?.value.rulesCid);
     if (!faucet || !rules) return null;
     let issued: Contract[] = [];
     if (recipient?.isWalletLinked) {
       // The operator observes each grant and receipt. The DEX login can differ from the wallet login.
-      issued = await operatorLedger.contracts(operator, [templates.grant, templates.receipt]);
+      issued = await operatorLedger.listContracts(operator, [templates.grant, templates.receipt]);
     } else if (recipient) {
-      const api = ledgerForCaller(ledgerApiUrl, recipient.trader.accessToken);
+      const api = createLedgerForCaller(ledgerApiUrl, recipient.trader.accessToken);
       const { offset = 0 } = await api.get('/v2/state/ledger-end', { query: {} });
-      issued = await activeContracts(api, recipient.party, [templates.grant, templates.receipt], offset);
+      issued = await listActiveContracts(api, recipient.party, [templates.grant, templates.receipt], offset);
     }
-    const issuedToRecipient = (templateId: string): Grant[] =>
+    const getIssuedToRecipient = (templateId: string): Grant[] =>
       issued
-        .filter((c) => c.templateId === templateId && fromVenue(c) && c.value.recipient === recipient?.party)
+        .filter((c) => c.templateId === templateId && isFromVenue(c) && c.value.recipient === recipient?.party)
         .map((c) => ({
           contractId: c.contractId,
           grantId: requireText(c.value.grantId),
           amounts: requireList(c.value.amounts).map((entry) => {
             const { instrumentId, amount } = requireObject(entry);
-            return { instrumentId: requireText(instrumentId), amount: readDecimal(amount) };
+            return { instrumentId: requireText(instrumentId), amount: parseDecimal(amount) };
           }),
         }));
     return {
@@ -95,12 +95,12 @@ export const faucetLedger = {
         return {
           instrumentId: requireText(instrumentId),
           decimals: Number(requireText(decimals)),
-          defaultAmount: readDecimal(defaultAmount),
-          maxAmount: readDecimal(maxAmount),
+          defaultAmount: parseDecimal(defaultAmount),
+          maxAmount: parseDecimal(maxAmount),
         };
       }),
-      grants: issuedToRecipient(templates.grant.id),
-      claims: issuedToRecipient(templates.receipt.id),
+      grants: getIssuedToRecipient(templates.grant.id),
+      claims: getIssuedToRecipient(templates.receipt.id),
     };
   },
 
@@ -114,8 +114,10 @@ export const faucetLedger = {
       [faucet.operator],
       [],
       [
-        ...faucet.grants.map(({ contractId }) => exercise(templates.grant, contractId, 'TestTokenGrant_Withdraw', {})),
-        exercise(templates.faucet, faucet.contractId, 'TestTokenFaucet_IssueGrant', {
+        ...faucet.grants.map(({ contractId }) =>
+          createExerciseCommand(templates.grant, contractId, 'TestTokenGrant_Withdraw', {}),
+        ),
+        createExerciseCommand(templates.faucet, faucet.contractId, 'TestTokenFaucet_IssueGrant', {
           recipient,
           grantId: grant.grantId,
           requestedAmounts: grant.amounts,
@@ -137,9 +139,9 @@ export const faucetLedger = {
    * base64 hash the wallet signs. The participant refuses the transaction after `expiresAt`.
    */
   prepareClaim(trader: Caller, party: PartyTopology, faucet: Faucet, grantCid: string, expiresAt: string) {
-    const claim = exercise(faucet.templates.grant, grantCid, 'TestTokenGrant_Claim', {});
+    const claim = createExerciseCommand(faucet.templates.grant, grantCid, 'TestTokenGrant_Claim', {});
     return prepareSubmission(
-      ledgerForCaller(ledgerApiUrl, trader.accessToken),
+      createLedgerForCaller(ledgerApiUrl, trader.accessToken),
       party,
       [claim],
       [faucet.rules],
@@ -149,12 +151,17 @@ export const faucetLedger = {
 
   /** Executes a prepared claim with the wallet's signature and waits for Canton to commit it. */
   executeClaim(trader: Caller, party: PartyTopology, preparedTransaction: string, signature: string) {
-    return executeSubmission(ledgerForCaller(ledgerApiUrl, trader.accessToken), party, preparedTransaction, signature);
+    return executeSubmission(
+      createLedgerForCaller(ledgerApiUrl, trader.accessToken),
+      party,
+      preparedTransaction,
+      signature,
+    );
   },
 
   /** Totals the holdings the party owns, of any CIP-0112 registry, read with the trader's own rights. */
-  async balances(trader: Caller, party: string): Promise<Balance[]> {
-    return holdingTotals(await sdkForCaller(ledgerApiUrl, trader.accessToken), party);
+  async listBalances(trader: Caller, party: string): Promise<Balance[]> {
+    return loadHoldingTotals(await createSdkForCaller(ledgerApiUrl, trader.accessToken), party);
   },
 
   /**
@@ -166,12 +173,12 @@ export const faucetLedger = {
    * The SDK's holding list is not used for this read: for a reader that is not the owner it stops at
    * the participant's list limit without saying so, and its paged variant returns only the reader's own.
    */
-  async linkedBalances(party: string): Promise<Balance[] | null> {
-    const templates = await faucetPackages();
-    const dvv = templates && (await venueDvv(await operatorLedger.primaryParty()));
+  async listLinkedBalances(party: string): Promise<Balance[] | null> {
+    const templates = await loadFaucetPackages();
+    const dvv = templates && (await loadVenueDvv(await operatorLedger.loadPrimaryParty()));
     if (!templates || !dvv) return null;
-    const holdings = await operatorLedger.contracts(dvv, [templates.holding]);
-    return totalHoldings(
+    const holdings = await operatorLedger.listContracts(dvv, [templates.holding]);
+    return sumHoldings(
       // `TokenHolding` stores the token standard's `HoldingView` as its one field.
       holdings.map(({ value, createdAt }) => ({ view: value.holding as HoldingRecord['view'], createdAt })),
       party,

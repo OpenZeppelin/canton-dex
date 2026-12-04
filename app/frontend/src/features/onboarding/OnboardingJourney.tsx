@@ -50,7 +50,7 @@ const registrationBlocks: Record<PartyRegistrationBlock, string> = {
     'Canton could not verify your session. Sign out and sign in again before you resume registration.',
 };
 
-export function onboardingView(onboarding: Onboarding | null | undefined): StatusView {
+export function getOnboardingView(onboarding: Onboarding | null | undefined): StatusView {
   if (!onboarding) return {};
   const reason = onboarding.party?.registrationBlock;
   if (onboarding.status === 'PARTY_REJECTED' && reason)
@@ -60,7 +60,7 @@ export function onboardingView(onboarding: Onboarding | null | undefined): Statu
 
 export function OnboardingJourney({ onboarding }: { onboarding: Onboarding | null }) {
   const status = onboarding?.status;
-  const view = onboardingView(onboarding);
+  const view = getOnboardingView(onboarding);
   const approved = onboarding?.review?.decision === 'APPROVED';
   const rejected = onboarding?.review?.decision === 'REJECTED';
   const partyReady = !!onboarding?.verifiedPartyId;

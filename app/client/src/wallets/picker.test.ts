@@ -5,7 +5,7 @@ import { pickCip103Wallet } from './picker.js';
 
 const gateway = 'http://localhost:2975/api/v0/dapp';
 
-function popup() {
+function createPopup() {
   const win = {
     closed: false,
     location: { href: '' },
@@ -56,7 +56,7 @@ afterEach(() => {
 it.each([gateway, 'https://wallet.example/api/v0/dapp'])(
   'hands the picker popup to the chosen gateway %s',
   async (url) => {
-    const { win, open } = popup();
+    const { win, open } = createPopup();
     const result = pickCip103Wallet(gateway);
     expect(open).toHaveBeenCalledWith('', 'wallet-popup', expect.any(String));
     await win.waitForPicker();
@@ -71,7 +71,7 @@ it.each([gateway, 'https://wallet.example/api/v0/dapp'])(
 );
 
 it('routes the selected announcement to its target and closes the picker', async () => {
-  const { win } = popup();
+  const { win } = createPopup();
   const announce = (id: string, target: string) => {
     window.dispatchEvent(new CustomEvent(CANTON_ANNOUNCE_PROVIDER_EVENT, { detail: { id, name: id, target } }));
   };
@@ -93,7 +93,7 @@ it('routes the selected announcement to its target and closes the picker', async
 });
 
 it('returns the injected provider without connecting it during selection', async () => {
-  const { win, open } = popup();
+  const { win, open } = createPopup();
   const provider = { request: vi.fn() };
   vi.stubGlobal('canton', provider);
   open.mockReturnValueOnce(null);
@@ -107,7 +107,7 @@ it('returns the injected provider without connecting it during selection', async
 });
 
 it.each(['close', 'abort'])('cancels the active picker on %s', async (action) => {
-  const { win } = popup();
+  const { win } = createPopup();
   const controller = new AbortController();
   const result = pickCip103Wallet(gateway, controller.signal);
   await win.waitForPicker();
@@ -119,13 +119,13 @@ it.each(['close', 'abort'])('cancels the active picker on %s', async (action) =>
 
 it('accepts a selection from the next picker immediately after cancelling the previous one', async () => {
   vi.useFakeTimers();
-  const first = popup();
+  const first = createPopup();
   const controller = new AbortController();
   const cancelled = pickCip103Wallet(gateway, controller.signal);
   await first.win.waitForPicker();
   controller.abort();
 
-  const next = popup();
+  const next = createPopup();
   const selected = vi.fn();
   const active = pickCip103Wallet(gateway).then(selected);
   await next.win.waitForPicker();

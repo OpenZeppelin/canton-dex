@@ -6,14 +6,14 @@ type HistoryReaders = readonly string[] | 'any';
 export async function scanHistory<T>(
   ledger: Ledger,
   beginOffset: number,
-  getReaders: () => HistoryReaders | Promise<HistoryReaders>,
+  loadReaders: () => HistoryReaders | Promise<HistoryReaders>,
   templates: readonly string[],
   match: (transaction: Transaction) => T | undefined,
 ): Promise<{ end: number; result?: T } | 'incomplete'> {
-  const end = await ledger.ledgerEnd();
+  const end = await ledger.loadLedgerEnd();
   if (!Number.isSafeInteger(beginOffset) || beginOffset < 0 || beginOffset > end) return 'incomplete';
   if (beginOffset === end) return { end };
-  const readers = await getReaders();
+  const readers = await loadReaders();
   const { participantPrunedUpToInclusive: prunedOffset = 0 } = await ledger.api.get('/v2/state/latest-pruned-offsets');
   if (!Number.isSafeInteger(prunedOffset) || prunedOffset < 0) return 'incomplete';
   const cumulative = templates.map((templateId) => ({

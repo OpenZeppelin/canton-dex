@@ -4,8 +4,8 @@ import type { LedgerApi } from '../src/canton/ledger.js';
 export type Routes = Record<string, unknown>;
 
 /** Answers only the supplied Ledger API routes. */
-export function fakeLedger(routes: Routes) {
-  const method = (name: string) =>
+export function createFakeLedger(routes: Routes) {
+  const createMethod = (name: string) =>
     vi.fn((resource: string, args: object = {}) => {
       const reply = routes[`${name} ${resource}`];
       if (reply === undefined) return Promise.reject(new Error(`Unexpected ${name} ${resource}`));
@@ -13,12 +13,12 @@ export function fakeLedger(routes: Routes) {
         typeof reply === 'function' ? (reply as (args: object) => unknown)(args) : reply,
       );
     });
-  const transport = { get: method('GET'), post: method('POST'), patch: method('PATCH') };
+  const transport = { get: createMethod('GET'), post: createMethod('POST'), patch: createMethod('PATCH') };
   const api = {
     ...transport,
-    async connectedSynchronizers(query: Parameters<LedgerApi['connectedSynchronizers']>[0]) {
+    async listConnectedSynchronizers(query: Parameters<LedgerApi['listConnectedSynchronizers']>[0]) {
       const { connectedSynchronizers = [] } = (await transport.get('/v2/state/connected-synchronizers', { query })) as {
-        connectedSynchronizers?: Awaited<ReturnType<LedgerApi['connectedSynchronizers']>>;
+        connectedSynchronizers?: Awaited<ReturnType<LedgerApi['listConnectedSynchronizers']>>;
       };
       return connectedSynchronizers;
     },

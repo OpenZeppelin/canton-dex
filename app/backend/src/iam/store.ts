@@ -32,7 +32,7 @@ export async function findOrCreateAccount(
 }
 
 /** Reads the account's verified party, or null when it has none. The account must exist. */
-export async function accountParty(db: Db, accountId: string): Promise<string | null> {
+export async function loadAccountParty(db: Db, accountId: string): Promise<string | null> {
   const { partyId } = await db
     .selectFrom('accounts')
     .select('party_id as partyId')

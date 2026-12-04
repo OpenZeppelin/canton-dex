@@ -2,13 +2,13 @@ import type { SnapWallet } from '@canton-dex/client/wallets';
 import { render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { NavbarWallet, WalletConnectionProvider } from '../../app/walletConnection';
-import { clickButton, clientForTest, onboardingIn, signer } from '../../test/onboarding';
-import { snapWalletForTest, cip103WalletForTest, walletConnectionForTest } from '../../test/wallets';
+import { clickButton, clientForTest, createOnboardingIn, signer } from '../../test/onboarding';
+import { createSnapWalletForTest, createCip103WalletForTest, createWalletConnectionForTest } from '../../test/wallets';
 import { Faucet } from './Faucet';
 
 it('recovers the signed claim from its receipt when the submission response is lost', async () => {
   const client = clientForTest();
-  vi.spyOn(client.onboarding, 'mine').mockResolvedValue(onboardingIn('COMPLETED'));
+  vi.spyOn(client.onboarding, 'loadOwnOnboarding').mockResolvedValue(createOnboardingIn('COMPLETED'));
   const instrument = { instrumentId: 'BASE', decimals: 6, defaultAmount: '10', maxAmount: '20' };
   const amounts = [{ instrumentId: 'BASE', amount: '10' }];
   const prepared = {
@@ -18,16 +18,16 @@ it('recovers the signed claim from its receipt when the submission response is l
     hash: 'hash',
     expiresAt: new Date(Date.now() + 45000).toISOString(),
   };
-  vi.spyOn(client.faucet, 'instruments').mockResolvedValue([instrument]);
-  vi.spyOn(client.faucet, 'balances').mockResolvedValue([]);
+  vi.spyOn(client.faucet, 'listInstruments').mockResolvedValue([instrument]);
+  vi.spyOn(client.faucet, 'listBalances').mockResolvedValue([]);
   const prepare = vi.spyOn(client.faucet, 'prepareClaim').mockResolvedValue(prepared);
   const submit = vi.spyOn(client.faucet, 'submitClaim').mockRejectedValue(new Error('Lost response'));
-  const receipt = vi.spyOn(client.faucet, 'receipt').mockResolvedValue({ grantId: 'grant', amounts });
+  const loadClaim = vi.spyOn(client.faucet, 'loadClaim').mockResolvedValue({ grantId: 'grant', amounts });
   const signClaim = vi
     .fn<SnapWallet['signClaim']>()
     .mockResolvedValue({ signature: 'signed', fingerprint: signer.fingerprint });
-  const wallet = snapWalletForTest({ signClaim });
-  const connection = walletConnectionForTest('trader');
+  const wallet = createSnapWalletForTest({ signClaim });
+  const connection = createWalletConnectionForTest('trader');
   connection.connectSnap.mockImplementation(() => {
     connection.setSnapshot({ snapSession: { wallet, isCurrent: () => true } });
     return Promise.resolve();
@@ -50,16 +50,16 @@ it('recovers the signed claim from its receipt when the submission response is l
   // The wallet receives the prepared transaction, so it can check the claim before it signs.
   expect(signClaim).toHaveBeenCalledExactlyOnceWith(prepared, expect.any(String), 0);
   expect(submit).toHaveBeenCalledExactlyOnceWith({ grantId: 'grant', signature: 'signed' });
-  expect(receipt).toHaveBeenCalledExactlyOnceWith('grant');
+  expect(loadClaim).toHaveBeenCalledExactlyOnceWith('grant');
 });
 
 it('checks the ledger receipt after wallet approval without submitting the grant twice', async () => {
   const client = clientForTest();
   const partyId = 'trader::funded';
-  const account = { ...onboardingIn('COMPLETED'), party: null, verifiedPartyId: partyId };
-  vi.spyOn(client.onboarding, 'mine').mockResolvedValue(account);
-  vi.spyOn(client.faucet, 'balances').mockResolvedValue([]);
-  vi.spyOn(client.faucet, 'instruments').mockResolvedValue([
+  const account = { ...createOnboardingIn('COMPLETED'), party: null, verifiedPartyId: partyId };
+  vi.spyOn(client.onboarding, 'loadOwnOnboarding').mockResolvedValue(account);
+  vi.spyOn(client.faucet, 'listBalances').mockResolvedValue([]);
+  vi.spyOn(client.faucet, 'listInstruments').mockResolvedValue([
     { instrumentId: 'BASE', decimals: 6, defaultAmount: '10', maxAmount: '20' },
   ]);
   const amounts = [{ instrumentId: 'BASE', amount: '10' }];
@@ -74,15 +74,15 @@ it('checks the ledger receipt after wallet approval without submitting the grant
     registry,
   };
   vi.spyOn(client.faucet, 'prepareWalletGrant').mockResolvedValue(grant);
-  const receipt = vi
-    .spyOn(client.faucet, 'receipt')
+  const loadClaim = vi
+    .spyOn(client.faucet, 'loadClaim')
     .mockResolvedValueOnce(null)
     .mockResolvedValue({ grantId: grant.grantId, amounts });
-  const cip103Wallet = cip103WalletForTest({
-    accounts: () => Promise.resolve([{ partyId, disabled: false, primary: true }]),
+  const cip103Wallet = createCip103WalletForTest({
+    listAccounts: () => Promise.resolve([{ partyId, disabled: false, primary: true }]),
   });
   const { approveTransaction } = cip103Wallet;
-  const connection = walletConnectionForTest('trader');
+  const connection = createWalletConnectionForTest('trader');
   connection.setSnapshot({ cip103Wallet });
   render(
     <WalletConnectionProvider identity="trader" connection={connection}>
@@ -111,6 +111,6 @@ it('checks the ledger receipt after wallet approval without submitting the grant
   });
   await clickButton('Check claim receipt');
   await screen.findByText(/Claim confirmed.*10 BASE/);
-  expect(receipt).toHaveBeenCalledTimes(2);
+  expect(loadClaim).toHaveBeenCalledTimes(2);
   expect(approveTransaction).toHaveBeenCalledOnce();
 });

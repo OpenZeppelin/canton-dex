@@ -137,7 +137,7 @@ export function createWalletConnection(
             return;
           }
           unsubscribe = stop;
-          if ((await wallet.status()) !== 'connected')
+          if ((await wallet.loadStatus()) !== 'connected')
             throw new WalletError('snap', 'The Canton Snap is not connected. Try again.');
           if (isCurrent()) update({ snapSession: { wallet, isCurrent } });
         } catch (cause) {

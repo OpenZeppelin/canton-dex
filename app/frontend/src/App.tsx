@@ -29,14 +29,14 @@ type AuthAction = 'login' | 'register' | 'logout';
 
 function AppContent({ auth, client, state, identity }: AppProps & { state: AuthState; identity: string | null }) {
   const wallet = useWalletConnection();
-  const profile = useAsync((signal) => client.me({ signal }), { enabled: identity !== null });
-  const page = useSyncExternalStore(subscribeToPage, currentPage);
+  const profile = useAsync((signal) => client.loadProfile({ signal }), { enabled: identity !== null });
+  const page = useSyncExternalStore(subscribeToPage, getCurrentPage);
   const trader = profile.data?.role === 'TRADER';
   const authAction = useAction((name: AuthAction) => {
     if (name === 'logout') wallet.disconnect();
     return auth[name]();
   });
-  const authButton = (name: AuthAction, label: string, props?: ComponentProps<typeof Button>) => (
+  const renderAuthButton = (name: AuthAction, label: string, props?: ComponentProps<typeof Button>) => (
     <Button
       disabled={authAction.pending}
       onClick={() => {
@@ -71,7 +71,7 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
               @{state.username}
             </span>
           )}
-          {identity && authButton('logout', 'Sign out', { variant: 'secondary', size: 'sm' })}
+          {identity && renderAuthButton('logout', 'Sign out', { variant: 'secondary', size: 'sm' })}
         </div>
       </header>
       <main className="venue-main">
@@ -104,8 +104,8 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
               <h1>Sign in to Canton DEX</h1>
             </CardHeader>
             <CardContent className="grid gap-3">
-              {authButton('login', 'Sign in')}
-              {authButton('register', 'Create an account', { variant: 'secondary' })}
+              {renderAuthButton('login', 'Sign in')}
+              {renderAuthButton('register', 'Create an account', { variant: 'secondary' })}
             </CardContent>
           </Card>
         )}
@@ -116,7 +116,7 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
 
 const pages = ['Account', 'Faucet'] as const;
 
-function currentPage() {
+function getCurrentPage() {
   return pages.find((name) => '#' + name.toLowerCase() === window.location.hash) ?? 'Account';
 }
 

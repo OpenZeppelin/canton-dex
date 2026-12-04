@@ -17,8 +17,33 @@ Use these words for these things in identifiers, comments and docs.
 
 - Use one word per concept. Add a term to this table before you introduce a new one.
 - A name that belongs to one wallet kind or one party path says which: `SnapWallet`, `connectCip103`, `confirmPartyChallenge`.
-- A client method that changes state has the same name as the backend workflow function behind its route.
+- A client method has the same name as the backend workflow function behind its route.
 - A function name is a verb with its object: `resumeChallenge`, not `resume`. A bare verb is fine for a method whose owner names the object: `wallet.connect()`.
 - Start a name with `use` only for a React hook.
 - Do not give an existing name a new meaning. Choose a name that was never used, so stale callers fail to compile.
 - Route paths, stored values and column names keep their spelling. Renaming them is an API or schema change and goes in its own pull request.
+
+### Verbs
+
+A function name starts with a verb, and the verb says what kind of work the function does.
+
+| Verb | The function | Example |
+| --- | --- | --- |
+| `get` | Returns a value that is already in memory. It does no I/O and is never async. | `getVerifiedPartyId(row)` |
+| `load` | Reads one thing from the database, the ledger, a file or the network. | `loadAccountParty(db, accountId)` |
+| `list` | Reads several things and returns an array. | `listPartyMappings(endpoint, party, synchronizer)` |
+| `find` | Searches for a match and returns `undefined` or `null` when there is none. | `findIssuance(commandId, …)` |
+| `require` | Returns the thing, or throws when it is missing or not allowed. | `requireVerifiedParty(db, trader)` |
+| `is`, `has` | Returns a boolean. | `isReviewTransferred(reviewer, successor, poolIds)` |
+| `ensure` | Creates the thing unless it already exists. | `ensureWalletUser(services, trader)` |
+| `create` | Builds a new object in memory. | `createGatewayWallet(rpcUrl)` |
+| `select` | Returns a query that the caller executes. | `selectOwnOnboarding(db, accountId)` |
+| `save`, `insert`, `mark`, `clear` | Changes stored state: the database, or session storage in the browser. | `saveReview(db, id, operatorId, decision)` |
+| `parse`, `to`, `format` | Converts a value without I/O. `parse` takes a value whose shape is not trusted. | `parseChallenge(row)` |
+| `verify` | Checks a value and throws when it is invalid. | `verifyWalletSignature(publicKey, hash, signature)` |
+
+- Do not use `read`, `fetch` or `retrieve`. Pick `get`, `load`, `list` or `find`.
+- A domain verb is fine when no row fits: `registerParty`, `issueAccess`, `approvePing`, `computeSigningIdentity`.
+- An event handler starts with `on`: `onDisconnected`.
+- React components and hooks keep React's conventions: `PartySetup`, `useAsync`.
+- A name that a library dictates keeps its spelling: `getAccessToken` on the Wallet SDK's token provider.

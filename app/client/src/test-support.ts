@@ -33,35 +33,35 @@ export function recordFetch(reply: (call: RecordedCall) => Response | Promise<Re
   return { calls, fetchImpl };
 }
 
-export function jsonResponse(status: number, body: unknown, contentType = 'application/json'): Response {
+export function createJsonResponse(status: number, body: unknown, contentType = 'application/json'): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { 'content-type': contentType },
   });
 }
 
-export function clientAnswering(reply: Parameters<typeof recordFetch>[0], config: Partial<DexClientConfig> = {}) {
+export function createClientAnswering(reply: Parameters<typeof recordFetch>[0], config: Partial<DexClientConfig> = {}) {
   const { calls, fetchImpl } = recordFetch(reply);
   const client = createDexClient({
     baseUrl: 'https://venue.example.com',
-    getAccessToken: () => 'token',
+    loadAccessToken: () => 'token',
     ...config,
     fetchImpl,
   });
   return { client, calls };
 }
 
-export function clientWith(body: unknown, status = 200, contentType = 'application/json') {
-  return clientAnswering(() => jsonResponse(status, body, contentType));
+export function createClientWith(body: unknown, status = 200, contentType = 'application/json') {
+  return createClientAnswering(() => createJsonResponse(status, body, contentType));
 }
 
 /** A connected Canton Snap. Its prompts are mocks without an answer: pass the ones the test drives. */
-export function fakeSnapWallet<T extends Partial<SnapWallet> = object>(overrides: T = {} as T) {
+export function createFakeSnapWallet<T extends Partial<SnapWallet> = object>(overrides: T = {} as T) {
   const wallet = {
-    status: vi.fn<SnapWallet['status']>().mockResolvedValue('connected'),
+    loadStatus: vi.fn<SnapWallet['loadStatus']>().mockResolvedValue('connected'),
     connect: vi.fn<SnapWallet['connect']>().mockResolvedValue(undefined),
     subscribe: vi.fn<SnapWallet['subscribe']>().mockResolvedValue(() => {}),
-    publicKey: vi.fn<SnapWallet['publicKey']>(),
+    loadPublicKey: vi.fn<SnapWallet['loadPublicKey']>(),
     signClaim: vi.fn<SnapWallet['signClaim']>(),
     signTopology: vi.fn<SnapWallet['signTopology']>(),
   };
@@ -69,7 +69,7 @@ export function fakeSnapWallet<T extends Partial<SnapWallet> = object>(overrides
 }
 
 /** A connected CIP-0103 wallet that approves every request. `notify` reports to its subscriber as the wallet would. */
-export function fakeCip103Wallet<T extends Partial<Cip103Wallet> = object>(overrides: T = {} as T) {
+export function createFakeCip103Wallet<T extends Partial<Cip103Wallet> = object>(overrides: T = {} as T) {
   const notify: { changed: () => void; disconnected: (reason?: string) => void } = {
     changed: () => {},
     disconnected: () => {},
@@ -77,7 +77,7 @@ export function fakeCip103Wallet<T extends Partial<Cip103Wallet> = object>(overr
   const wallet = {
     requiresPrimary: true as boolean,
     connect: vi.fn<Cip103Wallet['connect']>().mockResolvedValue(undefined),
-    accounts: vi.fn<Cip103Wallet['accounts']>().mockResolvedValue([]),
+    listAccounts: vi.fn<Cip103Wallet['listAccounts']>().mockResolvedValue([]),
     approvePing: vi.fn<Cip103Wallet['approvePing']>().mockResolvedValue(undefined),
     approveTransaction: vi.fn<Cip103Wallet['approveTransaction']>().mockResolvedValue(undefined),
     subscribe: vi.fn<Cip103Wallet['subscribe']>((changed, disconnected) => {

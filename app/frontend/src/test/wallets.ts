@@ -14,12 +14,12 @@ export const snapOption = { id: 'snap', label: 'MetaMask + Canton Snap' } as con
 export const cip103Option = { id: 'cip103', label: 'Canton wallet (CIP-0103)' } as const;
 
 /** A connected Canton Snap. Its prompts are mocks without an answer: pass the ones the test drives. */
-export function snapWalletForTest<T extends Partial<SnapWallet> = object>(overrides: T = {} as T) {
+export function createSnapWalletForTest<T extends Partial<SnapWallet> = object>(overrides: T = {} as T) {
   const wallet = {
-    status: vi.fn<SnapWallet['status']>().mockResolvedValue('connected'),
+    loadStatus: vi.fn<SnapWallet['loadStatus']>().mockResolvedValue('connected'),
     connect: vi.fn<SnapWallet['connect']>().mockResolvedValue(undefined),
     subscribe: vi.fn<SnapWallet['subscribe']>().mockResolvedValue(() => {}),
-    publicKey: vi.fn<SnapWallet['publicKey']>(),
+    loadPublicKey: vi.fn<SnapWallet['loadPublicKey']>(),
     signClaim: vi.fn<SnapWallet['signClaim']>(),
     signTopology: vi.fn<SnapWallet['signTopology']>(),
   };
@@ -27,11 +27,11 @@ export function snapWalletForTest<T extends Partial<SnapWallet> = object>(overri
 }
 
 /** A connected CIP-0103 wallet that approves every request. Pass the accounts it exposes. */
-export function cip103WalletForTest<T extends Partial<Cip103Wallet> = object>(overrides: T = {} as T) {
+export function createCip103WalletForTest<T extends Partial<Cip103Wallet> = object>(overrides: T = {} as T) {
   const wallet = {
     requiresPrimary: true as boolean,
     connect: vi.fn<Cip103Wallet['connect']>().mockResolvedValue(undefined),
-    accounts: vi.fn<Cip103Wallet['accounts']>().mockResolvedValue([]),
+    listAccounts: vi.fn<Cip103Wallet['listAccounts']>().mockResolvedValue([]),
     approvePing: vi.fn<Cip103Wallet['approvePing']>().mockResolvedValue(undefined),
     approveTransaction: vi.fn<Cip103Wallet['approveTransaction']>().mockResolvedValue(undefined),
     subscribe: vi.fn<Cip103Wallet['subscribe']>(() => () => {}),
@@ -40,7 +40,7 @@ export function cip103WalletForTest<T extends Partial<Cip103Wallet> = object>(ov
   return Object.assign(wallet, overrides) satisfies Cip103Wallet;
 }
 
-function snapshotSource<T>(initial: T) {
+function createSnapshotSource<T>(initial: T) {
   let snapshot = initial;
   const listeners = new Set<() => void>();
   return {
@@ -58,8 +58,8 @@ function snapshotSource<T>(initial: T) {
   };
 }
 
-export function walletConnectionForTest(identity: string | null = null) {
-  const source = snapshotSource<WalletConnectionState>({
+export function createWalletConnectionForTest(identity: string | null = null) {
+  const source = createSnapshotSource<WalletConnectionState>({
     identity,
     snapSession: null,
     cip103Wallet: null,
@@ -79,8 +79,8 @@ export function walletConnectionForTest(identity: string | null = null) {
   } satisfies WalletConnection;
 }
 
-export function partyWizardForTest(initial: Partial<WizardState> = {}) {
-  const source = snapshotSource<WizardState>({
+export function createPartyWizardForTest(initial: Partial<WizardState> = {}) {
+  const source = createSnapshotSource<WizardState>({
     phase: 'intent',
     intent: null,
     options: [snapOption, cip103Option],
@@ -106,13 +106,13 @@ export function partyWizardForTest(initial: Partial<WizardState> = {}) {
     connect: vi.fn<Wizard['connect']>().mockResolvedValue(undefined),
     startCreation: vi.fn<Wizard['startCreation']>().mockResolvedValue(undefined),
     reopenCreation: vi.fn<Wizard['reopenCreation']>().mockResolvedValue(undefined),
-    selectParty: vi.fn<Wizard['selectParty']>(),
+    chooseParty: vi.fn<Wizard['chooseParty']>(),
     refreshAccounts: vi.fn<Wizard['refreshAccounts']>().mockResolvedValue(undefined),
     link: vi.fn<Wizard['link']>().mockResolvedValue(undefined),
     authorizeAgain: vi.fn<Wizard['authorizeAgain']>().mockResolvedValue(undefined),
     changeParty: vi.fn<Wizard['changeParty']>().mockResolvedValue(undefined),
-    syncRequest: vi.fn<Wizard['syncRequest']>(),
-    back: vi.fn<Wizard['back']>(),
+    syncOnboarding: vi.fn<Wizard['syncOnboarding']>(),
+    goBack: vi.fn<Wizard['goBack']>(),
     dispose: vi.fn<Wizard['dispose']>(),
   } satisfies Wizard;
 }

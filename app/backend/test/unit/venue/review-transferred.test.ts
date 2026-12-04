@@ -12,44 +12,46 @@ const templates = {
   config: { id: 'dex:Pool:PoolConfig', query: '#dex:Pool:PoolConfig' },
   access: { id: 'dex:Pool:PoolAccess', query: '#dex:Pool:PoolAccess' },
 };
-const actAs = (party: string) => ({ kind: { CanActAs: { value: { party } } } });
-const readAs = (party: string) => ({ kind: { CanReadAs: { value: { party } } } });
+const createActAs = (party: string) => ({ kind: { CanActAs: { value: { party } } } });
+const createReadAs = (party: string) => ({ kind: { CanReadAs: { value: { party } } } });
 
 afterEach(() => vi.restoreAllMocks());
 
 it('requires a transfer of an approved pool in the same DVV snapshot before reopening a review', async () => {
-  vi.spyOn(packageManifest, 'packages').mockResolvedValue(templates);
+  vi.spyOn(packageManifest, 'loadPackages').mockResolvedValue(templates);
   const successor = 'successor';
-  const contract = (templateId: string, contractId: string, value: Record<string, unknown>) => ({
+  const createContract = (templateId: string, contractId: string, value: Record<string, unknown>) => ({
     templateId,
     contractId,
     value: { dvv: DVV, ...value },
     createdEventBlob: 'blob',
     createdAt: '2026-01-01T00:00:00Z',
   });
-  const delegation = (operator: string) =>
-    contract(templates.delegation.id, 'delegation-' + operator, { venueOperator: operator });
-  const config = (operator: string, id: string) =>
-    contract(templates.config.id, id, { venueOperator: operator, poolCid: 'pool-a' });
-  const pool = contract(templates.pool.id, 'pool-a', {});
-  const query = () => catalogue.reviewTransferred(OPERATOR, successor, ['pool-a', 'pool-b']);
-  const rights = vi.spyOn(ledgerApi, 'serviceUserRights').mockResolvedValue([actAs(successor), readAs(DVV)]);
-  const contracts = vi.spyOn(catalogue.operatorLedger, 'contracts');
-  const original = [delegation(OPERATOR), config(OPERATOR, 'old-config')];
-  const transferred = [delegation(successor), config(successor, 'new-config')];
+  const createDelegation = (operator: string) =>
+    createContract(templates.delegation.id, 'delegation-' + operator, { venueOperator: operator });
+  const createConfig = (operator: string, id: string) =>
+    createContract(templates.config.id, id, { venueOperator: operator, poolCid: 'pool-a' });
+  const pool = createContract(templates.pool.id, 'pool-a', {});
+  const query = () => catalogue.isReviewTransferred(OPERATOR, successor, ['pool-a', 'pool-b']);
+  const rights = vi
+    .spyOn(ledgerApi, 'listServiceUserRights')
+    .mockResolvedValue([createActAs(successor), createReadAs(DVV)]);
+  const listContracts = vi.spyOn(catalogue.operatorLedger, 'listContracts');
+  const original = [createDelegation(OPERATOR), createConfig(OPERATOR, 'old-config')];
+  const transferred = [createDelegation(successor), createConfig(successor, 'new-config')];
   for (const [snapshot, expected] of [
     [[pool, ...original], false],
     [[pool, ...original, ...transferred], false],
-    [[pool, ...transferred, config(successor, 'other-config')], false],
-    [[pool, ...transferred, delegation('third'), config('third', 'third-config')], false],
-    [[pool, ...transferred, delegation(successor)], false],
-    [[pool, delegation(successor)], false],
+    [[pool, ...transferred, createConfig(successor, 'other-config')], false],
+    [[pool, ...transferred, createDelegation('third'), createConfig('third', 'third-config')], false],
+    [[pool, ...transferred, createDelegation(successor)], false],
+    [[pool, createDelegation(successor)], false],
     [[pool, ...transferred], true],
   ] as const) {
-    contracts.mockResolvedValueOnce([...snapshot]);
+    listContracts.mockResolvedValueOnce([...snapshot]);
     await expect(query()).resolves.toBe(expected);
   }
   rights.mockResolvedValue([]);
   await expect(query()).resolves.toBe(false);
-  expect(contracts).toHaveBeenCalledTimes(7);
+  expect(listContracts).toHaveBeenCalledTimes(7);
 });

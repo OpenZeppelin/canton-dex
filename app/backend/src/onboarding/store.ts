@@ -26,7 +26,7 @@ const NO_ISSUANCE_CLAIM = { issuance_command_id: null, issuance_begin_offset: nu
 export type OnboardingRow = Selectable<OnboardingsTable>;
 
 /** Formats PostgreSQL UTC `timestamptz` text, such as `2026-09-23 10:11:12.1234+00`, as an ISO instant. */
-function isoInstant(timestamptz: string): string {
+function toIsoInstant(timestamptz: string): string {
   const [, date, time, fraction = ''] =
     /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?\+00$/.exec(timestamptz) ?? [];
   if (!date || !time) throw new Error(`Unexpected PostgreSQL timestamp ${timestamptz}`);
@@ -35,7 +35,7 @@ function isoInstant(timestamptz: string): string {
 }
 
 /** Derives the public status from the review decision, party registration and recorded grants. */
-function onboardingStatus(row: OnboardingRow): OnboardingStatus {
+function getOnboardingStatus(row: OnboardingRow): OnboardingStatus {
   const { review_decision: decision, party_status: partyStatus } = row;
   if (decision === null) return partyStatus === 'CONFIRMED' ? 'AWAITING_REVIEW' : 'AWAITING_REVIEW_AND_PARTY';
   if (decision === 'REJECTED') return 'REJECTED';
@@ -46,7 +46,7 @@ function onboardingStatus(row: OnboardingRow): OnboardingStatus {
   return row.issuance_command_id ? 'LEDGER_SUBMITTING' : 'LEDGER_PENDING';
 }
 
-export function suggestedPartyHint(row: OnboardingRow): string {
+export function getSuggestedPartyHint(row: OnboardingRow): string {
   if (row.topology && row.party_status === 'CONFIRMED' && row.party_hint) return row.party_hint;
   const name = row.application.legalName
     .normalize('NFD')
@@ -57,17 +57,17 @@ export function suggestedPartyHint(row: OnboardingRow): string {
   return `dex_${name || 'trader'}`.slice(0, PartyHint.maxLength);
 }
 
-export function verifiedPartyId(row: OnboardingRow): string | null {
+export function getVerifiedPartyId(row: OnboardingRow): string | null {
   if (row.party_status !== 'CONFIRMED') return null;
   return row.topology?.partyId ?? row.party_challenge?.partyId ?? null;
 }
 
-export function topologyPreparation(row: OnboardingRow): PartyPreparation | null {
+export function getTopologyPreparation(row: OnboardingRow): PartyPreparation | null {
   if (!row.topology || !row.preparation_id || !row.preparation_expires_at || !row.party_status) return null;
   return {
     ...row.topology,
     preparationId: row.preparation_id,
-    expiresAt: isoInstant(row.preparation_expires_at),
+    expiresAt: toIsoInstant(row.preparation_expires_at),
     status: row.party_status,
     ...(row.registration_block && { registrationBlock: row.registration_block }),
   };
@@ -79,8 +79,8 @@ export function toOnboarding(row: OnboardingRow, pendingPartyChallenge: PartyCha
     id: row.id,
     accountId: row.account_id,
     application: row.application,
-    status: onboardingStatus(row),
-    createdAt: isoInstant(row.created_at),
+    status: getOnboardingStatus(row),
+    createdAt: toIsoInstant(row.created_at),
     review:
       row.review_decision && row.reviewed_by && row.reviewed_at
         ? {
@@ -88,19 +88,19 @@ export function toOnboarding(row: OnboardingRow, pendingPartyChallenge: PartyCha
             approvedPoolIds: row.approved_pools,
             partyHint: row.party_hint,
             reviewedBy: row.reviewed_by,
-            reviewedAt: isoInstant(row.reviewed_at),
+            reviewedAt: toIsoInstant(row.reviewed_at),
           }
         : null,
-    party: topologyPreparation(row),
+    party: getTopologyPreparation(row),
     pendingPartyChallenge,
-    verifiedPartyId: verifiedPartyId(row),
+    verifiedPartyId: getVerifiedPartyId(row),
     ledgerSteps: row.ledger_steps ?? [],
-    suggestedPartyHint: suggestedPartyHint(row),
+    suggestedPartyHint: getSuggestedPartyHint(row),
   };
 }
 
 /** A malformed stored proof must never reach the ledger verifier. */
-export function readChallenge(row: OnboardingRow) {
+export function parseChallenge(row: OnboardingRow) {
   const { party_challenge: proof, preparation_id: preparationId, preparation_expires_at: expiresAt } = row;
   if (proof === null) return null;
   if (
@@ -114,11 +114,11 @@ export function readChallenge(row: OnboardingRow) {
   )
     throw new Error('Invalid stored party challenge');
   const nonce = `Link ${proof.partyId} to Canton DEX account ${row.account_id} for application ${row.id}. Challenge ${preparationId}`;
-  return { ...proof, preparationId, nonce, expiresAt: isoInstant(expiresAt) };
+  return { ...proof, preparationId, nonce, expiresAt: toIsoInstant(expiresAt) };
 }
 
 /** Selects the account's onboarding. With an ID, another account's record is simply not found. */
-export function ownOnboarding(db: Db, accountId: string, id?: string) {
+export function selectOwnOnboarding(db: Db, accountId: string, id?: string) {
   const own = db.selectFrom('onboardings').selectAll().where('account_id', '=', accountId);
   return id === undefined ? own : own.where('id', '=', id);
 }
@@ -133,14 +133,14 @@ export async function requirePartyCreationApproval(db: Db, accountId: string): P
 }
 
 /** A signed request must follow the same preparation through every reload. */
-export function getCurrentPreparation(db: Db, accountId: string, id: string, preparationId: string) {
-  return ownOnboarding(db, accountId, id)
+export function requireCurrentPreparation(db: Db, accountId: string, id: string, preparationId: string) {
+  return selectOwnOnboarding(db, accountId, id)
     .where('preparation_id', '=', preparationId)
     .executeTakeFirstOrThrow(() => new HttpError(409, 'This preparation is no longer current'));
 }
 
 /** Selects an onboarding by ID across accounts. The caller must authorize access. */
-export function onboardingById(db: Db, id: string) {
+export function selectOnboardingById(db: Db, id: string) {
   return db.selectFrom('onboardings').selectAll().where('id', '=', id);
 }
 
@@ -252,14 +252,14 @@ export function reserveRegistration(
   accountId: string,
   id: string,
   submission: PartySubmission,
-  approvedPreparation: (row: OnboardingRow, submission: PartySubmission) => PartyPreparation,
+  requireApprovedPreparation: (row: OnboardingRow, submission: PartySubmission) => PartyPreparation,
 ) {
   return db
     .transaction()
     .execute(async (trx) => {
-      const row = await ownOnboarding(trx, accountId, id).forUpdate().executeTakeFirst();
+      const row = await selectOwnOnboarding(trx, accountId, id).forUpdate().executeTakeFirst();
       if (!row) throw new NotFound();
-      const party = approvedPreparation(row, submission);
+      const party = requireApprovedPreparation(row, submission);
       if (party.status === 'CONFIRMED' || party.status === 'SUBMITTING') return;
       const signature = row.party_signature ?? submission.signature;
       if (!signature) throw new HttpError(400, 'Sign the prepared topology before submitting it', 'INVALID_REQUEST');
@@ -275,7 +275,7 @@ export function reserveRegistration(
 }
 
 /** Limits updates to the same preparation while its registration is submitting or unresolved. */
-function pendingRegistration(db: Db, row: OnboardingRow) {
+function updatePendingRegistration(db: Db, row: OnboardingRow) {
   return db
     .updateTable('onboardings')
     .where('id', '=', row.id)
@@ -291,7 +291,7 @@ export function saveRegistrationFailure(
   status: 'REJECTED' | 'CONFLICT' | 'UNRESOLVED',
   block?: PartyRegistrationBlock,
 ) {
-  return pendingRegistration(db, row)
+  return updatePendingRegistration(db, row)
     .set(
       status === 'REJECTED'
         ? {
@@ -313,10 +313,10 @@ export function markPartyVerified(db: Db, row: OnboardingRow, isRemote = false) 
   return db
     .transaction()
     .execute(async (trx) => {
-      const proof = row.party_challenge ? updateCurrentProof(trx, row) : pendingRegistration(trx, row);
+      const proof = row.party_challenge ? updateCurrentProof(trx, row) : updatePendingRegistration(trx, row);
       const verified = await proof.set({ party_status: 'CONFIRMED' }).returningAll().executeTakeFirst();
       if (!verified) return;
-      const partyId = verifiedPartyId(verified);
+      const partyId = getVerifiedPartyId(verified);
       if (!partyId) throw new Error('A verified onboarding has no party ID');
       if (!(await saveAccountParty(trx, verified.account_id, partyId, isRemote)))
         throw new HttpError(409, 'This account already has a different party', 'PARTY_ALREADY_LINKED');
@@ -347,7 +347,7 @@ export async function claimIssuance(db: Db, row: OnboardingRow, ledgerEnd: numbe
 }
 
 /** Scopes each write to this command ID while its application still has no recorded grants. */
-export function issuanceClaim(db: Db, id: string, commandId: string, beginOffset: number) {
+export function createIssuanceClaim(db: Db, id: string, commandId: string, beginOffset: number) {
   const thisClaim = db
     .updateTable('onboardings')
     .where('id', '=', id)

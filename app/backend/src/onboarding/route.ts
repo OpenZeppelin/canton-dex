@@ -16,7 +16,7 @@ import {
   ensureWalletUser,
   listOnboardings,
   prepareParty,
-  readOwnOnboarding,
+  loadOwnOnboarding,
   retryIssuance,
   reviewOnboarding,
   submitApplication,
@@ -35,7 +35,7 @@ interface OnboardingPath {
 export function registerOnboardingRoutes(app: FastifyInstance, services: OnboardingServices): void {
   /** Sends the literal JSON body `null` before the trader has applied. */
   app.get('/v1/onboardings/mine', { config: trader }, async (request, reply) =>
-    reply.type('application/json').send(JSON.stringify(await readOwnOnboarding(services, requireCaller(request)))),
+    reply.type('application/json').send(JSON.stringify(await loadOwnOnboarding(services, requireCaller(request)))),
   );
 
   app.post('/v1/onboardings/mine/wallet-user', { config: trader }, (request) =>
@@ -54,7 +54,7 @@ export function registerOnboardingRoutes(app: FastifyInstance, services: Onboard
   app.get<OnboardingPath>(
     '/v1/onboardings/:onboardingId',
     { config: trader, schema: { params: OnboardingParams } },
-    (request) => readOwnOnboarding(services, requireCaller(request), request.params.onboardingId),
+    (request) => loadOwnOnboarding(services, requireCaller(request), request.params.onboardingId),
   );
 
   /** Returns the onboarding record with the prepared topology and the multihash the wallet signs. */

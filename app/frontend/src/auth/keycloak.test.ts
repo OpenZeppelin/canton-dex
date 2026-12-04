@@ -161,7 +161,7 @@ it.each(['login', 'register', 'logout'] as const)('sends %s back to this page', 
 
 it('gives no token while signed out, without refreshing', async () => {
   const { auth, keycloak } = setup();
-  await expect(auth.accessToken()).resolves.toBeNull();
+  await expect(auth.loadAccessToken()).resolves.toBeNull();
   expect(keycloak.updateToken).not.toHaveBeenCalled();
 });
 
@@ -172,7 +172,7 @@ it('refreshes a token that is about to expire before returning it', async () => 
     keycloak.token = 'refreshed-token';
     return Promise.resolve(true);
   });
-  await expect(auth.accessToken()).resolves.toBe('refreshed-token');
+  await expect(auth.loadAccessToken()).resolves.toBe('refreshed-token');
   expect(keycloak.updateToken).toHaveBeenCalledExactlyOnceWith(30);
 });
 
@@ -183,7 +183,7 @@ it.each([
   const { auth, keycloak } = setup();
   signIn(keycloak);
   arrange(keycloak);
-  await expect(auth.accessToken()).resolves.toBeNull();
+  await expect(auth.loadAccessToken()).resolves.toBeNull();
 });
 
 it('refreshes an expired token in the background and clears it when that fails', async () => {
