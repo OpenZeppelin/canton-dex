@@ -6,16 +6,15 @@ import type { Exercise, Value } from '@canton-network/core-ledger-proto';
 import { decodePreparedTransaction, hashPreparedTransaction } from '@canton-network/core-tx-visualizer';
 import {
   decimalToUnits,
+  FAUCET_CLAIM_CHOICE,
+  FAUCET_GRANT_MODULE,
+  FAUCET_GRANT_TEMPLATE,
   PREPARED_TRANSACTION_HASHING_SCHEME,
   unitsToDecimal,
   type FaucetPreparation,
   type TokenAmount,
 } from './api.js';
 import { base64ToBytes } from './bytes.js';
-
-const GRANT_MODULE = 'TestTokenFaucet';
-const GRANT_TEMPLATE = 'TestTokenGrant';
-const CLAIM_CHOICE = 'TestTokenGrant_Claim';
 
 /** The prepared transaction is not the claim the venue described. */
 export class ClaimMismatch extends Error {}
@@ -98,9 +97,9 @@ export async function verifyPreparedClaim(
   const claim = transaction.roots.length === 1 && rootId !== undefined ? nodes.get(rootId) : undefined;
   check(claim, 'The transaction is not a single claim');
   check(
-    claim.choiceId === CLAIM_CHOICE &&
-      claim.templateId?.moduleName === GRANT_MODULE &&
-      claim.templateId.entityName === GRANT_TEMPLATE &&
+    claim.choiceId === FAUCET_CLAIM_CHOICE &&
+      claim.templateId?.moduleName === FAUCET_GRANT_MODULE &&
+      claim.templateId.entityName === FAUCET_GRANT_TEMPLATE &&
       !claim.interfaceId &&
       claim.consuming &&
       isOnlyParty(claim.actingParties, partyId),
@@ -117,8 +116,8 @@ export async function verifyPreparedClaim(
   const grant = inputs.find(({ contractId }) => contractId === claim.contractId);
   check(
     grant?.templateId?.packageId === claim.templateId.packageId &&
-      grant.templateId.moduleName === GRANT_MODULE &&
-      grant.templateId.entityName === GRANT_TEMPLATE,
+      grant.templateId.moduleName === FAUCET_GRANT_MODULE &&
+      grant.templateId.entityName === FAUCET_GRANT_TEMPLATE,
     'The claimed contract is not a test-token grant',
   );
   const fields = getRecordFields(grant.argument);

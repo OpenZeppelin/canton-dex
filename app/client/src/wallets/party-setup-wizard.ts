@@ -30,8 +30,10 @@ interface Config {
   snapConnection?: WalletConnection | undefined;
 }
 
-const confirmationInterval = 2500;
-const maxRetryInterval = 10_000;
+const confirmationIntervalMs = 2500;
+const maxRetryIntervalMs = 10_000;
+const requestTimeoutMs = 30_000;
+const retryableStatuses = [408, 429, 500, 502, 503, 504];
 
 function getWalletOptions(intent: Intent | null, status: Onboarding['status']): readonly WalletOption[] {
   return [
@@ -100,7 +102,7 @@ export function createPartySetupWizard(config: Config) {
   let checkTimer: ReturnType<typeof setTimeout> | undefined;
 
   let confirmation: { controller: AbortController; result: Promise<ProofCheck> } | undefined;
-  let retryInterval = confirmationInterval;
+  let retryIntervalMs = confirmationIntervalMs;
   let showingConfirmationError = false;
 
   function update(changes: Partial<typeof state>, errorSource?: 'confirmation') {
@@ -195,7 +197,7 @@ export function createPartySetupWizard(config: Config) {
   }
   function setProof(next: PartyChallenge | null) {
     stopChecking();
-    retryInterval = confirmationInterval;
+    retryIntervalMs = confirmationIntervalMs;
     proof = next;
   }
   function markVerified(partyId: string) {
@@ -214,7 +216,7 @@ export function createPartySetupWizard(config: Config) {
     update({ ...emptySession, phase: 'verified', partyId });
     onChanged();
   }
-  function scheduleConfirmation(delay = confirmationInterval) {
+  function scheduleConfirmation(delay = confirmationIntervalMs) {
     clearTimeout(checkTimer);
     checkTimer = setTimeout(() => {
       if (proof && state.phase === 'party') void checkProof();
@@ -224,13 +226,13 @@ export function createPartySetupWizard(config: Config) {
     const pending = proof;
     if (!pending || pending.partyId !== state.partyId) return Promise.resolve('skipped');
     if (confirmation) return confirmation.result;
-    if (manual) retryInterval = confirmationInterval;
+    if (manual) retryIntervalMs = confirmationIntervalMs;
     clearTimeout(checkTimer);
     const controller = new AbortController();
     const isCancelled = () => controller.signal.aborted;
     const result = Promise.resolve().then(async (): Promise<ProofCheck> => {
       if (isCancelled()) return 'cancelled';
-      const timeout = AbortSignal.timeout(30_000);
+      const timeout = AbortSignal.timeout(requestTimeoutMs);
       const signal = AbortSignal.any([controller.signal, timeout]);
       try {
         await api.confirmPartyChallenge(onboardingId, { preparationId: pending.preparationId }, { signal });
@@ -241,7 +243,7 @@ export function createPartySetupWizard(config: Config) {
       } catch (error) {
         if (isCancelled()) return 'cancelled';
         if (error instanceof DexClientError && error.hasCode('PARTY_PROOF_PENDING')) {
-          retryInterval = confirmationInterval;
+          retryIntervalMs = confirmationIntervalMs;
           scheduleConfirmation();
           if (showingConfirmationError) update({ error: null });
           return 'pending';
@@ -249,11 +251,11 @@ export function createPartySetupWizard(config: Config) {
         const transient =
           timeout.aborted ||
           (error instanceof DexClientError &&
-            (error.kind === 'network' || [408, 429, 500, 502, 503, 504].includes(error.status ?? 0)));
+            (error.kind === 'network' || retryableStatuses.includes(error.status ?? 0)));
         showError(error, 'confirmation');
         if (transient && !isCancelled()) {
-          scheduleConfirmation(retryInterval);
-          retryInterval = Math.min(retryInterval * 2, maxRetryInterval);
+          scheduleConfirmation(retryIntervalMs);
+          retryIntervalMs = Math.min(retryIntervalMs * 2, maxRetryIntervalMs);
         }
         return 'failed';
       } finally {
@@ -386,7 +388,7 @@ export function createPartySetupWizard(config: Config) {
     const creating = create && !partyId && !loadWalletSession(attemptKey + ':opened');
     if (create && choice.kind === 'gateway' && activeWallet.openCreation) {
       const user = await api.ensureWalletUser({
-        signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(requestTimeoutMs)]),
       });
       signal.throwIfAborted();
       if (choice.pickerWindow.closed) throw new Error(walletWindowClosedMessage);
@@ -484,7 +486,7 @@ export function createPartySetupWizard(config: Config) {
       await run(async (signal) => {
         update({ discarding: true });
         try {
-          const timeout = AbortSignal.timeout(30_000);
+          const timeout = AbortSignal.timeout(requestTimeoutMs);
           const current = await api
             .discardPartyChallenge(onboardingId, { preparationId }, { signal: AbortSignal.any([signal, timeout]) })
             .catch(async (error: unknown) => {
@@ -497,7 +499,7 @@ export function createPartySetupWizard(config: Config) {
               }
               const latest = await api
                 .loadOnboarding(onboardingId, {
-                  signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+                  signal: AbortSignal.any([signal, AbortSignal.timeout(requestTimeoutMs)]),
                 })
                 .catch(() => null);
               if (!latest || latest.pendingPartyChallenge?.preparationId === preparationId) throw error;

@@ -1,4 +1,10 @@
-import { type Balance, type FaucetClaim, type FaucetInstrument, type PartyTopology } from '@canton-dex/shared';
+import {
+  FAUCET_CLAIM_CHOICE,
+  type Balance,
+  type FaucetClaim,
+  type FaucetInstrument,
+  type PartyTopology,
+} from '@canton-dex/shared';
 import { loadHoldingTotals, sumHoldings, type HoldingRecord } from '../canton/holdings.js';
 import { executeSubmission, prepareSubmission } from '../canton/interactive-submission.js';
 import {
@@ -13,6 +19,9 @@ import { ledgerApiUrl } from '../platform/config.js';
 import { operatorLedger, loadVenueDvv } from '../venue/pools.js';
 import { loadFaucetPackages, type FaucetPackages } from './packages.js';
 import { requireList, requireObject, requireText, parseDecimal } from '../canton/helpers.js';
+
+const WITHDRAW_CHOICE = 'TestTokenGrant_Withdraw';
+const ISSUE_GRANT_CHOICE = 'TestTokenFaucet_IssueGrant';
 
 /** An unclaimed grant or the receipt of a claimed one. */
 type Grant = FaucetClaim & Pick<Contract, 'contractId'>;
@@ -101,9 +110,9 @@ export const faucetLedger = {
       [],
       [
         ...faucet.grants.map(({ contractId }) =>
-          createExerciseCommand(templates.grant, contractId, 'TestTokenGrant_Withdraw', {}),
+          createExerciseCommand(templates.grant, contractId, WITHDRAW_CHOICE, {}),
         ),
-        createExerciseCommand(templates.faucet, faucet.contractId, 'TestTokenFaucet_IssueGrant', {
+        createExerciseCommand(templates.faucet, faucet.contractId, ISSUE_GRANT_CHOICE, {
           recipient,
           grantId: grant.grantId,
           requestedAmounts: grant.amounts,
@@ -125,7 +134,7 @@ export const faucetLedger = {
    * base64 hash the wallet signs. The participant refuses the transaction after `expiresAt`.
    */
   prepareClaim(trader: Caller, party: PartyTopology, faucet: Faucet, grantCid: string, expiresAt: string) {
-    const claim = createExerciseCommand(faucet.templates.grant, grantCid, 'TestTokenGrant_Claim', {});
+    const claim = createExerciseCommand(faucet.templates.grant, grantCid, FAUCET_CLAIM_CHOICE, {});
     return prepareSubmission(
       createLedgerForCaller(ledgerApiUrl, trader.accessToken),
       party,

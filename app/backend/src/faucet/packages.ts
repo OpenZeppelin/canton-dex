@@ -1,3 +1,4 @@
+import { FAUCET_GRANT_MODULE, FAUCET_GRANT_TEMPLATE } from '@canton-dex/shared';
 import { requireNamedPackage, loadDarManifest } from '../canton/dar.js';
 import { faucetDarPath } from '../platform/config.js';
 import { createCachedLoader } from '../canton/helpers.js';
@@ -10,7 +11,7 @@ async function loadFaucetPackagesUncached() {
   const registry = requireNamedPackage(manifest, 'openzeppelin-token-cip112-v1');
   return {
     faucet: faucet.getTemplate('TestTokenFaucet:TestTokenFaucet'),
-    grant: faucet.getTemplate('TestTokenFaucet:TestTokenGrant'),
+    grant: faucet.getTemplate(`${FAUCET_GRANT_MODULE}:${FAUCET_GRANT_TEMPLATE}`),
     receipt: faucet.getTemplate('TestTokenFaucet:TestTokenReceipt'),
     rules: registry.getTemplate('OpenZeppelin.Token.Cip112.V1.Registry:TokenRules'),
     holding: registry.getTemplate('OpenZeppelin.Token.Cip112.V1.Holding:TokenHolding'),

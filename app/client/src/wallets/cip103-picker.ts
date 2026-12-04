@@ -2,6 +2,11 @@ import { CANTON_ANNOUNCE_PROVIDER_EVENT, CANTON_REQUEST_PROVIDER_EVENT } from '@
 import { isNonempty } from './helpers.js';
 
 const DISCOVERY_WINDOW_MS = 300;
+// The dApp SDK picks these names: its popup window, the message that carries the choice, and the
+// provider ID of a wallet extension.
+const SDK_POPUP_NAME = 'wallet-popup';
+const PICKER_RESULT_MESSAGE_TYPE = 'SPLICE_WALLET_PICKER_RESULT';
+const EXTENSION_PROVIDER_ID_PREFIX = 'browser:ext:';
 
 type Extension = { kind: 'extension'; id: string; target: string | NonNullable<Window['canton']> };
 export type Cip103WalletChoice = Extension | { kind: 'gateway'; url: string; pickerWindow: Window };
@@ -33,7 +38,7 @@ export async function pickCip103Wallet(
 ): Promise<Cip103WalletChoice | undefined> {
   if (signal?.aborted) return;
   // Reserve the SDK's named popup during the click. Its picker and the selected gateway login share it.
-  const pickerWindow = window.open('', 'wallet-popup', 'popup,width=400,height=600');
+  const pickerWindow = window.open('', SDK_POPUP_NAME, 'popup,width=400,height=600');
   if (!pickerWindow) throw new Error('Allow popups to choose a Canton wallet.');
   const isClosed = () => pickerWindow.closed;
   const close = () => {
@@ -47,7 +52,7 @@ export async function pickCip103Wallet(
       data &&
       typeof data === 'object' &&
       'messageType' in data &&
-      data.messageType === 'SPLICE_WALLET_PICKER_RESULT' &&
+      data.messageType === PICKER_RESULT_MESSAGE_TYPE &&
       event.origin === window.location.origin &&
       event.source !== pickerWindow
     )
@@ -64,7 +69,7 @@ export async function pickCip103Wallet(
     if (isClosed()) return;
     const targets = new Map<string, Extension['target']>();
     const entries = [...wallets.values()].map(({ id, name, target }) => {
-      const adapter = new ExtensionAdapter({ providerId: 'browser:ext:' + id, name, target });
+      const adapter = new ExtensionAdapter({ providerId: EXTENSION_PROVIDER_ID_PREFIX + id, name, target });
       targets.set(adapter.providerId, target);
       return adapter.getInfo();
     });

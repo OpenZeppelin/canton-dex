@@ -15,8 +15,12 @@ import { isRecord } from './helpers.js';
 import { isUserRejection, WalletError } from './wallet-errors.js';
 
 const FLASK_RDNS = 'io.metamask.flask';
+const EIP6963_ANNOUNCE_PROVIDER_EVENT = 'eip6963:announceProvider';
+const EIP6963_REQUEST_PROVIDER_EVENT = 'eip6963:requestProvider';
 const OTHER_WALLET_FLAGS = ['isBraveWallet', 'isPhantom', 'isRabby', 'isCoinbaseWallet'];
 const WALLET_EVENTS = ['accountsChanged', 'chainChanged', 'disconnect'];
+const MAX_CAUSE_DEPTH = 4;
+const MAX_FAILURE_MESSAGES = 3;
 export const SNAP_VERSION_RANGE = `>=${MIN_SNAP_VERSION}`;
 
 interface RequestArgs {
@@ -55,9 +59,9 @@ function requireFlask(page: Window): Eip1193Provider {
       flask ??= detail.provider;
     }
   };
-  page.addEventListener('eip6963:announceProvider', collect);
-  page.dispatchEvent(new Event('eip6963:requestProvider'));
-  page.removeEventListener('eip6963:announceProvider', collect);
+  page.addEventListener(EIP6963_ANNOUNCE_PROVIDER_EVENT, collect);
+  page.dispatchEvent(new Event(EIP6963_REQUEST_PROVIDER_EVENT));
+  page.removeEventListener(EIP6963_ANNOUNCE_PROVIDER_EVENT, collect);
   if (!flask)
     throw new WalletError(
       'missing',
@@ -69,7 +73,7 @@ function requireFlask(page: Window): Eip1193Provider {
 /** Collects the messages of an error and of the causes MetaMask nests inside it. */
 function collectFailureMessages(cause: unknown, depth = 0): string[] {
   if (typeof cause === 'string') return [cause];
-  if (!isRecord(cause) || depth > 4) return [];
+  if (!isRecord(cause) || depth > MAX_CAUSE_DEPTH) return [];
   return (typeof cause.message === 'string' ? [cause.message] : []).concat(
     ...['data', 'cause', 'originalError', 'error'].map((field) => collectFailureMessages(cause[field], depth + 1)),
   );
@@ -77,7 +81,7 @@ function collectFailureMessages(cause: unknown, depth = 0): string[] {
 
 function describeFailure(messages: readonly string[]): string {
   const distinct = [...new Set(messages.map((message) => message.trim()).filter(Boolean))];
-  return distinct.slice(0, 3).join(' ') || 'no reason given';
+  return distinct.slice(0, MAX_FAILURE_MESSAGES).join(' ') || 'no reason given';
 }
 
 async function requestRecord(

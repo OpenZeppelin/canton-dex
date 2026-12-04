@@ -5,7 +5,7 @@ import {
   type WalletFaucetGrant,
   type FaucetSubmission,
 } from '@canton-dex/client';
-import { formatAmounts, isGrantable, isPreparationExpired } from '@canton-dex/shared';
+import { FAUCET_CLAIM_CHOICE, formatAmounts, isGrantable, isPreparationExpired } from '@canton-dex/shared';
 import { isKeyIndex, MAX_KEY_INDEX } from '@canton-dex/client/wallets';
 import { Button, Card, Input, Label } from '@openzeppelin/ui-components';
 import { useEffect, useRef, useState } from 'react';
@@ -80,7 +80,7 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
                 ExerciseCommand: {
                   templateId: grant.grantTemplateId,
                   contractId: grant.grantContractId,
-                  choice: 'TestTokenGrant_Claim',
+                  choice: FAUCET_CLAIM_CHOICE,
                   choiceArgument: {},
                 },
               },

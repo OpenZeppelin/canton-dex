@@ -14,6 +14,9 @@ import { configureSync } from '@logtape/logtape';
 import { DecoratorHandler, getGlobalDispatcher, setGlobalDispatcher, type Dispatcher } from 'undici';
 import { type JsonObject, parseCantonError, requireObject, requireText } from './helpers.js';
 
+const HTTP_DEADLINE_MS = 60_000;
+const ACTIVE_CONTRACTS_PAGE_SIZE = 1_000;
+
 // The SDK uses Node fetch without a signal option. Abort at the HTTP transport
 // so token discovery and ledger calls keep the same deadline, including response bodies.
 const deadline: Dispatcher.DispatchInterceptor = (dispatch) => (options, handler) => {
@@ -26,7 +29,7 @@ const deadline: Dispatcher.DispatchInterceptor = (dispatch) => (options, handler
     clearTimeout(timer);
     timer = setTimeout(() => {
       controller.abort(new Error('Participant HTTP request timed out'));
-    }, 60_000).unref();
+    }, HTTP_DEADLINE_MS).unref();
     handler.onRequestStart?.(controller, context);
   };
   bounded.onResponseEnd = (controller, trailers) => {
@@ -45,7 +48,7 @@ const deadline: Dispatcher.DispatchInterceptor = (dispatch) => (options, handler
 };
 setGlobalDispatcher(getGlobalDispatcher().compose(deadline));
 
-// wallet-auth 2.4 logs token responses at INFO. Keep this category disabled,
+// UPGRADE(core-wallet-auth 2.4): it logs token responses at INFO. Keep this category disabled,
 // including when application logging is enabled; request failures still propagate.
 configureSync({
   sinks: {},
@@ -55,7 +58,7 @@ configureSync({
   ],
 });
 
-// core-provider-ledger 1.18's declaration re-export omits .js under NodeNext.
+// UPGRADE(core-provider-ledger 1.18): its declaration re-export omits .js under NodeNext.
 // Keep its public constructor contract typed until that declaration is fixed.
 type SDKProvider = Extract<SDKOptions, { ledgerProvider: unknown }>['ledgerProvider'];
 type LedgerProviderWithOperations = SDKProvider & {
@@ -273,7 +276,7 @@ export async function listActiveContracts(
   const contracts: Contract[] = [];
   let pageToken = '';
   const seen = new Set<string>();
-  // SDK 1.7's raw continuation filters on createArgument.owner; its paginated
+  // UPGRADE(wallet-sdk 1.7): its raw continuation filters on createArgument.owner; its paginated
   // reader has no cursor guard. Use the SDK provider to retain our snapshot checks.
   do {
     const page = await api.post('/v2/state/active-contracts-page', {
@@ -281,7 +284,7 @@ export async function listActiveContracts(
         activeAtOffset,
         eventFormat,
         ...(pageToken ? { pageToken } : {}),
-        maxPageSize: 1_000,
+        maxPageSize: ACTIVE_CONTRACTS_PAGE_SIZE,
       },
     });
     if (page.activeAtOffset !== activeAtOffset) throw new Error('Participant changed the active-contract snapshot');
@@ -389,7 +392,7 @@ export class Ledger {
       readonly disclosedContracts?: readonly LedgerCommonSchemas['DisclosedContract'][];
     } = {},
   ): Promise<Transaction> {
-    // SDK 1.7's internal.submit omits deduplicationPeriod and the transaction body.
+    // UPGRADE(wallet-sdk 1.7): its internal.submit omits deduplicationPeriod and the transaction body.
     const { transaction } = await this.api.post('/v2/commands/submit-and-wait-for-transaction', {
       body: {
         commands: {

@@ -63,3 +63,9 @@ A function name starts with a verb, and the verb says what kind of work the func
 ## Control flow
 
 - A function that can end in more than one way returns a union of named outcomes: `'verified' | 'pending' | 'failed'`, or `{ outcome: 'delegated'; pools } | { outcome: 'not-delegated' }` when an outcome carries data. Do not add a marker string to another type, and do not let `null` or `undefined` carry a meaning the name does not state.
+
+## Constants
+
+- A duration or a size has a name that ends in its unit: `requestTimeoutMs`, `HISTORY_PAGE_SIZE`, `CLOCK_TOLERANCE_SECONDS`. Do not pass a bare number to a call.
+- A name that belongs to a protocol (a Daml choice or template, a wallet provider ID, an event name) is defined once and imported. Define it next to the adapter that speaks the protocol, or in `shared` when more than one package uses it: `FAUCET_CLAIM_CHOICE`.
+- Mark a workaround for a dependency version with `UPGRADE(<dependency> <version>)` in its comment: `// UPGRADE(wallet-sdk 1.7): its internal.submit omits deduplicationPeriod.` Name the dependency as its package or image is named, so a search lists what to check when the version changes.

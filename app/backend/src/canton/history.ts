@@ -10,6 +10,7 @@ export type HistoryScan<T> =
   | { outcome: 'incomplete' };
 
 const INCOMPLETE = { outcome: 'incomplete' } as const;
+const HISTORY_PAGE_SIZE = 100;
 
 /** Searches the bounded update range. A match can survive pruning, but missing history cannot establish absence. */
 export async function scanHistory<T>(
@@ -38,7 +39,7 @@ export async function scanHistory<T>(
       body: {
         beginOffsetExclusive: cursor,
         endOffsetInclusive: end,
-        maxPageSize: 100,
+        maxPageSize: HISTORY_PAGE_SIZE,
         updateFormat: {
           includeTransactions: {
             eventFormat: { ...filters, verbose: true },

@@ -9,6 +9,8 @@ import { credentials } from '@grpc/grpc-js';
 import { GrpcTransport } from '@protobuf-ts/grpc-transport';
 import { decodeBase64Strict } from './helpers.js';
 
+const TOPOLOGY_QUERY_TIMEOUT_MS = 10_000;
+
 /** The public key uses an unsupported key type or encoding. */
 export class InvalidSigningKey extends Error {}
 /** The hash or signature could not be decoded, or the signature failed verification. */
@@ -88,7 +90,7 @@ export async function listPartyMappings(
       filterParty: party,
     });
     const { response } = await new TopologyManagerReadServiceClient(transport).listPartyToParticipant(request, {
-      timeout: 10_000,
+      timeout: TOPOLOGY_QUERY_TIMEOUT_MS,
     });
     // Canton treats filterParty as a prefix. Keep only exact matches.
     return response.results.flatMap(({ item }) => {
