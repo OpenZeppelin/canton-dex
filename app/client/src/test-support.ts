@@ -1,7 +1,8 @@
+import type { PartyChallenge } from '@canton-dex/shared';
 import { vi } from 'vitest';
 import { createDexClient, type DexClientConfig } from './client.js';
-import type { Cip103Wallet } from './wallets/party-wallet.js';
-import type { SnapWallet } from './wallets/wallet.js';
+import type { Cip103Wallet } from './wallets/cip103-wallet.js';
+import type { SnapWallet } from './wallets/snap-wallet.js';
 
 export interface RecordedCall {
   url: string;
@@ -89,4 +90,16 @@ export function createFakeCip103Wallet<T extends Partial<Cip103Wallet> = object>
     notify,
   };
   return Object.assign(wallet, overrides) satisfies Cip103Wallet;
+}
+
+export function createPing(preparationId: string): PartyChallenge {
+  return {
+    preparationId,
+    partyId: 'Alice::first',
+    operator: 'Venue::operator',
+    synchronizerId: 'test::sync',
+    templateId: 'package:Canton.Internal.Ping:Ping',
+    challenge: 'Link Alice to the DEX.',
+    expiresAt: '2026-11-30T20:00:00.000Z',
+  };
 }

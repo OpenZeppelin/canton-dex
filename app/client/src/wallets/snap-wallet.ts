@@ -1,18 +1,18 @@
-import { formatAmounts } from '@canton-dex/shared';
+import { formatAmounts, type FaucetPreparation, type PartyTopology } from '@canton-dex/shared';
 import { bytesToHex } from '@canton-dex/shared/bytes';
 import satisfies from 'semver/functions/satisfies.js';
 import {
   isKeyIndex,
-  isUserRejection,
   MAX_KEY_INDEX,
   MIN_SNAP_VERSION,
   toMultiHashHex,
   parseSnapPublicKey,
   parseSnapSignature,
   SNAP_ID,
-  WalletError,
-  type SnapWallet,
-} from './wallet.js';
+  type WalletKey,
+} from './snap-protocol.js';
+import { isRecord } from './helpers.js';
+import { isUserRejection, WalletError } from './wallet-errors.js';
 
 const FLASK_RDNS = 'io.metamask.flask';
 const OTHER_WALLET_FLAGS = ['isBraveWallet', 'isPhantom', 'isRabby', 'isCoinbaseWallet'];
@@ -28,10 +28,6 @@ interface Eip1193Provider {
   request(args: RequestArgs): Promise<unknown>;
   on(event: string, listener: () => void): unknown;
   removeListener(event: string, listener: () => void): unknown;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function isFlaskProvider(candidate: unknown): candidate is Eip1193Provider {
@@ -138,6 +134,34 @@ function getSnapProblem({ error, id, version, blocked, enabled }: Record<string,
   if (enabled === false) return 'The Canton Snap is installed but turned off. Turn it on in MetaMask, then try again.';
   if (enabled !== true) return 'MetaMask did not say whether this Snap is turned on, so this app will not use it.';
   return undefined;
+}
+
+/** The prepared topology and the party name the operator approved for it. */
+export interface TopologyRegistration
+  extends Pick<PartyTopology, 'partyId' | 'participantId' | 'topologyTransactions' | 'multiHash'> {
+  partyHint: string;
+}
+
+export interface SnapWallet {
+  /** Reads the current connection without prompting the user. */
+  loadStatus(): Promise<'missing' | 'disconnected' | 'connected'>;
+  /** Connects the Canton Snap, asking MetaMask to install it if needed. */
+  connect(): Promise<void>;
+  /** Reports account, network and disconnect events until the returned function is called. */
+  subscribe(onChange: () => void): Promise<() => void>;
+  loadPublicKey(keyIndex: number): Promise<WalletKey>;
+  /** Checks that the prepared transaction is this party's claim and that the hash is its own, then asks the Snap to sign. */
+  signClaim(
+    preparation: FaucetPreparation,
+    partyId: string,
+    keyIndex: number,
+  ): Promise<{ signature: string; fingerprint: string }>;
+  /** Checks the registration against the approved party name and wallet key, then asks the Snap to sign. */
+  signTopology(
+    registration: TopologyRegistration,
+    key: WalletKey,
+    keyIndex: number,
+  ): Promise<{ signature: string; fingerprint: string }>;
 }
 
 /** Keeps using the MetaMask provider that authorized this instance's Canton Snap connection. */

@@ -5,7 +5,7 @@ import {
   type WalletFaucetGrant,
   type FaucetSubmission,
 } from '@canton-dex/client';
-import { formatAmounts, isGrantable, getPreparationTimeRemaining } from '@canton-dex/shared';
+import { formatAmounts, isGrantable, isPreparationExpired } from '@canton-dex/shared';
 import { isKeyIndex, MAX_KEY_INDEX } from '@canton-dex/client/wallets';
 import { Button, Card, Input, Label } from '@openzeppelin/ui-components';
 import { useEffect, useRef, useState } from 'react';
@@ -110,7 +110,7 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
     }
     let submission = signed;
     if (!submission) {
-      if (!(getPreparationTimeRemaining(prep.expiresAt, Date.now()) > 0)) {
+      if (isPreparationExpired(prep.expiresAt)) {
         setPrep(undefined);
         throw new Error('The claim expired. Prepare it again.');
       }

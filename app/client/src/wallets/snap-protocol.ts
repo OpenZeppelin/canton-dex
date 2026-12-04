@@ -1,33 +1,5 @@
-import { errorCodes } from '@canton-network/core-rpc-errors';
-import type { FaucetPreparation, PartyTopology } from '@canton-dex/shared';
 import { base64ToBytes, bytesToBase64, bytesToHex } from '@canton-dex/shared/bytes';
-
-export type WalletErrorKind = 'missing' | 'rejected' | 'snap' | 'response';
-
-/** A missing wallet, a dismissed prompt, or a failed Snap request or response. */
-export class WalletError extends Error {
-  constructor(
-    readonly kind: WalletErrorKind,
-    message: string,
-    options?: ErrorOptions,
-  ) {
-    super(message, options);
-    this.name = 'WalletError';
-  }
-}
-
-function getRpcErrorCode(cause: unknown): unknown {
-  return typeof cause === 'object' && cause !== null && 'code' in cause ? cause.code : undefined;
-}
-
-export function isUserRejection(cause: unknown): boolean {
-  return getRpcErrorCode(cause) === errorCodes.provider.userRejectedRequest;
-}
-
-/** The wallet no longer accepts the session's credentials. The SDK reports HTTP 401 and 403 this way. */
-export function isUnauthorized(cause: unknown): boolean {
-  return getRpcErrorCode(cause) === errorCodes.provider.unauthorized;
-}
+import { WalletError } from './wallet-errors.js';
 
 export const SNAP_ID = 'npm:@chainsafe/canton-snap';
 export const MIN_SNAP_VERSION = '1.0.1';
@@ -41,34 +13,6 @@ export function isKeyIndex(value: number): boolean {
 export interface WalletKey {
   publicKey: string;
   fingerprint: string;
-}
-
-/** The prepared topology and the party name the operator approved for it. */
-export interface TopologyRegistration
-  extends Pick<PartyTopology, 'partyId' | 'participantId' | 'topologyTransactions' | 'multiHash'> {
-  partyHint: string;
-}
-
-export interface SnapWallet {
-  /** Reads the current connection without prompting the user. */
-  loadStatus(): Promise<'missing' | 'disconnected' | 'connected'>;
-  /** Connects the Canton Snap, asking MetaMask to install it if needed. */
-  connect(): Promise<void>;
-  /** Reports account, network and disconnect events until the returned function is called. */
-  subscribe(onChange: () => void): Promise<() => void>;
-  loadPublicKey(keyIndex: number): Promise<WalletKey>;
-  /** Checks that the prepared transaction is this party's claim and that the hash is its own, then asks the Snap to sign. */
-  signClaim(
-    preparation: FaucetPreparation,
-    partyId: string,
-    keyIndex: number,
-  ): Promise<{ signature: string; fingerprint: string }>;
-  /** Checks the registration against the approved party name and wallet key, then asks the Snap to sign. */
-  signTopology(
-    registration: TopologyRegistration,
-    key: WalletKey,
-    keyIndex: number,
-  ): Promise<{ signature: string; fingerprint: string }>;
 }
 
 function parseSnapHex(value: unknown, format: RegExp, label: string): Uint8Array<ArrayBuffer> {

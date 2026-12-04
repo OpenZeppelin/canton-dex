@@ -19,6 +19,9 @@ export const hasDatabase = Boolean(connectionString) || process.env.CI === 'true
 export const APPROVE = { decision: 'APPROVED', approvedPoolIds: ['operator-pool'], partyHint: null };
 export const REJECT = { decision: 'REJECTED', approvedPoolIds: [], partyHint: null };
 
+/** The pool grant the fake ledger issues for a pool. */
+export const createGrantFor = (poolId: string) => ({ issuer: 'dvv', poolId, contractId: `${poolId}-grant` });
+
 export function createDocument(changes: object = {}) {
   return {
     id: randomUUID(),

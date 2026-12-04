@@ -6,11 +6,12 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { sql } from 'kysely';
-import { Ledger, requireObject, createServiceTokens, type Contract } from '../backend/src/canton/ledger.js';
+import { Ledger, createServiceTokens, type Contract } from '../backend/src/canton/ledger.js';
 import { loadPackages } from '../backend/src/venue/packages.js';
 import { databaseConfig, ledgerApiUrl, operatorCredentials, requireEnv } from '../backend/src/platform/config.js';
 import { createDatabase, type Db } from '../backend/src/platform/database.js';
 import { appProviderDiscoveryUrl, connectSeeder, provisionIdentities } from './identities.js';
+import { requireObject } from '../backend/src/canton/helpers.js';
 
 const archive = fileURLToPath(new URL('./.daml/dist/canton-dex-demo-0.1.0.dar', import.meta.url));
 const prefix = requireEnv('PARTY_HINT');

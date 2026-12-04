@@ -1,5 +1,6 @@
 import type { Onboarding, OnboardingStatus, PartyRegistrationBlock } from '@canton-dex/client';
 import { WizardStepper, type WizardStepDef } from '@openzeppelin/ui-components';
+import { chooseAnotherPartyLabel, registrationBlockedLabel } from './labels';
 import './onboarding-journey.css';
 
 /** What the trader sees in each status. Every status is listed, so a new one cannot be forgotten. */
@@ -27,7 +28,7 @@ const statusViews: Record<OnboardingStatus, StatusView> = {
     setsUpParty: true,
     partyStep: 'Prepare registration again',
   },
-  PARTY_CONFLICT: { setsUpParty: true, partyStep: 'Choose another party' },
+  PARTY_CONFLICT: { setsUpParty: true, partyStep: chooseAnotherPartyLabel },
   PARTY_UNRESOLVED: {
     message: 'Your signature is saved. You can check for confirmation or retry the same signed registration.',
     partyStep: 'Confirming party',
@@ -54,7 +55,7 @@ export function getOnboardingView(onboarding: Onboarding | null | undefined): St
   if (!onboarding) return {};
   const reason = onboarding.party?.registrationBlock;
   if (onboarding.status === 'PARTY_REJECTED' && reason)
-    return { block: registrationBlocks[reason], partyStep: 'Party registration blocked' };
+    return { block: registrationBlocks[reason], partyStep: registrationBlockedLabel };
   return statusViews[onboarding.status];
 }
 

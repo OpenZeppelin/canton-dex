@@ -9,7 +9,7 @@ import * as packageManifest from '../../../src/venue/packages.js';
 import * as catalogue from '../../../src/venue/pools.js';
 import { findOrCreateAccount } from '../../../src/iam/store.js';
 import { HttpError } from '../../../src/platform/errors.js';
-import { APPROVE, hasDatabase, useOnboardingApp } from './harness.js';
+import { APPROVE, createGrantFor, hasDatabase, useOnboardingApp } from './harness.js';
 
 type ProviderRequest = Parameters<Ledger['provider']['request']>[0];
 const templates = {
@@ -120,7 +120,7 @@ describe.skipIf(!hasDatabase)('pool access issuance', () => {
       status: 'LEDGER_UNRESOLVED',
       ledgerSteps: [],
     });
-    const [commandId] = ledger.issue.mock.calls[0] ?? [];
+    const commandId = ledger.issue.mock.calls[0]?.[0].commandId;
     if (!commandId) throw new Error('Expected an issuance command');
     const createTransactionPage = (created: object[]) => ({
       lowestPageOffsetExclusive: 104,
@@ -146,7 +146,15 @@ describe.skipIf(!hasDatabase)('pool access issuance', () => {
       { lowestPageOffsetExclusive: 104, highestPageOffsetInclusive: 104, updates: [] },
     );
     vi.mocked(catalogue.listDelegatedPools).mockResolvedValue([]);
-    await expect(onboardingLedger.issue('older-command', 100, 'operator', partyId, pools)).rejects.toMatchObject({
+    await expect(
+      onboardingLedger.issue({
+        commandId: 'older-command',
+        beginOffset: 100,
+        operator: 'operator',
+        trader: partyId,
+        poolIds: pools,
+      }),
+    ).rejects.toMatchObject({
       code: 'ISSUANCE_HISTORY_UNAVAILABLE',
     });
     // An orphaned ledger response must resume the same command after a process restart.
@@ -186,10 +194,10 @@ describe.skipIf(!hasDatabase)('pool access issuance', () => {
       })),
     );
     expect((await request(trader, 'GET', '/v1/me')).json()).toMatchObject({ partyId });
-    expect(ledger.issue.mock.calls.map((call) => call[0])).toEqual([commandId, commandId]);
-    const first = ledger.issue.mock.calls[0]?.slice(0, 5);
-    expect(first).toEqual([expect.any(String), 100, 'operator', partyId, pools]);
-    expect(ledger.recover.mock.calls).toContainEqual([commandId, 104, 'operator', partyId, pools]);
+    expect(ledger.issue.mock.calls.map(([issuance]) => issuance.commandId)).toEqual([commandId, commandId]);
+    const issued = { commandId, operator: 'operator', trader: partyId, poolIds: pools };
+    expect(ledger.issue.mock.calls[0]?.[0]).toEqual({ ...issued, beginOffset: 100 });
+    expect(ledger.recover.mock.calls).toContainEqual([{ ...issued, beginOffset: 104 }]);
     expect(ledgerSubmit).toHaveBeenCalledExactlyOnceWith(
       ['operator'],
       ['dvv'],
@@ -242,12 +250,11 @@ describe.skipIf(!hasDatabase)('pool access issuance', () => {
       review: { reviewedBy: successor.id },
       ledgerSteps: [{ poolId: 'operator-pool', contractId: 'granted', updateId: 'reviewed-grant', issuer: 'dvv' }],
     });
-    expect(ledger.issue.mock.calls.map((call) => call[2])).toEqual(['operator', 'new-operator']);
+    expect(ledger.issue.mock.calls.map(([issuance]) => issuance.operator)).toEqual(['operator', 'new-operator']);
     expect(ledgerSubmit).not.toHaveBeenCalled();
   });
 
   describe('with the ledger boundary stubbed', () => {
-    const createGrantFor = (poolId: string) => ({ issuer: 'dvv', poolId, contractId: `${poolId}-grant` });
     const createIssued = (...poolIds: string[]) => ({ updateId: 'update-1', grants: poolIds.map(createGrantFor) });
 
     /** An approved trader whose party Canton already reports as registered. */
@@ -273,13 +280,13 @@ describe.skipIf(!hasDatabase)('pool access issuance', () => {
       expect(completed.ledgerSteps).toEqual(
         ['b-pool', 'a-pool'].map((poolId) => ({ ...createGrantFor(poolId), updateId: 'update-1', commandId })),
       );
-      expect(ledger.issue.mock.calls[0]?.slice(0, 5)).toEqual([
+      expect(ledger.issue.mock.calls[0]?.[0]).toEqual({
         commandId,
-        100,
-        'operator',
-        signer.partyId,
-        ['a-pool', 'b-pool'],
-      ]);
+        beginOffset: 100,
+        operator: 'operator',
+        trader: signer.partyId,
+        poolIds: ['a-pool', 'b-pool'],
+      });
     });
 
     it('claims no command when the ledger offset is unavailable, and issues on the next explicit retry', async () => {
@@ -317,7 +324,9 @@ describe.skipIf(!hasDatabase)('pool access issuance', () => {
       expect(completed.status).toBe('COMPLETED');
       expect(completed.ledgerSteps).toEqual([{ ...createGrantFor('operator-pool'), updateId: 'update-1', commandId }]);
       expect(ledger.recover.mock.calls).toEqual(
-        Array.from({ length: 2 }, () => [commandId, 100, 'operator', signer.partyId, ['operator-pool']]),
+        Array.from({ length: 2 }, () => [
+          { commandId, beginOffset: 100, operator: 'operator', trader: signer.partyId, poolIds: ['operator-pool'] },
+        ]),
       );
       expect(ledger.issue).toHaveBeenCalledTimes(1);
     });
@@ -329,7 +338,7 @@ describe.skipIf(!hasDatabase)('pool access issuance', () => {
       await signer.retry(signer.preparationId);
       ledger.issue.mockResolvedValue(createIssued('operator-pool'));
       expect((await signer.retry(signer.preparationId)).json<Onboarding>().status).toBe('COMPLETED');
-      const commandIds = ledger.issue.mock.calls.map(([commandId]) => commandId);
+      const commandIds = ledger.issue.mock.calls.map(([issuance]) => issuance.commandId);
       expect(commandIds).toHaveLength(3);
       expect(new Set(commandIds).size).toBe(1);
       expect(ledger.loadLedgerEnd).toHaveBeenCalledTimes(1);
@@ -346,26 +355,22 @@ describe.skipIf(!hasDatabase)('pool access issuance', () => {
 
     it('moves the search start forward only to an offset that the ledger adapter has checked', async () => {
       const signer = await registerSigner('checked-offset-trader');
-      ledger.issue.mockImplementationOnce(
-        async (_commandId, _beginOffset, _operator, _trader, _pools, onHistoryChecked) => {
-          await onHistoryChecked?.(150);
-          throw new Error('response lost');
-        },
-      );
+      ledger.issue.mockImplementationOnce(async (_request, onHistoryChecked) => {
+        await onHistoryChecked?.(150);
+        throw new Error('response lost');
+      });
       await signer.submit(signer.preparationId);
       expect((await claim(signer.id)).issuance_begin_offset).toBe('150');
 
       for (const invalidOffset of [149, -1, 1.5, Number.NaN]) {
-        ledger.issue.mockImplementationOnce(
-          async (_commandId, _beginOffset, _operator, _trader, _pools, onHistoryChecked) => {
-            await onHistoryChecked?.(invalidOffset);
-            return createIssued('operator-pool');
-          },
-        );
+        ledger.issue.mockImplementationOnce(async (_request, onHistoryChecked) => {
+          await onHistoryChecked?.(invalidOffset);
+          return createIssued('operator-pool');
+        });
         expect((await signer.retry(signer.preparationId)).json<Onboarding>().status).toBe('LEDGER_UNRESOLVED');
         expect((await claim(signer.id)).issuance_begin_offset).toBe('150');
       }
-      expect(ledger.issue.mock.calls.at(-1)?.[1]).toBe(150);
+      expect(ledger.issue.mock.calls.at(-1)?.[0].beginOffset).toBe(150);
     });
 
     it('asks for a new review, and then uses a new command, when the delegation changed', async () => {
@@ -396,8 +401,8 @@ describe.skipIf(!hasDatabase)('pool access issuance', () => {
       ledger.issue.mockResolvedValue(createIssued('operator-pool'));
       expect((await review('operator', signer.id, APPROVE)).json<Onboarding>().status).toBe('COMPLETED');
       const [first, second] = ledger.issue.mock.calls;
-      expect(second?.[0]).not.toBe(first?.[0]);
-      expect(second?.[1]).toBe(200);
+      expect(second?.[0].commandId).not.toBe(first?.[0].commandId);
+      expect(second?.[0].beginOffset).toBe(200);
     });
 
     it('gives concurrent retries a single command', async () => {
@@ -407,7 +412,7 @@ describe.skipIf(!hasDatabase)('pool access issuance', () => {
       ledger.issue.mockResolvedValue(createIssued('operator-pool'));
       const responses = await Promise.all(Array.from({ length: 5 }, () => signer.retry(signer.preparationId)));
       expect(responses.every((response) => response.statusCode === 200)).toBe(true);
-      expect(new Set(ledger.issue.mock.calls.map(([commandId]) => commandId)).size).toBe(1);
+      expect(new Set(ledger.issue.mock.calls.map(([issuance]) => issuance.commandId)).size).toBe(1);
       expect((await signer.loadOwnOnboarding()).json<Onboarding>().status).toBe('COMPLETED');
     });
   });

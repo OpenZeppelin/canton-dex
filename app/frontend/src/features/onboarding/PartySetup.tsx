@@ -1,11 +1,12 @@
 import type { DexClient, Onboarding } from '@canton-dex/client';
-import { createPartyWizard } from '@canton-dex/client/wallets';
+import { createPartySetupWizard } from '@canton-dex/client/wallets';
 import { Banner, Button, Input, Label, LoadingButton } from '@openzeppelin/ui-components';
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useWalletConnection } from '../../app/walletConnection';
+import { chooseAnotherPartyLabel, disconnectMetaMaskLabel } from './labels';
 import { PartyRegistration } from './PartyRegistration';
 
-type Wizard = ReturnType<typeof createPartyWizard>;
+type Wizard = ReturnType<typeof createPartySetupWizard>;
 
 interface SetupProps {
   client: DexClient;
@@ -18,7 +19,7 @@ export function PartySetup({ client, onboarding, onChanged }: SetupProps) {
   const initialOnboarding = useRef(onboarding);
   const [wizard, setWizard] = useState<Wizard>();
   useLayoutEffect(() => {
-    const controller = createPartyWizard({
+    const controller = createPartySetupWizard({
       onboarding: initialOnboarding.current,
       api: client.onboarding,
       onChanged,
@@ -120,7 +121,7 @@ function PartySteps({ wizard, client, onboarding, onChanged }: SetupProps & { wi
       )}
       {state.phase !== 'intent' && state.phase !== 'verified' && (
         <Button className="w-fit" variant="link" disabled={state.discarding} onClick={wizard.goBack}>
-          {state.phase === 'snap' ? 'Disconnect MetaMask' : 'Back'}
+          {state.phase === 'snap' ? disconnectMetaMaskLabel : 'Back'}
         </Button>
       )}
     </section>
@@ -224,7 +225,7 @@ function LinkParty({ wizard, state, onChangeParty }: StepProps & { onChangeParty
               Authorize again
             </Button>
             <Button variant="secondary" onClick={onChangeParty}>
-              Choose another party
+              {chooseAnotherPartyLabel}
             </Button>
           </>
         ) : (

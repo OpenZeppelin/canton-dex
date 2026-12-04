@@ -20,8 +20,11 @@ import {
 import { Value } from '@sinclair/typebox/value';
 import { useState } from 'react';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
-import { ApplicationDetails, formatCount, ReviewOutcome } from './ApplicationDetails';
+import { ApplicationDetails, ReviewOutcome } from './ApplicationDetails';
 import './onboarding.css';
+import { formatCount } from './helpers';
+
+const requestsHeading = 'Onboarding requests';
 
 export function OperatorOnboarding({ client }: { client: DexClient }) {
   const applications = useAsync((signal) => client.admin.listOnboardings({ signal }), { pollWhile: () => true });
@@ -30,7 +33,7 @@ export function OperatorOnboarding({ client }: { client: DexClient }) {
   return (
     <section className="venue-workspace operator-page">
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1>{open ? open.application.legalName : 'Onboarding requests'}</h1>
+        <h1>{open ? open.application.legalName : requestsHeading}</h1>
         {openId && (
           <Button
             variant="secondary"
@@ -52,7 +55,7 @@ export function OperatorOnboarding({ client }: { client: DexClient }) {
       ) : (
         applications.data && (
           <DataTable
-            caption="Onboarding requests"
+            caption={requestsHeading}
             rows={applications.data}
             getRowKey={(onboarding) => onboarding.id}
             emptyState={<p className="p-4">No applications yet.</p>}

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { CANTON_ANNOUNCE_PROVIDER_EVENT, CANTON_REQUEST_PROVIDER_EVENT } from '@canton-network/core-types';
-import { pickCip103Wallet } from './picker.js';
+import { pickCip103Wallet } from './cip103-picker.js';
 
 const gateway = 'http://localhost:2975/api/v0/dapp';
 

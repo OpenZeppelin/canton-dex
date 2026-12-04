@@ -1,5 +1,5 @@
 import type { Onboarding } from '@canton-dex/client';
-import { createPartyWizard, WalletError, type SnapWallet } from '@canton-dex/client/wallets';
+import { createPartySetupWizard, WalletError, type SnapWallet } from '@canton-dex/client/wallets';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -11,7 +11,7 @@ import {
   renderTrader,
   signer,
 } from '../../test/onboarding';
-import { createSnapWalletForTest, createPartyWizardForTest } from '../../test/wallets';
+import { createSnapWalletForTest, createPartySetupWizardForTest } from '../../test/wallets';
 
 const signButton = 'Sign and register with MetaMask';
 const approved = createOnboardingIn('AWAITING_PARTY');
@@ -37,8 +37,8 @@ async function openRegistration(initial: Onboarding = approved) {
     .mockResolvedValue({ signature: 'signature', fingerprint: signer.fingerprint });
   const wallet = createSnapWalletForTest({ loadPublicKey, signTopology });
   const isCurrent = vi.fn(() => true);
-  const wizard = createPartyWizardForTest({ phase: 'snap', snapSession: { wallet, isCurrent } });
-  vi.mocked(createPartyWizard).mockReturnValue(wizard);
+  const wizard = createPartySetupWizardForTest({ phase: 'snap', snapSession: { wallet, isCurrent } });
+  vi.mocked(createPartySetupWizard).mockReturnValue(wizard);
   const page = renderTrader(client);
   await screen.findByRole('heading', { name: 'Register your party' });
   const disconnectWallet = () => {

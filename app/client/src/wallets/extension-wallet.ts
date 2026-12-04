@@ -3,7 +3,7 @@ import { DappClient } from '@canton-network/dapp-sdk';
 import { toJsonRpcError } from '@canton-network/core-rpc-errors';
 import { WindowTransport } from '@canton-network/core-rpc-transport';
 import { isSpliceMessageEvent, WalletEvent } from '@canton-network/core-types';
-import { isUserRejection } from './wallet.js';
+
 import {
   isWalletConnected,
   listAllocatedAccounts,
@@ -11,9 +11,11 @@ import {
   createPingReply,
   waitForWalletReply,
   sendWalletRequest,
+  walletDisconnectedMessage,
   WalletNotifications,
   type Cip103Wallet,
-} from './party-wallet.js';
+} from './cip103-wallet.js';
+import { isUserRejection } from './wallet-errors.js';
 
 export function createExtensionWallet(target: string | NonNullable<Window['canton']>): Cip103Wallet {
   const transport = typeof target === 'string' ? new WindowTransport(window, { target }) : target;
@@ -80,7 +82,7 @@ export function createExtensionWallet(target: string | NonNullable<Window['canto
     clearPing();
     notifications.status = undefined;
     unsubscribe();
-    lifetime.abort(new Error('The wallet disconnected. Connect again.'));
+    lifetime.abort(new Error(walletDisconnectedMessage));
   }
 
   return {

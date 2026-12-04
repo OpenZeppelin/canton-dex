@@ -1,8 +1,9 @@
 import { readdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { createCachedLoader, getPackageById, loadDarManifest } from '../canton/dar.js';
-import { requireObject, requireText } from '../canton/ledger.js';
+import { getPackageById, loadDarManifest } from '../canton/dar.js';
+
 import { contractDarPath } from '../platform/config.js';
+import { createCachedLoader, requireObject, requireText } from '../canton/helpers.js';
 
 async function loadPackagesUncached() {
   const manifest = await loadDarManifest(contractDarPath);

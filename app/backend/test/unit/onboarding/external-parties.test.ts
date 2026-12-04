@@ -10,7 +10,7 @@ import * as catalogue from '../../../src/venue/pools.js';
 import type { Caller } from '../../../src/iam/authentication.js';
 import { dexIdentityProviderId } from '../../../src/platform/config.js';
 import { createUnusedDatabase } from '../../database-fixture.js';
-import { createFakeLedger, type Routes } from '../../ledger-fixture.js';
+import { createFakeLedger, type Routes, createCantonError, createActAs } from '../../ledger-fixture.js';
 import { createRegistration, createWalletKey, createWalletSignature } from '../../topology-fixture.js';
 
 const trader: Caller = {
@@ -25,8 +25,6 @@ const trader: Caller = {
 };
 const SYNCHRONIZER = 'global-domain::1220bb';
 const DEX_PACKAGE = 'dex-package-id';
-const canActAs = (party: string) => ({ kind: { CanActAs: { value: { party } } } });
-const createCantonError = (fields: object) => Object.assign(new Error('Canton error'), fields);
 
 let traderTransport: ReturnType<typeof createFakeLedger>['transport'];
 let operatorTransport: ReturnType<typeof createFakeLedger>['transport'];
@@ -385,7 +383,7 @@ describe('confirming a registration', () => {
     const fixture = await createRegistration(key, options);
     const { topology } = fixture;
     connect({
-      'GET /v2/users/{user-id}/rights': { rights: [canActAs(topology.partyId)] },
+      'GET /v2/users/{user-id}/rights': { rights: [createActAs(topology.partyId)] },
       'GET /v2/parties/participant-id': { participantId: topology.participantId },
       'GET /v2/parties/{party}': {
         partyDetails: [{ party: topology.partyId, isLocal: true, identityProviderId: dexIdentityProviderId }],
@@ -456,7 +454,9 @@ describe('confirming a registration', () => {
   });
 
   it('waits when only one of the mapping and the right to act is in place', async () => {
-    const mapped = await mockRegistered({ 'GET /v2/users/{user-id}/rights': { rights: [canActAs('another::1220')] } });
+    const mapped = await mockRegistered({
+      'GET /v2/users/{user-id}/rights': { rights: [createActAs('another::1220')] },
+    });
     await expect(externalParties.isRegistered(trader, mapped.topology)).rejects.toMatchObject(unconfirmed);
     const entitled = await mockRegistered();
     vi.mocked(partyTopology.loadEffectiveParty).mockResolvedValue(undefined);
@@ -469,7 +469,7 @@ describe('confirming a registration', () => {
       const { topology } = await mockRegistered();
       traderTransport.get.mockImplementation((resource: string) =>
         resource === '/v2/users/{user-id}/rights'
-          ? Promise.resolve({ rights: [canActAs(topology.partyId), { kind: { [right]: { value: {} } } }] })
+          ? Promise.resolve({ rights: [createActAs(topology.partyId), { kind: { [right]: { value: {} } } }] })
           : Promise.reject(new Error(`Unexpected ${resource}`)),
       );
       await expect(externalParties.isRegistered(trader, topology)).rejects.toMatchObject({ status: 403 });

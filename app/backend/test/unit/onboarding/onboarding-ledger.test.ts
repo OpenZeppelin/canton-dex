@@ -10,6 +10,7 @@ import * as topology from '../../../src/onboarding/party-topology.js';
 import { onboardingLedger } from '../../../src/onboarding/onboarding-ledger.js';
 import * as packageManifest from '../../../src/venue/packages.js';
 import * as catalogue from '../../../src/venue/pools.js';
+import { createActAs, createReadAs } from '../../ledger-fixture.js';
 
 const OPERATOR = 'operator::1220';
 const TRADER = 'dex_acme::1220ab';
@@ -24,8 +25,6 @@ const templates = {
   access: { id: 'dex:Pool:PoolAccess', query: '#dex:Pool:PoolAccess' },
 };
 const unavailable = { status: 503, code: 'ISSUANCE_HISTORY_UNAVAILABLE' };
-const createActAs = (party: string) => ({ kind: { CanActAs: { value: { party } } } });
-const createReadAs = (party: string) => ({ kind: { CanReadAs: { value: { party } } } });
 
 const createGrant = (poolId: string, changes: object = {}) => ({
   CreatedEvent: {
@@ -92,8 +91,12 @@ function mockLedger({
 }
 
 const issue = (beginOffset = 100, poolIds = POOLS, onHistoryChecked?: (offset: number) => Promise<void>) =>
-  onboardingLedger.issue(COMMAND, beginOffset, OPERATOR, TRADER, poolIds, onHistoryChecked);
-const recover = (beginOffset = 100) => onboardingLedger.recover(COMMAND, beginOffset, OPERATOR, TRADER, POOLS);
+  onboardingLedger.issue(
+    { commandId: COMMAND, beginOffset, operator: OPERATOR, trader: TRADER, poolIds },
+    onHistoryChecked,
+  );
+const recover = (beginOffset = 100) =>
+  onboardingLedger.recover({ commandId: COMMAND, beginOffset, operator: OPERATOR, trader: TRADER, poolIds: POOLS });
 const expectedIssuance = {
   updateId: 'update-1',
   grants: POOLS.map((poolId) => ({ issuer: DVV, poolId, contractId: `${poolId}-grant` })),

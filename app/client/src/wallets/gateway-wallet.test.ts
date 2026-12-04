@@ -1,18 +1,6 @@
-import type { PartyChallenge } from '@canton-dex/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createGatewayWallet } from './gateway.js';
-
-function createPing(preparationId: string): PartyChallenge {
-  return {
-    preparationId,
-    partyId: 'Alice::first',
-    operator: 'Venue::operator',
-    synchronizerId: 'test::sync',
-    templateId: 'package:Canton.Internal.Ping:Ping',
-    challenge: 'Link Alice to the DEX.',
-    expiresAt: '2026-11-30T20:00:00.000Z',
-  };
-}
+import { createGatewayWallet } from './gateway-wallet.js';
+import { createPing } from '../test-support.js';
 
 const wallets: ReturnType<typeof createGatewayWallet>[] = [];
 function createGateway(endpoint: string, reference?: string, pickerWindow?: Window) {

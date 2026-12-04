@@ -2,17 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DexClientError } from '../client.js';
 import { createClientWith, createFakeSnapWallet, createFakeCip103Wallet } from '../test-support.js';
 import { isPreparationExpired, type Onboarding, type PartyChallenge } from '@canton-dex/shared';
-import { createPartyWizard } from './party-wizard.js';
-import { createGatewayWallet } from './gateway.js';
-import { createExtensionWallet } from './extensions.js';
-import { pickCip103Wallet } from './picker.js';
-import { createWalletConnection, type WalletConnection } from './connection.js';
-import type { PartyAccount } from './party-wallet.js';
+import { createPartySetupWizard } from './party-setup-wizard.js';
+import { createGatewayWallet } from './gateway-wallet.js';
+import { createExtensionWallet } from './extension-wallet.js';
+import { pickCip103Wallet } from './cip103-picker.js';
+import { createWalletConnection, type WalletConnection } from './wallet-connection.js';
+import type { PartyAccount } from './cip103-wallet.js';
 
-vi.mock('./gateway.js', () => ({ createGatewayWallet: vi.fn() }));
-vi.mock('./extensions.js', () => ({ createExtensionWallet: vi.fn() }));
-vi.mock('./picker.js', async (original) => ({
-  ...(await original<typeof import('./picker.js')>()),
+vi.mock('./gateway-wallet.js', () => ({ createGatewayWallet: vi.fn() }));
+vi.mock('./extension-wallet.js', () => ({ createExtensionWallet: vi.fn() }));
+vi.mock('./cip103-picker.js', async (original) => ({
+  ...(await original<typeof import('./cip103-picker.js')>()),
   pickCip103Wallet: vi.fn(),
 }));
 const partyA = ' Sam:Ops::namespace';
@@ -23,7 +23,7 @@ const gateway = 'https://gateway.example/api/v0/dapp';
 const closePickerWindow = vi.fn();
 const pickerWindow = { close: closePickerWindow } as unknown as Window;
 const createGatewayChoice = (url: string) => ({ kind: 'gateway' as const, url, pickerWindow });
-const openWizards = new Set<ReturnType<typeof createPartyWizard>>();
+const openWizards = new Set<ReturnType<typeof createPartySetupWizard>>();
 const getPreparationIdFor = (partyId: string, version = 1) =>
   `00000000-0000-4000-800${partyId === partyA ? '1' : '2'}-${String(version).padStart(12, '0')}`;
 const challenge: PartyChallenge = {
@@ -128,7 +128,7 @@ function setup(initialAccounts: PartyAccount[] = [{ partyId: partyA, primary: tr
   vi.mocked(createGatewayWallet).mockReturnValue(provider);
   vi.mocked(pickCip103Wallet).mockImplementation((url) => Promise.resolve(createGatewayChoice(url)));
   function createWizard(identity = 'trader', onboardingId = 'request', snapConnection?: WalletConnection) {
-    const flow = createPartyWizard({
+    const flow = createPartySetupWizard({
       onboarding:
         identity === onboarding.accountId && onboardingId === onboarding.id
           ? onboarding
@@ -181,14 +181,14 @@ function setup(initialAccounts: PartyAccount[] = [{ partyId: partyA, primary: tr
   };
 }
 
-async function chooseExistingParty(flow: ReturnType<typeof createPartyWizard>, partyId: string) {
+async function chooseExistingParty(flow: ReturnType<typeof createPartySetupWizard>, partyId: string) {
   flow.chooseIntent('existing');
   await flow.connect('cip103');
   flow.chooseParty(partyId);
 }
 
 async function expectLinkBlocked(
-  flow: ReturnType<typeof createPartyWizard>,
+  flow: ReturnType<typeof createPartySetupWizard>,
   challengeParty: ReturnType<typeof vi.fn>,
   reason: string,
 ) {

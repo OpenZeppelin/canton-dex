@@ -1,5 +1,4 @@
 import { isDeepStrictEqual } from 'node:util';
-import { status } from '@grpc/grpc-js';
 import type { FastifyBaseLogger } from 'fastify';
 import {
   isPartyRegistrationBlock,
@@ -17,12 +16,14 @@ import {
 import type { Account, Caller } from '../iam/authentication.js';
 import { loadAccountParty } from '../iam/store.js';
 import type { Db } from '../platform/database.js';
-import { AccessDenied, HttpError, NotFound } from '../platform/errors.js';
+import { AccessDenied, HttpError, NotFound, REQUEST_FAILED_MESSAGE } from '../platform/errors.js';
 import type { OperatorPools } from '../venue/pools.js';
+import { APPROVAL_REQUIRED_MESSAGE, createOperatorUnavailableError, createStalePreparationError } from './errors.js';
 import type { Issuance, OnboardingLedger } from './onboarding-ledger.js';
 import type { ExternalParties } from './external-parties.js';
 import { verifyTopologySignature } from './party-topology.js';
 import * as store from './store.js';
+import { getLedgerErrorStatus } from '../canton/helpers.js';
 
 export interface OnboardingServices {
   readonly db: Db;
@@ -33,20 +34,8 @@ export interface OnboardingServices {
 }
 
 export function requireApproval(row: store.OnboardingRow) {
-  if (row.review_decision !== 'APPROVED' || !row.reviewed_by)
-    throw new HttpError(409, 'The venue must approve this application first');
+  if (row.review_decision !== 'APPROVED' || !row.reviewed_by) throw new HttpError(409, APPROVAL_REQUIRED_MESSAGE);
   return { reviewedBy: row.reviewed_by, approvedPoolIds: row.approved_pools };
-}
-
-/** Only canonical gRPC status values are safe to copy from the participant error into logs. */
-function getLedgerErrorStatus(error: unknown): string {
-  const { grpcCodeValue, code }: { grpcCodeValue?: unknown; code?: unknown } =
-    typeof error === 'object' && error !== null ? error : {};
-  const value = grpcCodeValue ?? code;
-  for (const [name, number] of Object.entries(status)) {
-    if (typeof number === 'number' && (number === value || name === value)) return name;
-  }
-  return 'UNKNOWN';
 }
 
 export async function ensureWalletUser(
@@ -145,7 +134,7 @@ export async function challengeParty(
       !reviewer ||
       !(await ledger.isReviewTransferred(reviewer, context.operator, review.approvedPoolIds).catch(() => false))
     )
-      throw new HttpError(503, 'The reviewing operator is unavailable');
+      throw createOperatorUnavailableError();
     if (!(await store.reopenUnprovenReview(db, row))) throw createReplacedChallengeError();
     throw new HttpError(
       409,
@@ -155,7 +144,8 @@ export async function challengeParty(
   }
   const proof = { ...context, partyId };
   const { synchronizerId } = await admitOrReopenReview(services, row, proof, review.approvedPoolIds);
-  const saved = (await store.savePartyProof(db, row, { ...proof, synchronizerId })) ?? (await reload());
+  const saved =
+    (await store.savePartyProof(db, row, { path: 'linked', proof: { ...proof, synchronizerId } })) ?? (await reload());
   const winner = store.parseChallenge(saved);
   if (saved.party_status !== 'PREPARED' || winner?.partyId !== partyId || isPreparationExpired(winner.expiresAt))
     throw createReplacedChallengeError();
@@ -275,7 +265,7 @@ export async function reviewOnboarding(
   if (row.account_id === operator.id) throw new AccessDenied();
   if (!row.review_decision) {
     if (
-      row.topology &&
+      store.getPartyPath(row) === 'registered' &&
       row.party_status === 'CONFIRMED' &&
       decision.partyHint &&
       decision.partyHint !== store.getSuggestedPartyHint(row)
@@ -328,9 +318,9 @@ export async function prepareParty(
   } catch (error) {
     if (error instanceof HttpError) throw error;
     log.warn({ onboardingId: id, grpcStatus: getLedgerErrorStatus(error) }, 'Could not prepare party topology');
-    throw new HttpError(500, 'The request could not be completed');
+    throw new HttpError(500, REQUEST_FAILED_MESSAGE);
   }
-  const prepared = await store.savePartyProof(db, row, topology);
+  const prepared = await store.savePartyProof(db, row, { path: 'registered', proof: topology });
   if (prepared) return store.toOnboarding(prepared);
   const latest = await reload();
   requireApproval(latest);
@@ -342,8 +332,7 @@ export async function prepareParty(
 function requireApprovedPreparation(row: store.OnboardingRow, submission: PartySubmission) {
   requireApproval(row);
   const party = store.getTopologyPreparation(row);
-  if (party?.preparationId !== submission.preparationId)
-    throw new HttpError(409, 'This preparation is no longer current');
+  if (party?.preparationId !== submission.preparationId) throw createStalePreparationError();
   if (party.status === 'CONFLICT' || party.status === 'REJECTED')
     throw new HttpError(409, 'This party preparation was rejected');
   if (party.status === 'PREPARED' && isPreparationExpired(party.expiresAt)) {
@@ -489,12 +478,11 @@ async function issueAccess(services: OnboardingServices, row: store.OnboardingRo
   if (!operator || !commandId || !trader || row.issuance_begin_offset === null)
     throw new Error('Incomplete ledger issuance claim');
   const claim = store.createIssuanceClaim(db, row.id, commandId, beginOffset);
+  const request = { commandId, beginOffset, operator, trader, poolIds: approvedPoolIds };
 
   let issuance: Issuance | undefined;
   try {
-    issuance = maySubmit
-      ? await ledger.issue(commandId, beginOffset, operator, trader, approvedPoolIds, claim.saveCheckedOffset)
-      : await ledger.recover(commandId, beginOffset, operator, trader, approvedPoolIds);
+    issuance = maySubmit ? await ledger.issue(request, claim.saveCheckedOffset) : await ledger.recover(request);
   } catch (error) {
     if (error instanceof HttpError && error.code === 'REVIEW_AUTHORITY_CHANGED') {
       // The delegation changed after the review. The current operator has to review again, under a new command.

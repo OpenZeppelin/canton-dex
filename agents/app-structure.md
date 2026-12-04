@@ -20,7 +20,7 @@ Define API schemas and types once in `app/shared/` and reuse them across the bac
 
 For CIP-0103 wallets, use `@canton-network/dapp-sdk` in `app/client/src/wallets/`. Its picker connects users to compatible browser extensions or remote Wallet Gateways. Use the connected wallet to list the parties it exposes and request transaction signing and submission. [Canton dApp SDK](https://github.com/canton-network/wallet/blob/main/sdk/dapp-sdk/README.md)
 
-The existing MetaMask Canton Snap integration in `metamask.ts` uses MetaMask’s Snap API.
+The existing MetaMask Canton Snap integration in `snap-wallet.ts` uses MetaMask’s Snap API.
 
 ## Backend
 
