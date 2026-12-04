@@ -3,40 +3,40 @@ import { useState } from 'react';
 import { Banner, Button, Card, CardContent, CardHeader } from '@openzeppelin/ui-components';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
 import { useWalletConnection } from '../../app/walletConnection';
-import { OnboardingJourney, onboardingView } from './OnboardingJourney';
+import { OnboardingJourney, getOnboardingView } from './OnboardingJourney';
 import { ApplicationForm } from './ApplicationForm';
 import { ApplicationDetails, ReviewOutcome } from './ApplicationDetails';
 import { PartySetup } from './PartySetup';
 import './onboarding.css';
 
-function retryFor({ id, status, party }: Onboarding, api: DexClient['onboarding']) {
+function getRetryAction({ id, status, party }: Onboarding, api: DexClient['onboarding']) {
   if (status === 'PARTY_UNRESOLVED' && party?.preparationId) {
     return {
       label: 'Retry signed registration',
-      run: () => api.confirmParty(id, { preparationId: party.preparationId }),
+      run: () => api.submitParty(id, { preparationId: party.preparationId }),
     };
   }
   if (status === 'LEDGER_PENDING' || status === 'LEDGER_UNRESOLVED') {
-    return { label: 'Retry pool access', run: () => api.issue(id) };
+    return { label: 'Retry pool access', run: () => api.retryIssuance(id) };
   }
 }
 
 export function TraderOnboarding({ client }: { client: DexClient }) {
-  const { session, connection } = useWalletConnection();
-  const mine = useAsync((signal) => client.onboarding.mine({ signal }), {
-    pollWhile: (latest) => latest !== null && !onboardingView(latest).updatesPaused,
+  const { snapSession, connection } = useWalletConnection();
+  const mine = useAsync((signal) => client.onboarding.loadOwnOnboarding({ signal }), {
+    pollWhile: (latest) => latest !== null && !getOnboardingView(latest).updatesPaused,
   });
   const onboarding = mine.data;
-  const view = onboardingView(onboarding);
+  const view = getOnboardingView(onboarding);
   const [resumedPreparation, setResumedPreparation] = useState<string>();
   const preparationId = onboarding?.party?.preparationId;
-  const showRegistration = view.registersParty || (!!view.block && preparationId === resumedPreparation);
-  const walletControl = session && !view.registersParty && (
+  const showPartySetup = view.setsUpParty || (!!view.block && preparationId === resumedPreparation);
+  const walletControl = snapSession && !view.setsUpParty && (
     <Button variant="secondary" onClick={connection.disconnect}>
       Disconnect MetaMask
     </Button>
   );
-  const retryAction = onboarding && retryFor(onboarding, client.onboarding);
+  const retryAction = onboarding && getRetryAction(onboarding, client.onboarding);
   const retry = useAction(async () => {
     if (!retryAction) return;
     try {
@@ -84,7 +84,7 @@ export function TraderOnboarding({ client }: { client: DexClient }) {
                     {view.block}
                   </Banner>
                 )}
-                {view.block && !showRegistration && (
+                {view.block && !showPartySetup && (
                   <Button
                     variant="secondary"
                     onClick={() => {
@@ -95,9 +95,9 @@ export function TraderOnboarding({ client }: { client: DexClient }) {
                   </Button>
                 )}
                 {walletControl}
-                {(view.registersParty || view.block) && (
-                  <div hidden={!showRegistration}>
-                    <PartySetup key={onboarding.id} client={client} request={onboarding} onChanged={mine.reload} />
+                {(view.setsUpParty || view.block) && (
+                  <div hidden={!showPartySetup}>
+                    <PartySetup key={onboarding.id} client={client} onboarding={onboarding} onChanged={mine.reload} />
                   </div>
                 )}
                 {retryAction && (

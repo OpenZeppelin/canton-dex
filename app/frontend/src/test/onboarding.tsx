@@ -4,7 +4,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { WalletConnectionProvider } from '../app/walletConnection';
 import { TraderOnboarding } from '../features/onboarding/TraderOnboarding';
 
-export { clientForTest } from './client';
+export { createClientForTest as clientForTest } from './client';
 
 export const signer = { publicKey: 'public-key', fingerprint: 'wallet-fingerprint' };
 export const hashHex = '1220' + 'ab'.repeat(32);
@@ -46,7 +46,7 @@ const approval: Review = {
 };
 const rejection: Review = { ...approval, decision: 'REJECTED', approvedPoolIds: [], partyHint: null };
 
-export function party(status: PartyStatus, expiresInMs = 600_000): NonNullable<Onboarding['party']> {
+export function createParty(status: PartyStatus, expiresInMs = 600_000): NonNullable<Onboarding['party']> {
   return {
     preparationId: 'prep',
     partyId: `dex_patagonia::${signer.fingerprint}`,
@@ -62,20 +62,20 @@ export function party(status: PartyStatus, expiresInMs = 600_000): NonNullable<O
 }
 
 /** One onboarding in each status, with the review and party state the backend would report for it. */
-export function onboardingIn(status: OnboardingStatus): Onboarding {
+export function createOnboardingIn(status: OnboardingStatus): Onboarding {
   const shapes: Record<OnboardingStatus, Partial<Onboarding>> = {
     AWAITING_REVIEW_AND_PARTY: {},
-    AWAITING_REVIEW: { party: party('CONFIRMED') },
+    AWAITING_REVIEW: { party: createParty('CONFIRMED') },
     REJECTED: { review: rejection },
     AWAITING_PARTY: { review: approval },
-    PARTY_SUBMITTING: { review: approval, party: party('SUBMITTING') },
-    PARTY_REJECTED: { review: approval, party: party('REJECTED') },
-    PARTY_CONFLICT: { review: approval, party: party('CONFLICT') },
-    PARTY_UNRESOLVED: { review: approval, party: party('UNRESOLVED') },
-    LEDGER_PENDING: { review: approval, party: party('CONFIRMED') },
-    LEDGER_SUBMITTING: { review: approval, party: party('CONFIRMED') },
-    LEDGER_UNRESOLVED: { review: approval, party: party('CONFIRMED') },
-    COMPLETED: { review: approval, party: party('CONFIRMED') },
+    PARTY_SUBMITTING: { review: approval, party: createParty('SUBMITTING') },
+    PARTY_REJECTED: { review: approval, party: createParty('REJECTED') },
+    PARTY_CONFLICT: { review: approval, party: createParty('CONFLICT') },
+    PARTY_UNRESOLVED: { review: approval, party: createParty('UNRESOLVED') },
+    LEDGER_PENDING: { review: approval, party: createParty('CONFIRMED') },
+    LEDGER_SUBMITTING: { review: approval, party: createParty('CONFIRMED') },
+    LEDGER_UNRESOLVED: { review: approval, party: createParty('CONFIRMED') },
+    COMPLETED: { review: approval, party: createParty('CONFIRMED') },
   };
   const state = shapes[status];
   return {

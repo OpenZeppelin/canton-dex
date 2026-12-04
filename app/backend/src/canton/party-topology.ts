@@ -1,5 +1,5 @@
 import { createPublicKey, verify, type KeyObject } from 'node:crypto';
-import { signingKeyFingerprint, type PartyMapping, type SigningAlgorithm } from '@canton-dex/shared/topology';
+import { computeSigningKeyFingerprint, type PartyMapping, type SigningAlgorithm } from '@canton-dex/shared/topology';
 import {
   ListPartyToParticipantRequest,
   TopologyManagerReadServiceClient,
@@ -40,11 +40,11 @@ function parseSigningKey(spkiBase64: string): { key: KeyObject; algorithm: Signi
 }
 
 /** Identifies the wallet key: its algorithm and its Canton fingerprint, which is the external party's namespace. */
-export async function signingIdentity(
+export async function computeSigningIdentity(
   spkiBase64: string,
 ): Promise<{ algorithm: SigningAlgorithm; fingerprint: string }> {
   const { algorithm } = parseSigningKey(spkiBase64);
-  return { algorithm, fingerprint: await signingKeyFingerprint(Buffer.from(spkiBase64, 'base64'), algorithm) };
+  return { algorithm, fingerprint: await computeSigningKeyFingerprint(Buffer.from(spkiBase64, 'base64'), algorithm) };
 }
 
 /** Verifies the wallet's signature over the exact hash that the participant returned for it to sign. */
@@ -64,7 +64,7 @@ export function verifyWalletSignature(publicKey: string, hashBase64: string, sig
 }
 
 /** A wallet signature as the Ledger API takes it: the raw Ed25519 signature, or DER ECDSA over SHA-256. */
-export function ledgerSignature(algorithm: SigningAlgorithm, signature: string, signedBy: string) {
+export function toLedgerSignature(algorithm: SigningAlgorithm, signature: string, signedBy: string) {
   const isEd25519 = algorithm === 'ED25519';
   return {
     format: isEd25519 ? 'SIGNATURE_FORMAT_CONCAT' : 'SIGNATURE_FORMAT_DER',
@@ -75,7 +75,11 @@ export function ledgerSignature(algorithm: SigningAlgorithm, signature: string, 
 }
 
 /** Reads the effective authorized mappings for this exact party at the given topology endpoint. */
-export async function partyMappings(endpoint: string, party: string, synchronizer: string): Promise<PartyMapping[]> {
+export async function listPartyMappings(
+  endpoint: string,
+  party: string,
+  synchronizer: string,
+): Promise<PartyMapping[]> {
   const transport = new GrpcTransport({
     host: endpoint,
     channelCredentials: credentials.createInsecure(),

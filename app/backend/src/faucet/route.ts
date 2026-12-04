@@ -5,15 +5,15 @@ import {
   listInstruments,
   prepareWalletGrant,
   prepareClaim,
-  readBalances,
-  readClaim,
+  listBalances,
+  loadClaim,
   submitClaim,
   type FaucetServices,
 } from './workflow.js';
 
 const trader = { access: 'TRADER' } as const;
 
-/** Registers the test-token faucet and the trader's balances. Every route acts for the caller's registered party. */
+/** Registers the test-token faucet and the trader's balances. Every route acts for the caller's verified party. */
 export function registerFaucetRoutes(app: FastifyInstance, services: FaucetServices): void {
   app.get('/v1/faucet', { config: trader }, () => listInstruments(services));
 
@@ -40,8 +40,8 @@ export function registerFaucetRoutes(app: FastifyInstance, services: FaucetServi
   app.get<{ Params: { id: string } }>('/v1/faucet/claims/:id', { config: trader }, async (request, reply) =>
     reply
       .type('application/json')
-      .send(JSON.stringify(await readClaim(services, requireCaller(request), request.params.id))),
+      .send(JSON.stringify(await loadClaim(services, requireCaller(request), request.params.id))),
   );
 
-  app.get('/v1/balances', { config: trader }, (request) => readBalances(services, requireCaller(request)));
+  app.get('/v1/balances', { config: trader }, (request) => listBalances(services, requireCaller(request)));
 }

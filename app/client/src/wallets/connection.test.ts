@@ -1,14 +1,14 @@
 import { expect, it, vi } from 'vitest';
-import { fakeCantonWallet, fakePartyWallet } from '../test-support.js';
+import { createFakeSnapWallet, createFakeCip103Wallet } from '../test-support.js';
 import { createWalletConnection } from './connection.js';
 import { sessionExpired, walletChanged } from './party-wallet.js';
-import { WalletError, type CantonWallet } from './wallet.js';
+import { WalletError, type SnapWallet } from './wallet.js';
 
-function fakeWallet(overrides: Partial<CantonWallet> = {}) {
+function createFakeWallet(overrides: Partial<SnapWallet> = {}) {
   let onChange: (() => void) | undefined;
   const stop = vi.fn();
-  const wallet = fakeCantonWallet({
-    subscribe: vi.fn<CantonWallet['subscribe']>((listener) => {
+  const wallet = createFakeSnapWallet({
+    subscribe: vi.fn<SnapWallet['subscribe']>((listener) => {
       onChange = listener;
       return Promise.resolve(stop);
     }),
@@ -17,7 +17,7 @@ function fakeWallet(overrides: Partial<CantonWallet> = {}) {
   return { wallet, stop, emitChange: () => onChange?.() };
 }
 
-function deferred() {
+function createDeferred() {
   let resolve!: () => void;
   let reject!: (cause: unknown) => void;
   const promise = new Promise<void>((res, rej) => {
@@ -28,52 +28,52 @@ function deferred() {
 }
 
 it('starts disconnected and connects the trader it was created for', async () => {
-  const { wallet } = fakeWallet();
+  const { wallet } = createFakeWallet();
   const connection = createWalletConnection('trader', () => wallet);
   expect(connection.getSnapshot()).toEqual({
     identity: 'trader',
-    partyWallet: null,
+    cip103Wallet: null,
     connecting: false,
-    session: null,
+    snapSession: null,
     error: null,
   });
-  const connecting = connection.connect();
-  expect(connection.getSnapshot()).toMatchObject({ connecting: true, session: null, error: null });
+  const connecting = connection.connectSnap();
+  expect(connection.getSnapshot()).toMatchObject({ connecting: true, snapSession: null, error: null });
   await connecting;
-  const { session } = connection.getSnapshot();
+  const session = connection.getSnapshot().snapSession;
   expect(connection.getSnapshot()).toMatchObject({ connecting: false, error: null });
   expect(session?.wallet).toBe(wallet);
   expect(session?.isCurrent()).toBe(true);
 });
 
 it('does not prompt without a signed-in trader', async () => {
-  const createWallet = vi.fn(() => fakeWallet().wallet);
+  const createWallet = vi.fn(() => createFakeWallet().wallet);
   const connection = createWalletConnection(null, createWallet);
-  await connection.connect();
+  await connection.connectSnap();
   expect(createWallet).not.toHaveBeenCalled();
-  expect(connection.getSnapshot()).toMatchObject({ connecting: false, session: null });
+  expect(connection.getSnapshot()).toMatchObject({ connecting: false, snapSession: null });
 });
 
 it('shares one prompt between repeated connect calls and does nothing once connected', async () => {
-  const pending = deferred();
-  const { wallet } = fakeWallet({ connect: vi.fn(() => pending.promise) });
+  const pending = createDeferred();
+  const { wallet } = createFakeWallet({ connect: vi.fn(() => pending.promise) });
   const createWallet = vi.fn(() => wallet);
   const connection = createWalletConnection('trader', createWallet);
-  const first = connection.connect();
-  const second = connection.connect();
+  const first = connection.connectSnap();
+  const second = connection.connectSnap();
   expect(second).toBe(first);
   pending.resolve();
   await first;
-  await connection.connect();
+  await connection.connectSnap();
   expect(createWallet).toHaveBeenCalledTimes(1);
   expect(wallet.connect).toHaveBeenCalledTimes(1);
 });
 
 it('notifies subscribers of each change until they unsubscribe', async () => {
-  const connection = createWalletConnection('trader', () => fakeWallet().wallet);
+  const connection = createWalletConnection('trader', () => createFakeWallet().wallet);
   const listener = vi.fn();
   const unsubscribe = connection.subscribe(listener);
-  await connection.connect();
+  await connection.connectSnap();
   expect(listener).toHaveBeenCalled();
   const calls = listener.mock.calls.length;
   unsubscribe();
@@ -90,35 +90,37 @@ it.each([
   ['another error', new Error('Extension crashed'), 'Extension crashed'],
   ['a value that is not an error', 'boom', 'Could not connect MetaMask. Try again.'],
 ])('reports %s from a failed connection and lets the trader retry', async (_name, cause, message) => {
-  const failing = fakeWallet({ connect: vi.fn().mockRejectedValue(cause) });
-  const working = fakeWallet();
+  const failing = createFakeWallet({ connect: vi.fn().mockRejectedValue(cause) });
+  const working = createFakeWallet();
   const createWallet = vi.fn().mockReturnValueOnce(failing.wallet).mockReturnValueOnce(working.wallet);
   const connection = createWalletConnection('trader', createWallet);
-  await connection.connect();
-  expect(connection.getSnapshot()).toMatchObject({ connecting: false, session: null });
+  await connection.connectSnap();
+  expect(connection.getSnapshot()).toMatchObject({ connecting: false, snapSession: null });
   expect(connection.getSnapshot().error?.message).toBe(message);
-  await connection.connect();
+  await connection.connectSnap();
   expect(connection.getSnapshot()).toMatchObject({ error: null });
-  expect(connection.getSnapshot().session?.wallet).toBe(working.wallet);
+  expect(connection.getSnapshot().snapSession?.wallet).toBe(working.wallet);
 });
 
 it('refuses a wallet whose Snap is not connected after the prompt', async () => {
-  const { wallet, stop } = fakeWallet({ status: vi.fn<CantonWallet['status']>().mockResolvedValue('disconnected') });
+  const { wallet, stop } = createFakeWallet({
+    loadStatus: vi.fn<SnapWallet['loadStatus']>().mockResolvedValue('disconnected'),
+  });
   const connection = createWalletConnection('trader', () => wallet);
-  await connection.connect();
-  expect(connection.getSnapshot().session).toBeNull();
+  await connection.connectSnap();
+  expect(connection.getSnapshot().snapSession).toBeNull();
   expect(connection.getSnapshot().error).toMatchObject({ kind: 'snap' });
   expect(stop).toHaveBeenCalledTimes(1);
 });
 
 it('drops the session and its listeners when the wallet account or network changes', async () => {
-  const { wallet, stop, emitChange } = fakeWallet();
+  const { wallet, stop, emitChange } = createFakeWallet();
   const connection = createWalletConnection('trader', () => wallet);
-  await connection.connect();
-  const session = connection.getSnapshot().session;
+  await connection.connectSnap();
+  const session = connection.getSnapshot().snapSession;
   emitChange();
   expect(session?.isCurrent()).toBe(false);
-  expect(connection.getSnapshot()).toMatchObject({ session: null, identity: 'trader' });
+  expect(connection.getSnapshot()).toMatchObject({ snapSession: null, identity: 'trader' });
   expect(connection.getSnapshot().error).toMatchObject({ kind: 'snap' });
   expect(stop).toHaveBeenCalledTimes(1);
   // An event from the dropped session changes nothing more.
@@ -129,39 +131,39 @@ it('drops the session and its listeners when the wallet account or network chang
 
 it('keeps a handed-over Canton wallet through account refreshes and drops it only when it disconnects', () => {
   const connection = createWalletConnection('trader');
-  const wallet = fakePartyWallet();
-  connection.usePartyWallet(wallet);
+  const wallet = createFakeCip103Wallet();
+  connection.adoptCip103Wallet(wallet);
 
   // The Gateway reports an account refresh whenever the venue window regains focus.
   wallet.notify.changed();
-  expect(connection.getSnapshot()).toMatchObject({ partyWallet: wallet, error: null });
+  expect(connection.getSnapshot()).toMatchObject({ cip103Wallet: wallet, error: null });
   expect(wallet.dispose).not.toHaveBeenCalled();
 
   wallet.notify.disconnected(sessionExpired);
-  expect(connection.getSnapshot().partyWallet).toBeNull();
+  expect(connection.getSnapshot().cip103Wallet).toBeNull();
   expect(connection.getSnapshot().error?.message).toBe(sessionExpired);
   expect(wallet.dispose).toHaveBeenCalledOnce();
 });
 
 it('explains a disconnection for which the Canton wallet gives no reason', () => {
   const connection = createWalletConnection('trader');
-  const wallet = fakePartyWallet();
-  connection.usePartyWallet(wallet);
+  const wallet = createFakeCip103Wallet();
+  connection.adoptCip103Wallet(wallet);
   wallet.notify.disconnected();
-  expect(connection.getSnapshot()).toMatchObject({ partyWallet: null, error: new Error(walletChanged) });
+  expect(connection.getSnapshot()).toMatchObject({ cip103Wallet: null, error: new Error(walletChanged) });
 });
 
 it('disconnects locally without an error and can connect again', async () => {
-  const { wallet, stop } = fakeWallet();
+  const { wallet, stop } = createFakeWallet();
   const connection = createWalletConnection('trader', () => wallet);
-  await connection.connect();
-  const session = connection.getSnapshot().session;
+  await connection.connectSnap();
+  const session = connection.getSnapshot().snapSession;
   connection.disconnect();
   expect(session?.isCurrent()).toBe(false);
-  expect(connection.getSnapshot()).toMatchObject({ identity: 'trader', session: null, error: null });
+  expect(connection.getSnapshot()).toMatchObject({ identity: 'trader', snapSession: null, error: null });
   expect(stop).toHaveBeenCalledTimes(1);
-  await connection.connect();
-  expect(connection.getSnapshot().session).not.toBeNull();
+  await connection.connectSnap();
+  expect(connection.getSnapshot().snapSession).not.toBeNull();
 });
 
 it.each([
@@ -169,21 +171,21 @@ it.each([
   ['the event subscription', 'subscribe'],
   ['the status check', 'status'],
 ] as const)('discards a prompt answered after the trader changed during %s', async (_name, stage) => {
-  const pending = deferred();
+  const pending = createDeferred();
   const stop = vi.fn();
-  const { wallet } = fakeWallet({
+  const { wallet } = createFakeWallet({
     connect: vi.fn(() => (stage === 'connect' ? pending.promise : Promise.resolve())),
     subscribe: vi.fn(async () => {
       if (stage === 'subscribe') await pending.promise;
       return stop;
     }),
-    status: vi.fn(async () => {
+    loadStatus: vi.fn(async () => {
       if (stage === 'status') await pending.promise;
       return 'connected' as const;
     }),
   });
   const connection = createWalletConnection('first-trader', () => wallet);
-  const connecting = connection.connect();
+  const connecting = connection.connectSnap();
   await Promise.resolve();
   await Promise.resolve();
   connection.setIdentity('second-trader');
@@ -191,9 +193,9 @@ it.each([
   await connecting;
   expect(connection.getSnapshot()).toEqual({
     identity: 'second-trader',
-    partyWallet: null,
+    cip103Wallet: null,
     connecting: false,
-    session: null,
+    snapSession: null,
     error: null,
   });
   // A listener registered for the previous trader is removed, whichever side removes it.
@@ -203,46 +205,46 @@ it.each([
 it.each(['disconnect', 'switch trader'] as const)(
   'can reconnect before the discarded prompt settles after %s',
   async (action) => {
-    const oldPrompt = deferred();
-    const newPrompt = deferred();
-    const oldWallet = fakeWallet({ connect: () => oldPrompt.promise });
-    const newWallet = fakeWallet({ connect: () => newPrompt.promise });
+    const oldPrompt = createDeferred();
+    const newPrompt = createDeferred();
+    const oldWallet = createFakeWallet({ connect: () => oldPrompt.promise });
+    const newWallet = createFakeWallet({ connect: () => newPrompt.promise });
     const createWallet = vi.fn().mockReturnValueOnce(oldWallet.wallet).mockReturnValueOnce(newWallet.wallet);
     const connection = createWalletConnection('first', createWallet);
-    const first = connection.connect();
+    const first = connection.connectSnap();
     await Promise.resolve();
     if (action === 'disconnect') connection.disconnect();
     else connection.setIdentity('second');
     expect(connection.getSnapshot().connecting).toBe(false);
-    const second = connection.connect();
+    const second = connection.connectSnap();
     expect(second).not.toBe(first);
     oldPrompt.reject(new Error('Late failure'));
     await first;
-    expect(connection.getSnapshot()).toMatchObject({ connecting: true, error: null, session: null });
-    expect(connection.connect()).toBe(second);
+    expect(connection.getSnapshot()).toMatchObject({ connecting: true, error: null, snapSession: null });
+    expect(connection.connectSnap()).toBe(second);
     newPrompt.resolve();
     await second;
-    expect(connection.getSnapshot().session?.wallet).toBe(newWallet.wallet);
+    expect(connection.getSnapshot().snapSession?.wallet).toBe(newWallet.wallet);
   },
 );
 
 it('keeps the session when the same identity is set again', async () => {
-  const connection = createWalletConnection('trader', () => fakeWallet().wallet);
-  await connection.connect();
+  const connection = createWalletConnection('trader', () => createFakeWallet().wallet);
+  await connection.connectSnap();
   const snapshot = connection.getSnapshot();
   connection.setIdentity('trader');
   expect(connection.getSnapshot()).toBe(snapshot);
 });
 
 it('clears the session, the identity and every subscriber on dispose', async () => {
-  const { wallet, stop } = fakeWallet();
+  const { wallet, stop } = createFakeWallet();
   const connection = createWalletConnection('trader', () => wallet);
-  await connection.connect();
+  await connection.connectSnap();
   const listener = vi.fn();
   connection.subscribe(listener);
   connection.dispose();
   expect(stop).toHaveBeenCalledTimes(1);
-  expect(connection.getSnapshot()).toMatchObject({ identity: null, session: null });
+  expect(connection.getSnapshot()).toMatchObject({ identity: null, snapSession: null });
   listener.mockClear();
   connection.setIdentity('trader');
   expect(listener).not.toHaveBeenCalled();

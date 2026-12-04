@@ -16,17 +16,17 @@ export class WalletError extends Error {
   }
 }
 
-function rpcErrorCode(cause: unknown): unknown {
+function getRpcErrorCode(cause: unknown): unknown {
   return typeof cause === 'object' && cause !== null && 'code' in cause ? cause.code : undefined;
 }
 
 export function isUserRejection(cause: unknown): boolean {
-  return rpcErrorCode(cause) === errorCodes.provider.userRejectedRequest;
+  return getRpcErrorCode(cause) === errorCodes.provider.userRejectedRequest;
 }
 
 /** The wallet no longer accepts the session's credentials. The SDK reports HTTP 401 and 403 this way. */
 export function isUnauthorized(cause: unknown): boolean {
-  return rpcErrorCode(cause) === errorCodes.provider.unauthorized;
+  return getRpcErrorCode(cause) === errorCodes.provider.unauthorized;
 }
 
 export const SNAP_ID = 'npm:@chainsafe/canton-snap';
@@ -49,14 +49,14 @@ export interface TopologyRegistration
   partyHint: string;
 }
 
-export interface CantonWallet {
+export interface SnapWallet {
   /** Reads the current connection without prompting the user. */
-  status(): Promise<'missing' | 'disconnected' | 'connected'>;
+  loadStatus(): Promise<'missing' | 'disconnected' | 'connected'>;
   /** Connects the Canton Snap, asking MetaMask to install it if needed. */
   connect(): Promise<void>;
   /** Reports account, network and disconnect events until the returned function is called. */
   subscribe(onChange: () => void): Promise<() => void>;
-  publicKey(keyIndex: number): Promise<WalletKey>;
+  loadPublicKey(keyIndex: number): Promise<WalletKey>;
   /** Checks that the prepared transaction is this party's claim and that the hash is its own, then asks the Snap to sign. */
   signClaim(
     preparation: FaucetPreparation,
@@ -78,7 +78,7 @@ function parseSnapHex(value: unknown, format: RegExp, label: string): Uint8Array
 }
 
 /** The 34-byte SHA-256 multihash in hexadecimal, as the Snap's signature prompt displays it; null when malformed. */
-export function multiHashHex(multiHash: string): string | null {
+export function toMultiHashHex(multiHash: string): string | null {
   if (typeof multiHash !== 'string' || multiHash.length !== 48) return null;
   let bytes: Uint8Array;
   try {
@@ -99,8 +99,8 @@ export async function parseSnapPublicKey(answer: Record<string, unknown>): Promi
     /^3056301006072a8648ce3d020106052b8104000a03420004[0-9a-f]{128}$/i,
     'public key',
   );
-  const { signingKeyFingerprint } = await import('@canton-dex/shared/topology');
-  const fingerprint = await signingKeyFingerprint(spki, 'SECP256K1');
+  const { computeSigningKeyFingerprint } = await import('@canton-dex/shared/topology');
+  const fingerprint = await computeSigningKeyFingerprint(spki, 'SECP256K1');
   if (fingerprint !== answer.fingerprint)
     throw new WalletError('response', 'The wallet fingerprint does not match its public key.');
   return { publicKey: bytesToBase64(spki), fingerprint };

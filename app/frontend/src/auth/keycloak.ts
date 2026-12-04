@@ -16,7 +16,7 @@ export interface AuthAdapter {
   register: () => Promise<void>;
   logout: () => Promise<void>;
   /** Only the API client calls this, before each request. Nothing stores its result. */
-  accessToken: () => Promise<string | null>;
+  loadAccessToken: () => Promise<string | null>;
 }
 
 export function createKeycloakAuth(config: KeycloakServerConfig): AuthAdapter {
@@ -73,7 +73,7 @@ export function createKeycloakAuth(config: KeycloakServerConfig): AuthAdapter {
     login: () => keycloak.login({ redirectUri }),
     register: () => keycloak.register({ redirectUri }),
     logout: () => keycloak.logout({ redirectUri }),
-    async accessToken() {
+    async loadAccessToken() {
       if (!keycloak.authenticated) return null;
       return keycloak.updateToken(30).then(
         () => keycloak.token ?? null,

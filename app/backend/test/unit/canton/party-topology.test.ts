@@ -2,7 +2,7 @@ import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import {
   isHostActive,
   isRegistrationOf,
-  signingKeyFingerprint,
+  computeSigningKeyFingerprint,
   TopologyMismatch,
   verifyPreparedTopology,
 } from '@canton-dex/shared/topology';
@@ -17,21 +17,27 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   InvalidSigningKey,
   InvalidWalletSignature,
-  partyMappings,
-  signingIdentity,
+  listPartyMappings,
+  computeSigningIdentity,
   verifyWalletSignature,
 } from '../../../src/canton/party-topology.js';
-import { ALL_USAGES, registration, signingKey, walletKey, walletSignature } from '../../topology-fixture.js';
+import {
+  ALL_USAGES,
+  createRegistration,
+  createSigningKey,
+  createWalletKey,
+  createWalletSignature,
+} from '../../topology-fixture.js';
 
 const ALGORITHMS = ['ED25519', 'SECP256K1'] as const;
 
-const fixedKey = walletKey('SECP256K1');
+const fixedKey = createWalletKey('SECP256K1');
 
-function confirmingHost(participantUid: string) {
+function createConfirmingHost(participantUid: string) {
   return { participantUid, permission: v30.Enums_ParticipantPermission.CONFIRMATION };
 }
 
-function spkiOf(publicKey: import('node:crypto').KeyObject | Buffer, compress = false): string {
+function toSpki(publicKey: import('node:crypto').KeyObject | Buffer, compress = false): string {
   if (Buffer.isBuffer(publicKey)) {
     // Re-encode the uncompressed point (0x04 || X || Y) as a compressed one (0x02/0x03 || X).
     const point = publicKey.subarray(-65);
@@ -49,7 +55,7 @@ function spkiOf(publicKey: import('node:crypto').KeyObject | Buffer, compress = 
 it('sends the exact party filter, synchronizer store and snapshot in the gRPC topology request', async () => {
   const unavailable = new Error('Participant unavailable');
   const snapshot = '2026-11-26T11:30:00.456Z';
-  const read = vi
+  const listPartyToParticipant = vi
     .spyOn(TopologyManagerReadServiceClient.prototype, 'listPartyToParticipant')
     .mockImplementation((request) => {
       expect(ListPartyToParticipantRequest.toJson(request)).toEqual({
@@ -64,27 +70,27 @@ it('sends the exact party filter, synchronizer store and snapshot in the gRPC to
     });
   vi.useFakeTimers({ toFake: ['Date'], now: new Date(snapshot) });
   try {
-    await expect(partyMappings('localhost:1', 'trader::123', 'sync::456')).rejects.toBe(unavailable);
+    await expect(listPartyMappings('localhost:1', 'trader::123', 'sync::456')).rejects.toBe(unavailable);
   } finally {
-    read.mockRestore();
+    listPartyToParticipant.mockRestore();
     vi.useRealTimers();
   }
 });
 
 describe('wallet key identity', () => {
   it.each(ALGORITHMS)('recognizes a %s key and computes its Canton fingerprint', async (algorithm) => {
-    const key = walletKey(algorithm);
-    expect(await signingIdentity(key.publicKey)).toEqual({ algorithm, fingerprint: key.fingerprint });
-    expect(await signingIdentity(key.publicKey.replace(/=+$/, ''))).toEqual({
+    const key = createWalletKey(algorithm);
+    expect(await computeSigningIdentity(key.publicKey)).toEqual({ algorithm, fingerprint: key.fingerprint });
+    expect(await computeSigningIdentity(key.publicKey.replace(/=+$/, ''))).toEqual({
       algorithm,
       fingerprint: key.fingerprint,
     });
-    expect(await signingKeyFingerprint(key.spki, algorithm)).toBe(key.fingerprint);
+    expect(await computeSigningKeyFingerprint(key.spki, algorithm)).toBe(key.fingerprint);
   });
 
   it('gives different keys different fingerprints', async () => {
     const fingerprints = await Promise.all(
-      Array.from({ length: 4 }, () => signingIdentity(walletKey('SECP256K1').publicKey)),
+      Array.from({ length: 4 }, () => computeSigningIdentity(createWalletKey('SECP256K1').publicKey)),
     );
     expect(new Set(fingerprints.map(({ fingerprint }) => fingerprint)).size).toBe(4);
   });
@@ -93,19 +99,19 @@ describe('wallet key identity', () => {
     ['empty text', () => ''],
     ['text that is not base64', () => 'not base64!'],
     ['random bytes', () => randomBytes(44).toString('base64')],
-    ['an RSA key', () => spkiOf(generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey)],
-    ['a P-256 key', () => spkiOf(generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).publicKey)],
-    ['an X25519 key', () => spkiOf(generateKeyPairSync('x25519').publicKey)],
+    ['an RSA key', () => toSpki(generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey)],
+    ['a P-256 key', () => toSpki(generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).publicKey)],
+    ['an X25519 key', () => toSpki(generateKeyPairSync('x25519').publicKey)],
     [
       'a key followed by extra bytes',
-      () => Buffer.concat([walletKey('SECP256K1').spki, Buffer.from([0])]).toString('base64'),
+      () => Buffer.concat([createWalletKey('SECP256K1').spki, Buffer.from([0])]).toString('base64'),
     ],
-    ['a truncated key', () => walletKey('ED25519').spki.subarray(0, 40).toString('base64')],
-    ['a key with surrounding whitespace', () => ` ${walletKey('ED25519').publicKey} `],
+    ['a truncated key', () => createWalletKey('ED25519').spki.subarray(0, 40).toString('base64')],
+    ['a key with surrounding whitespace', () => ` ${createWalletKey('ED25519').publicKey} `],
     [
       'a compressed secp256k1 point',
       () =>
-        spkiOf(
+        toSpki(
           generateKeyPairSync('ec', {
             namedCurve: 'secp256k1',
             publicKeyEncoding: { type: 'spki', format: 'der' },
@@ -115,15 +121,15 @@ describe('wallet key identity', () => {
         ),
     ],
   ])('rejects %s as a wallet key', async (_case, publicKey) => {
-    await expect(signingIdentity(publicKey())).rejects.toBeInstanceOf(InvalidSigningKey);
+    await expect(computeSigningIdentity(publicKey())).rejects.toBeInstanceOf(InvalidSigningKey);
   });
 });
 
 describe('wallet signature over the multihash', () => {
   it.each(ALGORITHMS)('accepts the %s signature the wallet produces, padded or not', async (algorithm) => {
-    const key = walletKey(algorithm);
-    const { topology } = await registration(key);
-    const signature = walletSignature(key, topology.multiHash);
+    const key = createWalletKey(algorithm);
+    const { topology } = await createRegistration(key);
+    const signature = createWalletSignature(key, topology.multiHash);
     expect(() => {
       verifyWalletSignature(topology.publicKey, topology.multiHash, signature);
       verifyWalletSignature(topology.publicKey, topology.multiHash, signature.replace(/=+$/, ''));
@@ -131,9 +137,9 @@ describe('wallet signature over the multihash', () => {
   });
 
   it.each(ALGORITHMS)('rejects a %s signature that is wrong, malformed or made by another key', async (algorithm) => {
-    const key = walletKey(algorithm);
-    const { topology } = await registration(key);
-    const signature = Buffer.from(walletSignature(key, topology.multiHash), 'base64');
+    const key = createWalletKey(algorithm);
+    const { topology } = await createRegistration(key);
+    const signature = Buffer.from(createWalletSignature(key, topology.multiHash), 'base64');
     const flipped = Buffer.from(signature);
     flipped[flipped.length - 1] = (flipped.at(-1) ?? 0) ^ 1;
     const candidates = [
@@ -144,8 +150,8 @@ describe('wallet signature over the multihash', () => {
       Buffer.concat([signature, Buffer.from([0])]).toString('base64'),
       randomBytes(64).toString('base64'),
       randomBytes(100).toString('base64'),
-      walletSignature(walletKey(algorithm), topology.multiHash),
-      walletSignature(key, randomBytes(34).toString('base64')),
+      createWalletSignature(createWalletKey(algorithm), topology.multiHash),
+      createWalletSignature(key, randomBytes(34).toString('base64')),
     ];
     for (const candidate of candidates) {
       expect(() => {
@@ -155,17 +161,21 @@ describe('wallet signature over the multihash', () => {
   });
 
   it('rejects a signature made with the other algorithm', async () => {
-    const [ed25519, secp256k1] = [walletKey('ED25519'), walletKey('SECP256K1')];
-    const { topology } = await registration(ed25519);
+    const [ed25519, secp256k1] = [createWalletKey('ED25519'), createWalletKey('SECP256K1')];
+    const { topology } = await createRegistration(ed25519);
     expect(() => {
-      verifyWalletSignature(topology.publicKey, topology.multiHash, walletSignature(secp256k1, topology.multiHash));
+      verifyWalletSignature(
+        topology.publicKey,
+        topology.multiHash,
+        createWalletSignature(secp256k1, topology.multiHash),
+      );
     }).toThrow(InvalidWalletSignature);
   });
 
   it('rejects everything when the stored multihash or key is unreadable', async () => {
-    const key = walletKey('SECP256K1');
-    const { topology } = await registration(key);
-    const signature = walletSignature(key, topology.multiHash);
+    const key = createWalletKey('SECP256K1');
+    const { topology } = await createRegistration(key);
+    const signature = createWalletSignature(key, topology.multiHash);
     expect(() => {
       verifyWalletSignature(topology.publicKey, '', signature);
     }).toThrow(InvalidWalletSignature);
@@ -184,7 +194,7 @@ describe('prepared topology', () => {
   ] as const)(
     'accepts what the participant generates for a %s key in protocol version %i',
     async (algorithm, version) => {
-      const { topology, mapping } = await registration(walletKey(algorithm), { version });
+      const { topology, mapping } = await createRegistration(createWalletKey(algorithm), { version });
       await expect(verifyPreparedTopology(topology, algorithm)).resolves.toBeUndefined();
       expect(isRegistrationOf(mapping, topology)).toBe(true);
       expect(isHostActive(mapping.participants[0])).toBe(true);
@@ -192,12 +202,12 @@ describe('prepared topology', () => {
   );
 
   it('reports a topology mismatch for a different party, host or key', async () => {
-    const key = walletKey('SECP256K1');
-    const { topology } = await registration(key);
+    const key = createWalletKey('SECP256K1');
+    const { topology } = await createRegistration(key);
     for (const expected of [
       { partyId: 'someone-else::1220' },
       { participantId: 'another-venue::1220' },
-      { publicKey: walletKey('SECP256K1').publicKey },
+      { publicKey: createWalletKey('SECP256K1').publicKey },
     ]) {
       await expect(verifyPreparedTopology({ ...topology, ...expected }, 'SECP256K1')).rejects.toBeInstanceOf(
         TopologyMismatch,
@@ -206,33 +216,42 @@ describe('prepared topology', () => {
   });
 
   it.each<[string, object]>([
-    ['a second host', { participants: [confirmingHost('venue::1220aa'), confirmingHost('other::1220cc')] }],
+    ['a second host', { participants: [createConfirmingHost('venue::1220aa'), createConfirmingHost('other::1220cc')] }],
     ['no host', { participants: [] }],
     [
       'a host that only observes',
       {
-        participants: [{ ...confirmingHost('venue::1220aa'), permission: v30.Enums_ParticipantPermission.OBSERVATION }],
+        participants: [
+          { ...createConfirmingHost('venue::1220aa'), permission: v30.Enums_ParticipantPermission.OBSERVATION },
+        ],
       },
     ],
     [
       'a host that only submits',
       {
-        participants: [{ ...confirmingHost('venue::1220aa'), permission: v30.Enums_ParticipantPermission.SUBMISSION }],
+        participants: [
+          { ...createConfirmingHost('venue::1220aa'), permission: v30.Enums_ParticipantPermission.SUBMISSION },
+        ],
       },
     ],
     ['a confirmation threshold of two', { threshold: 2 }],
     ['no signing keys', { partySigningKeys: undefined }],
-    ['a signing threshold of two', { partySigningKeys: { threshold: 2, keys: [signingKey(fixedKey)] } }],
+    ['a signing threshold of two', { partySigningKeys: { threshold: 2, keys: [createSigningKey(fixedKey)] } }],
     [
       'a second signing key',
-      { partySigningKeys: { threshold: 1, keys: [signingKey(fixedKey), signingKey(walletKey('SECP256K1'))] } },
+      {
+        partySigningKeys: {
+          threshold: 1,
+          keys: [createSigningKey(fixedKey), createSigningKey(createWalletKey('SECP256K1'))],
+        },
+      },
     ],
     [
       'a key that cannot sign protocol messages',
-      { partySigningKeys: { threshold: 1, keys: [signingKey(fixedKey, [SigningKeyUsage.NAMESPACE])] } },
+      { partySigningKeys: { threshold: 1, keys: [createSigningKey(fixedKey, [SigningKeyUsage.NAMESPACE])] } },
     ],
   ])('rejects a mapping with %s, prepared or effective', async (_case, mapping) => {
-    const { topology, mapping: changed } = await registration(fixedKey, { mapping });
+    const { topology, mapping: changed } = await createRegistration(fixedKey, { mapping });
     expect(isRegistrationOf(changed, topology)).toBe(false);
     await expect(verifyPreparedTopology(topology, 'SECP256K1')).rejects.toBeInstanceOf(TopologyMismatch);
   });
@@ -240,7 +259,9 @@ describe('prepared topology', () => {
   it.each<[string, object]>([
     [
       'a key limited to protocol signing',
-      { mapping: { partySigningKeys: { threshold: 1, keys: [signingKey(fixedKey, [SigningKeyUsage.PROTOCOL])] } } },
+      {
+        mapping: { partySigningKeys: { threshold: 1, keys: [createSigningKey(fixedKey, [SigningKeyUsage.PROTOCOL])] } },
+      },
     ],
     [
       'a key with a usage the wallet did not ask for',
@@ -248,14 +269,14 @@ describe('prepared topology', () => {
         mapping: {
           partySigningKeys: {
             threshold: 1,
-            keys: [signingKey(fixedKey, [...ALL_USAGES, SigningKeyUsage.SEQUENCER_AUTHENTICATION])],
+            keys: [createSigningKey(fixedKey, [...ALL_USAGES, SigningKeyUsage.SEQUENCER_AUTHENTICATION])],
           },
         },
       },
     ],
     [
       'a host that is still onboarding',
-      { mapping: { participants: [{ ...confirmingHost('venue::1220aa'), onboarding: {} }] } },
+      { mapping: { participants: [{ ...createConfirmingHost('venue::1220aa'), onboarding: {} }] } },
     ],
     ['a later serial', { transaction: { serial: 2 } }],
     ['a removal', { transaction: { operation: v30.Enums_TopologyChangeOp.REMOVE } }],
@@ -274,7 +295,7 @@ describe('prepared topology', () => {
     ],
     ['no mapping', { transaction: { mapping: undefined } }],
   ])('rejects a prepared transaction with %s', async (_case, options) => {
-    const { topology } = await registration(fixedKey, options);
+    const { topology } = await createRegistration(fixedKey, options);
     await expect(verifyPreparedTopology(topology, 'SECP256K1')).rejects.toThrow(
       'Invalid generated external party topology',
     );
@@ -286,9 +307,9 @@ describe('prepared topology', () => {
       v31.PartyToParticipant_HostingParticipant_HostingState.UNSPECIFIED,
     ];
     for (const state of hosts) {
-      const { topology, mapping } = await registration(fixedKey, {
+      const { topology, mapping } = await createRegistration(fixedKey, {
         version: 31,
-        mapping: { participants: [{ ...confirmingHost('venue::1220aa'), state }] },
+        mapping: { participants: [{ ...createConfirmingHost('venue::1220aa'), state }] },
       });
       expect(isHostActive(mapping.participants[0])).toBe(false);
       await expect(verifyPreparedTopology(topology, 'SECP256K1')).rejects.toThrow('Invalid generated');
@@ -296,12 +317,12 @@ describe('prepared topology', () => {
   });
 
   it('rejects a key registered for the other algorithm', async () => {
-    const { topology } = await registration(walletKey('ED25519'));
+    const { topology } = await createRegistration(createWalletKey('ED25519'));
     await expect(verifyPreparedTopology(topology, 'SECP256K1')).rejects.toThrow('Invalid generated');
   });
 
   it('rejects transactions or hashes that do not belong together', async () => {
-    const { topology } = await registration(fixedKey);
+    const { topology } = await createRegistration(fixedKey);
     const [encoded = ''] = topology.topologyTransactions;
     const tampered = Buffer.from(encoded, 'base64');
     tampered[tampered.length - 1] = (tampered.at(-1) ?? 0) ^ 1;

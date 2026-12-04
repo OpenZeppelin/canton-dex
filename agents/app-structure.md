@@ -14,7 +14,7 @@ The application lives in `app/`. The contract build generates backend package ID
 | `scripts/` | Contract build, test and deployment scripts, plus LocalNet and Compose helpers |
 | `e2e/` | End-to-end tests |
 
-Define API schemas and types once in `app/shared/` and reuse them across the backend, client and frontend. When two packages need the same rule, define one helper in `app/shared/` and import it from the package entry point that exports it. For example, the backend and frontend use `registrationPartyHint` to select the party name for registration.
+Define API schemas and types once in `app/shared/` and reuse them across the backend, client and frontend. When two packages need the same rule, define one helper in `app/shared/` and import it from the package entry point that exports it. For example, the backend and frontend use `getRegistrationPartyHint` to select the party name for registration.
 
 ## Client wallets
 

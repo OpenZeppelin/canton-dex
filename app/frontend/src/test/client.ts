@@ -1,31 +1,31 @@
 import type { DexClient } from '@canton-dex/client';
 import { vi } from 'vitest';
 
-export function clientForTest() {
+export function createClientForTest() {
   const unexpected = new Error('Set a response for this DEX client method in the test');
   return {
-    me: vi.fn<DexClient['me']>().mockRejectedValue(unexpected),
+    loadProfile: vi.fn<DexClient['loadProfile']>().mockRejectedValue(unexpected),
     faucet: {
-      receipt: vi.fn<DexClient['faucet']['receipt']>().mockRejectedValue(unexpected),
-      instruments: vi.fn<DexClient['faucet']['instruments']>().mockRejectedValue(unexpected),
-      balances: vi.fn<DexClient['faucet']['balances']>().mockRejectedValue(unexpected),
-      prepare: vi.fn<DexClient['faucet']['prepare']>().mockRejectedValue(unexpected),
-      walletGrant: vi.fn<DexClient['faucet']['walletGrant']>().mockRejectedValue(unexpected),
-      submit: vi.fn<DexClient['faucet']['submit']>().mockRejectedValue(unexpected),
+      loadClaim: vi.fn<DexClient['faucet']['loadClaim']>().mockRejectedValue(unexpected),
+      listInstruments: vi.fn<DexClient['faucet']['listInstruments']>().mockRejectedValue(unexpected),
+      listBalances: vi.fn<DexClient['faucet']['listBalances']>().mockRejectedValue(unexpected),
+      prepareClaim: vi.fn<DexClient['faucet']['prepareClaim']>().mockRejectedValue(unexpected),
+      prepareWalletGrant: vi.fn<DexClient['faucet']['prepareWalletGrant']>().mockRejectedValue(unexpected),
+      submitClaim: vi.fn<DexClient['faucet']['submitClaim']>().mockRejectedValue(unexpected),
     },
     onboarding: {
-      mine: vi.fn<DexClient['onboarding']['mine']>().mockRejectedValue(unexpected),
+      loadOwnOnboarding: vi.fn<DexClient['onboarding']['loadOwnOnboarding']>().mockRejectedValue(unexpected),
       ensureWalletUser: vi.fn<DexClient['onboarding']['ensureWalletUser']>().mockRejectedValue(unexpected),
       submitApplication: vi.fn<DexClient['onboarding']['submitApplication']>().mockRejectedValue(unexpected),
-      get: vi.fn<DexClient['onboarding']['get']>().mockRejectedValue(unexpected),
+      loadOnboarding: vi.fn<DexClient['onboarding']['loadOnboarding']>().mockRejectedValue(unexpected),
       prepareParty: vi.fn<DexClient['onboarding']['prepareParty']>().mockRejectedValue(unexpected),
-      confirmParty: vi.fn<DexClient['onboarding']['confirmParty']>().mockRejectedValue(unexpected),
+      submitParty: vi.fn<DexClient['onboarding']['submitParty']>().mockRejectedValue(unexpected),
       challengeParty: vi.fn<DexClient['onboarding']['challengeParty']>().mockRejectedValue(unexpected),
-      confirmPartyProof: vi.fn<DexClient['onboarding']['confirmPartyProof']>().mockRejectedValue(unexpected),
+      confirmPartyChallenge: vi.fn<DexClient['onboarding']['confirmPartyChallenge']>().mockRejectedValue(unexpected),
       discardPartyChallenge: vi.fn<DexClient['onboarding']['discardPartyChallenge']>().mockRejectedValue(unexpected),
-      issue: vi.fn<DexClient['onboarding']['issue']>().mockRejectedValue(unexpected),
+      retryIssuance: vi.fn<DexClient['onboarding']['retryIssuance']>().mockRejectedValue(unexpected),
     },
-    pools: { list: vi.fn<DexClient['pools']['list']>().mockRejectedValue(unexpected) },
+    pools: { listPools: vi.fn<DexClient['pools']['listPools']>().mockRejectedValue(unexpected) },
     admin: {
       listOnboardings: vi.fn<DexClient['admin']['listOnboardings']>().mockRejectedValue(unexpected),
       reviewOnboarding: vi.fn<DexClient['admin']['reviewOnboarding']>().mockRejectedValue(unexpected),

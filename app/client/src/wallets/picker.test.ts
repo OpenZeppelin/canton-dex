@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { CANTON_ANNOUNCE_PROVIDER_EVENT, CANTON_REQUEST_PROVIDER_EVENT } from '@canton-network/core-types';
-import { selectCantonWallet } from './picker.js';
+import { pickCip103Wallet } from './picker.js';
 
 const gateway = 'http://localhost:2975/api/v0/dapp';
 
-function popup() {
+function createPopup() {
   const win = {
     closed: false,
     location: { href: '' },
@@ -56,8 +56,8 @@ afterEach(() => {
 it.each([gateway, 'https://wallet.example/api/v0/dapp'])(
   'hands the picker popup to the chosen gateway %s',
   async (url) => {
-    const { win, open } = popup();
-    const result = selectCantonWallet(gateway);
+    const { win, open } = createPopup();
+    const result = pickCip103Wallet(gateway);
     expect(open).toHaveBeenCalledWith('', 'wallet-popup', expect.any(String));
     await win.waitForPicker();
     expect(window.localStorage.getItem('splice_wallet_picker_entries')).toContain(gateway);
@@ -71,7 +71,7 @@ it.each([gateway, 'https://wallet.example/api/v0/dapp'])(
 );
 
 it('routes the selected announcement to its target and closes the picker', async () => {
-  const { win } = popup();
+  const { win } = createPopup();
   const announce = (id: string, target: string) => {
     window.dispatchEvent(new CustomEvent(CANTON_ANNOUNCE_PROVIDER_EVENT, { detail: { id, name: id, target } }));
   };
@@ -84,7 +84,7 @@ it('routes the selected announcement to its target and closes the picker', async
     },
     { once: true },
   );
-  const result = selectCantonWallet('');
+  const result = pickCip103Wallet('');
   await win.waitForPicker();
   choose(win, 'browser:ext:second', 'browser');
   win.close();
@@ -93,12 +93,12 @@ it('routes the selected announcement to its target and closes the picker', async
 });
 
 it('returns the injected provider without connecting it during selection', async () => {
-  const { win, open } = popup();
+  const { win, open } = createPopup();
   const provider = { request: vi.fn() };
   vi.stubGlobal('canton', provider);
   open.mockReturnValueOnce(null);
-  await expect(selectCantonWallet('')).rejects.toThrow('Allow popups to choose a Canton wallet.');
-  const result = selectCantonWallet('');
+  await expect(pickCip103Wallet('')).rejects.toThrow('Allow popups to choose a Canton wallet.');
+  const result = pickCip103Wallet('');
   await win.waitForPicker();
   choose(win, 'browser', 'browser');
   expect(await result).toEqual({ kind: 'extension', id: 'browser', target: provider });
@@ -107,9 +107,9 @@ it('returns the injected provider without connecting it during selection', async
 });
 
 it.each(['close', 'abort'])('cancels the active picker on %s', async (action) => {
-  const { win } = popup();
+  const { win } = createPopup();
   const controller = new AbortController();
-  const result = selectCantonWallet(gateway, controller.signal);
+  const result = pickCip103Wallet(gateway, controller.signal);
   await win.waitForPicker();
   if (action === 'close') win.close();
   else controller.abort();
@@ -119,15 +119,15 @@ it.each(['close', 'abort'])('cancels the active picker on %s', async (action) =>
 
 it('accepts a selection from the next picker immediately after cancelling the previous one', async () => {
   vi.useFakeTimers();
-  const first = popup();
+  const first = createPopup();
   const controller = new AbortController();
-  const cancelled = selectCantonWallet(gateway, controller.signal);
+  const cancelled = pickCip103Wallet(gateway, controller.signal);
   await first.win.waitForPicker();
   controller.abort();
 
-  const next = popup();
+  const next = createPopup();
   const selected = vi.fn();
-  const active = selectCantonWallet(gateway).then(selected);
+  const active = pickCip103Wallet(gateway).then(selected);
   await next.win.waitForPicker();
   choose(first.win, 'remote:old', 'remote', 'https://old.example');
   choose(next.win, 'remote:' + gateway, 'remote', gateway);

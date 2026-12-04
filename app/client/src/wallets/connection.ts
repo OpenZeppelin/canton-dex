@@ -1,10 +1,10 @@
-import { selectCantonWallet, selectedPartyWallet } from './picker.js';
-import { walletChanged, type PartyWallet } from './party-wallet.js';
-import { createMetaMaskWallet } from './metamask.js';
-import { WalletError, type CantonWallet } from './wallet.js';
+import { pickCip103Wallet, createCip103Wallet } from './picker.js';
+import { walletChanged, type Cip103Wallet } from './party-wallet.js';
+import { createSnapWallet } from './metamask.js';
+import { WalletError, type SnapWallet } from './wallet.js';
 
-export interface WalletSession {
-  readonly wallet: CantonWallet;
+export interface SnapSession {
+  readonly wallet: SnapWallet;
   /** Check after each wallet prompt before submitting its result for this trader. */
   isCurrent(): boolean;
 }
@@ -12,8 +12,8 @@ export interface WalletSession {
 export interface WalletConnectionState {
   readonly identity: string | null;
   readonly connecting: boolean;
-  readonly partyWallet: PartyWallet | null;
-  readonly session: WalletSession | null;
+  readonly cip103Wallet: Cip103Wallet | null;
+  readonly snapSession: SnapSession | null;
   readonly error: Error | null;
 }
 
@@ -22,9 +22,15 @@ export type WalletConnection = ReturnType<typeof createWalletConnection>;
 /** Holds one wallet for one signed-in trader at a time: the MetaMask Canton Snap or a CIP-0103 wallet. */
 export function createWalletConnection(
   identity: string | null = null,
-  createWallet: (lifetime: AbortSignal) => CantonWallet = (lifetime) => createMetaMaskWallet(undefined, lifetime),
+  createWallet: (lifetime: AbortSignal) => SnapWallet = (lifetime) => createSnapWallet(undefined, lifetime),
 ) {
-  let state: WalletConnectionState = { identity, partyWallet: null, connecting: false, session: null, error: null };
+  let state: WalletConnectionState = {
+    identity,
+    cip103Wallet: null,
+    connecting: false,
+    snapSession: null,
+    error: null,
+  };
   let lifetime: AbortController | undefined;
   let connecting: Promise<void> | null = null;
   let unsubscribe: (() => void) | undefined;
@@ -37,12 +43,12 @@ export function createWalletConnection(
 
   function reset(identity: string | null, error: Error | null = null) {
     lifetime?.abort();
-    state.partyWallet?.dispose();
+    state.cip103Wallet?.dispose();
     lifetime = undefined;
     connecting = null;
     unsubscribe?.();
     unsubscribe = undefined;
-    update({ identity, partyWallet: null, connecting: false, session: null, error });
+    update({ identity, cip103Wallet: null, connecting: false, snapSession: null, error });
   }
 
   /**
@@ -50,7 +56,7 @@ export function createWalletConnection(
    * disconnection ends the session. An account refresh keeps it, and each caller reads the wallet's
    * accounts before it asks for an approval.
    */
-  function usePartyWallet(wallet: PartyWallet) {
+  function adoptCip103Wallet(wallet: Cip103Wallet) {
     if (!state.identity) {
       wallet.dispose();
       return;
@@ -62,22 +68,22 @@ export function createWalletConnection(
         reset(state.identity, new Error(reason));
       },
     );
-    update({ partyWallet: wallet });
+    update({ cip103Wallet: wallet });
   }
 
   return {
-    usePartyWallet,
+    adoptCip103Wallet,
     /** Opens the wallet picker and connects the chosen CIP-0103 wallet. Disconnecting meanwhile closes it. */
-    async connectCanton(gatewayUrl: string) {
-      if (!state.identity || state.connecting || state.partyWallet || state.session) return;
+    async connectCip103(gatewayUrl: string) {
+      if (!state.identity || state.connecting || state.cip103Wallet || state.snapSession) return;
       lifetime = new AbortController();
       const { signal } = lifetime;
-      let wallet: PartyWallet | undefined;
+      let wallet: Cip103Wallet | undefined;
       update({ connecting: true, error: null });
       try {
-        const choice = await selectCantonWallet(gatewayUrl, signal);
+        const choice = await pickCip103Wallet(gatewayUrl, signal);
         if (!choice) return;
-        wallet = await selectedPartyWallet(choice, gatewayUrl, signal);
+        wallet = await createCip103Wallet(choice, gatewayUrl, signal);
         if (signal.aborted) return;
         const pending = wallet;
         const dispose = () => {
@@ -87,7 +93,7 @@ export function createWalletConnection(
         await wallet.connect();
         signal.removeEventListener('abort', dispose);
         signal.throwIfAborted();
-        usePartyWallet(wallet);
+        adoptCip103Wallet(wallet);
         wallet = undefined;
       } catch (cause) {
         if (!signal.aborted)
@@ -109,11 +115,11 @@ export function createWalletConnection(
       if (identity !== state.identity) reset(identity);
     },
     /** Connects the Canton Snap. Repeated clicks share one MetaMask prompt. */
-    connect: (): Promise<void> => {
+    connectSnap: (): Promise<void> => {
       if (connecting) return connecting;
-      if (state.partyWallet) reset(state.identity);
+      if (state.cip103Wallet) reset(state.identity);
       if (state.connecting) return Promise.resolve();
-      if (!state.identity || state.session) return Promise.resolve();
+      if (!state.identity || state.snapSession) return Promise.resolve();
       lifetime = new AbortController();
       const { signal } = lifetime;
       const isCurrent = () => !signal.aborted;
@@ -131,9 +137,9 @@ export function createWalletConnection(
             return;
           }
           unsubscribe = stop;
-          if ((await wallet.status()) !== 'connected')
+          if ((await wallet.loadStatus()) !== 'connected')
             throw new WalletError('snap', 'The Canton Snap is not connected. Try again.');
-          if (isCurrent()) update({ session: { wallet, isCurrent } });
+          if (isCurrent()) update({ snapSession: { wallet, isCurrent } });
         } catch (cause) {
           if (isCurrent())
             reset(

@@ -6,7 +6,7 @@ import * as accounts from '../../../src/iam/store.js';
 import * as packageManifest from '../../../src/venue/packages.js';
 import * as catalogue from '../../../src/venue/pools.js';
 import { registerVenueRoutes } from '../../../src/venue/route.js';
-import { unusedDatabase } from '../../database-fixture.js';
+import { createUnusedDatabase } from '../../database-fixture.js';
 
 const operator: Caller = {
   account: {
@@ -22,8 +22,8 @@ const trader: Caller = {
   account: { ...operator.account, id: 'trader-account', subject: 'trader', role: 'TRADER' },
   accessToken: 'verified-trader-token',
 };
-const actAs = (party: string) => ({ kind: { CanActAs: { value: { party } } } });
-const readAs = (party: string) => ({ kind: { CanReadAs: { value: { party } } } });
+const createActAs = (party: string) => ({ kind: { CanActAs: { value: { party } } } });
+const createReadAs = (party: string) => ({ kind: { CanReadAs: { value: { party } } } });
 const templates = {
   dexId: 'dex',
   delegation: { id: 'dex:VenueDelegation:VenueDelegation', query: '#dex:VenueDelegation:VenueDelegation' },
@@ -68,15 +68,15 @@ describe('operator pools', () => {
     ['revoked', null],
     ['handed over', null],
   ] as const)('scopes eligible pools to the venue while delegation is %s', async (state, expected) => {
-    vi.spyOn(accounts, 'accountParty').mockResolvedValue('operator');
+    vi.spyOn(accounts, 'loadAccountParty').mockResolvedValue('operator');
     const ledger = catalogue.operatorLedger;
     const rights = vi
-      .spyOn(canton, 'serviceUserRights')
-      .mockResolvedValue([actAs('operator'), readAs('operator'), readAs('dvv')]);
+      .spyOn(canton, 'listServiceUserRights')
+      .mockResolvedValue([createActAs('operator'), createReadAs('operator'), createReadAs('dvv')]);
     const { delegation, pool, config } = templates;
-    vi.spyOn(packageManifest, 'packages').mockResolvedValue(templates);
-    vi.spyOn(ledger, 'primaryParty').mockResolvedValue('operator');
-    const contract = (contractId: string, templateId: string, value: Record<string, unknown>) => ({
+    vi.spyOn(packageManifest, 'loadPackages').mockResolvedValue(templates);
+    vi.spyOn(ledger, 'loadPrimaryParty').mockResolvedValue('operator');
+    const createContract = (contractId: string, templateId: string, value: Record<string, unknown>) => ({
       contractId,
       templateId,
       value,
@@ -84,33 +84,33 @@ describe('operator pools', () => {
       createdAt: '2026-01-01T00:00:00Z',
     });
     const venue = { dvv: 'dvv', venueOperator: 'operator' };
-    const contracts = vi.spyOn(ledger, 'contracts').mockResolvedValue([
-      contract('other-delegation', delegation.id, { ...venue, dvv: 'other-dvv' }),
+    const listContracts = vi.spyOn(ledger, 'listContracts').mockResolvedValue([
+      createContract('other-delegation', delegation.id, { ...venue, dvv: 'other-dvv' }),
       ...(state === 'revoked'
         ? []
         : [
-            contract('delegation', delegation.id, {
+            createContract('delegation', delegation.id, {
               ...venue,
               venueOperator: state === 'handed over' ? 'successor' : 'operator',
             }),
           ]),
-      contract('pool', pool.id, {
+      createContract('pool', pool.id, {
         dvv: 'dvv',
         baseToken: { instrument: { id: 'BASE' } },
         quoteToken: { instrument: { id: 'QUOTE' } },
       }),
-      ...(state === 'active without pools' ? [] : [contract('config', config.id, { ...venue, poolCid: 'pool' })]),
+      ...(state === 'active without pools' ? [] : [createContract('config', config.id, { ...venue, poolCid: 'pool' })]),
     ]);
-    const db = unusedDatabase();
-    const list = () => catalogue.operatorPools(db, operator);
+    const db = createUnusedDatabase();
+    const list = () => catalogue.listOperatorPools(db, operator);
     expect(await list()).toEqual(expected);
-    expect(contracts).toHaveBeenCalledExactlyOnceWith('dvv', [delegation, pool, config]);
+    expect(listContracts).toHaveBeenCalledExactlyOnceWith('dvv', [delegation, pool, config]);
     if (state === 'active') {
       for (const readers of [['operator'], ['dvv', 'other-dvv']]) {
-        rights.mockResolvedValueOnce([actAs('operator'), ...readers.map(readAs)]);
+        rights.mockResolvedValueOnce([createActAs('operator'), ...readers.map(createReadAs)]);
         await expect(list()).rejects.toMatchObject({ status: 503 });
       }
-      expect(contracts).toHaveBeenCalledTimes(1);
+      expect(listContracts).toHaveBeenCalledTimes(1);
     }
   });
 });

@@ -20,7 +20,7 @@ import {
 import { Value } from '@sinclair/typebox/value';
 import { useState } from 'react';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
-import { ApplicationDetails, plural, ReviewOutcome } from './ApplicationDetails';
+import { ApplicationDetails, formatCount, ReviewOutcome } from './ApplicationDetails';
 import './onboarding.css';
 
 export function OperatorOnboarding({ client }: { client: DexClient }) {
@@ -98,7 +98,7 @@ function ReviewPanel({
   onboarding: Onboarding;
   onReviewed: () => void;
 }) {
-  const pools = useAsync((signal) => client.pools.list({ signal }), { enabled: !onboarding.review });
+  const pools = useAsync((signal) => client.pools.listPools({ signal }), { enabled: !onboarding.review });
   const [approvedPoolIds, setApprovedPoolIds] = useState<string[]>([]);
   const [partyHint, setPartyHint] = useState(onboarding.suggestedPartyHint);
   const [confirmingReject, setConfirmingReject] = useState(false);
@@ -194,7 +194,7 @@ function ReviewPanel({
                 void submitDecision('APPROVED');
               }}
             >
-              Accept with {plural(poolCount, 'pool')}
+              Accept with {formatCount(poolCount, 'pool')}
             </Button>
             <Dialog
               open={confirmingReject}

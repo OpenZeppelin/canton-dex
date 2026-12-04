@@ -1,35 +1,43 @@
 import type { Onboarding } from '@canton-dex/client';
-import { createPartyWizard, WalletError, type CantonWallet } from '@canton-dex/client/wallets';
+import { createPartyWizard, WalletError, type SnapWallet } from '@canton-dex/client/wallets';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { clickButton, clientForTest, hashHex, onboardingIn, party, renderTrader, signer } from '../../test/onboarding';
-import { cantonWalletForTest, partyWizardForTest } from '../../test/wallets';
+import {
+  clickButton,
+  clientForTest,
+  hashHex,
+  createOnboardingIn,
+  createParty,
+  renderTrader,
+  signer,
+} from '../../test/onboarding';
+import { createSnapWalletForTest, createPartyWizardForTest } from '../../test/wallets';
 
 const signButton = 'Sign and register with MetaMask';
-const approved = onboardingIn('AWAITING_PARTY');
-const preparedParty = party('PREPARED');
+const approved = createOnboardingIn('AWAITING_PARTY');
+const preparedParty = createParty('PREPARED');
 const prepared: Onboarding = { ...approved, party: preparedParty };
 
 /** A trader with a connected wallet on the registration panel. `initial` is what the backend reports first. */
 async function openRegistration(initial: Onboarding = approved) {
   const client = clientForTest();
-  const mine = vi.spyOn(client.onboarding, 'mine').mockResolvedValue(initial);
+  const loadOwnOnboarding = vi.spyOn(client.onboarding, 'loadOwnOnboarding').mockResolvedValue(initial);
   const prepare = vi.spyOn(client.onboarding, 'prepareParty').mockImplementation(() => {
-    mine.mockResolvedValue(prepared);
+    loadOwnOnboarding.mockResolvedValue(prepared);
     return Promise.resolve(prepared);
   });
-  const confirm = vi.spyOn(client.onboarding, 'confirmParty').mockImplementation(() => {
-    const submitted = onboardingIn('PARTY_SUBMITTING');
-    mine.mockResolvedValue(submitted);
+  const submitParty = vi.spyOn(client.onboarding, 'submitParty').mockImplementation(() => {
+    const submitted = createOnboardingIn('PARTY_SUBMITTING');
+    loadOwnOnboarding.mockResolvedValue(submitted);
     return Promise.resolve(submitted);
   });
-  const publicKey = vi.fn<CantonWallet['publicKey']>().mockResolvedValue(signer);
+  const loadPublicKey = vi.fn<SnapWallet['loadPublicKey']>().mockResolvedValue(signer);
   const signTopology = vi
-    .fn<CantonWallet['signTopology']>()
+    .fn<SnapWallet['signTopology']>()
     .mockResolvedValue({ signature: 'signature', fingerprint: signer.fingerprint });
-  const wallet = cantonWalletForTest({ publicKey, signTopology });
+  const wallet = createSnapWalletForTest({ loadPublicKey, signTopology });
   const isCurrent = vi.fn(() => true);
-  const wizard = partyWizardForTest({ phase: 'snap', snapSession: { wallet, isCurrent } });
+  const wizard = createPartyWizardForTest({ phase: 'snap', snapSession: { wallet, isCurrent } });
   vi.mocked(createPartyWizard).mockReturnValue(wizard);
   const page = renderTrader(client);
   await screen.findByRole('heading', { name: 'Register your party' });
@@ -37,7 +45,7 @@ async function openRegistration(initial: Onboarding = approved) {
     isCurrent.mockReturnValue(false);
     wizard.setSnapshot({ phase: 'wallet', snapSession: null });
   };
-  return { client, mine, prepare, confirm, publicKey, signTopology, disconnectWallet, page };
+  return { client, loadOwnOnboarding, prepare, submitParty, loadPublicKey, signTopology, disconnectWallet, page };
 }
 
 afterEach(() => {
@@ -55,19 +63,19 @@ describe('preparing the party', () => {
 
   it('falls back to the suggested name when the operator approved without one', async () => {
     const withoutHint = { ...approved, review: approved.review && { ...approved.review, partyHint: null } };
-    const { mine } = await openRegistration(withoutHint);
+    const { loadOwnOnboarding } = await openRegistration(withoutHint);
     expect(screen.getByText(approved.suggestedPartyHint)).toBeDefined();
-    mine.mockResolvedValue({ ...withoutHint, suggestedPartyHint: 'dex_updated' });
+    loadOwnOnboarding.mockResolvedValue({ ...withoutHint, suggestedPartyHint: 'dex_updated' });
     await clickButton('Check for updates');
     await screen.findByText('dex_updated');
   });
 
   it('sends the key of the chosen index and then shows what will be signed', async () => {
-    const { prepare, publicKey, signTopology } = await openRegistration();
+    const { prepare, loadPublicKey, signTopology } = await openRegistration();
     fireEvent.change(screen.getByLabelText('Canton key index'), { target: { value: '7' } });
     await clickButton('Prepare party');
     await screen.findByText(hashHex);
-    expect(publicKey).toHaveBeenCalledExactlyOnceWith(7);
+    expect(loadPublicKey).toHaveBeenCalledExactlyOnceWith(7);
     expect(prepare).toHaveBeenCalledExactlyOnceWith(approved.id, { publicKey: signer.publicKey });
     expect(screen.getByText(preparedParty.partyId)).toBeDefined();
     expect(screen.getByText('venue-network')).toBeDefined();
@@ -77,20 +85,20 @@ describe('preparing the party', () => {
   });
 
   it.each(['', '-1', '1001', '1.5'])('disables the action for the key index %j', async (keyIndex) => {
-    const { publicKey } = await openRegistration();
+    const { loadPublicKey } = await openRegistration();
     fireEvent.change(screen.getByLabelText('Canton key index'), { target: { value: keyIndex } });
     const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Prepare party' });
     expect(button.disabled).toBe(true);
     fireEvent.click(button);
-    expect(publicKey).not.toHaveBeenCalled();
+    expect(loadPublicKey).not.toHaveBeenCalled();
   });
 
   it.each([
     ['a dismissed prompt', new WalletError('rejected', 'You dismissed the MetaMask prompt.')],
     ['a Snap failure', new WalletError('snap', 'MetaMask could not run canton_getPublicKey: locked')],
   ])('reports %s when exporting the key and prepares nothing', async (_name, failure) => {
-    const { publicKey, prepare } = await openRegistration();
-    publicKey.mockRejectedValueOnce(failure);
+    const { loadPublicKey, prepare } = await openRegistration();
+    loadPublicKey.mockRejectedValueOnce(failure);
     await clickButton('Prepare party');
     await screen.findByText(failure.message);
     expect(prepare).not.toHaveBeenCalled();
@@ -109,13 +117,13 @@ describe('preparing the party', () => {
   });
 
   it('disables verification when the venue omits the topology', async () => {
-    const { publicKey } = await openRegistration({
+    const { loadPublicKey } = await openRegistration({
       ...prepared,
       party: { ...preparedParty, topologyTransactions: [] },
     });
     expect(screen.getByText('The venue returned incomplete registration details.')).toBeDefined();
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Verify wallet key' }).disabled).toBe(true);
-    expect(publicKey).not.toHaveBeenCalled();
+    expect(loadPublicKey).not.toHaveBeenCalled();
   });
 
   it('refuses a preparation made for another wallet key', async () => {
@@ -127,10 +135,10 @@ describe('preparing the party', () => {
   });
 
   it('asks to verify the wallet key of a preparation found on a new visit', async () => {
-    const { prepare, publicKey, signTopology } = await openRegistration(prepared);
+    const { prepare, loadPublicKey, signTopology } = await openRegistration(prepared);
     await clickButton('Verify wallet key');
     await screen.findByRole('button', { name: signButton });
-    expect(publicKey).toHaveBeenCalledOnce();
+    expect(loadPublicKey).toHaveBeenCalledOnce();
     // The saved preparation is reused, not replaced.
     expect(prepare).not.toHaveBeenCalled();
     expect(signTopology).not.toHaveBeenCalled();
@@ -139,16 +147,16 @@ describe('preparing the party', () => {
   it.each(['expires', 'is replaced'])(
     'discards the key when the saved preparation %s during verification',
     async (change) => {
-      const { mine, publicKey, prepare, confirm, signTopology } = await openRegistration(prepared);
+      const { loadOwnOnboarding, loadPublicKey, prepare, submitParty, signTopology } = await openRegistration(prepared);
       const prompt = Promise.withResolvers<typeof signer>();
-      publicKey.mockReturnValueOnce(prompt.promise);
+      loadPublicKey.mockReturnValueOnce(prompt.promise);
       await clickButton('Verify wallet key');
-      expect(publicKey).toHaveBeenCalledExactlyOnceWith(0);
+      expect(loadPublicKey).toHaveBeenCalledExactlyOnceWith(0);
 
       if (change === 'expires') {
         vi.spyOn(Date, 'now').mockReturnValue(Date.parse(preparedParty.expiresAt) + 1);
       } else {
-        mine.mockResolvedValue({
+        loadOwnOnboarding.mockResolvedValue({
           ...prepared,
           party: { ...preparedParty, preparationId: 'replacement', participantId: 'other-node' },
         });
@@ -162,14 +170,14 @@ describe('preparing the party', () => {
       await screen.findByText('The registration changed or expired. Review it and try again.');
       expect(screen.queryByRole('button', { name: signButton })).toBeNull();
       expect(prepare).not.toHaveBeenCalled();
-      expect(confirm).not.toHaveBeenCalled();
+      expect(submitParty).not.toHaveBeenCalled();
       expect(signTopology).not.toHaveBeenCalled();
     },
   );
 
   it('refuses a wallet key that differs from the one a saved preparation was made for', async () => {
-    const { publicKey, signTopology } = await openRegistration(prepared);
-    publicKey.mockResolvedValueOnce({ publicKey: 'another-key', fingerprint: 'another-fingerprint' });
+    const { loadPublicKey, signTopology } = await openRegistration(prepared);
+    loadPublicKey.mockResolvedValueOnce({ publicKey: 'another-key', fingerprint: 'another-fingerprint' });
     await clickButton('Verify wallet key');
     await screen.findByText('Choose the wallet and key index used to prepare this party.');
     expect(screen.getByRole('button', { name: 'Verify wallet key' })).toBeDefined();
@@ -177,19 +185,19 @@ describe('preparing the party', () => {
   });
 
   it('forgets the verified key and the error when the key index changes', async () => {
-    const { publicKey } = await openRegistration(prepared);
-    publicKey.mockResolvedValueOnce({ publicKey: 'another-key', fingerprint: 'another-fingerprint' });
+    const { loadPublicKey } = await openRegistration(prepared);
+    loadPublicKey.mockResolvedValueOnce({ publicKey: 'another-key', fingerprint: 'another-fingerprint' });
     await clickButton('Verify wallet key');
     await screen.findByText('Choose the wallet and key index used to prepare this party.');
     fireEvent.change(screen.getByLabelText('Canton key index'), { target: { value: '3' } });
     expect(screen.queryByText('Choose the wallet and key index used to prepare this party.')).toBeNull();
     await clickButton('Verify wallet key');
     await screen.findByRole('button', { name: signButton });
-    expect(publicKey).toHaveBeenLastCalledWith(3);
+    expect(loadPublicKey).toHaveBeenLastCalledWith(3);
   });
 
   it('treats an expired preparation as none and prepares a new one', async () => {
-    const expired = { ...approved, party: party('PREPARED', -1000) };
+    const expired = { ...approved, party: createParty('PREPARED', -1000) };
     const { prepare } = await openRegistration(expired);
     expect(screen.queryByText('Registration hash')).toBeNull();
     await clickButton('Prepare party');
@@ -199,7 +207,7 @@ describe('preparing the party', () => {
   });
 
   it('offers a new preparation after the participant rejected one', async () => {
-    const { prepare } = await openRegistration(onboardingIn('PARTY_REJECTED'));
+    const { prepare } = await openRegistration(createOnboardingIn('PARTY_REJECTED'));
     expect(
       screen.getByText('The participant rejected the registration. Prepare a new request with your wallet.'),
     ).toBeDefined();
@@ -222,13 +230,13 @@ describe('signing and submitting', () => {
     ['PARTY_ALLOCATION_DENIED', /check your party allocation limit and registration permissions/],
     ['PARTY_SESSION_EXPIRED', /Sign out and sign in again/],
   ] as const)('shows %s after signing and waits for explicit recovery', async (registrationBlock, message) => {
-    const { mine, confirm, prepare, signTopology } = await readyToSign();
+    const { loadOwnOnboarding, submitParty, prepare, signTopology } = await readyToSign();
     const rejected: Onboarding = {
-      ...onboardingIn('PARTY_REJECTED'),
+      ...createOnboardingIn('PARTY_REJECTED'),
       party: { ...preparedParty, status: 'REJECTED', registrationBlock },
     };
-    confirm.mockImplementationOnce(() => {
-      mine.mockResolvedValue(rejected);
+    submitParty.mockImplementationOnce(() => {
+      loadOwnOnboarding.mockResolvedValue(rejected);
       return Promise.resolve(rejected);
     });
     await clickButton(signButton);
@@ -241,15 +249,15 @@ describe('signing and submitting', () => {
     expect(screen.getByRole('button', { name: 'Prepare party' })).toBeDefined();
     expect(prepare).toHaveBeenCalledOnce();
     expect(signTopology).toHaveBeenCalledOnce();
-    expect(confirm).toHaveBeenCalledOnce();
+    expect(submitParty).toHaveBeenCalledOnce();
   });
 
   it('signs the prepared topology with the approved name and submits the signature once', async () => {
-    const { confirm, signTopology } = await readyToSign();
+    const { submitParty, signTopology } = await readyToSign();
     await clickButton(signButton);
     await screen.findByText('Waiting for the participant to confirm your signed registration.');
     expect(signTopology).toHaveBeenCalledExactlyOnceWith({ ...preparedParty, partyHint: 'dex_patagonia' }, signer, 0);
-    expect(confirm).toHaveBeenCalledExactlyOnceWith(approved.id, { preparationId: 'prep', signature: 'signature' });
+    expect(submitParty).toHaveBeenCalledExactlyOnceWith(approved.id, { preparationId: 'prep', signature: 'signature' });
     expect(screen.queryByRole('heading', { name: 'Register your party' })).toBeNull();
   });
 
@@ -260,37 +268,37 @@ describe('signing and submitting', () => {
       new WalletError('response', 'The topology does not match this party registration.'),
     ],
   ])('submits nothing after %s and lets the trader sign again', async (_name, failure) => {
-    const { confirm, signTopology } = await readyToSign();
+    const { submitParty, signTopology } = await readyToSign();
     signTopology.mockRejectedValueOnce(failure);
     await clickButton(signButton);
     await screen.findByText(failure.message);
-    expect(confirm).not.toHaveBeenCalled();
+    expect(submitParty).not.toHaveBeenCalled();
     await clickButton(signButton);
     await waitFor(() => {
-      expect(confirm).toHaveBeenCalledOnce();
+      expect(submitParty).toHaveBeenCalledOnce();
     });
   });
 
   it('shows a backend refusal of the signature and reads the application again', async () => {
-    const { confirm, mine } = await readyToSign();
-    confirm.mockReset().mockRejectedValueOnce(new Error('HTTP 400: Invalid preparation signature'));
-    mine.mockClear();
+    const { submitParty, loadOwnOnboarding } = await readyToSign();
+    submitParty.mockReset().mockRejectedValueOnce(new Error('HTTP 400: Invalid preparation signature'));
+    loadOwnOnboarding.mockClear();
     await clickButton(signButton);
     await screen.findByText(/Invalid preparation signature/);
     await waitFor(() => {
-      expect(mine).toHaveBeenCalled();
+      expect(loadOwnOnboarding).toHaveBeenCalled();
     });
     expect(screen.getByRole('button', { name: signButton })).toBeDefined();
   });
 
   it('refuses to ask the wallet once the preparation has expired', async () => {
-    const { signTopology, mine } = await openRegistration();
+    const { signTopology, loadOwnOnboarding } = await openRegistration();
     const now = Date.now();
     const shortLived: Onboarding = {
       ...prepared,
       party: { ...preparedParty, expiresAt: new Date(now + 60_000).toISOString() },
     };
-    mine.mockResolvedValue(shortLived);
+    loadOwnOnboarding.mockResolvedValue(shortLived);
     await clickButton('Check for updates');
     await screen.findByText(hashHex);
     await clickButton('Verify wallet key');
@@ -305,23 +313,23 @@ describe('signing and submitting', () => {
 
   it('reads the application again when the preparation expires on screen', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const { mine } = await openRegistration({
+    const { loadOwnOnboarding } = await openRegistration({
       ...prepared,
       party: { ...preparedParty, expiresAt: new Date(Date.now() + 5_000).toISOString() },
     });
-    mine.mockClear();
-    mine.mockResolvedValue(approved);
+    loadOwnOnboarding.mockClear();
+    loadOwnOnboarding.mockResolvedValue(approved);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5_100);
     });
     await waitFor(() => {
-      expect(mine).toHaveBeenCalled();
+      expect(loadOwnOnboarding).toHaveBeenCalled();
     });
     await screen.findByRole('button', { name: 'Prepare party' });
   });
 
   it('discards a signature that arrives after the trader disconnected the wallet', async () => {
-    const { confirm, signTopology, disconnectWallet } = await readyToSign();
+    const { submitParty, signTopology, disconnectWallet } = await readyToSign();
     let finish!: () => void;
     signTopology.mockReturnValueOnce(
       new Promise((resolve) => {
@@ -339,12 +347,12 @@ describe('signing and submitting', () => {
       finish();
       await Promise.resolve();
     });
-    expect(confirm).not.toHaveBeenCalled();
+    expect(submitParty).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Connect MetaMask + Canton Snap' })).toBeDefined();
   });
 
   it('discards a signature that arrives after the screen closed', async () => {
-    const { confirm, signTopology, page } = await readyToSign();
+    const { submitParty, signTopology, page } = await readyToSign();
     let finish!: () => void;
     signTopology.mockReturnValueOnce(
       new Promise((resolve) => {
@@ -362,16 +370,16 @@ describe('signing and submitting', () => {
       finish();
       await Promise.resolve();
     });
-    expect(confirm).not.toHaveBeenCalled();
+    expect(submitParty).not.toHaveBeenCalled();
   });
 
   it('asks the wallet once for a double click', async () => {
-    const { signTopology, confirm } = await readyToSign();
+    const { signTopology, submitParty } = await readyToSign();
     const button = screen.getByRole('button', { name: signButton });
     fireEvent.click(button);
     fireEvent.click(button);
     await waitFor(() => {
-      expect(confirm).toHaveBeenCalledOnce();
+      expect(submitParty).toHaveBeenCalledOnce();
     });
     expect(signTopology).toHaveBeenCalledOnce();
   });

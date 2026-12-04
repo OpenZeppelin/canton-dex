@@ -23,7 +23,7 @@ export interface WalletKey {
   readonly fingerprint: string;
 }
 
-export function walletKey(algorithm: SigningAlgorithm): WalletKey {
+export function createWalletKey(algorithm: SigningAlgorithm): WalletKey {
   const pair =
     algorithm === 'ED25519' ? generateKeyPairSync('ed25519') : generateKeyPairSync('ec', { namedCurve: 'secp256k1' });
   const spki = pair.publicKey.export({ format: 'der', type: 'spki' });
@@ -42,14 +42,14 @@ export function walletKey(algorithm: SigningAlgorithm): WalletKey {
 }
 
 /** Signs as the wallet does: raw Ed25519, or DER ECDSA over SHA-256 for secp256k1. */
-export function walletSignature(key: WalletKey, multiHash: string): string {
+export function createWalletSignature(key: WalletKey, multiHash: string): string {
   const hash = Buffer.from(multiHash, 'base64');
   return sign(key.algorithm === 'ED25519' ? null : 'sha256', hash, key.privateKey).toString('base64');
 }
 
 export const ALL_USAGES = [SigningKeyUsage.NAMESPACE, SigningKeyUsage.PROOF_OF_OWNERSHIP, SigningKeyUsage.PROTOCOL];
 
-export function signingKey(key: WalletKey, usage = ALL_USAGES) {
+export function createSigningKey(key: WalletKey, usage = ALL_USAGES) {
   return {
     format: CryptoKeyFormat.DER_X509_SUBJECT_PUBLIC_KEY_INFO,
     publicKey: key.spki,
@@ -73,7 +73,7 @@ interface RegistrationOptions {
  * on one host with the wallet's key, and the multihash the wallet signs. The hash comes from the Wallet SDK,
  * not from the code under test.
  */
-export async function registration(key: WalletKey, options: RegistrationOptions = {}) {
+export async function createRegistration(key: WalletKey, options: RegistrationOptions = {}) {
   const { version = 30, partyId = `trader::${key.fingerprint}`, participantId = 'venue::1220aa' } = options;
   const schema = version === 30 ? v30 : v31;
   const host = {
@@ -85,7 +85,7 @@ export async function registration(key: WalletKey, options: RegistrationOptions 
     party: partyId,
     participants: [host],
     threshold: 1,
-    partySigningKeys: { threshold: 1, keys: [signingKey(key)] },
+    partySigningKeys: { threshold: 1, keys: [createSigningKey(key)] },
     ...options.mapping,
   });
   const transaction = schema.TopologyTransaction.create({

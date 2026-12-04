@@ -5,7 +5,7 @@ import {
   type WalletFaucetGrant,
   type FaucetSubmission,
 } from '@canton-dex/client';
-import { formatAmounts, isGrantable, preparationTimeRemaining } from '@canton-dex/shared';
+import { formatAmounts, isGrantable, getPreparationTimeRemaining } from '@canton-dex/shared';
 import { isKeyIndex, MAX_KEY_INDEX } from '@canton-dex/client/wallets';
 import { Button, Card, Input, Label } from '@openzeppelin/ui-components';
 import { useEffect, useRef, useState } from 'react';
@@ -20,11 +20,11 @@ import { useWalletConnection } from '../../app/walletConnection';
  */
 export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimActive: (active: boolean) => void }) {
   const wallet = useWalletConnection();
-  const account = useAsync((signal) => client.onboarding.mine({ signal }));
+  const account = useAsync((signal) => client.onboarding.loadOwnOnboarding({ signal }));
   const party = account.data?.party?.status === 'CONFIRMED' ? account.data.party : undefined;
   const partyId = account.data?.verifiedPartyId;
-  const tokens = useAsync((signal) => client.faucet.instruments({ signal }));
-  const balances = useAsync((signal) => client.faucet.balances({ signal }), { enabled: !!partyId });
+  const tokens = useAsync((signal) => client.faucet.listInstruments({ signal }));
+  const balances = useAsync((signal) => client.faucet.listBalances({ signal }), { enabled: !!partyId });
   const [values, setValues] = useState<Record<string, string>>({});
   const [prep, setPrep] = useState<FaucetPreparation>();
   const [grant, setGrant] = useState<WalletFaucetGrant>();
@@ -47,15 +47,15 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
     amounts.length > 0 &&
     amounts.every((a) => tokens.data?.some((t) => t.instrumentId === a.instrumentId && isGrantable(t, a.amount)));
   const action = useAction(async () => {
-    const session = wallet.session;
-    const canton = wallet.partyWallet;
+    const snap = wallet.snapSession;
+    const cip103 = wallet.cip103Wallet;
     if (!partyId) return;
-    if (grant || (canton && !prep)) {
-      if (!canton) throw new Error('Reconnect your Canton wallet to continue.');
-      const current = () => mounted.current && wallet.connection.getSnapshot().partyWallet === canton;
+    if (grant || (cip103 && !prep)) {
+      if (!cip103) throw new Error('Reconnect your Canton wallet to continue.');
+      const isCurrent = () => mounted.current && wallet.connection.getSnapshot().cip103Wallet === cip103;
       if (!grant) {
-        const prepared = await client.faucet.walletGrant({ amounts });
-        if (current()) {
+        const prepared = await client.faucet.prepareWalletGrant({ amounts });
+        if (isCurrent()) {
           setGrant(prepared);
           setNotice('');
         }
@@ -63,14 +63,14 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
       }
       if (grant.partyId !== partyId) throw new Error('The claim belongs to another party.');
       if (!requestedApproval) {
-        canton.reserve?.();
+        cip103.reserve?.();
         try {
-          const accounts = await canton.accounts();
-          if (!current()) return;
-          if (!accounts.some((a) => a.partyId === partyId && !a.disabled && (!canton.requiresPrimary || a.primary)))
+          const accounts = await cip103.listAccounts();
+          if (!isCurrent()) return;
+          if (!accounts.some((a) => a.partyId === partyId && !a.disabled && (!cip103.requiresPrimary || a.primary)))
             throw new Error('Select your registered party in the wallet. Set it as primary in the Wallet Gateway.');
           setRequestedApproval(true);
-          await canton.approveTransaction({
+          await cip103.approveTransaction({
             commandId: grant.grantId,
             actAs: [partyId],
             synchronizerId: grant.synchronizerId,
@@ -87,12 +87,12 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
             ],
           });
         } finally {
-          canton.release?.();
+          cip103.release?.();
         }
       }
-      if (!current()) return;
-      const receipt = await client.faucet.receipt(grant.grantId);
-      if (!current()) return;
+      if (!isCurrent()) return;
+      const receipt = await client.faucet.loadClaim(grant.grantId);
+      if (!isCurrent()) return;
       if (!receipt)
         throw new Error('Canton has not recorded the claim. Check your wallet activity and check the receipt again.');
       setNotice('Claim confirmed: ' + formatAmounts(receipt.amounts));
@@ -101,28 +101,28 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
       balances.reload();
       return;
     }
-    if (!party || !session) return;
+    if (!party || !snap) return;
     setNotice('');
     if (!prep) {
-      const prepared = await client.faucet.prepare({ amounts });
-      if (mounted.current && session.isCurrent()) setPrep(prepared);
+      const prepared = await client.faucet.prepareClaim({ amounts });
+      if (mounted.current && snap.isCurrent()) setPrep(prepared);
       return;
     }
     let submission = signed;
     if (!submission) {
-      if (!(preparationTimeRemaining(prep.expiresAt, Date.now()) > 0)) {
+      if (!(getPreparationTimeRemaining(prep.expiresAt, Date.now()) > 0)) {
         setPrep(undefined);
         throw new Error('The claim expired. Prepare it again.');
       }
-      const result = await session.wallet.signClaim(prep, party.partyId, Number(keyIndex));
-      if (!mounted.current || !session.isCurrent()) return;
+      const result = await snap.wallet.signClaim(prep, party.partyId, Number(keyIndex));
+      if (!mounted.current || !snap.isCurrent()) return;
       if (result.fingerprint !== party.publicKeyFingerprint)
         throw new Error('Select the key index for your registered party.');
       submission = { grantId: prep.grantId, signature: result.signature };
       setSigned(submission);
     }
-    const receipt = await client.faucet.submit(submission).catch(async (error: unknown) => {
-      const confirmed = await client.faucet.receipt(prep.grantId);
+    const receipt = await client.faucet.submitClaim(submission).catch(async (error: unknown) => {
+      const confirmed = await client.faucet.loadClaim(prep.grantId);
       if (confirmed) return confirmed;
       if (mounted.current && error instanceof DexClientError && error.problem?.code === 'CLAIM_EXPIRED') {
         setPrep(undefined);
@@ -176,8 +176,8 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
               Register your party in <a href="#account">Account</a> to claim tokens.
             </p>
           )}
-          {partyId && !wallet.session && !wallet.partyWallet && <p>Connect your wallet in the navigation bar.</p>}
-          {partyId && !party && wallet.session && (
+          {partyId && !wallet.snapSession && !wallet.cip103Wallet && <p>Connect your wallet in the navigation bar.</p>}
+          {partyId && !party && wallet.snapSession && (
             <p>Disconnect MetaMask and connect the Canton wallet for your registered party.</p>
           )}
           {review && (
@@ -212,10 +212,10 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
             className="workspace-primary"
             disabled={
               (prep
-                ? !wallet.session
+                ? !wallet.snapSession
                 : grant
-                  ? !wallet.partyWallet
-                  : !wallet.partyWallet && !(wallet.session && party)) ||
+                  ? !wallet.cip103Wallet
+                  : !wallet.cip103Wallet && !(wallet.snapSession && party)) ||
               !partyId ||
               !valid ||
               action.pending ||

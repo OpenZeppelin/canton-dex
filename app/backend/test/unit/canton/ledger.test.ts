@@ -1,9 +1,9 @@
 import { createServer } from 'node:http';
 import { getLogger } from '@logtape/logtape';
 import { afterEach, expect, it, vi } from 'vitest';
-import { activeContractPackageId, exercise, Ledger } from '../../../src/canton/ledger.js';
+import { findActiveContractPackageId, createExerciseCommand, Ledger } from '../../../src/canton/ledger.js';
 
-function ledger(userId: string, origin?: string) {
+function createLedger(userId: string, origin?: string) {
   return new Ledger(origin ?? 'http://ledger.test', {
     configUrl: new URL('/discovery', origin ?? 'http://auth.test'),
     userId,
@@ -12,7 +12,7 @@ function ledger(userId: string, origin?: string) {
   });
 }
 
-function accessToken(sub: string) {
+function createAccessToken(sub: string) {
   const payload = Buffer.from(JSON.stringify({ sub, exp: Math.floor(Date.now() / 1000) + 60 })).toString('base64url');
   return `eyJhbGciOiJIUzI1NiJ9.${payload}.signature`;
 }
@@ -32,7 +32,7 @@ it('keeps SDK credentials isolated, refreshes expired tokens, and preserves the 
     Response.json({ transaction: { updateId: 'committed' } }),
   );
   let pageMode: 'valid' | 'cursor' | 'offset' | 'package' = 'valid';
-  const contract = (id: string) => ({
+  const createContract = (id: string) => ({
     contractEntry: {
       JsActiveContract: {
         createdEvent: {
@@ -53,7 +53,7 @@ it('keeps SDK credentials isolated, refreshes expired tokens, and preserves the 
       const authorization = request.headers.get('authorization') ?? '';
       const identity = Buffer.from(authorization.slice('Basic '.length), 'base64').toString().split(':')[0] ?? '';
       tokens.push(identity);
-      return Response.json({ access_token: accessToken(identity), expires_in: 60 });
+      return Response.json({ access_token: createAccessToken(identity), expires_in: 60 });
     }
     const token = (request.headers.get('authorization') ?? '').slice('Bearer '.length);
     const identity = (JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString()) as { sub: string })
@@ -91,7 +91,7 @@ it('keeps SDK credentials isolated, refreshes expired tokens, and preserves the 
       });
       return Response.json({
         activeAtOffset: pageMode === 'offset' ? 124 : 123,
-        activeContracts: [contract(body.pageToken ? 'second' : 'first')],
+        activeContracts: [createContract(body.pageToken ? 'second' : 'first')],
         nextPageToken: pageMode === 'cursor' || !body.pageToken ? 'page-2' : null,
       });
     }
@@ -108,19 +108,19 @@ it('keeps SDK credentials isolated, refreshes expired tokens, and preserves the 
     if (url.pathname === '/v2/commands/submit-and-wait-for-transaction') return submit(identity, await request.json());
     throw new Error(`Unexpected request: ${request.method} ${url.pathname}`);
   });
-  const client = ledger('operator');
-  const other = ledger('provisioner');
-  expect(await Promise.all([client.primaryParty(), other.primaryParty()])).toEqual([
+  const client = createLedger('operator');
+  const other = createLedger('provisioner');
+  expect(await Promise.all([client.loadPrimaryParty(), other.loadPrimaryParty()])).toEqual([
     'operator-party',
     'provisioner-party',
   ]);
-  await Promise.all([client.primaryParty(), other.primaryParty()]);
+  await Promise.all([client.loadPrimaryParty(), other.loadPrimaryParty()]);
   expect(tokens.sort()).toEqual(['operator', 'provisioner']);
   now += 61_000;
-  await client.primaryParty();
+  await client.loadPrimaryParty();
   expect(tokens).toEqual(['operator', 'provisioner', 'operator']);
   expect(getLogger(['core', 'wallet-auth', 'client-credentials-service']).isEnabledFor('info')).toBe(false);
-  expect(await client.contracts('dvv', [delegation])).toEqual(
+  expect(await client.listContracts('dvv', [delegation])).toEqual(
     ['first', 'second'].map((id) => ({
       contractId: id,
       templateId: delegation.id,
@@ -129,14 +129,14 @@ it('keeps SDK credentials isolated, refreshes expired tokens, and preserves the 
       createdAt: '2026-01-01T00:00:00Z',
     })),
   );
-  await expect(activeContractPackageId(client.api, 'first', 'dvv')).resolves.toBe('package-id');
+  await expect(findActiveContractPackageId(client.api, 'first', 'dvv')).resolves.toBe('package-id');
   pageMode = 'cursor';
-  await expect(client.contracts('dvv', [delegation])).rejects.toThrow('repeated');
+  await expect(client.listContracts('dvv', [delegation])).rejects.toThrow('repeated');
   pageMode = 'offset';
-  await expect(client.contracts('dvv', [delegation])).rejects.toThrow('snapshot');
+  await expect(client.listContracts('dvv', [delegation])).rejects.toThrow('snapshot');
   pageMode = 'package';
-  await expect(client.contracts('dvv', [delegation])).rejects.toThrow('does not match the configured package IDs');
-  const command = exercise(delegation, 'disclosed', 'VenueDelegation_GrantPoolAccess', {
+  await expect(client.listContracts('dvv', [delegation])).rejects.toThrow('does not match the configured package IDs');
+  const command = createExerciseCommand(delegation, 'disclosed', 'VenueDelegation_GrantPoolAccess', {
     configCid: 'config',
     trader: 'trader',
   });
@@ -165,7 +165,7 @@ it('checks the participant’s authenticated user before the first command and a
   let now = Date.now();
   vi.spyOn(Date, 'now').mockImplementation(() => now);
   let userId = 'someone-else';
-  const token = vi.fn(() => ({ access_token: accessToken('operator'), expires_in: 60 }));
+  const token = vi.fn(() => ({ access_token: createAccessToken('operator'), expires_in: 60 }));
   const authenticate = vi.fn(() => ({ user: { id: userId } }));
   const submit = vi.fn(() => ({ transaction: { updateId: 'ok' } }));
   const routes: Record<string, () => object> = {
@@ -181,11 +181,11 @@ it('checks the participant’s authenticated user before the first command and a
     if (!respond) throw new Error(`Unexpected Ledger request: ${path}`);
     return Promise.resolve(Response.json(respond()));
   });
-  const client = ledger('operator');
+  const client = createLedger('operator');
   const mismatch = 'The participant authenticated a different Ledger user';
   await Promise.all([
     expect(client.submit(['party'], [], [])).rejects.toThrow(mismatch),
-    expect(client.sdk()).rejects.toThrow(mismatch),
+    expect(client.loadSdk()).rejects.toThrow(mismatch),
   ]);
   expect(token).toHaveBeenCalledOnce();
   expect(authenticate).toHaveBeenCalledOnce();
@@ -196,7 +196,7 @@ it('checks the participant’s authenticated user before the first command and a
   userId = 'different-user';
   await Promise.all([
     expect(client.submit(['party'], [], [])).rejects.toThrow(mismatch),
-    expect(client.sdk()).rejects.toThrow(mismatch),
+    expect(client.loadSdk()).rejects.toThrow(mismatch),
   ]);
   expect(token).toHaveBeenCalledTimes(2);
   expect(authenticate).toHaveBeenCalledTimes(3);
@@ -227,7 +227,7 @@ it('aborts stalled authentication and ledger response bodies at the HTTP deadlin
       request.url === '/discovery'
         ? { token_endpoint: `${origin}/token` }
         : request.url === '/token'
-          ? { access_token: accessToken('operator') }
+          ? { access_token: createAccessToken('operator') }
           : { version: '3.7.3' };
     response.end(JSON.stringify(body));
   });
@@ -241,8 +241,8 @@ it('aborts stalled authentication and ledger response bodies at the HTTP deadlin
     for (const path of ['/token', '/v2/authenticated-user']) {
       stalled = path;
       closed = Promise.withResolvers<undefined>();
-      const client = ledger('operator', origin);
-      await expect(client.primaryParty()).rejects.toMatchObject({
+      const client = createLedger('operator', origin);
+      await expect(client.loadPrimaryParty()).rejects.toMatchObject({
         cause: { message: 'Participant HTTP request timed out' },
       });
       await closed.promise;

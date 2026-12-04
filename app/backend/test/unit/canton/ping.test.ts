@@ -34,7 +34,7 @@ function mockHistory({ tx = {}, event = {}, pruned = 0 }: { tx?: object; event?:
     events: [{ CreatedEvent: { ...ping, ...event } }],
     ...tx,
   };
-  vi.spyOn(ledger, 'ledgerEnd').mockResolvedValue(42);
+  vi.spyOn(ledger, 'loadLedgerEnd').mockResolvedValue(42);
   vi.spyOn(ledger.api, 'get').mockResolvedValue({ participantPrunedUpToInclusive: pruned });
   const post = vi.fn((resource: string, { body }: { body: { beginOffsetExclusive: number } }) => {
     if (resource !== '/v2/updates/get-updates-page') throw new Error('Unexpected participant operation: ' + resource);
@@ -103,7 +103,7 @@ it('requires complete history to establish absence but accepts a surviving valid
 });
 
 it('rejects an invalid proof deadline before reading ledger history', async () => {
-  const end = vi.spyOn(ledger, 'ledgerEnd');
+  const end = vi.spyOn(ledger, 'loadLedgerEnd');
   await expect(findPing(ledger, { ...query, recordedThrough: 'invalid' })).rejects.toThrow('Invalid ledger timestamp');
   expect(end).not.toHaveBeenCalled();
 });

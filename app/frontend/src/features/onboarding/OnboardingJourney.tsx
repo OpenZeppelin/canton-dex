@@ -7,7 +7,7 @@ interface StatusView {
   message?: string;
   block?: string;
   /** The trader can create or link a party. */
-  registersParty?: true;
+  setsUpParty?: true;
   updatesPaused?: true;
   partyStep?: string;
   accessStep?: string;
@@ -17,17 +17,17 @@ const statusViews: Record<OnboardingStatus, StatusView> = {
   AWAITING_REVIEW_AND_PARTY: {},
   AWAITING_REVIEW: {},
   REJECTED: { updatesPaused: true },
-  AWAITING_PARTY: { registersParty: true },
+  AWAITING_PARTY: { setsUpParty: true },
   PARTY_SUBMITTING: {
     message: 'Waiting for the participant to confirm your signed registration.',
     partyStep: 'Registering party',
   },
   PARTY_REJECTED: {
     message: 'The participant rejected the registration. Prepare a new request with your wallet.',
-    registersParty: true,
+    setsUpParty: true,
     partyStep: 'Prepare registration again',
   },
-  PARTY_CONFLICT: { registersParty: true, partyStep: 'Choose another party' },
+  PARTY_CONFLICT: { setsUpParty: true, partyStep: 'Choose another party' },
   PARTY_UNRESOLVED: {
     message: 'Your signature is saved. You can check for confirmation or retry the same signed registration.',
     partyStep: 'Confirming party',
@@ -50,7 +50,7 @@ const registrationBlocks: Record<PartyRegistrationBlock, string> = {
     'Canton could not verify your session. Sign out and sign in again before you resume registration.',
 };
 
-export function onboardingView(onboarding: Onboarding | null | undefined): StatusView {
+export function getOnboardingView(onboarding: Onboarding | null | undefined): StatusView {
   if (!onboarding) return {};
   const reason = onboarding.party?.registrationBlock;
   if (onboarding.status === 'PARTY_REJECTED' && reason)
@@ -60,7 +60,7 @@ export function onboardingView(onboarding: Onboarding | null | undefined): Statu
 
 export function OnboardingJourney({ onboarding }: { onboarding: Onboarding | null }) {
   const status = onboarding?.status;
-  const view = onboardingView(onboarding);
+  const view = getOnboardingView(onboarding);
   const approved = onboarding?.review?.decision === 'APPROVED';
   const rejected = onboarding?.review?.decision === 'REJECTED';
   const partyReady = !!onboarding?.verifiedPartyId;

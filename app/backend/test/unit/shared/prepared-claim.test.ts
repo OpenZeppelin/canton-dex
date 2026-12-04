@@ -1,12 +1,12 @@
 import type { FaucetPreparation } from '@canton-dex/shared';
-import { ClaimMismatch, preparedTransactionHash, verifyPreparedClaim } from '@canton-dex/shared/prepared-claim';
+import { ClaimMismatch, computePreparedTransactionHash, verifyPreparedClaim } from '@canton-dex/shared/prepared-claim';
 import { PreparedTransaction, type Exercise, type Value } from '@canton-network/core-ledger-proto';
 import { describe, expect, it } from 'vitest';
 import { claimant, preparedClaim } from '../../prepared-claim-fixture.js';
 
 type Decoded = Required<Pick<PreparedTransaction, 'transaction' | 'metadata'>>;
 
-function exercises({ transaction }: Decoded): Exercise[] {
+function getExercises({ transaction }: Decoded): Exercise[] {
   return transaction.nodes.flatMap(({ versionedNode }) =>
     versionedNode.oneofKind === 'v1' && versionedNode.v1.nodeType.oneofKind === 'exercise'
       ? [versionedNode.v1.nodeType.exercise]
@@ -15,13 +15,13 @@ function exercises({ transaction }: Decoded): Exercise[] {
 }
 
 function claimOf(decoded: Decoded): Exercise {
-  const claim = exercises(decoded).find(({ choiceId }) => choiceId === 'TestTokenGrant_Claim');
+  const claim = getExercises(decoded).find(({ choiceId }) => choiceId === 'TestTokenGrant_Claim');
   if (!claim) throw new Error('The fixture holds no claim');
   return claim;
 }
 
 /** A field of the grant's create argument. */
-function grantField(decoded: Decoded, label: string): Value {
+function getGrantField(decoded: Decoded, label: string): Value {
   const { contractId } = claimOf(decoded);
   const grant = decoded.metadata.inputContracts.flatMap(({ contract }) =>
     contract.oneofKind === 'v1' && contract.v1.contractId === contractId ? [contract.v1] : [],
@@ -33,13 +33,13 @@ function grantField(decoded: Decoded, label: string): Value {
 }
 
 /** Changes the prepared transaction and describes it with its own new hash, as a dishonest venue would. */
-async function forged(change: (decoded: Decoded) => void, rehash = true): Promise<FaucetPreparation> {
+async function forgeClaim(change: (decoded: Decoded) => void, rehash = true): Promise<FaucetPreparation> {
   const decoded = PreparedTransaction.fromBinary(Buffer.from(preparedClaim.preparedTransaction, 'base64'));
   if (!decoded.transaction || !decoded.metadata) throw new Error('The fixture is incomplete');
   change(decoded as Decoded);
   const preparedTransaction = Buffer.from(PreparedTransaction.toBinary(decoded)).toString('base64');
   const hash = rehash
-    ? Buffer.from(await preparedTransactionHash(preparedTransaction)).toString('base64')
+    ? Buffer.from(await computePreparedTransactionHash(preparedTransaction)).toString('base64')
     : preparedClaim.hash;
   return { ...preparedClaim, preparedTransaction, hash };
 }
@@ -61,7 +61,7 @@ describe('a prepared faucet claim', () => {
   });
 
   it('keeps its hash when it is encoded again unchanged', async () => {
-    expect(await forged(() => {})).toEqual(preparedClaim);
+    expect(await forgeClaim(() => {})).toEqual(preparedClaim);
   });
 
   const [base, quote] = preparedClaim.amounts as [FaucetPreparation['amounts'][0], FaucetPreparation['amounts'][0]];
@@ -108,7 +108,7 @@ describe('a prepared faucet claim', () => {
     [
       'consumes a contract it did not create',
       (decoded) => {
-        const offer = exercises(decoded).find(({ choiceId }) => choiceId === 'TokenRules_OfferMint');
+        const offer = getExercises(decoded).find(({ choiceId }) => choiceId === 'TokenRules_OfferMint');
         if (!offer) throw new Error('The fixture offers no mint');
         offer.consuming = true;
       },
@@ -116,12 +116,12 @@ describe('a prepared faucet claim', () => {
     ],
     [
       'claims a grant issued to another party',
-      (decoded) => (grantField(decoded, 'recipient').sum = { oneofKind: 'party', party: 'other::1220' }),
+      (decoded) => (getGrantField(decoded, 'recipient').sum = { oneofKind: 'party', party: 'other::1220' }),
       'issued to another party',
     ],
     [
       'claims a grant with another ID',
-      (decoded) => (grantField(decoded, 'grantId').sum = { oneofKind: 'text', text: 'another-grant' }),
+      (decoded) => (getGrantField(decoded, 'grantId').sum = { oneofKind: 'text', text: 'another-grant' }),
       'not the one requested',
     ],
     [
@@ -130,12 +130,12 @@ describe('a prepared faucet claim', () => {
       'not a test-token grant',
     ],
   ])('fails for a transaction that %s, even with its own hash', async (_case, change, reason) => {
-    await expectMismatch(await forged(change), claimant, reason);
+    await expectMismatch(await forgeClaim(change), claimant, reason);
   });
 
   it('fails for a transaction with a second root', async () => {
     // The participant's hash covers each node once, so this transaction has no hash of its own.
-    const twoRoots = await forged(({ transaction }) => transaction.roots.push('1'), false);
+    const twoRoots = await forgeClaim(({ transaction }) => transaction.roots.push('1'), false);
     await expectMismatch(twoRoots, claimant, 'not a single claim');
   });
 

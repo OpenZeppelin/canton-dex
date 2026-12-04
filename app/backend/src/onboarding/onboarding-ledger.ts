@@ -1,20 +1,20 @@
 import { isDeepStrictEqual } from 'node:util';
-import { pingArguments } from '@canton-dex/shared';
+import { createPingArguments } from '@canton-dex/shared';
 import { findPing, pingPackageId, pingTemplateId } from '../canton/ping.js';
 import { scanHistory } from '../canton/history.js';
 import {
-  exercise,
-  packageRegistered,
-  readableParties,
+  createExerciseCommand,
+  isPackageRegistered,
+  getReadableParties,
   requireObject,
   requireText,
-  serviceUserRights,
+  listServiceUserRights,
   type Transaction,
 } from '../canton/ledger.js';
 import { HttpError } from '../platform/errors.js';
 import type { StoredPartyChallenge } from '../platform/database.js';
-import { packages, type Packages } from '../venue/packages.js';
-import { delegatedPools, operatorLedger, reviewTransferred, venueSynchronizer } from '../venue/pools.js';
+import { loadPackages, type Packages } from '../venue/packages.js';
+import { listDelegatedPools, operatorLedger, isReviewTransferred, loadVenueSynchronizer } from '../venue/pools.js';
 import { admitParty } from './party-admission.js';
 
 const GRANT_CHOICE = 'VenueDelegation_GrantPoolAccess';
@@ -27,15 +27,15 @@ export interface Issuance {
 
 export interface OnboardingLedger {
   readonly pingTemplateId: string;
-  reviewTransferred(reviewer: string, successor: string, poolIds: readonly string[]): Promise<boolean>;
-  pingContext(): Promise<Pick<StoredPartyChallenge, 'operator' | 'beginOffset'>>;
+  isReviewTransferred(reviewer: string, successor: string, poolIds: readonly string[]): Promise<boolean>;
+  loadPingContext(): Promise<Pick<StoredPartyChallenge, 'operator' | 'beginOffset'>>;
   admitParty(
     party: Pick<StoredPartyChallenge, 'partyId' | 'operator'> & { synchronizerId?: string },
     poolIds: readonly string[],
   ): Promise<{ synchronizerId: string; hosting: 'venue' | 'remote' }>;
   hasPing(challenge: StoredPartyChallenge & { nonce: string; expiresAt: string }): Promise<boolean>;
   /** Reads the current ledger end so onboarding can save it before the first submission. */
-  ledgerEnd(): Promise<number>;
+  loadLedgerEnd(): Promise<number>;
   /** Finds a committed issuance without submitting a command. Undefined means the covered history contains none. */
   recover(
     commandId: string,
@@ -87,9 +87,9 @@ function parseIssuance(
   return { updateId: transaction.updateId, grants };
 }
 
-async function operatorReaders(operator: string, unavailable: HttpError) {
-  const rights = await serviceUserRights(operatorLedger).catch(() => []);
-  const parties = readableParties(rights);
+async function loadOperatorReaders(operator: string, unavailable: HttpError) {
+  const rights = await listServiceUserRights(operatorLedger).catch(() => []);
+  const parties = getReadableParties(rights);
   if (parties !== 'any' && !parties.includes(operator)) throw unavailable;
   return parties;
 }
@@ -114,7 +114,7 @@ async function findIssuance(
   const history = await scanHistory(
     operatorLedger,
     beginOffset,
-    () => operatorReaders(operator, unavailable),
+    () => loadOperatorReaders(operator, unavailable),
     [templates.delegation.query, templates.access.query],
     (tx) => (tx.commandId === commandId ? tx : undefined),
   );
@@ -144,7 +144,7 @@ async function findIssuance(
 }
 
 async function requirePingPackage() {
-  if (!(await packageRegistered(operatorLedger.api, pingPackageId))) {
+  if (!(await isPackageRegistered(operatorLedger.api, pingPackageId))) {
     throw new HttpError(
       503,
       `The venue participant is missing the trusted Ping package ${pingPackageId}. Contact the venue operator.`,
@@ -155,14 +155,14 @@ async function requirePingPackage() {
 
 export const onboardingLedger: OnboardingLedger = {
   pingTemplateId,
-  reviewTransferred,
-  async pingContext() {
-    const operator = await operatorLedger.primaryParty();
-    const [beginOffset] = await Promise.all([operatorLedger.ledgerEnd(), requirePingPackage()]);
+  isReviewTransferred,
+  async loadPingContext() {
+    const operator = await operatorLedger.loadPrimaryParty();
+    const [beginOffset] = await Promise.all([operatorLedger.loadLedgerEnd(), requirePingPackage()]);
     return { operator, beginOffset };
   },
   async admitParty({ partyId, operator, synchronizerId: expected }, poolIds) {
-    const synchronizerId = await venueSynchronizer(operator);
+    const synchronizerId = await loadVenueSynchronizer(operator);
     if (expected && expected !== synchronizerId) {
       throw new HttpError(409, 'The venue synchronizer changed. Link the party again.', 'PARTY_CHALLENGE_REPLACED');
     }
@@ -171,7 +171,7 @@ export const onboardingLedger: OnboardingLedger = {
   async hasPing(challenge) {
     const unavailable = new HttpError(503, 'The service cannot read the operator’s Ping history');
     const result = await findPing(operatorLedger, {
-      ...pingArguments(challenge.partyId, challenge.operator, challenge.nonce),
+      ...createPingArguments(challenge.partyId, challenge.operator, challenge.nonce),
       synchronizerId: challenge.synchronizerId,
       afterOffset: challenge.beginOffset,
       recordedThrough: challenge.expiresAt,
@@ -179,7 +179,7 @@ export const onboardingLedger: OnboardingLedger = {
       throw unavailable;
     });
     if (result === true) return true;
-    await operatorReaders(challenge.operator, unavailable);
+    await loadOperatorReaders(challenge.operator, unavailable);
     if (result === 'incomplete')
       throw new HttpError(
         503,
@@ -190,18 +190,18 @@ export const onboardingLedger: OnboardingLedger = {
     await requirePingPackage();
     return false;
   },
-  ledgerEnd: () => operatorLedger.ledgerEnd(),
+  loadLedgerEnd: () => operatorLedger.loadLedgerEnd(),
   async recover(commandId, beginOffset, operator, trader, poolIds) {
-    return (await findIssuance(commandId, beginOffset, operator, trader, poolIds, await packages())).issuance;
+    return (await findIssuance(commandId, beginOffset, operator, trader, poolIds, await loadPackages())).issuance;
   },
   async issue(commandId, beginOffset, operator, trader, poolIds, onHistoryChecked) {
     if (poolIds.length === 0 || new Set(poolIds).size !== poolIds.length)
       throw new Error('Expected distinct approved pools');
-    const templates = await packages();
+    const templates = await loadPackages();
     const findCommitted = () => findIssuance(commandId, beginOffset, operator, trader, poolIds, templates);
     const history = await findCommitted();
     if (history.issuance) return history.issuance;
-    const approvedPools = (await delegatedPools(operator))?.filter((pool) => poolIds.includes(pool.poolId)) ?? [];
+    const approvedPools = (await listDelegatedPools(operator))?.filter((pool) => poolIds.includes(pool.poolId)) ?? [];
     if (new Set(approvedPools.map((pool) => pool.poolId)).size !== approvedPools.length) {
       throw new HttpError(
         503,
@@ -214,10 +214,13 @@ export const onboardingLedger: OnboardingLedger = {
       if (issuance) return issuance;
       throw new HttpError(409, 'The venue operator must review the selected pools again', 'REVIEW_AUTHORITY_CHANGED');
     }
-    if ((await operatorLedger.primaryParty()) !== operator)
+    if ((await operatorLedger.loadPrimaryParty()) !== operator)
       throw new HttpError(503, 'The reviewing operator is unavailable');
     const commands = approvedPools.map((pool) =>
-      exercise(templates.delegation, pool.delegationCid, GRANT_CHOICE, { configCid: pool.configCid, trader }),
+      createExerciseCommand(templates.delegation, pool.delegationCid, GRANT_CHOICE, {
+        configCid: pool.configCid,
+        trader,
+      }),
     );
     const dvvs = [...new Set(approvedPools.map((pool) => pool.dvv))];
     // No matching command committed through this offset. Canton deduplicates anything still in flight after it.

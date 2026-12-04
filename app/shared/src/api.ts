@@ -5,11 +5,11 @@
  */
 import { Type, type Static } from '@sinclair/typebox';
 
-const nonBlank = (maxLength: number) => Type.String({ maxLength, pattern: '\\S' });
+const createNonBlank = (maxLength: number) => Type.String({ maxLength, pattern: '\\S' });
 
 export type Role = 'TRADER' | 'OPERATOR';
 
-/** `partyId` is null until onboarding confirms the trader's party. */
+/** `partyId` is null until the trader has a verified party. */
 export interface Profile {
   accountId: string;
   displayName: string;
@@ -35,8 +35,8 @@ export const OnboardingDocument = Type.Object(
   {
     id: Type.String({ format: 'uuid' }),
     category: DocumentCategory,
-    fileName: nonBlank(200),
-    mediaType: nonBlank(120),
+    fileName: createNonBlank(200),
+    mediaType: createNonBlank(120),
     sizeBytes: Type.Integer({ minimum: 0, maximum: 10_485_760 }),
     simulated: Type.Literal(true),
   },
@@ -47,7 +47,7 @@ export type OnboardingDocument = Static<typeof OnboardingDocument>;
 /** The body of `POST /v1/onboardings`. Document IDs must be distinct. */
 export const OnboardingApplication = Type.Object(
   {
-    legalName: nonBlank(120),
+    legalName: createNonBlank(120),
     countryCode: Type.String({ pattern: '^[A-Z]{2}$' }),
     documents: Type.Array(OnboardingDocument, { minItems: 1, maxItems: 10 }),
   },
@@ -61,7 +61,7 @@ export type OnboardingPath = Static<typeof OnboardingPath>;
 /** The name part of a party identifier, such as `dex_acme`. */
 export const PartyHint = Type.String({ pattern: '^dex_[a-z0-9][a-z0-9_]*$', maxLength: 64 });
 
-export const ApprovedPoolIds = Type.Array(nonBlank(500), { minItems: 1, maxItems: 20 });
+export const ApprovedPoolIds = Type.Array(createNonBlank(500), { minItems: 1, maxItems: 20 });
 
 /** The body of a review. An approval names one to twenty pools; a rejection names none and has no party hint. */
 export const ReviewDecision = Type.Union([
@@ -94,7 +94,7 @@ export interface Review {
 }
 
 /** The body of `POST /v1/onboardings/:id/party/prepare`: base64 DER SubjectPublicKeyInfo, Ed25519 or secp256k1. */
-export const PartyKey = Type.Object({ publicKey: nonBlank(200) }, { additionalProperties: false });
+export const PartyKey = Type.Object({ publicKey: createNonBlank(200) }, { additionalProperties: false });
 export type PartyKey = Static<typeof PartyKey>;
 
 // Canton splits on the first ::. Each component may contain a single colon or spaces.
@@ -124,7 +124,7 @@ export interface PartyChallenge {
 }
 
 /** The Ping arguments that the wallet submits and the venue verifies for this challenge. */
-export function pingArguments(partyId: string, operator: string, challenge: string) {
+export function createPingArguments(partyId: string, operator: string, challenge: string) {
   return { initiator: partyId, responder: operator, id: challenge };
 }
 
@@ -132,7 +132,7 @@ export function pingArguments(partyId: string, operator: string, challenge: stri
 export const PartySubmission = Type.Object(
   {
     preparationId,
-    signature: Type.Optional(nonBlank(100)),
+    signature: Type.Optional(createNonBlank(100)),
   },
   { additionalProperties: false },
 );
@@ -179,13 +179,13 @@ export interface PartyPreparation extends PartyTopology {
  * Returns the milliseconds until expiry, measured from `now` in Unix milliseconds.
  * Zero means the preparation has just expired. An invalid expiry returns `NaN`.
  */
-export function preparationTimeRemaining(expiresAt: string, now: number): number {
+export function getPreparationTimeRemaining(expiresAt: string, now: number): number {
   return Date.parse(expiresAt) - now;
 }
 
 /** A proof is usable only while its deadline is valid and still in the future. */
 export function isPreparationExpired(expiresAt: string, now = Date.now()): boolean {
-  return !(preparationTimeRemaining(expiresAt, now) > 0);
+  return !(getPreparationTimeRemaining(expiresAt, now) > 0);
 }
 
 /** One pool grant created by the issuance transaction. The grant is the on-ledger evidence of the approval. */
@@ -222,7 +222,7 @@ export interface Onboarding {
 }
 
 /** Returns the party name chosen by the operator, or the suggested name when the review has none. */
-export function registrationPartyHint(onboarding: Onboarding): string {
+export function getRegistrationPartyHint(onboarding: Onboarding): string {
   return onboarding.review?.partyHint ?? onboarding.suggestedPartyHint;
 }
 
@@ -241,7 +241,7 @@ export function unitsToDecimal(units: bigint): string {
 }
 
 export const TokenAmount = Type.Object(
-  { instrumentId: nonBlank(100), amount: Type.String({ pattern: DECIMAL.source }) },
+  { instrumentId: createNonBlank(100), amount: Type.String({ pattern: DECIMAL.source }) },
   { additionalProperties: false },
 );
 export type TokenAmount = Static<typeof TokenAmount>;
@@ -301,7 +301,7 @@ export interface WalletFaucetGrant {
 
 /** The body of `POST /v1/faucet/claims/submit`. */
 export const FaucetSubmission = Type.Object(
-  { grantId: Type.String({ format: 'uuid' }), signature: nonBlank(100) },
+  { grantId: Type.String({ format: 'uuid' }), signature: createNonBlank(100) },
   { additionalProperties: false },
 );
 export type FaucetSubmission = Static<typeof FaucetSubmission>;

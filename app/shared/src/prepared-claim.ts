@@ -24,12 +24,12 @@ function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw new ClaimMismatch(message);
 }
 
-function onlyParty(parties: readonly string[] | undefined, party: string): boolean {
+function isOnlyParty(parties: readonly string[] | undefined, party: string): boolean {
   return parties?.length === 1 && parties[0] === party;
 }
 
 /** Reads a record's fields by label. A record without labels, or with a repeated one, has no readable fields. */
-function recordFields(value: Value | undefined): Map<string, Value> {
+function getRecordFields(value: Value | undefined): Map<string, Value> {
   const fields = new Map<string, Value>();
   if (value?.sum.oneofKind !== 'record') return fields;
   for (const { label, value: field } of value.sum.record.fields) {
@@ -39,7 +39,7 @@ function recordFields(value: Value | undefined): Map<string, Value> {
   return fields;
 }
 
-function scalar(value: Value | undefined, kind: 'party' | 'text' | 'numeric'): string | undefined {
+function getScalar(value: Value | undefined, kind: 'party' | 'text' | 'numeric'): string | undefined {
   const sum = value?.sum;
   if (sum?.oneofKind === 'party' && kind === 'party') return sum.party;
   if (sum?.oneofKind === 'text' && kind === 'text') return sum.text;
@@ -47,19 +47,19 @@ function scalar(value: Value | undefined, kind: 'party' | 'text' | 'numeric'): s
   return undefined;
 }
 
-function grantedAmounts(value: Value | undefined): TokenAmount[] {
+function parseGrantedAmounts(value: Value | undefined): TokenAmount[] {
   check(value?.sum.oneofKind === 'list', 'The grant lists no amounts');
   return value.sum.list.elements.map((element) => {
-    const fields = recordFields(element);
-    const instrumentId = scalar(fields.get('instrumentId'), 'text');
-    const amount = scalar(fields.get('amount'), 'numeric');
+    const fields = getRecordFields(element);
+    const instrumentId = getScalar(fields.get('instrumentId'), 'text');
+    const amount = getScalar(fields.get('amount'), 'numeric');
     check(instrumentId && amount && /^\d+(\.\d+)?$/.test(amount), 'The grant holds an unreadable amount');
     return { instrumentId, amount: unitsToDecimal(decimalToUnits(amount)) };
   });
 }
 
 /** Recomputes the participant's 32-byte hash of a base64 prepared transaction. */
-export async function preparedTransactionHash(preparedTransaction: string): Promise<Uint8Array<ArrayBuffer>> {
+export async function computePreparedTransactionHash(preparedTransaction: string): Promise<Uint8Array<ArrayBuffer>> {
   return base64ToBytes(
     await hashPreparedTransaction(preparedTransaction, 'base64', {
       hashingScheme: PREPARED_TRANSACTION_HASHING_SCHEME,
@@ -80,7 +80,7 @@ export async function verifyPreparedClaim(
 ): Promise<{ hash: Uint8Array<ArrayBuffer>; amounts: TokenAmount[] }> {
   const { transaction, metadata } = decodePreparedTransaction(preparation.preparedTransaction);
   check(transaction && metadata, 'The prepared claim is incomplete');
-  check(onlyParty(metadata.submitterInfo?.actAs, partyId), 'The claim does not act as this party alone');
+  check(isOnlyParty(metadata.submitterInfo?.actAs, partyId), 'The claim does not act as this party alone');
 
   const exercises: Exercise[] = [];
   const created = new Set<string>();
@@ -103,7 +103,7 @@ export async function verifyPreparedClaim(
       claim.templateId.entityName === GRANT_TEMPLATE &&
       !claim.interfaceId &&
       claim.consuming &&
-      onlyParty(claim.actingParties, partyId),
+      isOnlyParty(claim.actingParties, partyId),
     'The transaction does not claim a test-token grant as this party',
   );
   for (const exercise of exercises) {
@@ -121,10 +121,10 @@ export async function verifyPreparedClaim(
       grant.templateId.entityName === GRANT_TEMPLATE,
     'The claimed contract is not a test-token grant',
   );
-  const fields = recordFields(grant.argument);
-  check(scalar(fields.get('recipient'), 'party') === partyId, 'The grant is issued to another party');
-  check(scalar(fields.get('grantId'), 'text') === preparation.grantId, 'The grant is not the one requested');
-  const amounts = grantedAmounts(fields.get('amounts'));
+  const fields = getRecordFields(grant.argument);
+  check(getScalar(fields.get('recipient'), 'party') === partyId, 'The grant is issued to another party');
+  check(getScalar(fields.get('grantId'), 'text') === preparation.grantId, 'The grant is not the one requested');
+  const amounts = parseGrantedAmounts(fields.get('amounts'));
   check(
     amounts.length === preparation.amounts.length &&
       amounts.every(
@@ -136,7 +136,7 @@ export async function verifyPreparedClaim(
   );
 
   const described = base64ToBytes(preparation.hash);
-  const hash = await preparedTransactionHash(preparation.preparedTransaction);
+  const hash = await computePreparedTransactionHash(preparation.preparedTransaction);
   check(
     hash.length === 32 && described.length === hash.length && hash.every((byte, index) => byte === described[index]),
     'The hash is not the hash of the prepared claim',

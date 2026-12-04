@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DexClientError } from './client.js';
-import { clientAnswering, jsonResponse } from './test-support.js';
+import { createClientAnswering, createJsonResponse } from './test-support.js';
 
 const TOKEN = 'header.payload.signature';
 const APPLICATION = { legalName: 'Acme', countryCode: 'PT', documents: [] };
 
-function unreadableResponse(status: number) {
+function createUnreadableResponse(status: number) {
   const response = new Response(null, { status });
   response.text = () => Promise.reject(new TypeError('The connection dropped'));
   return response;
@@ -18,15 +18,19 @@ describe('request destination, credentials and body', () => {
     ['/api', '/api/v1/me'],
     ['', '/v1/me'],
   ])('joins %j without changing its origin or prefix', async (baseUrl, expected) => {
-    const { client, calls } = clientAnswering(() => jsonResponse(200, {}), { baseUrl });
-    await client.me();
+    const { client, calls } = createClientAnswering(() => createJsonResponse(200, {}), { baseUrl });
+    await client.loadProfile();
     expect(calls[0]?.url).toBe(expected);
   });
 
   it.each(['GET', 'POST'] as const)('sends only explicit headers and body on %s', async (method) => {
-    const { client, calls } = clientAnswering(() => jsonResponse(200, {}), { getAccessToken: () => TOKEN });
+    const { client, calls } = createClientAnswering(() => createJsonResponse(200, {}), {
+      loadAccessToken: () => TOKEN,
+    });
     const signal = new AbortController().signal;
-    await (method === 'GET' ? client.me({ signal }) : client.onboarding.submitApplication(APPLICATION, { signal }));
+    await (method === 'GET'
+      ? client.loadProfile({ signal })
+      : client.onboarding.submitApplication(APPLICATION, { signal }));
     expect(calls).toEqual([
       {
         url: `https://venue.example.com/v1/${method === 'GET' ? 'me' : 'onboardings'}`,
@@ -49,9 +53,9 @@ describe('request destination, credentials and body', () => {
     ['returns null', () => null, undefined],
     ['returns a blank token', () => '   ', undefined],
     ['fails', () => Promise.reject(expired), expired],
-  ])('reports authentication without sending when the token provider %s', async (_name, getAccessToken, cause) => {
-    const { client, calls } = clientAnswering(() => jsonResponse(200, {}), { getAccessToken });
-    await expect(client.me()).rejects.toMatchObject({ kind: 'authentication', cause });
+  ])('reports authentication without sending when the token provider %s', async (_name, loadAccessToken, cause) => {
+    const { client, calls } = createClientAnswering(() => createJsonResponse(200, {}), { loadAccessToken });
+    await expect(client.loadProfile()).rejects.toMatchObject({ kind: 'authentication', cause });
     expect(calls).toHaveLength(0);
   });
 });
@@ -64,14 +68,14 @@ describe('response failures', () => {
       detail: 'This application already has a different review',
       code: 'REVIEW_CONFLICT',
     };
-    const { client, calls } = clientAnswering(
+    const { client, calls } = createClientAnswering(
       () =>
-        jsonResponse(
+        createJsonResponse(
           409,
           { ...problem, type: 'about:blank', code: problem.code, extra: 1 },
           'application/problem+json',
         ),
-      { getAccessToken: () => TOKEN },
+      { loadAccessToken: () => TOKEN },
     );
     const error: unknown = await client.onboarding.submitApplication(APPLICATION).catch((failure: unknown) => failure);
     expect(error).toBeInstanceOf(DexClientError);
@@ -82,13 +86,13 @@ describe('response failures', () => {
 
   it.each([
     [401, () => new Response('<html>gateway</html>', { status: 401 })],
-    [403, () => jsonResponse(403, null)],
+    [403, () => createJsonResponse(403, null)],
     [404, () => new Response('', { status: 404 })],
     [500, () => new Response('{"detail":', { status: 500 })],
-    [503, () => unreadableResponse(503)],
+    [503, () => createUnreadableResponse(503)],
   ] as const)('preserves HTTP %i even without a usable problem body', async (status, reply) => {
-    const { client } = clientAnswering(reply);
-    await expect(client.onboarding.mine()).rejects.toMatchObject({
+    const { client } = createClientAnswering(reply);
+    await expect(client.onboarding.loadOwnOnboarding()).rejects.toMatchObject({
       kind: 'http',
       status,
       problem: undefined,
@@ -100,19 +104,19 @@ describe('response failures', () => {
     ['empty', () => new Response('')],
     ['HTML', () => new Response('<html>ok</html>')],
     ['malformed JSON', () => new Response('{"id":')],
-    ['a primitive', () => jsonResponse(200, 'ok')],
+    ['a primitive', () => createJsonResponse(200, 'ok')],
     ['no content', () => new Response(null, { status: 204 })],
-    ['unreadable', () => unreadableResponse(200)],
+    ['unreadable', () => createUnreadableResponse(200)],
   ] as const)('rejects a successful response whose body is %s', async (_name, reply) => {
-    const { client } = clientAnswering(reply);
-    await expect(client.me()).rejects.toMatchObject({ kind: 'response' });
+    const { client } = createClientAnswering(reply);
+    await expect(client.loadProfile()).rejects.toMatchObject({ kind: 'response' });
   });
 
   it.each(['GET', 'POST'] as const)('reports a network failure without retrying %s', async (method) => {
     const cause = new TypeError('Failed to fetch');
-    const { client, calls } = clientAnswering(() => Promise.reject(cause));
+    const { client, calls } = createClientAnswering(() => Promise.reject(cause));
     await expect(
-      method === 'GET' ? client.me() : client.onboarding.submitApplication(APPLICATION),
+      method === 'GET' ? client.loadProfile() : client.onboarding.submitApplication(APPLICATION),
     ).rejects.toMatchObject({
       kind: 'network',
       status: undefined,
@@ -126,10 +130,10 @@ describe('cancellation', () => {
   const reason = new Error('Caller left');
 
   it('preserves an existing abort without invoking auth or fetch', async () => {
-    const getAccessToken = vi.fn(() => TOKEN);
-    const { client, calls } = clientAnswering(() => jsonResponse(200, {}), { getAccessToken });
-    await expect(client.me({ signal: AbortSignal.abort(reason) })).rejects.toBe(reason);
-    expect(getAccessToken).not.toHaveBeenCalled();
+    const loadAccessToken = vi.fn(() => TOKEN);
+    const { client, calls } = createClientAnswering(() => createJsonResponse(200, {}), { loadAccessToken });
+    await expect(client.loadProfile({ signal: AbortSignal.abort(reason) })).rejects.toBe(reason);
+    expect(loadAccessToken).not.toHaveBeenCalled();
     expect(calls).toHaveLength(0);
   });
 
@@ -139,13 +143,13 @@ describe('cancellation', () => {
     ['rejects', () => Promise.reject(new Error('Session expired'))],
   ] as const)('preserves the abort when the token provider %s', async (_name, answer) => {
     const controller = new AbortController();
-    const { client, calls } = clientAnswering(() => jsonResponse(200, {}), {
-      getAccessToken: () => {
+    const { client, calls } = createClientAnswering(() => createJsonResponse(200, {}), {
+      loadAccessToken: () => {
         controller.abort(reason);
         return answer();
       },
     });
-    await expect(client.me({ signal: controller.signal })).rejects.toBe(reason);
+    await expect(client.loadProfile({ signal: controller.signal })).rejects.toBe(reason);
     expect(calls).toHaveLength(0);
   });
 
@@ -155,13 +159,13 @@ describe('cancellation', () => {
       controller.abort(reason);
       return Promise.reject(new TypeError('Connection dropped'));
     };
-    const { client, calls } = clientAnswering(() => {
+    const { client, calls } = createClientAnswering(() => {
       if (stage === 'fetch') return fail();
       const response = new Response('{}');
       response.text = fail;
       return response;
     });
-    await expect(client.me({ signal: controller.signal })).rejects.toBe(reason);
+    await expect(client.loadProfile({ signal: controller.signal })).rejects.toBe(reason);
     expect(calls).toHaveLength(1);
     expect(calls[0]?.signal).toBe(controller.signal);
   });
@@ -177,8 +181,8 @@ describe('problem details', () => {
     [500, undefined, 'The request could not be completed'],
     [503, 'PARTY_ALLOCATION_UNCONFIRMED', 'The participant has not confirmed this party'],
   ] as const)('exposes the status, code and detail of HTTP %i', async (status, code, detail) => {
-    const { client, calls } = clientAnswering(() =>
-      jsonResponse(status, { status, detail, ...(code ? { code } : {}) }, 'application/problem+json'),
+    const { client, calls } = createClientAnswering(() =>
+      createJsonResponse(status, { status, detail, ...(code ? { code } : {}) }, 'application/problem+json'),
     );
     const error: unknown = await client.onboarding.submitApplication(APPLICATION).catch((failure: unknown) => failure);
     expect(error).toBeInstanceOf(DexClientError);
@@ -189,8 +193,8 @@ describe('problem details', () => {
   });
 
   it('describes the failure with the title when the problem has no detail', async () => {
-    const { client } = clientAnswering(() => jsonResponse(404, { title: 'Not Found', status: 404 }));
-    await expect(client.me()).rejects.toMatchObject({
+    const { client } = createClientAnswering(() => createJsonResponse(404, { title: 'Not Found', status: 404 }));
+    await expect(client.loadProfile()).rejects.toMatchObject({
       message: 'HTTP 404: Not Found',
       problem: { title: 'Not Found' },
     });
@@ -202,8 +206,8 @@ describe('problem details', () => {
     ['a string', 'Conflict'],
     ['an empty object', {}],
   ])('ignores a problem body made of %s', async (_name, body) => {
-    const { client } = clientAnswering(() => jsonResponse(409, body));
-    await expect(client.me()).rejects.toMatchObject({
+    const { client } = createClientAnswering(() => createJsonResponse(409, body));
+    await expect(client.loadProfile()).rejects.toMatchObject({
       kind: 'http',
       status: 409,
       problem: undefined,
@@ -212,8 +216,10 @@ describe('problem details', () => {
   });
 
   it('keeps the well-typed fields of a partly malformed problem', async () => {
-    const { client } = clientAnswering(() => jsonResponse(400, { detail: 7, code: 'INVALID_REQUEST', status: 400 }));
-    const error: unknown = await client.me().catch((failure: unknown) => failure);
+    const { client } = createClientAnswering(() =>
+      createJsonResponse(400, { detail: 7, code: 'INVALID_REQUEST', status: 400 }),
+    );
+    const error: unknown = await client.loadProfile().catch((failure: unknown) => failure);
     expect((error as DexClientError).problem).toEqual({ code: 'INVALID_REQUEST', status: 400 });
     expect((error as DexClientError).message).toBe('HTTP 400');
   });
@@ -221,8 +227,8 @@ describe('problem details', () => {
 
 describe('token provider and base URL corner cases', () => {
   it('reports authentication for an empty token', async () => {
-    const { client, calls } = clientAnswering(() => jsonResponse(200, {}), { getAccessToken: () => '' });
-    await expect(client.me()).rejects.toMatchObject({
+    const { client, calls } = createClientAnswering(() => createJsonResponse(200, {}), { loadAccessToken: () => '' });
+    await expect(client.loadProfile()).rejects.toMatchObject({
       kind: 'authentication',
       message: 'No access token is available',
     });
@@ -231,20 +237,20 @@ describe('token provider and base URL corner cases', () => {
 
   it('reports authentication when the token provider throws synchronously', async () => {
     const cause = new Error('Keycloak is not initialised');
-    const { client, calls } = clientAnswering(() => jsonResponse(200, {}), {
-      getAccessToken: () => {
+    const { client, calls } = createClientAnswering(() => createJsonResponse(200, {}), {
+      loadAccessToken: () => {
         throw cause;
       },
     });
-    await expect(client.me()).rejects.toMatchObject({ kind: 'authentication', cause });
+    await expect(client.loadProfile()).rejects.toMatchObject({ kind: 'authentication', cause });
     expect(calls).toHaveLength(0);
   });
 
   it('reads the token again for every request', async () => {
-    const getAccessToken = vi.fn<() => string>().mockReturnValueOnce('first').mockReturnValueOnce('second');
-    const { client, calls } = clientAnswering(() => jsonResponse(200, {}), { getAccessToken });
-    await client.me();
-    await client.me();
+    const loadAccessToken = vi.fn<() => string>().mockReturnValueOnce('first').mockReturnValueOnce('second');
+    const { client, calls } = createClientAnswering(() => createJsonResponse(200, {}), { loadAccessToken });
+    await client.loadProfile();
+    await client.loadProfile();
     expect(calls.map((call) => call.headers.authorization)).toEqual(['Bearer first', 'Bearer second']);
   });
 
@@ -253,8 +259,8 @@ describe('token provider and base URL corner cases', () => {
     ['https://venue.example.com///', 'https://venue.example.com/v1/me'],
     ['/', '/v1/me'],
   ])('trims whitespace and trailing slashes from %j', async (baseUrl, expected) => {
-    const { client, calls } = clientAnswering(() => jsonResponse(200, {}), { baseUrl });
-    await client.me();
+    const { client, calls } = createClientAnswering(() => createJsonResponse(200, {}), { baseUrl });
+    await client.loadProfile();
     expect(calls[0]?.url).toBe(expected);
   });
 });
@@ -265,8 +271,8 @@ describe('successful bodies', () => {
     ['an array', [{ poolId: 'p', name: 'BASE/QUOTE' }]],
     ['an empty array', []],
   ])('returns %s unchanged', async (_name, body) => {
-    const { client } = clientAnswering(() => jsonResponse(200, body));
-    await expect(client.me()).resolves.toEqual(body);
+    const { client } = createClientAnswering(() => createJsonResponse(200, body));
+    await expect(client.loadProfile()).resolves.toEqual(body);
   });
 
   it.each([
@@ -274,13 +280,13 @@ describe('successful bodies', () => {
     ['a boolean', false],
     ['an empty string', ''],
   ])('rejects %s as a response', async (_name, body) => {
-    const { client } = clientAnswering(() => jsonResponse(200, body));
-    await expect(client.me()).rejects.toMatchObject({ kind: 'response' });
-    await expect(client.onboarding.mine()).rejects.toMatchObject({ kind: 'response' });
+    const { client } = createClientAnswering(() => createJsonResponse(200, body));
+    await expect(client.loadProfile()).rejects.toMatchObject({ kind: 'response' });
+    await expect(client.onboarding.loadOwnOnboarding()).rejects.toMatchObject({ kind: 'response' });
   });
 
   it('accepts any 2xx status', async () => {
-    const { client } = clientAnswering(() => jsonResponse(201, { id: 'created' }));
+    const { client } = createClientAnswering(() => createJsonResponse(201, { id: 'created' }));
     await expect(client.onboarding.submitApplication(APPLICATION)).resolves.toEqual({ id: 'created' });
   });
 });
