@@ -194,7 +194,7 @@ export async function registerParty(trader: Session, id: string, wallet: Wallet)
   const { party } = await trader.client.onboarding.prepareParty(id, { publicKey: wallet.publicKey });
   if (!party) throw new Error('The backend returned no preparation');
   await verifyPreparedTopology(party, wallet.algorithm);
-  return trader.client.onboarding.confirmParty(id, {
+  return trader.client.onboarding.submitParty(id, {
     preparationId: party.preparationId,
     signature: wallet.sign(party.multiHash),
   });

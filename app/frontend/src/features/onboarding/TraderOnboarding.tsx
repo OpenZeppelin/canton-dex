@@ -13,11 +13,11 @@ function retryFor({ id, status, party }: Onboarding, api: DexClient['onboarding'
   if (status === 'PARTY_UNRESOLVED' && party?.preparationId) {
     return {
       label: 'Retry signed registration',
-      run: () => api.confirmParty(id, { preparationId: party.preparationId }),
+      run: () => api.submitParty(id, { preparationId: party.preparationId }),
     };
   }
   if (status === 'LEDGER_PENDING' || status === 'LEDGER_UNRESOLVED') {
-    return { label: 'Retry pool access', run: () => api.issue(id) };
+    return { label: 'Retry pool access', run: () => api.retryIssuance(id) };
   }
 }
 

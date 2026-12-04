@@ -161,7 +161,7 @@ export async function challengeParty(
   return publicChallenge(winner, ledger.pingTemplateId);
 }
 
-export async function confirmParty(
+export async function confirmPartyChallenge(
   services: OnboardingServices,
   id: string,
   trader: Caller,
@@ -247,7 +247,7 @@ export async function submitApplication(
 }
 
 /** Lists all applications, oldest first, for an operator with an active delegation. */
-export async function listApplications(services: OnboardingServices, operator: Caller): Promise<Onboarding[]> {
+export async function listOnboardings(services: OnboardingServices, operator: Caller): Promise<Onboarding[]> {
   await requireDelegatedPools(services, operator);
   return (await store.listApplicationRows(services.db)).map((row) => store.toOnboarding(row));
 }
@@ -257,7 +257,7 @@ export async function listApplications(services: OnboardingServices, operator: C
  * If the trader's party is already registered, approval starts issuing pool access. Repeating the same
  * review returns the current application. A different review conflicts.
  */
-export async function reviewApplication(
+export async function reviewOnboarding(
   services: OnboardingServices,
   id: string,
   caller: Caller,
@@ -368,7 +368,7 @@ export async function submitParty(
  * Returns the trader's application and reconciles pending work with ledger evidence.
  * With no ID, returns null before the trader applies. With an ID, a missing or foreign record raises NotFound.
  */
-export async function readOwnApplication(
+export async function readOwnOnboarding(
   services: OnboardingServices,
   trader: Caller,
   id?: string,

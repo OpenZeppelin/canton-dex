@@ -171,13 +171,13 @@ export function createDexClient({ baseUrl, getAccessToken, fetchImpl = globalThi
       /** What the trader's verified party holds of each instrument. */
       balances: (options?: RequestOptions) => send<Balance[]>('/v1/balances', options),
       /** Issues a grant and prepares its claim for the Canton Snap to check and sign. */
-      prepare: (request: FaucetRequest, options?: RequestOptions) =>
+      prepareClaim: (request: FaucetRequest, options?: RequestOptions) =>
         send<FaucetPreparation>('/v1/faucet/claims', options, { body: request }),
       /** Executes the claim the Snap signed and returns its receipt. */
-      submit: (request: FaucetSubmission, options?: RequestOptions) =>
+      submitClaim: (request: FaucetSubmission, options?: RequestOptions) =>
         send<FaucetClaim>('/v1/faucet/claims/submit', options, { body: request }),
       /** Issues a grant for a CIP-0103 wallet to claim with its own transaction. */
-      walletGrant: (request: FaucetRequest, options?: RequestOptions) =>
+      prepareWalletGrant: (request: FaucetRequest, options?: RequestOptions) =>
         send<WalletFaucetGrant>('/v1/faucet/wallet-grants', options, { body: request }),
       /** The ledger receipt of a claimed grant, or null while Canton has recorded none. */
       receipt: (grantId: string, options?: RequestOptions) =>
@@ -198,16 +198,16 @@ export function createDexClient({ baseUrl, getAccessToken, fetchImpl = globalThi
       prepareParty: async (id: string, key: PartyKey, options?: RequestOptions) =>
         send<Onboarding>(`${onboardingPath(id)}/party/prepare`, options, { body: key }),
       /** Registers the party with the wallet's signature. Read the status to follow the ledger confirmation. */
-      confirmParty: async (id: string, submission: PartySubmission, options?: RequestOptions) =>
+      submitParty: async (id: string, submission: PartySubmission, options?: RequestOptions) =>
         send<Onboarding>(`${onboardingPath(id)}/party/submit`, options, { body: submission }),
       /** Reuses an unexpired challenge for the selected party. */
       challengeParty: async (id: string, input: PartyChallengeRequest, options?: RequestOptions) =>
         send<PartyChallenge>(`${onboardingPath(id)}/party/challenge`, options, { body: input }),
-      confirmPartyProof: async (id: string, input: PartyConfirmation, options?: RequestOptions) =>
+      confirmPartyChallenge: async (id: string, input: PartyConfirmation, options?: RequestOptions) =>
         send<Onboarding>(`${onboardingPath(id)}/party/confirm`, options, { body: input }),
       discardPartyChallenge: async (id: string, input: PartyConfirmation, options?: RequestOptions) =>
         send<Onboarding>(`${onboardingPath(id)}/party/discard`, options, { body: input }),
-      issue: async (id: string, options?: RequestOptions) =>
+      retryIssuance: async (id: string, options?: RequestOptions) =>
         send<Onboarding>(`${onboardingPath(id)}/issue`, options, { method: 'POST' }),
     },
     pools: {

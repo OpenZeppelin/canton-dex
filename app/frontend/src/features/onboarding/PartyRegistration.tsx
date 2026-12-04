@@ -97,7 +97,7 @@ export function PartyRegistration({ client, onboarding, session, onChanged }: Pa
     currentPreparation(prepared);
     if (signed.fingerprint !== key.fingerprint) throw new Error('The signature came from a different wallet key.');
     try {
-      await client.onboarding.confirmParty(onboarding.id, {
+      await client.onboarding.submitParty(onboarding.id, {
         preparationId: prepared.preparationId,
         signature: signed.signature,
       });

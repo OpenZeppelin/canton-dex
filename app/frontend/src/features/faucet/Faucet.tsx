@@ -54,7 +54,7 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
       if (!cip103) throw new Error('Reconnect your Canton wallet to continue.');
       const current = () => mounted.current && wallet.connection.getSnapshot().cip103Wallet === cip103;
       if (!grant) {
-        const prepared = await client.faucet.walletGrant({ amounts });
+        const prepared = await client.faucet.prepareWalletGrant({ amounts });
         if (current()) {
           setGrant(prepared);
           setNotice('');
@@ -104,7 +104,7 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
     if (!party || !snap) return;
     setNotice('');
     if (!prep) {
-      const prepared = await client.faucet.prepare({ amounts });
+      const prepared = await client.faucet.prepareClaim({ amounts });
       if (mounted.current && snap.isCurrent()) setPrep(prepared);
       return;
     }
@@ -121,7 +121,7 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
       submission = { grantId: prep.grantId, signature: result.signature };
       setSigned(submission);
     }
-    const receipt = await client.faucet.submit(submission).catch(async (error: unknown) => {
+    const receipt = await client.faucet.submitClaim(submission).catch(async (error: unknown) => {
       const confirmed = await client.faucet.receipt(prep.grantId);
       if (confirmed) return confirmed;
       if (mounted.current && error instanceof DexClientError && error.problem?.code === 'CLAIM_EXPIRED') {

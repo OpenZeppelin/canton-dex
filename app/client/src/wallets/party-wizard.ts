@@ -228,7 +228,7 @@ export function createPartyWizard(config: Config) {
       const timeout = AbortSignal.timeout(30_000);
       const signal = AbortSignal.any([controller.signal, timeout]);
       try {
-        await onboarding.confirmPartyProof(requestId, { preparationId: pending.preparationId }, { signal });
+        await onboarding.confirmPartyChallenge(requestId, { preparationId: pending.preparationId }, { signal });
         if (cancelled()) return;
         confirmation = undefined;
         markConfirmed(pending.partyId);

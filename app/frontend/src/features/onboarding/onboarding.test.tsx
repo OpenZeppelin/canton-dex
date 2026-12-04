@@ -406,14 +406,14 @@ it('registers the approved party and resumes confirmation without another wallet
   const { client, prepared, mine, report, prepare, signTopology, page } = setupRegistration();
   const registered = { ...prepared.party, status: 'CONFIRMED' } as const;
   const confirmed = { ...prepared, verifiedPartyId: registered.partyId, party: registered };
-  const confirm = vi
-    .spyOn(client.onboarding, 'confirmParty')
+  const submitParty = vi
+    .spyOn(client.onboarding, 'submitParty')
     .mockImplementationOnce(() =>
       report({ ...prepared, party: { ...prepared.party, status: 'UNRESOLVED' }, status: 'PARTY_UNRESOLVED' }),
     )
     .mockImplementationOnce(() => report({ ...confirmed, status: 'LEDGER_UNRESOLVED' }));
-  const issue = vi
-    .spyOn(client.onboarding, 'issue')
+  const retryIssuance = vi
+    .spyOn(client.onboarding, 'retryIssuance')
     .mockImplementation(() => report({ ...confirmed, status: 'COMPLETED' }));
   await screen.findByRole('heading', { name: 'Create or link a party' });
   expect(screen.getByText('2 pools approved.')).toBeDefined();
@@ -426,7 +426,7 @@ it('registers the approved party and resumes confirmation without another wallet
   expect(prepare).toHaveBeenCalledWith(approved.id, { publicKey: signer.publicKey });
   await clickButton(signButton);
   await screen.findByRole('button', { name: 'Retry signed registration' });
-  expect(confirm).toHaveBeenCalledWith(approved.id, { preparationId: 'prep', signature: 'signature' });
+  expect(submitParty).toHaveBeenCalledWith(approved.id, { preparationId: 'prep', signature: 'signature' });
   expect(signTopology).toHaveBeenCalledWith(
     expect.objectContaining({
       partyHint: 'dex_patagonia',
@@ -443,7 +443,7 @@ it('registers the approved party and resumes confirmation without another wallet
   expect(screen.queryByRole('button', { name: 'Disconnect MetaMask' })).toBeNull();
   await clickButton('Retry signed registration');
   await screen.findByText('Canton has not confirmed your pool access yet.');
-  expect(confirm).toHaveBeenLastCalledWith(approved.id, { preparationId: 'prep' });
+  expect(submitParty).toHaveBeenLastCalledWith(approved.id, { preparationId: 'prep' });
   page.unmount();
   renderTrader(client);
   await screen.findByText('Canton has not confirmed your pool access yet.');
@@ -452,19 +452,19 @@ it('registers the approved party and resumes confirmation without another wallet
   await waitFor(() => {
     expect(mine).toHaveBeenCalledOnce();
   });
-  expect(confirm).toHaveBeenCalledTimes(2);
-  expect(issue).not.toHaveBeenCalled();
+  expect(submitParty).toHaveBeenCalledTimes(2);
+  expect(retryIssuance).not.toHaveBeenCalled();
   await clickButton('Retry pool access');
   await screen.findByRole('heading', { name: 'Trader home' });
   expect(screen.queryByRole('button', { name: 'Connect MetaMask + Canton Snap' })).toBeNull();
-  expect(confirm).toHaveBeenCalledTimes(2);
-  expect(issue).toHaveBeenCalledExactlyOnceWith(approved.id);
+  expect(submitParty).toHaveBeenCalledTimes(2);
+  expect(retryIssuance).toHaveBeenCalledExactlyOnceWith(approved.id);
   expect(signTopology).toHaveBeenCalledOnce();
 });
 
 it('refuses a malformed hash and discards signatures for a changed wallet key or superseded registration', async () => {
   const { client, mine, prepared, signTopology, signature, changeWallet } = setupRegistration();
-  const confirm = vi.spyOn(client.onboarding, 'confirmParty').mockResolvedValue(prepared);
+  const submitParty = vi.spyOn(client.onboarding, 'submitParty').mockResolvedValue(prepared);
   await clickButton('Create a new party');
   await clickButton('Connect MetaMask + Canton Snap');
   await clickButton('Prepare party');
@@ -504,9 +504,9 @@ it('refuses a malformed hash and discards signatures for a changed wallet key or
     await pendingSignature;
   });
   expect(screen.getByText('The registration changed or expired. Review it and try again.')).toBeDefined();
-  expect(confirm).not.toHaveBeenCalled();
+  expect(submitParty).not.toHaveBeenCalled();
   await clickButton(signButton);
   await waitFor(() => {
-    expect(confirm).toHaveBeenCalledWith(approved.id, { preparationId: 'replacement', signature: 'signature' });
+    expect(submitParty).toHaveBeenCalledWith(approved.id, { preparationId: 'replacement', signature: 'signature' });
   });
 });

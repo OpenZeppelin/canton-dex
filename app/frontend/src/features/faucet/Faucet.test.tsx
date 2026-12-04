@@ -20,8 +20,8 @@ it('recovers the signed claim from its receipt when the submission response is l
   };
   vi.spyOn(client.faucet, 'instruments').mockResolvedValue([instrument]);
   vi.spyOn(client.faucet, 'balances').mockResolvedValue([]);
-  const prepare = vi.spyOn(client.faucet, 'prepare').mockResolvedValue(prepared);
-  const submit = vi.spyOn(client.faucet, 'submit').mockRejectedValue(new Error('Lost response'));
+  const prepare = vi.spyOn(client.faucet, 'prepareClaim').mockResolvedValue(prepared);
+  const submit = vi.spyOn(client.faucet, 'submitClaim').mockRejectedValue(new Error('Lost response'));
   const receipt = vi.spyOn(client.faucet, 'receipt').mockResolvedValue({ grantId: 'grant', amounts });
   const signClaim = vi
     .fn<SnapWallet['signClaim']>()
@@ -73,7 +73,7 @@ it('checks the ledger receipt after wallet approval without submitting the grant
     synchronizerId: 'sync',
     registry,
   };
-  vi.spyOn(client.faucet, 'walletGrant').mockResolvedValue(grant);
+  vi.spyOn(client.faucet, 'prepareWalletGrant').mockResolvedValue(grant);
   const receipt = vi
     .spyOn(client.faucet, 'receipt')
     .mockResolvedValueOnce(null)

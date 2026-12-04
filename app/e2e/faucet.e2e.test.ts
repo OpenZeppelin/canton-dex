@@ -23,7 +23,7 @@ describe('the test-token faucet', () => {
     const amounts = [{ instrumentId: instrument.instrumentId, amount: instrument.defaultAmount }];
     expect(await trader.client.faucet.balances()).toEqual([]);
 
-    const preparation = await trader.client.faucet.prepare({ amounts });
+    const preparation = await trader.client.faucet.prepareClaim({ amounts });
     // The wallet adapter runs the same checks before the Snap signs.
     const claim = await verifyPreparedClaim(preparation, partyId);
     expect(claim.amounts).toEqual(amounts);
@@ -36,7 +36,7 @@ describe('the test-token faucet', () => {
       await expect(verifyPreparedClaim(forged, partyId)).rejects.toBeInstanceOf(ClaimMismatch);
     await expect(verifyPreparedClaim(preparation, operator.subject)).rejects.toBeInstanceOf(ClaimMismatch);
 
-    const receipt = await trader.client.faucet.submit({
+    const receipt = await trader.client.faucet.submitClaim({
       grantId: preparation.grantId,
       signature: wallet.sign(preparation.hash),
     });

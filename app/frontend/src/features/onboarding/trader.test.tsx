@@ -194,19 +194,19 @@ describe('loading and retrying', () => {
       const request = onboardingIn(status);
       const onboarding = status === 'PARTY_UNRESOLVED' ? request : { ...request, party: null };
       const mine = vi.spyOn(client.onboarding, 'mine').mockResolvedValue(onboarding);
-      const confirm = vi.spyOn(client.onboarding, 'confirmParty').mockResolvedValue(onboarding);
-      const issue = vi.spyOn(client.onboarding, 'issue').mockResolvedValue(onboarding);
+      const submitParty = vi.spyOn(client.onboarding, 'submitParty').mockResolvedValue(onboarding);
+      const retryIssuance = vi.spyOn(client.onboarding, 'retryIssuance').mockResolvedValue(onboarding);
       renderTrader(client);
       await clickButton(/^Retry /);
       await waitFor(() => {
         expect(mine).toHaveBeenCalledTimes(2);
       });
       if (status === 'PARTY_UNRESOLVED') {
-        expect(confirm).toHaveBeenCalledExactlyOnceWith(applied.id, { preparationId: 'prep' });
-        expect(issue).not.toHaveBeenCalled();
+        expect(submitParty).toHaveBeenCalledExactlyOnceWith(applied.id, { preparationId: 'prep' });
+        expect(retryIssuance).not.toHaveBeenCalled();
       } else {
-        expect(issue).toHaveBeenCalledExactlyOnceWith(applied.id);
-        expect(confirm).not.toHaveBeenCalled();
+        expect(retryIssuance).toHaveBeenCalledExactlyOnceWith(applied.id);
+        expect(submitParty).not.toHaveBeenCalled();
       }
     },
   );
@@ -215,8 +215,8 @@ describe('loading and retrying', () => {
     const client = clientForTest();
     const onboarding = onboardingIn('LEDGER_UNRESOLVED');
     const mine = vi.spyOn(client.onboarding, 'mine').mockResolvedValue(onboarding);
-    const issue = vi
-      .spyOn(client.onboarding, 'issue')
+    const retryIssuance = vi
+      .spyOn(client.onboarding, 'retryIssuance')
       .mockRejectedValueOnce(new Error('HTTP 503: The reviewing operator is unavailable'))
       .mockResolvedValue(onboardingIn('COMPLETED'));
     renderTrader(client);
@@ -228,7 +228,7 @@ describe('loading and retrying', () => {
     mine.mockResolvedValue(onboardingIn('COMPLETED'));
     await clickButton('Retry pool access');
     await screen.findByRole('heading', { name: 'Trader home' });
-    expect(issue).toHaveBeenCalledTimes(2);
+    expect(retryIssuance).toHaveBeenCalledTimes(2);
   });
 
   it('sends one retry for a double click', async () => {
@@ -236,7 +236,7 @@ describe('loading and retrying', () => {
     const onboarding = onboardingIn('PARTY_UNRESOLVED');
     vi.spyOn(client.onboarding, 'mine').mockResolvedValue(onboarding);
     let finish!: () => void;
-    const confirm = vi.spyOn(client.onboarding, 'confirmParty').mockReturnValue(
+    const submitParty = vi.spyOn(client.onboarding, 'submitParty').mockReturnValue(
       new Promise((resolve) => {
         finish = () => {
           resolve(onboarding);
@@ -254,7 +254,7 @@ describe('loading and retrying', () => {
     await waitFor(() => {
       expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Retry signed registration' }).disabled).toBe(false);
     });
-    expect(confirm).toHaveBeenCalledOnce();
+    expect(submitParty).toHaveBeenCalledOnce();
   });
 
   it('reads the application again on request', async () => {
