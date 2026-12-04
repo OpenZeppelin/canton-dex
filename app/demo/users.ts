@@ -6,7 +6,8 @@ import type { Ledger } from '../backend/src/canton/ledger.js';
 import { ensureDexLedgerUser } from '../backend/src/iam/ledger-user.js';
 import { findOrCreateAccount } from '../backend/src/iam/store.js';
 import { onboardingLedger } from '../backend/src/onboarding/onboarding-ledger.js';
-import * as onboarding from '../backend/src/onboarding/store.js';
+import * as store from '../backend/src/onboarding/store.js';
+import { retryIssuance } from '../backend/src/onboarding/workflow.js';
 import { dexIdentityProviderId, keycloakIssuer, requireEnv } from '../backend/src/platform/config.js';
 import type { Db } from '../backend/src/platform/database.js';
 import { loadVenueSynchronizer } from '../backend/src/venue/pools.js';
@@ -46,7 +47,7 @@ async function ensureDemoParty(administrator: Ledger, synchronizerId: string, pa
 
 async function linkDemoParty(
   { db, administrator, seeder, operator, grantSeederRights }: DemoUsers,
-  row: onboarding.OnboardingRow,
+  onboarding: store.OnboardingRow,
   subject: string,
   partyHint: string,
 ) {
@@ -56,13 +57,13 @@ async function linkDemoParty(
     primaryParty: partyId,
     rights: [{ kind: { CanActAs: { value: { party: partyId } } } }],
   });
-  // An interrupted demo setup starts a fresh proof. Pool access is issued only after the party is verified.
+  // An interrupted demo setup starts a fresh proof.
   const { beginOffset } = await onboardingLedger.loadPingContext();
-  const pending = await onboarding.savePartyProof(db, row, {
+  const pending = await store.savePartyProof(db, onboarding, {
     path: 'linked',
     proof: { partyId, operator, synchronizerId, beginOffset },
   });
-  const proof = pending && onboarding.parseChallenge(pending);
+  const proof = pending && store.parseChallenge(pending);
   if (!pending || !proof) throw new Error(`Missing demo party proof for ${partyHint}`);
   await grantSeederRights([partyId]);
   const ping = {
@@ -71,15 +72,13 @@ async function linkDemoParty(
   };
   await seeder.submit([partyId], [], [{ CreateCommand: ping }], { commandId: proof.preparationId });
   if (!(await onboardingLedger.hasPing(proof))) throw new Error(`Demo party proof was not observed for ${partyHint}`);
-  const verified = await onboarding.markPartyVerified(db, pending);
-  if (!verified) throw new Error(`Could not verify demo party ${partyHint}`);
-  return verified;
+  if (!(await store.markPartyVerified(db, pending))) throw new Error(`Could not verify demo party ${partyHint}`);
 }
 
 export async function onboardDemoUser(demo: DemoUsers, username: string, poolIds: string[], password = username) {
   if (!poolIds.length) return;
 
-  const { db, admin, operator } = demo;
+  const { db, admin } = demo;
   const subject = createHash('sha256').update(`canton-dex/demo/trader/${username}`).digest('hex').slice(0, 32);
   const name = { firstName: username, lastName: 'Demo' };
   await ensureDemoLogin(
@@ -97,15 +96,14 @@ export async function onboardDemoUser(demo: DemoUsers, username: string, poolIds
     sizeBytes: 0,
     simulated: true,
   } as const;
-  let row =
-    (await onboarding.selectOwnOnboarding(db, account.id).executeTakeFirst()) ??
-    (await onboarding.insertOnboarding(db, account.id, {
+  let onboarding =
+    (await store.selectOwnOnboarding(db, account.id).executeTakeFirst()) ??
+    (await store.insertOnboarding(db, account.id, {
       legalName: `${username} Demo`,
       countryCode: 'AR',
       documents: [document],
     }));
-  if (!row) throw new Error(`Could not create the demo application for ${username}`);
-  if (row.ledger_steps) return;
+  if (!onboarding) throw new Error(`Could not create the demo onboarding for ${username}`);
 
   const operatorAccount = await findOrCreateAccount(
     db,
@@ -115,40 +113,27 @@ export async function onboardDemoUser(demo: DemoUsers, username: string, poolIds
   );
   const partyHint = `dex_${username}`;
   const approvedPoolIds = poolIds.toSorted();
-  if (!row.review_decision) {
-    const approved = await onboarding.saveReview(db, row.id, operatorAccount.id, {
+  if (!onboarding.review_decision) {
+    const approved = await store.saveReview(db, onboarding.id, operatorAccount.id, {
       decision: 'APPROVED',
       approvedPoolIds,
       partyHint,
     });
     if (!approved) throw new Error(`Could not approve demo trader ${username}`);
-    row = approved;
+    onboarding = approved;
   }
   if (
-    row.review_decision !== 'APPROVED' ||
-    row.reviewed_by !== operatorAccount.id ||
-    row.party_hint !== partyHint ||
-    !isDeepStrictEqual(row.approved_pools, approvedPoolIds)
+    onboarding.review_decision !== 'APPROVED' ||
+    onboarding.reviewed_by !== operatorAccount.id ||
+    onboarding.party_hint !== partyHint ||
+    !isDeepStrictEqual(onboarding.approved_pools, approvedPoolIds)
   )
     throw new Error(`Unexpected approval for demo trader ${username}`);
-  if (row.party_status !== 'CONFIRMED') {
-    row = await linkDemoParty(demo, row, subject, partyHint);
-  }
-  if (!row.issuance_command_id) {
-    const claimed = await onboarding.claimIssuance(db, row, await onboardingLedger.loadLedgerEnd());
-    if (!claimed) throw new Error(`Could not reserve pool access issuance for ${username}`);
-    row = claimed;
-  }
-  const commandId = row.issuance_command_id;
-  const beginOffset = Number(row.issuance_begin_offset);
-  const partyId = onboarding.getVerifiedPartyId(row);
-  if (!commandId || !partyId || row.issuance_begin_offset === null) {
-    throw new Error(`Incomplete demo issuance for ${username}`);
-  }
-  const claim = onboarding.createIssuanceClaim(db, row.id, commandId, beginOffset);
-  const issuance = await onboardingLedger.issue(
-    { commandId, beginOffset, operator, trader: partyId, poolIds: row.approved_pools },
-    claim.saveCheckedOffset,
-  );
-  await claim.saveSteps(issuance.grants.map((grant) => ({ ...grant, commandId, updateId: issuance.updateId })));
+  if (onboarding.party_status !== 'CONFIRMED') await linkDemoParty(demo, onboarding, subject, partyHint);
+  const result = await retryIssuance({ db, ledger: onboardingLedger, log: console }, onboarding.id, { account });
+  const grantedPoolIds = result.ledgerSteps.map(({ poolId }) => poolId).toSorted();
+  if (result.status !== 'COMPLETED' || !isDeepStrictEqual(grantedPoolIds, approvedPoolIds))
+    throw new Error(
+      `Demo trader ${username} is ${result.status} with grants for [${grantedPoolIds.join(', ')}], expected [${approvedPoolIds.join(', ')}]`,
+    );
 }

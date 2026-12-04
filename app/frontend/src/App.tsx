@@ -6,7 +6,6 @@ import { NavbarWallet, useWalletConnection, WalletConnectionProvider } from './a
 import { Faucet } from './features/faucet/Faucet';
 import venueMark from './assets/venue-mark.svg';
 import type { AuthAdapter, AuthState } from './auth/keycloak';
-import type { ApplicationFields } from './features/onboarding/ApplicationForm';
 import { OperatorOnboarding } from './features/onboarding/OperatorOnboarding';
 import { TraderOnboarding } from './features/onboarding/TraderOnboarding';
 import { TraderPools } from './features/pools/TraderPools';
@@ -129,14 +128,8 @@ function subscribeToPage(listener: () => void) {
   };
 }
 
-/**
- * Shows the trader's current page. A page is mounted only while it is on screen, so it reads fresh data on
- * every visit. What the trader typed and must find again is kept here. Only the faucet stays mounted behind
- * another page, until its claim in progress ends.
- */
 function TraderWorkspace({ page, client }: { page: (typeof pages)[number]; client: DexClient }) {
   const [claimInProgress, setClaimInProgress] = useState(false);
-  const [applicationDraft, setApplicationDraft] = useState<ApplicationFields>();
   return (
     <>
       {(page === 'Faucet' || claimInProgress) && (
@@ -144,12 +137,10 @@ function TraderWorkspace({ page, client }: { page: (typeof pages)[number]; clien
           <Faucet client={client} onClaimActive={setClaimInProgress} />
         </div>
       )}
-      {page === 'Account' && (
-        <TraderOnboarding
-          client={client}
-          applicationDraft={applicationDraft}
-          onApplicationDraftChange={setApplicationDraft}
-        />
+      {page !== 'Faucet' && (
+        <div hidden={page !== 'Account'}>
+          <TraderOnboarding client={client} active={page === 'Account'} />
+        </div>
       )}
       {page === 'Pools' && <TraderPools client={client} />}
     </>

@@ -4,7 +4,7 @@ import { Banner, Button, Card, CardContent, CardHeader } from '@openzeppelin/ui-
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
 import { useWalletConnection } from '../../app/walletConnection';
 import { OnboardingJourney, getOnboardingView } from './OnboardingJourney';
-import { ApplicationForm, type ApplicationFields } from './ApplicationForm';
+import { ApplicationForm } from './ApplicationForm';
 import { ApplicationDetails, ReviewOutcome } from './ApplicationDetails';
 import { disconnectMetaMaskLabel, registrationBlockedLabel } from './labels';
 import { PartySetup } from './PartySetup';
@@ -22,17 +22,10 @@ function getRetryAction({ id, status, party }: Onboarding, api: DexClient['onboa
   }
 }
 
-export function TraderOnboarding({
-  client,
-  applicationDraft,
-  onApplicationDraftChange,
-}: {
-  client: DexClient;
-  applicationDraft: ApplicationFields | undefined;
-  onApplicationDraftChange: (fields: ApplicationFields) => void;
-}) {
+export function TraderOnboarding({ client, active = true }: { client: DexClient; active?: boolean }) {
   const { snapSession, connection } = useWalletConnection();
   const mine = useAsync((signal) => client.onboarding.loadOwnOnboarding({ signal }), {
+    enabled: active,
     pollWhile: (latest) => latest !== null && !getOnboardingView(latest).updatesPaused,
   });
   const onboarding = mine.data;
@@ -55,6 +48,9 @@ export function TraderOnboarding({
     }
   });
 
+  // Only the application draft stays mounted while the trader browses pools.
+  if (!active && onboarding !== null) return null;
+
   if (onboarding?.status === 'COMPLETED') {
     return (
       <section className="venue-workspace">
@@ -75,14 +71,7 @@ export function TraderOnboarding({
       {onboarding === undefined && !mine.error && <p role="status">Loading your application…</p>}
       <div className="workspace-columns onboarding-columns">
         <div className="onboarding-main">
-          {onboarding === null && (
-            <ApplicationForm
-              client={client}
-              draft={applicationDraft}
-              onDraftChange={onApplicationDraftChange}
-              onSubmitted={mine.reload}
-            />
-          )}
+          {onboarding === null && <ApplicationForm client={client} onSubmitted={mine.reload} />}
           {onboarding && (
             <Card className="workspace-card">
               <CardHeader>

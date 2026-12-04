@@ -2,15 +2,13 @@ import type { DexClient } from '@canton-dex/client';
 import { OnboardingApplication } from '@canton-dex/shared';
 import { Card, CardHeader, Checkbox, Label, LoadingButton, TextField } from '@openzeppelin/ui-components';
 import { Value } from '@sinclair/typebox/value';
-import { useEffect } from 'react';
 import { useForm, type FieldErrors, type Resolver } from 'react-hook-form';
 import { ErrorBanner, useAction } from '../../app/async';
 
 import { describeDocument, documentTemplates, toDocument } from './documents';
 import { formatCount } from './helpers';
 
-/** The application as the trader has typed it so far. */
-export interface ApplicationFields extends Pick<OnboardingApplication, 'legalName' | 'countryCode'> {
+interface ApplicationFields extends Pick<OnboardingApplication, 'legalName' | 'countryCode'> {
   chosenFileNames: string[];
 }
 
@@ -38,40 +36,18 @@ const applicationResolver: Resolver<ApplicationFields> = (values) => {
   return Object.keys(errors).length === 0 ? { values, errors: {} } : { values: {}, errors };
 };
 
-/** Starts from `draft`, what the trader typed before the form last left the screen, and reports every change. */
-export function ApplicationForm({
-  client,
-  draft,
-  onDraftChange,
-  onSubmitted,
-}: {
-  client: DexClient;
-  draft: ApplicationFields | undefined;
-  onDraftChange: (fields: ApplicationFields) => void;
-  onSubmitted: () => void;
-}) {
+export function ApplicationForm({ client, onSubmitted }: { client: DexClient; onSubmitted: () => void }) {
   const {
     control,
     setValue,
     handleSubmit,
     watch,
-    subscribe,
     formState: { errors },
   } = useForm<ApplicationFields>({
-    defaultValues: draft ?? { legalName: '', countryCode: '', chosenFileNames: [] },
+    defaultValues: { legalName: '', countryCode: '', chosenFileNames: [] },
     resolver: applicationResolver,
     mode: 'onTouched',
   });
-  useEffect(
-    () =>
-      subscribe({
-        formState: { values: true },
-        callback: ({ values }) => {
-          onDraftChange(values);
-        },
-      }),
-    [subscribe, onDraftChange],
-  );
   const chosenFileNames = watch('chosenFileNames');
   const submit = useAction(async (fields: ApplicationFields) => {
     await client.onboarding.submitApplication({

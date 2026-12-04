@@ -10,10 +10,10 @@ it('lists every pool with the trader’s access to it', async () => {
   const client = createClientForTest();
   client.pools.listPools.mockResolvedValue(pools);
   render(<TraderPools client={client} />);
-  await screen.findByRole('heading', { name: 'dCBTC/cUSDC' });
-  expect(screen.getByRole('heading', { name: 'deXAU/cUSDC' })).toBeDefined();
-  expect(screen.getByText('Access approved')).toBeDefined();
-  expect(screen.getByText('Access required')).toBeDefined();
+  const bitcoinCard = within(await screen.findByRole('group', { name: 'dCBTC/cUSDC' }));
+  const goldCard = within(screen.getByRole('group', { name: 'deXAU/cUSDC' }));
+  expect(bitcoinCard.getByText('Access approved')).toBeDefined();
+  expect(goldCard.getByText('Access required')).toBeDefined();
 });
 
 it.each([
@@ -48,14 +48,24 @@ it('opens the next pool with an empty form after a return to the catalogue', asy
   expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quote amount (cUSDC)' }).value).toBe('');
 });
 
-it('offers a retry when the pool catalogue is unavailable', async () => {
-  const client = createClientForTest();
-  client.pools.listPools.mockRejectedValueOnce(new Error('Catalogue unavailable')).mockResolvedValue([]);
-  render(<TraderPools client={client} />);
-  await screen.findByText('Catalogue unavailable');
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-  await screen.findByText('No pools available.');
-});
+it.each(['initial load', 'refresh'])(
+  'shows the empty catalogue only after a successful read when the %s fails',
+  async (read) => {
+    const client = createClientForTest();
+    if (read === 'refresh') client.pools.listPools.mockResolvedValueOnce([]);
+    client.pools.listPools.mockRejectedValueOnce(new Error('Catalogue unavailable')).mockResolvedValue([]);
+    render(<TraderPools client={client} />);
+    if (read === 'refresh') {
+      await screen.findByText('No pools available.');
+      fireEvent(document, new Event('visibilitychange'));
+    }
+    await screen.findByText('Catalogue unavailable');
+    expect(screen.queryByText('No pools available.')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByText('No pools available.');
+    expect(screen.queryByText('Catalogue unavailable')).toBeNull();
+  },
+);
 
 it('reports a failed refresh on the open pool and replaces stale access on retry', async () => {
   const client = createClientForTest();

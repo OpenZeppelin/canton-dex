@@ -33,6 +33,8 @@ export interface OnboardingServices {
   readonly log: Pick<FastifyBaseLogger, 'warn'>;
 }
 
+type IssuanceServices = Pick<OnboardingServices, 'db' | 'ledger' | 'log'>;
+
 export function requireApproval(row: store.OnboardingRow) {
   if (row.review_decision !== 'APPROVED' || !row.reviewed_by) throw new HttpError(409, APPROVAL_REQUIRED_MESSAGE);
   return { reviewedBy: row.reviewed_by, approvedPoolIds: row.approved_pools };
@@ -200,7 +202,11 @@ export async function discardPartyChallenge(
   return store.toOnboarding(row, proof ? toPublicChallenge(proof, ledger.pingTemplateId) : null);
 }
 
-export async function retryIssuance(services: OnboardingServices, id: string, trader: Caller): Promise<Onboarding> {
+export async function retryIssuance(
+  services: IssuanceServices,
+  id: string,
+  trader: Pick<Caller, 'account'>,
+): Promise<Onboarding> {
   const { reload, row } = await requireApprovedOnboarding(services.db, trader.account.id, id);
   if (row.party_status !== 'CONFIRMED')
     throw new HttpError(409, 'Verify control of the party before issuing pool access');
@@ -454,7 +460,7 @@ async function registerParty(
  * Issues grants for an approved onboarding with a verified party. When `maySubmit` is true, a retry
  * reuses the saved command ID. Reads search the ledger for a previously claimed command.
  */
-async function issueAccess(services: OnboardingServices, row: store.OnboardingRow, maySubmit: boolean): Promise<void> {
+async function issueAccess(services: IssuanceServices, row: store.OnboardingRow, maySubmit: boolean): Promise<void> {
   const { db, ledger, log } = services;
   if (row.party_status !== 'CONFIRMED' || row.review_decision !== 'APPROVED' || row.ledger_steps) return;
   if (!row.issuance_command_id) {
