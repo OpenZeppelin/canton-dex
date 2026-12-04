@@ -358,7 +358,7 @@ it('keeps a verified party on screen and retries a failed application read', asy
   const config = vi.mocked(createPartyWizard).mock.calls[0]?.[0];
   expect(config?.request).toEqual(awaitingProof);
   act(() => {
-    wizard.setSnapshot({ phase: 'confirmed', submitted: false });
+    wizard.setSnapshot({ phase: 'verified', submitted: false });
     config?.onChanged();
   });
   await screen.findByRole('heading', { name: 'Party verified' });

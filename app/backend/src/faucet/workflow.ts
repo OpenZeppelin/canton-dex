@@ -41,7 +41,7 @@ const preparations = new Map<string, FaucetPreparation>();
  * Returns the trader's onboarding and the party the venue verified for it, by registration or by Ping.
  * The venue's approval must still stand, so a cleared or rejected review closes the faucet.
  */
-async function registration(db: Db, trader: Caller) {
+async function verifiedParty(db: Db, trader: Caller) {
   const row = await ownOnboarding(db, trader.account.id).executeTakeFirst();
   if (row) requireApproval(row);
   const partyId = row && verifiedPartyId(row);
@@ -54,7 +54,7 @@ async function registration(db: Db, trader: Caller) {
  * topology was signed for. A wallet-linked party has none: its wallet prepares and submits the claim.
  */
 async function registeredParty(db: Db, trader: Caller): Promise<PartyTopology> {
-  const { row } = await registration(db, trader);
+  const { row } = await verifiedParty(db, trader);
   if (!row.topology) throw new HttpError(409, 'Approve the claim with your Canton wallet', 'PARTY_REQUIRED');
   return row.topology;
 }
@@ -85,9 +85,9 @@ async function issueGrant(
   trader: Caller,
   partyId: string,
   amounts: FaucetRequest['amounts'],
-  walletLinked = false,
+  isWalletLinked = false,
 ) {
-  const faucet = await ledger.read({ trader, party: partyId, ...(walletLinked && { walletLinked }) });
+  const faucet = await ledger.read({ trader, party: partyId, ...(isWalletLinked && { isWalletLinked }) });
   if (!faucet) throw new HttpError(409, 'This venue has no test-token faucet', 'FAUCET_NOT_CONFIGURED');
   const requested = new Set<string>();
   for (const { instrumentId, amount } of amounts) {
@@ -110,7 +110,7 @@ export async function prepareWalletGrant(
   trader: Caller,
   { amounts }: FaucetRequest,
 ): Promise<WalletFaucetGrant> {
-  const { row, partyId } = await registration(db, trader);
+  const { row, partyId } = await verifiedParty(db, trader);
   const synchronizerId = row.topology?.synchronizerId ?? row.party_challenge?.synchronizerId;
   if (!synchronizerId) throw new HttpError(409, 'Register your party before using the faucet', 'PARTY_REQUIRED');
   const { faucet, grantId, grantCid } = await issueGrant(ledger, trader, partyId, amounts, !row.topology);
@@ -157,11 +157,11 @@ export async function submitClaim(
 }
 
 /**
- * Totals what the trader's registered party holds of each instrument. A party the DEX registered is
+ * Totals what the trader's verified party holds of each instrument. A party the DEX registered is
  * read with the trader's own rights. A wallet-linked party is read by the venue, for its own instruments.
  */
 export async function readBalances({ db, ledger }: FaucetServices, trader: Caller): Promise<Balance[]> {
-  const { row, partyId } = await registration(db, trader);
+  const { row, partyId } = await verifiedParty(db, trader);
   if (row.topology) return ledger.balances(trader, partyId);
   const balances = await ledger.linkedBalances(partyId);
   if (!balances) throw new HttpError(409, 'This venue has no test-token faucet', 'FAUCET_NOT_CONFIGURED');
@@ -174,9 +174,9 @@ export async function readClaim(
   trader: Caller,
   grantId: string,
 ): Promise<FaucetClaim | null> {
-  const party = await registration(db, trader);
+  const party = await verifiedParty(db, trader);
   const receipt = (
-    await ledger.read({ trader, party: party.partyId, ...(!party.row.topology && { walletLinked: true }) })
+    await ledger.read({ trader, party: party.partyId, ...(!party.row.topology && { isWalletLinked: true }) })
   )?.claims.find((claim) => claim.grantId === grantId);
   return receipt ? { grantId, amounts: receipt.amounts } : null;
 }

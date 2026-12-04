@@ -30,8 +30,8 @@ export function TraderOnboarding({ client }: { client: DexClient }) {
   const view = onboardingView(onboarding);
   const [resumedPreparation, setResumedPreparation] = useState<string>();
   const preparationId = onboarding?.party?.preparationId;
-  const showRegistration = view.registersParty || (!!view.block && preparationId === resumedPreparation);
-  const walletControl = snapSession && !view.registersParty && (
+  const showPartySetup = view.setsUpParty || (!!view.block && preparationId === resumedPreparation);
+  const walletControl = snapSession && !view.setsUpParty && (
     <Button variant="secondary" onClick={connection.disconnect}>
       Disconnect MetaMask
     </Button>
@@ -84,7 +84,7 @@ export function TraderOnboarding({ client }: { client: DexClient }) {
                     {view.block}
                   </Banner>
                 )}
-                {view.block && !showRegistration && (
+                {view.block && !showPartySetup && (
                   <Button
                     variant="secondary"
                     onClick={() => {
@@ -95,8 +95,8 @@ export function TraderOnboarding({ client }: { client: DexClient }) {
                   </Button>
                 )}
                 {walletControl}
-                {(view.registersParty || view.block) && (
-                  <div hidden={!showRegistration}>
+                {(view.setsUpParty || view.block) && (
+                  <div hidden={!showPartySetup}>
                     <PartySetup key={onboarding.id} client={client} request={onboarding} onChanged={mine.reload} />
                   </div>
                 )}

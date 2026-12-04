@@ -57,7 +57,7 @@ function PartySteps({ wizard, client, request, onChanged }: SetupProps & { wizar
 
   return (
     <section ref={section} className="grid w-full gap-3" aria-label="Party setup">
-      {request.status === 'PARTY_CONFLICT' && state.phase !== 'confirmed' && (
+      {request.status === 'PARTY_CONFLICT' && state.phase !== 'verified' && (
         <p role="alert">The DEX couldn’t link this party to your account. Choose another party.</p>
       )}
       <fieldset
@@ -99,7 +99,7 @@ function PartySteps({ wizard, client, request, onChanged }: SetupProps & { wizar
           <PartyRegistration client={client} onboarding={request} session={state.snapSession} onChanged={onChanged} />
         )}
         {state.phase === 'party' && <LinkParty wizard={wizard} state={state} onChangeParty={changeParty} />}
-        {state.phase === 'confirmed' && (
+        {state.phase === 'verified' && (
           <>
             <h3>Party verified</h3>
             <p role="status">
@@ -113,7 +113,7 @@ function PartySteps({ wizard, client, request, onChanged }: SetupProps & { wizar
           {state.error}
         </Banner>
       )}
-      {state.phase !== 'intent' && state.phase !== 'confirmed' && (
+      {state.phase !== 'intent' && state.phase !== 'verified' && (
         <Button className="w-fit" variant="link" disabled={state.discarding} onClick={wizard.back}>
           {state.phase === 'snap' ? 'Disconnect MetaMask' : 'Back'}
         </Button>

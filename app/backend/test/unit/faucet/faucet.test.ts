@@ -103,7 +103,7 @@ describe.skipIf(!hasDatabase)('test-token faucet', () => {
       const prepared = (await signer.prepare()).json<Onboarding>();
       t.parties.isRegistered.mockResolvedValue(true);
       // The delegation changed after the review, so the venue has to review this trader again.
-      t.issuance.issue.mockRejectedValueOnce(new HttpError(409, 'Review again', 'REVIEW_AUTHORITY_CHANGED'));
+      t.ledger.issue.mockRejectedValueOnce(new HttpError(409, 'Review again', 'REVIEW_AUTHORITY_CHANGED'));
       expect((await signer.submit(prepared.party?.preparationId)).json<Onboarding>()).toMatchObject({
         status: 'AWAITING_REVIEW',
         party: { status: 'CONFIRMED' },
@@ -374,13 +374,13 @@ describe.skipIf(!hasDatabase)('test-token faucet', () => {
   async function challenged(trader: string) {
     const { id, partyId } = await t.approvedSigner(trader);
     const route = `/v1/onboardings/${id}/party`;
-    t.issuance.pingContext.mockResolvedValue({ operator: 'operator', beginOffset: 10 });
+    t.ledger.pingContext.mockResolvedValue({ operator: 'operator', beginOffset: 10 });
     const { preparationId } = (await request(trader, 'POST', route + '/challenge', { partyId })).json<PartyChallenge>();
     return {
       partyId,
       confirm: async () => {
-        t.issuance.hasPing.mockResolvedValue(true);
-        t.issuance.issue.mockResolvedValue({
+        t.ledger.hasPing.mockResolvedValue(true);
+        t.ledger.issue.mockResolvedValue({
           updateId: 'access',
           grants: [{ poolId: 'operator-pool', contractId: 'grant', issuer: 'dvv' }],
         });

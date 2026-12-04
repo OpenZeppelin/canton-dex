@@ -189,8 +189,8 @@ describe.skipIf(!hasDatabase)('operator reviews', () => {
     it('does not issue anything when it approves a trader without a registered party', async () => {
       const onboarding = await apply('approval-only-trader');
       expect((await review('operator', onboarding.id, APPROVE)).json<Onboarding>().status).toBe('AWAITING_PARTY');
-      expect(t.issuance.ledgerEnd).not.toHaveBeenCalled();
-      expect(t.issuance.issue).not.toHaveBeenCalled();
+      expect(t.ledger.ledgerEnd).not.toHaveBeenCalled();
+      expect(t.ledger.issue).not.toHaveBeenCalled();
     });
   });
 });

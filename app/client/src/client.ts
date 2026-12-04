@@ -163,7 +163,7 @@ export function createDexClient({ baseUrl, getAccessToken, fetchImpl = globalThi
 
   const onboardingPath = (id: string) => `/v1/onboardings/${pathSegment(id)}`;
   return {
-    /** The signed-in account's stored role and party binding. */
+    /** The signed-in account's stored role and verified party. */
     me: async (options?: RequestOptions) => send<Profile>('/v1/me', options),
     faucet: {
       /** The instruments the venue's test-token faucet grants. Empty on a venue without a faucet. */

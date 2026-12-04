@@ -19,5 +19,6 @@ Use these words for these things in identifiers, comments and docs.
 - A name that belongs to one wallet kind or one party path says which: `SnapWallet`, `connectCip103`, `confirmPartyChallenge`.
 - A client method that changes state has the same name as the backend workflow function behind its route.
 - A function name is a verb with its object: `resumeChallenge`, not `resume`. A bare verb is fine for a method whose owner names the object: `wallet.connect()`.
+- Start a name with `use` only for a React hook.
 - Do not give an existing name a new meaning. Choose a name that was never used, so stale callers fail to compile.
 - Route paths, stored values and column names keep their spelling. Renaming them is an API or schema change and goes in its own pull request.

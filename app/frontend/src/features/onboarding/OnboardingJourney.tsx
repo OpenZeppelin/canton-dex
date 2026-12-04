@@ -7,7 +7,7 @@ interface StatusView {
   message?: string;
   block?: string;
   /** The trader can create or link a party. */
-  registersParty?: true;
+  setsUpParty?: true;
   updatesPaused?: true;
   partyStep?: string;
   accessStep?: string;
@@ -17,17 +17,17 @@ const statusViews: Record<OnboardingStatus, StatusView> = {
   AWAITING_REVIEW_AND_PARTY: {},
   AWAITING_REVIEW: {},
   REJECTED: { updatesPaused: true },
-  AWAITING_PARTY: { registersParty: true },
+  AWAITING_PARTY: { setsUpParty: true },
   PARTY_SUBMITTING: {
     message: 'Waiting for the participant to confirm your signed registration.',
     partyStep: 'Registering party',
   },
   PARTY_REJECTED: {
     message: 'The participant rejected the registration. Prepare a new request with your wallet.',
-    registersParty: true,
+    setsUpParty: true,
     partyStep: 'Prepare registration again',
   },
-  PARTY_CONFLICT: { registersParty: true, partyStep: 'Choose another party' },
+  PARTY_CONFLICT: { setsUpParty: true, partyStep: 'Choose another party' },
   PARTY_UNRESOLVED: {
     message: 'Your signature is saved. You can check for confirmation or retry the same signed registration.',
     partyStep: 'Confirming party',

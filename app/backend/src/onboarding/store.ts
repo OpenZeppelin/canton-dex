@@ -16,7 +16,7 @@ import {
 } from '@canton-dex/shared';
 import type { Db, OnboardingsTable, StoredPartyChallenge } from '../platform/database.js';
 import { HttpError, NotFound } from '../platform/errors.js';
-import { bindAccountParty } from '../iam/store.js';
+import { saveAccountParty } from '../iam/store.js';
 
 const PARTY_PROOF_LIFETIME_MS = 10 * 60_000;
 /** Column values that clear a review, and the issuance claimed under it. */
@@ -139,18 +139,18 @@ export function getCurrentPreparation(db: Db, accountId: string, id: string, pre
     .executeTakeFirstOrThrow(() => new HttpError(409, 'This preparation is no longer current'));
 }
 
-/** Selects an application by ID across accounts. The caller must authorize access. */
-export function applicationById(db: Db, id: string) {
+/** Selects an onboarding by ID across accounts. The caller must authorize access. */
+export function onboardingById(db: Db, id: string) {
   return db.selectFrom('onboardings').selectAll().where('id', '=', id);
 }
 
-/** Lists every application in submission order, with IDs breaking timestamp ties. */
-export function listApplicationRows(db: Db) {
+/** Lists every onboarding in submission order, with IDs breaking timestamp ties. */
+export function listOnboardingRows(db: Db) {
   return db.selectFrom('onboardings').selectAll().orderBy('created_at').orderBy('id').execute();
 }
 
-/** Returns the new row, or undefined if this account already has an application. */
-export function insertApplication(db: Db, accountId: string, application: OnboardingApplication) {
+/** Returns the new row, or undefined if this account already has an onboarding. */
+export function insertOnboarding(db: Db, accountId: string, application: OnboardingApplication) {
   return db
     .insertInto('onboardings')
     .values({ id: randomUUID(), account_id: accountId, application: JSON.stringify(application) })
@@ -306,21 +306,21 @@ export function saveRegistrationFailure(
 }
 
 /**
- * Confirms the current signature or Ping proof and saves the Party ID and remote flag in one transaction.
- * Rolls back if the account already has a different party.
+ * Marks the party verified by the current signature or Ping proof, and saves the Party ID and remote
+ * flag in the same transaction. Rolls back if the account already has a different party.
  */
-export function confirmRegistration(db: Db, row: OnboardingRow, isRemote = false) {
+export function markPartyVerified(db: Db, row: OnboardingRow, isRemote = false) {
   return db
     .transaction()
     .execute(async (trx) => {
       const proof = row.party_challenge ? updateCurrentProof(trx, row) : pendingRegistration(trx, row);
-      const confirmed = await proof.set({ party_status: 'CONFIRMED' }).returningAll().executeTakeFirst();
-      if (!confirmed) return;
-      const partyId = verifiedPartyId(confirmed);
-      if (!partyId) throw new Error('Confirmed registration has no party ID');
-      if (!(await bindAccountParty(trx, confirmed.account_id, partyId, isRemote)))
+      const verified = await proof.set({ party_status: 'CONFIRMED' }).returningAll().executeTakeFirst();
+      if (!verified) return;
+      const partyId = verifiedPartyId(verified);
+      if (!partyId) throw new Error('A verified onboarding has no party ID');
+      if (!(await saveAccountParty(trx, verified.account_id, partyId, isRemote)))
         throw new HttpError(409, 'This account already has a different party', 'PARTY_ALREADY_LINKED');
-      return confirmed;
+      return verified;
     })
     .catch(throwRegistrationError);
 }

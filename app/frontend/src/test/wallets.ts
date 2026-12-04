@@ -73,7 +73,7 @@ export function walletConnectionForTest(identity: string | null = null) {
     }),
     connectSnap: vi.fn<WalletConnection['connectSnap']>().mockResolvedValue(undefined),
     connectCip103: vi.fn<WalletConnection['connectCip103']>().mockResolvedValue(undefined),
-    useCip103Wallet: vi.fn<WalletConnection['useCip103Wallet']>(),
+    adoptCip103Wallet: vi.fn<WalletConnection['adoptCip103Wallet']>(),
     disconnect: vi.fn<WalletConnection['disconnect']>(),
     dispose: vi.fn<WalletConnection['dispose']>(),
   } satisfies WalletConnection;

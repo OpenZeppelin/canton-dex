@@ -6,13 +6,13 @@ import { APPROVE, hasDatabase, useOnboardingApp } from './harness.js';
 
 describe.skipIf(!hasDatabase)('party registration', () => {
   const t = useOnboardingApp();
-  const { parties, issuance, request, approvedSigner } = t;
+  const { parties, ledger, request, approvedSigner } = t;
 
   it('discards the pending challenge across sessions and preserves a newer or verified party', async () => {
     const trader = 'discarding-ping-trader';
     const { id } = await t.apply(trader);
     expect((await t.review('operator', id, APPROVE)).statusCode).toBe(200);
-    issuance.pingContext.mockResolvedValue({ operator: 'operator', beginOffset: 100 });
+    ledger.pingContext.mockResolvedValue({ operator: 'operator', beginOffset: 100 });
     const route = `/v1/onboardings/${id}/party`;
     const partyId = 'gateway::discarding-participant-namespace';
     const challenge = () => request(trader, 'POST', `${route}/challenge`, { partyId });
@@ -25,7 +25,7 @@ describe.skipIf(!hasDatabase)('party registration', () => {
 
     const scanning = Promise.withResolvers<undefined>();
     const release = Promise.withResolvers<boolean>();
-    issuance.hasPing.mockImplementationOnce(() => {
+    ledger.hasPing.mockImplementationOnce(() => {
       scanning.resolve(undefined);
       return release.promise;
     });
@@ -47,8 +47,8 @@ describe.skipIf(!hasDatabase)('party registration', () => {
     expect(next.preparationId).not.toBe(first.preparationId);
     expect((await discard(first.preparationId)).json<Onboarding>().pendingPartyChallenge).toEqual(next);
 
-    issuance.hasPing.mockResolvedValue(true);
-    issuance.issue.mockResolvedValue({
+    ledger.hasPing.mockResolvedValue(true);
+    ledger.issue.mockResolvedValue({
       updateId: 'pool-grants',
       grants: [{ poolId: 'operator-pool', contractId: 'access', issuer: 'dvv' }],
     });
@@ -71,27 +71,27 @@ describe.skipIf(!hasDatabase)('party registration', () => {
         .select(['party_id', 'party_is_remote'])
         .where('id', '=', accountId)
         .executeTakeFirst();
-    issuance.pingContext.mockResolvedValue({ operator: 'operator', beginOffset: 100 });
+    ledger.pingContext.mockResolvedValue({ operator: 'operator', beginOffset: 100 });
     const challenge = await request(trader, 'POST', `${route}/challenge`, { partyId });
     expect(challenge.statusCode).toBe(200);
-    expect(issuance.admitParty).toHaveBeenCalledExactlyOnceWith(
+    expect(ledger.admitParty).toHaveBeenCalledExactlyOnceWith(
       { partyId, operator: 'operator', beginOffset: 100 },
       APPROVE.approvedPoolIds,
     );
     const { preparationId } = challenge.json<PartyChallenge>();
     const confirm = () => request(trader, 'POST', `${route}/confirm`, { preparationId });
 
-    issuance.hasPing.mockResolvedValueOnce(false).mockResolvedValue(true);
+    ledger.hasPing.mockResolvedValueOnce(false).mockResolvedValue(true);
     expect((await confirm()).json()).toMatchObject({ code: 'PARTY_PROOF_PENDING' });
-    expect(issuance.admitParty).toHaveBeenCalledOnce();
-    issuance.admitParty
+    expect(ledger.admitParty).toHaveBeenCalledOnce();
+    ledger.admitParty
       .mockRejectedValueOnce(new HttpError(409, 'Vetting expired', 'PARTY_PACKAGES_MISSING'))
       .mockResolvedValue({ synchronizerId: 'sync', hosting: 'remote' });
     expect((await confirm()).json()).toMatchObject({ code: 'PARTY_PACKAGES_MISSING' });
     expect(await binding()).toEqual({ party_id: null, party_is_remote: false });
-    expect(issuance.issue).not.toHaveBeenCalled();
+    expect(ledger.issue).not.toHaveBeenCalled();
 
-    issuance.issue.mockResolvedValue({
+    ledger.issue.mockResolvedValue({
       updateId: 'pool-grants',
       grants: [{ poolId: 'operator-pool', contractId: 'remote-access', issuer: 'dvv' }],
     });
@@ -107,9 +107,9 @@ describe.skipIf(!hasDatabase)('party registration', () => {
     expect((await t.review('operator', id, APPROVE)).statusCode).toBe(200);
     const partyId = 'remote::participant-namespace';
     const challenge = () => request(trader, 'POST', `/v1/onboardings/${id}/party/challenge`, { partyId });
-    issuance.pingContext.mockResolvedValue({ operator: 'operator', beginOffset: 100 });
+    ledger.pingContext.mockResolvedValue({ operator: 'operator', beginOffset: 100 });
     const first = (await challenge()).json<PartyChallenge>();
-    issuance.admitParty
+    ledger.admitParty
       .mockRejectedValueOnce(new HttpError(409, 'Synchronizer changed', 'PARTY_CHALLENGE_REPLACED'))
       .mockResolvedValue({ synchronizerId: 'new-sync', hosting: 'remote' });
     const replacement = (await challenge()).json<PartyChallenge>();
@@ -121,8 +121,8 @@ describe.skipIf(!hasDatabase)('party registration', () => {
     const trader = 'stale-remote-review-trader';
     const { id } = await t.apply(trader);
     expect((await t.review('operator', id, APPROVE)).statusCode).toBe(200);
-    issuance.pingContext.mockResolvedValue({ operator: 'operator', beginOffset: 100 });
-    issuance.admitParty.mockRejectedValueOnce(new HttpError(409, 'Review stale', 'REVIEW_AUTHORITY_CHANGED'));
+    ledger.pingContext.mockResolvedValue({ operator: 'operator', beginOffset: 100 });
+    ledger.admitParty.mockRejectedValueOnce(new HttpError(409, 'Review stale', 'REVIEW_AUTHORITY_CHANGED'));
     const challenge = await request(trader, 'POST', `/v1/onboardings/${id}/party/challenge`, {
       partyId: 'remote::participant-namespace',
     });
@@ -134,7 +134,7 @@ describe.skipIf(!hasDatabase)('party registration', () => {
     const trader = 'renewing-ping-trader';
     const { id } = await t.apply(trader);
     expect((await t.review('operator', id, APPROVE)).statusCode).toBe(200);
-    issuance.pingContext.mockResolvedValue({ operator: 'operator', beginOffset: 100 });
+    ledger.pingContext.mockResolvedValue({ operator: 'operator', beginOffset: 100 });
     const partyId = 'gateway::participant-namespace';
     const route = `/v1/onboardings/${id}/party`;
     const challenge = () => request(trader, 'POST', `${route}/challenge`, { partyId });
@@ -151,7 +151,7 @@ describe.skipIf(!hasDatabase)('party registration', () => {
 
     const scanning = Promise.withResolvers<undefined>();
     const release = Promise.withResolvers<boolean>();
-    issuance.hasPing.mockImplementationOnce(() => {
+    ledger.hasPing.mockImplementationOnce(() => {
       scanning.resolve(undefined);
       return release.promise;
     });
@@ -159,7 +159,7 @@ describe.skipIf(!hasDatabase)('party registration', () => {
     let next: PartyChallenge;
     try {
       await Promise.race([scanning.promise, late]);
-      expect(issuance.hasPing).toHaveBeenCalledWith(
+      expect(ledger.hasPing).toHaveBeenCalledWith(
         expect.objectContaining({ nonce: first.challenge, expiresAt: first.expiresAt }),
       );
       await t.db
@@ -175,10 +175,10 @@ describe.skipIf(!hasDatabase)('party registration', () => {
     expect(next.challenge).not.toBe(first.challenge);
     expect((await late).json()).toMatchObject({ code: 'PARTY_CHALLENGE_REPLACED' });
     expect((await request(trader, 'GET', '/v1/me')).json()).toMatchObject({ partyId: null });
-    expect(issuance.issue).not.toHaveBeenCalled();
+    expect(ledger.issue).not.toHaveBeenCalled();
 
-    issuance.hasPing.mockResolvedValue(true);
-    issuance.issue.mockResolvedValue({
+    ledger.hasPing.mockResolvedValue(true);
+    ledger.issue.mockResolvedValue({
       updateId: 'pool-grants',
       grants: [{ poolId: 'operator-pool', contractId: 'access', issuer: 'dvv' }],
     });
@@ -197,21 +197,21 @@ describe.skipIf(!hasDatabase)('party registration', () => {
     const route = `/v1/onboardings/${id}/party`;
     const challenge = (partyId: string) => request(trader, 'POST', `${route}/challenge`, { partyId });
     const partyId = 'gateway::first';
-    issuance.pingContext.mockResolvedValueOnce({ operator: 'operator', beginOffset: 100 });
+    ledger.pingContext.mockResolvedValueOnce({ operator: 'operator', beginOffset: 100 });
     const { preparationId } = (await challenge(partyId)).json<PartyChallenge>();
 
-    issuance.pingContext.mockResolvedValueOnce({ operator: 'successor', beginOffset: 101 });
+    ledger.pingContext.mockResolvedValueOnce({ operator: 'successor', beginOffset: 101 });
     const checkingHandover = Promise.withResolvers<undefined>();
     const releaseHandover = Promise.withResolvers<boolean>();
-    issuance.reviewTransferred.mockImplementationOnce(() => {
+    ledger.reviewTransferred.mockImplementationOnce(() => {
       checkingHandover.resolve(undefined);
       return releaseHandover.promise;
     });
     const replacing = challenge('gateway::second');
     try {
       await Promise.race([checkingHandover.promise, replacing]);
-      issuance.hasPing.mockResolvedValue(true);
-      issuance.issue.mockResolvedValue({
+      ledger.hasPing.mockResolvedValue(true);
+      ledger.issue.mockResolvedValue({
         updateId: 'pool-grants',
         grants: [{ poolId: 'operator-pool', contractId: 'access', issuer: 'dvv' }],
       });
@@ -266,7 +266,7 @@ describe.skipIf(!hasDatabase)('party registration', () => {
     expect((await mine()).json<Onboarding>().status).toBe('PARTY_CONFLICT');
     expect((await mine()).json<Onboarding>().status).toBe('PARTY_CONFLICT');
     expect(parties.allocate).toHaveBeenCalledTimes(3);
-    expect(issuance.issue).not.toHaveBeenCalled();
+    expect(ledger.issue).not.toHaveBeenCalled();
   });
 
   it('serves profiles while eight simultaneous allocations are waiting on Canton', async () => {
@@ -477,7 +477,7 @@ describe.skipIf(!hasDatabase)('party registration', () => {
         parties.isRegistered.mockResolvedValue(true);
         return Promise.resolve();
       });
-      issuance.issue.mockResolvedValue({ updateId: 'update-1', grants: [grantFor('operator-pool')] });
+      ledger.issue.mockResolvedValue({ updateId: 'update-1', grants: [grantFor('operator-pool')] });
       const completed = (await signer.submit(prepared.party?.preparationId)).json<Onboarding>();
       expect(completed.status).toBe('COMPLETED');
       expect(completed.party).toEqual({ ...prepared.party, status: 'CONFIRMED' });
@@ -493,7 +493,7 @@ describe.skipIf(!hasDatabase)('party registration', () => {
         expect.objectContaining({ partyId: signer.partyId, preparationId: prepared.party?.preparationId }),
         expect.any(String),
       );
-      expect(issuance.issue).toHaveBeenCalledExactlyOnceWith(
+      expect(ledger.issue).toHaveBeenCalledExactlyOnceWith(
         completed.ledgerSteps[0]?.commandId,
         100,
         'operator',
@@ -508,8 +508,8 @@ describe.skipIf(!hasDatabase)('party registration', () => {
       expect((await signer.retry(prepared.party?.preparationId)).json()).toEqual(completed);
       expect((await signer.submit(prepared.party?.preparationId)).json()).toEqual(completed);
       expect(parties.allocate).toHaveBeenCalledTimes(1);
-      expect(issuance.issue).toHaveBeenCalledTimes(1);
-      expect(issuance.recover).not.toHaveBeenCalled();
+      expect(ledger.issue).toHaveBeenCalledTimes(1);
+      expect(ledger.recover).not.toHaveBeenCalled();
     });
 
     it('accepts an Ed25519 wallet key and its raw 64-byte signature', async () => {
@@ -578,7 +578,7 @@ describe.skipIf(!hasDatabase)('party registration', () => {
         .where('id', '=', signer.id)
         .executeTakeFirstOrThrow();
       expect(row.party_status).toBe('SUBMITTING');
-      expect(issuance.issue).not.toHaveBeenCalled();
+      expect(ledger.issue).not.toHaveBeenCalled();
     });
   });
 
@@ -599,12 +599,12 @@ describe.skipIf(!hasDatabase)('party registration', () => {
       expect(confirmed).toMatchObject({ status: 'LEDGER_PENDING', party: { status: 'CONFIRMED' }, ledgerSteps: [] });
       expect((await signer.mine()).json<Onboarding>().status).toBe('LEDGER_PENDING');
       expect(parties.allocate).toHaveBeenCalledTimes(1);
-      expect(issuance.ledgerEnd).not.toHaveBeenCalled();
-      expect(issuance.issue).not.toHaveBeenCalled();
-      expect(issuance.recover).not.toHaveBeenCalled();
+      expect(ledger.ledgerEnd).not.toHaveBeenCalled();
+      expect(ledger.issue).not.toHaveBeenCalled();
+      expect(ledger.recover).not.toHaveBeenCalled();
 
       // The retry button resubmits without a signature and is what issues the access.
-      issuance.issue.mockResolvedValue({ updateId: 'update-2', grants: [grantFor('operator-pool')] });
+      ledger.issue.mockResolvedValue({ updateId: 'update-2', grants: [grantFor('operator-pool')] });
       expect((await signer.retry(preparationId)).json<Onboarding>().status).toBe('COMPLETED');
       expect(parties.allocate).toHaveBeenCalledTimes(1);
     });

@@ -731,7 +731,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     await flow.link();
     expect(challengeParty).toHaveBeenCalledTimes(2);
     expect(provider.approvePing).toHaveBeenCalledOnce();
-    expect(flow.getSnapshot().phase).toBe('confirmed');
+    expect(flow.getSnapshot().phase).toBe('verified');
   });
 
   it('keeps a connected wallet when the initial account read fails after a newer wallet report', async () => {
@@ -849,7 +849,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
 
     await vi.advanceTimersByTimeAsync(2500);
 
-    expect(flow.getSnapshot()).toMatchObject({ phase: 'confirmed', partyId: partyB, busy: false });
+    expect(flow.getSnapshot()).toMatchObject({ phase: 'verified', partyId: partyB, busy: false });
     expect(confirmPartyChallenge).toHaveBeenCalledOnce();
     expect(confirmPartyChallenge.mock.calls[0]?.[2]?.signal?.aborted).toBe(false);
     expect(onChanged).toHaveBeenCalledOnce();
@@ -868,7 +868,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     await chooseExistingParty(flow, partyB);
     await flow.link();
 
-    expect(flow.getSnapshot()).toMatchObject({ phase: 'confirmed', partyId: partyB });
+    expect(flow.getSnapshot()).toMatchObject({ phase: 'verified', partyId: partyB });
     expect(shared.getSnapshot().cip103Wallet).toBe(provider);
     expect(provider.dispose).not.toHaveBeenCalled();
     shared.dispose();
@@ -886,7 +886,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
 
     // The venue confirms the Ping before the wallet reports that the approval finished.
     await vi.advanceTimersByTimeAsync(2500);
-    expect(flow.getSnapshot()).toMatchObject({ phase: 'confirmed', partyId: partyB });
+    expect(flow.getSnapshot()).toMatchObject({ phase: 'verified', partyId: partyB });
     expect(shared.getSnapshot().cip103Wallet).toBeNull();
     expect(provider.dispose).toHaveBeenCalledOnce();
 
@@ -913,7 +913,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     await vi.advanceTimersToNextTimerAsync();
     expect(flow.getSnapshot()).toMatchObject({ busy: false, submitted: true, error: null });
     await vi.advanceTimersToNextTimerAsync();
-    expect(flow.getSnapshot()).toMatchObject({ phase: 'confirmed', partyId: partyB });
+    expect(flow.getSnapshot()).toMatchObject({ phase: 'verified', partyId: partyB });
     expect(confirmPartyChallenge.mock.calls.map(([id, input]) => [id, input.preparationId])).toEqual(
       Array.from({ length: 5 }, () => [request.id, preparationIdFor(partyB)]),
     );
@@ -937,7 +937,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     expect(flow.getSnapshot()).toMatchObject({ submitted: true, busy: false, canLink: true });
     confirmPartyChallenge.mockResolvedValueOnce({ ...request, pendingPartyChallenge: null, verifiedPartyId: partyB });
     await vi.advanceTimersToNextTimerAsync();
-    expect(flow.getSnapshot().phase).toBe('confirmed');
+    expect(flow.getSnapshot().phase).toBe('verified');
     expect(provider.approvePing).toHaveBeenCalledOnce();
   });
 
@@ -957,7 +957,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     });
     confirmPartyChallenge.mockResolvedValueOnce({ ...request, pendingPartyChallenge: null, verifiedPartyId: partyB });
     await flow.link();
-    expect(flow.getSnapshot().phase).toBe('confirmed');
+    expect(flow.getSnapshot().phase).toBe('verified');
     expect(provider.approvePing).toHaveBeenCalledOnce();
   });
 
@@ -1029,7 +1029,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     expect(flow.getSnapshot()).toMatchObject({ phase: 'party', partyId: partyB, submitted: true, checkingProof: true });
     newProof.resolve({ ...request, pendingPartyChallenge: null, verifiedPartyId: partyB });
     await newCheck;
-    expect(flow.getSnapshot()).toMatchObject({ phase: 'confirmed', partyId: partyB });
+    expect(flow.getSnapshot()).toMatchObject({ phase: 'verified', partyId: partyB });
     expect(onChanged).toHaveBeenCalledTimes(2);
     expect(provider.connect).toHaveBeenCalledOnce();
   });
@@ -1076,7 +1076,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     request.pendingPartyChallenge = challengeFor(partyB);
     replacement.resolve({ ...challenge, partyId: partyB });
     await link;
-    expect(next.getSnapshot()).toMatchObject({ phase: 'confirmed', partyId: partyB });
+    expect(next.getSnapshot()).toMatchObject({ phase: 'verified', partyId: partyB });
     expect(confirmPartyChallenge.mock.calls.map(([, input]) => input.preparationId)).toEqual([
       preparationIdFor(partyB),
     ]);
@@ -1090,7 +1090,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     flow.selectParty(partyB);
     expect(confirmPartyChallenge).not.toHaveBeenCalled();
     await flow.link();
-    expect(flow.getSnapshot()).toMatchObject({ phase: 'confirmed', partyId: partyB });
+    expect(flow.getSnapshot()).toMatchObject({ phase: 'verified', partyId: partyB });
     expect(challengeParty).toHaveBeenCalledTimes(2);
     expect(provider.approvePing).toHaveBeenCalledTimes(2);
     expect(confirmPartyChallenge.mock.calls.map(([, input]) => input.preparationId)).toEqual([
@@ -1109,7 +1109,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
       request.id,
       { preparationId: preparationIdFor(partyA) },
     ]);
-    expect(flow.getSnapshot()).toMatchObject({ phase: 'confirmed', partyId: partyA, discarding: false });
+    expect(flow.getSnapshot()).toMatchObject({ phase: 'verified', partyId: partyA, discarding: false });
     expect(onChanged).toHaveBeenCalledOnce();
   });
 
@@ -1167,7 +1167,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     expect(flow.getSnapshot().busy).toBe(false);
     response.resolve({ ...request, pendingPartyChallenge: null, verifiedPartyId: partyB });
     await manual;
-    expect(flow.getSnapshot()).toMatchObject({ phase: 'confirmed', checkingProof: false });
+    expect(flow.getSnapshot()).toMatchObject({ phase: 'verified', checkingProof: false });
     expect(challengeParty).toHaveBeenCalledOnce();
     expect(provider.approvePing).toHaveBeenCalledOnce();
     expect(onChanged).toHaveBeenCalledOnce();
@@ -1178,13 +1178,13 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     const flow = await existing(partyB);
     const stale = { ...request, pendingPartyChallenge: challengeFor(partyB) };
     await flow.link();
-    expect(flow.getSnapshot()).toMatchObject({ phase: 'confirmed', partyId: partyB, canLink: false, busy: false });
+    expect(flow.getSnapshot()).toMatchObject({ phase: 'verified', partyId: partyB, canLink: false, busy: false });
     expect(onChanged).toHaveBeenCalledOnce();
     flow.syncRequest(stale);
     flow.selectParty(partyA);
     await flow.link();
     await flow.authorizeAgain();
-    expect(flow.getSnapshot()).toMatchObject({ phase: 'confirmed', partyId: partyB, checkingProof: false });
+    expect(flow.getSnapshot()).toMatchObject({ phase: 'verified', partyId: partyB, checkingProof: false });
     expect(challengeParty).toHaveBeenCalledOnce();
     expect(provider.approvePing).toHaveBeenCalledOnce();
     expect(confirmPartyChallenge).toHaveBeenCalledOnce();

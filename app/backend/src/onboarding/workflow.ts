@@ -67,7 +67,7 @@ export async function ensureWalletUser(
   return { userId: trader.account.subject };
 }
 
-async function approvedApplication(db: Db, accountId: string, id: string) {
+async function approvedOnboarding(db: Db, accountId: string, id: string) {
   const own = store.ownOnboarding(db, accountId, id);
   const reload = () => own.executeTakeFirstOrThrow(NotFound);
   const row = await reload();
@@ -125,7 +125,7 @@ export async function challengeParty(
   { partyId }: PartyChallengeRequest,
 ): Promise<PartyChallenge> {
   const { db, ledger } = services;
-  const { reload, row, review } = await approvedApplication(db, trader.account.id, id);
+  const { reload, row, review } = await approvedOnboarding(db, trader.account.id, id);
   const prior = store.readChallenge(row);
   if (row.party_status === 'CONFIRMED') throw replacedChallenge();
   if (prior?.partyId === partyId && !isPreparationExpired(prior.expiresAt)) {
@@ -168,10 +168,10 @@ export async function confirmPartyChallenge(
   preparationId: string,
 ): Promise<Onboarding> {
   const { db, ledger } = services;
-  const { row, reload, review } = await approvedApplication(db, trader.account.id, id);
+  const { row, reload, review } = await approvedOnboarding(db, trader.account.id, id);
   const proof = store.readChallenge(row);
   if (proof?.preparationId !== preparationId) throw replacedChallenge();
-  let confirmed = row;
+  let verified = row;
   if (row.party_status !== 'CONFIRMED') {
     const observed = await ledger.hasPing(proof).catch((error: unknown) => {
       if (
@@ -187,10 +187,10 @@ export async function confirmPartyChallenge(
       throw new HttpError(409, 'Waiting for Canton to confirm the transaction.', 'PARTY_PROOF_PENDING');
     }
     const { hosting } = await admitOrReopenReview(services, row, proof, review.approvedPoolIds);
-    confirmed = (await store.confirmRegistration(db, row, hosting === 'remote')) ?? (await reload());
-    if (confirmed.party_status !== 'CONFIRMED' || confirmed.preparation_id !== preparationId) throw replacedChallenge();
+    verified = (await store.markPartyVerified(db, row, hosting === 'remote')) ?? (await reload());
+    if (verified.party_status !== 'CONFIRMED' || verified.preparation_id !== preparationId) throw replacedChallenge();
   }
-  await issueAccess(services, confirmed, !confirmed.issuance_command_id && !confirmed.issuance_unresolved);
+  await issueAccess(services, verified, !verified.issuance_command_id && !verified.issuance_unresolved);
   return store.toOnboarding(await reload());
 }
 
@@ -209,7 +209,7 @@ export async function discardPartyChallenge(
 }
 
 export async function retryIssuance(services: OnboardingServices, id: string, trader: Caller): Promise<Onboarding> {
-  const { reload, row } = await approvedApplication(services.db, trader.account.id, id);
+  const { reload, row } = await approvedOnboarding(services.db, trader.account.id, id);
   if (row.party_status !== 'CONFIRMED')
     throw new HttpError(409, 'Verify control of the party before issuing pool access');
   await issueAccess(services, row, true);
@@ -231,7 +231,7 @@ function warnUnresolved(log: OnboardingServices['log'], onboardingId: string, op
   );
 }
 
-/** Saves one application for a trader without a party binding. A second application conflicts. */
+/** Saves one application for a trader without a verified party. A second application conflicts. */
 export async function submitApplication(
   { db }: OnboardingServices,
   trader: Account,
@@ -241,21 +241,21 @@ export async function submitApplication(
     throw new HttpError(400, 'Document IDs must be distinct', 'INVALID_REQUEST');
   }
   if ((await accountParty(db, trader.id)) !== null) throw new HttpError(409, 'This account already has a party');
-  const row = await store.insertApplication(db, trader.id, application);
+  const row = await store.insertOnboarding(db, trader.id, application);
   if (!row) throw new HttpError(409, 'An onboarding already exists for this account');
   return store.toOnboarding(row);
 }
 
-/** Lists all applications, oldest first, for an operator with an active delegation. */
+/** Lists all onboardings, oldest first, for an operator with an active delegation. */
 export async function listOnboardings(services: OnboardingServices, operator: Caller): Promise<Onboarding[]> {
   await requireDelegatedPools(services, operator);
-  return (await store.listApplicationRows(services.db)).map((row) => store.toOnboarding(row));
+  return (await store.listOnboardingRows(services.db)).map((row) => store.toOnboarding(row));
 }
 
 /**
  * Records one operator decision after checking the selected pools against the operator's delegation.
  * If the trader's party is already registered, approval starts issuing pool access. Repeating the same
- * review returns the current application. A different review conflicts.
+ * review returns the current onboarding. A different review conflicts.
  */
 export async function reviewOnboarding(
   services: OnboardingServices,
@@ -267,8 +267,8 @@ export async function reviewOnboarding(
   const delegatedPools = await requireDelegatedPools(services, caller);
   const operator = caller.account;
   const approvedPoolIds = [...new Set(decision.approvedPoolIds)].sort();
-  const application = store.applicationById(db, id);
-  const reload = () => application.executeTakeFirstOrThrow(NotFound);
+  const onboarding = store.onboardingById(db, id);
+  const reload = () => onboarding.executeTakeFirstOrThrow(NotFound);
   const row = await reload();
   if (row.account_id === operator.id) throw new AccessDenied();
   if (!row.review_decision) {
@@ -310,7 +310,7 @@ export async function prepareParty(
   publicKey: string,
 ): Promise<Onboarding> {
   const { db, parties, log } = services;
-  const { reload, row } = await approvedApplication(db, trader.account.id, id);
+  const { reload, row } = await approvedOnboarding(db, trader.account.id, id);
   const onboarding = store.toOnboarding(row);
   const { party } = onboarding;
   const expired = party?.status === 'PREPARED' && isPreparationExpired(party.expiresAt);
@@ -361,11 +361,11 @@ export async function submitParty(
   const { db } = services;
   const allocationAttempt = await store.reserveRegistration(db, trader.account.id, id, submission, approvedPreparation);
   const reload = () => store.getCurrentPreparation(db, trader.account.id, id, submission.preparationId);
-  return resume(services, trader, await reload(), { allocationAttempt, reload });
+  return reconcileOnboarding(services, trader, await reload(), { allocationAttempt, reload });
 }
 
 /**
- * Returns the trader's application and reconciles pending work with ledger evidence.
+ * Returns the trader's onboarding and reconciles pending work with ledger evidence.
  * With no ID, returns null before the trader applies. With an ID, a missing or foreign record raises NotFound.
  */
 export async function readOwnOnboarding(
@@ -379,7 +379,7 @@ export async function readOwnOnboarding(
     const proof = store.readChallenge(row);
     if (proof) return store.toOnboarding(row, publicChallenge(proof, services.ledger.pingTemplateId));
   }
-  return row ? resume(services, trader, row) : null;
+  return row ? reconcileOnboarding(services, trader, row) : null;
 }
 
 /**
@@ -387,7 +387,7 @@ export async function readOwnOnboarding(
  * A submission follows its original preparation through every reload. Its allocation attempt must
  * still be current before it can register the party.
  */
-async function resume(
+async function reconcileOnboarding(
   services: OnboardingServices,
   trader: Caller,
   row: store.OnboardingRow,
@@ -410,8 +410,8 @@ async function resume(
 }
 
 /**
- * Confirms the signed party on the ledger and binds it to the account. With an `allocationAttempt` it also
- * sends the saved signature to Canton when the party is not registered yet.
+ * Confirms the signed party on the ledger and saves it as the account's verified party. With an
+ * `allocationAttempt` it also sends the saved signature to Canton when the party is not registered yet.
  */
 async function registerParty(
   { db, parties, log }: OnboardingServices,
@@ -450,11 +450,11 @@ async function registerParty(
     await store.saveRegistrationFailure(db, row, 'UNRESOLVED');
     return;
   }
-  await store.confirmRegistration(db, row);
+  await store.markPartyVerified(db, row);
 }
 
 /**
- * Issues grants for an approved application with a confirmed party. When `maySubmit` is true, a retry
+ * Issues grants for an approved onboarding with a verified party. When `maySubmit` is true, a retry
  * reuses the saved command ID. Reads search the ledger for a previously claimed command.
  */
 async function issueAccess(services: OnboardingServices, row: store.OnboardingRow, maySubmit: boolean): Promise<void> {

@@ -33,7 +33,7 @@ export function document(changes: object = {}) {
 
 /**
  * Drives the backend with injected HTTP requests and a private PostgreSQL schema.
- * Tests control the Canton responses through `parties`, `issuance` and `faucet`.
+ * Tests control the Canton responses through `parties`, `ledger` and `faucet`.
  * The account `operator` is bound to the party `operator`. Every other subject is created as a trader on first use.
  */
 export function useOnboardingApp() {
@@ -46,7 +46,7 @@ export function useOnboardingApp() {
     allocate: vi.fn<ExternalParties['allocate']>(),
     isRegistered: vi.fn<ExternalParties['isRegistered']>(),
   };
-  const issuance = {
+  const ledger = {
     pingTemplateId: onboardingLedger.pingTemplateId,
     reviewTransferred: vi.fn<OnboardingLedger['reviewTransferred']>(),
     pingContext: vi.fn<OnboardingLedger['pingContext']>(),
@@ -74,7 +74,7 @@ export function useOnboardingApp() {
     db = createDatabase({ connectionString, options: `-c search_path=${schema}` }, (error) => {
       throw error;
     });
-    app = await createApp({ db, issuer, jwks: keys, operatorPools, parties, ledger: issuance, faucet });
+    app = await createApp({ db, issuer, jwks: keys, operatorPools, parties, ledger, faucet });
   }
 
   beforeAll(async () => {
@@ -110,16 +110,16 @@ export function useOnboardingApp() {
   // Every test starts from the same Canton behaviour: nothing is registered and nothing is issued.
   beforeEach(() => {
     vi.restoreAllMocks();
-    const boundaries = [...Object.values(parties), ...Object.values(issuance), ...Object.values(faucet)];
+    const boundaries = [...Object.values(parties), ...Object.values(ledger), ...Object.values(faucet)];
     for (const mock of [operatorPools, ...boundaries]) {
       if (vi.isMockFunction(mock)) mock.mockReset();
     }
-    issuance.reviewTransferred.mockResolvedValue(true);
-    issuance.admitParty.mockResolvedValue({ synchronizerId: 'sync', hosting: 'venue' });
+    ledger.reviewTransferred.mockResolvedValue(true);
+    ledger.admitParty.mockResolvedValue({ synchronizerId: 'sync', hosting: 'venue' });
     operatorPools.mockResolvedValue([{ poolId: 'operator-pool', name: 'Operator pool' }]);
     parties.enableUser.mockResolvedValue(undefined);
     parties.isRegistered.mockResolvedValue(false);
-    issuance.ledgerEnd.mockResolvedValue(100);
+    ledger.ledgerEnd.mockResolvedValue(100);
   });
 
   async function token(subject: string) {
@@ -195,7 +195,7 @@ export function useOnboardingApp() {
     const signer = await approvedSigner(trader);
     const prepared = (await signer.prepare()).json<Onboarding>();
     parties.isRegistered.mockResolvedValue(true);
-    issuance.issue.mockResolvedValue({
+    ledger.issue.mockResolvedValue({
       updateId: 'update',
       grants: [{ poolId: 'operator-pool', contractId: 'access', issuer: 'dvv' }],
     });
@@ -207,7 +207,7 @@ export function useOnboardingApp() {
     issuer,
     operatorPools,
     parties,
-    issuance,
+    ledger,
     faucet,
     application,
     request,

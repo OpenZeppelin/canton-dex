@@ -145,7 +145,7 @@ export function createSnapWallet(page: Window = window, lifetime?: AbortSignal):
   let authorized: Promise<Eip1193Provider> | undefined;
   const provider = async () => authorized ?? requireFlask(page);
 
-  async function authorize() {
+  async function authorizeSnap() {
     const flask = requireFlask(page);
     let entry = await installedCantonSnap(flask);
     lifetime?.throwIfAborted();
@@ -195,7 +195,7 @@ export function createSnapWallet(page: Window = window, lifetime?: AbortSignal):
     },
 
     async connect() {
-      authorized ??= authorize().catch((cause: unknown) => {
+      authorized ??= authorizeSnap().catch((cause: unknown) => {
         authorized = undefined;
         throw cause;
       });

@@ -130,7 +130,7 @@ it('drops the session and its listeners when the wallet account or network chang
 it('keeps a handed-over Canton wallet through account refreshes and drops it only when it disconnects', () => {
   const connection = createWalletConnection('trader');
   const wallet = fakeCip103Wallet();
-  connection.useCip103Wallet(wallet);
+  connection.adoptCip103Wallet(wallet);
 
   // The Gateway reports an account refresh whenever the venue window regains focus.
   wallet.notify.changed();
@@ -146,7 +146,7 @@ it('keeps a handed-over Canton wallet through account refreshes and drops it onl
 it('explains a disconnection for which the Canton wallet gives no reason', () => {
   const connection = createWalletConnection('trader');
   const wallet = fakeCip103Wallet();
-  connection.useCip103Wallet(wallet);
+  connection.adoptCip103Wallet(wallet);
   wallet.notify.disconnected();
   expect(connection.getSnapshot()).toMatchObject({ cip103Wallet: null, error: new Error(walletChanged) });
 });

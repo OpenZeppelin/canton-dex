@@ -56,7 +56,7 @@ export function createWalletConnection(
    * disconnection ends the session. An account refresh keeps it, and each caller reads the wallet's
    * accounts before it asks for an approval.
    */
-  function useCip103Wallet(wallet: Cip103Wallet) {
+  function adoptCip103Wallet(wallet: Cip103Wallet) {
     if (!state.identity) {
       wallet.dispose();
       return;
@@ -72,7 +72,7 @@ export function createWalletConnection(
   }
 
   return {
-    useCip103Wallet,
+    adoptCip103Wallet,
     /** Opens the wallet picker and connects the chosen CIP-0103 wallet. Disconnecting meanwhile closes it. */
     async connectCip103(gatewayUrl: string) {
       if (!state.identity || state.connecting || state.cip103Wallet || state.snapSession) return;
@@ -93,7 +93,7 @@ export function createWalletConnection(
         await wallet.connect();
         signal.removeEventListener('abort', dispose);
         signal.throwIfAborted();
-        useCip103Wallet(wallet);
+        adoptCip103Wallet(wallet);
         wallet = undefined;
       } catch (cause) {
         if (!signal.aborted)

@@ -9,7 +9,7 @@ const nonBlank = (maxLength: number) => Type.String({ maxLength, pattern: '\\S' 
 
 export type Role = 'TRADER' | 'OPERATOR';
 
-/** `partyId` is null until onboarding confirms the trader's party. */
+/** `partyId` is null until the trader has a verified party. */
 export interface Profile {
   accountId: string;
   displayName: string;

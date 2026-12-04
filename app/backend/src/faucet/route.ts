@@ -13,7 +13,7 @@ import {
 
 const trader = { access: 'TRADER' } as const;
 
-/** Registers the test-token faucet and the trader's balances. Every route acts for the caller's registered party. */
+/** Registers the test-token faucet and the trader's balances. Every route acts for the caller's verified party. */
 export function registerFaucetRoutes(app: FastifyInstance, services: FaucetServices): void {
   app.get('/v1/faucet', { config: trader }, () => listInstruments(services));
 
