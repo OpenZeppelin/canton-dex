@@ -1,8 +1,9 @@
+import { randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Onboarding, PartyChallenge } from '@canton-dex/shared';
 import { describe, expect, it } from 'vitest';
 import { HttpError } from '../../../src/platform/errors.js';
-import { APPROVE, createGrantFor, hasDatabase, useOnboardingApp } from './harness.js';
+import { APPROVE, createGrantFor, hasDatabase, toSubject, useOnboardingApp } from './harness.js';
 
 describe.skipIf(!hasDatabase)('party registration', () => {
   const t = useOnboardingApp();
@@ -239,7 +240,7 @@ describe.skipIf(!hasDatabase)('party registration', () => {
     const blocked = { status: 'PARTY_REJECTED', party: { registrationBlock: 'PARTY_ALLOCATION_LIMIT' } };
     expect((await submit(first)).json<Onboarding>()).toMatchObject(blocked);
     expect((await loadOwnOnboarding()).json<Onboarding>()).toMatchObject(blocked);
-    expect(parties.allocate).toHaveBeenCalledTimes(1);
+    expect(parties.allocate).toHaveBeenCalledOnce();
 
     const nextParty = (await prepare()).json<Onboarding>().party;
     expect(nextParty?.registrationBlock).toBeUndefined();
@@ -357,14 +358,14 @@ describe.skipIf(!hasDatabase)('party registration', () => {
       const lifetime = Date.parse(first.party?.expiresAt ?? '') - Date.now();
       expect(lifetime).toBeGreaterThan(9 * 60_000);
       expect(lifetime).toBeLessThanOrEqual(10 * 60_000);
-      expect(parties.enableUser).toHaveBeenCalledTimes(1);
+      expect(parties.enableUser).toHaveBeenCalledOnce();
       expect(parties.prepare).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ accessToken: expect.any(String) as string }),
         'dex_prepare_once_trader',
         signer.publicKey,
       );
       expect((await signer.prepare()).json()).toEqual(first);
-      expect(parties.prepare).toHaveBeenCalledTimes(1);
+      expect(parties.prepare).toHaveBeenCalledOnce();
     });
 
     it('uses the suggested name when the operator approved without one', async () => {
@@ -452,21 +453,21 @@ describe.skipIf(!hasDatabase)('party registration', () => {
       expect((await signer.loadOwnOnboarding()).json<Onboarding>().party?.status).toBe('PREPARED');
     });
 
-    it('rejects a signature that is malformed or made over other bytes, with its own code', async () => {
-      const { randomBytes } = await import('node:crypto');
-      const signer = await approveSigner('bad-signature-trader');
+    it.each<[string, (signer: Awaited<ReturnType<typeof approveSigner>>) => string]>([
+      ['text that is not base64', () => 'not base64!'],
+      ['three zero bytes', () => 'AAAA'],
+      ['a truncated signature', () => 'MEQCIA=='],
+      ['a signature over other bytes', (signer) => signer.signHash(randomBytes(34))],
+    ])('rejects %s with its own code', async (forgery, forge) => {
+      const trader = toSubject('bad-signature', forgery);
+      const signer = await approveSigner(trader);
       const preparationId = (await signer.prepare()).json<Onboarding>().party?.preparationId;
-      const route = `/v1/onboardings/${signer.id}/party/submit`;
-      const attempts = [
-        ...['not base64!', 'AAAA', 'MEQCIA=='].map((signature) =>
-          request('bad-signature-trader', 'POST', route, { preparationId, signature }),
-        ),
-        signer.submit(preparationId, 'bad-signature-trader', randomBytes(34)),
-      ];
-      for (const response of await Promise.all(attempts)) {
-        expect(response.statusCode).toBe(400);
-        expect(response.json()).toMatchObject({ code: 'INVALID_PREPARATION_SIGNATURE' });
-      }
+      const response = await request(trader, 'POST', `/v1/onboardings/${signer.id}/party/submit`, {
+        preparationId,
+        signature: forge(signer),
+      });
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toMatchObject({ code: 'INVALID_PREPARATION_SIGNATURE' });
       expect(parties.allocate).not.toHaveBeenCalled();
       expect((await signer.loadOwnOnboarding()).json<Onboarding>().party?.status).toBe('PREPARED');
     });
@@ -510,8 +511,8 @@ describe.skipIf(!hasDatabase)('party registration', () => {
       expect((await signer.loadOwnOnboarding()).json()).toEqual(completed);
       expect((await signer.retry(prepared.party?.preparationId)).json()).toEqual(completed);
       expect((await signer.submit(prepared.party?.preparationId)).json()).toEqual(completed);
-      expect(parties.allocate).toHaveBeenCalledTimes(1);
-      expect(ledger.issue).toHaveBeenCalledTimes(1);
+      expect(parties.allocate).toHaveBeenCalledOnce();
+      expect(ledger.issue).toHaveBeenCalledOnce();
       expect(ledger.recover).not.toHaveBeenCalled();
     });
 
@@ -560,7 +561,7 @@ describe.skipIf(!hasDatabase)('party registration', () => {
       expect(refused.statusCode).toBe(409);
       expect(refused.json()).toMatchObject({ detail: 'This party is already reserved for another application' });
       expect((await second.loadOwnOnboarding()).json<Onboarding>().party?.status).toBe('PREPARED');
-      expect(parties.allocate).toHaveBeenCalledTimes(1);
+      expect(parties.allocate).toHaveBeenCalledOnce();
     });
 
     it('refuses to bind a registered party to an account that already has another one', async () => {
@@ -595,13 +596,13 @@ describe.skipIf(!hasDatabase)('party registration', () => {
       expect(
         (await request('reconciled-trader', 'GET', `/v1/onboardings/${signer.id}`)).json<Onboarding>().status,
       ).toBe('PARTY_UNRESOLVED');
-      expect(parties.allocate).toHaveBeenCalledTimes(1);
+      expect(parties.allocate).toHaveBeenCalledOnce();
 
       parties.isRegistered.mockResolvedValue(true);
       const confirmed = (await signer.loadOwnOnboarding()).json<Onboarding>();
       expect(confirmed).toMatchObject({ status: 'LEDGER_PENDING', party: { status: 'CONFIRMED' }, ledgerSteps: [] });
       expect((await signer.loadOwnOnboarding()).json<Onboarding>().status).toBe('LEDGER_PENDING');
-      expect(parties.allocate).toHaveBeenCalledTimes(1);
+      expect(parties.allocate).toHaveBeenCalledOnce();
       expect(ledger.loadLedgerEnd).not.toHaveBeenCalled();
       expect(ledger.issue).not.toHaveBeenCalled();
       expect(ledger.recover).not.toHaveBeenCalled();
@@ -609,21 +610,22 @@ describe.skipIf(!hasDatabase)('party registration', () => {
       // The retry button resubmits without a signature and is what issues the access.
       ledger.issue.mockResolvedValue({ updateId: 'update-2', grants: [createGrantFor('operator-pool')] });
       expect((await signer.retry(preparationId)).json<Onboarding>().status).toBe('COMPLETED');
-      expect(parties.allocate).toHaveBeenCalledTimes(1);
+      expect(parties.allocate).toHaveBeenCalledOnce();
     });
 
-    it('keeps a conflicting registration closed to submissions and to a different key', async () => {
-      const signer = await approveSigner('conflict-trader');
+    it.each([
+      ['a new signature', 'submit'],
+      ['a retry', 'retry'],
+    ] as const)('keeps a conflicting registration closed to %s', async (attempt, send) => {
+      const signer = await approveSigner(toSubject('conflict-trader', attempt));
       const preparationId = (await signer.prepare()).json<Onboarding>().party?.preparationId;
       parties.isRegistered.mockRejectedValue(new HttpError(409, 'Wallet topology differs', 'PARTY_TOPOLOGY_CHANGED'));
       expect((await signer.submit(preparationId)).json<Onboarding>().status).toBe('PARTY_CONFLICT');
       parties.isRegistered.mockResolvedValue(true);
       expect((await signer.loadOwnOnboarding()).json<Onboarding>().status).toBe('PARTY_CONFLICT');
-      for (const attempt of [signer.submit(preparationId), signer.retry(preparationId)]) {
-        const response = await attempt;
-        expect(response.statusCode).toBe(409);
-        expect(response.json()).toMatchObject({ detail: 'This party preparation was rejected' });
-      }
+      const response = await signer[send](preparationId);
+      expect(response.statusCode).toBe(409);
+      expect(response.json()).toMatchObject({ detail: 'This party preparation was rejected' });
       expect((await signer.prepare()).json<Onboarding>().party?.preparationId).toBe(preparationId);
       expect(parties.allocate).not.toHaveBeenCalled();
     });

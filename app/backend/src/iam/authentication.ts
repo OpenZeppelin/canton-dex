@@ -38,6 +38,7 @@ export interface AuthenticationOptions {
   readonly findOrCreateAccount: (issuer: string, subject: string, displayName: string | undefined) => Promise<Account>;
 }
 
+const CLOCK_TOLERANCE_SECONDS = 60;
 const BEARER = /^bearer (?<token>[a-zA-Z0-9\-._~+/]+=*)$/i;
 const INVALID_TOKEN_CODES = new Set([
   'ERR_JWT_EXPIRED',
@@ -74,7 +75,7 @@ export function registerAuthentication(app: FastifyInstance, options: Authentica
         audience: dexAudience,
         algorithms: ['RS256'],
         requiredClaims: ['sub', 'exp'],
-        clockTolerance: 60,
+        clockTolerance: CLOCK_TOLERANCE_SECONDS,
       });
       return payload;
     } catch (error) {

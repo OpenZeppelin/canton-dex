@@ -37,29 +37,20 @@ describe.skipIf(!hasDatabase)('applications', () => {
     expect((await request('private-trader', 'GET', '/v1/onboardings/mine')).json()).toEqual(onboarding);
   });
 
-  it('validates simulated documents and persists their size boundaries', async () => {
-    const documents = [0, 10_485_760].map((sizeBytes) => ({
-      id: randomUUID(),
-      category: 'IDENTITY',
-      fileName: 'identity.pdf',
-      mediaType: 'application/pdf',
-      sizeBytes,
-      simulated: true,
-    }));
-    for (const invalid of [
-      { documents: [] },
-      { documents: documents.map((document) => ({ ...document, simulated: false })) },
-    ]) {
-      expect(
-        (
-          await request('document-trader', 'POST', '/v1/onboardings', {
-            legalName: application.legalName,
-            countryCode: application.countryCode,
-            ...invalid,
-          })
-        ).statusCode,
-      ).toBe(400);
-    }
+  it.each([
+    ['no document', []],
+    ['a document that is not simulated', [createDocument({ simulated: false })]],
+  ])('answers 400 to an application with %s', async (_case, documents) => {
+    const response = await request('document-trader', 'POST', '/v1/onboardings', {
+      legalName: application.legalName,
+      countryCode: application.countryCode,
+      documents,
+    });
+    expect(response.statusCode).toBe(400);
+  });
+
+  it('persists documents at their size boundaries', async () => {
+    const documents = [0, 10_485_760].map((sizeBytes) => createDocument({ sizeBytes }));
     const response = await request('document-trader', 'POST', '/v1/onboardings', {
       legalName: application.legalName,
       countryCode: application.countryCode,
@@ -89,17 +80,26 @@ describe.skipIf(!hasDatabase)('applications', () => {
       ['GET', '/'],
     ] as const;
 
-    it.each(routes)('answers 401 to %s %s without a valid token', async (method, url) => {
-      for (const authorization of [undefined, 'Bearer not-a-token', 'Bearer', 'Basic dHJhZGVyOnNlY3JldA==']) {
-        const response = await t.requestAnonymously(method, url, authorization);
-        expect(response.statusCode).toBe(401);
-        expect(response.headers['content-type']).toBe('application/problem+json');
-        expect(response.json()).toEqual({
-          status: 401,
-          title: 'Unauthorized',
-          detail: 'A valid access token is required',
-        });
-      }
+    const invalidCredentials = [
+      ['no Authorization header', undefined],
+      ['a token that is not a JWT', 'Bearer not-a-token'],
+      ['an empty bearer token', 'Bearer'],
+      ['Basic credentials', 'Basic dHJhZGVyOnNlY3JldA=='],
+    ] as const;
+
+    it.each(
+      routes.flatMap(([method, url]) =>
+        invalidCredentials.map(([credentials, authorization]) => [method, url, credentials, authorization] as const),
+      ),
+    )('answers 401 to %s %s with %s', async (method, url, _case, authorization) => {
+      const response = await t.requestAnonymously(method, url, authorization);
+      expect(response.statusCode).toBe(401);
+      expect(response.headers['content-type']).toBe('application/problem+json');
+      expect(response.json()).toEqual({
+        status: 401,
+        title: 'Unauthorized',
+        detail: 'A valid access token is required',
+      });
     });
 
     it('rejects a token from another issuer, for another audience, or already expired', async () => {

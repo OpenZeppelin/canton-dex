@@ -5,31 +5,18 @@ import type { Contract, LedgerApi, Transaction } from '../../../src/canton/ledge
 import * as packageManifest from '../../../src/faucet/packages.js';
 import * as catalogue from '../../../src/venue/pools.js';
 import type { Caller } from '../../../src/iam/authentication.js';
+import { faucetTemplates } from '../../faucet-fixture.js';
+import { createContract } from '../../ledger-fixture.js';
 import { createRegistration, createWalletKey } from '../../topology-fixture.js';
 
 const OPERATOR = 'operator::1220';
 const DVV = 'dvv::1220';
 const TRADER = 'dex_acme::1220ab';
-const createTemplate = (name: string) => ({ id: `faucet-package:${name}`, query: `#faucet:${name}` });
-const templates = {
-  faucet: createTemplate('TestTokenFaucet'),
-  grant: createTemplate('TestTokenGrant'),
-  receipt: createTemplate('TestTokenReceipt'),
-  rules: createTemplate('TokenRules'),
-  holding: createTemplate('TokenHolding'),
-};
 const trader = { account: { subject: 'trader-subject' }, accessToken: 'trader-token' } as Caller;
 
-const createContract = (templateId: string, contractId: string, value: object): Contract => ({
-  templateId,
-  contractId,
-  value: value as Contract['value'],
-  createdEventBlob: `${contractId}-blob`,
-  createdAt: '2026-01-01T00:00:00Z',
-});
-const rules = createContract(templates.rules.id, 'rules', { config: { admin: DVV } });
+const rules = createContract(faucetTemplates.rules.id, 'rules', { config: { admin: DVV } });
 const createVenueFaucet = (changes: object = {}) =>
-  createContract(templates.faucet.id, 'faucet', {
+  createContract(faucetTemplates.faucet.id, 'faucet', {
     issuer: DVV,
     operator: OPERATOR,
     rulesCid: 'rules',
@@ -40,7 +27,7 @@ const createVenueFaucet = (changes: object = {}) =>
     ...changes,
   });
 const createIssued = (kind: 'grant' | 'receipt', contractId: string, changes: object = {}) =>
-  createContract(templates[kind].id, contractId, {
+  createContract(faucetTemplates[kind].id, contractId, {
     issuer: DVV,
     operator: OPERATOR,
     recipient: TRADER,
@@ -54,7 +41,8 @@ const createIssued = (kind: 'grant' | 'receipt', contractId: string, changes: ob
  * token reads that trader's grants and receipts at offset 7. Returns the stub of the DVV's read.
  */
 function mockVenue(contracts: Contract[] = [createVenueFaucet(), rules]) {
-  const isIssued = (c: Contract) => c.templateId === templates.grant.id || c.templateId === templates.receipt.id;
+  const isIssued = (c: Contract) =>
+    c.templateId === faucetTemplates.grant.id || c.templateId === faucetTemplates.receipt.id;
   vi.spyOn(catalogue.operatorLedger, 'loadPrimaryParty').mockResolvedValue(OPERATOR);
   vi.spyOn(catalogue, 'loadVenueDvv').mockResolvedValue(DVV);
   mockTraderLedger({ get: { offset: 7 } });
@@ -79,14 +67,14 @@ async function loadFaucet(recipient?: typeof asTrader): Promise<Faucet> {
 
 beforeEach(() => {
   vi.restoreAllMocks();
-  vi.spyOn(packageManifest, 'loadFaucetPackages').mockResolvedValue(templates);
+  vi.spyOn(packageManifest, 'loadFaucetPackages').mockResolvedValue(faucetTemplates);
 });
 
 describe('reading the faucet', () => {
   it('reads the pinned templates as the DVV and writes amounts without trailing zeros', async () => {
     const contracts = mockVenue();
     expect(await faucetLedger.loadFaucet()).toEqual({
-      templates,
+      templates: faucetTemplates,
       operator: OPERATOR,
       contractId: 'faucet',
       rules,
@@ -97,7 +85,7 @@ describe('reading the faucet', () => {
       grants: [],
       claims: [],
     });
-    expect(contracts).toHaveBeenCalledExactlyOnceWith(DVV, [templates.faucet, templates.rules]);
+    expect(contracts).toHaveBeenCalledExactlyOnceWith(DVV, [faucetTemplates.faucet, faucetTemplates.rules]);
     expect(ledgerModule.listActiveContracts).not.toHaveBeenCalled();
   });
 
@@ -148,7 +136,7 @@ describe('reading the faucet', () => {
     expect(ledgerModule.listActiveContracts).toHaveBeenCalledExactlyOnceWith(
       expect.anything(),
       TRADER,
-      [templates.grant, templates.receipt],
+      [faucetTemplates.grant, faucetTemplates.receipt],
       7,
     );
     expect(await loadFaucet()).toMatchObject({ grants: [], claims: [] });
@@ -177,11 +165,14 @@ describe('issuing a grant', () => {
 
   it('withdraws every unclaimed grant and issues the new one in a single operator transaction', async () => {
     mockVenue([createVenueFaucet(), rules, createIssued('grant', 'old-1'), createIssued('grant', 'old-2')]);
-    const submit = mockSubmitted([{ ArchivedEvent: {} }, createCreatedEvent(templates.grant.id, 'new-grant-contract')]);
+    const submit = mockSubmitted([
+      { ArchivedEvent: {} },
+      createCreatedEvent(faucetTemplates.grant.id, 'new-grant-contract'),
+    ]);
     expect(await faucetLedger.issueGrant(await loadFaucet(asTrader), TRADER, grant)).toBe('new-grant-contract');
     const createWithdrawal = (contractId: string) => ({
       ExerciseCommand: {
-        templateId: templates.grant.id,
+        templateId: faucetTemplates.grant.id,
         contractId,
         choice: 'TestTokenGrant_Withdraw',
         choiceArgument: {},
@@ -195,7 +186,7 @@ describe('issuing a grant', () => {
         createWithdrawal('old-2'),
         {
           ExerciseCommand: {
-            templateId: templates.faucet.id,
+            templateId: faucetTemplates.faucet.id,
             contractId: 'faucet',
             choice: 'TestTokenFaucet_IssueGrant',
             choiceArgument: { recipient: TRADER, grantId: 'new-grant', requestedAmounts: grant.amounts },
@@ -207,7 +198,7 @@ describe('issuing a grant', () => {
 
   it.each([
     ['nothing', []],
-    ['a contract of another template', [createCreatedEvent(templates.receipt.id, 'receipt')]],
+    ['a contract of another template', [createCreatedEvent(faucetTemplates.receipt.id, 'receipt')]],
   ])('fails when the transaction created %s', async (_case, events) => {
     mockVenue();
     mockSubmitted(events);
@@ -244,7 +235,7 @@ describe('claiming as the trader', () => {
         commands: [
           {
             ExerciseCommand: {
-              templateId: templates.grant.id,
+              templateId: faucetTemplates.grant.id,
               contractId: 'grant-contract',
               choice: 'TestTokenGrant_Claim',
               choiceArgument: {},
@@ -252,7 +243,9 @@ describe('claiming as the trader', () => {
           },
         ],
         actAs: [topology.partyId],
-        disclosedContracts: [{ templateId: templates.rules.id, contractId: 'rules', createdEventBlob: 'rules-blob' }],
+        disclosedContracts: [
+          { templateId: faucetTemplates.rules.id, contractId: 'rules', createdEventBlob: 'rules-blob' },
+        ],
         synchronizerId: topology.synchronizerId,
         packageIdSelectionPreference: [],
         hashingSchemeVersion: 'HASHING_SCHEME_VERSION_V3',
@@ -351,7 +344,7 @@ describe('reading balances', () => {
   it('totals a wallet-linked party’s holdings from the registry holdings the DVV signs', async () => {
     const sdk = mockTraderSdk([]);
     const createRegistryHolding = (id: string, amount: string, changes: object = {}) =>
-      createContract(templates.holding.id, `holding-${id}-${amount}`, {
+      createContract(faucetTemplates.holding.id, `holding-${id}-${amount}`, {
         holding: createHolding(id, amount, changes).interfaceViewValue,
       });
     const read = mockVenue();
@@ -367,7 +360,7 @@ describe('reading balances', () => {
       { admin: DVV, instrumentId: 'BASE', available: '1000', locked: '20' },
       { admin: DVV, instrumentId: 'QUOTE', available: '3', locked: '0' },
     ]);
-    expect(read).toHaveBeenCalledExactlyOnceWith(DVV, [templates.holding]);
+    expect(read).toHaveBeenCalledExactlyOnceWith(DVV, [faucetTemplates.holding]);
     expect(sdk.forCaller).not.toHaveBeenCalled();
   });
 

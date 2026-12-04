@@ -64,6 +64,9 @@ export interface Database {
 
 export type Db = Kysely<Database>;
 
+const POOL_SIZE = 8;
+const CONNECTION_TIMEOUT_MS = 30_000;
+
 /**
  * Creates a PostgreSQL pool that uses UTC. Timestamps stay as text so updates can match the exact microsecond.
  * Idle connection errors go to `onError`. Call `db.destroy()` to close the pool.
@@ -73,8 +76,8 @@ export function createDatabase(config: pg.PoolConfig, onError: (error: Error) =>
   types.setTypeParser(pg.types.builtins.TIMESTAMPTZ, (timestamp) => timestamp);
   const pool = new pg.Pool({
     ...config,
-    max: 8,
-    connectionTimeoutMillis: 30_000,
+    max: POOL_SIZE,
+    connectionTimeoutMillis: CONNECTION_TIMEOUT_MS,
     options: `${config.options ?? ''} -c TimeZone=UTC`,
     types,
   });

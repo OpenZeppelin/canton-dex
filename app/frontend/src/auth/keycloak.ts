@@ -19,6 +19,9 @@ export interface AuthAdapter {
   loadAccessToken: () => Promise<string | null>;
 }
 
+/** A token that expires sooner than this is refreshed before it is used. */
+const MIN_TOKEN_VALIDITY_SECONDS = 30;
+
 export function createKeycloakAuth(config: KeycloakServerConfig): AuthAdapter {
   const keycloak = new Keycloak(config);
   const redirectUri = window.location.origin + window.location.pathname;
@@ -49,7 +52,7 @@ export function createKeycloakAuth(config: KeycloakServerConfig): AuthAdapter {
       keycloak.onAuthSuccess = publishSession;
       keycloak.onAuthLogout = publishSession;
       keycloak.onTokenExpired = () => {
-        void keycloak.updateToken(30).catch(() => {
+        void keycloak.updateToken(MIN_TOKEN_VALIDITY_SECONDS).catch(() => {
           keycloak.clearToken();
         });
       };
@@ -75,7 +78,7 @@ export function createKeycloakAuth(config: KeycloakServerConfig): AuthAdapter {
     logout: () => keycloak.logout({ redirectUri }),
     async loadAccessToken() {
       if (!keycloak.authenticated) return null;
-      return keycloak.updateToken(30).then(
+      return keycloak.updateToken(MIN_TOKEN_VALIDITY_SECONDS).then(
         () => keycloak.token ?? null,
         () => null,
       );

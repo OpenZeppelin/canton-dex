@@ -25,6 +25,8 @@ import { loadWalletSession, saveWalletSession } from './helpers.js';
 const activityHelpMessage = 'Check this transaction in your wallet’s activity. If it is pending, approve it there.';
 const loginTimeoutMessage = 'The gateway login timed out. Connect the gateway again.';
 const notConnectedMessage = 'Connect the wallet first.';
+/** The provider ID the reference Wallet Gateway reports in its status. */
+const referenceGatewayProviderId = 'remote-da';
 const handshakeTimeoutMs = 30_000;
 const handshakeIntervalMs = 300;
 const popupCheckIntervalMs = 500;
@@ -279,7 +281,7 @@ export function createGatewayWallet(rpcUrl: string, referenceUrl?: string, picke
   return {
     get requiresPrimary() {
       const provider = notifications.status?.provider;
-      return integratedCreation || (provider?.id === 'remote-da' && provider.providerType === 'remote');
+      return integratedCreation || (provider?.id === referenceGatewayProviderId && provider.providerType === 'remote');
     },
     reserve() {
       closePopup();
@@ -301,7 +303,8 @@ export function createGatewayWallet(rpcUrl: string, referenceUrl?: string, picke
         login = target;
         let firstToken: string | undefined;
         receiveToken = (token) => {
-          // Gateway 1.15 announces login before redirecting, then announces again on the authenticated landing page.
+          // UPGRADE(wallet-gateway 1.15): it announces login before redirecting, then announces again on
+          // the authenticated landing page.
           if (!openForm || firstToken === token) resolve(token);
           else if (firstToken) reject(new Error('The wallet account changed during login. Connect again.'));
           else firstToken = token;
@@ -399,7 +402,7 @@ export function createGatewayWallet(rpcUrl: string, referenceUrl?: string, picke
       if (priorOutcome === 'executed' || loadWalletSession(key) === 'executed') return;
       await prompt<undefined>(async (win, signal, reply) => {
         const listener = createPingReply(preparationId, signal, reply, clearApproval, onLateFailure);
-        // Gateway 1.15 allocates a new transaction ID on every prepare, even with the same command ID.
+        // UPGRADE(wallet-gateway 1.15): every prepare allocates a new transaction ID, even with the same command ID.
         if (approval?.preparationId === preparationId) {
           Object.assign(approval, listener);
           if (approval.missedEvents) {

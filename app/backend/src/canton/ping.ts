@@ -5,7 +5,7 @@ import { parseEpochNanos, requireObject } from './helpers.js';
 
 const pingName = 'Canton.Internal.Ping:Ping';
 const pingTemplate = `#canton-builtin-admin-workflow-ping:${pingName}`;
-// Canton 3.7.3's built-in Ping requires the initiator's authorization.
+// UPGRADE(Canton 3.7.3): its built-in Ping requires the initiator's authorization.
 export const pingPackageId = 'de2cc2f90eb523414ff54e899951dadd8789a4c07e0f71f6d6c9eaf57d412a54';
 export const pingTemplateId = `${pingPackageId}:${pingName}`;
 

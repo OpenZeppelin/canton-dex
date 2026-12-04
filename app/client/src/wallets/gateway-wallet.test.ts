@@ -10,21 +10,23 @@ function createGateway(endpoint: string, reference?: string, pickerWindow?: Wind
 }
 
 const rpc = 'https://gateway.example/api/v0/dapp';
-it('accepts HTTPS and local HTTP gateway URLs and rejects unsafe destinations', () => {
-  for (const url of [rpc, 'http://localhost:8080/api', 'http://127.0.0.1/api', 'http://[::1]/api']) {
+it.each([rpc, 'http://localhost:8080/api', 'http://127.0.0.1/api', 'http://[::1]/api'])(
+  'accepts the HTTPS or local HTTP gateway URL %s',
+  (url) => {
     expect(() => createGateway(url)).not.toThrow();
-  }
-  for (const url of [
-    'invalid',
-    'ftp://localhost/api',
-    'http://remote.example',
-    'http://user@localhost',
-    'https://:password@wallet.example',
-    rpc + '#',
-    'http://localhost/api#fragment',
-  ]) {
-    expect(() => createGatewayWallet(url)).toThrow(/gateway URL/);
-  }
+  },
+);
+
+it.each([
+  'invalid',
+  'ftp://localhost/api',
+  'http://remote.example',
+  'http://user@localhost',
+  'https://:password@wallet.example',
+  rpc + '#',
+  'http://localhost/api#fragment',
+])('rejects the unsafe gateway URL %s', (url) => {
+  expect(() => createGatewayWallet(url)).toThrow(/gateway URL/);
 });
 
 it('compares the configured creation endpoint without changing its query', () => {
@@ -446,15 +448,20 @@ it('rejects a third-party login URL before navigation and never sends its token'
   expect(request).toHaveBeenCalledExactlyOnceWith('connect');
 });
 
-it('recognizes a configured loopback alias for login and primary-account checks only', async () => {
-  const demo = 'http://localhost:8030';
-  const endpoint = 'http://127.0.0.1:8030/api?demo=1';
-  const reference = demo + '/api?demo=1';
+const demo = 'http://localhost:8030';
+/** The configured gateway answers on `demo`, and logs in there too. */
+function mockDemoGateway() {
   request.mockImplementation((method) =>
     method === 'connect'
       ? { userUrl: demo + '/login/' }
       : { ...status, provider: { id: 'remote-da', providerType: 'remote' } },
   );
+  return demo + '/api?demo=1';
+}
+
+it('recognizes a configured loopback alias for login and primary-account checks', async () => {
+  const endpoint = 'http://127.0.0.1:8030/api?demo=1';
+  const reference = mockDemoGateway();
   const wallet = createGateway(endpoint, reference);
   const { popup, connected } = await openLogin(wallet, demo + '/login/');
   sendMessage(new Popup(), demo, createTokenMessage('wrong-window'));
@@ -467,14 +474,15 @@ it('recognizes a configured loopback alias for login and primary-account checks 
   const sse = fetchRpc.mock.calls.at(-1);
   expect(String(sse?.[0])).toBe('http://127.0.0.1:8030/api/events?demo=1');
   expect(new Headers(sse?.[1].headers).get('Authorization')).toBe('Bearer session-a');
-  for (const other of [
-    'http://127.0.0.1:8031/api?demo=1',
-    'http://127.0.0.1:8030/other?demo=1',
-    'http://127.0.0.1:8030/api?demo=2',
-  ]) {
-    const untrusted = createGateway(other, reference);
-    await expect(untrusted.connect()).rejects.toThrow('Enter its canonical gateway URL');
-  }
+});
+
+it.each([
+  ['another port', 'http://127.0.0.1:8031/api?demo=1'],
+  ['another path', 'http://127.0.0.1:8030/other?demo=1'],
+  ['another query', 'http://127.0.0.1:8030/api?demo=2'],
+])('does not take a loopback URL with %s for the configured gateway', async (_case, other) => {
+  const untrusted = createGateway(other, mockDemoGateway());
+  await expect(untrusted.connect()).rejects.toThrow('Enter its canonical gateway URL');
 });
 
 it('opens the reference creation page and waits for the matching Ping execution', async () => {

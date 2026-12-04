@@ -17,6 +17,9 @@ import {
 } from './cip103-wallet.js';
 import { isUserRejection } from './wallet-errors.js';
 
+/** The provider ID the official Canton wallet extension reports in its status. */
+const officialProviderId = 'browser:ext:canton-wallet';
+
 export function createExtensionWallet(target: string | NonNullable<Window['canton']>): Cip103Wallet {
   const transport = typeof target === 'string' ? new WindowTransport(window, { target }) : target;
   // Subscribe separately below so dispose can remove the SDK transport's window listener.
@@ -34,7 +37,7 @@ export function createExtensionWallet(target: string | NonNullable<Window['canto
   let submitting = false;
   const lifetime = new AbortController();
   const notifications = new WalletNotifications(dispose);
-  const isOfficial = () => notifications.status?.provider?.id === 'browser:ext:canton-wallet';
+  const isOfficial = () => notifications.status?.provider?.id === officialProviderId;
   // The extension's status RPC can omit the identity already delivered by its connect event.
   const onStatusChanged = (value: unknown) => {
     if (typeof value !== 'object' || value === null || !('connection' in value)) {

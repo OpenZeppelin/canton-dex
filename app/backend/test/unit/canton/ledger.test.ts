@@ -203,15 +203,17 @@ it('checks the participant’s authenticated user before the first command and a
   expect(submit).toHaveBeenCalledOnce();
 });
 
-it('aborts stalled authentication and ledger response bodies at the HTTP deadline', async () => {
+it.each([
+  ['authentication', '/token'],
+  ['a ledger response body', '/v2/authenticated-user'],
+])('aborts stalled %s at the HTTP deadline', async (_case, stalled) => {
   const schedule = globalThis.setTimeout;
   const timeout = vi
     .spyOn(globalThis, 'setTimeout')
     .mockImplementation((callback, delay, ...args: unknown[]) =>
       schedule(callback, delay === 60_000 ? 50 : delay, ...args),
     );
-  let stalled = '/token';
-  let closed = Promise.withResolvers<undefined>();
+  const closed = Promise.withResolvers<undefined>();
   let origin = '';
   const server = createServer((request, response) => {
     request.resume();
@@ -238,16 +240,12 @@ it('aborts stalled authentication and ledger response bodies at the HTTP deadlin
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('Missing HTTP test port');
     origin = `http://127.0.0.1:${String(address.port)}`;
-    for (const path of ['/token', '/v2/authenticated-user']) {
-      stalled = path;
-      closed = Promise.withResolvers<undefined>();
-      const client = createLedger('operator', origin);
-      await expect(client.loadPrimaryParty()).rejects.toMatchObject({
-        cause: { message: 'Participant HTTP request timed out' },
-      });
-      await closed.promise;
-    }
-    expect(timeout.mock.calls.filter(([, delay]) => delay === 60_000).length).toBeGreaterThanOrEqual(2);
+    const client = createLedger('operator', origin);
+    await expect(client.loadPrimaryParty()).rejects.toMatchObject({
+      cause: { message: 'Participant HTTP request timed out' },
+    });
+    await closed.promise;
+    expect(timeout.mock.calls.some(([, delay]) => delay === 60_000)).toBe(true);
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve, reject) => {

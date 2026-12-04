@@ -23,14 +23,20 @@ const registration = {
   ],
   multiHash: 'EiBOxes/YWlJcF7fXDTnqS/auzPv1Mk1UtbGulIQt1SLig==',
 };
-const failureModes = [
-  (cause: unknown): Promise<never> => {
-    throw cause;
-  },
-  async (cause: unknown): Promise<never> => {
-    await Promise.resolve();
-    throw cause;
-  },
+const failureModes: [string, (cause: unknown) => Promise<never>][] = [
+  [
+    'thrown',
+    (cause) => {
+      throw cause;
+    },
+  ],
+  [
+    'rejected',
+    async (cause) => {
+      await Promise.resolve();
+      throw cause;
+    },
+  ],
 ];
 
 let announceFlask: (() => void) | undefined;
@@ -160,18 +166,6 @@ it('validates the exported key and signature and sends the full topology hash fo
   ]);
   provider.request.mockClear();
   await expect(wallet.loadPublicKey(-1)).rejects.toMatchObject({ kind: 'response' });
-  for (const change of [
-    { multiHash: btoa('\0'.repeat(34)) },
-    { multiHash: btoa('\x12\x20' + '\x01'.repeat(32)) },
-    { partyHint: 'new-name', partyId: `new-name::${fingerprint}` },
-    { participantId: 'a-different-host' },
-    { topologyTransactions: [] },
-    { topologyTransactions: [...registration.topologyTransactions, ...registration.topologyTransactions] },
-  ]) {
-    await expect(wallet.signTopology({ ...registration, ...change }, signer, 7)).rejects.toMatchObject({
-      kind: 'response',
-    });
-  }
   await expect(wallet.signTopology(registration, { ...signer, publicKey: '' }, 7)).rejects.toMatchObject({
     kind: 'response',
   });
@@ -201,21 +195,50 @@ it.each([
   expect(provider.request.mock.calls.some(([request]) => request.method === 'wallet_requestSnaps')).toBe(false);
 });
 
-it('classifies failed Snap requests and preserves existing WalletErrors', async () => {
+it.each([
+  ['a hash of zero bytes', { multiHash: btoa('\0'.repeat(34)) }],
+  ['the hash of other bytes', { multiHash: btoa('\x12\x20' + '\x01'.repeat(32)) }],
+  ['another party name', { partyHint: 'new-name', partyId: `new-name::${signer.fingerprint}` }],
+  ['another host', { participantId: 'a-different-host' }],
+  ['no transaction', { topologyTransactions: [] }],
+  [
+    'its transaction twice',
+    { topologyTransactions: [...registration.topologyTransactions, ...registration.topologyTransactions] },
+  ],
+])('refuses to sign a topology with %s without asking the Snap', async (_case, change) => {
+  const wallet = createSnapWallet();
+  const { provider } = createFlask({ [SNAP_ID]: installed });
+  await wallet.connect();
+  provider.request.mockClear();
+  await expect(wallet.signTopology({ ...registration, ...change }, signer, 7)).rejects.toMatchObject({
+    kind: 'response',
+  });
+  expect(provider.request).not.toHaveBeenCalled();
+});
+
+it.each(
+  (
+    [
+      ['a provider failure', 'wallet_getSnaps', new Error('Provider failed'), 'snap'],
+      ['a refused install', 'wallet_requestSnaps', { code: 4001, message: 'User rejected the request' }, 'rejected'],
+    ] as const
+  ).flatMap(([failure, method, cause, kind]) =>
+    failureModes.map(([mode, fail]) => [failure, mode, method, cause, kind, fail] as const),
+  ),
+)('classifies %s that is %s', async (_failure, _mode, method, cause, kind, fail) => {
   const { provider } = createFlask();
   const wallet = createSnapWallet();
-  for (const { method, cause, kind } of [
-    { method: 'wallet_getSnaps', cause: new Error('Provider failed'), kind: 'snap' },
-    { method: 'wallet_requestSnaps', cause: { code: 4001, message: 'User rejected the request' }, kind: 'rejected' },
-    { method: 'wallet_getSnaps', cause: new WalletError('response', 'Already classified'), kind: 'response' },
-  ]) {
-    for (const fail of failureModes) {
-      if (method === 'wallet_requestSnaps') provider.request.mockResolvedValueOnce({});
-      provider.request.mockImplementationOnce(() => fail(cause));
-      if (cause instanceof WalletError) await expect(wallet.connect()).rejects.toBe(cause);
-      else await expect(wallet.connect()).rejects.toMatchObject({ name: 'WalletError', kind, cause });
-    }
-  }
+  if (method === 'wallet_requestSnaps') provider.request.mockResolvedValueOnce({});
+  provider.request.mockImplementationOnce(() => fail(cause));
+  await expect(wallet.connect()).rejects.toMatchObject({ name: 'WalletError', kind, cause });
+});
+
+it.each(failureModes)('passes a %s WalletError through unchanged', async (_mode, fail) => {
+  const { provider } = createFlask();
+  const wallet = createSnapWallet();
+  const cause = new WalletError('response', 'Already classified');
+  provider.request.mockImplementationOnce(() => fail(cause));
+  await expect(wallet.connect()).rejects.toBe(cause);
 });
 
 it('drops a signing prompt when its session ends during topology verification', async () => {

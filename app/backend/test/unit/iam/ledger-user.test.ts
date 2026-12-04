@@ -3,30 +3,31 @@ import { ensureDexLedgerUser } from '../../../src/iam/ledger-user.js';
 import { dexIdentityProviderId } from '../../../src/platform/config.js';
 import { createFakeLedger, createCantonError, createActAs } from '../../ledger-fixture.js';
 
-it('accepts an existing active user and refuses deactivated or foreign identities', async () => {
-  const existing = { id: 'trader-subject', identityProviderId: dexIdentityProviderId };
-  for (const code of ['USER_ALREADY_EXISTS', 6]) {
-    const { api, transport } = createFakeLedger({
-      'POST /v2/users': () => Promise.reject(createCantonError({ code })),
-      'GET /v2/users/{user-id}': { user: existing },
-    });
-    await expect(ensureDexLedgerUser(api, 'trader-subject')).resolves.toBeUndefined();
-    expect(transport.get).toHaveBeenCalledWith('/v2/users/{user-id}', {
-      path: { 'user-id': 'trader-subject' },
-      query: { 'identity-provider-id': dexIdentityProviderId },
-    });
-  }
-  for (const user of [
-    { ...existing, isDeactivated: true },
-    { ...existing, identityProviderId: '' },
-    { ...existing, id: 'someone-else' },
-  ]) {
-    const { api } = createFakeLedger({
-      'POST /v2/users': () => Promise.reject(createCantonError({ code: 'USER_ALREADY_EXISTS' })),
-      'GET /v2/users/{user-id}': { user },
-    });
-    await expect(ensureDexLedgerUser(api, 'trader-subject')).rejects.toThrow('does not match the active DEX identity');
-  }
+const existing = { id: 'trader-subject', identityProviderId: dexIdentityProviderId };
+const adminRights = [{ kind: { IdentityProviderAdmin: { value: {} } } }];
+
+it.each(['USER_ALREADY_EXISTS', 6])('accepts an existing active user when Canton answers %s', async (code) => {
+  const { api, transport } = createFakeLedger({
+    'POST /v2/users': () => Promise.reject(createCantonError({ code })),
+    'GET /v2/users/{user-id}': { user: existing },
+  });
+  await expect(ensureDexLedgerUser(api, 'trader-subject')).resolves.toBeUndefined();
+  expect(transport.get).toHaveBeenCalledWith('/v2/users/{user-id}', {
+    path: { 'user-id': 'trader-subject' },
+    query: { 'identity-provider-id': dexIdentityProviderId },
+  });
+});
+
+it.each([
+  ['is deactivated', { isDeactivated: true }],
+  ['belongs to another identity provider', { identityProviderId: '' }],
+  ['has another ID', { id: 'someone-else' }],
+])('refuses an existing user that %s', async (_case, changes) => {
+  const { api } = createFakeLedger({
+    'POST /v2/users': () => Promise.reject(createCantonError({ code: 'USER_ALREADY_EXISTS' })),
+    'GET /v2/users/{user-id}': { user: { ...existing, ...changes } },
+  });
+  await expect(ensureDexLedgerUser(api, 'trader-subject')).rejects.toThrow('does not match the active DEX identity');
 });
 
 it('rejects a request to grant rights while preserving a wallet primary party before contacting the participant', async () => {
@@ -76,7 +77,6 @@ it('creates the operator user with its party and grants rights only to one that 
 it('creates users in the DEX identity provider and checks existing users before granting rights', async () => {
   const user = { id: 'trader', identityProviderId: dexIdentityProviderId };
   const provisioner = { ...user, id: 'provisioner' };
-  const adminRights = [{ kind: { IdentityProviderAdmin: { value: {} } } }];
   const exists = createCantonError({ code: 'USER_ALREADY_EXISTS' });
   const { api, transport } = createFakeLedger({});
 
@@ -102,20 +102,22 @@ it('creates users in the DEX identity provider and checks existing users before 
     path: { 'user-id': provisioner.id },
     body: { userId: provisioner.id, identityProviderId: dexIdentityProviderId, rights: adminRights },
   });
+});
 
-  for (const [account, options] of [
-    [user, undefined],
-    [provisioner, { rights: adminRights }],
-  ] as const) {
-    transport.post.mockClear().mockRejectedValueOnce(exists);
-    transport.get.mockResolvedValueOnce({ user: { ...account, isDeactivated: true } });
-    await expect(ensureDexLedgerUser(api, account.id, options)).rejects.toThrow('active DEX identity');
-    expect(transport.post).toHaveBeenCalledExactlyOnceWith('/v2/users', {
-      body: { user: account, rights: options?.rights ?? [] },
-    });
-    expect(transport.get).toHaveBeenLastCalledWith('/v2/users/{user-id}', {
-      path: { 'user-id': account.id },
-      query: { 'identity-provider-id': dexIdentityProviderId },
-    });
-  }
+it.each([
+  ['without rights to grant', 'trader', undefined],
+  ['with rights to grant', 'provisioner', { rights: adminRights }],
+])('refuses a deactivated existing user %s after one create request', async (_case, id, options) => {
+  const account = { id, identityProviderId: dexIdentityProviderId };
+  const { api, transport } = createFakeLedger({});
+  transport.post.mockRejectedValueOnce(createCantonError({ code: 'USER_ALREADY_EXISTS' }));
+  transport.get.mockResolvedValueOnce({ user: { ...account, isDeactivated: true } });
+  await expect(ensureDexLedgerUser(api, account.id, options)).rejects.toThrow('active DEX identity');
+  expect(transport.post).toHaveBeenCalledExactlyOnceWith('/v2/users', {
+    body: { user: account, rights: options?.rights ?? [] },
+  });
+  expect(transport.get).toHaveBeenLastCalledWith('/v2/users/{user-id}', {
+    path: { 'user-id': account.id },
+    query: { 'identity-provider-id': dexIdentityProviderId },
+  });
 });

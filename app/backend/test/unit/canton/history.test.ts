@@ -52,37 +52,37 @@ it('does not read history or resolve readers when the ledger has not moved', asy
   expect(post).not.toHaveBeenCalled();
 });
 
-it('follows the requested projections in order and ignores checkpoints', async () => {
+const cumulative = templates.map((templateId) => ({
+  identifierFilter: { TemplateFilter: { value: { templateId } } },
+}));
+
+it.each([
+  [
+    'the listed parties',
+    { scope: 'parties', parties: [reader, 'other'] },
+    { filtersByParty: { [reader]: { cumulative }, other: { cumulative } } },
+  ],
+  ['any party', { scope: 'any' }, { filtersForAnyParty: { cumulative } }],
+] as const)('follows the projections of %s in order and ignores checkpoints', async (_case, readers, filters) => {
   const checkpoint = { update: { OffsetCheckpoint: { value: { offset: 105 } } } };
   const pages = [
     createPage(100, 104, [], 'next'),
     createPage(104, 107, [checkpoint], 'next'),
     createPage(107, 110, [update(108)]),
   ];
-  const cumulative = templates.map((templateId) => ({
-    identifierFilter: { TemplateFilter: { value: { templateId } } },
-  }));
-  for (const [readers, filters] of [
-    [
-      { scope: 'parties', parties: [reader, 'other'] },
-      { filtersByParty: { [reader]: { cumulative }, other: { cumulative } } },
-    ],
-    [{ scope: 'any' }, { filtersForAnyParty: { cumulative } }],
-  ] as const) {
-    const { post, loadReaders, run } = scan({ pages });
-    loadReaders.mockReturnValue(readers);
-    await expect(run()).resolves.toEqual({ outcome: 'found', end: 110, result: matchingTransaction.updateId });
-    expect(post.mock.calls.map(([, args]) => args?.body.beginOffsetExclusive)).toEqual([100, 104, 107]);
-    expect(post.mock.calls[0]?.[1]?.body).toMatchObject({
-      endOffsetInclusive: 110,
-      updateFormat: {
-        includeTransactions: {
-          eventFormat: { verbose: true, ...filters },
-          transactionShape: 'TRANSACTION_SHAPE_LEDGER_EFFECTS',
-        },
+  const { post, loadReaders, run } = scan({ pages });
+  loadReaders.mockReturnValue(readers);
+  await expect(run()).resolves.toEqual({ outcome: 'found', end: 110, result: matchingTransaction.updateId });
+  expect(post.mock.calls.map(([, args]) => args?.body.beginOffsetExclusive)).toEqual([100, 104, 107]);
+  expect(post.mock.calls[0]?.[1]?.body).toMatchObject({
+    endOffsetInclusive: 110,
+    updateFormat: {
+      includeTransactions: {
+        eventFormat: { verbose: true, ...filters },
+        transactionShape: 'TRANSACTION_SHAPE_LEDGER_EFFECTS',
       },
-    });
-  }
+    },
+  });
 });
 
 it('finds a surviving match after pruning and reports incomplete history when there is no match', async () => {

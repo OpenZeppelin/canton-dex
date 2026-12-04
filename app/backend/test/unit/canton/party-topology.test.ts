@@ -27,9 +27,35 @@ import {
   createSigningKey,
   createWalletKey,
   createWalletSignature,
+  type WalletKey,
 } from '../../topology-fixture.js';
 
 const ALGORITHMS = ['ED25519', 'SECP256K1'] as const;
+
+function flipLastBit(bytes: Uint8Array): Buffer {
+  const flipped = Buffer.from(bytes);
+  flipped[flipped.length - 1] = (flipped.at(-1) ?? 0) ^ 1;
+  return flipped;
+}
+
+/** A valid signature over `multiHash` by `key`, for a forgery to start from. */
+interface SignedHash {
+  key: WalletKey;
+  multiHash: string;
+  signature: Buffer;
+}
+
+const FORGERIES: [string, (signed: SignedHash) => string][] = [
+  ['empty', () => ''],
+  ['not base64', () => 'not base64!'],
+  ['changed in its last bit', ({ signature }) => flipLastBit(signature).toString('base64')],
+  ['one byte short', ({ signature }) => signature.subarray(0, -1).toString('base64')],
+  ['one byte long', ({ signature }) => Buffer.concat([signature, Buffer.from([0])]).toString('base64')],
+  ['64 random bytes', () => randomBytes(64).toString('base64')],
+  ['100 random bytes', () => randomBytes(100).toString('base64')],
+  ['made by another key', ({ key, multiHash }) => createWalletSignature(createWalletKey(key.algorithm), multiHash)],
+  ['made over another hash', ({ key }) => createWalletSignature(key, randomBytes(34).toString('base64'))],
+];
 
 const fixedKey = createWalletKey('SECP256K1');
 
@@ -136,29 +162,18 @@ describe('wallet signature over the multihash', () => {
     }).not.toThrow();
   });
 
-  it.each(ALGORITHMS)('rejects a %s signature that is wrong, malformed or made by another key', async (algorithm) => {
-    const key = createWalletKey(algorithm);
-    const { topology } = await createRegistration(key);
-    const signature = Buffer.from(createWalletSignature(key, topology.multiHash), 'base64');
-    const flipped = Buffer.from(signature);
-    flipped[flipped.length - 1] = (flipped.at(-1) ?? 0) ^ 1;
-    const candidates = [
-      '',
-      'not base64!',
-      flipped.toString('base64'),
-      signature.subarray(0, -1).toString('base64'),
-      Buffer.concat([signature, Buffer.from([0])]).toString('base64'),
-      randomBytes(64).toString('base64'),
-      randomBytes(100).toString('base64'),
-      createWalletSignature(createWalletKey(algorithm), topology.multiHash),
-      createWalletSignature(key, randomBytes(34).toString('base64')),
-    ];
-    for (const candidate of candidates) {
+  it.each(ALGORITHMS.flatMap((algorithm) => FORGERIES.map(([forgery, forge]) => [algorithm, forgery, forge] as const)))(
+    'rejects a %s signature that is %s',
+    async (algorithm, _case, forge) => {
+      const key = createWalletKey(algorithm);
+      const { topology } = await createRegistration(key);
+      const signature = Buffer.from(createWalletSignature(key, topology.multiHash), 'base64');
+      const candidate = forge({ key, multiHash: topology.multiHash, signature });
       expect(() => {
         verifyWalletSignature(topology.publicKey, topology.multiHash, candidate);
-      }, candidate).toThrow(InvalidWalletSignature);
-    }
-  });
+      }).toThrow(InvalidWalletSignature);
+    },
+  );
 
   it('rejects a signature made with the other algorithm', async () => {
     const [ed25519, secp256k1] = [createWalletKey('ED25519'), createWalletKey('SECP256K1')];
@@ -201,18 +216,16 @@ describe('prepared topology', () => {
     },
   );
 
-  it('reports a topology mismatch for a different party, host or key', async () => {
+  it.each([
+    ['party', { partyId: 'someone-else::1220' }],
+    ['host', { participantId: 'another-venue::1220' }],
+    ['key', { publicKey: createWalletKey('SECP256K1').publicKey }],
+  ])('reports a topology mismatch for a different %s', async (_case, expected) => {
     const key = createWalletKey('SECP256K1');
     const { topology } = await createRegistration(key);
-    for (const expected of [
-      { partyId: 'someone-else::1220' },
-      { participantId: 'another-venue::1220' },
-      { publicKey: createWalletKey('SECP256K1').publicKey },
-    ]) {
-      await expect(verifyPreparedTopology({ ...topology, ...expected }, 'SECP256K1')).rejects.toBeInstanceOf(
-        TopologyMismatch,
-      );
-    }
+    await expect(verifyPreparedTopology({ ...topology, ...expected }, 'SECP256K1')).rejects.toBeInstanceOf(
+      TopologyMismatch,
+    );
   });
 
   it.each<[string, object]>([
@@ -301,19 +314,16 @@ describe('prepared topology', () => {
     );
   });
 
-  it('rejects a version 31 host that is not active', async () => {
-    const hosts = [
-      v31.PartyToParticipant_HostingParticipant_HostingState.ONBOARDING,
-      v31.PartyToParticipant_HostingParticipant_HostingState.UNSPECIFIED,
-    ];
-    for (const state of hosts) {
-      const { topology, mapping } = await createRegistration(fixedKey, {
-        version: 31,
-        mapping: { participants: [{ ...createConfirmingHost('venue::1220aa'), state }] },
-      });
-      expect(isHostActive(mapping.participants[0])).toBe(false);
-      await expect(verifyPreparedTopology(topology, 'SECP256K1')).rejects.toThrow('Invalid generated');
-    }
+  it.each([
+    ['onboarding', v31.PartyToParticipant_HostingParticipant_HostingState.ONBOARDING],
+    ['unspecified', v31.PartyToParticipant_HostingParticipant_HostingState.UNSPECIFIED],
+  ])('rejects a version 31 host whose state is %s', async (_case, state) => {
+    const { topology, mapping } = await createRegistration(fixedKey, {
+      version: 31,
+      mapping: { participants: [{ ...createConfirmingHost('venue::1220aa'), state }] },
+    });
+    expect(isHostActive(mapping.participants[0])).toBe(false);
+    await expect(verifyPreparedTopology(topology, 'SECP256K1')).rejects.toThrow('Invalid generated');
   });
 
   it('rejects a key registered for the other algorithm', async () => {
@@ -321,32 +331,34 @@ describe('prepared topology', () => {
     await expect(verifyPreparedTopology(topology, 'SECP256K1')).rejects.toThrow('Invalid generated');
   });
 
-  it('rejects transactions or hashes that do not belong together', async () => {
-    const { topology } = await createRegistration(fixedKey);
-    const [encoded = ''] = topology.topologyTransactions;
-    const tampered = Buffer.from(encoded, 'base64');
-    tampered[tampered.length - 1] = (tampered.at(-1) ?? 0) ^ 1;
-    for (const changes of [
-      { topologyTransactions: [] },
-      { topologyTransactions: [encoded, encoded] },
-      { topologyTransactions: [''] },
-      { topologyTransactions: ['AAAA'] },
-      {
+  it.each<[string, (encoded: string, multiHash: string) => object]>([
+    ['no transaction', () => ({ topologyTransactions: [] })],
+    ['the transaction twice', (encoded) => ({ topologyTransactions: [encoded, encoded] })],
+    ['an empty transaction', () => ({ topologyTransactions: [''] })],
+    ['a transaction that is not a topology', () => ({ topologyTransactions: ['AAAA'] })],
+    [
+      'a transaction followed by extra bytes',
+      (encoded) => ({
         topologyTransactions: [
           Buffer.concat([Buffer.from(encoded, 'base64'), Buffer.from([0x78, 0x01])]).toString('base64'),
         ],
-      },
-      { multiHash: '' },
-      { multiHash: randomBytes(34).toString('base64') },
-      { multiHash: Buffer.from(topology.multiHash, 'base64').subarray(2).toString('base64') },
-    ]) {
-      await expect(
-        verifyPreparedTopology({ ...topology, ...changes }, 'SECP256K1'),
-        JSON.stringify(changes),
-      ).rejects.toThrow();
-    }
+      }),
+    ],
+    [
+      'a transaction changed in its last bit',
+      (encoded) => ({ topologyTransactions: [flipLastBit(Buffer.from(encoded, 'base64')).toString('base64')] }),
+    ],
+    ['an empty hash', () => ({ multiHash: '' })],
+    ['the hash of other bytes', () => ({ multiHash: randomBytes(34).toString('base64') })],
+    [
+      'a hash without its multihash prefix',
+      (_encoded, multiHash) => ({ multiHash: Buffer.from(multiHash, 'base64').subarray(2).toString('base64') }),
+    ],
+  ])('rejects %s', async (_case, change) => {
+    const { topology } = await createRegistration(fixedKey);
+    const [encoded = ''] = topology.topologyTransactions;
     await expect(
-      verifyPreparedTopology({ ...topology, topologyTransactions: [tampered.toString('base64')] }, 'SECP256K1'),
+      verifyPreparedTopology({ ...topology, ...change(encoded, topology.multiHash) }, 'SECP256K1'),
     ).rejects.toThrow();
   });
 });

@@ -27,6 +27,9 @@ export const NOT_DELEGATED: OperatorPoolsResult = { outcome: 'not-delegated' };
 /** The pool grant the fake ledger issues for a pool. */
 export const createGrantFor = (poolId: string) => ({ issuer: 'dvv', poolId, contractId: `${poolId}-grant` });
 
+/** A subject for one case of a table test, so that each case applies with its own account. */
+export const toSubject = (prefix: string, label: string) => `${prefix}-${label.replaceAll(' ', '-')}`;
+
 export function createDocument(changes: object = {}) {
   return {
     id: randomUUID(),

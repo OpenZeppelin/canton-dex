@@ -37,6 +37,14 @@ export type {
   PartyPreparation,
 } from './api/party.js';
 export { decimalToUnits, unitsToDecimal, TokenAmount, formatAmounts } from './api/amounts.js';
-export { isGrantable, FaucetRequest, PREPARED_TRANSACTION_HASHING_SCHEME, FaucetSubmission } from './api/faucet.js';
+export {
+  isGrantable,
+  FaucetRequest,
+  PREPARED_TRANSACTION_HASHING_SCHEME,
+  FAUCET_GRANT_MODULE,
+  FAUCET_GRANT_TEMPLATE,
+  FAUCET_CLAIM_CHOICE,
+  FaucetSubmission,
+} from './api/faucet.js';
 export type { FaucetInstrument, FaucetPreparation, WalletFaucetGrant, FaucetClaim, Balance } from './api/faucet.js';
 export type { ProblemCode, ProblemDetails } from './api/problems.js';
