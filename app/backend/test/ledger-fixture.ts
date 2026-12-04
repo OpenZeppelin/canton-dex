@@ -1,5 +1,5 @@
 import { vi } from 'vitest';
-import type { LedgerApi } from '../src/canton/ledger.js';
+import type { Contract, LedgerApi } from '../src/canton/ledger.js';
 
 export type Routes = Record<string, unknown>;
 
@@ -25,6 +25,15 @@ export function createFakeLedger(routes: Routes) {
   } as LedgerApi;
   return { api, transport };
 }
+
+/** An active contract as the ledger adapter returns it. */
+export const createContract = (templateId: string, contractId: string, value: object): Contract => ({
+  templateId,
+  contractId,
+  value: value as Contract['value'],
+  createdEventBlob: `${contractId}-blob`,
+  createdAt: '2026-01-01T00:00:00Z',
+});
 
 export const createActAs = (party: string) => ({ kind: { CanActAs: { value: { party } } } });
 

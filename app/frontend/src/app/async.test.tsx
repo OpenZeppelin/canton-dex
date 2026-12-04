@@ -2,16 +2,6 @@ import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ErrorBanner, useAction, useAsync } from './async';
 
-function createDeferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (cause: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
-
 function setVisibility(state: 'visible' | 'hidden') {
   Object.defineProperty(document, 'visibilityState', { configurable: true, value: state });
   document.dispatchEvent(new Event('visibilitychange'));
@@ -24,7 +14,7 @@ afterEach(() => {
 
 describe('useAsync', () => {
   it('has no data and no error until the first read answers', async () => {
-    const pending = createDeferred<string>();
+    const pending = Promise.withResolvers<string>();
     const { result } = renderHook(() => useAsync(() => pending.promise));
     expect(result.current).toMatchObject({ data: undefined, error: undefined });
     await act(async () => {
@@ -65,7 +55,7 @@ describe('useAsync', () => {
   });
 
   it('aborts the read in progress on reload and ignores its late answer', async () => {
-    const first = createDeferred<string>();
+    const first = Promise.withResolvers<string>();
     const signals: AbortSignal[] = [];
     const read = vi.fn((signal: AbortSignal) => {
       signals.push(signal);
@@ -87,7 +77,7 @@ describe('useAsync', () => {
   });
 
   it('aborts the read and ignores its failure when the screen closes', async () => {
-    const pending = createDeferred<string>();
+    const pending = Promise.withResolvers<string>();
     let signal: AbortSignal | undefined;
     const { result, unmount } = renderHook(() =>
       useAsync((readSignal) => {
@@ -128,11 +118,11 @@ describe('useAsync', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
-    expect(read).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledOnce();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(59_000);
     });
-    expect(read).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledOnce();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1_000);
     });
@@ -199,7 +189,7 @@ describe('useAsync', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(180_000);
     });
-    expect(read).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledOnce();
     await act(async () => {
       setVisibility('visible');
       await vi.advanceTimersByTimeAsync(0);
@@ -227,7 +217,7 @@ describe('useAsync', () => {
 
 describe('useAction', () => {
   it('returns the result and is pending only while the call runs', async () => {
-    const running = createDeferred<string>();
+    const running = Promise.withResolvers<string>();
     const { result } = renderHook(() => useAction((suffix: string) => running.promise.then((value) => value + suffix)));
     expect(result.current).toMatchObject({ pending: false, error: undefined });
     let outcome: Promise<string | undefined> | undefined;
@@ -244,7 +234,7 @@ describe('useAction', () => {
   });
 
   it('runs one call at a time: a second call while the first runs returns undefined', async () => {
-    const running = createDeferred<string>();
+    const running = Promise.withResolvers<string>();
     const run = vi.fn(() => running.promise);
     const { result } = renderHook(() => useAction(run));
     let first: Promise<string | undefined> | undefined;

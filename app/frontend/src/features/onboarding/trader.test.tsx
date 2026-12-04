@@ -77,12 +77,12 @@ describe('the trader screen for each onboarding status', () => {
     await screen.findByText(view.step);
     expect(screen.getByRole('heading', { name: 'Trader onboarding' })).toBeDefined();
     expect(screen.getByText(view.review)).toBeDefined();
-    for (const message of allMessages) {
-      expect(screen.queryByText(message) !== null, message).toBe(message === view.message);
-    }
-    for (const label of retryLabels) {
-      expect(screen.queryByRole('button', { name: label }) !== null, label).toBe(label === view.retry);
-    }
+    expect(allMessages.filter((message) => screen.queryByText(message) !== null)).toEqual(
+      view.message ? [view.message] : [],
+    );
+    expect(retryLabels.filter((label) => screen.queryByRole('button', { name: label }) !== null)).toEqual(
+      view.retry ? [view.retry] : [],
+    );
     expect(screen.queryByRole('button', { name: 'Create a new party' }) !== null).toBe(view.offersWallet === true);
     expect(screen.queryByRole('button', { name: 'Use an existing party' }) !== null).toBe(view.offersWallet === true);
     expect(screen.queryByRole('button', { name: 'Check for updates' }) !== null).toBe(view.updatesPaused !== true);

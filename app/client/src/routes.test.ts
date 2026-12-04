@@ -142,28 +142,31 @@ describe('identifiers in paths', () => {
   const key = { publicKey: 'wallet-key' };
   const signed = { preparationId: 'preparation-id' };
 
-  it.each(['.', '..'])('rejects %j as a promise on every route that takes an identifier', async (dots) => {
-    const loadAccessToken = vi.fn(() => 'token');
-    const { client, calls } = createClientAnswering(() => createJsonResponse(200, onboarding), { loadAccessToken });
-    const requests = [
-      () => client.onboarding.loadOnboarding(dots),
-      () => client.onboarding.prepareParty(dots, key),
-      () => client.onboarding.submitParty(dots, signed),
-      () => client.onboarding.challengeParty(dots, { partyId: 'a::n' }),
-      () => client.onboarding.confirmPartyChallenge(dots, signed),
-      () => client.onboarding.discardPartyChallenge(dots, signed),
-      () => client.onboarding.retryIssuance(dots),
-      () => client.admin.reviewOnboarding(dots, review),
-    ];
-    for (const request of requests) {
+  type Client = ReturnType<typeof createClientAnswering>['client'];
+  const identifiedRoutes: [string, (client: Client, id: string) => Promise<unknown>][] = [
+    ['loadOnboarding', (client, id) => client.onboarding.loadOnboarding(id)],
+    ['prepareParty', (client, id) => client.onboarding.prepareParty(id, key)],
+    ['submitParty', (client, id) => client.onboarding.submitParty(id, signed)],
+    ['challengeParty', (client, id) => client.onboarding.challengeParty(id, { partyId: 'a::n' })],
+    ['confirmPartyChallenge', (client, id) => client.onboarding.confirmPartyChallenge(id, signed)],
+    ['discardPartyChallenge', (client, id) => client.onboarding.discardPartyChallenge(id, signed)],
+    ['retryIssuance', (client, id) => client.onboarding.retryIssuance(id)],
+    ['reviewOnboarding', (client, id) => client.admin.reviewOnboarding(id, review)],
+  ];
+
+  it.each(['.', '..'].flatMap((dots) => identifiedRoutes.map(([route, send]) => [dots, route, send] as const)))(
+    'rejects %j as a promise in %s',
+    async (dots, _route, send) => {
+      const loadAccessToken = vi.fn(() => 'token');
+      const { client, calls } = createClientAnswering(() => createJsonResponse(200, onboarding), { loadAccessToken });
       let pending: Promise<unknown> | undefined;
       // The failure arrives through the promise, never as a synchronous throw.
-      expect(() => (pending = request())).not.toThrow();
+      expect(() => (pending = send(client, dots))).not.toThrow();
       await expect(pending).rejects.toThrow(TypeError);
-    }
-    expect(loadAccessToken).not.toHaveBeenCalled();
-    expect(calls).toHaveLength(0);
-  });
+      expect(loadAccessToken).not.toHaveBeenCalled();
+      expect(calls).toHaveLength(0);
+    },
+  );
 
   it.each([
     ['a slash', 'a/b', 'a%2Fb'],

@@ -1,13 +1,34 @@
 import type { Onboarding } from '@canton-dex/shared';
 import { describe, expect, it } from 'vitest';
-import { APPROVE, createDelegated, hasDatabase, NOT_DELEGATED, REJECT, useOnboardingApp } from './harness.js';
+import {
+  APPROVE,
+  createDelegated,
+  hasDatabase,
+  NOT_DELEGATED,
+  REJECT,
+  toSubject,
+  useOnboardingApp,
+} from './harness.js';
 
 describe.skipIf(!hasDatabase)('operator reviews', () => {
   const t = useOnboardingApp();
   const { loadOperatorPools, request, review, apply } = t;
 
-  it('accepts applications without pools and only approves eligible nonempty selections', async () => {
-    loadOperatorPools.mockResolvedValueOnce(createDelegated([]));
+  const operatorPools = [{ poolId: 'operator-pool', name: 'Operator pool' }];
+
+  it.each([
+    ['approves a pool while the delegation covers none', APPROVE, []],
+    ['approves no pool', { ...APPROVE, approvedPoolIds: [] }, operatorPools],
+    ['approves a pool outside the delegation', { ...APPROVE, approvedPoolIds: ['unmanaged-pool'] }, operatorPools],
+    ['suggests an invalid party name', { ...APPROVE, partyHint: 'invalid' }, operatorPools],
+    ['rejects with approved pools', { ...REJECT, approvedPoolIds: ['operator-pool'] }, operatorPools],
+  ])('answers 400 to a review that %s', async (decision, payload, delegated) => {
+    const onboarding = await apply(toSubject('invalid-review', decision));
+    loadOperatorPools.mockResolvedValueOnce(createDelegated(delegated));
+    expect((await review('operator', onboarding.id, payload)).statusCode).toBe(400);
+  });
+
+  it('approves an eligible selection and answers a repeated review the same way', async () => {
     const onboarding = await apply('approval-trader');
     await expect(
       t.db
@@ -16,15 +37,6 @@ describe.skipIf(!hasDatabase)('operator reviews', () => {
         .where('id', '=', onboarding.id)
         .execute(),
     ).rejects.toMatchObject({ code: '23514' });
-    for (const invalid of [
-      APPROVE,
-      { ...APPROVE, approvedPoolIds: [] },
-      { ...APPROVE, approvedPoolIds: ['unmanaged-pool'] },
-      { ...APPROVE, partyHint: 'invalid' },
-      { ...REJECT, approvedPoolIds: ['operator-pool'] },
-    ]) {
-      expect((await review('operator', onboarding.id, invalid)).statusCode).toBe(400);
-    }
     const decision = { ...APPROVE, partyHint: 'dex_approved' };
     const approved = await review('operator', onboarding.id, decision);
     expect(approved.statusCode).toBe(200);

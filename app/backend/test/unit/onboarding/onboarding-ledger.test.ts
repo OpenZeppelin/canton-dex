@@ -11,24 +11,18 @@ import { onboardingLedger } from '../../../src/onboarding/onboarding-ledger.js';
 import * as packageManifest from '../../../src/venue/packages.js';
 import * as catalogue from '../../../src/venue/pools.js';
 import { createActAs, createReadAs } from '../../ledger-fixture.js';
+import { venueTemplates } from '../../venue-fixture.js';
 
 const OPERATOR = 'operator::1220';
 const TRADER = 'dex_acme::1220ab';
 const DVV = 'dvv::1220';
 const COMMAND = 'command-1';
 const POOLS = ['pool-a', 'pool-b'];
-const templates = {
-  dexId: 'dex',
-  delegation: { id: 'dex:VenueDelegation:VenueDelegation', query: '#dex:VenueDelegation:VenueDelegation' },
-  pool: { id: 'dex:Pool:Pool', query: '#dex:Pool:Pool' },
-  config: { id: 'dex:Pool:PoolConfig', query: '#dex:Pool:PoolConfig' },
-  access: { id: 'dex:Pool:PoolAccess', query: '#dex:Pool:PoolAccess' },
-};
 const unavailable = { status: 503, code: 'ISSUANCE_HISTORY_UNAVAILABLE' };
 
 const createGrant = (poolId: string, changes: object = {}) => ({
   CreatedEvent: {
-    templateId: templates.access.id,
+    templateId: venueTemplates.access.id,
     contractId: `${poolId}-grant`,
     signatories: [DVV],
     observers: [TRADER],
@@ -38,7 +32,7 @@ const createGrant = (poolId: string, changes: object = {}) => ({
 });
 const exercise = (poolId: string, changes: object = {}) => ({
   ExercisedEvent: {
-    templateId: templates.delegation.id,
+    templateId: venueTemplates.delegation.id,
     contractId: 'delegation',
     choice: 'VenueDelegation_GrantPoolAccess',
     choiceArgument: { trader: TRADER, configCid: `${poolId}-config` },
@@ -50,7 +44,7 @@ const exercise = (poolId: string, changes: object = {}) => ({
 const createIssuanceEvents = (poolIds = POOLS) => poolIds.flatMap((poolId) => [exercise(poolId), createGrant(poolId)]);
 const createTransaction = (events: object[] = createIssuanceEvents(), commandId = COMMAND) =>
   ({ commandId, updateId: 'update-1', events }) as unknown as Transaction;
-const createDelegated = (poolIds = POOLS, changes: object = {}) =>
+const createDelegatedPools = (poolIds = POOLS, changes: object = {}) =>
   poolIds.map((poolId) => ({
     poolId,
     pool: {},
@@ -64,14 +58,14 @@ const createDelegated = (poolIds = POOLS, changes: object = {}) =>
 interface LedgerState {
   end?: number;
   histories?: Transaction[][];
-  pools?: ReturnType<typeof createDelegated> | null;
+  pools?: ReturnType<typeof createDelegatedPools> | null;
   submitted?: Transaction | Error;
 }
 
 function mockLedger({
   end = 110,
   histories = [],
-  pools = createDelegated(),
+  pools = createDelegatedPools(),
   submitted = createTransaction(),
 }: LedgerState = {}) {
   const operator = catalogue.operatorLedger;
@@ -104,7 +98,7 @@ const expectedIssuance = {
 
 beforeEach(() => {
   vi.restoreAllMocks();
-  vi.spyOn(packageManifest, 'loadPackages').mockResolvedValue(templates);
+  vi.spyOn(packageManifest, 'loadPackages').mockResolvedValue(venueTemplates);
 });
 
 describe('issuing pool access', () => {
@@ -117,7 +111,7 @@ describe('issuing pool access', () => {
       [DVV],
       POOLS.map((poolId) => ({
         ExerciseCommand: {
-          templateId: templates.delegation.id,
+          templateId: venueTemplates.delegation.id,
           contractId: 'delegation',
           choice: 'VenueDelegation_GrantPoolAccess',
           choiceArgument: { configCid: `${poolId}-config`, trader: TRADER },
@@ -130,7 +124,7 @@ describe('issuing pool access', () => {
       catalogue.operatorLedger,
       100,
       expect.any(Function) as object,
-      [templates.delegation.query, templates.access.query],
+      [venueTemplates.delegation.query, venueTemplates.access.query],
       expect.any(Function) as object,
     );
   });
@@ -157,12 +151,14 @@ describe('issuing pool access', () => {
     expect(submit).not.toHaveBeenCalled();
   });
 
-  it('asks for a new review when the operator no longer has the delegation for every approved pool', async () => {
-    for (const pools of [null, [], createDelegated(['pool-a'])]) {
-      const { submit } = mockLedger({ end: 100, pools });
-      await expect(issue()).rejects.toMatchObject({ status: 409, code: 'REVIEW_AUTHORITY_CHANGED' });
-      expect(submit).not.toHaveBeenCalled();
-    }
+  it.each([
+    ['has no delegation', null],
+    ['has no delegated pool', []],
+    ['has only one of the approved pools', createDelegatedPools(['pool-a'])],
+  ])('asks for a new review when the operator %s', async (_case, pools) => {
+    const { submit } = mockLedger({ end: 100, pools });
+    await expect(issue()).rejects.toMatchObject({ status: 409, code: 'REVIEW_AUTHORITY_CHANGED' });
+    expect(submit).not.toHaveBeenCalled();
   });
 
   it('checks history once more before asking for a review, in case the old delegation committed first', async () => {
@@ -174,7 +170,7 @@ describe('issuing pool access', () => {
   it('refuses to choose between two delegations for one pool', async () => {
     const { submit } = mockLedger({
       end: 100,
-      pools: [...createDelegated(), ...createDelegated(['pool-a'], { delegationCid: 'second-delegation' })],
+      pools: [...createDelegatedPools(), ...createDelegatedPools(['pool-a'], { delegationCid: 'second-delegation' })],
     });
     await expect(issue()).rejects.toMatchObject({ status: 503 });
     expect(submit).not.toHaveBeenCalled();
@@ -252,33 +248,43 @@ describe('issuing pool access', () => {
 });
 
 describe('searching the ledger for an issuance', () => {
-  it('uses only readable projections when rights change after a handover', async () => {
+  const executeAs = (party: string) => ({ kind: { CanExecuteAs: { value: { party } } } });
+
+  /** Gives the service user these rights and records the readers each history search asks for. */
+  function mockRights(rights: LedgerCommonSchemas['Right'][]) {
     const { scan } = mockLedger();
     const readersUsed = vi.fn<(readers: ReadableParties) => void>();
     scan.mockImplementation(async (_ledger, _offset, loadReaders) => {
       readersUsed(await loadReaders());
       return { outcome: 'absent', end: 110 };
     });
-    const rights = vi.spyOn(ledgerApi, 'listServiceUserRights');
-    const executeAs = (party: string) => ({ kind: { CanExecuteAs: { value: { party } } } });
-    rights.mockResolvedValue([executeAs(OPERATOR), { kind: { CanExecuteAsAnyParty: { value: {} } } }]);
+    vi.spyOn(ledgerApi, 'listServiceUserRights').mockResolvedValue(rights);
+    return readersUsed;
+  }
+
+  it('refuses to search when the service user can only execute', async () => {
+    const readersUsed = mockRights([executeAs(OPERATOR), { kind: { CanExecuteAsAnyParty: { value: {} } } }]);
     await expect(recover()).rejects.toMatchObject(unavailable);
     expect(readersUsed).not.toHaveBeenCalled();
+  });
 
-    const projections: [LedgerCommonSchemas['Right'][], ReadableParties][] = [
-      [[createActAs(OPERATOR), createReadAs(DVV)], { scope: 'parties', parties: [OPERATOR, DVV] }],
-      [
-        [executeAs('execute-only'), createActAs('successor'), createReadAs(OPERATOR)],
-        { scope: 'parties', parties: ['successor', OPERATOR] },
-      ],
-      [[{ kind: { CanReadAsAnyParty: { value: {} } } }], { scope: 'any' }],
-      [[{ kind: { CanActAsAnyParty: { value: {} } } }], { scope: 'any' }],
-    ];
-    for (const [available, readers] of projections) {
-      rights.mockResolvedValue(available);
-      expect(await recover()).toBeUndefined();
-      expect(readersUsed).toHaveBeenLastCalledWith(readers);
-    }
+  it.each<[string, LedgerCommonSchemas['Right'][], ReadableParties]>([
+    [
+      'the operator and the DVV',
+      [createActAs(OPERATOR), createReadAs(DVV)],
+      { scope: 'parties', parties: [OPERATOR, DVV] },
+    ],
+    [
+      'a successor that reads as the operator',
+      [executeAs('execute-only'), createActAs('successor'), createReadAs(OPERATOR)],
+      { scope: 'parties', parties: ['successor', OPERATOR] },
+    ],
+    ['a reader of any party', [{ kind: { CanReadAsAnyParty: { value: {} } } }], { scope: 'any' }],
+    ['an actor for any party', [{ kind: { CanActAsAnyParty: { value: {} } } }], { scope: 'any' }],
+  ])('searches only the projections readable to %s', async (_case, rights, readers) => {
+    const readersUsed = mockRights(rights);
+    expect(await recover()).toBeUndefined();
+    expect(readersUsed).toHaveBeenLastCalledWith(readers);
   });
 
   it('requires complete history before treating an issuance as absent or submitting again', async () => {
@@ -367,14 +373,17 @@ describe('proving a venue-hosted party', () => {
     beginOffset: 40,
   };
 
-  it('checks the trusted Ping package and the effective hosting on the venue synchronizer', async () => {
-    const { SUBMISSION, CONFIRMATION, OBSERVATION } = v30.Enums_ParticipantPermission;
-    const { ACTIVE, ONBOARDING } = v31.PartyToParticipant_HostingParticipant_HostingState;
-    const partyDetails = { party: TRADER, threshold: 1 };
-    const createMapping30 = (host: Partial<v30.PartyToParticipant_HostingParticipant>) =>
-      v30.PartyToParticipant.create({ ...partyDetails, participants: [{ participantUid: 'venue', ...host }] });
-    const createMapping31 = (host: Partial<v31.PartyToParticipant_HostingParticipant>) =>
-      v31.PartyToParticipant.create({ ...partyDetails, participants: [{ participantUid: 'venue', ...host }] });
+  const { SUBMISSION, CONFIRMATION, OBSERVATION } = v30.Enums_ParticipantPermission;
+  const { ACTIVE, ONBOARDING } = v31.PartyToParticipant_HostingParticipant_HostingState;
+  const partyDetails = { party: TRADER, threshold: 1 };
+  const createMapping30 = (host: Partial<v30.PartyToParticipant_HostingParticipant>) =>
+    v30.PartyToParticipant.create({ ...partyDetails, participants: [{ participantUid: 'venue', ...host }] });
+  const createMapping31 = (host: Partial<v31.PartyToParticipant_HostingParticipant>) =>
+    v31.PartyToParticipant.create({ ...partyDetails, participants: [{ participantUid: 'venue', ...host }] });
+  const admit = () => onboardingLedger.admitParty(proof, POOLS);
+
+  /** The venue hosts the trader's party as a confirming participant until a test changes the lookup. */
+  function mockVenueHosting() {
     vi.spyOn(catalogue.operatorLedger, 'loadPrimaryParty').mockResolvedValue(OPERATOR);
     vi.spyOn(catalogue.operatorLedger, 'loadLedgerEnd').mockResolvedValue(42);
     const synchronizer = vi.spyOn(catalogue, 'loadVenueSynchronizer').mockResolvedValue(proof.synchronizerId);
@@ -383,19 +392,44 @@ describe('proving a venue-hosted party', () => {
     const lookup = vi
       .spyOn(topology, 'loadEffectiveParty')
       .mockResolvedValue(createMapping30({ permission: CONFIRMATION }));
-    const admit = () => onboardingLedger.admitParty(proof, POOLS);
+    return { synchronizer, registered, lookup };
+  }
+
+  it.each([
+    ['a version 30 host that may submit', createMapping30({ permission: SUBMISSION })],
+    ['an active version 31 host that may submit', createMapping31({ permission: SUBMISSION, state: ACTIVE })],
+    ['a version 30 host that may confirm', createMapping30({ permission: CONFIRMATION })],
+    ['an active version 31 host that may confirm', createMapping31({ permission: CONFIRMATION, state: ACTIVE })],
+  ])('admits a party the venue hosts as %s', async (_case, mapping) => {
+    const { lookup } = mockVenueHosting();
+    lookup.mockResolvedValueOnce(mapping);
+    await expect(admit()).resolves.toEqual({ synchronizerId: proof.synchronizerId, hosting: 'venue' });
+  });
+
+  it.each([
+    ['no mapping', undefined],
+    ['a version 30 host that is still onboarding', createMapping30({ permission: CONFIRMATION, onboarding: {} })],
+    ['a version 30 host that only observes', createMapping30({ permission: OBSERVATION })],
+    ['a version 30 host without a permission', createMapping30({})],
+    ['a version 31 host that is still onboarding', createMapping31({ permission: CONFIRMATION, state: ONBOARDING })],
+    ['an active version 31 host that only observes', createMapping31({ permission: OBSERVATION, state: ACTIVE })],
+    ['an active version 31 host without a permission', createMapping31({ state: ACTIVE })],
+    ['a version 31 host without a state', createMapping31({ permission: SUBMISSION })],
+  ])('answers PARTY_UNREACHABLE for %s', async (_case, mapping) => {
+    const { lookup } = mockVenueHosting();
+    lookup.mockResolvedValueOnce(mapping);
+    await expect(admit()).rejects.toMatchObject({ status: 409, code: 'PARTY_UNREACHABLE' });
+  });
+
+  it('checks the trusted Ping package and the effective hosting on the venue synchronizer', async () => {
+    const { synchronizer, registered, lookup } = mockVenueHosting();
     await expect(onboardingLedger.loadPingContext()).resolves.toEqual({
       operator: OPERATOR,
       beginOffset: 42,
     });
     expect(registered).toHaveBeenCalledExactlyOnceWith(catalogue.operatorLedger.api, ping.pingPackageId);
 
-    for (const permission of [SUBMISSION, CONFIRMATION]) {
-      for (const mapping of [createMapping30({ permission }), createMapping31({ permission, state: ACTIVE })]) {
-        lookup.mockResolvedValueOnce(mapping);
-        await expect(admit()).resolves.toEqual({ synchronizerId: proof.synchronizerId, hosting: 'venue' });
-      }
-    }
+    await expect(admit()).resolves.toEqual({ synchronizerId: proof.synchronizerId, hosting: 'venue' });
     expect(synchronizer).toHaveBeenCalledWith(OPERATOR);
     expect(lookup).toHaveBeenCalledWith(TRADER, proof.synchronizerId);
     synchronizer.mockResolvedValueOnce('new-sync');
@@ -405,19 +439,6 @@ describe('proving a venue-hosted party', () => {
       status: 503,
       code: 'PARTY_PROOF_PACKAGE_UNAVAILABLE',
     });
-    for (const mapping of [
-      undefined,
-      createMapping30({ permission: CONFIRMATION, onboarding: {} }),
-      createMapping30({ permission: OBSERVATION }),
-      createMapping30({}),
-      createMapping31({ permission: CONFIRMATION, state: ONBOARDING }),
-      createMapping31({ permission: OBSERVATION, state: ACTIVE }),
-      createMapping31({ state: ACTIVE }),
-      createMapping31({ permission: SUBMISSION }),
-    ]) {
-      lookup.mockResolvedValueOnce(mapping);
-      await expect(admit()).rejects.toMatchObject({ status: 409, code: 'PARTY_UNREACHABLE' });
-    }
     const unavailable = new Error('Venue topology unavailable');
     lookup.mockRejectedValueOnce(unavailable);
     await expect(admit()).rejects.toBe(unavailable);
@@ -450,17 +471,22 @@ describe('proving a venue-hosted party', () => {
     await expect(verify()).resolves.toBe(false);
 
     rights.mockResolvedValue([createActAs(TRADER)]);
-    for (const result of ['absent', 'incomplete'] as const) {
-      find.mockResolvedValue(result);
-      await expect(verify()).rejects.toMatchObject({
-        status: 503,
-        message: 'The service cannot read the operator’s Ping history',
-      });
-    }
-    find.mockResolvedValue('absent');
     rights.mockRejectedValueOnce(new Error('Rights service unavailable'));
     await expect(verify()).rejects.toMatchObject({ status: 503 });
     find.mockRejectedValueOnce(new Error('Cannot access operator update stream'));
     await expect(verify()).rejects.toMatchObject({ status: 503 });
+  });
+
+  it.each([
+    ['a history without the Ping', 'absent'],
+    ['an incomplete history', 'incomplete'],
+  ] as const)('answers 503 for %s when the service cannot read as the operator', async (_case, result) => {
+    vi.spyOn(ping, 'findPing').mockResolvedValue(result);
+    vi.spyOn(ledgerApi, 'listServiceUserRights').mockResolvedValue([createActAs(TRADER)]);
+    vi.spyOn(ledgerApi, 'isPackageRegistered').mockResolvedValue(true);
+    await expect(onboardingLedger.hasPing(proof)).rejects.toMatchObject({
+      status: 503,
+      message: 'The service cannot read the operator’s Ping history',
+    });
   });
 });

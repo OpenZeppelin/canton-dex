@@ -230,7 +230,7 @@ it('disconnects the wallet before it signs the trader out', async () => {
   expect(order).toEqual(['wallet', 'logout']);
 });
 
-it('keeps the connected trader wallet in the navbar on every trader screen', async () => {
+it.each(['Faucet', 'Account'])('keeps the connected trader wallet in the navbar on the %s screen', async (page) => {
   const { client, show } = setup(createSignedInState('navbar-trader'));
   vi.spyOn(client, 'loadProfile').mockResolvedValue(trader);
   vi.spyOn(client.onboarding, 'loadOwnOnboarding').mockResolvedValue(null);
@@ -250,20 +250,18 @@ it('keeps the connected trader wallet in the navbar on every trader screen', asy
     fireEvent.click(await screen.findByRole('button', { name: 'Connect wallet' }));
     fireEvent.click(screen.getByRole('button', { name: 'MetaMask + Canton Snap' }));
     expect(connection.connectSnap).toHaveBeenCalledOnce();
-    for (const page of ['Faucet', 'Account']) {
-      const link = within(screen.getByRole('navigation', { name: 'Trader navigation' })).getByRole('link', {
-        name: page,
-      });
-      fireEvent.click(link);
-      await waitFor(() => {
-        expect(link.getAttribute('aria-current')).toBe('page');
-      });
-      expect(
-        screen
-          .getByRole('navigation', { name: 'Trader navigation' })
-          .contains(screen.getByRole('button', { name: 'Disconnect wallet' })),
-      ).toBe(true);
-    }
+    const link = within(screen.getByRole('navigation', { name: 'Trader navigation' })).getByRole('link', {
+      name: page,
+    });
+    fireEvent.click(link);
+    await waitFor(() => {
+      expect(link.getAttribute('aria-current')).toBe('page');
+    });
+    expect(
+      screen
+        .getByRole('navigation', { name: 'Trader navigation' })
+        .contains(screen.getByRole('button', { name: 'Disconnect wallet' })),
+    ).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Disconnect wallet' }));
     expect(connection.disconnect).toHaveBeenCalledOnce();
     expect(screen.getByRole('button', { name: 'Connect wallet' })).toBeDefined();

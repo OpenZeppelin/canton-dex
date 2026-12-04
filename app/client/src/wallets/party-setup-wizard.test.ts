@@ -997,8 +997,8 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     expect(provider.approvePing).toHaveBeenCalledOnce();
   });
 
-  it('invalidates a challenge on disconnect before it reaches a wallet and isolates a different trader or request', async () => {
-    const { createWizard, linkExisting, provider, handlers, challengeParty } = setup(onlyPartyB);
+  it('invalidates a challenge on disconnect before it reaches a wallet', async () => {
+    const { linkExisting, provider, handlers, challengeParty } = setup(onlyPartyB);
     const flow = await linkExisting(partyB);
     const answer = Promise.withResolvers<PartyChallenge>();
     challengeParty.mockReturnValue(answer.promise);
@@ -1012,16 +1012,27 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     expect(flow.getSnapshot().phase).toBe('wallet');
     expect(provider.approvePing).not.toHaveBeenCalled();
     flow.dispose();
-    for (const [identity, onboarding] of [
-      ['other', 'request'],
-      ['trader', 'other-request'],
-    ] as const) {
-      const fresh = createWizard(identity, onboarding);
-      expect(fresh.getSnapshot().phase).toBe('intent');
-      fresh.chooseIntent('existing');
-      await fresh.connect('cip103');
-      expect(fresh.getSnapshot().partyId).toBe('');
-    }
+  });
+
+  it.each([
+    ['a different trader', 'other', 'request'],
+    ['a different request', 'trader', 'other-request'],
+  ] as const)('keeps an invalidated challenge from %s', async (_case, identity, onboarding) => {
+    const { createWizard, linkExisting, handlers, challengeParty } = setup(onlyPartyB);
+    const flow = await linkExisting(partyB);
+    const answer = Promise.withResolvers<PartyChallenge>();
+    challengeParty.mockReturnValue(answer.promise);
+    const linking = flow.link();
+    await waitForCalls(challengeParty);
+    handlers.disconnected();
+    answer.resolve(challenge);
+    await linking;
+    flow.dispose();
+    const fresh = createWizard(identity, onboarding);
+    expect(fresh.getSnapshot().phase).toBe('intent');
+    fresh.chooseIntent('existing');
+    await fresh.connect('cip103');
+    expect(fresh.getSnapshot().partyId).toBe('');
   });
 
   it('shows the reason the wallet gives for ending the session and a default one otherwise', async () => {

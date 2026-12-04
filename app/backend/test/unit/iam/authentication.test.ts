@@ -89,11 +89,12 @@ describe('account authentication', () => {
     });
     const tokens = await Promise.all([createToken({ sub: 'first' }), createToken({ sub: 'second' })]);
     const responses = await Promise.all(tokens.map((accessToken) => requestProfile(app, accessToken)));
-    responses.forEach((response, index) => {
-      expect(response.statusCode).toBe(200);
-      expect(response.json<{ accessToken: string }>().accessToken).toBe(tokens[index]);
-      expect(response.json<{ account: Account }>().account.subject).toBe(index === 0 ? 'first' : 'second');
-    });
+    expect(responses.map((response) => response.statusCode)).toEqual([200, 200]);
+    expect(responses.map((response) => response.json<{ accessToken: string }>().accessToken)).toEqual(tokens);
+    expect(responses.map((response) => response.json<{ account: Account }>().account.subject)).toEqual([
+      'first',
+      'second',
+    ]);
   });
 
   it('reports a key-source failure as a server failure', async () => {

@@ -6,6 +6,15 @@ Test one application layer through its public interface. The test acts as its ca
 
 Group backend tests under `app/backend/test/unit/` by the code that owns the behavior. Use `app.inject()` for backend route tests and a private PostgreSQL schema when testing the backend's SQL or persisted state. Tests under `canton/` exercise reusable Canton primitives with a fake SDK provider or participant.
 
+### Writing a unit test
+
+- Cases that differ only in their input use `it.each`. Give each case a label that completes the title: `it.each([['no document', []], …])('answers 400 to an application with %s', …)`. Do not loop over cases inside a test.
+- To check every item of one result, assert on the whole list: `expect(responses.map((response) => response.statusCode)).toEqual([200, 200])`. Do not call `expect` in a loop.
+- When the cases of a table share a database, each case applies with its own subject: `toSubject('faucet-forger', label)`.
+- Write "called once" as `toHaveBeenCalledOnce()`, not `toHaveBeenCalledTimes(1)`.
+- A helper or fixture that two test files use lives in the package's fixture files: `backend/test/*-fixture.ts`, `backend/test/unit/onboarding/harness.ts`, `client/src/test-support.ts`, `frontend/src/test/`. Look there before you write one.
+- A helper name has one meaning in the whole test tree. `registerSigner` is the trader with pool access, so the trader who only prepared a party is `prepareSigner`.
+
 ## End-to-end tests
 
 Drive a user flow through the running application layers and services it needs. Check the result a user can observe. The client-driven suite in `app/e2e/` uses the real backend and a software wallet key for party registration. For a browser E2E, drive the wizard and wallet. Use both Canton participants when testing remote-party onboarding.
