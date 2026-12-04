@@ -1,11 +1,11 @@
 import type { DexClient, Onboarding } from '@canton-dex/client';
-import { createPartyWizard } from '@canton-dex/client/wallets';
+import { createPartySetupWizard } from '@canton-dex/client/wallets';
 import { Banner, Button, Input, Label, LoadingButton } from '@openzeppelin/ui-components';
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useWalletConnection } from '../../app/walletConnection';
 import { PartyRegistration } from './PartyRegistration';
 
-type Wizard = ReturnType<typeof createPartyWizard>;
+type Wizard = ReturnType<typeof createPartySetupWizard>;
 
 interface SetupProps {
   client: DexClient;
@@ -18,7 +18,7 @@ export function PartySetup({ client, onboarding, onChanged }: SetupProps) {
   const initialOnboarding = useRef(onboarding);
   const [wizard, setWizard] = useState<Wizard>();
   useLayoutEffect(() => {
-    const controller = createPartyWizard({
+    const controller = createPartySetupWizard({
       onboarding: initialOnboarding.current,
       api: client.onboarding,
       onChanged,

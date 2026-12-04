@@ -1,7 +1,8 @@
 import { verifyPreparedClaim } from '@canton-dex/shared/prepared-claim';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createSnapWallet, SNAP_VERSION_RANGE } from './metamask.js';
-import { MIN_SNAP_VERSION, SNAP_ID, WalletError } from './wallet.js';
+import { createSnapWallet, SNAP_VERSION_RANGE } from './snap-wallet.js';
+import { MIN_SNAP_VERSION, SNAP_ID } from './snap-protocol.js';
+import { WalletError } from './wallet-errors.js';
 
 // The shared package's own tests cover the claim checks. These tests cover what the adapter does with their result.
 vi.mock('@canton-dex/shared/prepared-claim', () => ({ verifyPreparedClaim: vi.fn() }));

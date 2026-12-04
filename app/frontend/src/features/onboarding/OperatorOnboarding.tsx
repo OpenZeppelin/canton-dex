@@ -20,8 +20,9 @@ import {
 import { Value } from '@sinclair/typebox/value';
 import { useState } from 'react';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
-import { ApplicationDetails, formatCount, ReviewOutcome } from './ApplicationDetails';
+import { ApplicationDetails, ReviewOutcome } from './ApplicationDetails';
 import './onboarding.css';
+import { formatCount } from './helpers.js';
 
 export function OperatorOnboarding({ client }: { client: DexClient }) {
   const applications = useAsync((signal) => client.admin.listOnboardings({ signal }), { pollWhile: () => true });

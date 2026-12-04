@@ -9,16 +9,16 @@ import {
   listAllocatedAccounts,
   createPingCommands,
   createPingReply,
-  loadWalletSession,
   sessionExpired,
   waitForWalletReply,
   sendWalletRequest,
   WalletNotifications,
-  saveWalletSession,
   type Cip103Wallet,
   type WalletReply,
-} from './party-wallet.js';
-import { isUnauthorized, isUserRejection } from './wallet.js';
+} from './cip103-wallet.js';
+
+import { isUnauthorized, isUserRejection } from './wallet-errors.js';
+import { loadWalletSession, saveWalletSession } from './helpers.js';
 
 const activityHelp = 'Check this transaction in your wallet’s activity. If it is pending, approve it there.';
 const loginTimeoutMessage = 'The gateway login timed out. Connect the gateway again.';

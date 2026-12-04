@@ -1,13 +1,9 @@
 import { status } from '@grpc/grpc-js';
 import type { PartyTopology } from '@canton-dex/shared';
 import { verifyPreparedTopology, type SigningAlgorithm } from '@canton-dex/shared/topology';
-import { parseEpochNanos, isPackageRegistered, type LedgerApi } from './ledger.js';
+import { isPackageRegistered, type LedgerApi } from './ledger.js';
 import { toLedgerSignature, computeSigningIdentity } from './party-topology.js';
-
-/** SDK calls can reject with a Canton error body. Each field still needs a type or value check. */
-function parseCantonError(error: unknown): { code?: unknown; cause?: unknown; grpcCodeValue?: unknown } {
-  return typeof error === 'object' && error !== null ? error : {};
-}
+import { parseEpochNanos, parseCantonError } from './helpers.js';
 
 /**
  * Classifies known allocation errors. A retry can report an existing party after a lost response.

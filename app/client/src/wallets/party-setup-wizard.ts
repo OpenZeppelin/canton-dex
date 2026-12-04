@@ -1,15 +1,11 @@
 import { DexClientError, type DexClient } from '../client.js';
 import { isPartyId, isPreparationExpired, type Onboarding, type PartyChallenge } from '@canton-dex/shared';
-import { createWalletConnection, type WalletConnection, type SnapSession } from './connection.js';
-import { pickCip103Wallet, createCip103Wallet } from './picker.js';
-import {
-  loadWalletSession,
-  walletChanged,
-  saveWalletSession,
-  type PartyAccount,
-  type Cip103Wallet,
-} from './party-wallet.js';
-import { isUserRejection } from './wallet.js';
+import { createWalletConnection, type WalletConnection, type SnapSession } from './wallet-connection.js';
+import { pickCip103Wallet, createCip103Wallet } from './cip103-picker.js';
+import { walletChanged, type PartyAccount, type Cip103Wallet } from './cip103-wallet.js';
+
+import { isUserRejection } from './wallet-errors.js';
+import { loadWalletSession, saveWalletSession } from './helpers.js';
 
 type Intent = 'create' | 'existing';
 type Phase = 'intent' | 'wallet' | 'party' | 'snap' | 'verified';
@@ -66,7 +62,7 @@ const manualCreation = 'Create the party in your wallet, return here and refresh
 const gatewayCreation = 'Set your new party as primary in Wallet Gateway, then return here and choose it to link.';
 
 /** Owns wallet selection, authorization and resumption for one trader's approved onboarding. */
-export function createPartyWizard(config: Config) {
+export function createPartySetupWizard(config: Config) {
   const { api, onChanged } = config;
   const { accountId, id: onboardingId } = config.onboarding;
   let { status, pendingPartyChallenge } = config.onboarding;

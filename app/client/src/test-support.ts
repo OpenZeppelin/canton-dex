@@ -1,7 +1,8 @@
 import { vi } from 'vitest';
 import { createDexClient, type DexClientConfig } from './client.js';
-import type { Cip103Wallet } from './wallets/party-wallet.js';
-import type { SnapWallet } from './wallets/wallet.js';
+import type { Cip103Wallet } from './wallets/cip103-wallet.js';
+
+import type { SnapWallet } from './wallets/snap-wallet.js';
 
 export interface RecordedCall {
   url: string;

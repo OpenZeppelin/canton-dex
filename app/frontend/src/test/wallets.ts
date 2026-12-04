@@ -1,13 +1,13 @@
 import type {
   SnapWallet,
-  createPartyWizard,
+  createPartySetupWizard,
   Cip103Wallet,
   WalletConnection,
   WalletConnectionState,
 } from '@canton-dex/client/wallets';
 import { vi } from 'vitest';
 
-type Wizard = ReturnType<typeof createPartyWizard>;
+type Wizard = ReturnType<typeof createPartySetupWizard>;
 type WizardState = ReturnType<Wizard['getSnapshot']>;
 
 export const snapOption = { id: 'snap', label: 'MetaMask + Canton Snap' } as const;
@@ -79,7 +79,7 @@ export function createWalletConnectionForTest(identity: string | null = null) {
   } satisfies WalletConnection;
 }
 
-export function createPartyWizardForTest(initial: Partial<WizardState> = {}) {
+export function createPartySetupWizardForTest(initial: Partial<WizardState> = {}) {
   const source = createSnapshotSource<WizardState>({
     phase: 'intent',
     intent: null,

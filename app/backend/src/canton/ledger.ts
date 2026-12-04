@@ -12,6 +12,7 @@ import {
 import { status } from '@grpc/grpc-js';
 import { configureSync } from '@logtape/logtape';
 import { DecoratorHandler, getGlobalDispatcher, setGlobalDispatcher, type Dispatcher } from 'undici';
+import { type JsonObject, requireObject, requireText } from './helpers.js';
 
 // The SDK uses Node fetch without a signal option. Abort at the HTTP transport
 // so token discovery and ledger calls keep the same deadline, including response bodies.
@@ -204,41 +205,9 @@ export function getReadableParties(rights: readonly LedgerCommonSchemas['Right']
 export async function listUserRights(api: LedgerApi, userId: string) {
   return (await api.get('/v2/users/{user-id}/rights', { path: { 'user-id': userId } })).rights ?? [];
 }
-
-/** Parses an RFC 3339 UTC timestamp with up to nine fraction digits. */
-export function parseEpochNanos(timestamp: string): bigint {
-  const [, seconds, fraction = ''] = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?Z$/.exec(timestamp) ?? [];
-  if (!seconds) throw new Error('Invalid ledger timestamp');
-  const date = new Date(seconds + 'Z');
-  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 19) !== seconds) {
-    throw new Error('Invalid ledger timestamp');
-  }
-  return BigInt(date.getTime()) * 1_000_000n + BigInt(fraction.padEnd(9, '0'));
-}
-
-type JsonObject = Record<string, unknown>;
 export type Command = LedgerCommonSchemas['Command'];
 
 export type Transaction = LedgerCommonSchemas['JsTransaction'];
-
-/** Narrows an untyped contract payload field to an object; arrays and scalars are rejected. */
-export function requireObject(value: unknown): JsonObject {
-  if (typeof value !== 'object' || value === null || Array.isArray(value))
-    throw new Error('Expected an object in the contract payload');
-  return value as JsonObject;
-}
-
-/** Narrows an untyped contract payload field to a list. */
-export function requireList(value: unknown): unknown[] {
-  if (!Array.isArray(value)) throw new Error('Expected a list in the contract payload');
-  return value;
-}
-
-/** Narrows an untyped contract payload field to a nonempty string. */
-export function requireText(value: unknown): string {
-  if (typeof value !== 'string' || !value) throw new Error('Expected a nonempty string in the contract payload');
-  return value;
-}
 
 /** The OAuth client supplies the credentials. The service user ID goes on submitted commands. */
 interface ServiceIdentity {

@@ -1,20 +1,10 @@
-import {
-  decimalToUnits,
-  unitsToDecimal,
-  type Balance,
-  type FaucetClaim,
-  type FaucetInstrument,
-  type PartyTopology,
-} from '@canton-dex/shared';
+import { type Balance, type FaucetClaim, type FaucetInstrument, type PartyTopology } from '@canton-dex/shared';
 import { loadHoldingTotals, sumHoldings, type HoldingRecord } from '../canton/holdings.js';
 import { executeSubmission, prepareSubmission } from '../canton/interactive-submission.js';
 import {
   listActiveContracts,
   createExerciseCommand,
   createLedgerForCaller,
-  requireList,
-  requireObject,
-  requireText,
   createSdkForCaller,
   type Contract,
 } from '../canton/ledger.js';
@@ -22,6 +12,7 @@ import type { Caller } from '../iam/authentication.js';
 import { ledgerApiUrl } from '../platform/config.js';
 import { operatorLedger, loadVenueDvv } from '../venue/pools.js';
 import { loadFaucetPackages, type FaucetPackages } from './packages.js';
+import { requireList, requireObject, requireText, parseDecimal } from '../canton/helpers.js';
 
 /** An unclaimed grant or the receipt of a claimed one. */
 type Grant = FaucetClaim & Pick<Contract, 'contractId'>;
@@ -36,11 +27,6 @@ export interface Faucet {
   readonly instruments: FaucetInstrument[];
   readonly grants: Grant[];
   readonly claims: Grant[];
-}
-
-/** Reads a `Decimal` payload field, written without its trailing zeros. */
-function parseDecimal(value: unknown): string {
-  return unitsToDecimal(decimalToUnits(requireText(value)));
 }
 
 /**

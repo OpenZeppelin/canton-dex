@@ -1,7 +1,8 @@
-import { pickCip103Wallet, createCip103Wallet } from './picker.js';
-import { walletChanged, type Cip103Wallet } from './party-wallet.js';
-import { createSnapWallet } from './metamask.js';
-import { WalletError, type SnapWallet } from './wallet.js';
+import { pickCip103Wallet, createCip103Wallet } from './cip103-picker.js';
+import { walletChanged, type Cip103Wallet } from './cip103-wallet.js';
+import { createSnapWallet, type SnapWallet } from './snap-wallet.js';
+
+import { WalletError } from './wallet-errors.js';
 
 export interface SnapSession {
   readonly wallet: SnapWallet;

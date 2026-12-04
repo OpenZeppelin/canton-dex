@@ -47,3 +47,8 @@ A function name starts with a verb, and the verb says what kind of work the func
 - An event handler starts with `on`: `onDisconnected`.
 - React components and hooks keep React's conventions: `PartySetup`, `useAsync`.
 - A name that a library dictates keeps its spelling: `getAccessToken` on the Wallet SDK's token provider.
+
+## Files
+
+- A helper that does not depend on the logic of the file around it lives in the `helpers.ts` of that folder: `requireText` in `canton/helpers.ts`, `isRecord` in `wallets/helpers.ts`. Look there before you write a helper, and keep one copy of each.
+- A file is named after what it exports: `createGatewayWallet` lives in `gateway-wallet.ts`.

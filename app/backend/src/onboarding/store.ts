@@ -17,6 +17,7 @@ import {
 import type { Db, OnboardingsTable, StoredPartyChallenge } from '../platform/database.js';
 import { HttpError, NotFound } from '../platform/errors.js';
 import { saveAccountParty } from '../iam/store.js';
+import { toIsoInstant } from './helpers.js';
 
 const PARTY_PROOF_LIFETIME_MS = 10 * 60_000;
 /** Column values that clear a review, and the issuance claimed under it. */
@@ -24,15 +25,6 @@ const NO_REVIEW = { review_decision: null, reviewed_by: null, reviewed_at: null,
 const NO_ISSUANCE_CLAIM = { issuance_command_id: null, issuance_begin_offset: null, issuance_unresolved: false };
 
 export type OnboardingRow = Selectable<OnboardingsTable>;
-
-/** Formats PostgreSQL UTC `timestamptz` text, such as `2026-09-23 10:11:12.1234+00`, as an ISO instant. */
-function toIsoInstant(timestamptz: string): string {
-  const [, date, time, fraction = ''] =
-    /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?\+00$/.exec(timestamptz) ?? [];
-  if (!date || !time) throw new Error(`Unexpected PostgreSQL timestamp ${timestamptz}`);
-  const digits = fraction.replace(/0+$/, '');
-  return `${date}T${time}${digits && `.${digits.padEnd(Math.ceil(digits.length / 3) * 3, '0')}`}Z`;
-}
 
 /** Derives the public status from the review decision, party registration and recorded grants. */
 function getOnboardingStatus(row: OnboardingRow): OnboardingStatus {

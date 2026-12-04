@@ -6,8 +6,6 @@ import {
   createExerciseCommand,
   isPackageRegistered,
   getReadableParties,
-  requireObject,
-  requireText,
   listServiceUserRights,
   type Transaction,
 } from '../canton/ledger.js';
@@ -16,6 +14,7 @@ import type { StoredPartyChallenge } from '../platform/database.js';
 import { loadPackages, type Packages } from '../venue/packages.js';
 import { listDelegatedPools, operatorLedger, isReviewTransferred, loadVenueSynchronizer } from '../venue/pools.js';
 import { admitParty } from './party-admission.js';
+import { requireObject, requireText } from '../canton/helpers.js';
 
 const GRANT_CHOICE = 'VenueDelegation_GrantPoolAccess';
 

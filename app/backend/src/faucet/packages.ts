@@ -1,5 +1,6 @@
-import { createCachedLoader, requireNamedPackage, loadDarManifest } from '../canton/dar.js';
+import { requireNamedPackage, loadDarManifest } from '../canton/dar.js';
 import { faucetDarPath } from '../platform/config.js';
+import { createCachedLoader } from '../canton/helpers.js';
 
 /** Uses the faucet DAR's package IDs to build the faucet and registry template IDs. Null without a faucet DAR. */
 async function loadFaucetPackagesUncached() {

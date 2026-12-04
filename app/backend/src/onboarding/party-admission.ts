@@ -1,12 +1,13 @@
 import { isHostActive } from '@canton-dex/shared/topology';
 import { v30_topology as v30, v31_topology as v31 } from '@canton-network/core-ledger-proto';
 import { listMissingVettedPackages, loadParticipantId } from '../canton/external-parties.js';
-import { findActiveContractPackageId, requireObject, requireText } from '../canton/ledger.js';
+import { findActiveContractPackageId } from '../canton/ledger.js';
 import { pingPackageId } from '../canton/ping.js';
 import { HttpError } from '../platform/errors.js';
 import { listDeployedDarPackages, loadPackages, getRegistryFactoryPackages } from '../venue/packages.js';
 import { listDelegatedPools, operatorLedger } from '../venue/pools.js';
 import { loadEffectiveParty } from './party-topology.js';
+import { requireObject, requireText } from '../canton/helpers.js';
 
 async function requireFactoryPackage(contractId: string, reader: string, disclosedPackage?: string): Promise<string> {
   const packageId = disclosedPackage ?? (await findActiveContractPackageId(operatorLedger.api, contractId, reader));

@@ -1,6 +1,6 @@
 import type { PartyChallenge } from '@canton-dex/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createGatewayWallet } from './gateway.js';
+import { createGatewayWallet } from './gateway-wallet.js';
 
 function createPing(preparationId: string): PartyChallenge {
   return {

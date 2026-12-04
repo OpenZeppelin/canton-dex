@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { scanHistory } from './history.js';
-import { parseEpochNanos, requireObject, type Ledger, type Transaction } from './ledger.js';
+import { type Ledger, type Transaction } from './ledger.js';
+import { parseEpochNanos, requireObject } from './helpers.js';
 
 const pingName = 'Canton.Internal.Ping:Ping';
 const pingTemplate = `#canton-builtin-admin-workflow-ping:${pingName}`;

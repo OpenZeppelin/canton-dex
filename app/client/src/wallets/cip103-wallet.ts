@@ -44,24 +44,6 @@ export interface Cip103Wallet {
   dispose(): void;
 }
 
-export function loadWalletSession(key: string): string | null {
-  try {
-    return window.sessionStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-export function saveWalletSession(key: string, value: string | null): boolean {
-  try {
-    if (value === null) window.sessionStorage.removeItem(key);
-    else window.sessionStorage.setItem(key, value);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export function isWalletConnected(connection: unknown): connection is { isConnected: true; isNetworkConnected: true } {
   return (
     typeof connection === 'object' &&

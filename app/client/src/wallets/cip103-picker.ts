@@ -1,13 +1,10 @@
 import { CANTON_ANNOUNCE_PROVIDER_EVENT, CANTON_REQUEST_PROVIDER_EVENT } from '@canton-network/core-types';
+import { isNonempty } from './helpers.js';
 
 const DISCOVERY_WINDOW_MS = 300;
 
 type Extension = { kind: 'extension'; id: string; target: string | NonNullable<Window['canton']> };
 export type Cip103WalletChoice = Extension | { kind: 'gateway'; url: string; pickerWindow: Window };
-
-function isNonempty(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0;
-}
 
 async function listAnnouncedWallets() {
   const wallets = new Map<string, { id: string; name: string; target: string }>();
@@ -107,12 +104,12 @@ export async function createCip103Wallet(
   signal: AbortSignal,
 ) {
   if (choice.kind === 'gateway') {
-    const { createGatewayWallet } = await import('./gateway.js');
+    const { createGatewayWallet } = await import('./gateway-wallet.js');
     if (signal.aborted) choice.pickerWindow.close();
     signal.throwIfAborted();
     return createGatewayWallet(choice.url, gatewayUrl, choice.pickerWindow);
   }
-  const { createExtensionWallet } = await import('./extensions.js');
+  const { createExtensionWallet } = await import('./extension-wallet.js');
   signal.throwIfAborted();
   return createExtensionWallet(choice.target);
 }

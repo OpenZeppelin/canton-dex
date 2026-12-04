@@ -1,5 +1,4 @@
 import { isDeepStrictEqual } from 'node:util';
-import { status } from '@grpc/grpc-js';
 import type { FastifyBaseLogger } from 'fastify';
 import {
   isPartyRegistrationBlock,
@@ -23,6 +22,7 @@ import type { Issuance, OnboardingLedger } from './onboarding-ledger.js';
 import type { ExternalParties } from './external-parties.js';
 import { verifyTopologySignature } from './party-topology.js';
 import * as store from './store.js';
+import { getLedgerErrorStatus } from '../canton/helpers.js';
 
 export interface OnboardingServices {
   readonly db: Db;
@@ -36,17 +36,6 @@ export function requireApproval(row: store.OnboardingRow) {
   if (row.review_decision !== 'APPROVED' || !row.reviewed_by)
     throw new HttpError(409, 'The venue must approve this application first');
   return { reviewedBy: row.reviewed_by, approvedPoolIds: row.approved_pools };
-}
-
-/** Only canonical gRPC status values are safe to copy from the participant error into logs. */
-function getLedgerErrorStatus(error: unknown): string {
-  const { grpcCodeValue, code }: { grpcCodeValue?: unknown; code?: unknown } =
-    typeof error === 'object' && error !== null ? error : {};
-  const value = grpcCodeValue ?? code;
-  for (const [name, number] of Object.entries(status)) {
-    if (typeof number === 'number' && (number === value || name === value)) return name;
-  }
-  return 'UNKNOWN';
 }
 
 export async function ensureWalletUser(

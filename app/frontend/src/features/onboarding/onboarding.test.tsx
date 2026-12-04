@@ -1,5 +1,5 @@
 import type { Onboarding } from '@canton-dex/client';
-import { createPartyWizard, type SnapWallet } from '@canton-dex/client/wallets';
+import { createPartySetupWizard, type SnapWallet } from '@canton-dex/client/wallets';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { OperatorOnboarding } from './OperatorOnboarding';
@@ -15,7 +15,7 @@ import {
 import {
   createSnapWalletForTest,
   cip103Option,
-  createPartyWizardForTest,
+  createPartySetupWizardForTest,
   snapOption,
   createWalletConnectionForTest,
 } from '../../test/wallets';
@@ -170,7 +170,7 @@ function setupRegistration() {
   const signTopology = vi.fn<SnapWallet['signTopology']>().mockResolvedValue(signature);
   const wallet = createSnapWalletForTest({ loadPublicKey: () => Promise.resolve(signer), signTopology });
   const connection = createWalletConnectionForTest('trader');
-  const wizard = createPartyWizardForTest();
+  const wizard = createPartySetupWizardForTest();
   const isCurrent = vi.fn(() => true);
   const session = { wallet, isCurrent };
   connection.disconnect.mockImplementation(() => {
@@ -186,7 +186,7 @@ function setupRegistration() {
     wizard.setSnapshot({ phase: 'snap', snapSession: session, error: null });
     return Promise.resolve();
   });
-  vi.mocked(createPartyWizard).mockReturnValue(wizard);
+  vi.mocked(createPartySetupWizard).mockReturnValue(wizard);
   const page = renderTrader(client, connection);
   return {
     client,
@@ -211,8 +211,8 @@ function setupRegistration() {
 it('offers the wallet picker after a party choice and keeps the approval visible', async () => {
   const client = clientForTest();
   vi.spyOn(client.onboarding, 'loadOwnOnboarding').mockResolvedValue(approved);
-  const wizard = createPartyWizardForTest();
-  vi.mocked(createPartyWizard).mockReturnValue(wizard);
+  const wizard = createPartySetupWizardForTest();
+  vi.mocked(createPartySetupWizard).mockReturnValue(wizard);
   renderTrader(client, undefined, true);
   await screen.findByRole('button', { name: 'Create a new party' });
   const findOption = (name: string) => screen.queryByRole<HTMLButtonElement>('button', { name });
@@ -289,8 +289,8 @@ const verified: Onboarding = { ...approved, status: 'LEDGER_PENDING', verifiedPa
 it('keeps focus on Check confirmation and lets the trader authorize again during a proof check', async () => {
   const client = clientForTest();
   vi.spyOn(client.onboarding, 'loadOwnOnboarding').mockResolvedValue(awaitingProof);
-  const wizard = createPartyWizardForTest({ phase: 'party', partyId, submitted: true, canLink: true });
-  vi.mocked(createPartyWizard).mockReturnValue(wizard);
+  const wizard = createPartySetupWizardForTest({ phase: 'party', partyId, submitted: true, canLink: true });
+  vi.mocked(createPartySetupWizard).mockReturnValue(wizard);
   renderTrader(client);
   const check = await screen.findByRole<HTMLButtonElement>('button', { name: 'Check confirmation' });
   const field = screen.getByLabelText<HTMLInputElement>('Party ID');
@@ -324,8 +324,8 @@ it('keeps focus on Check confirmation and lets the trader authorize again during
 it('lets the trader choose another party during a proof check and focuses the wallet choice', async () => {
   const client = clientForTest();
   vi.spyOn(client.onboarding, 'loadOwnOnboarding').mockResolvedValue(awaitingProof);
-  const wizard = createPartyWizardForTest({ phase: 'party', partyId, submitted: true, checkingProof: true });
-  vi.mocked(createPartyWizard).mockReturnValue(wizard);
+  const wizard = createPartySetupWizardForTest({ phase: 'party', partyId, submitted: true, checkingProof: true });
+  vi.mocked(createPartySetupWizard).mockReturnValue(wizard);
   renderTrader(client);
   const change = await screen.findByRole('button', { name: 'Choose another party' });
   expect(change.matches(':disabled')).toBe(false);
@@ -359,11 +359,11 @@ it('keeps a verified party on screen and retries a failed application read', asy
     .mockResolvedValueOnce(awaitingProof)
     .mockReturnValueOnce(refresh.promise)
     .mockResolvedValue({ ...verified, status: 'COMPLETED' });
-  const wizard = createPartyWizardForTest({ phase: 'party', partyId, submitted: true });
-  vi.mocked(createPartyWizard).mockReturnValue(wizard);
+  const wizard = createPartySetupWizardForTest({ phase: 'party', partyId, submitted: true });
+  vi.mocked(createPartySetupWizard).mockReturnValue(wizard);
   renderTrader(client);
   await screen.findByRole('heading', { name: 'Link your party' });
-  const config = vi.mocked(createPartyWizard).mock.calls[0]?.[0];
+  const config = vi.mocked(createPartySetupWizard).mock.calls[0]?.[0];
   expect(config?.onboarding).toEqual(awaitingProof);
   act(() => {
     wizard.setSnapshot({ phase: 'verified', submitted: false });
@@ -391,14 +391,14 @@ it('describes an unavailable Snap option and still offers the Canton picker', as
     status: 'PARTY_CONFLICT',
     party: createParty('CONFLICT'),
   });
-  const wizard = createPartyWizardForTest({
+  const wizard = createPartySetupWizardForTest({
     phase: 'wallet',
     options: [
       { ...snapOption, disabledReason: 'This registration conflicts with another party. Choose a CIP-0103 wallet.' },
       cip103Option,
     ],
   });
-  vi.mocked(createPartyWizard).mockReturnValue(wizard);
+  vi.mocked(createPartySetupWizard).mockReturnValue(wizard);
   renderTrader(client);
   const snap = await screen.findByRole<HTMLButtonElement>('button', {
     name: 'Connect MetaMask + Canton Snap',

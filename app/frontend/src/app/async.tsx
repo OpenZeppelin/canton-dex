@@ -1,11 +1,8 @@
 import { Banner, Button } from '@openzeppelin/ui-components';
 import { useCallback, useEffect, useRef, useState, type ComponentProps } from 'react';
+import { toError } from './helpers.js';
 
 const POLL_MS = 60_000;
-
-function toError(cause: unknown): Error {
-  return cause instanceof Error ? cause : new Error(String(cause));
-}
 
 /**
  * Reads data on mount and on `reload`, aborting a read that is no longer wanted. `data` stays

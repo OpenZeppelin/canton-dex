@@ -7,18 +7,12 @@ import {
 } from '@canton-network/core-ledger-proto';
 import { credentials } from '@grpc/grpc-js';
 import { GrpcTransport } from '@protobuf-ts/grpc-transport';
+import { decodeBase64Strict } from './helpers.js';
 
 /** The public key uses an unsupported key type or encoding. */
 export class InvalidSigningKey extends Error {}
 /** The hash or signature could not be decoded, or the signature failed verification. */
 export class InvalidWalletSignature extends Error {}
-
-/** Decodes nonempty canonical base64, with or without padding. Other inputs return undefined. */
-function decodeBase64Strict(encoded: string): Buffer | undefined {
-  const decoded = Buffer.from(encoded, 'base64');
-  const canonical = decoded.toString('base64');
-  return decoded.length && (encoded === canonical || encoded === canonical.replace(/=+$/, '')) ? decoded : undefined;
-}
 
 /** Accepts only the canonical DER encoding of an Ed25519 or secp256k1 SubjectPublicKeyInfo. */
 function parseSigningKey(spkiBase64: string): { key: KeyObject; algorithm: SigningAlgorithm } {

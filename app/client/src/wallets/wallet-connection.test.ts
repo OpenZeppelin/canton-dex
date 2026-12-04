@@ -1,8 +1,10 @@
 import { expect, it, vi } from 'vitest';
 import { createFakeSnapWallet, createFakeCip103Wallet } from '../test-support.js';
-import { createWalletConnection } from './connection.js';
-import { sessionExpired, walletChanged } from './party-wallet.js';
-import { WalletError, type SnapWallet } from './wallet.js';
+import { createWalletConnection } from './wallet-connection.js';
+import { sessionExpired, walletChanged } from './cip103-wallet.js';
+
+import type { SnapWallet } from './snap-wallet.js';
+import { WalletError } from './wallet-errors.js';
 
 function createFakeWallet(overrides: Partial<SnapWallet> = {}) {
   let onChange: (() => void) | undefined;

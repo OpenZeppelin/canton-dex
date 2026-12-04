@@ -2,8 +2,8 @@
 import type { PartyChallenge } from '@canton-dex/shared';
 import { WalletEvent, type SpliceMessage } from '@canton-network/core-types';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createExtensionWallet } from './extensions.js';
-import type { Cip103Wallet } from './party-wallet.js';
+import { createExtensionWallet } from './extension-wallet.js';
+import type { Cip103Wallet } from './cip103-wallet.js';
 
 function createPing(preparationId: string): PartyChallenge {
   return {

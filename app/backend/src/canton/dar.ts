@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
-import { requireObject, requireText, type Template } from './ledger.js';
+import { type Template } from './ledger.js';
+import { requireObject, requireText } from './helpers.js';
 
 /** The manifest that the contracts build writes next to the DAR. */
 interface DarManifest {
@@ -33,14 +34,4 @@ export function requireNamedPackage(manifest: DarManifest, name: string) {
   const [id, ...duplicates] = Object.keys(manifest.packages).filter((id) => manifest.packages[id]?.name === name);
   if (!id || duplicates.length) throw new Error(`Expected one ${name} package in the configured DAR`);
   return getPackageById(manifest, id);
-}
-
-/** Caches a successful load until restart. If the load fails, the next call tries again. */
-export function createCachedLoader<T>(load: () => Promise<T>): () => Promise<T> {
-  let loading: Promise<T> | undefined;
-  return () =>
-    (loading ??= load().catch((error: unknown) => {
-      loading = undefined;
-      throw error;
-    }));
 }

@@ -4,8 +4,9 @@ import { loadAccountParty } from '../iam/store.js';
 import { ledgerApiUrl, operatorCredentials } from '../platform/config.js';
 import type { Db } from '../platform/database.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
-import { Ledger, requireObject, requireText, listServiceUserRights } from '../canton/ledger.js';
+import { Ledger, listServiceUserRights } from '../canton/ledger.js';
 import { loadPackages } from './packages.js';
+import { requireObject, requireText } from '../canton/helpers.js';
 
 /** The participant connection shared by operations that use the venue operator's service credentials. */
 export const operatorLedger = new Ledger(ledgerApiUrl, operatorCredentials);
