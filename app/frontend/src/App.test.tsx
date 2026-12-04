@@ -4,7 +4,6 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { AuthAdapter, AuthState } from './auth/keycloak';
-import { createPoolForTest } from './test/client';
 import { clientForTest, createOnboardingIn } from './test/onboarding';
 import { createSnapWalletForTest, createWalletConnectionForTest } from './test/wallets';
 
@@ -90,20 +89,26 @@ it('waits for a successful account read before opening the trader application', 
   await screen.findByRole('button', { name: 'Submit application' });
 });
 
-it('opens the pools from the navbar and keeps the application draft behind them', async () => {
+it.each(['Pools', 'Faucet'])('keeps the application draft while the trader visits the %s page', async (page) => {
   const { client, show } = setup(createSignedInState('trader-subject'));
   client.loadProfile.mockResolvedValue(trader);
   client.onboarding.loadOwnOnboarding.mockResolvedValue(null);
-  client.pools.listPools.mockResolvedValue([createPoolForTest('btc-pool', 'dCBTC')]);
+  client.pools.listPools.mockResolvedValue([]);
+  client.faucet.listInstruments.mockResolvedValue([]);
   show();
   fireEvent.change(await screen.findByRole('textbox', { name: 'Legal name' }), {
     target: { value: 'Trader draft' },
   });
-  fireEvent.click(screen.getByRole('link', { name: 'Pools' }));
-  await screen.findByRole('heading', { name: 'dCBTC/cUSDC' });
+  fireEvent.click(screen.getByRole('checkbox', { name: 'passport.pdf' }));
+  const navbar = within(screen.getByRole('navigation', { name: 'Trader navigation' }));
+  fireEvent.click(navbar.getByRole('link', { name: page }));
+  await screen.findByRole('heading', { level: 1, name: page });
+  // The account page is unmounted, not hidden.
+  expect(screen.queryByRole('textbox', { name: 'Legal name', hidden: true })).toBeNull();
 
-  fireEvent.click(screen.getByRole('link', { name: 'Account' }));
+  fireEvent.click(navbar.getByRole('link', { name: 'Account' }));
   expect((await screen.findByRole<HTMLInputElement>('textbox', { name: 'Legal name' })).value).toBe('Trader draft');
+  expect(screen.getByRole('checkbox', { name: 'passport.pdf' }).getAttribute('aria-checked')).toBe('true');
 });
 
 it('removes the previous account screen immediately when the login subject changes', async () => {

@@ -89,7 +89,7 @@ export function createOnboardingIn(status: OnboardingStatus): Onboarding {
 export function renderTrader(client: DexClient, connection?: WalletConnection, reactStrictMode = false) {
   return render(
     <WalletConnectionProvider identity="trader" connection={connection}>
-      <TraderOnboarding client={client} />
+      <TraderOnboarding client={client} applicationDraft={undefined} onApplicationDraftChange={() => {}} />
     </WalletConnectionProvider>,
     { reactStrictMode },
   );
