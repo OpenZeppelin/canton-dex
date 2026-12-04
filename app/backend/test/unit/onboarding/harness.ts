@@ -1,6 +1,6 @@
 import { generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import type { Onboarding, PoolSummary } from '@canton-dex/shared';
+import type { Onboarding } from '@canton-dex/shared';
 import type { FastifyInstance } from 'fastify';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { sql } from 'kysely';
@@ -10,6 +10,7 @@ import type { ExternalParties } from '../../../src/onboarding/external-parties.j
 import { onboardingLedger, type OnboardingLedger } from '../../../src/onboarding/onboarding-ledger.js';
 import { findOrCreateAccount } from '../../../src/iam/store.js';
 import { createDatabase, type Db } from '../../../src/platform/database.js';
+import type { OperatorPoolsResult } from '../../../src/venue/pools.js';
 import { createApp } from '../../../src/platform/server.js';
 
 const connectionString = process.env.DEX_TEST_DATABASE_URL;
@@ -19,7 +20,26 @@ export const hasDatabase = Boolean(connectionString) || process.env.CI === 'true
 export const APPROVE = { decision: 'APPROVED', approvedPoolIds: ['operator-pool'], partyHint: null };
 export const REJECT = { decision: 'REJECTED', approvedPoolIds: [], partyHint: null };
 
-export function document(changes: object = {}) {
+/** What the pools lookup answers for an operator whose delegation covers these pools. */
+export const createDelegated = (poolIds: readonly string[]): OperatorPoolsResult => ({
+  outcome: 'delegated',
+  pools: poolIds.map((poolId) => ({
+    poolId,
+    name: 'BASE/QUOTE',
+    baseSymbol: 'BASE',
+    quoteSymbol: 'QUOTE',
+    hasPoolAccess: true,
+  })),
+});
+export const NOT_DELEGATED: OperatorPoolsResult = { outcome: 'not-delegated' };
+
+/** The pool grant the fake ledger issues for a pool. */
+export const createGrantFor = (poolId: string) => ({ issuer: 'dvv', poolId, contractId: `${poolId}-grant` });
+
+/** A subject for one case of a table test, so that each case applies with its own account. */
+export const toSubject = (prefix: string, label: string) => `${prefix}-${label.replaceAll(' ', '-')}`;
+
+export function createDocument(changes: object = {}) {
   return {
     id: randomUUID(),
     category: 'IDENTITY',
@@ -31,41 +51,38 @@ export function document(changes: object = {}) {
   };
 }
 
-export function reviewablePool(poolId: string): PoolSummary {
-  return { poolId, name: 'BASE/QUOTE', baseSymbol: 'BASE', quoteSymbol: 'QUOTE', hasPoolAccess: true };
-}
-
 /**
  * Drives the backend with injected HTTP requests and a private PostgreSQL schema.
- * Tests control the Canton responses through `parties`, `issuance` and `faucet`.
+ * Tests control the Canton responses through `parties`, `ledger` and `faucet`.
  * The account `operator` is bound to the party `operator`. Every other subject is created as a trader on first use.
  */
 export function useOnboardingApp() {
   const issuer = 'https://onboarding.test';
   const schema = `onboarding_${randomUUID().replaceAll('-', '')}`;
-  const operatorPools = vi.fn<() => Promise<PoolSummary[] | null>>();
+  const loadOperatorPools = vi.fn<() => Promise<OperatorPoolsResult>>();
   const parties = {
     enableUser: vi.fn<ExternalParties['enableUser']>(),
     prepare: vi.fn<ExternalParties['prepare']>(),
     allocate: vi.fn<ExternalParties['allocate']>(),
     isRegistered: vi.fn<ExternalParties['isRegistered']>(),
   };
-  const issuance = {
+  const ledger = {
     pingTemplateId: onboardingLedger.pingTemplateId,
-    reviewTransferred: vi.fn<OnboardingLedger['reviewTransferred']>(),
-    pingContext: vi.fn<OnboardingLedger['pingContext']>(),
+    isReviewTransferred: vi.fn<OnboardingLedger['isReviewTransferred']>(),
+    loadPingContext: vi.fn<OnboardingLedger['loadPingContext']>(),
     admitParty: vi.fn<OnboardingLedger['admitParty']>(),
     hasPing: vi.fn<OnboardingLedger['hasPing']>(),
-    ledgerEnd: vi.fn<OnboardingLedger['ledgerEnd']>(),
+    loadLedgerEnd: vi.fn<OnboardingLedger['loadLedgerEnd']>(),
     issue: vi.fn<OnboardingLedger['issue']>(),
     recover: vi.fn<OnboardingLedger['recover']>(),
   };
   const faucet = {
-    read: vi.fn<FaucetLedger['read']>(),
+    loadFaucet: vi.fn<FaucetLedger['loadFaucet']>(),
     issueGrant: vi.fn<FaucetLedger['issueGrant']>(),
     prepareClaim: vi.fn<FaucetLedger['prepareClaim']>(),
     executeClaim: vi.fn<FaucetLedger['executeClaim']>(),
-    balances: vi.fn<FaucetLedger['balances']>(),
+    listBalances: vi.fn<FaucetLedger['listBalances']>(),
+    listLinkedBalances: vi.fn<FaucetLedger['listLinkedBalances']>(),
   };
   const cleanup: (() => Promise<void>)[] = [];
   let db: Db;
@@ -81,10 +98,10 @@ export function useOnboardingApp() {
       db,
       issuer,
       jwks: keys,
-      operatorPools,
-      traderPools: () => Promise.resolve([]),
+      loadOperatorPools,
+      loadTraderPools: () => Promise.resolve([]),
       parties,
-      ledger: issuance,
+      ledger,
       faucet,
     });
   }
@@ -122,19 +139,19 @@ export function useOnboardingApp() {
   // Every test starts from the same Canton behaviour: nothing is registered and nothing is issued.
   beforeEach(() => {
     vi.restoreAllMocks();
-    const boundaries = [...Object.values(parties), ...Object.values(issuance), ...Object.values(faucet)];
-    for (const mock of [operatorPools, ...boundaries]) {
+    const boundaries = [...Object.values(parties), ...Object.values(ledger), ...Object.values(faucet)];
+    for (const mock of [loadOperatorPools, ...boundaries]) {
       if (vi.isMockFunction(mock)) mock.mockReset();
     }
-    issuance.reviewTransferred.mockResolvedValue(true);
-    issuance.admitParty.mockResolvedValue({ synchronizerId: 'sync', hosting: 'venue' });
-    operatorPools.mockResolvedValue([reviewablePool('operator-pool')]);
+    ledger.isReviewTransferred.mockResolvedValue(true);
+    ledger.admitParty.mockResolvedValue({ synchronizerId: 'sync', hosting: 'venue' });
+    loadOperatorPools.mockResolvedValue(createDelegated(['operator-pool']));
     parties.enableUser.mockResolvedValue(undefined);
     parties.isRegistered.mockResolvedValue(false);
-    issuance.ledgerEnd.mockResolvedValue(100);
+    ledger.loadLedgerEnd.mockResolvedValue(100);
   });
 
-  async function token(subject: string) {
+  async function createToken(subject: string) {
     return new SignJWT({ name: `Display ${subject}`, roles: ['OPERATOR'] })
       .setProtectedHeader({ alg: 'RS256', kid: 'onboarding-test' })
       .setIssuer(issuer)
@@ -148,7 +165,7 @@ export function useOnboardingApp() {
     return app.inject({
       method,
       url,
-      headers: { authorization: `Bearer ${await token(subject)}` },
+      headers: { authorization: `Bearer ${await createToken(subject)}` },
       ...(payload === undefined ? {} : { payload }),
     });
   }
@@ -157,7 +174,7 @@ export function useOnboardingApp() {
     return request(subject, 'POST', `/v1/admin/onboardings/${onboardingId}/review`, payload);
   }
 
-  const application = { legalName: 'Browser Trader', countryCode: 'AR', documents: [document()] };
+  const application = { legalName: 'Browser Trader', countryCode: 'AR', documents: [createDocument()] };
 
   async function apply(subject: string): Promise<Onboarding> {
     const response = await request(subject, 'POST', '/v1/onboardings', application);
@@ -169,10 +186,10 @@ export function useOnboardingApp() {
    * Applies as `trader`, has the operator approve `pools`, and returns the trader's wallet calls.
    * Canton will prepare `partyId` for the trader's key, by default a party named after the trader.
    */
-  async function approvedSigner(trader: string, pools = APPROVE.approvedPoolIds, partyId?: string) {
+  async function approveSigner(trader: string, pools = APPROVE.approvedPoolIds, partyId?: string) {
     const { id } = await apply(trader);
     const partyHint = 'dex_' + trader.replaceAll('-', '_');
-    operatorPools.mockResolvedValueOnce(pools.map(reviewablePool));
+    loadOperatorPools.mockResolvedValueOnce(createDelegated(pools));
     expect((await review('operator', id, { ...APPROVE, approvedPoolIds: pools, partyHint })).statusCode).toBe(200);
     const key = generateKeyPairSync('ec', { namedCurve: 'secp256k1' });
     const challenge = Buffer.concat([Buffer.from([0x12, 0x20]), randomBytes(32)]);
@@ -194,7 +211,7 @@ export function useOnboardingApp() {
       partyId,
       publicKey,
       signHash,
-      mine: () => request(trader, 'GET', '/v1/onboardings/mine'),
+      loadOwnOnboarding: () => request(trader, 'GET', '/v1/onboardings/mine'),
       prepare: () => request(trader, 'POST', `${route}/prepare`, { publicKey }),
       submit: (preparationId: string | undefined, as = trader, hash = challenge) =>
         request(as, 'POST', `${route}/submit`, { preparationId, signature: signHash(hash) }),
@@ -203,11 +220,11 @@ export function useOnboardingApp() {
   }
 
   /** An approved trader whose party Canton has registered and granted pool access. */
-  async function registeredSigner(trader: string) {
-    const signer = await approvedSigner(trader);
+  async function registerSigner(trader: string) {
+    const signer = await approveSigner(trader);
     const prepared = (await signer.prepare()).json<Onboarding>();
     parties.isRegistered.mockResolvedValue(true);
-    issuance.issue.mockResolvedValue({
+    ledger.issue.mockResolvedValue({
       updateId: 'update',
       grants: [{ poolId: 'operator-pool', contractId: 'access', issuer: 'dvv' }],
     });
@@ -217,18 +234,18 @@ export function useOnboardingApp() {
 
   return {
     issuer,
-    operatorPools,
+    loadOperatorPools,
     parties,
-    issuance,
+    ledger,
     faucet,
     application,
     request,
     review,
     apply,
-    approvedSigner,
-    registeredSigner,
+    approveSigner,
+    registerSigner,
     /** Requests without a bearer token, or with a raw Authorization header. */
-    anonymous: (method: 'GET' | 'POST', url: string, authorization?: string) =>
+    requestAnonymously: (method: 'GET' | 'POST', url: string, authorization?: string) =>
       app.inject({ method, url, ...(authorization ? { headers: { authorization } } : {}) }),
     /** Closes the server and its pool, then starts a new one on the same schema. */
     async restart() {

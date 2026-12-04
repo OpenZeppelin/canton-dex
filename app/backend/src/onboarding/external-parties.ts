@@ -1,24 +1,32 @@
 import type { PartyTopology } from '@canton-dex/shared';
-import { externalPartyId, isHostActive } from '@canton-dex/shared/topology';
+import { formatExternalPartyId, isHostActive } from '@canton-dex/shared/topology';
 import {
   allocateExternalParty,
-  allocationFailure,
+  classifyAllocationFailure,
   generatePartyTopology,
   isLocalParty,
-  participantId,
+  loadParticipantId,
   isHostedAndVetted,
 } from '../canton/external-parties.js';
-import { ledgerForCaller, userRights } from '../canton/ledger.js';
-import { signingIdentity } from '../canton/party-topology.js';
+import { createLedgerForCaller, listUserRights } from '../canton/ledger.js';
+import { computeSigningIdentity } from '../canton/party-topology.js';
 import { ensureDexLedgerUser } from '../iam/ledger-user.js';
 import type { Caller } from '../iam/authentication.js';
 import { dexIdentityProviderId, ledgerApiUrl } from '../platform/config.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
-import { operatorLedger, venueSynchronizer } from '../venue/pools.js';
-import { packages } from '../venue/packages.js';
-import { effectiveParty, throwTopologyError, verifyEffectiveParty } from './party-topology.js';
+import { operatorLedger, loadVenueSynchronizer } from '../venue/pools.js';
+import { loadPackages } from '../venue/packages.js';
+import { loadEffectiveParty, throwTopologyError, verifyEffectiveParty } from './party-topology.js';
 
-const unconfirmed = (detail: string) => new HttpError(503, detail, 'PARTY_ALLOCATION_UNCONFIRMED');
+const createUnconfirmedError = (detail: string) => new HttpError(503, detail, 'PARTY_ALLOCATION_UNCONFIRMED');
+
+/** The HTTP error for each way Canton refuses an allocation before it sees the signature. */
+const allocationRefusals = {
+  'invalid-argument': [400, 'Canton rejected the signed party topology', 'PARTY_ALLOCATION_REJECTED'],
+  'allocation-limit': [403, 'The account has reached its party allocation limit', 'PARTY_ALLOCATION_LIMIT'],
+  unauthenticated: [401, 'Canton could not authenticate this session', 'PARTY_SESSION_EXPIRED'],
+  unauthorized: [403, 'Canton rejected the trader’s registration authorization', 'PARTY_ALLOCATION_DENIED'],
+} as const;
 
 /**
  * Registers wallet-controlled parties on the venue participant. The operator provisions users and
@@ -32,14 +40,14 @@ export const externalParties = {
 
   /** Returns the participant's exact topology transactions and multihash for the wallet's public key. */
   async prepare(trader: Caller, partyHint: string, publicKey: string): Promise<PartyTopology> {
-    const signer = await signingIdentity(publicKey).catch(throwTopologyError);
-    const traderLedger = ledgerForCaller(ledgerApiUrl, trader.accessToken);
+    const signer = await computeSigningIdentity(publicKey).catch(throwTopologyError);
+    const traderLedger = createLedgerForCaller(ledgerApiUrl, trader.accessToken);
     const [participant, synchronizerId] = await Promise.all([
-      participantId(traderLedger),
-      operatorLedger.primaryParty().then(venueSynchronizer),
+      loadParticipantId(traderLedger),
+      operatorLedger.loadPrimaryParty().then(loadVenueSynchronizer),
     ]);
-    const partyId = externalPartyId(partyHint, signer.fingerprint);
-    if (await effectiveParty(partyId, synchronizerId)) {
+    const partyId = formatExternalPartyId(partyHint, signer.fingerprint);
+    if (await loadEffectiveParty(partyId, synchronizerId)) {
       throw new HttpError(409, 'This party is already registered on the synchronizer', 'PARTY_ALREADY_EXISTS');
     }
     return generatePartyTopology(traderLedger, partyHint, signer.algorithm, {
@@ -55,24 +63,19 @@ export const externalParties = {
   async allocate(trader: Caller, party: PartyTopology, signature: string): Promise<void> {
     try {
       await allocateExternalParty(
-        () => ledgerForCaller(ledgerApiUrl, trader.accessToken),
+        () => createLedgerForCaller(ledgerApiUrl, trader.accessToken),
         party,
         signature,
         trader.account.subject,
         dexIdentityProviderId,
       );
     } catch (error) {
-      const reason = allocationFailure(error);
+      const reason = classifyAllocationFailure(error);
       // A lost response still needs confirmation of the effective mapping.
       if (reason === 'already-allocated') return;
-      if (reason === 'invalid-argument')
-        throw new HttpError(400, 'Canton rejected the signed party topology', 'PARTY_ALLOCATION_REJECTED');
-      if (reason === 'unauthorized') {
-        throw new HttpError(
-          403,
-          'Canton rejected the trader’s registration authorization',
-          'PARTY_ALLOCATION_REJECTED',
-        );
+      if (reason) {
+        const [status, detail, code] = allocationRefusals[reason];
+        throw new HttpError(status, detail, code);
       }
       throwTopologyError(error);
     }
@@ -83,10 +86,10 @@ export const externalParties = {
    * Returns false when both the mapping and the trader's actAs right are absent.
    */
   async isRegistered(trader: Caller, party: PartyTopology): Promise<boolean> {
-    const traderLedger = ledgerForCaller(ledgerApiUrl, trader.accessToken);
+    const traderLedger = createLedgerForCaller(ledgerApiUrl, trader.accessToken);
     const [mapping, rights] = await Promise.all([
-      effectiveParty(party.partyId, party.synchronizerId),
-      userRights(traderLedger, trader.account.subject),
+      loadEffectiveParty(party.partyId, party.synchronizerId),
+      listUserRights(traderLedger, trader.account.subject),
     ]);
     if (rights.some(({ kind }) => kind && ('IdentityProviderAdmin' in kind || 'ParticipantAdmin' in kind)))
       throw new AccessDenied();
@@ -96,13 +99,13 @@ export const externalParties = {
     if (!mapping && !canActAs) return false;
     if (mapping) verifyEffectiveParty(mapping, party);
     if (!mapping || !canActAs || !isHostActive(mapping.participants[0]))
-      throw unconfirmed('The participant has not confirmed this user’s party assignment');
-    const { dexId } = await packages();
+      throw createUnconfirmedError('The participant has not confirmed this user’s party assignment');
+    const { dexId } = await loadPackages();
     if (!(await isLocalParty(traderLedger, party, dexIdentityProviderId))) {
-      throw unconfirmed('The participant has not confirmed this party in the DEX identity provider');
+      throw createUnconfirmedError('The participant has not confirmed this party in the DEX identity provider');
     }
     if (!(await isHostedAndVetted(traderLedger, party, dexIdentityProviderId, dexId))) {
-      throw unconfirmed('The venue has not confirmed hosting permissions and DEX package vetting');
+      throw createUnconfirmedError('The venue has not confirmed hosting permissions and DEX package vetting');
     }
     return true;
   },

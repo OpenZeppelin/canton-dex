@@ -1,33 +1,5 @@
-import { errorCodes } from '@canton-network/core-rpc-errors';
-import type { PartyTopology } from '@canton-dex/shared';
 import { base64ToBytes, bytesToBase64, bytesToHex } from '@canton-dex/shared/bytes';
-
-export type WalletErrorKind = 'missing' | 'rejected' | 'snap' | 'response';
-
-/** A missing wallet, a dismissed prompt, or a failed Snap request or response. */
-export class WalletError extends Error {
-  constructor(
-    readonly kind: WalletErrorKind,
-    message: string,
-    options?: ErrorOptions,
-  ) {
-    super(message, options);
-    this.name = 'WalletError';
-  }
-}
-
-function rpcErrorCode(cause: unknown): unknown {
-  return typeof cause === 'object' && cause !== null && 'code' in cause ? cause.code : undefined;
-}
-
-export function isUserRejection(cause: unknown): boolean {
-  return rpcErrorCode(cause) === errorCodes.provider.userRejectedRequest;
-}
-
-/** The wallet no longer accepts the session's credentials. The SDK reports HTTP 401 and 403 this way. */
-export function isUnauthorized(cause: unknown): boolean {
-  return rpcErrorCode(cause) === errorCodes.provider.unauthorized;
-}
+import { WalletError } from './wallet-errors.js';
 
 export const SNAP_ID = 'npm:@chainsafe/canton-snap';
 export const MIN_SNAP_VERSION = '1.0.1';
@@ -43,28 +15,6 @@ export interface WalletKey {
   fingerprint: string;
 }
 
-/** The prepared topology and the party name the operator approved for it. */
-export interface TopologyRegistration
-  extends Pick<PartyTopology, 'partyId' | 'participantId' | 'topologyTransactions' | 'multiHash'> {
-  partyHint: string;
-}
-
-export interface CantonWallet {
-  /** Reads the current connection without prompting the user. */
-  status(): Promise<'missing' | 'disconnected' | 'connected'>;
-  /** Connects the Canton Snap, asking MetaMask to install it if needed. */
-  connect(): Promise<void>;
-  /** Reports account, network and disconnect events until the returned function is called. */
-  subscribe(onChange: () => void): Promise<() => void>;
-  publicKey(keyIndex: number): Promise<WalletKey>;
-  /** Checks the registration against the approved party name and wallet key, then asks the Snap to sign. */
-  signTopology(
-    registration: TopologyRegistration,
-    key: WalletKey,
-    keyIndex: number,
-  ): Promise<{ signature: string; fingerprint: string }>;
-}
-
 function parseSnapHex(value: unknown, format: RegExp, label: string): Uint8Array<ArrayBuffer> {
   const digits = typeof value === 'string' ? value.replace(/^0x/i, '') : '';
   if (!format.test(digits)) throw new WalletError('response', `The Canton Snap returned an invalid ${label}.`);
@@ -72,7 +22,7 @@ function parseSnapHex(value: unknown, format: RegExp, label: string): Uint8Array
 }
 
 /** The 34-byte SHA-256 multihash in hexadecimal, as the Snap's signature prompt displays it; null when malformed. */
-export function multiHashHex(multiHash: string): string | null {
+export function toMultiHashHex(multiHash: string): string | null {
   if (typeof multiHash !== 'string' || multiHash.length !== 48) return null;
   let bytes: Uint8Array;
   try {
@@ -93,8 +43,8 @@ export async function parseSnapPublicKey(answer: Record<string, unknown>): Promi
     /^3056301006072a8648ce3d020106052b8104000a03420004[0-9a-f]{128}$/i,
     'public key',
   );
-  const { signingKeyFingerprint } = await import('@canton-dex/shared/topology');
-  const fingerprint = await signingKeyFingerprint(spki, 'SECP256K1');
+  const { computeSigningKeyFingerprint } = await import('@canton-dex/shared/topology');
+  const fingerprint = await computeSigningKeyFingerprint(spki, 'SECP256K1');
   if (fingerprint !== answer.fingerprint)
     throw new WalletError('response', 'The wallet fingerprint does not match its public key.');
   return { publicKey: bytesToBase64(spki), fingerprint };

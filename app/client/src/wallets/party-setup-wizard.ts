@@ -1,13 +1,21 @@
 import { DexClientError, type DexClient } from '../client.js';
 import { isPartyId, isPreparationExpired, type Onboarding, type PartyChallenge } from '@canton-dex/shared';
-import { createWalletConnection, type WalletConnection, type WalletSession } from './connection.js';
-import { gatewayWallet } from './gateway.js';
-import { selectCantonWallet } from './picker.js';
-import { readWalletSession, writeWalletSession, type PartyAccount, type PartyWallet } from './party-wallet.js';
-import { isUserRejection } from './wallet.js';
+import { createWalletConnection, walletLabels, type WalletConnection, type SnapSession } from './wallet-connection.js';
+import { pickCip103Wallet, createCip103Wallet } from './cip103-picker.js';
+import {
+  walletChangedMessage,
+  walletWindowClosedMessage,
+  type PartyAccount,
+  type Cip103Wallet,
+} from './cip103-wallet.js';
+
+import { isUserRejection } from './wallet-errors.js';
+import { loadWalletSession, saveWalletSession } from './helpers.js';
 
 type Intent = 'create' | 'existing';
-type Phase = 'intent' | 'wallet' | 'party' | 'snap' | 'confirmed';
+type Phase = 'intent' | 'wallet' | 'party' | 'snap' | 'verified';
+/** How one check of the proof ended. `skipped` means the chosen party has no proof to check. */
+type ProofCheck = 'verified' | 'pending' | 'failed' | 'cancelled' | 'skipped';
 interface WalletOption {
   readonly id: 'snap' | 'cip103';
   readonly label: string;
@@ -15,21 +23,23 @@ interface WalletOption {
 }
 
 interface Config {
-  request: Onboarding;
-  onboarding: DexClient['onboarding'];
+  onboarding: Onboarding;
+  api: DexClient['onboarding'];
   gatewayUrl?: string | undefined;
   onChanged: () => void;
   snapConnection?: WalletConnection | undefined;
 }
 
-const confirmationInterval = 2500;
-const maxRetryInterval = 10_000;
+const confirmationIntervalMs = 2500;
+const maxRetryIntervalMs = 10_000;
+const requestTimeoutMs = 30_000;
+const retryableStatuses = [408, 429, 500, 502, 503, 504];
 
-function options(intent: Intent | null, status: Onboarding['status']): readonly WalletOption[] {
+function getWalletOptions(intent: Intent | null, status: Onboarding['status']): readonly WalletOption[] {
   return [
     {
       id: 'snap',
-      label: 'MetaMask + Canton Snap',
+      label: walletLabels.snap,
       disabledReason:
         status === 'PARTY_CONFLICT'
           ? 'This registration conflicts with another party. Choose a CIP-0103 wallet to continue.'
@@ -37,12 +47,12 @@ function options(intent: Intent | null, status: Onboarding['status']): readonly 
             ? 'Choose a CIP-0103 wallet to link an existing party. In this wizard, Canton Snap is for creating a new party.'
             : undefined,
     },
-    { id: 'cip103', label: 'Canton wallet (CIP-0103)' },
+    { id: 'cip103', label: walletLabels.cip103 },
   ];
 }
 
 const emptySession = {
-  snapSession: null as WalletSession | null,
+  snapSession: null as SnapSession | null,
   accounts: [] as readonly string[],
   partyId: '',
   partyIdIssue: null as string | null,
@@ -57,38 +67,42 @@ const emptySession = {
   error: null as string | null,
 };
 
-const manualCreation = 'Create the party in your wallet, return here and refresh your accounts.';
-const gatewayCreation = 'Set your new party as primary in Wallet Gateway, then return here and choose it to link.';
+const manualCreationMessage = 'Create the party in your wallet, return here and refresh your accounts.';
+const requestFailedMessage = 'The wallet request failed.';
+const gatewayCreationMessage =
+  'Set your new party as primary in Wallet Gateway, then return here and choose it to link.';
 
-/** Owns wallet selection, authorization and resumption for one trader's approved request. */
-export function createPartyWizard(config: Config) {
-  const { onboarding, onChanged } = config;
-  const { accountId, id: requestId } = config.request;
-  let { status, pendingPartyChallenge } = config.request;
-  const storageKeyPrefix = 'canton-dex:party:' + JSON.stringify([accountId, requestId]);
+/** Owns wallet selection, authorization and resumption for one trader's approved onboarding. */
+export function createPartySetupWizard(config: Config) {
+  const { api, onChanged } = config;
+  const { accountId, id: onboardingId } = config.onboarding;
+  let { status, pendingPartyChallenge } = config.onboarding;
+  const storageKeyPrefix = 'canton-dex:party:' + JSON.stringify([accountId, onboardingId]);
   const dismissedKey = storageKeyPrefix + ':dismissed';
   let proof: PartyChallenge | null = null;
-  const lastIntent = status === 'PARTY_CONFLICT' ? null : readWalletSession(storageKeyPrefix + ':intent');
+  const lastIntent = status === 'PARTY_CONFLICT' ? null : loadWalletSession(storageKeyPrefix + ':intent');
   const intent: Intent | null = lastIntent === 'create' || lastIntent === 'existing' ? lastIntent : null;
   let state = {
     ...emptySession,
     intent,
     phase: (intent ? 'wallet' : 'intent') as Phase,
-    options: options(intent, status),
-    gatewayUrl: readWalletSession(storageKeyPrefix + ':gateway') ?? config.gatewayUrl ?? '',
+    options: getWalletOptions(intent, status),
+    gatewayUrl: loadWalletSession(storageKeyPrefix + ':gateway') ?? config.gatewayUrl ?? '',
   };
   const listeners = new Set<() => void>();
   const snapConnection = config.snapConnection ?? createWalletConnection(accountId);
   let lifetime = new AbortController();
-  let wallet: PartyWallet | undefined;
+  let wallet: Cip103Wallet | undefined;
   let accounts: readonly PartyAccount[] = [];
   let attemptKey = '';
   let latestAccountReadId = 0;
   let unsubscribe: (() => void) | undefined;
+  /** True while the wallet still owes a reply to the Ping approval. */
+  let approving = false;
   let checkTimer: ReturnType<typeof setTimeout> | undefined;
 
-  let confirmation: { controller: AbortController; result: Promise<'pending' | undefined> } | undefined;
-  let retryInterval = confirmationInterval;
+  let confirmation: { controller: AbortController; result: Promise<ProofCheck> } | undefined;
+  let retryIntervalMs = confirmationIntervalMs;
   let showingConfirmationError = false;
 
   function update(changes: Partial<typeof state>, errorSource?: 'confirmation') {
@@ -96,7 +110,7 @@ export function createPartyWizard(config: Config) {
     const next = { ...state, ...changes };
     const { partyId } = next;
     const submitted = !!partyId && proof?.partyId === partyId;
-    const issue = next.phase === 'party' && partyId && !submitted ? partyIdIssue(partyId) : null;
+    const issue = next.phase === 'party' && partyId && !submitted ? getPartyIdIssue(partyId) : null;
     const checkingProof = confirmation !== undefined;
     const canLink =
       next.phase === 'party' && !next.busy && !checkingProof && (submitted || (!!wallet && !!partyId && !issue));
@@ -115,19 +129,19 @@ export function createPartyWizard(config: Config) {
     accounts = [];
   }
   function chooseIntent(intent: Intent | null, error: string | null = null) {
-    if (state.phase === 'confirmed') return;
+    if (state.phase === 'verified') return;
     resetSession();
-    writeWalletSession(storageKeyPrefix + ':intent', intent);
+    saveWalletSession(storageKeyPrefix + ':intent', intent);
     update({
       ...emptySession,
       intent,
       phase: intent ? 'wallet' : 'intent',
-      options: options(intent, status),
+      options: getWalletOptions(intent, status),
       error,
       partyId: intent ? (proof?.partyId ?? '') : '',
     });
   }
-  function disconnected(reason = 'The wallet account or network changed. Connect again.') {
+  function onDisconnected(reason = walletChangedMessage) {
     chooseIntent(state.intent, reason);
   }
   async function run<T>(work: (signal: AbortSignal) => T) {
@@ -151,11 +165,11 @@ export function createPartyWizard(config: Config) {
       cause instanceof DexClientError &&
       cause.hasCode('PARTY_CHALLENGE_EXPIRED', 'PARTY_CHALLENGE_REPLACED', 'PARTY_ALREADY_LINKED');
     if (invalidProof) setProof(null);
-    const error = cause instanceof Error ? cause.message : 'The wallet request failed.';
+    const error = cause instanceof Error ? cause.message : requestFailedMessage;
     if (state.phase === 'wallet' || (invalidProof && !wallet)) chooseIntent(state.intent, error);
     else update({ error }, source);
   }
-  function partyIdIssue(partyId: string) {
+  function getPartyIdIssue(partyId: string) {
     if (!isPartyId(partyId)) return 'Enter the full Party ID, including the namespace after ::.';
     if (accounts.some((account) => account.partyId === partyId && account.disabled))
       return 'Your wallet has disabled this party.';
@@ -168,7 +182,7 @@ export function createPartyWizard(config: Config) {
     if (!activeWallet) return;
     const readId = ++latestAccountReadId;
     const isCurrentRead = () => activeWallet === wallet && readId === latestAccountReadId;
-    const latest = await activeWallet.accounts().catch((cause: unknown) => {
+    const latest = await activeWallet.listAccounts().catch((cause: unknown) => {
       if (isCurrentRead()) throw cause;
     });
     if (!latest || !isCurrentRead()) return;
@@ -183,45 +197,53 @@ export function createPartyWizard(config: Config) {
   }
   function setProof(next: PartyChallenge | null) {
     stopChecking();
-    retryInterval = confirmationInterval;
+    retryIntervalMs = confirmationIntervalMs;
     proof = next;
   }
-  function markConfirmed(partyId: string) {
-    if (attemptKey) writeWalletSession(attemptKey + ':party', null);
-    writeWalletSession(storageKeyPrefix + ':intent', null);
-    writeWalletSession(dismissedKey, null);
+  function markVerified(partyId: string) {
+    if (attemptKey) saveWalletSession(attemptKey + ':party', null);
+    saveWalletSession(storageKeyPrefix + ':intent', null);
+    saveWalletSession(dismissedKey, null);
     proof = null;
+    // A wallet that still owes its Ping reply would refuse the next approval, so it is closed below instead.
+    if (wallet && config.snapConnection && !approving) {
+      unsubscribe?.();
+      unsubscribe = undefined;
+      config.snapConnection.adoptCip103Wallet(wallet);
+      wallet = undefined;
+    }
     resetSession();
-    update({ ...emptySession, phase: 'confirmed', partyId });
+    update({ ...emptySession, phase: 'verified', partyId });
     onChanged();
   }
-  function scheduleConfirmation(delay = confirmationInterval) {
+  function scheduleConfirmation(delay = confirmationIntervalMs) {
     clearTimeout(checkTimer);
     checkTimer = setTimeout(() => {
       if (proof && state.phase === 'party') void checkProof();
     }, delay);
   }
-  function checkProof(manual = false): Promise<'pending' | undefined> {
+  function checkProof(manual = false): Promise<ProofCheck> {
     const pending = proof;
-    if (!pending || pending.partyId !== state.partyId) return Promise.resolve(undefined);
+    if (!pending || pending.partyId !== state.partyId) return Promise.resolve('skipped');
     if (confirmation) return confirmation.result;
-    if (manual) retryInterval = confirmationInterval;
+    if (manual) retryIntervalMs = confirmationIntervalMs;
     clearTimeout(checkTimer);
     const controller = new AbortController();
-    const cancelled = () => controller.signal.aborted;
-    const result = Promise.resolve().then(async (): Promise<'pending' | undefined> => {
-      if (cancelled()) return;
-      const timeout = AbortSignal.timeout(30_000);
+    const isCancelled = () => controller.signal.aborted;
+    const result = Promise.resolve().then(async (): Promise<ProofCheck> => {
+      if (isCancelled()) return 'cancelled';
+      const timeout = AbortSignal.timeout(requestTimeoutMs);
       const signal = AbortSignal.any([controller.signal, timeout]);
       try {
-        await onboarding.confirmPartyProof(requestId, { preparationId: pending.preparationId }, { signal });
-        if (cancelled()) return;
+        await api.confirmPartyChallenge(onboardingId, { preparationId: pending.preparationId }, { signal });
+        if (isCancelled()) return 'cancelled';
         confirmation = undefined;
-        markConfirmed(pending.partyId);
+        markVerified(pending.partyId);
+        return 'verified';
       } catch (error) {
-        if (cancelled()) return;
+        if (isCancelled()) return 'cancelled';
         if (error instanceof DexClientError && error.hasCode('PARTY_PROOF_PENDING')) {
-          retryInterval = confirmationInterval;
+          retryIntervalMs = confirmationIntervalMs;
           scheduleConfirmation();
           if (showingConfirmationError) update({ error: null });
           return 'pending';
@@ -229,12 +251,13 @@ export function createPartyWizard(config: Config) {
         const transient =
           timeout.aborted ||
           (error instanceof DexClientError &&
-            (error.kind === 'network' || [408, 429, 500, 502, 503, 504].includes(error.status ?? 0)));
+            (error.kind === 'network' || retryableStatuses.includes(error.status ?? 0)));
         showError(error, 'confirmation');
-        if (transient && !cancelled()) {
-          scheduleConfirmation(retryInterval);
-          retryInterval = Math.min(retryInterval * 2, maxRetryInterval);
+        if (transient && !isCancelled()) {
+          scheduleConfirmation(retryIntervalMs);
+          retryIntervalMs = Math.min(retryIntervalMs * 2, maxRetryIntervalMs);
         }
+        return 'failed';
       } finally {
         if (confirmation?.controller === controller) {
           confirmation = undefined;
@@ -247,19 +270,19 @@ export function createPartyWizard(config: Config) {
     return result;
   }
   async function submitProof(
-    activeWallet: PartyWallet,
+    activeWallet: Cip103Wallet,
     partyId: string,
     pending: PartyChallenge | undefined,
     signal: AbortSignal,
   ) {
-    const challenge = pending ?? (await onboarding.challengeParty(requestId, { partyId }));
+    const challenge = pending ?? (await api.challengeParty(onboardingId, { partyId }));
     signal.throwIfAborted();
     if (challenge.partyId !== partyId) throw new Error('The venue returned a challenge for another party.');
     const accountReadId = await refreshAccounts();
     signal.throwIfAborted();
     if (accountReadId !== latestAccountReadId)
       throw new Error('Wallet accounts changed. Review the Party ID and try again.');
-    const issue = partyIdIssue(partyId);
+    const issue = getPartyIdIssue(partyId);
     if (issue) throw new Error(issue);
     if (isPreparationExpired(challenge.expiresAt))
       throw new Error(
@@ -269,24 +292,27 @@ export function createPartyWizard(config: Config) {
     const submitted = { ...challenge };
     setProof(submitted);
     update({});
-    const stillSubmitted = () => !signal.aborted && proof === submitted;
-    if (!stillSubmitted()) return;
+    const isStillSubmitted = () => !signal.aborted && proof === submitted;
+    if (!isStillSubmitted()) return;
     const onFailure = (cause: unknown) => {
-      if (!stillSubmitted()) return;
+      if (!isStillSubmitted()) return;
       const declined = isUserRejection(cause);
       if (declined) setProof(null);
-      const fallback = declined ? 'The wallet declined the transaction.' : 'The wallet request failed.';
+      const fallback = declined ? 'The wallet declined the transaction.' : requestFailedMessage;
       update({ error: cause instanceof Error ? cause.message : fallback });
     };
     try {
       scheduleConfirmation();
+      approving = true;
       await activeWallet.approvePing(challenge, onFailure, pending ? true : undefined);
       return submitted;
     } catch (cause) {
       onFailure(cause);
+    } finally {
+      approving = false;
     }
   }
-  async function authorize(partyId: string, pending?: PartyChallenge) {
+  async function authorizeLink(partyId: string, pending?: PartyChallenge) {
     const activeWallet = wallet;
     const submitted = await run(async (signal) => {
       activeWallet?.reserve?.();
@@ -311,63 +337,64 @@ export function createPartyWizard(config: Config) {
     }
     if (!wallet) return;
     const { partyId } = state;
-    const issue = partyIdIssue(partyId);
+    const issue = getPartyIdIssue(partyId);
     if (issue) {
       update({ error: issue });
       return;
     }
-    await authorize(partyId);
+    await authorizeLink(partyId);
   }
-  function resume(challenge: PartyChallenge) {
-    if (challenge.preparationId === readWalletSession(dismissedKey)) return;
+  function resumeChallenge(challenge: PartyChallenge) {
+    if (challenge.preparationId === loadWalletSession(dismissedKey)) return;
     setProof(challenge);
     update({ phase: 'party', intent: state.intent ?? 'existing', partyId: challenge.partyId });
     return checkProof();
   }
   async function connectSnap(signal: AbortSignal) {
-    await snapConnection.connect();
+    await snapConnection.connectSnap();
     if (signal.aborted) return;
-    const { session, error } = snapConnection.getSnapshot();
-    if (!session) throw error ?? new Error('Connect MetaMask to continue.');
-    const snap = { wallet: session.wallet, isCurrent: () => !signal.aborted && session.isCurrent() };
+    const { snapSession, error } = snapConnection.getSnapshot();
+    if (!snapSession) throw error ?? new Error('Connect MetaMask to continue.');
+    const snap = { wallet: snapSession.wallet, isCurrent: () => !signal.aborted && snapSession.isCurrent() };
     unsubscribe = snapConnection.subscribe(() => {
-      if (!snap.isCurrent()) disconnected();
+      if (!snap.isCurrent()) onDisconnected();
     });
     update({ phase: 'snap', snapSession: snap });
   }
   async function connectCip103(signal: AbortSignal, resumingParty: string) {
-    const choice = await selectCantonWallet(state.gatewayUrl, signal);
+    const choice = await pickCip103Wallet(state.gatewayUrl, signal);
     if (!choice) return;
     if (signal.aborted) {
       if (choice.kind === 'gateway') choice.pickerWindow.close();
       return;
     }
+    const selected = await createCip103Wallet(choice, config.gatewayUrl, signal);
+    if (lifetime.signal !== signal || lifetime.signal.aborted) {
+      selected.dispose();
+      return;
+    }
+    wallet = selected;
     if (choice.kind === 'gateway') {
-      wallet = gatewayWallet(choice.url, config.gatewayUrl, choice.pickerWindow);
       update({ gatewayUrl: choice.url });
-      writeWalletSession(storageKeyPrefix + ':gateway', choice.url);
-    } else {
-      const { extensionWallet } = await import('./extensions.js');
-      signal.throwIfAborted();
-      wallet = extensionWallet(choice.target);
+      saveWalletSession(storageKeyPrefix + ':gateway', choice.url);
     }
     const activeWallet = wallet;
     attemptKey =
       storageKeyPrefix +
       ':' +
       JSON.stringify([state.intent, choice.kind, choice.kind === 'gateway' ? new URL(choice.url).href : choice.id]);
-    const partyId = resumingParty || readWalletSession(attemptKey + ':party') || '';
+    const partyId = resumingParty || loadWalletSession(attemptKey + ':party') || '';
     const create = state.intent === 'create';
-    const creating = create && !partyId && !readWalletSession(attemptKey + ':opened');
-    if (create && choice.kind === 'gateway' && activeWallet.create) {
-      const user = await onboarding.ensureWalletUser({
-        signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+    const creating = create && !partyId && !loadWalletSession(attemptKey + ':opened');
+    if (create && choice.kind === 'gateway' && activeWallet.openCreation) {
+      const user = await api.ensureWalletUser({
+        signal: AbortSignal.any([signal, AbortSignal.timeout(requestTimeoutMs)]),
       });
       signal.throwIfAborted();
-      if (choice.pickerWindow.closed) throw new Error('Wallet window closed.');
+      if (choice.pickerWindow.closed) throw new Error(walletWindowClosedMessage);
       await activeWallet.connect({ userId: user.userId, openForm: creating });
       signal.throwIfAborted();
-      if (creating) writeWalletSession(attemptKey + ':opened', 'yes');
+      if (creating) saveWalletSession(attemptKey + ':opened', 'yes');
     } else {
       await activeWallet.connect();
     }
@@ -380,12 +407,12 @@ export function createPartyWizard(config: Config) {
         });
       },
       (reason) => {
-        if (!signal.aborted) disconnected(reason);
+        if (!signal.aborted) onDisconnected(reason);
       },
     );
     await refreshAccounts();
     signal.throwIfAborted();
-    if (creating && !activeWallet.create && !activeWallet.creationInstructions) {
+    if (creating && !activeWallet.openCreation && !activeWallet.creationInstructions) {
       update({
         offerManualCreation: true,
         error:
@@ -393,16 +420,17 @@ export function createPartyWizard(config: Config) {
       });
       return;
     }
-    const instructions = activeWallet.creationInstructions ?? (activeWallet.create ? gatewayCreation : manualCreation);
+    const instructions =
+      activeWallet.creationInstructions ?? (activeWallet.openCreation ? gatewayCreationMessage : manualCreationMessage);
     update({
       phase: 'party',
       partyId,
-      canReopenCreation: create && !!activeWallet.create,
+      canReopenCreation: create && !!activeWallet.openCreation,
       creationInstructions: create ? instructions : null,
     });
     if (state.submitted) void checkProof();
   }
-  if (pendingPartyChallenge) void resume(pendingPartyChallenge);
+  if (pendingPartyChallenge) void resumeChallenge(pendingPartyChallenge);
   return {
     getSnapshot: (): Readonly<typeof state> => state,
     subscribe: (listener: () => void) => {
@@ -424,19 +452,19 @@ export function createPartyWizard(config: Config) {
     startCreation() {
       if (state.phase !== 'wallet' || !state.offerManualCreation) return;
       return run(() => {
-        writeWalletSession(attemptKey + ':opened', 'yes');
-        update({ phase: 'party', offerManualCreation: false, creationInstructions: manualCreation });
+        saveWalletSession(attemptKey + ':opened', 'yes');
+        update({ phase: 'party', offerManualCreation: false, creationInstructions: manualCreationMessage });
       });
     },
     reopenCreation() {
       if (state.phase === 'party' && state.canReopenCreation && !state.submitted)
         return run(() => {
-          wallet?.create?.();
+          wallet?.openCreation?.();
         });
     },
-    selectParty(partyId: string) {
+    chooseParty(partyId: string) {
       if (state.phase !== 'party' || state.busy || state.submitted) return;
-      writeWalletSession(attemptKey + ':party', partyId);
+      saveWalletSession(attemptKey + ':party', partyId);
       update({ partyId, error: null });
     },
     refreshAccounts: () =>
@@ -445,7 +473,7 @@ export function createPartyWizard(config: Config) {
       }),
     link,
     async authorizeAgain() {
-      if (state.phase === 'party' && !state.busy && proof) await authorize(proof.partyId, proof);
+      if (state.phase === 'party' && !state.busy && proof) await authorizeLink(proof.partyId, proof);
     },
     async changeParty() {
       if (!proof || state.phase !== 'party' || state.discarding) return;
@@ -458,9 +486,9 @@ export function createPartyWizard(config: Config) {
       await run(async (signal) => {
         update({ discarding: true });
         try {
-          const timeout = AbortSignal.timeout(30_000);
-          const current = await onboarding
-            .discardPartyChallenge(requestId, { preparationId }, { signal: AbortSignal.any([signal, timeout]) })
+          const timeout = AbortSignal.timeout(requestTimeoutMs);
+          const current = await api
+            .discardPartyChallenge(onboardingId, { preparationId }, { signal: AbortSignal.any([signal, timeout]) })
             .catch(async (error: unknown) => {
               if (
                 signal.aborted ||
@@ -469,9 +497,9 @@ export function createPartyWizard(config: Config) {
               ) {
                 throw error;
               }
-              const latest = await onboarding
-                .get(requestId, {
-                  signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
+              const latest = await api
+                .loadOnboarding(onboardingId, {
+                  signal: AbortSignal.any([signal, AbortSignal.timeout(requestTimeoutMs)]),
                 })
                 .catch(() => null);
               if (!latest || latest.pendingPartyChallenge?.preparationId === preparationId) throw error;
@@ -479,12 +507,12 @@ export function createPartyWizard(config: Config) {
             });
           signal.throwIfAborted();
           if (current.verifiedPartyId) {
-            markConfirmed(current.verifiedPartyId);
+            markVerified(current.verifiedPartyId);
             return;
           }
-          writeWalletSession(dismissedKey, preparationId);
+          saveWalletSession(dismissedKey, preparationId);
           setProof(null);
-          if (attemptKey) writeWalletSession(attemptKey + ':party', null);
+          if (attemptKey) saveWalletSession(attemptKey + ':party', null);
           if (!wallet) chooseIntent('existing');
           else update({ partyId: '' });
           onChanged();
@@ -493,8 +521,8 @@ export function createPartyWizard(config: Config) {
         }
       });
     },
-    syncRequest(next: Onboarding) {
-      if (state.phase === 'confirmed' || next.id !== requestId || next.accountId !== accountId) return;
+    syncOnboarding(next: Onboarding) {
+      if (state.phase === 'verified' || next.id !== onboardingId || next.accountId !== accountId) return;
       const enteredConflict = status !== 'PARTY_CONFLICT' && next.status === 'PARTY_CONFLICT';
       const newCandidate =
         next.pendingPartyChallenge?.preparationId !== pendingPartyChallenge?.preparationId &&
@@ -505,9 +533,9 @@ export function createPartyWizard(config: Config) {
         setProof(null);
         chooseIntent(null);
       }
-      if (newCandidate && state.phase === 'intent' && !state.busy && !proof) void resume(newCandidate);
+      if (newCandidate && state.phase === 'intent' && !state.busy && !proof) void resumeChallenge(newCandidate);
     },
-    back: () => {
+    goBack: () => {
       if (!state.discarding) chooseIntent(state.phase === 'wallet' && !state.busy ? null : state.intent);
     },
     dispose() {

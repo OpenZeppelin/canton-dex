@@ -1,20 +1,16 @@
 import { status } from '@grpc/grpc-js';
 import type { PartyTopology } from '@canton-dex/shared';
 import { verifyPreparedTopology, type SigningAlgorithm } from '@canton-dex/shared/topology';
-import { epochNanos, packageRegistered, type LedgerApi } from './ledger.js';
-import { ledgerSignature, signingIdentity } from './party-topology.js';
-
-/** SDK calls can reject with a Canton error body. Each field still needs a type or value check. */
-function cantonError(error: unknown): { code?: unknown; cause?: unknown; grpcCodeValue?: unknown } {
-  return typeof error === 'object' && error !== null ? error : {};
-}
+import { isPackageRegistered, type LedgerApi } from './ledger.js';
+import { toLedgerSignature, computeSigningIdentity } from './party-topology.js';
+import { parseEpochNanos, parseCantonError } from './helpers.js';
 
 /**
  * Classifies known allocation errors. A retry can report an existing party after a lost response.
  * Returns `undefined` when the error leaves the outcome unknown.
  */
-export function allocationFailure(error: unknown) {
-  const { code, cause, grpcCodeValue } = cantonError(error);
+export function classifyAllocationFailure(error: unknown) {
+  const { code, cause, grpcCodeValue } = parseCantonError(error);
   // Canton can wrap EXTERNAL_PARTY_ALREADY_EXISTS in INVALID_ARGUMENT or ALREADY_EXISTS.
   if (
     code === 'EXTERNAL_PARTY_ALREADY_EXISTS' ||
@@ -25,12 +21,19 @@ export function allocationFailure(error: unknown) {
   )
     return 'already-allocated';
   if (grpcCodeValue === status.INVALID_ARGUMENT) return 'invalid-argument';
-  if (grpcCodeValue === status.PERMISSION_DENIED || grpcCodeValue === status.UNAUTHENTICATED) return 'unauthorized';
+  if (
+    grpcCodeValue === status.PERMISSION_DENIED &&
+    typeof cause === 'string' &&
+    /\bUser quota of party allocations exhausted\b/i.test(cause)
+  )
+    return 'allocation-limit';
+  if (grpcCodeValue === status.PERMISSION_DENIED) return 'unauthorized';
+  if (grpcCodeValue === status.UNAUTHENTICATED) return 'unauthenticated';
   return undefined;
 }
 
 /** Identifies the participant serving this Ledger API connection. */
-export async function participantId(api: LedgerApi): Promise<string> {
+export async function loadParticipantId(api: LedgerApi): Promise<string> {
   return (await api.get('/v2/parties/participant-id')).participantId;
 }
 
@@ -41,7 +44,7 @@ export async function isLocalParty(
   identityProviderId: string,
 ): Promise<boolean> {
   const [host, { partyDetails }] = await Promise.all([
-    participantId(api),
+    loadParticipantId(api),
     api.get('/v2/parties/{party}', {
       path: { party: party.partyId },
       query: { 'identity-provider-id': identityProviderId },
@@ -59,7 +62,7 @@ export async function isLocalParty(
 }
 
 /** Lists the requested package IDs that lack current vetting on this participant and synchronizer. */
-export async function missingVettedPackages(
+export async function listMissingVettedPackages(
   api: LedgerApi,
   participantId: string,
   synchronizerId: string,
@@ -81,8 +84,8 @@ export async function missingVettedPackages(
       if (vetting.participantId !== participantId || vetting.synchronizerId !== synchronizerId) continue;
       for (const { packageId, validFromInclusive, validUntilExclusive } of vetting.packages) {
         if (
-          (!validFromInclusive || epochNanos(validFromInclusive) <= now) &&
-          (!validUntilExclusive || now < epochNanos(validUntilExclusive))
+          (!validFromInclusive || parseEpochNanos(validFromInclusive) <= now) &&
+          (!validUntilExclusive || now < parseEpochNanos(validUntilExclusive))
         )
           missing.delete(packageId);
       }
@@ -105,9 +108,9 @@ export async function isHostedAndVetted(
   packageId: string,
 ) {
   const [synchronizers, registered, missing] = await Promise.all([
-    api.connectedSynchronizers({ party: party.partyId, identityProviderId }),
-    packageRegistered(api, packageId),
-    missingVettedPackages(api, party.participantId, party.synchronizerId, [packageId]),
+    api.listConnectedSynchronizers({ party: party.partyId, identityProviderId }),
+    isPackageRegistered(api, packageId),
+    listMissingVettedPackages(api, party.participantId, party.synchronizerId, [packageId]),
   ]);
   const mayConfirm = synchronizers.some(
     (synchronizer) =>
@@ -166,7 +169,7 @@ export async function allocateExternalParty(
   userId: string,
   identityProviderId: string,
 ): Promise<void> {
-  const signer = await signingIdentity(party.publicKey);
+  const signer = await computeSigningIdentity(party.publicKey);
   if (signer.fingerprint !== party.publicKeyFingerprint)
     throw new Error('Stored topology fingerprint differs from its signing key');
   await verifyPreparedTopology(party, signer.algorithm);
@@ -177,7 +180,7 @@ export async function allocateExternalParty(
       userId,
       waitForAllocation: true,
       onboardingTransactions: party.topologyTransactions.map((transaction) => ({ transaction })),
-      multiHashSignatures: [ledgerSignature(signer.algorithm, signature, party.publicKeyFingerprint)],
+      multiHashSignatures: [toLedgerSignature(signer.algorithm, signature, party.publicKeyFingerprint)],
     },
   });
   if (allocated.partyId !== party.partyId) throw new Error('Allocated party differs from the signed topology');

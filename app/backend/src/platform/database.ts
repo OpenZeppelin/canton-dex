@@ -1,6 +1,14 @@
 import { Kysely, PostgresDialect, type ColumnType, type Generated } from 'kysely';
 import pg from 'pg';
-import type { Decision, LedgerStep, OnboardingApplication, PartyStatus, PartyTopology, Role } from '@canton-dex/shared';
+import type {
+  Decision,
+  LedgerStep,
+  OnboardingApplication,
+  PartyRegistrationBlock,
+  PartyStatus,
+  PartyTopology,
+  Role,
+} from '@canton-dex/shared';
 
 type Nullable<T> = ColumnType<T | null, T | null | undefined, T | null>;
 /** A JSONB column: read as its parsed value, written as JSON text. */
@@ -42,6 +50,7 @@ export interface OnboardingsTable {
   party_challenge: NullableJson<StoredPartyChallenge>;
   registration_attempts: Nullable<number>;
   party_status: Nullable<PartyStatus>;
+  registration_block: Nullable<PartyRegistrationBlock>;
   issuance_command_id: Nullable<string>;
   issuance_begin_offset: Nullable<string>;
   issuance_unresolved: Generated<boolean>;
@@ -55,6 +64,9 @@ export interface Database {
 
 export type Db = Kysely<Database>;
 
+const POOL_SIZE = 8;
+const CONNECTION_TIMEOUT_MS = 30_000;
+
 /**
  * Creates a PostgreSQL pool that uses UTC. Timestamps stay as text so updates can match the exact microsecond.
  * Idle connection errors go to `onError`. Call `db.destroy()` to close the pool.
@@ -64,8 +76,8 @@ export function createDatabase(config: pg.PoolConfig, onError: (error: Error) =>
   types.setTypeParser(pg.types.builtins.TIMESTAMPTZ, (timestamp) => timestamp);
   const pool = new pg.Pool({
     ...config,
-    max: 8,
-    connectionTimeoutMillis: 30_000,
+    max: POOL_SIZE,
+    connectionTimeoutMillis: CONNECTION_TIMEOUT_MS,
     options: `${config.options ?? ''} -c TimeZone=UTC`,
     types,
   });

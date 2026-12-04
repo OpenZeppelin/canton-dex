@@ -1,15 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { pingArguments } from '@canton-dex/shared';
-import { participantId } from '../backend/src/canton/external-parties.js';
+import { createPingArguments } from '@canton-dex/shared';
+import { loadParticipantId } from '../backend/src/canton/external-parties.js';
 import type { Ledger } from '../backend/src/canton/ledger.js';
 import { ensureDexLedgerUser } from '../backend/src/iam/ledger-user.js';
 import { findOrCreateAccount } from '../backend/src/iam/store.js';
 import { onboardingLedger } from '../backend/src/onboarding/onboarding-ledger.js';
 import * as onboarding from '../backend/src/onboarding/store.js';
-import { dexIdentityProviderId, keycloakIssuer, required } from '../backend/src/platform/config.js';
+import { dexIdentityProviderId, keycloakIssuer, requireEnv } from '../backend/src/platform/config.js';
 import type { Db } from '../backend/src/platform/database.js';
-import { venueSynchronizer } from '../backend/src/venue/pools.js';
+import { loadVenueSynchronizer } from '../backend/src/venue/pools.js';
 import { ensureDemoLogin, type keycloakAdmin } from './identities.js';
 
 interface DemoUsers {
@@ -22,7 +22,7 @@ interface DemoUsers {
 }
 
 async function ensureDemoParty(administrator: Ledger, synchronizerId: string, partyHint: string, subject: string) {
-  const namespace = (await participantId(administrator.api)).split('::').at(-1);
+  const namespace = (await loadParticipantId(administrator.api)).split('::').at(-1);
   if (!namespace) throw new Error('Missing participant namespace');
   const partyId = `${partyHint}::${namespace}`;
   const identityProviderId = dexIdentityProviderId;
@@ -50,25 +50,28 @@ async function linkDemoParty(
   subject: string,
   partyHint: string,
 ) {
-  const synchronizerId = await venueSynchronizer(operator);
+  const synchronizerId = await loadVenueSynchronizer(operator);
   const partyId = await ensureDemoParty(administrator, synchronizerId, partyHint, subject);
   await ensureDexLedgerUser(administrator.api, subject, {
     primaryParty: partyId,
     rights: [{ kind: { CanActAs: { value: { party: partyId } } } }],
   });
   // An interrupted demo setup starts a fresh proof. Pool access is issued only after confirmation.
-  const { beginOffset } = await onboardingLedger.pingContext();
-  const pending = await onboarding.savePartyProof(db, application, { partyId, operator, synchronizerId, beginOffset });
-  const proof = pending && onboarding.readChallenge(pending);
+  const { beginOffset } = await onboardingLedger.loadPingContext();
+  const pending = await onboarding.savePartyProof(db, application, {
+    path: 'linked',
+    proof: { partyId, operator, synchronizerId, beginOffset },
+  });
+  const proof = pending && onboarding.parseChallenge(pending);
   if (!pending || !proof) throw new Error(`Missing demo party proof for ${partyHint}`);
   await grantSeederRights([partyId]);
   const ping = {
     templateId: onboardingLedger.pingTemplateId,
-    createArguments: pingArguments(partyId, operator, proof.nonce),
+    createArguments: createPingArguments(partyId, operator, proof.nonce),
   };
   await seeder.submit([partyId], [], [{ CreateCommand: ping }], { commandId: proof.preparationId });
   if (!(await onboardingLedger.hasPing(proof))) throw new Error(`Demo party proof was not observed for ${partyHint}`);
-  const confirmed = await onboarding.confirmRegistration(db, pending);
+  const confirmed = await onboarding.markPartyVerified(db, pending);
   if (!confirmed) throw new Error(`Could not confirm demo party ${partyHint}`);
   return confirmed;
 }
@@ -95,8 +98,8 @@ export async function onboardDemoUser(demo: DemoUsers, username: string, poolIds
     simulated: true,
   } as const;
   let application =
-    (await onboarding.ownOnboarding(db, account.id).executeTakeFirst()) ??
-    (await onboarding.insertApplication(db, account.id, {
+    (await onboarding.selectOwnOnboarding(db, account.id).executeTakeFirst()) ??
+    (await onboarding.insertOnboarding(db, account.id, {
       legalName: `${username} Demo`,
       countryCode: 'AR',
       documents: [document],
@@ -107,7 +110,7 @@ export async function onboardDemoUser(demo: DemoUsers, username: string, poolIds
   const operatorAccount = await findOrCreateAccount(
     db,
     keycloakIssuer,
-    required('DEX_DEMO_OPERATOR_SUBJECT'),
+    requireEnv('DEX_DEMO_OPERATOR_SUBJECT'),
     'operator',
   );
   const partyHint = `dex_${username}`;
@@ -132,23 +135,19 @@ export async function onboardDemoUser(demo: DemoUsers, username: string, poolIds
     application = await linkDemoParty(demo, application, subject, partyHint);
   }
   if (!application.issuance_command_id) {
-    const claimed = await onboarding.claimIssuance(db, application, await onboardingLedger.ledgerEnd());
+    const claimed = await onboarding.claimIssuance(db, application, await onboardingLedger.loadLedgerEnd());
     if (!claimed) throw new Error(`Could not reserve pool access issuance for ${username}`);
     application = claimed;
   }
   const commandId = application.issuance_command_id;
   const beginOffset = Number(application.issuance_begin_offset);
-  const partyId = onboarding.verifiedPartyId(application);
+  const partyId = onboarding.getVerifiedPartyId(application);
   if (!commandId || !partyId || application.issuance_begin_offset === null) {
     throw new Error(`Incomplete demo issuance for ${username}`);
   }
-  const claim = onboarding.issuanceClaim(db, application.id, commandId, beginOffset);
+  const claim = onboarding.createIssuanceClaim(db, application.id, commandId, beginOffset);
   const issuance = await onboardingLedger.issue(
-    commandId,
-    beginOffset,
-    operator,
-    partyId,
-    application.approved_pools,
+    { commandId, beginOffset, operator, trader: partyId, poolIds: application.approved_pools },
     claim.saveCheckedOffset,
   );
   await claim.saveSteps(issuance.grants.map((grant) => ({ ...grant, commandId, updateId: issuance.updateId })));

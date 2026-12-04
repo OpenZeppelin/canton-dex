@@ -1,15 +1,20 @@
 import type { Profile } from '@canton-dex/client';
 import { createWalletConnection } from '@canton-dex/client/wallets';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { AuthAdapter, AuthState } from './auth/keycloak';
-import { clientForTest, onboardingIn } from './test/onboarding';
-import { walletConnectionForTest } from './test/wallets';
+import { createPoolForTest } from './test/client';
+import { clientForTest, createOnboardingIn } from './test/onboarding';
+import { createSnapWalletForTest, createWalletConnectionForTest } from './test/wallets';
 
-const approvedOnboarding = onboardingIn('AWAITING_PARTY');
+const approvedOnboarding = createOnboardingIn('AWAITING_PARTY');
 
-function signedIn(subject: string): AuthState {
+afterEach(() => {
+  window.history.replaceState(null, '', '/');
+});
+
+function createSignedInState(subject: string): AuthState {
   return { status: 'authenticated', issuer: 'https://login.example/realms/Dex', subject };
 }
 
@@ -28,7 +33,7 @@ function setup(initial: AuthState = { status: 'anonymous' }) {
     login: vi.fn(async () => {}),
     register: vi.fn(async () => {}),
     logout: vi.fn(async () => {}),
-    accessToken: vi.fn(() => Promise.resolve('access-token')),
+    loadAccessToken: vi.fn(() => Promise.resolve('access-token')),
   } satisfies AuthAdapter;
   const client = clientForTest();
   const show = () => render(<App auth={auth} client={client} />);
@@ -48,7 +53,7 @@ const trader: Profile = { accountId: 'account-a', displayName: 'Trader A', role:
 it('offers signup and retries failed sign-in without loading protected data', async () => {
   const { auth, client, show } = setup();
   auth.login.mockRejectedValueOnce(new Error('Identity provider unavailable'));
-  const me = vi.spyOn(client, 'me');
+  const loadProfile = vi.spyOn(client, 'loadProfile');
   show();
   fireEvent.click(await screen.findByRole('button', { name: 'Create an account' }));
   expect(auth.register).toHaveBeenCalledOnce();
@@ -57,47 +62,47 @@ it('offers signup and retries failed sign-in without loading protected data', as
   await screen.findByText('Identity provider unavailable');
   fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
   expect(auth.login).toHaveBeenCalledTimes(2);
-  expect(me).not.toHaveBeenCalled();
+  expect(loadProfile).not.toHaveBeenCalled();
 });
 
 it('uses the backend operator role to open the review queue and can sign out', async () => {
-  const { auth, client, show } = setup(signedIn('operator-subject'));
-  vi.spyOn(client, 'me').mockResolvedValue({ ...trader, role: 'OPERATOR', displayName: 'Venue operator' });
+  const { auth, client, show } = setup(createSignedInState('operator-subject'));
+  vi.spyOn(client, 'loadProfile').mockResolvedValue({ ...trader, role: 'OPERATOR', displayName: 'Venue operator' });
   vi.spyOn(client.admin, 'listOnboardings').mockResolvedValue([]);
-  const mine = vi.spyOn(client.onboarding, 'mine');
+  const loadOwnOnboarding = vi.spyOn(client.onboarding, 'loadOwnOnboarding');
   show();
   await screen.findByRole('heading', { name: 'Onboarding requests' });
-  expect(mine).not.toHaveBeenCalled();
-  expect(screen.queryByRole('button', { name: 'Pools' })).toBeNull();
+  expect(loadOwnOnboarding).not.toHaveBeenCalled();
+  expect(screen.queryByRole('link', { name: 'Pools' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
   expect(auth.logout).toHaveBeenCalledOnce();
 });
 
 it('waits for a successful account read before opening the trader application', async () => {
-  const { client, show } = setup(signedIn('trader-subject'));
-  vi.spyOn(client, 'me').mockRejectedValueOnce(new Error('API unavailable')).mockResolvedValue(trader);
-  const mine = vi.spyOn(client.onboarding, 'mine').mockResolvedValue(null);
+  const { client, show } = setup(createSignedInState('trader-subject'));
+  vi.spyOn(client, 'loadProfile').mockRejectedValueOnce(new Error('API unavailable')).mockResolvedValue(trader);
+  const loadOwnOnboarding = vi.spyOn(client.onboarding, 'loadOwnOnboarding').mockResolvedValue(null);
   show();
   await screen.findByText('API unavailable');
-  expect(mine).not.toHaveBeenCalled();
+  expect(loadOwnOnboarding).not.toHaveBeenCalled();
   expect(screen.queryByRole('button', { name: 'Submit application' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
   await screen.findByRole('button', { name: 'Submit application' });
 });
 
 it('opens an editable deposit form for each pool, including pools without a grant', async () => {
-  const { client, show } = setup(signedIn('trader-subject'));
-  client.me.mockResolvedValue(trader);
-  client.onboarding.mine.mockResolvedValue(null);
-  client.pools.list.mockResolvedValue([
-    { poolId: 'btc-pool', name: 'dCBTC/cUSDC', baseSymbol: 'dCBTC', quoteSymbol: 'cUSDC', hasPoolAccess: true },
-    { poolId: 'gold-pool', name: 'deXAU/cUSDC', baseSymbol: 'deXAU', quoteSymbol: 'cUSDC', hasPoolAccess: false },
+  const { client, show } = setup(createSignedInState('trader-subject'));
+  client.loadProfile.mockResolvedValue(trader);
+  client.onboarding.loadOwnOnboarding.mockResolvedValue(null);
+  client.pools.listPools.mockResolvedValue([
+    createPoolForTest('btc-pool', 'dCBTC'),
+    { ...createPoolForTest('gold-pool', 'deXAU'), hasPoolAccess: false },
   ]);
   show();
   fireEvent.change(await screen.findByRole('textbox', { name: 'Legal name' }), {
     target: { value: 'Trader draft' },
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Pools' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Pools' }));
 
   await screen.findByRole('heading', { name: 'dCBTC/cUSDC' });
   expect(screen.getByRole('heading', { name: 'deXAU/cUSDC' })).toBeDefined();
@@ -129,39 +134,33 @@ it('opens an editable deposit form for each pool, including pools without a gran
   expect(goldQuoteAmount.value).toBe('');
   expect(within(goldDeposit).getByRole<HTMLButtonElement>('button', { name: 'Deposit' }).disabled).toBe(true);
 
-  fireEvent.click(screen.getByRole('button', { name: 'Onboarding' }));
-  expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Legal name' }).value).toBe('Trader draft');
+  fireEvent.click(screen.getByRole('link', { name: 'Account' }));
+  expect((await screen.findByRole<HTMLInputElement>('textbox', { name: 'Legal name' })).value).toBe('Trader draft');
 });
 
 it('offers a retry when the pool catalogue is unavailable', async () => {
-  const { client, show } = setup(signedIn('trader-subject'));
-  client.me.mockResolvedValue(trader);
-  client.onboarding.mine.mockResolvedValue(null);
-  client.pools.list.mockRejectedValueOnce(new Error('Catalogue unavailable')).mockResolvedValue([]);
+  const { client, show } = setup(createSignedInState('trader-subject'));
+  client.loadProfile.mockResolvedValue(trader);
+  client.onboarding.loadOwnOnboarding.mockResolvedValue(null);
+  client.pools.listPools.mockRejectedValueOnce(new Error('Catalogue unavailable')).mockResolvedValue([]);
   show();
-  fireEvent.click(await screen.findByRole('button', { name: 'Pools' }));
+  fireEvent.click(await screen.findByRole('link', { name: 'Pools' }));
   await screen.findByText('Catalogue unavailable');
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
   await screen.findByText('No pools available.');
 });
 
 it('reports a failed refresh on the open pool and replaces stale access on retry', async () => {
-  const { client, show } = setup(signedIn('trader-subject'));
-  const pool = {
-    poolId: 'btc-pool',
-    name: 'dCBTC/cUSDC',
-    baseSymbol: 'dCBTC',
-    quoteSymbol: 'cUSDC',
-    hasPoolAccess: true,
-  };
-  client.me.mockResolvedValue(trader);
-  client.onboarding.mine.mockResolvedValue(null);
-  client.pools.list
+  const { client, show } = setup(createSignedInState('trader-subject'));
+  const pool = createPoolForTest('btc-pool', 'dCBTC');
+  client.loadProfile.mockResolvedValue(trader);
+  client.onboarding.loadOwnOnboarding.mockResolvedValue(null);
+  client.pools.listPools
     .mockResolvedValueOnce([pool])
     .mockRejectedValueOnce(new Error('Catalogue unavailable'))
     .mockResolvedValue([{ ...pool, hasPoolAccess: false }]);
   show();
-  fireEvent.click(await screen.findByRole('button', { name: 'Pools' }));
+  fireEvent.click(await screen.findByRole('link', { name: 'Pools' }));
   fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
   const baseAmount = screen.getByRole<HTMLInputElement>('textbox', { name: 'Base amount (dCBTC)' });
   fireEvent.change(baseAmount, { target: { value: '1.25' } });
@@ -178,9 +177,9 @@ it('reports a failed refresh on the open pool and replaces stale access on retry
 });
 
 it('removes the previous account screen immediately when the login subject changes', async () => {
-  const { client, show, emit } = setup(signedIn('subject-a'));
+  const { client, show, emit } = setup(createSignedInState('subject-a'));
   let resolveNext!: (profile: Profile) => void;
-  vi.spyOn(client, 'me')
+  vi.spyOn(client, 'loadProfile')
     .mockResolvedValueOnce(trader)
     .mockImplementationOnce(
       () =>
@@ -188,7 +187,7 @@ it('removes the previous account screen immediately when the login subject chang
           resolveNext = resolve;
         }),
     );
-  vi.spyOn(client.onboarding, 'mine').mockResolvedValue(null);
+  vi.spyOn(client.onboarding, 'loadOwnOnboarding').mockResolvedValue(null);
   show();
   await screen.findByRole('button', { name: 'Submit application' });
   fireEvent.change(screen.getByRole('textbox', { name: 'Legal name' }), {
@@ -196,7 +195,7 @@ it('removes the previous account screen immediately when the login subject chang
   });
 
   act(() => {
-    emit(signedIn('subject-b'));
+    emit(createSignedInState('subject-b'));
   });
   expect(screen.queryByText('Trader A')).toBeNull();
   expect(screen.queryByDisplayValue('Private application draft')).toBeNull();
@@ -211,11 +210,11 @@ it('removes the previous account screen immediately when the login subject chang
 
 it('shows a starting line and no sign-in controls until the session check finishes', () => {
   const { client, show } = setup({ status: 'starting' });
-  const me = vi.spyOn(client, 'me');
+  const loadProfile = vi.spyOn(client, 'loadProfile');
   show();
   expect(screen.getByRole('status').textContent).toBe('Starting…');
   expect(screen.queryByRole('button')).toBeNull();
-  expect(me).not.toHaveBeenCalled();
+  expect(loadProfile).not.toHaveBeenCalled();
 });
 
 it('explains a failed session check and reloads the page on retry', () => {
@@ -234,8 +233,8 @@ it('explains a failed session check and reloads the page on retry', () => {
 
 it('moves from starting to the sign-in panel and then to the account when the provider reports them', async () => {
   const { client, show, emit } = setup({ status: 'starting' });
-  vi.spyOn(client, 'me').mockResolvedValue(trader);
-  vi.spyOn(client.onboarding, 'mine').mockResolvedValue(null);
+  vi.spyOn(client, 'loadProfile').mockResolvedValue(trader);
+  vi.spyOn(client.onboarding, 'loadOwnOnboarding').mockResolvedValue(null);
   show();
   act(() => {
     emit({ status: 'anonymous' });
@@ -243,7 +242,7 @@ it('moves from starting to the sign-in panel and then to the account when the pr
   expect(screen.getByRole('heading', { name: 'Sign in to Canton DEX' })).toBeDefined();
   expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
   act(() => {
-    emit(signedIn('trader-subject'));
+    emit(createSignedInState('trader-subject'));
   });
   await screen.findByText('Trader A');
   expect(screen.getByRole('button', { name: 'Sign out' })).toBeDefined();
@@ -251,9 +250,9 @@ it('moves from starting to the sign-in panel and then to the account when the pr
 });
 
 it('returns to the sign-in panel and drops the account screen on sign-out', async () => {
-  const { client, show, emit } = setup(signedIn('trader-subject'));
-  vi.spyOn(client, 'me').mockResolvedValue(trader);
-  vi.spyOn(client.onboarding, 'mine').mockResolvedValue(null);
+  const { client, show, emit } = setup(createSignedInState('trader-subject'));
+  vi.spyOn(client, 'loadProfile').mockResolvedValue(trader);
+  vi.spyOn(client.onboarding, 'loadOwnOnboarding').mockResolvedValue(null);
   show();
   await screen.findByText('Trader A');
   act(() => {
@@ -264,9 +263,9 @@ it('returns to the sign-in panel and drops the account screen on sign-out', asyn
 });
 
 it('shows a failed sign-out and lets the trader try again', async () => {
-  const { auth, client, show } = setup(signedIn('trader-subject'));
-  vi.spyOn(client, 'me').mockResolvedValue(trader);
-  vi.spyOn(client.onboarding, 'mine').mockResolvedValue(null);
+  const { auth, client, show } = setup(createSignedInState('trader-subject'));
+  vi.spyOn(client, 'loadProfile').mockResolvedValue(trader);
+  vi.spyOn(client.onboarding, 'loadOwnOnboarding').mockResolvedValue(null);
   auth.logout.mockRejectedValueOnce(new Error('Sign-out service unavailable'));
   show();
   fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
@@ -302,15 +301,15 @@ it('disables the sign-in controls while one of them is in progress', async () =>
 });
 
 it('disconnects the wallet before it signs the trader out', async () => {
-  const { auth, client, show } = setup(signedIn('trader-subject'));
+  const { auth, client, show } = setup(createSignedInState('trader-subject'));
   const order: string[] = [];
   auth.logout.mockImplementation(() => {
     order.push('logout');
     return Promise.resolve();
   });
-  vi.spyOn(client, 'me').mockResolvedValue(trader);
-  vi.spyOn(client.onboarding, 'mine').mockResolvedValue({ ...approvedOnboarding });
-  const connection = walletConnectionForTest();
+  vi.spyOn(client, 'loadProfile').mockResolvedValue(trader);
+  vi.spyOn(client.onboarding, 'loadOwnOnboarding').mockResolvedValue({ ...approvedOnboarding });
+  const connection = createWalletConnectionForTest();
   connection.disconnect.mockImplementation(() => {
     order.push('wallet');
   });
@@ -322,3 +321,43 @@ it('disconnects the wallet before it signs the trader out', async () => {
   });
   expect(order).toEqual(['wallet', 'logout']);
 });
+
+it.each(['Faucet', 'Account', 'Pools'])(
+  'keeps the connected trader wallet in the navbar on the %s screen',
+  async (page) => {
+    const { client, show } = setup(createSignedInState('navbar-trader'));
+    vi.spyOn(client, 'loadProfile').mockResolvedValue(trader);
+    vi.spyOn(client.onboarding, 'loadOwnOnboarding').mockResolvedValue(null);
+    vi.spyOn(client.faucet, 'listInstruments').mockResolvedValue([]);
+    client.pools.listPools.mockResolvedValue([]);
+    const wallet = createSnapWalletForTest();
+    const connection = createWalletConnectionForTest();
+    connection.connectSnap.mockImplementation(() => {
+      connection.setSnapshot({ snapSession: { wallet, isCurrent: () => true } });
+      return Promise.resolve();
+    });
+    connection.disconnect.mockImplementation(() => {
+      connection.setSnapshot({ snapSession: null });
+    });
+    vi.mocked(createWalletConnection).mockReturnValueOnce(connection);
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect wallet' }));
+    fireEvent.click(screen.getByRole('button', { name: 'MetaMask + Canton Snap' }));
+    expect(connection.connectSnap).toHaveBeenCalledOnce();
+    const link = within(screen.getByRole('navigation', { name: 'Trader navigation' })).getByRole('link', {
+      name: page,
+    });
+    fireEvent.click(link);
+    await waitFor(() => {
+      expect(link.getAttribute('aria-current')).toBe('page');
+    });
+    expect(
+      screen
+        .getByRole('navigation', { name: 'Trader navigation' })
+        .contains(screen.getByRole('button', { name: 'Disconnect wallet' })),
+    ).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect wallet' }));
+    expect(connection.disconnect).toHaveBeenCalledOnce();
+    expect(screen.getByRole('button', { name: 'Connect wallet' })).toBeDefined();
+  },
+);

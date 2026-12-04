@@ -11,14 +11,14 @@ import type { FastifyInstance } from 'fastify';
 import { requireCaller } from '../iam/authentication.js';
 import {
   challengeParty,
-  confirmParty,
+  confirmPartyChallenge,
   discardPartyChallenge,
   ensureWalletUser,
-  listApplications,
+  listOnboardings,
   prepareParty,
-  readOwnApplication,
+  loadOwnOnboarding,
   retryIssuance,
-  reviewApplication,
+  reviewOnboarding,
   submitApplication,
   submitParty,
   type OnboardingServices,
@@ -35,7 +35,7 @@ interface OnboardingPath {
 export function registerOnboardingRoutes(app: FastifyInstance, services: OnboardingServices): void {
   /** Sends the literal JSON body `null` before the trader has applied. */
   app.get('/v1/onboardings/mine', { config: trader }, async (request, reply) =>
-    reply.type('application/json').send(JSON.stringify(await readOwnApplication(services, requireCaller(request)))),
+    reply.type('application/json').send(JSON.stringify(await loadOwnOnboarding(services, requireCaller(request)))),
   );
 
   app.post('/v1/onboardings/mine/wallet-user', { config: trader }, (request) =>
@@ -54,7 +54,7 @@ export function registerOnboardingRoutes(app: FastifyInstance, services: Onboard
   app.get<OnboardingPath>(
     '/v1/onboardings/:onboardingId',
     { config: trader, schema: { params: OnboardingParams } },
-    (request) => readOwnApplication(services, requireCaller(request), request.params.onboardingId),
+    (request) => loadOwnOnboarding(services, requireCaller(request), request.params.onboardingId),
   );
 
   /** Returns the onboarding record with the prepared topology and the multihash the wallet signs. */
@@ -81,7 +81,7 @@ export function registerOnboardingRoutes(app: FastifyInstance, services: Onboard
     '/v1/onboardings/:onboardingId/party/confirm',
     { config: trader, schema: { params: OnboardingParams, body: PartyConfirmation } },
     (request) =>
-      confirmParty(services, request.params.onboardingId, requireCaller(request), request.body.preparationId),
+      confirmPartyChallenge(services, request.params.onboardingId, requireCaller(request), request.body.preparationId),
   );
 
   app.post<OnboardingPath & { Body: PartyConfirmation }>(
@@ -98,12 +98,12 @@ export function registerOnboardingRoutes(app: FastifyInstance, services: Onboard
   );
 
   app.get('/v1/admin/onboardings', { config: operator }, (request) =>
-    listApplications(services, requireCaller(request)),
+    listOnboardings(services, requireCaller(request)),
   );
 
   app.post<OnboardingPath & { Body: ReviewDecision }>(
     '/v1/admin/onboardings/:onboardingId/review',
     { config: operator, schema: { params: OnboardingParams, body: ReviewDecision } },
-    (request) => reviewApplication(services, request.params.onboardingId, requireCaller(request), request.body),
+    (request) => reviewOnboarding(services, request.params.onboardingId, requireCaller(request), request.body),
   );
 }

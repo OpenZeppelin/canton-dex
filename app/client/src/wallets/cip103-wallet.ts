@@ -5,48 +5,45 @@ import type {
   TxChangedEvent,
   Wallet,
 } from '@canton-network/core-wallet-dapp-rpc-client';
-import { pingArguments, type PartyChallenge } from '@canton-dex/shared';
+import { createPingArguments, type PartyChallenge } from '@canton-dex/shared';
 
 export type WalletReply<T> = Pick<PromiseWithResolvers<T>, 'resolve' | 'reject'>;
 const walletReplyTimeoutMs = 5 * 60_000;
 
 export type PartyAccount = Readonly<Pick<Wallet, 'partyId' | 'disabled'> & { primary?: Wallet['primary'] }>;
 
-export const sessionExpired = 'Your wallet session expired. Connect again.';
+/** A transaction for the wallet to prepare, approve and submit. The wallet tracks its approval by `commandId`. */
+export type WalletTransaction = PrepareExecuteParams & { commandId: string };
+
+export const sessionExpiredMessage = 'Your wallet session expired. Connect again.';
+export const walletChangedMessage = 'The wallet account or network changed. Connect again.';
+export const walletDisconnectedMessage = 'The wallet disconnected. Connect again.';
+export const walletWindowClosedMessage = 'Wallet window closed.';
 type Disconnected = (reason?: string) => void;
 
-export interface PartyWallet {
+export interface Cip103Wallet {
   /** The reference Gateway approves with its primary account. */
   readonly requiresPrimary: boolean;
   connect(creation?: { userId: string; openForm: boolean }): Promise<void>;
-  accounts(): Promise<readonly PartyAccount[]>;
+  listAccounts(): Promise<readonly PartyAccount[]>;
   /** Requests wallet approval. The venue confirms the Ping in Canton. */
   approvePing(challenge: PartyChallenge, onLateFailure?: (reason: Error) => void, resuming?: boolean): Promise<void>;
-  create?(): void;
+  /**
+   * Asks the wallet to approve and submit the transaction. A repeated call for the same `commandId`
+   * follows the pending approval instead of preparing the transaction again.
+   */
+  approveTransaction(
+    transaction: WalletTransaction,
+    onLateFailure?: (reason: Error) => void,
+    resuming?: boolean,
+  ): Promise<void>;
+  openCreation?(): void;
   readonly creationInstructions?: string | undefined;
   reserve?(): void;
   release?(): void;
   /** `disconnected` receives a reason when the wallet knows one, such as an expired session. */
   subscribe(changed: () => void, disconnected: Disconnected): () => void;
   dispose(): void;
-}
-
-export function readWalletSession(key: string): string | null {
-  try {
-    return window.sessionStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-export function writeWalletSession(key: string, value: string | null): boolean {
-  try {
-    if (value === null) window.sessionStorage.removeItem(key);
-    else window.sessionStorage.setItem(key, value);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 export function isWalletConnected(connection: unknown): connection is { isConnected: true; isNetworkConnected: true } {
@@ -73,7 +70,7 @@ export class WalletNotifications {
     };
   };
 
-  accountsChanged = () => {
+  onAccountsChanged = () => {
     this.listeners?.changed();
   };
   // Window and stream events call this with their event, so it takes no reason.
@@ -82,7 +79,7 @@ export class WalletNotifications {
   };
   /** The wallet rejected the session's credentials. Pending requests fail with the same reason. */
   expire = () => {
-    this.end(sessionExpired);
+    this.end(sessionExpiredMessage);
   };
   private end(reason?: string) {
     const listeners = this.listeners;
@@ -90,7 +87,7 @@ export class WalletNotifications {
     this.dispose(reason);
     listeners?.disconnected(reason);
   }
-  statusChanged = (value: unknown) => {
+  onStatusChanged = (value: unknown) => {
     const next = value as Partial<StatusEvent> | null;
     const previous = this.status;
     if (
@@ -107,12 +104,12 @@ export class WalletNotifications {
       ...(next.network && { network: { ...next.network } }),
       ...(next.session && { session: { ...next.session } }),
     };
-    this.accountsChanged();
+    this.onAccountsChanged();
   };
 }
 
 /** Both wallet transports emit txChanged for all transactions, including intermediate states. */
-export function pingReply(
+export function createPingReply(
   commandId: string,
   signal: AbortSignal,
   { resolve, reject }: WalletReply<undefined>,
@@ -141,7 +138,7 @@ export function pingReply(
 }
 
 /** A popup or extension can disappear without returning an RPC response. */
-export async function walletReply<T>(
+export async function waitForWalletReply<T>(
   lifetime: AbortSignal,
   start: (signal: AbortSignal, reply: WalletReply<T>) => Promise<void>,
   timeoutMessage = 'The wallet request timed out. Check confirmation.',
@@ -166,8 +163,8 @@ export async function walletReply<T>(
   }
 }
 
-export function walletRequest<T>(lifetime: AbortSignal, request: () => Promise<T>, timeoutMessage?: string) {
-  return walletReply<T>(lifetime, (_, { resolve }) => request().then(resolve), timeoutMessage);
+export function sendWalletRequest<T>(lifetime: AbortSignal, request: () => Promise<T>, timeoutMessage?: string) {
+  return waitForWalletReply<T>(lifetime, (_, { resolve }) => request().then(resolve), timeoutMessage);
 }
 
 export async function listAllocatedAccounts(
@@ -176,7 +173,7 @@ export async function listAllocatedAccounts(
   timeoutMessage: string,
   networkId?: string,
 ) {
-  const accounts = await walletRequest(lifetime, listAccounts, timeoutMessage);
+  const accounts = await sendWalletRequest(lifetime, listAccounts, timeoutMessage);
   lifetime.throwIfAborted();
   return accounts.filter(
     (account) =>
@@ -184,7 +181,7 @@ export async function listAllocatedAccounts(
   );
 }
 
-export function pingCommands({
+export function createPingCommands({
   preparationId,
   partyId,
   operator,
@@ -196,6 +193,6 @@ export function pingCommands({
     commandId: preparationId,
     actAs: [partyId],
     synchronizerId,
-    commands: [{ CreateCommand: { templateId, createArguments: pingArguments(partyId, operator, challenge) } }],
+    commands: [{ CreateCommand: { templateId, createArguments: createPingArguments(partyId, operator, challenge) } }],
   } satisfies PrepareExecuteParams;
 }

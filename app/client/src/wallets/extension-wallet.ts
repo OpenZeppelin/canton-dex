@@ -3,19 +3,24 @@ import { DappClient } from '@canton-network/dapp-sdk';
 import { toJsonRpcError } from '@canton-network/core-rpc-errors';
 import { WindowTransport } from '@canton-network/core-rpc-transport';
 import { isSpliceMessageEvent, WalletEvent } from '@canton-network/core-types';
-import { isUserRejection } from './wallet.js';
+
 import {
   isWalletConnected,
   listAllocatedAccounts,
-  pingCommands,
-  pingReply,
-  walletReply,
-  walletRequest,
+  createPingCommands,
+  createPingReply,
+  waitForWalletReply,
+  sendWalletRequest,
+  walletDisconnectedMessage,
   WalletNotifications,
-  type PartyWallet,
-} from './party-wallet.js';
+  type Cip103Wallet,
+} from './cip103-wallet.js';
+import { isUserRejection } from './wallet-errors.js';
 
-export function extensionWallet(target: string | NonNullable<Window['canton']>): PartyWallet {
+/** The provider ID the official Canton wallet extension reports in its status. */
+const officialProviderId = 'browser:ext:canton-wallet';
+
+export function createExtensionWallet(target: string | NonNullable<Window['canton']>): Cip103Wallet {
   const transport = typeof target === 'string' ? new WindowTransport(window, { target }) : target;
   // Subscribe separately below so dispose can remove the SDK transport's window listener.
   const provider =
@@ -23,24 +28,27 @@ export function extensionWallet(target: string | NonNullable<Window['canton']>):
   // window.canton narrows the ledgerApi parameter type; the four wallet methods have identical signatures.
   const client = new DappClient(provider as ConstructorParameters<typeof DappClient>[0]);
   let pendingPing:
-    | (ReturnType<typeof pingReply> & { preparationId: string; onLateFailure: ((reason: Error) => void) | undefined })
+    | (ReturnType<typeof createPingReply> & {
+        preparationId: string;
+        onLateFailure: ((reason: Error) => void) | undefined;
+      })
     | undefined;
   let executedPingId: string | undefined;
   let submitting = false;
   const lifetime = new AbortController();
   const notifications = new WalletNotifications(dispose);
-  const official = () => notifications.status?.provider?.id === 'browser:ext:canton-wallet';
+  const isOfficial = () => notifications.status?.provider?.id === officialProviderId;
   // The extension's status RPC can omit the identity already delivered by its connect event.
-  const statusChanged = (value: unknown) => {
+  const onStatusChanged = (value: unknown) => {
     if (typeof value !== 'object' || value === null || !('connection' in value)) {
       notifications.disconnect();
       return;
     }
-    notifications.statusChanged({ ...notifications.status, ...value });
+    notifications.onStatusChanged({ ...notifications.status, ...value });
   };
   const events: Record<string, (value: unknown) => void> = {
-    accountsChanged: notifications.accountsChanged,
-    statusChanged,
+    accountsChanged: notifications.onAccountsChanged,
+    statusChanged: onStatusChanged,
     disconnect: notifications.disconnect,
     txChanged: (value) => pendingPing?.receive(value),
   };
@@ -77,14 +85,14 @@ export function extensionWallet(target: string | NonNullable<Window['canton']>):
     clearPing();
     notifications.status = undefined;
     unsubscribe();
-    lifetime.abort(new Error('The wallet disconnected. Connect again.'));
+    lifetime.abort(new Error(walletDisconnectedMessage));
   }
 
   return {
     requiresPrimary: false,
     async connect() {
       const connectTimeoutMessage = 'The wallet did not respond. Open your wallet and try connecting again.';
-      const result: unknown = await walletRequest(lifetime.signal, () => client.connect(), connectTimeoutMessage);
+      const result: unknown = await sendWalletRequest(lifetime.signal, () => client.connect(), connectTimeoutMessage);
       if (!isWalletConnected(result)) {
         const reason =
           result && typeof result === 'object' && 'networkReason' in result && typeof result.networkReason === 'string'
@@ -92,15 +100,15 @@ export function extensionWallet(target: string | NonNullable<Window['canton']>):
             : '';
         throw new Error(reason || 'Open your wallet, sign in and connect to the network.');
       }
-      const status = await walletRequest(lifetime.signal, () => client.status(), connectTimeoutMessage);
+      const status = await sendWalletRequest(lifetime.signal, () => client.status(), connectTimeoutMessage);
       lifetime.signal.throwIfAborted();
-      statusChanged(status);
+      onStatusChanged(status);
       lifetime.signal.throwIfAborted();
     },
     get creationInstructions() {
-      if (official()) return 'Open Canton Wallet, choose Parties, then New. Return here and refresh your accounts.';
+      if (isOfficial()) return 'Open Canton Wallet, choose Parties, then New. Return here and refresh your accounts.';
     },
-    accounts() {
+    listAccounts() {
       return listAllocatedAccounts(
         lifetime.signal,
         () => client.listAccounts(),
@@ -108,19 +116,22 @@ export function extensionWallet(target: string | NonNullable<Window['canton']>):
         notifications.status?.network?.networkId,
       );
     },
-    async approvePing(challenge, onLateFailure) {
+    approvePing(challenge, onLateFailure) {
+      return this.approveTransaction(createPingCommands(challenge), onLateFailure);
+    },
+    async approveTransaction(transaction, onLateFailure) {
       lifetime.signal.throwIfAborted();
       if (submitting) throw new Error('A wallet approval is already pending.');
-      const { preparationId } = challenge;
+      const preparationId = transaction.commandId;
       if (executedPingId === preparationId) return;
       if (pendingPing?.preparationId === preparationId) {
         pendingPing.onLateFailure = onLateFailure;
-        throw new Error('Check the existing Ping approval in your wallet.');
+        throw new Error('Check the existing transaction approval in your wallet.');
       }
       submitting = true;
       try {
-        await walletReply<undefined>(lifetime.signal, async (signal, reply) => {
-          const handler = pingReply(
+        await waitForWalletReply<undefined>(lifetime.signal, async (signal, reply) => {
+          const handler = createPingReply(
             preparationId,
             signal,
             reply,
@@ -132,12 +143,12 @@ export function extensionWallet(target: string | NonNullable<Window['canton']>):
           );
           const current = (pendingPing = { ...handler, preparationId, onLateFailure });
           try {
-            await client.prepareExecute(pingCommands(challenge));
+            await client.prepareExecute(transaction);
           } catch (cause) {
             if (pendingPing === current && isUserRejection(cause)) current.fail(toJsonRpcError(cause));
             throw cause;
           }
-          if (!official()) reply.resolve(undefined);
+          if (!isOfficial()) reply.resolve(undefined);
         });
       } finally {
         submitting = false;

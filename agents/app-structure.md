@@ -14,13 +14,13 @@ The application lives in `app/`. The contract build generates backend package ID
 | `scripts/` | Contract build, test and deployment scripts, plus LocalNet and Compose helpers |
 | `e2e/` | End-to-end tests |
 
-Define API schemas and types once in `app/shared/` and reuse them across the backend, client and frontend. When two packages need the same rule, define one helper in `app/shared/` and import it from the package entry point that exports it. For example, the backend and frontend use `registrationPartyHint` to select the party name for registration.
+Define API schemas and types once in `app/shared/` and reuse them across the backend, client and frontend. When two packages need the same rule, define one helper in `app/shared/` and import it from the package entry point that exports it. For example, the backend and frontend use `getRegistrationPartyHint` to select the party name for registration.
 
 ## Client wallets
 
 For CIP-0103 wallets, use `@canton-network/dapp-sdk` in `app/client/src/wallets/`. Its picker connects users to compatible browser extensions or remote Wallet Gateways. Use the connected wallet to list the parties it exposes and request transaction signing and submission. [Canton dApp SDK](https://github.com/canton-network/wallet/blob/main/sdk/dapp-sdk/README.md)
 
-The existing MetaMask Canton Snap integration in `metamask.ts` uses MetaMask’s Snap API.
+The existing MetaMask Canton Snap integration in `snap-wallet.ts` uses MetaMask’s Snap API.
 
 ## Backend
 

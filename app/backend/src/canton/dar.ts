@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
-import { requireObject, requireText, type Template } from './ledger.js';
+import { type Template } from './ledger.js';
+import { requireObject, requireText } from './helpers.js';
 
 /** The manifest that the contracts build writes next to the DAR. */
 interface DarManifest {
@@ -8,7 +9,7 @@ interface DarManifest {
 }
 
 /** Reads the manifest of the DAR at this path. */
-export async function readDarManifest(darPath: string): Promise<DarManifest> {
+export async function loadDarManifest(darPath: string): Promise<DarManifest> {
   const path = darPath.replace(/\.dar$/, '.json');
   const manifest = JSON.parse(await readFile(path, 'utf8')) as DarManifest;
   if (!Object.hasOwn(requireObject(manifest.packages), requireText(manifest.main_package_id)))
@@ -17,11 +18,11 @@ export async function readDarManifest(darPath: string): Promise<DarManifest> {
 }
 
 /** Builds template IDs pinned to this package and queries using its name in the DAR. */
-export function packageById(manifest: DarManifest, id: string) {
+export function getPackageById(manifest: DarManifest, id: string) {
   const name = requireText(manifest.packages[id]?.name);
   return {
     id,
-    template: (qualifiedName: string): Template => ({
+    getTemplate: (qualifiedName: string): Template => ({
       id: `${id}:${qualifiedName}`,
       query: `#${name}:${qualifiedName}`,
     }),
@@ -29,18 +30,8 @@ export function packageById(manifest: DarManifest, id: string) {
 }
 
 /** Finds the DAR's only package with this name. */
-export function namedPackage(manifest: DarManifest, name: string) {
+export function requireNamedPackage(manifest: DarManifest, name: string) {
   const [id, ...duplicates] = Object.keys(manifest.packages).filter((id) => manifest.packages[id]?.name === name);
   if (!id || duplicates.length) throw new Error(`Expected one ${name} package in the configured DAR`);
-  return packageById(manifest, id);
-}
-
-/** Caches a successful load until restart. If the load fails, the next call tries again. */
-export function cachedLoad<T>(load: () => Promise<T>): () => Promise<T> {
-  let loading: Promise<T> | undefined;
-  return () =>
-    (loading ??= load().catch((error: unknown) => {
-      loading = undefined;
-      throw error;
-    }));
+  return getPackageById(manifest, id);
 }

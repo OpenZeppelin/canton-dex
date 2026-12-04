@@ -9,9 +9,9 @@ import * as partyTopology from '../../../src/onboarding/party-topology.js';
 import * as catalogue from '../../../src/venue/pools.js';
 import type { Caller } from '../../../src/iam/authentication.js';
 import { dexIdentityProviderId } from '../../../src/platform/config.js';
-import { unusedDatabase } from '../../database-fixture.js';
-import { fakeLedger, type Routes } from '../../ledger-fixture.js';
-import { registration, walletKey, walletSignature } from '../../topology-fixture.js';
+import { createUnusedDatabase } from '../../database-fixture.js';
+import { createFakeLedger, type Routes, createCantonError, createActAs } from '../../ledger-fixture.js';
+import { createRegistration, createWalletKey, createWalletSignature } from '../../topology-fixture.js';
 
 const trader: Caller = {
   account: {
@@ -25,26 +25,24 @@ const trader: Caller = {
 };
 const SYNCHRONIZER = 'global-domain::1220bb';
 const DEX_PACKAGE = 'dex-package-id';
-const canActAs = (party: string) => ({ kind: { CanActAs: { value: { party } } } });
-const cantonError = (fields: object) => Object.assign(new Error('Canton error'), fields);
 
-let traderTransport: ReturnType<typeof fakeLedger>['transport'];
-let operatorTransport: ReturnType<typeof fakeLedger>['transport'];
+let traderTransport: ReturnType<typeof createFakeLedger>['transport'];
+let operatorTransport: ReturnType<typeof createFakeLedger>['transport'];
 
 function connect(traderRoutes: Routes, operatorRoutes: Routes = {}) {
-  const traderLedger = fakeLedger(traderRoutes);
-  const operatorLedger = fakeLedger(operatorRoutes);
+  const traderLedger = createFakeLedger(traderRoutes);
+  const operatorLedger = createFakeLedger(operatorRoutes);
   traderTransport = traderLedger.transport;
   operatorTransport = operatorLedger.transport;
-  const forCaller = vi.spyOn(ledgerModule, 'ledgerForCaller').mockReturnValue(traderLedger.api);
+  const forCaller = vi.spyOn(ledgerModule, 'createLedgerForCaller').mockReturnValue(traderLedger.api);
   vi.spyOn(catalogue.operatorLedger, 'api', 'get').mockReturnValue(operatorLedger.api);
-  vi.spyOn(catalogue.operatorLedger, 'primaryParty').mockResolvedValue('operator::1220');
+  vi.spyOn(catalogue.operatorLedger, 'loadPrimaryParty').mockResolvedValue('operator::1220');
   return forCaller;
 }
 
 beforeEach(() => {
   vi.restoreAllMocks();
-  vi.spyOn(packageManifest, 'packages').mockResolvedValue({ dexId: DEX_PACKAGE } as packageManifest.Packages);
+  vi.spyOn(packageManifest, 'loadPackages').mockResolvedValue({ dexId: DEX_PACKAGE } as packageManifest.Packages);
 });
 
 describe('enabling a trader', () => {
@@ -63,7 +61,7 @@ describe('enabling a trader', () => {
     connect(
       {},
       {
-        'POST /v2/users': () => Promise.reject(cantonError({ code: 'USER_ALREADY_EXISTS' })),
+        'POST /v2/users': () => Promise.reject(createCantonError({ code: 'USER_ALREADY_EXISTS' })),
         'GET /v2/users/{user-id}': { user },
       },
     );
@@ -83,9 +81,9 @@ describe('enabling a trader', () => {
     [{ grpcCodeValue: 7, code: 'arbitrary-participant-text' }, 'PERMISSION_DENIED'],
     [{ code: 'arbitrary-participant-text' }, 'UNKNOWN'],
   ] as const)('logs only the gRPC status of a Gateway provisioning failure (%j)', async (fields, grpcStatus) => {
-    const failure = cantonError({ ...fields, cause: trader.accessToken });
+    const failure = createCantonError({ ...fields, cause: trader.accessToken });
     connect({}, { 'POST /v2/users': () => Promise.reject(failure) });
-    const db = unusedDatabase();
+    const db = createUnusedDatabase();
     vi.spyOn(onboardingStore, 'requirePartyCreationApproval').mockResolvedValue(undefined);
     const log = { warn: vi.fn() };
     await expect(ensureWalletUser({ db, parties: externalParties, log }, trader)).rejects.toMatchObject({
@@ -124,8 +122,8 @@ describe('preparing a party', () => {
   it.each(['ED25519', 'SECP256K1'] as const)(
     'asks Canton for the topology of a %s key and returns it once verified',
     async (algorithm) => {
-      const key = walletKey(algorithm);
-      const { topology } = await registration(key, { partyId: `dex_acme::${key.fingerprint}` });
+      const key = createWalletKey(algorithm);
+      const { topology } = await createRegistration(key, { partyId: `dex_acme::${key.fingerprint}` });
       const forCaller = connect(
         {
           'GET /v2/parties/participant-id': { participantId: topology.participantId },
@@ -138,7 +136,7 @@ describe('preparing a party', () => {
         },
         venue,
       );
-      const absent = vi.spyOn(partyTopology, 'effectiveParty').mockResolvedValue(undefined);
+      const absent = vi.spyOn(partyTopology, 'loadEffectiveParty').mockResolvedValue(undefined);
 
       expect(await externalParties.prepare(trader, 'dex_acme', key.publicKey)).toEqual(topology);
       expect(forCaller).toHaveBeenCalledWith(expect.any(String), 'trader-token');
@@ -163,12 +161,14 @@ describe('preparing a party', () => {
   it('propagates a participant ID failure while the operator primary party is pending', async () => {
     const failure = new Error('Participant ID unavailable');
     connect({ 'GET /v2/parties/participant-id': () => Promise.reject(failure) }, venue);
-    const primaryParty = vi
-      .spyOn(catalogue.operatorLedger, 'primaryParty')
+    const loadPrimaryParty = vi
+      .spyOn(catalogue.operatorLedger, 'loadPrimaryParty')
       .mockImplementation(() => setImmediate('operator::1220'));
 
-    await expect(externalParties.prepare(trader, 'dex_acme', walletKey('ED25519').publicKey)).rejects.toBe(failure);
-    expect(primaryParty).toHaveBeenCalledOnce();
+    await expect(externalParties.prepare(trader, 'dex_acme', createWalletKey('ED25519').publicKey)).rejects.toBe(
+      failure,
+    );
+    expect(loadPrimaryParty).toHaveBeenCalledOnce();
     expect(operatorTransport.get).not.toHaveBeenCalled();
     await setImmediate();
   });
@@ -190,7 +190,7 @@ describe('preparing a party', () => {
         { 'GET /v2/parties/participant-id': { participantId: 'venue::1220aa' } },
         { 'GET /v2/state/connected-synchronizers': { connectedSynchronizers } },
       );
-      await expect(externalParties.prepare(trader, 'dex_acme', walletKey('SECP256K1').publicKey)).rejects.toThrow(
+      await expect(externalParties.prepare(trader, 'dex_acme', createWalletKey('SECP256K1').publicKey)).rejects.toThrow(
         'exactly one venue synchronizer',
       );
       expect(traderTransport.post).not.toHaveBeenCalled();
@@ -198,10 +198,10 @@ describe('preparing a party', () => {
   );
 
   it('answers a conflict, without generating anything, when the party already exists', async () => {
-    const key = walletKey('SECP256K1');
-    const { mapping } = await registration(key);
+    const key = createWalletKey('SECP256K1');
+    const { mapping } = await createRegistration(key);
     connect({ 'GET /v2/parties/participant-id': { participantId: 'venue::1220aa' } }, venue);
-    vi.spyOn(partyTopology, 'effectiveParty').mockResolvedValue(mapping);
+    vi.spyOn(partyTopology, 'loadEffectiveParty').mockResolvedValue(mapping);
     await expect(externalParties.prepare(trader, 'dex_acme', key.publicKey)).rejects.toMatchObject({
       status: 409,
       code: 'PARTY_ALREADY_EXISTS',
@@ -209,13 +209,13 @@ describe('preparing a party', () => {
     expect(traderTransport.post).not.toHaveBeenCalled();
   });
 
-  it.each<[string, (key: ReturnType<typeof walletKey>) => object]>([
+  it.each<[string, (key: ReturnType<typeof createWalletKey>) => object]>([
     ['another fingerprint', () => ({ publicKeyFingerprint: `1220${'0'.repeat(64)}` })],
     ['another party name', (key) => ({ partyId: `dex_other::${key.fingerprint}` })],
     ['another namespace', () => ({ partyId: `dex_acme::1220${'0'.repeat(64)}` })],
   ])('refuses a generated topology with %s', async (_case, change) => {
-    const key = walletKey('SECP256K1');
-    const { topology } = await registration(key, { partyId: `dex_acme::${key.fingerprint}` });
+    const key = createWalletKey('SECP256K1');
+    const { topology } = await createRegistration(key, { partyId: `dex_acme::${key.fingerprint}` });
     const generated = {
       partyId: topology.partyId,
       publicKeyFingerprint: key.fingerprint,
@@ -229,15 +229,15 @@ describe('preparing a party', () => {
       },
       venue,
     );
-    vi.spyOn(partyTopology, 'effectiveParty').mockResolvedValue(undefined);
+    vi.spyOn(partyTopology, 'loadEffectiveParty').mockResolvedValue(undefined);
     await expect(externalParties.prepare(trader, 'dex_acme', key.publicKey)).rejects.toThrow(
       'Unexpected generated party identity',
     );
   });
 
   it('refuses a generated topology that registers another host than this participant', async () => {
-    const key = walletKey('SECP256K1');
-    const { topology } = await registration(key, {
+    const key = createWalletKey('SECP256K1');
+    const { topology } = await createRegistration(key, {
       partyId: `dex_acme::${key.fingerprint}`,
       participantId: 'elsewhere::1220',
     });
@@ -253,7 +253,7 @@ describe('preparing a party', () => {
       },
       venue,
     );
-    vi.spyOn(partyTopology, 'effectiveParty').mockResolvedValue(undefined);
+    vi.spyOn(partyTopology, 'loadEffectiveParty').mockResolvedValue(undefined);
     await expect(externalParties.prepare(trader, 'dex_acme', key.publicKey)).rejects.toMatchObject({
       status: 409,
       code: 'PARTY_TOPOLOGY_CHANGED',
@@ -268,9 +268,9 @@ describe('allocating a party', () => {
   ] as const)(
     'submits the %s signature as %s for the trader to act as the party',
     async (algorithm, format, signingAlgorithmSpec) => {
-      const key = walletKey(algorithm);
-      const { topology } = await registration(key);
-      const signature = walletSignature(key, topology.multiHash);
+      const key = createWalletKey(algorithm);
+      const { topology } = await createRegistration(key);
+      const signature = createWalletSignature(key, topology.multiHash);
       connect({ 'POST /v2/parties/external/allocate': { partyId: topology.partyId } });
       await externalParties.allocate(trader, topology, signature);
       expect(traderTransport.post).toHaveBeenCalledExactlyOnceWith('/v2/parties/external/allocate', {
@@ -287,8 +287,8 @@ describe('allocating a party', () => {
   );
 
   it('re-verifies the stored topology and sends nothing if it no longer matches its key', async () => {
-    const key = walletKey('SECP256K1');
-    const { topology } = await registration(key);
+    const key = createWalletKey('SECP256K1');
+    const { topology } = await createRegistration(key);
     connect({ 'POST /v2/parties/external/allocate': { partyId: topology.partyId } });
     await expect(
       externalParties.allocate(trader, { ...topology, publicKeyFingerprint: `1220${'0'.repeat(64)}` }, 'AAAA'),
@@ -303,7 +303,7 @@ describe('allocating a party', () => {
   });
 
   it('fails when Canton allocated another party than the signed one', async () => {
-    const { topology } = await registration(walletKey('SECP256K1'));
+    const { topology } = await createRegistration(createWalletKey('SECP256K1'));
     connect({ 'POST /v2/parties/external/allocate': { partyId: 'another::1220' } });
     await expect(externalParties.allocate(trader, topology, 'AAAA')).rejects.toThrow('Allocated party differs');
   });
@@ -327,8 +327,8 @@ describe('allocating a party', () => {
       },
     ],
   ])('treats %s as a lost earlier response, to be confirmed by the caller', async (_case, error) => {
-    const { topology } = await registration(walletKey('SECP256K1'));
-    connect({ 'POST /v2/parties/external/allocate': () => Promise.reject(cantonError(error)) });
+    const { topology } = await createRegistration(createWalletKey('SECP256K1'));
+    connect({ 'POST /v2/parties/external/allocate': () => Promise.reject(createCantonError(error)) });
     await expect(externalParties.allocate(trader, topology, 'AAAA')).resolves.toBeUndefined();
   });
 
@@ -339,27 +339,32 @@ describe('allocating a party', () => {
       { status: 400, code: 'PARTY_ALLOCATION_REJECTED' },
     ],
     [
+      'an exhausted allocation quota',
+      { code: 'PERMISSION_DENIED', grpcCodeValue: 7, cause: 'User quota of party allocations exhausted' },
+      { status: 403, code: 'PARTY_ALLOCATION_LIMIT' },
+    ],
+    [
       'a denied permission',
       { code: 'PERMISSION_DENIED', grpcCodeValue: 7 },
-      { status: 403, code: 'PARTY_ALLOCATION_REJECTED' },
+      { status: 403, code: 'PARTY_ALLOCATION_DENIED' },
     ],
     [
       'an unauthenticated call',
       { code: 'UNAUTHENTICATED', grpcCodeValue: 16 },
-      { status: 403, code: 'PARTY_ALLOCATION_REJECTED' },
+      { status: 401, code: 'PARTY_SESSION_EXPIRED' },
     ],
   ])('reports %s as a rejected allocation', async (_case, error, expected) => {
-    const { topology } = await registration(walletKey('SECP256K1'));
-    connect({ 'POST /v2/parties/external/allocate': () => Promise.reject(cantonError(error)) });
+    const { topology } = await createRegistration(createWalletKey('SECP256K1'));
+    connect({ 'POST /v2/parties/external/allocate': () => Promise.reject(createCantonError(error)) });
     await expect(externalParties.allocate(trader, topology, 'AAAA')).rejects.toMatchObject(expected);
   });
 
   it.each<[string, unknown]>([
-    ['an unavailable participant', cantonError({ code: 'UNAVAILABLE', grpcCodeValue: 14 })],
+    ['an unavailable participant', createCantonError({ code: 'UNAVAILABLE', grpcCodeValue: 14 })],
     ['a network failure', new TypeError('fetch failed')],
     ['a thrown string', 'boom'],
   ])('passes %s through unchanged, leaving the outcome unknown', async (_case, failure) => {
-    const { topology } = await registration(walletKey('SECP256K1'));
+    const { topology } = await createRegistration(createWalletKey('SECP256K1'));
     connect({
       'POST /v2/parties/external/allocate': () => {
         throw failure;
@@ -373,12 +378,12 @@ describe('confirming a registration', () => {
   const unconfirmed = { status: 503, code: 'PARTY_ALLOCATION_UNCONFIRMED' };
   const now = Date.parse('2026-11-26T12:00:00Z');
 
-  async function registered(changes: Routes = {}, options: Parameters<typeof registration>[1] = {}) {
-    const key = walletKey('SECP256K1');
-    const fixture = await registration(key, options);
+  async function mockRegistered(changes: Routes = {}, options: Parameters<typeof createRegistration>[1] = {}) {
+    const key = createWalletKey('SECP256K1');
+    const fixture = await createRegistration(key, options);
     const { topology } = fixture;
     connect({
-      'GET /v2/users/{user-id}/rights': { rights: [canActAs(topology.partyId)] },
+      'GET /v2/users/{user-id}/rights': { rights: [createActAs(topology.partyId)] },
       'GET /v2/parties/participant-id': { participantId: topology.participantId },
       'GET /v2/parties/{party}': {
         partyDetails: [{ party: topology.partyId, isLocal: true, identityProviderId: dexIdentityProviderId }],
@@ -400,11 +405,11 @@ describe('confirming a registration', () => {
       },
       ...changes,
     });
-    vi.spyOn(partyTopology, 'effectiveParty').mockResolvedValue(fixture.mapping);
+    vi.spyOn(partyTopology, 'loadEffectiveParty').mockResolvedValue(fixture.mapping);
     vi.spyOn(Date, 'now').mockReturnValue(now);
     return fixture;
   }
-  const vetting = (topology: { participantId: string; synchronizerId: string }, entry: object) => ({
+  const createVetting = (topology: { participantId: string; synchronizerId: string }, entry: object) => ({
     vettedPackages: [
       {
         participantId: topology.participantId,
@@ -415,7 +420,7 @@ describe('confirming a registration', () => {
   });
 
   it('confirms a party that is mapped, usable by the trader, local, hosted with confirmation rights and vetted', async () => {
-    const { topology } = await registered();
+    const { topology } = await mockRegistered();
     expect(await externalParties.isRegistered(trader, topology)).toBe(true);
     expect(traderTransport.get).toHaveBeenCalledWith('/v2/users/{user-id}/rights', {
       path: { 'user-id': 'trader-subject' },
@@ -436,33 +441,35 @@ describe('confirming a registration', () => {
   });
 
   it('reports a party that Canton does not know at all as not registered', async () => {
-    const { topology } = await registered({ 'GET /v2/users/{user-id}/rights': { rights: [] } });
-    vi.mocked(partyTopology.effectiveParty).mockResolvedValue(undefined);
+    const { topology } = await mockRegistered({ 'GET /v2/users/{user-id}/rights': { rights: [] } });
+    vi.mocked(partyTopology.loadEffectiveParty).mockResolvedValue(undefined);
     expect(await externalParties.isRegistered(trader, topology)).toBe(false);
     expect(traderTransport.post).not.toHaveBeenCalled();
   });
 
   it('treats a missing rights list like an empty one', async () => {
-    const { topology } = await registered({ 'GET /v2/users/{user-id}/rights': {} });
-    vi.mocked(partyTopology.effectiveParty).mockResolvedValue(undefined);
+    const { topology } = await mockRegistered({ 'GET /v2/users/{user-id}/rights': {} });
+    vi.mocked(partyTopology.loadEffectiveParty).mockResolvedValue(undefined);
     expect(await externalParties.isRegistered(trader, topology)).toBe(false);
   });
 
   it('waits when only one of the mapping and the right to act is in place', async () => {
-    const mapped = await registered({ 'GET /v2/users/{user-id}/rights': { rights: [canActAs('another::1220')] } });
+    const mapped = await mockRegistered({
+      'GET /v2/users/{user-id}/rights': { rights: [createActAs('another::1220')] },
+    });
     await expect(externalParties.isRegistered(trader, mapped.topology)).rejects.toMatchObject(unconfirmed);
-    const entitled = await registered();
-    vi.mocked(partyTopology.effectiveParty).mockResolvedValue(undefined);
+    const entitled = await mockRegistered();
+    vi.mocked(partyTopology.loadEffectiveParty).mockResolvedValue(undefined);
     await expect(externalParties.isRegistered(trader, entitled.topology)).rejects.toMatchObject(unconfirmed);
   });
 
   it.each(['IdentityProviderAdmin', 'ParticipantAdmin'])(
     'refuses a trader whose user holds the %s right',
     async (right) => {
-      const { topology } = await registered();
+      const { topology } = await mockRegistered();
       traderTransport.get.mockImplementation((resource: string) =>
         resource === '/v2/users/{user-id}/rights'
-          ? Promise.resolve({ rights: [canActAs(topology.partyId), { kind: { [right]: { value: {} } } }] })
+          ? Promise.resolve({ rights: [createActAs(topology.partyId), { kind: { [right]: { value: {} } } }] })
           : Promise.reject(new Error(`Unexpected ${resource}`)),
       );
       await expect(externalParties.isRegistered(trader, topology)).rejects.toMatchObject({ status: 403 });
@@ -470,9 +477,9 @@ describe('confirming a registration', () => {
   );
 
   it('marks a mapping that changed since it was signed', async () => {
-    const { topology } = await registered();
-    const other = await registration(walletKey('SECP256K1'), { partyId: topology.partyId });
-    vi.mocked(partyTopology.effectiveParty).mockResolvedValue(other.mapping);
+    const { topology } = await mockRegistered();
+    const other = await createRegistration(createWalletKey('SECP256K1'), { partyId: topology.partyId });
+    vi.mocked(partyTopology.loadEffectiveParty).mockResolvedValue(other.mapping);
     await expect(externalParties.isRegistered(trader, topology)).rejects.toMatchObject({
       status: 409,
       code: 'PARTY_TOPOLOGY_CHANGED',
@@ -481,7 +488,7 @@ describe('confirming a registration', () => {
 
   it('waits while the host is still onboarding', async () => {
     const host = { participantUid: 'venue::1220aa', permission: 2, onboarding: {} };
-    const { topology } = await registered({}, { mapping: { participants: [host] } });
+    const { topology } = await mockRegistered({}, { mapping: { participants: [host] } });
     await expect(externalParties.isRegistered(trader, topology)).rejects.toMatchObject(unconfirmed);
   });
 
@@ -580,15 +587,15 @@ describe('confirming a registration', () => {
     [
       'the vetting starts in the future',
       (t) => ({
-        'POST /v2/package-vetting/list': vetting(t, { validFromInclusive: '2026-11-26T12:00:00.000000001Z' }),
+        'POST /v2/package-vetting/list': createVetting(t, { validFromInclusive: '2026-11-26T12:00:00.000000001Z' }),
       }),
     ],
     [
       'the vetting has ended',
-      (t) => ({ 'POST /v2/package-vetting/list': vetting(t, { validUntilExclusive: '2026-11-26T12:00:00Z' }) }),
+      (t) => ({ 'POST /v2/package-vetting/list': createVetting(t, { validUntilExclusive: '2026-11-26T12:00:00Z' }) }),
     ],
   ])('waits while %s', async (_case, change) => {
-    const fixture = await registered();
+    const fixture = await mockRegistered();
     const routes = change(fixture.topology);
     traderTransport.get.mockImplementation(fakeLedgerOver(traderTransport.get, routes, 'GET'));
     traderTransport.post.mockImplementation(fakeLedgerOver(traderTransport.post, routes, 'POST'));
@@ -603,14 +610,14 @@ describe('confirming a registration', () => {
     ],
     ['has open bounds', {}],
   ])('accepts a vetting that %s', async (_case, bounds) => {
-    const fixture = await registered();
-    traderTransport.post.mockResolvedValue(vetting(fixture.topology, bounds));
+    const fixture = await mockRegistered();
+    traderTransport.post.mockResolvedValue(createVetting(fixture.topology, bounds));
     expect(await externalParties.isRegistered(trader, fixture.topology)).toBe(true);
   });
 
   it.each(['26/11/2026', '2026-02-30T12:00:00Z'])('rejects the invalid package vetting start %s', async (timestamp) => {
-    const fixture = await registered();
-    traderTransport.post.mockResolvedValue(vetting(fixture.topology, { validFromInclusive: timestamp }));
+    const fixture = await mockRegistered();
+    traderTransport.post.mockResolvedValue(createVetting(fixture.topology, { validFromInclusive: timestamp }));
     await expect(externalParties.isRegistered(trader, fixture.topology)).rejects.toThrow('Invalid ledger timestamp');
   });
 });

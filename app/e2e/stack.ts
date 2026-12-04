@@ -5,8 +5,18 @@
 import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign, type KeyObject } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { parseEnv } from 'node:util';
-import { createDexClient, DexClientError, type DexClient, type OnboardingDocument } from '@canton-dex/client';
-import { signingKeyFingerprint, type SigningAlgorithm } from '@canton-dex/shared/topology';
+import {
+  createDexClient,
+  DexClientError,
+  type DexClient,
+  type Onboarding,
+  type OnboardingDocument,
+} from '@canton-dex/client';
+import {
+  computeSigningKeyFingerprint,
+  verifyPreparedTopology,
+  type SigningAlgorithm,
+} from '@canton-dex/shared/topology';
 import { expect } from 'vitest';
 
 const env = Object.assign(
@@ -17,20 +27,20 @@ const env = Object.assign(
   }),
 ) as Record<string, string | undefined>;
 
-function setting(name: string, fallback?: string): string {
+function requireSetting(name: string, fallback?: string): string {
   const value = process.env[name] ?? env[name] ?? fallback;
   if (!value) throw new Error(`${name} is not set`);
   return value;
 }
 
-const keycloakUrl = `http://keycloak.localhost:${setting('KEYCLOAK_PORT')}`;
-const realm = setting('KEYCLOAK_REALM');
+const keycloakUrl = `http://keycloak.localhost:${requireSetting('KEYCLOAK_PORT')}`;
+const realm = requireSetting('KEYCLOAK_REALM');
 const realmUrl = `${keycloakUrl}/realms/${realm}`;
-const clientId = setting('KEYCLOAK_CLIENT_ID');
-const redirectUri = `http://localhost:${setting('FRONTEND_PORT', setting('FRONTEND_INTERNAL_PORT'))}/`;
-export const backendUrl = `http://localhost:${setting('BACKEND_PORT')}`;
-export const ledgerUrl = `http://localhost:${setting('APP_PROVIDER_LEDGER_PORT')}`;
-export const partyPrefix = setting('PARTY_HINT');
+const clientId = requireSetting('KEYCLOAK_CLIENT_ID');
+const redirectUri = `http://localhost:${requireSetting('FRONTEND_PORT', requireSetting('FRONTEND_INTERNAL_PORT'))}/`;
+export const backendUrl = `http://localhost:${requireSetting('BACKEND_PORT')}`;
+export const ledgerUrl = `http://localhost:${requireSetting('APP_PROVIDER_LEDGER_PORT')}`;
+export const partyPrefix = requireSetting('PARTY_HINT');
 
 export interface Session {
   readonly client: DexClient;
@@ -82,14 +92,14 @@ export async function signIn(username: string, password: string): Promise<Sessio
   return {
     accessToken,
     subject: sub,
-    client: createDexClient({ baseUrl: backendUrl, getAccessToken: () => accessToken }),
+    client: createDexClient({ baseUrl: backendUrl, loadAccessToken: () => accessToken }),
   };
 }
 
 export function signInAsOperator(): Promise<Session> {
   return signIn(
-    setting('DEX_DEMO_OPERATOR_USERNAME', 'operator'),
-    setting('DEX_DEMO_OPERATOR_PASSWORD', 'operator-local'),
+    requireSetting('DEX_DEMO_OPERATOR_USERNAME', 'operator'),
+    requireSetting('DEX_DEMO_OPERATOR_PASSWORD', 'operator-local'),
   );
 }
 
@@ -102,8 +112,8 @@ export async function signUpTrader(): Promise<Session & { readonly name: string 
     body: new URLSearchParams({
       grant_type: 'password',
       client_id: 'admin-cli',
-      username: setting('KEYCLOAK_ADMIN'),
-      password: setting('KEYCLOAK_ADMIN_PASSWORD'),
+      username: requireSetting('KEYCLOAK_ADMIN'),
+      password: requireSetting('KEYCLOAK_ADMIN_PASSWORD'),
     }),
   });
   const { access_token: adminToken } = (await admin.json()) as { access_token?: string };
@@ -140,7 +150,7 @@ export async function createWallet(algorithm: SigningAlgorithm): Promise<Wallet>
   return {
     algorithm,
     publicKey: spki.toString('base64'),
-    fingerprint: await signingKeyFingerprint(spki, algorithm),
+    fingerprint: await computeSigningKeyFingerprint(spki, algorithm),
     sign: (multiHash) =>
       sign(algorithm === 'ED25519' ? null : 'sha256', Buffer.from(multiHash, 'base64'), pair.privateKey).toString(
         'base64',
@@ -148,7 +158,7 @@ export async function createWallet(algorithm: SigningAlgorithm): Promise<Wallet>
   };
 }
 
-export function simulatedDocument(changes: Partial<OnboardingDocument> = {}): OnboardingDocument {
+export function createSimulatedDocument(changes: Partial<OnboardingDocument> = {}): OnboardingDocument {
   return {
     id: randomUUID(),
     category: 'IDENTITY',
@@ -158,6 +168,40 @@ export function simulatedDocument(changes: Partial<OnboardingDocument> = {}): On
     simulated: true,
     ...changes,
   };
+}
+
+export const createUniqueHint = () => `dex_e2e_${randomUUID().slice(0, 8)}`;
+
+export async function apply(trader: Session): Promise<Onboarding> {
+  return trader.client.onboarding.submitApplication({
+    legalName: 'End To End Trading',
+    countryCode: 'PT',
+    documents: [createSimulatedDocument()],
+  });
+}
+
+/** Signs up a trader, applies and has the operator approve them for this pool under `partyHint`. */
+export async function approveTrader(operator: Session, poolId: string, partyHint = createUniqueHint()) {
+  const trader = await signUpTrader();
+  const applied = await apply(trader);
+  const approved = await operator.client.admin.reviewOnboarding(applied.id, {
+    decision: 'APPROVED',
+    approvedPoolIds: [poolId],
+    partyHint,
+  });
+  expect(approved.status).toBe('AWAITING_PARTY');
+  return { trader, id: applied.id, partyHint };
+}
+
+/** Prepares the party for the wallet's key, verifies the topology as the wallet adapter does, signs and submits. */
+export async function registerParty(trader: Session, id: string, wallet: Wallet): Promise<Onboarding> {
+  const { party } = await trader.client.onboarding.prepareParty(id, { publicKey: wallet.publicKey });
+  if (!party) throw new Error('The backend returned no preparation');
+  await verifyPreparedTopology(party, wallet.algorithm);
+  return trader.client.onboarding.submitParty(id, {
+    preparationId: party.preparationId,
+    signature: wallet.sign(party.multiHash),
+  });
 }
 
 /** Expects the call to fail with this HTTP status and, when given, this problem code. Returns the problem detail. */
@@ -173,7 +217,7 @@ export async function expectProblem(call: () => Promise<unknown>, status: number
 }
 
 /** Calls the participant's JSON Ledger API with the session's own token, as a wallet or script would. */
-export async function ledger<T>(session: Session, path: string, body?: object): Promise<T> {
+export async function requestLedger<T>(session: Session, path: string, body?: object): Promise<T> {
   const response = await fetch(`${ledgerUrl}${path}`, {
     method: body ? 'POST' : 'GET',
     headers: { authorization: `Bearer ${session.accessToken}`, 'content-type': 'application/json' },

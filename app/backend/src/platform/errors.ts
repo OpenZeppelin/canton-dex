@@ -13,7 +13,8 @@ export class HttpError extends Error {
   }
 }
 
-export const FORBIDDEN = 'This account cannot perform that operation';
+export const FORBIDDEN_MESSAGE = 'This account cannot perform that operation';
+export const REQUEST_FAILED_MESSAGE = 'The request could not be completed';
 
 /** A missing resource, or one that belongs to another account. */
 export class NotFound extends HttpError {
@@ -25,7 +26,7 @@ export class NotFound extends HttpError {
 /** An authenticated caller without the rights for the operation. */
 export class AccessDenied extends HttpError {
   constructor() {
-    super(403, FORBIDDEN);
+    super(403, FORBIDDEN_MESSAGE);
   }
 }
 

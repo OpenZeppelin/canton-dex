@@ -1,21 +1,25 @@
 import { isDeepStrictEqual } from 'node:util';
-import { pingArguments } from '@canton-dex/shared';
+import { createPingArguments } from '@canton-dex/shared';
 import { findPing, pingPackageId, pingTemplateId } from '../canton/ping.js';
 import { scanHistory } from '../canton/history.js';
 import {
-  exercise,
-  packageRegistered,
-  readableParties,
-  requireObject,
-  requireText,
-  serviceUserRights,
+  createExerciseCommand,
+  isPackageRegistered,
+  getReadableParties,
+  listServiceUserRights,
   type Transaction,
 } from '../canton/ledger.js';
 import { HttpError } from '../platform/errors.js';
 import type { StoredPartyChallenge } from '../platform/database.js';
-import { packages, type Packages } from '../venue/packages.js';
-import { delegatedPools, operatorLedger, reviewTransferred, venueSynchronizer } from '../venue/pools.js';
+import { loadPackages, type Packages } from '../venue/packages.js';
+import { listDelegatedPools, operatorLedger, isReviewTransferred, loadVenueSynchronizer } from '../venue/pools.js';
+import {
+  createDuplicatePoolError,
+  createOperatorUnavailableError,
+  createReviewAuthorityChangedError,
+} from './errors.js';
 import { admitParty } from './party-admission.js';
+import { requireObject, requireText } from '../canton/helpers.js';
 
 const GRANT_CHOICE = 'VenueDelegation_GrantPoolAccess';
 
@@ -25,37 +29,33 @@ export interface Issuance {
   readonly grants: { poolId: string; contractId: string; issuer: string }[];
 }
 
+/** One issuance: its command, where the search for it starts, and who receives access to which pools. */
+export interface IssuanceRequest {
+  readonly commandId: string;
+  readonly beginOffset: number;
+  readonly operator: string;
+  readonly trader: string;
+  readonly poolIds: readonly string[];
+}
+
 export interface OnboardingLedger {
   readonly pingTemplateId: string;
-  reviewTransferred(reviewer: string, successor: string, poolIds: readonly string[]): Promise<boolean>;
-  pingContext(): Promise<Pick<StoredPartyChallenge, 'operator' | 'beginOffset'>>;
+  isReviewTransferred(reviewer: string, successor: string, poolIds: readonly string[]): Promise<boolean>;
+  loadPingContext(): Promise<Pick<StoredPartyChallenge, 'operator' | 'beginOffset'>>;
   admitParty(
     party: Pick<StoredPartyChallenge, 'partyId' | 'operator'> & { synchronizerId?: string },
     poolIds: readonly string[],
   ): Promise<{ synchronizerId: string; hosting: 'venue' | 'remote' }>;
   hasPing(challenge: StoredPartyChallenge & { nonce: string; expiresAt: string }): Promise<boolean>;
   /** Reads the current ledger end so onboarding can save it before the first submission. */
-  ledgerEnd(): Promise<number>;
+  loadLedgerEnd(): Promise<number>;
   /** Finds a committed issuance without submitting a command. Undefined means the covered history contains none. */
-  recover(
-    commandId: string,
-    beginOffset: number,
-    operator: string,
-    trader: string,
-    poolIds: readonly string[],
-  ): Promise<Issuance | undefined>;
+  recover(request: IssuanceRequest): Promise<Issuance | undefined>;
   /**
    * Recovers a committed issuance or submits all approved grants in one transaction with the same command ID.
    * Before submission, reports any newer offset through which the command was absent.
    */
-  issue(
-    commandId: string,
-    beginOffset: number,
-    operator: string,
-    trader: string,
-    poolIds: readonly string[],
-    onHistoryChecked?: (throughOffset: number) => Promise<void>,
-  ): Promise<Issuance>;
+  issue(request: IssuanceRequest, onHistoryChecked?: (throughOffset: number) => Promise<void>): Promise<Issuance>;
 }
 
 /** Reads the pool grants from an issuance transaction and rejects anything else it created. */
@@ -87,11 +87,11 @@ function parseIssuance(
   return { updateId: transaction.updateId, grants };
 }
 
-async function operatorReaders(operator: string, unavailable: HttpError) {
-  const rights = await serviceUserRights(operatorLedger).catch(() => []);
-  const parties = readableParties(rights);
-  if (parties !== 'any' && !parties.includes(operator)) throw unavailable;
-  return parties;
+async function loadOperatorReaders(operator: string, unavailable: HttpError) {
+  const rights = await listServiceUserRights(operatorLedger).catch(() => []);
+  const readable = getReadableParties(rights);
+  if (readable.scope === 'parties' && !readable.parties.includes(operator)) throw unavailable;
+  return readable;
 }
 
 /**
@@ -99,11 +99,7 @@ async function operatorReaders(operator: string, unavailable: HttpError) {
  * The operator can still see its exercise after a handover. The DVVs can see the grants.
  */
 async function findIssuance(
-  commandId: string,
-  beginOffset: number,
-  operator: string,
-  trader: string,
-  poolIds: readonly string[],
+  { commandId, beginOffset, operator, trader, poolIds }: IssuanceRequest,
   templates: Packages,
 ) {
   const unavailable = new HttpError(
@@ -114,15 +110,15 @@ async function findIssuance(
   const history = await scanHistory(
     operatorLedger,
     beginOffset,
-    () => operatorReaders(operator, unavailable),
+    () => loadOperatorReaders(operator, unavailable),
     [templates.delegation.query, templates.access.query],
     (tx) => (tx.commandId === commandId ? tx : undefined),
   );
-  if (history === 'incomplete') {
+  if (history.outcome === 'incomplete') {
     throw new HttpError(503, 'The participant cannot verify the full issuance history', 'ISSUANCE_HISTORY_UNAVAILABLE');
   }
+  if (history.outcome === 'absent') return { end: history.end };
   const { end, result: transaction } = history;
-  if (!transaction) return { end };
   const issuance = parseIssuance(transaction, templates, trader, poolIds);
   const grantedContractIds = transaction.events
     .flatMap((event) => ('ExercisedEvent' in event ? [event.ExercisedEvent] : []))
@@ -144,7 +140,7 @@ async function findIssuance(
 }
 
 async function requirePingPackage() {
-  if (!(await packageRegistered(operatorLedger.api, pingPackageId))) {
+  if (!(await isPackageRegistered(operatorLedger.api, pingPackageId))) {
     throw new HttpError(
       503,
       `The venue participant is missing the trusted Ping package ${pingPackageId}. Contact the venue operator.`,
@@ -155,14 +151,14 @@ async function requirePingPackage() {
 
 export const onboardingLedger: OnboardingLedger = {
   pingTemplateId,
-  reviewTransferred,
-  async pingContext() {
-    const operator = await operatorLedger.primaryParty();
-    const [beginOffset] = await Promise.all([operatorLedger.ledgerEnd(), requirePingPackage()]);
+  isReviewTransferred,
+  async loadPingContext() {
+    const operator = await operatorLedger.loadPrimaryParty();
+    const [beginOffset] = await Promise.all([operatorLedger.loadLedgerEnd(), requirePingPackage()]);
     return { operator, beginOffset };
   },
   async admitParty({ partyId, operator, synchronizerId: expected }, poolIds) {
-    const synchronizerId = await venueSynchronizer(operator);
+    const synchronizerId = await loadVenueSynchronizer(operator);
     if (expected && expected !== synchronizerId) {
       throw new HttpError(409, 'The venue synchronizer changed. Link the party again.', 'PARTY_CHALLENGE_REPLACED');
     }
@@ -171,15 +167,15 @@ export const onboardingLedger: OnboardingLedger = {
   async hasPing(challenge) {
     const unavailable = new HttpError(503, 'The service cannot read the operator’s Ping history');
     const result = await findPing(operatorLedger, {
-      ...pingArguments(challenge.partyId, challenge.operator, challenge.nonce),
+      ...createPingArguments(challenge.partyId, challenge.operator, challenge.nonce),
       synchronizerId: challenge.synchronizerId,
       afterOffset: challenge.beginOffset,
       recordedThrough: challenge.expiresAt,
     }).catch(() => {
       throw unavailable;
     });
-    if (result === true) return true;
-    await operatorReaders(challenge.operator, unavailable);
+    if (result === 'found') return true;
+    await loadOperatorReaders(challenge.operator, unavailable);
     if (result === 'incomplete')
       throw new HttpError(
         503,
@@ -190,34 +186,34 @@ export const onboardingLedger: OnboardingLedger = {
     await requirePingPackage();
     return false;
   },
-  ledgerEnd: () => operatorLedger.ledgerEnd(),
-  async recover(commandId, beginOffset, operator, trader, poolIds) {
-    return (await findIssuance(commandId, beginOffset, operator, trader, poolIds, await packages())).issuance;
+  loadLedgerEnd: () => operatorLedger.loadLedgerEnd(),
+  async recover(request) {
+    return (await findIssuance(request, await loadPackages())).issuance;
   },
-  async issue(commandId, beginOffset, operator, trader, poolIds, onHistoryChecked) {
+  async issue(request, onHistoryChecked) {
+    const { commandId, beginOffset, operator, trader, poolIds } = request;
     if (poolIds.length === 0 || new Set(poolIds).size !== poolIds.length)
       throw new Error('Expected distinct approved pools');
-    const templates = await packages();
-    const findCommitted = () => findIssuance(commandId, beginOffset, operator, trader, poolIds, templates);
+    const templates = await loadPackages();
+    const findCommitted = () => findIssuance(request, templates);
     const history = await findCommitted();
     if (history.issuance) return history.issuance;
-    const approvedPools = (await delegatedPools(operator))?.filter((pool) => poolIds.includes(pool.poolId)) ?? [];
+    const approvedPools = (await listDelegatedPools(operator))?.filter((pool) => poolIds.includes(pool.poolId)) ?? [];
     if (new Set(approvedPools.map((pool) => pool.poolId)).size !== approvedPools.length) {
-      throw new HttpError(
-        503,
-        'An approved pool has more than one active configuration or delegation. Contact the venue operator.',
-      );
+      throw createDuplicatePoolError();
     }
     if (approvedPools.length !== poolIds.length) {
       // The old delegation can have committed the grant immediately before the handover archived it.
       const { issuance } = await findCommitted();
       if (issuance) return issuance;
-      throw new HttpError(409, 'The venue operator must review the selected pools again', 'REVIEW_AUTHORITY_CHANGED');
+      throw createReviewAuthorityChangedError();
     }
-    if ((await operatorLedger.primaryParty()) !== operator)
-      throw new HttpError(503, 'The reviewing operator is unavailable');
+    if ((await operatorLedger.loadPrimaryParty()) !== operator) throw createOperatorUnavailableError();
     const commands = approvedPools.map((pool) =>
-      exercise(templates.delegation, pool.delegationCid, GRANT_CHOICE, { configCid: pool.configCid, trader }),
+      createExerciseCommand(templates.delegation, pool.delegationCid, GRANT_CHOICE, {
+        configCid: pool.configCid,
+        trader,
+      }),
     );
     const dvvs = [...new Set(approvedPools.map((pool) => pool.dvv))];
     // No matching command committed through this offset. Canton deduplicates anything still in flight after it.

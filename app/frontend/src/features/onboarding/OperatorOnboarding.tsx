@@ -20,17 +20,20 @@ import {
 import { Value } from '@sinclair/typebox/value';
 import { useState } from 'react';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
-import { ApplicationDetails, plural, ReviewOutcome } from './ApplicationDetails';
+import { ApplicationDetails, ReviewOutcome } from './ApplicationDetails';
 import './onboarding.css';
+import { formatCount } from './helpers';
+
+const requestsHeading = 'Onboarding requests';
 
 export function OperatorOnboarding({ client }: { client: DexClient }) {
   const applications = useAsync((signal) => client.admin.listOnboardings({ signal }), { pollWhile: () => true });
   const [openId, setOpenId] = useState<string | null>(null);
   const open = applications.data?.find((onboarding) => onboarding.id === openId);
   return (
-    <section className="flex flex-col gap-6">
+    <section className="venue-workspace operator-page">
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1>{open ? open.application.legalName : 'Onboarding requests'}</h1>
+        <h1>{open ? open.application.legalName : requestsHeading}</h1>
         {openId && (
           <Button
             variant="secondary"
@@ -52,7 +55,7 @@ export function OperatorOnboarding({ client }: { client: DexClient }) {
       ) : (
         applications.data && (
           <DataTable
-            caption="Onboarding requests"
+            caption={requestsHeading}
             rows={applications.data}
             getRowKey={(onboarding) => onboarding.id}
             emptyState={<p className="p-4">No applications yet.</p>}
@@ -98,7 +101,7 @@ function ReviewPanel({
   onboarding: Onboarding;
   onReviewed: () => void;
 }) {
-  const pools = useAsync((signal) => client.pools.list({ signal }), { enabled: !onboarding.review });
+  const pools = useAsync((signal) => client.pools.listPools({ signal }), { enabled: !onboarding.review });
   const [approvedPoolIds, setApprovedPoolIds] = useState<string[]>([]);
   const [partyHint, setPartyHint] = useState(onboarding.suggestedPartyHint);
   const [confirmingReject, setConfirmingReject] = useState(false);
@@ -125,7 +128,7 @@ function ReviewPanel({
   }
 
   return (
-    <Card className="review-panel">
+    <Card className="workspace-card review-panel">
       <CardHeader>
         <h2>{onboarding.review ? 'Venue decision' : 'Review this application'}</h2>
       </CardHeader>
@@ -188,12 +191,13 @@ function ReviewPanel({
             </div>
             {!confirmingReject && <ErrorBanner error={review.error} />}
             <Button
+              className="workspace-primary"
               disabled={review.pending || !!pools.error || !pools.data?.length}
               onClick={() => {
                 void submitDecision('APPROVED');
               }}
             >
-              Accept with {plural(poolCount, 'pool')}
+              Accept with {formatCount(poolCount, 'pool')}
             </Button>
             <Dialog
               open={confirmingReject}

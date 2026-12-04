@@ -5,13 +5,13 @@ import { ErrorBanner, useAsync } from '../../app/async';
 import { TraderPoolPage } from './TraderPoolPage';
 import './pools.css';
 
-function poolAccessLabel(hasPoolAccess: boolean, catalogueError?: Error) {
+function getPoolAccessLabel(hasPoolAccess: boolean, catalogueError?: Error) {
   if (catalogueError) return 'Access unavailable';
   return hasPoolAccess ? 'Access approved' : 'Access required';
 }
 
 export function TraderPools({ client }: { client: DexClient }) {
-  const pools = useAsync((signal) => client.pools.list({ signal }));
+  const pools = useAsync((signal) => client.pools.listPools({ signal }));
   const [openPoolId, setOpenPoolId] = useState<string>();
   const catalogueHeading = useRef<HTMLHeadingElement>(null);
   const openPool = pools.data?.find(({ poolId }) => poolId === openPoolId);
@@ -27,7 +27,7 @@ export function TraderPools({ client }: { client: DexClient }) {
         {catalogueError}
         <TraderPoolPage
           pool={openPool}
-          accessLabel={poolAccessLabel(openPool.hasPoolAccess, pools.error)}
+          accessLabel={getPoolAccessLabel(openPool.hasPoolAccess, pools.error)}
           onBack={() => {
             setOpenPoolId(undefined);
           }}
@@ -49,7 +49,7 @@ export function TraderPools({ client }: { client: DexClient }) {
           {pools.data.map((pool) => (
             <Card className="pool-catalogue-card" key={pool.poolId}>
               <h2>{pool.name}</h2>
-              <p className="text-sm text-muted-foreground">{poolAccessLabel(pool.hasPoolAccess, pools.error)}</p>
+              <p className="text-sm text-muted-foreground">{getPoolAccessLabel(pool.hasPoolAccess, pools.error)}</p>
               <div className="pool-card-actions">
                 <Button
                   type="button"

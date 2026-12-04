@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Onboarding } from '@canton-dex/shared';
 import { describe, expect, it } from 'vitest';
 import { findOrCreateAccount } from '../../../src/iam/store.js';
-import { APPROVE, document, hasDatabase, useOnboardingApp } from './harness.js';
+import { APPROVE, createDocument, hasDatabase, useOnboardingApp } from './harness.js';
 
 describe.skipIf(!hasDatabase)('applications', () => {
   const t = useOnboardingApp();
@@ -37,29 +37,20 @@ describe.skipIf(!hasDatabase)('applications', () => {
     expect((await request('private-trader', 'GET', '/v1/onboardings/mine')).json()).toEqual(onboarding);
   });
 
-  it('validates simulated documents and persists their size boundaries', async () => {
-    const documents = [0, 10_485_760].map((sizeBytes) => ({
-      id: randomUUID(),
-      category: 'IDENTITY',
-      fileName: 'identity.pdf',
-      mediaType: 'application/pdf',
-      sizeBytes,
-      simulated: true,
-    }));
-    for (const invalid of [
-      { documents: [] },
-      { documents: documents.map((document) => ({ ...document, simulated: false })) },
-    ]) {
-      expect(
-        (
-          await request('document-trader', 'POST', '/v1/onboardings', {
-            legalName: application.legalName,
-            countryCode: application.countryCode,
-            ...invalid,
-          })
-        ).statusCode,
-      ).toBe(400);
-    }
+  it.each([
+    ['no document', []],
+    ['a document that is not simulated', [createDocument({ simulated: false })]],
+  ])('answers 400 to an application with %s', async (_case, documents) => {
+    const response = await request('document-trader', 'POST', '/v1/onboardings', {
+      legalName: application.legalName,
+      countryCode: application.countryCode,
+      documents,
+    });
+    expect(response.statusCode).toBe(400);
+  });
+
+  it('persists documents at their size boundaries', async () => {
+    const documents = [0, 10_485_760].map((sizeBytes) => createDocument({ sizeBytes }));
     const response = await request('document-trader', 'POST', '/v1/onboardings', {
       legalName: application.legalName,
       countryCode: application.countryCode,
@@ -89,17 +80,26 @@ describe.skipIf(!hasDatabase)('applications', () => {
       ['GET', '/'],
     ] as const;
 
-    it.each(routes)('answers 401 to %s %s without a valid token', async (method, url) => {
-      for (const authorization of [undefined, 'Bearer not-a-token', 'Bearer', 'Basic dHJhZGVyOnNlY3JldA==']) {
-        const response = await t.anonymous(method, url, authorization);
-        expect(response.statusCode).toBe(401);
-        expect(response.headers['content-type']).toBe('application/problem+json');
-        expect(response.json()).toEqual({
-          status: 401,
-          title: 'Unauthorized',
-          detail: 'A valid access token is required',
-        });
-      }
+    const invalidCredentials = [
+      ['no Authorization header', undefined],
+      ['a token that is not a JWT', 'Bearer not-a-token'],
+      ['an empty bearer token', 'Bearer'],
+      ['Basic credentials', 'Basic dHJhZGVyOnNlY3JldA=='],
+    ] as const;
+
+    it.each(
+      routes.flatMap(([method, url]) =>
+        invalidCredentials.map(([credentials, authorization]) => [method, url, credentials, authorization] as const),
+      ),
+    )('answers 401 to %s %s with %s', async (method, url, _case, authorization) => {
+      const response = await t.requestAnonymously(method, url, authorization);
+      expect(response.statusCode).toBe(401);
+      expect(response.headers['content-type']).toBe('application/problem+json');
+      expect(response.json()).toEqual({
+        status: 401,
+        title: 'Unauthorized',
+        detail: 'A valid access token is required',
+      });
     });
 
     it('rejects a token from another issuer, for another audience, or already expired', async () => {
@@ -112,7 +112,7 @@ describe.skipIf(!hasDatabase)('applications', () => {
         .setAudience('backend')
         .setExpirationTime('5m')
         .sign(privateKey);
-      expect((await t.anonymous('GET', '/v1/me', `Bearer ${forged}`)).statusCode).toBe(401);
+      expect((await t.requestAnonymously('GET', '/v1/me', `Bearer ${forged}`)).statusCode).toBe(401);
       expect(await t.db.selectFrom('accounts').select('id').where('subject', '=', 'forged-subject').execute()).toEqual(
         [],
       );
@@ -161,38 +161,48 @@ describe.skipIf(!hasDatabase)('applications', () => {
   });
 
   describe('request validation', () => {
-    const valid = () => ({ legalName: 'Acme Trading', countryCode: 'PT', documents: [document()] });
-    const withDocument = (changes: object) => ({ ...valid(), documents: [document(changes)] });
+    const createValidApplication = () => ({
+      legalName: 'Acme Trading',
+      countryCode: 'PT',
+      documents: [createDocument()],
+    });
+    const createApplicationWithDocument = (changes: object) => ({
+      ...createValidApplication(),
+      documents: [createDocument(changes)],
+    });
 
     it.each<[string, unknown]>([
       ['an array body', []],
-      ['a missing legal name', { countryCode: 'PT', documents: [document()] }],
-      ['an empty legal name', { ...valid(), legalName: '' }],
-      ['a blank legal name', { ...valid(), legalName: '   ' }],
-      ['a legal name of 121 characters', { ...valid(), legalName: 'a'.repeat(121) }],
-      ['a numeric legal name', { ...valid(), legalName: 5 }],
-      ['a lowercase country code', { ...valid(), countryCode: 'pt' }],
-      ['a three-letter country code', { ...valid(), countryCode: 'PRT' }],
-      ['a missing country code', { legalName: 'Acme Trading', documents: [document()] }],
+      ['a missing legal name', { countryCode: 'PT', documents: [createDocument()] }],
+      ['an empty legal name', { ...createValidApplication(), legalName: '' }],
+      ['a blank legal name', { ...createValidApplication(), legalName: '   ' }],
+      ['a legal name of 121 characters', { ...createValidApplication(), legalName: 'a'.repeat(121) }],
+      ['a numeric legal name', { ...createValidApplication(), legalName: 5 }],
+      ['a lowercase country code', { ...createValidApplication(), countryCode: 'pt' }],
+      ['a three-letter country code', { ...createValidApplication(), countryCode: 'PRT' }],
+      ['a missing country code', { legalName: 'Acme Trading', documents: [createDocument()] }],
       ['missing documents', { legalName: 'Acme Trading', countryCode: 'PT' }],
-      ['no documents', { ...valid(), documents: [] }],
-      ['eleven documents', { ...valid(), documents: Array.from({ length: 11 }, () => document()) }],
-      ['documents that are not a list', { ...valid(), documents: document() }],
-      ['a document ID that is not a UUID', withDocument({ id: 'passport-1' })],
-      ['an unknown document category', withDocument({ category: 'PASSPORT' })],
-      ['a category given by its position', withDocument({ category: 0 })],
-      ['an empty file name', withDocument({ fileName: '' })],
-      ['a file name of 201 characters', withDocument({ fileName: 'a'.repeat(201) })],
-      ['a media type of 121 characters', withDocument({ mediaType: 'a'.repeat(121) })],
-      ['a negative size', withDocument({ sizeBytes: -1 })],
-      ['a size above the limit', withDocument({ sizeBytes: 10_485_761 })],
-      ['a fractional size', withDocument({ sizeBytes: 1.5 })],
-      ['a size given as text', withDocument({ sizeBytes: '1024' })],
-      ['a document that is not simulated', withDocument({ simulated: false })],
-      ['a simulated flag given as text', withDocument({ simulated: 'true' })],
-      ['an unknown document field', withDocument({ contents: 'JVBERi0=' })],
-      ['an unknown application field', { ...valid(), partyHint: 'dex_acme' }],
-      ['a legacy document reference', { ...valid(), documentReferences: ['demo:identity'] }],
+      ['no documents', { ...createValidApplication(), documents: [] }],
+      [
+        'eleven documents',
+        { ...createValidApplication(), documents: Array.from({ length: 11 }, () => createDocument()) },
+      ],
+      ['documents that are not a list', { ...createValidApplication(), documents: createDocument() }],
+      ['a document ID that is not a UUID', createApplicationWithDocument({ id: 'passport-1' })],
+      ['an unknown document category', createApplicationWithDocument({ category: 'PASSPORT' })],
+      ['a category given by its position', createApplicationWithDocument({ category: 0 })],
+      ['an empty file name', createApplicationWithDocument({ fileName: '' })],
+      ['a file name of 201 characters', createApplicationWithDocument({ fileName: 'a'.repeat(201) })],
+      ['a media type of 121 characters', createApplicationWithDocument({ mediaType: 'a'.repeat(121) })],
+      ['a negative size', createApplicationWithDocument({ sizeBytes: -1 })],
+      ['a size above the limit', createApplicationWithDocument({ sizeBytes: 10_485_761 })],
+      ['a fractional size', createApplicationWithDocument({ sizeBytes: 1.5 })],
+      ['a size given as text', createApplicationWithDocument({ sizeBytes: '1024' })],
+      ['a document that is not simulated', createApplicationWithDocument({ simulated: false })],
+      ['a simulated flag given as text', createApplicationWithDocument({ simulated: 'true' })],
+      ['an unknown document field', createApplicationWithDocument({ contents: 'JVBERi0=' })],
+      ['an unknown application field', { ...createValidApplication(), partyHint: 'dex_acme' }],
+      ['a legacy document reference', { ...createValidApplication(), documentReferences: ['demo:identity'] }],
     ])('rejects %s and saves nothing', async (_case, body) => {
       const response = await request('validation-trader', 'POST', '/v1/onboardings', body as object);
       expect(response.statusCode).toBe(400);
@@ -201,9 +211,9 @@ describe.skipIf(!hasDatabase)('applications', () => {
     });
 
     it('rejects two documents that share an ID', async () => {
-      const shared = document();
+      const shared = createDocument();
       const response = await request('validation-trader', 'POST', '/v1/onboardings', {
-        ...valid(),
+        ...createValidApplication(),
         documents: [shared, { ...shared, fileName: 'copy.pdf' }],
       });
       expect(response.json()).toEqual({
@@ -216,7 +226,7 @@ describe.skipIf(!hasDatabase)('applications', () => {
 
     it('accepts an application at every limit', async () => {
       const documents = ['IDENTITY', 'ADDRESS', 'OTHER', ...Array.from({ length: 7 }, () => 'OTHER')].map((category) =>
-        document({ category, fileName: 'a'.repeat(200), mediaType: 'a'.repeat(120) }),
+        createDocument({ category, fileName: 'a'.repeat(200), mediaType: 'a'.repeat(120) }),
       );
       const body = { legalName: 'a'.repeat(120), countryCode: 'ZZ', documents };
       const response = await request('limits-trader', 'POST', '/v1/onboardings', body);

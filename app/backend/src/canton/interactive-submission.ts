@@ -1,9 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import type { PartyTopology } from '@canton-dex/shared';
+import { PREPARED_TRANSACTION_HASHING_SCHEME as HASHING_SCHEME, type PartyTopology } from '@canton-dex/shared';
 import type { Command, Contract, LedgerApi } from './ledger.js';
-import { ledgerSignature, signingIdentity } from './party-topology.js';
-
-const HASHING_SCHEME = 'HASHING_SCHEME_VERSION_V3';
+import { toLedgerSignature, computeSigningIdentity } from './party-topology.js';
 
 /**
  * Prepares commands for an external party to sign, disclosing the contracts it cannot see. Returns the
@@ -44,12 +42,12 @@ export async function executeSubmission(
   preparedTransaction: string,
   signature: string,
 ): Promise<void> {
-  const { algorithm, fingerprint } = await signingIdentity(party.publicKey);
+  const { algorithm, fingerprint } = await computeSigningIdentity(party.publicKey);
   await api.post('/v2/interactive-submission/executeAndWait', {
     body: {
       preparedTransaction,
       partySignatures: {
-        signatures: [{ party: party.partyId, signatures: [ledgerSignature(algorithm, signature, fingerprint)] }],
+        signatures: [{ party: party.partyId, signatures: [toLedgerSignature(algorithm, signature, fingerprint)] }],
       },
       // The participant requires the field; `Empty` selects its configured maximum.
       deduplicationPeriod: { Empty: {} },
