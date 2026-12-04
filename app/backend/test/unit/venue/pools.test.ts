@@ -37,7 +37,7 @@ describe('operator pools', () => {
   it('lists delegated pools only for operators', async () => {
     const app = Fastify();
     const pools = [{ poolId: 'pool', name: 'BASE/QUOTE' }];
-    const operatorPools = vi.fn<catalogue.OperatorPools>().mockResolvedValue(pools);
+    const operatorPools = vi.fn<catalogue.OperatorPools>().mockResolvedValue({ outcome: 'delegated', pools });
     let caller = trader;
     app.decorateRequest('caller', null);
     app.addHook('onRequest', (request, _reply, done) => {
@@ -62,10 +62,10 @@ describe('operator pools', () => {
   });
 
   it.each([
-    ['active', [{ poolId: 'pool', name: 'BASE/QUOTE' }]],
-    ['active without pools', []],
-    ['revoked', null],
-    ['handed over', null],
+    ['active', { outcome: 'delegated', pools: [{ poolId: 'pool', name: 'BASE/QUOTE' }] }],
+    ['active without pools', { outcome: 'delegated', pools: [] }],
+    ['revoked', { outcome: 'not-delegated' }],
+    ['handed over', { outcome: 'not-delegated' }],
   ] as const)('scopes eligible pools to the venue while delegation is %s', async (state, expected) => {
     vi.spyOn(accounts, 'loadAccountParty').mockResolvedValue('operator');
     const ledger = catalogue.operatorLedger;
@@ -101,7 +101,7 @@ describe('operator pools', () => {
       ...(state === 'active without pools' ? [] : [createContract('config', config.id, { ...venue, poolCid: 'pool' })]),
     ]);
     const db = createUnusedDatabase();
-    const list = () => catalogue.listOperatorPools(db, operator);
+    const list = () => catalogue.loadOperatorPools(db, operator);
     expect(await list()).toEqual(expected);
     expect(listContracts).toHaveBeenCalledExactlyOnceWith('dvv', [delegation, pool, config]);
     if (state === 'active') {

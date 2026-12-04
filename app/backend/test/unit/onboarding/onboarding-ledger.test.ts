@@ -3,7 +3,7 @@ import type { LedgerCommonSchemas } from '@canton-network/wallet-sdk';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as history from '../../../src/canton/history.js';
 import * as ledgerApi from '../../../src/canton/ledger.js';
-import type { Transaction } from '../../../src/canton/ledger.js';
+import type { ReadableParties, Transaction } from '../../../src/canton/ledger.js';
 import * as party from '../../../src/canton/external-parties.js';
 import * as ping from '../../../src/canton/ping.js';
 import * as topology from '../../../src/onboarding/party-topology.js';
@@ -76,11 +76,11 @@ function mockLedger({
 }: LedgerState = {}) {
   const operator = catalogue.operatorLedger;
   const loadPrimaryParty = vi.spyOn(operator, 'loadPrimaryParty').mockResolvedValue(OPERATOR);
-  const scan = vi.spyOn(history, 'scanHistory').mockResolvedValue({ end });
+  const scan = vi.spyOn(history, 'scanHistory').mockResolvedValue({ outcome: 'absent', end });
   for (const entries of histories) {
     scan.mockImplementationOnce((_ledger, _offset, _readers, _templates, match) => {
       const result = entries.map(match).find((entry) => entry !== undefined);
-      return Promise.resolve({ end, result });
+      return Promise.resolve(result === undefined ? { outcome: 'absent', end } : { outcome: 'found', end, result });
     });
   }
   vi.spyOn(catalogue, 'listDelegatedPools').mockResolvedValue(pools);
@@ -254,10 +254,10 @@ describe('issuing pool access', () => {
 describe('searching the ledger for an issuance', () => {
   it('uses only readable projections when rights change after a handover', async () => {
     const { scan } = mockLedger();
-    const readersUsed = vi.fn<(readers: readonly string[] | 'any') => void>();
-    scan.mockImplementation(async (_ledger, _offset, getReaders) => {
-      readersUsed(await getReaders());
-      return { end: 110 };
+    const readersUsed = vi.fn<(readers: ReadableParties) => void>();
+    scan.mockImplementation(async (_ledger, _offset, loadReaders) => {
+      readersUsed(await loadReaders());
+      return { outcome: 'absent', end: 110 };
     });
     const rights = vi.spyOn(ledgerApi, 'listServiceUserRights');
     const executeAs = (party: string) => ({ kind: { CanExecuteAs: { value: { party } } } });
@@ -265,17 +265,14 @@ describe('searching the ledger for an issuance', () => {
     await expect(recover()).rejects.toMatchObject(unavailable);
     expect(readersUsed).not.toHaveBeenCalled();
 
-    const projections: [LedgerCommonSchemas['Right'][], readonly string[] | 'any'][] = [
-      [
-        [createActAs(OPERATOR), createReadAs(DVV)],
-        [OPERATOR, DVV],
-      ],
+    const projections: [LedgerCommonSchemas['Right'][], ReadableParties][] = [
+      [[createActAs(OPERATOR), createReadAs(DVV)], { scope: 'parties', parties: [OPERATOR, DVV] }],
       [
         [executeAs('execute-only'), createActAs('successor'), createReadAs(OPERATOR)],
-        ['successor', OPERATOR],
+        { scope: 'parties', parties: ['successor', OPERATOR] },
       ],
-      [[{ kind: { CanReadAsAnyParty: { value: {} } } }], 'any'],
-      [[{ kind: { CanActAsAnyParty: { value: {} } } }], 'any'],
+      [[{ kind: { CanReadAsAnyParty: { value: {} } } }], { scope: 'any' }],
+      [[{ kind: { CanActAsAnyParty: { value: {} } } }], { scope: 'any' }],
     ];
     for (const [available, readers] of projections) {
       rights.mockResolvedValue(available);
@@ -286,7 +283,7 @@ describe('searching the ledger for an issuance', () => {
 
   it('requires complete history before treating an issuance as absent or submitting again', async () => {
     const { scan, submit } = mockLedger();
-    scan.mockResolvedValueOnce('incomplete').mockResolvedValueOnce('incomplete');
+    scan.mockResolvedValueOnce({ outcome: 'incomplete' }).mockResolvedValueOnce({ outcome: 'incomplete' });
     await expect(recover()).rejects.toMatchObject(unavailable);
     await expect(issue()).rejects.toMatchObject(unavailable);
     expect(submit).not.toHaveBeenCalled();
@@ -428,7 +425,7 @@ describe('proving a venue-hosted party', () => {
 
   it('distinguishes a verified Ping, a complete history without it, and unavailable ledger evidence', async () => {
     const verify = () => onboardingLedger.hasPing(proof);
-    const find = vi.spyOn(ping, 'findPing').mockResolvedValue(true);
+    const find = vi.spyOn(ping, 'findPing').mockResolvedValue('found');
     const rights = vi.spyOn(ledgerApi, 'listServiceUserRights').mockResolvedValue([createReadAs(OPERATOR)]);
     const registered = vi.spyOn(ledgerApi, 'isPackageRegistered').mockResolvedValue(false);
     await expect(verify()).resolves.toBe(true);
@@ -445,7 +442,7 @@ describe('proving a venue-hosted party', () => {
     find.mockResolvedValue('incomplete');
     await expect(verify()).rejects.toMatchObject({ status: 503, code: 'PARTY_PROOF_HISTORY_UNAVAILABLE' });
 
-    find.mockResolvedValue(false);
+    find.mockResolvedValue('absent');
     await expect(verify()).rejects.toMatchObject({ status: 503, code: 'PARTY_PROOF_PACKAGE_UNAVAILABLE' });
     registered.mockResolvedValue(true);
     await expect(verify()).resolves.toBe(false);
@@ -453,14 +450,14 @@ describe('proving a venue-hosted party', () => {
     await expect(verify()).resolves.toBe(false);
 
     rights.mockResolvedValue([createActAs(TRADER)]);
-    for (const result of [false, 'incomplete'] as const) {
+    for (const result of ['absent', 'incomplete'] as const) {
       find.mockResolvedValue(result);
       await expect(verify()).rejects.toMatchObject({
         status: 503,
         message: 'The service cannot read the operator’s Ping history',
       });
     }
-    find.mockResolvedValue(false);
+    find.mockResolvedValue('absent');
     rights.mockRejectedValueOnce(new Error('Rights service unavailable'));
     await expect(verify()).rejects.toMatchObject({ status: 503 });
     find.mockRejectedValueOnce(new Error('Cannot access operator update stream'));
