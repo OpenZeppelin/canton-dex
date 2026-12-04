@@ -18,11 +18,11 @@ interface PingQuery {
   recordedThrough: string;
 }
 
-/** Looks for the named Ping in the responder's projection. */
+/** Looks for the named Ping in the responder's projection. `incomplete` means the history could not be read in full. */
 export async function findPing(
   ledger: Ledger,
   { initiator, responder, id, synchronizerId, afterOffset, recordedThrough }: PingQuery,
-): Promise<boolean | 'incomplete'> {
+): Promise<'found' | 'absent' | 'incomplete'> {
   const cutoff = parseEpochNanos(recordedThrough);
   function match(tx: Transaction) {
     if (tx.synchronizerId !== synchronizerId || parseEpochNanos(tx.recordTime) > cutoff) return;
@@ -42,6 +42,7 @@ export async function findPing(
       if (args.initiator === initiator && args.responder === responder && args.id === id) return true;
     }
   }
-  const scan = await scanHistory(ledger, afterOffset, () => [responder], [pingTemplate], match);
-  return scan === 'incomplete' ? scan : scan.result === true;
+  const readers = { scope: 'parties', parties: [responder] } as const;
+  const scan = await scanHistory(ledger, afterOffset, () => readers, [pingTemplate], match);
+  return scan.outcome;
 }

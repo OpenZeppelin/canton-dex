@@ -84,18 +84,21 @@ export async function isReviewTransferred(
   );
 }
 
-/** Looks up the pools an operator may approve. A null result means the operator cannot review applications. */
-export type OperatorPools = (operator: Caller) => Promise<PoolSummary[] | null>;
+/** The pools an operator may approve. An operator the venue has not delegated to cannot review applications. */
+export type OperatorPoolsResult = { outcome: 'delegated'; pools: PoolSummary[] } | { outcome: 'not-delegated' };
 
-/** Lists pools the operator can review, or null when the venue has not delegated to the service's operator party. */
-export async function listOperatorPools(db: Db, caller: Caller): Promise<PoolSummary[] | null> {
+export type OperatorPools = (operator: Caller) => Promise<OperatorPoolsResult>;
+
+/** Loads the pools the operator can review, if the venue has delegated to the service's operator party. */
+export async function loadOperatorPools(db: Db, caller: Caller): Promise<OperatorPoolsResult> {
   const party = await loadAccountParty(db, caller.account.id);
   if (party === null || party !== (await operatorLedger.loadPrimaryParty())) throw new AccessDenied();
   const parseInstrumentId = (token: unknown) => requireText(requireObject(requireObject(token).instrument).id);
-  return (
-    (await listDelegatedPools(party))?.map(({ poolId, pool }) => ({
-      poolId,
-      name: `${parseInstrumentId(pool.baseToken)}/${parseInstrumentId(pool.quoteToken)}`,
-    })) ?? null
-  );
+  const delegated = await listDelegatedPools(party);
+  if (!delegated) return { outcome: 'not-delegated' };
+  const pools = delegated.map(({ poolId, pool }) => ({
+    poolId,
+    name: `${parseInstrumentId(pool.baseToken)}/${parseInstrumentId(pool.quoteToken)}`,
+  }));
+  return { outcome: 'delegated', pools };
 }

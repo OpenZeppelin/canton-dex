@@ -9,7 +9,7 @@ import * as packageManifest from '../../../src/venue/packages.js';
 import * as catalogue from '../../../src/venue/pools.js';
 import { findOrCreateAccount } from '../../../src/iam/store.js';
 import { HttpError } from '../../../src/platform/errors.js';
-import { APPROVE, createGrantFor, hasDatabase, useOnboardingApp } from './harness.js';
+import { APPROVE, createGrantFor, hasDatabase, NOT_DELEGATED, useOnboardingApp } from './harness.js';
 
 type ProviderRequest = Parameters<Ledger['provider']['request']>[0];
 const templates = {
@@ -22,7 +22,7 @@ const templates = {
 
 describe.skipIf(!hasDatabase)('pool access issuance', () => {
   const t = useOnboardingApp();
-  const { issuer, listOperatorPools, parties, ledger, request, review, approveSigner } = t;
+  const { issuer, loadOperatorPools, parties, ledger, request, review, approveSigner } = t;
 
   it('recovers the signed party and all grants from one operator command', async () => {
     const trader = 'signing-trader';
@@ -236,7 +236,7 @@ describe.skipIf(!hasDatabase)('pool access issuance', () => {
       .set({ role: 'OPERATOR', party_id: 'new-operator' })
       .where('id', '=', successor.id)
       .execute();
-    listOperatorPools.mockResolvedValueOnce(null);
+    loadOperatorPools.mockResolvedValueOnce(NOT_DELEGATED);
     expect((await review('operator', id, APPROVE)).statusCode).toBe(403);
     // The party is already registered, so the new operator's approval issues the access itself.
     ledger.issue.mockResolvedValueOnce({

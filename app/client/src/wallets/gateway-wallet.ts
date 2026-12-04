@@ -29,9 +29,11 @@ const handshakeTimeoutMs = 30_000;
 const handshakeIntervalMs = 300;
 const popupCheckIntervalMs = 500;
 
-function parseHttpUrl(value: string): URL | string {
+type ParsedUrl = { outcome: 'valid'; url: URL } | { outcome: 'invalid'; problem: string };
+
+function parseHttpUrl(value: string): ParsedUrl {
   const parsed = HttpUrl.safeParse(value);
-  if (!parsed.success) return 'Enter a complete HTTP or HTTPS gateway URL.';
+  if (!parsed.success) return { outcome: 'invalid', problem: 'Enter a complete HTTP or HTTPS gateway URL.' };
   const url = new URL(parsed.data);
   const loopback =
     url.hostname === 'localhost' ||
@@ -39,17 +41,19 @@ function parseHttpUrl(value: string): URL | string {
     url.hostname === '[::1]' ||
     /^127\.\d+\.\d+\.\d+$/.test(url.hostname);
   if (url.protocol === 'http:' && !loopback) {
-    return 'Enter an HTTPS gateway URL, or use HTTP on localhost.';
+    return { outcome: 'invalid', problem: 'Enter an HTTPS gateway URL, or use HTTP on localhost.' };
   }
-  if (url.username || url.password) return 'Remove the credentials from the gateway URL.';
-  if (url.href.includes('#')) return 'Remove the fragment from the gateway URL.';
-  return url;
+  if (url.username || url.password) {
+    return { outcome: 'invalid', problem: 'Remove the credentials from the gateway URL.' };
+  }
+  if (url.href.includes('#')) return { outcome: 'invalid', problem: 'Remove the fragment from the gateway URL.' };
+  return { outcome: 'valid', url };
 }
 
 function requireHttpUrl(value: string) {
-  const url = parseHttpUrl(value);
-  if (typeof url === 'string') throw new Error(url);
-  return url;
+  const parsed = parseHttpUrl(value);
+  if (parsed.outcome === 'invalid') throw new Error(parsed.problem);
+  return parsed.url;
 }
 
 // Remote Gateway streams each notification as a JSON array of RPC arguments.
@@ -67,12 +71,14 @@ function createGatewayListener(receive: (value: unknown) => void) {
 }
 
 export function createGatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindow?: Window): Cip103Wallet {
-  const endpoint = parseHttpUrl(rpcUrl);
-  if (typeof endpoint === 'string') {
+  const parsedEndpoint = parseHttpUrl(rpcUrl);
+  if (parsedEndpoint.outcome === 'invalid') {
     pickerWindow?.close();
-    throw new Error(endpoint);
+    throw new Error(parsedEndpoint.problem);
   }
-  const configured = referenceUrl && parseHttpUrl(referenceUrl);
+  const endpoint = parsedEndpoint.url;
+  const reference = referenceUrl ? parseHttpUrl(referenceUrl) : undefined;
+  const configured = reference?.outcome === 'valid' ? reference.url : undefined;
   const sameRoute =
     configured instanceof URL &&
     endpoint.pathname.replace(/\/$/, '') === configured.pathname.replace(/\/$/, '') &&

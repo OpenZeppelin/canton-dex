@@ -15,7 +15,7 @@ test('the compiled API starts and protects the onboarding routes', async () => {
     jwks: () => {
       throw new Error('Anonymous requests do not load signing keys');
     },
-    listOperatorPools: () => {
+    loadOperatorPools: () => {
       throw new Error('Anonymous requests do not read pools');
     },
     parties: vi.mockObject(externalParties),

@@ -89,9 +89,9 @@ function parseIssuance(
 
 async function loadOperatorReaders(operator: string, unavailable: HttpError) {
   const rights = await listServiceUserRights(operatorLedger).catch(() => []);
-  const parties = getReadableParties(rights);
-  if (parties !== 'any' && !parties.includes(operator)) throw unavailable;
-  return parties;
+  const readable = getReadableParties(rights);
+  if (readable.scope === 'parties' && !readable.parties.includes(operator)) throw unavailable;
+  return readable;
 }
 
 /**
@@ -114,11 +114,11 @@ async function findIssuance(
     [templates.delegation.query, templates.access.query],
     (tx) => (tx.commandId === commandId ? tx : undefined),
   );
-  if (history === 'incomplete') {
+  if (history.outcome === 'incomplete') {
     throw new HttpError(503, 'The participant cannot verify the full issuance history', 'ISSUANCE_HISTORY_UNAVAILABLE');
   }
+  if (history.outcome === 'absent') return { end: history.end };
   const { end, result: transaction } = history;
-  if (!transaction) return { end };
   const issuance = parseIssuance(transaction, templates, trader, poolIds);
   const grantedContractIds = transaction.events
     .flatMap((event) => ('ExercisedEvent' in event ? [event.ExercisedEvent] : []))
@@ -174,7 +174,7 @@ export const onboardingLedger: OnboardingLedger = {
     }).catch(() => {
       throw unavailable;
     });
-    if (result === true) return true;
+    if (result === 'found') return true;
     await loadOperatorReaders(challenge.operator, unavailable);
     if (result === 'incomplete')
       throw new HttpError(

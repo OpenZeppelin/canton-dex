@@ -191,14 +191,19 @@ export async function listServiceUserRights(ledger: Ledger) {
   return rights;
 }
 
-export function getReadableParties(rights: readonly LedgerCommonSchemas['Right'][]): string[] | 'any' {
-  if (rights.some(({ kind }) => kind && ('CanReadAsAnyParty' in kind || 'CanActAsAnyParty' in kind))) return 'any';
+/** Whose contracts a ledger user may read: every party's, or those of the listed parties. */
+export type ReadableParties = { scope: 'any' } | { scope: 'parties'; parties: readonly string[] };
+
+export function getReadableParties(rights: readonly LedgerCommonSchemas['Right'][]): ReadableParties {
+  if (rights.some(({ kind }) => kind && ('CanReadAsAnyParty' in kind || 'CanActAsAnyParty' in kind))) {
+    return { scope: 'any' };
+  }
   const readers = rights.flatMap(({ kind }) => {
     if (kind && 'CanReadAs' in kind) return [kind.CanReadAs.value.party];
     if (kind && 'CanActAs' in kind) return [kind.CanActAs.value.party];
     return [];
   });
-  return [...new Set(readers)];
+  return { scope: 'parties', parties: [...new Set(readers)] };
 }
 
 /** Reads the named user's rights with the credentials on this connection. */

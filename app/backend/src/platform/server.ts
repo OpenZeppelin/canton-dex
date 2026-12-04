@@ -19,7 +19,7 @@ interface ApplicationOptions {
   readonly parties: ExternalParties;
   readonly ledger: OnboardingLedger;
   readonly faucet: FaucetLedger;
-  readonly listOperatorPools: OperatorPools;
+  readonly loadOperatorPools: OperatorPools;
   readonly issuer: string;
   readonly jwks: JWTVerifyGetKey;
 }
@@ -28,7 +28,7 @@ interface ApplicationOptions {
  * Creates the API with authentication, routes, rate limits and public error handling.
  * The caller starts listening. Closing the app also destroys the supplied database pool.
  */
-export async function createApp({ db, parties, ledger, faucet, listOperatorPools, issuer, jwks }: ApplicationOptions) {
+export async function createApp({ db, parties, ledger, faucet, loadOperatorPools, issuer, jwks }: ApplicationOptions) {
   // Request bodies must match their schema exactly: no coercion and no dropped fields.
   const app = Fastify({ logger: true, ajv: { customOptions: { coerceTypes: false, removeAdditional: false } } });
   app.addHook('onClose', () => db.destroy());
@@ -50,8 +50,8 @@ export async function createApp({ db, parties, ledger, faucet, listOperatorPools
       findOrCreateAccount(db, tokenIssuer, subject, displayName),
   });
   registerIamRoutes(app, db);
-  registerVenueRoutes(app, listOperatorPools);
-  registerOnboardingRoutes(app, { db, parties, ledger, listOperatorPools, log: app.log });
+  registerVenueRoutes(app, loadOperatorPools);
+  registerOnboardingRoutes(app, { db, parties, ledger, loadOperatorPools, log: app.log });
   registerFaucetRoutes(app, { db, ledger: faucet });
   return app;
 }

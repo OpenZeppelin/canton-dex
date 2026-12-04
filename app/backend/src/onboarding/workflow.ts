@@ -29,7 +29,7 @@ export interface OnboardingServices {
   readonly db: Db;
   readonly parties: ExternalParties;
   readonly ledger: OnboardingLedger;
-  readonly listOperatorPools: OperatorPools;
+  readonly loadOperatorPools: OperatorPools;
   readonly log: Pick<FastifyBaseLogger, 'warn'>;
 }
 
@@ -210,9 +210,9 @@ export async function retryIssuance(services: OnboardingServices, id: string, tr
 
 /** An operator needs an active delegation to list or review applications, even if it currently covers no pools. */
 async function requireDelegatedPools(services: OnboardingServices, caller: Caller) {
-  const pools = await services.listOperatorPools(caller);
-  if (!pools) throw new AccessDenied();
-  return pools;
+  const result = await services.loadOperatorPools(caller);
+  if (result.outcome === 'not-delegated') throw new AccessDenied();
+  return result.pools;
 }
 
 /** Logs only the error code from a participant failure because the error itself can carry request details. */

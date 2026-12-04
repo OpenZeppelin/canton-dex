@@ -10,6 +10,7 @@ import type { ExternalParties } from '../../../src/onboarding/external-parties.j
 import { onboardingLedger, type OnboardingLedger } from '../../../src/onboarding/onboarding-ledger.js';
 import { findOrCreateAccount } from '../../../src/iam/store.js';
 import { createDatabase, type Db } from '../../../src/platform/database.js';
+import type { OperatorPoolsResult } from '../../../src/venue/pools.js';
 import { createApp } from '../../../src/platform/server.js';
 
 const connectionString = process.env.DEX_TEST_DATABASE_URL;
@@ -18,6 +19,10 @@ export const hasDatabase = Boolean(connectionString) || process.env.CI === 'true
 
 export const APPROVE = { decision: 'APPROVED', approvedPoolIds: ['operator-pool'], partyHint: null };
 export const REJECT = { decision: 'REJECTED', approvedPoolIds: [], partyHint: null };
+
+/** What the pools lookup answers for an operator whose delegation covers these pools. */
+export const createDelegated = (pools: PoolSummary[]): OperatorPoolsResult => ({ outcome: 'delegated', pools });
+export const NOT_DELEGATED: OperatorPoolsResult = { outcome: 'not-delegated' };
 
 /** The pool grant the fake ledger issues for a pool. */
 export const createGrantFor = (poolId: string) => ({ issuer: 'dvv', poolId, contractId: `${poolId}-grant` });
@@ -42,7 +47,7 @@ export function createDocument(changes: object = {}) {
 export function useOnboardingApp() {
   const issuer = 'https://onboarding.test';
   const schema = `onboarding_${randomUUID().replaceAll('-', '')}`;
-  const listOperatorPools = vi.fn<() => Promise<PoolSummary[] | null>>();
+  const loadOperatorPools = vi.fn<() => Promise<OperatorPoolsResult>>();
   const parties = {
     enableUser: vi.fn<ExternalParties['enableUser']>(),
     prepare: vi.fn<ExternalParties['prepare']>(),
@@ -77,7 +82,7 @@ export function useOnboardingApp() {
     db = createDatabase({ connectionString, options: `-c search_path=${schema}` }, (error) => {
       throw error;
     });
-    app = await createApp({ db, issuer, jwks: keys, listOperatorPools, parties, ledger, faucet });
+    app = await createApp({ db, issuer, jwks: keys, loadOperatorPools, parties, ledger, faucet });
   }
 
   beforeAll(async () => {
@@ -114,12 +119,12 @@ export function useOnboardingApp() {
   beforeEach(() => {
     vi.restoreAllMocks();
     const boundaries = [...Object.values(parties), ...Object.values(ledger), ...Object.values(faucet)];
-    for (const mock of [listOperatorPools, ...boundaries]) {
+    for (const mock of [loadOperatorPools, ...boundaries]) {
       if (vi.isMockFunction(mock)) mock.mockReset();
     }
     ledger.isReviewTransferred.mockResolvedValue(true);
     ledger.admitParty.mockResolvedValue({ synchronizerId: 'sync', hosting: 'venue' });
-    listOperatorPools.mockResolvedValue([{ poolId: 'operator-pool', name: 'Operator pool' }]);
+    loadOperatorPools.mockResolvedValue(createDelegated([{ poolId: 'operator-pool', name: 'Operator pool' }]));
     parties.enableUser.mockResolvedValue(undefined);
     parties.isRegistered.mockResolvedValue(false);
     ledger.loadLedgerEnd.mockResolvedValue(100);
@@ -163,7 +168,7 @@ export function useOnboardingApp() {
   async function approveSigner(trader: string, pools = APPROVE.approvedPoolIds, partyId?: string) {
     const { id } = await apply(trader);
     const partyHint = 'dex_' + trader.replaceAll('-', '_');
-    listOperatorPools.mockResolvedValueOnce(pools.map((poolId) => ({ poolId, name: poolId })));
+    loadOperatorPools.mockResolvedValueOnce(createDelegated(pools.map((poolId) => ({ poolId, name: poolId }))));
     expect((await review('operator', id, { ...APPROVE, approvedPoolIds: pools, partyHint })).statusCode).toBe(200);
     const key = generateKeyPairSync('ec', { namedCurve: 'secp256k1' });
     const challenge = Buffer.concat([Buffer.from([0x12, 0x20]), randomBytes(32)]);
@@ -208,7 +213,7 @@ export function useOnboardingApp() {
 
   return {
     issuer,
-    listOperatorPools,
+    loadOperatorPools,
     parties,
     ledger,
     faucet,

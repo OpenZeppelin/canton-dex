@@ -32,7 +32,7 @@ A function name starts with a verb, and the verb says what kind of work the func
 | `get` | Returns a value that is already in memory. It does no I/O and is never async. | `getVerifiedPartyId(row)` |
 | `load` | Reads one thing from the database, the ledger, a file or the network. | `loadAccountParty(db, accountId)` |
 | `list` | Reads several things and returns an array. | `listPartyMappings(endpoint, party, synchronizer)` |
-| `find` | Searches for a match and returns `undefined` or `null` when there is none. | `findIssuance(request, templates)` |
+| `find` | Searches for a match and says when there is none: `undefined`, `null` or an `absent` outcome. | `findIssuance(request, templates)` |
 | `require` | Returns the thing, or throws when it is missing or not allowed. | `requireVerifiedParty(db, trader)` |
 | `is`, `has` | Returns a boolean. | `isReviewTransferred(reviewer, successor, poolIds)` |
 | `ensure` | Creates the thing unless it already exists. | `ensureWalletUser(services, trader)` |
@@ -59,3 +59,7 @@ A function name starts with a verb, and the verb says what kind of work the func
 - One question has one function. Reuse or extend the helper that answers it; do not add a second one.
 - When code must tell variants apart, one function does it and returns the variant's name: `getPartyPath(row)`. Do not test for a field to guess the variant.
 - Values that travel together are one type: `IssuanceRequest`, not five parameters repeated in three signatures.
+
+## Control flow
+
+- A function that can end in more than one way returns a union of named outcomes: `'verified' | 'pending' | 'failed'`, or `{ outcome: 'delegated'; pools } | { outcome: 'not-delegated' }` when an outcome carries data. Do not add a marker string to another type, and do not let `null` or `undefined` carry a meaning the name does not state.

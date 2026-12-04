@@ -1,28 +1,37 @@
-import type { Ledger, Transaction } from './ledger.js';
+import type { Ledger, ReadableParties, Transaction } from './ledger.js';
 
-type HistoryReaders = readonly string[] | 'any';
+/**
+ * How a search of the update history ended. `incomplete` means the participant could not show the
+ * whole range, so a match that was not seen may still exist.
+ */
+export type HistoryScan<T> =
+  | { outcome: 'found'; end: number; result: T }
+  | { outcome: 'absent'; end: number }
+  | { outcome: 'incomplete' };
+
+const INCOMPLETE = { outcome: 'incomplete' } as const;
 
 /** Searches the bounded update range. A match can survive pruning, but missing history cannot establish absence. */
 export async function scanHistory<T>(
   ledger: Ledger,
   beginOffset: number,
-  loadReaders: () => HistoryReaders | Promise<HistoryReaders>,
+  loadReaders: () => ReadableParties | Promise<ReadableParties>,
   templates: readonly string[],
   match: (transaction: Transaction) => T | undefined,
-): Promise<{ end: number; result?: T } | 'incomplete'> {
+): Promise<HistoryScan<T>> {
   const end = await ledger.loadLedgerEnd();
-  if (!Number.isSafeInteger(beginOffset) || beginOffset < 0 || beginOffset > end) return 'incomplete';
-  if (beginOffset === end) return { end };
+  if (!Number.isSafeInteger(beginOffset) || beginOffset < 0 || beginOffset > end) return INCOMPLETE;
+  if (beginOffset === end) return { outcome: 'absent', end };
   const readers = await loadReaders();
   const { participantPrunedUpToInclusive: prunedOffset = 0 } = await ledger.api.get('/v2/state/latest-pruned-offsets');
-  if (!Number.isSafeInteger(prunedOffset) || prunedOffset < 0) return 'incomplete';
+  if (!Number.isSafeInteger(prunedOffset) || prunedOffset < 0) return INCOMPLETE;
   const cumulative = templates.map((templateId) => ({
     identifierFilter: { TemplateFilter: { value: { templateId } } },
   }));
   const filters =
-    readers === 'any'
+    readers.scope === 'any'
       ? { filtersForAnyParty: { cumulative } }
-      : { filtersByParty: Object.fromEntries(readers.map((party) => [party, { cumulative }])) };
+      : { filtersByParty: Object.fromEntries(readers.parties.map((party) => [party, { cumulative }])) };
   let cursor = Math.max(beginOffset, prunedOffset);
   while (cursor < end) {
     const page = await ledger.api.post('/v2/updates/get-updates-page', {
@@ -46,26 +55,26 @@ export async function scanHistory<T>(
       pageEnd > end ||
       (!page.nextPageToken && pageEnd !== end)
     )
-      return 'incomplete';
+      return INCOMPLETE;
     const { updates = [] } = page;
-    if (!Array.isArray(updates)) return 'incomplete';
+    if (!Array.isArray(updates)) return INCOMPLETE;
     let result: T | undefined;
     for (const { update } of updates) {
-      if (!update) return 'incomplete';
+      if (!update) return INCOMPLETE;
       if (!('Transaction' in update)) {
         if ('OffsetCheckpoint' in update || 'Reassignment' in update || 'TopologyTransaction' in update) continue;
-        return 'incomplete';
+        return INCOMPLETE;
       }
       const transaction = update.Transaction.value;
       if (!Number.isSafeInteger(transaction.offset) || transaction.offset <= cursor || transaction.offset > pageEnd) {
-        return 'incomplete';
+        return INCOMPLETE;
       }
       if (result === undefined) result = match(transaction);
     }
-    if (result !== undefined) return { end, result };
+    if (result !== undefined) return { outcome: 'found', end, result };
     cursor = pageEnd;
   }
   // Pruning may have removed a matching transaction from the requested range.
-  if (prunedOffset > beginOffset) return 'incomplete';
-  return { end };
+  if (prunedOffset > beginOffset) return INCOMPLETE;
+  return { outcome: 'absent', end };
 }

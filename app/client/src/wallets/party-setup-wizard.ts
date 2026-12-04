@@ -14,6 +14,8 @@ import { loadWalletSession, saveWalletSession } from './helpers.js';
 
 type Intent = 'create' | 'existing';
 type Phase = 'intent' | 'wallet' | 'party' | 'snap' | 'verified';
+/** How one check of the proof ended. `skipped` means the chosen party has no proof to check. */
+type ProofCheck = 'verified' | 'pending' | 'failed' | 'cancelled' | 'skipped';
 interface WalletOption {
   readonly id: 'snap' | 'cip103';
   readonly label: string;
@@ -97,7 +99,7 @@ export function createPartySetupWizard(config: Config) {
   let approving = false;
   let checkTimer: ReturnType<typeof setTimeout> | undefined;
 
-  let confirmation: { controller: AbortController; result: Promise<'pending' | undefined> } | undefined;
+  let confirmation: { controller: AbortController; result: Promise<ProofCheck> } | undefined;
   let retryInterval = confirmationInterval;
   let showingConfirmationError = false;
 
@@ -218,25 +220,26 @@ export function createPartySetupWizard(config: Config) {
       if (proof && state.phase === 'party') void checkProof();
     }, delay);
   }
-  function checkProof(manual = false): Promise<'pending' | undefined> {
+  function checkProof(manual = false): Promise<ProofCheck> {
     const pending = proof;
-    if (!pending || pending.partyId !== state.partyId) return Promise.resolve(undefined);
+    if (!pending || pending.partyId !== state.partyId) return Promise.resolve('skipped');
     if (confirmation) return confirmation.result;
     if (manual) retryInterval = confirmationInterval;
     clearTimeout(checkTimer);
     const controller = new AbortController();
     const isCancelled = () => controller.signal.aborted;
-    const result = Promise.resolve().then(async (): Promise<'pending' | undefined> => {
-      if (isCancelled()) return;
+    const result = Promise.resolve().then(async (): Promise<ProofCheck> => {
+      if (isCancelled()) return 'cancelled';
       const timeout = AbortSignal.timeout(30_000);
       const signal = AbortSignal.any([controller.signal, timeout]);
       try {
         await api.confirmPartyChallenge(onboardingId, { preparationId: pending.preparationId }, { signal });
-        if (isCancelled()) return;
+        if (isCancelled()) return 'cancelled';
         confirmation = undefined;
         markVerified(pending.partyId);
+        return 'verified';
       } catch (error) {
-        if (isCancelled()) return;
+        if (isCancelled()) return 'cancelled';
         if (error instanceof DexClientError && error.hasCode('PARTY_PROOF_PENDING')) {
           retryInterval = confirmationInterval;
           scheduleConfirmation();
@@ -252,6 +255,7 @@ export function createPartySetupWizard(config: Config) {
           scheduleConfirmation(retryInterval);
           retryInterval = Math.min(retryInterval * 2, maxRetryInterval);
         }
+        return 'failed';
       } finally {
         if (confirmation?.controller === controller) {
           confirmation = undefined;
