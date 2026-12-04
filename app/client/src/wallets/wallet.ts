@@ -1,5 +1,5 @@
 import { errorCodes } from '@canton-network/core-rpc-errors';
-import type { PartyTopology } from '@canton-dex/shared';
+import type { FaucetPreparation, PartyTopology } from '@canton-dex/shared';
 import { base64ToBytes, bytesToBase64, bytesToHex } from '@canton-dex/shared/bytes';
 
 export type WalletErrorKind = 'missing' | 'rejected' | 'snap' | 'response';
@@ -57,6 +57,12 @@ export interface CantonWallet {
   /** Reports account, network and disconnect events until the returned function is called. */
   subscribe(onChange: () => void): Promise<() => void>;
   publicKey(keyIndex: number): Promise<WalletKey>;
+  /** Checks that the prepared transaction is this party's claim and that the hash is its own, then asks the Snap to sign. */
+  signClaim(
+    preparation: FaucetPreparation,
+    partyId: string,
+    keyIndex: number,
+  ): Promise<{ signature: string; fingerprint: string }>;
   /** Checks the registration against the approved party name and wallet key, then asks the Snap to sign. */
   signTopology(
     registration: TopologyRegistration,

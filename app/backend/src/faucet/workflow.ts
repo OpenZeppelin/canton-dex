@@ -9,11 +9,12 @@ import {
   type FaucetRequest,
   type FaucetSubmission,
   type PartyTopology,
+  type WalletFaucetGrant,
 } from '@canton-dex/shared';
 import { verifyWalletSignature } from '../canton/party-topology.js';
 import type { Caller } from '../iam/authentication.js';
 import { throwTopologyError } from '../onboarding/party-topology.js';
-import { ownOnboarding } from '../onboarding/store.js';
+import { ownOnboarding, verifiedPartyId } from '../onboarding/store.js';
 import { requireApproval } from '../onboarding/workflow.js';
 import type { Db } from '../platform/database.js';
 import { HttpError } from '../platform/errors.js';
@@ -34,17 +35,27 @@ const SIGNING_WINDOW_MS = 45_000;
  * The claim each account is signing. Only the prepared transaction lives here. Its grant and receipt
  * are on the ledger, so a restart costs the trader one more request.
  */
-const preparations = new Map<string, FaucetPreparation & { preparedTransaction: string }>();
+const preparations = new Map<string, FaucetPreparation>();
 
 /**
- * Returns the trader's registered party, with the wallet key and the synchronizer its topology was
- * signed for. The venue's approval must still stand, so a cleared or rejected review closes the faucet.
+ * Returns the trader's onboarding and the party the venue verified for it, by registration or by Ping.
+ * The venue's approval must still stand, so a cleared or rejected review closes the faucet.
  */
-async function registeredParty(db: Db, trader: Caller): Promise<PartyTopology> {
+async function registration(db: Db, trader: Caller) {
   const row = await ownOnboarding(db, trader.account.id).executeTakeFirst();
   if (row) requireApproval(row);
-  if (row?.party_status !== 'CONFIRMED' || !row.topology)
-    throw new HttpError(409, 'Register your party before using the faucet', 'PARTY_REQUIRED');
+  const partyId = row && verifiedPartyId(row);
+  if (!row || !partyId) throw new HttpError(409, 'Register your party before using the faucet', 'PARTY_REQUIRED');
+  return { row, partyId };
+}
+
+/**
+ * Returns the party the DEX registered for the trader, with the wallet key and the synchronizer its
+ * topology was signed for. A wallet-linked party has none: its wallet prepares and submits the claim.
+ */
+async function registeredParty(db: Db, trader: Caller): Promise<PartyTopology> {
+  const { row } = await registration(db, trader);
+  if (!row.topology) throw new HttpError(409, 'Approve the claim with your Canton wallet', 'PARTY_REQUIRED');
   return row.topology;
 }
 
@@ -60,7 +71,23 @@ export async function prepareClaim(
   { amounts }: FaucetRequest,
 ): Promise<FaucetPreparation> {
   const party = await registeredParty(db, trader);
-  const faucet = await ledger.read({ trader, party: party.partyId });
+  const { faucet, grantId, grantCid } = await issueGrant(ledger, trader, party.partyId, amounts);
+  const expiresAt = new Date(Date.now() + SIGNING_WINDOW_MS).toISOString();
+  const { preparedTransaction, hash } = await ledger.prepareClaim(trader, party, faucet, grantCid, expiresAt);
+  const preparation = { grantId, amounts, preparedTransaction, hash, expiresAt };
+  preparations.set(trader.account.id, preparation);
+  return preparation;
+}
+
+/** Checks the amounts against the faucet and has the operator replace the party's unclaimed grant with one of them. */
+async function issueGrant(
+  ledger: FaucetLedger,
+  trader: Caller,
+  partyId: string,
+  amounts: FaucetRequest['amounts'],
+  walletLinked = false,
+) {
+  const faucet = await ledger.read({ trader, party: partyId, ...(walletLinked && { walletLinked }) });
   if (!faucet) throw new HttpError(409, 'This venue has no test-token faucet', 'FAUCET_NOT_CONFIGURED');
   const requested = new Set<string>();
   for (const { instrumentId, amount } of amounts) {
@@ -70,12 +97,33 @@ export async function prepareClaim(
     requested.add(instrumentId);
   }
   const grantId = randomUUID();
-  const expiresAt = new Date(Date.now() + SIGNING_WINDOW_MS).toISOString();
-  const grantCid = await ledger.issueGrant(faucet, party.partyId, { grantId, amounts });
-  const { preparedTransaction, hash } = await ledger.prepareClaim(trader, party, faucet, grantCid, expiresAt);
-  const preparation = { grantId, amounts, hash, expiresAt };
-  preparations.set(trader.account.id, { ...preparation, preparedTransaction });
-  return preparation;
+  const grantCid = await ledger.issueGrant(faucet, partyId, { grantId, amounts });
+  return { faucet, grantId, grantCid };
+}
+
+/**
+ * Has the operator replace the trader's unclaimed grant and returns what a CIP-0103 wallet needs to
+ * claim it. The wallet prepares, signs and submits the claim, and `readClaim` reports its receipt.
+ */
+export async function prepareWalletGrant(
+  { db, ledger }: FaucetServices,
+  trader: Caller,
+  { amounts }: FaucetRequest,
+): Promise<WalletFaucetGrant> {
+  const { row, partyId } = await registration(db, trader);
+  const synchronizerId = row.topology?.synchronizerId ?? row.party_challenge?.synchronizerId;
+  if (!synchronizerId) throw new HttpError(409, 'Register your party before using the faucet', 'PARTY_REQUIRED');
+  const { faucet, grantId, grantCid } = await issueGrant(ledger, trader, partyId, amounts, !row.topology);
+  const { templateId, contractId, createdEventBlob } = faucet.rules;
+  return {
+    grantId,
+    amounts,
+    partyId,
+    synchronizerId,
+    grantContractId: grantCid,
+    grantTemplateId: faucet.templates.grant.id,
+    registry: { templateId, contractId, createdEventBlob },
+  };
 }
 
 /** Executes the claim the trader's wallet signed and answers with its on-ledger receipt. */
@@ -104,11 +152,31 @@ export async function submitClaim(
     (receipt) => receipt.grantId === grantId,
   );
   if (!claim) throw failure instanceof Error ? failure : new Error('Canton recorded no claim', { cause: failure });
-  preparations.delete(trader.account.id);
+  if (preparations.get(trader.account.id) === preparation) preparations.delete(trader.account.id);
   return { grantId, amounts: claim.amounts };
 }
 
-/** Totals what the trader's registered party holds of each instrument. */
+/**
+ * Totals what the trader's registered party holds of each instrument. A party the DEX registered is
+ * read with the trader's own rights. A wallet-linked party is read by the venue, for its own instruments.
+ */
 export async function readBalances({ db, ledger }: FaucetServices, trader: Caller): Promise<Balance[]> {
-  return ledger.balances(trader, (await registeredParty(db, trader)).partyId);
+  const { row, partyId } = await registration(db, trader);
+  if (row.topology) return ledger.balances(trader, partyId);
+  const balances = await ledger.linkedBalances(partyId);
+  if (!balances) throw new HttpError(409, 'This venue has no test-token faucet', 'FAUCET_NOT_CONFIGURED');
+  return balances;
+}
+
+/** Reads the current trader's ledger receipt after a submission loses its reply. */
+export async function readClaim(
+  { db, ledger }: FaucetServices,
+  trader: Caller,
+  grantId: string,
+): Promise<FaucetClaim | null> {
+  const party = await registration(db, trader);
+  const receipt = (
+    await ledger.read({ trader, party: party.partyId, ...(!party.row.topology && { walletLinked: true }) })
+  )?.claims.find((claim) => claim.grantId === grantId);
+  return receipt ? { grantId, amounts: receipt.amounts } : null;
 }

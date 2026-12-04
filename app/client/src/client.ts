@@ -1,4 +1,10 @@
 import type {
+  Balance,
+  FaucetClaim,
+  FaucetInstrument,
+  FaucetPreparation,
+  FaucetRequest,
+  FaucetSubmission,
   Onboarding,
   OnboardingApplication,
   PartyChallenge,
@@ -11,6 +17,7 @@ import type {
   ProblemDetails,
   Profile,
   ReviewDecision,
+  WalletFaucetGrant,
   WalletUser,
 } from '@canton-dex/shared';
 
@@ -158,6 +165,24 @@ export function createDexClient({ baseUrl, getAccessToken, fetchImpl = globalThi
   return {
     /** The signed-in account's stored role and party binding. */
     me: async (options?: RequestOptions) => send<Profile>('/v1/me', options),
+    faucet: {
+      /** The instruments the venue's test-token faucet grants. Empty on a venue without a faucet. */
+      instruments: (options?: RequestOptions) => send<FaucetInstrument[]>('/v1/faucet', options),
+      /** What the trader's verified party holds of each instrument. */
+      balances: (options?: RequestOptions) => send<Balance[]>('/v1/balances', options),
+      /** Issues a grant and prepares its claim for the Canton Snap to check and sign. */
+      prepare: (request: FaucetRequest, options?: RequestOptions) =>
+        send<FaucetPreparation>('/v1/faucet/claims', options, { body: request }),
+      /** Executes the claim the Snap signed and returns its receipt. */
+      submit: (request: FaucetSubmission, options?: RequestOptions) =>
+        send<FaucetClaim>('/v1/faucet/claims/submit', options, { body: request }),
+      /** Issues a grant for a CIP-0103 wallet to claim with its own transaction. */
+      walletGrant: (request: FaucetRequest, options?: RequestOptions) =>
+        send<WalletFaucetGrant>('/v1/faucet/wallet-grants', options, { body: request }),
+      /** The ledger receipt of a claimed grant, or null while Canton has recorded none. */
+      receipt: (grantId: string, options?: RequestOptions) =>
+        send<FaucetClaim | null>('/v1/faucet/claims/' + pathSegment(grantId), options, { nullable: true }),
+    },
     onboarding: {
       /** The trader's own onboarding, or null before they have applied. */
       mine: async (options?: RequestOptions) =>

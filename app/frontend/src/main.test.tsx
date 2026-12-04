@@ -5,7 +5,7 @@ import * as keycloak from './auth/keycloak';
 
 const anonymous = { status: 'anonymous' } as const;
 
-it('mounts the Canton DEX logo on the home page', async () => {
+it('mounts the OpenZeppelin logo on the home page', async () => {
   vi.spyOn(keycloak, 'createKeycloakAuth').mockReturnValue({
     start: () => {},
     subscribe: () => () => {},
@@ -20,7 +20,7 @@ it('mounts the Canton DEX logo on the home page', async () => {
     await import('./main');
   });
 
-  const logo = screen.getByRole('img', { name: 'Canton DEX' });
+  const logo = screen.getByRole('img', { name: 'OpenZeppelin' });
   expect(logo.getAttribute('src')).toBe(venueMark);
   // Importing the whole application can exceed the default five seconds on a busy machine.
 }, 20_000);

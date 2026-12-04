@@ -1,6 +1,14 @@
 import { Kysely, PostgresDialect, type ColumnType, type Generated } from 'kysely';
 import pg from 'pg';
-import type { Decision, LedgerStep, OnboardingApplication, PartyStatus, PartyTopology, Role } from '@canton-dex/shared';
+import type {
+  Decision,
+  LedgerStep,
+  OnboardingApplication,
+  PartyRegistrationBlock,
+  PartyStatus,
+  PartyTopology,
+  Role,
+} from '@canton-dex/shared';
 
 type Nullable<T> = ColumnType<T | null, T | null | undefined, T | null>;
 /** A JSONB column: read as its parsed value, written as JSON text. */
@@ -42,6 +50,7 @@ export interface OnboardingsTable {
   party_challenge: NullableJson<StoredPartyChallenge>;
   registration_attempts: Nullable<number>;
   party_status: Nullable<PartyStatus>;
+  registration_block: Nullable<PartyRegistrationBlock>;
   issuance_command_id: Nullable<string>;
   issuance_begin_offset: Nullable<string>;
   issuance_unresolved: Generated<boolean>;

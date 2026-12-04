@@ -96,3 +96,23 @@ export async function selectCantonWallet(
     if (!transferred && !signal?.aborted && !closed()) close();
   }
 }
+
+/**
+ * Builds the wallet for the trader's choice in the picker, loading its transport on demand. An abort
+ * before the wallet exists closes the Gateway's picker window and throws.
+ */
+export async function selectedPartyWallet(
+  choice: CantonWalletSelection,
+  gatewayUrl: string | undefined,
+  signal: AbortSignal,
+) {
+  if (choice.kind === 'gateway') {
+    const { gatewayWallet } = await import('./gateway.js');
+    if (signal.aborted) choice.pickerWindow.close();
+    signal.throwIfAborted();
+    return gatewayWallet(choice.url, gatewayUrl, choice.pickerWindow);
+  }
+  const { extensionWallet } = await import('./extensions.js');
+  signal.throwIfAborted();
+  return extensionWallet(choice.target);
+}

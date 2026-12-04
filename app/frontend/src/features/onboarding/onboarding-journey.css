@@ -1,55 +1,31 @@
 .onboarding-journey {
-  --selected: var(--success);
-  padding: 1.5rem;
-  border: 1px solid color-mix(in oklab, var(--success) 35%, var(--border));
-  border-radius: var(--radius-xl);
-  background: color-mix(in oklab, var(--success) 8%, var(--card));
+  --selected: var(--aside-selected);
+  --selected-foreground: var(--aside-selected-text);
+  --foreground: var(--aside-text);
+  --muted: var(--aside-raised);
+  --muted-foreground: var(--aside-muted);
+  --destructive: var(--aside-danger);
 }
-
-.onboarding-journey[data-stopped] {
-  border-color: color-mix(in oklab, var(--destructive) 35%, var(--border));
-  background: color-mix(in oklab, var(--destructive) 8%, var(--card));
-}
-
 .onboarding-journey-steps {
-  --muted-foreground: color-mix(in oklab, var(--foreground) 78%, var(--card));
-  --muted: color-mix(in oklab, var(--foreground) 8%, var(--card));
-  --border: color-mix(in oklab, var(--foreground) 40%, var(--card));
+  margin-top: 1rem;
   padding: 0;
-  border: 0;
   background: transparent;
+  border: 0;
 }
-
-.onboarding-journey[data-stopped] .onboarding-journey-steps {
-  --destructive: #b91c1c;
-}
-
 .onboarding-journey-steps button {
-  flex: 1;
-  justify-content: center;
-  min-width: 0;
-  padding-inline: 0.5rem;
+  position: relative;
+  min-height: 2.85rem;
   background: transparent;
   cursor: default;
   opacity: 1;
 }
-
-.onboarding-journey-steps > div > div {
-  flex: 0 0 1.5rem;
-  height: 2px;
-  border-radius: 999px;
+.onboarding-journey-steps button[aria-current='step'] {
+  background: var(--aside-raised);
+  border-color: var(--aside-outline);
 }
-
-.onboarding-journey-steps button > span[class~='bg-muted'] {
-  border: 1px solid color-mix(in oklab, var(--foreground) 32%, var(--card));
+.onboarding-journey[data-confirming] {
+  --selected: var(--aside-warning);
 }
-
-.onboarding-journey[data-confirming] button[aria-current='step'] {
-  --selected: #8a4b00;
-  --selected-foreground: white;
-}
-
-.onboarding-journey[data-stopped] .onboarding-journey-steps > div > div:first-of-type,
-.onboarding-journey[data-stopped][data-approved] .onboarding-journey-steps > div > div:nth-of-type(2) {
-  background: var(--success);
+.onboarding-journey[data-stopped] {
+  border-color: var(--aside-danger-border);
 }

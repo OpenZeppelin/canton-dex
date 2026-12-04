@@ -234,13 +234,16 @@ describe.skipIf(!hasDatabase)('party registration', () => {
     const { mine, prepare, submit, retry } = await approvedSigner('retry-trader');
     const first = (await prepare()).json<Onboarding>().party?.preparationId;
     parties.isRegistered.mockResolvedValue(false);
-    const denied = new HttpError(403, 'Allocation was denied', 'PARTY_ALLOCATION_REJECTED');
+    const denied = new HttpError(403, 'Party allocation limit reached', 'PARTY_ALLOCATION_LIMIT');
     parties.allocate.mockRejectedValueOnce(denied);
-    expect((await submit(first)).json<Onboarding>().status).toBe('PARTY_REJECTED');
-    expect((await mine()).json<Onboarding>().status).toBe('PARTY_REJECTED');
+    const blocked = { status: 'PARTY_REJECTED', party: { registrationBlock: 'PARTY_ALLOCATION_LIMIT' } };
+    expect((await submit(first)).json<Onboarding>()).toMatchObject(blocked);
+    expect((await mine()).json<Onboarding>()).toMatchObject(blocked);
     expect(parties.allocate).toHaveBeenCalledTimes(1);
 
-    const next = (await prepare()).json<Onboarding>().party?.preparationId;
+    const nextParty = (await prepare()).json<Onboarding>().party;
+    expect(nextParty?.registrationBlock).toBeUndefined();
+    const next = nextParty?.preparationId;
     expect(next).toBeTypeOf('string');
     expect(next).not.toBe(first);
     expect((await submit(first)).statusCode).toBe(409);

@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { status } from '@grpc/grpc-js';
 import type { FastifyBaseLogger } from 'fastify';
 import {
+  isPartyRegistrationBlock,
   isPreparationExpired,
   registrationPartyHint,
   type Onboarding,
@@ -436,8 +437,9 @@ async function registerParty(
     warnUnresolved(log, row.id, 'Confirming party registration', error);
     const code = error instanceof HttpError ? error.code : undefined;
     // Only a refusal of the very first allocation proves that Canton never saw this signature.
-    if (isAllocating && allocationAttempt === 1 && code === 'PARTY_ALLOCATION_REJECTED') {
-      await store.saveRegistrationFailure(db, row, 'REJECTED');
+    const block = isPartyRegistrationBlock(code) ? code : undefined;
+    if (isAllocating && allocationAttempt === 1 && (block || code === 'PARTY_ALLOCATION_REJECTED')) {
+      await store.saveRegistrationFailure(db, row, 'REJECTED', block);
     } else {
       await store.saveRegistrationFailure(db, row, code === 'PARTY_TOPOLOGY_CHANGED' ? 'CONFLICT' : 'UNRESOLVED');
     }

@@ -3,7 +3,7 @@ import { createPartyWizard, WalletError, type CantonWallet } from '@canton-dex/c
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { clickButton, clientForTest, hashHex, onboardingIn, party, renderTrader, signer } from '../../test/onboarding';
-import { partyWizardForTest } from '../../test/wallets';
+import { cantonWalletForTest, partyWizardForTest } from '../../test/wallets';
 
 const signButton = 'Sign and register with MetaMask';
 const approved = onboardingIn('AWAITING_PARTY');
@@ -27,13 +27,7 @@ async function openRegistration(initial: Onboarding = approved) {
   const signTopology = vi
     .fn<CantonWallet['signTopology']>()
     .mockResolvedValue({ signature: 'signature', fingerprint: signer.fingerprint });
-  const wallet: CantonWallet = {
-    status: () => Promise.resolve('connected'),
-    connect: () => Promise.resolve(),
-    subscribe: () => Promise.resolve(() => {}),
-    publicKey,
-    signTopology,
-  };
+  const wallet = cantonWalletForTest({ publicKey, signTopology });
   const isCurrent = vi.fn(() => true);
   const wizard = partyWizardForTest({ phase: 'snap', snapSession: { wallet, isCurrent } });
   vi.mocked(createPartyWizard).mockReturnValue(wizard);
@@ -222,6 +216,33 @@ describe('signing and submitting', () => {
     await screen.findByText(hashHex);
     return context;
   }
+
+  it.each([
+    ['PARTY_ALLOCATION_LIMIT', /reached its party allocation limit/],
+    ['PARTY_ALLOCATION_DENIED', /check your party allocation limit and registration permissions/],
+    ['PARTY_SESSION_EXPIRED', /Sign out and sign in again/],
+  ] as const)('shows %s after signing and waits for explicit recovery', async (registrationBlock, message) => {
+    const { mine, confirm, prepare, signTopology } = await readyToSign();
+    const rejected: Onboarding = {
+      ...onboardingIn('PARTY_REJECTED'),
+      party: { ...preparedParty, status: 'REJECTED', registrationBlock },
+    };
+    confirm.mockImplementationOnce(() => {
+      mine.mockResolvedValue(rejected);
+      return Promise.resolve(rejected);
+    });
+    await clickButton(signButton);
+    expect((await screen.findByRole('alert')).textContent).toMatch(message);
+    await clickButton('Check for updates');
+    expect(screen.queryByRole('button', { name: 'Prepare party' })).toBeNull();
+    expect(screen.queryByRole('button', { name: signButton })).toBeNull();
+    expect(screen.getByText('Party registration blocked: stopped')).toBeDefined();
+    await clickButton('Resume after resolving the issue');
+    expect(screen.getByRole('button', { name: 'Prepare party' })).toBeDefined();
+    expect(prepare).toHaveBeenCalledOnce();
+    expect(signTopology).toHaveBeenCalledOnce();
+    expect(confirm).toHaveBeenCalledOnce();
+  });
 
   it('signs the prepared topology with the approved name and submits the signature once', async () => {
     const { confirm, signTopology } = await readyToSign();

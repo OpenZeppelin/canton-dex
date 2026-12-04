@@ -1,17 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DexClientError } from '../client.js';
-import { clientWith } from '../test-support.js';
+import { clientWith, fakeCantonWallet, fakePartyWallet } from '../test-support.js';
 import { isPreparationExpired, type Onboarding, type PartyChallenge } from '@canton-dex/shared';
 import { createPartyWizard } from './party-wizard.js';
 import { gatewayWallet } from './gateway.js';
 import { extensionWallet } from './extensions.js';
 import { selectCantonWallet } from './picker.js';
 import { createWalletConnection, type WalletConnection } from './connection.js';
-import type { PartyAccount, PartyWallet } from './party-wallet.js';
+import type { PartyAccount } from './party-wallet.js';
 
 vi.mock('./gateway.js', () => ({ gatewayWallet: vi.fn() }));
 vi.mock('./extensions.js', () => ({ extensionWallet: vi.fn() }));
-vi.mock('./picker.js', () => ({ selectCantonWallet: vi.fn() }));
+vi.mock('./picker.js', async (original) => ({
+  ...(await original<typeof import('./picker.js')>()),
+  selectCantonWallet: vi.fn(),
+}));
 const partyA = ' Sam:Ops::namespace';
 const partyB = ' Sam:Ops::namespace ';
 const primaryRequired = 'Set this party as primary in your wallet before linking it.';
@@ -112,26 +115,9 @@ function setup(initialAccounts: PartyAccount[] = [{ partyId: partyA, primary: tr
     });
   const getOnboarding = vi.spyOn(client.onboarding, 'get').mockImplementation(() => Promise.resolve(request));
   const onChanged = vi.fn();
-  const handlers: { accounts: () => void; disconnected: (reason?: string) => void } = {
-    accounts: () => {},
-    disconnected: () => {},
-  };
   const accounts = vi.fn<() => Promise<PartyAccount[]>>().mockResolvedValue(initialAccounts);
-  const provider = {
-    requiresPrimary: true,
-    accounts,
-    reserve: vi.fn(),
-    release: vi.fn(),
-    create: vi.fn(),
-    approvePing: vi.fn<PartyWallet['approvePing']>().mockResolvedValue(undefined),
-    connect: vi.fn(),
-    dispose: vi.fn(),
-    subscribe: (changed: () => void, disconnected: (reason?: string) => void) => {
-      handlers.accounts = changed;
-      handlers.disconnected = disconnected;
-      return () => {};
-    },
-  };
+  const provider = fakePartyWallet({ accounts, reserve: vi.fn(), release: vi.fn(), create: vi.fn() });
+  const handlers = provider.notify;
   vi.mocked(gatewayWallet).mockReturnValue(provider);
   vi.mocked(selectCantonWallet).mockImplementation((url) => Promise.resolve(gatewayChoice(url)));
   function wizard(identity = 'trader', requestId = 'request', snapConnection?: WalletConnection) {
@@ -200,13 +186,7 @@ async function expectLinkBlocked(
 }
 
 function snapConnection() {
-  return createWalletConnection('trader', () => ({
-    connect: vi.fn(),
-    status: () => Promise.resolve('connected'),
-    subscribe: () => Promise.resolve(() => {}),
-    publicKey: vi.fn(),
-    signTopology: vi.fn(),
-  }));
+  return createWalletConnection('trader', () => fakeCantonWallet());
 }
 
 beforeEach(newTab);
@@ -370,7 +350,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     await first.connect('cip103');
     await first.startCreation();
     await first.startCreation();
-    handlers.accounts();
+    handlers.changed();
     first.dispose();
     const flow = wizard();
     await flow.connect('cip103');
@@ -761,7 +741,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     flow.chooseIntent('existing');
     const connecting = flow.connect('cip103');
     await waitForCalls(accounts);
-    handlers.accounts();
+    handlers.changed();
     await expect.poll(() => flow.getSnapshot().accounts).toEqual([partyB]);
     firstRead.reject(new Error('An older wallet request timed out'));
     await connecting;
@@ -779,7 +759,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     const linking = flow.link();
     await waitForCalls(accounts, 2);
     accounts.mockResolvedValue([{ partyId: partyA, primary: true }, { partyId: partyB }]);
-    handlers.accounts();
+    handlers.changed();
     await expect.poll(flow.getSnapshot).toMatchObject({ canLink: false, partyIdIssue: primaryRequired });
     stale.resolve(onlyPartyB);
     await linking;
@@ -795,7 +775,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     const stop = flow.subscribe(() => {
       if (accounts.mock.calls.length !== 2) return;
       stop();
-      handlers.accounts();
+      handlers.changed();
     });
     await flow.link();
     expect(accounts).toHaveBeenCalledTimes(3);
@@ -879,6 +859,41 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     await action;
     expect(flow.getSnapshot().error).toBeNull();
     expect(provider.approvePing).toHaveBeenCalledOnce();
+  });
+
+  it('hands the linked wallet to the shared connection once it has answered the Ping approval', async () => {
+    const { wizard, provider } = setup(onlyPartyB);
+    const shared = snapConnection();
+    const flow = wizard('trader', 'request', shared);
+    await chooseExistingParty(flow, partyB);
+    await flow.link();
+
+    expect(flow.getSnapshot()).toMatchObject({ phase: 'confirmed', partyId: partyB });
+    expect(shared.getSnapshot().partyWallet).toBe(provider);
+    expect(provider.dispose).not.toHaveBeenCalled();
+    shared.dispose();
+  });
+
+  it('closes a wallet that still owes its Ping reply instead of handing it to the shared connection', async () => {
+    vi.useFakeTimers();
+    const { wizard, provider } = setup(onlyPartyB);
+    const shared = snapConnection();
+    const flow = wizard('trader', 'request', shared);
+    await chooseExistingParty(flow, partyB);
+    const approval = delayNext(provider.approvePing);
+    const action = flow.link();
+    await waitForCalls(provider.approvePing);
+
+    // The venue confirms the Ping before the wallet reports that the approval finished.
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(flow.getSnapshot()).toMatchObject({ phase: 'confirmed', partyId: partyB });
+    expect(shared.getSnapshot().partyWallet).toBeNull();
+    expect(provider.dispose).toHaveBeenCalledOnce();
+
+    approval.resolve(undefined);
+    await action;
+    expect(shared.getSnapshot().partyWallet).toBeNull();
+    shared.dispose();
   });
 
   it('recovers from network and HTTP outages by retrying only the same proof check', async () => {

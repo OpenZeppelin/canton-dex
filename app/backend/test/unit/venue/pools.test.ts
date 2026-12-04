@@ -81,6 +81,7 @@ describe('operator pools', () => {
       templateId,
       value,
       createdEventBlob: 'blob',
+      createdAt: '2026-01-01T00:00:00Z',
     });
     const venue = { dvv: 'dvv', venueOperator: 'operator' };
     const contracts = vi.spyOn(ledger, 'contracts').mockResolvedValue([

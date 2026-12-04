@@ -27,6 +27,41 @@
    */
   --text-xs: 0.8125rem;
 
+  --shadow-popover: 0 8px 20px #0002;
+
+  /* The trader and operator workspace: light cards with a violet accent. */
+  --workspace-text: #202337;
+  --workspace-muted: #575d72;
+  --workspace-border: #e3e5ee;
+  --workspace-border-strong: #b6b6cf;
+  --workspace-panel: #f4f5f8;
+  --workspace-shadow: 0 10px 32px -22px #29214e55;
+  --workspace-accent: #4d46da;
+  --workspace-accent-hover: #3933bd;
+  --workspace-accent-muted: #8279e8;
+  --workspace-accent-soft: #e6e3ff;
+  --workspace-accent-text: #41369e;
+  --workspace-disabled: #e3e3ed;
+  --workspace-disabled-text: #616377;
+  --workspace-success: #268352;
+  --workspace-success-soft: #e8f6ee;
+  --workspace-success-text: #185636;
+
+  /* The dark card beside the workspace: onboarding progress and balances. */
+  --aside-background: linear-gradient(132deg, #242842, #262844 65%, #302b4d);
+  --aside-border: #323450;
+  --aside-text: #f4f3ff;
+  --aside-muted: #c6c9df;
+  --aside-line: #494b65;
+  --aside-raised: #3b3e59;
+  --aside-hover: #454762;
+  --aside-outline: #666981;
+  --aside-selected: #c9c4ff;
+  --aside-selected-text: #2b254f;
+  --aside-warning: #ffda95;
+  --aside-danger: #ffb6b6;
+  --aside-danger-border: #91666e;
+
   --radius: 1rem;
   --radius-sm: calc(var(--radius) - 6px);
   --radius-md: calc(var(--radius) - 3px);

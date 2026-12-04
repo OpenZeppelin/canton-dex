@@ -28,7 +28,7 @@ export function OperatorOnboarding({ client }: { client: DexClient }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const open = applications.data?.find((onboarding) => onboarding.id === openId);
   return (
-    <section className="flex flex-col gap-6">
+    <section className="venue-workspace operator-page">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1>{open ? open.application.legalName : 'Onboarding requests'}</h1>
         {openId && (
@@ -125,7 +125,7 @@ function ReviewPanel({
   }
 
   return (
-    <Card className="review-panel">
+    <Card className="workspace-card review-panel">
       <CardHeader>
         <h2>{onboarding.review ? 'Venue decision' : 'Review this application'}</h2>
       </CardHeader>
@@ -188,6 +188,7 @@ function ReviewPanel({
             </div>
             {!confirmingReject && <ErrorBanner error={review.error} />}
             <Button
+              className="workspace-primary"
               disabled={review.pending || !!pools.error || !pools.data?.length}
               onClick={() => {
                 void submitDecision('APPROVED');

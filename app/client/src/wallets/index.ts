@@ -15,3 +15,5 @@ export {
   type WalletKey,
 } from './wallet.js';
 export { createPartyWizard } from './party-wizard.js';
+export { selectCantonWallet, selectedPartyWallet } from './picker.js';
+export type { PartyWallet } from './party-wallet.js';

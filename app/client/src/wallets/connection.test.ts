@@ -1,21 +1,19 @@
 import { expect, it, vi } from 'vitest';
+import { fakeCantonWallet, fakePartyWallet } from '../test-support.js';
 import { createWalletConnection } from './connection.js';
+import { sessionExpired, walletChanged } from './party-wallet.js';
 import { WalletError, type CantonWallet } from './wallet.js';
 
 function fakeWallet(overrides: Partial<CantonWallet> = {}) {
   let onChange: (() => void) | undefined;
   const stop = vi.fn();
-  const wallet = {
-    status: vi.fn<CantonWallet['status']>().mockResolvedValue('connected'),
-    connect: vi.fn<CantonWallet['connect']>().mockResolvedValue(undefined),
+  const wallet = fakeCantonWallet({
     subscribe: vi.fn<CantonWallet['subscribe']>((listener) => {
       onChange = listener;
       return Promise.resolve(stop);
     }),
-    publicKey: vi.fn<CantonWallet['publicKey']>(),
-    signTopology: vi.fn<CantonWallet['signTopology']>(),
     ...overrides,
-  };
+  });
   return { wallet, stop, emitChange: () => onChange?.() };
 }
 
@@ -32,7 +30,13 @@ function deferred() {
 it('starts disconnected and connects the trader it was created for', async () => {
   const { wallet } = fakeWallet();
   const connection = createWalletConnection('trader', () => wallet);
-  expect(connection.getSnapshot()).toEqual({ identity: 'trader', connecting: false, session: null, error: null });
+  expect(connection.getSnapshot()).toEqual({
+    identity: 'trader',
+    partyWallet: null,
+    connecting: false,
+    session: null,
+    error: null,
+  });
   const connecting = connection.connect();
   expect(connection.getSnapshot()).toMatchObject({ connecting: true, session: null, error: null });
   await connecting;
@@ -123,6 +127,30 @@ it('drops the session and its listeners when the wallet account or network chang
   expect(connection.getSnapshot()).toBe(snapshot);
 });
 
+it('keeps a handed-over Canton wallet through account refreshes and drops it only when it disconnects', () => {
+  const connection = createWalletConnection('trader');
+  const wallet = fakePartyWallet();
+  connection.usePartyWallet(wallet);
+
+  // The Gateway reports an account refresh whenever the venue window regains focus.
+  wallet.notify.changed();
+  expect(connection.getSnapshot()).toMatchObject({ partyWallet: wallet, error: null });
+  expect(wallet.dispose).not.toHaveBeenCalled();
+
+  wallet.notify.disconnected(sessionExpired);
+  expect(connection.getSnapshot().partyWallet).toBeNull();
+  expect(connection.getSnapshot().error?.message).toBe(sessionExpired);
+  expect(wallet.dispose).toHaveBeenCalledOnce();
+});
+
+it('explains a disconnection for which the Canton wallet gives no reason', () => {
+  const connection = createWalletConnection('trader');
+  const wallet = fakePartyWallet();
+  connection.usePartyWallet(wallet);
+  wallet.notify.disconnected();
+  expect(connection.getSnapshot()).toMatchObject({ partyWallet: null, error: new Error(walletChanged) });
+});
+
 it('disconnects locally without an error and can connect again', async () => {
   const { wallet, stop } = fakeWallet();
   const connection = createWalletConnection('trader', () => wallet);
@@ -163,6 +191,7 @@ it.each([
   await connecting;
   expect(connection.getSnapshot()).toEqual({
     identity: 'second-trader',
+    partyWallet: null,
     connecting: false,
     session: null,
     error: null,

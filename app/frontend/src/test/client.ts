@@ -5,6 +5,14 @@ export function clientForTest() {
   const unexpected = new Error('Set a response for this DEX client method in the test');
   return {
     me: vi.fn<DexClient['me']>().mockRejectedValue(unexpected),
+    faucet: {
+      receipt: vi.fn<DexClient['faucet']['receipt']>().mockRejectedValue(unexpected),
+      instruments: vi.fn<DexClient['faucet']['instruments']>().mockRejectedValue(unexpected),
+      balances: vi.fn<DexClient['faucet']['balances']>().mockRejectedValue(unexpected),
+      prepare: vi.fn<DexClient['faucet']['prepare']>().mockRejectedValue(unexpected),
+      walletGrant: vi.fn<DexClient['faucet']['walletGrant']>().mockRejectedValue(unexpected),
+      submit: vi.fn<DexClient['faucet']['submit']>().mockRejectedValue(unexpected),
+    },
     onboarding: {
       mine: vi.fn<DexClient['onboarding']['mine']>().mockRejectedValue(unexpected),
       ensureWalletUser: vi.fn<DexClient['onboarding']['ensureWalletUser']>().mockRejectedValue(unexpected),

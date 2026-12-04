@@ -1,3 +1,5 @@
+import { formatAmounts } from '@canton-dex/shared';
+import { bytesToHex } from '@canton-dex/shared/bytes';
 import satisfies from 'semver/functions/satisfies.js';
 import {
   isKeyIndex,
@@ -161,7 +163,7 @@ export function createMetaMaskWallet(page: Window = window, lifetime?: AbortSign
     return flask;
   }
 
-  async function invokeSnap(method: string, keyIndex: number, hash?: string) {
+  async function invokeSnap(method: string, keyIndex: number, hash?: string, metadata?: Record<string, string>) {
     if (!isKeyIndex(keyIndex))
       throw new WalletError('response', `Choose a key index between 0 and ${String(MAX_KEY_INDEX)}.`);
     const flask = await provider();
@@ -172,7 +174,10 @@ export function createMetaMaskWallet(page: Window = window, lifetime?: AbortSign
         method: 'wallet_invokeSnap',
         params: {
           snapId: SNAP_ID,
-          request: { method, params: hash === undefined ? { keyIndex } : { keyIndex, hash } },
+          request: {
+            method,
+            params: hash === undefined ? { keyIndex } : { keyIndex, hash, ...(metadata ? { metadata } : {}) },
+          },
         },
       },
       `run ${method}`,
@@ -207,6 +212,22 @@ export function createMetaMaskWallet(page: Window = window, lifetime?: AbortSign
 
     async publicKey(keyIndex) {
       return parseSnapPublicKey(await invokeSnap('canton_getPublicKey', keyIndex));
+    },
+
+    async signClaim(preparation, partyId, keyIndex) {
+      // Loaded on demand: the protobuf codecs are large and only the wallet flow needs them.
+      const { verifyPreparedClaim } = await import('@canton-dex/shared/prepared-claim');
+      const claim = await verifyPreparedClaim(preparation, partyId).catch((cause: unknown) => {
+        throw new WalletError('response', 'The prepared transaction does not match this claim.', { cause });
+      });
+      // The Snap shows what the checked transaction grants, not what the venue said it grants.
+      const metadata = {
+        operation: 'Test token claim',
+        recipient: partyId,
+        tokenSymbol: claim.amounts.map(({ instrumentId }) => instrumentId).join(', '),
+        amount: formatAmounts(claim.amounts),
+      };
+      return parseSnapSignature(await invokeSnap('canton_signHash', keyIndex, '0x' + bytesToHex(claim.hash), metadata));
     },
 
     async signTopology(registration, key, keyIndex) {

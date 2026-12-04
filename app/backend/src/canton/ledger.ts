@@ -257,6 +257,8 @@ export interface Contract {
   readonly templateId: string;
   readonly value: JsonObject;
   readonly createdEventBlob: string;
+  /** When the contract was created. A lock that expires after a duration counts from this instant. */
+  readonly createdAt: string;
 }
 
 /** A client-credentials token source for one OAuth client. The Wallet SDK caches and refreshes the token. */
@@ -308,7 +310,8 @@ export async function activeContracts(
     if (page.activeAtOffset !== activeAtOffset) throw new Error('Participant changed the active-contract snapshot');
     for (const { contractEntry } of page.activeContracts) {
       if (!contractEntry || !('JsActiveContract' in contractEntry)) continue;
-      const { contractId, templateId, createArgument, createdEventBlob } = contractEntry.JsActiveContract.createdEvent;
+      const { contractId, templateId, createArgument, createdEventBlob, createdAt } =
+        contractEntry.JsActiveContract.createdEvent;
       if (!ids.has(templateId)) {
         throw new Error(`Ledger contract template ${templateId} does not match the configured package IDs`);
       }
@@ -317,6 +320,7 @@ export async function activeContracts(
         templateId,
         value: requireObject(createArgument),
         createdEventBlob: requireText(createdEventBlob),
+        createdAt: requireText(createdAt),
       });
     }
     pageToken = page.nextPageToken ?? '';

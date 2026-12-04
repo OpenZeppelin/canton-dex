@@ -3,7 +3,7 @@ import Keycloak, { type KeycloakServerConfig } from 'keycloak-js';
 /** Who the identity provider says is signed in. Roles never come from here. */
 export type AuthState =
   | { status: 'starting' | 'anonymous' }
-  | { status: 'authenticated'; issuer: string; subject: string }
+  | { status: 'authenticated'; issuer: string; subject: string; username?: string }
   | { status: 'failed'; error: Error };
 
 export interface AuthAdapter {
@@ -35,7 +35,13 @@ export function createKeycloakAuth(config: KeycloakServerConfig): AuthAdapter {
     if (!keycloak.authenticated || !claims) publish({ status: 'anonymous' });
     else if (!claims.sub || !claims.iss)
       publish({ status: 'failed', error: new Error('Your sign-in could not be verified. Please sign in again.') });
-    else publish({ status: 'authenticated', issuer: claims.iss, subject: claims.sub });
+    else
+      publish({
+        status: 'authenticated',
+        issuer: claims.iss,
+        subject: claims.sub,
+        ...(typeof claims.preferred_username === 'string' && { username: claims.preferred_username }),
+      });
   }
 
   return {

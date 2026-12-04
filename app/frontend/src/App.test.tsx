@@ -1,11 +1,11 @@
 import type { Profile } from '@canton-dex/client';
 import { createWalletConnection } from '@canton-dex/client/wallets';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { AuthAdapter, AuthState } from './auth/keycloak';
 import { clientForTest, onboardingIn } from './test/onboarding';
-import { walletConnectionForTest } from './test/wallets';
+import { cantonWalletForTest, walletConnectionForTest } from './test/wallets';
 
 const approvedOnboarding = onboardingIn('AWAITING_PARTY');
 
@@ -228,4 +228,46 @@ it('disconnects the wallet before it signs the trader out', async () => {
     expect(auth.logout).toHaveBeenCalledOnce();
   });
   expect(order).toEqual(['wallet', 'logout']);
+});
+
+it('keeps the connected trader wallet in the navbar on every trader screen', async () => {
+  const { client, show } = setup(signedIn('navbar-trader'));
+  vi.spyOn(client, 'me').mockResolvedValue(trader);
+  vi.spyOn(client.onboarding, 'mine').mockResolvedValue(null);
+  vi.spyOn(client.faucet, 'instruments').mockResolvedValue([]);
+  const wallet = cantonWalletForTest();
+  const connection = walletConnectionForTest();
+  connection.connect.mockImplementation(() => {
+    connection.setSnapshot({ session: { wallet, isCurrent: () => true } });
+    return Promise.resolve();
+  });
+  connection.disconnect.mockImplementation(() => {
+    connection.setSnapshot({ session: null });
+  });
+  vi.mocked(createWalletConnection).mockReturnValueOnce(connection);
+  try {
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect wallet' }));
+    fireEvent.click(screen.getByRole('button', { name: 'MetaMask + Canton Snap' }));
+    expect(connection.connect).toHaveBeenCalledOnce();
+    for (const page of ['Faucet', 'Account']) {
+      const link = within(screen.getByRole('navigation', { name: 'Trader navigation' })).getByRole('link', {
+        name: page,
+      });
+      fireEvent.click(link);
+      await waitFor(() => {
+        expect(link.getAttribute('aria-current')).toBe('page');
+      });
+      expect(
+        screen
+          .getByRole('navigation', { name: 'Trader navigation' })
+          .contains(screen.getByRole('button', { name: 'Disconnect wallet' })),
+      ).toBe(true);
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect wallet' }));
+    expect(connection.disconnect).toHaveBeenCalledOnce();
+    expect(screen.getByRole('button', { name: 'Connect wallet' })).toBeDefined();
+  } finally {
+    window.history.replaceState(null, '', '/');
+  }
 });

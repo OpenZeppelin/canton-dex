@@ -12,7 +12,11 @@ const walletReplyTimeoutMs = 5 * 60_000;
 
 export type PartyAccount = Readonly<Pick<Wallet, 'partyId' | 'disabled'> & { primary?: Wallet['primary'] }>;
 
+/** A transaction for the wallet to prepare, approve and submit. The wallet tracks its approval by `commandId`. */
+export type WalletTransaction = PrepareExecuteParams & { commandId: string };
+
 export const sessionExpired = 'Your wallet session expired. Connect again.';
+export const walletChanged = 'The wallet account or network changed. Connect again.';
 type Disconnected = (reason?: string) => void;
 
 export interface PartyWallet {
@@ -22,6 +26,15 @@ export interface PartyWallet {
   accounts(): Promise<readonly PartyAccount[]>;
   /** Requests wallet approval. The venue confirms the Ping in Canton. */
   approvePing(challenge: PartyChallenge, onLateFailure?: (reason: Error) => void, resuming?: boolean): Promise<void>;
+  /**
+   * Asks the wallet to approve and submit the transaction. A repeated call for the same `commandId`
+   * follows the pending approval instead of preparing the transaction again.
+   */
+  approveTransaction(
+    transaction: WalletTransaction,
+    onLateFailure?: (reason: Error) => void,
+    resuming?: boolean,
+  ): Promise<void>;
   create?(): void;
   readonly creationInstructions?: string | undefined;
   reserve?(): void;

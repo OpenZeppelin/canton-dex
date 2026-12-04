@@ -4,7 +4,13 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { expect, it, vi } from 'vitest';
 import { OperatorOnboarding } from './OperatorOnboarding';
 import { clickButton, clientForTest, hashBase64, hashHex, party, renderTrader, signer } from '../../test/onboarding';
-import { cantonWalletOption, partyWizardForTest, snapOption, walletConnectionForTest } from '../../test/wallets';
+import {
+  cantonWalletForTest,
+  cantonWalletOption,
+  partyWizardForTest,
+  snapOption,
+  walletConnectionForTest,
+} from '../../test/wallets';
 
 const pending: Onboarding = {
   id: 'application-1',
@@ -154,13 +160,7 @@ function setupRegistration() {
   const prepare = vi.spyOn(client.onboarding, 'prepareParty').mockImplementation(() => report(prepared));
   const signature = { signature: 'signature', fingerprint: signer.fingerprint };
   const signTopology = vi.fn<CantonWallet['signTopology']>().mockResolvedValue(signature);
-  const wallet: CantonWallet = {
-    status: () => Promise.resolve('connected'),
-    connect: () => Promise.resolve(),
-    subscribe: () => Promise.resolve(() => {}),
-    publicKey: () => Promise.resolve(signer),
-    signTopology,
-  };
+  const wallet = cantonWalletForTest({ publicKey: () => Promise.resolve(signer), signTopology });
   const connection = walletConnectionForTest('trader');
   const wizard = partyWizardForTest();
   const isCurrent = vi.fn(() => true);

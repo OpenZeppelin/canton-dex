@@ -62,6 +62,7 @@ export function useOnboardingApp() {
     prepareClaim: vi.fn<FaucetLedger['prepareClaim']>(),
     executeClaim: vi.fn<FaucetLedger['executeClaim']>(),
     balances: vi.fn<FaucetLedger['balances']>(),
+    linkedBalances: vi.fn<FaucetLedger['linkedBalances']>(),
   };
   const cleanup: (() => Promise<void>)[] = [];
   let db: Db;

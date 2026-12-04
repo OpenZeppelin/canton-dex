@@ -20,8 +20,7 @@ import {
 } from './party-wallet.js';
 import { isUnauthorized, isUserRejection } from './wallet.js';
 
-const activityHelp =
-  'Check this Ping in your wallet’s activity. If it is pending, approve it there. If it failed and the wallet cannot confirm that here, wait for the challenge to expire before linking again.';
+const activityHelp = 'Check this transaction in your wallet’s activity. If it is pending, approve it there.';
 const loginTimeoutMessage = 'The gateway login timed out. Connect the gateway again.';
 const handshakeTimeoutMs = 30_000;
 const handshakeIntervalMs = 300;
@@ -374,9 +373,12 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
         openCreationForm(reserve(), login);
       },
     }),
-    async approvePing(challenge, onLateFailure, resuming) {
+    approvePing(challenge, onLateFailure, resuming) {
+      return this.approveTransaction(pingCommands(challenge), onLateFailure, resuming);
+    },
+    async approveTransaction(transaction, onLateFailure, resuming) {
       if (!sessionToken) throw new Error('Connect the wallet first.');
-      const { preparationId } = challenge;
+      const preparationId = transaction.commandId;
       const key = approvalKey(preparationId);
       const priorOutcome = lastOutcome?.commandId === preparationId ? lastOutcome.status : undefined;
       if (priorOutcome === 'executed' || readWalletSession(key) === 'executed') return;
@@ -401,7 +403,7 @@ export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindo
             if (saved || !resuming || priorOutcome === 'failed') {
               lastOutcome = undefined;
               approval.url = rpc()
-                .request({ method: 'prepareExecute', params: pingCommands(challenge) })
+                .request({ method: 'prepareExecute', params: transaction })
                 .then((result) => {
                   const target = httpUrl(result.userUrl);
                   if (target.origin !== login?.origin)

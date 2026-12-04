@@ -40,6 +40,7 @@ it('keeps SDK credentials isolated, refreshes expired tokens, and preserves the 
           contractId: id,
           createArgument: { dvv: 'dvv', venueOperator: 'operator' },
           createdEventBlob: `blob-${id}`,
+          createdAt: '2026-01-01T00:00:00Z',
         },
       },
     },
@@ -125,6 +126,7 @@ it('keeps SDK credentials isolated, refreshes expired tokens, and preserves the 
       templateId: delegation.id,
       value: { dvv: 'dvv', venueOperator: 'operator' },
       createdEventBlob: `blob-${id}`,
+      createdAt: '2026-01-01T00:00:00Z',
     })),
   );
   await expect(activeContractPackageId(client.api, 'first', 'dvv')).resolves.toBe('package-id');

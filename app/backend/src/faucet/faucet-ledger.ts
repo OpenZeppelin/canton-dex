@@ -6,7 +6,7 @@ import {
   type FaucetInstrument,
   type PartyTopology,
 } from '@canton-dex/shared';
-import { holdingTotals } from '../canton/holdings.js';
+import { holdingTotals, totalHoldings, type HoldingRecord } from '../canton/holdings.js';
 import { executeSubmission, prepareSubmission } from '../canton/interactive-submission.js';
 import {
   activeContracts,
@@ -55,7 +55,7 @@ export const faucetLedger = {
    * fetched. Without one both lists are empty. Null when the venue has no faucet: its DAR is not
    * configured, or the ledger holds none.
    */
-  async read(recipient?: { trader: Caller; party: string }): Promise<Faucet | null> {
+  async read(recipient?: { trader: Caller; party: string; walletLinked?: boolean }): Promise<Faucet | null> {
     const templates = await faucetPackages();
     if (!templates) return null;
     const operator = await operatorLedger.primaryParty();
@@ -66,7 +66,10 @@ export const faucetLedger = {
     const rules = approved.find((c) => c.contractId === faucet?.value.rulesCid);
     if (!faucet || !rules) return null;
     let issued: Contract[] = [];
-    if (recipient) {
+    if (recipient?.walletLinked) {
+      // The operator observes each grant and receipt. The DEX login can differ from the wallet login.
+      issued = await operatorLedger.contracts(operator, [templates.grant, templates.receipt]);
+    } else if (recipient) {
       const api = ledgerForCaller(ledgerApiUrl, recipient.trader.accessToken);
       const { offset = 0 } = await api.get('/v2/state/ledger-end', { query: {} });
       issued = await activeContracts(api, recipient.party, [templates.grant, templates.receipt], offset);
@@ -152,6 +155,27 @@ export const faucetLedger = {
   /** Totals the holdings the party owns, of any CIP-0112 registry, read with the trader's own rights. */
   async balances(trader: Caller, party: string): Promise<Balance[]> {
     return holdingTotals(await sdkForCaller(ledgerApiUrl, trader.accessToken), party);
+  },
+
+  /**
+   * Totals what a wallet-linked party holds of the faucet registry's instruments. The DEX login can
+   * differ from the wallet login and then has no rights for the party, so the operator service reads
+   * the registry's holdings as the DVV, which signs each of them, and keeps this party's. Holdings of
+   * other registries are not included. Null when the venue has no faucet.
+   *
+   * The SDK's holding list is not used for this read: for a reader that is not the owner it stops at
+   * the participant's list limit without saying so, and its paged variant returns only the reader's own.
+   */
+  async linkedBalances(party: string): Promise<Balance[] | null> {
+    const templates = await faucetPackages();
+    const dvv = templates && (await venueDvv(await operatorLedger.primaryParty()));
+    if (!templates || !dvv) return null;
+    const holdings = await operatorLedger.contracts(dvv, [templates.holding]);
+    return totalHoldings(
+      // `TokenHolding` stores the token standard's `HoldingView` as its one field.
+      holdings.map(({ value, createdAt }) => ({ view: value.holding as HoldingRecord['view'], createdAt })),
+      party,
+    );
   },
 };
 

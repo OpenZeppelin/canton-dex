@@ -7,6 +7,7 @@ import {
   type Onboarding,
   type OnboardingApplication,
   type OnboardingStatus,
+  type PartyRegistrationBlock,
   type PartyChallenge,
   type PartyPreparation,
   type PartySubmission,
@@ -68,6 +69,7 @@ export function topologyPreparation(row: OnboardingRow): PartyPreparation | null
     preparationId: row.preparation_id,
     expiresAt: isoInstant(row.preparation_expires_at),
     status: row.party_status,
+    ...(row.registration_block && { registrationBlock: row.registration_block }),
   };
 }
 
@@ -186,6 +188,7 @@ function updateCurrentProof(db: Db, row: OnboardingRow) {
 }
 
 const NO_PARTY_PROOF = {
+  registration_block: null,
   preparation_id: null,
   topology: null,
   preparation_expires_at: null,
@@ -282,11 +285,21 @@ function pendingRegistration(db: Db, row: OnboardingRow) {
 }
 
 /** Records a failure only for the current attempt. A rejection releases its signature so the trader can prepare again. */
-export function saveRegistrationFailure(db: Db, row: OnboardingRow, status: 'REJECTED' | 'CONFLICT' | 'UNRESOLVED') {
+export function saveRegistrationFailure(
+  db: Db,
+  row: OnboardingRow,
+  status: 'REJECTED' | 'CONFLICT' | 'UNRESOLVED',
+  block?: PartyRegistrationBlock,
+) {
   return pendingRegistration(db, row)
     .set(
       status === 'REJECTED'
-        ? { party_status: status, party_signature: null, registration_attempts: null }
+        ? {
+            party_status: status,
+            registration_block: block ?? null,
+            party_signature: null,
+            registration_attempts: null,
+          }
         : { party_status: status },
     )
     .execute();

@@ -210,7 +210,7 @@ it('keeps following the same Ping after an uncertain approval and only resubmits
   const initialFailure = vi.fn();
   await wallet.approvePing(challenge, initialFailure);
   const newFailure = vi.fn();
-  await expect(wallet.approvePing(challenge, newFailure, true)).rejects.toThrow('existing Ping approval');
+  await expect(wallet.approvePing(challenge, newFailure, true)).rejects.toThrow('existing transaction approval');
   expect(request.mock.calls.filter(([{ method }]) => method === 'prepareExecute')).toHaveLength(1);
 
   events.get('txChanged')?.({

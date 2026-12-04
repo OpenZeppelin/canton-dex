@@ -108,14 +108,17 @@ export function extensionWallet(target: string | NonNullable<Window['canton']>):
         notifications.status?.network?.networkId,
       );
     },
-    async approvePing(challenge, onLateFailure) {
+    approvePing(challenge, onLateFailure) {
+      return this.approveTransaction(pingCommands(challenge), onLateFailure);
+    },
+    async approveTransaction(transaction, onLateFailure) {
       lifetime.signal.throwIfAborted();
       if (submitting) throw new Error('A wallet approval is already pending.');
-      const { preparationId } = challenge;
+      const preparationId = transaction.commandId;
       if (executedPingId === preparationId) return;
       if (pendingPing?.preparationId === preparationId) {
         pendingPing.onLateFailure = onLateFailure;
-        throw new Error('Check the existing Ping approval in your wallet.');
+        throw new Error('Check the existing transaction approval in your wallet.');
       }
       submitting = true;
       try {
@@ -132,7 +135,7 @@ export function extensionWallet(target: string | NonNullable<Window['canton']>):
           );
           const current = (pendingPing = { ...handler, preparationId, onLateFailure });
           try {
-            await client.prepareExecute(pingCommands(challenge));
+            await client.prepareExecute(transaction);
           } catch (cause) {
             if (pendingPing === current && isUserRejection(cause)) current.fail(toJsonRpcError(cause));
             throw cause;

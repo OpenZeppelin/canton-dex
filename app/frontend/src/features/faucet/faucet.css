@@ -1,0 +1,126 @@
+.faucet-form {
+  display: grid;
+  gap: 1rem;
+  padding: clamp(1.05rem, 2.4vw, 1.65rem);
+}
+.faucet-amount {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.55rem;
+  border: 1px solid var(--workspace-border);
+  border-radius: 1rem;
+  padding: 0.95rem 1rem;
+  background: var(--workspace-panel);
+}
+.faucet-amount:focus-within {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+.faucet-token {
+  grid-area: 1 / 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  max-width: 10rem;
+  padding: 0.3rem 0.6rem 0.3rem 0.3rem;
+  border: 1px solid var(--workspace-border);
+  background: white;
+  border-radius: 2rem;
+  font-weight: 650;
+}
+.asset-symbol {
+  display: grid;
+  place-items: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  flex: none;
+  background: var(--workspace-accent-soft);
+  color: var(--workspace-accent-text);
+  border-radius: 50%;
+  font-size: 0.8rem;
+}
+.faucet-amount input {
+  grid-area: 1 / 1;
+  width: 100%;
+  min-width: 0;
+  height: 3rem;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  font-size: clamp(1.7rem, 3vw, 2.3rem);
+  letter-spacing: -0.055em;
+}
+.faucet-amount input:focus-visible {
+  outline: 0;
+  box-shadow: none;
+}
+.faucet-amount small {
+  grid-column: 1 / -1;
+  color: var(--workspace-muted);
+  font-size: 0.8rem;
+}
+.faucet-form p a {
+  color: var(--primary);
+  text-decoration: underline;
+}
+.claim-review {
+  display: grid;
+  gap: 0.65rem;
+  border-top: 1px solid var(--border);
+  padding-top: 1rem;
+}
+.claim-review dl {
+  display: grid;
+  gap: 0.2rem;
+}
+.claim-review dt {
+  color: var(--muted-foreground);
+  font-size: 0.8rem;
+}
+.claim-review dd {
+  margin-bottom: 0.45rem;
+}
+.claim-review dd:first-of-type {
+  overflow-wrap: anywhere;
+  font: 0.78rem/1.6 var(--font-mono);
+}
+.claim-receipt {
+  padding: 0.85rem 1rem;
+  border-radius: 0.65rem;
+  background: var(--workspace-success-soft);
+  color: var(--workspace-success-text);
+}
+.balance-card {
+  display: grid;
+  gap: 1.15rem;
+}
+.balance-card table {
+  width: 100%;
+  table-layout: fixed;
+  font-size: 0.9rem;
+}
+.balance-card th,
+.balance-card td {
+  text-align: right;
+  padding-block: 0.7rem;
+  border-bottom: 1px solid var(--aside-line);
+}
+.balance-card th:first-child {
+  text-align: left;
+}
+.balance-card thead th {
+  color: var(--aside-muted);
+  font-size: 0.78rem;
+  font-weight: 500;
+}
+.balance-card .balance-refresh {
+  justify-self: start;
+  color: white;
+  border-color: var(--aside-outline);
+  background: transparent;
+}
+.balance-card .balance-refresh:hover {
+  background: var(--aside-hover);
+}

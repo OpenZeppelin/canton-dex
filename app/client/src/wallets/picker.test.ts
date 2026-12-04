@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { CANTON_ANNOUNCE_PROVIDER_EVENT, CANTON_REQUEST_PROVIDER_EVENT } from '@canton-network/core-types';
 import { selectCantonWallet } from './picker.js';
 
@@ -31,6 +31,10 @@ function choose(source: unknown, providerId: string, walletType: string, url?: s
   Object.defineProperty(event, 'source', { value: source });
   window.dispatchEvent(event);
 }
+
+beforeAll(async () => {
+  await Promise.all([import('@canton-network/dapp-sdk'), import('@canton-network/core-wallet-ui-components')]);
+});
 
 beforeEach(() => {
   vi.stubGlobal(
