@@ -1,20 +1,57 @@
-import type { PoolSummary } from '@canton-dex/shared';
+import { DAML_DECIMAL_PLACES, decimalToUnits, unitsToDecimal, type PoolSummary } from '@canton-dex/shared';
 import type { Caller } from '../iam/authentication.js';
 import { accountParty } from '../iam/store.js';
 import { ledgerApiUrl, operatorCredentials } from '../platform/config.js';
 import type { Db } from '../platform/database.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
-import { Ledger, requireObject, requireText, serviceUserRights } from '../canton/ledger.js';
+import { Ledger, requireObject, requireText, serviceUserRights, type Contract } from '../canton/ledger.js';
 import { packages } from './packages.js';
 
 /** The participant connection shared by operations that use the venue operator's service credentials. */
 export const operatorLedger = new Ledger(ledgerApiUrl, operatorCredentials);
 
-function poolSummary(poolId: string, pool: Record<string, unknown>, hasPoolAccess: boolean): PoolSummary {
+const PRICE_UNIT = decimalToUnits('1');
+
+function poolStates(contracts: readonly Contract[], templateId: string) {
+  return Map.groupBy(
+    contracts.filter((contract) => contract.templateId === templateId),
+    ({ value }) => requireText(value.poolCid),
+  );
+}
+
+function spotPrice([state, ...duplicates]: readonly Contract[] = []): string | null {
+  if (!state || duplicates.length) return null;
+  const baseReserve = decimalToUnits(requireText(state.value.baseReserve));
+  const quoteReserve = decimalToUnits(requireText(state.value.quoteReserve));
+  if (baseReserve <= 0n || quoteReserve <= 0n) return null;
+  // Retain ten significant digits for prices below 0.1.
+  let scaledQuoteReserve = quoteReserve * PRICE_UNIT;
+  let decimalPlaces = DAML_DECIMAL_PLACES;
+  const minimumScaledQuoteReserve = baseReserve * (PRICE_UNIT / 10n);
+  while (scaledQuoteReserve < minimumScaledQuoteReserve) {
+    scaledQuoteReserve *= 10n;
+    decimalPlaces++;
+  }
+  return unitsToDecimal((scaledQuoteReserve + baseReserve / 2n) / baseReserve, decimalPlaces);
+}
+
+function poolSummary(
+  poolId: string,
+  pool: Record<string, unknown>,
+  hasPoolAccess: boolean,
+  states: readonly Contract[] | undefined,
+): PoolSummary {
   const instrumentId = (token: unknown) => requireText(requireObject(requireObject(token).instrument).id);
   const baseSymbol = instrumentId(pool.baseToken);
   const quoteSymbol = instrumentId(pool.quoteToken);
-  return { poolId, name: `${baseSymbol}/${quoteSymbol}`, baseSymbol, quoteSymbol, hasPoolAccess };
+  return {
+    poolId,
+    name: `${baseSymbol}/${quoteSymbol}`,
+    baseSymbol,
+    quoteSymbol,
+    hasPoolAccess,
+    spotPrice: spotPrice(states),
+  };
 }
 
 /** Selects the venue's unique synchronizer for registration and wallet proof. */
@@ -38,14 +75,14 @@ export async function venueDvv(operator: string): Promise<string | null> {
 }
 
 /** Reads the DVV's pool configurations and the pools delegated to the requesting operator in one snapshot. */
-async function venueCatalogue(party: string) {
+async function venueCatalogue(party: string, { includePoolState = false } = {}) {
   const dvv = await venueDvv(party);
   if (!dvv) return null;
 
   const templates = await packages();
-  const contracts = (
-    await operatorLedger.contracts(dvv, [templates.delegation, templates.pool, templates.config])
-  ).filter((contract) => contract.value.dvv === dvv);
+  const poolTemplates = [templates.delegation, templates.pool, templates.config];
+  if (includePoolState) poolTemplates.push(templates.state);
+  const contracts = (await operatorLedger.contracts(dvv, poolTemplates)).filter(({ value }) => value.dvv === dvv);
   const delegations = contracts.filter(
     (c) => c.templateId === templates.delegation.id && c.value.venueOperator === party,
   );
@@ -66,7 +103,8 @@ async function venueCatalogue(party: string) {
       delegationCid,
     }));
   });
-  return { delegated, configs };
+  const states = includePoolState ? poolStates(contracts, templates.state.id) : undefined;
+  return { delegated, configs, states };
 }
 
 /** Returns null if the service cannot act as the operator or the operator has no active delegation. */
@@ -97,7 +135,11 @@ export type OperatorPools = (operator: Caller) => Promise<PoolSummary[] | null>;
 export async function operatorPools(db: Db, caller: Caller): Promise<PoolSummary[] | null> {
   const party = await accountParty(db, caller.account.id);
   if (party === null || party !== (await operatorLedger.primaryParty())) throw new AccessDenied();
-  return (await delegatedPools(party))?.map(({ poolId, pool }) => poolSummary(poolId, pool, true)) ?? null;
+  const catalogue = await venueCatalogue(party, { includePoolState: true });
+  return (
+    catalogue?.delegated.map(({ poolId, pool }) => poolSummary(poolId, pool, true, catalogue.states?.get(poolId))) ??
+    null
+  );
 }
 
 export type TraderPools = (trader: Caller) => Promise<PoolSummary[]>;
@@ -111,17 +153,18 @@ export async function traderPools(db: Db, caller: Caller): Promise<PoolSummary[]
   ]);
   if (dvv === null) return [];
 
-  const poolTemplates = traderParty === null ? [templates.pool] : [templates.pool, templates.access];
-  const contracts = await operatorLedger.contracts(dvv, poolTemplates);
+  const poolTemplates = [templates.pool, templates.state];
+  if (traderParty !== null) poolTemplates.push(templates.access);
+  const contracts = (await operatorLedger.contracts(dvv, poolTemplates)).filter(({ value }) => value.dvv === dvv);
+  const states = poolStates(contracts, templates.state.id);
   const grantedPoolIds = new Set(
     contracts
-      .filter(
-        ({ templateId, value }) =>
-          templateId === templates.access.id && value.dvv === dvv && value.trader === traderParty,
-      )
+      .filter(({ templateId, value }) => templateId === templates.access.id && value.trader === traderParty)
       .map(({ value }) => requireText(value.poolCid)),
   );
   return contracts
-    .filter(({ templateId, value }) => templateId === templates.pool.id && value.dvv === dvv)
-    .map(({ contractId, value }) => poolSummary(contractId, value, grantedPoolIds.has(contractId)));
+    .filter(({ templateId }) => templateId === templates.pool.id)
+    .map(({ contractId, value }) =>
+      poolSummary(contractId, value, grantedPoolIds.has(contractId), states.get(contractId)),
+    );
 }

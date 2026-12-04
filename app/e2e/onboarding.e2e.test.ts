@@ -87,28 +87,39 @@ async function activeContracts(trader: Session, party: string) {
 }
 
 describe('the seeded venue', () => {
-  it('shows both demo pools to the operator and to a new trader without a party', async () => {
+  it('shows both demo pools and their spot prices to the operator and to a new trader', async () => {
     const profile = await operator.client.me();
     expect(profile.role).toBe('OPERATOR');
     expect(profile.partyId).toMatch(new RegExp(`^${partyPrefix}-operator::1220[0-9a-f]{64}$`));
-    const delegatedPools = (await operator.client.pools.list()).toSorted((leftPool, rightPool) =>
-      leftPool.name.localeCompare(rightPool.name),
+    const poolsByName = async ({ client }: Session) =>
+      (await client.pools.list()).toSorted((left, right) => left.name.localeCompare(right.name));
+    const delegatedPools = await poolsByName(operator);
+    expect(delegatedPools).toEqual(
+      ['dCBTC', 'deXAU'].map((baseSymbol) => ({
+        poolId: expect.any(String) as string,
+        name: `${baseSymbol}/cUSDC`,
+        baseSymbol,
+        quoteSymbol: 'cUSDC',
+        hasPoolAccess: true,
+        spotPrice: '1',
+      })),
     );
-    expect(delegatedPools).toMatchObject([
-      { poolId: expect.any(String) as string, name: 'dCBTC/cUSDC' },
-      { poolId: expect.any(String) as string, name: 'deXAU/cUSDC' },
-    ]);
 
     const trader = await signUpTrader();
     expect(await trader.client.me()).toMatchObject({ role: 'TRADER', partyId: null, displayName: 'End To End' });
-    expect((await trader.client.pools.list()).map(({ name }) => name).sort()).toEqual(
-      delegatedPools.map(({ name }) => name),
-    );
+    expect(await poolsByName(trader)).toEqual(delegatedPools.map((summary) => ({ ...summary, hasPoolAccess: false })));
     expect(await trader.client.onboarding.mine()).toBeNull();
   });
 
   it('answers 401 without a token and keeps each role to its own routes', async () => {
-    for (const path of ['/v1/me', '/v1/pools', '/v1/onboardings/mine', '/v1/admin/onboardings', '/']) {
+    for (const path of [
+      '/v1/me',
+      '/v1/pools',
+      '/v1/deposit-requests',
+      '/v1/onboardings/mine',
+      '/v1/admin/onboardings',
+      '/',
+    ]) {
       const response = await fetch(`${backendUrl}${path}`);
       expect(response.status, path).toBe(401);
       expect(response.headers.get('content-type')).toBe('application/problem+json');
@@ -134,6 +145,44 @@ describe('the seeded venue', () => {
         }),
       403,
     );
+  });
+});
+
+describe('deposit requests', () => {
+  it('lets an approved trader record one unsigned request and shows it to the operator', async () => {
+    const { trader, id, partyHint } = await approvedTrader();
+    const requestId = randomUUID();
+    const input = { poolId: pool.poolId, baseAmount: '0.0000000001', quoteAmount: '12.3456789012' };
+    const record = (terms = input) => trader.client.depositRequests.record(requestId, terms);
+    await expectProblem(() => record(), 403);
+
+    const wallet = await createWallet('ED25519');
+    expect((await registerParty(trader, id, wallet)).status).toBe('COMPLETED');
+    const partyId = `${partyHint}::${wallet.fingerprint}`;
+    const contractsBefore = await activeContracts(trader, partyId);
+    const traderPools = await trader.client.pools.list();
+    expect(traderPools.filter(({ hasPoolAccess }) => hasPoolAccess).map(({ poolId }) => poolId)).toEqual([pool.poolId]);
+    const ungranted = traderPools.find(({ poolId }) => poolId !== pool.poolId);
+    if (!ungranted) throw new Error('The trader cannot see the second demo pool');
+    await expectProblem(() => record({ ...input, poolId: ungranted.poolId }), 403);
+    await expectProblem(() => operator.client.depositRequests.record(requestId, input), 403);
+    await expectProblem(() => trader.client.depositRequests.list(), 403);
+
+    const [recorded, retried] = await Promise.all([record(), record()]);
+    expect(recorded).toMatchObject({ ...input, requestId, traderAccountId: (await trader.client.me()).accountId });
+    expect(retried).toEqual(recorded);
+    await expectProblem(() => record({ ...input, baseAmount: '1' }), 409);
+    const { items } = await operator.client.depositRequests.list();
+    expect(items.filter((request) => request.requestId === requestId)).toEqual([recorded]);
+    await expect(operator.client.depositRequests.list({ search: requestId })).resolves.toMatchObject({
+      items: [recorded],
+      nextCursor: null,
+    });
+    await expect(operator.client.depositRequests.list({ search: randomUUID() })).resolves.toMatchObject({
+      items: [],
+      nextCursor: null,
+    });
+    expect(await activeContracts(trader, partyId)).toEqual(contractsBefore);
   });
 });
 

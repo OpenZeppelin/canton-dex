@@ -29,6 +29,8 @@ export interface PoolSummary {
   quoteSymbol: string;
   /** True for a trader with an active grant or an operator with an active delegation covering the pool. */
   hasPoolAccess: boolean;
+  /** Quote units per base unit, or null when the current pool state is unavailable. */
+  spotPrice: string | null;
 }
 
 export const DocumentCategory = Type.Union([Type.Literal('IDENTITY'), Type.Literal('ADDRESS'), Type.Literal('OTHER')]);
@@ -215,17 +217,67 @@ export function registrationPartyHint(onboarding: Onboarding): string {
 }
 
 /** A token amount as decimal text. A Daml `Decimal` has more digits than a JavaScript number can hold. */
-const DECIMAL = /^(?:0|[1-9]\d{0,27})(?:\.\d{1,10})?$/;
+export const DAML_DECIMAL_PLACES = 10;
+const DECIMAL_DIGITS = String.raw`(?:0|[1-9]\d{0,27})(?:\.\d{1,${DAML_DECIMAL_PLACES}})?`;
+const DECIMAL = new RegExp(`^${DECIMAL_DIGITS}$`);
+const POSITIVE_DECIMAL = new RegExp(String.raw`^(?!0(?:\.0+)?$)${DECIMAL_DIGITS}$`);
+
+export function isPositiveDecimal(amount: string): boolean {
+  return POSITIVE_DECIMAL.test(amount);
+}
+
+const UUID_LENGTH = 36;
+const depositRequestId = Type.String({ format: 'uuid', minLength: UUID_LENGTH, maxLength: UUID_LENGTH });
+export const DepositRequestPath = Type.Object({
+  requestId: depositRequestId,
+});
+export type DepositRequestPath = Static<typeof DepositRequestPath>;
+
+export const DepositRequestListQuery = Type.Object(
+  {
+    cursor: Type.Optional(depositRequestId),
+    search: Type.Optional(Type.String({ maxLength: 500, pattern: String.raw`^[^\u0000]*$` })),
+  },
+  { additionalProperties: false },
+);
+export type DepositRequestListQuery = Static<typeof DepositRequestListQuery>;
+
+const depositAmount = Type.String({ pattern: POSITIVE_DECIMAL.source });
+export const DepositRequestInput = Type.Object(
+  { poolId: nonBlank(500), baseAmount: depositAmount, quoteAmount: depositAmount },
+  { additionalProperties: false },
+);
+export type DepositRequestInput = Static<typeof DepositRequestInput>;
+
+/** Identifies equivalent deposit terms across retries, including amounts with different trailing zeros. */
+export function depositTermsKey({ poolId, baseAmount, quoteAmount }: DepositRequestInput): string {
+  return JSON.stringify([poolId, String(decimalToUnits(baseAmount)), String(decimalToUnits(quoteAmount))]);
+}
+
+export interface DepositRequest extends DepositRequestInput {
+  requestId: string;
+  traderAccountId: string;
+  createdAt: string;
+}
+
+export interface DepositRequestPage {
+  items: DepositRequest[];
+  /** Pass to the next list call with the same search to read older requests. */
+  nextCursor: string | null;
+  /** Current delegated pools, including their display names and asset symbols. */
+  pools: PoolSummary[];
+}
 
 /** The amount as integer units of 10^-10, for exact comparison and addition. */
 export function decimalToUnits(amount: string): bigint {
   const [whole = '', fraction = ''] = amount.split('.');
-  return BigInt(whole + fraction.padEnd(10, '0'));
+  return BigInt(whole + fraction.padEnd(DAML_DECIMAL_PLACES, '0'));
 }
 
-export function unitsToDecimal(units: bigint): string {
-  const digits = String(units).padStart(11, '0');
-  return `${digits.slice(0, -10)}.${digits.slice(-10)}`.replace(/\.?0+$/, '');
+export function unitsToDecimal(units: bigint, decimalPlaces = DAML_DECIMAL_PLACES): string {
+  if (decimalPlaces === 0) return String(units);
+  const digits = String(units).padStart(decimalPlaces + 1, '0');
+  return `${digits.slice(0, -decimalPlaces)}.${digits.slice(-decimalPlaces)}`.replace(/\.?0+$/, '');
 }
 
 export const TokenAmount = Type.Object(
@@ -244,9 +296,9 @@ export interface FaucetInstrument {
 
 /** Whether the faucet grants this amount: decimal text that is positive, at most the instrument's maximum and within its precision. */
 export function isGrantable({ decimals, maxAmount }: FaucetInstrument, amount: string): boolean {
-  if (!DECIMAL.test(amount)) return false;
+  if (!isPositiveDecimal(amount)) return false;
   const units = decimalToUnits(amount);
-  return units > 0n && units <= decimalToUnits(maxAmount) && units % 10n ** BigInt(10 - decimals) === 0n;
+  return units <= decimalToUnits(maxAmount) && units % 10n ** BigInt(DAML_DECIMAL_PLACES - decimals) === 0n;
 }
 
 /** The body of `POST /v1/faucet/claims`: grantable amounts of distinct instruments. */

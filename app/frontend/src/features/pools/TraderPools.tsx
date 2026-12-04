@@ -1,8 +1,9 @@
-import type { DexClient } from '@canton-dex/client';
+import type { DexClient, PoolSummary } from '@canton-dex/client';
 import { Button, Card } from '@openzeppelin/ui-components';
 import { useEffect, useRef, useState } from 'react';
 import { ErrorBanner, useAsync } from '../../app/async';
 import { TraderPoolPage } from './TraderPoolPage';
+import type { RecordDepositRequest } from './useRecordDepositRequest';
 import './pools.css';
 
 function poolAccessLabel(hasPoolAccess: boolean, catalogueError?: Error) {
@@ -10,8 +11,18 @@ function poolAccessLabel(hasPoolAccess: boolean, catalogueError?: Error) {
   return hasPoolAccess ? 'Access approved' : 'Access required';
 }
 
-export function TraderPools({ client }: { client: DexClient }) {
-  const pools = useAsync((signal) => client.pools.list({ signal }));
+function poolSpotPrice({ spotPrice, quoteSymbol, baseSymbol }: PoolSummary, catalogueError?: Error) {
+  return spotPrice === null || catalogueError ? null : `${spotPrice} ${quoteSymbol} per ${baseSymbol}`;
+}
+
+export function TraderPools({
+  client,
+  recordDepositRequest,
+}: {
+  client: DexClient;
+  recordDepositRequest: RecordDepositRequest;
+}) {
+  const pools = useAsync((signal) => client.pools.list({ signal }), { pollWhile: () => true });
   const [openPoolId, setOpenPoolId] = useState<string>();
   const catalogueHeading = useRef<HTMLHeadingElement>(null);
   const openPool = pools.data?.find(({ poolId }) => poolId === openPoolId);
@@ -26,8 +37,12 @@ export function TraderPools({ client }: { client: DexClient }) {
       <>
         {catalogueError}
         <TraderPoolPage
+          key={openPool.poolId}
           pool={openPool}
+          spotPrice={pools.error ? null : openPool.spotPrice}
+          canDeposit={openPool.hasPoolAccess && !pools.error}
           accessLabel={poolAccessLabel(openPool.hasPoolAccess, pools.error)}
+          recordDepositRequest={recordDepositRequest}
           onBack={() => {
             setOpenPoolId(undefined);
           }}
@@ -50,6 +65,9 @@ export function TraderPools({ client }: { client: DexClient }) {
             <Card className="pool-catalogue-card" key={pool.poolId}>
               <h2>{pool.name}</h2>
               <p className="text-sm text-muted-foreground">{poolAccessLabel(pool.hasPoolAccess, pools.error)}</p>
+              <p className="break-words text-sm text-muted-foreground">
+                {poolSpotPrice(pool, pools.error) ?? 'Spot price unavailable'}
+              </p>
               <div className="pool-card-actions">
                 <Button
                   type="button"

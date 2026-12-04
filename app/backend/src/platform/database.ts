@@ -48,12 +48,31 @@ export interface OnboardingsTable {
   ledger_steps: NullableJson<LedgerStep[]>;
 }
 
+export interface DepositRequestsTable {
+  id: string;
+  trader_account_id: string;
+  pool_id: string;
+  base_amount: string;
+  quote_amount: string;
+  created_at: Generated<string>;
+}
+
 export interface Database {
   accounts: AccountsTable;
   onboardings: OnboardingsTable;
+  deposit_requests: DepositRequestsTable;
 }
 
 export type Db = Kysely<Database>;
+
+/** Formats PostgreSQL UTC timestamp text as an ISO instant, retaining microseconds. */
+export function isoInstant(timestamptz: string): string {
+  const [, date, time, fraction = ''] =
+    /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?\+00$/.exec(timestamptz) ?? [];
+  if (!date || !time) throw new Error(`Unexpected PostgreSQL timestamp ${timestamptz}`);
+  const digits = fraction.replace(/0+$/, '');
+  return `${date}T${time}${digits && `.${digits.padEnd(Math.ceil(digits.length / 3) * 3, '0')}`}Z`;
+}
 
 /**
  * Creates a PostgreSQL pool that uses UTC. Timestamps stay as text so updates can match the exact microsecond.

@@ -1,4 +1,4 @@
-import type { DexClient } from '@canton-dex/client';
+import type { DexClient, Profile } from '@canton-dex/client';
 import { Button, Card, CardContent, CardHeader } from '@openzeppelin/ui-components';
 import { useState, useSyncExternalStore, type ComponentProps } from 'react';
 import { ErrorBanner, useAction, useAsync } from './app/async';
@@ -7,7 +7,9 @@ import venueMark from './assets/venue-mark.svg';
 import type { AuthAdapter, AuthState } from './auth/keycloak';
 import { OperatorOnboarding } from './features/onboarding/OperatorOnboarding';
 import { TraderOnboarding } from './features/onboarding/TraderOnboarding';
+import { OperatorDepositRequests } from './features/pools/OperatorDepositRequests';
 import { TraderPools } from './features/pools/TraderPools';
+import { useRecordDepositRequest, type RecordDepositRequest } from './features/pools/useRecordDepositRequest';
 
 interface AppProps {
   auth: AuthAdapter;
@@ -86,47 +88,54 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
 
 function SignedInApp({ client }: { client: DexClient }) {
   const profile = useAsync((signal) => client.me({ signal }));
-  if (profile.error)
-    return <ErrorBanner error={profile.error} title="Could not load your account" onRetry={profile.reload} />;
-  if (!profile.data) return <p role="status">Loading your account…</p>;
+  const recordDepositRequest = useRecordDepositRequest(client);
   return (
-    <div className="grid gap-6">
-      <p className="text-sm text-muted-foreground">{profile.data.displayName}</p>
-      {profile.data.role === 'OPERATOR' ? <OperatorOnboarding client={client} /> : <TraderApp client={client} />}
-    </div>
+    <>
+      <ErrorBanner error={profile.error} title="Could not load your account" onRetry={profile.reload} />
+      {!profile.data && !profile.error && <p role="status">Loading your account…</p>}
+      {profile.data && !(profile.data.role === 'OPERATOR' && profile.error) && (
+        <div key={profile.data.role} className="grid gap-6" hidden={Boolean(profile.error)}>
+          <p className="text-sm text-muted-foreground">{profile.data.displayName}</p>
+          <AccountSections client={client} role={profile.data.role} recordDepositRequest={recordDepositRequest} />
+        </div>
+      )}
+    </>
   );
 }
 
-function TraderApp({ client }: { client: DexClient }) {
-  const [showPools, setShowPools] = useState(false);
+function AccountSections({
+  client,
+  role,
+  recordDepositRequest,
+}: {
+  client: DexClient;
+  role: Profile['role'];
+  recordDepositRequest: RecordDepositRequest;
+}) {
+  const isOperator = role === 'OPERATOR';
+  const [section, setSection] = useState('Onboarding');
   return (
     <>
-      <nav aria-label="Trader" className="flex gap-2">
-        <Button
-          type="button"
-          variant={showPools ? 'ghost' : 'secondary'}
-          aria-current={showPools ? undefined : 'page'}
-          onClick={() => {
-            setShowPools(false);
-          }}
-        >
-          Onboarding
-        </Button>
-        <Button
-          type="button"
-          variant={showPools ? 'secondary' : 'ghost'}
-          aria-current={showPools ? 'page' : undefined}
-          onClick={() => {
-            setShowPools(true);
-          }}
-        >
-          Pools
-        </Button>
+      <nav aria-label={isOperator ? 'Operator' : 'Trader'} className="flex gap-2">
+        {['Onboarding', isOperator ? 'Deposit requests' : 'Pools'].map((label) => (
+          <Button
+            key={label}
+            type="button"
+            variant={section === label ? 'secondary' : 'ghost'}
+            aria-current={section === label ? 'page' : undefined}
+            onClick={() => {
+              setSection(label);
+            }}
+          >
+            {label}
+          </Button>
+        ))}
       </nav>
-      <div hidden={showPools}>
-        <TraderOnboarding client={client} />
+      <div hidden={section !== 'Onboarding'}>
+        {isOperator ? <OperatorOnboarding client={client} /> : <TraderOnboarding client={client} />}
       </div>
-      {showPools && <TraderPools client={client} />}
+      {section === 'Deposit requests' && <OperatorDepositRequests client={client} />}
+      {section === 'Pools' && <TraderPools client={client} recordDepositRequest={recordDepositRequest} />}
     </>
   );
 }

@@ -1,5 +1,11 @@
-import type { DexClient } from '@canton-dex/client';
+import type { DexClient, PoolSummary } from '@canton-dex/client';
 import { vi } from 'vitest';
+
+export function poolForTest(poolId: string, baseSymbol: string, spotPrice: string | null = null): PoolSummary {
+  return { poolId, name: `${baseSymbol}/cUSDC`, baseSymbol, quoteSymbol: 'cUSDC', hasPoolAccess: true, spotPrice };
+}
+
+export const reviewablePools = [poolForTest('p1', 'dCBTC'), poolForTest('p2', 'deXAU')];
 
 export function clientForTest() {
   const unexpected = new Error('Set a response for this DEX client method in the test');
@@ -18,6 +24,10 @@ export function clientForTest() {
       issue: vi.fn<DexClient['onboarding']['issue']>().mockRejectedValue(unexpected),
     },
     pools: { list: vi.fn<DexClient['pools']['list']>().mockRejectedValue(unexpected) },
+    depositRequests: {
+      record: vi.fn<DexClient['depositRequests']['record']>().mockRejectedValue(unexpected),
+      list: vi.fn<DexClient['depositRequests']['list']>().mockRejectedValue(unexpected),
+    },
     admin: {
       listOnboardings: vi.fn<DexClient['admin']['listOnboardings']>().mockRejectedValue(unexpected),
       reviewOnboarding: vi.fn<DexClient['admin']['reviewOnboarding']>().mockRejectedValue(unexpected),

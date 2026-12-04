@@ -12,6 +12,7 @@ async function loadPackages() {
     delegation: dex.template('VenueDelegation:VenueDelegation'),
     pool: dex.template('Pool:Pool'),
     config: dex.template('Pool:PoolConfig'),
+    state: dex.template('Pool:PoolState'),
     access: dex.template('Pool:PoolAccess'),
   };
 }

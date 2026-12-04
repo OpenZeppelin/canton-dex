@@ -1,13 +1,9 @@
 import type { DexClient, Onboarding } from '@canton-dex/client';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { applied, clickButton, clientForTest, onboardingIn, signer } from '../../test/onboarding';
+import { clientForTest, reviewablePools as pools } from '../../test/client';
+import { applied, clickButton, onboardingIn, signer } from '../../test/onboarding';
 import { OperatorOnboarding } from './OperatorOnboarding';
-
-const pools = [
-  { poolId: 'p1', name: 'dCBTC/cUSDC', baseSymbol: 'dCBTC', quoteSymbol: 'cUSDC', hasPoolAccess: true },
-  { poolId: 'p2', name: 'deXAU/cUSDC', baseSymbol: 'deXAU', quoteSymbol: 'cUSDC', hasPoolAccess: true },
-];
 
 function setup(applications: Onboarding[] = [applied]) {
   const client: DexClient = clientForTest();
@@ -108,6 +104,7 @@ describe('reviewing an application', () => {
       name: `Pool ${String(index)}`,
       baseSymbol: 'USD',
       quoteSymbol: 'EUR',
+      spotPrice: null,
       hasPoolAccess: true,
     }));
     listPools.mockResolvedValue(available);

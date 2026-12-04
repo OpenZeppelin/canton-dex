@@ -1,21 +1,28 @@
 import type { PoolSummary } from '@canton-dex/client';
-import { Button, Card, CardContent, CardHeader, Input, Label } from '@openzeppelin/ui-components';
+import { Button, Card, CardContent, CardHeader } from '@openzeppelin/ui-components';
 import { useEffect, useId, useRef } from 'react';
+import { DepositTicket } from './DepositTicket';
+import { TokenPair } from './TokenPair';
+import type { RecordDepositRequest } from './useRecordDepositRequest';
 
 export function TraderPoolPage({
   pool,
+  spotPrice,
+  canDeposit,
   accessLabel,
+  recordDepositRequest,
   onBack,
 }: {
   pool: PoolSummary;
+  spotPrice: string | null;
+  canDeposit: boolean;
   accessLabel: string;
+  recordDepositRequest: RecordDepositRequest;
   onBack: () => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
-  const depositHeadingId = useId();
-  const baseAmountId = useId();
-  const quoteAmountId = useId();
-  const depositStatusId = useId();
+  const accessStatusId = useId();
+  const poolNameId = useId();
 
   useEffect(() => {
     heading.current?.focus();
@@ -23,50 +30,49 @@ export function TraderPoolPage({
 
   return (
     <section className="flex flex-col gap-6">
-      <header className="flex flex-wrap items-center gap-4">
-        <Button type="button" variant="ghost" onClick={onBack}>
-          <span aria-hidden="true">←</span> All pools
-        </Button>
-        <h1 ref={heading} tabIndex={-1}>
-          {pool.name}
-        </h1>
-      </header>
-      <div className="pool-page-layout">
-        <Card>
-          <CardHeader>
-            <h2 id={depositHeadingId}>Provide liquidity</h2>
+      <h1 ref={heading} tabIndex={-1} aria-describedby={poolNameId}>
+        Set your position
+      </h1>
+      <div className="liquidity-create-grid">
+        <Card className="min-w-0">
+          <CardHeader className="flex-row items-center justify-between gap-3 border-b border-border py-5">
+            <h2>Selected pool</h2>
+            <Button type="button" variant="ghost" size="sm" onClick={onBack}>
+              Change pool
+            </Button>
           </CardHeader>
-          <CardContent>
-            <form
-              className="grid gap-4"
-              aria-labelledby={depositHeadingId}
-              onSubmit={(event) => {
-                event.preventDefault();
-              }}
-            >
-              <div className="grid gap-2">
-                <Label htmlFor={baseAmountId}>Base amount ({pool.baseSymbol})</Label>
-                <Input id={baseAmountId} inputMode="decimal" placeholder="0.00" />
+          <CardContent className="grid gap-5">
+            <div className="flex items-center gap-3">
+              <TokenPair baseSymbol={pool.baseSymbol} quoteSymbol={pool.quoteSymbol} />
+              <div className="grid gap-1">
+                <h3 id={poolNameId} className="wrap-anywhere text-[1.1rem]">
+                  {pool.name}
+                </h3>
+                <span id={accessStatusId} className="pool-caption">
+                  {accessLabel}
+                </span>
               </div>
-              <div className="grid gap-2">
-                <Label htmlFor={quoteAmountId}>Quote amount ({pool.quoteSymbol})</Label>
-                <Input id={quoteAmountId} inputMode="decimal" placeholder="0.00" />
-              </div>
-              <Button type="submit" disabled aria-describedby={depositStatusId}>
-                Deposit
-              </Button>
-              <p id={depositStatusId} className="text-sm text-muted-foreground">
-                Deposits are currently unavailable.
-              </p>
-            </form>
+            </div>
+            <div className="grid gap-[0.35rem]">
+              <span className="pool-caption">Current price</span>
+              <strong className="flex flex-wrap items-baseline gap-2 wrap-anywhere text-[1.5rem] tabular-nums">
+                {spotPrice ?? 'Unavailable'}
+                {spotPrice !== null && (
+                  <small className="pool-caption font-normal">
+                    {pool.quoteSymbol} / {pool.baseSymbol}
+                  </small>
+                )}
+              </strong>
+            </div>
           </CardContent>
         </Card>
-        <Card>
-          <CardHeader>
-            <h2>Pool access</h2>
-          </CardHeader>
-          <CardContent>{accessLabel}</CardContent>
-        </Card>
+        <DepositTicket
+          pool={pool}
+          spotPrice={spotPrice}
+          canDeposit={canDeposit}
+          accessStatusId={accessStatusId}
+          recordDepositRequest={recordDepositRequest}
+        />
       </div>
     </section>
   );

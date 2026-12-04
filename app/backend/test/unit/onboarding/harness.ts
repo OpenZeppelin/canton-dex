@@ -32,7 +32,7 @@ export function document(changes: object = {}) {
 }
 
 export function reviewablePool(poolId: string): PoolSummary {
-  return { poolId, name: 'BASE/QUOTE', baseSymbol: 'BASE', quoteSymbol: 'QUOTE', hasPoolAccess: true };
+  return { poolId, name: 'BASE/QUOTE', baseSymbol: 'BASE', quoteSymbol: 'QUOTE', hasPoolAccess: true, spotPrice: null };
 }
 
 /**
@@ -44,6 +44,7 @@ export function useOnboardingApp() {
   const issuer = 'https://onboarding.test';
   const schema = `onboarding_${randomUUID().replaceAll('-', '')}`;
   const operatorPools = vi.fn<() => Promise<PoolSummary[] | null>>();
+  const traderPools = vi.fn<() => Promise<PoolSummary[]>>();
   const parties = {
     enableUser: vi.fn<ExternalParties['enableUser']>(),
     prepare: vi.fn<ExternalParties['prepare']>(),
@@ -82,7 +83,7 @@ export function useOnboardingApp() {
       issuer,
       jwks: keys,
       operatorPools,
-      traderPools: () => Promise.resolve([]),
+      traderPools,
       parties,
       ledger: issuance,
       faucet,
@@ -123,12 +124,13 @@ export function useOnboardingApp() {
   beforeEach(() => {
     vi.restoreAllMocks();
     const boundaries = [...Object.values(parties), ...Object.values(issuance), ...Object.values(faucet)];
-    for (const mock of [operatorPools, ...boundaries]) {
+    for (const mock of [operatorPools, traderPools, ...boundaries]) {
       if (vi.isMockFunction(mock)) mock.mockReset();
     }
     issuance.reviewTransferred.mockResolvedValue(true);
     issuance.admitParty.mockResolvedValue({ synchronizerId: 'sync', hosting: 'venue' });
     operatorPools.mockResolvedValue([reviewablePool('operator-pool')]);
+    traderPools.mockResolvedValue([]);
     parties.enableUser.mockResolvedValue(undefined);
     parties.isRegistered.mockResolvedValue(false);
     issuance.ledgerEnd.mockResolvedValue(100);
@@ -144,7 +146,7 @@ export function useOnboardingApp() {
       .sign(privateKey);
   }
 
-  async function request(subject: string, method: 'GET' | 'POST', url: string, payload?: object) {
+  async function request(subject: string, method: 'GET' | 'POST' | 'PUT', url: string, payload?: object) {
     return app.inject({
       method,
       url,
@@ -218,6 +220,7 @@ export function useOnboardingApp() {
   return {
     issuer,
     operatorPools,
+    traderPools,
     parties,
     issuance,
     faucet,
@@ -228,7 +231,7 @@ export function useOnboardingApp() {
     approvedSigner,
     registeredSigner,
     /** Requests without a bearer token, or with a raw Authorization header. */
-    anonymous: (method: 'GET' | 'POST', url: string, authorization?: string) =>
+    anonymous: (method: 'GET' | 'POST' | 'PUT', url: string, authorization?: string) =>
       app.inject({ method, url, ...(authorization ? { headers: { authorization } } : {}) }),
     /** Closes the server and its pool, then starts a new one on the same schema. */
     async restart() {

@@ -3,7 +3,8 @@ import { createPartyWizard, type CantonWallet } from '@canton-dex/client/wallets
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { OperatorOnboarding } from './OperatorOnboarding';
-import { clickButton, clientForTest, hashBase64, hashHex, party, renderTrader, signer } from '../../test/onboarding';
+import { clientForTest, reviewablePools } from '../../test/client';
+import { clickButton, hashBase64, hashHex, party, renderTrader, signer } from '../../test/onboarding';
 import { cantonWalletOption, partyWizardForTest, snapOption, walletConnectionForTest } from '../../test/wallets';
 
 const pending: Onboarding = {
@@ -73,10 +74,7 @@ it('sends selected document metadata and resumes the saved application on a new 
 it('sends the eligible pools selected by the operator and validates the suggested party name', async () => {
   const client = clientForTest();
   vi.spyOn(client.admin, 'listOnboardings').mockResolvedValueOnce([pending]).mockResolvedValue([approved]);
-  vi.spyOn(client.pools, 'list').mockResolvedValue([
-    { poolId: 'p1', name: 'dCBTC/cUSDC', baseSymbol: 'dCBTC', quoteSymbol: 'cUSDC', hasPoolAccess: true },
-    { poolId: 'p2', name: 'deXAU/cUSDC', baseSymbol: 'deXAU', quoteSymbol: 'cUSDC', hasPoolAccess: true },
-  ]);
+  vi.spyOn(client.pools, 'list').mockResolvedValue(reviewablePools);
   const decide = vi.spyOn(client.admin, 'reviewOnboarding').mockResolvedValue(approved);
   render(<OperatorOnboarding client={client} />);
   fireEvent.click(await screen.findByRole('button', { name: pending.application.legalName }));
