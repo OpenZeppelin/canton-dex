@@ -99,7 +99,7 @@ export function useOnboardingApp() {
       issuer,
       jwks: keys,
       loadOperatorPools,
-      loadTraderPools: () => Promise.resolve([]),
+      listTraderPools: () => Promise.resolve([]),
       parties,
       ledger,
       faucet,

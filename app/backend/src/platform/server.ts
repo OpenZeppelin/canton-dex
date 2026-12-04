@@ -33,7 +33,7 @@ export async function createApp({
   ledger,
   faucet,
   loadOperatorPools,
-  loadTraderPools,
+  listTraderPools,
   issuer,
   jwks,
 }: ApplicationOptions) {
@@ -58,7 +58,7 @@ export async function createApp({
       findOrCreateAccount(db, tokenIssuer, subject, displayName),
   });
   registerIamRoutes(app, db);
-  registerVenueRoutes(app, { loadOperatorPools, loadTraderPools });
+  registerVenueRoutes(app, { loadOperatorPools, listTraderPools });
   registerOnboardingRoutes(app, { db, parties, ledger, loadOperatorPools, log: app.log });
   registerFaucetRoutes(app, { db, ledger: faucet });
   return app;

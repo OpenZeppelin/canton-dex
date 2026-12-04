@@ -64,14 +64,14 @@ describe('the seeded venue', () => {
     const profile = await operator.client.loadProfile();
     expect(profile.role).toBe('OPERATOR');
     expect(profile.partyId).toMatch(new RegExp(`^${partyPrefix}-operator::1220[0-9a-f]{64}$`));
-    const poolsByName = async ({ client }: Session) =>
+    const listPoolsByName = async ({ client }: Session) =>
       (await client.pools.listPools()).toSorted((left, right) => left.name.localeCompare(right.name));
-    const delegatedPools = await poolsByName(operator);
+    const delegatedPools = await listPoolsByName(operator);
     expect(delegatedPools).toMatchObject([
       { poolId: expect.any(String) as string, name: 'dCBTC/cUSDC', hasPoolAccess: true },
       { poolId: expect.any(String) as string, name: 'deXAU/cUSDC', hasPoolAccess: true },
     ]);
-    expect(await poolsByName(await signIn('bob', 'bob'))).toEqual(delegatedPools);
+    expect(await listPoolsByName(await signIn('bob', 'bob'))).toEqual(delegatedPools);
 
     const trader = await signUpTrader();
     expect(await trader.client.loadProfile()).toMatchObject({
@@ -79,7 +79,7 @@ describe('the seeded venue', () => {
       partyId: null,
       displayName: 'End To End',
     });
-    expect(await poolsByName(trader)).toEqual(delegatedPools.map((pool) => ({ ...pool, hasPoolAccess: false })));
+    expect(await listPoolsByName(trader)).toEqual(delegatedPools.map((pool) => ({ ...pool, hasPoolAccess: false })));
     expect(await trader.client.onboarding.loadOwnOnboarding()).toBeNull();
   });
 

@@ -46,7 +46,7 @@ async function ensureDemoParty(administrator: Ledger, synchronizerId: string, pa
 
 async function linkDemoParty(
   { db, administrator, seeder, operator, grantSeederRights }: DemoUsers,
-  application: onboarding.OnboardingRow,
+  row: onboarding.OnboardingRow,
   subject: string,
   partyHint: string,
 ) {
@@ -56,9 +56,9 @@ async function linkDemoParty(
     primaryParty: partyId,
     rights: [{ kind: { CanActAs: { value: { party: partyId } } } }],
   });
-  // An interrupted demo setup starts a fresh proof. Pool access is issued only after confirmation.
+  // An interrupted demo setup starts a fresh proof. Pool access is issued only after the party is verified.
   const { beginOffset } = await onboardingLedger.loadPingContext();
-  const pending = await onboarding.savePartyProof(db, application, {
+  const pending = await onboarding.savePartyProof(db, row, {
     path: 'linked',
     proof: { partyId, operator, synchronizerId, beginOffset },
   });
@@ -71,9 +71,9 @@ async function linkDemoParty(
   };
   await seeder.submit([partyId], [], [{ CreateCommand: ping }], { commandId: proof.preparationId });
   if (!(await onboardingLedger.hasPing(proof))) throw new Error(`Demo party proof was not observed for ${partyHint}`);
-  const confirmed = await onboarding.markPartyVerified(db, pending);
-  if (!confirmed) throw new Error(`Could not confirm demo party ${partyHint}`);
-  return confirmed;
+  const verified = await onboarding.markPartyVerified(db, pending);
+  if (!verified) throw new Error(`Could not verify demo party ${partyHint}`);
+  return verified;
 }
 
 export async function onboardDemoUser(demo: DemoUsers, username: string, poolIds: string[], password = username) {
@@ -97,15 +97,15 @@ export async function onboardDemoUser(demo: DemoUsers, username: string, poolIds
     sizeBytes: 0,
     simulated: true,
   } as const;
-  let application =
+  let row =
     (await onboarding.selectOwnOnboarding(db, account.id).executeTakeFirst()) ??
     (await onboarding.insertOnboarding(db, account.id, {
       legalName: `${username} Demo`,
       countryCode: 'AR',
       documents: [document],
     }));
-  if (!application) throw new Error(`Could not create the demo application for ${username}`);
-  if (application.ledger_steps) return;
+  if (!row) throw new Error(`Could not create the demo application for ${username}`);
+  if (row.ledger_steps) return;
 
   const operatorAccount = await findOrCreateAccount(
     db,
@@ -115,39 +115,39 @@ export async function onboardDemoUser(demo: DemoUsers, username: string, poolIds
   );
   const partyHint = `dex_${username}`;
   const approvedPoolIds = poolIds.toSorted();
-  if (!application.review_decision) {
-    const approved = await onboarding.saveReview(db, application.id, operatorAccount.id, {
+  if (!row.review_decision) {
+    const approved = await onboarding.saveReview(db, row.id, operatorAccount.id, {
       decision: 'APPROVED',
       approvedPoolIds,
       partyHint,
     });
     if (!approved) throw new Error(`Could not approve demo trader ${username}`);
-    application = approved;
+    row = approved;
   }
   if (
-    application.review_decision !== 'APPROVED' ||
-    application.reviewed_by !== operatorAccount.id ||
-    application.party_hint !== partyHint ||
-    !isDeepStrictEqual(application.approved_pools, approvedPoolIds)
+    row.review_decision !== 'APPROVED' ||
+    row.reviewed_by !== operatorAccount.id ||
+    row.party_hint !== partyHint ||
+    !isDeepStrictEqual(row.approved_pools, approvedPoolIds)
   )
     throw new Error(`Unexpected approval for demo trader ${username}`);
-  if (application.party_status !== 'CONFIRMED') {
-    application = await linkDemoParty(demo, application, subject, partyHint);
+  if (row.party_status !== 'CONFIRMED') {
+    row = await linkDemoParty(demo, row, subject, partyHint);
   }
-  if (!application.issuance_command_id) {
-    const claimed = await onboarding.claimIssuance(db, application, await onboardingLedger.loadLedgerEnd());
+  if (!row.issuance_command_id) {
+    const claimed = await onboarding.claimIssuance(db, row, await onboardingLedger.loadLedgerEnd());
     if (!claimed) throw new Error(`Could not reserve pool access issuance for ${username}`);
-    application = claimed;
+    row = claimed;
   }
-  const commandId = application.issuance_command_id;
-  const beginOffset = Number(application.issuance_begin_offset);
-  const partyId = onboarding.getVerifiedPartyId(application);
-  if (!commandId || !partyId || application.issuance_begin_offset === null) {
+  const commandId = row.issuance_command_id;
+  const beginOffset = Number(row.issuance_begin_offset);
+  const partyId = onboarding.getVerifiedPartyId(row);
+  if (!commandId || !partyId || row.issuance_begin_offset === null) {
     throw new Error(`Incomplete demo issuance for ${username}`);
   }
-  const claim = onboarding.createIssuanceClaim(db, application.id, commandId, beginOffset);
+  const claim = onboarding.createIssuanceClaim(db, row.id, commandId, beginOffset);
   const issuance = await onboardingLedger.issue(
-    { commandId, beginOffset, operator, trader: partyId, poolIds: application.approved_pools },
+    { commandId, beginOffset, operator, trader: partyId, poolIds: row.approved_pools },
     claim.saveCheckedOffset,
   );
   await claim.saveSteps(issuance.grants.map((grant) => ({ ...grant, commandId, updateId: issuance.updateId })));

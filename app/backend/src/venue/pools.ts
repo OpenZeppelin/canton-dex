@@ -11,7 +11,7 @@ import { requireObject, requireText } from '../canton/helpers.js';
 /** The participant connection shared by operations that use the venue operator's service credentials. */
 export const operatorLedger = new Ledger(ledgerApiUrl, operatorCredentials);
 
-function createPoolSummary(poolId: string, pool: Record<string, unknown>, hasPoolAccess: boolean): PoolSummary {
+function toPoolSummary(poolId: string, pool: Record<string, unknown>, hasPoolAccess: boolean): PoolSummary {
   const parseInstrumentId = (token: unknown) => requireText(requireObject(requireObject(token).instrument).id);
   const baseSymbol = parseInstrumentId(pool.baseToken);
   const quoteSymbol = parseInstrumentId(pool.quoteToken);
@@ -102,14 +102,14 @@ export async function loadOperatorPools(db: Db, caller: Caller): Promise<Operato
   if (party === null || party !== (await operatorLedger.loadPrimaryParty())) throw new AccessDenied();
   const delegated = await listDelegatedPools(party);
   if (!delegated) return { outcome: 'not-delegated' };
-  const pools = delegated.map(({ poolId, pool }) => createPoolSummary(poolId, pool, true));
+  const pools = delegated.map(({ poolId, pool }) => toPoolSummary(poolId, pool, true));
   return { outcome: 'delegated', pools };
 }
 
 export type TraderPools = (trader: Caller) => Promise<PoolSummary[]>;
 
 /** Reads the venue's pools and the trader's current grants from one DVV snapshot. */
-export async function loadTraderPools(db: Db, caller: Caller): Promise<PoolSummary[]> {
+export async function listTraderPools(db: Db, caller: Caller): Promise<PoolSummary[]> {
   const [traderParty, dvv, templates] = await Promise.all([
     loadAccountParty(db, caller.account.id),
     operatorLedger.loadPrimaryParty().then(loadVenueDvv),
@@ -129,5 +129,5 @@ export async function loadTraderPools(db: Db, caller: Caller): Promise<PoolSumma
   );
   return contracts
     .filter(({ templateId, value }) => templateId === templates.pool.id && value.dvv === dvv)
-    .map(({ contractId, value }) => createPoolSummary(contractId, value, grantedPoolIds.has(contractId)));
+    .map(({ contractId, value }) => toPoolSummary(contractId, value, grantedPoolIds.has(contractId)));
 }

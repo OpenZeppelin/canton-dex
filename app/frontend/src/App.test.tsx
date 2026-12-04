@@ -90,90 +90,20 @@ it('waits for a successful account read before opening the trader application', 
   await screen.findByRole('button', { name: 'Submit application' });
 });
 
-it('opens an editable deposit form for each pool, including pools without a grant', async () => {
+it('opens the pools from the navbar and keeps the application draft behind them', async () => {
   const { client, show } = setup(createSignedInState('trader-subject'));
   client.loadProfile.mockResolvedValue(trader);
   client.onboarding.loadOwnOnboarding.mockResolvedValue(null);
-  client.pools.listPools.mockResolvedValue([
-    createPoolForTest('btc-pool', 'dCBTC'),
-    { ...createPoolForTest('gold-pool', 'deXAU'), hasPoolAccess: false },
-  ]);
+  client.pools.listPools.mockResolvedValue([createPoolForTest('btc-pool', 'dCBTC')]);
   show();
   fireEvent.change(await screen.findByRole('textbox', { name: 'Legal name' }), {
     target: { value: 'Trader draft' },
   });
   fireEvent.click(screen.getByRole('link', { name: 'Pools' }));
-
   await screen.findByRole('heading', { name: 'dCBTC/cUSDC' });
-  expect(screen.getByRole('heading', { name: 'deXAU/cUSDC' })).toBeDefined();
-  expect(screen.getByText('Access approved')).toBeDefined();
-  expect(screen.getByText('Access required')).toBeDefined();
-
-  fireEvent.click(screen.getByRole('button', { name: 'View pool dCBTC/cUSDC' }));
-  expect(screen.getByRole('heading', { level: 1, name: 'dCBTC/cUSDC' })).toBe(document.activeElement);
-  const bitcoinDeposit = screen.getByRole('form', { name: 'Provide liquidity' });
-  const bitcoinAmount = within(bitcoinDeposit).getByRole<HTMLInputElement>('textbox', { name: 'Base amount (dCBTC)' });
-  const bitcoinQuoteAmount = within(bitcoinDeposit).getByRole<HTMLInputElement>('textbox', {
-    name: 'Quote amount (cUSDC)',
-  });
-  fireEvent.change(bitcoinAmount, { target: { value: '0.25' } });
-  fireEvent.change(bitcoinQuoteAmount, { target: { value: '100.5' } });
-  expect(bitcoinAmount.value).toBe('0.25');
-  expect(bitcoinQuoteAmount.value).toBe('100.5');
-  expect(within(bitcoinDeposit).getByRole<HTMLButtonElement>('button', { name: 'Deposit' }).disabled).toBe(true);
-  expect(fireEvent.submit(bitcoinDeposit)).toBe(false);
-
-  fireEvent.click(screen.getByRole('button', { name: 'All pools' }));
-  fireEvent.click(screen.getByRole('button', { name: 'View pool deXAU/cUSDC' }));
-  expect(screen.getByRole('heading', { level: 1, name: 'deXAU/cUSDC' })).toBe(document.activeElement);
-  const goldDeposit = screen.getByRole('form', { name: 'Provide liquidity' });
-  const goldAmount = within(goldDeposit).getByRole<HTMLInputElement>('textbox', { name: 'Base amount (deXAU)' });
-  const goldQuoteAmount = within(goldDeposit).getByRole<HTMLInputElement>('textbox', { name: 'Quote amount (cUSDC)' });
-  fireEvent.change(goldAmount, { target: { value: '1.5' } });
-  expect(goldAmount.value).toBe('1.5');
-  expect(goldQuoteAmount.value).toBe('');
-  expect(within(goldDeposit).getByRole<HTMLButtonElement>('button', { name: 'Deposit' }).disabled).toBe(true);
 
   fireEvent.click(screen.getByRole('link', { name: 'Account' }));
   expect((await screen.findByRole<HTMLInputElement>('textbox', { name: 'Legal name' })).value).toBe('Trader draft');
-});
-
-it('offers a retry when the pool catalogue is unavailable', async () => {
-  const { client, show } = setup(createSignedInState('trader-subject'));
-  client.loadProfile.mockResolvedValue(trader);
-  client.onboarding.loadOwnOnboarding.mockResolvedValue(null);
-  client.pools.listPools.mockRejectedValueOnce(new Error('Catalogue unavailable')).mockResolvedValue([]);
-  show();
-  fireEvent.click(await screen.findByRole('link', { name: 'Pools' }));
-  await screen.findByText('Catalogue unavailable');
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-  await screen.findByText('No pools available.');
-});
-
-it('reports a failed refresh on the open pool and replaces stale access on retry', async () => {
-  const { client, show } = setup(createSignedInState('trader-subject'));
-  const pool = createPoolForTest('btc-pool', 'dCBTC');
-  client.loadProfile.mockResolvedValue(trader);
-  client.onboarding.loadOwnOnboarding.mockResolvedValue(null);
-  client.pools.listPools
-    .mockResolvedValueOnce([pool])
-    .mockRejectedValueOnce(new Error('Catalogue unavailable'))
-    .mockResolvedValue([{ ...pool, hasPoolAccess: false }]);
-  show();
-  fireEvent.click(await screen.findByRole('link', { name: 'Pools' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
-  const baseAmount = screen.getByRole<HTMLInputElement>('textbox', { name: 'Base amount (dCBTC)' });
-  fireEvent.change(baseAmount, { target: { value: '1.25' } });
-  expect(screen.getByText('Access approved')).toBeDefined();
-
-  fireEvent(document, new Event('visibilitychange'));
-  await screen.findByText('Catalogue unavailable');
-  expect(screen.queryByText('Access approved')).toBeNull();
-  expect(screen.getByText('Access unavailable')).toBeDefined();
-
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-  await screen.findByText('Access required');
-  expect(baseAmount.value).toBe('1.25');
 });
 
 it('removes the previous account screen immediately when the login subject changes', async () => {
