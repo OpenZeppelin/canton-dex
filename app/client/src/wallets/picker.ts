@@ -3,7 +3,7 @@ import { CANTON_ANNOUNCE_PROVIDER_EVENT, CANTON_REQUEST_PROVIDER_EVENT } from '@
 const DISCOVERY_WINDOW_MS = 300;
 
 type Extension = { kind: 'extension'; id: string; target: string | NonNullable<Window['canton']> };
-export type CantonWalletSelection = Extension | { kind: 'gateway'; url: string; pickerWindow: Window };
+export type Cip103WalletChoice = Extension | { kind: 'gateway'; url: string; pickerWindow: Window };
 
 function nonempty(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0;
@@ -30,10 +30,10 @@ async function announcedWallets() {
 }
 
 /** Opens the dApp SDK wallet picker without restoring or connecting a previous session. */
-export async function selectCantonWallet(
+export async function pickCip103Wallet(
   defaultGatewayUrl: string,
   signal?: AbortSignal,
-): Promise<CantonWalletSelection | undefined> {
+): Promise<Cip103WalletChoice | undefined> {
   if (signal?.aborted) return;
   // Reserve the SDK's named popup during the click. Its picker and the selected gateway login share it.
   const pickerWindow = window.open('', 'wallet-popup', 'popup,width=400,height=600');
@@ -101,8 +101,8 @@ export async function selectCantonWallet(
  * Builds the wallet for the trader's choice in the picker, loading its transport on demand. An abort
  * before the wallet exists closes the Gateway's picker window and throws.
  */
-export async function selectedPartyWallet(
-  choice: CantonWalletSelection,
+export async function createCip103Wallet(
+  choice: Cip103WalletChoice,
   gatewayUrl: string | undefined,
   signal: AbortSignal,
 ) {

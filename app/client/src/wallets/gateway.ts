@@ -15,7 +15,7 @@ import {
   walletRequest,
   WalletNotifications,
   writeWalletSession,
-  type PartyWallet,
+  type Cip103Wallet,
   type WalletReply,
 } from './party-wallet.js';
 import { isUnauthorized, isUserRejection } from './wallet.js';
@@ -63,7 +63,7 @@ function gatewayEvent(receive: (value: unknown) => void) {
   };
 }
 
-export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindow?: Window): PartyWallet {
+export function gatewayWallet(rpcUrl: string, referenceUrl?: string, pickerWindow?: Window): Cip103Wallet {
   const endpoint = parseHttpUrl(rpcUrl);
   if (typeof endpoint === 'string') {
     pickerWindow?.close();

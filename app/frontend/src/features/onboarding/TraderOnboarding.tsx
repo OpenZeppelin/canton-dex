@@ -22,7 +22,7 @@ function retryFor({ id, status, party }: Onboarding, api: DexClient['onboarding'
 }
 
 export function TraderOnboarding({ client }: { client: DexClient }) {
-  const { session, connection } = useWalletConnection();
+  const { snapSession, connection } = useWalletConnection();
   const mine = useAsync((signal) => client.onboarding.mine({ signal }), {
     pollWhile: (latest) => latest !== null && !onboardingView(latest).updatesPaused,
   });
@@ -31,7 +31,7 @@ export function TraderOnboarding({ client }: { client: DexClient }) {
   const [resumedPreparation, setResumedPreparation] = useState<string>();
   const preparationId = onboarding?.party?.preparationId;
   const showRegistration = view.registersParty || (!!view.block && preparationId === resumedPreparation);
-  const walletControl = session && !view.registersParty && (
+  const walletControl = snapSession && !view.registersParty && (
     <Button variant="secondary" onClick={connection.disconnect}>
       Disconnect MetaMask
     </Button>

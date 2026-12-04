@@ -1,9 +1,9 @@
 import type { Onboarding } from '@canton-dex/client';
-import { createPartyWizard, WalletError, type CantonWallet } from '@canton-dex/client/wallets';
+import { createPartyWizard, WalletError, type SnapWallet } from '@canton-dex/client/wallets';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { clickButton, clientForTest, hashHex, onboardingIn, party, renderTrader, signer } from '../../test/onboarding';
-import { cantonWalletForTest, partyWizardForTest } from '../../test/wallets';
+import { snapWalletForTest, partyWizardForTest } from '../../test/wallets';
 
 const signButton = 'Sign and register with MetaMask';
 const approved = onboardingIn('AWAITING_PARTY');
@@ -23,11 +23,11 @@ async function openRegistration(initial: Onboarding = approved) {
     mine.mockResolvedValue(submitted);
     return Promise.resolve(submitted);
   });
-  const publicKey = vi.fn<CantonWallet['publicKey']>().mockResolvedValue(signer);
+  const publicKey = vi.fn<SnapWallet['publicKey']>().mockResolvedValue(signer);
   const signTopology = vi
-    .fn<CantonWallet['signTopology']>()
+    .fn<SnapWallet['signTopology']>()
     .mockResolvedValue({ signature: 'signature', fingerprint: signer.fingerprint });
-  const wallet = cantonWalletForTest({ publicKey, signTopology });
+  const wallet = snapWalletForTest({ publicKey, signTopology });
   const isCurrent = vi.fn(() => true);
   const wizard = partyWizardForTest({ phase: 'snap', snapSession: { wallet, isCurrent } });
   vi.mocked(createPartyWizard).mockReturnValue(wizard);

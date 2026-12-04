@@ -1,9 +1,9 @@
-import type { CantonWallet } from '@canton-dex/client/wallets';
+import type { SnapWallet } from '@canton-dex/client/wallets';
 import { render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { NavbarWallet, WalletConnectionProvider } from '../../app/walletConnection';
 import { clickButton, clientForTest, onboardingIn, signer } from '../../test/onboarding';
-import { cantonWalletForTest, partyWalletForTest, walletConnectionForTest } from '../../test/wallets';
+import { snapWalletForTest, cip103WalletForTest, walletConnectionForTest } from '../../test/wallets';
 import { Faucet } from './Faucet';
 
 it('recovers the signed claim from its receipt when the submission response is lost', async () => {
@@ -24,12 +24,12 @@ it('recovers the signed claim from its receipt when the submission response is l
   const submit = vi.spyOn(client.faucet, 'submit').mockRejectedValue(new Error('Lost response'));
   const receipt = vi.spyOn(client.faucet, 'receipt').mockResolvedValue({ grantId: 'grant', amounts });
   const signClaim = vi
-    .fn<CantonWallet['signClaim']>()
+    .fn<SnapWallet['signClaim']>()
     .mockResolvedValue({ signature: 'signed', fingerprint: signer.fingerprint });
-  const wallet = cantonWalletForTest({ signClaim });
+  const wallet = snapWalletForTest({ signClaim });
   const connection = walletConnectionForTest('trader');
-  connection.connect.mockImplementation(() => {
-    connection.setSnapshot({ session: { wallet, isCurrent: () => true } });
+  connection.connectSnap.mockImplementation(() => {
+    connection.setSnapshot({ snapSession: { wallet, isCurrent: () => true } });
     return Promise.resolve();
   });
   render(
@@ -78,12 +78,12 @@ it('checks the ledger receipt after wallet approval without submitting the grant
     .spyOn(client.faucet, 'receipt')
     .mockResolvedValueOnce(null)
     .mockResolvedValue({ grantId: grant.grantId, amounts });
-  const partyWallet = partyWalletForTest({
+  const cip103Wallet = cip103WalletForTest({
     accounts: () => Promise.resolve([{ partyId, disabled: false, primary: true }]),
   });
-  const { approveTransaction } = partyWallet;
+  const { approveTransaction } = cip103Wallet;
   const connection = walletConnectionForTest('trader');
-  connection.setSnapshot({ partyWallet });
+  connection.setSnapshot({ cip103Wallet });
   render(
     <WalletConnectionProvider identity="trader" connection={connection}>
       <Faucet client={client} onClaimActive={vi.fn()} />

@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DexClientError } from '../client.js';
-import { clientWith, fakeCantonWallet, fakePartyWallet } from '../test-support.js';
+import { clientWith, fakeSnapWallet, fakeCip103Wallet } from '../test-support.js';
 import { isPreparationExpired, type Onboarding, type PartyChallenge } from '@canton-dex/shared';
 import { createPartyWizard } from './party-wizard.js';
 import { gatewayWallet } from './gateway.js';
 import { extensionWallet } from './extensions.js';
-import { selectCantonWallet } from './picker.js';
+import { pickCip103Wallet } from './picker.js';
 import { createWalletConnection, type WalletConnection } from './connection.js';
 import type { PartyAccount } from './party-wallet.js';
 
@@ -13,7 +13,7 @@ vi.mock('./gateway.js', () => ({ gatewayWallet: vi.fn() }));
 vi.mock('./extensions.js', () => ({ extensionWallet: vi.fn() }));
 vi.mock('./picker.js', async (original) => ({
   ...(await original<typeof import('./picker.js')>()),
-  selectCantonWallet: vi.fn(),
+  pickCip103Wallet: vi.fn(),
 }));
 const partyA = ' Sam:Ops::namespace';
 const partyB = ' Sam:Ops::namespace ';
@@ -116,10 +116,10 @@ function setup(initialAccounts: PartyAccount[] = [{ partyId: partyA, primary: tr
   const getOnboarding = vi.spyOn(client.onboarding, 'get').mockImplementation(() => Promise.resolve(request));
   const onChanged = vi.fn();
   const accounts = vi.fn<() => Promise<PartyAccount[]>>().mockResolvedValue(initialAccounts);
-  const provider = fakePartyWallet({ accounts, reserve: vi.fn(), release: vi.fn(), create: vi.fn() });
+  const provider = fakeCip103Wallet({ accounts, reserve: vi.fn(), release: vi.fn(), create: vi.fn() });
   const handlers = provider.notify;
   vi.mocked(gatewayWallet).mockReturnValue(provider);
-  vi.mocked(selectCantonWallet).mockImplementation((url) => Promise.resolve(gatewayChoice(url)));
+  vi.mocked(pickCip103Wallet).mockImplementation((url) => Promise.resolve(gatewayChoice(url)));
   function wizard(identity = 'trader', requestId = 'request', snapConnection?: WalletConnection) {
     const flow = createPartyWizard({
       request:
@@ -186,7 +186,7 @@ async function expectLinkBlocked(
 }
 
 function snapConnection() {
-  return createWalletConnection('trader', () => fakeCantonWallet());
+  return createWalletConnection('trader', () => fakeSnapWallet());
 }
 
 beforeEach(newTab);
@@ -232,11 +232,11 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     const { wizard, provider } = setup();
     const flow = wizard();
     flow.chooseIntent('existing');
-    vi.mocked(selectCantonWallet).mockResolvedValueOnce(undefined);
+    vi.mocked(pickCip103Wallet).mockResolvedValueOnce(undefined);
     await flow.connect('cip103');
     expect(flow.getSnapshot()).toMatchObject({ phase: 'wallet', busy: false, error: null });
     expect(provider.connect).not.toHaveBeenCalled();
-    vi.mocked(selectCantonWallet).mockResolvedValueOnce({
+    vi.mocked(pickCip103Wallet).mockResolvedValueOnce({
       kind: 'extension',
       id: 'second-wallet',
       target: 'second-target',
@@ -252,9 +252,9 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     const { wizard, provider } = setup();
     const flow = wizard();
     flow.chooseIntent('create');
-    const picked = delayNext(vi.mocked(selectCantonWallet));
+    const picked = delayNext(vi.mocked(pickCip103Wallet));
     const pending = flow.connect('cip103');
-    const signal = vi.mocked(selectCantonWallet).mock.lastCall?.[1];
+    const signal = vi.mocked(pickCip103Wallet).mock.lastCall?.[1];
     flow.back();
     picked.resolve(gatewayChoice(gateway));
     await pending;
@@ -270,7 +270,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     vi.mocked(gatewayWallet).mockReturnValue(manual);
     const flow = wizard();
     flow.chooseIntent('create');
-    vi.mocked(selectCantonWallet).mockResolvedValueOnce(gatewayChoice('https://another.example/api/v0/dapp'));
+    vi.mocked(pickCip103Wallet).mockResolvedValueOnce(gatewayChoice('https://another.example/api/v0/dapp'));
     await flow.connect('cip103');
     expect(flow.getSnapshot()).toMatchObject({ phase: 'wallet', offerManualCreation: true });
     expect(ensureWalletUser).not.toHaveBeenCalled();
@@ -300,7 +300,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
 
     request.status = 'PARTY_CONFLICT';
     const snap = snapConnection();
-    const connectSnap = vi.spyOn(snap, 'connect');
+    const connectSnap = vi.spyOn(snap, 'connectSnap');
     const reloaded = wizard('trader', 'request', snap);
     expect(reloaded.getSnapshot()).toMatchObject({ phase: 'intent', intent: null });
     reloaded.chooseIntent('create');
@@ -316,7 +316,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
   it('leaves Snap when a conflict arrives and lets the trader link an existing CIP-0103 party', async () => {
     const { wizard, request, confirmPartyProof } = setup();
     const snap = snapConnection();
-    const connectSnap = vi.spyOn(snap, 'connect');
+    const connectSnap = vi.spyOn(snap, 'connectSnap');
     const flow = wizard('trader', 'request', snap);
     flow.chooseIntent('create');
     await flow.connect('snap');
@@ -324,7 +324,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     const conflict = { ...request, status: 'PARTY_CONFLICT' as const };
     flow.syncRequest(conflict);
     expect(flow.getSnapshot()).toMatchObject({ phase: 'intent', intent: null });
-    expect(snap.getSnapshot().session).toBeNull();
+    expect(snap.getSnapshot().snapSession).toBeNull();
     flow.chooseIntent('create');
     expect(flow.getSnapshot().options.some((option) => option.id === 'snap' && !option.disabledReason)).toBe(false);
     await flow.connect('snap');
@@ -541,7 +541,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     expect(flow.getSnapshot()).toMatchObject({ phase: 'wallet', intent: 'existing' });
     expect(provider.connect).not.toHaveBeenCalled();
     const otherUrl = 'https://another.example/api/v0/dapp';
-    vi.mocked(selectCantonWallet).mockResolvedValueOnce(gatewayChoice(otherUrl));
+    vi.mocked(pickCip103Wallet).mockResolvedValueOnce(gatewayChoice(otherUrl));
     await flow.connect('cip103');
     expect(gatewayWallet).toHaveBeenCalledWith(otherUrl, gateway, pickerWindow);
     expect(flow.getSnapshot()).toMatchObject({ phase: 'party', submitted: true, partyId: partyA });
@@ -633,7 +633,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     flow.back();
     flow.back();
     flow.chooseIntent('existing');
-    vi.mocked(selectCantonWallet).mockResolvedValueOnce(gatewayChoice('https://another.example/api/v0/dapp'));
+    vi.mocked(pickCip103Wallet).mockResolvedValueOnce(gatewayChoice('https://another.example/api/v0/dapp'));
     await flow.connect('cip103');
     flow.selectParty(partyB);
     await flow.link();
@@ -796,7 +796,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     flow.back();
     await flow.connect('cip103');
     expect(session?.isCurrent()).toBe(false);
-    expect(snap.getSnapshot().session).toBeNull();
+    expect(snap.getSnapshot().snapSession).toBeNull();
   });
 
   it('releases a declined proof and ignores a stale rejection from the previous approval', async () => {
@@ -869,7 +869,7 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     await flow.link();
 
     expect(flow.getSnapshot()).toMatchObject({ phase: 'confirmed', partyId: partyB });
-    expect(shared.getSnapshot().partyWallet).toBe(provider);
+    expect(shared.getSnapshot().cip103Wallet).toBe(provider);
     expect(provider.dispose).not.toHaveBeenCalled();
     shared.dispose();
   });
@@ -887,12 +887,12 @@ describe('party onboarding through a CIP-0103 wallet', () => {
     // The venue confirms the Ping before the wallet reports that the approval finished.
     await vi.advanceTimersByTimeAsync(2500);
     expect(flow.getSnapshot()).toMatchObject({ phase: 'confirmed', partyId: partyB });
-    expect(shared.getSnapshot().partyWallet).toBeNull();
+    expect(shared.getSnapshot().cip103Wallet).toBeNull();
     expect(provider.dispose).toHaveBeenCalledOnce();
 
     approval.resolve(undefined);
     await action;
-    expect(shared.getSnapshot().partyWallet).toBeNull();
+    expect(shared.getSnapshot().cip103Wallet).toBeNull();
     shared.dispose();
   });
 

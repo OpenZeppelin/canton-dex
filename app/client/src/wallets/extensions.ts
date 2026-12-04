@@ -12,10 +12,10 @@ import {
   walletReply,
   walletRequest,
   WalletNotifications,
-  type PartyWallet,
+  type Cip103Wallet,
 } from './party-wallet.js';
 
-export function extensionWallet(target: string | NonNullable<Window['canton']>): PartyWallet {
+export function extensionWallet(target: string | NonNullable<Window['canton']>): Cip103Wallet {
   const transport = typeof target === 'string' ? new WindowTransport(window, { target }) : target;
   // Subscribe separately below so dispose can remove the SDK transport's window listener.
   const provider =

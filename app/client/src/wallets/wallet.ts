@@ -49,7 +49,7 @@ export interface TopologyRegistration
   partyHint: string;
 }
 
-export interface CantonWallet {
+export interface SnapWallet {
   /** Reads the current connection without prompting the user. */
   status(): Promise<'missing' | 'disconnected' | 'connected'>;
   /** Connects the Canton Snap, asking MetaMask to install it if needed. */

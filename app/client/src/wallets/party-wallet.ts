@@ -19,7 +19,7 @@ export const sessionExpired = 'Your wallet session expired. Connect again.';
 export const walletChanged = 'The wallet account or network changed. Connect again.';
 type Disconnected = (reason?: string) => void;
 
-export interface PartyWallet {
+export interface Cip103Wallet {
   /** The reference Gateway approves with its primary account. */
   readonly requiresPrimary: boolean;
   connect(creation?: { userId: string; openForm: boolean }): Promise<void>;

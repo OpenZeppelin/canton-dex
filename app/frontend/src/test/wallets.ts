@@ -1,7 +1,7 @@
 import type {
-  CantonWallet,
+  SnapWallet,
   createPartyWizard,
-  PartyWallet,
+  Cip103Wallet,
   WalletConnection,
   WalletConnectionState,
 } from '@canton-dex/client/wallets';
@@ -11,33 +11,33 @@ type Wizard = ReturnType<typeof createPartyWizard>;
 type WizardState = ReturnType<Wizard['getSnapshot']>;
 
 export const snapOption = { id: 'snap', label: 'MetaMask + Canton Snap' } as const;
-export const cantonWalletOption = { id: 'cip103', label: 'Canton wallet (CIP-0103)' } as const;
+export const cip103Option = { id: 'cip103', label: 'Canton wallet (CIP-0103)' } as const;
 
 /** A connected Canton Snap. Its prompts are mocks without an answer: pass the ones the test drives. */
-export function cantonWalletForTest<T extends Partial<CantonWallet> = object>(overrides: T = {} as T) {
+export function snapWalletForTest<T extends Partial<SnapWallet> = object>(overrides: T = {} as T) {
   const wallet = {
-    status: vi.fn<CantonWallet['status']>().mockResolvedValue('connected'),
-    connect: vi.fn<CantonWallet['connect']>().mockResolvedValue(undefined),
-    subscribe: vi.fn<CantonWallet['subscribe']>().mockResolvedValue(() => {}),
-    publicKey: vi.fn<CantonWallet['publicKey']>(),
-    signClaim: vi.fn<CantonWallet['signClaim']>(),
-    signTopology: vi.fn<CantonWallet['signTopology']>(),
+    status: vi.fn<SnapWallet['status']>().mockResolvedValue('connected'),
+    connect: vi.fn<SnapWallet['connect']>().mockResolvedValue(undefined),
+    subscribe: vi.fn<SnapWallet['subscribe']>().mockResolvedValue(() => {}),
+    publicKey: vi.fn<SnapWallet['publicKey']>(),
+    signClaim: vi.fn<SnapWallet['signClaim']>(),
+    signTopology: vi.fn<SnapWallet['signTopology']>(),
   };
-  return Object.assign(wallet, overrides) satisfies CantonWallet;
+  return Object.assign(wallet, overrides) satisfies SnapWallet;
 }
 
 /** A connected CIP-0103 wallet that approves every request. Pass the accounts it exposes. */
-export function partyWalletForTest<T extends Partial<PartyWallet> = object>(overrides: T = {} as T) {
+export function cip103WalletForTest<T extends Partial<Cip103Wallet> = object>(overrides: T = {} as T) {
   const wallet = {
     requiresPrimary: true as boolean,
-    connect: vi.fn<PartyWallet['connect']>().mockResolvedValue(undefined),
-    accounts: vi.fn<PartyWallet['accounts']>().mockResolvedValue([]),
-    approvePing: vi.fn<PartyWallet['approvePing']>().mockResolvedValue(undefined),
-    approveTransaction: vi.fn<PartyWallet['approveTransaction']>().mockResolvedValue(undefined),
-    subscribe: vi.fn<PartyWallet['subscribe']>(() => () => {}),
-    dispose: vi.fn<PartyWallet['dispose']>(),
+    connect: vi.fn<Cip103Wallet['connect']>().mockResolvedValue(undefined),
+    accounts: vi.fn<Cip103Wallet['accounts']>().mockResolvedValue([]),
+    approvePing: vi.fn<Cip103Wallet['approvePing']>().mockResolvedValue(undefined),
+    approveTransaction: vi.fn<Cip103Wallet['approveTransaction']>().mockResolvedValue(undefined),
+    subscribe: vi.fn<Cip103Wallet['subscribe']>(() => () => {}),
+    dispose: vi.fn<Cip103Wallet['dispose']>(),
   };
-  return Object.assign(wallet, overrides) satisfies PartyWallet;
+  return Object.assign(wallet, overrides) satisfies Cip103Wallet;
 }
 
 function snapshotSource<T>(initial: T) {
@@ -61,8 +61,8 @@ function snapshotSource<T>(initial: T) {
 export function walletConnectionForTest(identity: string | null = null) {
   const source = snapshotSource<WalletConnectionState>({
     identity,
-    session: null,
-    partyWallet: null,
+    snapSession: null,
+    cip103Wallet: null,
     connecting: false,
     error: null,
   });
@@ -71,9 +71,9 @@ export function walletConnectionForTest(identity: string | null = null) {
     setIdentity: vi.fn<WalletConnection['setIdentity']>((next) => {
       source.setSnapshot({ identity: next });
     }),
-    connect: vi.fn<WalletConnection['connect']>().mockResolvedValue(undefined),
-    connectCanton: vi.fn<WalletConnection['connectCanton']>().mockResolvedValue(undefined),
-    usePartyWallet: vi.fn<WalletConnection['usePartyWallet']>(),
+    connectSnap: vi.fn<WalletConnection['connectSnap']>().mockResolvedValue(undefined),
+    connectCip103: vi.fn<WalletConnection['connectCip103']>().mockResolvedValue(undefined),
+    useCip103Wallet: vi.fn<WalletConnection['useCip103Wallet']>(),
     disconnect: vi.fn<WalletConnection['disconnect']>(),
     dispose: vi.fn<WalletConnection['dispose']>(),
   } satisfies WalletConnection;
@@ -83,7 +83,7 @@ export function partyWizardForTest(initial: Partial<WizardState> = {}) {
   const source = snapshotSource<WizardState>({
     phase: 'intent',
     intent: null,
-    options: [snapOption, cantonWalletOption],
+    options: [snapOption, cip103Option],
     gatewayUrl: '',
     snapSession: null,
     accounts: [],

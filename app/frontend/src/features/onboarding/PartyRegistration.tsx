@@ -1,11 +1,5 @@
 import type { DexClient, Onboarding } from '@canton-dex/client';
-import {
-  isKeyIndex,
-  MAX_KEY_INDEX,
-  multiHashHex,
-  type WalletKey,
-  type WalletSession,
-} from '@canton-dex/client/wallets';
+import { isKeyIndex, MAX_KEY_INDEX, multiHashHex, type WalletKey, type SnapSession } from '@canton-dex/client/wallets';
 import { isPreparationExpired, preparationTimeRemaining, registrationPartyHint } from '@canton-dex/shared';
 import { Input, Label, LoadingButton } from '@openzeppelin/ui-components';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -15,7 +9,7 @@ interface PartyRegistrationProps {
   client: DexClient;
   onboarding: Onboarding;
   onChanged: () => void;
-  session: WalletSession;
+  session: SnapSession;
 }
 
 function unexpiredPreparation(party: Onboarding['party']) {

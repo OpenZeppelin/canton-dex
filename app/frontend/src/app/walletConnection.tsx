@@ -47,9 +47,9 @@ export function useWalletConnection(): WalletContextValue {
 
 /** The navbar's wallet control: connects a CIP-0103 wallet or the Canton Snap, or disconnects the connected one. */
 export function NavbarWallet() {
-  const { connection, session, partyWallet, connecting } = useWalletConnection();
+  const { connection, snapSession, cip103Wallet, connecting } = useWalletConnection();
   const [choosing, setChoosing] = useState(false);
-  if (session || partyWallet)
+  if (snapSession || cip103Wallet)
     return (
       <Button size="sm" variant="secondary" onClick={connection.disconnect}>
         Disconnect wallet
@@ -75,7 +75,7 @@ export function NavbarWallet() {
             variant="ghost"
             onClick={() => {
               setChoosing(false);
-              void connection.connectCanton(import.meta.env.VITE_WALLET_GATEWAY_URL);
+              void connection.connectCip103(import.meta.env.VITE_WALLET_GATEWAY_URL);
             }}
           >
             Canton wallet (CIP-0103)
@@ -85,7 +85,7 @@ export function NavbarWallet() {
             variant="ghost"
             onClick={() => {
               setChoosing(false);
-              void connection.connect();
+              void connection.connectSnap();
             }}
           >
             MetaMask + Canton Snap

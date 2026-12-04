@@ -1,12 +1,12 @@
 import type { Onboarding } from '@canton-dex/client';
-import { createPartyWizard, type CantonWallet } from '@canton-dex/client/wallets';
+import { createPartyWizard, type SnapWallet } from '@canton-dex/client/wallets';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { OperatorOnboarding } from './OperatorOnboarding';
 import { clickButton, clientForTest, hashBase64, hashHex, party, renderTrader, signer } from '../../test/onboarding';
 import {
-  cantonWalletForTest,
-  cantonWalletOption,
+  snapWalletForTest,
+  cip103Option,
   partyWizardForTest,
   snapOption,
   walletConnectionForTest,
@@ -159,22 +159,22 @@ function setupRegistration() {
   const prepared = { ...approved, party: party('PREPARED') };
   const prepare = vi.spyOn(client.onboarding, 'prepareParty').mockImplementation(() => report(prepared));
   const signature = { signature: 'signature', fingerprint: signer.fingerprint };
-  const signTopology = vi.fn<CantonWallet['signTopology']>().mockResolvedValue(signature);
-  const wallet = cantonWalletForTest({ publicKey: () => Promise.resolve(signer), signTopology });
+  const signTopology = vi.fn<SnapWallet['signTopology']>().mockResolvedValue(signature);
+  const wallet = snapWalletForTest({ publicKey: () => Promise.resolve(signer), signTopology });
   const connection = walletConnectionForTest('trader');
   const wizard = partyWizardForTest();
   const isCurrent = vi.fn(() => true);
   const session = { wallet, isCurrent };
   connection.disconnect.mockImplementation(() => {
     isCurrent.mockReturnValue(false);
-    connection.setSnapshot({ session: null });
+    connection.setSnapshot({ snapSession: null });
   });
   wizard.chooseIntent.mockImplementation(() => {
     wizard.setSnapshot({ phase: 'wallet' });
   });
   wizard.connect.mockImplementation(() => {
     isCurrent.mockReturnValue(true);
-    connection.setSnapshot({ session });
+    connection.setSnapshot({ snapSession: session });
     wizard.setSnapshot({ phase: 'snap', snapSession: session, error: null });
     return Promise.resolve();
   });
@@ -214,7 +214,7 @@ it('offers the wallet picker after a party choice and keeps the approval visible
   expect(option(snap)).toBeNull();
   await clickButton('Use an existing party');
   expect(wizard.chooseIntent).toHaveBeenLastCalledWith('existing');
-  const existingOptions = [{ ...snapOption, disabledReason: 'Choose a CIP-0103 wallet' }, cantonWalletOption];
+  const existingOptions = [{ ...snapOption, disabledReason: 'Choose a CIP-0103 wallet' }, cip103Option];
   act(() => {
     wizard.setSnapshot({ phase: 'wallet', options: existingOptions });
   });
@@ -255,7 +255,7 @@ it('offers the wallet picker after a party choice and keeps the approval visible
   await clickButton('Create a new party');
   expect(wizard.chooseIntent).toHaveBeenLastCalledWith('create');
   act(() => {
-    wizard.setSnapshot({ phase: 'wallet', options: [snapOption, cantonWalletOption] });
+    wizard.setSnapshot({ phase: 'wallet', options: [snapOption, cip103Option] });
   });
   expect(option(snap)?.disabled).toBe(false);
   expect(option(cip103)?.disabled).toBe(false);
@@ -335,7 +335,7 @@ it('lets the trader choose another party during a proof check and focuses the wa
       submitted: false,
       checkingProof: false,
       discarding: false,
-      options: [{ ...snapOption, disabledReason: 'Choose a CIP-0103 wallet' }, cantonWalletOption],
+      options: [{ ...snapOption, disabledReason: 'Choose a CIP-0103 wallet' }, cip103Option],
     });
   });
   await screen.findByRole('heading', { name: 'Choose a wallet' });
@@ -387,7 +387,7 @@ it('describes an unavailable Snap option and still offers the Canton picker', as
     phase: 'wallet',
     options: [
       { ...snapOption, disabledReason: 'This registration conflicts with another party. Choose a CIP-0103 wallet.' },
-      cantonWalletOption,
+      cip103Option,
     ],
   });
   vi.mocked(createPartyWizard).mockReturnValue(wizard);

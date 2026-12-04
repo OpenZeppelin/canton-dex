@@ -1,7 +1,7 @@
 import { vi } from 'vitest';
 import { createDexClient, type DexClientConfig } from './client.js';
-import type { PartyWallet } from './wallets/party-wallet.js';
-import type { CantonWallet } from './wallets/wallet.js';
+import type { Cip103Wallet } from './wallets/party-wallet.js';
+import type { SnapWallet } from './wallets/wallet.js';
 
 export interface RecordedCall {
   url: string;
@@ -56,37 +56,37 @@ export function clientWith(body: unknown, status = 200, contentType = 'applicati
 }
 
 /** A connected Canton Snap. Its prompts are mocks without an answer: pass the ones the test drives. */
-export function fakeCantonWallet<T extends Partial<CantonWallet> = object>(overrides: T = {} as T) {
+export function fakeSnapWallet<T extends Partial<SnapWallet> = object>(overrides: T = {} as T) {
   const wallet = {
-    status: vi.fn<CantonWallet['status']>().mockResolvedValue('connected'),
-    connect: vi.fn<CantonWallet['connect']>().mockResolvedValue(undefined),
-    subscribe: vi.fn<CantonWallet['subscribe']>().mockResolvedValue(() => {}),
-    publicKey: vi.fn<CantonWallet['publicKey']>(),
-    signClaim: vi.fn<CantonWallet['signClaim']>(),
-    signTopology: vi.fn<CantonWallet['signTopology']>(),
+    status: vi.fn<SnapWallet['status']>().mockResolvedValue('connected'),
+    connect: vi.fn<SnapWallet['connect']>().mockResolvedValue(undefined),
+    subscribe: vi.fn<SnapWallet['subscribe']>().mockResolvedValue(() => {}),
+    publicKey: vi.fn<SnapWallet['publicKey']>(),
+    signClaim: vi.fn<SnapWallet['signClaim']>(),
+    signTopology: vi.fn<SnapWallet['signTopology']>(),
   };
-  return Object.assign(wallet, overrides) satisfies CantonWallet;
+  return Object.assign(wallet, overrides) satisfies SnapWallet;
 }
 
 /** A connected CIP-0103 wallet that approves every request. `notify` reports to its subscriber as the wallet would. */
-export function fakePartyWallet<T extends Partial<PartyWallet> = object>(overrides: T = {} as T) {
+export function fakeCip103Wallet<T extends Partial<Cip103Wallet> = object>(overrides: T = {} as T) {
   const notify: { changed: () => void; disconnected: (reason?: string) => void } = {
     changed: () => {},
     disconnected: () => {},
   };
   const wallet = {
     requiresPrimary: true as boolean,
-    connect: vi.fn<PartyWallet['connect']>().mockResolvedValue(undefined),
-    accounts: vi.fn<PartyWallet['accounts']>().mockResolvedValue([]),
-    approvePing: vi.fn<PartyWallet['approvePing']>().mockResolvedValue(undefined),
-    approveTransaction: vi.fn<PartyWallet['approveTransaction']>().mockResolvedValue(undefined),
-    subscribe: vi.fn<PartyWallet['subscribe']>((changed, disconnected) => {
+    connect: vi.fn<Cip103Wallet['connect']>().mockResolvedValue(undefined),
+    accounts: vi.fn<Cip103Wallet['accounts']>().mockResolvedValue([]),
+    approvePing: vi.fn<Cip103Wallet['approvePing']>().mockResolvedValue(undefined),
+    approveTransaction: vi.fn<Cip103Wallet['approveTransaction']>().mockResolvedValue(undefined),
+    subscribe: vi.fn<Cip103Wallet['subscribe']>((changed, disconnected) => {
       notify.changed = changed;
       notify.disconnected = disconnected;
       return () => {};
     }),
-    dispose: vi.fn<PartyWallet['dispose']>(),
+    dispose: vi.fn<Cip103Wallet['dispose']>(),
     notify,
   };
-  return Object.assign(wallet, overrides) satisfies PartyWallet;
+  return Object.assign(wallet, overrides) satisfies Cip103Wallet;
 }

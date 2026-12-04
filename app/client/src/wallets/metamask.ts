@@ -11,7 +11,7 @@ import {
   parseSnapSignature,
   SNAP_ID,
   WalletError,
-  type CantonWallet,
+  type SnapWallet,
 } from './wallet.js';
 
 const FLASK_RDNS = 'io.metamask.flask';
@@ -141,7 +141,7 @@ function snapProblem({ error, id, version, blocked, enabled }: Record<string, un
 }
 
 /** Keeps using the MetaMask provider that authorized this instance's Canton Snap connection. */
-export function createMetaMaskWallet(page: Window = window, lifetime?: AbortSignal): CantonWallet {
+export function createSnapWallet(page: Window = window, lifetime?: AbortSignal): SnapWallet {
   let authorized: Promise<Eip1193Provider> | undefined;
   const provider = async () => authorized ?? requireFlask(page);
 

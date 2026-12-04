@@ -1,6 +1,6 @@
 import { verifyPreparedClaim } from '@canton-dex/shared/prepared-claim';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createMetaMaskWallet, SNAP_VERSION_RANGE } from './metamask.js';
+import { createSnapWallet, SNAP_VERSION_RANGE } from './metamask.js';
 import { MIN_SNAP_VERSION, SNAP_ID, WalletError } from './wallet.js';
 
 // The shared package's own tests cover the claim checks. These tests cover what the adapter does with their result.
@@ -81,7 +81,7 @@ afterEach(() => {
 });
 
 it('reports a missing wallet passively and explains it when selected', async () => {
-  const wallet = createMetaMaskWallet();
+  const wallet = createSnapWallet();
   expect(await wallet.status()).toBe('missing');
   await expect(wallet.connect()).rejects.toMatchObject({ kind: 'missing' });
 });
@@ -90,7 +90,7 @@ it('ignores an injected provider that did not announce itself as Flask', async (
   const injected = flask({ [SNAP_ID]: installed }).provider;
   window.removeEventListener('eip6963:requestProvider', announceFlask ?? (() => undefined));
   Object.assign(window, { ethereum: injected });
-  await expect(createMetaMaskWallet().connect()).rejects.toMatchObject({ kind: 'missing' });
+  await expect(createSnapWallet().connect()).rejects.toMatchObject({ kind: 'missing' });
   expect(injected.request).not.toHaveBeenCalled();
 });
 
@@ -114,7 +114,7 @@ it('uses the first compatible announced Flask and reuses its Snap without an ins
     }
   };
   window.addEventListener('eip6963:requestProvider', announce);
-  const wallet = createMetaMaskWallet();
+  const wallet = createSnapWallet();
   expect(await wallet.status()).toBe('connected');
   await wallet.connect();
   expect(otherWallet).not.toHaveBeenCalled();
@@ -123,7 +123,7 @@ it('uses the first compatible announced Flask and reuses its Snap without an ins
 
 it('requests the required Snap once without exporting keys or signing', async () => {
   const { provider } = flask();
-  await createMetaMaskWallet().connect();
+  await createSnapWallet().connect();
   expect(provider.request.mock.calls.map(([request]) => request)).toEqual([
     { method: 'wallet_getSnaps' },
     { method: 'wallet_requestSnaps', params: { [SNAP_ID]: { version: SNAP_VERSION_RANGE } } },
@@ -133,7 +133,7 @@ it('requests the required Snap once without exporting keys or signing', async ()
 it('validates the exported key and signature and sends the full topology hash for the requested key index', async () => {
   const { publicKey, fingerprint } = signer;
   const keyHex = Array.from(atob(publicKey), (char) => char.charCodeAt(0).toString(16).padStart(2, '0')).join('');
-  const wallet = createMetaMaskWallet();
+  const wallet = createSnapWallet();
   const { provider } = flask({ [SNAP_ID]: installed });
   await wallet.connect();
   const reply = (value: unknown) => provider.request.mockResolvedValueOnce(value);
@@ -194,7 +194,7 @@ it.each([
   { ...installed, error: { message: 'Installation denied' } },
 ])('rejects an unusable Snap response: %j', async (entry) => {
   const { provider } = flask({ [SNAP_ID]: entry });
-  const wallet = createMetaMaskWallet();
+  const wallet = createSnapWallet();
   expect(await wallet.status()).toBe('disconnected');
   await expect(wallet.connect()).rejects.toMatchObject({ kind: 'snap' });
   expect(provider.request.mock.calls.some(([request]) => request.method === 'wallet_requestSnaps')).toBe(false);
@@ -202,7 +202,7 @@ it.each([
 
 it('classifies failed Snap requests and preserves existing WalletErrors', async () => {
   const { provider } = flask();
-  const wallet = createMetaMaskWallet();
+  const wallet = createSnapWallet();
   for (const { method, cause, kind } of [
     { method: 'wallet_getSnaps', cause: new Error('Provider failed'), kind: 'snap' },
     { method: 'wallet_requestSnaps', cause: { code: 4001, message: 'User rejected the request' }, kind: 'rejected' },
@@ -220,7 +220,7 @@ it('classifies failed Snap requests and preserves existing WalletErrors', async 
 it('drops a signing prompt when its session ends during topology verification', async () => {
   const { provider } = flask({ [SNAP_ID]: installed });
   const lifetime = new AbortController();
-  const wallet = createMetaMaskWallet(window, lifetime.signal);
+  const wallet = createSnapWallet(window, lifetime.signal);
   await wallet.connect();
   const signed = wallet.signTopology(registration, signer, 7);
   lifetime.abort();
@@ -231,12 +231,12 @@ it('drops a signing prompt when its session ends during topology verification', 
 it('rejects a malformed Snap installation result', async () => {
   const { provider } = flask();
   provider.request.mockResolvedValueOnce({}).mockResolvedValueOnce(null);
-  await expect(createMetaMaskWallet().connect()).rejects.toMatchObject({ kind: 'response' });
+  await expect(createSnapWallet().connect()).rejects.toMatchObject({ kind: 'response' });
 });
 
 it('keeps Snap requests and event listeners on the authorized provider when another wallet takes its place', async () => {
   const { provider, emit } = flask({ [SNAP_ID]: installed });
-  const wallet = createMetaMaskWallet();
+  const wallet = createSnapWallet();
   await wallet.connect();
   const replacement = flask();
   expect(await wallet.status()).toBe('connected');
@@ -260,7 +260,7 @@ const keyHex = Array.from(atob(signer.publicKey), (char) => char.charCodeAt(0).t
 
 async function connectedWallet() {
   const { provider } = flask({ [SNAP_ID]: installed });
-  const wallet = createMetaMaskWallet();
+  const wallet = createSnapWallet();
   await wallet.connect();
   provider.request.mockClear();
   return { wallet, provider };
@@ -407,7 +407,7 @@ it.each([
 
 it('reports a wallet without the Snap as disconnected and installs it only when asked', async () => {
   const { provider } = flask({});
-  const wallet = createMetaMaskWallet();
+  const wallet = createSnapWallet();
   expect(await wallet.status()).toBe('disconnected');
   expect(provider.request.mock.calls.map(([call]) => call.method)).toEqual(['wallet_getSnaps']);
 });
@@ -417,7 +417,7 @@ it.each([
   ['an answer that is not an object', 'none', 'response'],
 ])('rejects a Snap listing with %s', async (_name, snaps, kind) => {
   flask(snaps);
-  const wallet = createMetaMaskWallet();
+  const wallet = createSnapWallet();
   expect(await wallet.status()).toBe('disconnected');
   await expect(wallet.connect()).rejects.toMatchObject({ kind });
 });
@@ -425,7 +425,7 @@ it.each([
 it('fails when MetaMask answers the installation without the Snap', async () => {
   const { provider } = flask();
   provider.request.mockResolvedValueOnce({}).mockResolvedValueOnce({ 'npm:another-snap': installed });
-  await expect(createMetaMaskWallet().connect()).rejects.toMatchObject({
+  await expect(createSnapWallet().connect()).rejects.toMatchObject({
     kind: 'snap',
     message: 'MetaMask did not install the Canton Snap.',
   });
@@ -433,7 +433,7 @@ it('fails when MetaMask answers the installation without the Snap', async () => 
 
 it('lets a failed connection be retried and then shares one authorization', async () => {
   const { provider } = flask();
-  const wallet = createMetaMaskWallet();
+  const wallet = createSnapWallet();
   provider.request.mockRejectedValueOnce({ code: 4001 });
   await expect(wallet.connect()).rejects.toMatchObject({ kind: 'rejected' });
   provider.request.mockClear();
@@ -458,7 +458,7 @@ it.each([
       }),
     );
   });
-  const wallet = createMetaMaskWallet();
+  const wallet = createSnapWallet();
   expect(await wallet.status()).toBe('missing');
   await expect(wallet.connect()).rejects.toMatchObject({ kind: 'missing' });
   await expect(wallet.publicKey(0)).rejects.toMatchObject({ kind: 'missing' });
@@ -467,7 +467,7 @@ it.each([
 
 it('signs the hash of the verified claim and shows the Snap the amounts read from the transaction', async () => {
   const { provider } = flask();
-  const wallet = createMetaMaskWallet();
+  const wallet = createSnapWallet();
   await wallet.connect();
   const preparation = {
     grantId: 'grant',
@@ -511,7 +511,7 @@ it('signs the hash of the verified claim and shows the Snap the amounts read fro
 
 it('asks the Snap for no signature when the prepared transaction is not the described claim', async () => {
   const { provider } = flask();
-  const wallet = createMetaMaskWallet();
+  const wallet = createSnapWallet();
   await wallet.connect();
   provider.request.mockClear();
   const mismatch = new Error('The grant is issued to another party');

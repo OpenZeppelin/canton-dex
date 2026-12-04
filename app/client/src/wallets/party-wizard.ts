@@ -1,13 +1,13 @@
 import { DexClientError, type DexClient } from '../client.js';
 import { isPartyId, isPreparationExpired, type Onboarding, type PartyChallenge } from '@canton-dex/shared';
-import { createWalletConnection, type WalletConnection, type WalletSession } from './connection.js';
-import { selectCantonWallet, selectedPartyWallet } from './picker.js';
+import { createWalletConnection, type WalletConnection, type SnapSession } from './connection.js';
+import { pickCip103Wallet, createCip103Wallet } from './picker.js';
 import {
   readWalletSession,
   walletChanged,
   writeWalletSession,
   type PartyAccount,
-  type PartyWallet,
+  type Cip103Wallet,
 } from './party-wallet.js';
 import { isUserRejection } from './wallet.js';
 
@@ -47,7 +47,7 @@ function options(intent: Intent | null, status: Onboarding['status']): readonly 
 }
 
 const emptySession = {
-  snapSession: null as WalletSession | null,
+  snapSession: null as SnapSession | null,
   accounts: [] as readonly string[],
   partyId: '',
   partyIdIssue: null as string | null,
@@ -85,7 +85,7 @@ export function createPartyWizard(config: Config) {
   const listeners = new Set<() => void>();
   const snapConnection = config.snapConnection ?? createWalletConnection(accountId);
   let lifetime = new AbortController();
-  let wallet: PartyWallet | undefined;
+  let wallet: Cip103Wallet | undefined;
   let accounts: readonly PartyAccount[] = [];
   let attemptKey = '';
   let latestAccountReadId = 0;
@@ -202,7 +202,7 @@ export function createPartyWizard(config: Config) {
     if (wallet && config.snapConnection && !approving) {
       unsubscribe?.();
       unsubscribe = undefined;
-      config.snapConnection.usePartyWallet(wallet);
+      config.snapConnection.useCip103Wallet(wallet);
       wallet = undefined;
     }
     resetSession();
@@ -261,7 +261,7 @@ export function createPartyWizard(config: Config) {
     return result;
   }
   async function submitProof(
-    activeWallet: PartyWallet,
+    activeWallet: Cip103Wallet,
     partyId: string,
     pending: PartyChallenge | undefined,
     signal: AbortSignal,
@@ -342,24 +342,24 @@ export function createPartyWizard(config: Config) {
     return checkProof();
   }
   async function connectSnap(signal: AbortSignal) {
-    await snapConnection.connect();
+    await snapConnection.connectSnap();
     if (signal.aborted) return;
-    const { session, error } = snapConnection.getSnapshot();
-    if (!session) throw error ?? new Error('Connect MetaMask to continue.');
-    const snap = { wallet: session.wallet, isCurrent: () => !signal.aborted && session.isCurrent() };
+    const { snapSession, error } = snapConnection.getSnapshot();
+    if (!snapSession) throw error ?? new Error('Connect MetaMask to continue.');
+    const snap = { wallet: snapSession.wallet, isCurrent: () => !signal.aborted && snapSession.isCurrent() };
     unsubscribe = snapConnection.subscribe(() => {
       if (!snap.isCurrent()) disconnected();
     });
     update({ phase: 'snap', snapSession: snap });
   }
   async function connectCip103(signal: AbortSignal, resumingParty: string) {
-    const choice = await selectCantonWallet(state.gatewayUrl, signal);
+    const choice = await pickCip103Wallet(state.gatewayUrl, signal);
     if (!choice) return;
     if (signal.aborted) {
       if (choice.kind === 'gateway') choice.pickerWindow.close();
       return;
     }
-    const selected = await selectedPartyWallet(choice, config.gatewayUrl, signal);
+    const selected = await createCip103Wallet(choice, config.gatewayUrl, signal);
     if (lifetime.signal !== signal || lifetime.signal.aborted) {
       selected.dispose();
       return;

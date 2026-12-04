@@ -3,7 +3,7 @@ import type { PartyChallenge } from '@canton-dex/shared';
 import { WalletEvent, type SpliceMessage } from '@canton-network/core-types';
 import { afterEach, expect, it, vi } from 'vitest';
 import { extensionWallet } from './extensions.js';
-import type { PartyWallet } from './party-wallet.js';
+import type { Cip103Wallet } from './party-wallet.js';
 
 function ping(preparationId: string): PartyChallenge {
   return {
@@ -259,11 +259,11 @@ it.each(['connect', 'status'])('ignores a late %s response after the user leaves
 });
 
 it.each([
-  { method: 'connect', call: (wallet: PartyWallet) => wallet.connect(), message: 'try connecting again' },
-  { method: 'listAccounts', call: (wallet: PartyWallet) => wallet.accounts(), message: 'return its accounts' },
+  { method: 'connect', call: (wallet: Cip103Wallet) => wallet.connect(), message: 'try connecting again' },
+  { method: 'listAccounts', call: (wallet: Cip103Wallet) => wallet.accounts(), message: 'return its accounts' },
   {
     method: 'prepareExecute',
-    call: (wallet: PartyWallet) => wallet.approvePing(ping('timeout')),
+    call: (wallet: Cip103Wallet) => wallet.approvePing(ping('timeout')),
     message: 'Check confirmation',
   },
 ])('times out if the injected provider never answers $method', async ({ method, call, message }) => {

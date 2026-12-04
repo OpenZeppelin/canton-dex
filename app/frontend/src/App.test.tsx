@@ -5,7 +5,7 @@ import { expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { AuthAdapter, AuthState } from './auth/keycloak';
 import { clientForTest, onboardingIn } from './test/onboarding';
-import { cantonWalletForTest, walletConnectionForTest } from './test/wallets';
+import { snapWalletForTest, walletConnectionForTest } from './test/wallets';
 
 const approvedOnboarding = onboardingIn('AWAITING_PARTY');
 
@@ -235,21 +235,21 @@ it('keeps the connected trader wallet in the navbar on every trader screen', asy
   vi.spyOn(client, 'me').mockResolvedValue(trader);
   vi.spyOn(client.onboarding, 'mine').mockResolvedValue(null);
   vi.spyOn(client.faucet, 'instruments').mockResolvedValue([]);
-  const wallet = cantonWalletForTest();
+  const wallet = snapWalletForTest();
   const connection = walletConnectionForTest();
-  connection.connect.mockImplementation(() => {
-    connection.setSnapshot({ session: { wallet, isCurrent: () => true } });
+  connection.connectSnap.mockImplementation(() => {
+    connection.setSnapshot({ snapSession: { wallet, isCurrent: () => true } });
     return Promise.resolve();
   });
   connection.disconnect.mockImplementation(() => {
-    connection.setSnapshot({ session: null });
+    connection.setSnapshot({ snapSession: null });
   });
   vi.mocked(createWalletConnection).mockReturnValueOnce(connection);
   try {
     show();
     fireEvent.click(await screen.findByRole('button', { name: 'Connect wallet' }));
     fireEvent.click(screen.getByRole('button', { name: 'MetaMask + Canton Snap' }));
-    expect(connection.connect).toHaveBeenCalledOnce();
+    expect(connection.connectSnap).toHaveBeenCalledOnce();
     for (const page of ['Faucet', 'Account']) {
       const link = within(screen.getByRole('navigation', { name: 'Trader navigation' })).getByRole('link', {
         name: page,
