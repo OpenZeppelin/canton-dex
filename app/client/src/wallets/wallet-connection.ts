@@ -1,5 +1,5 @@
 import { pickCip103Wallet, createCip103Wallet } from './cip103-picker.js';
-import { walletChanged, type Cip103Wallet } from './cip103-wallet.js';
+import { walletChangedMessage, type Cip103Wallet } from './cip103-wallet.js';
 import { createSnapWallet, type SnapWallet } from './snap-wallet.js';
 
 import { WalletError } from './wallet-errors.js';
@@ -19,6 +19,9 @@ export interface WalletConnectionState {
 }
 
 export type WalletConnection = ReturnType<typeof createWalletConnection>;
+
+/** What the trader sees for each wallet kind. */
+export const walletLabels = { snap: 'MetaMask + Canton Snap', cip103: 'Canton wallet (CIP-0103)' } as const;
 
 /** Holds one wallet for one signed-in trader at a time: the MetaMask Canton Snap or a CIP-0103 wallet. */
 export function createWalletConnection(
@@ -65,7 +68,7 @@ export function createWalletConnection(
     reset(state.identity);
     unsubscribe = wallet.subscribe(
       () => {},
-      (reason = walletChanged) => {
+      (reason = walletChangedMessage) => {
         reset(state.identity, new Error(reason));
       },
     );
@@ -131,7 +134,7 @@ export function createWalletConnection(
           await wallet.connect();
           if (!isCurrent()) return;
           const stop = await wallet.subscribe(() => {
-            if (isCurrent()) reset(state.identity, new WalletError('snap', walletChanged));
+            if (isCurrent()) reset(state.identity, new WalletError('snap', walletChangedMessage));
           });
           if (!isCurrent()) {
             stop();

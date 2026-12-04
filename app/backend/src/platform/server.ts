@@ -12,7 +12,7 @@ import { registerOnboardingRoutes } from '../onboarding/route.js';
 import type { OperatorPools } from '../venue/pools.js';
 import { registerVenueRoutes } from '../venue/route.js';
 import type { Db } from './database.js';
-import { HttpError, sendProblem } from './errors.js';
+import { HttpError, REQUEST_FAILED_MESSAGE, sendProblem } from './errors.js';
 
 interface ApplicationOptions {
   readonly db: Db;
@@ -38,8 +38,8 @@ export async function createApp({ db, parties, ledger, faucet, listOperatorPools
     if (error.statusCode !== undefined && error.statusCode >= 400 && error.statusCode < 500) {
       return sendProblem(reply, error.statusCode, error.message);
     }
-    request.log.error({ err: error }, 'The request could not be completed');
-    return sendProblem(reply, 500, 'The request could not be completed');
+    request.log.error({ err: error }, REQUEST_FAILED_MESSAGE);
+    return sendProblem(reply, 500, REQUEST_FAILED_MESSAGE);
   });
   await app.register(rateLimit, { global: false });
   app.addHook('onRequest', app.rateLimit());

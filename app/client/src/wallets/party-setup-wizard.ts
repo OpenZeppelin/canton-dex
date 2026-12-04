@@ -1,8 +1,13 @@
 import { DexClientError, type DexClient } from '../client.js';
 import { isPartyId, isPreparationExpired, type Onboarding, type PartyChallenge } from '@canton-dex/shared';
-import { createWalletConnection, type WalletConnection, type SnapSession } from './wallet-connection.js';
+import { createWalletConnection, walletLabels, type WalletConnection, type SnapSession } from './wallet-connection.js';
 import { pickCip103Wallet, createCip103Wallet } from './cip103-picker.js';
-import { walletChanged, type PartyAccount, type Cip103Wallet } from './cip103-wallet.js';
+import {
+  walletChangedMessage,
+  walletWindowClosedMessage,
+  type PartyAccount,
+  type Cip103Wallet,
+} from './cip103-wallet.js';
 
 import { isUserRejection } from './wallet-errors.js';
 import { loadWalletSession, saveWalletSession } from './helpers.js';
@@ -30,7 +35,7 @@ function getWalletOptions(intent: Intent | null, status: Onboarding['status']): 
   return [
     {
       id: 'snap',
-      label: 'MetaMask + Canton Snap',
+      label: walletLabels.snap,
       disabledReason:
         status === 'PARTY_CONFLICT'
           ? 'This registration conflicts with another party. Choose a CIP-0103 wallet to continue.'
@@ -38,7 +43,7 @@ function getWalletOptions(intent: Intent | null, status: Onboarding['status']): 
             ? 'Choose a CIP-0103 wallet to link an existing party. In this wizard, Canton Snap is for creating a new party.'
             : undefined,
     },
-    { id: 'cip103', label: 'Canton wallet (CIP-0103)' },
+    { id: 'cip103', label: walletLabels.cip103 },
   ];
 }
 
@@ -58,8 +63,10 @@ const emptySession = {
   error: null as string | null,
 };
 
-const manualCreation = 'Create the party in your wallet, return here and refresh your accounts.';
-const gatewayCreation = 'Set your new party as primary in Wallet Gateway, then return here and choose it to link.';
+const manualCreationMessage = 'Create the party in your wallet, return here and refresh your accounts.';
+const requestFailedMessage = 'The wallet request failed.';
+const gatewayCreationMessage =
+  'Set your new party as primary in Wallet Gateway, then return here and choose it to link.';
 
 /** Owns wallet selection, authorization and resumption for one trader's approved onboarding. */
 export function createPartySetupWizard(config: Config) {
@@ -130,7 +137,7 @@ export function createPartySetupWizard(config: Config) {
       partyId: intent ? (proof?.partyId ?? '') : '',
     });
   }
-  function onDisconnected(reason = walletChanged) {
+  function onDisconnected(reason = walletChangedMessage) {
     chooseIntent(state.intent, reason);
   }
   async function run<T>(work: (signal: AbortSignal) => T) {
@@ -154,7 +161,7 @@ export function createPartySetupWizard(config: Config) {
       cause instanceof DexClientError &&
       cause.hasCode('PARTY_CHALLENGE_EXPIRED', 'PARTY_CHALLENGE_REPLACED', 'PARTY_ALREADY_LINKED');
     if (invalidProof) setProof(null);
-    const error = cause instanceof Error ? cause.message : 'The wallet request failed.';
+    const error = cause instanceof Error ? cause.message : requestFailedMessage;
     if (state.phase === 'wallet' || (invalidProof && !wallet)) chooseIntent(state.intent, error);
     else update({ error }, source);
   }
@@ -285,7 +292,7 @@ export function createPartySetupWizard(config: Config) {
       if (!isStillSubmitted()) return;
       const declined = isUserRejection(cause);
       if (declined) setProof(null);
-      const fallback = declined ? 'The wallet declined the transaction.' : 'The wallet request failed.';
+      const fallback = declined ? 'The wallet declined the transaction.' : requestFailedMessage;
       update({ error: cause instanceof Error ? cause.message : fallback });
     };
     try {
@@ -378,7 +385,7 @@ export function createPartySetupWizard(config: Config) {
         signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
       });
       signal.throwIfAborted();
-      if (choice.pickerWindow.closed) throw new Error('Wallet window closed.');
+      if (choice.pickerWindow.closed) throw new Error(walletWindowClosedMessage);
       await activeWallet.connect({ userId: user.userId, openForm: creating });
       signal.throwIfAborted();
       if (creating) saveWalletSession(attemptKey + ':opened', 'yes');
@@ -408,7 +415,7 @@ export function createPartySetupWizard(config: Config) {
       return;
     }
     const instructions =
-      activeWallet.creationInstructions ?? (activeWallet.openCreation ? gatewayCreation : manualCreation);
+      activeWallet.creationInstructions ?? (activeWallet.openCreation ? gatewayCreationMessage : manualCreationMessage);
     update({
       phase: 'party',
       partyId,
@@ -440,7 +447,7 @@ export function createPartySetupWizard(config: Config) {
       if (state.phase !== 'wallet' || !state.offerManualCreation) return;
       return run(() => {
         saveWalletSession(attemptKey + ':opened', 'yes');
-        update({ phase: 'party', offerManualCreation: false, creationInstructions: manualCreation });
+        update({ phase: 'party', offerManualCreation: false, creationInstructions: manualCreationMessage });
       });
     },
     reopenCreation() {

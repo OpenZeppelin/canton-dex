@@ -17,6 +17,7 @@ import {
 import type { Db, OnboardingsTable, StoredPartyChallenge } from '../platform/database.js';
 import { HttpError, NotFound } from '../platform/errors.js';
 import { saveAccountParty } from '../iam/store.js';
+import { APPROVAL_REQUIRED_MESSAGE, createStalePreparationError } from './errors.js';
 import { toIsoInstant } from './helpers.js';
 
 const PARTY_PROOF_LIFETIME_MS = 10 * 60_000;
@@ -38,8 +39,17 @@ function getOnboardingStatus(row: OnboardingRow): OnboardingStatus {
   return row.issuance_command_id ? 'LEDGER_SUBMITTING' : 'LEDGER_PENDING';
 }
 
+/** How a party gets verified: registered with the Snap, or linked from a CIP-0103 wallet. */
+export type PartyPath = 'registered' | 'linked';
+
+/** The path the onboarding's party is on, or null before it has one. `schema.sql` allows one proof per row. */
+export function getPartyPath(row: OnboardingRow): PartyPath | null {
+  if (row.topology) return 'registered';
+  return row.party_challenge ? 'linked' : null;
+}
+
 export function getSuggestedPartyHint(row: OnboardingRow): string {
-  if (row.topology && row.party_status === 'CONFIRMED' && row.party_hint) return row.party_hint;
+  if (getPartyPath(row) === 'registered' && row.party_status === 'CONFIRMED' && row.party_hint) return row.party_hint;
   const name = row.application.legalName
     .normalize('NFD')
     .replace(/\p{M}/gu, '')
@@ -121,14 +131,14 @@ export async function requirePartyCreationApproval(db: Db, accountId: string): P
     .select('id')
     .where('account_id', '=', accountId)
     .where('review_decision', '=', 'APPROVED')
-    .executeTakeFirstOrThrow(() => new HttpError(403, 'The venue must approve this application first'));
+    .executeTakeFirstOrThrow(() => new HttpError(403, APPROVAL_REQUIRED_MESSAGE));
 }
 
 /** A signed request must follow the same preparation through every reload. */
 export function requireCurrentPreparation(db: Db, accountId: string, id: string, preparationId: string) {
   return selectOwnOnboarding(db, accountId, id)
     .where('preparation_id', '=', preparationId)
-    .executeTakeFirstOrThrow(() => new HttpError(409, 'This preparation is no longer current'));
+    .executeTakeFirstOrThrow(createStalePreparationError);
 }
 
 /** Selects an onboarding by ID across accounts. The caller must authorize access. */
@@ -190,7 +200,9 @@ const NO_PARTY_PROOF = {
   registration_attempts: null,
 };
 
-export function savePartyProof(db: Db, row: OnboardingRow, proof: StoredPartyChallenge | PartyTopology) {
+type PartyProof = { path: 'linked'; proof: StoredPartyChallenge } | { path: 'registered'; proof: PartyTopology };
+
+export function savePartyProof(db: Db, row: OnboardingRow, { path, proof }: PartyProof) {
   const expiresAt = new Date(Date.now() + PARTY_PROOF_LIFETIME_MS).toISOString();
   return updateCurrentProof(db, row)
     .set({
@@ -198,7 +210,7 @@ export function savePartyProof(db: Db, row: OnboardingRow, proof: StoredPartyCha
       preparation_id: randomUUID(),
       party_status: 'PREPARED',
       preparation_expires_at: expiresAt,
-      ['beginOffset' in proof ? 'party_challenge' : 'topology']: JSON.stringify(proof),
+      [path === 'linked' ? 'party_challenge' : 'topology']: JSON.stringify(proof),
     })
     .returningAll()
     .executeTakeFirst();
@@ -305,7 +317,7 @@ export function markPartyVerified(db: Db, row: OnboardingRow, isRemote = false) 
   return db
     .transaction()
     .execute(async (trx) => {
-      const proof = row.party_challenge ? updateCurrentProof(trx, row) : updatePendingRegistration(trx, row);
+      const proof = getPartyPath(row) === 'linked' ? updateCurrentProof(trx, row) : updatePendingRegistration(trx, row);
       const verified = await proof.set({ party_status: 'CONFIRMED' }).returningAll().executeTakeFirst();
       if (!verified) return;
       const partyId = getVerifiedPartyId(verified);

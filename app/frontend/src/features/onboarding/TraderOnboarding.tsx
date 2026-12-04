@@ -6,6 +6,7 @@ import { useWalletConnection } from '../../app/walletConnection';
 import { OnboardingJourney, getOnboardingView } from './OnboardingJourney';
 import { ApplicationForm } from './ApplicationForm';
 import { ApplicationDetails, ReviewOutcome } from './ApplicationDetails';
+import { disconnectMetaMaskLabel, registrationBlockedLabel } from './labels';
 import { PartySetup } from './PartySetup';
 import './onboarding.css';
 
@@ -33,7 +34,7 @@ export function TraderOnboarding({ client }: { client: DexClient }) {
   const showPartySetup = view.setsUpParty || (!!view.block && preparationId === resumedPreparation);
   const walletControl = snapSession && !view.setsUpParty && (
     <Button variant="secondary" onClick={connection.disconnect}>
-      Disconnect MetaMask
+      {disconnectMetaMaskLabel}
     </Button>
   );
   const retryAction = onboarding && getRetryAction(onboarding, client.onboarding);
@@ -80,7 +81,7 @@ export function TraderOnboarding({ client }: { client: DexClient }) {
                 )}
                 {view.message && <p role="status">{view.message}</p>}
                 {view.block && (
-                  <Banner variant="error" dismissible={false} title="Party registration blocked">
+                  <Banner variant="error" dismissible={false} title={registrationBlockedLabel}>
                     {view.block}
                   </Banner>
                 )}

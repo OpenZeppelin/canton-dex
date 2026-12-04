@@ -1,5 +1,10 @@
 import { Button } from '@openzeppelin/ui-components';
-import { createWalletConnection, type WalletConnection, type WalletConnectionState } from '@canton-dex/client/wallets';
+import {
+  createWalletConnection,
+  walletLabels,
+  type WalletConnection,
+  type WalletConnectionState,
+} from '@canton-dex/client/wallets';
 import { createContext, useContext, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 
 type WalletContextValue = WalletConnectionState & {
@@ -78,7 +83,7 @@ export function NavbarWallet() {
               void connection.connectCip103(import.meta.env.VITE_WALLET_GATEWAY_URL);
             }}
           >
-            Canton wallet (CIP-0103)
+            {walletLabels.cip103}
           </Button>
           <Button
             size="sm"
@@ -88,7 +93,7 @@ export function NavbarWallet() {
               void connection.connectSnap();
             }}
           >
-            MetaMask + Canton Snap
+            {walletLabels.snap}
           </Button>
         </div>
       )}

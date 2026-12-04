@@ -13,6 +13,11 @@ import { HttpError } from '../platform/errors.js';
 import type { StoredPartyChallenge } from '../platform/database.js';
 import { loadPackages, type Packages } from '../venue/packages.js';
 import { listDelegatedPools, operatorLedger, isReviewTransferred, loadVenueSynchronizer } from '../venue/pools.js';
+import {
+  createDuplicatePoolError,
+  createOperatorUnavailableError,
+  createReviewAuthorityChangedError,
+} from './errors.js';
 import { admitParty } from './party-admission.js';
 import { requireObject, requireText } from '../canton/helpers.js';
 
@@ -22,6 +27,15 @@ const GRANT_CHOICE = 'VenueDelegation_GrantPoolAccess';
 export interface Issuance {
   readonly updateId: string;
   readonly grants: { poolId: string; contractId: string; issuer: string }[];
+}
+
+/** One issuance: its command, where the search for it starts, and who receives access to which pools. */
+export interface IssuanceRequest {
+  readonly commandId: string;
+  readonly beginOffset: number;
+  readonly operator: string;
+  readonly trader: string;
+  readonly poolIds: readonly string[];
 }
 
 export interface OnboardingLedger {
@@ -36,25 +50,12 @@ export interface OnboardingLedger {
   /** Reads the current ledger end so onboarding can save it before the first submission. */
   loadLedgerEnd(): Promise<number>;
   /** Finds a committed issuance without submitting a command. Undefined means the covered history contains none. */
-  recover(
-    commandId: string,
-    beginOffset: number,
-    operator: string,
-    trader: string,
-    poolIds: readonly string[],
-  ): Promise<Issuance | undefined>;
+  recover(request: IssuanceRequest): Promise<Issuance | undefined>;
   /**
    * Recovers a committed issuance or submits all approved grants in one transaction with the same command ID.
    * Before submission, reports any newer offset through which the command was absent.
    */
-  issue(
-    commandId: string,
-    beginOffset: number,
-    operator: string,
-    trader: string,
-    poolIds: readonly string[],
-    onHistoryChecked?: (throughOffset: number) => Promise<void>,
-  ): Promise<Issuance>;
+  issue(request: IssuanceRequest, onHistoryChecked?: (throughOffset: number) => Promise<void>): Promise<Issuance>;
 }
 
 /** Reads the pool grants from an issuance transaction and rejects anything else it created. */
@@ -98,11 +99,7 @@ async function loadOperatorReaders(operator: string, unavailable: HttpError) {
  * The operator can still see its exercise after a handover. The DVVs can see the grants.
  */
 async function findIssuance(
-  commandId: string,
-  beginOffset: number,
-  operator: string,
-  trader: string,
-  poolIds: readonly string[],
+  { commandId, beginOffset, operator, trader, poolIds }: IssuanceRequest,
   templates: Packages,
 ) {
   const unavailable = new HttpError(
@@ -190,31 +187,28 @@ export const onboardingLedger: OnboardingLedger = {
     return false;
   },
   loadLedgerEnd: () => operatorLedger.loadLedgerEnd(),
-  async recover(commandId, beginOffset, operator, trader, poolIds) {
-    return (await findIssuance(commandId, beginOffset, operator, trader, poolIds, await loadPackages())).issuance;
+  async recover(request) {
+    return (await findIssuance(request, await loadPackages())).issuance;
   },
-  async issue(commandId, beginOffset, operator, trader, poolIds, onHistoryChecked) {
+  async issue(request, onHistoryChecked) {
+    const { commandId, beginOffset, operator, trader, poolIds } = request;
     if (poolIds.length === 0 || new Set(poolIds).size !== poolIds.length)
       throw new Error('Expected distinct approved pools');
     const templates = await loadPackages();
-    const findCommitted = () => findIssuance(commandId, beginOffset, operator, trader, poolIds, templates);
+    const findCommitted = () => findIssuance(request, templates);
     const history = await findCommitted();
     if (history.issuance) return history.issuance;
     const approvedPools = (await listDelegatedPools(operator))?.filter((pool) => poolIds.includes(pool.poolId)) ?? [];
     if (new Set(approvedPools.map((pool) => pool.poolId)).size !== approvedPools.length) {
-      throw new HttpError(
-        503,
-        'An approved pool has more than one active configuration or delegation. Contact the venue operator.',
-      );
+      throw createDuplicatePoolError();
     }
     if (approvedPools.length !== poolIds.length) {
       // The old delegation can have committed the grant immediately before the handover archived it.
       const { issuance } = await findCommitted();
       if (issuance) return issuance;
-      throw new HttpError(409, 'The venue operator must review the selected pools again', 'REVIEW_AUTHORITY_CHANGED');
+      throw createReviewAuthorityChangedError();
     }
-    if ((await operatorLedger.loadPrimaryParty()) !== operator)
-      throw new HttpError(503, 'The reviewing operator is unavailable');
+    if ((await operatorLedger.loadPrimaryParty()) !== operator) throw createOperatorUnavailableError();
     const commands = approvedPools.map((pool) =>
       createExerciseCommand(templates.delegation, pool.delegationCid, GRANT_CHOICE, {
         configCid: pool.configCid,

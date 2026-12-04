@@ -6,7 +6,7 @@ import { useForm, type FieldErrors, type Resolver } from 'react-hook-form';
 import { ErrorBanner, useAction } from '../../app/async';
 
 import { describeDocument, documentTemplates, toDocument } from './documents';
-import { formatCount } from './helpers.js';
+import { formatCount } from './helpers';
 
 interface ApplicationFields extends Pick<OnboardingApplication, 'legalName' | 'countryCode'> {
   chosenFileNames: string[];

@@ -1,6 +1,6 @@
 import { Banner, Button } from '@openzeppelin/ui-components';
 import { useCallback, useEffect, useRef, useState, type ComponentProps } from 'react';
-import { toError } from './helpers.js';
+import { toError } from './helpers';
 
 const POLL_MS = 60_000;
 

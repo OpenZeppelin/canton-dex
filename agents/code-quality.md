@@ -32,7 +32,7 @@ A function name starts with a verb, and the verb says what kind of work the func
 | `get` | Returns a value that is already in memory. It does no I/O and is never async. | `getVerifiedPartyId(row)` |
 | `load` | Reads one thing from the database, the ledger, a file or the network. | `loadAccountParty(db, accountId)` |
 | `list` | Reads several things and returns an array. | `listPartyMappings(endpoint, party, synchronizer)` |
-| `find` | Searches for a match and returns `undefined` or `null` when there is none. | `findIssuance(commandId, …)` |
+| `find` | Searches for a match and returns `undefined` or `null` when there is none. | `findIssuance(request, templates)` |
 | `require` | Returns the thing, or throws when it is missing or not allowed. | `requireVerifiedParty(db, trader)` |
 | `is`, `has` | Returns a boolean. | `isReviewTransferred(reviewer, successor, poolIds)` |
 | `ensure` | Creates the thing unless it already exists. | `ensureWalletUser(services, trader)` |
@@ -52,3 +52,10 @@ A function name starts with a verb, and the verb says what kind of work the func
 
 - A helper that does not depend on the logic of the file around it lives in the `helpers.ts` of that folder: `requireText` in `canton/helpers.ts`, `isRecord` in `wallets/helpers.ts`. Look there before you write a helper, and keep one copy of each.
 - A file is named after what it exports: `createGatewayWallet` lives in `gateway-wallet.ts`.
+
+## Duplication
+
+- A message is written once. Give it a name and import it: `sessionExpiredMessage`, `createReviewAuthorityChangedError()`.
+- One question has one function. Reuse or extend the helper that answers it; do not add a second one.
+- When code must tell variants apart, one function does it and returns the variant's name: `getPartyPath(row)`. Do not test for a field to guess the variant.
+- Values that travel together are one type: `IssuanceRequest`, not five parameters repeated in three signatures.

@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { createFakeSnapWallet, createFakeCip103Wallet } from '../test-support.js';
 import { createWalletConnection } from './wallet-connection.js';
-import { sessionExpired, walletChanged } from './cip103-wallet.js';
+import { sessionExpiredMessage, walletChangedMessage } from './cip103-wallet.js';
 
 import type { SnapWallet } from './snap-wallet.js';
 import { WalletError } from './wallet-errors.js';
@@ -141,9 +141,9 @@ it('keeps a handed-over Canton wallet through account refreshes and drops it onl
   expect(connection.getSnapshot()).toMatchObject({ cip103Wallet: wallet, error: null });
   expect(wallet.dispose).not.toHaveBeenCalled();
 
-  wallet.notify.disconnected(sessionExpired);
+  wallet.notify.disconnected(sessionExpiredMessage);
   expect(connection.getSnapshot().cip103Wallet).toBeNull();
-  expect(connection.getSnapshot().error?.message).toBe(sessionExpired);
+  expect(connection.getSnapshot().error?.message).toBe(sessionExpiredMessage);
   expect(wallet.dispose).toHaveBeenCalledOnce();
 });
 
@@ -152,7 +152,7 @@ it('explains a disconnection for which the Canton wallet gives no reason', () =>
   const wallet = createFakeCip103Wallet();
   connection.adoptCip103Wallet(wallet);
   wallet.notify.disconnected();
-  expect(connection.getSnapshot()).toMatchObject({ cip103Wallet: null, error: new Error(walletChanged) });
+  expect(connection.getSnapshot()).toMatchObject({ cip103Wallet: null, error: new Error(walletChangedMessage) });
 });
 
 it('disconnects locally without an error and can connect again', async () => {

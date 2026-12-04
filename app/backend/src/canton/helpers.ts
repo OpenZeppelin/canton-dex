@@ -22,13 +22,15 @@ export function requireText(value: unknown): string {
   return value;
 }
 
+const INVALID_TIMESTAMP_MESSAGE = 'Invalid ledger timestamp';
+
 /** Parses an RFC 3339 UTC timestamp with up to nine fraction digits. */
 export function parseEpochNanos(timestamp: string): bigint {
   const [, seconds, fraction = ''] = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?Z$/.exec(timestamp) ?? [];
-  if (!seconds) throw new Error('Invalid ledger timestamp');
+  if (!seconds) throw new Error(INVALID_TIMESTAMP_MESSAGE);
   const date = new Date(seconds + 'Z');
   if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 19) !== seconds) {
-    throw new Error('Invalid ledger timestamp');
+    throw new Error(INVALID_TIMESTAMP_MESSAGE);
   }
   return BigInt(date.getTime()) * 1_000_000n + BigInt(fraction.padEnd(9, '0'));
 }

@@ -495,11 +495,13 @@ describe.skipIf(!hasDatabase)('party registration', () => {
         expect.any(String),
       );
       expect(ledger.issue).toHaveBeenCalledExactlyOnceWith(
-        completed.ledgerSteps[0]?.commandId,
-        100,
-        'operator',
-        signer.partyId,
-        ['operator-pool'],
+        {
+          commandId: completed.ledgerSteps[0]?.commandId,
+          beginOffset: 100,
+          operator: 'operator',
+          trader: signer.partyId,
+          poolIds: ['operator-pool'],
+        },
         expect.any(Function),
       );
       expect((await request('happy-trader', 'GET', '/v1/me')).json()).toMatchObject({ partyId: signer.partyId });

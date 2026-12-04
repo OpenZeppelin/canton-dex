@@ -6,6 +6,7 @@ import { pingPackageId } from '../canton/ping.js';
 import { HttpError } from '../platform/errors.js';
 import { listDeployedDarPackages, loadPackages, getRegistryFactoryPackages } from '../venue/packages.js';
 import { listDelegatedPools, operatorLedger } from '../venue/pools.js';
+import { createDuplicatePoolError, createReviewAuthorityChangedError } from './errors.js';
 import { loadEffectiveParty } from './party-topology.js';
 import { requireObject, requireText } from '../canton/helpers.js';
 
@@ -28,15 +29,8 @@ async function listRemotePartyPackages(operator: string, poolIds: readonly strin
   const factoryReaders = new Map<string, string>();
   for (const poolId of poolIds) {
     const [pool, ...duplicates] = byPool.get(poolId) ?? [];
-    if (!pool) {
-      throw new HttpError(409, 'The venue operator must review the selected pools again', 'REVIEW_AUTHORITY_CHANGED');
-    }
-    if (duplicates.length) {
-      throw new HttpError(
-        503,
-        'An approved pool has more than one active configuration or delegation. Contact the venue operator.',
-      );
-    }
+    if (!pool) throw createReviewAuthorityChangedError();
+    if (duplicates.length) throw createDuplicatePoolError();
     const factories = requireObject(pool.factories);
     for (const token of [factories.base, factories.quote, factories.lp]) {
       const { allocationFactory, settlementFactory } = requireObject(token);

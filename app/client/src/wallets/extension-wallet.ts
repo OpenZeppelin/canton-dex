@@ -11,6 +11,7 @@ import {
   createPingReply,
   waitForWalletReply,
   sendWalletRequest,
+  walletDisconnectedMessage,
   WalletNotifications,
   type Cip103Wallet,
 } from './cip103-wallet.js';
@@ -81,7 +82,7 @@ export function createExtensionWallet(target: string | NonNullable<Window['canto
     clearPing();
     notifications.status = undefined;
     unsubscribe();
-    lifetime.abort(new Error('The wallet disconnected. Connect again.'));
+    lifetime.abort(new Error(walletDisconnectedMessage));
   }
 
   return {

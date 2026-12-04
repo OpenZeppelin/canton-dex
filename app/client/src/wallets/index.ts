@@ -1,5 +1,6 @@
 export {
   createWalletConnection,
+  walletLabels,
   type WalletConnection,
   type WalletConnectionState,
   type SnapSession,

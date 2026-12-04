@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { errors, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from 'jose';
 import type { Role } from '@canton-dex/shared';
 import { dexAudience } from '../platform/config.js';
-import { AccessDenied, FORBIDDEN, sendProblem } from '../platform/errors.js';
+import { AccessDenied, FORBIDDEN_MESSAGE, sendProblem } from '../platform/errors.js';
 
 /** The DEX account for a token's issuer and subject. Its stored role controls access to routes. */
 export interface Account {
@@ -54,7 +54,7 @@ const INVALID_TOKEN_CODES = new Set([
 /** Sends 401 for an anonymous request or 403 when the caller lacks access. */
 function deny(request: FastifyRequest, reply: FastifyReply): FastifyReply {
   return request.caller
-    ? sendProblem(reply, 403, FORBIDDEN)
+    ? sendProblem(reply, 403, FORBIDDEN_MESSAGE)
     : sendProblem(reply, 401, 'A valid access token is required');
 }
 

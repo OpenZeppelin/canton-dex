@@ -91,8 +91,12 @@ function mockLedger({
 }
 
 const issue = (beginOffset = 100, poolIds = POOLS, onHistoryChecked?: (offset: number) => Promise<void>) =>
-  onboardingLedger.issue(COMMAND, beginOffset, OPERATOR, TRADER, poolIds, onHistoryChecked);
-const recover = (beginOffset = 100) => onboardingLedger.recover(COMMAND, beginOffset, OPERATOR, TRADER, POOLS);
+  onboardingLedger.issue(
+    { commandId: COMMAND, beginOffset, operator: OPERATOR, trader: TRADER, poolIds },
+    onHistoryChecked,
+  );
+const recover = (beginOffset = 100) =>
+  onboardingLedger.recover({ commandId: COMMAND, beginOffset, operator: OPERATOR, trader: TRADER, poolIds: POOLS });
 const expectedIssuance = {
   updateId: 'update-1',
   grants: POOLS.map((poolId) => ({ issuer: DVV, poolId, contractId: `${poolId}-grant` })),

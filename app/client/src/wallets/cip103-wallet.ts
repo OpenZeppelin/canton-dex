@@ -15,8 +15,10 @@ export type PartyAccount = Readonly<Pick<Wallet, 'partyId' | 'disabled'> & { pri
 /** A transaction for the wallet to prepare, approve and submit. The wallet tracks its approval by `commandId`. */
 export type WalletTransaction = PrepareExecuteParams & { commandId: string };
 
-export const sessionExpired = 'Your wallet session expired. Connect again.';
-export const walletChanged = 'The wallet account or network changed. Connect again.';
+export const sessionExpiredMessage = 'Your wallet session expired. Connect again.';
+export const walletChangedMessage = 'The wallet account or network changed. Connect again.';
+export const walletDisconnectedMessage = 'The wallet disconnected. Connect again.';
+export const walletWindowClosedMessage = 'Wallet window closed.';
 type Disconnected = (reason?: string) => void;
 
 export interface Cip103Wallet {
@@ -77,7 +79,7 @@ export class WalletNotifications {
   };
   /** The wallet rejected the session's credentials. Pending requests fail with the same reason. */
   expire = () => {
-    this.end(sessionExpired);
+    this.end(sessionExpiredMessage);
   };
   private end(reason?: string) {
     const listeners = this.listeners;
