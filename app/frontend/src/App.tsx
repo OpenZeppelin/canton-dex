@@ -139,7 +139,7 @@ function TraderWorkspace({ page, client }: { page: (typeof pages)[number]; clien
       )}
       {page !== 'Faucet' && (
         <div hidden={page !== 'Account'}>
-          <TraderOnboarding client={client} />
+          <TraderOnboarding client={client} active={page === 'Account'} />
         </div>
       )}
       {page === 'Pools' && <TraderPools client={client} />}

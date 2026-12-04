@@ -1,12 +1,12 @@
 import type { Profile } from '@canton-dex/client';
-import { createWalletConnection } from '@canton-dex/client/wallets';
+import { createPartySetupWizard, createWalletConnection } from '@canton-dex/client/wallets';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { AuthAdapter, AuthState } from './auth/keycloak';
 import { createPoolForTest } from './test/client';
-import { clientForTest, createOnboardingIn } from './test/onboarding';
-import { createSnapWalletForTest, createWalletConnectionForTest } from './test/wallets';
+import { clickButton, clientForTest, createOnboardingIn, createParty, signer } from './test/onboarding';
+import { createPartySetupWizardForTest, createSnapWalletForTest, createWalletConnectionForTest } from './test/wallets';
 
 const approvedOnboarding = createOnboardingIn('AWAITING_PARTY');
 
@@ -104,12 +104,12 @@ it('opens an editable deposit form for each pool, including pools without a gran
   });
   fireEvent.click(screen.getByRole('link', { name: 'Pools' }));
 
-  await screen.findByRole('heading', { name: 'dCBTC/cUSDC' });
-  expect(screen.getByRole('heading', { name: 'deXAU/cUSDC' })).toBeDefined();
-  expect(screen.getByText('Access approved')).toBeDefined();
-  expect(screen.getByText('Access required')).toBeDefined();
+  const bitcoinCard = within(await screen.findByRole('group', { name: 'dCBTC/cUSDC' }));
+  const goldCard = within(screen.getByRole('group', { name: 'deXAU/cUSDC' }));
+  expect(bitcoinCard.getByText('Access approved')).toBeDefined();
+  expect(goldCard.getByText('Access required')).toBeDefined();
 
-  fireEvent.click(screen.getByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  fireEvent.click(bitcoinCard.getByRole('button', { name: 'View pool dCBTC/cUSDC' }));
   expect(screen.getByRole('heading', { level: 1, name: 'dCBTC/cUSDC' })).toBe(document.activeElement);
   const bitcoinDeposit = screen.getByRole('form', { name: 'Provide liquidity' });
   const bitcoinAmount = within(bitcoinDeposit).getByRole<HTMLInputElement>('textbox', { name: 'Base amount (dCBTC)' });
@@ -138,17 +138,27 @@ it('opens an editable deposit form for each pool, including pools without a gran
   expect((await screen.findByRole<HTMLInputElement>('textbox', { name: 'Legal name' })).value).toBe('Trader draft');
 });
 
-it('offers a retry when the pool catalogue is unavailable', async () => {
-  const { client, show } = setup(createSignedInState('trader-subject'));
-  client.loadProfile.mockResolvedValue(trader);
-  client.onboarding.loadOwnOnboarding.mockResolvedValue(null);
-  client.pools.listPools.mockRejectedValueOnce(new Error('Catalogue unavailable')).mockResolvedValue([]);
-  show();
-  fireEvent.click(await screen.findByRole('link', { name: 'Pools' }));
-  await screen.findByText('Catalogue unavailable');
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-  await screen.findByText('No pools available.');
-});
+it.each(['initial load', 'refresh'])(
+  'shows the empty catalogue only after a successful read when the %s fails',
+  async (read) => {
+    const { client, show } = setup(createSignedInState('trader-subject'));
+    client.loadProfile.mockResolvedValue(trader);
+    client.onboarding.loadOwnOnboarding.mockResolvedValue(null);
+    if (read === 'refresh') client.pools.listPools.mockResolvedValueOnce([]);
+    client.pools.listPools.mockRejectedValueOnce(new Error('Catalogue unavailable')).mockResolvedValue([]);
+    show();
+    fireEvent.click(await screen.findByRole('link', { name: 'Pools' }));
+    if (read === 'refresh') {
+      await screen.findByText('No pools available.');
+      fireEvent(document, new Event('visibilitychange'));
+    }
+    await screen.findByText('Catalogue unavailable');
+    expect(screen.queryByText('No pools available.')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByText('No pools available.');
+    expect(screen.queryByText('Catalogue unavailable')).toBeNull();
+  },
+);
 
 it('reports a failed refresh on the open pool and replaces stale access on retry', async () => {
   const { client, show } = setup(createSignedInState('trader-subject'));
@@ -320,6 +330,40 @@ it('disconnects the wallet before it signs the trader out', async () => {
     expect(auth.logout).toHaveBeenCalledOnce();
   });
   expect(order).toEqual(['wallet', 'logout']);
+});
+
+it.each(['Pools', 'Account'])('discards a party signature that arrives on %s after leaving Account', async (page) => {
+  const { client, show } = setup(createSignedInState('trader-subject'));
+  client.loadProfile.mockResolvedValue(trader);
+  client.onboarding.loadOwnOnboarding.mockResolvedValue({ ...approvedOnboarding, party: createParty('PREPARED') });
+  client.pools.listPools.mockResolvedValue([]);
+  const wallet = createSnapWalletForTest();
+  const prompt = Promise.withResolvers<{ signature: string; fingerprint: string }>();
+  wallet.loadPublicKey.mockResolvedValue(signer);
+  wallet.signTopology.mockReturnValue(prompt.promise);
+  const snapSession = { wallet, isCurrent: () => true };
+  const connection = createWalletConnectionForTest();
+  connection.setSnapshot({ snapSession });
+  vi.mocked(createWalletConnection).mockReturnValueOnce(connection);
+  vi.mocked(createPartySetupWizard).mockImplementation(() =>
+    createPartySetupWizardForTest({ phase: 'snap', snapSession }),
+  );
+  show();
+
+  await clickButton('Verify wallet key');
+  await clickButton('Sign and register with MetaMask');
+  expect(wallet.signTopology).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole('link', { name: 'Pools' }));
+  await screen.findByRole('heading', { name: 'Pools' });
+  if (page === 'Account') {
+    fireEvent.click(screen.getByRole('link', { name: 'Account' }));
+    await screen.findByRole('heading', { name: 'Register your party' });
+  }
+  await act(async () => {
+    prompt.resolve({ signature: 'signature', fingerprint: signer.fingerprint });
+    await prompt.promise;
+  });
+  expect(client.onboarding.submitParty).not.toHaveBeenCalled();
 });
 
 it.each(['Faucet', 'Account', 'Pools'])(

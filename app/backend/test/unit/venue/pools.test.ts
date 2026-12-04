@@ -42,33 +42,30 @@ const goldPool = {
 afterEach(() => vi.restoreAllMocks());
 
 describe('pool catalogue route', () => {
-  it('uses the trader catalogue or the operator delegation for the authenticated role', async () => {
+  it.each([
+    ['trader', trader, 'listTraderPools', 'loadOperatorPools', [bitcoinPool, goldPool]],
+    ['operator', operator, 'loadOperatorPools', 'listTraderPools', [bitcoinPool]],
+  ] as const)('uses the authorised catalogue for the %s', async (_label, caller, selected, other, expected) => {
     const app = Fastify();
-    const loadOperatorPools = vi
-      .fn<catalogue.OperatorPools>()
-      .mockResolvedValue({ outcome: 'delegated', pools: [bitcoinPool] });
-    const loadTraderPools = vi.fn<catalogue.TraderPools>().mockResolvedValue([bitcoinPool, goldPool]);
-    let caller = trader;
+    const queries = {
+      loadOperatorPools: vi
+        .fn<catalogue.OperatorPools>()
+        .mockResolvedValue({ outcome: 'delegated', pools: [bitcoinPool] }),
+      listTraderPools: vi.fn<catalogue.TraderPools>().mockResolvedValue([bitcoinPool, goldPool]),
+    };
     app.decorateRequest('caller', null);
     app.addHook('onRequest', (request, _reply, done) => {
       request.caller = caller;
       done();
     });
-    registerVenueRoutes(app, { loadOperatorPools, loadTraderPools });
+    registerVenueRoutes(app, queries);
 
     try {
-      const traderResponse = await app.inject('/v1/pools');
-      expect(traderResponse.statusCode).toBe(200);
-      expect(traderResponse.json()).toEqual([bitcoinPool, goldPool]);
-      expect(loadTraderPools).toHaveBeenCalledExactlyOnceWith(trader);
-      expect(loadOperatorPools).not.toHaveBeenCalled();
-
-      caller = operator;
-      const operatorResponse = await app.inject('/v1/pools');
-      expect(operatorResponse.statusCode).toBe(200);
-      expect(operatorResponse.json()).toEqual([bitcoinPool]);
-      expect(loadOperatorPools).toHaveBeenCalledExactlyOnceWith(operator);
-      expect(loadTraderPools).toHaveBeenCalledTimes(1);
+      const response = await app.inject('/v1/pools');
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual(expected);
+      expect(queries[selected]).toHaveBeenCalledExactlyOnceWith(caller);
+      expect(queries[other]).not.toHaveBeenCalled();
     } finally {
       await app.close();
     }
@@ -134,56 +131,69 @@ describe('operator pools', () => {
 });
 
 describe('trader pools', () => {
-  it('shows all venue pools and reflects only the account party’s active grants', async () => {
-    const db = createUnusedDatabase();
-    const loadAccountParty = vi.spyOn(accounts, 'loadAccountParty').mockResolvedValue('trader-party');
-    const ledger = catalogue.operatorLedger;
-    vi.spyOn(canton, 'listServiceUserRights').mockResolvedValue([
-      createActAs('operator'),
-      createReadAs('operator'),
-      createReadAs('dvv'),
-    ]);
-    vi.spyOn(packageManifest, 'loadPackages').mockResolvedValue(venueTemplates);
-    vi.spyOn(ledger, 'loadPrimaryParty').mockResolvedValue('operator');
-    const { pool, access } = venueTemplates;
-    const pools = [
-      createContract(pool.id, 'bitcoin-pool', {
-        dvv: 'dvv',
-        baseToken: { instrument: { id: 'dCBTC', admin: 'registry' } },
-        quoteToken: { instrument: { id: 'cUSDC', admin: 'registry' } },
-        lockedSupply: '100',
-      }),
-      createContract(pool.id, 'gold-pool', {
-        dvv: 'dvv',
-        baseToken: { instrument: { id: 'deXAU' } },
-        quoteToken: { instrument: { id: 'cUSDC' } },
-      }),
-      createContract(pool.id, 'another-venue-pool', { dvv: 'another-dvv' }),
-    ];
-    const otherGrants = [
-      createContract(access.id, 'other-trader', { dvv: 'dvv', trader: 'other-party', poolCid: 'gold-pool' }),
-      createContract(access.id, 'other-venue', { dvv: 'another-dvv', trader: 'trader-party', poolCid: 'gold-pool' }),
-      createContract(access.id, 'other-pool', { dvv: 'dvv', trader: 'trader-party', poolCid: 'other-pool' }),
-    ];
-    const activeGrant = createContract(access.id, 'active-grant', {
+  const { pool, access } = venueTemplates;
+  const pools = [
+    createContract(pool.id, 'bitcoin-pool', {
       dvv: 'dvv',
-      trader: 'trader-party',
-      poolCid: 'bitcoin-pool',
-    });
-    const listContracts = vi
-      .spyOn(ledger, 'listContracts')
-      .mockResolvedValueOnce([...pools, ...otherGrants, activeGrant]);
-    const list = () => catalogue.loadTraderPools(db, trader);
-    expect(await list()).toEqual([bitcoinPool, goldPool]);
-    expect(listContracts).toHaveBeenCalledExactlyOnceWith('dvv', [pool, access]);
-    expect(loadAccountParty).toHaveBeenCalledExactlyOnceWith(db, trader.account.id);
+      baseToken: { instrument: { id: 'dCBTC', admin: 'registry' } },
+      quoteToken: { instrument: { id: 'cUSDC', admin: 'registry' } },
+      lockedSupply: '100',
+    }),
+    createContract(pool.id, 'gold-pool', {
+      dvv: 'dvv',
+      baseToken: { instrument: { id: 'deXAU' } },
+      quoteToken: { instrument: { id: 'cUSDC' } },
+    }),
+    createContract(pool.id, 'another-venue-pool', { dvv: 'another-dvv' }),
+  ];
+  const otherGrants = [
+    createContract(access.id, 'other-trader', { dvv: 'dvv', trader: 'other-party', poolCid: 'gold-pool' }),
+    createContract(access.id, 'other-venue', { dvv: 'another-dvv', trader: 'trader-party', poolCid: 'gold-pool' }),
+    createContract(access.id, 'other-pool', { dvv: 'dvv', trader: 'trader-party', poolCid: 'other-pool' }),
+  ];
+  const activeGrant = createContract(access.id, 'active-grant', {
+    dvv: 'dvv',
+    trader: 'trader-party',
+    poolCid: 'bitcoin-pool',
+  });
 
-    listContracts.mockResolvedValueOnce([...pools, ...otherGrants]);
-    expect(await list()).toEqual([{ ...bitcoinPool, hasPoolAccess: false }, goldPool]);
+  function mockTraderCatalogue(traderParty: string | null) {
+    const loadAccountParty = vi.spyOn(accounts, 'loadAccountParty').mockResolvedValue(traderParty);
+    const rights = vi
+      .spyOn(canton, 'listServiceUserRights')
+      .mockResolvedValue([createActAs('operator'), createReadAs('operator'), createReadAs('dvv')]);
+    vi.spyOn(packageManifest, 'loadPackages').mockResolvedValue(venueTemplates);
+    vi.spyOn(catalogue.operatorLedger, 'loadPrimaryParty').mockResolvedValue('operator');
+    const listContracts = vi.spyOn(catalogue.operatorLedger, 'listContracts');
+    return { loadAccountParty, rights, listContracts };
+  }
 
-    loadAccountParty.mockResolvedValueOnce(null);
-    listContracts.mockResolvedValueOnce(pools);
-    expect(await list()).toEqual([{ ...bitcoinPool, hasPoolAccess: false }, goldPool]);
-    expect(listContracts).toHaveBeenLastCalledWith('dvv', [pool]);
+  it.each([
+    ['active grant', 'trader-party', [...pools, ...otherGrants, activeGrant], [bitcoinPool, goldPool]],
+    [
+      'unrelated grants',
+      'trader-party',
+      [...pools, ...otherGrants],
+      [{ ...bitcoinPool, hasPoolAccess: false }, goldPool],
+    ],
+    ['no linked party', null, pools, [{ ...bitcoinPool, hasPoolAccess: false }, goldPool]],
+    ['empty venue', 'trader-party', [], []],
+  ] as const)(
+    'lists only the venue pools with the correct access for %s',
+    async (_case, party, contracts, expected) => {
+      const db = createUnusedDatabase();
+      const { loadAccountParty, listContracts } = mockTraderCatalogue(party);
+      listContracts.mockResolvedValueOnce([...contracts]);
+      expect(await catalogue.listTraderPools(db, trader)).toEqual(expected);
+      expect(listContracts).toHaveBeenCalledExactlyOnceWith('dvv', party === null ? [pool] : [pool, access]);
+      expect(loadAccountParty).toHaveBeenCalledExactlyOnceWith(db, trader.account.id);
+    },
+  );
+
+  it('reports an unavailable catalogue when the service loses operator rights', async () => {
+    const { rights, listContracts } = mockTraderCatalogue('trader-party');
+    rights.mockResolvedValueOnce([createReadAs('dvv')]);
+    await expect(catalogue.listTraderPools(createUnusedDatabase(), trader)).rejects.toMatchObject({ status: 503 });
+    expect(listContracts).not.toHaveBeenCalled();
   });
 });

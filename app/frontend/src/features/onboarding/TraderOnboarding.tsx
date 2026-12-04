@@ -22,9 +22,10 @@ function getRetryAction({ id, status, party }: Onboarding, api: DexClient['onboa
   }
 }
 
-export function TraderOnboarding({ client }: { client: DexClient }) {
+export function TraderOnboarding({ client, active = true }: { client: DexClient; active?: boolean }) {
   const { snapSession, connection } = useWalletConnection();
   const mine = useAsync((signal) => client.onboarding.loadOwnOnboarding({ signal }), {
+    enabled: active,
     pollWhile: (latest) => latest !== null && !getOnboardingView(latest).updatesPaused,
   });
   const onboarding = mine.data;
@@ -46,6 +47,9 @@ export function TraderOnboarding({ client }: { client: DexClient }) {
       mine.reload();
     }
   });
+
+  // Only the application draft stays mounted while the trader browses pools.
+  if (!active && onboarding !== null) return null;
 
   if (onboarding?.status === 'COMPLETED') {
     return (

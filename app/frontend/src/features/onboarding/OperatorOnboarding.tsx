@@ -20,6 +20,7 @@ import {
 import { Value } from '@sinclair/typebox/value';
 import { useState } from 'react';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
+import { poolLoadErrorMessage, poolsLoadingMessage } from '../pools/helpers';
 import { ApplicationDetails, ReviewOutcome } from './ApplicationDetails';
 import './onboarding.css';
 import { formatCount } from './helpers';
@@ -138,9 +139,9 @@ function ReviewPanel({
         ) : (
           <>
             {pools.error ? (
-              <ErrorBanner error={pools.error} title="Could not load pools" onRetry={pools.reload} />
+              <ErrorBanner error={pools.error} title={poolLoadErrorMessage} onRetry={pools.reload} />
             ) : !pools.data ? (
-              <p role="status">Loading pools…</p>
+              <p role="status">{poolsLoadingMessage}</p>
             ) : pools.data.length === 0 ? (
               <p>No eligible pools. Approval requires a pool managed by your venue.</p>
             ) : (
