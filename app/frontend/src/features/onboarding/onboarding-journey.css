@@ -1,10 +1,10 @@
 .onboarding-journey {
-  --selected: #c9c4ff;
-  --selected-foreground: #2b254f;
-  --foreground: #f7f7ff;
-  --muted: #3b3e59;
-  --muted-foreground: #c3c6d9;
-  --destructive: #ffb6b6;
+  --selected: var(--aside-selected);
+  --selected-foreground: var(--aside-selected-text);
+  --foreground: var(--aside-text);
+  --muted: var(--aside-raised);
+  --muted-foreground: var(--aside-muted);
+  --destructive: var(--aside-danger);
 }
 .onboarding-journey-steps {
   margin-top: 1rem;
@@ -20,12 +20,12 @@
   opacity: 1;
 }
 .onboarding-journey-steps button[aria-current='step'] {
-  background: #393951;
-  border-color: #69638f;
+  background: var(--aside-raised);
+  border-color: var(--aside-outline);
 }
 .onboarding-journey[data-confirming] {
-  --selected: #ffda95;
+  --selected: var(--aside-warning);
 }
 .onboarding-journey[data-stopped] {
-  border-color: #91666e;
+  border-color: var(--aside-danger-border);
 }

@@ -25,6 +25,7 @@ it('requires a transfer of an approved pool in the same DVV snapshot before reop
     contractId,
     value: { dvv: DVV, ...value },
     createdEventBlob: 'blob',
+    createdAt: '2026-01-01T00:00:00Z',
   });
   const delegation = (operator: string) =>
     contract(templates.delegation.id, 'delegation-' + operator, { venueOperator: operator });

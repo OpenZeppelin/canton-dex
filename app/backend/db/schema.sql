@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS onboardings (
     )
 );
 
+-- The codes are PARTY_REGISTRATION_BLOCKS in app/shared/src/api.ts.
 ALTER TABLE onboardings ADD COLUMN IF NOT EXISTS registration_block TEXT
     CHECK (registration_block IS NULL OR (party_status IS NOT DISTINCT FROM 'REJECTED'
         AND registration_block IN ('PARTY_ALLOCATION_LIMIT', 'PARTY_ALLOCATION_DENIED', 'PARTY_SESSION_EXPIRED')));

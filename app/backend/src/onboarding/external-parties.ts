@@ -20,6 +20,14 @@ import { effectiveParty, throwTopologyError, verifyEffectiveParty } from './part
 
 const unconfirmed = (detail: string) => new HttpError(503, detail, 'PARTY_ALLOCATION_UNCONFIRMED');
 
+/** The HTTP error for each way Canton refuses an allocation before it sees the signature. */
+const allocationRefusals = {
+  'invalid-argument': [400, 'Canton rejected the signed party topology', 'PARTY_ALLOCATION_REJECTED'],
+  'allocation-limit': [403, 'The account has reached its party allocation limit', 'PARTY_ALLOCATION_LIMIT'],
+  unauthenticated: [401, 'Canton could not authenticate this session', 'PARTY_SESSION_EXPIRED'],
+  unauthorized: [403, 'Canton rejected the trader’s registration authorization', 'PARTY_ALLOCATION_DENIED'],
+} as const;
+
 /**
  * Registers wallet-controlled parties on the venue participant. The operator provisions users and
  * identifies the venue synchronizer. The trader's token authorizes topology generation and allocation.
@@ -65,14 +73,9 @@ export const externalParties = {
       const reason = allocationFailure(error);
       // A lost response still needs confirmation of the effective mapping.
       if (reason === 'already-allocated') return;
-      if (reason === 'invalid-argument')
-        throw new HttpError(400, 'Canton rejected the signed party topology', 'PARTY_ALLOCATION_REJECTED');
-      if (reason === 'allocation-limit')
-        throw new HttpError(403, 'The account has reached its party allocation limit', 'PARTY_ALLOCATION_LIMIT');
-      if (reason === 'unauthenticated')
-        throw new HttpError(401, 'Canton could not authenticate this session', 'PARTY_SESSION_EXPIRED');
-      if (reason === 'unauthorized') {
-        throw new HttpError(403, 'Canton rejected the trader’s registration authorization', 'PARTY_ALLOCATION_DENIED');
+      if (reason) {
+        const [status, detail, code] = allocationRefusals[reason];
+        throw new HttpError(status, detail, code);
       }
       throwTopologyError(error);
     }

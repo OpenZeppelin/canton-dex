@@ -1,9 +1,9 @@
-import type { CantonWallet, PartyWallet } from '@canton-dex/client/wallets';
+import type { CantonWallet } from '@canton-dex/client/wallets';
 import { render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { NavbarWallet, WalletConnectionProvider } from '../../app/walletConnection';
 import { clickButton, clientForTest, onboardingIn, signer } from '../../test/onboarding';
-import { walletConnectionForTest } from '../../test/wallets';
+import { cantonWalletForTest, partyWalletForTest, walletConnectionForTest } from '../../test/wallets';
 import { Faucet } from './Faucet';
 
 it('recovers the signed claim from its receipt when the submission response is lost', async () => {
@@ -11,7 +11,13 @@ it('recovers the signed claim from its receipt when the submission response is l
   vi.spyOn(client.onboarding, 'mine').mockResolvedValue(onboardingIn('COMPLETED'));
   const instrument = { instrumentId: 'BASE', decimals: 6, defaultAmount: '10', maxAmount: '20' };
   const amounts = [{ instrumentId: 'BASE', amount: '10' }];
-  const prepared = { grantId: 'grant', amounts, hash: 'hash', expiresAt: new Date(Date.now() + 45000).toISOString() };
+  const prepared = {
+    grantId: 'grant',
+    amounts,
+    preparedTransaction: 'prepared-transaction',
+    hash: 'hash',
+    expiresAt: new Date(Date.now() + 45000).toISOString(),
+  };
   vi.spyOn(client.faucet, 'instruments').mockResolvedValue([instrument]);
   vi.spyOn(client.faucet, 'balances').mockResolvedValue([]);
   const prepare = vi.spyOn(client.faucet, 'prepare').mockResolvedValue(prepared);
@@ -20,14 +26,7 @@ it('recovers the signed claim from its receipt when the submission response is l
   const signClaim = vi
     .fn<CantonWallet['signClaim']>()
     .mockResolvedValue({ signature: 'signed', fingerprint: signer.fingerprint });
-  const wallet: CantonWallet = {
-    status: () => Promise.resolve('connected'),
-    connect: () => Promise.resolve(),
-    subscribe: () => Promise.resolve(() => {}),
-    publicKey: vi.fn<CantonWallet['publicKey']>(),
-    signTopology: vi.fn<CantonWallet['signTopology']>(),
-    signClaim,
-  };
+  const wallet = cantonWalletForTest({ signClaim });
   const connection = walletConnectionForTest('trader');
   connection.connect.mockImplementation(() => {
     connection.setSnapshot({ session: { wallet, isCurrent: () => true } });
@@ -48,7 +47,8 @@ it('recovers the signed claim from its receipt when the submission response is l
   expect(prepare).toHaveBeenCalledExactlyOnceWith({ amounts });
   await clickButton('Sign and claim');
   await screen.findByText(/Claim confirmed.*10 BASE/);
-  expect(signClaim).toHaveBeenCalledOnce();
+  // The wallet receives the prepared transaction, so it can check the claim before it signs.
+  expect(signClaim).toHaveBeenCalledExactlyOnceWith(prepared, expect.any(String), 0);
   expect(submit).toHaveBeenCalledExactlyOnceWith({ grantId: 'grant', signature: 'signed' });
   expect(receipt).toHaveBeenCalledExactlyOnceWith('grant');
 });
@@ -78,16 +78,10 @@ it('checks the ledger receipt after wallet approval without submitting the grant
     .spyOn(client.faucet, 'receipt')
     .mockResolvedValueOnce(null)
     .mockResolvedValue({ grantId: grant.grantId, amounts });
-  const approveTransaction = vi.fn<PartyWallet['approveTransaction']>().mockResolvedValue(undefined);
-  const partyWallet: PartyWallet = {
+  const partyWallet = partyWalletForTest({
     accounts: () => Promise.resolve([{ partyId, disabled: false, primary: true }]),
-    requiresPrimary: true,
-    connect: vi.fn(),
-    approvePing: vi.fn(),
-    approveTransaction,
-    subscribe: () => () => {},
-    dispose: vi.fn(),
-  };
+  });
+  const { approveTransaction } = partyWallet;
   const connection = walletConnectionForTest('trader');
   connection.setSnapshot({ partyWallet });
   render(

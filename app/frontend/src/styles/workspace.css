@@ -9,14 +9,14 @@
   display: grid;
   gap: 1.65rem;
   align-content: start;
-  color: #202337;
+  color: var(--workspace-text);
   font-variant-numeric: tabular-nums;
 }
 .workspace-identity {
   display: flex;
   align-items: center;
   gap: 0.55rem;
-  color: #575d72;
+  color: var(--workspace-muted);
   font-size: 0.82rem;
 }
 .workspace-identity::before {
@@ -24,7 +24,7 @@
   border-radius: 50%;
   width: 0.5rem;
   height: 0.5rem;
-  background: #8279e8;
+  background: var(--workspace-accent-muted);
 }
 .venue-workspace h1 {
   font-size: clamp(2.2rem, 4vw, 3rem);
@@ -46,35 +46,35 @@
 .workspace-card,
 .workspace-aside {
   min-width: 0;
-  border: 1px solid #dfe1ea;
+  border: 1px solid var(--workspace-border);
   border-radius: 1.4rem;
   background: var(--card);
-  box-shadow: 0 10px 32px -22px #29214e55;
+  box-shadow: var(--workspace-shadow);
   overflow-wrap: anywhere;
 }
 .workspace-aside {
   padding: clamp(1.15rem, 2.5vw, 1.6rem);
-  background: linear-gradient(132deg, #242842, #262844 65%, #302b4d);
-  border-color: #323450;
-  color: #f4f3ff;
+  background: var(--aside-background);
+  border-color: var(--aside-border);
+  color: var(--aside-text);
 }
 .workspace-aside p {
-  color: #d3d5e8;
+  color: var(--aside-muted);
 }
 .venue-workspace .workspace-primary {
   width: 100%;
   min-height: 3rem;
   border-radius: 0.8rem;
-  background: #4d46da;
+  background: var(--workspace-accent);
   color: white;
   font-weight: 600;
 }
 .venue-workspace .workspace-primary:hover {
-  background: #3933bd;
+  background: var(--workspace-accent-hover);
 }
 .venue-workspace .workspace-primary:disabled {
-  background: #e3e3ed;
-  color: #616377;
+  background: var(--workspace-disabled);
+  color: var(--workspace-disabled-text);
   opacity: 1;
 }
 @media (max-width: 46rem) {

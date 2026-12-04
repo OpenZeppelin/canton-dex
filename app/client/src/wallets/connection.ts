@@ -1,5 +1,5 @@
 import { selectCantonWallet, selectedPartyWallet } from './picker.js';
-import type { PartyWallet } from './party-wallet.js';
+import { walletChanged, type PartyWallet } from './party-wallet.js';
 import { createMetaMaskWallet } from './metamask.js';
 import { WalletError, type CantonWallet } from './wallet.js';
 
@@ -19,7 +19,7 @@ export interface WalletConnectionState {
 
 export type WalletConnection = ReturnType<typeof createWalletConnection>;
 
-/** Connects MetaMask for one signed-in trader at a time. */
+/** Holds one wallet for one signed-in trader at a time: the MetaMask Canton Snap or a CIP-0103 wallet. */
 export function createWalletConnection(
   identity: string | null = null,
   createWallet: (lifetime: AbortSignal) => CantonWallet = (lifetime) => createMetaMaskWallet(undefined, lifetime),
@@ -45,21 +45,29 @@ export function createWalletConnection(
     update({ identity, partyWallet: null, connecting: false, session: null, error });
   }
 
+  /**
+   * Keeps a connected CIP-0103 wallet for this trader and closes the wallet it replaces. Only a
+   * disconnection ends the session. An account refresh keeps it, and each caller reads the wallet's
+   * accounts before it asks for an approval.
+   */
   function usePartyWallet(wallet: PartyWallet) {
     if (!state.identity) {
       wallet.dispose();
       return;
     }
     reset(state.identity);
-    const disconnected = (reason = 'The wallet account or network changed. Connect again.') => {
-      reset(state.identity, new Error(reason));
-    };
-    unsubscribe = wallet.subscribe(disconnected, disconnected);
+    unsubscribe = wallet.subscribe(
+      () => {},
+      (reason = walletChanged) => {
+        reset(state.identity, new Error(reason));
+      },
+    );
     update({ partyWallet: wallet });
   }
 
   return {
     usePartyWallet,
+    /** Opens the wallet picker and connects the chosen CIP-0103 wallet. Disconnecting meanwhile closes it. */
     async connectCanton(gatewayUrl: string) {
       if (!state.identity || state.connecting || state.partyWallet || state.session) return;
       lifetime = new AbortController();
@@ -116,8 +124,7 @@ export function createWalletConnection(
           await wallet.connect();
           if (!isCurrent()) return;
           const stop = await wallet.subscribe(() => {
-            if (isCurrent())
-              reset(state.identity, new WalletError('snap', 'The wallet account or network changed. Connect again.'));
+            if (isCurrent()) reset(state.identity, new WalletError('snap', walletChanged));
           });
           if (!isCurrent()) {
             stop();

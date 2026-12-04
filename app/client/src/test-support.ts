@@ -1,4 +1,7 @@
+import { vi } from 'vitest';
 import { createDexClient, type DexClientConfig } from './client.js';
+import type { PartyWallet } from './wallets/party-wallet.js';
+import type { CantonWallet } from './wallets/wallet.js';
 
 export interface RecordedCall {
   url: string;
@@ -50,4 +53,40 @@ export function clientAnswering(reply: Parameters<typeof recordFetch>[0], config
 
 export function clientWith(body: unknown, status = 200, contentType = 'application/json') {
   return clientAnswering(() => jsonResponse(status, body, contentType));
+}
+
+/** A connected Canton Snap. Its prompts are mocks without an answer: pass the ones the test drives. */
+export function fakeCantonWallet<T extends Partial<CantonWallet> = object>(overrides: T = {} as T) {
+  const wallet = {
+    status: vi.fn<CantonWallet['status']>().mockResolvedValue('connected'),
+    connect: vi.fn<CantonWallet['connect']>().mockResolvedValue(undefined),
+    subscribe: vi.fn<CantonWallet['subscribe']>().mockResolvedValue(() => {}),
+    publicKey: vi.fn<CantonWallet['publicKey']>(),
+    signClaim: vi.fn<CantonWallet['signClaim']>(),
+    signTopology: vi.fn<CantonWallet['signTopology']>(),
+  };
+  return Object.assign(wallet, overrides) satisfies CantonWallet;
+}
+
+/** A connected CIP-0103 wallet that approves every request. `notify` reports to its subscriber as the wallet would. */
+export function fakePartyWallet<T extends Partial<PartyWallet> = object>(overrides: T = {} as T) {
+  const notify: { changed: () => void; disconnected: (reason?: string) => void } = {
+    changed: () => {},
+    disconnected: () => {},
+  };
+  const wallet = {
+    requiresPrimary: true as boolean,
+    connect: vi.fn<PartyWallet['connect']>().mockResolvedValue(undefined),
+    accounts: vi.fn<PartyWallet['accounts']>().mockResolvedValue([]),
+    approvePing: vi.fn<PartyWallet['approvePing']>().mockResolvedValue(undefined),
+    approveTransaction: vi.fn<PartyWallet['approveTransaction']>().mockResolvedValue(undefined),
+    subscribe: vi.fn<PartyWallet['subscribe']>((changed, disconnected) => {
+      notify.changed = changed;
+      notify.disconnected = disconnected;
+      return () => {};
+    }),
+    dispose: vi.fn<PartyWallet['dispose']>(),
+    notify,
+  };
+  return Object.assign(wallet, overrides) satisfies PartyWallet;
 }

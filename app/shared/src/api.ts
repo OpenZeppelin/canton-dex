@@ -152,7 +152,20 @@ export interface PartyTopology {
 
 export type PartyStatus = 'PREPARED' | 'SUBMITTING' | 'CONFIRMED' | 'REJECTED' | 'CONFLICT' | 'UNRESOLVED';
 
-export type PartyRegistrationBlock = 'PARTY_ALLOCATION_LIMIT' | 'PARTY_ALLOCATION_DENIED' | 'PARTY_SESSION_EXPIRED';
+/**
+ * Why Canton refused the first allocation of a party, when the trader has to act before trying again.
+ * The `registration_block` check in `app/backend/db/schema.sql` lists the same codes.
+ */
+export const PARTY_REGISTRATION_BLOCKS = [
+  'PARTY_ALLOCATION_LIMIT',
+  'PARTY_ALLOCATION_DENIED',
+  'PARTY_SESSION_EXPIRED',
+] as const;
+export type PartyRegistrationBlock = (typeof PARTY_REGISTRATION_BLOCKS)[number];
+
+export function isPartyRegistrationBlock(code: unknown): code is PartyRegistrationBlock {
+  return PARTY_REGISTRATION_BLOCKS.some((block) => block === code);
+}
 
 export interface PartyPreparation extends PartyTopology {
   preparationId: string;
@@ -233,6 +246,11 @@ export const TokenAmount = Type.Object(
 );
 export type TokenAmount = Static<typeof TokenAmount>;
 
+/** The amounts as one line of text, such as `10 BASE, 2.5 QUOTE`. */
+export function formatAmounts(amounts: readonly TokenAmount[]): string {
+  return amounts.map(({ amount, instrumentId }) => `${amount} ${instrumentId}`).join(', ');
+}
+
 /** An instrument the test faucet hands out, with the amount a claim suggests and the most one claim may carry. */
 export interface FaucetInstrument {
   instrumentId: string;
@@ -255,16 +273,22 @@ export const FaucetRequest = Type.Object(
 );
 export type FaucetRequest = Static<typeof FaucetRequest>;
 
+/** The scheme the participant hashes a prepared transaction with. A wallet recomputes the hash with it before signing. */
+export const PREPARED_TRANSACTION_HASHING_SCHEME = 'HASHING_SCHEME_VERSION_V3';
+
 /** A granted claim, prepared for the trader's wallet. */
 export interface FaucetPreparation {
   grantId: string;
   amounts: TokenAmount[];
+  /** Base64 of the prepared transaction. The wallet checks that it is this claim and recomputes its hash. */
+  preparedTransaction: string;
   /** Base64 of the 32-byte hash of the prepared transaction, which the wallet signs. */
   hash: string;
   /** The claim cannot be submitted after this instant. */
   expiresAt: string;
 }
 
+/** A grant issued for a CIP-0103 wallet, with what the wallet needs to claim it: the grant contract and the registry to disclose. */
 export interface WalletFaucetGrant {
   grantId: string;
   amounts: TokenAmount[];

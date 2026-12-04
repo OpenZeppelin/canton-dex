@@ -1,4 +1,5 @@
-import { base64ToBytes, bytesToHex } from '@canton-dex/shared/bytes';
+import { formatAmounts } from '@canton-dex/shared';
+import { bytesToHex } from '@canton-dex/shared/bytes';
 import satisfies from 'semver/functions/satisfies.js';
 import {
   isKeyIndex,
@@ -214,15 +215,19 @@ export function createMetaMaskWallet(page: Window = window, lifetime?: AbortSign
     },
 
     async signClaim(preparation, partyId, keyIndex) {
-      const hash = base64ToBytes(preparation.hash);
-      if (hash.length !== 32) throw new WalletError('response', 'The venue returned an invalid transaction hash.');
+      // Loaded on demand: the protobuf codecs are large and only the wallet flow needs them.
+      const { verifyPreparedClaim } = await import('@canton-dex/shared/prepared-claim');
+      const claim = await verifyPreparedClaim(preparation, partyId).catch((cause: unknown) => {
+        throw new WalletError('response', 'The prepared transaction does not match this claim.', { cause });
+      });
+      // The Snap shows what the checked transaction grants, not what the venue said it grants.
       const metadata = {
         operation: 'Test token claim',
         recipient: partyId,
-        tokenSymbol: preparation.amounts.map((a) => a.instrumentId).join(', '),
-        amount: preparation.amounts.map((a) => a.amount + ' ' + a.instrumentId).join(', '),
+        tokenSymbol: claim.amounts.map(({ instrumentId }) => instrumentId).join(', '),
+        amount: formatAmounts(claim.amounts),
       };
-      return parseSnapSignature(await invokeSnap('canton_signHash', keyIndex, '0x' + bytesToHex(hash), metadata));
+      return parseSnapSignature(await invokeSnap('canton_signHash', keyIndex, '0x' + bytesToHex(claim.hash), metadata));
     },
 
     async signTopology(registration, key, keyIndex) {

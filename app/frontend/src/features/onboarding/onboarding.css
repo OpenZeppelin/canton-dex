@@ -21,7 +21,7 @@
   font-weight: 650;
 }
 .field-note {
-  color: #575d72;
+  color: var(--workspace-muted);
   font-size: 0.86rem;
   margin-bottom: 0.3rem;
 }
@@ -30,13 +30,13 @@
   align-items: center;
   gap: 0.85rem;
   padding: 0.8rem 1rem;
-  border: 1px solid #e3e5ee;
+  border: 1px solid var(--workspace-border);
   border-radius: 0.85rem;
-  background: #f7f8fb;
+  background: var(--workspace-panel);
   cursor: pointer;
 }
 .onboarding-option:hover {
-  border-color: #b6b6cf;
+  border-color: var(--workspace-border-strong);
 }
 .onboarding-option:has([data-state='checked']) {
   border-color: var(--primary-border);
@@ -57,7 +57,7 @@
   border-bottom: 1px solid var(--border);
 }
 .application-summary dt {
-  color: #5a5f71;
+  color: var(--workspace-muted);
   padding-right: 1rem;
 }
 .application-summary dd {
@@ -86,13 +86,13 @@
 }
 .party-registration dl {
   padding: 1rem;
-  border: 1px solid #e3e5ee;
+  border: 1px solid var(--workspace-border);
   border-radius: 0.85rem;
-  background: #f4f5f8;
+  background: var(--workspace-panel);
 }
 .party-registration dt {
   font-size: 0.78rem;
-  color: #51576b;
+  color: var(--workspace-muted);
 }
 .party-registration dd {
   font: 0.8rem/1.6 var(--font-mono);
@@ -102,7 +102,7 @@
 }
 .party-registration summary {
   padding-block: 0.5rem;
-  color: #4a438f;
+  color: var(--workspace-accent-text);
 }
 .decision,
 .access-ready p {
@@ -117,7 +117,7 @@
   width: 0.56rem;
   height: 0.56rem;
   border-radius: 50%;
-  background: #268352;
+  background: var(--workspace-success);
   flex: none;
 }
 .decision.rejected::before {

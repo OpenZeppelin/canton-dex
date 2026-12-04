@@ -5,8 +5,14 @@
 import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign, type KeyObject } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { parseEnv } from 'node:util';
-import { createDexClient, DexClientError, type DexClient, type OnboardingDocument } from '@canton-dex/client';
-import { signingKeyFingerprint, type SigningAlgorithm } from '@canton-dex/shared/topology';
+import {
+  createDexClient,
+  DexClientError,
+  type DexClient,
+  type Onboarding,
+  type OnboardingDocument,
+} from '@canton-dex/client';
+import { signingKeyFingerprint, verifyPreparedTopology, type SigningAlgorithm } from '@canton-dex/shared/topology';
 import { expect } from 'vitest';
 
 const env = Object.assign(
@@ -158,6 +164,40 @@ export function simulatedDocument(changes: Partial<OnboardingDocument> = {}): On
     simulated: true,
     ...changes,
   };
+}
+
+export const uniqueHint = () => `dex_e2e_${randomUUID().slice(0, 8)}`;
+
+export async function apply(trader: Session): Promise<Onboarding> {
+  return trader.client.onboarding.submitApplication({
+    legalName: 'End To End Trading',
+    countryCode: 'PT',
+    documents: [simulatedDocument()],
+  });
+}
+
+/** Signs up a trader, applies and has the operator approve them for this pool under `partyHint`. */
+export async function approveTrader(operator: Session, poolId: string, partyHint = uniqueHint()) {
+  const trader = await signUpTrader();
+  const applied = await apply(trader);
+  const approved = await operator.client.admin.reviewOnboarding(applied.id, {
+    decision: 'APPROVED',
+    approvedPoolIds: [poolId],
+    partyHint,
+  });
+  expect(approved.status).toBe('AWAITING_PARTY');
+  return { trader, id: applied.id, partyHint };
+}
+
+/** Prepares the party for the wallet's key, verifies the topology as the wallet adapter does, signs and submits. */
+export async function registerParty(trader: Session, id: string, wallet: Wallet): Promise<Onboarding> {
+  const { party } = await trader.client.onboarding.prepareParty(id, { publicKey: wallet.publicKey });
+  if (!party) throw new Error('The backend returned no preparation');
+  await verifyPreparedTopology(party, wallet.algorithm);
+  return trader.client.onboarding.confirmParty(id, {
+    preparationId: party.preparationId,
+    signature: wallet.sign(party.multiHash),
+  });
 }
 
 /** Expects the call to fail with this HTTP status and, when given, this problem code. Returns the problem detail. */

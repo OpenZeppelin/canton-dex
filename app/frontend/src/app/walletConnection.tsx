@@ -45,6 +45,7 @@ export function useWalletConnection(): WalletContextValue {
   return context;
 }
 
+/** The navbar's wallet control: connects a CIP-0103 wallet or the Canton Snap, or disconnects the connected one. */
 export function NavbarWallet() {
   const { connection, session, partyWallet, connecting } = useWalletConnection();
   const [choosing, setChoosing] = useState(false);

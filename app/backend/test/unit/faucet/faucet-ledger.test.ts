@@ -16,6 +16,7 @@ const templates = {
   grant: template('TestTokenGrant'),
   receipt: template('TestTokenReceipt'),
   rules: template('TokenRules'),
+  holding: template('TokenHolding'),
 };
 const trader = { account: { subject: 'trader-subject' }, accessToken: 'trader-token' } as Caller;
 
@@ -24,6 +25,7 @@ const contract = (templateId: string, contractId: string, value: object): Contra
   contractId,
   value: value as Contract['value'],
   createdEventBlob: `${contractId}-blob`,
+  createdAt: '2026-01-01T00:00:00Z',
 });
 const rules = contract(templates.rules.id, 'rules', { config: { admin: DVV } });
 const venueFaucet = (changes: object = {}) =>
@@ -344,5 +346,36 @@ describe('reading balances', () => {
   it('answers an empty list for a party without holdings', async () => {
     traderSdk([]);
     expect(await faucetLedger.balances(trader, TRADER)).toEqual([]);
+  });
+
+  it('totals a wallet-linked party’s holdings from the registry holdings the DVV signs', async () => {
+    const sdk = traderSdk([]);
+    const registryHolding = (id: string, amount: string, changes: object = {}) =>
+      contract(templates.holding.id, `holding-${id}-${amount}`, {
+        holding: holding(id, amount, changes).interfaceViewValue,
+      });
+    const read = venue();
+    read.mockResolvedValue([
+      registryHolding('BASE', '1000.0000000000'),
+      registryHolding('BASE', '20.0000000000', { lock: { holders: [DVV], expiresAt: '2999-01-01T00:00:00Z' } }),
+      registryHolding('QUOTE', '3.0000000000', { lock: { holders: [DVV], expiresAfter: { microseconds: '1000000' } } }),
+      registryHolding('QUOTE', '900.0000000000', { account: { owner: 'someone::1220', provider: null, id: '' } }),
+    ]);
+    expect(await faucetLedger.linkedBalances(TRADER)).toEqual([
+      { admin: DVV, instrumentId: 'BASE', available: '1000', locked: '20' },
+      { admin: DVV, instrumentId: 'QUOTE', available: '3', locked: '0' },
+    ]);
+    expect(read).toHaveBeenCalledExactlyOnceWith(DVV, [templates.holding]);
+    expect(sdk.forCaller).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a configured faucet DAR', () => vi.spyOn(packageManifest, 'faucetPackages').mockResolvedValue(null)],
+    ['a DVV it can read as', () => vi.spyOn(catalogue, 'venueDvv').mockResolvedValue(null)],
+  ])('cannot read a wallet-linked party’s holdings without %s', async (_case, remove) => {
+    const read = venue();
+    remove();
+    expect(await faucetLedger.linkedBalances(TRADER)).toBeNull();
+    expect(read).not.toHaveBeenCalled();
   });
 });

@@ -1,18 +1,21 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import type { Onboarding, PoolSummary, ReviewDecision } from '@canton-dex/client';
+import type { PoolSummary, ReviewDecision } from '@canton-dex/client';
 import { TopologyMismatch, verifyPreparedTopology } from '@canton-dex/shared/topology';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
+  apply,
+  approveTrader,
   backendUrl,
   createWallet,
   expectProblem,
   ledger,
   partyPrefix,
+  registerParty,
   signInAsOperator,
   signUpTrader,
   simulatedDocument,
+  uniqueHint,
   type Session,
-  type Wallet,
 } from './stack.js';
 
 let operator: Session;
@@ -25,39 +28,8 @@ beforeAll(async () => {
   pool = first;
 });
 
-const uniqueHint = () => `dex_e2e_${randomUUID().slice(0, 8)}`;
-
-async function apply(trader: Session): Promise<Onboarding> {
-  return trader.client.onboarding.submitApplication({
-    legalName: 'End To End Trading',
-    countryCode: 'PT',
-    documents: [simulatedDocument()],
-  });
-}
-
 /** Applies and gets approved for the seeded pool under `partyHint`. */
-async function approvedTrader(partyHint = uniqueHint()) {
-  const trader = await signUpTrader();
-  const applied = await apply(trader);
-  const approved = await operator.client.admin.reviewOnboarding(applied.id, {
-    decision: 'APPROVED',
-    approvedPoolIds: [pool.poolId],
-    partyHint,
-  });
-  expect(approved.status).toBe('AWAITING_PARTY');
-  return { trader, id: applied.id, partyHint };
-}
-
-/** Prepares the party for the wallet's key, verifies the topology as the wallet adapter does, signs and submits. */
-async function registerParty(trader: Session, id: string, wallet: Wallet): Promise<Onboarding> {
-  const { party } = await trader.client.onboarding.prepareParty(id, { publicKey: wallet.publicKey });
-  if (!party) throw new Error('The backend returned no preparation');
-  await verifyPreparedTopology(party, wallet.algorithm);
-  return trader.client.onboarding.confirmParty(id, {
-    preparationId: party.preparationId,
-    signature: wallet.sign(party.multiHash),
-  });
-}
+const approvedTrader = (partyHint = uniqueHint()) => approveTrader(operator, pool.poolId, partyHint);
 
 interface ActiveContract {
   contractEntry?: {

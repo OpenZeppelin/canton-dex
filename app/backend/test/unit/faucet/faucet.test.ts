@@ -14,10 +14,17 @@ const venueFaucet: Faucet = {
     grant: template('TestTokenGrant'),
     receipt: template('TestTokenReceipt'),
     rules: template('TokenRules'),
+    holding: template('TokenHolding'),
   },
   operator: 'operator',
   contractId: 'faucet',
-  rules: { contractId: 'rules', templateId: 'faucet:TokenRules', value: {}, createdEventBlob: 'blob' },
+  rules: {
+    contractId: 'rules',
+    templateId: 'faucet:TokenRules',
+    value: {},
+    createdEventBlob: 'blob',
+    createdAt: '2026-01-01T00:00:00Z',
+  },
   instruments: [BASE, QUOTE],
   grants: [],
   claims: [],
@@ -58,6 +65,8 @@ describe.skipIf(!hasDatabase)('test-token faucet', () => {
       ['GET', '/v1/faucet'],
       ['POST', '/v1/faucet/claims'],
       ['POST', '/v1/faucet/claims/submit'],
+      ['POST', '/v1/faucet/wallet-grants'],
+      ['GET', '/v1/faucet/claims/00000000-0000-4000-8000-000000000000'],
       ['GET', '/v1/balances'],
     ] as const)('answers 401 to an anonymous %s %s and 403 to an operator', async (method, url) => {
       expect((await t.anonymous(method, url)).statusCode).toBe(401);
@@ -183,7 +192,7 @@ describe.skipIf(!hasDatabase)('test-token faucet', () => {
   });
 
   describe('claiming', () => {
-    it('issues one grant, prepares its claim with the trader’s own token and returns only what the wallet signs', async () => {
+    it('issues one grant, prepares its claim with the trader’s own token and returns what the wallet checks and signs', async () => {
       const signer = await registeredSigner('faucet-claimer');
       const before = Date.now();
       const response = await prepare('faucet-claimer');
@@ -192,6 +201,7 @@ describe.skipIf(!hasDatabase)('test-token faucet', () => {
       expect(preparation).toEqual({
         grantId: expect.stringMatching(/^[0-9a-f-]{36}$/) as string,
         amounts,
+        preparedTransaction: 'prepared-transaction',
         hash: hash.toString('base64'),
         expiresAt: expect.any(String) as string,
       });
@@ -360,23 +370,32 @@ describe.skipIf(!hasDatabase)('test-token faucet', () => {
     });
   });
 
-  it('issues a wallet grant only after the venue verifies the party Ping', async () => {
-    const trader = 'wallet-faucet-trader';
+  /** Challenges the trader's wallet party. Confirming it links the party by Ping, without a topology. */
+  async function challenged(trader: string) {
     const { id, partyId } = await t.approvedSigner(trader);
     const route = `/v1/onboardings/${id}/party`;
     t.issuance.pingContext.mockResolvedValue({ operator: 'operator', beginOffset: 10 });
     const { preparationId } = (await request(trader, 'POST', route + '/challenge', { partyId })).json<PartyChallenge>();
+    return {
+      partyId,
+      confirm: async () => {
+        t.issuance.hasPing.mockResolvedValue(true);
+        t.issuance.issue.mockResolvedValue({
+          updateId: 'access',
+          grants: [{ poolId: 'operator-pool', contractId: 'grant', issuer: 'dvv' }],
+        });
+        return (await request(trader, 'POST', route + '/confirm', { preparationId })).json<Onboarding>();
+      },
+    };
+  }
+
+  it('issues a wallet grant only after the venue verifies the party Ping', async () => {
+    const trader = 'wallet-faucet-trader';
+    const { partyId, confirm } = await challenged(trader);
     const grant = () => request(trader, 'POST', '/v1/faucet/wallet-grants', { amounts });
     expect((await grant()).statusCode).toBe(409);
     expect(faucet.issueGrant).not.toHaveBeenCalled();
-    t.issuance.hasPing.mockResolvedValue(true);
-    t.issuance.issue.mockResolvedValue({
-      updateId: 'access',
-      grants: [{ poolId: 'operator-pool', contractId: 'grant', issuer: 'dvv' }],
-    });
-    expect(
-      (await request(trader, 'POST', route + '/confirm', { preparationId })).json<Onboarding>().verifiedPartyId,
-    ).toBe(partyId);
+    expect((await confirm()).verifiedPartyId).toBe(partyId);
     const prepared = (await grant()).json<WalletFaucetGrant>();
     expect(prepared).toMatchObject({
       partyId,
@@ -406,6 +425,22 @@ describe.skipIf(!hasDatabase)('test-token faucet', () => {
     expect(recipient?.party).toBe(signer.partyId);
   });
 
+  it('has the venue read a wallet-linked party’s balances, since its DEX login may hold no rights for it', async () => {
+    const trader = 'wallet-balance-trader';
+    const { partyId, confirm } = await challenged(trader);
+    await confirm();
+    const balances = [{ admin: 'dvv', instrumentId: 'BASE', available: '250.5', locked: '0' }];
+    faucet.linkedBalances.mockResolvedValue(balances);
+    expect((await request(trader, 'GET', '/v1/balances')).json()).toEqual(balances);
+    expect(faucet.linkedBalances).toHaveBeenCalledExactlyOnceWith(partyId);
+    expect(faucet.balances).not.toHaveBeenCalled();
+
+    faucet.linkedBalances.mockResolvedValue(null);
+    const response = await request(trader, 'GET', '/v1/balances');
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toMatchObject({ code: 'FAUCET_NOT_CONFIGURED' });
+  });
+
   it('reads the balances of the caller’s own party with the caller’s token', async () => {
     const signer = await registeredSigner('faucet-holder');
     const balances = [{ admin: 'dvv', instrumentId: 'BASE', available: '250.5', locked: '0' }];
@@ -416,5 +451,6 @@ describe.skipIf(!hasDatabase)('test-token faucet', () => {
       expect.objectContaining({ accessToken: expect.any(String) as string }),
       signer.partyId,
     );
+    expect(faucet.linkedBalances).not.toHaveBeenCalled();
   });
 });

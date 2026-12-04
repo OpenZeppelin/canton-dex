@@ -8,10 +8,10 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.55rem;
-  border: 1px solid #e3e5ee;
+  border: 1px solid var(--workspace-border);
   border-radius: 1rem;
   padding: 0.95rem 1rem;
-  background: #f4f5f8;
+  background: var(--workspace-panel);
 }
 .faucet-amount:focus-within {
   outline: 2px solid var(--primary);
@@ -24,7 +24,7 @@
   gap: 0.45rem;
   max-width: 10rem;
   padding: 0.3rem 0.6rem 0.3rem 0.3rem;
-  border: 1px solid #daddea;
+  border: 1px solid var(--workspace-border);
   background: white;
   border-radius: 2rem;
   font-weight: 650;
@@ -35,8 +35,8 @@
   width: 1.6rem;
   height: 1.6rem;
   flex: none;
-  background: #e6e3ff;
-  color: #41369e;
+  background: var(--workspace-accent-soft);
+  color: var(--workspace-accent-text);
   border-radius: 50%;
   font-size: 0.8rem;
 }
@@ -58,7 +58,7 @@
 }
 .faucet-amount small {
   grid-column: 1 / -1;
-  color: #545970;
+  color: var(--workspace-muted);
   font-size: 0.8rem;
 }
 .faucet-form p a {
@@ -89,8 +89,8 @@
 .claim-receipt {
   padding: 0.85rem 1rem;
   border-radius: 0.65rem;
-  background: #e8f6ee;
-  color: #185636;
+  background: var(--workspace-success-soft);
+  color: var(--workspace-success-text);
 }
 .balance-card {
   display: grid;
@@ -105,22 +105,22 @@
 .balance-card td {
   text-align: right;
   padding-block: 0.7rem;
-  border-bottom: 1px solid #494b65;
+  border-bottom: 1px solid var(--aside-line);
 }
 .balance-card th:first-child {
   text-align: left;
 }
 .balance-card thead th {
-  color: #c6c9df;
+  color: var(--aside-muted);
   font-size: 0.78rem;
   font-weight: 500;
 }
 .balance-card .balance-refresh {
   justify-self: start;
   color: white;
-  border-color: #666981;
+  border-color: var(--aside-outline);
   background: transparent;
 }
 .balance-card .balance-refresh:hover {
-  background: #454762;
+  background: var(--aside-hover);
 }

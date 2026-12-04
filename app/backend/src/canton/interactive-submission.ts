@@ -1,9 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import type { PartyTopology } from '@canton-dex/shared';
+import { PREPARED_TRANSACTION_HASHING_SCHEME as HASHING_SCHEME, type PartyTopology } from '@canton-dex/shared';
 import type { Command, Contract, LedgerApi } from './ledger.js';
 import { ledgerSignature, signingIdentity } from './party-topology.js';
-
-const HASHING_SCHEME = 'HASHING_SCHEME_VERSION_V3';
 
 /**
  * Prepares commands for an external party to sign, disclosing the contracts it cannot see. Returns the

@@ -16,6 +16,10 @@
     "./bytes": {
       "types": "./dist/bytes.d.ts",
       "import": "./dist/bytes.js"
+    },
+    "./prepared-claim": {
+      "types": "./dist/prepared-claim.d.ts",
+      "import": "./dist/prepared-claim.js"
     }
   },
   "scripts": {

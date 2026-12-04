@@ -5,7 +5,7 @@ import {
   type WalletFaucetGrant,
   type FaucetSubmission,
 } from '@canton-dex/client';
-import { isGrantable, preparationTimeRemaining } from '@canton-dex/shared';
+import { formatAmounts, isGrantable, preparationTimeRemaining } from '@canton-dex/shared';
 import { isKeyIndex, MAX_KEY_INDEX } from '@canton-dex/client/wallets';
 import { Button, Card, Input, Label } from '@openzeppelin/ui-components';
 import { useEffect, useRef, useState } from 'react';
@@ -13,6 +13,11 @@ import { ErrorBanner, useAction, useAsync } from '../../app/async';
 import './faucet.css';
 import { useWalletConnection } from '../../app/walletConnection';
 
+/**
+ * The trader's faucet page: requests test tokens for the verified party and shows its balances. A
+ * party the DEX registered signs the claim with the Canton Snap. A wallet-linked party approves it in
+ * its CIP-0103 wallet. `onClaimActive` reports whether a claim is under review or in progress.
+ */
 export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimActive: (active: boolean) => void }) {
   const wallet = useWalletConnection();
   const account = useAsync((signal) => client.onboarding.mine({ signal }));
@@ -90,7 +95,7 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
       if (!current()) return;
       if (!receipt)
         throw new Error('Canton has not recorded the claim. Check your wallet activity and check the receipt again.');
-      setNotice('Claim confirmed: ' + receipt.amounts.map((a) => a.amount + ' ' + a.instrumentId).join(', '));
+      setNotice('Claim confirmed: ' + formatAmounts(receipt.amounts));
       setGrant(undefined);
       setRequestedApproval(false);
       balances.reload();
@@ -127,7 +132,7 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
       throw error;
     });
     if (!mounted.current) return;
-    setNotice('Claim confirmed: ' + receipt.amounts.map((a) => a.amount + ' ' + a.instrumentId).join(', '));
+    setNotice('Claim confirmed: ' + formatAmounts(receipt.amounts));
     setPrep(undefined);
     setSigned(undefined);
     balances.reload();
@@ -182,7 +187,7 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
                 <dt>Recipient</dt>
                 <dd>{partyId}</dd>
                 <dt>Tokens</dt>
-                <dd>{review.amounts.map((a) => a.amount + ' ' + a.instrumentId).join(', ')}</dd>
+                <dd>{formatAmounts(review.amounts)}</dd>
               </dl>
               {prep && (
                 <>

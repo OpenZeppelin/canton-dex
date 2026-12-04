@@ -2,7 +2,13 @@ import { DexClientError, type DexClient } from '../client.js';
 import { isPartyId, isPreparationExpired, type Onboarding, type PartyChallenge } from '@canton-dex/shared';
 import { createWalletConnection, type WalletConnection, type WalletSession } from './connection.js';
 import { selectCantonWallet, selectedPartyWallet } from './picker.js';
-import { readWalletSession, writeWalletSession, type PartyAccount, type PartyWallet } from './party-wallet.js';
+import {
+  readWalletSession,
+  walletChanged,
+  writeWalletSession,
+  type PartyAccount,
+  type PartyWallet,
+} from './party-wallet.js';
 import { isUserRejection } from './wallet.js';
 
 type Intent = 'create' | 'existing';
@@ -84,6 +90,8 @@ export function createPartyWizard(config: Config) {
   let attemptKey = '';
   let latestAccountReadId = 0;
   let unsubscribe: (() => void) | undefined;
+  /** True while the wallet still owes a reply to the Ping approval. */
+  let approving = false;
   let checkTimer: ReturnType<typeof setTimeout> | undefined;
 
   let confirmation: { controller: AbortController; result: Promise<'pending' | undefined> } | undefined;
@@ -126,7 +134,7 @@ export function createPartyWizard(config: Config) {
       partyId: intent ? (proof?.partyId ?? '') : '',
     });
   }
-  function disconnected(reason = 'The wallet account or network changed. Connect again.') {
+  function disconnected(reason = walletChanged) {
     chooseIntent(state.intent, reason);
   }
   async function run<T>(work: (signal: AbortSignal) => T) {
@@ -190,7 +198,8 @@ export function createPartyWizard(config: Config) {
     writeWalletSession(storageKeyPrefix + ':intent', null);
     writeWalletSession(dismissedKey, null);
     proof = null;
-    if (wallet && config.snapConnection) {
+    // A wallet that still owes its Ping reply would refuse the next approval, so it is closed below instead.
+    if (wallet && config.snapConnection && !approving) {
       unsubscribe?.();
       unsubscribe = undefined;
       config.snapConnection.usePartyWallet(wallet);
@@ -285,10 +294,13 @@ export function createPartyWizard(config: Config) {
     };
     try {
       scheduleConfirmation();
+      approving = true;
       await activeWallet.approvePing(challenge, onFailure, pending ? true : undefined);
       return submitted;
     } catch (cause) {
       onFailure(cause);
+    } finally {
+      approving = false;
     }
   }
   async function authorize(partyId: string, pending?: PartyChallenge) {

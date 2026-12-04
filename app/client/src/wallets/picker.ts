@@ -97,6 +97,10 @@ export async function selectCantonWallet(
   }
 }
 
+/**
+ * Builds the wallet for the trader's choice in the picker, loading its transport on demand. An abort
+ * before the wallet exists closes the Gateway's picker window and throws.
+ */
 export async function selectedPartyWallet(
   choice: CantonWalletSelection,
   gatewayUrl: string | undefined,

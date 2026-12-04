@@ -1,11 +1,11 @@
 import type { Profile } from '@canton-dex/client';
-import { createWalletConnection, type CantonWallet } from '@canton-dex/client/wallets';
+import { createWalletConnection } from '@canton-dex/client/wallets';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { AuthAdapter, AuthState } from './auth/keycloak';
 import { clientForTest, onboardingIn } from './test/onboarding';
-import { walletConnectionForTest } from './test/wallets';
+import { cantonWalletForTest, walletConnectionForTest } from './test/wallets';
 
 const approvedOnboarding = onboardingIn('AWAITING_PARTY');
 
@@ -235,14 +235,7 @@ it('keeps the connected trader wallet in the navbar on every trader screen', asy
   vi.spyOn(client, 'me').mockResolvedValue(trader);
   vi.spyOn(client.onboarding, 'mine').mockResolvedValue(null);
   vi.spyOn(client.faucet, 'instruments').mockResolvedValue([]);
-  const wallet: CantonWallet = {
-    connect: vi.fn<CantonWallet['connect']>(),
-    status: vi.fn<CantonWallet['status']>(),
-    subscribe: vi.fn<CantonWallet['subscribe']>(),
-    publicKey: vi.fn<CantonWallet['publicKey']>(),
-    signClaim: vi.fn<CantonWallet['signClaim']>(),
-    signTopology: vi.fn<CantonWallet['signTopology']>(),
-  };
+  const wallet = cantonWalletForTest();
   const connection = walletConnectionForTest();
   connection.connect.mockImplementation(() => {
     connection.setSnapshot({ session: { wallet, isCurrent: () => true } });

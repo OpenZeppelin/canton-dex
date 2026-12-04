@@ -3,7 +3,7 @@ import { createPartyWizard, WalletError, type CantonWallet } from '@canton-dex/c
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { clickButton, clientForTest, hashHex, onboardingIn, party, renderTrader, signer } from '../../test/onboarding';
-import { partyWizardForTest } from '../../test/wallets';
+import { cantonWalletForTest, partyWizardForTest } from '../../test/wallets';
 
 const signButton = 'Sign and register with MetaMask';
 const approved = onboardingIn('AWAITING_PARTY');
@@ -27,14 +27,7 @@ async function openRegistration(initial: Onboarding = approved) {
   const signTopology = vi
     .fn<CantonWallet['signTopology']>()
     .mockResolvedValue({ signature: 'signature', fingerprint: signer.fingerprint });
-  const wallet: CantonWallet = {
-    status: () => Promise.resolve('connected'),
-    connect: () => Promise.resolve(),
-    subscribe: () => Promise.resolve(() => {}),
-    publicKey,
-    signClaim: vi.fn<CantonWallet['signClaim']>(),
-    signTopology,
-  };
+  const wallet = cantonWalletForTest({ publicKey, signTopology });
   const isCurrent = vi.fn(() => true);
   const wizard = partyWizardForTest({ phase: 'snap', snapSession: { wallet, isCurrent } });
   vi.mocked(createPartyWizard).mockReturnValue(wizard);
