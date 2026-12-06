@@ -9,15 +9,17 @@ import { createUnusedDatabase } from '../../database-fixture.js';
 
 test('the compiled API starts and protects the onboarding routes', async () => {
   const { createApp } = await vi.importActual<typeof server>('../../../dist/platform/server.js');
+  const rejectPoolQuery = () => {
+    throw new Error('Anonymous requests do not read pools');
+  };
   const app = await createApp({
     db: createUnusedDatabase(),
     issuer: keycloakIssuer,
     jwks: () => {
       throw new Error('Anonymous requests do not load signing keys');
     },
-    loadOperatorPools: () => {
-      throw new Error('Anonymous requests do not read pools');
-    },
+    loadOperatorPools: rejectPoolQuery,
+    listTraderPools: rejectPoolQuery,
     parties: vi.mockObject(externalParties),
     ledger: vi.mockObject(onboardingLedger),
     faucet: vi.mockObject(faucetLedger),

@@ -1,13 +1,18 @@
 import type { Profile } from '@canton-dex/client';
-import { createWalletConnection } from '@canton-dex/client/wallets';
+import { createPartySetupWizard, createWalletConnection } from '@canton-dex/client/wallets';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { AuthAdapter, AuthState } from './auth/keycloak';
-import { clientForTest, createOnboardingIn } from './test/onboarding';
-import { createSnapWalletForTest, createWalletConnectionForTest } from './test/wallets';
+import { createPoolForTest } from './test/client';
+import { clickButton, clientForTest, createOnboardingIn, createParty, signer } from './test/onboarding';
+import { createPartySetupWizardForTest, createSnapWalletForTest, createWalletConnectionForTest } from './test/wallets';
 
 const approvedOnboarding = createOnboardingIn('AWAITING_PARTY');
+
+afterEach(() => {
+  window.history.replaceState(null, '', '/');
+});
 
 function createSignedInState(subject: string): AuthState {
   return { status: 'authenticated', issuer: 'https://login.example/realms/Dex', subject };
@@ -68,6 +73,7 @@ it('uses the backend operator role to open the review queue and can sign out', a
   show();
   await screen.findByRole('heading', { name: 'Onboarding requests' });
   expect(loadOwnOnboarding).not.toHaveBeenCalled();
+  expect(screen.queryByRole('link', { name: 'Pools' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
   expect(auth.logout).toHaveBeenCalledOnce();
 });
@@ -82,6 +88,22 @@ it('waits for a successful account read before opening the trader application', 
   expect(screen.queryByRole('button', { name: 'Submit application' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
   await screen.findByRole('button', { name: 'Submit application' });
+});
+
+it('opens the pools from the navbar and keeps the application draft behind them', async () => {
+  const { client, show } = setup(createSignedInState('trader-subject'));
+  client.loadProfile.mockResolvedValue(trader);
+  client.onboarding.loadOwnOnboarding.mockResolvedValue(null);
+  client.pools.listPools.mockResolvedValue([createPoolForTest('btc-pool', 'dCBTC')]);
+  show();
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Legal name' }), {
+    target: { value: 'Trader draft' },
+  });
+  fireEvent.click(screen.getByRole('link', { name: 'Pools' }));
+  await screen.findByRole('heading', { name: 'dCBTC/cUSDC' });
+
+  fireEvent.click(screen.getByRole('link', { name: 'Account' }));
+  expect((await screen.findByRole<HTMLInputElement>('textbox', { name: 'Legal name' })).value).toBe('Trader draft');
 });
 
 it('removes the previous account screen immediately when the login subject changes', async () => {
@@ -230,22 +252,58 @@ it('disconnects the wallet before it signs the trader out', async () => {
   expect(order).toEqual(['wallet', 'logout']);
 });
 
-it.each(['Faucet', 'Account'])('keeps the connected trader wallet in the navbar on the %s screen', async (page) => {
-  const { client, show } = setup(createSignedInState('navbar-trader'));
-  vi.spyOn(client, 'loadProfile').mockResolvedValue(trader);
-  vi.spyOn(client.onboarding, 'loadOwnOnboarding').mockResolvedValue(null);
-  vi.spyOn(client.faucet, 'listInstruments').mockResolvedValue([]);
+it.each(['Pools', 'Account'])('discards a party signature that arrives on %s after leaving Account', async (page) => {
+  const { client, show } = setup(createSignedInState('trader-subject'));
+  client.loadProfile.mockResolvedValue(trader);
+  client.onboarding.loadOwnOnboarding.mockResolvedValue({ ...approvedOnboarding, party: createParty('PREPARED') });
+  client.pools.listPools.mockResolvedValue([]);
   const wallet = createSnapWalletForTest();
+  const prompt = Promise.withResolvers<{ signature: string; fingerprint: string }>();
+  wallet.loadPublicKey.mockResolvedValue(signer);
+  wallet.signTopology.mockReturnValue(prompt.promise);
+  const snapSession = { wallet, isCurrent: () => true };
   const connection = createWalletConnectionForTest();
-  connection.connectSnap.mockImplementation(() => {
-    connection.setSnapshot({ snapSession: { wallet, isCurrent: () => true } });
-    return Promise.resolve();
-  });
-  connection.disconnect.mockImplementation(() => {
-    connection.setSnapshot({ snapSession: null });
-  });
+  connection.setSnapshot({ snapSession });
   vi.mocked(createWalletConnection).mockReturnValueOnce(connection);
-  try {
+  vi.mocked(createPartySetupWizard).mockImplementation(() =>
+    createPartySetupWizardForTest({ phase: 'snap', snapSession }),
+  );
+  show();
+
+  await clickButton('Verify wallet key');
+  await clickButton('Sign and register with MetaMask');
+  expect(wallet.signTopology).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole('link', { name: 'Pools' }));
+  await screen.findByRole('heading', { name: 'Pools' });
+  if (page === 'Account') {
+    fireEvent.click(screen.getByRole('link', { name: 'Account' }));
+    await screen.findByRole('heading', { name: 'Register your party' });
+  }
+  await act(async () => {
+    prompt.resolve({ signature: 'signature', fingerprint: signer.fingerprint });
+    await prompt.promise;
+  });
+  expect(client.onboarding.submitParty).not.toHaveBeenCalled();
+});
+
+it.each(['Faucet', 'Account', 'Pools'])(
+  'keeps the connected trader wallet in the navbar on the %s screen',
+  async (page) => {
+    const { client, show } = setup(createSignedInState('navbar-trader'));
+    vi.spyOn(client, 'loadProfile').mockResolvedValue(trader);
+    vi.spyOn(client.onboarding, 'loadOwnOnboarding').mockResolvedValue(null);
+    vi.spyOn(client.faucet, 'listInstruments').mockResolvedValue([]);
+    client.pools.listPools.mockResolvedValue([]);
+    const wallet = createSnapWalletForTest();
+    const connection = createWalletConnectionForTest();
+    connection.connectSnap.mockImplementation(() => {
+      connection.setSnapshot({ snapSession: { wallet, isCurrent: () => true } });
+      return Promise.resolve();
+    });
+    connection.disconnect.mockImplementation(() => {
+      connection.setSnapshot({ snapSession: null });
+    });
+    vi.mocked(createWalletConnection).mockReturnValueOnce(connection);
     show();
     fireEvent.click(await screen.findByRole('button', { name: 'Connect wallet' }));
     fireEvent.click(screen.getByRole('button', { name: 'MetaMask + Canton Snap' }));
@@ -265,7 +323,5 @@ it.each(['Faucet', 'Account'])('keeps the connected trader wallet in the navbar 
     fireEvent.click(screen.getByRole('button', { name: 'Disconnect wallet' }));
     expect(connection.disconnect).toHaveBeenCalledOnce();
     expect(screen.getByRole('button', { name: 'Connect wallet' })).toBeDefined();
-  } finally {
-    window.history.replaceState(null, '', '/');
-  }
-});
+  },
+);

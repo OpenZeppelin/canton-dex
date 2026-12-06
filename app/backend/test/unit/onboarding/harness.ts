@@ -1,6 +1,6 @@
 import { generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import type { Onboarding, PoolSummary } from '@canton-dex/shared';
+import type { Onboarding } from '@canton-dex/shared';
 import type { FastifyInstance } from 'fastify';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { sql } from 'kysely';
@@ -21,7 +21,16 @@ export const APPROVE = { decision: 'APPROVED', approvedPoolIds: ['operator-pool'
 export const REJECT = { decision: 'REJECTED', approvedPoolIds: [], partyHint: null };
 
 /** What the pools lookup answers for an operator whose delegation covers these pools. */
-export const createDelegated = (pools: PoolSummary[]): OperatorPoolsResult => ({ outcome: 'delegated', pools });
+export const createDelegated = (poolIds: readonly string[]): OperatorPoolsResult => ({
+  outcome: 'delegated',
+  pools: poolIds.map((poolId) => ({
+    poolId,
+    name: 'BASE/QUOTE',
+    baseSymbol: 'BASE',
+    quoteSymbol: 'QUOTE',
+    hasPoolAccess: true,
+  })),
+});
 export const NOT_DELEGATED: OperatorPoolsResult = { outcome: 'not-delegated' };
 
 /** The pool grant the fake ledger issues for a pool. */
@@ -85,7 +94,16 @@ export function useOnboardingApp() {
     db = createDatabase({ connectionString, options: `-c search_path=${schema}` }, (error) => {
       throw error;
     });
-    app = await createApp({ db, issuer, jwks: keys, loadOperatorPools, parties, ledger, faucet });
+    app = await createApp({
+      db,
+      issuer,
+      jwks: keys,
+      loadOperatorPools,
+      listTraderPools: () => Promise.resolve([]),
+      parties,
+      ledger,
+      faucet,
+    });
   }
 
   beforeAll(async () => {
@@ -127,7 +145,7 @@ export function useOnboardingApp() {
     }
     ledger.isReviewTransferred.mockResolvedValue(true);
     ledger.admitParty.mockResolvedValue({ synchronizerId: 'sync', hosting: 'venue' });
-    loadOperatorPools.mockResolvedValue(createDelegated([{ poolId: 'operator-pool', name: 'Operator pool' }]));
+    loadOperatorPools.mockResolvedValue(createDelegated(['operator-pool']));
     parties.enableUser.mockResolvedValue(undefined);
     parties.isRegistered.mockResolvedValue(false);
     ledger.loadLedgerEnd.mockResolvedValue(100);
@@ -171,7 +189,7 @@ export function useOnboardingApp() {
   async function approveSigner(trader: string, pools = APPROVE.approvedPoolIds, partyId?: string) {
     const { id } = await apply(trader);
     const partyHint = 'dex_' + trader.replaceAll('-', '_');
-    loadOperatorPools.mockResolvedValueOnce(createDelegated(pools.map((poolId) => ({ poolId, name: poolId }))));
+    loadOperatorPools.mockResolvedValueOnce(createDelegated(pools));
     expect((await review('operator', id, { ...APPROVE, approvedPoolIds: pools, partyHint })).statusCode).toBe(200);
     const key = generateKeyPairSync('ec', { namedCurve: 'secp256k1' });
     const challenge = Buffer.concat([Buffer.from([0x12, 0x20]), randomBytes(32)]);

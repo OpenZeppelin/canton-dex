@@ -16,12 +16,11 @@ other venue the API lists no instruments.
 | Operator | Issues and withdraws grants, within what the issuer approved. |
 | Recipient | A trader's verified party: one the DEX registered for a wallet key, or a CIP-0103 wallet party the trader linked by Ping. Owns the minted holdings and signs every claim in its wallet. |
 
-In the LocalNet demo the issuer is the venue's DVV, because the demo makes the DVV the registry
-admin of the pool's `BASE` and `QUOTE` tokens, and those are what a trader needs to use the pool.
-The faucet approves exactly these two instruments, so the operator can never mint the pool's LP
-token through it. The demo bootstrap creates the faucet in the transaction that sets up the venue;
-a LocalNet that was seeded before the faucet existed has none until it is recreated with
-`make docker-clean`.
+In the LocalNet demo the venue's DVV is the issuer and registry admin for `dCBTC`, `deXAU` and
+`cUSDC`. The faucet approves only these three tokens, so traders can fund either pool and the
+operator cannot mint LP tokens through the faucet. The demo bootstrap creates the faucet in the
+transaction that sets up the venue. A LocalNet seeded before the faucet existed must be recreated
+with `make docker-clean` to include it.
 
 The backend needs no new rights. Its operator service already acts as the operator and reads as
 the DVV, which is how it issues grants and reads the faucet. For a party the DEX registered, the

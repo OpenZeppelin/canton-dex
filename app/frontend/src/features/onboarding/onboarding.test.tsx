@@ -2,6 +2,7 @@ import type { Onboarding } from '@canton-dex/client';
 import { createPartySetupWizard, type SnapWallet } from '@canton-dex/client/wallets';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
+import { reviewablePools } from '../../test/client';
 import { OperatorOnboarding } from './OperatorOnboarding';
 import {
   clickButton,
@@ -87,14 +88,11 @@ it('sends selected document metadata and resumes the saved application on a new 
 it('sends the eligible pools selected by the operator and validates the suggested party name', async () => {
   const client = clientForTest();
   vi.spyOn(client.admin, 'listOnboardings').mockResolvedValueOnce([pending]).mockResolvedValue([approved]);
-  vi.spyOn(client.pools, 'listPools').mockResolvedValue([
-    { poolId: 'p1', name: 'USD / EUR' },
-    { poolId: 'p2', name: 'USD / GBP' },
-  ]);
+  vi.spyOn(client.pools, 'listPools').mockResolvedValue(reviewablePools);
   const decide = vi.spyOn(client.admin, 'reviewOnboarding').mockResolvedValue(approved);
   render(<OperatorOnboarding client={client} />);
   fireEvent.click(await screen.findByRole('button', { name: pending.application.legalName }));
-  const pool = await screen.findByRole('checkbox', { name: 'USD / EUR' });
+  const pool = await screen.findByRole('checkbox', { name: 'dCBTC/cUSDC' });
   fireEvent.click(screen.getByRole('button', { name: 'Accept with 0 pools' }));
   expect(decide).not.toHaveBeenCalled();
   await screen.findByText('Select at least one pool.');
@@ -103,7 +101,7 @@ it('sends the eligible pools selected by the operator and validates the suggeste
   fireEvent.click(screen.getByRole('button', { name: 'Accept with 1 pool' }));
   expect(decide).not.toHaveBeenCalled();
   fireEvent.change(screen.getByRole('textbox', { name: 'Party name' }), { target: { value: 'dex_patagonia' } });
-  fireEvent.click(screen.getByRole('checkbox', { name: 'USD / GBP' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'deXAU/cUSDC' }));
   fireEvent.click(screen.getByRole('button', { name: 'Accept with 2 pools' }));
   await waitFor(() => {
     expect(decide).toHaveBeenCalledWith(pending.id, {

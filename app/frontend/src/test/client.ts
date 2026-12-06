@@ -1,5 +1,11 @@
-import type { DexClient } from '@canton-dex/client';
+import type { DexClient, PoolSummary } from '@canton-dex/client';
 import { vi } from 'vitest';
+
+export function createPoolForTest(poolId: string, baseSymbol: string): PoolSummary {
+  return { poolId, name: `${baseSymbol}/cUSDC`, baseSymbol, quoteSymbol: 'cUSDC', hasPoolAccess: true };
+}
+
+export const reviewablePools = [createPoolForTest('p1', 'dCBTC'), createPoolForTest('p2', 'deXAU')];
 
 export function createClientForTest() {
   const unexpected = new Error('Set a response for this DEX client method in the test');

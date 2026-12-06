@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { Onboarding, ReviewDecision } from '@canton-dex/shared';
+import type { Onboarding, PoolSummary, ReviewDecision } from '@canton-dex/shared';
 import { createClientAnswering, createClientWith, createJsonResponse } from './test-support.js';
 
 const onboarding: Onboarding = {
@@ -31,6 +31,23 @@ const onboarding: Onboarding = {
 const review: ReviewDecision = { decision: 'REJECTED', approvedPoolIds: [], partyHint: null };
 const id = '../admin?x#y';
 const encodedId = '..%2Fadmin%3Fx%23y';
+
+it('returns every reported pool and its access status from the authenticated catalogue', async () => {
+  const pools: PoolSummary[] = [
+    { poolId: 'bitcoin-pool', name: 'dCBTC/cUSDC', baseSymbol: 'dCBTC', quoteSymbol: 'cUSDC', hasPoolAccess: true },
+    { poolId: 'gold-pool', name: 'deXAU/cUSDC', baseSymbol: 'deXAU', quoteSymbol: 'cUSDC', hasPoolAccess: false },
+  ];
+  const { client, calls } = createClientWith(pools);
+  await expect(client.pools.listPools()).resolves.toEqual(pools);
+  expect(calls).toMatchObject([
+    {
+      method: 'GET',
+      url: 'https://venue.example.com/v1/pools',
+      headers: { authorization: 'Bearer token' },
+      body: undefined,
+    },
+  ]);
+});
 
 describe('onboarding routes', () => {
   it('prepares the signed-in wallet user with an authenticated, bodyless POST', async () => {
@@ -81,7 +98,9 @@ describe('onboarding routes', () => {
 
   it('loads the operator review screen and submits its decision', async () => {
     const profile = { accountId: 'operator', displayName: 'Operator', role: 'OPERATOR', partyId: null };
-    const pools = [{ poolId: 'pool-usdc-eurc', name: 'USDC / EURC' }];
+    const pools: PoolSummary[] = [
+      { poolId: 'pool-usdc-eurc', name: 'USDC/EURC', baseSymbol: 'USDC', quoteSymbol: 'EURC', hasPoolAccess: true },
+    ];
     const reviewed: Onboarding = {
       ...onboarding,
       status: 'REJECTED',

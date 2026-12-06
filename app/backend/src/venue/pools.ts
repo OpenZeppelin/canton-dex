@@ -4,12 +4,25 @@ import { loadAccountParty } from '../iam/store.js';
 import { ledgerApiUrl, operatorCredentials } from '../platform/config.js';
 import type { Db } from '../platform/database.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
-import { Ledger, listServiceUserRights } from '../canton/ledger.js';
+import { Ledger, listServiceUserRights, type Template } from '../canton/ledger.js';
 import { loadPackages } from './packages.js';
 import { requireObject, requireText } from '../canton/helpers.js';
 
 /** The participant connection shared by operations that use the venue operator's service credentials. */
 export const operatorLedger = new Ledger(ledgerApiUrl, operatorCredentials);
+
+/** Other venues' contracts can be visible to the DVV. Only return its own contracts. */
+export async function listVenueContracts(dvv: string, templates: readonly Template[]) {
+  const contracts = await operatorLedger.listContracts(dvv, templates);
+  return contracts.filter(({ value }) => value.dvv === dvv);
+}
+
+function toPoolSummary(poolId: string, pool: Record<string, unknown>, hasPoolAccess: boolean): PoolSummary {
+  const parseInstrumentId = (token: unknown) => requireText(requireObject(requireObject(token).instrument).id);
+  const baseSymbol = parseInstrumentId(pool.baseToken);
+  const quoteSymbol = parseInstrumentId(pool.quoteToken);
+  return { poolId, name: `${baseSymbol}/${quoteSymbol}`, baseSymbol, quoteSymbol, hasPoolAccess };
+}
 
 /** Selects the venue's unique synchronizer for registration and wallet proof. */
 export async function loadVenueSynchronizer(party: string): Promise<string> {
@@ -37,9 +50,7 @@ async function loadVenueCatalogue(party: string) {
   if (!dvv) return null;
 
   const templates = await loadPackages();
-  const contracts = (
-    await operatorLedger.listContracts(dvv, [templates.delegation, templates.pool, templates.config])
-  ).filter((contract) => contract.value.dvv === dvv);
+  const contracts = await listVenueContracts(dvv, [templates.delegation, templates.pool, templates.config]);
   const delegations = contracts.filter(
     (c) => c.templateId === templates.delegation.id && c.value.venueOperator === party,
   );
@@ -93,12 +104,31 @@ export type OperatorPools = (operator: Caller) => Promise<OperatorPoolsResult>;
 export async function loadOperatorPools(db: Db, caller: Caller): Promise<OperatorPoolsResult> {
   const party = await loadAccountParty(db, caller.account.id);
   if (party === null || party !== (await operatorLedger.loadPrimaryParty())) throw new AccessDenied();
-  const parseInstrumentId = (token: unknown) => requireText(requireObject(requireObject(token).instrument).id);
   const delegated = await listDelegatedPools(party);
   if (!delegated) return { outcome: 'not-delegated' };
-  const pools = delegated.map(({ poolId, pool }) => ({
-    poolId,
-    name: `${parseInstrumentId(pool.baseToken)}/${parseInstrumentId(pool.quoteToken)}`,
-  }));
+  const pools = delegated.map(({ poolId, pool }) => toPoolSummary(poolId, pool, true));
   return { outcome: 'delegated', pools };
+}
+
+export type TraderPools = (trader: Caller) => Promise<PoolSummary[]>;
+
+/** Reads the venue's pools and the trader's current grants from one DVV snapshot. */
+export async function listTraderPools(db: Db, caller: Caller): Promise<PoolSummary[]> {
+  const [traderParty, dvv, templates] = await Promise.all([
+    loadAccountParty(db, caller.account.id),
+    operatorLedger.loadPrimaryParty().then(loadVenueDvv),
+    loadPackages(),
+  ]);
+  if (dvv === null) throw new HttpError(503, 'The venue service cannot act as its operator');
+
+  const poolTemplates = traderParty === null ? [templates.pool] : [templates.pool, templates.access];
+  const contracts = await listVenueContracts(dvv, poolTemplates);
+  const grantedPoolIds = new Set(
+    contracts
+      .filter(({ templateId, value }) => templateId === templates.access.id && value.trader === traderParty)
+      .map(({ value }) => requireText(value.poolCid)),
+  );
+  return contracts
+    .filter(({ templateId }) => templateId === templates.pool.id)
+    .map(({ contractId, value }) => toPoolSummary(contractId, value, grantedPoolIds.has(contractId)));
 }

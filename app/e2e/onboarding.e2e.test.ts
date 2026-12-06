@@ -11,6 +11,7 @@ import {
   requestLedger,
   partyPrefix,
   registerParty,
+  signIn,
   signInAsOperator,
   signUpTrader,
   createSimulatedDocument,
@@ -19,11 +20,16 @@ import {
 } from './stack.js';
 
 let operator: Session;
+let delegatedPools: PoolSummary[];
 let pool: PoolSummary;
+
+const listPoolsByName = async ({ client }: Session) =>
+  (await client.pools.listPools()).toSorted((left, right) => left.name.localeCompare(right.name));
 
 beforeAll(async () => {
   operator = await signInAsOperator();
-  const [first] = await operator.client.pools.listPools();
+  delegatedPools = await listPoolsByName(operator);
+  const [first] = delegatedPools;
   if (!first) throw new Error('The operator has no delegated pool: the demo bootstrap did not seed the venue');
   pool = first;
 });
@@ -59,13 +65,15 @@ async function listActiveContracts(trader: Session, party: string) {
 }
 
 describe('the seeded venue', () => {
-  it('gives the demo operator its party and one funded pool, and a new trader nothing', async () => {
+  it('shows both demo pools with access for the operator and Bob, and without access for a new trader', async () => {
     const profile = await operator.client.loadProfile();
     expect(profile.role).toBe('OPERATOR');
     expect(profile.partyId).toMatch(new RegExp(`^${partyPrefix}-operator::1220[0-9a-f]{64}$`));
-    expect(await operator.client.pools.listPools()).toEqual([
-      { poolId: expect.any(String) as string, name: 'BASE/QUOTE' },
+    expect(delegatedPools).toMatchObject([
+      { poolId: expect.any(String) as string, name: 'dCBTC/cUSDC', hasPoolAccess: true },
+      { poolId: expect.any(String) as string, name: 'deXAU/cUSDC', hasPoolAccess: true },
     ]);
+    expect(await listPoolsByName(await signIn('bob', 'bob'))).toEqual(delegatedPools);
 
     const trader = await signUpTrader();
     expect(await trader.client.loadProfile()).toMatchObject({
@@ -73,7 +81,7 @@ describe('the seeded venue', () => {
       partyId: null,
       displayName: 'End To End',
     });
-    expect(await trader.client.pools.listPools()).toEqual([]);
+    expect(await listPoolsByName(trader)).toEqual(delegatedPools.map((pool) => ({ ...pool, hasPoolAccess: false })));
     expect(await trader.client.onboarding.loadOwnOnboarding()).toBeNull();
   });
 
@@ -211,6 +219,9 @@ describe('party registration on Canton', () => {
         },
       ]);
       expect((await trader.client.loadProfile()).partyId).toBe(partyId);
+      expect(await listPoolsByName(trader)).toEqual(
+        delegatedPools.map((entry) => ({ ...entry, hasPoolAccess: entry.poolId === pool.poolId })),
+      );
 
       // On the participant itself: the trader's user may act as exactly this party, and the party sees its grant.
       const { rights } = await requestLedger<{ rights: { kind: Record<string, { value: { party?: string } }> }[] }>(

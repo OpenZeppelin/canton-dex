@@ -8,6 +8,7 @@ import venueMark from './assets/venue-mark.svg';
 import type { AuthAdapter, AuthState } from './auth/keycloak';
 import { OperatorOnboarding } from './features/onboarding/OperatorOnboarding';
 import { TraderOnboarding } from './features/onboarding/TraderOnboarding';
+import { TraderPools } from './features/pools/TraderPools';
 
 interface AppProps {
   auth: AuthAdapter;
@@ -114,7 +115,7 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
   );
 }
 
-const pages = ['Account', 'Faucet'] as const;
+const pages = ['Account', 'Faucet', 'Pools'] as const;
 
 function getCurrentPage() {
   return pages.find((name) => '#' + name.toLowerCase() === window.location.hash) ?? 'Account';
@@ -136,7 +137,12 @@ function TraderWorkspace({ page, client }: { page: (typeof pages)[number]; clien
           <Faucet client={client} onClaimActive={setClaimInProgress} />
         </div>
       )}
-      {page === 'Account' && <TraderOnboarding client={client} />}
+      {page !== 'Faucet' && (
+        <div hidden={page !== 'Account'}>
+          <TraderOnboarding client={client} active={page === 'Account'} />
+        </div>
+      )}
+      {page === 'Pools' && <TraderPools client={client} />}
     </>
   );
 }
