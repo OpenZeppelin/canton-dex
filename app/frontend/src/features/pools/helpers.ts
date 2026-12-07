@@ -39,9 +39,14 @@ export function getPositionRead(
 
 const SHARE_PERCENT_DECIMALS = 4;
 
-/** The share of the pool as a percentage with up to four decimal places, such as `4.1533%`. */
+/**
+ * A holder's share of the pool as a percentage with up to four decimal places, such as `4.1533%`. A holder's share
+ * is never shown as zero: below the shown precision, including a share the backend rounded down to `0`, it reads
+ * `<0.0001%`.
+ */
 export function formatPoolShare(share: string) {
   const percentUnits = (decimalToUnits(share) * 100n) / 10n ** BigInt(DAML_DECIMAL_PLACES - SHARE_PERCENT_DECIMALS);
+  if (percentUnits === 0n) return `<${unitsToDecimal(1n, SHARE_PERCENT_DECIMALS)}%`;
   return `${unitsToDecimal(percentUnits, SHARE_PERCENT_DECIMALS)}%`;
 }
 

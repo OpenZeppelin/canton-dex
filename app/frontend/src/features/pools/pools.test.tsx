@@ -143,6 +143,19 @@ it('reports a failed refresh on the open pool and replaces stale access on retry
   expect(baseAmount.value).toBe('1.25');
 });
 
+it.each([
+  ['below the shown precision', '0.0000009999'],
+  ['rounded down to zero', '0'],
+])('shows a share %s as <0.0001%%, not 0%%', async (_case, share) => {
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValue(pools);
+  renderPools(client);
+  client.positions.listPositions.mockResolvedValue([{ ...position, lpAvailable: '0.0000000001', share }]);
+  fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  const card = within(await screen.findByRole('group', { name: 'Your position' }));
+  expect(await card.findByText('<0.0001%')).toBeDefined();
+});
+
 it('reads the trader’s positions only once a pool is open and shows the one of that pool', async () => {
   const client = createClientForTest();
   client.pools.listPools.mockResolvedValue(pools);

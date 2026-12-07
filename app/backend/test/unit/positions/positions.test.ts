@@ -91,4 +91,15 @@ describe.skipIf(!hasDatabase)('positions', () => {
       signer.partyId,
     );
   });
+
+  it('lists no position for pools that share one LP instrument and keeps the other pools', async () => {
+    const twinPool = { ...goldPool, poolId: 'twin-pool', lpSymbol: bitcoinPool.lpSymbol };
+    listTraderPools.mockResolvedValue([bitcoinPool, twinPool, goldPool]);
+    const holder = toSubject('position-holder', 'shared lp instrument');
+    await registerSigner(holder);
+    faucet.listBalances.mockResolvedValue([lp('bitcoin-pool', '7.5055534994'), lp('gold-pool', '50')]);
+    const response = await list(holder);
+    expect(response.statusCode).toBe(200);
+    expect(response.json<Position[]>().map(({ poolId }) => poolId)).toEqual(['gold-pool']);
+  });
 });
