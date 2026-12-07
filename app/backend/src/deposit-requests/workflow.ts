@@ -1,5 +1,6 @@
 import {
   depositTermsKey,
+  isQuantized,
   type DepositRequest,
   type DepositRequestInput,
   type DepositRequestListQuery,
@@ -22,8 +23,11 @@ export async function recordDepositRequest(
   const traderAccountId = trader.account.id;
   const existing = await findDepositRequest(db, requestId);
   if (existing?.traderAccountId !== traderAccountId) {
-    const pools = await listTraderPools(trader);
-    if (!pools.some(({ poolId, hasPoolAccess }) => poolId === input.poolId && hasPoolAccess)) throw new AccessDenied();
+    const pool = (await listTraderPools(trader)).find(({ poolId }) => poolId === input.poolId);
+    if (!pool?.hasPoolAccess) throw new AccessDenied();
+    // The ledger refuses a deposit whose amounts are finer than the tokens, so such a request could never settle.
+    if (!isQuantized(input.baseAmount, pool.baseDecimals) || !isQuantized(input.quoteAmount, pool.quoteDecimals))
+      throw new HttpError(400, 'A deposit amount has more decimal places than its token', 'INVALID_REQUEST');
   }
   const recorded = existing ?? (await insertOrFindDepositRequest(db, requestId, traderAccountId, input));
   if (recorded.traderAccountId !== traderAccountId || depositTermsKey(recorded) !== depositTermsKey(input))

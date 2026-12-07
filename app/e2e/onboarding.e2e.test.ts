@@ -75,6 +75,8 @@ describe('the seeded venue', () => {
         name: `${baseSymbol}/cUSDC`,
         baseSymbol,
         quoteSymbol: 'cUSDC',
+        baseDecimals: 6,
+        quoteDecimals: 6,
         hasPoolAccess: true,
         spotPrice: '1',
       })),
@@ -132,7 +134,7 @@ describe('deposit requests', () => {
   it('lets an approved trader record one unsigned request and shows it to the operator', async () => {
     const { trader, id, partyHint } = await approveNewTrader();
     const requestId = randomUUID();
-    const input = { poolId: pool.poolId, baseAmount: '0.0000000001', quoteAmount: '12.3456789012' };
+    const input = { poolId: pool.poolId, baseAmount: '0.000001', quoteAmount: '12.345678' };
     const record = (terms = input) => trader.client.depositRequests.record(requestId, terms);
     await expectProblem(() => record(), 403);
 
@@ -147,6 +149,7 @@ describe('deposit requests', () => {
     await expectProblem(() => record({ ...input, poolId: ungranted.poolId }), 403);
     await expectProblem(() => operator.client.depositRequests.record(requestId, input), 403);
     await expectProblem(() => trader.client.depositRequests.list(), 403);
+    await expectProblem(() => record({ ...input, baseAmount: '0.0000001' }), 400);
 
     const [recorded, retried] = await Promise.all([record(), record()]);
     expect(recorded).toMatchObject({

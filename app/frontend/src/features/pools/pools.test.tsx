@@ -53,6 +53,21 @@ it.each([
   expect(submit.disabled).toBe(!hasAccess);
 });
 
+it('refuses an amount with more decimal places than its token', async () => {
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValue(pools);
+  renderPools(client);
+  fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Deposit dCBTC' }), { target: { value: '0.25' } });
+  const quoteAmount = screen.getByRole('textbox', { name: 'Deposit cUSDC' });
+  const submit = screen.getByRole<HTMLButtonElement>('button', { name: 'Request deposit' });
+  fireEvent.change(quoteAmount, { target: { value: '100.1234567' } });
+  expect(screen.getByText('Enter a positive amount with at most 6 decimal places.')).toBeDefined();
+  expect(submit.disabled).toBe(true);
+  fireEvent.change(quoteAmount, { target: { value: '100.123456' } });
+  expect(submit.disabled).toBe(false);
+});
+
 it('does not record a request submitted for a pool without a grant', async () => {
   const client = createClientForTest();
   client.pools.listPools.mockResolvedValue(pools);

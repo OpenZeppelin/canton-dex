@@ -2,7 +2,16 @@ import type { DexClient, PoolSummary } from '@canton-dex/client';
 import { vi } from 'vitest';
 
 export function createPoolForTest(poolId: string, baseSymbol: string, spotPrice: string | null = null): PoolSummary {
-  return { poolId, name: `${baseSymbol}/cUSDC`, baseSymbol, quoteSymbol: 'cUSDC', hasPoolAccess: true, spotPrice };
+  return {
+    poolId,
+    name: `${baseSymbol}/cUSDC`,
+    baseSymbol,
+    quoteSymbol: 'cUSDC',
+    baseDecimals: 8,
+    quoteDecimals: 6,
+    hasPoolAccess: true,
+    spotPrice,
+  };
 }
 
 export const reviewablePools = [createPoolForTest('p1', 'dCBTC'), createPoolForTest('p2', 'deXAU')];

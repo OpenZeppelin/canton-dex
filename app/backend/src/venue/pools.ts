@@ -42,6 +42,14 @@ function calculateSpotPrice([state, ...duplicates]: readonly Contract[] = []): s
   return unitsToDecimal((scaledQuoteReserve + baseReserve / 2n) / baseReserve, decimalPlaces);
 }
 
+/** A pool token's precision. The ledger writes a Daml `Int` as text. */
+function parseTokenDecimals(token: unknown): number {
+  const decimals = Number(requireText(requireObject(token).decimals));
+  if (!Number.isInteger(decimals) || decimals < 0 || decimals > DAML_DECIMAL_PLACES)
+    throw new Error(`Expected a token precision of at most ${String(DAML_DECIMAL_PLACES)} in the contract payload`);
+  return decimals;
+}
+
 function toPoolSummary(
   poolId: string,
   pool: Record<string, unknown>,
@@ -56,6 +64,8 @@ function toPoolSummary(
     name: `${baseSymbol}/${quoteSymbol}`,
     baseSymbol,
     quoteSymbol,
+    baseDecimals: parseTokenDecimals(pool.baseToken),
+    quoteDecimals: parseTokenDecimals(pool.quoteToken),
     hasPoolAccess,
     spotPrice: calculateSpotPrice(states),
   };

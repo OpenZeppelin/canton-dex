@@ -7,6 +7,9 @@ export interface PoolSummary {
   name: string;
   baseSymbol: string;
   quoteSymbol: string;
+  /** The fractional digits an amount of each token may carry. */
+  baseDecimals: number;
+  quoteDecimals: number;
   /** True for a trader with an active grant or an operator with an active delegation covering the pool. */
   hasPoolAccess: boolean;
   /** Quote units per base unit, or null when the current pool state is unavailable. */

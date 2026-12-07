@@ -1,5 +1,5 @@
 import type { PoolSummary } from '@canton-dex/client';
-import { isPositiveDecimal } from '@canton-dex/shared';
+import { isPositiveDecimal, isQuantized } from '@canton-dex/shared';
 import { Card, Input, Label, LoadingButton } from '@openzeppelin/ui-components';
 import { useEffect, useId, useState } from 'react';
 import { ErrorBanner, useAction } from '../../app/async';
@@ -25,10 +25,15 @@ export function DepositTicket({
   const [recorded, setRecorded] = useState<DepositRequestConfirmation>();
   const record = useAction(recordDepositRequest);
   const input = { poolId: pool.poolId, baseAmount: amounts.baseAmount.trim(), quoteAmount: amounts.quoteAmount.trim() };
-  const fields = [
-    { name: 'baseAmount', symbol: pool.baseSymbol, valid: isPositiveDecimal(input.baseAmount) },
-    { name: 'quoteAmount', symbol: pool.quoteSymbol, valid: isPositiveDecimal(input.quoteAmount) },
-  ] as const;
+  const fields = (
+    [
+      { name: 'baseAmount', symbol: pool.baseSymbol, decimals: pool.baseDecimals },
+      { name: 'quoteAmount', symbol: pool.quoteSymbol, decimals: pool.quoteDecimals },
+    ] as const
+  ).map((field) => ({
+    ...field,
+    valid: isPositiveDecimal(input[field.name]) && isQuantized(input[field.name], field.decimals),
+  }));
   const canSubmit = canDeposit && fields.every(({ valid }) => valid) && !record.pending;
 
   useEffect(() => {
@@ -62,7 +67,7 @@ export function DepositTicket({
         }}
       >
         <div className="grid gap-3">
-          {fields.map(({ name, symbol, valid }) => {
+          {fields.map(({ name, symbol, decimals, valid }) => {
             const id = `${headingId}-${name}`;
             const invalid = amounts[name] !== '' && !valid;
             return (
@@ -83,7 +88,7 @@ export function DepositTicket({
                 />
                 {invalid && (
                   <p className="text-xs text-destructive" id={`${id}-error`}>
-                    Enter a positive decimal amount.
+                    Enter a positive amount with at most {decimals} decimal places.
                   </p>
                 )}
               </div>

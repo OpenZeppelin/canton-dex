@@ -1,4 +1,4 @@
-import { decimalToUnits, isGrantable, unitsToDecimal } from '@canton-dex/shared';
+import { decimalToUnits, isGrantable, isQuantized, unitsToDecimal } from '@canton-dex/shared';
 import { describe, expect, it } from 'vitest';
 
 describe('decimal amounts', () => {
@@ -22,6 +22,25 @@ describe('decimal amounts', () => {
 
   it('adds what a number would round', () => {
     expect(unitsToDecimal(decimalToUnits('0.1') + decimalToUnits('0.2'))).toBe('0.3');
+  });
+});
+
+describe('token precision', () => {
+  it.each([
+    ['1.5', 6],
+    ['0.000001', 6],
+    ['5', 0],
+    ['0.0000000001', 10],
+  ])('carries %s exactly with %d decimals', (amount, decimals) => {
+    expect(isQuantized(amount, decimals)).toBe(true);
+  });
+
+  it.each([
+    ['0.0000001', 6],
+    ['5.5', 0],
+    ['1e-3', 6],
+  ])('cannot carry %s with %d decimals', (amount, decimals) => {
+    expect(isQuantized(amount, decimals)).toBe(false);
   });
 });
 

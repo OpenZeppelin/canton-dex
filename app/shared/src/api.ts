@@ -41,6 +41,7 @@ export {
   decimalToUnits,
   unitsToDecimal,
   isPositiveDecimal,
+  isQuantized,
   TokenAmount,
   formatAmounts,
 } from './api/amounts.js';

@@ -266,6 +266,22 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
     expect(listTraderPools).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['the base amount', { baseAmount: '1.5000001' }],
+    ['the quote amount', { quoteAmount: '45.255' }],
+  ] as const)('rejects %s when it is finer than its token and records nothing', async (label, changes) => {
+    const pool = { ...createReviewablePool(randomUUID()), baseDecimals: 6, quoteDecimals: 2 };
+    listTraderPools.mockResolvedValue([pool]);
+    loadOperatorPools.mockResolvedValue({ outcome: 'delegated', pools: [pool] });
+    const trader = toSubject('deposit-precision', label);
+    const requestId = randomUUID();
+    const refused = await record(trader, requestId, { ...deposit, poolId: pool.poolId, ...changes });
+    expect(refused.statusCode).toBe(400);
+    expect(refused.json()).toMatchObject({ code: 'INVALID_REQUEST' });
+    expect((await list()).json<DepositRequestPage>().items).toEqual([]);
+    expect((await record(trader, requestId, { ...deposit, poolId: pool.poolId })).statusCode).toBe(200);
+  });
+
   it('rejects a trader account ID in the deposit body', async () => {
     const spoofed = await request('alice', 'PUT', `${basePath}/${randomUUID()}`, {
       ...deposit,

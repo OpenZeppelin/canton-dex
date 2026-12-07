@@ -29,6 +29,8 @@ const bitcoinPool = {
   name: 'dCBTC/cUSDC',
   baseSymbol: 'dCBTC',
   quoteSymbol: 'cUSDC',
+  baseDecimals: 8,
+  quoteDecimals: 6,
   hasPoolAccess: true,
   spotPrice: '9007199254740993.0000000001',
 };
@@ -37,6 +39,8 @@ const goldPool = {
   name: 'deXAU/cUSDC',
   baseSymbol: 'deXAU',
   quoteSymbol: 'cUSDC',
+  baseDecimals: 3,
+  quoteDecimals: 6,
   hasPoolAccess: false,
   spotPrice: '0.6666666667',
 };
@@ -111,13 +115,13 @@ describe('operator pools', () => {
           ]),
       createContract(pool.id, bitcoinPool.poolId, {
         dvv: 'dvv',
-        baseToken: { instrument: { id: bitcoinPool.baseSymbol } },
-        quoteToken: { instrument: { id: bitcoinPool.quoteSymbol } },
+        baseToken: { instrument: { id: bitcoinPool.baseSymbol }, decimals: '8' },
+        quoteToken: { instrument: { id: bitcoinPool.quoteSymbol }, decimals: '6' },
       }),
       createContract(pool.id, goldPool.poolId, {
         dvv: 'dvv',
-        baseToken: { instrument: { id: goldPool.baseSymbol } },
-        quoteToken: { instrument: { id: goldPool.quoteSymbol } },
+        baseToken: { instrument: { id: goldPool.baseSymbol }, decimals: '3' },
+        quoteToken: { instrument: { id: goldPool.quoteSymbol }, decimals: '6' },
       }),
       createContract(config.id, 'other-config', {
         ...venue,
@@ -162,14 +166,14 @@ describe('trader pools', () => {
   const pools = [
     createContract(pool.id, 'bitcoin-pool', {
       dvv: 'dvv',
-      baseToken: { instrument: { id: 'dCBTC', admin: 'registry' } },
-      quoteToken: { instrument: { id: 'cUSDC', admin: 'registry' } },
+      baseToken: { instrument: { id: 'dCBTC', admin: 'registry' }, decimals: '8' },
+      quoteToken: { instrument: { id: 'cUSDC', admin: 'registry' }, decimals: '6' },
       lockedSupply: '100',
     }),
     createContract(pool.id, 'gold-pool', {
       dvv: 'dvv',
-      baseToken: { instrument: { id: 'deXAU' } },
-      quoteToken: { instrument: { id: 'cUSDC' } },
+      baseToken: { instrument: { id: 'deXAU' }, decimals: '3' },
+      quoteToken: { instrument: { id: 'cUSDC' }, decimals: '6' },
     }),
     createContract(pool.id, 'another-venue-pool', { dvv: 'another-dvv' }),
   ];
