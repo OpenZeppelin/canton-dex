@@ -16,6 +16,11 @@ export function TraderPools({
 }) {
   const pools = useAsync((signal) => client.pools.listPools({ signal }), { pollWhile: () => true });
   const [openPoolId, setOpenPoolId] = useState<string>();
+  // Read only while a pool is open: the catalogue shows no position.
+  const positions = useAsync((signal) => client.positions.listPositions({ signal }), {
+    enabled: openPoolId !== undefined,
+    pollWhile: () => true,
+  });
   const catalogueHeading = useRef<HTMLHeadingElement>(null);
   const openPool = pools.data?.find(({ poolId }) => poolId === openPoolId);
 
@@ -34,6 +39,7 @@ export function TraderPools({
           spotPrice={pools.error ? null : openPool.spotPrice}
           canDeposit={openPool.hasPoolAccess && !pools.error}
           accessLabel={getPoolAccessLabel(openPool.hasPoolAccess, pools.error)}
+          positions={positions}
           recordDepositRequest={recordDepositRequest}
           onBack={() => {
             setOpenPoolId(undefined);

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { DepositRequest, Onboarding, PoolSummary, ReviewDecision } from '@canton-dex/shared';
+import type { DepositRequest, Onboarding, PoolSummary, Position, ReviewDecision } from '@canton-dex/shared';
 import { createClientAnswering, createClientWith, createJsonResponse } from './test-support.js';
 
 const onboarding: Onboarding = {
@@ -45,6 +45,9 @@ it('returns every reported pool and its access status from the authenticated cat
       quoteDecimals: 6,
       hasPoolAccess: true,
       spotPrice: '1.125',
+      lpSymbol: 'lp:bitcoin-pool',
+      lpAdmin: 'dvv',
+      reserves: { baseReserve: '1000', quoteReserve: '1125', lpTokenSupply: '1060.6601717798', lockedSupply: '1000' },
     },
     {
       poolId: 'gold-pool',
@@ -55,6 +58,9 @@ it('returns every reported pool and its access status from the authenticated cat
       quoteDecimals: 6,
       hasPoolAccess: false,
       spotPrice: null,
+      lpSymbol: 'lp:gold-pool',
+      lpAdmin: 'dvv',
+      reserves: null,
     },
   ];
   const { client, calls } = createClientWith(pools);
@@ -66,6 +72,23 @@ it('returns every reported pool and its access status from the authenticated cat
       headers: { authorization: 'Bearer token' },
       body: undefined,
     },
+  ]);
+});
+
+it('lists the trader’s positions with their share and redemption value', async () => {
+  const positions: Position[] = [
+    {
+      poolId: 'bitcoin-pool',
+      lpAvailable: '7.5055534994',
+      lpLocked: '0',
+      share: '0.0415335463',
+      redemption: { baseAmount: '4.333333', quoteAmount: '12.999999' },
+    },
+  ];
+  const { client, calls } = createClientWith(positions);
+  await expect(client.positions.listPositions()).resolves.toEqual(positions);
+  expect(calls).toMatchObject([
+    { method: 'GET', url: 'https://venue.example.com/v1/positions', headers: { authorization: 'Bearer token' } },
   ]);
 });
 
@@ -176,6 +199,9 @@ describe('onboarding routes', () => {
         quoteDecimals: 6,
         hasPoolAccess: true,
         spotPrice: '1',
+        lpSymbol: 'lp:pool-usdc-eurc',
+        lpAdmin: 'dvv',
+        reserves: { baseReserve: '1000', quoteReserve: '1000', lpTokenSupply: '1000', lockedSupply: '1000' },
       },
     ];
     const reviewed: Onboarding = {

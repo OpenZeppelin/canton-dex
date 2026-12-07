@@ -1,4 +1,4 @@
-import type { DexClient } from '@canton-dex/client';
+import type { Position } from '@canton-dex/client';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { createClientForTest, createPoolForTest } from '../../test/client';
@@ -7,9 +7,18 @@ import type { RecordDepositRequest } from './useRecordDepositRequest';
 
 const grantedPool = createPoolForTest('btc-pool', 'dCBTC', '100000.1234567891');
 const pools = [grantedPool, { ...createPoolForTest('gold-pool', 'deXAU'), hasPoolAccess: false }];
+const position: Position = {
+  poolId: 'btc-pool',
+  lpAvailable: '7.5055534994',
+  lpLocked: '0',
+  share: '0.0415335463',
+  redemption: { baseAmount: '4.333333', quoteAmount: '12.999999' },
+};
 
-function renderPools(client: DexClient) {
+/** Renders the catalogue. The trader holds no LP unless a test says otherwise before it opens a pool. */
+function renderPools(client: ReturnType<typeof createClientForTest>) {
   const recordDepositRequest = vi.fn<RecordDepositRequest>();
+  client.positions.listPositions.mockResolvedValue([]);
   render(<TraderPools client={client} recordDepositRequest={recordDepositRequest} />);
   return { recordDepositRequest };
 }
@@ -132,4 +141,71 @@ it('reports a failed refresh on the open pool and replaces stale access on retry
   await screen.findByText('Access required');
   expect(screen.getByText('1 dCBTC = 200000.25 cUSDC')).toBeDefined();
   expect(baseAmount.value).toBe('1.25');
+});
+
+it('reads the trader’s positions only once a pool is open and shows the one of that pool', async () => {
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValue(pools);
+  renderPools(client);
+  client.positions.listPositions.mockResolvedValue([{ ...position, lpLocked: '2.5' }]);
+  await screen.findByRole('group', { name: 'dCBTC/cUSDC' });
+  expect(client.positions.listPositions).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  const card = within(await screen.findByRole('group', { name: 'Your position' }));
+  expect(await card.findByText('7.5055534994 + 2.5 locked')).toBeDefined();
+  expect(card.getByText('4.1533%')).toBeDefined();
+  expect(card.getByText('4.333333 dCBTC + 12.999999 cUSDC')).toBeDefined();
+  expect(client.positions.listPositions).toHaveBeenCalledOnce();
+
+  const withdraw = within(screen.getByRole('form', { name: 'Withdraw' }));
+  const lpAmount = withdraw.getByRole<HTMLInputElement>('textbox', { name: 'Redeem LP tokens' });
+  fireEvent.click(withdraw.getByRole('button', { name: 'Max' }));
+  expect(lpAmount.value).toBe('7.5055534994');
+  expect(withdraw.getByRole<HTMLButtonElement>('button', { name: 'Request withdrawal' }).disabled).toBe(true);
+  expect(withdraw.getByText('Withdrawals are not available yet.')).toBeDefined();
+});
+
+it.each([
+  ['more LP than available', '7.5055534995'],
+  ['eleven decimal places', '0.00000000001'],
+  ['a negative amount', '-1'],
+])('refuses to redeem %s', async (_case, amount) => {
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValue(pools);
+  renderPools(client);
+  client.positions.listPositions.mockResolvedValue([position]);
+  fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  await screen.findByText('7.5055534994 LP available');
+  const lpAmount = screen.getByRole<HTMLInputElement>('textbox', { name: 'Redeem LP tokens' });
+  fireEvent.change(lpAmount, { target: { value: amount } });
+  expect(lpAmount.getAttribute('aria-invalid')).toBe('true');
+  fireEvent.change(lpAmount, { target: { value: '7.5055534994' } });
+  expect(lpAmount.getAttribute('aria-invalid')).toBe('false');
+});
+
+it('shows an empty position without LP in the open pool and keeps Max disabled', async () => {
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValue(pools);
+  renderPools(client);
+  client.positions.listPositions.mockResolvedValue([position]);
+  fireEvent.click(await screen.findByRole('button', { name: 'View pool deXAU/cUSDC' }));
+  expect(await screen.findByText('No LP tokens in this pool.')).toBeDefined();
+  expect(screen.getByText('0 LP available')).toBeDefined();
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Max' }).disabled).toBe(true);
+});
+
+it('reports a failed position read and recovers on retry', async () => {
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValue(pools);
+  renderPools(client);
+  client.positions.listPositions
+    .mockRejectedValueOnce(new Error('Positions unavailable'))
+    .mockResolvedValue([position]);
+  fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  await screen.findByText('Positions unavailable');
+  expect(screen.queryByText('No LP tokens in this pool.')).toBeNull();
+  const card = within(screen.getByRole('group', { name: 'Your position' }));
+  fireEvent.click(card.getByRole('button', { name: 'Try again' }));
+  expect(await card.findByText('7.5055534994')).toBeDefined();
+  expect(card.queryByText('Positions unavailable')).toBeNull();
 });

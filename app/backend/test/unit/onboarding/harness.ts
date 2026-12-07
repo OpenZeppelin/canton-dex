@@ -30,6 +30,9 @@ export function createReviewablePool(poolId: string): PoolSummary {
     quoteDecimals: 10,
     hasPoolAccess: true,
     spotPrice: null,
+    lpSymbol: `lp:${poolId}`,
+    lpAdmin: 'dvv',
+    reserves: null,
   };
 }
 

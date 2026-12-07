@@ -11,6 +11,9 @@ export function createPoolForTest(poolId: string, baseSymbol: string, spotPrice:
     quoteDecimals: 6,
     hasPoolAccess: true,
     spotPrice,
+    lpSymbol: `lp:${poolId}`,
+    lpAdmin: 'dvv',
+    reserves: null,
   };
 }
 
@@ -41,6 +44,7 @@ export function createClientForTest() {
       retryIssuance: vi.fn<DexClient['onboarding']['retryIssuance']>().mockRejectedValue(unexpected),
     },
     pools: { listPools: vi.fn<DexClient['pools']['listPools']>().mockRejectedValue(unexpected) },
+    positions: { listPositions: vi.fn<DexClient['positions']['listPositions']>().mockRejectedValue(unexpected) },
     depositRequests: {
       recordDepositRequest: vi.fn<DexClient['depositRequests']['recordDepositRequest']>().mockRejectedValue(unexpected),
       listDepositRequests: vi.fn<DexClient['depositRequests']['listDepositRequests']>().mockRejectedValue(unexpected),

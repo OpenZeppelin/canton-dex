@@ -79,6 +79,10 @@ describe('the seeded venue', () => {
         quoteDecimals: 6,
         hasPoolAccess: true,
         spotPrice: '1',
+        lpSymbol: expect.stringMatching(/^lp:/) as string,
+        lpAdmin: expect.stringMatching(new RegExp(`^${partyPrefix}-dvv::`)) as string,
+        // TEMPORARY(deposit flow): the reserves hold bob's seeded 100/100 deposit on top of the 1000/1000 seed.
+        reserves: { baseReserve: '1100', quoteReserve: '1100', lpTokenSupply: '1100', lockedSupply: '1000' },
       })),
     );
     expect(await listPoolsByName(await signIn('bob', 'bob'))).toEqual(delegatedPools);
