@@ -43,7 +43,6 @@ services:
       WALLET_EXTENSION_CALLBACK: ${WALLET_EXTENSION_CALLBACK:-}
     volumes:
       - wallet-config:/config
-      - demo-dars:/app/build/demo-dars:ro
     depends_on:
       contracts: {condition: service_completed_successfully}
       splice: {condition: service_healthy}

@@ -1,4 +1,4 @@
-import type { PoolSummary, Position } from '@canton-dex/client';
+import type { PoolSummary } from '@canton-dex/client';
 import {
   DAML_DECIMAL_PLACES,
   WITHDRAWAL_DEADLINE_MS,
@@ -12,7 +12,7 @@ import { Button, Card, Input, Label, LoadingButton } from '@openzeppelin/ui-comp
 import { useEffect, useId, useState } from 'react';
 import { ErrorBanner, useAction } from '../../app/async';
 import { DefinitionList } from './DefinitionList';
-import { formatTolerance, TOLERANCE_PRESETS_BPS } from './helpers';
+import { formatTolerance, TOLERANCE_PRESETS_BPS, type PositionRead } from './helpers';
 import type { RecordWithdrawalRequest, WithdrawalRequestConfirmation } from './useRecordWithdrawalRequest';
 
 const DEFAULT_TOLERANCE_BPS = 50;
@@ -21,13 +21,13 @@ const MS_PER_MINUTE = 60_000;
 /** The LP amount a trader wants to redeem, what it pays at the current reserves and the least it may pay. */
 export function WithdrawTicket({
   pool,
-  position,
+  positionRead,
   canWithdraw,
   accessStatusId,
   recordWithdrawalRequest,
 }: {
   pool: PoolSummary;
-  position: Position | undefined;
+  positionRead: PositionRead;
   canWithdraw: boolean;
   accessStatusId: string;
   recordWithdrawalRequest: RecordWithdrawalRequest;
@@ -38,13 +38,17 @@ export function WithdrawTicket({
   const [toleranceBps, setToleranceBps] = useState(DEFAULT_TOLERANCE_BPS);
   const [recorded, setRecorded] = useState<WithdrawalRequestConfirmation>();
   const record = useAction(recordWithdrawalRequest);
-  const available = position?.lpAvailable ?? '0';
+  const position = positionRead.outcome === 'current' ? positionRead.position : undefined;
+  // Known only while the last read is current, so neither Max, the limit nor the estimate uses a stale position.
+  const lpAvailable = positionRead.outcome === 'current' ? (position?.lpAvailable ?? '0') : undefined;
   const amount = lpAmount.trim();
-  const valid =
-    isPositiveDecimal(amount) &&
-    isQuantized(amount, DAML_DECIMAL_PLACES) &&
-    decimalToUnits(amount) <= decimalToUnits(available);
-  const invalid = amount !== '' && !valid;
+  const isWellFormed = isPositiveDecimal(amount) && isQuantized(amount, DAML_DECIMAL_PLACES);
+  const exceedsAvailable =
+    isWellFormed && lpAvailable !== undefined && decimalToUnits(amount) > decimalToUnits(lpAvailable);
+  const invalid = amount !== '' && (!isWellFormed || exceedsAvailable);
+  const limit = lpAvailable === undefined ? '' : ` up to ${lpAvailable} LP`;
+  // A request needs a known balance: an amount checked only for its form could exceed it.
+  const valid = isWellFormed && lpAvailable !== undefined && !exceedsAvailable;
   const estimate = valid && pool.reserves ? quoteWithdrawal(pool.reserves, amount, pool) : undefined;
   const minimum = estimate && calculateMinimumPayouts(estimate, toleranceBps, pool);
   const canSubmit = canWithdraw && valid && !record.pending;
@@ -89,7 +93,7 @@ export function WithdrawTicket({
               disabled={!position || record.pending}
               onClick={() => {
                 editTerms(() => {
-                  setLpAmount(available);
+                  if (position) setLpAmount(position.lpAvailable);
                 });
               }}
             >
@@ -111,10 +115,12 @@ export function WithdrawTicket({
               });
             }}
           />
-          <span className="pool-caption tabular-nums">{available} LP available</span>
+          <span className="pool-caption tabular-nums">
+            {lpAvailable === undefined ? 'Available LP unknown' : `${lpAvailable} LP available`}
+          </span>
           {invalid && (
             <p className="text-xs text-destructive" id={`${inputId}-error`}>
-              Enter a positive amount up to {available} LP with at most {DAML_DECIMAL_PLACES} decimal places.
+              Enter a positive amount{limit} with at most {DAML_DECIMAL_PLACES} decimal places.
             </p>
           )}
         </div>

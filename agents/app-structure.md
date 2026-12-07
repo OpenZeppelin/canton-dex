@@ -30,6 +30,7 @@ Under `app/backend/src/`, place code by responsibility.
   - Use the official Wallet SDK (`@canton-network/wallet-sdk`) for every Canton primitive it supports. Start with its high-level API. If it cannot preserve the required behavior, use the SDK’s typed `LedgerProvider` where available. Use direct Canton APIs only for operations the SDK cannot cover.
 - `iam/` owns authentication, accounts and DEX Ledger API users.
 - `venue/` owns the operator connection, DEX templates, delegations and pools.
+  - The ledger accepts two pools with one `poolId`, and they then share one LP instrument and account (`app/contracts/README.md`). Code that proposes a pool, and the DVV's tooling before it accepts one, refuses a `poolId`, LP instrument or instrument pair, in either order, that an active pool or a pending proposal of the same DVV already uses. Code that reads pools treats two pools that share an LP instrument as a fault: it attributes the LP balance to neither.
 - `onboarding/` owns applications, reviews, party registration and pool access issuance. It uses `canton/` to build an exercise command, chooses `VenueDelegation_GrantPoolAccess` and maps protocol failures to HTTP errors.
 - `deposit-requests/` owns unsigned deposit requests: a trader records one for a pool they can access, and the operator lists those of the delegated pools.
 - `withdrawals/` owns withdrawal requests: a trader records one for a pool they can access, and the operator lists those of the delegated pools.
