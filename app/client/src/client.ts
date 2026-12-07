@@ -1,5 +1,9 @@
 import type {
   Balance,
+  DepositRequest,
+  DepositRequestInput,
+  DepositRequestListQuery,
+  DepositRequestPage,
   FaucetClaim,
   FaucetInstrument,
   FaucetPreparation,
@@ -89,7 +93,7 @@ function encodePathSegment(id: string): string {
 
 /**
  * Creates a client for the DEX backend. Each call reads the access token, fetches once and never
- * retries: after a lost POST response the caller decides whether to repeat it. Responses are not
+ * retries: after a lost response the caller decides whether to repeat the request. Responses are not
  * validated beyond being a JSON object or array.
  */
 export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalThis.fetch }: DexClientConfig) {
@@ -102,7 +106,7 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
       body,
       nullable = false,
       method = body === undefined ? 'GET' : 'POST',
-    }: { body?: unknown; nullable?: boolean; method?: 'POST' | 'GET' } = {},
+    }: { body?: unknown; nullable?: boolean; method?: 'POST' | 'GET' | 'PUT' } = {},
   ): Promise<T> {
     signal?.throwIfAborted();
     let token: string | null;
@@ -212,8 +216,24 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
         send<Onboarding>(`${formatOnboardingPath(id)}/issue`, options, { method: 'POST' }),
     },
     pools: {
-      /** Pools the operator can approve; other accounts receive an empty list. */
+      /** Returns the venue catalogue for a trader or the delegated pools for an operator. */
       listPools: async (options?: RequestOptions) => send<PoolSummary[]>('/v1/pools', options),
+    },
+    depositRequests: {
+      /** Retry an unsigned deposit request with the same ID and amounts. */
+      recordDepositRequest: async (requestId: string, input: DepositRequestInput, options?: RequestOptions) =>
+        send<DepositRequest>(`/v1/deposit-requests/${encodePathSegment(requestId)}`, options, {
+          method: 'PUT',
+          body: input,
+        }),
+      /** Reads one page of unsigned requests for the operator's delegated pools, newest first. */
+      listDepositRequests: async ({ cursor, search, ...options }: DepositRequestListQuery & RequestOptions = {}) => {
+        const query = new URLSearchParams();
+        if (cursor !== undefined) query.set('cursor', cursor);
+        if (search !== undefined) query.set('search', search);
+        const suffix = query.size ? `?${query.toString()}` : '';
+        return send<DepositRequestPage>(`/v1/deposit-requests${suffix}`, options);
+      },
     },
     admin: {
       /** All applications, oldest first. */

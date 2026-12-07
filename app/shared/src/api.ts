@@ -36,7 +36,15 @@ export type {
   PartyRegistrationBlock,
   PartyPreparation,
 } from './api/party.js';
-export { decimalToUnits, unitsToDecimal, TokenAmount, formatAmounts } from './api/amounts.js';
+export {
+  DAML_DECIMAL_PLACES,
+  decimalToUnits,
+  unitsToDecimal,
+  isPositiveDecimal,
+  isQuantized,
+  TokenAmount,
+  formatAmounts,
+} from './api/amounts.js';
 export {
   isGrantable,
   FaucetRequest,
@@ -48,3 +56,10 @@ export {
 } from './api/faucet.js';
 export type { FaucetInstrument, FaucetPreparation, WalletFaucetGrant, FaucetClaim, Balance } from './api/faucet.js';
 export type { ProblemCode, ProblemDetails } from './api/problems.js';
+export {
+  DepositRequestPath,
+  DepositRequestListQuery,
+  DepositRequestInput,
+  getDepositTermsKey,
+} from './api/deposit-requests.js';
+export type { DepositRequest, DepositRequestPage } from './api/deposit-requests.js';

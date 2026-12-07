@@ -8,7 +8,9 @@ import venueMark from './assets/venue-mark.svg';
 import type { AuthAdapter, AuthState } from './auth/keycloak';
 import { OperatorOnboarding } from './features/onboarding/OperatorOnboarding';
 import { TraderOnboarding } from './features/onboarding/TraderOnboarding';
+import { OperatorDepositRequests } from './features/pools/OperatorDepositRequests';
 import { TraderPools } from './features/pools/TraderPools';
+import { useRecordDepositRequest, type RecordDepositRequest } from './features/pools/useRecordDepositRequest';
 
 interface AppProps {
   auth: AuthAdapter;
@@ -33,6 +35,7 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
   const profile = useAsync((signal) => client.loadProfile({ signal }), { enabled: identity !== null });
   const page = useSyncExternalStore(subscribeToPage, getCurrentPage);
   const trader = profile.data?.role === 'TRADER';
+  const recordDepositRequest = useRecordDepositRequest(client);
   const authAction = useAction((name: AuthAction) => {
     if (name === 'logout') wallet.disconnect();
     return auth[name]();
@@ -55,7 +58,7 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
         <div>
           <img src={venueMark} alt="OpenZeppelin" width={38} height={43} />
           <span className="font-semibold">Canton DEX</span>
-          {trader && (
+          {trader && !profile.error && (
             <nav aria-label="Trader navigation">
               {pages.map((name) => (
                 <Button key={name} asChild variant="ghost" size="sm">
@@ -89,16 +92,25 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
             }}
           />
         ) : identity ? (
-          profile.error ? (
+          <>
             <ErrorBanner error={profile.error} title="Could not load your account" onRetry={profile.reload} />
-          ) : profile.data ? (
-            <div className="grid gap-6">
-              <p className="workspace-identity">{profile.data.displayName}</p>
-              {trader ? <TraderWorkspace page={page} client={client} /> : <OperatorOnboarding client={client} />}
-            </div>
-          ) : (
-            <p role="status">Loading your account…</p>
-          )
+            {!profile.data && !profile.error && <p role="status">Loading your account…</p>}
+            {profile.data && (trader || !profile.error) && (
+              <div className="grid gap-6" hidden={Boolean(profile.error)}>
+                <p className="workspace-identity">{profile.data.displayName}</p>
+                {trader ? (
+                  <TraderWorkspace
+                    page={page}
+                    client={client}
+                    profileAvailable={!profile.error}
+                    recordDepositRequest={recordDepositRequest}
+                  />
+                ) : (
+                  <OperatorWorkspace client={client} />
+                )}
+              </div>
+            )}
+          </>
         ) : (
           <Card className="sign-in-panel">
             <CardHeader>
@@ -128,21 +140,58 @@ function subscribeToPage(listener: () => void) {
   };
 }
 
-function TraderWorkspace({ page, client }: { page: (typeof pages)[number]; client: DexClient }) {
+function TraderWorkspace({
+  page,
+  client,
+  profileAvailable,
+  recordDepositRequest,
+}: {
+  page: (typeof pages)[number];
+  client: DexClient;
+  profileAvailable: boolean;
+  recordDepositRequest: RecordDepositRequest;
+}) {
   const [claimInProgress, setClaimInProgress] = useState(false);
   return (
     <>
-      {(page === 'Faucet' || claimInProgress) && (
+      {profileAvailable && (page === 'Faucet' || claimInProgress) && (
         <div hidden={page !== 'Faucet'}>
           <Faucet client={client} onClaimActive={setClaimInProgress} />
         </div>
       )}
       {page !== 'Faucet' && (
         <div hidden={page !== 'Account'}>
-          <TraderOnboarding client={client} active={page === 'Account'} />
+          <TraderOnboarding client={client} active={profileAvailable && page === 'Account'} />
         </div>
       )}
-      {page === 'Pools' && <TraderPools client={client} />}
+      {page === 'Pools' && <TraderPools client={client} recordDepositRequest={recordDepositRequest} />}
+    </>
+  );
+}
+
+function OperatorWorkspace({ client }: { client: DexClient }) {
+  const [section, setSection] = useState('Onboarding');
+  return (
+    <>
+      <nav aria-label="Operator" className="flex gap-2">
+        {['Onboarding', 'Deposit requests'].map((label) => (
+          <Button
+            key={label}
+            type="button"
+            variant={section === label ? 'secondary' : 'ghost'}
+            aria-current={section === label ? 'page' : undefined}
+            onClick={() => {
+              setSection(label);
+            }}
+          >
+            {label}
+          </Button>
+        ))}
+      </nav>
+      <div hidden={section !== 'Onboarding'}>
+        <OperatorOnboarding client={client} />
+      </div>
+      {section === 'Deposit requests' && <OperatorDepositRequests client={client} />}
     </>
   );
 }

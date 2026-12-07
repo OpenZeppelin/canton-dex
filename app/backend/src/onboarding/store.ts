@@ -18,7 +18,7 @@ import type { Db, OnboardingsTable, StoredPartyChallenge } from '../platform/dat
 import { HttpError, NotFound } from '../platform/errors.js';
 import { saveAccountParty } from '../iam/store.js';
 import { APPROVAL_REQUIRED_MESSAGE, createStalePreparationError } from './errors.js';
-import { toIsoInstant } from './helpers.js';
+import { toIsoInstant } from '../platform/helpers.js';
 
 const PARTY_PROOF_LIFETIME_MS = 10 * 60_000;
 /** Column values that clear a review, and the issuance claimed under it. */

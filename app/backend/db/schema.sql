@@ -65,3 +65,15 @@ ALTER TABLE onboardings ADD COLUMN IF NOT EXISTS registration_block TEXT
 CREATE UNIQUE INDEX IF NOT EXISTS onboarding_proven_or_signed_party
     ON onboardings ((coalesce(topology->>'partyId', party_challenge->>'partyId')))
     WHERE party_signature IS NOT NULL OR party_status = 'CONFIRMED';
+
+CREATE TABLE IF NOT EXISTS deposit_requests (
+    id UUID PRIMARY KEY,
+    trader_account_id UUID NOT NULL REFERENCES accounts(id),
+    pool_id TEXT NOT NULL,
+    base_amount NUMERIC(38,10) NOT NULL CHECK (base_amount > 0),
+    quote_amount NUMERIC(38,10) NOT NULL CHECK (quote_amount > 0),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS deposit_requests_pool_order
+    ON deposit_requests (pool_id, created_at DESC, id ASC);

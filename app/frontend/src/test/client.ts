@@ -1,8 +1,17 @@
 import type { DexClient, PoolSummary } from '@canton-dex/client';
 import { vi } from 'vitest';
 
-export function createPoolForTest(poolId: string, baseSymbol: string): PoolSummary {
-  return { poolId, name: `${baseSymbol}/cUSDC`, baseSymbol, quoteSymbol: 'cUSDC', hasPoolAccess: true };
+export function createPoolForTest(poolId: string, baseSymbol: string, spotPrice: string | null = null): PoolSummary {
+  return {
+    poolId,
+    name: `${baseSymbol}/cUSDC`,
+    baseSymbol,
+    quoteSymbol: 'cUSDC',
+    baseDecimals: 8,
+    quoteDecimals: 6,
+    hasPoolAccess: true,
+    spotPrice,
+  };
 }
 
 export const reviewablePools = [createPoolForTest('p1', 'dCBTC'), createPoolForTest('p2', 'deXAU')];
@@ -32,6 +41,10 @@ export function createClientForTest() {
       retryIssuance: vi.fn<DexClient['onboarding']['retryIssuance']>().mockRejectedValue(unexpected),
     },
     pools: { listPools: vi.fn<DexClient['pools']['listPools']>().mockRejectedValue(unexpected) },
+    depositRequests: {
+      recordDepositRequest: vi.fn<DexClient['depositRequests']['recordDepositRequest']>().mockRejectedValue(unexpected),
+      listDepositRequests: vi.fn<DexClient['depositRequests']['listDepositRequests']>().mockRejectedValue(unexpected),
+    },
     admin: {
       listOnboardings: vi.fn<DexClient['admin']['listOnboardings']>().mockRejectedValue(unexpected),
       reviewOnboarding: vi.fn<DexClient['admin']['reviewOnboarding']>().mockRejectedValue(unexpected),

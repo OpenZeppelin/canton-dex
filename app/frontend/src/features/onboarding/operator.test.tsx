@@ -104,6 +104,9 @@ describe('reviewing an application', () => {
       name: `Pool ${String(index)}`,
       baseSymbol: 'USD',
       quoteSymbol: 'EUR',
+      baseDecimals: 2,
+      quoteDecimals: 2,
+      spotPrice: null,
       hasPoolAccess: true,
     }));
     listPools.mockResolvedValue(available);

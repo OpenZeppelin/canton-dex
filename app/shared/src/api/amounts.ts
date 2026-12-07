@@ -2,17 +2,30 @@ import { Type, type Static } from '@sinclair/typebox';
 import { createNonBlank } from './helpers.js';
 
 /** A token amount as decimal text. A Daml `Decimal` has more digits than a JavaScript number can hold. */
-export const DECIMAL = /^(?:0|[1-9]\d{0,27})(?:\.\d{1,10})?$/;
+export const DAML_DECIMAL_PLACES = 10;
+const DECIMAL_DIGITS = String.raw`(?:0|[1-9]\d{0,27})(?:\.\d{1,${DAML_DECIMAL_PLACES}})?`;
+export const DECIMAL = new RegExp(`^${DECIMAL_DIGITS}$`);
+export const POSITIVE_DECIMAL = new RegExp(String.raw`^(?!0(?:\.0+)?$)${DECIMAL_DIGITS}$`);
+
+export function isPositiveDecimal(amount: string): boolean {
+  return POSITIVE_DECIMAL.test(amount);
+}
 
 /** The amount as integer units of 10^-10, for exact comparison and addition. */
 export function decimalToUnits(amount: string): bigint {
   const [whole = '', fraction = ''] = amount.split('.');
-  return BigInt(whole + fraction.padEnd(10, '0'));
+  return BigInt(whole + fraction.padEnd(DAML_DECIMAL_PLACES, '0'));
 }
 
-export function unitsToDecimal(units: bigint): string {
-  const digits = String(units).padStart(11, '0');
-  return `${digits.slice(0, -10)}.${digits.slice(-10)}`.replace(/\.?0+$/, '');
+/** Whether the amount is decimal text that a token with this many decimals can carry exactly. */
+export function isQuantized(amount: string, decimals: number): boolean {
+  return DECIMAL.test(amount) && decimalToUnits(amount) % 10n ** BigInt(DAML_DECIMAL_PLACES - decimals) === 0n;
+}
+
+export function unitsToDecimal(units: bigint, decimalPlaces = DAML_DECIMAL_PLACES): string {
+  if (decimalPlaces === 0) return String(units);
+  const digits = String(units).padStart(decimalPlaces + 1, '0');
+  return `${digits.slice(0, -decimalPlaces)}.${digits.slice(-decimalPlaces)}`.replace(/\.?0+$/, '');
 }
 
 export const TokenAmount = Type.Object(

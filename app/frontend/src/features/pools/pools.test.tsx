@@ -1,51 +1,93 @@
+import type { DexClient } from '@canton-dex/client';
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { createClientForTest, createPoolForTest } from '../../test/client';
 import { TraderPools } from './TraderPools';
+import type { RecordDepositRequest } from './useRecordDepositRequest';
 
-const grantedPool = createPoolForTest('btc-pool', 'dCBTC');
+const grantedPool = createPoolForTest('btc-pool', 'dCBTC', '100000.1234567891');
 const pools = [grantedPool, { ...createPoolForTest('gold-pool', 'deXAU'), hasPoolAccess: false }];
 
-it('lists every pool with the trader’s access to it', async () => {
+function renderPools(client: DexClient) {
+  const recordDepositRequest = vi.fn<RecordDepositRequest>();
+  render(<TraderPools client={client} recordDepositRequest={recordDepositRequest} />);
+  return { recordDepositRequest };
+}
+
+it('lists every pool with the trader’s access to it and its spot price', async () => {
   const client = createClientForTest();
   client.pools.listPools.mockResolvedValue(pools);
-  render(<TraderPools client={client} />);
+  renderPools(client);
   const bitcoinCard = within(await screen.findByRole('group', { name: 'dCBTC/cUSDC' }));
   const goldCard = within(screen.getByRole('group', { name: 'deXAU/cUSDC' }));
   expect(bitcoinCard.getByText('Access approved')).toBeDefined();
   expect(goldCard.getByText('Access required')).toBeDefined();
+  expect(bitcoinCard.getByText('100000.1234567891 cUSDC per dCBTC')).toBeDefined();
+  expect(goldCard.getByText('Spot price unavailable')).toBeDefined();
 });
 
 it.each([
-  ['a granted pool', 'dCBTC'],
-  ['a pool without a grant', 'deXAU'],
-])('opens an editable deposit form with Deposit disabled for %s', async (_case, baseSymbol) => {
+  ['a granted pool', 'dCBTC', true],
+  ['a pool without a grant', 'deXAU', false],
+])('offers Request deposit only with access and valid amounts for %s', async (_case, baseSymbol, hasAccess) => {
   const client = createClientForTest();
   client.pools.listPools.mockResolvedValue(pools);
-  render(<TraderPools client={client} />);
+  const { recordDepositRequest } = renderPools(client);
   const name = `${baseSymbol}/cUSDC`;
   fireEvent.click(await screen.findByRole('button', { name: `View pool ${name}` }));
-  expect(screen.getByRole('heading', { level: 1, name })).toBe(document.activeElement);
-  const deposit = screen.getByRole('form', { name: 'Provide liquidity' });
-  const baseAmount = within(deposit).getByRole<HTMLInputElement>('textbox', { name: `Base amount (${baseSymbol})` });
-  const quoteAmount = within(deposit).getByRole<HTMLInputElement>('textbox', { name: 'Quote amount (cUSDC)' });
-  fireEvent.change(baseAmount, { target: { value: '0.25' } });
+  expect(screen.getByRole('heading', { level: 1, name: 'Set your position', description: name })).toBe(
+    document.activeElement,
+  );
+  const deposit = screen.getByRole('form', { name: 'Amounts' });
+  const baseAmount = within(deposit).getByRole<HTMLInputElement>('textbox', { name: `Deposit ${baseSymbol}` });
+  const quoteAmount = within(deposit).getByRole<HTMLInputElement>('textbox', { name: 'Deposit cUSDC' });
+  const submit = within(deposit).getByRole<HTMLButtonElement>('button', { name: 'Request deposit' });
+  fireEvent.change(baseAmount, { target: { value: '25e-2' } });
   fireEvent.change(quoteAmount, { target: { value: '100.5' } });
-  expect(baseAmount.value).toBe('0.25');
   expect(quoteAmount.value).toBe('100.5');
-  expect(within(deposit).getByRole<HTMLButtonElement>('button', { name: 'Deposit' }).disabled).toBe(true);
+  expect(submit.disabled).toBe(true);
   expect(fireEvent.submit(deposit)).toBe(false);
+  expect(recordDepositRequest).not.toHaveBeenCalled();
+
+  fireEvent.change(baseAmount, { target: { value: '0.25' } });
+  expect(submit.disabled).toBe(!hasAccess);
+});
+
+it('refuses an amount with more decimal places than its token', async () => {
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValue(pools);
+  renderPools(client);
+  fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Deposit dCBTC' }), { target: { value: '0.25' } });
+  const quoteAmount = screen.getByRole('textbox', { name: 'Deposit cUSDC' });
+  const submit = screen.getByRole<HTMLButtonElement>('button', { name: 'Request deposit' });
+  fireEvent.change(quoteAmount, { target: { value: '100.1234567' } });
+  expect(screen.getByText('Enter a positive amount with at most 6 decimal places.')).toBeDefined();
+  expect(submit.disabled).toBe(true);
+  fireEvent.change(quoteAmount, { target: { value: '100.123456' } });
+  expect(submit.disabled).toBe(false);
+});
+
+it('does not record a request submitted for a pool without a grant', async () => {
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValue(pools);
+  const { recordDepositRequest } = renderPools(client);
+  fireEvent.click(await screen.findByRole('button', { name: 'View pool deXAU/cUSDC' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Deposit deXAU' }), { target: { value: '1.5' } });
+  fireEvent.change(screen.getByRole('textbox', { name: 'Deposit cUSDC' }), { target: { value: '100.5' } });
+  fireEvent.submit(screen.getByRole('form', { name: 'Amounts' }));
+  expect(recordDepositRequest).not.toHaveBeenCalled();
 });
 
 it('opens the next pool with an empty form after a return to the catalogue', async () => {
   const client = createClientForTest();
   client.pools.listPools.mockResolvedValue(pools);
-  render(<TraderPools client={client} />);
+  renderPools(client);
   fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
-  fireEvent.change(screen.getByRole('textbox', { name: 'Quote amount (cUSDC)' }), { target: { value: '100.5' } });
-  fireEvent.click(screen.getByRole('button', { name: 'All pools' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Deposit cUSDC' }), { target: { value: '100.5' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Change pool' }));
   fireEvent.click(screen.getByRole('button', { name: 'View pool deXAU/cUSDC' }));
-  expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quote amount (cUSDC)' }).value).toBe('');
+  expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Deposit cUSDC' }).value).toBe('');
 });
 
 it.each(['initial load', 'refresh'])(
@@ -54,7 +96,7 @@ it.each(['initial load', 'refresh'])(
     const client = createClientForTest();
     if (read === 'refresh') client.pools.listPools.mockResolvedValueOnce([]);
     client.pools.listPools.mockRejectedValueOnce(new Error('Catalogue unavailable')).mockResolvedValue([]);
-    render(<TraderPools client={client} />);
+    renderPools(client);
     if (read === 'refresh') {
       await screen.findByText('No pools available.');
       fireEvent(document, new Event('visibilitychange'));
@@ -72,19 +114,22 @@ it('reports a failed refresh on the open pool and replaces stale access on retry
   client.pools.listPools
     .mockResolvedValueOnce([grantedPool])
     .mockRejectedValueOnce(new Error('Catalogue unavailable'))
-    .mockResolvedValue([{ ...grantedPool, hasPoolAccess: false }]);
-  render(<TraderPools client={client} />);
+    .mockResolvedValue([{ ...grantedPool, spotPrice: '200000.25', hasPoolAccess: false }]);
+  renderPools(client);
   fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
-  const baseAmount = screen.getByRole<HTMLInputElement>('textbox', { name: 'Base amount (dCBTC)' });
+  const baseAmount = screen.getByRole<HTMLInputElement>('textbox', { name: 'Deposit dCBTC' });
   fireEvent.change(baseAmount, { target: { value: '1.25' } });
   expect(screen.getByText('Access approved')).toBeDefined();
+  expect(screen.getByText('1 dCBTC = 100000.1234567891 cUSDC')).toBeDefined();
 
   fireEvent(document, new Event('visibilitychange'));
   await screen.findByText('Catalogue unavailable');
   expect(screen.queryByText('Access approved')).toBeNull();
   expect(screen.getByText('Access unavailable')).toBeDefined();
+  expect(screen.queryByText('1 dCBTC = 100000.1234567891 cUSDC')).toBeNull();
 
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
   await screen.findByText('Access required');
+  expect(screen.getByText('1 dCBTC = 200000.25 cUSDC')).toBeDefined();
   expect(baseAmount.value).toBe('1.25');
 });

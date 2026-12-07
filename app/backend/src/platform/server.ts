@@ -1,6 +1,7 @@
 import rateLimit from '@fastify/rate-limit';
 import Fastify, { type FastifyError } from 'fastify';
 import type { JWTVerifyGetKey } from 'jose';
+import { registerDepositRequestRoutes } from '../deposit-requests/route.js';
 import type { FaucetLedger } from '../faucet/faucet-ledger.js';
 import { registerFaucetRoutes } from '../faucet/route.js';
 import { registerAuthentication } from '../iam/authentication.js';
@@ -59,6 +60,7 @@ export async function createApp({
   });
   registerIamRoutes(app, db);
   registerVenueRoutes(app, { loadOperatorPools, listTraderPools });
+  registerDepositRequestRoutes(app, { db, loadOperatorPools, listTraderPools });
   registerOnboardingRoutes(app, { db, parties, ledger, loadOperatorPools, log: app.log });
   registerFaucetRoutes(app, { db, ledger: faucet });
   return app;

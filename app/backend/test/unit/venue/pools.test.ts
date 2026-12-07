@@ -29,15 +29,34 @@ const bitcoinPool = {
   name: 'dCBTC/cUSDC',
   baseSymbol: 'dCBTC',
   quoteSymbol: 'cUSDC',
+  baseDecimals: 8,
+  quoteDecimals: 6,
   hasPoolAccess: true,
+  spotPrice: '9007199254740993.0000000001',
 };
 const goldPool = {
   poolId: 'gold-pool',
   name: 'deXAU/cUSDC',
   baseSymbol: 'deXAU',
   quoteSymbol: 'cUSDC',
+  baseDecimals: 3,
+  quoteDecimals: 6,
   hasPoolAccess: false,
+  spotPrice: '0.6666666667',
 };
+
+const bitcoinState = createContract(venueTemplates.state.id, 'bitcoin-state', {
+  dvv: 'dvv',
+  poolCid: bitcoinPool.poolId,
+  baseReserve: '1.0000000000',
+  quoteReserve: '9007199254740993.0000000001',
+});
+const goldState = createContract(venueTemplates.state.id, 'gold-state', {
+  dvv: 'dvv',
+  poolCid: goldPool.poolId,
+  baseReserve: '3',
+  quoteReserve: '2',
+});
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -96,9 +115,21 @@ describe('operator pools', () => {
           ]),
       createContract(pool.id, bitcoinPool.poolId, {
         dvv: 'dvv',
-        baseToken: { instrument: { id: bitcoinPool.baseSymbol } },
-        quoteToken: { instrument: { id: bitcoinPool.quoteSymbol } },
+        baseToken: { instrument: { id: bitcoinPool.baseSymbol }, decimals: '8' },
+        quoteToken: { instrument: { id: bitcoinPool.quoteSymbol }, decimals: '6' },
       }),
+      createContract(pool.id, goldPool.poolId, {
+        dvv: 'dvv',
+        baseToken: { instrument: { id: goldPool.baseSymbol }, decimals: '3' },
+        quoteToken: { instrument: { id: goldPool.quoteSymbol }, decimals: '6' },
+      }),
+      createContract(config.id, 'other-config', {
+        ...venue,
+        venueOperator: 'other-operator',
+        poolCid: goldPool.poolId,
+      }),
+      bitcoinState,
+      goldState,
       ...(state === 'active without pools'
         ? []
         : [createContract(config.id, 'config', { ...venue, poolCid: bitcoinPool.poolId })]),
@@ -116,7 +147,7 @@ describe('operator pools', () => {
     const { listContracts, list } = mockDelegation(state);
     const { delegation, pool, config } = venueTemplates;
     expect(await list()).toEqual(expected);
-    expect(listContracts).toHaveBeenCalledExactlyOnceWith('dvv', [delegation, pool, config]);
+    expect(listContracts).toHaveBeenCalledExactlyOnceWith('dvv', [delegation, pool, config, venueTemplates.state]);
   });
 
   it.each([
@@ -131,18 +162,18 @@ describe('operator pools', () => {
 });
 
 describe('trader pools', () => {
-  const { pool, access } = venueTemplates;
+  const { pool, state, access } = venueTemplates;
   const pools = [
     createContract(pool.id, 'bitcoin-pool', {
       dvv: 'dvv',
-      baseToken: { instrument: { id: 'dCBTC', admin: 'registry' } },
-      quoteToken: { instrument: { id: 'cUSDC', admin: 'registry' } },
+      baseToken: { instrument: { id: 'dCBTC', admin: 'registry' }, decimals: '8' },
+      quoteToken: { instrument: { id: 'cUSDC', admin: 'registry' }, decimals: '6' },
       lockedSupply: '100',
     }),
     createContract(pool.id, 'gold-pool', {
       dvv: 'dvv',
-      baseToken: { instrument: { id: 'deXAU' } },
-      quoteToken: { instrument: { id: 'cUSDC' } },
+      baseToken: { instrument: { id: 'deXAU' }, decimals: '3' },
+      quoteToken: { instrument: { id: 'cUSDC' }, decimals: '6' },
     }),
     createContract(pool.id, 'another-venue-pool', { dvv: 'another-dvv' }),
   ];
@@ -157,6 +188,14 @@ describe('trader pools', () => {
     poolCid: 'bitcoin-pool',
   });
 
+  const otherVenueState = createContract(state.id, 'other-venue-state', { ...goldState.value, dvv: 'another-dvv' });
+  const updatedBitcoinState = createContract(state.id, 'next-bitcoin-state', {
+    ...bitcoinState.value,
+    baseReserve: '300',
+    quoteReserve: '0.0000000001',
+  });
+  const duplicateGoldState = createContract(state.id, 'duplicate-gold-state', goldState.value);
+
   function mockTraderCatalogue(traderParty: string | null) {
     const loadAccountParty = vi.spyOn(accounts, 'loadAccountParty').mockResolvedValue(traderParty);
     const rights = vi
@@ -169,14 +208,27 @@ describe('trader pools', () => {
   }
 
   it.each([
-    ['active grant', 'trader-party', [...pools, ...otherGrants, activeGrant], [bitcoinPool, goldPool]],
+    [
+      'active grant',
+      'trader-party',
+      [...pools, ...otherGrants, activeGrant, goldState, bitcoinState, otherVenueState],
+      [bitcoinPool, goldPool],
+    ],
     [
       'unrelated grants',
       'trader-party',
-      [...pools, ...otherGrants],
-      [{ ...bitcoinPool, hasPoolAccess: false }, goldPool],
+      [...pools, ...otherGrants, updatedBitcoinState, goldState, duplicateGoldState],
+      [
+        { ...bitcoinPool, hasPoolAccess: false, spotPrice: '0.0000000000003333333333' },
+        { ...goldPool, spotPrice: null },
+      ],
     ],
-    ['no linked party', null, pools, [{ ...bitcoinPool, hasPoolAccess: false }, goldPool]],
+    [
+      'no linked party',
+      null,
+      [...pools, goldState],
+      [{ ...bitcoinPool, hasPoolAccess: false, spotPrice: null }, goldPool],
+    ],
     ['empty venue', 'trader-party', [], []],
   ] as const)(
     'lists only the venue pools with the correct access for %s',
@@ -185,7 +237,10 @@ describe('trader pools', () => {
       const { loadAccountParty, listContracts } = mockTraderCatalogue(party);
       listContracts.mockResolvedValueOnce([...contracts]);
       expect(await catalogue.listTraderPools(db, trader)).toEqual(expected);
-      expect(listContracts).toHaveBeenCalledExactlyOnceWith('dvv', party === null ? [pool] : [pool, access]);
+      expect(listContracts).toHaveBeenCalledExactlyOnceWith(
+        'dvv',
+        party === null ? [pool, state] : [pool, state, access],
+      );
       expect(loadAccountParty).toHaveBeenCalledExactlyOnceWith(db, trader.account.id);
     },
   );

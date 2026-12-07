@@ -57,9 +57,19 @@ export interface OnboardingsTable {
   ledger_steps: NullableJson<LedgerStep[]>;
 }
 
+export interface DepositRequestsTable {
+  id: string;
+  trader_account_id: string;
+  pool_id: string;
+  base_amount: string;
+  quote_amount: string;
+  created_at: Generated<string>;
+}
+
 export interface Database {
   accounts: AccountsTable;
   onboardings: OnboardingsTable;
+  deposit_requests: DepositRequestsTable;
 }
 
 export type Db = Kysely<Database>;

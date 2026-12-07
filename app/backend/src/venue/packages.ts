@@ -13,6 +13,7 @@ async function loadPackagesUncached() {
     delegation: dex.getTemplate('VenueDelegation:VenueDelegation'),
     pool: dex.getTemplate('Pool:Pool'),
     config: dex.getTemplate('Pool:PoolConfig'),
+    state: dex.getTemplate('Pool:PoolState'),
     access: dex.getTemplate('Pool:PoolAccess'),
   };
 }

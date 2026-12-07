@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { Onboarding, PoolSummary, ReviewDecision } from '@canton-dex/shared';
+import type { DepositRequest, Onboarding, PoolSummary, ReviewDecision } from '@canton-dex/shared';
 import { createClientAnswering, createClientWith, createJsonResponse } from './test-support.js';
 
 const onboarding: Onboarding = {
@@ -31,11 +31,31 @@ const onboarding: Onboarding = {
 const review: ReviewDecision = { decision: 'REJECTED', approvedPoolIds: [], partyHint: null };
 const id = '../admin?x#y';
 const encodedId = '..%2Fadmin%3Fx%23y';
+const requestId = '7f1c3d9e-0000-4000-8000-000000000002';
+const amounts = { poolId: 'bitcoin-pool', baseAmount: '0.0000000001', quoteAmount: '9007199254740993.1245' };
 
 it('returns every reported pool and its access status from the authenticated catalogue', async () => {
   const pools: PoolSummary[] = [
-    { poolId: 'bitcoin-pool', name: 'dCBTC/cUSDC', baseSymbol: 'dCBTC', quoteSymbol: 'cUSDC', hasPoolAccess: true },
-    { poolId: 'gold-pool', name: 'deXAU/cUSDC', baseSymbol: 'deXAU', quoteSymbol: 'cUSDC', hasPoolAccess: false },
+    {
+      poolId: 'bitcoin-pool',
+      name: 'dCBTC/cUSDC',
+      baseSymbol: 'dCBTC',
+      quoteSymbol: 'cUSDC',
+      baseDecimals: 8,
+      quoteDecimals: 6,
+      hasPoolAccess: true,
+      spotPrice: '1.125',
+    },
+    {
+      poolId: 'gold-pool',
+      name: 'deXAU/cUSDC',
+      baseSymbol: 'deXAU',
+      quoteSymbol: 'cUSDC',
+      baseDecimals: 3,
+      quoteDecimals: 6,
+      hasPoolAccess: false,
+      spotPrice: null,
+    },
   ];
   const { client, calls } = createClientWith(pools);
   await expect(client.pools.listPools()).resolves.toEqual(pools);
@@ -47,6 +67,54 @@ it('returns every reported pool and its access status from the authenticated cat
       body: undefined,
     },
   ]);
+});
+
+describe('deposit requests', () => {
+  const depositRequest: DepositRequest = {
+    ...amounts,
+    requestId,
+    traderAccountId: 'trader',
+    createdAt: onboarding.createdAt,
+  };
+
+  it('keeps the ID and amounts unchanged when the caller retries after losing the response', async () => {
+    const { client, calls } = createClientAnswering(() => {
+      if (calls.length === 1) throw new Error('Connection closed');
+      return createJsonResponse(200, depositRequest);
+    });
+    await expect(client.depositRequests.recordDepositRequest(requestId, amounts)).rejects.toMatchObject({
+      kind: 'network',
+    });
+    expect(calls).toHaveLength(1);
+    await expect(client.depositRequests.recordDepositRequest(requestId, amounts)).resolves.toEqual(depositRequest);
+    const request = {
+      method: 'PUT',
+      url: `https://venue.example.com/v1/deposit-requests/${requestId}`,
+      headers: { authorization: 'Bearer token', 'content-type': 'application/json' },
+      body: JSON.stringify(amounts),
+    };
+    expect(calls).toMatchObject([request, request]);
+  });
+
+  it('reads one page at a time and encodes the search and cursor on demand', async () => {
+    const first = { items: [depositRequest], nextCursor: requestId, pools: [] };
+    const last = { items: [], nextCursor: null, pools: [] };
+    const { client, calls } = createClientAnswering(() => createJsonResponse(200, calls.length <= 2 ? first : last));
+    await expect(client.depositRequests.listDepositRequests()).resolves.toEqual(first);
+    expect(calls).toHaveLength(1);
+    await expect(client.depositRequests.listDepositRequests({ search: 'BTC / USD & EUR' })).resolves.toEqual(first);
+    await expect(
+      client.depositRequests.listDepositRequests({ cursor: requestId, search: 'BTC / USD & EUR' }),
+    ).resolves.toEqual(last);
+    expect(calls.map(({ url }) => url)).toEqual([
+      'https://venue.example.com/v1/deposit-requests',
+      'https://venue.example.com/v1/deposit-requests?search=BTC+%2F+USD+%26+EUR',
+      `https://venue.example.com/v1/deposit-requests?cursor=${requestId}&search=BTC+%2F+USD+%26+EUR`,
+    ]);
+    expect(calls.map(({ method, headers }) => [method, headers.authorization])).toEqual(
+      Array.from({ length: 3 }, () => ['GET', 'Bearer token']),
+    );
+  });
 });
 
 describe('onboarding routes', () => {
@@ -99,7 +167,16 @@ describe('onboarding routes', () => {
   it('loads the operator review screen and submits its decision', async () => {
     const profile = { accountId: 'operator', displayName: 'Operator', role: 'OPERATOR', partyId: null };
     const pools: PoolSummary[] = [
-      { poolId: 'pool-usdc-eurc', name: 'USDC/EURC', baseSymbol: 'USDC', quoteSymbol: 'EURC', hasPoolAccess: true },
+      {
+        poolId: 'pool-usdc-eurc',
+        name: 'USDC/EURC',
+        baseSymbol: 'USDC',
+        quoteSymbol: 'EURC',
+        baseDecimals: 6,
+        quoteDecimals: 6,
+        hasPoolAccess: true,
+        spotPrice: '1',
+      },
     ];
     const reviewed: Onboarding = {
       ...onboarding,
@@ -170,6 +247,7 @@ describe('identifiers in paths', () => {
     ['confirmPartyChallenge', (client, id) => client.onboarding.confirmPartyChallenge(id, signed)],
     ['discardPartyChallenge', (client, id) => client.onboarding.discardPartyChallenge(id, signed)],
     ['retryIssuance', (client, id) => client.onboarding.retryIssuance(id)],
+    ['recordDepositRequest', (client, id) => client.depositRequests.recordDepositRequest(id, amounts)],
     ['reviewOnboarding', (client, id) => client.admin.reviewOnboarding(id, review)],
   ];
 
@@ -231,7 +309,9 @@ describe('identifiers in paths', () => {
     await client.onboarding.retryIssuance(onboarding.id, { signal });
     await client.onboarding.ensureWalletUser({ signal });
     await client.admin.reviewOnboarding(onboarding.id, review, { signal });
-    expect(calls).toHaveLength(14);
+    await client.depositRequests.recordDepositRequest(requestId, amounts, { signal });
+    await client.depositRequests.listDepositRequests({ signal });
+    expect(calls).toHaveLength(16);
     expect(calls.every((call) => call.signal === signal)).toBe(true);
   });
 });

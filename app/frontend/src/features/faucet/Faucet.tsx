@@ -38,8 +38,9 @@ export function Faucet({ client, onClaimActive }: { client: DexClient; onClaimAc
     mounted.current = true;
     return () => {
       mounted.current = false;
+      onClaimActive(false);
     };
-  }, []);
+  }, [onClaimActive]);
   const amounts = (tokens.data ?? [])
     .map((t) => ({ instrumentId: t.instrumentId, amount: (values[t.instrumentId] ?? t.defaultAmount).trim() }))
     .filter((a) => a.amount !== '');

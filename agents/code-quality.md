@@ -14,6 +14,8 @@ Use these words for these things in identifiers, comments and docs.
 | register a party | The venue allocates a new party from a topology the Snap wallet signed: prepare, sign, submit. | |
 | link a party | The DEX attaches a party held by a CIP-0103 wallet, new or existing, after a Ping proves control: challenge, Ping, confirm. | |
 | verified party | The account's party once it is registered or linked. | confirmed, bound |
+| deposit request | A trader's request to add both tokens to a pool, recorded by the DEX. It is unsigned: the wallet has signed nothing and the ledger holds nothing for it. | |
+| spot price | Quote tokens per base token, from the pool's current reserves. | current price |
 
 - Use one word per concept. Add a term to this table before you introduce a new one.
 - A name that belongs to one wallet kind or one party path says which: `SnapWallet`, `connectCip103`, `confirmPartyChallenge`.

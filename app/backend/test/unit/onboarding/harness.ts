@@ -1,6 +1,6 @@
 import { generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import type { Onboarding } from '@canton-dex/shared';
+import type { Onboarding, PoolSummary } from '@canton-dex/shared';
 import type { FastifyInstance } from 'fastify';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { sql } from 'kysely';
@@ -20,16 +20,23 @@ export const hasDatabase = Boolean(connectionString) || process.env.CI === 'true
 export const APPROVE = { decision: 'APPROVED', approvedPoolIds: ['operator-pool'], partyHint: null };
 export const REJECT = { decision: 'REJECTED', approvedPoolIds: [], partyHint: null };
 
-/** What the pools lookup answers for an operator whose delegation covers these pools. */
-export const createDelegated = (poolIds: readonly string[]): OperatorPoolsResult => ({
-  outcome: 'delegated',
-  pools: poolIds.map((poolId) => ({
+export function createReviewablePool(poolId: string): PoolSummary {
+  return {
     poolId,
     name: 'BASE/QUOTE',
     baseSymbol: 'BASE',
     quoteSymbol: 'QUOTE',
+    baseDecimals: 10,
+    quoteDecimals: 10,
     hasPoolAccess: true,
-  })),
+    spotPrice: null,
+  };
+}
+
+/** What the pools lookup answers for an operator whose delegation covers these pools. */
+export const createDelegated = (poolIds: readonly string[]): OperatorPoolsResult => ({
+  outcome: 'delegated',
+  pools: poolIds.map(createReviewablePool),
 });
 export const NOT_DELEGATED: OperatorPoolsResult = { outcome: 'not-delegated' };
 
@@ -60,6 +67,7 @@ export function useOnboardingApp() {
   const issuer = 'https://onboarding.test';
   const schema = `onboarding_${randomUUID().replaceAll('-', '')}`;
   const loadOperatorPools = vi.fn<() => Promise<OperatorPoolsResult>>();
+  const listTraderPools = vi.fn<() => Promise<PoolSummary[]>>();
   const parties = {
     enableUser: vi.fn<ExternalParties['enableUser']>(),
     prepare: vi.fn<ExternalParties['prepare']>(),
@@ -99,7 +107,7 @@ export function useOnboardingApp() {
       issuer,
       jwks: keys,
       loadOperatorPools,
-      listTraderPools: () => Promise.resolve([]),
+      listTraderPools,
       parties,
       ledger,
       faucet,
@@ -140,12 +148,13 @@ export function useOnboardingApp() {
   beforeEach(() => {
     vi.restoreAllMocks();
     const boundaries = [...Object.values(parties), ...Object.values(ledger), ...Object.values(faucet)];
-    for (const mock of [loadOperatorPools, ...boundaries]) {
+    for (const mock of [loadOperatorPools, listTraderPools, ...boundaries]) {
       if (vi.isMockFunction(mock)) mock.mockReset();
     }
     ledger.isReviewTransferred.mockResolvedValue(true);
     ledger.admitParty.mockResolvedValue({ synchronizerId: 'sync', hosting: 'venue' });
     loadOperatorPools.mockResolvedValue(createDelegated(['operator-pool']));
+    listTraderPools.mockResolvedValue([]);
     parties.enableUser.mockResolvedValue(undefined);
     parties.isRegistered.mockResolvedValue(false);
     ledger.loadLedgerEnd.mockResolvedValue(100);
@@ -161,7 +170,7 @@ export function useOnboardingApp() {
       .sign(privateKey);
   }
 
-  async function request(subject: string, method: 'GET' | 'POST', url: string, payload?: object) {
+  async function request(subject: string, method: 'GET' | 'POST' | 'PUT', url: string, payload?: object) {
     return app.inject({
       method,
       url,
@@ -235,6 +244,7 @@ export function useOnboardingApp() {
   return {
     issuer,
     loadOperatorPools,
+    listTraderPools,
     parties,
     ledger,
     faucet,
@@ -245,7 +255,7 @@ export function useOnboardingApp() {
     approveSigner,
     registerSigner,
     /** Requests without a bearer token, or with a raw Authorization header. */
-    requestAnonymously: (method: 'GET' | 'POST', url: string, authorization?: string) =>
+    requestAnonymously: (method: 'GET' | 'POST' | 'PUT', url: string, authorization?: string) =>
       app.inject({ method, url, ...(authorization ? { headers: { authorization } } : {}) }),
     /** Closes the server and its pool, then starts a new one on the same schema. */
     async restart() {
