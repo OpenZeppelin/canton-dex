@@ -27,7 +27,7 @@ export const DepositRequestInput = Type.Object(
 export type DepositRequestInput = Static<typeof DepositRequestInput>;
 
 /** Identifies equivalent deposit terms across retries, including amounts with different trailing zeros. */
-export function depositTermsKey({ poolId, baseAmount, quoteAmount }: DepositRequestInput): string {
+export function getDepositTermsKey({ poolId, baseAmount, quoteAmount }: DepositRequestInput): string {
   return JSON.stringify([poolId, String(decimalToUnits(baseAmount)), String(decimalToUnits(quoteAmount))]);
 }
 

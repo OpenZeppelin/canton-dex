@@ -1,5 +1,5 @@
 import {
-  depositTermsKey,
+  getDepositTermsKey,
   isQuantized,
   type DepositRequest,
   type DepositRequestInput,
@@ -30,7 +30,7 @@ export async function recordDepositRequest(
       throw new HttpError(400, 'A deposit amount has more decimal places than its token', 'INVALID_REQUEST');
   }
   const recorded = existing ?? (await insertOrFindDepositRequest(db, requestId, traderAccountId, input));
-  if (recorded.traderAccountId !== traderAccountId || depositTermsKey(recorded) !== depositTermsKey(input))
+  if (recorded.traderAccountId !== traderAccountId || getDepositTermsKey(recorded) !== getDepositTermsKey(input))
     throw new HttpError(409, 'This deposit request ID is already in use');
   return recorded;
 }
@@ -43,6 +43,6 @@ export async function listDepositRequests(
   const result = await loadOperatorPools(operator);
   const pools = result.outcome === 'delegated' ? result.pools : [];
   const page = await loadDepositRequestPage(db, pools, query);
-  if (!page) throw new HttpError(400, 'Invalid deposit request cursor', 'INVALID_REQUEST');
-  return { ...page, pools };
+  if (page.outcome === 'invalid-cursor') throw new HttpError(400, 'Invalid deposit request cursor', 'INVALID_REQUEST');
+  return { items: page.items, nextCursor: page.nextCursor, pools };
 }

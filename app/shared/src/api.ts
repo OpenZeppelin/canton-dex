@@ -60,6 +60,6 @@ export {
   DepositRequestPath,
   DepositRequestListQuery,
   DepositRequestInput,
-  depositTermsKey,
+  getDepositTermsKey,
 } from './api/deposit-requests.js';
 export type { DepositRequest, DepositRequestPage } from './api/deposit-requests.js';

@@ -54,12 +54,18 @@ export async function insertOrFindDepositRequest(
   return recorded;
 }
 
+/** One page of requests, or `invalid-cursor` when the cursor names no request the search and pools show. */
+export type DepositRequestPageResult =
+  | ({ outcome: 'page' } & Pick<DepositRequestPage, 'items' | 'nextCursor'>)
+  | { outcome: 'invalid-cursor' };
+
 export async function loadDepositRequestPage(
   db: Db,
   pools: readonly PoolSummary[],
   { cursor, search }: DepositRequestListQuery,
-): Promise<Pick<DepositRequestPage, 'items' | 'nextCursor'> | undefined> {
-  if (pools.length === 0) return cursor ? undefined : { items: [], nextCursor: null };
+): Promise<DepositRequestPageResult> {
+  if (pools.length === 0)
+    return cursor ? { outcome: 'invalid-cursor' } : { outcome: 'page', items: [], nextCursor: null };
   let requests = db.selectFrom('deposit_requests').where(
     'pool_id',
     'in',
@@ -79,7 +85,7 @@ export async function loadDepositRequestPage(
 
   if (cursor) {
     const boundary = await requests.select(['id', 'created_at']).where('id', '=', cursor).executeTakeFirst();
-    if (!boundary) return undefined;
+    if (!boundary) return { outcome: 'invalid-cursor' };
     // The timestamp bound lets the index skip newer rows before applying the ID tie-breaker.
     requests = requests
       .where('created_at', '<=', boundary.created_at)
@@ -94,6 +100,7 @@ export async function loadDepositRequestPage(
     .execute();
   const page = rows.slice(0, PAGE_SIZE);
   return {
+    outcome: 'page',
     items: page.map(toDepositRequest),
     nextCursor: rows.length > PAGE_SIZE ? (page.at(-1)?.id ?? null) : null,
   };

@@ -221,13 +221,13 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
     },
     depositRequests: {
       /** Retry an unsigned deposit request with the same ID and amounts. */
-      record: async (requestId: string, input: DepositRequestInput, options?: RequestOptions) =>
+      recordDepositRequest: async (requestId: string, input: DepositRequestInput, options?: RequestOptions) =>
         send<DepositRequest>(`/v1/deposit-requests/${encodePathSegment(requestId)}`, options, {
           method: 'PUT',
           body: input,
         }),
       /** Reads one page of unsigned requests for the operator's delegated pools, newest first. */
-      list: async ({ cursor, search, ...options }: DepositRequestListQuery & RequestOptions = {}) => {
+      listDepositRequests: async ({ cursor, search, ...options }: DepositRequestListQuery & RequestOptions = {}) => {
         const query = new URLSearchParams();
         if (cursor !== undefined) query.set('cursor', cursor);
         if (search !== undefined) query.set('search', search);

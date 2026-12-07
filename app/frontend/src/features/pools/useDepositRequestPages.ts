@@ -1,5 +1,6 @@
 import { DexClientError, type DepositRequestPage, type DexClient } from '@canton-dex/client';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { toError } from '../../app/helpers';
 
 interface RequestPages {
   search: string;
@@ -23,7 +24,7 @@ export function useDepositRequestPages(client: DexClient) {
   });
   const inFlight = useRef<AbortController | null>(null);
 
-  const read = useCallback(
+  const loadPage = useCallback(
     async (search: string, cursor: string | null = null) => {
       if (inFlight.current) return;
       const controller = new AbortController();
@@ -36,7 +37,7 @@ export function useDepositRequestPages(client: DexClient) {
       }));
 
       try {
-        const page = await client.depositRequests.list({
+        const page = await client.depositRequests.listDepositRequests({
           ...(search && { search }),
           ...(cursor && { cursor }),
           signal: controller.signal,
@@ -50,7 +51,7 @@ export function useDepositRequestPages(client: DexClient) {
         }));
       } catch (cause) {
         if (controller.signal.aborted) return;
-        const error = cause instanceof Error ? cause : new Error(String(cause));
+        const error = toError(cause);
         const discardResults =
           error instanceof DexClientError &&
           (error.kind === 'authentication' ||
@@ -71,12 +72,12 @@ export function useDepositRequestPages(client: DexClient) {
   );
 
   useEffect(() => {
-    void read('');
+    void loadPage('');
     return () => {
       inFlight.current?.abort();
       inFlight.current = null;
     };
-  }, [read]);
+  }, [loadPage]);
 
-  return { ...pages, read };
+  return { ...pages, loadPage };
 }

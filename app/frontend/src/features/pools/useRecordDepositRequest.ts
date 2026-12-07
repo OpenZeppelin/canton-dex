@@ -1,5 +1,5 @@
 import { DexClientError, type DepositRequestInput, type DexClient } from '@canton-dex/client';
-import { depositTermsKey } from '@canton-dex/shared';
+import { getDepositTermsKey } from '@canton-dex/shared';
 import { useRef } from 'react';
 
 interface DepositAttempt {
@@ -18,10 +18,10 @@ export function useRecordDepositRequest(client: DexClient): RecordDepositRequest
   const attempts = useRef(new Map<string, DepositAttempt>());
 
   return (input) => {
-    const key = depositTermsKey(input);
+    const key = getDepositTermsKey(input);
     const attempt = attempts.current.get(key) ?? { requestId: crypto.randomUUID() };
     attempts.current.set(key, attempt);
-    attempt.result ??= client.depositRequests.record(attempt.requestId, input).then(
+    attempt.result ??= client.depositRequests.recordDepositRequest(attempt.requestId, input).then(
       ({ requestId }) => ({
         requestId,
         acknowledge() {

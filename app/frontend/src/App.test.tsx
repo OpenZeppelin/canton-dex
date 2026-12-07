@@ -67,7 +67,7 @@ function operatorSetup() {
   return session;
 }
 
-function depositRequest(requestId: string, poolId = bitcoinPool.poolId): DepositRequest {
+function createDepositRequest(requestId: string, poolId = bitcoinPool.poolId): DepositRequest {
   return {
     requestId,
     poolId,
@@ -78,8 +78,8 @@ function depositRequest(requestId: string, poolId = bitcoinPool.poolId): Deposit
   };
 }
 
-function requestPage(id: string, nextCursor: string | null = null): DepositRequestPage {
-  return { items: [depositRequest(id)], nextCursor, pools: [bitcoinPool] };
+function createRequestPage(id: string, nextCursor: string | null = null): DepositRequestPage {
+  return { items: [createDepositRequest(id)], nextCursor, pools: [bitcoinPool] };
 }
 
 function resolveInAct<T>(pending: PromiseWithResolvers<T>, value: T) {
@@ -123,7 +123,7 @@ it('uses the backend operator role to open the review queue and can sign out', a
   show();
   await screen.findByRole('heading', { name: 'Onboarding requests' });
   expect(loadOwnOnboarding).not.toHaveBeenCalled();
-  expect(client.depositRequests.list).not.toHaveBeenCalled();
+  expect(client.depositRequests.listDepositRequests).not.toHaveBeenCalled();
   expect(screen.queryByRole('link', { name: 'Pools' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
   expect(auth.logout).toHaveBeenCalledOnce();
@@ -131,9 +131,9 @@ it('uses the backend operator role to open the review queue and can sign out', a
 
 it('lets the operator inspect unsigned deposit requests after retrying the initial read', async () => {
   const { client, show } = operatorSetup();
-  const list = client.depositRequests.list
+  const list = client.depositRequests.listDepositRequests
     .mockRejectedValueOnce(new Error('Requests unavailable'))
-    .mockResolvedValue(requestPage('deposit-a'));
+    .mockResolvedValue(createRequestPage('deposit-a'));
   show();
   await clickButton('Deposit requests');
   await screen.findByText('Requests unavailable');
@@ -156,12 +156,12 @@ it('lets the operator inspect unsigned deposit requests after retrying the initi
 
 it('sends explicit searches, appends a page, and refreshes the first page of the active search', async () => {
   const { client, show } = operatorSetup();
-  const list = client.depositRequests.list
-    .mockResolvedValueOnce(requestPage('initial', 'initial-cursor'))
-    .mockResolvedValueOnce(requestPage('search-first', 'search-cursor'))
-    .mockResolvedValueOnce(requestPage('search-next'))
-    .mockResolvedValueOnce(requestPage('refreshed'))
-    .mockResolvedValueOnce(requestPage('all-requests'));
+  const list = client.depositRequests.listDepositRequests
+    .mockResolvedValueOnce(createRequestPage('initial', 'initial-cursor'))
+    .mockResolvedValueOnce(createRequestPage('search-first', 'search-cursor'))
+    .mockResolvedValueOnce(createRequestPage('search-next'))
+    .mockResolvedValueOnce(createRequestPage('refreshed'))
+    .mockResolvedValueOnce(createRequestPage('all-requests'));
   show();
   await clickButton('Deposit requests');
   await screen.findByRole('button', { name: 'Details for request initial' });
@@ -201,11 +201,11 @@ it('sends explicit searches, appends a page, and refreshes the first page of the
 
 it('retries a transient page failure with the same cursor and restarts after the cursor expires', async () => {
   const { client, show } = operatorSetup();
-  const list = client.depositRequests.list
-    .mockResolvedValueOnce(requestPage('previous', 'page-cursor'))
+  const list = client.depositRequests.listDepositRequests
+    .mockResolvedValueOnce(createRequestPage('previous', 'page-cursor'))
     .mockRejectedValueOnce(new Error('Next page unavailable'))
     .mockRejectedValueOnce(new DexClientError('http', 'Cursor expired', { status: 400 }))
-    .mockResolvedValueOnce(requestPage('restarted'));
+    .mockResolvedValueOnce(createRequestPage('restarted'));
   show();
   await clickButton('Deposit requests');
   await screen.findByRole('button', { name: 'Details for request previous' });
@@ -225,13 +225,13 @@ it('retries a transient page failure with the same cursor and restarts after the
 
 it('drops requests for newly out-of-scope pools when appending and clears the list on access denial', async () => {
   const { client, show } = operatorSetup();
-  const list = client.depositRequests.list
+  const list = client.depositRequests.listDepositRequests
     .mockResolvedValueOnce({
-      items: [depositRequest('gold-revoked', goldPool.poolId), depositRequest('btc-retained')],
+      items: [createDepositRequest('gold-revoked', goldPool.poolId), createDepositRequest('btc-retained')],
       nextCursor: 'page-cursor',
       pools: [bitcoinPool, goldPool],
     })
-    .mockResolvedValueOnce(requestPage('btc-appended'))
+    .mockResolvedValueOnce(createRequestPage('btc-appended'))
     .mockRejectedValueOnce(new DexClientError('http', 'Access denied', { status: 403 }))
     .mockRejectedValueOnce(new Error('Service unavailable'));
   show();
@@ -255,17 +255,17 @@ it('drops requests for newly out-of-scope pools when appending and clears the li
 it('keeps the operator list idle on focus, tab visibility changes, and elapsed time', async () => {
   vi.useFakeTimers();
   const { client, show } = operatorSetup();
-  client.depositRequests.list.mockResolvedValue(requestPage('deposit-a'));
+  client.depositRequests.listDepositRequests.mockResolvedValue(createRequestPage('deposit-a'));
   const { unmount } = show();
   try {
     await act(async () => {});
-    expect(client.depositRequests.list).not.toHaveBeenCalled();
+    expect(client.depositRequests.listDepositRequests).not.toHaveBeenCalled();
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Deposit requests' }));
       await Promise.resolve();
     });
     expect(screen.getByRole('button', { name: 'Details for request deposit-a' })).toBeDefined();
-    expect(client.depositRequests.list).toHaveBeenCalledOnce();
+    expect(client.depositRequests.listDepositRequests).toHaveBeenCalledOnce();
 
     const visibility = vi.spyOn(document, 'visibilityState', 'get');
     await act(async () => {
@@ -276,7 +276,7 @@ it('keeps the operator list idle on focus, tab visibility changes, and elapsed t
       fireEvent(window, new Event('focus'));
       await vi.advanceTimersByTimeAsync(120_000);
     });
-    expect(client.depositRequests.list).toHaveBeenCalledOnce();
+    expect(client.depositRequests.listDepositRequests).toHaveBeenCalledOnce();
     expect(client.pools.listPools).not.toHaveBeenCalled();
   } finally {
     unmount();
@@ -287,9 +287,9 @@ it('keeps the operator list idle on focus, tab visibility changes, and elapsed t
 it('aborts a request list read when the operator leaves the section', async () => {
   const { client, show } = operatorSetup();
   const pending = Promise.withResolvers<DepositRequestPage>();
-  const list = client.depositRequests.list
+  const list = client.depositRequests.listDepositRequests
     .mockReturnValueOnce(pending.promise)
-    .mockResolvedValueOnce(requestPage('new-section'));
+    .mockResolvedValueOnce(createRequestPage('new-section'));
   show();
   await clickButton('Deposit requests');
   await waitFor(() => {
@@ -304,13 +304,13 @@ it('aborts a request list read when the operator leaves the section', async () =
 
   await clickButton('Deposit requests');
   await screen.findByRole('button', { name: 'Details for request new-section' });
-  await resolveInAct(pending, requestPage('old-section'));
+  await resolveInAct(pending, createRequestPage('old-section'));
   expect(screen.queryByRole('button', { name: 'Details for request old-section' })).toBeNull();
 });
 
 it('closes open request details when it can no longer verify the operator profile', async () => {
   const { client, show } = operatorSetup();
-  client.depositRequests.list.mockResolvedValue(requestPage('deposit-b'));
+  client.depositRequests.listDepositRequests.mockResolvedValue(createRequestPage('deposit-b'));
   show();
   await clickButton('Deposit requests');
   fireEvent.click(await screen.findByRole('button', { name: 'Details for request deposit-b' }));
@@ -347,7 +347,7 @@ it('opens the new role on its initial screen when the account role changes', asy
   fireEvent(document, new Event('visibilitychange'));
   await screen.findByRole('heading', { name: 'Onboarding requests' });
   expect(screen.queryByRole('form', { name: 'Amounts' })).toBeNull();
-  expect(client.depositRequests.list).not.toHaveBeenCalled();
+  expect(client.depositRequests.listDepositRequests).not.toHaveBeenCalled();
 });
 
 it('opens the pools from the navbar and keeps the application draft behind them', async () => {
@@ -370,12 +370,12 @@ it('reuses the request ID for the same decimal amounts after an uncertain submis
   const { client, show } = traderSetup();
   client.loadProfile.mockResolvedValueOnce(trader).mockRejectedValueOnce(new Error('Account unavailable'));
   client.pools.listPools.mockResolvedValue([{ ...bitcoinPool, spotPrice: null }]);
-  const record = client.depositRequests.record
+  const record = client.depositRequests.recordDepositRequest
     .mockRejectedValueOnce(new Error('Response lost'))
     .mockRejectedValueOnce(
       new DexClientError('http', 'HTTP 409: This deposit request ID is already in use', { status: 409 }),
     )
-    .mockImplementation((id, input) => Promise.resolve({ ...depositRequest(id), ...input }));
+    .mockImplementation((id, input) => Promise.resolve({ ...createDepositRequest(id), ...input }));
   show();
 
   await openBitcoinPool();
@@ -411,10 +411,10 @@ it('reuses the request ID for the same decimal amounts after an uncertain submis
 it('uses a new request ID when another trader submits the same deposit after a lost response', async () => {
   const { client, show, emit } = traderSetup();
   const secondTrader = { ...trader, accountId: 'account-b', displayName: 'Trader B' };
-  const record = client.depositRequests.record
+  const record = client.depositRequests.recordDepositRequest
     .mockRejectedValueOnce(new Error('Response lost'))
     .mockImplementation((id, input) =>
-      Promise.resolve({ ...depositRequest(id), ...input, traderAccountId: secondTrader.accountId }),
+      Promise.resolve({ ...createDepositRequest(id), ...input, traderAccountId: secondTrader.accountId }),
     );
   show();
   await openBitcoinPool();
@@ -438,9 +438,9 @@ it('uses a new request ID when another trader submits the same deposit after a l
 it('shows a recorded request when the trader retries after navigating away during submission', async () => {
   const { client, show } = traderSetup();
   const pending = Promise.withResolvers<undefined>();
-  const record = client.depositRequests.record.mockImplementationOnce(async (id, input) => {
+  const record = client.depositRequests.recordDepositRequest.mockImplementationOnce(async (id, input) => {
     await pending.promise;
-    return { ...depositRequest(id), ...input };
+    return { ...createDepositRequest(id), ...input };
   });
   show();
   await openBitcoinPool();
@@ -460,9 +460,9 @@ it('preserves the deposit confirmation when the tab returns and the account refr
   client.loadProfile.mockResolvedValueOnce(trader).mockRejectedValueOnce(new Error('Account unavailable'));
   const visibility = vi.spyOn(document, 'visibilityState', 'get');
   const pending = Promise.withResolvers<undefined>();
-  const record = client.depositRequests.record.mockImplementationOnce(async (id, input) => {
+  const record = client.depositRequests.recordDepositRequest.mockImplementationOnce(async (id, input) => {
     await pending.promise;
-    return { ...depositRequest(id), ...input };
+    return { ...createDepositRequest(id), ...input };
   });
   show();
   await openBitcoinPool();
