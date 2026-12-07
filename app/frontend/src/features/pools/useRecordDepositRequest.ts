@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useAction } from '../../app/async';
 import { useWalletConnection } from '../../app/walletConnection';
 
-export function useDepositApproval(client: DexClient, poolId: string) {
+export function useRecordDepositRequest(client: DexClient, poolId: string) {
   const { connection, identity, snapSession, cip103Wallet } = useWalletConnection();
   const pendingKey = JSON.stringify(['deposit-request', identity, poolId]);
   const [status, setStatus] = useState<DepositStatus | { outcome: 'requote' } | undefined>(() => {

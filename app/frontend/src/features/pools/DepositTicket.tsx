@@ -5,7 +5,7 @@ import { Button, Card, Input, Label, LoadingButton } from '@openzeppelin/ui-comp
 import { useEffect, useId, useRef, useState } from 'react';
 import { ErrorBanner } from '../../app/async';
 import { toError } from '../../app/helpers';
-import { useDepositApproval } from './useDepositApproval';
+import { useRecordDepositRequest } from './useRecordDepositRequest';
 
 const defaultSlippageBps = '50';
 const quoteDelayMs = 300;
@@ -32,7 +32,7 @@ export function DepositTicket({
   const [quoteError, setQuoteError] = useState<Error>();
   const [reviewing, setReviewing] = useState(false);
   const [keyIndex, setKeyIndex] = useState('0');
-  const approval = useDepositApproval(client, poolId);
+  const approval = useRecordDepositRequest(client, poolId);
   const { pendingId, confirmedId } = approval;
   const validSlippage = /^\d+$/.test(slippage) && isDepositSlippage(Number(slippage));
   const needsQuote =
