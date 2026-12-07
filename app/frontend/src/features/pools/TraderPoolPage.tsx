@@ -1,37 +1,34 @@
-import type { PoolSummary, Position } from '@canton-dex/client';
+import type { DexClient, PoolSummary } from '@canton-dex/client';
 import { Button, Card, CardContent, CardHeader } from '@openzeppelin/ui-components';
 import { useEffect, useId, useRef } from 'react';
+import { useAsync } from '../../app/async';
 import { DepositTicket } from './DepositTicket';
+import { getPositionRead } from './helpers';
 import { PositionCard } from './PositionCard';
 import { TokenPair } from './TokenPair';
 import type { RecordDepositRequest } from './useRecordDepositRequest';
 import { WithdrawTicket } from './WithdrawTicket';
 
-/** The trader's positions as read so far: `data` stays undefined until the first read succeeds. */
-export interface PositionsRead {
-  data: Position[] | undefined;
-  error: Error | undefined;
-  reload: () => void;
-}
-
 export function TraderPoolPage({
+  client,
   pool,
   spotPrice,
   canDeposit,
   accessLabel,
-  positions,
   recordDepositRequest,
   onBack,
 }: {
+  client: DexClient;
   pool: PoolSummary;
   spotPrice: string | null;
   canDeposit: boolean;
   accessLabel: string;
-  positions: PositionsRead;
   recordDepositRequest: RecordDepositRequest;
   onBack: () => void;
 }) {
-  const position = positions.data?.find((candidate) => candidate.poolId === pool.poolId);
+  // The page is mounted only while its pool is open, so a reopened pool reads its position afresh.
+  const positions = useAsync((signal) => client.positions.listPositions({ signal }), { pollWhile: () => true });
+  const positionRead = getPositionRead(positions, pool.poolId);
   const heading = useRef<HTMLHeadingElement>(null);
   const accessStatusId = useId();
   const poolNameId = useId();
@@ -79,13 +76,7 @@ export function TraderPoolPage({
               </div>
             </CardContent>
           </Card>
-          <PositionCard
-            pool={pool}
-            position={position}
-            loaded={positions.data !== undefined}
-            error={positions.error}
-            onRetry={positions.reload}
-          />
+          <PositionCard pool={pool} positionRead={positionRead} onRetry={positions.reload} />
         </div>
         <div className="grid gap-6">
           <DepositTicket
@@ -95,7 +86,7 @@ export function TraderPoolPage({
             accessStatusId={accessStatusId}
             recordDepositRequest={recordDepositRequest}
           />
-          <WithdrawTicket position={position} />
+          <WithdrawTicket positionRead={positionRead} />
         </div>
       </div>
     </section>

@@ -1,22 +1,23 @@
-import type { Position } from '@canton-dex/client';
 import { DAML_DECIMAL_PLACES, decimalToUnits, isPositiveDecimal, isQuantized } from '@canton-dex/shared';
 import { Button, Card, Input, Label } from '@openzeppelin/ui-components';
 import { useId, useState } from 'react';
-import { withdrawalsUnavailableMessage } from './helpers';
+import { withdrawalsUnavailableMessage, type PositionRead } from './helpers';
 
 /** The LP amount a trader wants to redeem. The request itself is not available yet. */
-export function WithdrawTicket({ position }: { position: Position | undefined }) {
+export function WithdrawTicket({ positionRead }: { positionRead: PositionRead }) {
   const headingId = useId();
   const inputId = `${headingId}-lp`;
   const noteId = `${headingId}-note`;
   const [lpAmount, setLpAmount] = useState('');
-  const available = position?.lpAvailable ?? '0';
+  const position = positionRead.outcome === 'current' ? positionRead.position : undefined;
+  // Known only while the last read is current, so neither Max nor the limit uses a stale position.
+  const lpAvailable = positionRead.outcome === 'current' ? (position?.lpAvailable ?? '0') : undefined;
   const amount = lpAmount.trim();
-  const valid =
-    isPositiveDecimal(amount) &&
-    isQuantized(amount, DAML_DECIMAL_PLACES) &&
-    decimalToUnits(amount) <= decimalToUnits(available);
-  const invalid = amount !== '' && !valid;
+  const isWellFormed = isPositiveDecimal(amount) && isQuantized(amount, DAML_DECIMAL_PLACES);
+  const exceedsAvailable =
+    isWellFormed && lpAvailable !== undefined && decimalToUnits(amount) > decimalToUnits(lpAvailable);
+  const invalid = amount !== '' && (!isWellFormed || exceedsAvailable);
+  const limit = lpAvailable === undefined ? '' : ` up to ${lpAvailable} LP`;
 
   return (
     <Card className="liquidity-create-ticket">
@@ -37,7 +38,7 @@ export function WithdrawTicket({ position }: { position: Position | undefined })
               size="sm"
               disabled={!position}
               onClick={() => {
-                setLpAmount(available);
+                if (position) setLpAmount(position.lpAvailable);
               }}
             >
               Max
@@ -55,10 +56,12 @@ export function WithdrawTicket({ position }: { position: Position | undefined })
               setLpAmount(event.target.value);
             }}
           />
-          <span className="pool-caption tabular-nums">{available} LP available</span>
+          <span className="pool-caption tabular-nums">
+            {lpAvailable === undefined ? 'Available LP unknown' : `${lpAvailable} LP available`}
+          </span>
           {invalid && (
             <p className="text-xs text-destructive" id={`${inputId}-error`}>
-              Enter a positive amount up to {available} LP with at most {DAML_DECIMAL_PLACES} decimal places.
+              Enter a positive amount{limit} with at most {DAML_DECIMAL_PLACES} decimal places.
             </p>
           )}
         </div>
