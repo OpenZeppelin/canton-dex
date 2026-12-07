@@ -4,18 +4,26 @@ import type { CallerSdk } from './ledger.js';
 
 type SdkHolding = Awaited<ReturnType<CallerSdk['token']['v2']['utxos']['list']>>[number];
 
-/** The token standard's view of a holding, and when its contract was created: a relative lock counts from then. */
+/**
+ * The token standard's view of a holding, when its contract was created (a relative lock counts from then)
+ * and who signed it.
+ */
 export interface HoldingRecord {
   readonly view: SdkHolding['interfaceViewValue'];
   readonly createdAt: string;
+  readonly signatories: readonly string[];
 }
 
-/** Totals the owner's holdings among these, per instrument. A holding whose lock has expired counts as available. */
+/**
+ * Totals the owner's holdings among these, per instrument. A holding whose lock has expired counts as
+ * available. A registry admin signs every holding it issues, so a holding whose view names an admin who
+ * did not sign it was created by someone else and is left out.
+ */
 export function sumHoldings(holdings: readonly HoldingRecord[], owner: string): Balance[] {
   const totals = new Map<string, { admin: string; instrumentId: string; available: bigint; locked: bigint }>();
-  for (const { view, createdAt } of holdings) {
+  for (const { view, createdAt, signatories } of holdings) {
     const { account, instrumentId, amount, lock } = view;
-    if (account.owner !== owner) continue;
+    if (account.owner !== owner || !signatories.includes(instrumentId.admin)) continue;
     const key = JSON.stringify([instrumentId.admin, instrumentId.id]);
     const total = totals.get(key) ?? {
       admin: instrumentId.admin,
@@ -40,6 +48,7 @@ export async function loadHoldingTotals(sdk: CallerSdk, party: string): Promise<
     holdings.map(({ interfaceViewValue, activeContract }) => ({
       view: interfaceViewValue,
       createdAt: activeContract.createdEvent.createdAt,
+      signatories: activeContract.createdEvent.signatories,
     })),
     party,
   );
