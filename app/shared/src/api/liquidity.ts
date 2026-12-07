@@ -62,6 +62,25 @@ export function calculateLiquidityRatio(
   return unitsToDecimal(rounding === 'up' && discarded ? roundedDown + step : roundedDown);
 }
 
+/** The basis points in one whole: a tolerance of `BASIS_POINTS` would accept nothing back. */
+export const BASIS_POINTS = 10_000;
+
+/** The least each payout of the quote may settle at, `toleranceBps` below it, rounded down to its token's precision. */
+export function calculateMinimumPayouts(
+  quote: WithdrawalQuote,
+  toleranceBps: number,
+  { baseDecimals, quoteDecimals }: { baseDecimals: number; quoteDecimals: number },
+): WithdrawalQuote {
+  if (!Number.isInteger(toleranceBps) || toleranceBps < 0 || toleranceBps >= BASIS_POINTS)
+    throw new RangeError(`A tolerance is a whole number of basis points below ${String(BASIS_POINTS)}`);
+  const kept = String(BASIS_POINTS - toleranceBps);
+  const whole = String(BASIS_POINTS);
+  return {
+    baseAmount: calculateLiquidityRatio(baseDecimals, 'down', quote.baseAmount, kept, whole),
+    quoteAmount: calculateLiquidityRatio(quoteDecimals, 'down', quote.quoteAmount, kept, whole),
+  };
+}
+
 /** What `lpAmount` redeems to from the reserves, each payout rounded down to its token's precision. */
 export function quoteWithdrawal(
   reserves: PoolReserves,

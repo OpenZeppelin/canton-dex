@@ -8,6 +8,7 @@ import type {
   PartyStatus,
   PartyTopology,
   Role,
+  WithdrawalStatus,
 } from '@canton-dex/shared';
 
 type Nullable<T> = ColumnType<T | null, T | null | undefined, T | null>;
@@ -66,10 +67,21 @@ export interface DepositRequestsTable {
   created_at: Generated<string>;
 }
 
+export interface WithdrawalRequestsTable {
+  id: string;
+  trader_account_id: string;
+  pool_id: string;
+  lp_amount: string;
+  tolerance_bps: number;
+  status: Generated<WithdrawalStatus>;
+  created_at: Generated<string>;
+}
+
 export interface Database {
   accounts: AccountsTable;
   onboardings: OnboardingsTable;
   deposit_requests: DepositRequestsTable;
+  withdrawal_requests: WithdrawalRequestsTable;
 }
 
 export type Db = Kysely<Database>;

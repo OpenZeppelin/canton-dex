@@ -16,6 +16,8 @@ Use these words for these things in identifiers, comments and docs.
 | verified party | The account's party once it is registered or linked. | confirmed, bound |
 | deposit request | A trader's request to add both tokens to a pool, recorded by the DEX. It is unsigned: the wallet has signed nothing and the ledger holds nothing for it. | |
 | spot price | Quote tokens per base token, from the pool's current reserves. | current price |
+| withdrawal request | A trader's request to redeem LP tokens of a pool, recorded by the DEX. While unsigned, the wallet has signed nothing and the ledger holds nothing for it. | redemption |
+| tolerance | How far below its estimate a payout may settle, in basis points. The trader chooses it. | slippage |
 | position | What a trader's LP tokens of one pool stand for: the LP amount, the share of the pool and what it redeems to today. | stake, LP balance |
 
 - Use one word per concept. Add a term to this table before you introduce a new one.

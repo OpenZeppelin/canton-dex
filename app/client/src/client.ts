@@ -24,6 +24,10 @@ import type {
   ReviewDecision,
   WalletFaucetGrant,
   WalletUser,
+  WithdrawalRequest,
+  WithdrawalRequestInput,
+  WithdrawalRequestListQuery,
+  WithdrawalRequestPage,
 } from '@canton-dex/shared';
 
 export interface RequestOptions {
@@ -238,6 +242,26 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
         if (search !== undefined) query.set('search', search);
         const suffix = query.size ? `?${query.toString()}` : '';
         return send<DepositRequestPage>(`/v1/deposit-requests${suffix}`, options);
+      },
+    },
+    withdrawalRequests: {
+      /** Retry an unsigned withdrawal request with the same ID and terms. */
+      recordWithdrawalRequest: async (requestId: string, input: WithdrawalRequestInput, options?: RequestOptions) =>
+        send<WithdrawalRequest>(`/v1/withdrawal-requests/${encodePathSegment(requestId)}`, options, {
+          method: 'PUT',
+          body: input,
+        }),
+      /** Reads one page of withdrawal requests for the operator's delegated pools, newest first. */
+      listWithdrawalRequests: async ({
+        cursor,
+        search,
+        ...options
+      }: WithdrawalRequestListQuery & RequestOptions = {}) => {
+        const query = new URLSearchParams();
+        if (cursor !== undefined) query.set('cursor', cursor);
+        if (search !== undefined) query.set('search', search);
+        const suffix = query.size ? `?${query.toString()}` : '';
+        return send<WithdrawalRequestPage>(`/v1/withdrawal-requests${suffix}`, options);
       },
     },
     admin: {

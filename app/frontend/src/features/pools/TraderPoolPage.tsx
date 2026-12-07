@@ -5,6 +5,7 @@ import { DepositTicket } from './DepositTicket';
 import { PositionCard } from './PositionCard';
 import { TokenPair } from './TokenPair';
 import type { RecordDepositRequest } from './useRecordDepositRequest';
+import type { RecordWithdrawalRequest } from './useRecordWithdrawalRequest';
 import { WithdrawTicket } from './WithdrawTicket';
 
 /** The trader's positions as read so far: `data` stays undefined until the first read succeeds. */
@@ -21,6 +22,7 @@ export function TraderPoolPage({
   accessLabel,
   positions,
   recordDepositRequest,
+  recordWithdrawalRequest,
   onBack,
 }: {
   pool: PoolSummary;
@@ -29,6 +31,7 @@ export function TraderPoolPage({
   accessLabel: string;
   positions: PositionsRead;
   recordDepositRequest: RecordDepositRequest;
+  recordWithdrawalRequest: RecordWithdrawalRequest;
   onBack: () => void;
 }) {
   const position = positions.data?.find((candidate) => candidate.poolId === pool.poolId);
@@ -95,7 +98,13 @@ export function TraderPoolPage({
             accessStatusId={accessStatusId}
             recordDepositRequest={recordDepositRequest}
           />
-          <WithdrawTicket position={position} />
+          <WithdrawTicket
+            pool={pool}
+            position={position}
+            canWithdraw={canDeposit}
+            accessStatusId={accessStatusId}
+            recordWithdrawalRequest={recordWithdrawalRequest}
+          />
         </div>
       </div>
     </section>

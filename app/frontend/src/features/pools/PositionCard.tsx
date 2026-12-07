@@ -2,6 +2,7 @@ import type { PoolSummary, Position } from '@canton-dex/client';
 import { Card, CardContent, CardHeader } from '@openzeppelin/ui-components';
 import { useId } from 'react';
 import { ErrorBanner } from '../../app/async';
+import { DefinitionList } from './DefinitionList';
 import { formatPoolShare, positionLoadErrorMessage } from './helpers';
 
 /** The trader's LP tokens in the open pool, the share of the pool they stand for and what they redeem to today. */
@@ -20,7 +21,7 @@ export function PositionCard({
   onRetry: () => void;
 }) {
   const headingId = useId();
-  const rows = position && [
+  const rows: readonly (readonly [string, string])[] | undefined = position && [
     [
       'LP tokens',
       position.lpLocked === '0' ? position.lpAvailable : `${position.lpAvailable} + ${position.lpLocked} locked`,
@@ -41,16 +42,7 @@ export function PositionCard({
         {!error &&
           !position &&
           (loaded ? <p>No LP tokens in this pool.</p> : <p role="status">Loading your position…</p>)}
-        {rows && (
-          <dl className="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-5 gap-y-2 text-sm">
-            {rows.map(([label, value]) => (
-              <div key={label} className="contents">
-                <dt className="pool-caption">{label}</dt>
-                <dd className="wrap-anywhere tabular-nums">{value}</dd>
-              </div>
-            ))}
-          </dl>
-        )}
+        {rows && <DefinitionList rows={rows} valueClassName="tabular-nums" />}
       </CardContent>
     </Card>
   );
