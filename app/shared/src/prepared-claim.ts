@@ -2,7 +2,7 @@
  * Checks on a prepared faucet claim. The backend prepares the claim and the wallet adapter runs these
  * before signing, because a signature over an unchecked hash authorizes whatever transaction has that hash.
  */
-import type { Exercise, Value } from '@canton-network/core-ledger-proto';
+import type { Exercise, PreparedTransaction, Value } from '@canton-network/core-ledger-proto';
 import { decodePreparedTransaction, hashPreparedTransaction } from '@canton-network/core-tx-visualizer';
 import {
   decimalToUnits,
@@ -23,12 +23,18 @@ function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw new ClaimMismatch(message);
 }
 
-function isOnlyParty(parties: readonly string[] | undefined, party: string): boolean {
+const HASH_BYTES = 32;
+
+export function verifyPreparedValue(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
+export function isOnlyParty(parties: readonly string[] | undefined, party: string): boolean {
   return parties?.length === 1 && parties[0] === party;
 }
 
 /** Reads a record's fields by label. A record without labels, or with a repeated one, has no readable fields. */
-function getRecordFields(value: Value | undefined): Map<string, Value> {
+export function getRecordFields(value: Value | undefined): Map<string, Value> {
   const fields = new Map<string, Value>();
   if (value?.sum.oneofKind !== 'record') return fields;
   for (const { label, value: field } of value.sum.record.fields) {
@@ -38,11 +44,16 @@ function getRecordFields(value: Value | undefined): Map<string, Value> {
   return fields;
 }
 
-function getScalar(value: Value | undefined, kind: 'party' | 'text' | 'numeric'): string | undefined {
+export function getScalar(
+  value: Value | undefined,
+  kind: 'party' | 'text' | 'numeric' | 'contractId' | 'timestamp',
+): string | undefined {
   const sum = value?.sum;
   if (sum?.oneofKind === 'party' && kind === 'party') return sum.party;
   if (sum?.oneofKind === 'text' && kind === 'text') return sum.text;
   if (sum?.oneofKind === 'numeric' && kind === 'numeric') return sum.numeric;
+  if (sum?.oneofKind === 'contractId' && kind === 'contractId') return sum.contractId;
+  if (sum?.oneofKind === 'timestamp' && kind === 'timestamp') return sum.timestamp;
   return undefined;
 }
 
@@ -58,12 +69,55 @@ function parseGrantedAmounts(value: Value | undefined): TokenAmount[] {
 }
 
 /** Recomputes the participant's 32-byte hash of a base64 prepared transaction. */
-export async function computePreparedTransactionHash(preparedTransaction: string): Promise<Uint8Array<ArrayBuffer>> {
+export async function computePreparedTransactionHash(preparedTransaction: string | PreparedTransaction) {
   return base64ToBytes(
     await hashPreparedTransaction(preparedTransaction, 'base64', {
       hashingScheme: PREPARED_TRANSACTION_HASHING_SCHEME,
     }),
   );
+}
+
+/** Verifies the signing party, transaction tree and hash against the same decoded bytes. */
+export async function verifyPreparedExercise(
+  preparation: { preparedTransaction: string; hash: string },
+  partyId: string,
+  operation: 'claim' | 'deposit',
+) {
+  const verify: typeof verifyPreparedValue = operation === 'claim' ? check : verifyPreparedValue;
+  const decoded = decodePreparedTransaction(preparation.preparedTransaction);
+  const { transaction, metadata } = decoded;
+  verify(transaction && metadata, `The prepared ${operation} is incomplete`);
+  verify(isOnlyParty(metadata.submitterInfo?.actAs, partyId), `The ${operation} does not act as this party alone`);
+
+  const created = new Set<string>();
+  const nodes = new Map<string, Exercise | null>();
+  for (const { nodeId, versionedNode } of transaction.nodes) {
+    verify(versionedNode.oneofKind === 'v1' && !nodes.has(nodeId), `The ${operation} holds an unreadable node`);
+    const { nodeType } = versionedNode.v1;
+    verify(
+      nodeType.oneofKind !== 'rollback' && nodeType.oneofKind !== undefined,
+      `The ${operation} holds an unexpected node`,
+    );
+    if (nodeType.oneofKind === 'create') created.add(nodeType.create.contractId);
+    nodes.set(nodeId, nodeType.oneofKind === 'exercise' ? nodeType.exercise : null);
+  }
+
+  const [rootId] = transaction.roots;
+  const root = transaction.roots.length === 1 && rootId !== undefined ? nodes.get(rootId) : undefined;
+  verify(root, `The transaction is not a single ${operation}`);
+  const inputs = metadata.inputContracts.flatMap(({ contract }) => (contract.oneofKind === 'v1' ? [contract.v1] : []));
+  const consumedInputs = [...nodes.values()].filter(
+    (exercise): exercise is Exercise => !!exercise?.consuming && !created.has(exercise.contractId),
+  );
+  const described = base64ToBytes(preparation.hash);
+  const hash = await computePreparedTransactionHash(decoded);
+  verify(
+    hash.length === HASH_BYTES &&
+      described.length === hash.length &&
+      hash.every((byte, index) => byte === described[index]),
+    `The hash is not the hash of the prepared ${operation}`,
+  );
+  return { root, inputs, metadata, consumedInputs, hash };
 }
 
 /**
@@ -77,25 +131,7 @@ export async function verifyPreparedClaim(
   preparation: FaucetPreparation,
   partyId: string,
 ): Promise<{ hash: Uint8Array<ArrayBuffer>; amounts: TokenAmount[] }> {
-  const { transaction, metadata } = decodePreparedTransaction(preparation.preparedTransaction);
-  check(transaction && metadata, 'The prepared claim is incomplete');
-  check(isOnlyParty(metadata.submitterInfo?.actAs, partyId), 'The claim does not act as this party alone');
-
-  const exercises: Exercise[] = [];
-  const created = new Set<string>();
-  const nodes = new Map<string, Exercise | null>();
-  for (const { nodeId, versionedNode } of transaction.nodes) {
-    check(versionedNode.oneofKind === 'v1' && !nodes.has(nodeId), 'The claim holds an unreadable node');
-    const { nodeType } = versionedNode.v1;
-    check(nodeType.oneofKind !== 'rollback' && nodeType.oneofKind !== undefined, 'The claim holds an unexpected node');
-    if (nodeType.oneofKind === 'create') created.add(nodeType.create.contractId);
-    if (nodeType.oneofKind === 'exercise') exercises.push(nodeType.exercise);
-    nodes.set(nodeId, nodeType.oneofKind === 'exercise' ? nodeType.exercise : null);
-  }
-
-  const [rootId] = transaction.roots;
-  const claim = transaction.roots.length === 1 && rootId !== undefined ? nodes.get(rootId) : undefined;
-  check(claim, 'The transaction is not a single claim');
+  const { root: claim, inputs, consumedInputs, hash } = await verifyPreparedExercise(preparation, partyId, 'claim');
   check(
     claim.choiceId === FAUCET_CLAIM_CHOICE &&
       claim.templateId?.moduleName === FAUCET_GRANT_MODULE &&
@@ -105,14 +141,11 @@ export async function verifyPreparedClaim(
       isOnlyParty(claim.actingParties, partyId),
     'The transaction does not claim a test-token grant as this party',
   );
-  for (const exercise of exercises) {
-    check(
-      !exercise.consuming || exercise === claim || created.has(exercise.contractId),
-      'The claim consumes a contract other than its grant',
-    );
-  }
+  check(
+    consumedInputs.every((exercise) => exercise === claim),
+    'The claim consumes a contract other than its grant',
+  );
 
-  const inputs = metadata.inputContracts.flatMap(({ contract }) => (contract.oneofKind === 'v1' ? [contract.v1] : []));
   const grant = inputs.find(({ contractId }) => contractId === claim.contractId);
   check(
     grant?.templateId?.packageId === claim.templateId.packageId &&
@@ -134,11 +167,5 @@ export async function verifyPreparedClaim(
     'The grant holds other amounts than the venue described',
   );
 
-  const described = base64ToBytes(preparation.hash);
-  const hash = await computePreparedTransactionHash(preparation.preparedTransaction);
-  check(
-    hash.length === 32 && described.length === hash.length && hash.every((byte, index) => byte === described[index]),
-    'The hash is not the hash of the prepared claim',
-  );
   return { hash, amounts };
 }

@@ -1,7 +1,11 @@
 import { status } from '@grpc/grpc-js';
-import { decimalToUnits, unitsToDecimal } from '@canton-dex/shared';
+import { decimalToUnits, unitsToDecimal, type DisclosedContract } from '@canton-dex/shared';
+import type { LedgerCommonSchemas } from '@canton-network/wallet-sdk';
 
 export type JsonObject = Record<string, unknown>;
+
+/** Canton fixes ledger time at preparation for choices that call getTime. Allow time to sequence the submission. */
+export const signingWindowMs = 45_000;
 
 /** Narrows an untyped contract payload field to an object; arrays and scalars are rejected. */
 export function requireObject(value: unknown): JsonObject {
@@ -20,6 +24,12 @@ export function requireList(value: unknown): unknown[] {
 export function requireText(value: unknown): string {
   if (typeof value !== 'string' || !value) throw new Error('Expected a nonempty string in the contract payload');
   return value;
+}
+
+type DisclosureFields = Pick<LedgerCommonSchemas['CreatedEvent'], keyof DisclosedContract>;
+
+export function toDisclosedContract({ contractId, templateId, createdEventBlob }: DisclosureFields): DisclosedContract {
+  return { contractId, templateId, createdEventBlob: requireText(createdEventBlob) };
 }
 
 const INVALID_TIMESTAMP_MESSAGE = 'Invalid ledger timestamp';

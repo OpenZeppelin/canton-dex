@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { PREPARED_TRANSACTION_HASHING_SCHEME as HASHING_SCHEME, type PartyTopology } from '@canton-dex/shared';
-import type { Command, Contract, LedgerApi } from './ledger.js';
+import type { DisclosedContract, PartyTopology } from '@canton-dex/shared';
+import { PREPARED_TRANSACTION_HASHING_SCHEME as HASHING_SCHEME } from '@canton-dex/shared';
+import { toDisclosedContract } from './helpers.js';
+import type { Command, LedgerApi } from './ledger.js';
 import { toLedgerSignature, computeSigningIdentity } from './party-topology.js';
 
 /**
@@ -11,20 +13,17 @@ export async function prepareSubmission(
   api: LedgerApi,
   party: Pick<PartyTopology, 'partyId' | 'synchronizerId'>,
   commands: Command[],
-  disclosed: readonly Contract[],
+  disclosed: readonly DisclosedContract[],
   maxRecordTime: string,
+  commandId: string = randomUUID(),
 ) {
-  // The SDK's ledger.prepare takes no maximum record time, and the backend's SDK instance is not the caller's.
+  // UPGRADE(wallet-sdk 1.7): ledger.prepare takes no maximum record time.
   const { preparedTransaction, preparedTransactionHash } = await api.post('/v2/interactive-submission/prepare', {
     body: {
-      commandId: randomUUID(),
+      commandId,
       commands,
       actAs: [party.partyId],
-      disclosedContracts: disclosed.map(({ templateId, contractId, createdEventBlob }) => ({
-        templateId,
-        contractId,
-        createdEventBlob,
-      })),
+      disclosedContracts: disclosed.map(toDisclosedContract),
       // The participant requires both the party's synchronizer and an explicit, empty package preference.
       synchronizerId: party.synchronizerId,
       packageIdSelectionPreference: [],

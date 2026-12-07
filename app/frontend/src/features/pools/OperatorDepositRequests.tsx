@@ -40,6 +40,11 @@ function amountIn({ baseAmount, quoteAmount }: DepositRequest, pool: PoolSummary
   return `${baseAmount} ${pool?.baseSymbol ?? 'base'} + ${quoteAmount} ${pool?.quoteSymbol ?? 'quote'}`;
 }
 
+function DepositRequestBadge({ request }: { request: DepositRequest }) {
+  const labels = { unsigned: 'Unsigned', pending: 'Unconfirmed', confirmed: 'Funds locked' };
+  return <Badge tone="neutral" label={labels[request.status]} />;
+}
+
 function RequestDetails({ request, pool }: { request: DepositRequest; pool: PoolSummary | undefined }) {
   const requestLabel = truncate(request.requestId, 10, 6);
   return (
@@ -54,7 +59,7 @@ function RequestDetails({ request, pool }: { request: DepositRequest; pool: Pool
           <DialogTitle>Deposit request {requestLabel}</DialogTitle>
           <DialogDescription asChild>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <Badge tone="neutral" label="Unsigned" />
+              <DepositRequestBadge request={request} />
               <time dateTime={request.createdAt}>{new Date(request.createdAt).toLocaleString()}</time>
             </div>
           </DialogDescription>
@@ -165,7 +170,7 @@ export function OperatorDepositRequests({ client }: { client: DexClient }) {
               cellClassName: 'tabular-nums whitespace-nowrap',
               cell: (request) => amountIn(request, poolsById.get(request.poolId)),
             },
-            { id: 'status', header: 'Status', cell: () => <Badge tone="neutral" label="Unsigned" /> },
+            { id: 'status', header: 'Status', cell: (request) => <DepositRequestBadge request={request} /> },
             {
               id: 'created',
               header: 'Created',

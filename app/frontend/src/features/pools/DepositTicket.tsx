@@ -1,64 +1,181 @@
-import type { PoolSummary } from '@canton-dex/client';
-import { isPositiveDecimal } from '@canton-dex/shared';
-import { Card, Input, Label, LoadingButton } from '@openzeppelin/ui-components';
-import { useEffect, useId, useState } from 'react';
-import { ErrorBanner, useAction } from '../../app/async';
-import type { DepositRequestConfirmation, RecordDepositRequest } from './useRecordDepositRequest';
+import type { DepositQuote, DepositQuoteInput, DexClient, PoolSummary } from '@canton-dex/client';
+import { isKeyIndex, MAX_KEY_INDEX } from '@canton-dex/client/wallets';
+import { isDepositSlippage, isPositiveDecimal, MAX_DEPOSIT_SLIPPAGE_BPS } from '@canton-dex/shared';
+import { Button, Card, Input, Label, LoadingButton } from '@openzeppelin/ui-components';
+import { useEffect, useId, useRef, useState } from 'react';
+import { ErrorBanner } from '../../app/async';
+import { toError } from '../../app/helpers';
+import { useDepositApproval } from './useDepositApproval';
 
-const emptyAmounts = { baseAmount: '', quoteAmount: '' };
+const defaultSlippageBps = '50';
+const quoteDelayMs = 300;
 
 export function DepositTicket({
+  client,
   pool,
   spotPrice,
   canDeposit,
   accessStatusId,
-  recordDepositRequest,
 }: {
+  client: DexClient;
   pool: PoolSummary;
   spotPrice: string | null;
   canDeposit: boolean;
   accessStatusId: string;
-  recordDepositRequest: RecordDepositRequest;
 }) {
   const headingId = useId();
-  const [amounts, setAmounts] = useState(emptyAmounts);
-  const [recorded, setRecorded] = useState<DepositRequestConfirmation>();
-  const record = useAction(recordDepositRequest);
-  const input = { poolId: pool.poolId, baseAmount: amounts.baseAmount.trim(), quoteAmount: amounts.quoteAmount.trim() };
-  const fields = [
-    { name: 'baseAmount', symbol: pool.baseSymbol, valid: isPositiveDecimal(input.baseAmount) },
-    { name: 'quoteAmount', symbol: pool.quoteSymbol, valid: isPositiveDecimal(input.quoteAmount) },
-  ] as const;
-  const canSubmit = canDeposit && fields.every(({ valid }) => valid) && !record.pending;
+  const heading = useRef<HTMLHeadingElement>(null);
+  const { poolId, baseSymbol, quoteSymbol } = pool;
+  const [input, setInput] = useState<{ side: DepositQuoteInput['side']; amount: string }>({ side: 'base', amount: '' });
+  const [slippage, setSlippage] = useState(defaultSlippageBps);
+  const [quote, setQuote] = useState<DepositQuote>();
+  const [quoteError, setQuoteError] = useState<Error>();
+  const [reviewing, setReviewing] = useState(false);
+  const [keyIndex, setKeyIndex] = useState('0');
+  const approval = useDepositApproval(client, poolId);
+  const { pendingId, confirmedId } = approval;
+  const validSlippage = /^\d+$/.test(slippage) && isDepositSlippage(Number(slippage));
+  const needsQuote =
+    canDeposit && isPositiveDecimal(input.amount.trim()) && validSlippage && !pendingId && !confirmedId && !reviewing;
+  const canSign =
+    canDeposit && approval.canSign && (!approval.needsKeyIndex || (keyIndex !== '' && isKeyIndex(Number(keyIndex))));
 
   useEffect(() => {
-    recorded?.acknowledge();
-  }, [recorded]);
+    if (!needsQuote) return;
+    const controller = new AbortController();
+    const requested = { poolId, side: input.side, amount: input.amount.trim(), slippageBps: Number(slippage) };
+    const timer = setTimeout(() => {
+      void client.depositRequests
+        .quoteDeposit(requested, { signal: controller.signal })
+        .then((result) => {
+          if (!controller.signal.aborted) setQuote(result);
+        })
+        .catch((cause: unknown) => {
+          if (!controller.signal.aborted) setQuoteError(toError(cause));
+        });
+    }, quoteDelayMs);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [client, poolId, input, slippage, needsQuote]);
+
+  useEffect(() => {
+    if (reviewing || pendingId || confirmedId) heading.current?.focus();
+  }, [reviewing, pendingId, confirmedId]);
+
+  function onEditAmounts() {
+    setReviewing(false);
+    setQuote(undefined);
+    setQuoteError(undefined);
+    approval.reset();
+  }
 
   function editAmount(name: keyof typeof amounts, value: string) {
-    setAmounts((current) => ({ ...current, [name]: value }));
-    setRecorded(undefined);
-    record.clearError();
+    onEditAmounts();
+    setInput({ side: name === 'baseAmount' ? 'base' : 'quote', amount: value });
   }
 
-  async function submitDeposit() {
-    if (!canSubmit) return;
-    const confirmation = await record.perform(input);
-    if (confirmation) {
-      setAmounts(emptyAmounts);
-      setRecorded(confirmation);
-    }
-  }
-
-  return (
-    <Card className="liquidity-create-ticket">
-      <h2 id={headingId}>Amounts</h2>
+  const amounts = {
+    baseAmount: input.side === 'base' ? input.amount : (quote?.baseAmount ?? ''),
+    quoteAmount: input.side === 'quote' ? input.amount : (quote?.quoteAmount ?? ''),
+  };
+  const fields = [
+    { name: 'baseAmount', symbol: pool.baseSymbol, valid: isPositiveDecimal(amounts.baseAmount.trim()) },
+    { name: 'quoteAmount', symbol: pool.quoteSymbol, valid: isPositiveDecimal(amounts.quoteAmount.trim()) },
+  ] as const;
+  let title = 'Deposit request';
+  let panel;
+  if (pendingId) {
+    panel = (
+      <>
+        <p role="status">Waiting for Canton to confirm that your funds are locked.</p>
+        <LoadingButton loading={approval.pending} onClick={() => void approval.perform()}>
+          Check status
+        </LoadingButton>
+      </>
+    );
+  } else if (confirmedId) {
+    panel = (
+      <div role="status" className="grid gap-3 text-sm">
+        <p>Deposit request submitted. Funds are locked for settlement.</p>
+        <details>
+          <summary className="cursor-pointer">Request reference</summary>
+          <code className="break-all text-xs">{confirmedId}</code>
+        </details>
+        <Button
+          variant="outline"
+          onClick={() => {
+            editAmount('baseAmount', '');
+          }}
+        >
+          New deposit
+        </Button>
+      </div>
+    );
+  } else if (reviewing && quote) {
+    title = 'Review deposit';
+    panel = (
       <form
         className="grid gap-4"
         aria-labelledby={headingId}
         onSubmit={(event) => {
           event.preventDefault();
-          void submitDeposit();
+          if (canSign) void approval.perform(quote, Number(keyIndex));
+        }}
+      >
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-2 text-sm tabular-nums [&>dt]:text-muted-foreground [&>dd]:wrap-anywhere [&>dd]:text-right [&>dd]:font-medium">
+          <dt>Maximum {baseSymbol}</dt>
+          <dd>{`${quote.baseAmount} ${baseSymbol}`}</dd>
+          <dt>Maximum {quoteSymbol}</dt>
+          <dd>{`${quote.quoteAmount} ${quoteSymbol}`}</dd>
+          <dt>Expected LP</dt>
+          <dd>{quote.expectedLpAmount} LP</dd>
+          <dt>Minimum LP</dt>
+          <dd>{quote.minLpOut} LP</dd>
+          <dt>Price range</dt>
+          <dd>{`${quote.minRatio}–${quote.maxRatio} ${quoteSymbol} per ${baseSymbol}`}</dd>
+          <dt>Settlement deadline</dt>
+          <dd>
+            <time dateTime={quote.settlementDeadline}>{new Date(quote.settlementDeadline).toLocaleString()}</time>
+          </dd>
+        </dl>
+        {approval.needsKeyIndex && (
+          <div className="grid gap-2">
+            <Label htmlFor={`${headingId}-key`}>Wallet key index</Label>
+            <Input
+              id={`${headingId}-key`}
+              type="number"
+              min={0}
+              max={MAX_KEY_INDEX}
+              value={keyIndex}
+              disabled={approval.pending}
+              onChange={(event) => {
+                setKeyIndex(event.target.value);
+              }}
+            />
+          </div>
+        )}
+        {canDeposit && !approval.canSign && !approval.requiresQuote && (
+          <p className="pool-caption">Connect the wallet for your verified party to sign.</p>
+        )}
+        <LoadingButton type="submit" loading={approval.pending} disabled={!canSign}>
+          Sign deposit request
+        </LoadingButton>
+        <Button type="button" variant="outline" disabled={approval.pending} onClick={onEditAmounts}>
+          Edit amounts
+        </Button>
+      </form>
+    );
+  } else {
+    title = 'Amounts';
+    panel = (
+      <form
+        className="grid gap-4"
+        aria-labelledby={headingId}
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (canDeposit && quote) setReviewing(true);
         }}
       >
         <div className="grid gap-3">
@@ -74,7 +191,7 @@ export function DepositTicket({
                   inputMode="decimal"
                   placeholder="0.00"
                   className="liquidity-amount-input"
-                  disabled={record.pending}
+                  disabled={approval.pending}
                   aria-invalid={invalid}
                   aria-describedby={invalid ? `${id}-error` : undefined}
                   onChange={(event) => {
@@ -95,24 +212,40 @@ export function DepositTicket({
             1 {pool.baseSymbol} = {spotPrice} {pool.quoteSymbol}
           </p>
         )}
-        <ErrorBanner error={record.error} title="Could not record the deposit request" size="compact" />
-        <LoadingButton
-          type="submit"
-          loading={record.pending}
-          disabled={!canSubmit}
-          aria-describedby={canDeposit ? undefined : accessStatusId}
-        >
-          Request deposit
-        </LoadingButton>
-        <div role="status" className={recorded ? 'text-sm' : 'sr-only'}>
-          {recorded && (
-            <details>
-              <summary className="cursor-pointer">Request reference</summary>
-              <code className="break-all text-xs">{recorded.requestId}</code>
-            </details>
+        <div className="grid gap-2">
+          <Label htmlFor={`${headingId}-slippage`}>Maximum slippage (bps)</Label>
+          <Input
+            id={`${headingId}-slippage`}
+            value={slippage}
+            inputMode="numeric"
+            aria-invalid={!validSlippage}
+            onChange={(event) => {
+              onEditAmounts();
+              setSlippage(event.target.value);
+            }}
+          />
+          {!validSlippage && (
+            <p className="text-xs text-destructive">Enter a whole number from 0 to {MAX_DEPOSIT_SLIPPAGE_BPS}.</p>
           )}
         </div>
+        <LoadingButton
+          type="submit"
+          loading={needsQuote && !quote && !quoteError}
+          disabled={!canDeposit || !quote}
+          aria-describedby={canDeposit ? undefined : accessStatusId}
+        >
+          Review deposit
+        </LoadingButton>
       </form>
+    );
+  }
+  return (
+    <Card className="liquidity-create-ticket">
+      <h2 id={headingId} ref={heading} tabIndex={-1}>
+        {title}
+      </h2>
+      {panel}
+      <ErrorBanner error={quoteError ?? approval.error} title="Deposit request failed" size="compact" />
     </Card>
   );
 }

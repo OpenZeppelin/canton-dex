@@ -24,7 +24,9 @@ export type ProblemCode =
   | 'FAUCET_NOT_CONFIGURED'
   | 'PARTY_REQUIRED'
   | 'AMOUNT_NOT_GRANTED'
-  | 'CLAIM_EXPIRED';
+  | 'CLAIM_EXPIRED'
+  | 'DEPOSIT_QUOTE_CHANGED'
+  | 'DEPOSIT_REJECTED';
 
 /** The `application/problem+json` body of an error response. Clients may receive codes from a newer server. */
 export interface ProblemDetails<Code extends string = ProblemCode> {

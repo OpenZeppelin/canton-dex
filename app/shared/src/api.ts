@@ -4,6 +4,7 @@
  * them. IDs, party identifiers, contract IDs and keys are opaque strings; timestamps are ISO-8601.
  */
 export type { Role, Profile } from './api/account.js';
+export type { DisclosedContract } from './api/helpers.js';
 export {
   DocumentCategory,
   OnboardingDocument,
@@ -55,10 +56,5 @@ export {
 } from './api/faucet.js';
 export type { FaucetInstrument, FaucetPreparation, WalletFaucetGrant, FaucetClaim, Balance } from './api/faucet.js';
 export type { ProblemCode, ProblemDetails } from './api/problems.js';
-export {
-  DepositRequestPath,
-  DepositRequestListQuery,
-  DepositRequestInput,
-  depositTermsKey,
-} from './api/deposit-requests.js';
-export type { DepositRequest, DepositRequestPage } from './api/deposit-requests.js';
+export * from './api/deposit-requests.js';
+export * from './deposit-quote.js';

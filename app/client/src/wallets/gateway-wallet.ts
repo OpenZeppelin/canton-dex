@@ -7,6 +7,7 @@ import { EventSource } from 'eventsource';
 import {
   isWalletConnected,
   listAllocatedAccounts,
+  createContractLoader,
   createPingCommands,
   createPingReply,
   sessionExpiredMessage,
@@ -385,6 +386,9 @@ export function createGatewayWallet(rpcUrl: string, referenceUrl?: string, picke
         throw error;
       }
     },
+    loadContract: createContractLoader(lifetime.signal, (params) =>
+      createRpc().request({ method: 'ledgerApi', params }),
+    ),
     ...(integratedCreation && {
       openCreation() {
         if (!login || !notifications.status) throw new Error(notConnectedMessage);

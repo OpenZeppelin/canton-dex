@@ -12,7 +12,8 @@ import {
 import { status } from '@grpc/grpc-js';
 import { configureSync } from '@logtape/logtape';
 import { DecoratorHandler, getGlobalDispatcher, setGlobalDispatcher, type Dispatcher } from 'undici';
-import { type JsonObject, parseCantonError, requireObject, requireText } from './helpers.js';
+import type { JsonObject } from './helpers.js';
+import { parseCantonError, parseEpochNanos, requireObject, requireText, toDisclosedContract } from './helpers.js';
 
 const HTTP_DEADLINE_MS = 60_000;
 const ACTIVE_CONTRACTS_PAGE_SIZE = 1_000;
@@ -98,11 +99,20 @@ function createRoute<T extends Record<string, Operation>>(
 }
 
 /** Typed Ledger API calls for one provider. The resource path selects the request and response types. */
-function createLedgerApi(provider: LedgerProviderWithOperations) {
+function createLedgerApi(
+  provider: LedgerProviderWithOperations,
+  loadSdk = () => SDK.create<LedgerTypes>({ ledgerProvider: provider }),
+) {
   return {
     get: createRoute<Routes<'get'>>(provider, 'get'),
     post: createRoute<Routes<'post'>>(provider, 'post'),
     patch: createRoute<Routes<'patch'>>(provider, 'patch'),
+    async loadLedgerEnd() {
+      const offset = await (await loadSdk()).ledger.ledgerEnd();
+      if (!Number.isSafeInteger(offset) || offset < 0)
+        throw new Error('Participant ledger offset is not a safe nonnegative integer');
+      return offset;
+    },
     /** Lists the party's synchronizers with an optional identity provider filter. A missing list becomes empty. */
     async listConnectedSynchronizers(query: { party: string; identityProviderId?: string }) {
       const { connectedSynchronizers = [] } = await SynchronizerResolver.fetchConnectedSynchronizers(provider, query);
@@ -111,6 +121,21 @@ function createLedgerApi(provider: LedgerProviderWithOperations) {
   };
 }
 export type LedgerApi = ReturnType<typeof createLedgerApi>;
+
+/** True only when the synchronizer's recorded time proves that the signing deadline has passed. */
+export async function hasRecordedAfter(api: LedgerApi, synchronizerId: string, deadline: string): Promise<boolean> {
+  // UPGRADE(wallet-sdk 1.7): ledgerEnd() drops per-synchronizer record times.
+  const { synchronizerTimes = [] } = await api.get('/v2/state/ledger-end', {
+    query: { synchronizer_id: [synchronizerId] },
+  });
+  const [checkpoint, duplicate] = synchronizerTimes.filter((entry) => entry.synchronizerId === synchronizerId);
+  if (!checkpoint?.recordTime || duplicate) return false;
+  try {
+    return parseEpochNanos(checkpoint.recordTime) > parseEpochNanos(deadline);
+  } catch {
+    return false;
+  }
+}
 
 export type LedgerUserOptions =
   | { primaryParty?: string; rights?: LedgerCommonSchemas['Right'][]; preservePrimaryParty?: never }
@@ -170,23 +195,28 @@ export async function isPackageRegistered(api: LedgerApi, packageId: string): Pr
   return packageStatus === 'PACKAGE_STATUS_REGISTERED';
 }
 
-/** Returns the package ID of an active contract the reader can see. */
-export async function findActiveContractPackageId(
+/** Looks up a live contract visible to the reader, optionally with its disclosure. */
+export async function findActiveContractEvent(
   api: LedgerApi,
   contractId: string,
   reader: string,
-): Promise<string | undefined> {
+  includeCreatedEventBlob = false,
+) {
+  const value = includeCreatedEventBlob ? { includeCreatedEventBlob } : {};
+  const filter = { identifierFilter: { WildcardFilter: { value } } };
   const { created, archived } = await api.post('/v2/events/events-by-contract-id', {
     body: {
       contractId,
-      eventFormat: {
-        filtersByParty: { [reader]: { cumulative: [{ identifierFilter: { WildcardFilter: { value: {} } } }] } },
-      },
+      eventFormat: { filtersByParty: { [reader]: { cumulative: [filter] } } },
     },
   });
   const event = created?.createdEvent;
-  if (archived || event?.contractId !== contractId) return undefined;
-  return event.templateId.split(':')[0] || undefined;
+  return !archived && event?.contractId === contractId ? event : undefined;
+}
+
+/** Returns the package ID of an active contract the reader can see. */
+export async function findActiveContractPackageId(api: LedgerApi, contractId: string, reader: string) {
+  return (await findActiveContractEvent(api, contractId, reader))?.templateId.split(':')[0] || undefined;
 }
 
 export async function listServiceUserRights(ledger: Ledger) {
@@ -273,7 +303,25 @@ export async function listActiveContracts(
     templateIds: templates.map((template) => template.query),
     verbose: true,
   });
-  const contracts: Contract[] = [];
+  const events = await listActiveEvents(api, activeAtOffset, eventFormat);
+  return events.map((event) => {
+    if (!ids.has(event.templateId))
+      throw new Error(`Ledger contract template ${event.templateId} does not match the configured package IDs`);
+    return {
+      ...toDisclosedContract(event),
+      value: requireObject(event.createArgument),
+      createdAt: requireText(event.createdAt),
+    };
+  });
+}
+
+/** Reads creation events for a template or interface filter at one ledger end, across all pages. */
+export async function listActiveEvents(
+  api: LedgerApi,
+  activeAtOffset: number,
+  eventFormat: ReturnType<typeof EventFilterBySetup>,
+) {
+  const events: LedgerCommonSchemas['CreatedEvent'][] = [];
   let pageToken = '';
   const seen = new Set<string>();
   // UPGRADE(wallet-sdk 1.7): its raw continuation filters on createArgument.owner; its paginated
@@ -289,25 +337,14 @@ export async function listActiveContracts(
     });
     if (page.activeAtOffset !== activeAtOffset) throw new Error('Participant changed the active-contract snapshot');
     for (const { contractEntry } of page.activeContracts) {
-      if (!contractEntry || !('JsActiveContract' in contractEntry)) continue;
-      const { contractId, templateId, createArgument, createdEventBlob, createdAt } =
-        contractEntry.JsActiveContract.createdEvent;
-      if (!ids.has(templateId)) {
-        throw new Error(`Ledger contract template ${templateId} does not match the configured package IDs`);
-      }
-      contracts.push({
-        contractId,
-        templateId,
-        value: requireObject(createArgument),
-        createdEventBlob: requireText(createdEventBlob),
-        createdAt: requireText(createdAt),
-      });
+      if (contractEntry && 'JsActiveContract' in contractEntry)
+        events.push(contractEntry.JsActiveContract.createdEvent);
     }
     pageToken = page.nextPageToken ?? '';
     if (pageToken && seen.has(pageToken)) throw new Error('Participant repeated the active-contract cursor');
     seen.add(pageToken);
   } while (pageToken);
-  return contracts;
+  return events;
 }
 
 /** One service identity's connection to the participant: typed Ledger API calls, the Wallet SDK and snapshot reads. */
@@ -343,7 +380,7 @@ export class Ledger {
         getAuthContext: async () => ({ accessToken: await getAccessToken(), userId: identity.userId }),
       },
     });
-    this.api = createLedgerApi(this.provider);
+    this.api = createLedgerApi(this.provider, () => this.loadSdk());
   }
 
   /** The Wallet SDK, initialized once. A failed initialization is retried on the next call. */
@@ -369,11 +406,7 @@ export class Ledger {
 
   /** Reads the ledger end and checks that it is a nonnegative safe integer. */
   async loadLedgerEnd(): Promise<number> {
-    const end = await (await this.loadSdk()).ledger.ledgerEnd();
-    if (!Number.isSafeInteger(end) || end < 0) {
-      throw new Error('Participant ledger offset is not a safe nonnegative integer');
-    }
-    return end;
+    return this.api.loadLedgerEnd();
   }
 
   /**

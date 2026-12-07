@@ -21,6 +21,7 @@ export function createSnapWalletForTest<T extends Partial<SnapWallet> = object>(
     subscribe: vi.fn<SnapWallet['subscribe']>().mockResolvedValue(() => {}),
     loadPublicKey: vi.fn<SnapWallet['loadPublicKey']>(),
     signClaim: vi.fn<SnapWallet['signClaim']>(),
+    signDeposit: vi.fn<SnapWallet['signDeposit']>(),
     signTopology: vi.fn<SnapWallet['signTopology']>(),
   };
   return Object.assign(wallet, overrides) satisfies SnapWallet;
@@ -32,6 +33,7 @@ export function createCip103WalletForTest<T extends Partial<Cip103Wallet> = obje
     requiresPrimary: true as boolean,
     connect: vi.fn<Cip103Wallet['connect']>().mockResolvedValue(undefined),
     listAccounts: vi.fn<Cip103Wallet['listAccounts']>().mockResolvedValue([]),
+    loadContract: vi.fn<Cip103Wallet['loadContract']>(),
     approvePing: vi.fn<Cip103Wallet['approvePing']>().mockResolvedValue(undefined),
     approveTransaction: vi.fn<Cip103Wallet['approveTransaction']>().mockResolvedValue(undefined),
     subscribe: vi.fn<Cip103Wallet['subscribe']>(() => () => {}),
