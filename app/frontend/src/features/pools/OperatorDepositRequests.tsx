@@ -22,30 +22,38 @@ import { ErrorBanner } from '../../app/async';
 import { truncateMiddle, unsignedRequestLabel } from './helpers';
 import { useDepositRequestPages } from './useDepositRequestPages';
 
-const formatShortId = (id: string) => truncateMiddle(id, { headLength: 10, tailLength: 6 });
+const formatShortId = (id: string) => truncateMiddle(id, { headLength: 8, tailLength: 4 });
 
 function RequestCell({ request }: { request: DepositRequest }) {
   return (
-    <span className="flex flex-col font-mono text-xs">
+    <span className="flex flex-col font-mono text-xs whitespace-nowrap">
       <span title={request.requestId}>{formatShortId(request.requestId)}</span>
       <span className="text-muted-foreground" title={request.traderAccountId}>
-        {truncateMiddle(request.traderAccountId, { headLength: 18, tailLength: 8 })}
+        {formatShortId(request.traderAccountId)}
       </span>
     </span>
   );
 }
 
-function formatAmountIn({ baseAmount, quoteAmount }: DepositRequest, pool: PoolSummary | undefined) {
+function formatRequestedAmounts({ baseAmount, quoteAmount }: DepositRequest, pool: PoolSummary | undefined) {
   return `${baseAmount} ${pool?.baseSymbol ?? 'base'} + ${quoteAmount} ${pool?.quoteSymbol ?? 'quote'}`;
 }
 
 function DepositRequestBadge({ request }: { request: DepositRequest }) {
-  const labels = { unsigned: unsignedRequestLabel, pending: 'Unconfirmed', confirmed: 'Funds locked' };
+  const labels = { unsigned: unsignedRequestLabel, pending: 'Unconfirmed', confirmed: 'Lock confirmed' };
   return <Badge tone="neutral" label={labels[request.status]} />;
+}
+
+/** The venue API reports no settlement result. Settlement starts only after Canton confirms the lock. */
+function getSettlementState({ status }: DepositRequest) {
+  return status === 'confirmed'
+    ? { label: 'Not reported', note: 'The funds lock was confirmed. The venue does not report the settlement result.' }
+    : { label: 'Not started', note: 'Settlement starts only after Canton confirms the lock.' };
 }
 
 function RequestDetails({ request, pool }: { request: DepositRequest; pool: PoolSummary | undefined }) {
   const requestLabel = formatShortId(request.requestId);
+  const settlement = getSettlementState(request);
   return (
     <Dialog>
       <DialogTrigger asChild>
@@ -59,13 +67,15 @@ function RequestDetails({ request, pool }: { request: DepositRequest; pool: Pool
           <DialogDescription asChild>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <DepositRequestBadge request={request} />
-              <time dateTime={request.createdAt}>{new Date(request.createdAt).toLocaleString()}</time>
+              <span>
+                Created <time dateTime={request.createdAt}>{new Date(request.createdAt).toLocaleString()}</time>
+              </span>
             </div>
           </DialogDescription>
         </DialogHeader>
         <dl className="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-5 gap-y-2.5 text-sm">
           {[
-            ['Amount in', formatAmountIn(request, pool)],
+            ['Requested amounts', formatRequestedAmounts(request, pool)],
             ['Request ID', request.requestId],
             ['Trader account', request.traderAccountId],
             ['Pool ID', request.poolId],
@@ -76,6 +86,11 @@ function RequestDetails({ request, pool }: { request: DepositRequest; pool: Pool
             </div>
           ))}
         </dl>
+        <section className="flex flex-col gap-1 border-t pt-4 text-sm">
+          <h3 className="font-semibold">Settlement result</h3>
+          <p>{settlement.label}</p>
+          <p className="text-muted-foreground text-xs">{settlement.note}</p>
+        </section>
       </DialogContent>
     </Dialog>
   );
@@ -150,6 +165,7 @@ export function OperatorDepositRequests({ client }: { client: DexClient }) {
           rows={results.items}
           getRowKey={(request) => request.requestId}
           className="border-0"
+          tableClassName="max-sm:[&_td]:px-2.5 max-sm:[&_th]:px-2.5"
           emptyState={
             <p className="text-muted-foreground px-5 py-4 text-xs">
               {search ? 'No matching requests.' : 'No deposit requests yet.'}
@@ -157,24 +173,25 @@ export function OperatorDepositRequests({ client }: { client: DexClient }) {
           }
           columns={[
             { id: 'request', header: 'Request', cell: (request) => <RequestCell request={request} /> },
+            { id: 'status', header: 'Request status', cell: (request) => <DepositRequestBadge request={request} /> },
+            {
+              id: 'settlement',
+              header: 'Settlement',
+              cellClassName: 'text-muted-foreground whitespace-nowrap text-xs',
+              cell: (request) => getSettlementState(request).label,
+            },
             {
               id: 'pool',
               header: 'Pool',
+              cellClassName: 'whitespace-nowrap',
               cell: ({ poolId }) => poolsById.get(poolId)?.name ?? formatShortId(poolId),
             },
             {
-              id: 'amount-in',
-              header: 'Amount in',
+              id: 'requested-amounts',
+              header: 'Requested amounts',
               align: 'end',
               cellClassName: 'tabular-nums whitespace-nowrap',
-              cell: (request) => formatAmountIn(request, poolsById.get(request.poolId)),
-            },
-            { id: 'status', header: 'Status', cell: (request) => <DepositRequestBadge request={request} /> },
-            {
-              id: 'created',
-              header: 'Created',
-              cellClassName: 'tabular-nums whitespace-nowrap text-xs',
-              cell: ({ createdAt }) => <time dateTime={createdAt}>{new Date(createdAt).toLocaleString()}</time>,
+              cell: (request) => formatRequestedAmounts(request, poolsById.get(request.poolId)),
             },
             {
               id: 'actions',

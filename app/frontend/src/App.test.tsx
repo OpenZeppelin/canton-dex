@@ -178,10 +178,10 @@ it('uses the backend operator role to open the review queue and can sign out', a
 });
 
 it.each([
-  ['unsigned', 'Unsigned'],
-  ['pending', 'Unconfirmed'],
-  ['confirmed', 'Funds locked'],
-] as const)('shows %s as %s in the operator list and details after retry', async (status, label) => {
+  ['unsigned', 'Unsigned', 'Not started', /starts only after Canton confirms the lock/],
+  ['pending', 'Unconfirmed', 'Not started', /starts only after Canton confirms the lock/],
+  ['confirmed', 'Lock confirmed', 'Not reported', /does not report the settlement result/],
+] as const)('shows %s as %s and settlement %s to the operator after retry', async (status, label, settlement, note) => {
   const { client, show } = operatorSetup();
   const list = client.depositRequests.listDepositRequests
     .mockRejectedValueOnce(new Error('Requests unavailable'))
@@ -200,14 +200,45 @@ it.each([
   expect(table.getByText(trader.accountId)).toBeDefined();
   expect(table.getByRole('cell', { name: '0.25 dCBTC + 100.5 cUSDC' })).toBeDefined();
   expect(table.getByRole('cell', { name: label })).toBeDefined();
+  expect(table.getByRole('cell', { name: settlement })).toBeDefined();
   fireEvent.click(table.getByRole('button', { name: 'Details for request deposit-a' }));
   const dialog = within(screen.getByRole('dialog', { name: 'Deposit request deposit-a' }));
   expect(dialog.getByText(label)).toBeDefined();
+  expect(dialog.getByText(settlement)).toBeDefined();
+  expect(dialog.getByText(note)).toBeDefined();
+  expect(dialog.getByText(/^Created/)).toBeDefined();
   expect(dialog.getByText('deposit-a')).toBeDefined();
   expect(dialog.getByText(trader.accountId)).toBeDefined();
   expect(dialog.getByText(bitcoinPool.poolId)).toBeDefined();
   fireEvent.click(dialog.getByRole('button', { name: /close/i }));
   expect(client.pools.listPools).not.toHaveBeenCalled();
+});
+
+it('abbreviates IDs on one line in the operator list and shows them in full in the details', async () => {
+  const { client, show } = operatorSetup();
+  const requestId = 'eab1c76f-4d2a-4b8e-9c3f-0a1b2c4be535';
+  const traderAccountId = '81369ab5-f775-4120-8d1e-6a2b3c8c05ad';
+  client.depositRequests.listDepositRequests.mockResolvedValue({
+    ...createRequestPage(requestId),
+    items: [{ ...createDepositRequest(requestId), traderAccountId }],
+  });
+  show();
+  await clickButton('Deposit requests');
+  const table = within(await screen.findByRole('table', { name: 'Deposit requests' }));
+  expect(table.getAllByRole('columnheader').map(({ textContent }) => textContent)).toEqual([
+    'Request',
+    'Request status',
+    'Settlement',
+    'Pool',
+    'Requested amounts',
+    'Actions',
+  ]);
+  expect(table.getByTitle(requestId).textContent).toBe('eab1c76f…e535');
+  expect(table.getByTitle(traderAccountId).textContent).toBe('81369ab5…05ad');
+  fireEvent.click(table.getByRole('button', { name: 'Details for request eab1c76f…e535' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Deposit request eab1c76f…e535' }));
+  expect(dialog.getByText(requestId)).toBeDefined();
+  expect(dialog.getByText(traderAccountId)).toBeDefined();
 });
 
 it('sends explicit searches, appends a page, and refreshes the first page of the active search', async () => {
