@@ -175,8 +175,16 @@ async function bootstrap(db: Db) {
     grantSeederRights: (parties: string[]) => grantSeederRights(db, services.seeder, parties),
   };
   const trader = await onboardDemoUser(demoUsers, 'bob', poolIds);
+  const withSeederRights = async (parties: string[], run: () => Promise<void>) => {
+    await demoUsers.grantSeederRights(parties);
+    try {
+      await run();
+    } finally {
+      await revokePendingRights(db, seederId);
+    }
+  };
   // TEMPORARY(deposit flow): the seeded position goes with the script that creates it.
-  await provideLiquidity(services.seeder, demoUsers.grantSeederRights, { operator, dvv, trader, poolCids: poolIds });
+  await provideLiquidity(services.seeder, withSeederRights, { operator, dvv, trader, poolCids: poolIds });
 }
 
 await using db = createDatabase(databaseConfig, (error) => {
