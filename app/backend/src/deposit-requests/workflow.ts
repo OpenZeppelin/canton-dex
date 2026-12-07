@@ -1,7 +1,8 @@
 import {
   calculateDepositQuote,
   toDepositSettlementId,
-  depositTermsKey,
+  getDepositTermsKey,
+  isQuantized,
   toDepositTerms,
   isPreparationExpired,
   isSameDepositQuote,
@@ -190,11 +191,14 @@ export async function recordDepositRequest(
   const traderAccountId = trader.account.id;
   const existing = await findDepositRequest(db, requestId);
   if (existing?.traderAccountId !== traderAccountId) {
-    const pools = await listTraderPools(trader);
-    if (!pools.some(({ poolId, hasPoolAccess }) => poolId === input.poolId && hasPoolAccess)) throw new AccessDenied();
+    const pool = (await listTraderPools(trader)).find(({ poolId }) => poolId === input.poolId);
+    if (!pool?.hasPoolAccess) throw new AccessDenied();
+    // The ledger refuses a deposit whose amounts are finer than the tokens, so such a request could never settle.
+    if (!isQuantized(input.baseAmount, pool.baseDecimals) || !isQuantized(input.quoteAmount, pool.quoteDecimals))
+      throw new HttpError(400, 'A deposit amount has more decimal places than its token', 'INVALID_REQUEST');
   }
   const recorded = existing ?? (await insertOrFindDepositRequest(db, requestId, traderAccountId, input));
-  if (recorded.traderAccountId !== traderAccountId || depositTermsKey(recorded) !== depositTermsKey(input))
+  if (recorded.traderAccountId !== traderAccountId || getDepositTermsKey(recorded) !== getDepositTermsKey(input))
     throw createRequestConflict();
   return recorded;
 }
@@ -207,6 +211,6 @@ export async function listDepositRequests(
   const result = await loadOperatorPools(operator);
   const pools = result.outcome === 'delegated' ? result.pools : [];
   const page = await loadDepositRequestPage(db, pools, query);
-  if (!page) throw new HttpError(400, 'Invalid deposit request cursor', 'INVALID_REQUEST');
-  return { ...page, pools };
+  if (page.outcome === 'invalid-cursor') throw new HttpError(400, 'Invalid deposit request cursor', 'INVALID_REQUEST');
+  return { items: page.items, nextCursor: page.nextCursor, pools };
 }

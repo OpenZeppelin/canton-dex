@@ -17,6 +17,11 @@ export function decimalToUnits(amount: string): bigint {
   return BigInt(whole + fraction.padEnd(DAML_DECIMAL_PLACES, '0'));
 }
 
+/** Whether the amount is decimal text that a token with this many decimals can carry exactly. */
+export function isQuantized(amount: string, decimals: number): boolean {
+  return DECIMAL.test(amount) && decimalToUnits(amount) % 10n ** BigInt(DAML_DECIMAL_PLACES - decimals) === 0n;
+}
+
 export function unitsToDecimal(units: bigint, decimalPlaces = DAML_DECIMAL_PLACES): string {
   if (decimalPlaces === 0) return String(units);
   const digits = String(units).padStart(decimalPlaces + 1, '0');

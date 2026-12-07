@@ -43,6 +43,8 @@ describe('the seeded venue', () => {
         name: `${baseSymbol}/cUSDC`,
         baseSymbol,
         quoteSymbol: 'cUSDC',
+        baseDecimals: 6,
+        quoteDecimals: 6,
         hasPoolAccess: true,
         spotPrice: '1',
       })),

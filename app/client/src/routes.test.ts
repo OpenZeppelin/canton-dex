@@ -48,6 +48,8 @@ it('returns every reported pool and its access status from the authenticated cat
       name: 'dCBTC/cUSDC',
       baseSymbol: 'dCBTC',
       quoteSymbol: 'cUSDC',
+      baseDecimals: 8,
+      quoteDecimals: 6,
       hasPoolAccess: true,
       spotPrice: '1.125',
     },
@@ -56,6 +58,8 @@ it('returns every reported pool and its access status from the authenticated cat
       name: 'deXAU/cUSDC',
       baseSymbol: 'deXAU',
       quoteSymbol: 'cUSDC',
+      baseDecimals: 3,
+      quoteDecimals: 6,
       hasPoolAccess: false,
       spotPrice: null,
     },
@@ -119,9 +123,11 @@ describe('deposit requests', () => {
       if (calls.length === 1) throw new Error('Connection closed');
       return createJsonResponse(200, depositRequest);
     });
-    await expect(client.depositRequests.record(requestId, amounts)).rejects.toMatchObject({ kind: 'network' });
+    await expect(client.depositRequests.recordDepositRequest(requestId, amounts)).rejects.toMatchObject({
+      kind: 'network',
+    });
     expect(calls).toHaveLength(1);
-    await expect(client.depositRequests.record(requestId, amounts)).resolves.toEqual(depositRequest);
+    await expect(client.depositRequests.recordDepositRequest(requestId, amounts)).resolves.toEqual(depositRequest);
     const request = {
       method: 'PUT',
       url: `https://venue.example.com/v1/deposit-requests/${requestId}`,
@@ -135,10 +141,12 @@ describe('deposit requests', () => {
     const first = { items: [depositRequest], nextCursor: requestId, pools: [] };
     const last = { items: [], nextCursor: null, pools: [] };
     const { client, calls } = createClientAnswering(() => createJsonResponse(200, calls.length <= 2 ? first : last));
-    await expect(client.depositRequests.list()).resolves.toEqual(first);
+    await expect(client.depositRequests.listDepositRequests()).resolves.toEqual(first);
     expect(calls).toHaveLength(1);
-    await expect(client.depositRequests.list({ search: 'BTC / USD & EUR' })).resolves.toEqual(first);
-    await expect(client.depositRequests.list({ cursor: requestId, search: 'BTC / USD & EUR' })).resolves.toEqual(last);
+    await expect(client.depositRequests.listDepositRequests({ search: 'BTC / USD & EUR' })).resolves.toEqual(first);
+    await expect(
+      client.depositRequests.listDepositRequests({ cursor: requestId, search: 'BTC / USD & EUR' }),
+    ).resolves.toEqual(last);
     expect(calls.map(({ url }) => url)).toEqual([
       'https://venue.example.com/v1/deposit-requests',
       'https://venue.example.com/v1/deposit-requests?search=BTC+%2F+USD+%26+EUR',
@@ -205,6 +213,8 @@ describe('onboarding routes', () => {
         name: 'USDC/EURC',
         baseSymbol: 'USDC',
         quoteSymbol: 'EURC',
+        baseDecimals: 6,
+        quoteDecimals: 6,
         hasPoolAccess: true,
         spotPrice: '1',
       },
@@ -278,7 +288,7 @@ describe('identifiers in paths', () => {
     ['confirmPartyChallenge', (client, id) => client.onboarding.confirmPartyChallenge(id, signed)],
     ['discardPartyChallenge', (client, id) => client.onboarding.discardPartyChallenge(id, signed)],
     ['retryIssuance', (client, id) => client.onboarding.retryIssuance(id)],
-    ['recordDepositRequest', (client, id) => client.depositRequests.record(id, amounts)],
+    ['recordDepositRequest', (client, id) => client.depositRequests.recordDepositRequest(id, amounts)],
     ...depositRoutes,
     ['reviewOnboarding', (client, id) => client.admin.reviewOnboarding(id, review)],
   ];
@@ -341,8 +351,8 @@ describe('identifiers in paths', () => {
     await client.onboarding.retryIssuance(onboarding.id, { signal });
     await client.onboarding.ensureWalletUser({ signal });
     await client.admin.reviewOnboarding(onboarding.id, review, { signal });
-    await client.depositRequests.record(requestId, amounts, { signal });
-    await client.depositRequests.list({ signal });
+    await client.depositRequests.recordDepositRequest(requestId, amounts, { signal });
+    await client.depositRequests.listDepositRequests({ signal });
     expect(calls).toHaveLength(16);
     expect(calls.every((call) => call.signal === signal)).toBe(true);
   });

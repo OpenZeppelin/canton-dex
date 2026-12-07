@@ -77,8 +77,8 @@ describe('deposit requests', () => {
   it('lets an approved trader record one unsigned request and shows it to the operator', async () => {
     const { trader, id, partyHint } = await approveTrader(operator, pool.poolId);
     const requestId = randomUUID();
-    const input = { poolId: pool.poolId, baseAmount: '0.0000000001', quoteAmount: '12.3456789012' };
-    const record = (terms = input) => trader.client.depositRequests.record(requestId, terms);
+    const input = { poolId: pool.poolId, baseAmount: '0.000001', quoteAmount: '12.345678' };
+    const record = (terms = input) => trader.client.depositRequests.recordDepositRequest(requestId, terms);
     await expectProblem(() => record(), 403);
 
     const wallet = await createWallet('ED25519');
@@ -90,8 +90,9 @@ describe('deposit requests', () => {
     const ungranted = traderPools.find(({ poolId }) => poolId !== pool.poolId);
     if (!ungranted) throw new Error('The trader cannot see the second demo pool');
     await expectProblem(() => record({ ...input, poolId: ungranted.poolId }), 403);
-    await expectProblem(() => operator.client.depositRequests.record(requestId, input), 403);
-    await expectProblem(() => trader.client.depositRequests.list(), 403);
+    await expectProblem(() => operator.client.depositRequests.recordDepositRequest(requestId, input), 403);
+    await expectProblem(() => trader.client.depositRequests.listDepositRequests(), 403);
+    await expectProblem(() => record({ ...input, baseAmount: '0.0000001' }), 400, 'INVALID_REQUEST');
 
     const [recorded, retried] = await Promise.all([record(), record()]);
     expect(recorded).toMatchObject({
@@ -101,13 +102,13 @@ describe('deposit requests', () => {
     });
     expect(retried).toEqual(recorded);
     await expectProblem(() => record({ ...input, baseAmount: '1' }), 409);
-    const { items } = await operator.client.depositRequests.list();
+    const { items } = await operator.client.depositRequests.listDepositRequests();
     expect(items.filter((request) => request.requestId === requestId)).toEqual([recorded]);
-    await expect(operator.client.depositRequests.list({ search: requestId })).resolves.toMatchObject({
+    await expect(operator.client.depositRequests.listDepositRequests({ search: requestId })).resolves.toMatchObject({
       items: [recorded],
       nextCursor: null,
     });
-    await expect(operator.client.depositRequests.list({ search: randomUUID() })).resolves.toMatchObject({
+    await expect(operator.client.depositRequests.listDepositRequests({ search: randomUUID() })).resolves.toMatchObject({
       items: [],
       nextCursor: null,
     });

@@ -53,7 +53,7 @@ export function TraderPoolPage({
               </div>
             </div>
             <div className="grid gap-[0.35rem]">
-              <span className="pool-caption">Current price</span>
+              <span className="pool-caption">Spot price</span>
               <strong className="flex flex-wrap items-baseline gap-2 wrap-anywhere text-[1.5rem] tabular-nums">
                 {spotPrice ?? 'Unavailable'}
                 {spotPrice !== null && (

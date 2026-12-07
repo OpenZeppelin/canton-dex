@@ -1,5 +1,5 @@
 import { Type, type Static } from '@sinclair/typebox';
-import { DAML_DECIMAL_PLACES, TokenAmount, decimalToUnits, isPositiveDecimal } from './amounts.js';
+import { TokenAmount, decimalToUnits, isPositiveDecimal, isQuantized } from './amounts.js';
 import { walletSignature, type DisclosedContract } from './helpers.js';
 
 /** An instrument the test faucet hands out, with the amount a claim suggests and the most one claim may carry. */
@@ -12,9 +12,9 @@ export interface FaucetInstrument {
 
 /** Whether the faucet grants this amount: decimal text that is positive, at most the instrument's maximum and within its precision. */
 export function isGrantable({ decimals, maxAmount }: FaucetInstrument, amount: string): boolean {
-  if (!isPositiveDecimal(amount)) return false;
-  const units = decimalToUnits(amount);
-  return units <= decimalToUnits(maxAmount) && units % 10n ** BigInt(DAML_DECIMAL_PLACES - decimals) === 0n;
+  return (
+    isPositiveDecimal(amount) && isQuantized(amount, decimals) && decimalToUnits(amount) <= decimalToUnits(maxAmount)
+  );
 }
 
 /** The body of `POST /v1/faucet/claims`: grantable amounts of distinct instruments. */

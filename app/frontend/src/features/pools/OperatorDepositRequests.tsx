@@ -19,34 +19,33 @@ import {
 } from '@openzeppelin/ui-components';
 import { useId, useState } from 'react';
 import { ErrorBanner } from '../../app/async';
+import { truncateMiddle, unsignedRequestLabel } from './helpers';
 import { useDepositRequestPages } from './useDepositRequestPages';
 
-function truncate(value: string, head: number, tail: number) {
-  return value.length <= head + tail + 1 ? value : `${value.slice(0, head)}…${value.slice(-tail)}`;
-}
+const formatShortId = (id: string) => truncateMiddle(id, { headLength: 10, tailLength: 6 });
 
 function RequestCell({ request }: { request: DepositRequest }) {
   return (
     <span className="flex flex-col font-mono text-xs">
-      <span title={request.requestId}>{truncate(request.requestId, 10, 6)}</span>
+      <span title={request.requestId}>{formatShortId(request.requestId)}</span>
       <span className="text-muted-foreground" title={request.traderAccountId}>
-        {truncate(request.traderAccountId, 18, 8)}
+        {truncateMiddle(request.traderAccountId, { headLength: 18, tailLength: 8 })}
       </span>
     </span>
   );
 }
 
-function amountIn({ baseAmount, quoteAmount }: DepositRequest, pool: PoolSummary | undefined) {
+function formatAmountIn({ baseAmount, quoteAmount }: DepositRequest, pool: PoolSummary | undefined) {
   return `${baseAmount} ${pool?.baseSymbol ?? 'base'} + ${quoteAmount} ${pool?.quoteSymbol ?? 'quote'}`;
 }
 
 function DepositRequestBadge({ request }: { request: DepositRequest }) {
-  const labels = { unsigned: 'Unsigned', pending: 'Unconfirmed', confirmed: 'Funds locked' };
+  const labels = { unsigned: unsignedRequestLabel, pending: 'Unconfirmed', confirmed: 'Funds locked' };
   return <Badge tone="neutral" label={labels[request.status]} />;
 }
 
 function RequestDetails({ request, pool }: { request: DepositRequest; pool: PoolSummary | undefined }) {
-  const requestLabel = truncate(request.requestId, 10, 6);
+  const requestLabel = formatShortId(request.requestId);
   return (
     <Dialog>
       <DialogTrigger asChild>
@@ -66,7 +65,7 @@ function RequestDetails({ request, pool }: { request: DepositRequest; pool: Pool
         </DialogHeader>
         <dl className="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-5 gap-y-2.5 text-sm">
           {[
-            ['Amount in', amountIn(request, pool)],
+            ['Amount in', formatAmountIn(request, pool)],
             ['Request ID', request.requestId],
             ['Trader account', request.traderAccountId],
             ['Pool ID', request.poolId],
@@ -86,7 +85,7 @@ export function OperatorDepositRequests({ client }: { client: DexClient }) {
   const titleId = useId();
   const searchId = useId();
   const [searchInput, setSearchInput] = useState('');
-  const { results, search, pending, failure, read } = useDepositRequestPages(client);
+  const { results, search, pending, failure, loadPage } = useDepositRequestPages(client);
   const poolsById = new Map(results?.pools.map((pool) => [pool.poolId, pool]));
 
   return (
@@ -109,7 +108,7 @@ export function OperatorDepositRequests({ client }: { client: DexClient }) {
             className="flex min-w-0 flex-1 gap-2"
             onSubmit={(event) => {
               event.preventDefault();
-              void read(searchInput.trim());
+              void loadPage(searchInput.trim());
             }}
           >
             <Label className="sr-only" htmlFor={searchId}>
@@ -130,7 +129,7 @@ export function OperatorDepositRequests({ client }: { client: DexClient }) {
               Search
             </Button>
           </form>
-          <Button type="button" variant="outline" disabled={pending} onClick={() => void read(search)}>
+          <Button type="button" variant="outline" disabled={pending} onClick={() => void loadPage(search)}>
             Refresh
           </Button>
         </div>
@@ -140,7 +139,7 @@ export function OperatorDepositRequests({ client }: { client: DexClient }) {
           <ErrorBanner
             error={failure.error}
             title="Could not load deposit requests"
-            onRetry={() => void read(search, failure.retryCursor)}
+            onRetry={() => void loadPage(search, failure.retryCursor)}
           />
         </CardContent>
       )}
@@ -161,14 +160,14 @@ export function OperatorDepositRequests({ client }: { client: DexClient }) {
             {
               id: 'pool',
               header: 'Pool',
-              cell: ({ poolId }) => poolsById.get(poolId)?.name ?? truncate(poolId, 10, 6),
+              cell: ({ poolId }) => poolsById.get(poolId)?.name ?? formatShortId(poolId),
             },
             {
               id: 'amount-in',
               header: 'Amount in',
               align: 'end',
               cellClassName: 'tabular-nums whitespace-nowrap',
-              cell: (request) => amountIn(request, poolsById.get(request.poolId)),
+              cell: (request) => formatAmountIn(request, poolsById.get(request.poolId)),
             },
             { id: 'status', header: 'Status', cell: (request) => <DepositRequestBadge request={request} /> },
             {
@@ -192,7 +191,7 @@ export function OperatorDepositRequests({ client }: { client: DexClient }) {
             type="button"
             variant="secondary"
             disabled={pending}
-            onClick={() => void read(search, results.nextCursor)}
+            onClick={() => void loadPage(search, results.nextCursor)}
           >
             Load more
           </Button>

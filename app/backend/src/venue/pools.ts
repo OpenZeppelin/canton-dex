@@ -42,7 +42,15 @@ function calculateSpotPrice([state, ...duplicates]: readonly Contract[] = []): s
   return unitsToDecimal((scaledQuoteReserve + baseReserve / 2n) / baseReserve, decimalPlaces);
 }
 
-function createPoolSummary(
+/** A pool token's precision. The ledger writes a Daml `Int` as text. */
+function parseTokenDecimals(token: unknown): number {
+  const decimals = Number(requireText(requireObject(token).decimals));
+  if (!Number.isInteger(decimals) || decimals < 0 || decimals > DAML_DECIMAL_PLACES)
+    throw new Error(`Expected a token precision of at most ${String(DAML_DECIMAL_PLACES)} in the contract payload`);
+  return decimals;
+}
+
+function toPoolSummary(
   poolId: string,
   pool: Record<string, unknown>,
   hasPoolAccess: boolean,
@@ -56,6 +64,8 @@ function createPoolSummary(
     name: `${baseSymbol}/${quoteSymbol}`,
     baseSymbol,
     quoteSymbol,
+    baseDecimals: parseTokenDecimals(pool.baseToken),
+    quoteDecimals: parseTokenDecimals(pool.quoteToken),
     hasPoolAccess,
     spotPrice: calculateSpotPrice(states),
   };
@@ -147,7 +157,7 @@ export async function loadOperatorPools(db: Db, caller: Caller): Promise<Operato
   const catalogue = await loadVenueCatalogue(party, { includePoolState: true });
   if (!catalogue) return { outcome: 'not-delegated' };
   const pools = catalogue.delegated.map(({ poolId, pool }) =>
-    createPoolSummary(poolId, pool, true, catalogue.states?.get(poolId)),
+    toPoolSummary(poolId, pool, true, catalogue.states?.get(poolId)),
   );
   return { outcome: 'delegated', pools };
 }
@@ -175,6 +185,6 @@ export async function listTraderPools(db: Db, caller: Caller): Promise<PoolSumma
   return contracts
     .filter(({ templateId }) => templateId === templates.pool.id)
     .map(({ contractId, value }) =>
-      createPoolSummary(contractId, value, grantedPoolIds.has(contractId), states.get(contractId)),
+      toPoolSummary(contractId, value, grantedPoolIds.has(contractId), states.get(contractId)),
     );
 }

@@ -21,7 +21,16 @@ export const APPROVE = { decision: 'APPROVED', approvedPoolIds: ['operator-pool'
 export const REJECT = { decision: 'REJECTED', approvedPoolIds: [], partyHint: null };
 
 export function createReviewablePool(poolId: string): PoolSummary {
-  return { poolId, name: 'BASE/QUOTE', baseSymbol: 'BASE', quoteSymbol: 'QUOTE', hasPoolAccess: true, spotPrice: null };
+  return {
+    poolId,
+    name: 'BASE/QUOTE',
+    baseSymbol: 'BASE',
+    quoteSymbol: 'QUOTE',
+    baseDecimals: 10,
+    quoteDecimals: 10,
+    hasPoolAccess: true,
+    spotPrice: null,
+  };
 }
 
 /** What the pools lookup answers for an operator whose delegation covers these pools. */

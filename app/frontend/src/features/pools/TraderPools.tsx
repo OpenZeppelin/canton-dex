@@ -16,11 +16,11 @@ export function TraderPools({ client }: { client: DexClient }) {
     if (!openPoolId) catalogueHeading.current?.focus();
   }, [openPoolId]);
 
-  const catalogueError = <ErrorBanner error={pools.error} title={poolLoadErrorMessage} onRetry={pools.reload} />;
+  const loadErrorBanner = <ErrorBanner error={pools.error} title={poolLoadErrorMessage} onRetry={pools.reload} />;
   if (openPool) {
     return (
       <>
-        {catalogueError}
+        {loadErrorBanner}
         <TraderPoolPage
           key={openPool.poolId}
           pool={openPool}
@@ -41,7 +41,7 @@ export function TraderPools({ client }: { client: DexClient }) {
       <h1 ref={catalogueHeading} tabIndex={-1}>
         Pools
       </h1>
-      {catalogueError}
+      {loadErrorBanner}
       {!pools.data && !pools.error && <p role="status">{poolsLoadingMessage}</p>}
       {!pools.error && pools.data?.length === 0 && <p>No pools available.</p>}
       {pools.data && pools.data.length > 0 && (

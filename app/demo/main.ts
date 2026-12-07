@@ -74,7 +74,7 @@ async function fundVenue(db: Db, seeder: Ledger, operator: string, dvv: string) 
     user_id: string;
     begin_offset: string;
     complete: boolean;
-  }>`SELECT package_id, command_id, user_id, begin_offset, complete FROM demo.venue WHERE pool_id = ${seedJournalKey}`.execute(
+  }>`SELECT package_id, command_id, user_id, begin_offset, complete FROM demo.seed_journal WHERE seed_key = ${seedJournalKey}`.execute(
     db,
   );
   const dar = (await administrator.loadSdk()).ledger.dar;
@@ -112,7 +112,7 @@ async function fundVenue(db: Db, seeder: Ledger, operator: string, dvv: string) 
     if (!(await dar.check(packageId))) throw new Error(`The seed package ${packageId} is missing from the participant`);
   }
   if (!state) {
-    await sql`INSERT INTO demo.venue (pool_id, package_id, command_id, user_id, begin_offset, complete)
+    await sql`INSERT INTO demo.seed_journal (seed_key, package_id, command_id, user_id, begin_offset, complete)
       VALUES (${seedJournalKey}, ${packageId}, ${commandId}, ${seeder.identity.userId}, ${String(offset)}, ${alreadySeeded})`.execute(
       db,
     );
@@ -147,7 +147,9 @@ async function fundVenue(db: Db, seeder: Ledger, operator: string, dvv: string) 
         : new Error('Canton did not return the funded pools', { cause: submissionError });
   }
   if (!state?.complete) {
-    await sql`UPDATE demo.venue SET complete = true WHERE pool_id = ${seedJournalKey} AND NOT complete`.execute(db);
+    await sql`UPDATE demo.seed_journal SET complete = true WHERE seed_key = ${seedJournalKey} AND NOT complete`.execute(
+      db,
+    );
   }
   console.log(`${alreadySeeded ? 'Preserved existing' : 'Funded'} demo pools: ${snapshot.poolIds.join(', ')}`);
   return snapshot.poolIds;
@@ -155,8 +157,8 @@ async function fundVenue(db: Db, seeder: Ledger, operator: string, dvv: string) 
 
 async function grantSeederRights(db: Db, seeder: Ledger, parties: string[]) {
   // Journal the grant before asking Canton so a restart can revoke it after a lost reply.
-  const journal = await sql`UPDATE demo.venue SET pending_rights = pending_rights || ${parties}::text[]
-    WHERE pool_id = ${seedJournalKey}`.execute(db);
+  const journal = await sql`UPDATE demo.seed_journal SET pending_rights = pending_rights || ${parties}::text[]
+    WHERE seed_key = ${seedJournalKey}`.execute(db);
   if (journal.numAffectedRows !== 1n) throw new Error('Could not record temporary seeder rights');
   await (
     await administrator.loadSdk()
@@ -168,22 +170,22 @@ async function grantSeederRights(db: Db, seeder: Ledger, parties: string[]) {
 
 /** Revokes the seeder's pending grants, then clears the journal entries. */
 async function revokePendingRights(db: Db, seederId: string): Promise<void> {
-  const { rows } = await sql<{ pool_id: string; user_id: string; pending_rights: string[] }>`
-    SELECT pool_id, user_id, pending_rights FROM demo.venue WHERE cardinality(pending_rights) > 0`.execute(db);
+  const { rows } = await sql<{ seed_key: string; user_id: string; pending_rights: string[] }>`
+    SELECT seed_key, user_id, pending_rights FROM demo.seed_journal WHERE cardinality(pending_rights) > 0`.execute(db);
   for (const row of rows) {
     if (row.user_id !== seederId) throw new Error('Outstanding grants belong to a different seeder');
     await (
       await administrator.loadSdk()
     ).user.rights.revoke({ userId: seederId, userRights: { actAs: row.pending_rights } });
-    await sql`UPDATE demo.venue SET pending_rights = '{}' WHERE pool_id = ${row.pool_id}`.execute(db);
+    await sql`UPDATE demo.seed_journal SET pending_rights = '{}' WHERE seed_key = ${row.seed_key}`.execute(db);
   }
 }
 
 /** Sets up the demo identities and pools, then revokes the seeder's temporary signing rights. */
 async function bootstrap(db: Db) {
   await sql`CREATE SCHEMA IF NOT EXISTS demo`.execute(db);
-  await sql`CREATE TABLE IF NOT EXISTS demo.venue (
-    pool_id text PRIMARY KEY, package_id text NOT NULL, command_id text NOT NULL, user_id text NOT NULL,
+  await sql`CREATE TABLE IF NOT EXISTS demo.seed_journal (
+    seed_key text PRIMARY KEY, package_id text NOT NULL, command_id text NOT NULL, user_id text NOT NULL,
     begin_offset bigint NOT NULL, complete boolean NOT NULL DEFAULT false, pending_rights text[] NOT NULL DEFAULT '{}'
   )`.execute(db);
   const services = await connectSeeder(administrator);

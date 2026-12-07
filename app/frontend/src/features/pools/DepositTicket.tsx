@@ -1,6 +1,6 @@
 import type { DepositQuote, DepositQuoteInput, DexClient, PoolSummary } from '@canton-dex/client';
 import { isKeyIndex, MAX_KEY_INDEX } from '@canton-dex/client/wallets';
-import { isDepositSlippage, isPositiveDecimal, MAX_DEPOSIT_SLIPPAGE_BPS } from '@canton-dex/shared';
+import { isDepositSlippage, isPositiveDecimal, isQuantized, MAX_DEPOSIT_SLIPPAGE_BPS } from '@canton-dex/shared';
 import { Button, Card, Input, Label, LoadingButton } from '@openzeppelin/ui-components';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ErrorBanner } from '../../app/async';
@@ -25,7 +25,7 @@ export function DepositTicket({
 }) {
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
-  const { poolId, baseSymbol, quoteSymbol } = pool;
+  const { poolId, baseSymbol, quoteSymbol, baseDecimals, quoteDecimals } = pool;
   const [input, setInput] = useState<{ side: DepositQuoteInput['side']; amount: string }>({ side: 'base', amount: '' });
   const [slippage, setSlippage] = useState(defaultSlippageBps);
   const [quote, setQuote] = useState<DepositQuote>();
@@ -34,16 +34,18 @@ export function DepositTicket({
   const [keyIndex, setKeyIndex] = useState('0');
   const approval = useRecordDepositRequest(client, poolId);
   const { pendingId, confirmedId } = approval;
+  const amount = input.amount.trim();
+  const validAmount =
+    isPositiveDecimal(amount) && isQuantized(amount, input.side === 'base' ? baseDecimals : quoteDecimals);
   const validSlippage = /^\d+$/.test(slippage) && isDepositSlippage(Number(slippage));
-  const needsQuote =
-    canDeposit && isPositiveDecimal(input.amount.trim()) && validSlippage && !pendingId && !confirmedId && !reviewing;
+  const needsQuote = canDeposit && validAmount && validSlippage && !pendingId && !confirmedId && !reviewing;
   const canSign =
     canDeposit && approval.canSign && (!approval.needsKeyIndex || (keyIndex !== '' && isKeyIndex(Number(keyIndex))));
 
   useEffect(() => {
     if (!needsQuote) return;
     const controller = new AbortController();
-    const requested = { poolId, side: input.side, amount: input.amount.trim(), slippageBps: Number(slippage) };
+    const requested = { poolId, side: input.side, amount, slippageBps: Number(slippage) };
     const timer = setTimeout(() => {
       void client.depositRequests
         .quoteDeposit(requested, { signal: controller.signal })
@@ -58,7 +60,7 @@ export function DepositTicket({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [client, poolId, input, slippage, needsQuote]);
+  }, [client, poolId, input, amount, slippage, needsQuote]);
 
   useEffect(() => {
     if (reviewing || pendingId || confirmedId) heading.current?.focus();
@@ -81,8 +83,8 @@ export function DepositTicket({
     quoteAmount: input.side === 'quote' ? input.amount : (quote?.quoteAmount ?? ''),
   };
   const fields = [
-    { name: 'baseAmount', symbol: pool.baseSymbol, valid: isPositiveDecimal(amounts.baseAmount.trim()) },
-    { name: 'quoteAmount', symbol: pool.quoteSymbol, valid: isPositiveDecimal(amounts.quoteAmount.trim()) },
+    { name: 'baseAmount', side: 'base', symbol: baseSymbol, decimals: baseDecimals },
+    { name: 'quoteAmount', side: 'quote', symbol: quoteSymbol, decimals: quoteDecimals },
   ] as const;
   let title = 'Deposit request';
   let panel;
@@ -175,13 +177,13 @@ export function DepositTicket({
         aria-labelledby={headingId}
         onSubmit={(event) => {
           event.preventDefault();
-          if (canDeposit && quote) setReviewing(true);
+          if (needsQuote && quote) setReviewing(true);
         }}
       >
         <div className="grid gap-3">
-          {fields.map(({ name, symbol, valid }) => {
+          {fields.map(({ name, side, symbol, decimals }) => {
             const id = `${headingId}-${name}`;
-            const invalid = amounts[name] !== '' && !valid;
+            const invalid = input.side === side && input.amount !== '' && !validAmount;
             return (
               <div key={name} className="liquidity-amount-panel">
                 <Label htmlFor={id}>Deposit {symbol}</Label>
@@ -200,7 +202,7 @@ export function DepositTicket({
                 />
                 {invalid && (
                   <p className="text-xs text-destructive" id={`${id}-error`}>
-                    Enter a positive decimal amount.
+                    Enter a positive amount with at most {decimals} decimal places.
                   </p>
                 )}
               </div>
@@ -231,7 +233,7 @@ export function DepositTicket({
         <LoadingButton
           type="submit"
           loading={needsQuote && !quote && !quoteError}
-          disabled={!canDeposit || !quote}
+          disabled={!needsQuote || !quote}
           aria-describedby={canDeposit ? undefined : accessStatusId}
         >
           Review deposit
