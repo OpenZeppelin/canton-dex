@@ -40,6 +40,11 @@ describe('liquidity ratio', () => {
   it.each([
     ['a zero denominator', 6, '1', '1', '0'],
     ['a negative amount', 6, '-1', '1', '1'],
+    ['a negative numerator against a negative denominator', 6, '1', '-1', '-1'],
+    ['an exponent', 6, '1e3', '1', '1'],
+    ['text', 6, 'ten', '1', '1'],
+    ['a bare fraction', 6, '.5', '1', '1'],
+    ['an amount with eleven decimal places', 6, '1.00000000001', '1', '1'],
     ['eleven decimals', 11, '1', '1', '1'],
     ['a fractional precision', 1.5, '1', '1', '1'],
   ])('refuses %s', (_case, decimals, amount, numerator, denominator) => {

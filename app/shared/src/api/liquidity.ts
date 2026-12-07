@@ -1,4 +1,4 @@
-import { DAML_DECIMAL_PLACES, decimalToUnits, unitsToDecimal } from './amounts.js';
+import { DAML_DECIMAL_PLACES, DECIMAL, decimalToUnits, unitsToDecimal } from './amounts.js';
 
 /** The direction a ratio is rounded in at the token's precision, as `Lib.Math.Rounding` names it. */
 export type Rounding = 'down' | 'up';
@@ -29,10 +29,19 @@ export interface Position {
   redemption: WithdrawalQuote;
 }
 
+/** The decimal text as units, or a `RangeError` naming the argument that is not nonnegative decimal text. */
+function parseUnits(name: string, value: string): bigint {
+  if (!DECIMAL.test(value))
+    throw new RangeError(
+      `The ${name} must be nonnegative decimal text with at most ${String(DAML_DECIMAL_PLACES)} decimals`,
+    );
+  return decimalToUnits(value);
+}
+
 /**
  * `amount * numerator / denominator` rounded once to `decimals` places, as `Lib.Math.liquidityRatio` computes
- * it: payouts and share issuance round down, deposit costs round up. Throws on a negative amount, a
- * denominator that is not positive or a precision a token cannot have.
+ * it: payouts and share issuance round down, deposit costs round up. Throws on text that is not a nonnegative
+ * decimal, a denominator of zero or a precision a token cannot have.
  */
 export function calculateLiquidityRatio(
   decimals: number,
@@ -43,10 +52,9 @@ export function calculateLiquidityRatio(
 ): string {
   if (!Number.isInteger(decimals) || decimals < 0 || decimals > DAML_DECIMAL_PLACES)
     throw new RangeError(`A token has between 0 and ${String(DAML_DECIMAL_PLACES)} decimals`);
-  const product = decimalToUnits(amount) * decimalToUnits(numerator);
-  const divisor = decimalToUnits(denominator);
-  if (product < 0n || divisor <= 0n)
-    throw new RangeError('The amounts must be nonnegative and the denominator positive');
+  const product = parseUnits('amount', amount) * parseUnits('numerator', numerator);
+  const divisor = parseUnits('denominator', denominator);
+  if (divisor === 0n) throw new RangeError('The denominator must be positive');
   const quotient = product / divisor;
   const step = 10n ** BigInt(DAML_DECIMAL_PLACES - decimals);
   const roundedDown = (quotient / step) * step;
