@@ -18,6 +18,7 @@ import {
   createLedgerForCaller,
   findActiveContractEvent,
   hasRecordedAfter,
+  type Contract,
   type Transaction,
 } from '../canton/ledger.js';
 import type { Caller } from '../iam/authentication.js';
@@ -73,17 +74,21 @@ type DepositPool = NonNullable<Awaited<ReturnType<typeof findDepositPool>>>;
 export type DepositParty = Pick<PartyTopology, 'partyId' | 'synchronizerId'> &
   ({ wallet: 'snap'; publicKey: string } | { wallet: 'cip103' });
 
-/** Discloses the exact allocation factories referenced by the current configuration, once per contract. */
-async function listFactoryDisclosures(pool: DepositPool) {
-  const factories = requireObject(pool.config.value.factories);
-  const ids = new Set(
-    [factories.base, factories.quote, factories.lp].map((leg) => requireText(requireObject(leg).allocationFactory)),
+/** Discloses the configured factories used by the command and any reserve holdings it spends. */
+export async function listDepositTokenDisclosures(
+  dvv: string,
+  config: Contract,
+  factoryKinds: readonly ('allocationFactory' | 'settlementFactory')[],
+  holdingCids: readonly string[] = [],
+) {
+  const factories = requireObject(config.value.factories);
+  const factoryCids = [factories.base, factories.quote, factories.lp].flatMap((leg) =>
+    factoryKinds.map((kind) => requireText(requireObject(leg)[kind])),
   );
   return Promise.all(
-    [...ids].map(async (id) => {
-      const event = await findActiveContractEvent(operatorLedger.api, id, pool.dvv, true);
-      if (!event?.createdEventBlob)
-        throw new HttpError(409, 'The venue cannot disclose the deposit allocation factory');
+    [...new Set([...factoryCids, ...holdingCids])].map(async (id) => {
+      const event = await findActiveContractEvent(operatorLedger.api, id, dvv, true);
+      if (!event?.createdEventBlob) throw new HttpError(409, 'The venue cannot disclose a deposit token contract');
       return toDisclosedContract(event);
     }),
   );
@@ -95,7 +100,10 @@ async function prepareDeposit(trader: Caller, party: DepositParty, pool: Deposit
     party.wallet === 'snap'
       ? { api: createLedgerForCaller(ledgerApiUrl, trader.accessToken), reader: party.partyId }
       : { api: operatorLedger.api, reader: pool.dvv };
-  const [holdings, factories] = await Promise.all([listHoldingContracts(api, reader), listFactoryDisclosures(pool)]);
+  const [holdings, factories] = await Promise.all([
+    listHoldingContracts(api, reader),
+    listDepositTokenDisclosures(pool.dvv, pool.config, ['allocationFactory']),
+  ]);
   const account = { owner: party.partyId, provider: null, id: '' };
   function requireHolding(instrument: DepositPool['base'], amount: string) {
     const budget = decimalToUnits(amount);

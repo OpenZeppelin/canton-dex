@@ -1,0 +1,190 @@
+import { randomUUID } from 'node:crypto';
+import type { Profile } from '@canton-dex/shared';
+import { status as grpcStatus } from '@grpc/grpc-js';
+import { sql } from 'kysely';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { settlementLedger } from '../../../src/deposit-requests/settlement-ledger.js';
+import { createSettlementWorker } from '../../../src/deposit-requests/settlement-worker.js';
+import {
+  insertOrFindDepositRequest,
+  saveDepositPreparation,
+  saveDepositConfirmation,
+} from '../../../src/deposit-requests/store.js';
+import type { SettlementResult } from '../../../src/platform/database.js';
+import { allocations, createStoredDepositPreparation } from '../../deposit-fixture.js';
+import { hasDatabase, useOnboardingApp } from '../onboarding/harness.js';
+
+vi.mock(import('../../../src/deposit-requests/settlement-ledger.js'));
+
+const settled = { outcome: 'settled', receiptCid: 'receipt', stateCid: 'successor', updateId: 'settlement' } as const;
+const archivedGrant = { outcome: 'grant-archived', contractId: 'archived-grant', ledgerOffset: 120 } as const;
+const skipped = { outcome: 'skipped', reason: 'BelowMinLpOut', updateId: 'skip' } as const;
+
+describe.skipIf(!hasDatabase)('settling confirmed deposits', () => {
+  const app = useOnboardingApp();
+  const ledger = vi.mocked(settlementLedger);
+  const committed = new Map<string, SettlementResult>();
+  const onError = vi.fn();
+  async function runSettlementWorker() {
+    const worker = createSettlementWorker(app.db, ledger, onError);
+    await worker.poll();
+    await worker.drain();
+  }
+  const loadAttempt = (id: string) =>
+    app.db.selectFrom('deposit_settlements').selectAll().where('request_id', '=', id).executeTakeFirst();
+
+  let traderAccountId: string;
+  beforeEach(async ({ task }) => {
+    await sql`TRUNCATE deposit_requests CASCADE`.execute(app.db);
+    traderAccountId = (await app.request(task.name, 'GET', '/v1/me')).json<Profile>().accountId;
+    for (const method of Object.values(ledger)) method.mockReset();
+    onError.mockClear();
+    committed.clear();
+    ledger.loadOperator.mockResolvedValue('operator');
+    ledger.loadLedgerEnd.mockResolvedValue(100);
+    ledger.findSettlement.mockImplementation(({ commandId, beginOffset }) => {
+      const result = committed.get(commandId);
+      return Promise.resolve(
+        result ? { outcome: 'found', end: beginOffset + 1, result } : { outcome: 'absent', end: beginOffset },
+      );
+    });
+    ledger.submitSettlement.mockImplementation(({ commandId }) => {
+      committed.set(commandId, settled);
+      return Promise.resolve({ outcome: 'submitted' });
+    });
+  });
+
+  async function seedConfirmedDeposit(poolId: string, grantContractId?: string) {
+    const id = randomUUID();
+    await saveDepositPreparation(app.db, traderAccountId, createStoredDepositPreparation(id, poolId, grantContractId));
+    await saveDepositConfirmation(app.db, id, {
+      ...allocations,
+      ledgerOffset: 60,
+      nodeId: 1,
+      updateId: 'lock',
+    });
+    return id;
+  }
+
+  it('ignores unsigned and pending requests', async () => {
+    await insertOrFindDepositRequest(app.db, randomUUID(), traderAccountId, {
+      poolId: 'pool',
+      baseAmount: '2',
+      quoteAmount: '6',
+    });
+    await saveDepositPreparation(app.db, traderAccountId, createStoredDepositPreparation(randomUUID(), 'pool'));
+    await runSettlementWorker();
+    expect(await app.db.selectFrom('deposit_settlements').select('request_id').execute()).toEqual([]);
+    expect(ledger.submitSettlement).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['lost response', new Error('Lost response'), settled],
+    [
+      'duplicate command',
+      Object.assign(new Error('Duplicate command'), { grpcCodeValue: grpcStatus.ALREADY_EXISTS }),
+      skipped,
+    ],
+  ] as const)('recovers a committed settlement after a %s and restart', async (_label, failure, result) => {
+    const id = await seedConfirmedDeposit('pool');
+    ledger.submitSettlement.mockImplementationOnce(({ commandId }) => {
+      committed.set(commandId, result);
+      ledger.findSettlement.mockResolvedValue({ outcome: 'incomplete' });
+      return Promise.reject(failure);
+    });
+    await runSettlementWorker();
+    const attempt = await loadAttempt(id);
+    expect(attempt?.result).toBeNull();
+    expect(ledger.submitSettlement.mock.lastCall?.[0].commandId).toBe(attempt?.command_id);
+
+    await app.restart();
+    await runSettlementWorker();
+    expect(ledger.submitSettlement).toHaveBeenCalledOnce();
+    ledger.findSettlement.mockResolvedValue({ outcome: 'found', end: 115, result });
+    await runSettlementWorker();
+    expect((await loadAttempt(id))?.result).toEqual(result);
+    expect(ledger.findSettlement.mock.lastCall?.[0].commandId).toBe(attempt?.command_id);
+    expect(ledger.submitSettlement).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['stale pool state', grpcStatus.ABORTED],
+    ['out-of-range deduplication offset', grpcStatus.OUT_OF_RANGE],
+  ])('reuses the command after a %s only when absence is proven', async (_label, grpcCodeValue) => {
+    const id = await seedConfirmedDeposit('pool');
+    ledger.submitSettlement.mockRejectedValueOnce({ grpcCodeValue });
+    await runSettlementWorker();
+    const prior = await loadAttempt(id);
+    ledger.findSettlement.mockResolvedValueOnce({ outcome: 'incomplete' });
+    await runSettlementWorker();
+    expect(ledger.submitSettlement).toHaveBeenCalledOnce();
+    ledger.findSettlement.mockResolvedValueOnce({ outcome: 'absent', end: 130 });
+    ledger.submitSettlement.mockImplementationOnce(async ({ commandId, beginOffset }) => {
+      const saved = await loadAttempt(id);
+      expect(saved).toMatchObject({ command_id: commandId, begin_offset: '130', result: null });
+      expect(beginOffset).toBe(130);
+      committed.set(commandId, settled);
+      return { outcome: 'submitted' };
+    });
+    await runSettlementWorker();
+    expect(ledger.submitSettlement.mock.calls.map(([attempt]) => attempt.commandId)).toEqual([
+      prior?.command_id,
+      prior?.command_id,
+    ]);
+    expect((await loadAttempt(id))?.result).toEqual(settled);
+  });
+
+  it.each([
+    ['incomplete', { outcome: 'incomplete' }, { outcome: 'absent', end: 120 }, archivedGrant],
+    ['behind the archive', { outcome: 'absent', end: 119 }, { outcome: 'found', end: 121, result: settled }, settled],
+  ] as const)('keeps the deposit pending while history is %s', async (_label, inconclusive, finalScan, expected) => {
+    const first = await seedConfirmedDeposit('pool', archivedGrant.contractId);
+    const next = await seedConfirmedDeposit('pool');
+    ledger.submitSettlement.mockResolvedValueOnce(archivedGrant).mockResolvedValueOnce(archivedGrant);
+    ledger.findSettlement
+      .mockResolvedValueOnce({ outcome: 'absent', end: 100 })
+      .mockResolvedValueOnce(inconclusive)
+      .mockResolvedValueOnce({ outcome: 'absent', end: 119 })
+      .mockResolvedValueOnce(finalScan);
+
+    await runSettlementWorker();
+    expect((await loadAttempt(first))?.result).toBeNull();
+    expect(await loadAttempt(next)).toBeUndefined();
+    await runSettlementWorker();
+    expect((await loadAttempt(first))?.result).toEqual(expected);
+    await runSettlementWorker();
+    expect((await loadAttempt(next))?.result).toEqual(settled);
+  });
+
+  it('holds one submission per pool while another worker settles an independent pool', async () => {
+    const first = await seedConfirmedDeposit('busy');
+    const release = Promise.withResolvers<undefined>();
+    ledger.submitSettlement.mockImplementationOnce(async ({ commandId }) => {
+      await release.promise;
+      committed.set(commandId, skipped);
+      return { outcome: 'submitted' };
+    });
+    const busyWorker = runSettlementWorker();
+    try {
+      await expect.poll(() => ledger.submitSettlement.mock.calls.length).toBe(1);
+      const next = await seedConfirmedDeposit('busy');
+      const other = await seedConfirmedDeposit('independent');
+      await runSettlementWorker();
+      expect((await loadAttempt(first))?.result).toBeNull();
+      expect(await loadAttempt(next)).toBeUndefined();
+      expect((await loadAttempt(other))?.result).toEqual(settled);
+      expect(ledger.submitSettlement.mock.calls.map(([attempt]) => attempt.poolId)).toEqual(['busy', 'independent']);
+    } finally {
+      release.resolve(undefined);
+      await busyWorker;
+    }
+    expect((await loadAttempt(first))?.result).toEqual(skipped);
+    await runSettlementWorker();
+    expect(ledger.submitSettlement.mock.calls.map(([attempt]) => attempt.poolId)).toEqual([
+      'busy',
+      'independent',
+      'busy',
+    ]);
+    expect(onError).not.toHaveBeenCalled();
+  });
+});

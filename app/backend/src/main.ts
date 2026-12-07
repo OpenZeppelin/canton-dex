@@ -1,4 +1,6 @@
 import { createRemoteJWKSet } from 'jose';
+import { settlementLedger } from './deposit-requests/settlement-ledger.js';
+import { createSettlementWorker } from './deposit-requests/settlement-worker.js';
 import { faucetLedger } from './faucet/faucet-ledger.js';
 import { externalParties } from './onboarding/external-parties.js';
 import { onboardingLedger } from './onboarding/onboarding-ledger.js';
@@ -7,9 +9,13 @@ import { backendHost, databaseConfig, keycloakIssuer, keycloakJwksUrl, requirePo
 import { createDatabase } from './platform/database.js';
 import { createApp } from './platform/server.js';
 
-const db = createDatabase(databaseConfig, (error) => {
-  console.error('Database connection failed', error);
-});
+function createBackendDatabase() {
+  return createDatabase(databaseConfig, (error) => {
+    console.error('Database connection failed', error);
+  });
+}
+
+const db = createBackendDatabase();
 const app = await createApp({
   db,
   parties: externalParties,
@@ -19,6 +25,20 @@ const app = await createApp({
   listTraderPools: (trader) => listTraderPools(db, trader),
   issuer: keycloakIssuer,
   jwks: createRemoteJWKSet(keycloakJwksUrl),
+});
+
+// Settlement holds a connection per active pool while Canton processes its command.
+const settlementDb = createBackendDatabase();
+const settlementWorker = createSettlementWorker(settlementDb, settlementLedger, (err) => {
+  app.log.error({ err }, 'Deposit settlement failed');
+});
+const settlementPollIntervalMs = 1_000;
+const settlementTimer = setInterval(() => void settlementWorker.poll(), settlementPollIntervalMs);
+void settlementWorker.poll();
+app.addHook('preClose', async () => {
+  clearInterval(settlementTimer);
+  await settlementWorker.drain();
+  await settlementDb.destroy();
 });
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {

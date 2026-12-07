@@ -79,3 +79,15 @@ CREATE TABLE IF NOT EXISTS deposit_requests (
 
 CREATE INDEX IF NOT EXISTS deposit_requests_pool_order
     ON deposit_requests (pool_id, created_at DESC, id ASC);
+
+CREATE TABLE IF NOT EXISTS deposit_settlements (
+    request_id UUID PRIMARY KEY REFERENCES deposit_requests(id),
+    pool_id TEXT NOT NULL,
+    command_id UUID NOT NULL UNIQUE,
+    operator_party TEXT NOT NULL,
+    begin_offset BIGINT NOT NULL CHECK (begin_offset >= 0),
+    result JSONB
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS deposit_settlements_open_pool
+    ON deposit_settlements (pool_id) WHERE result IS NULL;

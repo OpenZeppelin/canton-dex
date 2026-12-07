@@ -195,8 +195,8 @@ export async function isPackageRegistered(api: LedgerApi, packageId: string): Pr
   return packageStatus === 'PACKAGE_STATUS_REGISTERED';
 }
 
-/** Looks up a live contract visible to the reader, optionally with its disclosure. */
-export async function findActiveContractEvent(
+/** Reads the visible creation and archival of a contract, optionally with its disclosure. */
+export function loadContractEvents(
   api: LedgerApi,
   contractId: string,
   reader: string,
@@ -204,12 +204,22 @@ export async function findActiveContractEvent(
 ) {
   const value = includeCreatedEventBlob ? { includeCreatedEventBlob } : {};
   const filter = { identifierFilter: { WildcardFilter: { value } } };
-  const { created, archived } = await api.post('/v2/events/events-by-contract-id', {
+  return api.post('/v2/events/events-by-contract-id', {
     body: {
       contractId,
       eventFormat: { filtersByParty: { [reader]: { cumulative: [filter] } } },
     },
   });
+}
+
+/** Looks up a live contract visible to the reader, optionally with its disclosure. */
+export async function findActiveContractEvent(
+  api: LedgerApi,
+  contractId: string,
+  reader: string,
+  includeCreatedEventBlob = false,
+) {
+  const { created, archived } = await loadContractEvents(api, contractId, reader, includeCreatedEventBlob);
   const event = created?.createdEvent;
   return !archived && event?.contractId === contractId ? event : undefined;
 }

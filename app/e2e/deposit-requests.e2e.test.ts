@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import type { LedgerCommonSchemas } from '@canton-network/core-ledger-client-types';
 import { createDexClient, type PoolSummary } from '@canton-dex/client';
+import { REQUEST_LIQUIDITY_DEPOSIT_CHOICE, type DepositQuote } from '@canton-dex/shared';
 import { verifyPreparedDeposit } from '@canton-dex/shared/prepared-deposit';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -9,9 +11,13 @@ import {
   expectProblem,
   listActiveContracts,
   loadSeededVenue,
+  partyPrefix,
   registerParty,
+  requestLedger,
   type Session,
 } from './stack.js';
+
+const settlementTimeoutMs = 30_000;
 
 let operator: Session;
 let pool: PoolSummary;
@@ -27,7 +33,7 @@ describe('deposit requests', () => {
     expect(response.headers.get('content-type')).toBe('application/problem+json');
   });
 
-  it('locks both deposit budgets once when the response to the signed request is lost', async () => {
+  it('recovers a lost deposit response and settles the next deposit on the same pool', async () => {
     const { trader, id } = await approveTrader(operator, pool.poolId);
     const { faucet, depositRequests } = trader.client;
     const wallet = await createWallet('ED25519');
@@ -40,17 +46,20 @@ describe('deposit requests', () => {
     const funding = await faucet.prepareClaim({ amounts });
     await faucet.submitClaim({ grantId: funding.grantId, signature: wallet.sign(funding.hash) });
 
+    const signDeposit = async (requestId: string, quote: DepositQuote) => {
+      const prepared = await depositRequests.prepareDeposit(requestId, quote);
+      if (prepared.outcome !== 'prepared' || prepared.wallet !== 'snap')
+        throw new Error('The venue returned no Snap preparation');
+      const { hash } = await verifyPreparedDeposit(prepared, quote, partyId);
+      return { prepared, signature: wallet.sign(Buffer.from(hash).toString('base64')) };
+    };
     const requestId = randomUUID();
     const quote = await depositRequests.quoteDeposit({ poolId, amount: '2', side: 'base', slippageBps: 50 });
     expect(quote).toMatchObject({ baseAmount: '2', quoteAmount: '2', expectedLpAmount: '2', minLpOut: '1.99' });
-    const prepared = await depositRequests.prepareDeposit(requestId, quote);
-    if (prepared.outcome !== 'prepared' || prepared.wallet !== 'snap')
-      throw new Error('The venue returned no Snap preparation');
+    const { prepared, signature } = await signDeposit(requestId, quote);
     expect(prepared.command.partyId).toBe(partyId);
     expect(await depositRequests.prepareDeposit(requestId, quote)).toEqual(prepared);
 
-    const { hash: verifiedHash } = await verifyPreparedDeposit(prepared, quote, partyId);
-    const signature = wallet.sign(Buffer.from(verifiedHash).toString('base64'));
     const { depositRequests: interrupted } = createDexClient({
       baseUrl: backendUrl,
       loadAccessToken: () => trader.accessToken,
@@ -61,15 +70,87 @@ describe('deposit requests', () => {
         throw new Error('Connection closed before the client received the confirmation');
       },
     });
+    const { offset: beginOffsetExclusive } = await requestLedger<{ offset: number }>(trader, '/v2/state/ledger-end');
     await expect(interrupted.submitDeposit(requestId, { signature })).rejects.toMatchObject({ kind: 'network' });
 
     const confirmed = { outcome: 'confirmed', requestId };
     await expect.poll(() => depositRequests.reconcileDeposit(requestId)).toEqual(confirmed);
     await expect(depositRequests.prepareDeposit(requestId, quote)).resolves.toEqual(confirmed);
     await expect(depositRequests.submitDeposit(requestId, { signature })).resolves.toEqual(confirmed);
-    const balances = await faucet.listBalances();
-    expect(balances.toSorted((a, b) => a.instrumentId.localeCompare(b.instrumentId))).toMatchObject(
-      assets.map((instrumentId) => ({ instrumentId, available: '18', locked: '2' })),
+    const lpInstrumentId = `lp:${partyPrefix}:${baseSymbol}-${quoteSymbol}`;
+    const expectSettledBalances = (available: string, mintedLp: string) =>
+      expect
+        .poll(async () => (await faucet.listBalances()).sort((a, b) => a.instrumentId.localeCompare(b.instrumentId)), {
+          timeout: settlementTimeoutMs,
+        })
+        .toMatchObject(
+          [
+            ...assets.map((instrumentId) => ({ instrumentId, available, locked: '0' })),
+            { instrumentId: lpInstrumentId, available: mintedLp, locked: '0' },
+          ].sort((a, b) => a.instrumentId.localeCompare(b.instrumentId)),
+        );
+    await expectSettledBalances('18', '2');
+
+    const nextRequestId = randomUUID();
+    const nextQuote = await depositRequests.quoteDeposit({ ...quote.input, amount: '1' });
+    expect(nextQuote.stateCid).not.toBe(quote.stateCid);
+    const { signature: nextSignature } = await signDeposit(nextRequestId, nextQuote);
+    await depositRequests.submitDeposit(nextRequestId, { signature: nextSignature });
+    await expect
+      .poll(() => depositRequests.reconcileDeposit(nextRequestId))
+      .toEqual({ outcome: 'confirmed', requestId: nextRequestId });
+    await expectSettledBalances('17', '3');
+
+    // The trader can still see both lock exercises after their allocations were consumed.
+    const { offset: endOffsetInclusive } = await requestLedger<{ offset: number }>(trader, '/v2/state/ledger-end');
+    const updates = await requestLedger<LedgerCommonSchemas['JsGetUpdatesResponse'][]>(trader, '/v2/updates', {
+      beginOffsetExclusive,
+      endOffsetInclusive,
+      updateFormat: {
+        includeTransactions: {
+          transactionShape: 'TRANSACTION_SHAPE_LEDGER_EFFECTS',
+          eventFormat: {
+            verbose: true,
+            filtersByParty: {
+              [partyId]: { cumulative: [{ identifierFilter: { WildcardFilter: { value: {} } } }] },
+            },
+          },
+        },
+      },
+    });
+    const events = updates.flatMap(({ update }) =>
+      update && 'Transaction' in update ? update.Transaction.value.events : [],
+    );
+    const locks = events.flatMap((event) =>
+      'ExercisedEvent' in event && event.ExercisedEvent.choice === REQUEST_LIQUIDITY_DEPOSIT_CHOICE
+        ? [event.ExercisedEvent]
+        : [],
+    );
+    const requestIds = [requestId, nextRequestId];
+    expect(locks).toMatchObject(
+      requestIds.map((id) => ({
+        contractId: prepared.command.grantContractId,
+        exerciseResult: {
+          trader: partyId,
+          terms: { requestId: id },
+          baseAllocation: expect.any(String) as string,
+          quoteAllocation: expect.any(String) as string,
+          lpAllocation: expect.any(String) as string,
+        },
+      })),
+    );
+    const receipts = events.flatMap((event) =>
+      'CreatedEvent' in event && event.CreatedEvent.templateId.endsWith(':Pool:LiquidityReceipt')
+        ? [event.CreatedEvent.createArgument]
+        : [],
+    );
+    expect(receipts).toMatchObject(
+      requestIds.map((id) => ({
+        requestId: id,
+        poolCid: poolId,
+        trader: partyId,
+        outcome: { tag: 'LiquidityDeposited' },
+      })),
     );
     expect(await operator.client.pools.listPools()).toContainEqual(pool);
   });

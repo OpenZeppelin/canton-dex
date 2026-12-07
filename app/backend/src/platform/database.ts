@@ -73,6 +73,18 @@ export interface StoredDepositConfirmation {
   lpAllocation: string;
 }
 
+export type SettlementResult =
+  | { outcome: 'settled'; updateId: string; receiptCid: string; stateCid: string }
+  | { outcome: 'skipped'; updateId: string; reason: string };
+
+export interface GrantArchivedOutcome {
+  outcome: 'grant-archived';
+  contractId: string;
+  ledgerOffset: number;
+}
+
+export type StoredSettlementResult = SettlementResult | GrantArchivedOutcome;
+
 export interface DepositRequestsTable {
   id: string;
   trader_account_id: string;
@@ -84,10 +96,20 @@ export interface DepositRequestsTable {
   created_at: Generated<string>;
 }
 
+interface DepositSettlementsTable {
+  request_id: string;
+  pool_id: string;
+  command_id: string;
+  operator_party: string;
+  begin_offset: string;
+  result: NullableJson<StoredSettlementResult>;
+}
+
 export interface Database {
   accounts: AccountsTable;
   onboardings: OnboardingsTable;
   deposit_requests: DepositRequestsTable;
+  deposit_settlements: DepositSettlementsTable;
 }
 
 export type Db = Kysely<Database>;
