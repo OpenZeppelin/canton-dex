@@ -2,32 +2,20 @@ import {
   decimalToUnits,
   unitsToDecimal,
   type DepositRequest,
-  type DepositRequestInput,
-  type DepositRequestListQuery,
-  type DepositRequestPage,
+  type LiquidityRequestListQuery,
   type PoolSummary,
 } from '@canton-dex/shared';
 import { sql, type Selectable } from 'kysely';
-import type {
-  Db,
-  DepositRequestsTable,
-  StoredDepositConfirmation,
-  StoredDepositPreparation,
-} from '../platform/database.js';
+import type { DepositPreparation } from '@canton-dex/shared';
+import type { Db, DepositRequestsTable, StoredRequestPreparation } from '../platform/database.js';
 import { toIsoInstant } from '../platform/helpers.js';
+import { loadRequestPage, requestPreparationColumns } from '../liquidity-requests/store.js';
 
-const PAGE_SIZE = 25;
 const requestColumns = ['id', 'trader_account_id', 'pool_id', 'base_amount', 'quote_amount', 'created_at'] as const;
 const requestStatus = sql<DepositRequest['status']>`case
-  when confirmation is not null then 'confirmed'
-  when preparation is not null then 'pending' else 'unsigned'
+  when confirmation is not null then 'confirmed' else 'pending'
 end`.as('status');
 const summaryColumns = [...requestColumns, requestStatus] as const;
-const preparationColumns = [
-  'trader_account_id as traderAccountId',
-  'preparation as stored',
-  sql<boolean>`confirmation is not null`.as('confirmed'),
-] as const;
 
 type DepositRow = Pick<Selectable<DepositRequestsTable>, (typeof requestColumns)[number]>;
 function toDepositRequest(row: DepositRow & { status: DepositRequest['status'] }): DepositRequest {
@@ -42,20 +30,19 @@ function toDepositRequest(row: DepositRow & { status: DepositRequest['status'] }
   };
 }
 
-export async function findDepositRequest(db: Db, requestId: string): Promise<DepositRequest | undefined> {
-  const row = await db
+export function findDepositPreparation(db: Db, requestId: string) {
+  return db
     .selectFrom('deposit_requests')
-    .select(summaryColumns)
+    .select(requestPreparationColumns)
     .where('id', '=', requestId)
     .executeTakeFirst();
-  return row && toDepositRequest(row);
 }
 
-export function findDepositPreparation(db: Db, requestId: string) {
-  return db.selectFrom('deposit_requests').select(preparationColumns).where('id', '=', requestId).executeTakeFirst();
-}
-
-export function saveDepositPreparation(db: Db, traderAccountId: string, preparation: StoredDepositPreparation) {
+export function saveDepositPreparation(
+  db: Db,
+  traderAccountId: string,
+  preparation: StoredRequestPreparation<DepositPreparation>,
+) {
   const { requestId, quote } = preparation.preparation;
   return db
     .insertInto('deposit_requests')
@@ -70,99 +57,19 @@ export function saveDepositPreparation(db: Db, traderAccountId: string, preparat
     .onConflict((conflict) =>
       conflict
         .column('id')
-        // Concurrent retries of the same request must receive the first transaction.
-        .doUpdateSet({ preparation: sql`coalesce(deposit_requests.preparation, excluded.preparation)` })
-        .where('deposit_requests.trader_account_id', '=', traderAccountId)
-        .where('deposit_requests.pool_id', '=', quote.input.poolId)
-        .where('deposit_requests.base_amount', '=', quote.baseAmount)
-        .where('deposit_requests.quote_amount', '=', quote.quoteAmount),
+        // Concurrent retries of the same request must receive the first transaction. The update changes nothing,
+        // so the row is returned only to the same trader; the workflow compares its quote with the reviewed one.
+        .doUpdateSet({ preparation: sql`deposit_requests.preparation` })
+        .where('deposit_requests.trader_account_id', '=', traderAccountId),
     )
-    .returning(preparationColumns)
+    .returning(requestPreparationColumns)
     .executeTakeFirst();
 }
 
-export async function saveDepositConfirmation(db: Db, requestId: string, confirmation: StoredDepositConfirmation) {
-  await db
-    .updateTable('deposit_requests')
-    .set({ confirmation: JSON.stringify(confirmation) })
-    .where('id', '=', requestId)
-    .where('confirmation', 'is', null)
-    .execute();
-}
-
-export async function insertOrFindDepositRequest(
-  db: Db,
-  requestId: string,
-  traderAccountId: string,
-  input: DepositRequestInput,
-): Promise<DepositRequest> {
-  const row = await db
-    .insertInto('deposit_requests')
-    .values({
-      id: requestId,
-      trader_account_id: traderAccountId,
-      pool_id: input.poolId,
-      base_amount: input.baseAmount,
-      quote_amount: input.quoteAmount,
-    })
-    .onConflict((conflict) => conflict.column('id').doNothing())
-    .returning(summaryColumns)
-    .executeTakeFirst();
-  if (row) return toDepositRequest(row);
-  // A concurrent insert can win. Read its row in a new statement after the conflict is resolved.
-  const recorded = await findDepositRequest(db, requestId);
-  if (!recorded) throw new Error('The deposit request disappeared after a concurrent insert');
-  return recorded;
-}
-
-/** One page of requests, or `invalid-cursor` when the cursor names no request the search and pools show. */
-export type DepositRequestPageResult =
-  | ({ outcome: 'page' } & Pick<DepositRequestPage, 'items' | 'nextCursor'>)
-  | { outcome: 'invalid-cursor' };
-
-export async function loadDepositRequestPage(
-  db: Db,
-  pools: readonly PoolSummary[],
-  { cursor, search }: DepositRequestListQuery,
-): Promise<DepositRequestPageResult> {
-  if (pools.length === 0)
-    return cursor ? { outcome: 'invalid-cursor' } : { outcome: 'page', items: [], nextCursor: null };
-  let requests = db.selectFrom('deposit_requests').where(
-    'pool_id',
-    'in',
-    pools.map(({ poolId }) => poolId),
-  );
-
-  const term = search?.trim().toLowerCase();
-  if (term) {
-    const matchingPoolIds = pools.filter(({ name }) => name.toLowerCase().includes(term)).map(({ poolId }) => poolId);
-    requests = requests.where((eb) => {
-      const matches = (['id', 'trader_account_id', 'pool_id'] as const).map(
-        (column) => sql<boolean>`strpos(lower(${eb.ref(column)}::text), ${term}) > 0`,
-      );
-      return eb.or(matchingPoolIds.length ? [...matches, eb('pool_id', 'in', matchingPoolIds)] : matches);
-    });
-  }
-
-  if (cursor) {
-    const boundary = await requests.select(['id', 'created_at']).where('id', '=', cursor).executeTakeFirst();
-    if (!boundary) return { outcome: 'invalid-cursor' };
-    // The timestamp bound lets the index skip newer rows before applying the ID tie-breaker.
-    requests = requests
-      .where('created_at', '<=', boundary.created_at)
-      .where((eb) => eb.or([eb('created_at', '<', boundary.created_at), eb('id', '>', boundary.id)]));
-  }
-
-  const rows = await requests
-    .select(summaryColumns)
-    .orderBy('created_at', 'desc')
-    .orderBy('id', 'asc')
-    .limit(PAGE_SIZE + 1)
-    .execute();
-  const page = rows.slice(0, PAGE_SIZE);
-  return {
-    outcome: 'page',
-    items: page.map(toDepositRequest),
-    nextCursor: rows.length > PAGE_SIZE ? (page.at(-1)?.id ?? null) : null,
-  };
+/** Reads the requests of the operator's pools a page at a time, newest first. */
+export function loadDepositRequestPage(db: Db, pools: readonly PoolSummary[], query: LiquidityRequestListQuery) {
+  return loadRequestPage(db, 'deposit_requests', pools, query, async (requestIds) => {
+    const rows = await db.selectFrom('deposit_requests').select(summaryColumns).where('id', 'in', requestIds).execute();
+    return rows.map(toDepositRequest);
+  });
 }

@@ -260,7 +260,7 @@ it('estimates the payouts and their minimum at the chosen tolerance, then record
   const estimate = within(withdraw.getByLabelText('Estimate'));
   expect(estimate.getByText('4.333333 dCBTC + 12.999999 cUSDC')).toBeDefined();
   expect(estimate.getByText('4.311666 dCBTC + 12.934999 cUSDC')).toBeDefined();
-  expect(estimate.getByText('15 minutes of signing')).toBeDefined();
+  expect(estimate.getByText('10 minutes')).toBeDefined();
 
   fireEvent.click(withdraw.getByRole('button', { name: '1%' }));
   expect(withdraw.getByRole('button', { name: '1%' }).getAttribute('aria-pressed')).toBe('true');

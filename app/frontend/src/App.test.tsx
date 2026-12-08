@@ -2,7 +2,7 @@ import {
   DexClientError,
   type DepositRequest,
   type DepositRequestPage,
-  type DepositStatus,
+  type LiquidityRequestStatus,
   type Profile,
 } from '@canton-dex/client';
 import { createPartySetupWizard, createWalletConnection, WalletError } from '@canton-dex/client/wallets';
@@ -83,7 +83,7 @@ function createDepositRequest(requestId: string, poolId = bitcoinPool.poolId): D
     requestId,
     poolId,
     traderAccountId: trader.accountId,
-    status: 'unsigned',
+    status: 'pending',
     baseAmount: '0.25',
     quoteAmount: '100.5',
     createdAt: '2026-12-03T14:00:00.000Z',
@@ -106,7 +106,7 @@ async function openBitcoinPool() {
   await clickButton('View pool dCBTC/cUSDC');
 }
 
-function createStatusReply(outcome: DepositStatus['outcome']) {
+function createStatusReply(outcome: LiquidityRequestStatus['outcome']) {
   return (requestId: string) => Promise.resolve({ requestId, outcome });
 }
 
@@ -183,7 +183,6 @@ it('uses the backend operator role to open the review queue and can sign out', a
 });
 
 it.each([
-  ['unsigned', 'Unsigned'],
   ['pending', 'Unconfirmed'],
   ['confirmed', 'Funds locked'],
 ] as const)('shows %s as %s in the operator list and details after retry', async (status, label) => {

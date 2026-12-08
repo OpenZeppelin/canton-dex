@@ -13,7 +13,7 @@ export interface PoolReserves {
 }
 
 /** What an LP amount redeems to at the current reserves, each payout rounded down to its token's precision. */
-export interface WithdrawalQuote {
+export interface Redemption {
   baseAmount: string;
   quoteAmount: string;
 }
@@ -26,7 +26,7 @@ export interface Position {
   lpLocked: string;
   /** The fraction of the LP supply the trader holds, rounded down to ten decimal places. */
   share: string;
-  redemption: WithdrawalQuote;
+  redemption: Redemption;
 }
 
 /** The decimal text as units, or a `RangeError` naming the argument that is not nonnegative decimal text. */
@@ -67,10 +67,10 @@ export const BASIS_POINTS = 10_000;
 
 /** The least each payout of the quote may settle at, `toleranceBps` below it, rounded down to its token's precision. */
 export function calculateMinimumPayouts(
-  quote: WithdrawalQuote,
+  quote: Redemption,
   toleranceBps: number,
   { baseDecimals, quoteDecimals }: { baseDecimals: number; quoteDecimals: number },
-): WithdrawalQuote {
+): Redemption {
   if (!Number.isInteger(toleranceBps) || toleranceBps < 0 || toleranceBps >= BASIS_POINTS)
     throw new RangeError(`A tolerance is a whole number of basis points below ${String(BASIS_POINTS)}`);
   const kept = String(BASIS_POINTS - toleranceBps);
@@ -82,11 +82,11 @@ export function calculateMinimumPayouts(
 }
 
 /** What `lpAmount` redeems to from the reserves, each payout rounded down to its token's precision. */
-export function quoteWithdrawal(
-  reserves: PoolReserves,
+export function calculateRedemption(
+  reserves: Pick<PoolReserves, 'baseReserve' | 'quoteReserve' | 'lpTokenSupply'>,
   lpAmount: string,
   { baseDecimals, quoteDecimals }: { baseDecimals: number; quoteDecimals: number },
-): WithdrawalQuote {
+): Redemption {
   return {
     baseAmount: calculateLiquidityRatio(baseDecimals, 'down', lpAmount, reserves.baseReserve, reserves.lpTokenSupply),
     quoteAmount: calculateLiquidityRatio(

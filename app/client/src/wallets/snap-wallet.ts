@@ -275,7 +275,7 @@ export function createSnapWallet(page: Window = window, lifetime?: AbortSignal):
     },
 
     async signDeposit(preparation, reviewed, partyId, keyIndex) {
-      const { verifyPreparedDeposit } = await import('@canton-dex/shared/prepared-deposit');
+      const { verifyPreparedDeposit } = await import('@canton-dex/shared/prepared-request');
       const verification = verifyPreparedDeposit(preparation, reviewed, partyId);
       const operation = `Liquidity deposit (minimum ${reviewed.minLpOut} LP)`;
       return signVerifiedAmounts(keyIndex, operation, reviewed.input.poolId, verification, 'deposit');

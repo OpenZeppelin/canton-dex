@@ -1,8 +1,8 @@
 import {
   calculateLiquidityRatio,
   calculateMinimumPayouts,
+  calculateRedemption,
   getWithdrawalTermsKey,
-  quoteWithdrawal,
 } from '@canton-dex/shared';
 import { describe, expect, it } from 'vitest';
 
@@ -57,7 +57,7 @@ describe('liquidity ratio', () => {
   });
 });
 
-describe('withdrawal quote', () => {
+describe('redemption', () => {
   it.each([
     [
       'the odd deposit',
@@ -91,7 +91,7 @@ describe('withdrawal quote', () => {
       { baseAmount: '50', quoteAmount: '50' },
     ],
   ])('quotes %s as the pool pays it', (_case, reserves, lpAmount, tokens, expected) => {
-    expect(quoteWithdrawal(reserves, lpAmount, tokens)).toEqual(expected);
+    expect(calculateRedemption(reserves, lpAmount, tokens)).toEqual(expected);
   });
 });
 

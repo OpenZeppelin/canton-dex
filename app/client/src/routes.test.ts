@@ -33,7 +33,6 @@ const review: ReviewDecision = { decision: 'REJECTED', approvedPoolIds: [], part
 const id = '../admin?x#y';
 const encodedId = '..%2Fadmin%3Fx%23y';
 const requestId = '7f1c3d9e-0000-4000-8000-000000000002';
-const amounts = { poolId: 'bitcoin-pool', baseAmount: '0.0000000001', quoteAmount: '9007199254740993.1245' };
 const { quote } = cip103Deposit;
 const depositRoutes: [string, (client: DexClient, id: string) => Promise<unknown>][] = [
   ['prepareDeposit', (client, id) => client.depositRequests.prepareDeposit(id, quote)],
@@ -127,8 +126,10 @@ describe('withdrawal requests', () => {
 
 describe('deposit requests', () => {
   const depositRequest: DepositRequest = {
-    status: 'unsigned',
-    ...amounts,
+    status: 'pending',
+    poolId: 'bitcoin-pool',
+    baseAmount: '0.0000000001',
+    quoteAmount: '9007199254740993.1245',
     requestId,
     traderAccountId: 'trader',
     createdAt: onboarding.createdAt,
@@ -166,25 +167,6 @@ describe('deposit requests', () => {
   ])('rejects a deposit quote with a different %s', async (_, change) => {
     const { client } = createClientWith({ ...quote, ...change });
     await expect(client.depositRequests.quoteDeposit(quote.input)).rejects.toThrow();
-  });
-
-  it('keeps the ID and amounts unchanged when the caller retries after losing the response', async () => {
-    const { client, calls } = createClientAnswering(() => {
-      if (calls.length === 1) throw new Error('Connection closed');
-      return createJsonResponse(200, depositRequest);
-    });
-    await expect(client.depositRequests.recordDepositRequest(requestId, amounts)).rejects.toMatchObject({
-      kind: 'network',
-    });
-    expect(calls).toHaveLength(1);
-    await expect(client.depositRequests.recordDepositRequest(requestId, amounts)).resolves.toEqual(depositRequest);
-    const request = {
-      method: 'PUT',
-      url: `https://venue.example.com/v1/deposit-requests/${requestId}`,
-      headers: { authorization: 'Bearer token', 'content-type': 'application/json' },
-      body: JSON.stringify(amounts),
-    };
-    expect(calls).toMatchObject([request, request]);
   });
 
   it('reads one page at a time and encodes the search and cursor on demand', async () => {
@@ -341,7 +323,6 @@ describe('identifiers in paths', () => {
     ['confirmPartyChallenge', (client, id) => client.onboarding.confirmPartyChallenge(id, signed)],
     ['discardPartyChallenge', (client, id) => client.onboarding.discardPartyChallenge(id, signed)],
     ['retryIssuance', (client, id) => client.onboarding.retryIssuance(id)],
-    ['recordDepositRequest', (client, id) => client.depositRequests.recordDepositRequest(id, amounts)],
     ...depositRoutes,
     ['reviewOnboarding', (client, id) => client.admin.reviewOnboarding(id, review)],
   ];
@@ -404,9 +385,8 @@ describe('identifiers in paths', () => {
     await client.onboarding.retryIssuance(onboarding.id, { signal });
     await client.onboarding.ensureWalletUser({ signal });
     await client.admin.reviewOnboarding(onboarding.id, review, { signal });
-    await client.depositRequests.recordDepositRequest(requestId, amounts, { signal });
     await client.depositRequests.listDepositRequests({ signal });
-    expect(calls).toHaveLength(16);
+    expect(calls).toHaveLength(15);
     expect(calls.every((call) => call.signal === signal)).toBe(true);
   });
 });

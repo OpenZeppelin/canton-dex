@@ -1,12 +1,12 @@
 import type { PoolReserves, PoolSummary } from '@canton-dex/client';
 import {
   DAML_DECIMAL_PLACES,
-  WITHDRAWAL_DEADLINE_MS,
+  LIQUIDITY_SETTLEMENT_WINDOW_MS,
   calculateMinimumPayouts,
   decimalToUnits,
   isPositiveDecimal,
   isQuantized,
-  quoteWithdrawal,
+  calculateRedemption,
 } from '@canton-dex/shared';
 import { Button, Card, Input, Label, LoadingButton } from '@openzeppelin/ui-components';
 import { useEffect, useId, useState } from 'react';
@@ -54,7 +54,7 @@ export function WithdrawTicket({
   const limit = lpAvailable === undefined ? '' : ` up to ${lpAvailable} LP`;
   // A request needs a known balance: an amount checked only for its form could exceed it.
   const valid = isWellFormed && lpAvailable !== undefined && !exceedsAvailable;
-  const estimate = valid && reserves ? quoteWithdrawal(reserves, amount, pool) : undefined;
+  const estimate = valid && reserves ? calculateRedemption(reserves, amount, pool) : undefined;
   const minimum = estimate && calculateMinimumPayouts(estimate, toleranceBps, pool);
   const canSubmit = canWithdraw && valid && !record.pending;
 
@@ -161,7 +161,7 @@ export function WithdrawTicket({
                 `${estimate.baseAmount} ${pool.baseSymbol} + ${estimate.quoteAmount} ${pool.quoteSymbol}`,
               ],
               ['At least', `${minimum.baseAmount} ${pool.baseSymbol} + ${minimum.quoteAmount} ${pool.quoteSymbol}`],
-              ['Settles within', `${String(WITHDRAWAL_DEADLINE_MS / MS_PER_MINUTE)} minutes of signing`],
+              ['Settles within', `${String(LIQUIDITY_SETTLEMENT_WINDOW_MS / MS_PER_MINUTE)} minutes`],
             ]}
           />
         )}

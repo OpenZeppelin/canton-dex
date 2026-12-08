@@ -2,12 +2,13 @@ import {
   getWithdrawalTermsKey,
   type WithdrawalRequest,
   type WithdrawalRequestInput,
-  type WithdrawalRequestListQuery,
+  type LiquidityRequestListQuery,
   type WithdrawalRequestPage,
 } from '@canton-dex/shared';
 import type { Caller } from '../iam/authentication.js';
 import type { Db } from '../platform/database.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
+import { listOperatorRequests } from '../liquidity-requests/workflow.js';
 import type { PoolQueries } from '../venue/workflow.js';
 import { findWithdrawalRequest, insertOrFindWithdrawalRequest, loadWithdrawalRequestPage } from './store.js';
 
@@ -36,15 +37,10 @@ export async function recordWithdrawalRequest(
 }
 
 /** One page of withdrawal requests in the operator's delegated pools, newest first, with those pools. */
-export async function listWithdrawalRequests(
-  { db, loadOperatorPools }: WithdrawalRequestServices,
+export function listWithdrawalRequests(
+  services: WithdrawalRequestServices,
   operator: Caller,
-  query: WithdrawalRequestListQuery,
+  query: LiquidityRequestListQuery,
 ): Promise<WithdrawalRequestPage> {
-  const result = await loadOperatorPools(operator);
-  const pools = result.outcome === 'delegated' ? result.pools : [];
-  const page = await loadWithdrawalRequestPage(db, pools, query);
-  if (page.outcome === 'invalid-cursor')
-    throw new HttpError(400, 'Invalid withdrawal request cursor', 'INVALID_REQUEST');
-  return { items: page.items, nextCursor: page.nextCursor, pools };
+  return listOperatorRequests(services, operator, (pools) => loadWithdrawalRequestPage(services.db, pools, query));
 }

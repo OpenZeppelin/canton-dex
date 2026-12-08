@@ -1,7 +1,8 @@
 import { REQUEST_LIQUIDITY_DEPOSIT_CHOICE } from '@canton-dex/shared';
 import { afterEach, assert, expect, it, vi } from 'vitest';
 import { signingWindowMs } from '../../../src/canton/helpers.js';
-import { depositLedger, type DepositParty } from '../../../src/deposit-requests/deposit-ledger.js';
+import { depositLedger } from '../../../src/deposit-requests/deposit-ledger.js';
+import type { SigningParty } from '../../../src/liquidity-requests/request-ledger.js';
 import * as ledger from '../../../src/canton/ledger.js';
 import * as venue from '../../../src/venue/pools.js';
 import type { Caller } from '../../../src/iam/authentication.js';
@@ -15,7 +16,7 @@ const party = { wallet: 'cip103', partyId: 'trader', synchronizerId: 'sync' } as
 const registeredParty = { ...party, wallet: 'snap', publicKey: 'key' } as const;
 afterEach(() => vi.restoreAllMocks());
 
-async function prepareDeposit(signer: DepositParty = party) {
+async function prepareDeposit(signer: SigningParty = party) {
   const pool = await depositLedger.findDepositPool(signer.partyId, fixture.depositPoolId);
   assert.isDefined(pool);
   return depositLedger.prepareDeposit(trader, signer, pool, depositTerms);
