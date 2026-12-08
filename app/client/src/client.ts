@@ -4,17 +4,17 @@ import type {
   DepositPreparation,
   DepositQuote,
   DepositQuoteInput,
-  DepositSubmission,
-  DepositStatus,
-  DepositRequest,
-  DepositRequestInput,
-  DepositRequestListQuery,
   DepositRequestPage,
   FaucetClaim,
   FaucetInstrument,
   FaucetPreparation,
   FaucetRequest,
   FaucetSubmission,
+  LiquidityRequestListQuery,
+  LiquidityRequestPage,
+  LiquidityRequestRecord,
+  LiquidityRequestStatus,
+  LiquidityRequestSubmission,
   Onboarding,
   OnboardingApplication,
   PartyChallenge,
@@ -23,12 +23,16 @@ import type {
   PartyKey,
   PartySubmission,
   PoolSummary,
+  Position,
   ProblemCode,
   ProblemDetails,
   Profile,
   ReviewDecision,
   WalletFaucetGrant,
   WalletUser,
+  WithdrawalRequest,
+  WithdrawalRequestInput,
+  WithdrawalRequestPage,
 } from '@canton-dex/shared';
 
 export interface RequestOptions {
@@ -171,17 +175,31 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
     return result as T;
   }
 
-  async function sendDepositRequest<T extends DepositPreparation | DepositStatus>(
+  /** Sends to one liquidity request of the route and checks that the venue answered for that request. */
+  async function sendLiquidityRequest<T extends { requestId: string }>(
+    route: string,
     requestId: string,
     action: string,
     options?: RequestOptions,
     request?: Parameters<typeof send>[2],
   ): Promise<T> {
-    const result = await send<T>(`/v1/deposit-requests/${encodePathSegment(requestId)}${action}`, options, request);
+    const result = await send<T>(`${route}/${encodePathSegment(requestId)}${action}`, options, request);
     if (result.requestId !== requestId)
-      throw new DexClientError('response', 'The venue returned another deposit request.');
+      throw new DexClientError('response', 'The venue returned another liquidity request.');
     return result;
   }
+  /** Reads one page of the route's requests for the operator's delegated pools, newest first. */
+  function loadRequestPage<T extends LiquidityRequestPage<LiquidityRequestRecord>>(
+    route: string,
+    { cursor, search, ...options }: LiquidityRequestListQuery & RequestOptions,
+  ) {
+    const query = new URLSearchParams();
+    if (cursor !== undefined) query.set('cursor', cursor);
+    if (search !== undefined) query.set('search', search);
+    return send<T>(query.size ? `${route}?${query.toString()}` : route, options);
+  }
+  const depositRoute = '/v1/deposit-requests';
+  const withdrawalRoute = '/v1/withdrawal-requests';
   const formatOnboardingPath = (id: string) => `/v1/onboardings/${encodePathSegment(id)}`;
   return {
     /** The signed-in account's stored role and verified party. */
@@ -236,37 +254,45 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
       /** Returns the venue catalogue for a trader or the delegated pools for an operator. */
       listPools: async (options?: RequestOptions) => send<PoolSummary[]>('/v1/pools', options),
     },
+    positions: {
+      /** The trader's LP tokens in each pool they hold some of, with the pool share and redemption value. */
+      listPositions: async (options?: RequestOptions) => send<Position[]>('/v1/positions', options),
+    },
     depositRequests: {
       quoteDeposit: async (input: DepositQuoteInput, options?: RequestOptions) => {
-        const quote = await send<DepositQuote>('/v1/deposit-requests/quote', options, { body: input });
+        const quote = await send<DepositQuote>(`${depositRoute}/quote`, options, { body: input });
         if (!isSameDepositQuoteInput(input, quote.input))
           throw new DexClientError('response', 'The venue returned a different deposit quote.');
         verifyDepositLimits(quote);
         return quote;
       },
       prepareDeposit: (requestId: string, quote: DepositQuote, options?: RequestOptions) =>
-        sendDepositRequest<DepositPreparation | DepositStatus>(requestId, '/prepare', options, {
-          method: 'PUT',
-          body: quote,
-        }),
-      submitDeposit: (requestId: string, submission: DepositSubmission, options?: RequestOptions) =>
-        sendDepositRequest<DepositStatus>(requestId, '/submit', options, { body: submission }),
+        sendLiquidityRequest<DepositPreparation | LiquidityRequestStatus>(
+          depositRoute,
+          requestId,
+          '/prepare',
+          options,
+          {
+            method: 'PUT',
+            body: quote,
+          },
+        ),
+      submitDeposit: (requestId: string, submission: LiquidityRequestSubmission, options?: RequestOptions) =>
+        sendLiquidityRequest<LiquidityRequestStatus>(depositRoute, requestId, '/submit', options, { body: submission }),
       reconcileDeposit: (requestId: string, options?: RequestOptions) =>
-        sendDepositRequest<DepositStatus>(requestId, '', options),
-      /** Retry an unsigned deposit request with the same ID and amounts. */
-      recordDepositRequest: async (requestId: string, input: DepositRequestInput, options?: RequestOptions) =>
-        send<DepositRequest>(`/v1/deposit-requests/${encodePathSegment(requestId)}`, options, {
+        sendLiquidityRequest<LiquidityRequestStatus>(depositRoute, requestId, '', options),
+      listDepositRequests: (query: LiquidityRequestListQuery & RequestOptions = {}) =>
+        loadRequestPage<DepositRequestPage>(depositRoute, query),
+    },
+    withdrawalRequests: {
+      /** Retry an unsigned withdrawal request with the same ID and terms. */
+      recordWithdrawalRequest: async (requestId: string, input: WithdrawalRequestInput, options?: RequestOptions) =>
+        send<WithdrawalRequest>(`${withdrawalRoute}/${encodePathSegment(requestId)}`, options, {
           method: 'PUT',
           body: input,
         }),
-      /** Reads one page of unsigned requests for the operator's delegated pools, newest first. */
-      listDepositRequests: async ({ cursor, search, ...options }: DepositRequestListQuery & RequestOptions = {}) => {
-        const query = new URLSearchParams();
-        if (cursor !== undefined) query.set('cursor', cursor);
-        if (search !== undefined) query.set('search', search);
-        const suffix = query.size ? `?${query.toString()}` : '';
-        return send<DepositRequestPage>(`/v1/deposit-requests${suffix}`, options);
-      },
+      listWithdrawalRequests: (query: LiquidityRequestListQuery & RequestOptions = {}) =>
+        loadRequestPage<WithdrawalRequestPage>(withdrawalRoute, query),
     },
     admin: {
       /** All applications, oldest first. */

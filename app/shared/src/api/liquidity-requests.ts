@@ -1,0 +1,178 @@
+import { Type, type Static } from '@sinclair/typebox';
+import { decimalToUnits } from './amounts.js';
+import { walletSignature, type DisclosedContract } from './helpers.js';
+import type { PoolSummary } from './onboarding.js';
+import { isPreparationExpired } from './party.js';
+
+const UUID_LENGTH = 36;
+const liquidityRequestId = Type.String({ format: 'uuid', minLength: UUID_LENGTH, maxLength: UUID_LENGTH });
+
+export const LiquidityRequestPath = Type.Object({ requestId: liquidityRequestId });
+export type LiquidityRequestPath = Static<typeof LiquidityRequestPath>;
+
+export const LiquidityRequestListQuery = Type.Object(
+  {
+    cursor: Type.Optional(liquidityRequestId),
+    search: Type.Optional(Type.String({ maxLength: 500, pattern: String.raw`^[^\u0000]*$` })),
+  },
+  { additionalProperties: false },
+);
+export type LiquidityRequestListQuery = Static<typeof LiquidityRequestListQuery>;
+
+/** What the operator sees of every liquidity request: who asked, in which pool and when. */
+export interface LiquidityRequestRecord {
+  requestId: string;
+  traderAccountId: string;
+  poolId: string;
+  createdAt: string;
+}
+
+export interface LiquidityRequestPage<T extends LiquidityRequestRecord> {
+  items: T[];
+  /** Pass to the next list call with the same search to read older requests. */
+  nextCursor: string | null;
+  /** Current delegated pools, including their display names and asset symbols. */
+  pools: PoolSummary[];
+}
+
+/** The trader's signature over the hash of the transaction the venue prepared for the Snap wallet. */
+export const LiquidityRequestSubmission = Type.Object({ signature: walletSignature }, { additionalProperties: false });
+export type LiquidityRequestSubmission = Static<typeof LiquidityRequestSubmission>;
+
+/** How long a liquidity request stays settleable after the venue quotes it. The trader signs within this window. */
+export const LIQUIDITY_SETTLEMENT_WINDOW_MS = 10 * 60_000;
+
+export const POOL_TEMPLATES = { pool: 'Pool:Pool', config: 'Pool:PoolConfig', access: 'Pool:PoolAccess' } as const;
+export const HOLDING_INTERFACE_ID = '#splice-api-token-holding-v2:Splice.Api.Token.HoldingV2:Holding';
+
+/** The kinds of liquidity request. */
+export type LiquidityRequestKind = 'deposit' | 'withdrawal';
+
+/** The terms every request kind signs: the client's request ID and the deadline for settlement. */
+export interface LiquidityRequestTerms {
+  requestId: string;
+  settlementDeadline: string;
+}
+
+/** Where a prepared liquidity request stands: locked by Canton, still open, or past the time it could commit. */
+export interface LiquidityRequestStatus {
+  outcome: 'confirmed' | 'pending' | 'expired';
+  requestId: string;
+}
+
+export interface PoolInstrument {
+  admin: string;
+  id: string;
+}
+
+/** What both wallets need to exercise a request choice on the trader's pool access grant. */
+export interface LiquidityWalletCommand {
+  partyId: string;
+  synchronizerId: string;
+  grantContractId: string;
+  grantTemplateId: string;
+  configCid: string;
+  disclosedContracts: DisclosedContract[];
+}
+
+/** The transaction the venue prepared for the Snap wallet, signable until `expiresAt`. */
+export interface SnapPreparation {
+  preparedTransaction: string;
+  hash: string;
+  expiresAt: string;
+}
+
+/**
+ * A prepared liquidity request: the command for a CIP-0103 wallet, which selects its own holdings from `Cip103`'s
+ * instruments, or the transaction the Snap wallet signs with the holdings the venue selected.
+ */
+export type LiquidityPreparation<Q, Cip103 extends object, Holdings extends object> = {
+  outcome: 'prepared';
+  requestId: string;
+  quote: Q;
+  command: LiquidityWalletCommand;
+} & (({ wallet: 'cip103' } & Cip103) | { wallet: 'snap'; holdings: Holdings; snap: SnapPreparation });
+
+/** A holding of the token standard, as a request input. */
+export interface HoldingCandidate {
+  contractId: string;
+  account: { owner: string | null; provider: string | null; id: string };
+  instrumentId: PoolInstrument;
+  amount: string;
+  locked: boolean;
+}
+
+/** The first unlocked holding of the instrument in the trader's basic account that covers the amount alone. */
+export function findHolding(
+  candidates: readonly HoldingCandidate[],
+  partyId: string,
+  instrument: PoolInstrument,
+  amount: string,
+): string | undefined {
+  return candidates.find(
+    ({ account, instrumentId, locked, ...holding }) =>
+      account.owner === partyId &&
+      account.provider === null &&
+      account.id === '' &&
+      instrumentId.admin === instrument.admin &&
+      instrumentId.id === instrument.id &&
+      !locked &&
+      decimalToUnits(holding.amount) >= decimalToUnits(amount),
+  )?.contractId;
+}
+
+/**
+ * The request choice on the grant, with the reviewed terms, the configuration and the selected holdings. The
+ * OpenZeppelin CIP-0112 registry needs no choice context, so every allocation gets empty arguments.
+ */
+export function createLiquidityExercise(
+  command: LiquidityWalletCommand,
+  choice: string,
+  terms: LiquidityRequestTerms,
+  holdings: Record<`${string}HoldingCid`, string>,
+) {
+  const { grantTemplateId: templateId, grantContractId: contractId, configCid } = command;
+  const emptyArgs = { context: { values: {} }, meta: { values: {} } };
+  const choiceArgument = {
+    ...holdings,
+    configCid,
+    terms,
+    baseAllocationArgs: emptyArgs,
+    quoteAllocationArgs: emptyArgs,
+    lpAllocationArgs: emptyArgs,
+  };
+  return { ExerciseCommand: { templateId, contractId, choice, choiceArgument } };
+}
+
+export type LiquidityExercise = ReturnType<typeof createLiquidityExercise>;
+
+/**
+ * Verifies the venue's command before either wallet signs: the kind's check that it prepared the reviewed quote, the
+ * trader's party, a deadline still ahead, a grant of the pool package and the pool, configuration and grant disclosed.
+ */
+export function verifyLiquidityCommand(
+  command: LiquidityWalletCommand,
+  {
+    isReviewedQuote,
+    partyId,
+    poolId,
+    settlementDeadline,
+  }: { isReviewedQuote: boolean; partyId: string; poolId: string; settlementDeadline: string },
+): void {
+  if (!isReviewedQuote || command.partyId !== partyId || isPreparationExpired(settlementDeadline))
+    throw new Error('The prepared request does not match the reviewed quote or has expired.');
+  const [packageId = ''] = command.grantTemplateId.split(':');
+  if (!packageId || command.grantTemplateId !== `${packageId}:${POOL_TEMPLATES.access}` || !command.synchronizerId)
+    throw new Error('The prepared request has invalid inputs.');
+  function requireDisclosure(contractId: string, template: string) {
+    const templateId = `${packageId}:${template}`;
+    const disclosed = command.disclosedContracts.some(
+      (contract) =>
+        contract.contractId === contractId && contract.templateId === templateId && contract.createdEventBlob,
+    );
+    if (!contractId || !disclosed) throw new Error(`The prepared request has no disclosure for ${template}.`);
+  }
+  requireDisclosure(poolId, POOL_TEMPLATES.pool);
+  requireDisclosure(command.configCid, POOL_TEMPLATES.config);
+  requireDisclosure(command.grantContractId, POOL_TEMPLATES.access);
+}

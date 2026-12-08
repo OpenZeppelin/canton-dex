@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { DepositRequest, Onboarding, PoolSummary, ReviewDecision } from '@canton-dex/shared';
+import type { DepositRequest, Onboarding, PoolSummary, Position, ReviewDecision } from '@canton-dex/shared';
 import type { DexClient } from './client.js';
 import { cip103Deposit, createClientAnswering, createClientWith, createJsonResponse } from './test-support.js';
 
@@ -33,7 +33,6 @@ const review: ReviewDecision = { decision: 'REJECTED', approvedPoolIds: [], part
 const id = '../admin?x#y';
 const encodedId = '..%2Fadmin%3Fx%23y';
 const requestId = '7f1c3d9e-0000-4000-8000-000000000002';
-const amounts = { poolId: 'bitcoin-pool', baseAmount: '0.0000000001', quoteAmount: '9007199254740993.1245' };
 const { quote } = cip103Deposit;
 const depositRoutes: [string, (client: DexClient, id: string) => Promise<unknown>][] = [
   ['prepareDeposit', (client, id) => client.depositRequests.prepareDeposit(id, quote)],
@@ -52,6 +51,9 @@ it('returns every reported pool and its access status from the authenticated cat
       quoteDecimals: 6,
       hasPoolAccess: true,
       spotPrice: '1.125',
+      lpSymbol: 'lp:bitcoin-pool',
+      lpAdmin: 'dvv',
+      reserves: { baseReserve: '1000', quoteReserve: '1125', lpTokenSupply: '1060.6601717798', lockedSupply: '1000' },
     },
     {
       poolId: 'gold-pool',
@@ -62,6 +64,9 @@ it('returns every reported pool and its access status from the authenticated cat
       quoteDecimals: 6,
       hasPoolAccess: false,
       spotPrice: null,
+      lpSymbol: 'lp:gold-pool',
+      lpAdmin: 'dvv',
+      reserves: null,
     },
   ];
   const { client, calls } = createClientWith(pools);
@@ -76,10 +81,55 @@ it('returns every reported pool and its access status from the authenticated cat
   ]);
 });
 
+it('lists the trader’s positions with their share and redemption value', async () => {
+  const positions: Position[] = [
+    {
+      poolId: 'bitcoin-pool',
+      lpAvailable: '7.5055534994',
+      lpLocked: '0',
+      share: '0.0415335463',
+      redemption: { baseAmount: '4.333333', quoteAmount: '12.999999' },
+    },
+  ];
+  const { client, calls } = createClientWith(positions);
+  await expect(client.positions.listPositions()).resolves.toEqual(positions);
+  expect(calls).toMatchObject([
+    { method: 'GET', url: 'https://venue.example.com/v1/positions', headers: { authorization: 'Bearer token' } },
+  ]);
+});
+
+describe('withdrawal requests', () => {
+  const input = { poolId: 'bitcoin-pool', lpAmount: '7.5055534994', toleranceBps: 50 };
+
+  it('records under the caller’s ID and pages through the operator’s list with search and cursor', async () => {
+    const recorded = {
+      ...input,
+      requestId,
+      traderAccountId: 'trader',
+      status: 'UNSIGNED',
+      createdAt: onboarding.createdAt,
+    };
+    const page = { items: [recorded], nextCursor: null, pools: [] };
+    const { client, calls } = createClientAnswering(() =>
+      createJsonResponse(200, calls.length === 1 ? recorded : page),
+    );
+    await expect(client.withdrawalRequests.recordWithdrawalRequest(requestId, input)).resolves.toEqual(recorded);
+    await expect(
+      client.withdrawalRequests.listWithdrawalRequests({ cursor: requestId, search: 'BTC & co' }),
+    ).resolves.toEqual(page);
+    expect(calls.map(({ method, url, body }) => [method, url, body])).toEqual([
+      ['PUT', `https://venue.example.com/v1/withdrawal-requests/${requestId}`, JSON.stringify(input)],
+      ['GET', `https://venue.example.com/v1/withdrawal-requests?cursor=${requestId}&search=BTC+%26+co`, undefined],
+    ]);
+  });
+});
+
 describe('deposit requests', () => {
   const depositRequest: DepositRequest = {
-    status: 'unsigned',
-    ...amounts,
+    status: 'pending',
+    poolId: 'bitcoin-pool',
+    baseAmount: '0.0000000001',
+    quoteAmount: '9007199254740993.1245',
     requestId,
     traderAccountId: 'trader',
     createdAt: onboarding.createdAt,
@@ -113,28 +163,10 @@ describe('deposit requests', () => {
     ['pool', { input: { ...quote.input, poolId: 'other' } }],
     ['budget', { baseAmount: '5' }],
     ['slippage', { minRatio: '0.1' }],
+    ['price band', { minRatio: '4.4775', maxRatio: '4.5225' }],
   ])('rejects a deposit quote with a different %s', async (_, change) => {
     const { client } = createClientWith({ ...quote, ...change });
     await expect(client.depositRequests.quoteDeposit(quote.input)).rejects.toThrow();
-  });
-
-  it('keeps the ID and amounts unchanged when the caller retries after losing the response', async () => {
-    const { client, calls } = createClientAnswering(() => {
-      if (calls.length === 1) throw new Error('Connection closed');
-      return createJsonResponse(200, depositRequest);
-    });
-    await expect(client.depositRequests.recordDepositRequest(requestId, amounts)).rejects.toMatchObject({
-      kind: 'network',
-    });
-    expect(calls).toHaveLength(1);
-    await expect(client.depositRequests.recordDepositRequest(requestId, amounts)).resolves.toEqual(depositRequest);
-    const request = {
-      method: 'PUT',
-      url: `https://venue.example.com/v1/deposit-requests/${requestId}`,
-      headers: { authorization: 'Bearer token', 'content-type': 'application/json' },
-      body: JSON.stringify(amounts),
-    };
-    expect(calls).toMatchObject([request, request]);
   });
 
   it('reads one page at a time and encodes the search and cursor on demand', async () => {
@@ -217,6 +249,9 @@ describe('onboarding routes', () => {
         quoteDecimals: 6,
         hasPoolAccess: true,
         spotPrice: '1',
+        lpSymbol: 'lp:pool-usdc-eurc',
+        lpAdmin: 'dvv',
+        reserves: { baseReserve: '1000', quoteReserve: '1000', lpTokenSupply: '1000', lockedSupply: '1000' },
       },
     ];
     const reviewed: Onboarding = {
@@ -288,7 +323,6 @@ describe('identifiers in paths', () => {
     ['confirmPartyChallenge', (client, id) => client.onboarding.confirmPartyChallenge(id, signed)],
     ['discardPartyChallenge', (client, id) => client.onboarding.discardPartyChallenge(id, signed)],
     ['retryIssuance', (client, id) => client.onboarding.retryIssuance(id)],
-    ['recordDepositRequest', (client, id) => client.depositRequests.recordDepositRequest(id, amounts)],
     ...depositRoutes,
     ['reviewOnboarding', (client, id) => client.admin.reviewOnboarding(id, review)],
   ];
@@ -351,9 +385,8 @@ describe('identifiers in paths', () => {
     await client.onboarding.retryIssuance(onboarding.id, { signal });
     await client.onboarding.ensureWalletUser({ signal });
     await client.admin.reviewOnboarding(onboarding.id, review, { signal });
-    await client.depositRequests.recordDepositRequest(requestId, amounts, { signal });
     await client.depositRequests.listDepositRequests({ signal });
-    expect(calls).toHaveLength(16);
+    expect(calls).toHaveLength(15);
     expect(calls.every((call) => call.signal === signal)).toBe(true);
   });
 });

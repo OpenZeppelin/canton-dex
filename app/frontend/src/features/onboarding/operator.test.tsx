@@ -108,6 +108,9 @@ describe('reviewing an application', () => {
       quoteDecimals: 2,
       spotPrice: null,
       hasPoolAccess: true,
+      lpSymbol: `lp:pool-${String(index)}`,
+      lpAdmin: 'dvv',
+      reserves: null,
     }));
     listPools.mockResolvedValue(available);
     await openApplication();

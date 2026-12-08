@@ -4,7 +4,6 @@ import {
   toDepositSettlementId,
   type DepositPreparation,
   type DepositQuote,
-  type DepositRequest,
   type DepositRequestPage,
   type PartyChallenge,
   type Profile,
@@ -28,16 +27,12 @@ vi.mock(import('../../../src/deposit-requests/deposit-ledger.js'));
 
 const basePath = '/v1/deposit-requests';
 const bitcoin = createReviewablePool('bitcoin-pool');
-const gold = createReviewablePool('gold-pool');
-const deposit = { poolId: bitcoin.poolId, baseAmount: '1.50', quoteAmount: '45.25' };
-const conflictProblem = { status: 409, title: 'Conflict', detail: 'This deposit request ID is already in use' };
+const deposit = { baseAmount: '9999999999999999999999999999.9999999999', quoteAmount: '0.0000000001' };
 
 describe.skipIf(!hasDatabase)('deposit requests', () => {
   const deposits = vi.mocked(depositLedger, true);
   const app = useOnboardingApp();
-  const { request, requestAnonymously, listTraderPools, loadOperatorPools } = app;
-  const record = (trader: string, requestId: string, payload = deposit) =>
-    request(trader, 'PUT', `${basePath}/${requestId}`, payload);
+  const { request, requestAnonymously, loadOperatorPools } = app;
   const list = (operator = 'operator', query: Record<string, string> = {}) => {
     const params = new URLSearchParams(query);
     return request(operator, 'GET', params.size ? `${basePath}?${params.toString()}` : basePath);
@@ -59,6 +54,8 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
           pool_id: poolId,
           base_amount: deposit.baseAmount,
           quote_amount: deposit.quoteAmount,
+          // The operator's list reads no field of the preparation.
+          preparation: '{}',
           created_at: createdAt,
         })),
       )
@@ -66,118 +63,46 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
     return accountId;
   }
 
-  beforeEach(() => {
-    listTraderPools.mockResolvedValue([bitcoin, gold]);
-  });
-
-  it('records once with full precision and returns the original request after a restart', async () => {
-    const requestId = randomUUID();
-    const amounts = { baseAmount: '9999999999999999999999999999.9999999999', quoteAmount: '0.0000000001' };
-    const input = { ...deposit, ...amounts };
-    const response = await record('alice', requestId, input);
-    expect(response.statusCode).toBe(200);
-    const saved = response.json<DepositRequest>();
-    const profile = (await request('alice', 'GET', '/v1/me')).json<Profile>();
-    expect(saved.createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T.*Z$/);
-    expect(saved).toEqual({
-      requestId,
-      traderAccountId: profile.accountId,
-      poolId: bitcoin.poolId,
-      createdAt: saved.createdAt,
-      status: 'unsigned',
-      ...amounts,
-    });
-
-    await app.restart();
-    listTraderPools.mockReset().mockResolvedValue([]);
-    const retried = await record('alice', requestId, input);
-    expect(retried.statusCode).toBe(200);
-    expect(retried.json()).toEqual(saved);
-    expect(listTraderPools).not.toHaveBeenCalled();
-  });
-
   it.each([
-    ['different base amount', { baseAmount: '1.51' }],
-    ['different quote amount', { quoteAmount: '45.26' }],
-    ['different pool', { poolId: gold.poolId }],
-  ] as const)('rejects a retry with a %s and keeps the original request', async (label, changes) => {
-    const trader = toSubject('deposit-conflict', label);
-    const requestId = randomUUID();
-    const original = await record(trader, requestId);
-    expect(original.statusCode).toBe(200);
-    const conflict = await record(trader, requestId, { ...deposit, ...changes });
-    expect(conflict.statusCode).toBe(409);
-    expect(conflict.json()).toEqual(conflictProblem);
-    expect((await record(trader, requestId)).json()).toEqual(original.json());
+    ['POST', `${basePath}/quote`],
+    ['PUT', `${basePath}/${randomUUID()}/prepare`],
+    ['POST', `${basePath}/${randomUUID()}/submit`],
+    ['GET', `${basePath}/${randomUUID()}`],
+  ] as const)('answers 401 to an anonymous %s %s and 403 to an operator', async (method, url) => {
+    expect((await requestAnonymously(method, url)).statusCode).toBe(401);
+    expect((await request('operator', method, url, method === 'GET' ? undefined : {})).statusCode).toBe(403);
+    expect(vi.mocked(depositLedger.findDepositPool)).not.toHaveBeenCalled();
   });
 
-  it('accepts equivalent amounts and keeps another trader from replacing the request', async () => {
-    const requestId = randomUUID();
-    const original = await record('alice', requestId);
-    expect(original.statusCode).toBe(200);
-    const equivalent = await record('alice', requestId, { ...deposit, baseAmount: '1.5000000000' });
-    expect(equivalent.statusCode).toBe(200);
-    expect(equivalent.json()).toEqual(original.json());
-    const conflict = await record('bob', requestId);
-    expect(conflict.statusCode).toBe(409);
-    expect(conflict.json()).toEqual(conflictProblem);
-    listTraderPools.mockResolvedValue([]);
-    expect((await record('bob', requestId)).statusCode).toBe(403);
-    expect((await record('alice', requestId)).json()).toEqual(original.json());
-  });
-
-  it('returns one request for concurrent retries and rejects one of two competing terms', async () => {
-    async function race(requestId: string, competingQuoteAmount: string) {
-      const ready = Promise.withResolvers<undefined>();
-      let arrivals = 0;
-      listTraderPools.mockImplementation(async () => {
-        arrivals++;
-        if (arrivals === 2) ready.resolve(undefined);
-        await ready.promise;
-        return [bitcoin];
-      });
-      return Promise.all([
-        record('alice', requestId),
-        record('alice', requestId, { ...deposit, quoteAmount: competingQuoteAmount }),
-      ]);
-    }
-
-    const [first, second] = await race(randomUUID(), deposit.quoteAmount);
-    expect([first.statusCode, second.statusCode]).toEqual([200, 200]);
-    expect(second.json()).toEqual(first.json());
-
-    const competingId = randomUUID();
-    const results = await race(competingId, '99');
-    expect(results.map(({ statusCode }) => statusCode).sort()).toEqual([200, 409]);
-    const committed = results.find(({ statusCode }) => statusCode === 200);
-    assert(committed);
-    const winner = committed.json<DepositRequest>();
-    expect((await record('alice', competingId, { ...deposit, quoteAmount: winner.quoteAmount })).json()).toEqual(
-      winner,
-    );
-  });
-
-  it('requires a trader grant for new requests and scopes reads to active delegated pools', async () => {
+  it('lists only the requests of active delegated pools, to operators alone', async () => {
     const first = createReviewablePool(randomUUID());
     const second = createReviewablePool(randomUUID());
     const firstId = randomUUID();
     const secondId = randomUUID();
-    listTraderPools.mockResolvedValue([first, { ...second, hasPoolAccess: false }]);
-    const firstResponse = await record('alice', firstId, { ...deposit, poolId: first.poolId });
-    expect(firstResponse.statusCode).toBe(200);
-    expect((await record('alice', secondId, { ...deposit, poolId: second.poolId })).statusCode).toBe(403);
-    listTraderPools.mockResolvedValue([second]);
-    const secondResponse = await record('bob', secondId, { ...deposit, poolId: second.poolId });
-    expect(secondResponse.statusCode).toBe(200);
+    const aliceAccountId = await seedRequests('alice', first.poolId, [firstId], '2026-11-01T00:00:00.5Z');
+    await seedRequests('bob', second.poolId, [secondId], '2026-11-01T00:00:00Z');
+    await app.db.updateTable('deposit_requests').set({ confirmation: '{}' }).where('id', '=', firstId).execute();
     expect((await list('alice')).statusCode).toBe(403);
     expect((await requestAnonymously('GET', basePath)).statusCode).toBe(401);
-    expect((await record('operator', randomUUID())).statusCode).toBe(403);
 
     loadOperatorPools.mockResolvedValue({ outcome: 'delegated', pools: [first] });
-    expect((await list()).json()).toEqual({ items: [firstResponse.json()], nextCursor: null, pools: [first] });
+    expect((await list()).json()).toEqual({
+      items: [
+        {
+          requestId: firstId,
+          traderAccountId: aliceAccountId,
+          poolId: first.poolId,
+          ...deposit,
+          createdAt: '2026-11-01T00:00:00.500Z',
+          status: 'confirmed',
+        },
+      ],
+      nextCursor: null,
+      pools: [first],
+    });
     expect((await list('operator', { cursor: secondId })).statusCode).toBe(400);
     loadOperatorPools.mockResolvedValue({ outcome: 'delegated', pools: [second] });
-    expect((await list()).json()).toEqual({ items: [secondResponse.json()], nextCursor: null, pools: [second] });
+    expect((await list()).json<DepositRequestPage>().items).toMatchObject([{ requestId: secondId, status: 'pending' }]);
     expect((await list('operator', { cursor: firstId })).statusCode).toBe(400);
     loadOperatorPools.mockResolvedValue(NOT_DELEGATED);
     expect((await list()).json()).toEqual({ items: [], nextCursor: null, pools: [] });
@@ -268,53 +193,10 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
   });
 
   it.each([
-    ['zero', '0'],
-    ['fractional zero', '0.000'],
-    ['a negative amount', '-1'],
-    ['scientific notation', '2e1'],
-    ['too many decimal places', '0.00000000001'],
-    ['too many integer digits', '10000000000000000000000000000'],
-    ['a JSON number', 5],
-  ] as const)('rejects %s as the base amount', async (label, baseAmount) => {
-    const response = await request(toSubject('deposit-amount', label), 'PUT', `${basePath}/${randomUUID()}`, {
-      ...deposit,
-      baseAmount,
-    });
-    expect(response.statusCode).toBe(400);
-    expect(listTraderPools).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    ['the base amount', { baseAmount: '1.5000001' }],
-    ['the quote amount', { quoteAmount: '45.255' }],
-  ] as const)('rejects %s when it is finer than its token and records nothing', async (label, changes) => {
-    const pool = { ...createReviewablePool(randomUUID()), baseDecimals: 6, quoteDecimals: 2 };
-    listTraderPools.mockResolvedValue([pool]);
-    loadOperatorPools.mockResolvedValue({ outcome: 'delegated', pools: [pool] });
-    const trader = toSubject('deposit-precision', label);
-    const requestId = randomUUID();
-    const refused = await record(trader, requestId, { ...deposit, poolId: pool.poolId, ...changes });
-    expect(refused.statusCode).toBe(400);
-    expect(refused.json()).toMatchObject({ code: 'INVALID_REQUEST' });
-    expect((await list()).json<DepositRequestPage>().items).toEqual([]);
-    expect((await record(trader, requestId, { ...deposit, poolId: pool.poolId })).statusCode).toBe(200);
-  });
-
-  it('rejects a trader account ID in the deposit body', async () => {
-    const spoofed = await request('alice', 'PUT', `${basePath}/${randomUUID()}`, {
-      ...deposit,
-      traderAccountId: randomUUID(),
-    });
-    expect(spoofed.statusCode).toBe(400);
-    expect(listTraderPools).not.toHaveBeenCalled();
-  });
-
-  it.each([
     ['malformed', 'not-a-uuid'],
     ['URN-formatted', `urn:uuid:${randomUUID()}`],
   ])('rejects a %s request ID', async (label, invalidId) => {
-    expect((await record(toSubject('deposit-id', label), invalidId)).statusCode).toBe(400);
-    expect(listTraderPools).not.toHaveBeenCalled();
+    expect((await request(toSubject('deposit-id', label), 'GET', `${basePath}/${invalidId}`)).statusCode).toBe(400);
   });
 
   describe('signing deposits', () => {
@@ -367,6 +249,29 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
     });
 
     it.each([
+      ['zero', '0'],
+      ['fractional zero', '0.000'],
+      ['a negative amount', '-1'],
+      ['scientific notation', '2e1'],
+      ['too many decimal places', '0.00000000001'],
+      ['too many integer digits', '10000000000000000000000000000'],
+      ['a JSON number', 5],
+    ] as const)('rejects %s as the quoted amount', async (label, amount) => {
+      const response = await request(toSubject('deposit-amount', label), 'POST', basePath + '/quote', {
+        ...input,
+        amount,
+      });
+      expect(response.statusCode).toBe(400);
+      expect(deposits.findDepositPool).not.toHaveBeenCalled();
+    });
+
+    it('rejects a trader account ID in the quote body', async () => {
+      const spoofed = await request('alice', 'POST', basePath + '/quote', { ...input, traderAccountId: randomUUID() });
+      expect(spoofed.statusCode).toBe(400);
+      expect(deposits.findDepositPool).not.toHaveBeenCalled();
+    });
+
+    it.each([
       ['a revoked grant', undefined, '2', 403],
       ['an unfunded pool', { ...pool, lpTokenSupply: '0' }, '2', 409],
       ['an amount below token precision', pool, '0.0000001', 400],
@@ -404,18 +309,6 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
       expect(deposits.prepareDeposit).toHaveBeenCalledTimes(2);
       expect(second.json()).toEqual(first.json());
       expect((await prepare(quote)).json()).toEqual(first.json());
-    });
-
-    it('preserves an unsigned request with different amounts', async () => {
-      const subject = 'deposit-unsigned';
-      const { quote, prepare, status, requestId } = await quoteSignerDeposit(subject);
-      listTraderPools.mockResolvedValue([createReviewablePool(poolId)]);
-      const recordUnsigned = () => record(subject, requestId, { poolId, baseAmount: '7', quoteAmount: '21' });
-      const original = await recordUnsigned();
-      expect(original.json()).toMatchObject({ requestId, status: 'unsigned' });
-      expect((await prepare(quote)).statusCode).toBe(409);
-      expect((await status()).statusCode).toBe(404);
-      expect((await recordUnsigned()).json()).toEqual(original.json());
     });
 
     it('reuses the preparation after a wrong signature or lost reply and recovers its allocations after restart', async () => {
@@ -460,8 +353,7 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
       expect(deposits.executeDeposit).not.toHaveBeenCalled();
     });
 
-    it('prepares for CIP-0103 and confirms only its ledger submission', async () => {
-      const subject = 'deposit-linked';
+    async function quoteLinkedDeposit(subject: string) {
       const { id, partyId } = await app.approveSigner(subject);
       const route = `/v1/onboardings/${id}/party`;
       app.ledger.loadPingContext.mockResolvedValue({ operator: 'operator', beginOffset: 10 });
@@ -471,8 +363,12 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
       app.ledger.issue.mockResolvedValue({ updateId: 'access', grants: [createGrantFor(poolId)] });
       const linked = await request(subject, 'POST', route + '/confirm', { preparationId });
       expect(linked.json()).toMatchObject({ verifiedPartyId: partyId });
+      return (await requestQuote(subject)).json<DepositQuote>();
+    }
 
-      const quote = (await requestQuote(subject)).json<DepositQuote>();
+    it('prepares for CIP-0103 and confirms only its ledger submission', async () => {
+      const subject = 'deposit-linked';
+      const quote = await quoteLinkedDeposit(subject);
       const { requestId, prepare, status, submit } = depositRoutes(subject);
       expect((await prepare(quote)).json()).toMatchObject({ wallet: 'cip103', requestId, quote, outcome: 'prepared' });
       expect((await submit('signed')).statusCode).toBe(403);
@@ -494,6 +390,28 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
       expect((await status()).json()).toEqual({ outcome: 'expired', requestId });
       expect((await prepare(quote)).json()).toEqual({ outcome: 'expired', requestId });
       expect(deposits.prepareDeposit).toHaveBeenCalledOnce();
+    });
+
+    it('keeps an unsubmitted CIP-0103 preparation pending until the synchronizer passes the deadline and tolerance', async () => {
+      const subject = 'deposit-linked-expiry';
+      const quote = await quoteLinkedDeposit(subject);
+      const { requestId, prepare, status } = depositRoutes(subject);
+      const prepared = (await prepare(quote)).json<DepositPreparation>();
+      const deadline = Date.parse(quote.settlementDeadline);
+      const now = vi.spyOn(Date, 'now').mockReturnValue(deadline);
+      expect((await status()).json()).toEqual({ outcome: 'pending', requestId });
+      expect(deposits.hasRecordedAfter).not.toHaveBeenCalled();
+
+      const recordDeadline = new Date(deadline + 60_000).toISOString();
+      now.mockReturnValue(Date.parse(recordDeadline));
+      deposits.hasRecordedAfter.mockResolvedValue(false);
+      expect((await status()).json()).toEqual({ outcome: 'pending', requestId });
+      deposits.hasRecordedAfter.mockResolvedValue(true);
+      expect((await status()).json()).toEqual({ outcome: 'expired', requestId });
+      expect((await prepare(quote)).json()).toEqual({ outcome: 'expired', requestId });
+      expect(deposits.hasRecordedAfter).toHaveBeenCalledWith(prepared.command.synchronizerId, recordDeadline);
+      expect(deposits.prepareDeposit).toHaveBeenCalledOnce();
+      now.mockRestore();
     });
 
     it.each([

@@ -57,5 +57,8 @@ export {
 } from './api/faucet.js';
 export type { FaucetInstrument, FaucetPreparation, WalletFaucetGrant, FaucetClaim, Balance } from './api/faucet.js';
 export type { ProblemCode, ProblemDetails } from './api/problems.js';
+export * from './api/liquidity-requests.js';
 export * from './api/deposit-requests.js';
 export * from './deposit-quote.js';
+export * from './api/liquidity.js';
+export * from './api/withdrawals.js';

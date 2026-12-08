@@ -1,21 +1,17 @@
-import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempDisposable, readFile, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
+import { readFile } from 'node:fs/promises';
 import { sql } from 'kysely';
-import { Ledger, createServiceTokens } from '../backend/src/canton/ledger.js';
+import { Ledger } from '../backend/src/canton/ledger.js';
 import { loadPackages } from '../backend/src/venue/packages.js';
 import { listVenueContracts, operatorLedger } from '../backend/src/venue/pools.js';
 import { databaseConfig, ledgerApiUrl, requireEnv } from '../backend/src/platform/config.js';
 import { createDatabase, type Db } from '../backend/src/platform/database.js';
 import { appProviderDiscoveryUrl, connectSeeder, provisionIdentities } from './identities.js';
+import { provideLiquidity } from './liquidity.js';
 import { createDemoPoolSpecs, getSeededPoolCatalog } from './pool-catalog.js';
+import { demoArchive, runScript } from './script-runner.js';
 import { onboardDemoUser } from './users.js';
 
-const archive = fileURLToPath(new URL('./.daml/dist/canton-dex-demo-0.1.0.dar', import.meta.url));
 const prefix = requireEnv('PARTY_HINT');
 const demoQuoteInstrumentId = 'cUSDC';
 const demoPools = createDemoPoolSpecs(prefix, demoQuoteInstrumentId);
@@ -28,34 +24,8 @@ const administrator = new Ledger(ledgerApiUrl, {
 });
 
 /** Runs the demo Daml script and returns the operator and DVV party IDs. */
-async function venueParties() {
-  await using dir = await mkdtempDisposable(join(tmpdir(), 'dex-demo-'));
-  const token = join(dir.path, 'token');
-  const input = join(dir.path, 'prefix.json');
-  const output = join(dir.path, 'parties.json');
-  await writeFile(token, await createServiceTokens(administrator.identity).getAccessToken(), { mode: 0o600 });
-  await writeFile(input, JSON.stringify(prefix));
-  await promisify(execFile)('java', [
-    '-jar',
-    '/opt/daml/script-runner.jar',
-    '--dar',
-    archive,
-    '--script-name',
-    'Bootstrap:ensureParties',
-    '--ledger-host',
-    new URL(ledgerApiUrl).hostname,
-    '--ledger-port',
-    requireEnv('PARTICIPANT_LEDGER_PORT'),
-    '--access-token-file',
-    token,
-    '--user-id',
-    administrator.identity.userId,
-    '--input-file',
-    input,
-    '--output-file',
-    output,
-  ]);
-  return JSON.parse(await readFile(output, 'utf8')) as { operator: string; dvv: string };
+function venueParties() {
+  return runScript<{ operator: string; dvv: string }>(administrator, 'Bootstrap:ensureParties', prefix);
 }
 
 /** Funds both pools together. Retries use the command ID and ledger offset recorded in Postgres. */
@@ -106,7 +76,7 @@ async function fundVenue(db: Db, seeder: Ledger, operator: string, dvv: string) 
       }
       if (!hasDex) throw new Error('The unresolved seed refers to a DEX package that is missing from the participant');
     } else {
-      await dar.upload(await readFile(archive), packageId, undefined, true);
+      await dar.upload(await readFile(demoArchive), packageId, undefined, true);
     }
     // The SDK treats a name/version collision as success. Only the exact package can run this intent.
     if (!(await dar.check(packageId))) throw new Error(`The seed package ${packageId} is missing from the participant`);
@@ -196,6 +166,7 @@ async function bootstrap(db: Db) {
   await using cleanup = new AsyncDisposableStack();
   cleanup.defer(() => revokePendingRights(db, seederId));
   const poolIds = await fundVenue(db, services.seeder, operator, dvv);
+  if (!poolIds.length) return;
   const demoUsers = {
     db,
     administrator,
@@ -203,7 +174,17 @@ async function bootstrap(db: Db) {
     operator,
     grantSeederRights: (parties: string[]) => grantSeederRights(db, services.seeder, parties),
   };
-  await onboardDemoUser(demoUsers, 'bob', poolIds);
+  const trader = await onboardDemoUser(demoUsers, 'bob', poolIds);
+  const withSeederRights = async (parties: string[], run: () => Promise<void>) => {
+    await demoUsers.grantSeederRights(parties);
+    try {
+      await run();
+    } finally {
+      await revokePendingRights(db, seederId);
+    }
+  };
+  // TEMPORARY(deposit flow): the seeded position goes with the script that creates it.
+  await provideLiquidity(services.seeder, withSeederRights, { operator, dvv, trader, poolCids: poolIds });
 }
 
 await using db = createDatabase(databaseConfig, (error) => {

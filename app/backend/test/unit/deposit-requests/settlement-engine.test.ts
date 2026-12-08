@@ -5,11 +5,8 @@ import { sql } from 'kysely';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { settlementLedger } from '../../../src/deposit-requests/settlement-ledger.js';
 import { createSettlementEngine } from '../../../src/deposit-requests/settlement-engine.js';
-import {
-  insertOrFindDepositRequest,
-  saveDepositPreparation,
-  saveDepositConfirmation,
-} from '../../../src/deposit-requests/store.js';
+import { saveDepositPreparation } from '../../../src/deposit-requests/store.js';
+import { saveRequestConfirmation } from '../../../src/liquidity-requests/store.js';
 import type { SettlementResult } from '../../../src/platform/database.js';
 import { allocations, createStoredDepositPreparation } from '../../deposit-fixture.js';
 import { hasDatabase, useOnboardingApp } from '../onboarding/harness.js';
@@ -59,7 +56,7 @@ describe.skipIf(!hasDatabase)('deposit settlement engine', () => {
   async function seedConfirmedDeposit(poolId: string, grantContractId?: string) {
     const id = randomUUID();
     await saveDepositPreparation(app.db, traderAccountId, createStoredDepositPreparation(id, poolId, grantContractId));
-    await saveDepositConfirmation(app.db, id, {
+    await saveRequestConfirmation(app.db, 'deposit_requests', id, {
       ...allocations,
       ledgerOffset: 60,
       nodeId: 1,
@@ -68,12 +65,7 @@ describe.skipIf(!hasDatabase)('deposit settlement engine', () => {
     return id;
   }
 
-  it('ignores unsigned and pending requests', async () => {
-    await insertOrFindDepositRequest(app.db, randomUUID(), traderAccountId, {
-      poolId: 'pool',
-      baseAmount: '2',
-      quoteAmount: '6',
-    });
+  it('ignores pending requests', async () => {
     await saveDepositPreparation(app.db, traderAccountId, createStoredDepositPreparation(randomUUID(), 'pool'));
     await pollSettlements();
     expect(await app.db.selectFrom('deposit_settlements').select('request_id').execute()).toEqual([]);

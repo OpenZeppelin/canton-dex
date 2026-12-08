@@ -1,5 +1,6 @@
 import { Type, type Static } from '@sinclair/typebox';
 import { createNonBlank } from './helpers.js';
+import type { PoolReserves } from './liquidity.js';
 import { PartyHint, type PartyChallenge, type PartyPreparation } from './party.js';
 
 export interface PoolSummary {
@@ -14,6 +15,11 @@ export interface PoolSummary {
   hasPoolAccess: boolean;
   /** Quote units per base unit, or null when the current pool state is unavailable. */
   spotPrice: string | null;
+  /** The LP token's instrument and the registry admin that issues it: the venue's DVV. */
+  lpSymbol: string;
+  lpAdmin: string;
+  /** The reserves and LP supply, or null when the current pool state is unavailable. */
+  reserves: PoolReserves | null;
 }
 
 export const DocumentCategory = Type.Union([Type.Literal('IDENTITY'), Type.Literal('ADDRESS'), Type.Literal('OTHER')]);

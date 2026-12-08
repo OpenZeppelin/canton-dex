@@ -2,7 +2,7 @@ import {
   DexClientError,
   type DepositRequest,
   type DepositRequestPage,
-  type DepositStatus,
+  type LiquidityRequestStatus,
   type Profile,
 } from '@canton-dex/client';
 import { createPartySetupWizard, createWalletConnection, WalletError } from '@canton-dex/client/wallets';
@@ -83,7 +83,7 @@ function createDepositRequest(requestId: string, poolId = bitcoinPool.poolId): D
     requestId,
     poolId,
     traderAccountId: trader.accountId,
-    status: 'unsigned',
+    status: 'pending',
     baseAmount: '0.25',
     quoteAmount: '100.5',
     createdAt: '2026-12-03T14:00:00.000Z',
@@ -106,7 +106,7 @@ async function openBitcoinPool() {
   await clickButton('View pool dCBTC/cUSDC');
 }
 
-function createStatusReply(outcome: DepositStatus['outcome']) {
+function createStatusReply(outcome: LiquidityRequestStatus['outcome']) {
   return (requestId: string) => Promise.resolve({ requestId, outcome });
 }
 
@@ -121,15 +121,20 @@ function depositSetup(walletKind: 'snap' | 'cip103' = 'snap') {
   const connection = createWalletConnectionForTest();
   connection.setSnapshot({ snapSession: { wallet, isCurrent: () => true } });
   vi.mocked(createWalletConnection).mockReturnValue(connection);
-  vi.mocked(client.depositRequests.quoteDeposit, { partial: true }).mockResolvedValue({
-    baseAmount: '0.25',
-    quoteAmount: '100.5',
-    expectedLpAmount: '3.25',
-    minLpOut: '3.23375',
-    minRatio: '399.99',
-    maxRatio: '404.01',
-    settlementDeadline: '2030-12-03T14:00:00Z',
-  });
+  vi.mocked(client.depositRequests.quoteDeposit, { partial: true }).mockImplementation((input) =>
+    Promise.resolve({
+      input,
+      baseAmount: '0.25',
+      quoteAmount: '100.5',
+      expectedLpAmount: '3.25',
+      baseDecimals: 6,
+      quoteDecimals: 6,
+      minLpOut: '3.23375',
+      minRatio: '399.99',
+      maxRatio: '404.01',
+      settlementDeadline: '2030-12-03T14:00:00Z',
+    }),
+  );
   // The UI forwards the preparation to its wallet adapter, which has its own command tests.
   vi.mocked(client.depositRequests.prepareDeposit, { partial: true }).mockImplementation((requestId, quote) =>
     Promise.resolve({ outcome: 'prepared', wallet: walletKind, requestId, quote }),
@@ -178,7 +183,6 @@ it('uses the backend operator role to open the review queue and can sign out', a
 });
 
 it.each([
-  ['unsigned', 'Unsigned', 'Not started', /starts only after Canton confirms the lock/],
   ['pending', 'Unconfirmed', 'Not started', /starts only after Canton confirms the lock/],
   ['confirmed', 'Lock confirmed', 'Not reported', /does not report the settlement result/],
 ] as const)('shows %s as %s and settlement %s to the operator after retry', async (status, label, settlement, note) => {
@@ -214,7 +218,7 @@ it.each([
   expect(client.pools.listPools).not.toHaveBeenCalled();
 });
 
-it('abbreviates IDs on one line in the operator list and shows them in full in the details', async () => {
+it('abbreviates IDs in the operator list and shows them in full in the details', async () => {
   const { client, show } = operatorSetup();
   const requestId = 'eab1c76f-4d2a-4b8e-9c3f-0a1b2c4be535';
   const traderAccountId = '81369ab5-f775-4120-8d1e-6a2b3c8c05ad';
@@ -227,16 +231,17 @@ it('abbreviates IDs on one line in the operator list and shows them in full in t
   const table = within(await screen.findByRole('table', { name: 'Deposit requests' }));
   expect(table.getAllByRole('columnheader').map(({ textContent }) => textContent)).toEqual([
     'Request',
+    'Pool',
     'Request status',
     'Settlement',
-    'Pool',
     'Requested amounts',
+    'Created',
     'Actions',
   ]);
-  expect(table.getByTitle(requestId).textContent).toBe('eab1c76f…e535');
-  expect(table.getByTitle(traderAccountId).textContent).toBe('81369ab5…05ad');
-  fireEvent.click(table.getByRole('button', { name: 'Details for request eab1c76f…e535' }));
-  const dialog = within(screen.getByRole('dialog', { name: 'Deposit request eab1c76f…e535' }));
+  expect(table.getByTitle(requestId).textContent).toBe('eab1c76f-4…4be535');
+  expect(table.getByTitle(traderAccountId).textContent).toBe('81369ab5-f775-4120…3c8c05ad');
+  fireEvent.click(table.getByRole('button', { name: 'Details for request eab1c76f-4…4be535' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Deposit request eab1c76f-4…4be535' }));
   expect(dialog.getByText(requestId)).toBeDefined();
   expect(dialog.getByText(traderAccountId)).toBeDefined();
 });
@@ -461,6 +466,7 @@ it('quotes the edited side and shows the exact amounts and limits before prepari
   expect(screen.getByText('100.5 cUSDC')).toBeDefined();
   expect(screen.getByText('3.25 LP')).toBeDefined();
   expect(screen.getByText('3.23375 LP')).toBeDefined();
+  expect(screen.getByText('50 bps (0.5%)')).toBeDefined();
   expect(client.depositRequests.prepareDeposit).not.toHaveBeenCalled();
 
   await clickButton('Edit amounts');
@@ -470,6 +476,11 @@ it('quotes the edited side and shows the exact amounts and limits before prepari
   client.depositRequests.quoteDeposit.mockRejectedValue(new Error('Quote unavailable'));
   fireEvent.change(screen.getByRole('textbox', { name: 'Deposit cUSDC' }), { target: { value: '120' } });
   fireEvent.change(screen.getByRole('textbox', { name: 'Maximum slippage (bps)' }), { target: { value: '100' } });
+  expect(screen.getByRole('textbox', { name: 'Maximum slippage (bps)' }).getAttribute('aria-describedby')).toBe(
+    screen.getByText('100 bps (1%)').id,
+  );
+  fireEvent.focus(screen.getByRole('button', { name: 'About basis points' }));
+  expect((await screen.findByRole('tooltip')).textContent).toContain('100 bps is 1%');
   await screen.findByText('Quote unavailable');
   expect(client.depositRequests.quoteDeposit.mock.lastCall?.[0]).toEqual({
     poolId: bitcoinPool.poolId,
@@ -498,6 +509,30 @@ it('asks the linked CIP-0103 wallet to submit before confirming the deposit with
   expect(approve.mock.lastCall?.[3]).toBe(partyId);
   expect(client.depositRequests.reconcileDeposit).toHaveBeenCalledExactlyOnceWith(requestId);
   expect(client.depositRequests.submitDeposit).not.toHaveBeenCalled();
+});
+
+it('keeps a failed CIP-0103 approval pending until the backend reports the request expired', async () => {
+  const { client, reviewDeposit, connection } = depositSetup('cip103');
+  connection.setSnapshot({ snapSession: null, cip103Wallet: createCip103WalletForTest() });
+  vi.spyOn(await import('@canton-dex/client/wallets'), 'approveCip103Deposit').mockImplementation(
+    (_wallet, _preparation, _quote, _partyId, onBeforeApproval) => {
+      onBeforeApproval();
+      return Promise.reject(new Error('Wallet Gateway unavailable'));
+    },
+  );
+  client.depositRequests.reconcileDeposit
+    .mockImplementationOnce(createStatusReply('pending'))
+    .mockImplementation(createStatusReply('expired'));
+  await reviewDeposit();
+  await clickButton('Sign deposit request');
+  await screen.findByText('Wallet Gateway unavailable');
+  expect(screen.getByText(/the request expires and you can review a new quote/)).toBeDefined();
+
+  await clickButton('Check status');
+  await screen.findByText('The deposit preparation expired. Review a new quote.');
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Sign deposit request' }).disabled).toBe(true);
+  const requestId = client.depositRequests.prepareDeposit.mock.calls[0]?.[0];
+  expect(client.depositRequests.reconcileDeposit.mock.calls).toEqual([[requestId], [requestId]]);
 });
 
 it('uses a new request ID when another trader submits the same deposit after a lost response', async () => {

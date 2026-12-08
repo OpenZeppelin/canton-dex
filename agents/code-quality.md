@@ -14,8 +14,13 @@ Use these words for these things in identifiers, comments and docs.
 | register a party | The venue allocates a new party from a topology the Snap wallet signed: prepare, sign, submit. | |
 | link a party | The DEX attaches a party held by a CIP-0103 wallet, new or existing, after a Ping proves control: challenge, Ping, confirm. | |
 | verified party | The account's party once it is registered or linked. | confirmed, bound |
+| liquidity request | A deposit request or a withdrawal request: what the two kinds share, from the quote to the allocations Canton locks. Inside `liquidity-requests/` and the code it shares, a bare "request" means a liquidity request. | |
 | deposit request | A trader's request to add both tokens to a pool. Canton locks the funds for settlement after the trader authorizes the request. | |
 | spot price | Quote tokens per base token, from the pool's current reserves. | current price |
+| withdrawal request | A trader's request to redeem LP tokens of a pool, recorded by the DEX. While unsigned, the wallet has signed nothing and the ledger holds nothing for it. | redemption |
+| redemption | What an LP amount redeems to at the current reserves: one payout per pool token, each rounded down to its token's precision. | withdrawal quote, withdrawal request |
+| tolerance | How far below its estimate a payout may settle, in basis points. The trader chooses it. | slippage |
+| position | What a trader's LP tokens of one pool stand for: the LP amount, the share of the pool and what it redeems to today. | stake, LP balance |
 
 - Use one word per concept. Add a term to this table before you introduce a new one.
 - A name that belongs to one wallet kind or one party path says which: `SnapWallet`, `connectCip103`, `confirmPartyChallenge`.
@@ -70,4 +75,5 @@ A function name starts with a verb, and the verb says what kind of work the func
 
 - A duration or a size has a name that ends in its unit: `requestTimeoutMs`, `HISTORY_PAGE_SIZE`, `CLOCK_TOLERANCE_SECONDS`. Do not pass a bare number to a call.
 - A name that belongs to a protocol (a Daml choice or template, a wallet provider ID, an event name) is defined once and imported. Define it next to the adapter that speaks the protocol, or in `shared` when more than one package uses it: `FAUCET_CLAIM_CHOICE`.
+- Mark code that exists only until another feature lands with `TEMPORARY(<feature>)` in its comment: `// TEMPORARY(deposit flow): delete once traders can deposit through the DEX.` Name the feature as its series names it, so a search lists what to delete when it lands.
 - Mark a workaround for a dependency version with `UPGRADE(<dependency> <version>)` in its comment: `// UPGRADE(wallet-sdk 1.7): its internal.submit omits deduplicationPeriod.` Name the dependency as its package or image is named, so a search lists what to check when the version changes.

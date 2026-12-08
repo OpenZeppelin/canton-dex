@@ -72,8 +72,8 @@ CREATE TABLE IF NOT EXISTS deposit_requests (
     pool_id TEXT NOT NULL,
     base_amount NUMERIC(38,10) NOT NULL CHECK (base_amount > 0),
     quote_amount NUMERIC(38,10) NOT NULL CHECK (quote_amount > 0),
-    preparation JSONB,
-    confirmation JSONB CHECK (confirmation IS NULL OR preparation IS NOT NULL),
+    preparation JSONB NOT NULL,
+    confirmation JSONB,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -91,3 +91,17 @@ CREATE TABLE IF NOT EXISTS deposit_settlements (
 
 CREATE UNIQUE INDEX IF NOT EXISTS deposit_settlements_open_pool
     ON deposit_settlements (pool_id) WHERE result IS NULL;
+
+-- The statuses are WithdrawalStatus in app/shared/src/api/withdrawals.ts; the tolerance bound is MAX_TOLERANCE_BPS.
+CREATE TABLE IF NOT EXISTS withdrawal_requests (
+    id UUID PRIMARY KEY,
+    trader_account_id UUID NOT NULL REFERENCES accounts(id),
+    pool_id TEXT NOT NULL,
+    lp_amount NUMERIC(38,10) NOT NULL CHECK (lp_amount > 0),
+    tolerance_bps INTEGER NOT NULL CHECK (tolerance_bps BETWEEN 0 AND 5000),
+    status TEXT NOT NULL DEFAULT 'UNSIGNED' CHECK (status IN ('UNSIGNED')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS withdrawal_requests_pool_order
+    ON withdrawal_requests (pool_id, created_at DESC, id ASC);

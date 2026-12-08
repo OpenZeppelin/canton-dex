@@ -9,17 +9,17 @@ import {
   type Contract,
   type Transaction,
 } from '../canton/ledger.js';
-import type { GrantArchivedOutcome, SettlementResult, StoredDepositConfirmation } from '../platform/database.js';
+import { listLiquidityTokenDisclosures } from '../liquidity-requests/request-ledger.js';
+import type { GrantArchivedOutcome, SettlementResult, StoredRequestConfirmation } from '../platform/database.js';
 import { loadPackages } from '../venue/packages.js';
 import { listVenueContracts, loadVenueDvv, operatorLedger } from '../venue/pools.js';
-import { listDepositTokenDisclosures } from './deposit-ledger.js';
 
 export const SETTLE_DEPOSITS_CHOICE = 'VenueDelegation_SettleDeposits';
 
 interface ConfirmedDeposit {
   preparation: Pick<DepositPreparation, 'requestId' | 'command' | 'quote'>;
   settlementId: string;
-  allocations: Pick<StoredDepositConfirmation, 'baseAllocation' | 'quoteAllocation' | 'lpAllocation'>;
+  allocations: Pick<StoredRequestConfirmation, 'baseAllocation' | 'quoteAllocation' | 'lpAllocation'>;
 }
 
 export interface SettlementAttempt {
@@ -48,10 +48,11 @@ async function loadSettlementContracts(operator: string, poolId: string) {
   );
   const configuration = requireSingleContract(current.filter(({ templateId }) => templateId === config.id));
   const reserves = requireSingleContract(current.filter(({ templateId }) => templateId === state.id));
-  const disclosures = await listDepositTokenDisclosures(
+  const disclosures = await listLiquidityTokenDisclosures(
     dvv,
     configuration,
     ['allocationFactory', 'settlementFactory'],
+    'The venue cannot disclose a deposit token contract',
     [requireText(reserves.value.baseHoldingCid), requireText(reserves.value.quoteHoldingCid)],
   );
   return {

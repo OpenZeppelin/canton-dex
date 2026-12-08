@@ -7,7 +7,7 @@ import { isSpliceMessageEvent, WalletEvent } from '@canton-network/core-types';
 import {
   isWalletConnected,
   listAllocatedAccounts,
-  createContractLoader,
+  createLedgerReader,
   createPingCommands,
   createPingReply,
   waitForWalletReply,
@@ -117,7 +117,7 @@ export function createExtensionWallet(target: string | NonNullable<Window['canto
         notifications.status?.network?.networkId,
       );
     },
-    loadContract: createContractLoader(lifetime.signal, (params) => client.ledgerApi(params)),
+    ...createLedgerReader(lifetime.signal, (params) => client.ledgerApi(params)),
     approvePing(challenge, onLateFailure) {
       return this.approveTransaction(createPingCommands(challenge), onLateFailure);
     },

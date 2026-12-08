@@ -1,22 +1,37 @@
-import { DexClientError, type DepositRequestPage, type DexClient } from '@canton-dex/client';
+import {
+  DexClientError,
+  type LiquidityRequestListQuery,
+  type LiquidityRequestPage,
+  type LiquidityRequestRecord,
+  type RequestOptions,
+} from '@canton-dex/client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toError } from '../../app/helpers';
 
-interface RequestPages {
+interface RequestPages<T extends LiquidityRequestRecord> {
   search: string;
-  results: DepositRequestPage | undefined;
+  results: LiquidityRequestPage<T> | undefined;
   pending: boolean;
   failure: { error: Error; retryCursor: string | null } | undefined;
 }
 
-function appendPage(previous: DepositRequestPage, page: DepositRequestPage): DepositRequestPage {
+function appendPage<T extends LiquidityRequestRecord>(
+  previous: LiquidityRequestPage<T>,
+  page: LiquidityRequestPage<T>,
+): LiquidityRequestPage<T> {
   const delegatedPoolIds = new Set(page.pools.map(({ poolId }) => poolId));
   const retained = previous.items.filter(({ poolId }) => delegatedPoolIds.has(poolId));
   return { ...page, items: [...retained, ...page.items] };
 }
 
-export function useDepositRequestPages(client: DexClient) {
-  const [pages, setPages] = useState<RequestPages>({
+/**
+ * Reads the operator's requests a page at a time, keeping loaded pages across a failed read. Pass a `listPage` that
+ * stays the same across renders, such as a method of the client.
+ */
+export function useRequestPages<T extends LiquidityRequestRecord>(
+  listPage: (query: LiquidityRequestListQuery & RequestOptions) => Promise<LiquidityRequestPage<T>>,
+) {
+  const [pages, setPages] = useState<RequestPages<T>>({
     search: '',
     results: undefined,
     pending: true,
@@ -37,7 +52,7 @@ export function useDepositRequestPages(client: DexClient) {
       }));
 
       try {
-        const page = await client.depositRequests.listDepositRequests({
+        const page = await listPage({
           ...(search && { search }),
           ...(cursor && { cursor }),
           signal: controller.signal,
@@ -68,7 +83,7 @@ export function useDepositRequestPages(client: DexClient) {
         if (inFlight.current === controller) inFlight.current = null;
       }
     },
-    [client],
+    [listPage],
   );
 
   useEffect(() => {

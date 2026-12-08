@@ -1,14 +1,37 @@
-import type { DepositQuote, DepositQuoteInput, DexClient, PoolSummary } from '@canton-dex/client';
-import { isKeyIndex, MAX_KEY_INDEX } from '@canton-dex/client/wallets';
+import type { DepositPreparation, DepositQuote, DepositQuoteInput, DexClient, PoolSummary } from '@canton-dex/client';
+import { approveCip103Deposit, isKeyIndex, MAX_KEY_INDEX } from '@canton-dex/client/wallets';
 import { isDepositSlippage, isPositiveDecimal, isQuantized, MAX_DEPOSIT_SLIPPAGE_BPS } from '@canton-dex/shared';
-import { Button, Card, Input, Label, LoadingButton } from '@openzeppelin/ui-components';
+import {
+  Button,
+  Card,
+  Input,
+  Label,
+  LoadingButton,
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@openzeppelin/ui-components';
 import { useEffect, useId, useRef, useState } from 'react';
 import { ErrorBanner } from '../../app/async';
 import { toError } from '../../app/helpers';
-import { useRecordDepositRequest } from './useRecordDepositRequest';
+import { useLiquidityRequest, type LiquidityRequestFlow } from './useLiquidityRequest';
 
 const defaultSlippageBps = '50';
 const quoteDelayMs = 300;
+const formatSlippage = (bps: number) => `${String(bps)} bps (${String(bps / 100)}%)`;
+
+function createDepositFlow({ depositRequests }: DexClient): LiquidityRequestFlow<DepositQuote, DepositPreparation> {
+  return {
+    kind: 'deposit',
+    prepare: depositRequests.prepareDeposit,
+    signSnap: (wallet, ...signing) => wallet.signDeposit(...signing),
+    submit: depositRequests.submitDeposit,
+    approveCip103: (...approval) => approveCip103Deposit(...approval),
+    reconcile: depositRequests.reconcileDeposit,
+    requoteCodes: ['DEPOSIT_REJECTED', 'DEPOSIT_QUOTE_CHANGED'],
+  };
+}
 
 export function DepositTicket({
   client,
@@ -32,7 +55,7 @@ export function DepositTicket({
   const [quoteError, setQuoteError] = useState<Error>();
   const [reviewing, setReviewing] = useState(false);
   const [keyIndex, setKeyIndex] = useState('0');
-  const approval = useRecordDepositRequest(client, poolId);
+  const approval = useLiquidityRequest(client, createDepositFlow(client), poolId);
   const { pendingId, confirmedId } = approval;
   const amount = input.amount.trim();
   const validAmount =
@@ -92,6 +115,9 @@ export function DepositTicket({
     panel = (
       <>
         <p role="status">Waiting for Canton to confirm that your funds are locked.</p>
+        <p className="pool-caption">
+          If Canton records no deposit by the settlement deadline, the request expires and you can review a new quote.
+        </p>
         <LoadingButton loading={approval.pending} onClick={() => void approval.perform()}>
           Check status
         </LoadingButton>
@@ -135,6 +161,8 @@ export function DepositTicket({
           <dd>{quote.expectedLpAmount} LP</dd>
           <dt>Minimum LP</dt>
           <dd>{quote.minLpOut} LP</dd>
+          <dt>Maximum slippage</dt>
+          <dd>{formatSlippage(quote.input.slippageBps)}</dd>
           <dt>Price range</dt>
           <dd>{`${quote.minRatio}–${quote.maxRatio} ${quoteSymbol} per ${baseSymbol}`}</dd>
           <dt>Settlement deadline</dt>
@@ -215,20 +243,37 @@ export function DepositTicket({
           </p>
         )}
         <div className="grid gap-2">
-          <Label htmlFor={`${headingId}-slippage`}>Maximum slippage (bps)</Label>
+          <div className="flex items-center gap-2">
+            <Label htmlFor={`${headingId}-slippage`}>Maximum slippage (bps)</Label>
+            <TooltipProvider>
+              <Tooltip>
+                <TooltipTrigger type="button" className="info-hint" aria-label="About basis points">
+                  i
+                </TooltipTrigger>
+                <TooltipContent className="max-w-64">
+                  A basis point (bps) is one hundredth of a percent: 100 bps is 1%. The deposit settles only while the
+                  pool price stays within this distance of the quoted price, and returns at least the expected LP less
+                  this share.
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          </div>
           <Input
             id={`${headingId}-slippage`}
             value={slippage}
             inputMode="numeric"
             aria-invalid={!validSlippage}
+            aria-describedby={`${headingId}-slippage-hint`}
             onChange={(event) => {
               onEditAmounts();
               setSlippage(event.target.value);
             }}
           />
-          {!validSlippage && (
-            <p className="text-xs text-destructive">Enter a whole number from 0 to {MAX_DEPOSIT_SLIPPAGE_BPS}.</p>
-          )}
+          <p id={`${headingId}-slippage-hint`} className={validSlippage ? 'pool-caption' : 'text-xs text-destructive'}>
+            {validSlippage
+              ? formatSlippage(Number(slippage))
+              : `Enter a whole number from 0 to ${String(MAX_DEPOSIT_SLIPPAGE_BPS)}.`}
+          </p>
         </div>
         <LoadingButton
           type="submit"

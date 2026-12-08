@@ -9,6 +9,7 @@ import type {
   PartyStatus,
   PartyTopology,
   Role,
+  WithdrawalStatus,
 } from '@canton-dex/shared';
 
 type Nullable<T> = ColumnType<T | null, T | null | undefined, T | null>;
@@ -58,13 +59,15 @@ export interface OnboardingsTable {
   ledger_steps: NullableJson<LedgerStep[]>;
 }
 
-export interface StoredDepositPreparation {
-  preparation: DepositPreparation;
+/** A prepared liquidity request, the ledger offset to search its exercise from and its settlement ID. */
+export interface StoredRequestPreparation<P> {
+  preparation: P;
   beginOffset: number;
   settlementId: string;
 }
 
-export interface StoredDepositConfirmation {
+/** Where Canton recorded the request choice and the three allocations it returned. */
+export interface StoredRequestConfirmation {
   updateId: string;
   ledgerOffset: number;
   nodeId: number;
@@ -91,8 +94,18 @@ export interface DepositRequestsTable {
   pool_id: string;
   base_amount: string;
   quote_amount: string;
-  preparation: NullableJson<StoredDepositPreparation>;
-  confirmation: NullableJson<StoredDepositConfirmation>;
+  preparation: Json<StoredRequestPreparation<DepositPreparation>>;
+  confirmation: NullableJson<StoredRequestConfirmation>;
+  created_at: Generated<string>;
+}
+
+export interface WithdrawalRequestsTable {
+  id: string;
+  trader_account_id: string;
+  pool_id: string;
+  lp_amount: string;
+  tolerance_bps: number;
+  status: Generated<WithdrawalStatus>;
   created_at: Generated<string>;
 }
 
@@ -110,6 +123,7 @@ export interface Database {
   onboardings: OnboardingsTable;
   deposit_requests: DepositRequestsTable;
   deposit_settlements: DepositSettlementsTable;
+  withdrawal_requests: WithdrawalRequestsTable;
 }
 
 export type Db = Kysely<Database>;

@@ -26,7 +26,9 @@ export type ProblemCode =
   | 'AMOUNT_NOT_GRANTED'
   | 'CLAIM_EXPIRED'
   | 'DEPOSIT_QUOTE_CHANGED'
-  | 'DEPOSIT_REJECTED';
+  | 'DEPOSIT_REJECTED'
+  | 'WITHDRAWAL_QUOTE_CHANGED'
+  | 'WITHDRAWAL_REJECTED';
 
 /** The `application/problem+json` body of an error response. Clients may receive codes from a newer server. */
 export interface ProblemDetails<Code extends string = ProblemCode> {

@@ -11,6 +11,9 @@ export function createPoolForTest(poolId: string, baseSymbol: string, spotPrice:
     quoteDecimals: 6,
     hasPoolAccess: true,
     spotPrice,
+    lpSymbol: `lp:${poolId}`,
+    lpAdmin: 'dvv',
+    reserves: null,
   };
 }
 
@@ -41,13 +44,21 @@ export function createClientForTest() {
       retryIssuance: vi.fn<DexClient['onboarding']['retryIssuance']>().mockRejectedValue(unexpected),
     },
     pools: { listPools: vi.fn<DexClient['pools']['listPools']>().mockRejectedValue(unexpected) },
+    positions: { listPositions: vi.fn<DexClient['positions']['listPositions']>().mockRejectedValue(unexpected) },
     depositRequests: {
       quoteDeposit: vi.fn<DexClient['depositRequests']['quoteDeposit']>().mockRejectedValue(unexpected),
       prepareDeposit: vi.fn<DexClient['depositRequests']['prepareDeposit']>().mockRejectedValue(unexpected),
       submitDeposit: vi.fn<DexClient['depositRequests']['submitDeposit']>().mockRejectedValue(unexpected),
       reconcileDeposit: vi.fn<DexClient['depositRequests']['reconcileDeposit']>().mockRejectedValue(unexpected),
-      recordDepositRequest: vi.fn<DexClient['depositRequests']['recordDepositRequest']>().mockRejectedValue(unexpected),
       listDepositRequests: vi.fn<DexClient['depositRequests']['listDepositRequests']>().mockRejectedValue(unexpected),
+    },
+    withdrawalRequests: {
+      recordWithdrawalRequest: vi
+        .fn<DexClient['withdrawalRequests']['recordWithdrawalRequest']>()
+        .mockRejectedValue(unexpected),
+      listWithdrawalRequests: vi
+        .fn<DexClient['withdrawalRequests']['listWithdrawalRequests']>()
+        .mockRejectedValue(unexpected),
     },
     admin: {
       listOnboardings: vi.fn<DexClient['admin']['listOnboardings']>().mockRejectedValue(unexpected),

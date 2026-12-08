@@ -1,4 +1,10 @@
-import { DAML_DECIMAL_PLACES, decimalToUnits, unitsToDecimal, type PoolSummary } from '@canton-dex/shared';
+import {
+  DAML_DECIMAL_PLACES,
+  decimalToUnits,
+  unitsToDecimal,
+  type PoolReserves,
+  type PoolSummary,
+} from '@canton-dex/shared';
 import type { Caller } from '../iam/authentication.js';
 import { loadAccountParty } from '../iam/store.js';
 import { ledgerApiUrl, operatorCredentials } from '../platform/config.js';
@@ -26,8 +32,13 @@ function groupPoolStates(contracts: readonly Contract[], templateId: string) {
   );
 }
 
-function calculateSpotPrice([state, ...duplicates]: readonly Contract[] = []): string | null {
-  if (!state || duplicates.length) return null;
+/** The pool's one current state. A pool with none, or with more than one, has no usable state. */
+function findPoolState([state, ...duplicates]: readonly Contract[] = []): Contract | undefined {
+  return duplicates.length ? undefined : state;
+}
+
+function calculateSpotPrice(state: Contract | undefined): string | null {
+  if (!state) return null;
   const baseReserve = decimalToUnits(requireText(state.value.baseReserve));
   const quoteReserve = decimalToUnits(requireText(state.value.quoteReserve));
   if (baseReserve <= 0n || quoteReserve <= 0n) return null;
@@ -40,6 +51,18 @@ function calculateSpotPrice([state, ...duplicates]: readonly Contract[] = []): s
     decimalPlaces++;
   }
   return unitsToDecimal((scaledQuoteReserve + baseReserve / 2n) / baseReserve, decimalPlaces);
+}
+
+/** The reserves and supplies as the ledger writes them, without trailing zeros. */
+function toPoolReserves(pool: Record<string, unknown>, state: Contract | undefined): PoolReserves | null {
+  if (!state) return null;
+  const parseAmount = (value: unknown) => unitsToDecimal(decimalToUnits(requireText(value)));
+  return {
+    baseReserve: parseAmount(state.value.baseReserve),
+    quoteReserve: parseAmount(state.value.quoteReserve),
+    lpTokenSupply: parseAmount(state.value.lpTokenSupply),
+    lockedSupply: parseAmount(pool.lockedSupply),
+  };
 }
 
 /** A pool token's precision. The ledger writes a Daml `Int` as text. */
@@ -56,9 +79,11 @@ function toPoolSummary(
   hasPoolAccess: boolean,
   states: readonly Contract[] | undefined,
 ): PoolSummary {
-  const parseInstrumentId = (token: unknown) => requireText(requireObject(requireObject(token).instrument).id);
-  const baseSymbol = parseInstrumentId(pool.baseToken);
-  const quoteSymbol = parseInstrumentId(pool.quoteToken);
+  const parseInstrument = (token: unknown) => requireObject(requireObject(token).instrument);
+  const baseSymbol = requireText(parseInstrument(pool.baseToken).id);
+  const quoteSymbol = requireText(parseInstrument(pool.quoteToken).id);
+  const lpInstrument = parseInstrument(pool.lpToken);
+  const state = findPoolState(states);
   return {
     poolId,
     name: `${baseSymbol}/${quoteSymbol}`,
@@ -67,7 +92,10 @@ function toPoolSummary(
     baseDecimals: parseTokenDecimals(pool.baseToken),
     quoteDecimals: parseTokenDecimals(pool.quoteToken),
     hasPoolAccess,
-    spotPrice: calculateSpotPrice(states),
+    spotPrice: calculateSpotPrice(state),
+    lpSymbol: requireText(lpInstrument.id),
+    lpAdmin: requireText(lpInstrument.admin),
+    reserves: toPoolReserves(pool, state),
   };
 }
 

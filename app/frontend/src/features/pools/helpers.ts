@@ -1,8 +1,12 @@
-import type { PoolSummary } from '@canton-dex/client';
+import type { PoolSummary, Position } from '@canton-dex/client';
+import { DAML_DECIMAL_PLACES, decimalToUnits, unitsToDecimal } from '@canton-dex/shared';
 
 export const poolLoadErrorMessage = 'Could not load pools';
 export const poolsLoadingMessage = 'Loading pools…';
 export const unsignedRequestLabel = 'Unsigned';
+export const positionLoadErrorMessage = 'Could not load your position';
+/** The tolerances a trader picks from, in basis points. */
+export const TOLERANCE_PRESETS_BPS = [10, 50, 100] as const;
 
 export function getPoolAccessLabel(hasPoolAccess: boolean, catalogueError?: Error) {
   if (catalogueError) return 'Access unavailable';
@@ -15,9 +19,52 @@ export function formatPoolSpotPrice({ spotPrice, quoteSymbol, baseSymbol }: Pool
     : `${spotPrice} ${quoteSymbol} per ${baseSymbol}`;
 }
 
+/**
+ * The trader's position in one pool as the last read of the positions shows it. Only a read that succeeded last is
+ * current; after a failed read the position is unknown. A current `position` is undefined when the trader holds no LP.
+ */
+export type PositionRead =
+  | { outcome: 'loading' }
+  | { outcome: 'failed'; error: Error }
+  | { outcome: 'current'; position: Position | undefined };
+
+/** What the positions read says about this pool. Data that a later failed read made stale is dropped. */
+export function getPositionRead(
+  { data, error }: { data: Position[] | undefined; error: Error | undefined },
+  poolId: string,
+): PositionRead {
+  if (error) return { outcome: 'failed', error };
+  if (!data) return { outcome: 'loading' };
+  return { outcome: 'current', position: data.find((candidate) => candidate.poolId === poolId) };
+}
+
+const SHARE_PERCENT_DECIMALS = 4;
+
+/**
+ * A holder's share of the pool as a percentage with up to four decimal places, such as `4.1533%`. A holder's share
+ * is never shown as zero: below the shown precision, including a share the backend rounded down to `0`, it reads
+ * `<0.0001%`.
+ */
+export function formatPoolShare(share: string) {
+  const percentUnits = (decimalToUnits(share) * 100n) / 10n ** BigInt(DAML_DECIMAL_PLACES - SHARE_PERCENT_DECIMALS);
+  if (percentUnits === 0n) return `<${unitsToDecimal(1n, SHARE_PERCENT_DECIMALS)}%`;
+  return `${unitsToDecimal(percentUnits, SHARE_PERCENT_DECIMALS)}%`;
+}
+
+/** A basis point is a hundredth of a percent. */
+const PERCENT_DECIMALS_IN_BASIS_POINTS = 2;
+
+/** A tolerance in basis points as a percentage, such as `0.5%`. */
+export function formatTolerance(toleranceBps: number) {
+  return `${unitsToDecimal(BigInt(toleranceBps), PERCENT_DECIMALS_IN_BASIS_POINTS)}%`;
+}
+
 /** Shortens long text to its first and last characters around an ellipsis. */
 export function truncateMiddle(value: string, { headLength, tailLength }: { headLength: number; tailLength: number }) {
   return value.length <= headLength + tailLength + 1
     ? value
     : `${value.slice(0, headLength)}…${value.slice(-tailLength)}`;
 }
+
+/** A request or pool ID shortened for a table cell. */
+export const formatShortId = (id: string) => truncateMiddle(id, { headLength: 10, tailLength: 6 });

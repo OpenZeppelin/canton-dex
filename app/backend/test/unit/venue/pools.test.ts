@@ -33,6 +33,14 @@ const bitcoinPool = {
   quoteDecimals: 6,
   hasPoolAccess: true,
   spotPrice: '9007199254740993.0000000001',
+  lpSymbol: 'lp:bitcoin-pool',
+  lpAdmin: 'dvv',
+  reserves: {
+    baseReserve: '1',
+    quoteReserve: '9007199254740993.0000000001',
+    lpTokenSupply: '300.5',
+    lockedSupply: '100',
+  },
 };
 const goldPool = {
   poolId: 'gold-pool',
@@ -43,6 +51,9 @@ const goldPool = {
   quoteDecimals: 6,
   hasPoolAccess: false,
   spotPrice: '0.6666666667',
+  lpSymbol: 'lp:gold-pool',
+  lpAdmin: 'dvv',
+  reserves: { baseReserve: '3', quoteReserve: '2', lpTokenSupply: '2.4494897427', lockedSupply: '2.4494897427' },
 };
 
 const bitcoinState = createContract(venueTemplates.state.id, 'bitcoin-state', {
@@ -50,12 +61,14 @@ const bitcoinState = createContract(venueTemplates.state.id, 'bitcoin-state', {
   poolCid: bitcoinPool.poolId,
   baseReserve: '1.0000000000',
   quoteReserve: '9007199254740993.0000000001',
+  lpTokenSupply: '300.5000000000',
 });
 const goldState = createContract(venueTemplates.state.id, 'gold-state', {
   dvv: 'dvv',
   poolCid: goldPool.poolId,
   baseReserve: '3',
   quoteReserve: '2',
+  lpTokenSupply: '2.4494897427',
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -117,11 +130,15 @@ describe('operator pools', () => {
         dvv: 'dvv',
         baseToken: { instrument: { id: bitcoinPool.baseSymbol }, decimals: '8' },
         quoteToken: { instrument: { id: bitcoinPool.quoteSymbol }, decimals: '6' },
+        lpToken: { instrument: { id: bitcoinPool.lpSymbol, admin: 'dvv' }, decimals: '10' },
+        lockedSupply: '100.0000000000',
       }),
       createContract(pool.id, goldPool.poolId, {
         dvv: 'dvv',
         baseToken: { instrument: { id: goldPool.baseSymbol }, decimals: '3' },
         quoteToken: { instrument: { id: goldPool.quoteSymbol }, decimals: '6' },
+        lpToken: { instrument: { id: goldPool.lpSymbol, admin: 'dvv' }, decimals: '10' },
+        lockedSupply: '2.4494897427',
       }),
       createContract(config.id, 'other-config', {
         ...venue,
@@ -168,12 +185,15 @@ describe('trader pools', () => {
       dvv: 'dvv',
       baseToken: { instrument: { id: 'dCBTC', admin: 'registry' }, decimals: '8' },
       quoteToken: { instrument: { id: 'cUSDC', admin: 'registry' }, decimals: '6' },
+      lpToken: { instrument: { id: 'lp:bitcoin-pool', admin: 'dvv' }, decimals: '10' },
       lockedSupply: '100',
     }),
     createContract(pool.id, 'gold-pool', {
       dvv: 'dvv',
       baseToken: { instrument: { id: 'deXAU' }, decimals: '3' },
       quoteToken: { instrument: { id: 'cUSDC' }, decimals: '6' },
+      lpToken: { instrument: { id: 'lp:gold-pool', admin: 'dvv' }, decimals: '10' },
+      lockedSupply: '2.4494897427',
     }),
     createContract(pool.id, 'another-venue-pool', { dvv: 'another-dvv' }),
   ];
@@ -219,15 +239,20 @@ describe('trader pools', () => {
       'trader-party',
       [...pools, ...otherGrants, updatedBitcoinState, goldState, duplicateGoldState],
       [
-        { ...bitcoinPool, hasPoolAccess: false, spotPrice: '0.0000000000003333333333' },
-        { ...goldPool, spotPrice: null },
+        {
+          ...bitcoinPool,
+          hasPoolAccess: false,
+          spotPrice: '0.0000000000003333333333',
+          reserves: { ...bitcoinPool.reserves, baseReserve: '300', quoteReserve: '0.0000000001' },
+        },
+        { ...goldPool, spotPrice: null, reserves: null },
       ],
     ],
     [
       'no linked party',
       null,
       [...pools, goldState],
-      [{ ...bitcoinPool, hasPoolAccess: false, spotPrice: null }, goldPool],
+      [{ ...bitcoinPool, hasPoolAccess: false, spotPrice: null, reserves: null }, goldPool],
     ],
     ['empty venue', 'trader-party', [], []],
   ] as const)(

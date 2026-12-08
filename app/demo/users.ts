@@ -75,9 +75,13 @@ async function linkDemoParty(
   if (!(await store.markPartyVerified(db, pending))) throw new Error(`Could not verify demo party ${partyHint}`);
 }
 
-export async function onboardDemoUser(demo: DemoUsers, username: string, poolIds: string[], password = username) {
-  if (!poolIds.length) return;
-
+/** Approves, links and grants the demo trader for the pools, and returns its verified party. */
+export async function onboardDemoUser(
+  demo: DemoUsers,
+  username: string,
+  poolIds: string[],
+  password = username,
+): Promise<string> {
   const { db, admin } = demo;
   const subject = createHash('sha256').update(`canton-dex/demo/trader/${username}`).digest('hex').slice(0, 32);
   const name = { firstName: username, lastName: 'Demo' };
@@ -136,4 +140,8 @@ export async function onboardDemoUser(demo: DemoUsers, username: string, poolIds
     throw new Error(
       `Demo trader ${username} is ${result.status} with grants for [${grantedPoolIds.join(', ')}], expected [${approvedPoolIds.join(', ')}]`,
     );
+  const verified = await store.selectOwnOnboarding(db, account.id).executeTakeFirst();
+  const partyId = verified && store.getVerifiedPartyId(verified);
+  if (!partyId) throw new Error(`Demo trader ${username} has no verified party`);
+  return partyId;
 }

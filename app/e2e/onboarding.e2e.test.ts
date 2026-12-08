@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { PoolSummary, ReviewDecision } from '@canton-dex/client';
+import { decimalToUnits } from '@canton-dex/shared';
 import { TopologyMismatch, verifyPreparedTopology } from '@canton-dex/shared/topology';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -37,8 +38,25 @@ describe('the seeded venue', () => {
     const profile = await operator.client.loadProfile();
     expect(profile.role).toBe('OPERATOR');
     expect(profile.partyId).toMatch(new RegExp(`^${partyPrefix}-operator::1220[0-9a-f]{64}$`));
-    expect(delegatedPools).toEqual(
-      ['dCBTC', 'deXAU'].map((baseSymbol) => ({
+    const demoPools = [
+      {
+        baseSymbol: 'dCBTC',
+        spotPrice: '100000',
+        reserves: { lockedSupply: '3162.2776601683' },
+      },
+      {
+        baseSymbol: 'deXAU',
+        spotPrice: '4000',
+        reserves: {
+          baseReserve: '250.025',
+          quoteReserve: '1000100',
+          lpTokenSupply: '15812.9694396718',
+          lockedSupply: '15811.3883008418',
+        },
+      },
+    ];
+    expect(delegatedPools).toMatchObject(
+      demoPools.map(({ baseSymbol, spotPrice, reserves }) => ({
         poolId: expect.any(String) as string,
         name: `${baseSymbol}/cUSDC`,
         baseSymbol,
@@ -46,9 +64,18 @@ describe('the seeded venue', () => {
         baseDecimals: 6,
         quoteDecimals: 6,
         hasPoolAccess: true,
-        spotPrice: '1',
+        spotPrice,
+        lpSymbol: expect.stringMatching(/^lp:/) as string,
+        lpAdmin: expect.stringMatching(new RegExp(`^${partyPrefix}-dvv::`)) as string,
+        reserves,
       })),
     );
+    // The deposit E2E can add liquidity to dCBTC before this file runs.
+    const btcReserves = delegatedPools.find(({ baseSymbol }) => baseSymbol === 'dCBTC')?.reserves;
+    if (!btcReserves) throw new Error('The seeded dCBTC pool has no reserves');
+    expect(decimalToUnits(btcReserves.baseReserve)).toBeGreaterThanOrEqual(decimalToUnits('10.001'));
+    expect(decimalToUnits(btcReserves.quoteReserve)).toBeGreaterThanOrEqual(decimalToUnits('1000100'));
+    expect(decimalToUnits(btcReserves.lpTokenSupply)).toBeGreaterThanOrEqual(decimalToUnits('3162.5938879343'));
     expect(await listPoolsByName(await signIn('bob', 'bob'))).toEqual(delegatedPools);
 
     const trader = await signUpTrader();
@@ -88,6 +115,30 @@ describe('the seeded venue', () => {
         }),
       403,
     );
+  });
+});
+
+describe('withdrawal requests', () => {
+  it('lets bob record one unsigned request for his seeded position and shows it to the operator', async () => {
+    const bob = await signIn('bob', 'bob');
+    const [position] = await bob.client.positions.listPositions();
+    if (!position) throw new Error('The demo seeded no position for bob');
+    const requestId = randomUUID();
+    const input = { poolId: position.poolId, lpAmount: position.lpAvailable, toleranceBps: 50 };
+    const record = (terms = input) => bob.client.withdrawalRequests.recordWithdrawalRequest(requestId, terms);
+    await expectProblem(() => operator.client.withdrawalRequests.recordWithdrawalRequest(requestId, input), 403);
+    await expectProblem(() => bob.client.withdrawalRequests.listWithdrawalRequests(), 403);
+    await expectProblem(() => record({ ...input, toleranceBps: 5001 }), 400, 'INVALID_REQUEST');
+
+    const [recorded, retried] = await Promise.all([record(), record()]);
+    expect(recorded).toMatchObject({ ...input, requestId, status: 'UNSIGNED' });
+    expect(retried).toEqual(recorded);
+    await expectProblem(() => record({ ...input, toleranceBps: 100 }), 409);
+    await expect(
+      operator.client.withdrawalRequests.listWithdrawalRequests({ search: requestId }),
+    ).resolves.toMatchObject({ items: [recorded], nextCursor: null });
+    // Recording is unsigned: the position is untouched.
+    expect(await bob.client.positions.listPositions()).toContainEqual(position);
   });
 });
 

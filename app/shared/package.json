@@ -21,9 +21,9 @@
       "types": "./dist/prepared-claim.d.ts",
       "import": "./dist/prepared-claim.js"
     },
-    "./prepared-deposit": {
-      "types": "./dist/prepared-deposit.d.ts",
-      "import": "./dist/prepared-deposit.js"
+    "./prepared-request": {
+      "types": "./dist/prepared-request.d.ts",
+      "import": "./dist/prepared-request.js"
     }
   },
   "scripts": {

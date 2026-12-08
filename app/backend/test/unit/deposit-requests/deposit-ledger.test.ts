@@ -1,7 +1,8 @@
 import { REQUEST_LIQUIDITY_DEPOSIT_CHOICE } from '@canton-dex/shared';
 import { afterEach, assert, expect, it, vi } from 'vitest';
 import { signingWindowMs } from '../../../src/canton/helpers.js';
-import { depositLedger, type DepositParty } from '../../../src/deposit-requests/deposit-ledger.js';
+import { depositLedger } from '../../../src/deposit-requests/deposit-ledger.js';
+import type { SigningParty } from '../../../src/liquidity-requests/request-ledger.js';
 import * as ledger from '../../../src/canton/ledger.js';
 import * as venue from '../../../src/venue/pools.js';
 import type { Caller } from '../../../src/iam/authentication.js';
@@ -15,7 +16,7 @@ const party = { wallet: 'cip103', partyId: 'trader', synchronizerId: 'sync' } as
 const registeredParty = { ...party, wallet: 'snap', publicKey: 'key' } as const;
 afterEach(() => vi.restoreAllMocks());
 
-async function prepareDeposit(signer: DepositParty = party) {
+async function prepareDeposit(signer: SigningParty = party) {
   const pool = await depositLedger.findDepositPool(signer.partyId, fixture.depositPoolId);
   assert.isDefined(pool);
   return depositLedger.prepareDeposit(trader, signer, pool, depositTerms);
@@ -29,20 +30,15 @@ it('requires a matching grant and a unique pool state', async () => {
   );
 });
 
-it('selects one trader holding per asset through the linked wallet’s authorized venue reader', async () => {
+it('leaves holding selection to the linked wallet and names the pool instruments', async () => {
   const { listHoldings, lookup } = fixture.mockDepositVenue();
-  listHoldings.mockResolvedValue([
-    createDepositHolding('foreign', 'A', '10', 'another-trader'),
-    createDepositHolding('small', 'A', '1'),
-    createDepositHolding('base', 'A', '5'),
-    createDepositHolding('quote', 'B', '6'),
-  ]);
-  const { command, wallet } = await prepareDeposit();
-  expect(wallet).toBe('cip103');
-  expect(listHoldings).toHaveBeenCalledWith(venue.operatorLedger.api, 'dvv');
+  const preparation = await prepareDeposit();
+  assert(preparation.wallet === 'cip103');
+  expect(listHoldings).not.toHaveBeenCalled();
   expect(lookup).toHaveBeenCalledOnce();
-  expect(command).toMatchObject({ baseHoldingCid: 'base', quoteHoldingCid: 'quote', configCid: 'config' });
-  const disclosed = command.disclosedContracts.map(({ contractId }) => contractId);
+  expect(preparation.command).toMatchObject({ partyId: party.partyId, configCid: 'config' });
+  expect(preparation.instruments).toEqual({ base: { admin: 'issuer', id: 'A' }, quote: { admin: 'issuer', id: 'B' } });
+  const disclosed = preparation.command.disclosedContracts.map(({ contractId }) => contractId);
   expect(disclosed).toEqual(['access', fixture.depositPoolId, 'config', 'rules']);
 });
 
@@ -60,10 +56,17 @@ it('prepares the reviewed Snap exercise only with spendable funds on the trader 
     createDepositHolding('part2', 'A', '1'),
     createDepositHolding('quote', 'B', '6'),
   ]);
-  await expect(prepareDeposit(registeredParty)).rejects.toThrow('one available holding');
+  await expect(prepareDeposit(registeredParty)).rejects.toThrow('one available holding of at least 2 A');
   expect(transport.post).not.toHaveBeenCalled();
   expect(listHoldings).toHaveBeenCalledWith(api, party.partyId);
-  await prepareDeposit(registeredParty);
+  listHoldings.mockResolvedValueOnce([
+    createDepositHolding('foreign', 'A', '10', 'another-trader'),
+    createDepositHolding('base', 'A', '5'),
+    createDepositHolding('quote', 'B', '6'),
+  ]);
+  const preparation = await prepareDeposit(registeredParty);
+  assert(preparation.wallet === 'snap');
+  expect(preparation.holdings).toEqual({ baseHoldingCid: 'base', quoteHoldingCid: 'quote' });
   const commands = [{ ExerciseCommand: { choiceArgument: { terms: depositTerms } } }];
   expect(transport.post.mock.lastCall?.[1]).toMatchObject({
     body: { commandId: depositTerms.requestId, maxRecordTime: depositTerms.settlementDeadline, commands },

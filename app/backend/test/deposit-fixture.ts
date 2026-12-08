@@ -1,5 +1,5 @@
-import { toDepositSettlementId, toDepositTerms, type DepositQuote } from '@canton-dex/shared';
-import type { StoredDepositPreparation } from '../src/platform/database.js';
+import { toDepositSettlementId, toDepositTerms, type DepositPreparation, type DepositQuote } from '@canton-dex/shared';
+import type { StoredRequestPreparation } from '../src/platform/database.js';
 import { vi } from 'vitest';
 import * as holdings from '../src/canton/holdings.js';
 import * as packages from '../src/venue/packages.js';
@@ -18,6 +18,8 @@ function createDepositQuote(poolId: string): DepositQuote {
     baseAmount,
     quoteAmount: '6',
     expectedLpAmount: '3',
+    baseDecimals: 6,
+    quoteDecimals: 6,
     minLpOut: '2.985',
     minRatio: '2.985',
     maxRatio: '3.015',
@@ -31,22 +33,27 @@ export function createStoredDepositPreparation(
   requestId: string,
   poolId: string,
   grantContractId = 'grant',
-): StoredDepositPreparation {
+): StoredRequestPreparation<DepositPreparation> {
   const quote = createDepositQuote(poolId);
   const command = {
     partyId: 'trader',
     grantTemplateId: venueTemplates.access.id,
     grantContractId,
     configCid: 'quoted-config',
-    baseHoldingCid: 'trader-base',
-    quoteHoldingCid: 'trader-quote',
     disclosedContracts: [],
     synchronizerId: 'sync',
   };
   return {
     beginOffset: 4,
     settlementId: toDepositSettlementId(toDepositTerms(requestId, quote)),
-    preparation: { outcome: 'prepared', wallet: 'cip103', requestId, quote, command },
+    preparation: {
+      outcome: 'prepared',
+      wallet: 'cip103',
+      requestId,
+      quote,
+      command,
+      instruments: { base: { admin: 'issuer', id: 'A' }, quote: { admin: 'issuer', id: 'B' } },
+    },
   };
 }
 
