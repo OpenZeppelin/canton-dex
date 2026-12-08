@@ -9,9 +9,8 @@ import {
   type LiquidityRequestPage,
   type LiquidityRequestRecord,
   type LiquidityRequestStatus,
-  type LiquidityWalletCommand,
+  type LiquidityPreparation,
   type PoolInstrument,
-  type SnapPreparation,
 } from './liquidity-requests.js';
 
 const depositAmount = Type.String({ pattern: POSITIVE_DECIMAL.source });
@@ -111,15 +110,11 @@ export function selectDepositHoldings(
   return { outcome: 'selected', holdings: { baseHoldingCid, quoteHoldingCid } };
 }
 
-export type DepositPreparation = {
-  outcome: 'prepared';
-  requestId: string;
-  quote: DepositQuote;
-  command: LiquidityWalletCommand;
-} & (
-  | { wallet: 'cip103'; instruments: { base: PoolInstrument; quote: PoolInstrument } }
-  | { wallet: 'snap'; holdings: DepositHoldings; snap: SnapPreparation }
-);
+export type DepositPreparation = LiquidityPreparation<
+  DepositQuote,
+  { instruments: { base: PoolInstrument; quote: PoolInstrument } },
+  DepositHoldings
+>;
 
 /** A prepared deposit request as the operator lists it: both token amounts and whether Canton locked them. */
 export interface DepositRequest extends LiquidityRequestRecord, Pick<DepositQuote, 'baseAmount' | 'quoteAmount'> {

@@ -18,6 +18,11 @@ export function decimalToUnits(amount: string): bigint {
 }
 
 /** Whether the amount is decimal text that a token with this many decimals can carry exactly. */
+/** Whether a token can have this many decimal places: a whole number from 0 to the Daml decimal places. */
+export function isTokenPrecision(places: number): boolean {
+  return Number.isInteger(places) && places >= 0 && places <= DAML_DECIMAL_PLACES;
+}
+
 export function isQuantized(amount: string, decimals: number): boolean {
   return DECIMAL.test(amount) && decimalToUnits(amount) % 10n ** BigInt(DAML_DECIMAL_PLACES - decimals) === 0n;
 }

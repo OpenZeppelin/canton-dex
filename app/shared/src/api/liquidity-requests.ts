@@ -82,6 +82,17 @@ export interface SnapPreparation {
   expiresAt: string;
 }
 
+/**
+ * A prepared liquidity request: the command for a CIP-0103 wallet, which selects its own holdings from `Cip103`'s
+ * instruments, or the transaction the Snap wallet signs with the holdings the venue selected.
+ */
+export type LiquidityPreparation<Q, Cip103 extends object, Holdings extends object> = {
+  outcome: 'prepared';
+  requestId: string;
+  quote: Q;
+  command: LiquidityWalletCommand;
+} & (({ wallet: 'cip103' } & Cip103) | { wallet: 'snap'; holdings: Holdings; snap: SnapPreparation });
+
 /** A holding of the token standard, as a request input. */
 export interface HoldingCandidate {
   contractId: string;

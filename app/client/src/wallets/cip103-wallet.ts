@@ -137,6 +137,9 @@ function toHoldingCandidate(entry: unknown): HoldingCandidate[] {
   ];
 }
 
+const createHoldingMissingError = (amount: string, instrumentId: string) =>
+  new Error(`Your wallet needs one unlocked holding of at least ${amount} ${instrumentId}.`);
+
 /**
  * Reads the linked party's grant and holdings from its own participant, then asks the wallet to approve the request
  * choice that `createExercise` builds from the holdings. `createExercise` throws when no holding fits, before the
@@ -194,10 +197,7 @@ export async function approveCip103Deposit(
     { requestId, command, partyId, poolId: reviewed.input.poolId },
     (holdings) => {
       const selection = selectDepositHoldings(holdings, partyId, instruments, terms);
-      if (selection.outcome === 'missing')
-        throw new Error(
-          `Your wallet needs one unlocked holding of at least ${selection.amount} ${selection.instrumentId}.`,
-        );
+      if (selection.outcome === 'missing') throw createHoldingMissingError(selection.amount, selection.instrumentId);
       return createLiquidityExercise(command, REQUEST_LIQUIDITY_DEPOSIT_CHOICE, terms, selection.holdings);
     },
     onBeforeApproval,

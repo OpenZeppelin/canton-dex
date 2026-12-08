@@ -1,16 +1,13 @@
-import { POOL_TEMPLATES, type DepositPreparation, type DepositQuote } from '@canton-dex/shared';
-import { ClaimMismatch, computePreparedTransactionHash, getRecordFields } from '@canton-dex/shared/prepared-claim';
+import type { DepositPreparation, DepositQuote } from '@canton-dex/shared';
+import { ClaimMismatch, getRecordFields } from '@canton-dex/shared/prepared-claim';
 import { verifyPreparedDeposit } from '@canton-dex/shared/prepared-request';
-import { PreparedTransaction, type Exercise } from '@canton-network/core-ledger-proto';
+import type { Exercise } from '@canton-network/core-ledger-proto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { changePreparedRequest, cid, command, expiresAt, traderPartyId } from '../../prepared-request-fixture.js';
 
-// Synthetic V3 wire vector: trader requests 2 BASE + 2 QUOTE from a pool of six-decimal tokens, with one consumed holding.
+// Synthetic V3 wire vector: traderPartyId requests 2 BASE + 2 QUOTE from a pool of six-decimal tokens, with one consumed holding.
 const preparedTransaction =
   'CqoJCgMyLjESATAajQcKATDCPoYHGoMHCgMyLjESQjAwMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMhoDZGV4IlQKQGFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWISBFBvb2waClBvb2xBY2Nlc3M6BnRyYWRlckoiUG9vbEFjY2Vzc19SZXF1ZXN0TGlxdWlkaXR5RGVwb3NpdFKtBXKqBRJWCg5iYXNlSG9sZGluZ0NpZBJESkIwMDA0MDQwNDA0MDQwNDA0MDQwNDA0MDQwNDA0MDQwNDA0MDQwNDA0MDQwNDA0MDQwNDA0MDQwNDA0MDQwNDA0MDQSVwoPcXVvdGVIb2xkaW5nQ2lkEkRKQjAwMDUwNTA1MDUwNTA1MDUwNTA1MDUwNTA1MDUwNTA1MDUwNTA1MDUwNTA1MDUwNTA1MDUwNTA1MDUwNTA1MDUwNRJRCgljb25maWdDaWQSREpCMDAwMzAzMDMwMzAzMDMwMzAzMDMwMzAzMDMwMzAzMDMwMzAzMDMwMzAzMDMwMzAzMDMwMzAzMDMwMzAzMDMwMzAzEk8KEmJhc2VBbGxvY2F0aW9uQXJncxI5cjcSGwoHY29udGV4dBIQcg4SDAoGdmFsdWVzEgJiABIYCgRtZXRhEhByDhIMCgZ2YWx1ZXMSAmIAElAKE3F1b3RlQWxsb2NhdGlvbkFyZ3MSOXI3EhsKB2NvbnRleHQSEHIOEgwKBnZhbHVlcxICYgASGAoEbWV0YRIQcg4SDAoGdmFsdWVzEgJiABJNChBscEFsbG9jYXRpb25BcmdzEjlyNxIbCgdjb250ZXh0EhByDhIMCgZ2YWx1ZXMSAmIAEhgKBG1ldGESEHIOEgwKBnZhbHVlcxICYgASsQEKBXRlcm1zEqcBcqQBEhYKCXJlcXVlc3RJZBIJQgdkZXBvc2l0Eh8KEnNldHRsZW1lbnREZWFkbGluZRIJKQCD0WJ4dg4AEhQKDW1heEJhc2VBbW91bnQSAzIBMhIVCg5tYXhRdW90ZUFtb3VudBIDMgEyEhIKCG1pbkxwT3V0EgYyBDEuOTkSEwoIbWluUmF0aW8SBzIFMC45OTUSEwoIbWF4UmF0aW8SBzIFMS4wMDViATEaxQEKATHCPr4BGrsBCgMyLjESQjAwMDQwNDA0MDQwNDA0MDQwNDA0MDQwNDA0MDQwNDA0MDQwNDA0MDQwNDA0MDQwNDA0MDQwNDA0MDQwNDA0MDQwNBoDZGV4IlQKQGFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWISBFBvb2waClBvb2xBY2Nlc3M6BnRyYWRlckoHQ29uc3VtZVICCgBYASIiEiAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACIkCAESIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAErQHEhEKBnRyYWRlchIHZGVwb3NpdBoEc3luYyokMDAwMDAwMDAtMDAwMC0wMDAwLTAwMDAtMDAwMDAwMDAwMDAwMAE6ngIKmwIKAzIuMRJCMDAwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyMDIwMjAyGgNkZXgiVApAYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYhIEUG9vbBoKUG9vbEFjY2Vzcyp1cnMSDAoDZHZ2EgU6A2R2dhISCgZ0cmFkZXISCDoGdHJhZGVyEk8KB3Bvb2xDaWQSREpCMDAwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxOrkCCrYCCgMyLjESQjAwMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMRoDZGV4Ik4KQGFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWISBFBvb2waBFBvb2wqlQFykgESDAoDZHZ2EgU6A2R2dhI/CgliYXNlVG9rZW4SMnIwEh4KCmluc3RydW1lbnQSEHIOEgwKAmlkEgZCBEJBU0USDgoIZGVjaW1hbHMSAhgMEkEKCnF1b3RlVG9rZW4SM3IxEh8KCmluc3RydW1lbnQSEXIPEg0KAmlkEgdCBVFVT1RFEg4KCGRlY2ltYWxzEgIYDDqKAgqHAgoDMi4xEkIwMDAzMDMwMzAzMDMwMzAzMDMwMzAzMDMwMzAzMDMwMzAzMDMwMzAzMDMwMzAzMDMwMzAzMDMwMzAzMDMwMzAzMDMaA2RleCJUCkBhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiEgRQb29sGgpQb29sQ29uZmlnKmFyXxIMCgNkdnYSBToDZHZ2Ek8KB3Bvb2xDaWQSREpCMDAwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxWIDAv4eFz50H';
-const trader = 'trader';
-const packageId = 'ab'.repeat(32);
-const cid = (byte: string) => '00' + byte.repeat(32);
-const expiresAt = '2099-01-01T00:00:00Z';
 const quote: DepositQuote = {
   input: { poolId: cid('01'), amount: '2', side: 'base', slippageBps: 50 },
   stateCid: 'state',
@@ -23,18 +20,6 @@ const quote: DepositQuote = {
   minRatio: '0.995',
   maxRatio: '1.005',
   settlementDeadline: '2099-01-01T00:05:00Z',
-};
-function disclosure(byte: string, template: string) {
-  return { contractId: cid(byte), templateId: packageId + ':' + template, createdEventBlob: 'disclosure' };
-}
-const grant = disclosure('02', POOL_TEMPLATES.access);
-const command = {
-  partyId: trader,
-  synchronizerId: 'sync',
-  grantTemplateId: grant.templateId,
-  grantContractId: grant.contractId,
-  configCid: cid('03'),
-  disclosedContracts: [grant, disclosure('01', POOL_TEMPLATES.pool), disclosure('03', POOL_TEMPLATES.config)],
 };
 const preparation = {
   outcome: 'prepared',
@@ -52,7 +37,7 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 it('returns only the verified hash and budgets', async () => {
-  const { hash, amounts } = await verifyPreparedDeposit(preparation, quote, trader);
+  const { hash, amounts } = await verifyPreparedDeposit(preparation, quote, traderPartyId);
   expect(Buffer.from(hash).toString('base64')).toBe(preparation.snap.hash);
   expect(amounts).toEqual([
     { instrumentId: 'BASE', amount: '2' },
@@ -99,18 +84,10 @@ it.each<[string, (deposit: Exercise, spend: Exercise) => void, RegExp, Record<st
     { configCid: cid('06') },
   ],
 ])('rejects a rehashed transaction with %s', async (_label, change, message, venueHoldings = {}) => {
-  const tx = PreparedTransaction.fromBinary(Buffer.from(preparedTransaction, 'base64'));
-  const [deposit, spend] =
-    tx.transaction?.nodes.flatMap(({ versionedNode }) =>
-      versionedNode.oneofKind === 'v1' && versionedNode.v1.nodeType.oneofKind === 'exercise'
-        ? [versionedNode.v1.nodeType.exercise]
-        : [],
-    ) ?? [];
-  if (!deposit || !spend) throw new Error('Expected a deposit and a consuming exercise');
-  change(deposit, spend);
-  const bytes = Buffer.from(PreparedTransaction.toBinary(tx)).toString('base64');
-  const hash = Buffer.from(await computePreparedTransactionHash(bytes)).toString('base64');
-  const snap = { ...preparation.snap, hash, preparedTransaction: bytes };
+  const changed = await changePreparedRequest(preparedTransaction, change);
+  const snap = { ...preparation.snap, ...changed };
   const holdings = { ...preparation.holdings, ...venueHoldings };
-  await expect(verifyPreparedDeposit({ ...preparation, holdings, snap }, quote, trader)).rejects.toThrow(message);
+  await expect(verifyPreparedDeposit({ ...preparation, holdings, snap }, quote, traderPartyId)).rejects.toThrow(
+    message,
+  );
 });

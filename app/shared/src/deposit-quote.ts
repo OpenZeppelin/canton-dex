@@ -1,4 +1,11 @@
-import { DAML_DECIMAL_PLACES, decimalToUnits, isPositiveDecimal, isQuantized, unitsToDecimal } from './api/amounts.js';
+import {
+  DAML_DECIMAL_PLACES,
+  decimalToUnits,
+  isPositiveDecimal,
+  isQuantized,
+  isTokenPrecision,
+  unitsToDecimal,
+} from './api/amounts.js';
 import type { DepositQuote, DepositQuoteInput } from './api/deposit-requests.js';
 import { BASIS_POINTS } from './api/liquidity.js';
 
@@ -28,7 +35,6 @@ export function isDepositSlippage(slippageBps: number): boolean {
   return Number.isInteger(slippageBps) && slippageBps >= 0 && slippageBps <= MAX_DEPOSIT_SLIPPAGE_BPS;
 }
 
-const isTokenPrecision = (places: number) => Number.isInteger(places) && places >= 0 && places <= DAML_DECIMAL_PLACES;
 const toTokenStep = (places: number) => 10n ** BigInt(DAML_DECIMAL_PLACES - places);
 
 /** Whether a quote preserves the entered budget and the selected slippage, and centres its price band on its budgets. */

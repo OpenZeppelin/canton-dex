@@ -7,8 +7,8 @@ import {
 } from '@canton-dex/shared';
 import { Value } from '@sinclair/typebox/value';
 import type { Caller } from '../iam/authentication.js';
-import { HttpError } from '../platform/errors.js';
 import {
+  createHoldingMissing,
   requestLedger,
   type RequestAllocationQuery,
   type RequestPool,
@@ -25,11 +25,7 @@ async function prepareDeposit(trader: Caller, party: SigningParty, pool: Request
   if (party.wallet === 'cip103') return { wallet: party.wallet, command, instruments } as const;
   const candidates = await requestLedger.listTraderHoldings(trader, party.partyId);
   const selection = selectDepositHoldings(candidates, party.partyId, instruments, terms);
-  if (selection.outcome === 'missing')
-    throw new HttpError(
-      409,
-      `This deposit needs one available holding of at least ${selection.amount} ${selection.instrumentId}`,
-    );
+  if (selection.outcome === 'missing') throw createHoldingMissing('deposit', selection.amount, selection.instrumentId);
   const exercise = createLiquidityExercise(command, REQUEST_LIQUIDITY_DEPOSIT_CHOICE, terms, selection.holdings);
   const snap = await requestLedger.prepareSnapRequest(trader, party, command, exercise, terms);
   return { wallet: party.wallet, command, holdings: selection.holdings, snap } as const;

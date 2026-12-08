@@ -1,12 +1,26 @@
-import type { LiquidityRequestPage, LiquidityRequestRecord, PoolSummary, SnapPreparation } from '@canton-dex/shared';
-import { ledgerTimeToleranceMs } from '../canton/helpers.js';
+import {
+  isPreparationExpired,
+  LIQUIDITY_SETTLEMENT_WINDOW_MS,
+  type LiquidityRequestKind,
+  type ProblemCode,
+  type LiquidityRequestPage,
+  type LiquidityRequestRecord,
+  type LiquidityRequestStatus,
+  type LiquidityRequestSubmission,
+  type LiquidityPreparation,
+  type PoolSummary,
+  type SnapPreparation,
+} from '@canton-dex/shared';
+import { getLedgerErrorStatus, ledgerTimeToleranceMs, signingWindowMs } from '../canton/helpers.js';
+import { verifyWalletSignature } from '../canton/party-topology.js';
 import type { Caller } from '../iam/authentication.js';
+import { throwTopologyError } from '../onboarding/party-topology.js';
 import { getPartyPath, getVerifiedPartyId, selectOwnOnboarding } from '../onboarding/store.js';
 import { requireApproval } from '../onboarding/workflow.js';
-import type { Db } from '../platform/database.js';
-import { HttpError } from '../platform/errors.js';
+import type { Db, StoredRequestConfirmation, StoredRequestPreparation } from '../platform/database.js';
+import { AccessDenied, HttpError } from '../platform/errors.js';
 import type { PoolQueries } from '../venue/workflow.js';
-import type { SigningParty } from './request-ledger.js';
+import type { RequestPool, SigningParty } from './request-ledger.js';
 import type { RequestPageResult } from './store.js';
 
 /** The trader's verified party and how it signs: with the registered Snap key, or through its CIP-0103 wallet. */
@@ -49,4 +63,199 @@ export async function listOperatorRequests<T extends LiquidityRequestRecord>(
   const page = await loadPage(pools);
   if (page.outcome === 'invalid-cursor') throw new HttpError(400, 'Invalid request cursor', 'INVALID_REQUEST');
   return { items: page.items, nextCursor: page.nextCursor, pools };
+}
+
+/** What every kind's quote carries: the trader's input and the deadline the terms sign. */
+type RequestQuote = { input: object; settlementDeadline: string };
+
+/** A prepared liquidity request of either kind, as the shared workflow stores and reconciles it. */
+export type PreparedRequest<Q> = LiquidityPreparation<Q, object, object>;
+
+interface StoredRequestRow<P> {
+  traderAccountId: string;
+  stored: StoredRequestPreparation<P>;
+  confirmed: boolean;
+}
+
+/** What one kind of liquidity request gives the shared workflow: its quote, preparation, ledger and store. */
+export interface RequestKindServices<Q extends RequestQuote, P extends PreparedRequest<Q>> {
+  kind: LiquidityRequestKind;
+  db: Db;
+  requireQuote(
+    trader: Caller,
+    input: Q['input'],
+    deadline: string,
+  ): Promise<{ party: SigningParty; pool: RequestPool; quote: Q }>;
+  isSameQuote(left: Q, right: Q): boolean;
+  /** The preparation for the trader's wallet and the settlement ID of its terms. */
+  prepare(
+    trader: Caller,
+    party: SigningParty,
+    pool: RequestPool,
+    requestId: string,
+    quote: Q,
+  ): Promise<{ preparation: P; settlementId: string }>;
+  loadOffset(): Promise<number>;
+  execute(
+    trader: Caller,
+    party: Extract<SigningParty, { wallet: 'snap' }>,
+    prepared: string,
+    signature: string,
+  ): Promise<unknown>;
+  findAllocations(stored: StoredRequestPreparation<P>): Promise<StoredRequestConfirmation | undefined>;
+  hasRecordedAfter(synchronizerId: string, deadline: string): Promise<boolean>;
+  findPreparation(requestId: string): Promise<StoredRequestRow<P> | undefined>;
+  savePreparation(
+    traderAccountId: string,
+    stored: StoredRequestPreparation<P>,
+  ): Promise<StoredRequestRow<P> | undefined>;
+  saveConfirmation(requestId: string, confirmation: StoredRequestConfirmation): Promise<void>;
+}
+
+/** The codes after which a trader must review a new quote of the kind. */
+const REQUEST_PROBLEM_CODES = {
+  deposit: { quoteChanged: 'DEPOSIT_QUOTE_CHANGED', rejected: 'DEPOSIT_REJECTED' },
+  withdrawal: { quoteChanged: 'WITHDRAWAL_QUOTE_CHANGED', rejected: 'WITHDRAWAL_REJECTED' },
+} as const satisfies Record<LiquidityRequestKind, Record<string, ProblemCode>>;
+
+const createRequestConflict = (kind: LiquidityRequestKind) =>
+  new HttpError(409, `This ${kind} request ID is already in use`);
+const createQuoteChanged = (kind: LiquidityRequestKind) =>
+  new HttpError(
+    409,
+    `The ${kind} quote changed or expired. Review a new quote.`,
+    REQUEST_PROBLEM_CODES[kind].quoteChanged,
+  );
+/** The pool's reserves or token precision cannot back a quote of the kind. */
+export const createPoolCannotQuote = (kind: LiquidityRequestKind) =>
+  new HttpError(409, `The pool cannot quote a ${kind} with its current reserves or token precision`);
+
+/** Quotes a new request of the kind, settleable for the settlement window from now. */
+export async function quoteRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
+  services: RequestKindServices<Q, P>,
+  trader: Caller,
+  input: Q['input'],
+): Promise<Q> {
+  const deadline = new Date(Date.now() + LIQUIDITY_SETTLEMENT_WINDOW_MS).toISOString();
+  return (await services.requireQuote(trader, input, deadline)).quote;
+}
+
+/**
+ * Prepares the reviewed quote for the trader's wallet once per request ID: the first preparation is stored and every
+ * retry gets it back, or the request's status once Canton has confirmed it or it can no longer commit. A quote the pool
+ * no longer gives, or a deadline too near for signing, asks for a new quote.
+ */
+export async function prepareRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
+  services: RequestKindServices<Q, P>,
+  trader: Caller,
+  requestId: string,
+  reviewed: Q,
+): Promise<P | LiquidityRequestStatus> {
+  const { kind } = services;
+  const { input, settlementDeadline } = reviewed;
+  const deadline = Date.parse(settlementDeadline);
+  if (new Date(deadline).toJSON() !== settlementDeadline) throw createQuoteChanged(kind);
+  const traderAccountId = trader.account.id;
+  const existing = await services.findPreparation(requestId);
+  if (existing && existing.traderAccountId !== traderAccountId) throw createRequestConflict(kind);
+  let saved = existing;
+  if (!existing) {
+    const remainingMs = deadline - Date.now();
+    if (remainingMs < signingWindowMs || remainingMs > LIQUIDITY_SETTLEMENT_WINDOW_MS) throw createQuoteChanged(kind);
+    const { party, pool, quote } = await services.requireQuote(trader, input, settlementDeadline);
+    if (!services.isSameQuote(quote, reviewed)) throw createQuoteChanged(kind);
+    const beginOffset = await services.loadOffset();
+    const { preparation, settlementId } = await services.prepare(trader, party, pool, requestId, quote);
+    saved = await services.savePreparation(traderAccountId, { preparation, beginOffset, settlementId });
+  }
+  if (!saved || !services.isSameQuote(saved.stored.preparation.quote, reviewed)) throw createRequestConflict(kind);
+  const { preparation } = saved.stored;
+  if (existing || saved.confirmed) {
+    const status = await confirmRequest(services, saved.stored, saved.confirmed);
+    if (
+      status.outcome !== 'pending' ||
+      (preparation.wallet === 'snap' && isPreparationExpired(preparation.snap.expiresAt))
+    )
+      return status;
+    if (deadline - Date.now() < signingWindowMs) throw createQuoteChanged(kind);
+  }
+  return preparation;
+}
+
+async function confirmRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
+  services: RequestKindServices<Q, P>,
+  stored: StoredRequestPreparation<P>,
+  confirmed: boolean,
+): Promise<LiquidityRequestStatus> {
+  const { preparation } = stored;
+  const { requestId, command } = preparation;
+  if (confirmed) return { outcome: 'confirmed', requestId };
+  const submissionDeadline = getSubmissionDeadline(preparation);
+  // Read the participant's checkpoint before scanning through that point for the final time.
+  const expired =
+    isPreparationExpired(submissionDeadline) &&
+    (await services.hasRecordedAfter(command.synchronizerId, submissionDeadline));
+  const allocations = await services.findAllocations(stored);
+  if (!allocations) return { outcome: expired ? 'expired' : 'pending', requestId };
+  await services.saveConfirmation(requestId, allocations);
+  return { outcome: 'confirmed', requestId };
+}
+
+async function requireStoredRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
+  services: RequestKindServices<Q, P>,
+  trader: Caller,
+  requestId: string,
+) {
+  const row = await services.findPreparation(requestId);
+  if (!row || row.traderAccountId !== trader.account.id)
+    throw new HttpError(404, `No ${services.kind} request with this ID`);
+  return row;
+}
+
+/** The request's status: confirmed once Canton recorded its allocations, expired once it can no longer commit. */
+export async function reconcileRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
+  services: RequestKindServices<Q, P>,
+  trader: Caller,
+  requestId: string,
+): Promise<LiquidityRequestStatus> {
+  const { stored, confirmed } = await requireStoredRequest(services, trader, requestId);
+  return confirmRequest(services, stored, confirmed);
+}
+
+/**
+ * Executes the transaction the Snap wallet signed, once, and reports the status Canton then records. An explicit
+ * rejection of a request that is still pending asks for a new quote.
+ */
+export async function submitRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
+  services: RequestKindServices<Q, P>,
+  trader: Caller,
+  requestId: string,
+  { signature }: LiquidityRequestSubmission,
+): Promise<LiquidityRequestStatus> {
+  const { stored, confirmed } = await requireStoredRequest(services, trader, requestId);
+  const { preparation } = stored;
+  if (preparation.wallet !== 'snap') throw new AccessDenied();
+  const prior = await confirmRequest(services, stored, confirmed);
+  if (prior.outcome !== 'pending' || isPreparationExpired(preparation.snap.expiresAt)) return prior;
+  const party = await requireSigningParty(services.db, trader);
+  const { snap, command } = preparation;
+  if (party.wallet !== 'snap' || party.partyId !== command.partyId || party.synchronizerId !== command.synchronizerId)
+    throw new AccessDenied();
+  try {
+    verifyWalletSignature(party.publicKey, snap.hash, signature);
+  } catch (error) {
+    throwTopologyError(error);
+  }
+  const failure = await services
+    .execute(trader, party, snap.preparedTransaction, signature)
+    .catch(getLedgerErrorStatus);
+  const status = await confirmRequest(services, stored, false);
+  // A retried command can fail even when its first submission committed.
+  if (status.outcome === 'pending' && failure === 'INVALID_ARGUMENT')
+    throw new HttpError(
+      409,
+      `Canton rejected the signed ${services.kind}. Review a new quote.`,
+      REQUEST_PROBLEM_CODES[services.kind].rejected,
+    );
+  return status;
 }

@@ -5,12 +5,34 @@ import type {
   PoolSummary,
 } from '@canton-dex/shared';
 import { sql } from 'kysely';
-import type { Db } from '../platform/database.js';
+import type { Db, StoredRequestConfirmation } from '../platform/database.js';
 
 const PAGE_SIZE = 25;
 
 /** The tables of liquidity requests. Both have the columns a page orders and searches by. */
 type LiquidityRequestTable = 'deposit_requests' | 'withdrawal_requests';
+
+/** Whose request a row is, what was prepared for it and whether Canton confirmed it. */
+export const requestPreparationColumns = [
+  'trader_account_id as traderAccountId',
+  'preparation as stored',
+  sql<boolean>`confirmation is not null`.as('confirmed'),
+] as const;
+
+/** Records where Canton confirmed the request, once. */
+export async function saveRequestConfirmation(
+  db: Db,
+  table: 'deposit_requests',
+  requestId: string,
+  confirmation: StoredRequestConfirmation,
+) {
+  await db
+    .updateTable(table)
+    .set({ confirmation: JSON.stringify(confirmation) })
+    .where('id', '=', requestId)
+    .where('confirmation', 'is', null)
+    .execute();
+}
 
 /** One page of requests, or `invalid-cursor` when the cursor names no request the search and pools show. */
 export type RequestPageResult<T extends LiquidityRequestRecord> =

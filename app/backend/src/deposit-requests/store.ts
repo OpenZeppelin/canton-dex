@@ -6,25 +6,16 @@ import {
   type PoolSummary,
 } from '@canton-dex/shared';
 import { sql, type Selectable } from 'kysely';
-import type {
-  Db,
-  DepositRequestsTable,
-  StoredDepositConfirmation,
-  StoredDepositPreparation,
-} from '../platform/database.js';
+import type { DepositPreparation } from '@canton-dex/shared';
+import type { Db, DepositRequestsTable, StoredRequestPreparation } from '../platform/database.js';
 import { toIsoInstant } from '../platform/helpers.js';
-import { loadRequestPage } from '../liquidity-requests/store.js';
+import { loadRequestPage, requestPreparationColumns } from '../liquidity-requests/store.js';
 
 const requestColumns = ['id', 'trader_account_id', 'pool_id', 'base_amount', 'quote_amount', 'created_at'] as const;
 const requestStatus = sql<DepositRequest['status']>`case
   when confirmation is not null then 'confirmed' else 'pending'
 end`.as('status');
 const summaryColumns = [...requestColumns, requestStatus] as const;
-const preparationColumns = [
-  'trader_account_id as traderAccountId',
-  'preparation as stored',
-  sql<boolean>`confirmation is not null`.as('confirmed'),
-] as const;
 
 type DepositRow = Pick<Selectable<DepositRequestsTable>, (typeof requestColumns)[number]>;
 function toDepositRequest(row: DepositRow & { status: DepositRequest['status'] }): DepositRequest {
@@ -40,10 +31,18 @@ function toDepositRequest(row: DepositRow & { status: DepositRequest['status'] }
 }
 
 export function findDepositPreparation(db: Db, requestId: string) {
-  return db.selectFrom('deposit_requests').select(preparationColumns).where('id', '=', requestId).executeTakeFirst();
+  return db
+    .selectFrom('deposit_requests')
+    .select(requestPreparationColumns)
+    .where('id', '=', requestId)
+    .executeTakeFirst();
 }
 
-export function saveDepositPreparation(db: Db, traderAccountId: string, preparation: StoredDepositPreparation) {
+export function saveDepositPreparation(
+  db: Db,
+  traderAccountId: string,
+  preparation: StoredRequestPreparation<DepositPreparation>,
+) {
   const { requestId, quote } = preparation.preparation;
   return db
     .insertInto('deposit_requests')
@@ -63,17 +62,8 @@ export function saveDepositPreparation(db: Db, traderAccountId: string, preparat
         .doUpdateSet({ preparation: sql`deposit_requests.preparation` })
         .where('deposit_requests.trader_account_id', '=', traderAccountId),
     )
-    .returning(preparationColumns)
+    .returning(requestPreparationColumns)
     .executeTakeFirst();
-}
-
-export async function saveDepositConfirmation(db: Db, requestId: string, confirmation: StoredDepositConfirmation) {
-  await db
-    .updateTable('deposit_requests')
-    .set({ confirmation: JSON.stringify(confirmation) })
-    .where('id', '=', requestId)
-    .where('confirmation', 'is', null)
-    .execute();
 }
 
 /** Reads the requests of the operator's pools a page at a time, newest first. */

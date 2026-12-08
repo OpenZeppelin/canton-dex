@@ -1,6 +1,7 @@
 import type {
   HoldingCandidate,
   LiquidityExercise,
+  LiquidityRequestKind,
   LiquidityRequestTerms,
   LiquidityWalletCommand,
   PartyTopology,
@@ -21,6 +22,10 @@ import { ledgerApiUrl } from '../platform/config.js';
 import { HttpError } from '../platform/errors.js';
 import { loadPackages } from '../venue/packages.js';
 import { listVenueContracts, loadVenueDvv, operatorLedger } from '../venue/pools.js';
+
+/** The trader holds no single available holding that covers the amount of the request kind. */
+export const createHoldingMissing = (kind: LiquidityRequestKind, amount: string, instrumentId: string) =>
+  new HttpError(409, `This ${kind} needs one available holding of at least ${amount} ${instrumentId}`);
 
 /** The trader's verified party, with the key that signs for a Snap wallet. */
 export type SigningParty = Pick<PartyTopology, 'partyId' | 'synchronizerId'> &

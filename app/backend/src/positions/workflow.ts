@@ -2,7 +2,7 @@ import {
   DAML_DECIMAL_PLACES,
   decimalToUnits,
   calculateLiquidityRatio,
-  quoteWithdrawal,
+  calculateRedemption,
   unitsToDecimal,
   type PoolSummary,
   type Position,
@@ -41,7 +41,7 @@ export async function listPositions(services: PositionServices, trader: Caller):
         lpAvailable: lp.available,
         lpLocked: lp.locked,
         share: calculateLiquidityRatio(DAML_DECIMAL_PLACES, 'down', lpAmount, '1', reserves.lpTokenSupply),
-        redemption: quoteWithdrawal(reserves, lpAmount, { baseDecimals, quoteDecimals }),
+        redemption: calculateRedemption(reserves, lpAmount, { baseDecimals, quoteDecimals }),
       },
     ];
   });

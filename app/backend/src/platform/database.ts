@@ -59,13 +59,15 @@ export interface OnboardingsTable {
   ledger_steps: NullableJson<LedgerStep[]>;
 }
 
-export interface StoredDepositPreparation {
-  preparation: DepositPreparation;
+/** A prepared liquidity request, the ledger offset to search its exercise from and its settlement ID. */
+export interface StoredRequestPreparation<P> {
+  preparation: P;
   beginOffset: number;
   settlementId: string;
 }
 
-export interface StoredDepositConfirmation {
+/** Where Canton recorded the request choice and the three allocations it returned. */
+export interface StoredRequestConfirmation {
   updateId: string;
   ledgerOffset: number;
   nodeId: number;
@@ -80,8 +82,8 @@ export interface DepositRequestsTable {
   pool_id: string;
   base_amount: string;
   quote_amount: string;
-  preparation: Json<StoredDepositPreparation>;
-  confirmation: NullableJson<StoredDepositConfirmation>;
+  preparation: Json<StoredRequestPreparation<DepositPreparation>>;
+  confirmation: NullableJson<StoredRequestConfirmation>;
   created_at: Generated<string>;
 }
 
