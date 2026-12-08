@@ -1,9 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import {
-  SETTLE_DEPOSITS_CHOICE,
-  settlementLedger,
-  type SettlementAttempt,
-} from '../../../src/deposit-requests/settlement-ledger.js';
+import { SETTLE_DEPOSITS_CHOICE, settlementLedger } from '../../../src/deposit-requests/settlement-ledger.js';
 import type { Transaction } from '../../../src/canton/ledger.js';
 import { operatorLedger } from '../../../src/venue/pools.js';
 import {
@@ -19,12 +15,12 @@ import { createContract, createFakeLedger } from '../../ledger-fixture.js';
 import { venueTemplates } from '../../venue-fixture.js';
 
 const { preparation, settlementId } = createStoredDepositPreparation(depositTerms.requestId, depositPoolId);
-const attempt: SettlementAttempt = {
+const attempt: Parameters<typeof settlementLedger.submitSettlement>[0] = {
   poolId: depositPoolId,
   commandId: 'settle-deposit',
   beginOffset: 10,
   operator: 'operator',
-  deposits: [{ preparation, settlementId, allocations }],
+  requests: [{ preparation, settlementId, allocations }],
 };
 
 const request = { trader: 'trader', terms: depositTerms, ...allocations };
@@ -121,6 +117,7 @@ it.each([
 });
 
 it.each([
+  ['no requests', { ...choiceArgument, batch: { ...batch, requests: [] } }, settled],
   ['two requests', { ...choiceArgument, batch: { ...batch, requests: [item, item] } }, settled],
   ['two outcomes', choiceArgument, { ...settled, outcomes: [...settled.outcomes, ...skipped.outcomes] }],
 ])('rejects a settlement history entry with %s', async (_label, argument, result) => {
@@ -133,9 +130,9 @@ it('reports the original grant archive and its ledger offset after a lost respon
   const submit = mockSettlementVenue({ contractId, offset: 14 });
   submit.mockRejectedValue(new Error('Lost response'));
   await expect(settlementLedger.submitSettlement(attempt)).resolves.toEqual({
-    outcome: 'grant-archived',
-    contractId,
+    outcome: 'rejected',
     ledgerOffset: 14,
+    result: { outcome: 'grant-archived', contractId, ledgerOffset: 14 },
   });
 });
 

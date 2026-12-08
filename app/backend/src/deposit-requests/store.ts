@@ -15,7 +15,7 @@ import type {
 } from '../platform/database.js';
 import { loadRequestPage, requestPreparationColumns } from '../liquidity-requests/store.js';
 import { toIsoInstant } from '../platform/helpers.js';
-import type { SettlementAttempt } from './settlement-ledger.js';
+import type { SettlementAttempt } from '../settlements/settlement-engine.js';
 
 const requestColumns = ['id', 'trader_account_id', 'pool_id', 'base_amount', 'quote_amount', 'created_at'] as const;
 const requestStatus = sql<DepositRequest['status']>`case
@@ -88,43 +88,34 @@ function selectUnsettledDeposits(db: Db) {
     .where('s.result', 'is', null);
 }
 
-export function listUnsettledPools(db: Db) {
+function listUnsettledPools(db: Db) {
   return selectUnsettledDeposits(db).select('r.pool_id as poolId').distinct().execute();
 }
 
-/** A session lock serializes the pool while each checkpoint commits before the next ledger call. */
-export function runWithSettlementPoolLock(db: Db, poolId: string, settle: (connection: Db) => Promise<void>) {
-  return db.connection().execute(async (connection) => {
-    const key = sql`hashtextextended(current_schema() || '.' || ${poolId}::text, 0)`;
-    const { rows } = await sql<{ acquired: boolean }>`select pg_try_advisory_lock(${key}) as acquired`.execute(
-      connection,
-    );
-    if (!rows[0]?.acquired) return;
-    try {
-      await settle(connection);
-    } finally {
-      await sql`select pg_advisory_unlock(${key})`.execute(connection);
-    }
-  });
+async function findNextSettlement(db: Db, poolId: string) {
+  const row = await selectUnsettledDeposits(db)
+    .select(['r.id', 'r.preparation', 'r.confirmation', 's.command_id', 's.operator_party', 's.begin_offset'])
+    .where('r.pool_id', '=', poolId)
+    // An existing attempt comes first. PostgreSQL sorts the new requests' NULL command IDs last.
+    .orderBy('s.command_id')
+    .orderBy('r.created_at')
+    .orderBy('r.id')
+    .limit(1)
+    .$narrowType<{ confirmation: NotNull }>()
+    .executeTakeFirst();
+  if (!row) return undefined;
+  const { preparation, settlementId } = row.preparation;
+  return {
+    id: row.id,
+    request: { preparation, settlementId, allocations: row.confirmation },
+    commandId: row.command_id,
+    operator: row.operator_party,
+    beginOffset: row.begin_offset === null ? null : Number(row.begin_offset),
+  };
 }
 
-export function findNextSettlement(db: Db, poolId: string) {
-  return (
-    selectUnsettledDeposits(db)
-      .select(['r.id', 'r.preparation', 'r.confirmation', 's.command_id', 's.operator_party', 's.begin_offset'])
-      .where('r.pool_id', '=', poolId)
-      // An existing attempt comes first. PostgreSQL sorts the new requests' NULL command IDs last.
-      .orderBy('s.command_id')
-      .orderBy('r.created_at')
-      .orderBy('r.id')
-      .limit(1)
-      .$narrowType<{ confirmation: NotNull }>()
-      .executeTakeFirst()
-  );
-}
-
-export function insertSettlement(db: Db, requestId: string, attempt: SettlementAttempt) {
-  return db
+async function insertSettlement(db: Db, requestId: string, attempt: SettlementAttempt<unknown>) {
+  await db
     .insertInto('deposit_settlements')
     .values({
       request_id: requestId,
@@ -136,18 +127,26 @@ export function insertSettlement(db: Db, requestId: string, attempt: SettlementA
     .execute();
 }
 
-export function saveSettlementOffset(db: Db, requestId: string, offset: number) {
-  return db
+async function saveSettlementOffset(db: Db, requestId: string, offset: number) {
+  await db
     .updateTable('deposit_settlements')
     .set({ begin_offset: String(offset) })
     .where('request_id', '=', requestId)
     .execute();
 }
 
-export function saveSettlementResult(db: Db, requestId: string, result: StoredSettlementResult) {
-  return db
+async function saveSettlementResult(db: Db, requestId: string, result: StoredSettlementResult) {
+  await db
     .updateTable('deposit_settlements')
     .set({ result: JSON.stringify(result) })
     .where('request_id', '=', requestId)
     .execute();
 }
+
+export const depositSettlementStore = {
+  listUnsettledPools,
+  findNextSettlement,
+  insertSettlement,
+  saveSettlementOffset,
+  saveSettlementResult,
+};

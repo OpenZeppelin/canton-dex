@@ -4,8 +4,8 @@ import { status as grpcStatus } from '@grpc/grpc-js';
 import { sql } from 'kysely';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { settlementLedger } from '../../../src/deposit-requests/settlement-ledger.js';
-import { createSettlementEngine } from '../../../src/deposit-requests/settlement-engine.js';
-import { saveDepositPreparation } from '../../../src/deposit-requests/store.js';
+import { createSettlementEngine } from '../../../src/settlements/settlement-engine.js';
+import { depositSettlementStore, saveDepositPreparation } from '../../../src/deposit-requests/store.js';
 import { saveRequestConfirmation } from '../../../src/liquidity-requests/store.js';
 import type { SettlementResult } from '../../../src/platform/database.js';
 import { allocations, createStoredDepositPreparation } from '../../deposit-fixture.js';
@@ -22,7 +22,7 @@ describe.skipIf(!hasDatabase)('deposit settlement engine', () => {
   const ledger = vi.mocked(settlementLedger);
   const committed = new Map<string, SettlementResult>();
   const onError = vi.fn();
-  const createEngine = () => createSettlementEngine(app.db, ledger, onError);
+  const createEngine = () => createSettlementEngine(app.db, depositSettlementStore, ledger, onError);
   let engine: ReturnType<typeof createEngine>;
   async function pollSettlements(current = engine) {
     await current.poll();
@@ -134,7 +134,8 @@ describe.skipIf(!hasDatabase)('deposit settlement engine', () => {
   ] as const)('keeps the deposit pending while history is %s', async (_label, inconclusive, finalScan, expected) => {
     const first = await seedConfirmedDeposit('pool', archivedGrant.contractId);
     const next = await seedConfirmedDeposit('pool');
-    ledger.submitSettlement.mockResolvedValueOnce(archivedGrant).mockResolvedValueOnce(archivedGrant);
+    const rejection = { outcome: 'rejected', ledgerOffset: archivedGrant.ledgerOffset, result: archivedGrant } as const;
+    ledger.submitSettlement.mockResolvedValueOnce(rejection).mockResolvedValueOnce(rejection);
     ledger.findSettlement
       .mockResolvedValueOnce({ outcome: 'absent', end: 100 })
       .mockResolvedValueOnce(inconclusive)
@@ -178,8 +179,8 @@ describe.skipIf(!hasDatabase)('deposit settlement engine', () => {
     await pollSettlements();
     expect((await loadAttempt(next))?.result).toEqual(settled);
     expect(
-      ledger.submitSettlement.mock.calls.map(([{ deposits }]) =>
-        deposits.map(({ preparation }) => preparation.requestId),
+      ledger.submitSettlement.mock.calls.map(([{ requests }]) =>
+        requests.map(({ preparation }) => preparation.requestId),
       ),
     ).toEqual([[first], [other], [next]]);
     expect(onError).not.toHaveBeenCalled();
