@@ -1,4 +1,9 @@
-import { calculateLiquidityRatio, quoteWithdrawal } from '@canton-dex/shared';
+import {
+  calculateLiquidityRatio,
+  calculateMinimumPayouts,
+  getWithdrawalTermsKey,
+  quoteWithdrawal,
+} from '@canton-dex/shared';
 import { describe, expect, it } from 'vitest';
 
 // The vectors are the amounts `LiquidityTests.daml` asserts for the same reserves, supplies and precisions.
@@ -87,5 +92,45 @@ describe('withdrawal quote', () => {
     ],
   ])('quotes %s as the pool pays it', (_case, reserves, lpAmount, tokens, expected) => {
     expect(quoteWithdrawal(reserves, lpAmount, tokens)).toEqual(expected);
+  });
+});
+
+describe('minimum payouts', () => {
+  const tokens = { baseDecimals: 6, quoteDecimals: 0 };
+
+  it.each([
+    ['no tolerance', 0, { baseAmount: '4.333333', quoteAmount: '13' }],
+    ['half a percent, rounded down to each token', 50, { baseAmount: '4.311666', quoteAmount: '12' }],
+    ['the maximum tolerance', 5000, { baseAmount: '2.166666', quoteAmount: '6' }],
+  ])('keeps the quote within %s', (_case, toleranceBps, expected) => {
+    expect(calculateMinimumPayouts({ baseAmount: '4.333333', quoteAmount: '13' }, toleranceBps, tokens)).toEqual(
+      expected,
+    );
+  });
+
+  it.each([
+    ['a negative tolerance', -1],
+    ['a whole of basis points', 10_000],
+    ['a fractional tolerance', 0.5],
+  ])('refuses %s', (_case, toleranceBps) => {
+    expect(() => calculateMinimumPayouts({ baseAmount: '1', quoteAmount: '1' }, toleranceBps, tokens)).toThrow(
+      RangeError,
+    );
+  });
+});
+
+describe('withdrawal terms key', () => {
+  const terms = { poolId: 'pool', lpAmount: '7.5', toleranceBps: 50 };
+
+  it('matches amounts that differ only in trailing zeros', () => {
+    expect(getWithdrawalTermsKey({ ...terms, lpAmount: '7.5000000000' })).toBe(getWithdrawalTermsKey(terms));
+  });
+
+  it.each([
+    ['the pool', { poolId: 'other' }],
+    ['the LP amount', { lpAmount: '7.4' }],
+    ['the tolerance', { toleranceBps: 51 }],
+  ])('tells terms apart by %s', (_case, changes) => {
+    expect(getWithdrawalTermsKey({ ...terms, ...changes })).not.toBe(getWithdrawalTermsKey(terms));
   });
 });

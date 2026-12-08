@@ -5,7 +5,8 @@ export const poolLoadErrorMessage = 'Could not load pools';
 export const poolsLoadingMessage = 'Loading pools…';
 export const unsignedRequestLabel = 'Unsigned';
 export const positionLoadErrorMessage = 'Could not load your position';
-export const withdrawalsUnavailableMessage = 'Withdrawals are not available yet.';
+/** The tolerances a trader picks from, in basis points. */
+export const TOLERANCE_PRESETS_BPS = [10, 50, 100] as const;
 
 export function getPoolAccessLabel(hasPoolAccess: boolean, catalogueError?: Error) {
   if (catalogueError) return 'Access unavailable';
@@ -48,6 +49,14 @@ export function formatPoolShare(share: string) {
   const percentUnits = (decimalToUnits(share) * 100n) / 10n ** BigInt(DAML_DECIMAL_PLACES - SHARE_PERCENT_DECIMALS);
   if (percentUnits === 0n) return `<${unitsToDecimal(1n, SHARE_PERCENT_DECIMALS)}%`;
   return `${unitsToDecimal(percentUnits, SHARE_PERCENT_DECIMALS)}%`;
+}
+
+/** A basis point is a hundredth of a percent. */
+const PERCENT_DECIMALS_IN_BASIS_POINTS = 2;
+
+/** A tolerance in basis points as a percentage, such as `0.5%`. */
+export function formatTolerance(toleranceBps: number) {
+  return `${unitsToDecimal(BigInt(toleranceBps), PERCENT_DECIMALS_IN_BASIS_POINTS)}%`;
 }
 
 /** Shortens long text to its first and last characters around an ellipsis. */

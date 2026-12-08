@@ -10,6 +10,8 @@ import { OperatorOnboarding } from './features/onboarding/OperatorOnboarding';
 import { TraderOnboarding } from './features/onboarding/TraderOnboarding';
 import { OperatorDepositRequests } from './features/pools/OperatorDepositRequests';
 import { TraderPools } from './features/pools/TraderPools';
+import { OperatorWithdrawalRequests } from './features/pools/OperatorWithdrawalRequests';
+import { useRecordWithdrawalRequest, type RecordWithdrawalRequest } from './features/pools/useRecordWithdrawalRequest';
 
 interface AppProps {
   auth: AuthAdapter;
@@ -34,6 +36,7 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
   const profile = useAsync((signal) => client.loadProfile({ signal }), { enabled: identity !== null });
   const page = useSyncExternalStore(subscribeToPage, getCurrentPage);
   const trader = profile.data?.role === 'TRADER';
+  const recordWithdrawalRequest = useRecordWithdrawalRequest(client);
   const authAction = useAction((name: AuthAction) => {
     if (name === 'logout') wallet.disconnect();
     return auth[name]();
@@ -97,7 +100,12 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
               <div className="grid gap-6" hidden={Boolean(profile.error)}>
                 <p className="workspace-identity">{profile.data.displayName}</p>
                 {trader ? (
-                  <TraderWorkspace page={page} client={client} profileAvailable={!profile.error} />
+                  <TraderWorkspace
+                    page={page}
+                    client={client}
+                    profileAvailable={!profile.error}
+                    recordWithdrawalRequest={recordWithdrawalRequest}
+                  />
                 ) : (
                   <OperatorWorkspace client={client} />
                 )}
@@ -137,10 +145,12 @@ function TraderWorkspace({
   page,
   client,
   profileAvailable,
+  recordWithdrawalRequest,
 }: {
   page: (typeof pages)[number];
   client: DexClient;
   profileAvailable: boolean;
+  recordWithdrawalRequest: RecordWithdrawalRequest;
 }) {
   const [claimInProgress, setClaimInProgress] = useState(false);
   return (
@@ -155,7 +165,7 @@ function TraderWorkspace({
           <TraderOnboarding client={client} active={profileAvailable && page === 'Account'} />
         </div>
       )}
-      {page === 'Pools' && <TraderPools client={client} />}
+      {page === 'Pools' && <TraderPools client={client} recordWithdrawalRequest={recordWithdrawalRequest} />}
     </>
   );
 }
@@ -165,7 +175,7 @@ function OperatorWorkspace({ client }: { client: DexClient }) {
   return (
     <>
       <nav aria-label="Operator" className="flex gap-2">
-        {['Onboarding', 'Deposit requests'].map((label) => (
+        {['Onboarding', 'Deposit requests', 'Withdrawal requests'].map((label) => (
           <Button
             key={label}
             type="button"
@@ -183,6 +193,7 @@ function OperatorWorkspace({ client }: { client: DexClient }) {
         <OperatorOnboarding client={client} />
       </div>
       {section === 'Deposit requests' && <OperatorDepositRequests client={client} />}
+      {section === 'Withdrawal requests' && <OperatorWithdrawalRequests client={client} />}
     </>
   );
 }
