@@ -18,13 +18,13 @@ import {
 import { createContract, createFakeLedger } from '../../ledger-fixture.js';
 import { venueTemplates } from '../../venue-fixture.js';
 
+const { preparation, settlementId } = createStoredDepositPreparation(depositTerms.requestId, depositPoolId);
 const attempt: SettlementAttempt = {
   poolId: depositPoolId,
   commandId: 'settle-deposit',
   beginOffset: 10,
   operator: 'operator',
-  confirmation: { ...allocations, updateId: 'lock', ledgerOffset: 8, nodeId: 1 },
-  preparation: createStoredDepositPreparation(depositTerms.requestId, depositPoolId),
+  deposits: [{ preparation, settlementId, allocations }],
 };
 
 const request = { trader: 'trader', terms: depositTerms, ...allocations };

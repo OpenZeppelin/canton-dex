@@ -185,11 +185,11 @@ describe.skipIf(!hasDatabase)('deposit settlement engine', () => {
     expect((await loadAttempt(first))?.result).toEqual(skipped);
     await pollSettlements();
     expect((await loadAttempt(next))?.result).toEqual(settled);
-    expect(ledger.submitSettlement.mock.calls.map(([attempt]) => attempt.preparation.preparation.requestId)).toEqual([
-      first,
-      other,
-      next,
-    ]);
+    expect(
+      ledger.submitSettlement.mock.calls.map(([{ deposits }]) =>
+        deposits.map(({ preparation }) => preparation.requestId),
+      ),
+    ).toEqual([[first], [other], [next]]);
     expect(onError).not.toHaveBeenCalled();
   });
 });

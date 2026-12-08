@@ -196,12 +196,7 @@ export async function isPackageRegistered(api: LedgerApi, packageId: string): Pr
 }
 
 /** Reads the visible creation and archival of a contract, optionally with its disclosure. */
-export function loadContractEvents(
-  api: LedgerApi,
-  contractId: string,
-  reader: string,
-  includeCreatedEventBlob = false,
-) {
+function loadContractEvents(api: LedgerApi, contractId: string, reader: string, includeCreatedEventBlob = false) {
   const value = includeCreatedEventBlob ? { includeCreatedEventBlob } : {};
   const filter = { identifierFilter: { WildcardFilter: { value } } };
   return api.post('/v2/events/events-by-contract-id', {
@@ -222,6 +217,12 @@ export async function findActiveContractEvent(
   const { created, archived } = await loadContractEvents(api, contractId, reader, includeCreatedEventBlob);
   const event = created?.createdEvent;
   return !archived && event?.contractId === contractId ? event : undefined;
+}
+
+export async function findArchivedContractOffset(api: LedgerApi, contractId: string, reader: string) {
+  const { archived } = await loadContractEvents(api, contractId, reader);
+  const event = archived?.archivedEvent;
+  if (event?.contractId === contractId && Number.isSafeInteger(event.offset) && event.offset > 0) return event.offset;
 }
 
 /** Returns the package ID of an active contract the reader can see. */
@@ -256,6 +257,14 @@ export async function listUserRights(api: LedgerApi, userId: string) {
 export type Command = LedgerCommonSchemas['Command'];
 
 export type Transaction = LedgerCommonSchemas['JsTransaction'];
+
+export function getChoiceExercises(tx: Transaction, templateId: string, choice: string) {
+  return tx.events.flatMap((event) => {
+    if (!('ExercisedEvent' in event)) return [];
+    const exercise = event.ExercisedEvent;
+    return exercise.templateId === templateId && exercise.choice === choice ? [exercise] : [];
+  });
+}
 
 /** The OAuth client supplies the credentials. The service user ID goes on submitted commands. */
 interface ServiceIdentity {

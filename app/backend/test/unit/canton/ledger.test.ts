@@ -5,6 +5,9 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { HOLDING_INTERFACE_ID_V2 } from '@canton-network/core-token-standard-v2';
 import {
   findActiveContractPackageId,
+  findArchivedContractOffset,
+  getChoiceExercises,
+  type Transaction,
   createExerciseCommand,
   hasRecordedAfter,
   Ledger,
@@ -47,6 +50,35 @@ it.each([
   ['fractional', 0.5],
 ] as const)('rejects a %s holdings snapshot offset', async (_label, offset) => {
   await expect(listHoldingContracts(createHoldingReader(offset), 'trader')).rejects.toThrow(/ledger offset/);
+});
+
+it('selects all exercises of the exact template and choice in transaction order', () => {
+  const exercise = { templateId: 'package:Module:Template', choice: 'Approve' };
+  const first = { ...exercise, nodeId: 2 };
+  const second = { ...exercise, nodeId: 5 };
+  const tx = {
+    events: [
+      { CreatedEvent: { templateId: exercise.templateId } },
+      { ExercisedEvent: first },
+      { ExercisedEvent: { ...exercise, templateId: 'other:Module:Template' } },
+      { ExercisedEvent: { ...exercise, choice: 'Cancel' } },
+      { ExercisedEvent: second },
+    ],
+  } as Transaction;
+  expect(getChoiceExercises(tx, exercise.templateId, exercise.choice)).toEqual([first, second]);
+});
+
+it.each([
+  ['matching archive', { contractId: 'cid', offset: 12 }, 12],
+  ['no archive', undefined, undefined],
+  ['other contract', { contractId: 'other', offset: 12 }, undefined],
+  ['invalid offset', { contractId: 'cid', offset: 0 }, undefined],
+  ['unsafe offset', { contractId: 'cid', offset: Number.MAX_SAFE_INTEGER + 1 }, undefined],
+] as const)('reads the contract archive offset for %s', async (_label, archivedEvent, expected) => {
+  const { api } = createFakeLedger({
+    'POST /v2/events/events-by-contract-id': archivedEvent ? { archived: { archivedEvent } } : {},
+  });
+  await expect(findArchivedContractOffset(api, 'cid', 'reader')).resolves.toBe(expected);
 });
 
 it('reads usable holding views across pages from offset zero', async () => {

@@ -17,6 +17,7 @@ import { executeSubmission, prepareSubmission } from '../canton/interactive-subm
 import {
   createLedgerForCaller,
   findActiveContractEvent,
+  getChoiceExercises,
   hasRecordedAfter,
   type Contract,
   type Transaction,
@@ -152,13 +153,9 @@ async function findDepositAllocations({ preparation, beginOffset, settlementId }
   const { partyId, grantContractId, grantTemplateId } = preparation.command;
   const { access } = await loadPackages();
   function matchDeposit(tx: Transaction) {
-    for (const event of tx.events) {
-      if (!('ExercisedEvent' in event)) continue;
-      const exercise = event.ExercisedEvent;
+    for (const exercise of getChoiceExercises(tx, grantTemplateId, REQUEST_LIQUIDITY_DEPOSIT_CHOICE)) {
       if (
-        exercise.templateId !== grantTemplateId ||
         exercise.contractId !== grantContractId ||
-        exercise.choice !== REQUEST_LIQUIDITY_DEPOSIT_CHOICE ||
         exercise.actingParties.length !== 1 ||
         exercise.actingParties[0] !== partyId
       )
