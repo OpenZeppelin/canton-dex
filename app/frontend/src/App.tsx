@@ -36,6 +36,7 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
   const profile = useAsync((signal) => client.loadProfile({ signal }), { enabled: identity !== null });
   const page = useSyncExternalStore(subscribeToPage, getCurrentPage);
   const trader = profile.data?.role === 'TRADER';
+  // TEMPORARY(withdrawal ticket signing): the ticket records unsigned requests until it signs them.
   const recordWithdrawalRequest = useRecordWithdrawalRequest(client);
   const authAction = useAction((name: AuthAction) => {
     if (name === 'logout') wallet.disconnect();

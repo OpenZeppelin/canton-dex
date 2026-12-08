@@ -117,6 +117,7 @@ describe('the seeded venue', () => {
   });
 });
 
+// TEMPORARY(withdrawal ticket signing): the unsigned withdrawal request, deleted once the ticket signs.
 describe('withdrawal requests', () => {
   it('lets bob record one unsigned request for his seeded position and shows it to the operator', async () => {
     const bob = await signIn('bob', 'bob');
@@ -130,7 +131,7 @@ describe('withdrawal requests', () => {
     await expectProblem(() => record({ ...input, toleranceBps: 5001 }), 400, 'INVALID_REQUEST');
 
     const [recorded, retried] = await Promise.all([record(), record()]);
-    expect(recorded).toMatchObject({ ...input, requestId, status: 'UNSIGNED' });
+    expect(recorded).toMatchObject({ ...input, requestId, status: 'unsigned' });
     expect(retried).toEqual(recorded);
     await expectProblem(() => record({ ...input, toleranceBps: 100 }), 409);
     await expect(

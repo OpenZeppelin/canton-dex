@@ -58,6 +58,7 @@ async function findRequestPool(partyId: string, poolId: string) {
   };
   const base = parsePoolToken(selected.value.baseToken);
   const quote = parsePoolToken(selected.value.quoteToken);
+  const lp = parsePoolToken(selected.value.lpToken);
   return {
     dvv,
     grant,
@@ -65,6 +66,7 @@ async function findRequestPool(partyId: string, poolId: string) {
     config: configuration,
     base,
     quote,
+    lp,
     stateCid: reserves.contractId,
     baseDecimals: base.decimals,
     quoteDecimals: quote.decimals,

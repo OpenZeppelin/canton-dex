@@ -22,6 +22,7 @@ export function createSnapWalletForTest<T extends Partial<SnapWallet> = object>(
     loadPublicKey: vi.fn<SnapWallet['loadPublicKey']>(),
     signClaim: vi.fn<SnapWallet['signClaim']>(),
     signDeposit: vi.fn<SnapWallet['signDeposit']>(),
+    signWithdrawal: vi.fn<SnapWallet['signWithdrawal']>(),
     signTopology: vi.fn<SnapWallet['signTopology']>(),
   };
   return Object.assign(wallet, overrides) satisfies SnapWallet;

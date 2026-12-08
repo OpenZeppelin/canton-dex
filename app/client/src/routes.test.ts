@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { DepositRequest, Onboarding, PoolSummary, Position, ReviewDecision } from '@canton-dex/shared';
 import type { DexClient } from './client.js';
-import { cip103Deposit, createClientAnswering, createClientWith, createJsonResponse } from './test-support.js';
+import {
+  cip103Deposit,
+  cip103Withdrawal,
+  createClientAnswering,
+  createClientWith,
+  createJsonResponse,
+} from './test-support.js';
 
 const onboarding: Onboarding = {
   id: '7f1c3d9e-0000-4000-8000-000000000001',
@@ -106,7 +112,7 @@ describe('withdrawal requests', () => {
       ...input,
       requestId,
       traderAccountId: 'trader',
-      status: 'UNSIGNED',
+      status: 'unsigned',
       createdAt: onboarding.createdAt,
     };
     const page = { items: [recorded], nextCursor: null, pools: [] };
@@ -121,6 +127,39 @@ describe('withdrawal requests', () => {
       ['PUT', `https://venue.example.com/v1/withdrawal-requests/${requestId}`, JSON.stringify(input)],
       ['GET', `https://venue.example.com/v1/withdrawal-requests?cursor=${requestId}&search=BTC+%26+co`, undefined],
     ]);
+  });
+
+  const withdrawalQuote = cip103Withdrawal.quote;
+
+  it('sends the reviewed withdrawal quote unchanged, then checks the status of the same request', async () => {
+    const confirmed = { requestId, outcome: 'confirmed' };
+    const { client, calls } = createClientAnswering(({ url }) =>
+      createJsonResponse(200, url.endsWith('/quote') ? withdrawalQuote : confirmed),
+    );
+    await client.withdrawalRequests.quoteWithdrawal(withdrawalQuote.input);
+    await client.withdrawalRequests.prepareWithdrawal(requestId, withdrawalQuote);
+    await client.withdrawalRequests.submitWithdrawal(requestId, { signature: 'signed' });
+    await expect(client.withdrawalRequests.reconcileWithdrawal(requestId)).resolves.toEqual(confirmed);
+    const path = '/v1/withdrawal-requests';
+    expect(calls.map((c) => [c.method, new URL(c.url).pathname, c.body])).toEqual([
+      ['POST', path + '/quote', JSON.stringify(withdrawalQuote.input)],
+      ['PUT', path + '/' + requestId + '/prepare', JSON.stringify(withdrawalQuote)],
+      ['POST', path + '/' + requestId + '/submit', JSON.stringify({ signature: 'signed' })],
+      ['GET', path + '/' + requestId, undefined],
+    ]);
+  });
+
+  it.each([
+    ['LP amount', { input: { ...withdrawalQuote.input, lpAmount: '3' } }],
+    ['minimum', { minBaseOut: '9' }],
+  ])('rejects a withdrawal quote with a different %s', async (_, change) => {
+    const { client } = createClientWith({ ...withdrawalQuote, ...change });
+    await expect(client.withdrawalRequests.quoteWithdrawal(withdrawalQuote.input)).rejects.toThrow();
+  });
+
+  it('rejects a withdrawal status for another request', async () => {
+    const { client } = createClientWith({ requestId: 'another-request', outcome: 'confirmed' });
+    await expect(client.withdrawalRequests.reconcileWithdrawal(requestId)).rejects.toMatchObject({ kind: 'response' });
   });
 });
 

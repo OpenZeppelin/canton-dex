@@ -52,7 +52,11 @@ export function mockDepositVenue(trader = 'trader', states = [stateCid]) {
   const payload = { dvv: 'dvv', poolCid: depositPoolId, venueOperator: 'operator' };
   const factory = { allocationFactory: 'rules' };
   const token = (id: string) => ({ instrument: { admin: 'issuer', id }, decimals: '6' });
-  const pair = { baseToken: token('A'), quoteToken: token('B') };
+  const pair = {
+    baseToken: token('A'),
+    quoteToken: token('B'),
+    lpToken: { instrument: { admin: 'dvv', id: `lp:${depositPoolId}` }, decimals: '10' },
+  };
   const factories = { base: factory, quote: factory, lp: factory };
   vi.spyOn(venue.operatorLedger, 'listContracts').mockResolvedValue([
     createContract(venueTemplates.pool.id, depositPoolId, { ...payload, ...pair }),

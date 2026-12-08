@@ -15,6 +15,7 @@ export interface WithdrawalRequestConfirmation {
 export type RecordWithdrawalRequest = (input: WithdrawalRequestInput) => Promise<WithdrawalRequestConfirmation>;
 
 /**
+ * TEMPORARY(withdrawal ticket signing): deleted once the ticket signs withdrawal requests.
  * Records withdrawal requests, reusing the request ID for the same terms until the trader sees the
  * confirmation, so a retry after a lost response cannot record the request twice.
  */

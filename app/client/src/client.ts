@@ -1,4 +1,9 @@
-import { isSameDepositQuoteInput, verifyDepositLimits } from '@canton-dex/shared';
+import {
+  isSameDepositQuoteInput,
+  isSameWithdrawalQuoteInput,
+  verifyDepositLimits,
+  verifyWithdrawalLimits,
+} from '@canton-dex/shared';
 import type {
   Balance,
   DepositPreparation,
@@ -31,6 +36,9 @@ import type {
   WalletFaucetGrant,
   WalletUser,
   WithdrawalRequest,
+  WithdrawalPreparation,
+  WithdrawalQuote,
+  WithdrawalQuoteInput,
   WithdrawalRequestInput,
   WithdrawalRequestPage,
 } from '@canton-dex/shared';
@@ -285,7 +293,28 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
         loadRequestPage<DepositRequestPage>(depositRoute, query),
     },
     withdrawalRequests: {
-      /** Retry an unsigned withdrawal request with the same ID and terms. */
+      quoteWithdrawal: async (input: WithdrawalQuoteInput, options?: RequestOptions) => {
+        const quote = await send<WithdrawalQuote>(`${withdrawalRoute}/quote`, options, { body: input });
+        if (!isSameWithdrawalQuoteInput(input, quote.input))
+          throw new DexClientError('response', 'The venue returned a different withdrawal quote.');
+        verifyWithdrawalLimits(quote);
+        return quote;
+      },
+      prepareWithdrawal: (requestId: string, quote: WithdrawalQuote, options?: RequestOptions) =>
+        sendLiquidityRequest<WithdrawalPreparation | LiquidityRequestStatus>(
+          withdrawalRoute,
+          requestId,
+          '/prepare',
+          options,
+          { method: 'PUT', body: quote },
+        ),
+      submitWithdrawal: (requestId: string, submission: LiquidityRequestSubmission, options?: RequestOptions) =>
+        sendLiquidityRequest<LiquidityRequestStatus>(withdrawalRoute, requestId, '/submit', options, {
+          body: submission,
+        }),
+      reconcileWithdrawal: (requestId: string, options?: RequestOptions) =>
+        sendLiquidityRequest<LiquidityRequestStatus>(withdrawalRoute, requestId, '', options),
+      /** TEMPORARY(withdrawal ticket signing): retry an unsigned withdrawal request with the same ID and terms. */
       recordWithdrawalRequest: async (requestId: string, input: WithdrawalRequestInput, options?: RequestOptions) =>
         send<WithdrawalRequest>(`${withdrawalRoute}/${encodePathSegment(requestId)}`, options, {
           method: 'PUT',

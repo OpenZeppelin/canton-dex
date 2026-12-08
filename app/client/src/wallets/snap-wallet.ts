@@ -5,6 +5,8 @@ import {
   type FaucetPreparation,
   type PartyTopology,
   type TokenAmount,
+  type WithdrawalPreparation,
+  type WithdrawalQuote,
 } from '@canton-dex/shared';
 import { bytesToHex } from '@canton-dex/shared/bytes';
 import satisfies from 'semver/functions/satisfies.js';
@@ -167,6 +169,13 @@ export interface SnapWallet {
     partyId: string,
     keyIndex: number,
   ): Promise<{ signature: string; fingerprint: string }>;
+  /** Checks that the prepared transaction is this party's reviewed withdrawal, then asks the Snap to sign its hash. */
+  signWithdrawal(
+    preparation: WithdrawalPreparation,
+    reviewed: WithdrawalQuote,
+    partyId: string,
+    keyIndex: number,
+  ): Promise<{ signature: string; fingerprint: string }>;
   /** Checks that the prepared transaction is this party's claim and that the hash is its own, then asks the Snap to sign. */
   signClaim(
     preparation: FaucetPreparation,
@@ -230,7 +239,7 @@ export function createSnapWallet(page: Window = window, lifetime?: AbortSignal):
     operation: string,
     recipient: string,
     verification: Promise<{ hash: Uint8Array; amounts: TokenAmount[] }>,
-    kind: 'claim' | 'deposit',
+    kind: 'claim' | 'deposit' | 'withdrawal',
   ) {
     const { hash, amounts } = await verification.catch((cause: unknown) => {
       throw new WalletError('response', `The prepared transaction does not match this ${kind}.`, { cause });
@@ -279,6 +288,14 @@ export function createSnapWallet(page: Window = window, lifetime?: AbortSignal):
       const verification = verifyPreparedDeposit(preparation, reviewed, partyId);
       const operation = `Liquidity deposit (minimum ${reviewed.minLpOut} LP)`;
       return signVerifiedAmounts(keyIndex, operation, reviewed.input.poolId, verification, 'deposit');
+    },
+
+    async signWithdrawal(preparation, reviewed, partyId, keyIndex) {
+      const { verifyPreparedWithdrawal } = await import('@canton-dex/shared/prepared-request');
+      const verification = verifyPreparedWithdrawal(preparation, reviewed, partyId);
+      const { minimums } = await verification.catch(() => ({ minimums: [] }));
+      const operation = `Liquidity withdrawal (at least ${formatAmounts(minimums)})`;
+      return signVerifiedAmounts(keyIndex, operation, reviewed.input.poolId, verification, 'withdrawal');
     },
 
     async signClaim(preparation, partyId, keyIndex) {

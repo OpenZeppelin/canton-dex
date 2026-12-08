@@ -2,7 +2,10 @@ import {
   calculateLiquidityRatio,
   calculateMinimumPayouts,
   calculateRedemption,
+  calculateWithdrawalQuote,
   getWithdrawalTermsKey,
+  toWithdrawalSettlementId,
+  verifyWithdrawalLimits,
 } from '@canton-dex/shared';
 import { describe, expect, it } from 'vitest';
 
@@ -132,5 +135,54 @@ describe('withdrawal terms key', () => {
     ['the tolerance', { toleranceBps: 51 }],
   ])('tells terms apart by %s', (_case, changes) => {
     expect(getWithdrawalTermsKey({ ...terms, ...changes })).not.toBe(getWithdrawalTermsKey(terms));
+  });
+});
+
+describe('withdrawal quote', () => {
+  const state = { baseReserve: '100', quoteReserve: '300', lpTokenSupply: '150', baseDecimals: 6, quoteDecimals: 0 };
+  const input = { poolId: 'pool', lpAmount: '15', toleranceBps: 50 };
+  const amounts = {
+    baseAmount: '10',
+    quoteAmount: '30',
+    minBaseOut: '9.95',
+    minQuoteOut: '29',
+    baseDecimals: 6,
+    quoteDecimals: 0,
+  };
+
+  it('quotes the payouts and the minima the tolerance leaves, each at its token precision', () => {
+    expect(calculateWithdrawalQuote(input, state)).toEqual({ outcome: 'quoted', amounts });
+    verifyWithdrawalLimits({ input, ...amounts });
+  });
+
+  it.each([
+    ['an LP amount above the supply', { lpAmount: '150.0000000001' }, {}, 'invalid-amount'],
+    ['an LP amount that redeems to nothing', { lpAmount: '0.0000000001' }, {}, 'invalid-amount'],
+    ['a pool without LP supply', {}, { lpTokenSupply: '0' }, 'invalid-pool'],
+    ['a tolerance above the maximum', { toleranceBps: 5001 }, {}, 'invalid-tolerance'],
+  ] as const)('reports the cause for %s', (_label, changes, poolChanges, outcome) => {
+    expect(calculateWithdrawalQuote({ ...input, ...changes }, { ...state, ...poolChanges })).toEqual({ outcome });
+  });
+
+  it.each([
+    ['lowers a minimum', { minBaseOut: '9' }],
+    ['raises a minimum above the tolerance', { minQuoteOut: '30' }],
+    ['states a payout finer than its token', { quoteAmount: '30.5' }],
+    ['changes the tolerance', { input: { ...input, toleranceBps: 100 } }],
+  ])('rejects a quote that %s', (_label, changes) => {
+    expect(() => {
+      verifyWithdrawalLimits({ input, ...amounts, ...changes });
+    }).toThrow('does not preserve your tolerance');
+  });
+
+  it('identifies the terms as Lib.Liquidity.withdrawalId does', () => {
+    const terms = {
+      requestId: 'request',
+      lpAmount: '1.5',
+      minBaseOut: '0',
+      minQuoteOut: '0.25',
+      settlementDeadline: '2026-12-04T11:30:00Z',
+    };
+    expect(toWithdrawalSettlementId(terms)).toBe('withdrawal:request:15000000000:0:2500000000:1796383800000000');
   });
 });

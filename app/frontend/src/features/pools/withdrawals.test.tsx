@@ -11,7 +11,7 @@ const createRequest = (requestId: string): WithdrawalRequest => ({
   poolId: pool.poolId,
   lpAmount: '7.5',
   toleranceBps: 50,
-  status: 'UNSIGNED',
+  status: 'unsigned',
   createdAt: '2026-12-07T10:00:00Z',
 });
 
