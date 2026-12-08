@@ -9,8 +9,11 @@ import type {
 import {
   createDepositExercise,
   createPingArguments,
+  HOLDING_INTERFACE_ID,
+  selectDepositHoldings,
   toDepositTerms,
   verifyDepositCommand,
+  type DepositHoldingCandidate,
   type DepositPreparation,
   type DepositQuote,
   type PartyChallenge,
@@ -38,6 +41,8 @@ export interface Cip103Wallet {
   listAccounts(): Promise<readonly PartyAccount[]>;
   /** Reads an active contract on the wallet's participant with the linked party's authority. */
   loadContract(partyId: string, contractId: string): Promise<unknown>;
+  /** Lists the linked party's active token standard holdings on the wallet's participant. */
+  listHoldings(partyId: string): Promise<DepositHoldingCandidate[]>;
   /** Requests wallet approval. The venue confirms the Ping in Canton. */
   approvePing(challenge: PartyChallenge, onLateFailure?: (reason: Error) => void, resuming?: boolean): Promise<void>;
   /**
@@ -58,23 +63,81 @@ export interface Cip103Wallet {
   dispose(): void;
 }
 
-export function createContractLoader(lifetime: AbortSignal, ledgerApi: LedgerApi): Cip103Wallet['loadContract'] {
-  return async (partyId, contractId) => {
-    const filtersByParty = { [partyId]: { cumulative: [{ identifierFilter: { WildcardFilter: { value: {} } } }] } };
-    const result: unknown = await sendWalletRequest(lifetime, () =>
-      ledgerApi({
+/** Reads the linked party's contracts through the wallet's Ledger API, with that party's authority. */
+export function createLedgerReader(
+  lifetime: AbortSignal,
+  ledgerApi: LedgerApi,
+): Pick<Cip103Wallet, 'loadContract' | 'listHoldings'> {
+  const request = (params: Parameters<LedgerApi>[0]) => sendWalletRequest<unknown>(lifetime, () => ledgerApi(params));
+  const filterFor = (partyId: string, identifierFilter: object) => ({
+    verbose: true,
+    filtersByParty: { [partyId]: { cumulative: [{ identifierFilter }] } },
+  });
+  return {
+    async loadContract(partyId, contractId) {
+      const eventFormat = filterFor(partyId, { WildcardFilter: { value: {} } });
+      const result = await request({
         requestMethod: 'post',
         resource: '/v2/events/events-by-contract-id',
-        body: { contractId, eventFormat: { verbose: true, filtersByParty } },
-      }),
-    );
-    if (!isRecord(result) || result.archived || !isRecord(result.created))
-      throw new Error('The wallet could not find the active contract.');
-    return result.created.createdEvent;
+        body: { contractId, eventFormat },
+      });
+      if (!isRecord(result) || result.archived || !isRecord(result.created))
+        throw new Error('The wallet could not find the active contract.');
+      return result.created.createdEvent;
+    },
+    async listHoldings(partyId) {
+      const end = await request({ requestMethod: 'get', resource: '/v2/state/ledger-end' });
+      if (!isRecord(end) || typeof end.offset !== 'number')
+        throw new Error('The wallet could not read its ledger end.');
+      const interfaceFilter = { interfaceId: HOLDING_INTERFACE_ID, includeInterfaceView: true };
+      const entries = await request({
+        requestMethod: 'post',
+        resource: '/v2/state/active-contracts',
+        body: {
+          activeAtOffset: end.offset,
+          eventFormat: filterFor(partyId, { InterfaceFilter: { value: interfaceFilter } }),
+        },
+      });
+      if (!Array.isArray(entries)) throw new Error('The wallet could not list your holdings.');
+      return entries.flatMap(toHoldingCandidate);
+    },
   };
 }
 
-/** Reads the linked party's grant from its participant before asking it to authorize the deposit. */
+/** Reads a holding from an active contract entry. A lock counts even after its expiry, until the registry releases it. */
+function toHoldingCandidate(entry: unknown): DepositHoldingCandidate[] {
+  const event = isRecord(entry) && isRecord(entry.contractEntry) && entry.contractEntry.JsActiveContract;
+  const created = isRecord(event) && event.createdEvent;
+  const views = isRecord(created) && created.interfaceViews;
+  const view: unknown = Array.isArray(views) && isRecord(views[0]) && views[0].viewValue;
+  if (!isRecord(created) || typeof created.contractId !== 'string' || !isRecord(view)) return [];
+  const { account, instrumentId, amount, lock } = view;
+  if (
+    !isRecord(account) ||
+    typeof account.owner !== 'string' ||
+    typeof account.id !== 'string' ||
+    !isRecord(instrumentId) ||
+    typeof instrumentId.admin !== 'string' ||
+    typeof instrumentId.id !== 'string' ||
+    typeof amount !== 'string'
+  )
+    return [];
+  const provider = typeof account.provider === 'string' ? account.provider : null;
+  return [
+    {
+      contractId: created.contractId,
+      account: { owner: account.owner, provider, id: account.id },
+      instrumentId: { admin: instrumentId.admin, id: instrumentId.id },
+      amount,
+      locked: lock !== null && lock !== undefined,
+    },
+  ];
+}
+
+/**
+ * Reads the linked party's grant and holdings from its own participant, then asks the wallet to authorize the deposit
+ * of the reviewed terms with the holdings it selected.
+ */
 export async function approveCip103Deposit(
   wallet: Cip103Wallet,
   preparation: DepositPreparation,
@@ -98,13 +161,20 @@ export async function approveCip103Deposit(
     grant.createArgument.trader !== partyId
   )
     throw new Error('Your participant could not verify the pool access for this deposit.');
+  const terms = toDepositTerms(preparation.requestId, reviewed);
+  const holdings = await wallet.listHoldings(partyId);
+  const selection = selectDepositHoldings(holdings, partyId, preparation.instruments, terms);
+  if (selection.outcome === 'missing')
+    throw new Error(
+      `Your wallet needs one unlocked holding of at least ${selection.amount} ${selection.instrumentId}.`,
+    );
   onBeforeApproval();
   await wallet.approveTransaction({
     commandId: preparation.requestId,
     actAs: [partyId],
     synchronizerId: command.synchronizerId,
     disclosedContracts: command.disclosedContracts,
-    commands: [createDepositExercise(command, toDepositTerms(preparation.requestId, reviewed))],
+    commands: [createDepositExercise(command, selection.holdings, terms)],
   });
 }
 

@@ -83,9 +83,10 @@ export async function verifyPreparedDeposit(preparation: DepositPreparation, rev
     'The deposit grant or configuration belongs to another party or pool',
   );
   const args = getRecordFields(root.chosenValue);
-  for (const field of ['baseHoldingCid', 'quoteHoldingCid', 'configCid'] as const)
+  const selected = { ...preparation.holdings, configCid: command.configCid };
+  for (const [field, contractId] of Object.entries(selected))
     verifyPreparedValue(
-      getScalar(args.get(field), 'contractId') === command[field],
+      getScalar(args.get(field), 'contractId') === contractId,
       'The deposit uses another holding or configuration',
     );
   for (const field of ['baseAllocationArgs', 'quoteAllocationArgs', 'lpAllocationArgs'])
@@ -106,7 +107,7 @@ export async function verifyPreparedDeposit(preparation: DepositPreparation, rev
       'The prepared deposit limits differ from the review',
     );
   }
-  const holdings = [command.baseHoldingCid, command.quoteHoldingCid];
+  const holdings = [preparation.holdings.baseHoldingCid, preparation.holdings.quoteHoldingCid];
   verifyPreparedValue(
     consumedInputs.every(({ contractId }) => holdings.includes(contractId)),
     'The deposit consumes a contract other than its input holdings',

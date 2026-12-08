@@ -107,27 +107,70 @@ export function toDepositSettlementId(terms: DepositTerms): string {
   );
 }
 
+export const HOLDING_INTERFACE_ID = '#splice-api-token-holding-v2:Splice.Api.Token.HoldingV2:Holding';
+
+export interface DepositInstrument {
+  admin: string;
+  id: string;
+}
+
 export interface DepositWalletCommand {
   partyId: string;
   synchronizerId: string;
   grantContractId: string;
   grantTemplateId: string;
   configCid: string;
-  baseHoldingCid: string;
-  quoteHoldingCid: string;
   disclosedContracts: DisclosedContract[];
 }
 
-/** Both signing paths build the choice from the reviewed terms and the three selected contract IDs. */
-export function createDepositExercise(command: DepositWalletCommand, terms: DepositTerms) {
-  const { grantTemplateId: templateId, grantContractId: contractId } = command;
-  const { configCid, baseHoldingCid, quoteHoldingCid } = command;
+/** The two holdings the deposit locks, one per pool token. */
+export interface DepositHoldings {
+  baseHoldingCid: string;
+  quoteHoldingCid: string;
+}
+
+/** A holding of the token standard, as a deposit input. */
+export interface DepositHoldingCandidate {
+  contractId: string;
+  account: { owner: string | null; provider: string | null; id: string };
+  instrumentId: DepositInstrument;
+  amount: string;
+  locked: boolean;
+}
+
+/** Selects, per pool token, the first unlocked holding in the trader's basic account that covers its budget alone. */
+export function selectDepositHoldings(
+  candidates: readonly DepositHoldingCandidate[],
+  partyId: string,
+  instruments: { base: DepositInstrument; quote: DepositInstrument },
+  { maxBaseAmount, maxQuoteAmount }: Pick<DepositTerms, 'maxBaseAmount' | 'maxQuoteAmount'>,
+): { outcome: 'selected'; holdings: DepositHoldings } | { outcome: 'missing'; instrumentId: string; amount: string } {
+  const find = (instrument: DepositInstrument, amount: string) =>
+    candidates.find(
+      ({ account, instrumentId, locked, ...holding }) =>
+        account.owner === partyId &&
+        account.provider === null &&
+        account.id === '' &&
+        instrumentId.admin === instrument.admin &&
+        instrumentId.id === instrument.id &&
+        !locked &&
+        decimalToUnits(holding.amount) >= decimalToUnits(amount),
+    )?.contractId;
+  const baseHoldingCid = find(instruments.base, maxBaseAmount);
+  if (!baseHoldingCid) return { outcome: 'missing', instrumentId: instruments.base.id, amount: maxBaseAmount };
+  const quoteHoldingCid = find(instruments.quote, maxQuoteAmount);
+  if (!quoteHoldingCid) return { outcome: 'missing', instrumentId: instruments.quote.id, amount: maxQuoteAmount };
+  return { outcome: 'selected', holdings: { baseHoldingCid, quoteHoldingCid } };
+}
+
+/** Both signing paths build the choice from the reviewed terms, the configuration and the two selected holdings. */
+export function createDepositExercise(command: DepositWalletCommand, holdings: DepositHoldings, terms: DepositTerms) {
+  const { grantTemplateId: templateId, grantContractId: contractId, configCid } = command;
   const emptyArgs = { context: { values: {} }, meta: { values: {} } };
   const choiceArgument = {
     configCid,
     terms,
-    baseHoldingCid,
-    quoteHoldingCid,
+    ...holdings,
     baseAllocationArgs: emptyArgs,
     quoteAllocationArgs: emptyArgs,
     lpAllocationArgs: emptyArgs,
@@ -143,7 +186,14 @@ export type DepositPreparation = {
   requestId: string;
   quote: DepositQuote;
   command: DepositWalletCommand;
-} & ({ wallet: 'cip103' } | { wallet: 'snap'; snap: { preparedTransaction: string; hash: string; expiresAt: string } });
+} & (
+  | { wallet: 'cip103'; instruments: { base: DepositInstrument; quote: DepositInstrument } }
+  | {
+      wallet: 'snap';
+      holdings: DepositHoldings;
+      snap: { preparedTransaction: string; hash: string; expiresAt: string };
+    }
+);
 
 export interface DepositStatus {
   outcome: 'confirmed' | 'pending' | 'expired';
@@ -172,7 +222,7 @@ export interface DepositRequestPage {
 
 /** Verifies the venue's command against the quote the trader actually reviewed, before either wallet signs. */
 export function verifyDepositCommand(
-  { quote, command }: DepositPreparation,
+  { quote, command }: Pick<DepositPreparation, 'quote' | 'command'>,
   reviewed: DepositQuote,
   partyId: string,
 ): void {
@@ -185,14 +235,7 @@ export function verifyDepositCommand(
   )
     throw new Error('The prepared deposit does not match the reviewed quote or has expired.');
   const [packageId = ''] = command.grantTemplateId.split(':');
-  if (
-    !packageId ||
-    command.grantTemplateId !== `${packageId}:${POOL_TEMPLATES.access}` ||
-    !command.synchronizerId ||
-    !command.baseHoldingCid ||
-    !command.quoteHoldingCid ||
-    command.baseHoldingCid === command.quoteHoldingCid
-  )
+  if (!packageId || command.grantTemplateId !== `${packageId}:${POOL_TEMPLATES.access}` || !command.synchronizerId)
     throw new Error('The prepared deposit has invalid inputs.');
   function requireDisclosure(contractId: string, template: string) {
     const templateId = `${packageId}:${template}`;

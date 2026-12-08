@@ -34,8 +34,6 @@ const command = {
   grantTemplateId: grant.templateId,
   grantContractId: grant.contractId,
   configCid: cid('03'),
-  baseHoldingCid: cid('04'),
-  quoteHoldingCid: cid('05'),
   disclosedContracts: [grant, disclosure('01', POOL_TEMPLATES.pool), disclosure('03', POOL_TEMPLATES.config)],
 };
 const preparation = {
@@ -44,6 +42,7 @@ const preparation = {
   requestId: 'deposit',
   quote,
   command,
+  holdings: { baseHoldingCid: cid('04'), quoteHoldingCid: cid('05') },
   snap: { preparedTransaction, hash: 'oMmnffCOlq2519p6VjDGkqxWtDInwpPqTI7zs0fLi0E=', expiresAt },
 } satisfies DepositPreparation;
 
@@ -63,7 +62,7 @@ it('returns only the verified hash and budgets', async () => {
 
 it.each<[string, (value: typeof preparation) => void, RegExp]>([
   ['the wrong hash', (p) => (p.snap.hash = Buffer.alloc(32).toString('base64')), /hash/],
-  ['a different holding', (p) => (p.command.baseHoldingCid = cid('06')), /holding/],
+  ['a different holding', (p) => (p.holdings.baseHoldingCid = cid('06')), /holding/],
   ['different price limits', (p) => (p.quote.minRatio = '1'), /limits/],
   ['a different token precision', (p) => (p.quote.quoteDecimals = 2), /token precision/],
   ['a different signer', (p) => (p.command.partyId = 'other'), /does not act as/],

@@ -81,6 +81,7 @@ export function createFakeCip103Wallet<T extends Partial<Cip103Wallet> = object>
     connect: vi.fn<Cip103Wallet['connect']>().mockResolvedValue(undefined),
     listAccounts: vi.fn<Cip103Wallet['listAccounts']>().mockResolvedValue([]),
     loadContract: vi.fn<Cip103Wallet['loadContract']>(),
+    listHoldings: vi.fn<Cip103Wallet['listHoldings']>().mockResolvedValue([]),
     approvePing: vi.fn<Cip103Wallet['approvePing']>().mockResolvedValue(undefined),
     approveTransaction: vi.fn<Cip103Wallet['approveTransaction']>().mockResolvedValue(undefined),
     subscribe: vi.fn<Cip103Wallet['subscribe']>((changed, disconnected) => {
@@ -129,18 +130,18 @@ export const cip103Deposit = {
     grantContractId: 'access',
     grantTemplateId: 'pkg:' + POOL_TEMPLATES.access,
     configCid: 'config',
-    baseHoldingCid: 'base',
-    quoteHoldingCid: 'quote',
     disclosedContracts: Object.entries(POOL_TEMPLATES).map(([contractId, template]) => ({
       contractId,
       templateId: 'pkg:' + template,
       createdEventBlob: 'blob',
     })),
   },
+  instruments: { base: { admin: 'issuer', id: 'BASE' }, quote: { admin: 'issuer', id: 'QUOTE' } },
 } satisfies DepositPreparation;
 
 export const snapDeposit = {
   ...cip103Deposit,
   wallet: 'snap',
+  holdings: { baseHoldingCid: 'base', quoteHoldingCid: 'quote' },
   snap: { preparedTransaction: 'prepared', hash: 'described', expiresAt: cip103Deposit.quote.settlementDeadline },
 } satisfies DepositPreparation;

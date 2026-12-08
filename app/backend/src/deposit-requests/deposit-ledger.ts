@@ -1,7 +1,7 @@
 import {
   createDepositExercise,
-  decimalToUnits,
   REQUEST_LIQUIDITY_DEPOSIT_CHOICE,
+  selectDepositHoldings,
   toDepositSettlementId,
   DepositTerms,
   type DepositWalletCommand,
@@ -9,7 +9,6 @@ import {
 } from '@canton-dex/shared';
 import { Value } from '@sinclair/typebox/value';
 import { TokenStandardService } from '@canton-network/core-token-standard-service';
-import { isSameAccount } from '@canton-network/core-token-standard-v2';
 import { requireObject, requireText, signingWindowMs, toDisclosedContract } from '../canton/helpers.js';
 import { scanHistory } from '../canton/history.js';
 import { listHoldingContracts } from '../canton/holdings.js';
@@ -90,27 +89,7 @@ async function listFactoryDisclosures(pool: DepositPool) {
 }
 
 async function prepareDeposit(trader: Caller, party: DepositParty, pool: DepositPool, terms: DepositTerms) {
-  // Linking a CIP-0103 party by Ping grants no read rights. Its holdings must be visible to the DVV.
-  const { api, reader } =
-    party.wallet === 'snap'
-      ? { api: createLedgerForCaller(ledgerApiUrl, trader.accessToken), reader: party.partyId }
-      : { api: operatorLedger.api, reader: pool.dvv };
-  const [holdings, factories] = await Promise.all([listHoldingContracts(api, reader), listFactoryDisclosures(pool)]);
-  const account = { owner: party.partyId, provider: null, id: '' };
-  function requireHolding(instrument: DepositPool['base'], amount: string) {
-    const budget = decimalToUnits(amount);
-    const holding = holdings.find(
-      ({ view, createdAt }) =>
-        isSameAccount(view.account, account) &&
-        view.instrumentId.admin === instrument.admin &&
-        view.instrumentId.id === instrument.id &&
-        decimalToUnits(view.amount) >= budget &&
-        !TokenStandardService.checkLock(view.lock, createdAt),
-    );
-    if (!holding)
-      throw new HttpError(409, `This deposit needs one available holding of at least ${amount} ${instrument.id}`);
-    return holding.contractId;
-  }
+  const factories = await listFactoryDisclosures(pool);
   const command: DepositWalletCommand = {
     partyId: party.partyId,
     synchronizerId: party.synchronizerId,
@@ -118,16 +97,33 @@ async function prepareDeposit(trader: Caller, party: DepositParty, pool: Deposit
     grantContractId: pool.grant.contractId,
     disclosedContracts: [...[pool.grant, pool.pool, pool.config].map(toDisclosedContract), ...factories],
     configCid: pool.config.contractId,
-    baseHoldingCid: requireHolding(pool.base, terms.maxBaseAmount),
-    quoteHoldingCid: requireHolding(pool.quote, terms.maxQuoteAmount),
   };
-  if (party.wallet === 'cip103') return { wallet: party.wallet, command } as const;
+  const instruments = {
+    base: { admin: pool.base.admin, id: pool.base.id },
+    quote: { admin: pool.quote.admin, id: pool.quote.id },
+  };
+  // A linked wallet reads its party's holdings on its own participant and selects them before it submits.
+  if (party.wallet === 'cip103') return { wallet: party.wallet, command, instruments } as const;
+  const api = createLedgerForCaller(ledgerApiUrl, trader.accessToken);
+  const candidates = (await listHoldingContracts(api, party.partyId)).map(({ contractId, createdAt, view }) => ({
+    contractId,
+    account: view.account,
+    instrumentId: view.instrumentId,
+    amount: view.amount,
+    locked: TokenStandardService.checkLock(view.lock, createdAt),
+  }));
+  const selection = selectDepositHoldings(candidates, party.partyId, instruments, terms);
+  if (selection.outcome === 'missing')
+    throw new HttpError(
+      409,
+      `This deposit needs one available holding of at least ${selection.amount} ${selection.instrumentId}`,
+    );
   const expiresAt = new Date(
     Math.min(Date.now() + signingWindowMs, Date.parse(terms.settlementDeadline)),
   ).toISOString();
-  const commands = [createDepositExercise(command, terms)];
+  const commands = [createDepositExercise(command, selection.holdings, terms)];
   const snap = await prepareSubmission(api, party, commands, command.disclosedContracts, expiresAt, terms.requestId);
-  return { wallet: party.wallet, command, snap: { ...snap, expiresAt } } as const;
+  return { wallet: party.wallet, command, holdings: selection.holdings, snap: { ...snap, expiresAt } } as const;
 }
 
 interface DepositAllocationQuery {
