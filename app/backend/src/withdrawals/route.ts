@@ -4,7 +4,6 @@ import {
   LiquidityRequestSubmission,
   WithdrawalQuote,
   WithdrawalQuoteInput,
-  WithdrawalRequestInput,
 } from '@canton-dex/shared';
 import type { FastifyInstance } from 'fastify';
 import { requireCaller } from '../iam/authentication.js';
@@ -48,13 +47,6 @@ export function registerWithdrawalRoutes(app: FastifyInstance, services: withdra
     { config: { access: 'TRADER' }, schema: { params: LiquidityRequestPath } },
     async (request) =>
       withdrawals.reconcileWithdrawal(await loadSigningServices(), requireCaller(request), request.params.requestId),
-  );
-  // TEMPORARY(withdrawal ticket signing): the unsigned request, deleted once the ticket signs.
-  app.put<{ Params: LiquidityRequestPath; Body: WithdrawalRequestInput }>(
-    '/v1/withdrawal-requests/:requestId',
-    { config: { access: 'TRADER' }, schema: { params: LiquidityRequestPath, body: WithdrawalRequestInput } },
-    (request) =>
-      withdrawals.recordWithdrawalRequest(services, requireCaller(request), request.params.requestId, request.body),
   );
   app.get<{ Querystring: LiquidityRequestListQuery }>(
     '/v1/withdrawal-requests',

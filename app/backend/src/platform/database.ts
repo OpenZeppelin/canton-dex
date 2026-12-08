@@ -95,8 +95,7 @@ export interface WithdrawalRequestsTable {
   pool_id: string;
   lp_amount: string;
   tolerance_bps: number;
-  // TEMPORARY(withdrawal ticket signing): null for an unsigned request until the unsigned path is deleted.
-  preparation: NullableJson<StoredRequestPreparation<WithdrawalPreparation, 'withdrawal'>>;
+  preparation: Json<StoredRequestPreparation<WithdrawalPreparation, 'withdrawal'>>;
   confirmation: NullableJson<StoredRequestConfirmation>;
   created_at: Generated<string>;
 }

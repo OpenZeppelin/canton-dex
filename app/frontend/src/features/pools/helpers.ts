@@ -3,7 +3,6 @@ import { DAML_DECIMAL_PLACES, decimalToUnits, unitsToDecimal } from '@canton-dex
 
 export const poolLoadErrorMessage = 'Could not load pools';
 export const poolsLoadingMessage = 'Loading pools…';
-export const unsignedRequestLabel = 'Unsigned';
 export const positionLoadErrorMessage = 'Could not load your position';
 /** The tolerances a trader picks from, in basis points. */
 export const TOLERANCE_PRESETS_BPS = [10, 50, 100] as const;

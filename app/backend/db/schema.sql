@@ -87,9 +87,8 @@ CREATE TABLE IF NOT EXISTS withdrawal_requests (
     pool_id TEXT NOT NULL,
     lp_amount NUMERIC(38,10) NOT NULL CHECK (lp_amount > 0),
     tolerance_bps INTEGER NOT NULL CHECK (tolerance_bps BETWEEN 0 AND 5000),
-    -- TEMPORARY(withdrawal ticket signing): null for an unsigned request until the unsigned path is deleted.
-    preparation JSONB,
-    confirmation JSONB CHECK (confirmation IS NULL OR preparation IS NOT NULL),
+    preparation JSONB NOT NULL,
+    confirmation JSONB,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 

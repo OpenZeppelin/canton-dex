@@ -35,11 +35,9 @@ import type {
   ReviewDecision,
   WalletFaucetGrant,
   WalletUser,
-  WithdrawalRequest,
   WithdrawalPreparation,
   WithdrawalQuote,
   WithdrawalQuoteInput,
-  WithdrawalRequestInput,
   WithdrawalRequestPage,
 } from '@canton-dex/shared';
 
@@ -314,12 +312,6 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
         }),
       reconcileWithdrawal: (requestId: string, options?: RequestOptions) =>
         sendLiquidityRequest<LiquidityRequestStatus>(withdrawalRoute, requestId, '', options),
-      /** TEMPORARY(withdrawal ticket signing): retry an unsigned withdrawal request with the same ID and terms. */
-      recordWithdrawalRequest: async (requestId: string, input: WithdrawalRequestInput, options?: RequestOptions) =>
-        send<WithdrawalRequest>(`${withdrawalRoute}/${encodePathSegment(requestId)}`, options, {
-          method: 'PUT',
-          body: input,
-        }),
       listWithdrawalRequests: (query: LiquidityRequestListQuery & RequestOptions = {}) =>
         loadRequestPage<WithdrawalRequestPage>(withdrawalRoute, query),
     },

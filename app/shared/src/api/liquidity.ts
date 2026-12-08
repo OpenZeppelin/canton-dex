@@ -107,7 +107,10 @@ export function isLiquidityBps(bps: number): boolean {
   return Number.isInteger(bps) && bps >= 0 && bps <= MAX_LIQUIDITY_BPS;
 }
 
-/** The least each payout of the quote may settle at, `toleranceBps` below it, rounded down to its token's precision. */
+/**
+ * The least each payout of the quote may settle at: `toleranceBps` below it, rounded up to its token's precision so no
+ * payout settles further below the quote than the tolerance.
+ */
 export function calculateMinimumPayouts(
   quote: Redemption,
   toleranceBps: number,
@@ -118,8 +121,8 @@ export function calculateMinimumPayouts(
   const kept = String(BASIS_POINTS - toleranceBps);
   const whole = String(BASIS_POINTS);
   return {
-    baseAmount: calculateLiquidityRatio(baseDecimals, 'down', quote.baseAmount, kept, whole),
-    quoteAmount: calculateLiquidityRatio(quoteDecimals, 'down', quote.quoteAmount, kept, whole),
+    baseAmount: calculateLiquidityRatio(baseDecimals, 'up', quote.baseAmount, kept, whole),
+    quoteAmount: calculateLiquidityRatio(quoteDecimals, 'up', quote.quoteAmount, kept, whole),
   };
 }
 
