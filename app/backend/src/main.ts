@@ -1,6 +1,6 @@
 import { createRemoteJWKSet } from 'jose';
 import { settlementLedger } from './deposit-requests/settlement-ledger.js';
-import { createSettlementWorker } from './deposit-requests/settlement-worker.js';
+import { createSettlementEngine } from './deposit-requests/settlement-engine.js';
 import { faucetLedger } from './faucet/faucet-ledger.js';
 import { externalParties } from './onboarding/external-parties.js';
 import { onboardingLedger } from './onboarding/onboarding-ledger.js';
@@ -29,15 +29,15 @@ const app = await createApp({
 
 // Settlement holds a connection per active pool while Canton processes its command.
 const settlementDb = createBackendDatabase();
-const settlementWorker = createSettlementWorker(settlementDb, settlementLedger, (err) => {
+const settlementEngine = createSettlementEngine(settlementDb, settlementLedger, (err) => {
   app.log.error({ err }, 'Deposit settlement failed');
 });
 const settlementPollIntervalMs = 1_000;
-const settlementTimer = setInterval(() => void settlementWorker.poll(), settlementPollIntervalMs);
-void settlementWorker.poll();
+const settlementTimer = setInterval(() => void settlementEngine.poll(), settlementPollIntervalMs);
+void settlementEngine.poll();
 app.addHook('preClose', async () => {
   clearInterval(settlementTimer);
-  await settlementWorker.drain();
+  await settlementEngine.drain();
   await settlementDb.destroy();
 });
 

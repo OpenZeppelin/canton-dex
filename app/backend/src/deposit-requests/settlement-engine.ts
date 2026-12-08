@@ -43,7 +43,7 @@ async function settleNextDeposit(db: Db, poolId: string, ledger: SettlementLedge
 }
 
 /** Each poll can start work on new pools while earlier submissions are still in flight. */
-export function createSettlementWorker(db: Db, ledger: SettlementLedger, onError: (error: unknown) => void) {
+export function createSettlementEngine(db: Db, ledger: SettlementLedger, onError: (error: unknown) => void) {
   const activePools = new Map<string, Promise<void>>();
   let polling: Promise<void> | undefined;
 

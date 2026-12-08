@@ -94,7 +94,7 @@ function mockSettlementHistory(exerciseResult: object, argument = choiceArgument
 it.each([
   ['settled', settled, { outcome: 'settled', receiptCid: 'receipt', stateCid: 'successor' }],
   ['skipped', skipped, { outcome: 'skipped', reason: 'BelowMinLpOut' }],
-])('recovers a %s singleton from the delegation exercise without created events', async (_label, result, expected) => {
+])('reads a %s deposit outcome from an exercise without created events', async (_label, result, expected) => {
   const post = mockSettlementHistory(result);
   await expect(settlementLedger.findSettlement(attempt)).resolves.toEqual({
     outcome: 'found',
@@ -117,6 +117,14 @@ it.each([
   ['allocation', { ...request, lpAllocation: 'other' }],
 ])('refuses a command with a different %s even when its command ID matches', async (_label, changed) => {
   mockSettlementHistory(settled, { ...choiceArgument, batch: { ...batch, requests: [{ ...item, request: changed }] } });
+  await expect(settlementLedger.findSettlement(attempt)).rejects.toThrow();
+});
+
+it.each([
+  ['two requests', { ...choiceArgument, batch: { ...batch, requests: [item, item] } }, settled],
+  ['two outcomes', choiceArgument, { ...settled, outcomes: [...settled.outcomes, ...skipped.outcomes] }],
+])('rejects a settlement history entry with %s', async (_label, argument, result) => {
+  mockSettlementHistory(result, argument);
   await expect(settlementLedger.findSettlement(attempt)).rejects.toThrow();
 });
 

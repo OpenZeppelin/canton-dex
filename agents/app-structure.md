@@ -31,7 +31,7 @@ Under `app/backend/src/`, place code by responsibility.
 - `iam/` owns authentication, accounts and DEX Ledger API users.
 - `venue/` owns the operator connection, DEX templates, delegations and pools.
 - `onboarding/` owns applications, reviews, party registration and pool access issuance. It uses `canton/` to build an exercise command, chooses `VenueDelegation_GrantPoolAccess` and maps protocol failures to HTTP errors.
-- `deposit-requests/` owns deposit quotes, requests and confirmation that Canton locked both tokens. The operator lists requests for delegated pools.
+- `deposit-requests/` owns deposit quotes, requests and confirmation that Canton locked both tokens. The operator lists requests for delegated pools. `settlement-ledger.ts` submits one deposit and reads its outcome from Canton. `settlement-engine.ts` schedules confirmed deposits per pool, persists attempts and recovers interrupted submissions.
 - `platform/` owns configuration, the database connection, table types and HTTP error handling. The SQL schema lives in `app/backend/db/schema.sql`.
 
 ### Fastify files
