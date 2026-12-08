@@ -103,6 +103,17 @@ export function signInAsOperator(): Promise<Session> {
   );
 }
 
+export const listPoolsByName = async ({ client }: Session) =>
+  (await client.pools.listPools()).toSorted((left, right) => left.name.localeCompare(right.name));
+
+export async function loadSeededVenue() {
+  const operator = await signInAsOperator();
+  const delegatedPools = await listPoolsByName(operator);
+  const [pool] = delegatedPools;
+  if (!pool) throw new Error('The operator has no delegated pool: the demo bootstrap did not seed the venue');
+  return { operator, delegatedPools, pool };
+}
+
 /** Registers a new user in the DEX realm through Keycloak's admin API and signs them in. */
 export async function signUpTrader(): Promise<Session & { readonly name: string }> {
   const name = `e2e-${randomUUID().slice(0, 8)}`;
@@ -226,4 +237,31 @@ export async function requestLedger<T>(session: Session, path: string, body?: ob
   if (!response.ok)
     throw new Error(`Ledger API ${path} answered HTTP ${String(response.status)}: ${await response.text()}`);
   return (await response.json()) as T;
+}
+
+interface ActiveContract {
+  contractEntry?: {
+    JsActiveContract?: {
+      createdEvent: { templateId: string; contractId: string; createArgument: Record<string, unknown> };
+    };
+  };
+}
+
+/** Reads the party's active contracts from the participant with the trader's own token. */
+export async function listActiveContracts(trader: Session, party: string) {
+  const { offset } = await requestLedger<{ offset: number }>(trader, '/v2/state/ledger-end');
+  const contracts = await requestLedger<ActiveContract[]>(trader, '/v2/state/active-contracts', {
+    activeAtOffset: offset,
+    eventFormat: {
+      verbose: true,
+      filtersByParty: {
+        [party]: {
+          cumulative: [{ identifierFilter: { WildcardFilter: { value: { includeCreatedEventBlob: false } } } }],
+        },
+      },
+    },
+  });
+  return contracts.flatMap(({ contractEntry }) =>
+    contractEntry?.JsActiveContract ? [contractEntry.JsActiveContract.createdEvent] : [],
+  );
 }

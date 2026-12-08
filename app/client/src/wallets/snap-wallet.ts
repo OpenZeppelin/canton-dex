@@ -1,4 +1,11 @@
-import { formatAmounts, type FaucetPreparation, type PartyTopology } from '@canton-dex/shared';
+import {
+  formatAmounts,
+  type DepositPreparation,
+  type DepositQuote,
+  type FaucetPreparation,
+  type PartyTopology,
+  type TokenAmount,
+} from '@canton-dex/shared';
 import { bytesToHex } from '@canton-dex/shared/bytes';
 import satisfies from 'semver/functions/satisfies.js';
 import {
@@ -97,7 +104,7 @@ async function requestRecord(
     const messages = collectFailureMessages(cause);
     if (
       isUserRejection(cause) ||
-      messages.some((message) => /(?:^|: )User rejected (?:public key export|topology signing)$/.test(message))
+      messages.some((message) => /(?:^|: )User rejected (?:public key export|topology signing|signing)$/.test(message))
     ) {
       throw new WalletError('rejected', 'You dismissed the MetaMask prompt.', { cause });
     }
@@ -154,6 +161,12 @@ export interface SnapWallet {
   /** Reports account, network and disconnect events until the returned function is called. */
   subscribe(onChange: () => void): Promise<() => void>;
   loadPublicKey(keyIndex: number): Promise<WalletKey>;
+  signDeposit(
+    preparation: DepositPreparation,
+    reviewed: DepositQuote,
+    partyId: string,
+    keyIndex: number,
+  ): Promise<{ signature: string; fingerprint: string }>;
   /** Checks that the prepared transaction is this party's claim and that the hash is its own, then asks the Snap to sign. */
   signClaim(
     preparation: FaucetPreparation,
@@ -212,6 +225,25 @@ export function createSnapWallet(page: Window = window, lifetime?: AbortSignal):
     );
   }
 
+  async function signVerifiedAmounts(
+    keyIndex: number,
+    operation: string,
+    recipient: string,
+    verification: Promise<{ hash: Uint8Array; amounts: TokenAmount[] }>,
+    kind: 'claim' | 'deposit',
+  ) {
+    const { hash, amounts } = await verification.catch((cause: unknown) => {
+      throw new WalletError('response', `The prepared transaction does not match this ${kind}.`, { cause });
+    });
+    const metadata = {
+      operation,
+      recipient,
+      tokenSymbol: amounts.map(({ instrumentId }) => instrumentId).join(', '),
+      amount: formatAmounts(amounts),
+    };
+    return parseSnapSignature(await invokeSnap('canton_signHash', keyIndex, '0x' + bytesToHex(hash), metadata));
+  }
+
   return {
     async loadStatus() {
       try {
@@ -242,20 +274,18 @@ export function createSnapWallet(page: Window = window, lifetime?: AbortSignal):
       return parseSnapPublicKey(await invokeSnap('canton_getPublicKey', keyIndex));
     },
 
+    async signDeposit(preparation, reviewed, partyId, keyIndex) {
+      const { verifyPreparedDeposit } = await import('@canton-dex/shared/prepared-deposit');
+      const verification = verifyPreparedDeposit(preparation, reviewed, partyId);
+      const operation = `Liquidity deposit (minimum ${reviewed.minLpOut} LP)`;
+      return signVerifiedAmounts(keyIndex, operation, reviewed.input.poolId, verification, 'deposit');
+    },
+
     async signClaim(preparation, partyId, keyIndex) {
       // Loaded on demand: the protobuf codecs are large and only the wallet flow needs them.
       const { verifyPreparedClaim } = await import('@canton-dex/shared/prepared-claim');
-      const claim = await verifyPreparedClaim(preparation, partyId).catch((cause: unknown) => {
-        throw new WalletError('response', 'The prepared transaction does not match this claim.', { cause });
-      });
-      // The Snap shows what the checked transaction grants, not what the venue said it grants.
-      const metadata = {
-        operation: 'Test token claim',
-        recipient: partyId,
-        tokenSymbol: claim.amounts.map(({ instrumentId }) => instrumentId).join(', '),
-        amount: formatAmounts(claim.amounts),
-      };
-      return parseSnapSignature(await invokeSnap('canton_signHash', keyIndex, '0x' + bytesToHex(claim.hash), metadata));
+      const verification = verifyPreparedClaim(preparation, partyId);
+      return signVerifiedAmounts(keyIndex, 'Test token claim', partyId, verification, 'claim');
     },
 
     async signTopology(registration, key, keyIndex) {

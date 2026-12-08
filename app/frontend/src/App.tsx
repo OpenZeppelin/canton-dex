@@ -10,7 +10,6 @@ import { OperatorOnboarding } from './features/onboarding/OperatorOnboarding';
 import { TraderOnboarding } from './features/onboarding/TraderOnboarding';
 import { OperatorDepositRequests } from './features/pools/OperatorDepositRequests';
 import { TraderPools } from './features/pools/TraderPools';
-import { useRecordDepositRequest, type RecordDepositRequest } from './features/pools/useRecordDepositRequest';
 
 interface AppProps {
   auth: AuthAdapter;
@@ -35,7 +34,6 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
   const profile = useAsync((signal) => client.loadProfile({ signal }), { enabled: identity !== null });
   const page = useSyncExternalStore(subscribeToPage, getCurrentPage);
   const trader = profile.data?.role === 'TRADER';
-  const recordDepositRequest = useRecordDepositRequest(client);
   const authAction = useAction((name: AuthAction) => {
     if (name === 'logout') wallet.disconnect();
     return auth[name]();
@@ -99,12 +97,7 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
               <div className="grid gap-6" hidden={Boolean(profile.error)}>
                 <p className="workspace-identity">{profile.data.displayName}</p>
                 {trader ? (
-                  <TraderWorkspace
-                    page={page}
-                    client={client}
-                    profileAvailable={!profile.error}
-                    recordDepositRequest={recordDepositRequest}
-                  />
+                  <TraderWorkspace page={page} client={client} profileAvailable={!profile.error} />
                 ) : (
                   <OperatorWorkspace client={client} />
                 )}
@@ -144,12 +137,10 @@ function TraderWorkspace({
   page,
   client,
   profileAvailable,
-  recordDepositRequest,
 }: {
   page: (typeof pages)[number];
   client: DexClient;
   profileAvailable: boolean;
-  recordDepositRequest: RecordDepositRequest;
 }) {
   const [claimInProgress, setClaimInProgress] = useState(false);
   return (
@@ -164,7 +155,7 @@ function TraderWorkspace({
           <TraderOnboarding client={client} active={profileAvailable && page === 'Account'} />
         </div>
       )}
-      {page === 'Pools' && <TraderPools client={client} recordDepositRequest={recordDepositRequest} />}
+      {page === 'Pools' && <TraderPools client={client} />}
     </>
   );
 }
