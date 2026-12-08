@@ -17,7 +17,7 @@ Use these words for these things in identifiers, comments and docs.
 | liquidity request | A deposit request or a withdrawal request: what the two kinds share, from the quote to the allocations Canton locks. Inside `liquidity-requests/` and the code it shares, a bare "request" means a liquidity request. | |
 | deposit request | A trader's request to add both tokens to a pool. Canton locks the funds for settlement after the trader authorizes the request. | |
 | spot price | Quote tokens per base token, from the pool's current reserves. | current price |
-| withdrawal request | A trader's request to redeem LP tokens of a pool. Once the trader authorizes it, Canton locks the LP tokens for settlement. While unsigned, the wallet has signed nothing and the ledger holds nothing for it. | redemption |
+| withdrawal request | A trader's request to redeem LP tokens of a pool. Canton locks the LP tokens for settlement after the trader authorizes the request. | redemption |
 | redemption | What an LP amount redeems to at the current reserves: one payout per pool token, each rounded down to its token's precision. | withdrawal quote, withdrawal request |
 | tolerance | How far below its estimate a payout may settle, in basis points. The trader chooses it. | slippage |
 | position | What a trader's LP tokens of one pool stand for: the LP amount, the share of the pool and what it redeems to today. | stake, LP balance |

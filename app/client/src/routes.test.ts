@@ -107,25 +107,21 @@ it('lists the trader’s positions with their share and redemption value', async
 describe('withdrawal requests', () => {
   const input = { poolId: 'bitcoin-pool', lpAmount: '7.5055534994', toleranceBps: 50 };
 
-  it('records under the caller’s ID and pages through the operator’s list with search and cursor', async () => {
-    const recorded = {
+  it('pages through the operator’s list with search and cursor', async () => {
+    const listed = {
       ...input,
       requestId,
       traderAccountId: 'trader',
-      status: 'unsigned',
+      status: 'pending',
       createdAt: onboarding.createdAt,
     };
-    const page = { items: [recorded], nextCursor: null, pools: [] };
-    const { client, calls } = createClientAnswering(() =>
-      createJsonResponse(200, calls.length === 1 ? recorded : page),
-    );
-    await expect(client.withdrawalRequests.recordWithdrawalRequest(requestId, input)).resolves.toEqual(recorded);
+    const page = { items: [listed], nextCursor: null, pools: [] };
+    const { client, calls } = createClientWith(page);
     await expect(
       client.withdrawalRequests.listWithdrawalRequests({ cursor: requestId, search: 'BTC & co' }),
     ).resolves.toEqual(page);
-    expect(calls.map(({ method, url, body }) => [method, url, body])).toEqual([
-      ['PUT', `https://venue.example.com/v1/withdrawal-requests/${requestId}`, JSON.stringify(input)],
-      ['GET', `https://venue.example.com/v1/withdrawal-requests?cursor=${requestId}&search=BTC+%26+co`, undefined],
+    expect(calls.map(({ method, url }) => [method, url])).toEqual([
+      ['GET', `https://venue.example.com/v1/withdrawal-requests?cursor=${requestId}&search=BTC+%26+co`],
     ]);
   });
 

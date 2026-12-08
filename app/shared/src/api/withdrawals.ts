@@ -27,10 +27,6 @@ export const WithdrawalQuoteInput = Type.Object(
 );
 export type WithdrawalQuoteInput = Static<typeof WithdrawalQuoteInput>;
 
-/** TEMPORARY(withdrawal ticket signing): the unsigned request's body, deleted with the unsigned path. */
-export const WithdrawalRequestInput = WithdrawalQuoteInput;
-export type WithdrawalRequestInput = WithdrawalQuoteInput;
-
 /** The venue's quote of a withdrawal: the payouts at the current reserves, the minima the trader signs and the deadline. */
 export const WithdrawalQuote = Type.Object(
   {
@@ -112,17 +108,11 @@ export function verifyWithdrawalCommand(
   });
 }
 
-/** TEMPORARY(withdrawal ticket signing): identifies equivalent unsigned terms across retries. */
-export function getWithdrawalTermsKey({ poolId, lpAmount, toleranceBps }: WithdrawalRequestInput): string {
-  return JSON.stringify([poolId, String(decimalToUnits(lpAmount)), toleranceBps]);
-}
-
 /** A withdrawal request as the operator lists it: the LP amount, the tolerance and where it stands. */
 export interface WithdrawalRequest
   extends LiquidityRequestRecord,
     Pick<WithdrawalQuoteInput, 'lpAmount' | 'toleranceBps'> {
-  /** TEMPORARY(withdrawal ticket signing): 'unsigned' until the unsigned path is deleted. */
-  status: 'unsigned' | Exclude<LiquidityRequestStatus['outcome'], 'expired'>;
+  status: Exclude<LiquidityRequestStatus['outcome'], 'expired'>;
 }
 
 export type WithdrawalRequestPage = LiquidityRequestPage<WithdrawalRequest>;

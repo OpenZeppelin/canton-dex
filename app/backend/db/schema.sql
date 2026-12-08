@@ -80,16 +80,15 @@ CREATE TABLE IF NOT EXISTS deposit_requests (
 CREATE INDEX IF NOT EXISTS deposit_requests_pool_order
     ON deposit_requests (pool_id, created_at DESC, id ASC);
 
--- The tolerance bound is MAX_TOLERANCE_BPS in app/shared/src/api/liquidity.ts.
+-- The tolerance bound is MAX_TOLERANCE_BPS in app/shared/src/withdrawal-quote.ts.
 CREATE TABLE IF NOT EXISTS withdrawal_requests (
     id UUID PRIMARY KEY,
     trader_account_id UUID NOT NULL REFERENCES accounts(id),
     pool_id TEXT NOT NULL,
     lp_amount NUMERIC(38,10) NOT NULL CHECK (lp_amount > 0),
     tolerance_bps INTEGER NOT NULL CHECK (tolerance_bps BETWEEN 0 AND 5000),
-    -- TEMPORARY(withdrawal ticket signing): null for an unsigned request until the unsigned path is deleted.
-    preparation JSONB,
-    confirmation JSONB CHECK (confirmation IS NULL OR preparation IS NOT NULL),
+    preparation JSONB NOT NULL,
+    confirmation JSONB,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 

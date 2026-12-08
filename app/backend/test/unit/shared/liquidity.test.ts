@@ -3,7 +3,6 @@ import {
   calculateMinimumPayouts,
   calculateRedemption,
   calculateWithdrawalQuote,
-  getWithdrawalTermsKey,
   toWithdrawalSettlementId,
   verifyWithdrawalLimits,
 } from '@canton-dex/shared';
@@ -119,22 +118,6 @@ describe('minimum payouts', () => {
     expect(() => calculateMinimumPayouts({ baseAmount: '1', quoteAmount: '1' }, toleranceBps, tokens)).toThrow(
       RangeError,
     );
-  });
-});
-
-describe('withdrawal terms key', () => {
-  const terms = { poolId: 'pool', lpAmount: '7.5', toleranceBps: 50 };
-
-  it('matches amounts that differ only in trailing zeros', () => {
-    expect(getWithdrawalTermsKey({ ...terms, lpAmount: '7.5000000000' })).toBe(getWithdrawalTermsKey(terms));
-  });
-
-  it.each([
-    ['the pool', { poolId: 'other' }],
-    ['the LP amount', { lpAmount: '7.4' }],
-    ['the tolerance', { toleranceBps: 51 }],
-  ])('tells terms apart by %s', (_case, changes) => {
-    expect(getWithdrawalTermsKey({ ...terms, ...changes })).not.toBe(getWithdrawalTermsKey(terms));
   });
 });
 

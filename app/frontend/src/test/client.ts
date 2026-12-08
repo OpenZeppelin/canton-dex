@@ -59,9 +59,6 @@ export function createClientForTest() {
       reconcileWithdrawal: vi
         .fn<DexClient['withdrawalRequests']['reconcileWithdrawal']>()
         .mockRejectedValue(unexpected),
-      recordWithdrawalRequest: vi
-        .fn<DexClient['withdrawalRequests']['recordWithdrawalRequest']>()
-        .mockRejectedValue(unexpected),
       listWithdrawalRequests: vi
         .fn<DexClient['withdrawalRequests']['listWithdrawalRequests']>()
         .mockRejectedValue(unexpected),
