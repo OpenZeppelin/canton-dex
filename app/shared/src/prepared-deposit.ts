@@ -115,6 +115,10 @@ export async function verifyPreparedDeposit(preparation: DepositPreparation, rev
     const token = getRecordFields(pool.get(`${asset}Token`));
     const instrumentId = getScalar(getRecordFields(token.get('instrument')).get('id'), 'text');
     verifyPreparedValue(instrumentId, 'The selected pool does not identify its deposit instruments');
+    verifyPreparedValue(
+      getScalar(token.get('decimals'), 'int64') === String(reviewed[`${asset}Decimals`]),
+      'The selected pool uses a token precision other than the review',
+    );
     return { instrumentId, amount: asset === 'base' ? expected.maxBaseAmount : expected.maxQuoteAmount };
   });
   return { hash, amounts };

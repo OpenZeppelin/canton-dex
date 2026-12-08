@@ -7,6 +7,9 @@ export type JsonObject = Record<string, unknown>;
 /** Canton fixes ledger time at preparation for choices that call getTime. Allow time to sequence the submission. */
 export const signingWindowMs = 45_000;
 
+/** The synchronizer's default ledger time record time tolerance: Canton records a transaction within this of its ledger time. */
+export const ledgerTimeToleranceMs = 60_000;
+
 /** Narrows an untyped contract payload field to an object; arrays and scalars are rejected. */
 export function requireObject(value: unknown): JsonObject {
   if (typeof value !== 'object' || value === null || Array.isArray(value))

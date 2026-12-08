@@ -15,6 +15,8 @@ const input = { poolId: 'pool', side: 'quote' as const, amount: '13', slippageBp
 const roundedAmounts = {
   baseAmount: '4.333334',
   quoteAmount: '13',
+  baseDecimals: 6,
+  quoteDecimals: 6,
   ...createShareAmounts('7.5055534994', '7.468025732'),
   ...createPriceRange('2.985', '3.015'),
 };
@@ -82,6 +84,9 @@ it.each([
   ['changes the entered side', { quoteAmount: '14' }],
   ['sets a lower LP minimum', { minLpOut: '7' }],
   ['widens the ratio band', { maxRatio: '3.016' }],
+  ['centres the ratio band away from the budgets', createPriceRange('9.95', '10.05')],
+  ['pairs a budget more than one token step outside the band', { baseAmount: '4.4' }],
+  ['declares a token precision coarser than its budget', { baseDecimals: 2 }],
 ])('rejects a quote that %s', (_label, changes) => {
   expect(() => {
     verifyDepositLimits({ input, ...roundedAmounts, ...changes });

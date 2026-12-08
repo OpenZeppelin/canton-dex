@@ -113,6 +113,7 @@ describe('deposit requests', () => {
     ['pool', { input: { ...quote.input, poolId: 'other' } }],
     ['budget', { baseAmount: '5' }],
     ['slippage', { minRatio: '0.1' }],
+    ['price band', { minRatio: '4.4775', maxRatio: '4.5225' }],
   ])('rejects a deposit quote with a different %s', async (_, change) => {
     const { client } = createClientWith({ ...quote, ...change });
     await expect(client.depositRequests.quoteDeposit(quote.input)).rejects.toThrow();

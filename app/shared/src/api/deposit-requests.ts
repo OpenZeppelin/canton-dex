@@ -1,7 +1,7 @@
 import { Type, type Static } from '@sinclair/typebox';
 import { MAX_DEPOSIT_SLIPPAGE_BPS, verifyDepositLimits } from '../deposit-quote.js';
 import { isPreparationExpired } from './party.js';
-import { DECIMAL, POSITIVE_DECIMAL, decimalToUnits } from './amounts.js';
+import { DAML_DECIMAL_PLACES, DECIMAL, POSITIVE_DECIMAL, decimalToUnits } from './amounts.js';
 import { createNonBlank, toTimestampMicros, walletSignature, type DisclosedContract } from './helpers.js';
 import type { PoolSummary } from './onboarding.js';
 
@@ -54,6 +54,8 @@ export const DepositQuote = Type.Object(
     baseAmount: depositAmount,
     quoteAmount: depositAmount,
     expectedLpAmount: depositAmount,
+    baseDecimals: Type.Integer({ minimum: 0, maximum: DAML_DECIMAL_PLACES }),
+    quoteDecimals: Type.Integer({ minimum: 0, maximum: DAML_DECIMAL_PLACES }),
     ...depositLimits,
     settlementDeadline: Type.String({ format: 'date-time' }),
   },
@@ -75,6 +77,8 @@ export function isSameDepositQuote(left: DepositQuote, right: DepositQuote): boo
   return (
     isSameDepositQuoteInput(left.input, right.input) &&
     left.stateCid === right.stateCid &&
+    left.baseDecimals === right.baseDecimals &&
+    left.quoteDecimals === right.quoteDecimals &&
     toTimestampMicros(left.settlementDeadline) === toTimestampMicros(right.settlementDeadline) &&
     amounts.every((field) => decimalToUnits(left[field]) === decimalToUnits(right[field]))
   );

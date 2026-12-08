@@ -116,6 +116,8 @@ export const cip103Deposit = {
     baseAmount: '10',
     quoteAmount: '15',
     expectedLpAmount: '10',
+    baseDecimals: 6,
+    quoteDecimals: 6,
     minLpOut: '9.95',
     minRatio: '1.4925',
     maxRatio: '1.5075',

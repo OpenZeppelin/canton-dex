@@ -46,9 +46,10 @@ export function getRecordFields(value: Value | undefined): Map<string, Value> {
 
 export function getScalar(
   value: Value | undefined,
-  kind: 'party' | 'text' | 'numeric' | 'contractId' | 'timestamp',
+  kind: 'party' | 'text' | 'numeric' | 'contractId' | 'timestamp' | 'int64',
 ): string | undefined {
   const sum = value?.sum;
+  if (sum?.oneofKind === 'int64' && kind === 'int64') return sum.int64;
   if (sum?.oneofKind === 'party' && kind === 'party') return sum.party;
   if (sum?.oneofKind === 'text' && kind === 'text') return sum.text;
   if (sum?.oneofKind === 'numeric' && kind === 'numeric') return sum.numeric;

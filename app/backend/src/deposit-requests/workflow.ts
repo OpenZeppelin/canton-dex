@@ -16,7 +16,7 @@ import {
   type DepositStatus,
   type DepositSubmission,
 } from '@canton-dex/shared';
-import { getLedgerErrorStatus, signingWindowMs } from '../canton/helpers.js';
+import { getLedgerErrorStatus, ledgerTimeToleranceMs, signingWindowMs } from '../canton/helpers.js';
 import { verifyWalletSignature } from '../canton/party-topology.js';
 import type { Caller } from '../iam/authentication.js';
 import { throwTopologyError } from '../onboarding/party-topology.js';
@@ -121,6 +121,16 @@ export async function prepareDeposit(
   return preparation;
 }
 
+/**
+ * The last record time at which the deposit can still commit. A signed Snap transaction expires at its maximum record
+ * time. A CIP-0103 wallet submits its own transaction, which the choice accepts only before the settlement deadline in
+ * ledger time, and Canton records it within the tolerance of that ledger time.
+ */
+function getSubmissionDeadline(preparation: DepositPreparation): string {
+  if (preparation.wallet === 'snap') return preparation.snap.expiresAt;
+  return new Date(Date.parse(preparation.quote.settlementDeadline) + ledgerTimeToleranceMs).toISOString();
+}
+
 async function confirmDeposit(
   { db, ledger }: DepositSigningServices,
   stored: StoredDepositPreparation,
@@ -129,11 +139,11 @@ async function confirmDeposit(
   const { preparation } = stored;
   const { requestId, command } = preparation;
   if (confirmed) return { outcome: 'confirmed', requestId };
+  const submissionDeadline = getSubmissionDeadline(preparation);
   // Read the participant's checkpoint before scanning through that point for the final time.
   const expired =
-    preparation.wallet === 'snap' &&
-    isPreparationExpired(preparation.snap.expiresAt) &&
-    (await ledger.hasRecordedAfter(command.synchronizerId, preparation.snap.expiresAt));
+    isPreparationExpired(submissionDeadline) &&
+    (await ledger.hasRecordedAfter(command.synchronizerId, submissionDeadline));
   const allocations = await ledger.findDepositAllocations(stored);
   if (!allocations) return { outcome: expired ? 'expired' : 'pending', requestId };
   await saveDepositConfirmation(db, requestId, allocations);

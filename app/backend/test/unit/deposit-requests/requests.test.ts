@@ -460,8 +460,7 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
       expect(deposits.executeDeposit).not.toHaveBeenCalled();
     });
 
-    it('prepares for CIP-0103 and confirms only its ledger submission', async () => {
-      const subject = 'deposit-linked';
+    async function quoteLinkedDeposit(subject: string) {
       const { id, partyId } = await app.approveSigner(subject);
       const route = `/v1/onboardings/${id}/party`;
       app.ledger.loadPingContext.mockResolvedValue({ operator: 'operator', beginOffset: 10 });
@@ -471,8 +470,12 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
       app.ledger.issue.mockResolvedValue({ updateId: 'access', grants: [createGrantFor(poolId)] });
       const linked = await request(subject, 'POST', route + '/confirm', { preparationId });
       expect(linked.json()).toMatchObject({ verifiedPartyId: partyId });
+      return (await requestQuote(subject)).json<DepositQuote>();
+    }
 
-      const quote = (await requestQuote(subject)).json<DepositQuote>();
+    it('prepares for CIP-0103 and confirms only its ledger submission', async () => {
+      const subject = 'deposit-linked';
+      const quote = await quoteLinkedDeposit(subject);
       const { requestId, prepare, status, submit } = depositRoutes(subject);
       expect((await prepare(quote)).json()).toMatchObject({ wallet: 'cip103', requestId, quote, outcome: 'prepared' });
       expect((await submit('signed')).statusCode).toBe(403);
@@ -494,6 +497,28 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
       expect((await status()).json()).toEqual({ outcome: 'expired', requestId });
       expect((await prepare(quote)).json()).toEqual({ outcome: 'expired', requestId });
       expect(deposits.prepareDeposit).toHaveBeenCalledOnce();
+    });
+
+    it('keeps an unsubmitted CIP-0103 preparation pending until the synchronizer passes the deadline and tolerance', async () => {
+      const subject = 'deposit-linked-expiry';
+      const quote = await quoteLinkedDeposit(subject);
+      const { requestId, prepare, status } = depositRoutes(subject);
+      const prepared = (await prepare(quote)).json<DepositPreparation>();
+      const deadline = Date.parse(quote.settlementDeadline);
+      const now = vi.spyOn(Date, 'now').mockReturnValue(deadline);
+      expect((await status()).json()).toEqual({ outcome: 'pending', requestId });
+      expect(deposits.hasRecordedAfter).not.toHaveBeenCalled();
+
+      const recordDeadline = new Date(deadline + 60_000).toISOString();
+      now.mockReturnValue(Date.parse(recordDeadline));
+      deposits.hasRecordedAfter.mockResolvedValue(false);
+      expect((await status()).json()).toEqual({ outcome: 'pending', requestId });
+      deposits.hasRecordedAfter.mockResolvedValue(true);
+      expect((await status()).json()).toEqual({ outcome: 'expired', requestId });
+      expect((await prepare(quote)).json()).toEqual({ outcome: 'expired', requestId });
+      expect(deposits.hasRecordedAfter).toHaveBeenCalledWith(prepared.command.synchronizerId, recordDeadline);
+      expect(deposits.prepareDeposit).toHaveBeenCalledOnce();
+      now.mockRestore();
     });
 
     it.each([

@@ -121,15 +121,20 @@ function depositSetup(walletKind: 'snap' | 'cip103' = 'snap') {
   const connection = createWalletConnectionForTest();
   connection.setSnapshot({ snapSession: { wallet, isCurrent: () => true } });
   vi.mocked(createWalletConnection).mockReturnValue(connection);
-  vi.mocked(client.depositRequests.quoteDeposit, { partial: true }).mockResolvedValue({
-    baseAmount: '0.25',
-    quoteAmount: '100.5',
-    expectedLpAmount: '3.25',
-    minLpOut: '3.23375',
-    minRatio: '399.99',
-    maxRatio: '404.01',
-    settlementDeadline: '2030-12-03T14:00:00Z',
-  });
+  vi.mocked(client.depositRequests.quoteDeposit, { partial: true }).mockImplementation((input) =>
+    Promise.resolve({
+      input,
+      baseAmount: '0.25',
+      quoteAmount: '100.5',
+      expectedLpAmount: '3.25',
+      baseDecimals: 6,
+      quoteDecimals: 6,
+      minLpOut: '3.23375',
+      minRatio: '399.99',
+      maxRatio: '404.01',
+      settlementDeadline: '2030-12-03T14:00:00Z',
+    }),
+  );
   // The UI forwards the preparation to its wallet adapter, which has its own command tests.
   vi.mocked(client.depositRequests.prepareDeposit, { partial: true }).mockImplementation((requestId, quote) =>
     Promise.resolve({ outcome: 'prepared', wallet: walletKind, requestId, quote }),
@@ -430,6 +435,7 @@ it('quotes the edited side and shows the exact amounts and limits before prepari
   expect(screen.getByText('100.5 cUSDC')).toBeDefined();
   expect(screen.getByText('3.25 LP')).toBeDefined();
   expect(screen.getByText('3.23375 LP')).toBeDefined();
+  expect(screen.getByText('50 bps (0.5%)')).toBeDefined();
   expect(client.depositRequests.prepareDeposit).not.toHaveBeenCalled();
 
   await clickButton('Edit amounts');
@@ -439,6 +445,11 @@ it('quotes the edited side and shows the exact amounts and limits before prepari
   client.depositRequests.quoteDeposit.mockRejectedValue(new Error('Quote unavailable'));
   fireEvent.change(screen.getByRole('textbox', { name: 'Deposit cUSDC' }), { target: { value: '120' } });
   fireEvent.change(screen.getByRole('textbox', { name: 'Maximum slippage (bps)' }), { target: { value: '100' } });
+  expect(screen.getByRole('textbox', { name: 'Maximum slippage (bps)' }).getAttribute('aria-describedby')).toBe(
+    screen.getByText('100 bps (1%)').id,
+  );
+  fireEvent.focus(screen.getByRole('button', { name: 'About basis points' }));
+  expect((await screen.findByRole('tooltip')).textContent).toContain('100 bps is 1%');
   await screen.findByText('Quote unavailable');
   expect(client.depositRequests.quoteDeposit.mock.lastCall?.[0]).toEqual({
     poolId: bitcoinPool.poolId,
@@ -467,6 +478,30 @@ it('asks the linked CIP-0103 wallet to submit before confirming the deposit with
   expect(approve.mock.lastCall?.[3]).toBe(partyId);
   expect(client.depositRequests.reconcileDeposit).toHaveBeenCalledExactlyOnceWith(requestId);
   expect(client.depositRequests.submitDeposit).not.toHaveBeenCalled();
+});
+
+it('keeps a failed CIP-0103 approval pending until the backend reports the request expired', async () => {
+  const { client, reviewDeposit, connection } = depositSetup('cip103');
+  connection.setSnapshot({ snapSession: null, cip103Wallet: createCip103WalletForTest() });
+  vi.spyOn(await import('@canton-dex/client/wallets'), 'approveCip103Deposit').mockImplementation(
+    (_wallet, _preparation, _quote, _partyId, onBeforeApproval) => {
+      onBeforeApproval();
+      return Promise.reject(new Error('Wallet Gateway unavailable'));
+    },
+  );
+  client.depositRequests.reconcileDeposit
+    .mockImplementationOnce(createStatusReply('pending'))
+    .mockImplementation(createStatusReply('expired'));
+  await reviewDeposit();
+  await clickButton('Sign deposit request');
+  await screen.findByText('Wallet Gateway unavailable');
+  expect(screen.getByText(/the request expires and you can review a new quote/)).toBeDefined();
+
+  await clickButton('Check status');
+  await screen.findByText('The deposit preparation expired. Review a new quote.');
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Sign deposit request' }).disabled).toBe(true);
+  const requestId = client.depositRequests.prepareDeposit.mock.calls[0]?.[0];
+  expect(client.depositRequests.reconcileDeposit.mock.calls).toEqual([[requestId], [requestId]]);
 });
 
 it('uses a new request ID when another trader submits the same deposit after a lost response', async () => {

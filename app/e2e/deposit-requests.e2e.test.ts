@@ -35,14 +35,17 @@ describe('deposit requests', () => {
     if (!partyId) throw new Error('The registration confirmed no party');
 
     const { poolId, baseSymbol, quoteSymbol } = pool;
-    const assets = [baseSymbol, quoteSymbol].sort();
-    const amounts = assets.map((instrumentId) => ({ instrumentId, amount: '20' }));
+    const amounts = [
+      { instrumentId: baseSymbol, amount: '0.1' },
+      { instrumentId: quoteSymbol, amount: '20000' },
+    ];
     const funding = await faucet.prepareClaim({ amounts });
     await faucet.submitClaim({ grantId: funding.grantId, signature: wallet.sign(funding.hash) });
 
     const requestId = randomUUID();
-    const quote = await depositRequests.quoteDeposit({ poolId, amount: '2', side: 'base', slippageBps: 50 });
-    expect(quote).toMatchObject({ baseAmount: '2', quoteAmount: '2', expectedLpAmount: '2', minLpOut: '1.99' });
+    const quote = await depositRequests.quoteDeposit({ poolId, amount: '0.01', side: 'base', slippageBps: 50 });
+    // The demo pool opens at 100,000 quote tokens per base token.
+    expect(quote).toMatchObject({ baseAmount: '0.01', quoteAmount: '1000', baseDecimals: 6, quoteDecimals: 6 });
     const prepared = await depositRequests.prepareDeposit(requestId, quote);
     if (prepared.outcome !== 'prepared' || prepared.wallet !== 'snap')
       throw new Error('The venue returned no Snap preparation');
@@ -67,9 +70,11 @@ describe('deposit requests', () => {
     await expect.poll(() => depositRequests.reconcileDeposit(requestId)).toEqual(confirmed);
     await expect(depositRequests.prepareDeposit(requestId, quote)).resolves.toEqual(confirmed);
     await expect(depositRequests.submitDeposit(requestId, { signature })).resolves.toEqual(confirmed);
-    const balances = await faucet.listBalances();
-    expect(balances.toSorted((a, b) => a.instrumentId.localeCompare(b.instrumentId))).toMatchObject(
-      assets.map((instrumentId) => ({ instrumentId, available: '18', locked: '2' })),
+    expect(await faucet.listBalances()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ instrumentId: baseSymbol, available: '0.09', locked: '0.01' }),
+        expect.objectContaining({ instrumentId: quoteSymbol, available: '19000', locked: '1000' }),
+      ]),
     );
     expect(await operator.client.pools.listPools()).toContainEqual(pool);
   });
