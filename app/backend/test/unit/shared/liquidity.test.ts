@@ -102,8 +102,9 @@ describe('minimum payouts', () => {
 
   it.each([
     ['no tolerance', 0, { baseAmount: '4.333333', quoteAmount: '13' }],
-    ['half a percent, rounded down to each token', 50, { baseAmount: '4.311666', quoteAmount: '12' }],
-    ['the maximum tolerance', 5000, { baseAmount: '2.166666', quoteAmount: '6' }],
+    ['one basis point, rounded up so a coarse payout keeps it', 1, { baseAmount: '4.3329', quoteAmount: '13' }],
+    ['half a percent, rounded up to each token', 50, { baseAmount: '4.311667', quoteAmount: '13' }],
+    ['the maximum tolerance', 5000, { baseAmount: '2.166667', quoteAmount: '7' }],
   ])('keeps the quote within %s', (_case, toleranceBps, expected) => {
     expect(calculateMinimumPayouts({ baseAmount: '4.333333', quoteAmount: '13' }, toleranceBps, tokens)).toEqual(
       expected,
@@ -128,7 +129,7 @@ describe('withdrawal quote', () => {
     baseAmount: '10',
     quoteAmount: '30',
     minBaseOut: '9.95',
-    minQuoteOut: '29',
+    minQuoteOut: '30',
     baseDecimals: 6,
     quoteDecimals: 0,
   };
@@ -141,6 +142,7 @@ describe('withdrawal quote', () => {
   it.each([
     ['an LP amount above the supply', { lpAmount: '150.0000000001' }, {}, 'invalid-amount'],
     ['an LP amount that redeems to nothing', { lpAmount: '0.0000000001' }, {}, 'invalid-amount'],
+    ['an LP amount that pays nothing of the coarser token', { lpAmount: '0.1' }, {}, 'invalid-amount'],
     ['a pool without LP supply', {}, { lpTokenSupply: '0' }, 'invalid-pool'],
     ['a tolerance above the maximum', { toleranceBps: 5001 }, {}, 'invalid-tolerance'],
   ] as const)('reports the cause for %s', (_label, changes, poolChanges, outcome) => {
@@ -149,7 +151,9 @@ describe('withdrawal quote', () => {
 
   it.each([
     ['lowers a minimum', { minBaseOut: '9' }],
-    ['raises a minimum above the tolerance', { minQuoteOut: '30' }],
+    ['rounds a coarse minimum down past the tolerance', { minQuoteOut: '29' }],
+    ['raises a minimum above the tolerance', { minBaseOut: '9.96' }],
+    ['pays nothing of one token', { baseAmount: '0', minBaseOut: '0' }],
     ['states a payout finer than its token', { quoteAmount: '30.5' }],
     ['changes the tolerance', { input: { ...input, toleranceBps: 100 } }],
   ])('rejects a quote that %s', (_label, changes) => {

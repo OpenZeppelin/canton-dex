@@ -48,7 +48,11 @@ function createWithdrawalServices({
       if (result.outcome === 'invalid-tolerance')
         throw new HttpError(400, 'Invalid withdrawal tolerance', 'INVALID_REQUEST');
       if (result.outcome !== 'quoted')
-        throw new HttpError(400, 'This LP amount redeems to nothing or exceeds the pool supply', 'INVALID_REQUEST');
+        throw new HttpError(
+          400,
+          'This LP amount exceeds the pool supply or pays nothing of a pool token',
+          'INVALID_REQUEST',
+        );
       return { party, pool, quote: { input, stateCid: pool.stateCid, ...result.amounts, settlementDeadline } };
     },
     isSameQuote: isSameWithdrawalQuote,
