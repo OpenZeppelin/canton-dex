@@ -1,17 +1,18 @@
 import type { LiquidityPreparation, LiquidityRequestTerms } from '@canton-dex/shared';
-import { requireList, requireObject, requireText, toDisclosedContract } from '../canton/helpers.js';
+import { parseCantonError, requireList, requireObject, requireText, toDisclosedContract } from '../canton/helpers.js';
 import { scanHistory } from '../canton/history.js';
 import {
   createExerciseCommand,
   findArchivedContractOffset,
   getChoiceExercises,
+  isContractAbsentAtOffset,
   type Contract,
   type Transaction,
 } from '../canton/ledger.js';
-import type { GrantArchivedOutcome, SettlementResult, StoredRequestConfirmation } from '../platform/database.js';
+import type { GrantRejection, SettlementResult, StoredRequestConfirmation } from '../platform/database.js';
 import type { SettlementAttempt, SettlementSubmission } from '../settlements/settlement-engine.js';
 import { loadPackages } from '../venue/packages.js';
-import { listVenueContracts, loadVenueDvv, operatorLedger } from '../venue/pools.js';
+import { listVenueContracts, loadVenueDvv, loadVenueSynchronizer, operatorLedger } from '../venue/pools.js';
 import { listLiquidityTokenDisclosures } from './request-ledger.js';
 
 interface SettlementKind<Quote> {
@@ -26,11 +27,13 @@ interface ConfirmedRequest<Quote> {
   allocations: Pick<StoredRequestConfirmation, 'baseAllocation' | 'quoteAllocation' | 'lpAllocation'>;
 }
 
+/** Requires exactly one match for a settlement dependency in the venue's active contracts. */
 function requireSingleContract([contract, duplicate]: Contract[]) {
   if (!contract || duplicate) throw new Error('Cannot identify a unique active contract for liquidity settlement');
   return contract;
 }
 
+/** Loads the operator's current delegation, pool state and disclosures needed to settle against those reserves. */
 async function loadSettlementContracts(operator: string, poolId: string) {
   const [dvv, templates] = await Promise.all([loadVenueDvv(operator), loadPackages()]);
   if (!dvv) throw new Error('The settlement operator lacks venue rights');
@@ -61,9 +64,11 @@ async function loadSettlementContracts(operator: string, poolId: string) {
   };
 }
 
+/** Builds the ledger adapter that submits and recognizes settlements for one liquidity choice. */
 export function createSettlementLedger<Quote>({ choice, toTerms, parseSettlementId }: SettlementKind<Quote>) {
   type Attempt = SettlementAttempt<ConfirmedRequest<Quote>>;
 
+  /** Builds a batch entry from the trader's original grant, quoted terms and confirmed allocations. */
   function toSettlementRequest({ preparation: { command, quote, requestId }, allocations }: ConfirmedRequest<Quote>) {
     const { baseAllocation, quoteAllocation, lpAllocation } = allocations;
     const extraArgs = { context: { values: {} }, meta: { values: {} } };
@@ -81,7 +86,32 @@ export function createSettlementLedger<Quote>({ choice, toTerms, parseSettlement
     };
   }
 
-  async function submitSettlement(attempt: Attempt): Promise<SettlementSubmission<GrantArchivedOutcome>> {
+  /**
+   * Returns the original grant's archive offset or, if its events are unavailable, the offset of a snapshot
+   * proving its absence. The engine must check settlement history through that offset before recording a rejection.
+   */
+  async function findGrantRejection(dvv: string, attempt: Attempt): Promise<GrantRejection | undefined> {
+    const { grantContractId: contractId, grantTemplateId, synchronizerId } = attempt.requests[0].preparation.command;
+    try {
+      const ledgerOffset = await findArchivedContractOffset(operatorLedger.api, contractId, dvv);
+      if (ledgerOffset !== undefined) return { outcome: 'grant-archived', contractId, ledgerOffset };
+    } catch (error) {
+      if (parseCantonError(error).code !== 'CONTRACT_EVENTS_NOT_FOUND') throw error;
+      // A pruned grant can only be ruled out from its stakeholder's view on the original synchronizer.
+      if ((await loadVenueSynchronizer(dvv)) !== synchronizerId) return undefined;
+      const { access } = await loadPackages();
+      const templateQuery = access.id === grantTemplateId ? access.query : undefined;
+      const ledgerOffset = await operatorLedger.loadLedgerEnd();
+      if (
+        ledgerOffset >= attempt.beginOffset &&
+        (await isContractAbsentAtOffset(operatorLedger.api, dvv, contractId, ledgerOffset, templateQuery))
+      )
+        return { outcome: 'grant-inactive', contractId, ledgerOffset };
+    }
+  }
+
+  /** Submits with the attempt's command ID. A failed submit can return rejection evidence for the engine to verify. */
+  async function submitSettlement(attempt: Attempt): Promise<SettlementSubmission<GrantRejection>> {
     const { operator, poolId, requests, commandId, beginOffset } = attempt;
     const { dvv, delegation, delegationCid, configCid, stateCid, disclosedContracts } = await loadSettlementContracts(
       operator,
@@ -107,11 +137,8 @@ export function createSettlementLedger<Quote>({ choice, toTerms, parseSettlement
       return { outcome: 'submitted' };
     } catch (error) {
       // Even a skipped request fetches its original grant. Expiry can skip it without touching any allocations.
-      const contractId = requests[0].preparation.command.grantContractId;
-      const ledgerOffset = await findArchivedContractOffset(operatorLedger.api, contractId, dvv);
-      if (ledgerOffset !== undefined) {
-        return { outcome: 'rejected', ledgerOffset, result: { outcome: 'grant-archived', contractId, ledgerOffset } };
-      }
+      const result = await findGrantRejection(dvv, attempt);
+      if (result) return { outcome: 'rejected', ledgerOffset: result.ledgerOffset, result };
       throw error;
     }
   }
@@ -155,6 +182,7 @@ export function createSettlementLedger<Quote>({ choice, toTerms, parseSettlement
     throw new Error('Invalid outcome or pool state in liquidity settlement');
   }
 
+  /** Scans the operator's history from the attempt's checkpoint for the outcome of its recorded command. */
   async function findSettlement(attempt: Attempt) {
     const { delegation } = await loadPackages();
     return scanHistory(

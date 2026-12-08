@@ -78,7 +78,7 @@ async function findRequestPool(partyId: string, poolId: string) {
 
 export type RequestPool = NonNullable<Awaited<ReturnType<typeof findRequestPool>>>;
 
-/** Discloses the configured token factories and any reserve holdings the command spends. */
+/** Discloses the configured token factories and any reserve holdings the command spends, once per contract. */
 export async function listLiquidityTokenDisclosures(
   dvv: string,
   config: Contract,

@@ -80,13 +80,13 @@ export type SettlementResult =
   | { outcome: 'settled'; updateId: string; receiptCid: string; stateCid: string }
   | { outcome: 'skipped'; updateId: string; reason: string };
 
-export interface GrantArchivedOutcome {
-  outcome: 'grant-archived';
+export interface GrantRejection {
+  outcome: 'grant-archived' | 'grant-inactive';
   contractId: string;
   ledgerOffset: number;
 }
 
-export type StoredSettlementResult = SettlementResult | GrantArchivedOutcome;
+export type StoredSettlementResult = SettlementResult | GrantRejection;
 
 export interface DepositRequestsTable {
   id: string;

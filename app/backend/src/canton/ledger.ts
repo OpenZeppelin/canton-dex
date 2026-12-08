@@ -219,6 +219,7 @@ export async function findActiveContractEvent(
   return !archived && event?.contractId === contractId ? event : undefined;
 }
 
+/** Returns the archive offset when the participant supplies a matching archival event visible to the reader. */
 export async function findArchivedContractOffset(api: LedgerApi, contractId: string, reader: string) {
   const { archived } = await loadContractEvents(api, contractId, reader);
   const event = archived?.archivedEvent;
@@ -258,6 +259,7 @@ export type Command = LedgerCommonSchemas['Command'];
 
 export type Transaction = LedgerCommonSchemas['JsTransaction'];
 
+/** Returns exercises of the named choice on the exact template, in transaction order. */
 export function getChoiceExercises(tx: Transaction, templateId: string, choice: string) {
   return tx.events.flatMap((event) => {
     if (!('ExercisedEvent' in event)) return [];
@@ -337,13 +339,14 @@ export async function listActiveContracts(
   });
 }
 
-/** Reads creation events for a template or interface filter at one ledger end, across all pages. */
-export async function listActiveEvents(
+/** Streams entries at a fixed offset. Throws if a page changes the snapshot or repeats a cursor. */
+async function* listActiveContractEntries(
   api: LedgerApi,
   activeAtOffset: number,
   eventFormat: ReturnType<typeof EventFilterBySetup>,
+  includeIncompleteReassignments = false,
 ) {
-  const events: LedgerCommonSchemas['CreatedEvent'][] = [];
+  if (!Number.isSafeInteger(activeAtOffset) || activeAtOffset < 0) throw new Error('Invalid active-contract offset');
   let pageToken = '';
   const seen = new Set<string>();
   // UPGRADE(wallet-sdk 1.7): its raw continuation filters on createArgument.owner; its paginated
@@ -353,20 +356,65 @@ export async function listActiveEvents(
       body: {
         activeAtOffset,
         eventFormat,
+        ...(includeIncompleteReassignments && { includeIncompleteReassignments }),
         ...(pageToken ? { pageToken } : {}),
         maxPageSize: ACTIVE_CONTRACTS_PAGE_SIZE,
       },
     });
     if (page.activeAtOffset !== activeAtOffset) throw new Error('Participant changed the active-contract snapshot');
-    for (const { contractEntry } of page.activeContracts) {
-      if (contractEntry && 'JsActiveContract' in contractEntry)
-        events.push(contractEntry.JsActiveContract.createdEvent);
-    }
     pageToken = page.nextPageToken ?? '';
+    if (typeof pageToken !== 'string') throw new Error('Invalid active-contract cursor');
     if (pageToken && seen.has(pageToken)) throw new Error('Participant repeated the active-contract cursor');
     seen.add(pageToken);
+    if (!Array.isArray(page.activeContracts)) throw new Error('Invalid active-contract page');
+    yield* page.activeContracts;
   } while (pageToken);
+}
+
+/** Reads creation events for a template or interface filter at one ledger end, across all pages. */
+export async function listActiveEvents(
+  api: LedgerApi,
+  activeAtOffset: number,
+  eventFormat: ReturnType<typeof EventFilterBySetup>,
+) {
+  const events: LedgerCommonSchemas['CreatedEvent'][] = [];
+  for await (const { contractEntry } of listActiveContractEntries(api, activeAtOffset, eventFormat)) {
+    if (contractEntry && 'JsActiveContract' in contractEntry) events.push(contractEntry.JsActiveContract.createdEvent);
+  }
   return events;
+}
+
+/**
+ * Checks a stakeholder's snapshot for the contract, including incomplete reassignments.
+ * Supply a template query known to cover the contract, or omit it to scan all templates visible to the reader.
+ * Returns true only after checking every page.
+ */
+export async function isContractAbsentAtOffset(
+  api: LedgerApi,
+  reader: string,
+  contractId: string,
+  offset: number,
+  templateQuery?: string,
+): Promise<boolean> {
+  const identifierFilter = templateQuery
+    ? { TemplateFilter: { value: { templateId: templateQuery } } }
+    : { WildcardFilter: { value: {} } };
+  const eventFormat = { filtersByParty: { [reader]: { cumulative: [{ identifierFilter }] } } };
+  for await (const { contractEntry } of listActiveContractEntries(api, offset, eventFormat, true)) {
+    if (!contractEntry || Object.keys(contractEntry).length !== 1) return false;
+    let event: LedgerCommonSchemas['CreatedEvent'];
+    if ('JsActiveContract' in contractEntry) event = contractEntry.JsActiveContract.createdEvent;
+    else if ('JsIncompleteAssigned' in contractEntry)
+      event = contractEntry.JsIncompleteAssigned.assignedEvent.createdEvent;
+    else if ('JsIncompleteUnassigned' in contractEntry) {
+      const { createdEvent, unassignedEvent } = contractEntry.JsIncompleteUnassigned;
+      if (unassignedEvent.contractId !== createdEvent.contractId) return false;
+      event = createdEvent;
+    } else return false;
+    if (!event.templateId || typeof event.templateId !== 'string' || requireText(event.contractId) === contractId)
+      return false;
+  }
+  return true;
 }
 
 /** One service identity's connection to the participant: typed Ledger API calls, the Wallet SDK and snapshot reads. */

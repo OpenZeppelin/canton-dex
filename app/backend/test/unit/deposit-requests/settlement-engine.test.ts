@@ -15,6 +15,7 @@ vi.mock(import('../../../src/deposit-requests/settlement-ledger.js'));
 
 const settled = { outcome: 'settled', receiptCid: 'receipt', stateCid: 'successor', updateId: 'settlement' } as const;
 const archivedGrant = { outcome: 'grant-archived', contractId: 'archived-grant', ledgerOffset: 120 } as const;
+const inactiveGrant = { outcome: 'grant-inactive', contractId: 'inactive-grant', ledgerOffset: 120 } as const;
 const skipped = { outcome: 'skipped', reason: 'BelowMinLpOut', updateId: 'skip' } as const;
 
 describe.skipIf(!hasDatabase)('deposit settlement engine', () => {
@@ -179,12 +180,25 @@ describe.skipIf(!hasDatabase)('deposit settlement engine', () => {
   });
 
   it.each([
-    ['incomplete', { outcome: 'incomplete' }, { outcome: 'absent', end: 120 }, archivedGrant],
-    ['behind the archive', { outcome: 'absent', end: 119 }, { outcome: 'found', end: 121, result: settled }, settled],
-  ] as const)('keeps the deposit pending while history is %s', async (_label, inconclusive, finalScan, expected) => {
-    const first = await seedConfirmedDeposit('pool', archivedGrant.contractId);
+    ['incomplete', archivedGrant, { outcome: 'incomplete' }, { outcome: 'absent', end: 120 }, archivedGrant],
+    [
+      'behind the archive',
+      archivedGrant,
+      { outcome: 'absent', end: 119 },
+      { outcome: 'found', end: 121, result: settled },
+      settled,
+    ],
+    [
+      'behind the snapshot',
+      inactiveGrant,
+      { outcome: 'absent', end: 119 },
+      { outcome: 'absent', end: 120 },
+      inactiveGrant,
+    ],
+  ] as const)('waits while history is %s', async (_label, grant, inconclusive, finalScan, expected) => {
+    const first = await seedConfirmedDeposit('pool', grant.contractId);
     const next = await seedConfirmedDeposit('pool');
-    const rejection = { outcome: 'rejected', ledgerOffset: archivedGrant.ledgerOffset, result: archivedGrant } as const;
+    const rejection = { outcome: 'rejected', ledgerOffset: grant.ledgerOffset, result: grant } as const;
     ledger.submitSettlement.mockResolvedValueOnce(rejection).mockResolvedValueOnce(rejection);
     ledger.findSettlement
       .mockResolvedValueOnce({ outcome: 'absent', end: 100 })

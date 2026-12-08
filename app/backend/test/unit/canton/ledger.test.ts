@@ -10,6 +10,7 @@ import {
   type Transaction,
   createExerciseCommand,
   hasRecordedAfter,
+  isContractAbsentAtOffset,
   Ledger,
 } from '../../../src/canton/ledger.js';
 import { listHoldingContracts } from '../../../src/canton/holdings.js';
@@ -79,6 +80,67 @@ it.each([
     'POST /v2/events/events-by-contract-id': archivedEvent ? { archived: { archivedEvent } } : {},
   });
   await expect(findArchivedContractOffset(api, 'cid', 'reader')).resolves.toBe(expected);
+});
+
+const targetEvent = { templateId: delegation.id, contractId: 'target' };
+const otherEvent = { ...targetEvent, contractId: 'other' };
+const oldTemplateId = 'old-package:VenueDelegation:VenueDelegation';
+
+it.each([
+  ['active', { JsActiveContract: { createdEvent: targetEvent } }, false],
+  ['being assigned', { JsIncompleteAssigned: { assignedEvent: { createdEvent: targetEvent } } }, false],
+  ['being unassigned', { JsIncompleteUnassigned: { createdEvent: targetEvent, unassignedEvent: targetEvent } }, false],
+  ['absent', { JsIncompleteUnassigned: { createdEvent: otherEvent, unassignedEvent: otherEvent } }, true],
+  ['unidentifiable', { JsEmpty: {} }, false],
+  ['missing its template ID', { JsActiveContract: { createdEvent: { contractId: 'other' } } }, false],
+  [
+    'absent across package versions',
+    { JsActiveContract: { createdEvent: { ...otherEvent, templateId: oldTemplateId } } },
+    true,
+  ],
+] as const)('checks whether the contract is %s on the last snapshot page', async (_case, contractEntry, expected) => {
+  const { api, transport } = createFakeLedger({
+    'POST /v2/state/active-contracts-page': ({ body }: { body: { pageToken?: string } }) =>
+      body.pageToken
+        ? { activeAtOffset: 12, activeContracts: [{ contractEntry }] }
+        : { activeAtOffset: 12, activeContracts: [], nextPageToken: 'next' },
+  });
+  await expect(isContractAbsentAtOffset(api, 'reader', 'target', 12, delegation.query)).resolves.toBe(expected);
+  const identifierFilter = { TemplateFilter: { value: { templateId: delegation.query } } };
+  const eventFormat = { filtersByParty: { reader: { cumulative: [{ identifierFilter }] } } };
+  const body = { eventFormat, activeAtOffset: 12, includeIncompleteReassignments: true };
+  expect(transport.post.mock.calls).toMatchObject([
+    ['/v2/state/active-contracts-page', { body }],
+    ['/v2/state/active-contracts-page', { body: { ...body, pageToken: 'next' } }],
+  ]);
+});
+
+it('finds an older package contract in the reader’s wildcard snapshot', async () => {
+  const createdEvent = { ...targetEvent, templateId: oldTemplateId };
+  const { api, transport } = createFakeLedger({
+    'POST /v2/state/active-contracts-page': {
+      activeAtOffset: 12,
+      activeContracts: [{ contractEntry: { JsActiveContract: { createdEvent } } }],
+    },
+  });
+  await expect(isContractAbsentAtOffset(api, 'reader', 'target', 12)).resolves.toBe(false);
+  expect(transport.post.mock.lastCall?.[1]).toMatchObject({
+    body: {
+      eventFormat: {
+        filtersByParty: { reader: { cumulative: [{ identifierFilter: { WildcardFilter: { value: {} } } }] } },
+      },
+    },
+  });
+});
+
+it.each([
+  ['offset changed', { activeAtOffset: 13, activeContracts: [] }],
+  ['repeated cursor', { activeAtOffset: 12, activeContracts: [], nextPageToken: 'repeat' }],
+  ['invalid cursor', { activeAtOffset: 12, activeContracts: [], nextPageToken: false }],
+  ['missing entries', { activeAtOffset: 12 }],
+])('rejects an inconclusive absence check with %s', async (_case, page) => {
+  const { api } = createFakeLedger({ 'POST /v2/state/active-contracts-page': page });
+  await expect(isContractAbsentAtOffset(api, 'reader', 'target', 12)).rejects.toThrow();
 });
 
 it('reads usable holding views across pages from offset zero', async () => {

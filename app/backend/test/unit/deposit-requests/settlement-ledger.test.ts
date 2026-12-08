@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { SETTLE_DEPOSITS_CHOICE, settlementLedger } from '../../../src/deposit-requests/settlement-ledger.js';
-import type { Transaction } from '../../../src/canton/ledger.js';
-import { operatorLedger } from '../../../src/venue/pools.js';
+import * as canton from '../../../src/canton/ledger.js';
+import * as venue from '../../../src/venue/pools.js';
 import {
   allocations,
   createStoredDepositPreparation,
@@ -11,9 +11,10 @@ import {
   mockDepositVenue,
   stateCid,
 } from '../../deposit-fixture.js';
-import { createContract, createFakeLedger } from '../../ledger-fixture.js';
+import { createCantonError, createContract, createFakeLedger } from '../../ledger-fixture.js';
 import { venueTemplates } from '../../venue-fixture.js';
 
+const { operatorLedger } = venue;
 const { preparation, settlementId } = createStoredDepositPreparation(depositTerms.requestId, depositPoolId);
 const attempt: Parameters<typeof settlementLedger.submitSettlement>[0] = {
   poolId: depositPoolId,
@@ -43,16 +44,18 @@ const exercise = {
 };
 afterEach(() => vi.restoreAllMocks());
 
-function mockSettlementVenue(archivedEvent?: { contractId: string; offset: number }) {
+function mockSettlementVenue(archivedEvent?: { contractId: string; offset: number }, grantLookupError?: Error) {
   const { lookup } = mockDepositVenue();
   const { api } = createFakeLedger({
-    'POST /v2/events/events-by-contract-id': ({ body }: { body: { contractId: string } }) =>
-      archivedEvent?.contractId === body.contractId
+    'POST /v2/events/events-by-contract-id': ({ body }: { body: { contractId: string } }) => {
+      if (grantLookupError && body.contractId === item.accessCid) throw grantLookupError;
+      return archivedEvent?.contractId === body.contractId
         ? { archived: { archivedEvent } }
-        : { created: { createdEvent: createContract('registry:Token:Token', body.contractId, {}) } },
+        : { created: { createdEvent: createContract('registry:Token:Token', body.contractId, {}) } };
+    },
   });
   lookup.mockImplementation(api.post);
-  return vi.spyOn(operatorLedger, 'submit').mockResolvedValue({ commandId: attempt.commandId } as Transaction);
+  return vi.spyOn(operatorLedger, 'submit').mockResolvedValue({ commandId: attempt.commandId } as canton.Transaction);
 }
 
 it('submits the signed request under the active delegation with both reserve holdings and registry disclosures', async () => {
@@ -144,4 +147,61 @@ it.each([
   const rejection = new Error('Submit failed');
   submit.mockRejectedValue(rejection);
   await expect(settlementLedger.submitSettlement(attempt)).rejects.toBe(rejection);
+});
+
+function mockGrantSnapshot({
+  lookupError = createCantonError({ code: 'CONTRACT_EVENTS_NOT_FOUND' }),
+  sync = 'sync',
+  offset = 14,
+  absent = true,
+} = {}) {
+  const submit = mockSettlementVenue(undefined, lookupError);
+  submit.mockRejectedValue(new Error('Submit failed'));
+  const synchronizer = vi.spyOn(venue, 'loadVenueSynchronizer').mockResolvedValue(sync);
+  vi.spyOn(operatorLedger, 'loadLedgerEnd').mockResolvedValue(offset);
+  const snapshot = vi.spyOn(canton, 'isContractAbsentAtOffset').mockResolvedValue(absent);
+  return { synchronizer, snapshot };
+}
+
+it('reports the original grant inactive at the offset of its absence', async () => {
+  const { synchronizer, snapshot } = mockGrantSnapshot();
+  await expect(settlementLedger.submitSettlement(attempt)).resolves.toEqual({
+    outcome: 'rejected',
+    ledgerOffset: 14,
+    result: { outcome: 'grant-inactive', contractId: item.accessCid, ledgerOffset: 14 },
+  });
+  expect(synchronizer).toHaveBeenCalledExactlyOnceWith('dvv');
+  expect(snapshot).toHaveBeenCalledExactlyOnceWith(
+    operatorLedger.api,
+    'dvv',
+    item.accessCid,
+    14,
+    venueTemplates.access.query,
+  );
+});
+
+it('checks all visible templates when the recorded grant belongs to an older package', async () => {
+  const { snapshot } = mockGrantSnapshot({ absent: false });
+  const command = { ...preparation.command, grantTemplateId: 'different:Pool:PoolAccess' };
+  const request = { ...attempt.requests[0], preparation: { ...preparation, command } };
+  await expect(settlementLedger.submitSettlement({ ...attempt, requests: [request] })).rejects.toThrow('Submit failed');
+  expect(snapshot).toHaveBeenCalledExactlyOnceWith(operatorLedger.api, 'dvv', item.accessCid, 14, undefined);
+});
+
+it.each([
+  ['a 404 without the Canton error code', { lookupError: createCantonError({ status: 404 }) }, 0],
+  ['a different synchronizer', { sync: 'other' }, 0],
+  ['a snapshot behind the attempt', { offset: attempt.beginOffset - 1 }, 0],
+  ['the original grant still active', { absent: false }, 1],
+] as const)('keeps the attempt open after %s', async (_label, options, reads) => {
+  const { snapshot } = mockGrantSnapshot(options);
+  await expect(settlementLedger.submitSettlement(attempt)).rejects.toThrow();
+  expect(snapshot.mock.calls).toHaveLength(reads);
+});
+
+it('keeps the attempt open when the snapshot cannot be read', async () => {
+  const { snapshot } = mockGrantSnapshot();
+  snapshot.mockRejectedValue(createCantonError({ code: 'PERMISSION_DENIED' }));
+  await expect(settlementLedger.submitSettlement(attempt)).rejects.toThrow();
+  expect(snapshot).toHaveBeenCalledOnce();
 });
