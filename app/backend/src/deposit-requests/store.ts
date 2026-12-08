@@ -68,6 +68,40 @@ export function saveDepositPreparation(
     .executeTakeFirst();
 }
 
+/** Reserves due preparations until the next retry, so ledger reads can run outside the database lock. */
+export async function claimPendingDepositPreparations(db: Db, limit: number, retryDelayMs: number) {
+  const rows = await db
+    .with('due', (db) =>
+      db
+        .selectFrom('deposit_requests')
+        .select('id')
+        .where('confirmation', 'is', null)
+        .where('reconcile_after', '<=', sql<string>`now()`)
+        .orderBy('reconcile_after')
+        .orderBy('id')
+        .limit(limit)
+        .forUpdate()
+        .skipLocked(),
+    )
+    .updateTable('deposit_requests')
+    .from('due')
+    .whereRef('deposit_requests.id', '=', 'due.id')
+    .set({ reconcile_after: sql<string>`now() + ${retryDelayMs} * interval '1 millisecond'` })
+    .returning('preparation')
+    .execute();
+  return rows.map(({ preparation }) => preparation);
+}
+
+/** Stops polling an unconfirmed preparation after the ledger proves it expired. */
+export async function markDepositReconciliationExpired(db: Db, requestId: string) {
+  await db
+    .updateTable('deposit_requests')
+    .set({ reconcile_after: null })
+    .where('id', '=', requestId)
+    .where('confirmation', 'is', null)
+    .execute();
+}
+
 /** Reads the requests of the operator's pools a page at a time, newest first. */
 export function loadDepositRequestPage(db: Db, pools: readonly PoolSummary[], query: LiquidityRequestListQuery) {
   return loadRequestPage(db, 'deposit_requests', pools, query, async (requestIds) => {

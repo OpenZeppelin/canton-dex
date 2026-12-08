@@ -1,6 +1,8 @@
 import { createRemoteJWKSet } from 'jose';
+import { depositLedger } from './deposit-requests/deposit-ledger.js';
 import { settlementLedger } from './deposit-requests/settlement-ledger.js';
 import { depositSettlementStore } from './deposit-requests/store.js';
+import { reconcilePendingDeposits } from './deposit-requests/workflow.js';
 import { createSettlementEngine } from './settlements/settlement-engine.js';
 import { faucetLedger } from './faucet/faucet-ledger.js';
 import { externalParties } from './onboarding/external-parties.js';
@@ -34,11 +36,26 @@ const settlementEngine = createSettlementEngine(settlementDb, depositSettlementS
   app.log.error({ err }, 'Deposit settlement failed');
 });
 const settlementPollIntervalMs = 1_000;
-const settlementTimer = setInterval(() => void settlementEngine.poll(), settlementPollIntervalMs);
-void settlementEngine.poll();
+function reportReconciliationError(err: unknown, requestId?: string) {
+  app.log.error({ err, requestId }, 'Deposit reconciliation failed');
+}
+let reconciliation: Promise<void> | undefined;
+
+/** Polls for wallet approvals and settlements independently so a slow ledger read cannot delay the other pass. */
+function pollDeposits() {
+  void settlementEngine.poll();
+  reconciliation ??= reconcilePendingDeposits({ db, ledger: depositLedger }, reportReconciliationError)
+    .catch(reportReconciliationError)
+    .finally(() => {
+      reconciliation = undefined;
+    });
+}
+
+const settlementTimer = setInterval(pollDeposits, settlementPollIntervalMs);
+pollDeposits();
 app.addHook('preClose', async () => {
   clearInterval(settlementTimer);
-  await settlementEngine.drain();
+  await Promise.all([reconciliation, settlementEngine.drain()]);
   await settlementDb.destroy();
 });
 

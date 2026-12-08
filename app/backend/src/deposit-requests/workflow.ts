@@ -13,6 +13,7 @@ import {
 import type { Caller } from '../iam/authentication.js';
 import { saveRequestConfirmation } from '../liquidity-requests/store.js';
 import {
+  confirmRequest,
   createPoolCannotQuote,
   listOperatorRequests,
   prepareRequest,
@@ -26,7 +27,13 @@ import type { Db } from '../platform/database.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
 import type { PoolQueries } from '../venue/workflow.js';
 import type { depositLedger } from './deposit-ledger.js';
-import { findDepositPreparation, loadDepositRequestPage, saveDepositPreparation } from './store.js';
+import {
+  claimPendingDepositPreparations,
+  findDepositPreparation,
+  loadDepositRequestPage,
+  markDepositReconciliationExpired,
+  saveDepositPreparation,
+} from './store.js';
 
 export type DepositRequestServices = PoolQueries & { readonly db: Db };
 type DepositSigningServices = { readonly db: Db; readonly ledger: typeof depositLedger };
@@ -81,6 +88,32 @@ export const prepareDeposit = (
 
 export const reconcileDeposit = (services: DepositSigningServices, trader: Caller, requestId: string) =>
   reconcileRequest(createDepositServices(services), trader, requestId);
+
+const RECONCILIATION_BATCH_SIZE = 8;
+const RECONCILIATION_RETRY_MS = 5_000;
+
+/** Recovers deposits committed by the wallet even if the trader disconnects before confirming with the DEX. */
+export async function reconcilePendingDeposits(
+  services: DepositSigningServices,
+  onError: (error: unknown, requestId: string) => void,
+) {
+  const pending = await claimPendingDepositPreparations(
+    services.db,
+    RECONCILIATION_BATCH_SIZE,
+    RECONCILIATION_RETRY_MS,
+  );
+  const requests = createDepositServices(services);
+  await Promise.all(
+    pending.map(async (stored) => {
+      try {
+        const status = await confirmRequest(requests, stored, false);
+        if (status.outcome === 'expired') await markDepositReconciliationExpired(services.db, status.requestId);
+      } catch (error) {
+        onError(error, stored.preparation.requestId);
+      }
+    }),
+  );
+}
 
 export const submitDeposit = (
   services: DepositSigningServices,

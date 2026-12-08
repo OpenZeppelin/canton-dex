@@ -3,6 +3,7 @@ import type { LedgerCommonSchemas } from '@canton-network/core-ledger-client-typ
 import { createDexClient, type PoolSummary } from '@canton-dex/client';
 import {
   decimalToUnits,
+  PREPARED_TRANSACTION_HASHING_SCHEME,
   REQUEST_LIQUIDITY_DEPOSIT_CHOICE,
   unitsToDecimal,
   type DepositQuote,
@@ -36,7 +37,7 @@ describe('deposit requests', () => {
     expect(response.headers.get('content-type')).toBe('application/problem+json');
   });
 
-  it('recovers a lost deposit response and settles the next deposit on the same pool', async () => {
+  it('recovers a lost deposit response and settles a wallet-submitted deposit without client reconciliation', async () => {
     const { trader, id } = await approveTrader(operator, pool.poolId);
     const { faucet, depositRequests } = trader.client;
     const wallet = await createWallet('ED25519');
@@ -100,11 +101,29 @@ describe('deposit requests', () => {
     const nextRequestId = randomUUID();
     const nextQuote = await depositRequests.quoteDeposit({ ...quote.input, amount: '0.005' });
     expect(nextQuote.stateCid).not.toBe(quote.stateCid);
-    const { signature: nextSignature } = await signDeposit(nextRequestId, nextQuote);
-    await depositRequests.submitDeposit(nextRequestId, { signature: nextSignature });
-    await expect
-      .poll(() => depositRequests.reconcileDeposit(nextRequestId))
-      .toEqual({ outcome: 'confirmed', requestId: nextRequestId });
+    const next = await signDeposit(nextRequestId, nextQuote);
+    // The wallet commits directly on Canton, then disconnects before asking the DEX to reconcile.
+    await requestLedger(trader, '/v2/interactive-submission/executeAndWait', {
+      preparedTransaction: next.prepared.snap.preparedTransaction,
+      partySignatures: {
+        signatures: [
+          {
+            party: partyId,
+            signatures: [
+              {
+                format: 'SIGNATURE_FORMAT_CONCAT',
+                signature: next.signature,
+                signedBy: wallet.fingerprint,
+                signingAlgorithmSpec: 'SIGNING_ALGORITHM_SPEC_ED25519',
+              },
+            ],
+          },
+        ],
+      },
+      deduplicationPeriod: { Empty: {} },
+      submissionId: randomUUID(),
+      hashingSchemeVersion: PREPARED_TRANSACTION_HASHING_SCHEME,
+    });
     const totalLp = unitsToDecimal(decimalToUnits(quote.expectedLpAmount) + decimalToUnits(nextQuote.expectedLpAmount));
     await expectSettledBalances('0.085', '18500', totalLp);
 
