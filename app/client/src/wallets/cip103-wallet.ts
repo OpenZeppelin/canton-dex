@@ -159,7 +159,7 @@ async function approveCip103Request(
     partyId,
     poolId,
   }: { requestId: string; command: LiquidityWalletCommand; partyId: string; poolId: string },
-  createExercise: (holdings: HoldingCandidate[]) => LiquidityExercise,
+  createExercise: (holdings: readonly HoldingCandidate[]) => LiquidityExercise,
   onBeforeApproval: () => void,
 ) {
   const accounts = await wallet.listAccounts();
@@ -227,7 +227,7 @@ export async function approveCip103Withdrawal(
     { requestId, command, partyId, poolId: reviewed.input.poolId },
     (holdings) => {
       const lpHoldingCid = findHolding(holdings, partyId, lpInstrument, terms.lpAmount);
-      if (!lpHoldingCid) throw createHoldingMissingError(terms.lpAmount, 'LP');
+      if (!lpHoldingCid) throw createHoldingMissingError(terms.lpAmount, lpInstrument.id);
       return createLiquidityExercise(command, REQUEST_LIQUIDITY_WITHDRAWAL_CHOICE, terms, { lpHoldingCid });
     },
     onBeforeApproval,

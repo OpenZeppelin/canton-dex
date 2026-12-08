@@ -1,6 +1,7 @@
 import { Type, type Static } from '@sinclair/typebox';
-import { MAX_DEPOSIT_SLIPPAGE_BPS, verifyDepositLimits } from '../deposit-quote.js';
-import { DAML_DECIMAL_PLACES, DECIMAL, POSITIVE_DECIMAL, decimalToUnits } from './amounts.js';
+import { verifyDepositLimits } from '../deposit-quote.js';
+import { MAX_LIQUIDITY_BPS } from './liquidity.js';
+import { DAML_DECIMAL_PLACES, DECIMAL, POSITIVE_DECIMAL, decimalToUnits, isSameAmount } from './amounts.js';
 import { createNonBlank, toTimestampMicros } from './helpers.js';
 import {
   findHolding,
@@ -22,7 +23,7 @@ export const DepositQuoteInput = Type.Object(
     poolId: createNonBlank(500),
     side: Type.Union([Type.Literal('base'), Type.Literal('quote')]),
     amount: depositAmount,
-    slippageBps: Type.Integer({ minimum: 0, maximum: MAX_DEPOSIT_SLIPPAGE_BPS }),
+    slippageBps: Type.Integer({ minimum: 0, maximum: MAX_LIQUIDITY_BPS }),
   },
   { additionalProperties: false },
 );
@@ -54,7 +55,7 @@ export function isSameDepositQuoteInput(left: DepositQuoteInput, right: DepositQ
     left.poolId === right.poolId &&
     left.side === right.side &&
     left.slippageBps === right.slippageBps &&
-    decimalToUnits(left.amount) === decimalToUnits(right.amount)
+    isSameAmount(left.amount, right.amount)
   );
 }
 
@@ -66,7 +67,7 @@ export function isSameDepositQuote(left: DepositQuote, right: DepositQuote): boo
     left.baseDecimals === right.baseDecimals &&
     left.quoteDecimals === right.quoteDecimals &&
     toTimestampMicros(left.settlementDeadline) === toTimestampMicros(right.settlementDeadline) &&
-    amounts.every((field) => decimalToUnits(left[field]) === decimalToUnits(right[field]))
+    amounts.every((field) => isSameAmount(left[field], right[field]))
   );
 }
 

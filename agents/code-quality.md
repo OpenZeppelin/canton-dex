@@ -67,6 +67,11 @@ A function name starts with a verb, and the verb says what kind of work the func
 - When code must tell variants apart, one function does it and returns the variant's name: `getPartyPath(row)`. Do not test for a field to guess the variant.
 - Values that travel together are one type: `IssuanceRequest`, not five parameters repeated in three signatures.
 
+## Types and values
+
+- A function that does not change an array argument declares it `readonly T[]`: `findHolding(candidates: readonly HoldingCandidate[], …)`. Keep `T[]` only where the array goes on to a library that asks for a mutable one.
+- Compare amounts with `isSameAmount(left, right)`. Never compare decimal text with `===`: `'1.0'` and `'1'` are the same amount.
+
 ## Control flow
 
 - A function that can end in more than one way returns a union of named outcomes: `'verified' | 'pending' | 'failed'`, or `{ outcome: 'delegated'; pools } | { outcome: 'not-delegated' }` when an outcome carries data. Do not add a marker string to another type, and do not let `null` or `undefined` carry a meaning the name does not state.

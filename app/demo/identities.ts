@@ -336,7 +336,7 @@ export async function provisionIdentities(
 }
 
 /** Revokes the seeder's rights to act as the venue parties. Unexpected rights stop bootstrap for inspection. */
-async function clearSeederRights(administrator: Ledger, userId: string, parties: string[]): Promise<void> {
+async function clearSeederRights(administrator: Ledger, userId: string, parties: readonly string[]): Promise<void> {
   const user = await (await administrator.loadSdk()).user.create({ userId, primaryParty: '', userRights: {} });
   if (user.id !== userId || user.primaryParty || user.isDeactivated === true || user.identityProviderId) {
     throw new Error('The seed service user must be active in the default identity provider without a primary party');

@@ -85,7 +85,7 @@ export class DexClientError extends Error {
     this.problem = problem;
   }
 
-  hasCode(...codes: ProblemCode[]): boolean {
+  hasCode(...codes: readonly ProblemCode[]): boolean {
     return codes.some((code) => code === this.problem?.code);
   }
 }

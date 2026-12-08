@@ -54,7 +54,7 @@ it('prepares the reviewed Snap exercise with one LP holding of the trader that c
     createLpHolding('small', '1'),
     createLpHolding('foreign', '9', 'another-trader'),
   ]);
-  await expect(prepareWithdrawal(registeredParty)).rejects.toThrow('one available holding of at least 2 LP');
+  await expect(prepareWithdrawal(registeredParty)).rejects.toThrow(`one available holding of at least 2 ${lpId}`);
   expect(transport.post).not.toHaveBeenCalled();
 
   listHoldings.mockResolvedValueOnce([createLpHolding('small', '1'), createLpHolding('lp', '3')]);

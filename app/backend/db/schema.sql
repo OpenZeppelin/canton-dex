@@ -80,7 +80,7 @@ CREATE TABLE IF NOT EXISTS deposit_requests (
 CREATE INDEX IF NOT EXISTS deposit_requests_pool_order
     ON deposit_requests (pool_id, created_at DESC, id ASC);
 
--- The tolerance bound is MAX_TOLERANCE_BPS in app/shared/src/api/liquidity.ts.
+-- The tolerance bound is MAX_LIQUIDITY_BPS in app/shared/src/api/liquidity.ts.
 CREATE TABLE IF NOT EXISTS withdrawal_requests (
     id UUID PRIMARY KEY,
     trader_account_id UUID NOT NULL REFERENCES accounts(id),

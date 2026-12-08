@@ -5,7 +5,7 @@
  */
 import type { Value } from '@canton-network/core-ledger-proto';
 import { toTimestampMicros } from './api/helpers.js';
-import { DECIMAL, decimalToUnits, isPositiveDecimal } from './api/amounts.js';
+import { DECIMAL, isSameAmount } from './api/amounts.js';
 import {
   REQUEST_LIQUIDITY_DEPOSIT_CHOICE,
   toDepositTerms,
@@ -26,6 +26,7 @@ import {
   type LiquidityWalletCommand,
   type SnapPreparation,
 } from './api/liquidity-requests.js';
+import type { TokenPrecisions } from './api/liquidity.js';
 import {
   verifyPreparedValue,
   getRecordFields,
@@ -33,8 +34,6 @@ import {
   isOnlyParty,
   verifyPreparedExercise,
 } from './prepared-claim.js';
-
-const precisionMismatchMessage = 'The selected pool uses a token precision other than the review';
 
 function isEmptyAllocationArgs(value: Value | undefined): boolean {
   const fields = getRecordFields(value);
@@ -139,6 +138,43 @@ async function verifyPreparedLiquidityRequest(
   return { pool, terms, hash };
 }
 
+type PoolToken = 'base' | 'quote' | 'lp';
+
+/** The instrument ID of each of the pool's `tokens`. A base or quote token must have the reviewed precision. */
+function requirePoolInstruments<T extends PoolToken>(
+  pool: Map<string, Value>,
+  tokens: readonly T[],
+  decimals: TokenPrecisions,
+): Record<T, string> {
+  const entries = tokens.map((token: PoolToken) => {
+    const fields = getRecordFields(pool.get(`${token}Token`));
+    const instrumentId = getScalar(getRecordFields(fields.get('instrument')).get('id'), 'text');
+    verifyPreparedValue(instrumentId, `The selected pool does not identify its ${token} instrument`);
+    verifyPreparedValue(
+      token === 'lp' || getScalar(fields.get('decimals'), 'int64') === String(decimals[`${token}Decimals`]),
+      'The selected pool uses a token precision other than the review',
+    );
+    return [token, instrumentId] as const;
+  });
+  return Object.fromEntries(entries) as Record<T, string>;
+}
+
+/** Checks that the prepared terms repeat the reviewed amounts in `fields`. */
+function verifyPreparedAmounts<T extends Record<keyof T, string>>(
+  kind: LiquidityRequestKind,
+  terms: Map<string, Value>,
+  expected: T,
+  fields: readonly (keyof T & string)[],
+) {
+  for (const field of fields) {
+    const amount = getScalar(terms.get(field), 'numeric');
+    verifyPreparedValue(
+      amount !== undefined && DECIMAL.test(amount) && isSameAmount(amount, expected[field]),
+      `The prepared ${kind} limits differ from the review`,
+    );
+  }
+}
+
 /** Checks the prepared deposit against the reviewed quote. Returns the hash to sign and the budgets of both tokens. */
 export async function verifyPreparedDeposit(preparation: DepositPreparation, reviewed: DepositQuote, partyId: string) {
   verifyDepositCommand(preparation, reviewed, partyId);
@@ -159,23 +195,18 @@ export async function verifyPreparedDeposit(preparation: DepositPreparation, rev
     partyId,
   );
   const expected = toDepositTerms(preparation.requestId, reviewed);
-  for (const field of ['maxBaseAmount', 'maxQuoteAmount', 'minLpOut', 'minRatio', 'maxRatio'] as const) {
-    const amount = getScalar(terms.get(field), 'numeric');
-    verifyPreparedValue(
-      amount && isPositiveDecimal(amount) && decimalToUnits(amount) === decimalToUnits(expected[field]),
-      'The prepared deposit limits differ from the review',
-    );
-  }
-  const amounts = (['base', 'quote'] as const).map((asset) => {
-    const token = getRecordFields(pool.get(`${asset}Token`));
-    const instrumentId = getScalar(getRecordFields(token.get('instrument')).get('id'), 'text');
-    verifyPreparedValue(instrumentId, 'The selected pool does not identify its deposit instruments');
-    verifyPreparedValue(
-      getScalar(token.get('decimals'), 'int64') === String(reviewed[`${asset}Decimals`]),
-      precisionMismatchMessage,
-    );
-    return { instrumentId, amount: asset === 'base' ? expected.maxBaseAmount : expected.maxQuoteAmount };
-  });
+  verifyPreparedAmounts('deposit', terms, expected, [
+    'maxBaseAmount',
+    'maxQuoteAmount',
+    'minLpOut',
+    'minRatio',
+    'maxRatio',
+  ]);
+  const { base, quote } = requirePoolInstruments(pool, ['base', 'quote'], reviewed);
+  const amounts = [
+    { instrumentId: base, amount: expected.maxBaseAmount },
+    { instrumentId: quote, amount: expected.maxQuoteAmount },
+  ];
   return { hash, amounts };
 }
 
@@ -203,25 +234,14 @@ export async function verifyPreparedWithdrawal(
     partyId,
   );
   const expected = toWithdrawalTerms(preparation.requestId, reviewed);
-  for (const field of ['lpAmount', 'minBaseOut', 'minQuoteOut'] as const) {
-    const amount = getScalar(terms.get(field), 'numeric');
-    verifyPreparedValue(
-      amount !== undefined && DECIMAL.test(amount) && decimalToUnits(amount) === decimalToUnits(expected[field]),
-      'The prepared withdrawal limits differ from the review',
-    );
-  }
-  const minimums = (['base', 'quote'] as const).map((asset) => {
-    const token = getRecordFields(pool.get(`${asset}Token`));
-    const instrumentId = getScalar(getRecordFields(token.get('instrument')).get('id'), 'text');
-    verifyPreparedValue(instrumentId, 'The selected pool does not identify its payout instruments');
-    verifyPreparedValue(
-      getScalar(token.get('decimals'), 'int64') === String(reviewed[`${asset}Decimals`]),
-      precisionMismatchMessage,
-    );
-    return { instrumentId, amount: asset === 'base' ? expected.minBaseOut : expected.minQuoteOut };
-  });
-  const lpToken = getRecordFields(pool.get('lpToken'));
-  const instrumentId = getScalar(getRecordFields(lpToken.get('instrument')).get('id'), 'text');
-  verifyPreparedValue(instrumentId, 'The selected pool does not identify its LP instrument');
-  return { hash, amounts: [{ instrumentId, amount: expected.lpAmount }], minimums };
+  verifyPreparedAmounts('withdrawal', terms, expected, ['lpAmount', 'minBaseOut', 'minQuoteOut']);
+  const { base, quote, lp } = requirePoolInstruments(pool, ['base', 'quote', 'lp'], reviewed);
+  return {
+    hash,
+    amounts: [{ instrumentId: lp, amount: expected.lpAmount }],
+    minimums: [
+      { instrumentId: base, amount: expected.minBaseOut },
+      { instrumentId: quote, amount: expected.minQuoteOut },
+    ],
+  };
 }
