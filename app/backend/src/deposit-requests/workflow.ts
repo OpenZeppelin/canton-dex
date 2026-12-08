@@ -1,8 +1,6 @@
 import {
   calculateDepositQuote,
   toDepositSettlementId,
-  getDepositTermsKey,
-  isQuantized,
   toDepositTerms,
   isPreparationExpired,
   isSameDepositQuote,
@@ -10,8 +8,6 @@ import {
   type DepositPreparation,
   type DepositQuote,
   type DepositQuoteInput,
-  type DepositRequest,
-  type DepositRequestInput,
   type LiquidityRequestListQuery,
   type DepositRequestPage,
   type LiquidityRequestStatus,
@@ -27,8 +23,6 @@ import type { PoolQueries } from '../venue/workflow.js';
 import { getSubmissionDeadline, listOperatorRequests, requireSigningParty } from '../liquidity-requests/workflow.js';
 import type { depositLedger } from './deposit-ledger.js';
 import {
-  findDepositRequest,
-  insertOrFindDepositRequest,
   findDepositPreparation,
   loadDepositRequestPage,
   saveDepositConfirmation,
@@ -79,7 +73,7 @@ export async function prepareDeposit(
   const existing = await findDepositPreparation(db, requestId);
   if (existing && existing.traderAccountId !== traderAccountId) throw createRequestConflict();
   let saved = existing;
-  if (!existing?.stored) {
+  if (!existing) {
     const remainingMs = deadline - Date.now();
     if (remainingMs < signingWindowMs || remainingMs > LIQUIDITY_SETTLEMENT_WINDOW_MS) throw createQuoteChanged();
     const { party, pool, quote } = await loadDepositQuote(services, trader, input, settlementDeadline);
@@ -93,9 +87,9 @@ export async function prepareDeposit(
       settlementId: toDepositSettlementId(terms),
     });
   }
-  if (!saved?.stored || !isSameDepositQuote(saved.stored.preparation.quote, reviewed)) throw createRequestConflict();
+  if (!saved || !isSameDepositQuote(saved.stored.preparation.quote, reviewed)) throw createRequestConflict();
   const { preparation } = saved.stored;
-  if (existing?.stored || saved.confirmed) {
+  if (existing || saved.confirmed) {
     const status = await confirmDeposit(services, saved.stored, saved.confirmed);
     if (
       status.outcome !== 'pending' ||
@@ -128,8 +122,7 @@ async function confirmDeposit(
 
 async function requireStoredDeposit(db: Db, trader: Caller, requestId: string) {
   const row = await findDepositPreparation(db, requestId);
-  if (!row?.stored || row.traderAccountId !== trader.account.id)
-    throw new HttpError(404, 'No deposit request with this ID');
+  if (!row || row.traderAccountId !== trader.account.id) throw new HttpError(404, 'No deposit request with this ID');
   return { stored: row.stored, confirmed: row.confirmed };
 }
 
@@ -166,27 +159,6 @@ export async function submitDeposit(
   if (status.outcome === 'pending' && failure === 'INVALID_ARGUMENT')
     throw new HttpError(409, 'Canton rejected the signed deposit. Review a new quote.', 'DEPOSIT_REJECTED');
   return status;
-}
-
-export async function recordDepositRequest(
-  { db, listTraderPools }: DepositRequestServices,
-  trader: Caller,
-  requestId: string,
-  input: DepositRequestInput,
-): Promise<DepositRequest> {
-  const traderAccountId = trader.account.id;
-  const existing = await findDepositRequest(db, requestId);
-  if (existing?.traderAccountId !== traderAccountId) {
-    const pool = (await listTraderPools(trader)).find(({ poolId }) => poolId === input.poolId);
-    if (!pool?.hasPoolAccess) throw new AccessDenied();
-    // The ledger refuses a deposit whose amounts are finer than the tokens, so such a request could never settle.
-    if (!isQuantized(input.baseAmount, pool.baseDecimals) || !isQuantized(input.quoteAmount, pool.quoteDecimals))
-      throw new HttpError(400, 'A deposit amount has more decimal places than its token', 'INVALID_REQUEST');
-  }
-  const recorded = existing ?? (await insertOrFindDepositRequest(db, requestId, traderAccountId, input));
-  if (recorded.traderAccountId !== traderAccountId || getDepositTermsKey(recorded) !== getDepositTermsKey(input))
-    throw createRequestConflict();
-  return recorded;
 }
 
 export function listDepositRequests(

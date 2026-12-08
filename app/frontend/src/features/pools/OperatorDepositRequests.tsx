@@ -9,7 +9,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@openzeppelin/ui-components';
-import { formatShortId, unsignedRequestLabel } from './helpers';
+import { formatShortId } from './helpers';
 import { OperatorRequestTable } from './OperatorRequestTable';
 
 function formatAmountIn({ baseAmount, quoteAmount }: DepositRequest, pool: PoolSummary | undefined) {
@@ -17,7 +17,7 @@ function formatAmountIn({ baseAmount, quoteAmount }: DepositRequest, pool: PoolS
 }
 
 function DepositRequestBadge({ request }: { request: DepositRequest }) {
-  const labels = { unsigned: unsignedRequestLabel, pending: 'Unconfirmed', confirmed: 'Funds locked' };
+  const labels = { pending: 'Unconfirmed', confirmed: 'Funds locked' };
   return <Badge tone="neutral" label={labels[request.status]} />;
 }
 

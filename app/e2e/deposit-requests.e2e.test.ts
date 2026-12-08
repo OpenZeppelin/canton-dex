@@ -7,7 +7,6 @@ import {
   backendUrl,
   createWallet,
   expectProblem,
-  listActiveContracts,
   loadSeededVenue,
   registerParty,
   type Session,
@@ -27,7 +26,7 @@ describe('deposit requests', () => {
     expect(response.headers.get('content-type')).toBe('application/problem+json');
   });
 
-  it('locks both deposit budgets once when the response to the signed request is lost', async () => {
+  it('locks both deposit budgets once when the response to the signed request is lost and shows the operator the locked request', async () => {
     const { trader, id } = await approveTrader(operator, pool.poolId);
     const { faucet, depositRequests } = trader.client;
     const wallet = await createWallet('ED25519');
@@ -77,46 +76,10 @@ describe('deposit requests', () => {
       ]),
     );
     expect(await operator.client.pools.listPools()).toContainEqual(pool);
-  });
-
-  it('lets an approved trader record one unsigned request and shows it to the operator', async () => {
-    const { trader, id, partyHint } = await approveTrader(operator, pool.poolId);
-    const requestId = randomUUID();
-    const input = { poolId: pool.poolId, baseAmount: '0.000001', quoteAmount: '12.345678' };
-    const record = (terms = input) => trader.client.depositRequests.recordDepositRequest(requestId, terms);
-    await expectProblem(() => record(), 403);
-
-    const wallet = await createWallet('ED25519');
-    expect((await registerParty(trader, id, wallet)).status).toBe('COMPLETED');
-    const partyId = `${partyHint}::${wallet.fingerprint}`;
-    const contractsBefore = await listActiveContracts(trader, partyId);
-    const traderPools = await trader.client.pools.listPools();
-    expect(traderPools.filter(({ hasPoolAccess }) => hasPoolAccess).map(({ poolId }) => poolId)).toEqual([pool.poolId]);
-    const ungranted = traderPools.find(({ poolId }) => poolId !== pool.poolId);
-    if (!ungranted) throw new Error('The trader cannot see the second demo pool');
-    await expectProblem(() => record({ ...input, poolId: ungranted.poolId }), 403);
-    await expectProblem(() => operator.client.depositRequests.recordDepositRequest(requestId, input), 403);
-    await expectProblem(() => trader.client.depositRequests.listDepositRequests(), 403);
-    await expectProblem(() => record({ ...input, baseAmount: '0.0000001' }), 400, 'INVALID_REQUEST');
-
-    const [recorded, retried] = await Promise.all([record(), record()]);
-    expect(recorded).toMatchObject({
-      ...input,
-      requestId,
-      traderAccountId: (await trader.client.loadProfile()).accountId,
-    });
-    expect(retried).toEqual(recorded);
-    await expectProblem(() => record({ ...input, baseAmount: '1' }), 409);
-    const { items } = await operator.client.depositRequests.listDepositRequests();
-    expect(items.filter((request) => request.requestId === requestId)).toEqual([recorded]);
+    await expectProblem(() => depositRequests.listDepositRequests(), 403);
     await expect(operator.client.depositRequests.listDepositRequests({ search: requestId })).resolves.toMatchObject({
-      items: [recorded],
+      items: [{ requestId, status: 'confirmed', baseAmount: '0.01', quoteAmount: '1000' }],
       nextCursor: null,
     });
-    await expect(operator.client.depositRequests.listDepositRequests({ search: randomUUID() })).resolves.toMatchObject({
-      items: [],
-      nextCursor: null,
-    });
-    expect(await listActiveContracts(trader, partyId)).toEqual(contractsBefore);
   });
 });

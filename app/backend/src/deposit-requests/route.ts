@@ -1,7 +1,6 @@
 import {
   DepositQuote,
   DepositQuoteInput,
-  DepositRequestInput,
   LiquidityRequestListQuery,
   LiquidityRequestPath,
   LiquidityRequestSubmission,
@@ -47,12 +46,6 @@ export function registerDepositRequestRoutes(app: FastifyInstance, services: dep
     { config: { access: 'TRADER' }, schema: { params: LiquidityRequestPath } },
     async (request) =>
       deposits.reconcileDeposit(await loadSigningServices(), requireCaller(request), request.params.requestId),
-  );
-  app.put<{ Params: LiquidityRequestPath; Body: DepositRequestInput }>(
-    '/v1/deposit-requests/:requestId',
-    { config: { access: 'TRADER' }, schema: { params: LiquidityRequestPath, body: DepositRequestInput } },
-    (request) =>
-      deposits.recordDepositRequest(services, requireCaller(request), request.params.requestId, request.body),
   );
   app.get<{ Querystring: LiquidityRequestListQuery }>(
     '/v1/deposit-requests',

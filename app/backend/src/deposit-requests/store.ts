@@ -2,7 +2,6 @@ import {
   decimalToUnits,
   unitsToDecimal,
   type DepositRequest,
-  type DepositRequestInput,
   type LiquidityRequestListQuery,
   type PoolSummary,
 } from '@canton-dex/shared';
@@ -18,8 +17,7 @@ import { loadRequestPage } from '../liquidity-requests/store.js';
 
 const requestColumns = ['id', 'trader_account_id', 'pool_id', 'base_amount', 'quote_amount', 'created_at'] as const;
 const requestStatus = sql<DepositRequest['status']>`case
-  when confirmation is not null then 'confirmed'
-  when preparation is not null then 'pending' else 'unsigned'
+  when confirmation is not null then 'confirmed' else 'pending'
 end`.as('status');
 const summaryColumns = [...requestColumns, requestStatus] as const;
 const preparationColumns = [
@@ -41,15 +39,6 @@ function toDepositRequest(row: DepositRow & { status: DepositRequest['status'] }
   };
 }
 
-export async function findDepositRequest(db: Db, requestId: string): Promise<DepositRequest | undefined> {
-  const row = await db
-    .selectFrom('deposit_requests')
-    .select(summaryColumns)
-    .where('id', '=', requestId)
-    .executeTakeFirst();
-  return row && toDepositRequest(row);
-}
-
 export function findDepositPreparation(db: Db, requestId: string) {
   return db.selectFrom('deposit_requests').select(preparationColumns).where('id', '=', requestId).executeTakeFirst();
 }
@@ -69,12 +58,10 @@ export function saveDepositPreparation(db: Db, traderAccountId: string, preparat
     .onConflict((conflict) =>
       conflict
         .column('id')
-        // Concurrent retries of the same request must receive the first transaction.
-        .doUpdateSet({ preparation: sql`coalesce(deposit_requests.preparation, excluded.preparation)` })
-        .where('deposit_requests.trader_account_id', '=', traderAccountId)
-        .where('deposit_requests.pool_id', '=', quote.input.poolId)
-        .where('deposit_requests.base_amount', '=', quote.baseAmount)
-        .where('deposit_requests.quote_amount', '=', quote.quoteAmount),
+        // Concurrent retries of the same request must receive the first transaction. The update changes nothing,
+        // so the row is returned only to the same trader; the workflow compares its quote with the reviewed one.
+        .doUpdateSet({ preparation: sql`deposit_requests.preparation` })
+        .where('deposit_requests.trader_account_id', '=', traderAccountId),
     )
     .returning(preparationColumns)
     .executeTakeFirst();
@@ -87,31 +74,6 @@ export async function saveDepositConfirmation(db: Db, requestId: string, confirm
     .where('id', '=', requestId)
     .where('confirmation', 'is', null)
     .execute();
-}
-
-export async function insertOrFindDepositRequest(
-  db: Db,
-  requestId: string,
-  traderAccountId: string,
-  input: DepositRequestInput,
-): Promise<DepositRequest> {
-  const row = await db
-    .insertInto('deposit_requests')
-    .values({
-      id: requestId,
-      trader_account_id: traderAccountId,
-      pool_id: input.poolId,
-      base_amount: input.baseAmount,
-      quote_amount: input.quoteAmount,
-    })
-    .onConflict((conflict) => conflict.column('id').doNothing())
-    .returning(summaryColumns)
-    .executeTakeFirst();
-  if (row) return toDepositRequest(row);
-  // A concurrent insert can win. Read its row in a new statement after the conflict is resolved.
-  const recorded = await findDepositRequest(db, requestId);
-  if (!recorded) throw new Error('The deposit request disappeared after a concurrent insert');
-  return recorded;
 }
 
 /** Reads the requests of the operator's pools a page at a time, newest first. */

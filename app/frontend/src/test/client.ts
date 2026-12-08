@@ -50,7 +50,6 @@ export function createClientForTest() {
       prepareDeposit: vi.fn<DexClient['depositRequests']['prepareDeposit']>().mockRejectedValue(unexpected),
       submitDeposit: vi.fn<DexClient['depositRequests']['submitDeposit']>().mockRejectedValue(unexpected),
       reconcileDeposit: vi.fn<DexClient['depositRequests']['reconcileDeposit']>().mockRejectedValue(unexpected),
-      recordDepositRequest: vi.fn<DexClient['depositRequests']['recordDepositRequest']>().mockRejectedValue(unexpected),
       listDepositRequests: vi.fn<DexClient['depositRequests']['listDepositRequests']>().mockRejectedValue(unexpected),
     },
     withdrawalRequests: {

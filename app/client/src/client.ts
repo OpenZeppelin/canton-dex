@@ -4,8 +4,6 @@ import type {
   DepositPreparation,
   DepositQuote,
   DepositQuoteInput,
-  DepositRequest,
-  DepositRequestInput,
   DepositRequestPage,
   FaucetClaim,
   FaucetInstrument,
@@ -283,12 +281,6 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
         sendLiquidityRequest<LiquidityRequestStatus>(depositRoute, requestId, '/submit', options, { body: submission }),
       reconcileDeposit: (requestId: string, options?: RequestOptions) =>
         sendLiquidityRequest<LiquidityRequestStatus>(depositRoute, requestId, '', options),
-      /** Retry an unsigned deposit request with the same ID and amounts. */
-      recordDepositRequest: async (requestId: string, input: DepositRequestInput, options?: RequestOptions) =>
-        send<DepositRequest>(`${depositRoute}/${encodePathSegment(requestId)}`, options, {
-          method: 'PUT',
-          body: input,
-        }),
       listDepositRequests: (query: LiquidityRequestListQuery & RequestOptions = {}) =>
         loadRequestPage<DepositRequestPage>(depositRoute, query),
     },

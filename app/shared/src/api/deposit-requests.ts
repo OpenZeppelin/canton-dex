@@ -15,17 +15,12 @@ import {
 } from './liquidity-requests.js';
 
 const depositAmount = Type.String({ pattern: POSITIVE_DECIMAL.source });
-export const DepositRequestInput = Type.Object(
-  { poolId: createNonBlank(500), baseAmount: depositAmount, quoteAmount: depositAmount },
-  { additionalProperties: false },
-);
-export type DepositRequestInput = Static<typeof DepositRequestInput>;
 
 export const REQUEST_LIQUIDITY_DEPOSIT_CHOICE = 'PoolAccess_RequestLiquidityDeposit';
 
 export const DepositQuoteInput = Type.Object(
   {
-    poolId: DepositRequestInput.properties.poolId,
+    poolId: createNonBlank(500),
     side: Type.Union([Type.Literal('base'), Type.Literal('quote')]),
     amount: depositAmount,
     slippageBps: Type.Integer({ minimum: 0, maximum: MAX_DEPOSIT_SLIPPAGE_BPS }),
@@ -42,7 +37,7 @@ const depositLimits = {
 export const DepositQuote = Type.Object(
   {
     input: DepositQuoteInput,
-    stateCid: DepositRequestInput.properties.poolId,
+    stateCid: createNonBlank(500),
     baseAmount: depositAmount,
     quoteAmount: depositAmount,
     expectedLpAmount: depositAmount,
@@ -126,13 +121,9 @@ export type DepositPreparation = {
   | { wallet: 'snap'; holdings: DepositHoldings; snap: SnapPreparation }
 );
 
-/** Identifies equivalent deposit terms across retries, including amounts with different trailing zeros. */
-export function getDepositTermsKey({ poolId, baseAmount, quoteAmount }: DepositRequestInput): string {
-  return JSON.stringify([poolId, String(decimalToUnits(baseAmount)), String(decimalToUnits(quoteAmount))]);
-}
-
-export interface DepositRequest extends DepositRequestInput, LiquidityRequestRecord {
-  status: 'unsigned' | Exclude<LiquidityRequestStatus['outcome'], 'expired'>;
+/** A prepared deposit request as the operator lists it: both token amounts and whether Canton locked them. */
+export interface DepositRequest extends LiquidityRequestRecord, Pick<DepositQuote, 'baseAmount' | 'quoteAmount'> {
+  status: Exclude<LiquidityRequestStatus['outcome'], 'expired'>;
 }
 
 export type DepositRequestPage = LiquidityRequestPage<DepositRequest>;

@@ -72,8 +72,8 @@ CREATE TABLE IF NOT EXISTS deposit_requests (
     pool_id TEXT NOT NULL,
     base_amount NUMERIC(38,10) NOT NULL CHECK (base_amount > 0),
     quote_amount NUMERIC(38,10) NOT NULL CHECK (quote_amount > 0),
-    preparation JSONB,
-    confirmation JSONB CHECK (confirmation IS NULL OR preparation IS NOT NULL),
+    preparation JSONB NOT NULL,
+    confirmation JSONB,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 

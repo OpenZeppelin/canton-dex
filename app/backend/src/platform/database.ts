@@ -80,7 +80,7 @@ export interface DepositRequestsTable {
   pool_id: string;
   base_amount: string;
   quote_amount: string;
-  preparation: NullableJson<StoredDepositPreparation>;
+  preparation: Json<StoredDepositPreparation>;
   confirmation: NullableJson<StoredDepositConfirmation>;
   created_at: Generated<string>;
 }
