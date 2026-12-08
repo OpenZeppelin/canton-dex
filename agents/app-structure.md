@@ -32,7 +32,7 @@ Under `app/backend/src/`, place code by responsibility.
 - `venue/` owns the operator connection, DEX templates, delegations and pools.
   - The ledger accepts two pools with one `poolId`, and they then share one LP instrument and account (`app/contracts/README.md`). Code that proposes a pool, and the DVV's tooling before it accepts one, refuses a `poolId`, LP instrument or instrument pair, in either order, that an active pool or a pending proposal of the same DVV already uses. Code that reads pools treats two pools that share an LP instrument as a fault: it attributes the LP balance to neither.
 - `onboarding/` owns applications, reviews, party registration and pool access issuance. It uses `canton/` to build an exercise command, chooses `VenueDelegation_GrantPoolAccess` and maps protocol failures to HTTP errors.
-- `deposit-requests/` owns unsigned deposit requests: a trader records one for a pool they can access, and the operator lists those of the delegated pools.
+- `deposit-requests/` owns deposit quotes, requests and confirmation that Canton locked both tokens. The operator lists requests for delegated pools.
 - `withdrawals/` owns withdrawal requests: a trader records one for a pool they can access, and the operator lists those of the delegated pools.
 - `positions/` owns a trader's positions: the LP tokens they hold in each pool, with the pool share and what they redeem to at the current reserves.
 - `platform/` owns configuration, the database connection, table types and HTTP error handling. The SQL schema lives in `app/backend/db/schema.sql`.

@@ -1,5 +1,6 @@
 import { readdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { POOL_TEMPLATES } from '@canton-dex/shared';
 import { getPackageById, loadDarManifest } from '../canton/dar.js';
 
 import { contractDarPath } from '../platform/config.js';
@@ -11,10 +12,10 @@ async function loadPackagesUncached() {
   return {
     dexId: dex.id,
     delegation: dex.getTemplate('VenueDelegation:VenueDelegation'),
-    pool: dex.getTemplate('Pool:Pool'),
-    config: dex.getTemplate('Pool:PoolConfig'),
+    pool: dex.getTemplate(POOL_TEMPLATES.pool),
+    config: dex.getTemplate(POOL_TEMPLATES.config),
     state: dex.getTemplate('Pool:PoolState'),
-    access: dex.getTemplate('Pool:PoolAccess'),
+    access: dex.getTemplate(POOL_TEMPLATES.access),
   };
 }
 

@@ -1,7 +1,17 @@
 import { createServer } from 'node:http';
 import { getLogger } from '@logtape/logtape';
+import { EventFilterBySetup } from '@canton-network/core-ledger-client-types';
 import { afterEach, expect, it, vi } from 'vitest';
-import { findActiveContractPackageId, createExerciseCommand, Ledger } from '../../../src/canton/ledger.js';
+import { HOLDING_INTERFACE_ID_V2 } from '@canton-network/core-token-standard-v2';
+import {
+  findActiveContractPackageId,
+  createExerciseCommand,
+  hasRecordedAfter,
+  Ledger,
+} from '../../../src/canton/ledger.js';
+import { listHoldingContracts } from '../../../src/canton/holdings.js';
+import { createFakeLedger } from '../../ledger-fixture.js';
+import { createDepositHolding } from '../../deposit-fixture.js';
 
 function createLedger(userId: string, origin?: string) {
   return new Ledger(origin ?? 'http://ledger.test', {
@@ -23,6 +33,53 @@ const delegation = {
 };
 
 afterEach(() => vi.restoreAllMocks());
+
+function createHoldingReader(offset?: number) {
+  const ledger = createLedger('trader');
+  const ledgerEnd = vi.fn().mockResolvedValue(offset);
+  vi.mocked(vi.spyOn(ledger, 'loadSdk'), { partial: true, deep: true }).mockResolvedValue({ ledger: { ledgerEnd } });
+  return ledger.api;
+}
+
+it.each([
+  ['missing', undefined],
+  ['negative', -1],
+  ['fractional', 0.5],
+] as const)('rejects a %s holdings snapshot offset', async (_label, offset) => {
+  await expect(listHoldingContracts(createHoldingReader(offset), 'trader')).rejects.toThrow(/ledger offset/);
+});
+
+it('reads usable holding views across pages from offset zero', async () => {
+  const api = createHoldingReader(0);
+  const holding = createDepositHolding('holding', 'A', '2');
+  const entry = (viewValue?: object, code = 0) => {
+    const interfaceViews = viewValue && [{ viewStatus: { code }, viewValue }];
+    return { contractEntry: { JsActiveContract: { createdEvent: { ...holding, interfaceViews } } } };
+  };
+  const activeContracts = [entry(), entry({}), entry(holding.view, 1)];
+  const first = { activeAtOffset: 0, nextPageToken: 'next', activeContracts };
+  const last = { activeAtOffset: 0, activeContracts: [entry(holding.view)] };
+  const post = vi.spyOn(api, 'post').mockResolvedValueOnce(first).mockResolvedValueOnce(last);
+  await expect(listHoldingContracts(api, 'trader')).resolves.toEqual([holding]);
+  const eventFormat = EventFilterBySetup({ partyId: 'trader', interfaceIds: [HOLDING_INTERFACE_ID_V2], verbose: true });
+  const body = { pageToken: 'next', activeAtOffset: 0, eventFormat };
+  expect(post.mock.lastCall).toMatchObject(['/v2/state/active-contracts-page', { body }]);
+});
+
+const deadline = '2026-12-04T11:30:00Z';
+const checkpoint = (synchronizerId: string, recordTime = deadline) => ({ synchronizerId, recordTime });
+it.each([
+  ['missing', [], false],
+  ['different synchronizer', [checkpoint('other')], false],
+  ['ambiguous', [checkpoint('sync'), checkpoint('sync')], false],
+  ['malformed', [checkpoint('sync', 'invalid')], false],
+  ['equal', [checkpoint('sync')], false],
+  ['later', [checkpoint('sync', '2026-12-04T11:30:00.000001Z')], true],
+] as const)('checks a %s synchronizer checkpoint against the signing deadline', async (_label, times, expected) => {
+  const { api, transport } = createFakeLedger({ 'GET /v2/state/ledger-end': { synchronizerTimes: times } });
+  await expect(hasRecordedAfter(api, 'sync', deadline)).resolves.toBe(expected);
+  expect(transport.get).toHaveBeenCalledWith('/v2/state/ledger-end', { query: { synchronizer_id: ['sync'] } });
+});
 
 it('keeps SDK credentials isolated, refreshes expired tokens, and preserves the snapshot and submission envelope', async () => {
   let now = Date.now();

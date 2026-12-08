@@ -1,6 +1,6 @@
 import { Type, type Static } from '@sinclair/typebox';
 import { TokenAmount, decimalToUnits, isPositiveDecimal, isQuantized } from './amounts.js';
-import { createNonBlank } from './helpers.js';
+import { walletSignature, type DisclosedContract } from './helpers.js';
 
 /** An instrument the test faucet hands out, with the amount a claim suggests and the most one claim may carry. */
 export interface FaucetInstrument {
@@ -55,12 +55,12 @@ export interface WalletFaucetGrant {
   synchronizerId: string;
   grantContractId: string;
   grantTemplateId: string;
-  registry: { templateId: string; contractId: string; createdEventBlob: string };
+  registry: DisclosedContract;
 }
 
 /** The body of `POST /v1/faucet/claims/submit`. */
 export const FaucetSubmission = Type.Object(
-  { grantId: Type.String({ format: 'uuid' }), signature: createNonBlank(100) },
+  { grantId: Type.String({ format: 'uuid' }), signature: walletSignature },
   { additionalProperties: false },
 );
 

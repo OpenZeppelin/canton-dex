@@ -6,7 +6,6 @@ import { DepositTicket } from './DepositTicket';
 import { getPositionRead } from './helpers';
 import { PositionCard } from './PositionCard';
 import { TokenPair } from './TokenPair';
-import type { RecordDepositRequest } from './useRecordDepositRequest';
 import type { RecordWithdrawalRequest } from './useRecordWithdrawalRequest';
 import { WithdrawTicket } from './WithdrawTicket';
 
@@ -16,7 +15,6 @@ export function TraderPoolPage({
   spotPrice,
   canDeposit,
   accessLabel,
-  recordDepositRequest,
   recordWithdrawalRequest,
   onBack,
 }: {
@@ -25,7 +23,6 @@ export function TraderPoolPage({
   spotPrice: string | null;
   canDeposit: boolean;
   accessLabel: string;
-  recordDepositRequest: RecordDepositRequest;
   recordWithdrawalRequest: RecordWithdrawalRequest;
   onBack: () => void;
 }) {
@@ -87,7 +84,7 @@ export function TraderPoolPage({
             spotPrice={spotPrice}
             canDeposit={canDeposit}
             accessStatusId={accessStatusId}
-            recordDepositRequest={recordDepositRequest}
+            client={client}
           />
           <WithdrawTicket
             pool={pool}

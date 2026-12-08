@@ -1,5 +1,11 @@
+import { isSameDepositQuoteInput, verifyDepositLimits } from '@canton-dex/shared';
 import type {
   Balance,
+  DepositPreparation,
+  DepositQuote,
+  DepositQuoteInput,
+  DepositSubmission,
+  DepositStatus,
   DepositRequest,
   DepositRequestInput,
   DepositRequestListQuery,
@@ -170,6 +176,17 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
     return result as T;
   }
 
+  async function sendDepositRequest<T extends DepositPreparation | DepositStatus>(
+    requestId: string,
+    action: string,
+    options?: RequestOptions,
+    request?: Parameters<typeof send>[2],
+  ): Promise<T> {
+    const result = await send<T>(`/v1/deposit-requests/${encodePathSegment(requestId)}${action}`, options, request);
+    if (result.requestId !== requestId)
+      throw new DexClientError('response', 'The venue returned another deposit request.');
+    return result;
+  }
   const formatOnboardingPath = (id: string) => `/v1/onboardings/${encodePathSegment(id)}`;
   return {
     /** The signed-in account's stored role and verified party. */
@@ -229,6 +246,22 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
       listPositions: async (options?: RequestOptions) => send<Position[]>('/v1/positions', options),
     },
     depositRequests: {
+      quoteDeposit: async (input: DepositQuoteInput, options?: RequestOptions) => {
+        const quote = await send<DepositQuote>('/v1/deposit-requests/quote', options, { body: input });
+        if (!isSameDepositQuoteInput(input, quote.input))
+          throw new DexClientError('response', 'The venue returned a different deposit quote.');
+        verifyDepositLimits(quote);
+        return quote;
+      },
+      prepareDeposit: (requestId: string, quote: DepositQuote, options?: RequestOptions) =>
+        sendDepositRequest<DepositPreparation | DepositStatus>(requestId, '/prepare', options, {
+          method: 'PUT',
+          body: quote,
+        }),
+      submitDeposit: (requestId: string, submission: DepositSubmission, options?: RequestOptions) =>
+        sendDepositRequest<DepositStatus>(requestId, '/submit', options, { body: submission }),
+      reconcileDeposit: (requestId: string, options?: RequestOptions) =>
+        sendDepositRequest<DepositStatus>(requestId, '', options),
       /** Retry an unsigned deposit request with the same ID and amounts. */
       recordDepositRequest: async (requestId: string, input: DepositRequestInput, options?: RequestOptions) =>
         send<DepositRequest>(`/v1/deposit-requests/${encodePathSegment(requestId)}`, options, {

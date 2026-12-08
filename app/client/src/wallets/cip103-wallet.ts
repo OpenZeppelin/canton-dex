@@ -1,11 +1,24 @@
 import { toJsonRpcError } from '@canton-network/core-rpc-errors';
 import type {
+  LedgerApi,
   PrepareExecuteParams,
   StatusEvent,
   TxChangedEvent,
   Wallet,
 } from '@canton-network/core-wallet-dapp-rpc-client';
-import { createPingArguments, type PartyChallenge } from '@canton-dex/shared';
+import {
+  createDepositExercise,
+  createPingArguments,
+  HOLDING_INTERFACE_ID,
+  selectDepositHoldings,
+  toDepositTerms,
+  verifyDepositCommand,
+  type DepositHoldingCandidate,
+  type DepositPreparation,
+  type DepositQuote,
+  type PartyChallenge,
+} from '@canton-dex/shared';
+import { isRecord } from './helpers.js';
 
 export type WalletReply<T> = Pick<PromiseWithResolvers<T>, 'resolve' | 'reject'>;
 const walletReplyTimeoutMs = 5 * 60_000;
@@ -26,6 +39,10 @@ export interface Cip103Wallet {
   readonly requiresPrimary: boolean;
   connect(creation?: { userId: string; openForm: boolean }): Promise<void>;
   listAccounts(): Promise<readonly PartyAccount[]>;
+  /** Reads an active contract on the wallet's participant with the linked party's authority. */
+  loadContract(partyId: string, contractId: string): Promise<unknown>;
+  /** Lists the linked party's active token standard holdings on the wallet's participant. */
+  listHoldings(partyId: string): Promise<DepositHoldingCandidate[]>;
   /** Requests wallet approval. The venue confirms the Ping in Canton. */
   approvePing(challenge: PartyChallenge, onLateFailure?: (reason: Error) => void, resuming?: boolean): Promise<void>;
   /**
@@ -44,6 +61,121 @@ export interface Cip103Wallet {
   /** `disconnected` receives a reason when the wallet knows one, such as an expired session. */
   subscribe(changed: () => void, disconnected: Disconnected): () => void;
   dispose(): void;
+}
+
+/** Reads the linked party's contracts through the wallet's Ledger API, with that party's authority. */
+export function createLedgerReader(
+  lifetime: AbortSignal,
+  ledgerApi: LedgerApi,
+): Pick<Cip103Wallet, 'loadContract' | 'listHoldings'> {
+  const request = (params: Parameters<LedgerApi>[0]) => sendWalletRequest<unknown>(lifetime, () => ledgerApi(params));
+  const filterFor = (partyId: string, identifierFilter: object) => ({
+    verbose: true,
+    filtersByParty: { [partyId]: { cumulative: [{ identifierFilter }] } },
+  });
+  return {
+    async loadContract(partyId, contractId) {
+      const eventFormat = filterFor(partyId, { WildcardFilter: { value: {} } });
+      const result = await request({
+        requestMethod: 'post',
+        resource: '/v2/events/events-by-contract-id',
+        body: { contractId, eventFormat },
+      });
+      if (!isRecord(result) || result.archived || !isRecord(result.created))
+        throw new Error('The wallet could not find the active contract.');
+      return result.created.createdEvent;
+    },
+    async listHoldings(partyId) {
+      const end = await request({ requestMethod: 'get', resource: '/v2/state/ledger-end' });
+      if (!isRecord(end) || typeof end.offset !== 'number')
+        throw new Error('The wallet could not read its ledger end.');
+      const interfaceFilter = { interfaceId: HOLDING_INTERFACE_ID, includeInterfaceView: true };
+      const entries = await request({
+        requestMethod: 'post',
+        resource: '/v2/state/active-contracts',
+        body: {
+          activeAtOffset: end.offset,
+          eventFormat: filterFor(partyId, { InterfaceFilter: { value: interfaceFilter } }),
+        },
+      });
+      if (!Array.isArray(entries)) throw new Error('The wallet could not list your holdings.');
+      return entries.flatMap(toHoldingCandidate);
+    },
+  };
+}
+
+/** Reads a holding from an active contract entry. A lock counts even after its expiry, until the registry releases it. */
+function toHoldingCandidate(entry: unknown): DepositHoldingCandidate[] {
+  const event = isRecord(entry) && isRecord(entry.contractEntry) && entry.contractEntry.JsActiveContract;
+  const created = isRecord(event) && event.createdEvent;
+  const views = isRecord(created) && created.interfaceViews;
+  const view: unknown = Array.isArray(views) && isRecord(views[0]) && views[0].viewValue;
+  if (!isRecord(created) || typeof created.contractId !== 'string' || !isRecord(view)) return [];
+  const { account, instrumentId, amount, lock } = view;
+  if (
+    !isRecord(account) ||
+    typeof account.owner !== 'string' ||
+    typeof account.id !== 'string' ||
+    !isRecord(instrumentId) ||
+    typeof instrumentId.admin !== 'string' ||
+    typeof instrumentId.id !== 'string' ||
+    typeof amount !== 'string'
+  )
+    return [];
+  const provider = typeof account.provider === 'string' ? account.provider : null;
+  return [
+    {
+      contractId: created.contractId,
+      account: { owner: account.owner, provider, id: account.id },
+      instrumentId: { admin: instrumentId.admin, id: instrumentId.id },
+      amount,
+      locked: lock !== null && lock !== undefined,
+    },
+  ];
+}
+
+/**
+ * Reads the linked party's grant and holdings from its own participant, then asks the wallet to authorize the deposit
+ * of the reviewed terms with the holdings it selected.
+ */
+export async function approveCip103Deposit(
+  wallet: Cip103Wallet,
+  preparation: DepositPreparation,
+  reviewed: DepositQuote,
+  partyId: string,
+  onBeforeApproval: () => void,
+) {
+  if (preparation.wallet !== 'cip103') throw new Error('Use the Snap wallet for this deposit.');
+  const { command } = preparation;
+  verifyDepositCommand(preparation, reviewed, partyId);
+  const accounts = await wallet.listAccounts();
+  if (!accounts.some((a) => a.partyId === partyId && !a.disabled && (!wallet.requiresPrimary || a.primary)))
+    throw new Error('Select the linked party in your wallet before approving this deposit.');
+  const grant = await wallet.loadContract(partyId, command.grantContractId);
+  if (
+    !isRecord(grant) ||
+    grant.templateId !== command.grantTemplateId ||
+    grant.contractId !== command.grantContractId ||
+    !isRecord(grant.createArgument) ||
+    grant.createArgument.poolCid !== reviewed.input.poolId ||
+    grant.createArgument.trader !== partyId
+  )
+    throw new Error('Your participant could not verify the pool access for this deposit.');
+  const terms = toDepositTerms(preparation.requestId, reviewed);
+  const holdings = await wallet.listHoldings(partyId);
+  const selection = selectDepositHoldings(holdings, partyId, preparation.instruments, terms);
+  if (selection.outcome === 'missing')
+    throw new Error(
+      `Your wallet needs one unlocked holding of at least ${selection.amount} ${selection.instrumentId}.`,
+    );
+  onBeforeApproval();
+  await wallet.approveTransaction({
+    commandId: preparation.requestId,
+    actAs: [partyId],
+    synchronizerId: command.synchronizerId,
+    disclosedContracts: command.disclosedContracts,
+    commands: [createDepositExercise(command, selection.holdings, terms)],
+  });
 }
 
 export function isWalletConnected(connection: unknown): connection is { isConnected: true; isNetworkConnected: true } {

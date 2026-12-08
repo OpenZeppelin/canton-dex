@@ -4,17 +4,14 @@ import { useEffect, useRef, useState } from 'react';
 import { ErrorBanner, useAsync } from '../../app/async';
 import { getPoolAccessLabel, formatPoolSpotPrice, poolLoadErrorMessage, poolsLoadingMessage } from './helpers';
 import { TraderPoolPage } from './TraderPoolPage';
-import type { RecordDepositRequest } from './useRecordDepositRequest';
 import type { RecordWithdrawalRequest } from './useRecordWithdrawalRequest';
 import './pools.css';
 
 export function TraderPools({
   client,
-  recordDepositRequest,
   recordWithdrawalRequest,
 }: {
   client: DexClient;
-  recordDepositRequest: RecordDepositRequest;
   recordWithdrawalRequest: RecordWithdrawalRequest;
 }) {
   const pools = useAsync((signal) => client.pools.listPools({ signal }), { pollWhile: () => true });
@@ -38,7 +35,6 @@ export function TraderPools({
           spotPrice={pools.error ? null : openPool.spotPrice}
           canDeposit={openPool.hasPoolAccess && !pools.error}
           accessLabel={getPoolAccessLabel(openPool.hasPoolAccess, pools.error)}
-          recordDepositRequest={recordDepositRequest}
           recordWithdrawalRequest={recordWithdrawalRequest}
           onBack={() => {
             setOpenPoolId(undefined);

@@ -10,7 +10,6 @@ import { OperatorOnboarding } from './features/onboarding/OperatorOnboarding';
 import { TraderOnboarding } from './features/onboarding/TraderOnboarding';
 import { OperatorDepositRequests } from './features/pools/OperatorDepositRequests';
 import { TraderPools } from './features/pools/TraderPools';
-import { useRecordDepositRequest, type RecordDepositRequest } from './features/pools/useRecordDepositRequest';
 import { OperatorWithdrawalRequests } from './features/pools/OperatorWithdrawalRequests';
 import { useRecordWithdrawalRequest, type RecordWithdrawalRequest } from './features/pools/useRecordWithdrawalRequest';
 
@@ -37,7 +36,6 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
   const profile = useAsync((signal) => client.loadProfile({ signal }), { enabled: identity !== null });
   const page = useSyncExternalStore(subscribeToPage, getCurrentPage);
   const trader = profile.data?.role === 'TRADER';
-  const recordDepositRequest = useRecordDepositRequest(client);
   const recordWithdrawalRequest = useRecordWithdrawalRequest(client);
   const authAction = useAction((name: AuthAction) => {
     if (name === 'logout') wallet.disconnect();
@@ -106,7 +104,6 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
                     page={page}
                     client={client}
                     profileAvailable={!profile.error}
-                    recordDepositRequest={recordDepositRequest}
                     recordWithdrawalRequest={recordWithdrawalRequest}
                   />
                 ) : (
@@ -148,13 +145,11 @@ function TraderWorkspace({
   page,
   client,
   profileAvailable,
-  recordDepositRequest,
   recordWithdrawalRequest,
 }: {
   page: (typeof pages)[number];
   client: DexClient;
   profileAvailable: boolean;
-  recordDepositRequest: RecordDepositRequest;
   recordWithdrawalRequest: RecordWithdrawalRequest;
 }) {
   const [claimInProgress, setClaimInProgress] = useState(false);
@@ -170,13 +165,7 @@ function TraderWorkspace({
           <TraderOnboarding client={client} active={profileAvailable && page === 'Account'} />
         </div>
       )}
-      {page === 'Pools' && (
-        <TraderPools
-          client={client}
-          recordDepositRequest={recordDepositRequest}
-          recordWithdrawalRequest={recordWithdrawalRequest}
-        />
-      )}
+      {page === 'Pools' && <TraderPools client={client} recordWithdrawalRequest={recordWithdrawalRequest} />}
     </>
   );
 }

@@ -1,6 +1,8 @@
 import { TokenStandardService } from '@canton-network/core-token-standard-service';
+import { EventFilterBySetup } from '@canton-network/core-ledger-client-types';
+import { HOLDING_INTERFACE_ID_V2, HoldingV2 } from '@canton-network/core-token-standard-v2';
 import { decimalToUnits, unitsToDecimal, type Balance } from '@canton-dex/shared';
-import type { CallerSdk } from './ledger.js';
+import { listActiveEvents, type LedgerApi, type CallerSdk } from './ledger.js';
 
 type SdkHolding = Awaited<ReturnType<CallerSdk['token']['v2']['utxos']['list']>>[number];
 
@@ -12,6 +14,18 @@ export interface HoldingRecord {
   readonly view: SdkHolding['interfaceViewValue'];
   readonly createdAt: string;
   readonly signatories: readonly string[];
+}
+
+/** Lists holdings visible to this authorized reader, preserving contract IDs for allocation. */
+export async function listHoldingContracts(api: LedgerApi, reader: string) {
+  const eventFormat = EventFilterBySetup({ partyId: reader, interfaceIds: [HOLDING_INTERFACE_ID_V2], verbose: true });
+  const events = await listActiveEvents(api, await api.loadLedgerEnd(), eventFormat);
+  return events.flatMap(({ contractId, createdAt, interfaceViews }) => {
+    const [view] = interfaceViews ?? [];
+    if (!view?.viewValue || view.viewStatus.code !== 0) return [];
+    const holding = HoldingV2.HoldingView.decoder.run(view.viewValue);
+    return holding.ok ? [{ contractId, createdAt, view: holding.result }] : [];
+  });
 }
 
 /**

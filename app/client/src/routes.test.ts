@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { DepositRequest, Onboarding, PoolSummary, Position, ReviewDecision } from '@canton-dex/shared';
-import { createClientAnswering, createClientWith, createJsonResponse } from './test-support.js';
+import type { DexClient } from './client.js';
+import { cip103Deposit, createClientAnswering, createClientWith, createJsonResponse } from './test-support.js';
 
 const onboarding: Onboarding = {
   id: '7f1c3d9e-0000-4000-8000-000000000001',
@@ -33,6 +34,12 @@ const id = '../admin?x#y';
 const encodedId = '..%2Fadmin%3Fx%23y';
 const requestId = '7f1c3d9e-0000-4000-8000-000000000002';
 const amounts = { poolId: 'bitcoin-pool', baseAmount: '0.0000000001', quoteAmount: '9007199254740993.1245' };
+const { quote } = cip103Deposit;
+const depositRoutes: [string, (client: DexClient, id: string) => Promise<unknown>][] = [
+  ['prepareDeposit', (client, id) => client.depositRequests.prepareDeposit(id, quote)],
+  ['submitDeposit', (client, id) => client.depositRequests.submitDeposit(id, { signature: 'signed' })],
+  ['reconcileDeposit', (client, id) => client.depositRequests.reconcileDeposit(id)],
+];
 
 it('returns every reported pool and its access status from the authenticated catalogue', async () => {
   const pools: PoolSummary[] = [
@@ -120,11 +127,46 @@ describe('withdrawal requests', () => {
 
 describe('deposit requests', () => {
   const depositRequest: DepositRequest = {
+    status: 'unsigned',
     ...amounts,
     requestId,
     traderAccountId: 'trader',
     createdAt: onboarding.createdAt,
   };
+
+  it('sends the reviewed quote unchanged, then checks the status of the same request', async () => {
+    const confirmed = { requestId, outcome: 'confirmed' };
+    const { client, calls } = createClientAnswering(({ url }) =>
+      createJsonResponse(200, url.endsWith('/quote') ? quote : confirmed),
+    );
+    const { signal } = new AbortController();
+    await client.depositRequests.quoteDeposit(quote.input, { signal });
+    await client.depositRequests.prepareDeposit(requestId, quote, { signal });
+    await client.depositRequests.submitDeposit(requestId, { signature: 'signed' }, { signal });
+    await expect(client.depositRequests.reconcileDeposit(requestId, { signal })).resolves.toEqual(confirmed);
+    const path = '/v1/deposit-requests';
+    expect(calls.map((c) => [c.method, new URL(c.url).pathname, c.body, c.signal])).toEqual([
+      ['POST', path + '/quote', JSON.stringify(quote.input), signal],
+      ['PUT', path + '/' + requestId + '/prepare', JSON.stringify(quote), signal],
+      ['POST', path + '/' + requestId + '/submit', JSON.stringify({ signature: 'signed' }), signal],
+      ['GET', path + '/' + requestId, undefined, signal],
+    ]);
+  });
+
+  it.each(depositRoutes)('rejects %s with an unexpected request ID', async (_, send) => {
+    const { client } = createClientWith({ requestId: 'another-request', outcome: 'confirmed' });
+    await expect(send(client, requestId)).rejects.toMatchObject({ kind: 'response' });
+  });
+
+  it.each([
+    ['pool', { input: { ...quote.input, poolId: 'other' } }],
+    ['budget', { baseAmount: '5' }],
+    ['slippage', { minRatio: '0.1' }],
+    ['price band', { minRatio: '4.4775', maxRatio: '4.5225' }],
+  ])('rejects a deposit quote with a different %s', async (_, change) => {
+    const { client } = createClientWith({ ...quote, ...change });
+    await expect(client.depositRequests.quoteDeposit(quote.input)).rejects.toThrow();
+  });
 
   it('keeps the ID and amounts unchanged when the caller retries after losing the response', async () => {
     const { client, calls } = createClientAnswering(() => {
@@ -300,6 +342,7 @@ describe('identifiers in paths', () => {
     ['discardPartyChallenge', (client, id) => client.onboarding.discardPartyChallenge(id, signed)],
     ['retryIssuance', (client, id) => client.onboarding.retryIssuance(id)],
     ['recordDepositRequest', (client, id) => client.depositRequests.recordDepositRequest(id, amounts)],
+    ...depositRoutes,
     ['reviewOnboarding', (client, id) => client.admin.reviewOnboarding(id, review)],
   ];
 
