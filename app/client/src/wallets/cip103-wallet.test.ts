@@ -1,4 +1,9 @@
-import { createDepositExercise, HOLDING_INTERFACE_ID, toDepositTerms } from '@canton-dex/shared';
+import {
+  createLiquidityExercise,
+  HOLDING_INTERFACE_ID,
+  REQUEST_LIQUIDITY_DEPOSIT_CHOICE,
+  toDepositTerms,
+} from '@canton-dex/shared';
 import { expect, it, vi } from 'vitest';
 import { cip103Deposit, createFakeCip103Wallet, snapDeposit } from '../test-support.js';
 import { approveCip103Deposit, createLedgerReader } from './cip103-wallet.js';
@@ -66,7 +71,9 @@ it('checks its own grant and holdings on the participant and approves only the r
     actAs: [partyId],
     synchronizerId: 'sync',
     disclosedContracts: command.disclosedContracts,
-    commands: [createDepositExercise(command, holdings, toDepositTerms(requestId, quote))],
+    commands: [
+      createLiquidityExercise(command, REQUEST_LIQUIDITY_DEPOSIT_CHOICE, toDepositTerms(requestId, quote), holdings),
+    ],
   });
 });
 

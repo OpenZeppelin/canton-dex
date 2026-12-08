@@ -57,16 +57,10 @@ export {
 } from './api/faucet.js';
 export type { FaucetInstrument, FaucetPreparation, WalletFaucetGrant, FaucetClaim, Balance } from './api/faucet.js';
 export type { ProblemCode, ProblemDetails } from './api/problems.js';
+export * from './api/liquidity-requests.js';
 export * from './api/deposit-requests.js';
 export * from './deposit-quote.js';
 export { BASIS_POINTS, calculateLiquidityRatio, calculateMinimumPayouts, quoteWithdrawal } from './api/liquidity.js';
 export type { Rounding, PoolReserves, WithdrawalQuote, Position } from './api/liquidity.js';
-export {
-  MAX_TOLERANCE_BPS,
-  WITHDRAWAL_DEADLINE_MS,
-  WithdrawalRequestPath,
-  WithdrawalRequestListQuery,
-  WithdrawalRequestInput,
-  getWithdrawalTermsKey,
-} from './api/withdrawals.js';
+export { MAX_TOLERANCE_BPS, WithdrawalRequestInput, getWithdrawalTermsKey } from './api/withdrawals.js';
 export type { WithdrawalStatus, WithdrawalRequest, WithdrawalRequestPage } from './api/withdrawals.js';

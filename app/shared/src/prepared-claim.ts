@@ -82,7 +82,7 @@ export async function computePreparedTransactionHash(preparedTransaction: string
 export async function verifyPreparedExercise(
   preparation: { preparedTransaction: string; hash: string },
   partyId: string,
-  operation: 'claim' | 'deposit',
+  operation: 'claim' | 'deposit' | 'withdrawal',
 ) {
   const verify: typeof verifyPreparedValue = operation === 'claim' ? check : verifyPreparedValue;
   const decoded = decodePreparedTransaction(preparation.preparedTransaction);

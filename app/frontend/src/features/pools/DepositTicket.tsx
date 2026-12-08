@@ -1,5 +1,5 @@
-import type { DepositQuote, DepositQuoteInput, DexClient, PoolSummary } from '@canton-dex/client';
-import { isKeyIndex, MAX_KEY_INDEX } from '@canton-dex/client/wallets';
+import type { DepositPreparation, DepositQuote, DepositQuoteInput, DexClient, PoolSummary } from '@canton-dex/client';
+import { approveCip103Deposit, isKeyIndex, MAX_KEY_INDEX } from '@canton-dex/client/wallets';
 import { isDepositSlippage, isPositiveDecimal, isQuantized, MAX_DEPOSIT_SLIPPAGE_BPS } from '@canton-dex/shared';
 import {
   Button,
@@ -15,11 +15,23 @@ import {
 import { useEffect, useId, useRef, useState } from 'react';
 import { ErrorBanner } from '../../app/async';
 import { toError } from '../../app/helpers';
-import { useRecordDepositRequest } from './useRecordDepositRequest';
+import { useLiquidityRequest, type LiquidityRequestFlow } from './useLiquidityRequest';
 
 const defaultSlippageBps = '50';
 const quoteDelayMs = 300;
 const formatSlippage = (bps: number) => `${String(bps)} bps (${String(bps / 100)}%)`;
+
+function createDepositFlow({ depositRequests }: DexClient): LiquidityRequestFlow<DepositQuote, DepositPreparation> {
+  return {
+    kind: 'deposit',
+    prepare: depositRequests.prepareDeposit,
+    signSnap: (wallet, ...signing) => wallet.signDeposit(...signing),
+    submit: depositRequests.submitDeposit,
+    approveCip103: (...approval) => approveCip103Deposit(...approval),
+    reconcile: depositRequests.reconcileDeposit,
+    requoteCodes: ['DEPOSIT_REJECTED', 'DEPOSIT_QUOTE_CHANGED'],
+  };
+}
 
 export function DepositTicket({
   client,
@@ -43,7 +55,7 @@ export function DepositTicket({
   const [quoteError, setQuoteError] = useState<Error>();
   const [reviewing, setReviewing] = useState(false);
   const [keyIndex, setKeyIndex] = useState('0');
-  const approval = useRecordDepositRequest(client, poolId);
+  const approval = useLiquidityRequest(client, createDepositFlow(client), poolId);
   const { pendingId, confirmedId } = approval;
   const amount = input.amount.trim();
   const validAmount =

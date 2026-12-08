@@ -7,13 +7,16 @@ import type {
   Wallet,
 } from '@canton-network/core-wallet-dapp-rpc-client';
 import {
-  createDepositExercise,
+  createLiquidityExercise,
+  REQUEST_LIQUIDITY_DEPOSIT_CHOICE,
   createPingArguments,
   HOLDING_INTERFACE_ID,
   selectDepositHoldings,
   toDepositTerms,
   verifyDepositCommand,
-  type DepositHoldingCandidate,
+  type HoldingCandidate,
+  type LiquidityExercise,
+  type LiquidityWalletCommand,
   type DepositPreparation,
   type DepositQuote,
   type PartyChallenge,
@@ -42,7 +45,7 @@ export interface Cip103Wallet {
   /** Reads an active contract on the wallet's participant with the linked party's authority. */
   loadContract(partyId: string, contractId: string): Promise<unknown>;
   /** Lists the linked party's active token standard holdings on the wallet's participant. */
-  listHoldings(partyId: string): Promise<DepositHoldingCandidate[]>;
+  listHoldings(partyId: string): Promise<HoldingCandidate[]>;
   /** Requests wallet approval. The venue confirms the Ping in Canton. */
   approvePing(challenge: PartyChallenge, onLateFailure?: (reason: Error) => void, resuming?: boolean): Promise<void>;
   /**
@@ -105,7 +108,7 @@ export function createLedgerReader(
 }
 
 /** Reads a holding from an active contract entry. A lock counts even after its expiry, until the registry releases it. */
-function toHoldingCandidate(entry: unknown): DepositHoldingCandidate[] {
+function toHoldingCandidate(entry: unknown): HoldingCandidate[] {
   const event = isRecord(entry) && isRecord(entry.contractEntry) && entry.contractEntry.JsActiveContract;
   const created = isRecord(event) && event.createdEvent;
   const views = isRecord(created) && created.interfaceViews;
@@ -135,9 +138,46 @@ function toHoldingCandidate(entry: unknown): DepositHoldingCandidate[] {
 }
 
 /**
- * Reads the linked party's grant and holdings from its own participant, then asks the wallet to authorize the deposit
- * of the reviewed terms with the holdings it selected.
+ * Reads the linked party's grant and holdings from its own participant, then asks the wallet to approve the request
+ * choice that `createExercise` builds from the holdings. `createExercise` throws when no holding fits, before the
+ * wallet prompts and before `onBeforeApproval` marks the request pending.
  */
+async function approveCip103Request(
+  wallet: Cip103Wallet,
+  {
+    requestId,
+    command,
+    partyId,
+    poolId,
+  }: { requestId: string; command: LiquidityWalletCommand; partyId: string; poolId: string },
+  createExercise: (holdings: HoldingCandidate[]) => LiquidityExercise,
+  onBeforeApproval: () => void,
+) {
+  const accounts = await wallet.listAccounts();
+  if (!accounts.some((a) => a.partyId === partyId && !a.disabled && (!wallet.requiresPrimary || a.primary)))
+    throw new Error('Select the linked party in your wallet before approving this request.');
+  const grant = await wallet.loadContract(partyId, command.grantContractId);
+  if (
+    !isRecord(grant) ||
+    grant.templateId !== command.grantTemplateId ||
+    grant.contractId !== command.grantContractId ||
+    !isRecord(grant.createArgument) ||
+    grant.createArgument.poolCid !== poolId ||
+    grant.createArgument.trader !== partyId
+  )
+    throw new Error('Your participant could not verify the pool access for this request.');
+  const exercise = createExercise(await wallet.listHoldings(partyId));
+  onBeforeApproval();
+  await wallet.approveTransaction({
+    commandId: requestId,
+    actAs: [partyId],
+    synchronizerId: command.synchronizerId,
+    disclosedContracts: command.disclosedContracts,
+    commands: [exercise],
+  });
+}
+
+/** Approves the reviewed deposit with one unlocked holding of each pool token that the wallet selects. */
 export async function approveCip103Deposit(
   wallet: Cip103Wallet,
   preparation: DepositPreparation,
@@ -146,36 +186,22 @@ export async function approveCip103Deposit(
   onBeforeApproval: () => void,
 ) {
   if (preparation.wallet !== 'cip103') throw new Error('Use the Snap wallet for this deposit.');
-  const { command } = preparation;
+  const { command, requestId, instruments } = preparation;
   verifyDepositCommand(preparation, reviewed, partyId);
-  const accounts = await wallet.listAccounts();
-  if (!accounts.some((a) => a.partyId === partyId && !a.disabled && (!wallet.requiresPrimary || a.primary)))
-    throw new Error('Select the linked party in your wallet before approving this deposit.');
-  const grant = await wallet.loadContract(partyId, command.grantContractId);
-  if (
-    !isRecord(grant) ||
-    grant.templateId !== command.grantTemplateId ||
-    grant.contractId !== command.grantContractId ||
-    !isRecord(grant.createArgument) ||
-    grant.createArgument.poolCid !== reviewed.input.poolId ||
-    grant.createArgument.trader !== partyId
-  )
-    throw new Error('Your participant could not verify the pool access for this deposit.');
-  const terms = toDepositTerms(preparation.requestId, reviewed);
-  const holdings = await wallet.listHoldings(partyId);
-  const selection = selectDepositHoldings(holdings, partyId, preparation.instruments, terms);
-  if (selection.outcome === 'missing')
-    throw new Error(
-      `Your wallet needs one unlocked holding of at least ${selection.amount} ${selection.instrumentId}.`,
-    );
-  onBeforeApproval();
-  await wallet.approveTransaction({
-    commandId: preparation.requestId,
-    actAs: [partyId],
-    synchronizerId: command.synchronizerId,
-    disclosedContracts: command.disclosedContracts,
-    commands: [createDepositExercise(command, selection.holdings, terms)],
-  });
+  const terms = toDepositTerms(requestId, reviewed);
+  await approveCip103Request(
+    wallet,
+    { requestId, command, partyId, poolId: reviewed.input.poolId },
+    (holdings) => {
+      const selection = selectDepositHoldings(holdings, partyId, instruments, terms);
+      if (selection.outcome === 'missing')
+        throw new Error(
+          `Your wallet needs one unlocked holding of at least ${selection.amount} ${selection.instrumentId}.`,
+        );
+      return createLiquidityExercise(command, REQUEST_LIQUIDITY_DEPOSIT_CHOICE, terms, selection.holdings);
+    },
+    onBeforeApproval,
+  );
 }
 
 export function isWalletConnected(connection: unknown): connection is { isConnected: true; isNetworkConnected: true } {

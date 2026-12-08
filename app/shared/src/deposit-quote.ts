@@ -1,9 +1,10 @@
 import { DAML_DECIMAL_PLACES, decimalToUnits, isPositiveDecimal, isQuantized, unitsToDecimal } from './api/amounts.js';
 import type { DepositQuote, DepositQuoteInput } from './api/deposit-requests.js';
+import { BASIS_POINTS } from './api/liquidity.js';
 
 const DECIMAL_UNIT = decimalToUnits('1');
 const MAX_DECIMAL_UNITS = 10n ** 38n - 1n;
-const BASIS_POINTS = 10_000n;
+const BASIS_POINTS_BIGINT = BigInt(BASIS_POINTS);
 export const MAX_DEPOSIT_SLIPPAGE_BPS = 5000;
 
 interface DepositPoolState {
@@ -44,8 +45,8 @@ function isWithinDepositLimits(quote: QuotedAmounts & Pick<DepositQuote, 'input'
     return false;
   const enteredBudget = input.side === 'base' ? baseAmount : quoteAmount;
   const slippage = BigInt(input.slippageBps);
-  const lower = BASIS_POINTS - slippage;
-  const upper = BASIS_POINTS + slippage;
+  const lower = BASIS_POINTS_BIGINT - slippage;
+  const upper = BASIS_POINTS_BIGINT + slippage;
   const min = decimalToUnits(minRatio);
   const max = decimalToUnits(maxRatio);
   const base = decimalToUnits(baseAmount);
@@ -55,7 +56,7 @@ function isWithinDepositLimits(quote: QuotedAmounts & Pick<DepositQuote, 'input'
     input.side === 'base' ? [0n, toTokenStep(quoteDecimals)] : [toTokenStep(baseDecimals), 0n];
   return (
     decimalToUnits(enteredBudget) === decimalToUnits(input.amount) &&
-    decimalToUnits(minLpOut) === divideUp(decimalToUnits(expectedLpAmount) * lower, BASIS_POINTS) &&
+    decimalToUnits(minLpOut) === divideUp(decimalToUnits(expectedLpAmount) * lower, BASIS_POINTS_BIGINT) &&
     min <= max &&
     // Rounding the two endpoints outwards can enlarge the band by less than two grid units.
     max * lower - min * upper < lower + upper &&
@@ -95,9 +96,9 @@ export function calculateDepositQuote(input: DepositQuoteInput, state: DepositPo
 
   const slippage = BigInt(input.slippageBps);
   const scaledQuote = quoteReserve * DECIMAL_UNIT;
-  const denominator = baseReserve * BASIS_POINTS;
-  const minRatio = (scaledQuote * (BASIS_POINTS - slippage)) / denominator || 1n;
-  const maxRatio = divideUp(scaledQuote * (BASIS_POINTS + slippage), denominator);
+  const denominator = baseReserve * BASIS_POINTS_BIGINT;
+  const minRatio = (scaledQuote * (BASIS_POINTS_BIGINT - slippage)) / denominator || 1n;
+  const maxRatio = divideUp(scaledQuote * (BASIS_POINTS_BIGINT + slippage), denominator);
   // DepositTerms requires a positive minimum. Both reserve comparisons must fit a Daml Decimal.
   const maxQuote = (baseReserve * maxRatio) / DECIMAL_UNIT;
   if (baseReserve * minRatio > scaledQuote || maxRatio > MAX_DECIMAL_UNITS || maxQuote > MAX_DECIMAL_UNITS)
@@ -112,7 +113,7 @@ export function calculateDepositQuote(input: DepositQuoteInput, state: DepositPo
     expectedLpAmount: unitsToDecimal(shares),
     baseDecimals,
     quoteDecimals,
-    minLpOut: unitsToDecimal(divideUp(shares * (BASIS_POINTS - slippage), BASIS_POINTS)),
+    minLpOut: unitsToDecimal(divideUp(shares * (BASIS_POINTS_BIGINT - slippage), BASIS_POINTS_BIGINT)),
     minRatio: unitsToDecimal(minRatio),
     maxRatio: unitsToDecimal(maxRatio),
   };

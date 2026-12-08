@@ -65,3 +65,6 @@ export function truncateMiddle(value: string, { headLength, tailLength }: { head
     ? value
     : `${value.slice(0, headLength)}…${value.slice(-tailLength)}`;
 }
+
+/** A request or pool ID shortened for a table cell. */
+export const formatShortId = (id: string) => truncateMiddle(id, { headLength: 10, tailLength: 6 });

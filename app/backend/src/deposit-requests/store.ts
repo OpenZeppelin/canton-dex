@@ -3,8 +3,7 @@ import {
   unitsToDecimal,
   type DepositRequest,
   type DepositRequestInput,
-  type DepositRequestListQuery,
-  type DepositRequestPage,
+  type LiquidityRequestListQuery,
   type PoolSummary,
 } from '@canton-dex/shared';
 import { sql, type Selectable } from 'kysely';
@@ -15,8 +14,8 @@ import type {
   StoredDepositPreparation,
 } from '../platform/database.js';
 import { toIsoInstant } from '../platform/helpers.js';
+import { loadRequestPage } from '../liquidity-requests/store.js';
 
-const PAGE_SIZE = 25;
 const requestColumns = ['id', 'trader_account_id', 'pool_id', 'base_amount', 'quote_amount', 'created_at'] as const;
 const requestStatus = sql<DepositRequest['status']>`case
   when confirmation is not null then 'confirmed'
@@ -115,54 +114,10 @@ export async function insertOrFindDepositRequest(
   return recorded;
 }
 
-/** One page of requests, or `invalid-cursor` when the cursor names no request the search and pools show. */
-export type DepositRequestPageResult =
-  | ({ outcome: 'page' } & Pick<DepositRequestPage, 'items' | 'nextCursor'>)
-  | { outcome: 'invalid-cursor' };
-
-export async function loadDepositRequestPage(
-  db: Db,
-  pools: readonly PoolSummary[],
-  { cursor, search }: DepositRequestListQuery,
-): Promise<DepositRequestPageResult> {
-  if (pools.length === 0)
-    return cursor ? { outcome: 'invalid-cursor' } : { outcome: 'page', items: [], nextCursor: null };
-  let requests = db.selectFrom('deposit_requests').where(
-    'pool_id',
-    'in',
-    pools.map(({ poolId }) => poolId),
-  );
-
-  const term = search?.trim().toLowerCase();
-  if (term) {
-    const matchingPoolIds = pools.filter(({ name }) => name.toLowerCase().includes(term)).map(({ poolId }) => poolId);
-    requests = requests.where((eb) => {
-      const matches = (['id', 'trader_account_id', 'pool_id'] as const).map(
-        (column) => sql<boolean>`strpos(lower(${eb.ref(column)}::text), ${term}) > 0`,
-      );
-      return eb.or(matchingPoolIds.length ? [...matches, eb('pool_id', 'in', matchingPoolIds)] : matches);
-    });
-  }
-
-  if (cursor) {
-    const boundary = await requests.select(['id', 'created_at']).where('id', '=', cursor).executeTakeFirst();
-    if (!boundary) return { outcome: 'invalid-cursor' };
-    // The timestamp bound lets the index skip newer rows before applying the ID tie-breaker.
-    requests = requests
-      .where('created_at', '<=', boundary.created_at)
-      .where((eb) => eb.or([eb('created_at', '<', boundary.created_at), eb('id', '>', boundary.id)]));
-  }
-
-  const rows = await requests
-    .select(summaryColumns)
-    .orderBy('created_at', 'desc')
-    .orderBy('id', 'asc')
-    .limit(PAGE_SIZE + 1)
-    .execute();
-  const page = rows.slice(0, PAGE_SIZE);
-  return {
-    outcome: 'page',
-    items: page.map(toDepositRequest),
-    nextCursor: rows.length > PAGE_SIZE ? (page.at(-1)?.id ?? null) : null,
-  };
+/** Reads the requests of the operator's pools a page at a time, newest first. */
+export function loadDepositRequestPage(db: Db, pools: readonly PoolSummary[], query: LiquidityRequestListQuery) {
+  return loadRequestPage(db, 'deposit_requests', pools, query, async (requestIds) => {
+    const rows = await db.selectFrom('deposit_requests').select(summaryColumns).where('id', 'in', requestIds).execute();
+    return rows.map(toDepositRequest);
+  });
 }

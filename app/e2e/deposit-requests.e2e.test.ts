@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createDexClient, type PoolSummary } from '@canton-dex/client';
-import { verifyPreparedDeposit } from '@canton-dex/shared/prepared-deposit';
+import { verifyPreparedDeposit } from '@canton-dex/shared/prepared-request';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   approveTrader,

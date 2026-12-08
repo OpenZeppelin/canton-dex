@@ -2,9 +2,9 @@ import {
   DepositQuote,
   DepositQuoteInput,
   DepositRequestInput,
-  DepositRequestListQuery,
-  DepositRequestPath,
-  DepositSubmission,
+  LiquidityRequestListQuery,
+  LiquidityRequestPath,
+  LiquidityRequestSubmission,
 } from '@canton-dex/shared';
 import type { FastifyInstance } from 'fastify';
 import { requireCaller } from '../iam/authentication.js';
@@ -20,9 +20,9 @@ export function registerDepositRequestRoutes(app: FastifyInstance, services: dep
     { config: { access: 'TRADER' }, schema: { body: DepositQuoteInput } },
     async (request) => deposits.quoteDeposit(await loadSigningServices(), requireCaller(request), request.body),
   );
-  app.put<{ Params: DepositRequestPath; Body: DepositQuote }>(
+  app.put<{ Params: LiquidityRequestPath; Body: DepositQuote }>(
     '/v1/deposit-requests/:requestId/prepare',
-    { config: { access: 'TRADER' }, schema: { params: DepositRequestPath, body: DepositQuote } },
+    { config: { access: 'TRADER' }, schema: { params: LiquidityRequestPath, body: DepositQuote } },
     async (request) =>
       deposits.prepareDeposit(
         await loadSigningServices(),
@@ -31,9 +31,9 @@ export function registerDepositRequestRoutes(app: FastifyInstance, services: dep
         request.body,
       ),
   );
-  app.post<{ Params: DepositRequestPath; Body: DepositSubmission }>(
+  app.post<{ Params: LiquidityRequestPath; Body: LiquidityRequestSubmission }>(
     '/v1/deposit-requests/:requestId/submit',
-    { config: { access: 'TRADER' }, schema: { params: DepositRequestPath, body: DepositSubmission } },
+    { config: { access: 'TRADER' }, schema: { params: LiquidityRequestPath, body: LiquidityRequestSubmission } },
     async (request) =>
       deposits.submitDeposit(
         await loadSigningServices(),
@@ -42,21 +42,21 @@ export function registerDepositRequestRoutes(app: FastifyInstance, services: dep
         request.body,
       ),
   );
-  app.get<{ Params: DepositRequestPath }>(
+  app.get<{ Params: LiquidityRequestPath }>(
     '/v1/deposit-requests/:requestId',
-    { config: { access: 'TRADER' }, schema: { params: DepositRequestPath } },
+    { config: { access: 'TRADER' }, schema: { params: LiquidityRequestPath } },
     async (request) =>
       deposits.reconcileDeposit(await loadSigningServices(), requireCaller(request), request.params.requestId),
   );
-  app.put<{ Params: DepositRequestPath; Body: DepositRequestInput }>(
+  app.put<{ Params: LiquidityRequestPath; Body: DepositRequestInput }>(
     '/v1/deposit-requests/:requestId',
-    { config: { access: 'TRADER' }, schema: { params: DepositRequestPath, body: DepositRequestInput } },
+    { config: { access: 'TRADER' }, schema: { params: LiquidityRequestPath, body: DepositRequestInput } },
     (request) =>
       deposits.recordDepositRequest(services, requireCaller(request), request.params.requestId, request.body),
   );
-  app.get<{ Querystring: DepositRequestListQuery }>(
+  app.get<{ Querystring: LiquidityRequestListQuery }>(
     '/v1/deposit-requests',
-    { config: { access: 'OPERATOR' }, schema: { querystring: DepositRequestListQuery } },
+    { config: { access: 'OPERATOR' }, schema: { querystring: LiquidityRequestListQuery } },
     (request) => deposits.listDepositRequests(services, requireCaller(request), request.query),
   );
 }

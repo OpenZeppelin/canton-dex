@@ -1,7 +1,7 @@
 import type { PoolReserves, PoolSummary } from '@canton-dex/client';
 import {
   DAML_DECIMAL_PLACES,
-  WITHDRAWAL_DEADLINE_MS,
+  LIQUIDITY_SETTLEMENT_WINDOW_MS,
   calculateMinimumPayouts,
   decimalToUnits,
   isPositiveDecimal,
@@ -161,7 +161,7 @@ export function WithdrawTicket({
                 `${estimate.baseAmount} ${pool.baseSymbol} + ${estimate.quoteAmount} ${pool.quoteSymbol}`,
               ],
               ['At least', `${minimum.baseAmount} ${pool.baseSymbol} + ${minimum.quoteAmount} ${pool.quoteSymbol}`],
-              ['Settles within', `${String(WITHDRAWAL_DEADLINE_MS / MS_PER_MINUTE)} minutes of signing`],
+              ['Settles within', `${String(LIQUIDITY_SETTLEMENT_WINDOW_MS / MS_PER_MINUTE)} minutes`],
             ]}
           />
         )}

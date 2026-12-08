@@ -6,26 +6,26 @@ import {
   toDepositTerms,
   isPreparationExpired,
   isSameDepositQuote,
+  LIQUIDITY_SETTLEMENT_WINDOW_MS,
   type DepositPreparation,
   type DepositQuote,
   type DepositQuoteInput,
   type DepositRequest,
   type DepositRequestInput,
-  type DepositRequestListQuery,
+  type LiquidityRequestListQuery,
   type DepositRequestPage,
-  type DepositStatus,
-  type DepositSubmission,
+  type LiquidityRequestStatus,
+  type LiquidityRequestSubmission,
 } from '@canton-dex/shared';
-import { getLedgerErrorStatus, ledgerTimeToleranceMs, signingWindowMs } from '../canton/helpers.js';
+import { getLedgerErrorStatus, signingWindowMs } from '../canton/helpers.js';
 import { verifyWalletSignature } from '../canton/party-topology.js';
 import type { Caller } from '../iam/authentication.js';
 import { throwTopologyError } from '../onboarding/party-topology.js';
-import { getPartyPath, getVerifiedPartyId, selectOwnOnboarding } from '../onboarding/store.js';
-import { requireApproval } from '../onboarding/workflow.js';
 import type { Db, StoredDepositPreparation } from '../platform/database.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
 import type { PoolQueries } from '../venue/workflow.js';
-import type { DepositParty, depositLedger } from './deposit-ledger.js';
+import { getSubmissionDeadline, listOperatorRequests, requireSigningParty } from '../liquidity-requests/workflow.js';
+import type { depositLedger } from './deposit-ledger.js';
 import {
   findDepositRequest,
   insertOrFindDepositRequest,
@@ -38,23 +38,9 @@ import {
 export type DepositRequestServices = PoolQueries & { readonly db: Db };
 type DepositSigningServices = { readonly db: Db; readonly ledger: typeof depositLedger };
 
-const settlementWindowMs = 10 * 60_000;
 const createRequestConflict = () => new HttpError(409, 'This deposit request ID is already in use');
 const createQuoteChanged = () =>
   new HttpError(409, 'The deposit quote changed or expired. Review a new quote.', 'DEPOSIT_QUOTE_CHANGED');
-
-async function requireDepositParty(db: Db, trader: Caller): Promise<DepositParty> {
-  const row = await selectOwnOnboarding(db, trader.account.id).executeTakeFirst();
-  if (row) requireApproval(row);
-  const partyId = row && getVerifiedPartyId(row);
-  if (row && partyId) {
-    const path = getPartyPath(row);
-    if (path === 'registered' && row.topology) return { wallet: 'snap', ...row.topology };
-    if (path === 'linked' && row.party_challenge)
-      return { wallet: 'cip103', partyId, synchronizerId: row.party_challenge.synchronizerId };
-  }
-  throw new HttpError(409, 'Verify your party before requesting a deposit', 'PARTY_REQUIRED');
-}
 
 async function loadDepositQuote(
   { db, ledger }: DepositSigningServices,
@@ -62,7 +48,7 @@ async function loadDepositQuote(
   input: DepositQuoteInput,
   deadline?: string,
 ) {
-  const party = await requireDepositParty(db, trader);
+  const party = await requireSigningParty(db, trader);
   const pool = await ledger.findDepositPool(party.partyId, input.poolId);
   if (!pool) throw new AccessDenied();
   const result = calculateDepositQuote(input, pool);
@@ -71,7 +57,7 @@ async function loadDepositQuote(
   if (result.outcome === 'invalid-slippage') throw new HttpError(400, 'Invalid deposit slippage', 'INVALID_REQUEST');
   if (result.outcome !== 'quoted')
     throw new HttpError(400, 'This amount cannot be matched at the pool token precision', 'INVALID_REQUEST');
-  const settlementDeadline = deadline ?? new Date(Date.now() + settlementWindowMs).toISOString();
+  const settlementDeadline = deadline ?? new Date(Date.now() + LIQUIDITY_SETTLEMENT_WINDOW_MS).toISOString();
   return { party, pool, quote: { input, stateCid: pool.stateCid, ...result.amounts, settlementDeadline } };
 }
 
@@ -84,7 +70,7 @@ export async function prepareDeposit(
   trader: Caller,
   requestId: string,
   reviewed: DepositQuote,
-): Promise<DepositPreparation | DepositStatus> {
+): Promise<DepositPreparation | LiquidityRequestStatus> {
   const { db, ledger } = services;
   const { input, settlementDeadline } = reviewed;
   const deadline = Date.parse(settlementDeadline);
@@ -95,7 +81,7 @@ export async function prepareDeposit(
   let saved = existing;
   if (!existing?.stored) {
     const remainingMs = deadline - Date.now();
-    if (remainingMs < signingWindowMs || remainingMs > settlementWindowMs) throw createQuoteChanged();
+    if (remainingMs < signingWindowMs || remainingMs > LIQUIDITY_SETTLEMENT_WINDOW_MS) throw createQuoteChanged();
     const { party, pool, quote } = await loadDepositQuote(services, trader, input, settlementDeadline);
     if (!isSameDepositQuote(quote, reviewed)) throw createQuoteChanged();
     const terms = toDepositTerms(requestId, quote);
@@ -121,21 +107,11 @@ export async function prepareDeposit(
   return preparation;
 }
 
-/**
- * The last record time at which the deposit can still commit. A signed Snap transaction expires at its maximum record
- * time. A CIP-0103 wallet submits its own transaction, which the choice accepts only before the settlement deadline in
- * ledger time, and Canton records it within the tolerance of that ledger time.
- */
-function getSubmissionDeadline(preparation: DepositPreparation): string {
-  if (preparation.wallet === 'snap') return preparation.snap.expiresAt;
-  return new Date(Date.parse(preparation.quote.settlementDeadline) + ledgerTimeToleranceMs).toISOString();
-}
-
 async function confirmDeposit(
   { db, ledger }: DepositSigningServices,
   stored: StoredDepositPreparation,
   confirmed: boolean,
-): Promise<DepositStatus> {
+): Promise<LiquidityRequestStatus> {
   const { preparation } = stored;
   const { requestId, command } = preparation;
   if (confirmed) return { outcome: 'confirmed', requestId };
@@ -166,14 +142,14 @@ export async function submitDeposit(
   services: DepositSigningServices,
   trader: Caller,
   requestId: string,
-  { signature }: DepositSubmission,
-): Promise<DepositStatus> {
+  { signature }: LiquidityRequestSubmission,
+): Promise<LiquidityRequestStatus> {
   const { stored, confirmed } = await requireStoredDeposit(services.db, trader, requestId);
   const { preparation } = stored;
   if (preparation.wallet !== 'snap') throw new AccessDenied();
   const prior = await confirmDeposit(services, stored, confirmed);
   if (prior.outcome !== 'pending' || isPreparationExpired(preparation.snap.expiresAt)) return prior;
-  const party = await requireDepositParty(services.db, trader);
+  const party = await requireSigningParty(services.db, trader);
   const { snap, command } = preparation;
   if (party.wallet !== 'snap' || party.partyId !== command.partyId || party.synchronizerId !== command.synchronizerId)
     throw new AccessDenied();
@@ -213,14 +189,10 @@ export async function recordDepositRequest(
   return recorded;
 }
 
-export async function listDepositRequests(
-  { db, loadOperatorPools }: DepositRequestServices,
+export function listDepositRequests(
+  services: DepositRequestServices,
   operator: Caller,
-  query: DepositRequestListQuery,
+  query: LiquidityRequestListQuery,
 ): Promise<DepositRequestPage> {
-  const result = await loadOperatorPools(operator);
-  const pools = result.outcome === 'delegated' ? result.pools : [];
-  const page = await loadDepositRequestPage(db, pools, query);
-  if (page.outcome === 'invalid-cursor') throw new HttpError(400, 'Invalid deposit request cursor', 'INVALID_REQUEST');
-  return { items: page.items, nextCursor: page.nextCursor, pools };
+  return listOperatorRequests(services, operator, (pools) => loadDepositRequestPage(services.db, pools, query));
 }

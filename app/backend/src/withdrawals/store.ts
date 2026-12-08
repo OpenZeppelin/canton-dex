@@ -4,14 +4,12 @@ import {
   type PoolSummary,
   type WithdrawalRequest,
   type WithdrawalRequestInput,
-  type WithdrawalRequestListQuery,
-  type WithdrawalRequestPage,
+  type LiquidityRequestListQuery,
 } from '@canton-dex/shared';
-import { sql, type Selectable } from 'kysely';
+import type { Selectable } from 'kysely';
 import type { Db, WithdrawalRequestsTable } from '../platform/database.js';
 import { toIsoInstant } from '../platform/helpers.js';
-
-const PAGE_SIZE = 25;
+import { loadRequestPage } from '../liquidity-requests/store.js';
 
 function toWithdrawalRequest(row: Selectable<WithdrawalRequestsTable>): WithdrawalRequest {
   return {
@@ -56,55 +54,10 @@ export async function insertOrFindWithdrawalRequest(
   return recorded;
 }
 
-/** One page of requests, or `invalid-cursor` when the cursor names no request the search and pools show. */
-export type WithdrawalRequestPageResult =
-  | ({ outcome: 'page' } & Pick<WithdrawalRequestPage, 'items' | 'nextCursor'>)
-  | { outcome: 'invalid-cursor' };
-
-/** Reads the requests of the pools, newest first, filtered by a case-insensitive literal search. */
-export async function loadWithdrawalRequestPage(
-  db: Db,
-  pools: readonly PoolSummary[],
-  { cursor, search }: WithdrawalRequestListQuery,
-): Promise<WithdrawalRequestPageResult> {
-  if (pools.length === 0)
-    return cursor ? { outcome: 'invalid-cursor' } : { outcome: 'page', items: [], nextCursor: null };
-  let requests = db.selectFrom('withdrawal_requests').where(
-    'pool_id',
-    'in',
-    pools.map(({ poolId }) => poolId),
-  );
-
-  const term = search?.trim().toLowerCase();
-  if (term) {
-    const matchingPoolIds = pools.filter(({ name }) => name.toLowerCase().includes(term)).map(({ poolId }) => poolId);
-    requests = requests.where((eb) => {
-      const matches = (['id', 'trader_account_id', 'pool_id'] as const).map(
-        (column) => sql<boolean>`strpos(lower(${eb.ref(column)}::text), ${term}) > 0`,
-      );
-      return eb.or(matchingPoolIds.length ? [...matches, eb('pool_id', 'in', matchingPoolIds)] : matches);
-    });
-  }
-
-  if (cursor) {
-    const boundary = await requests.select(['id', 'created_at']).where('id', '=', cursor).executeTakeFirst();
-    if (!boundary) return { outcome: 'invalid-cursor' };
-    // The timestamp bound lets the index skip newer rows before applying the ID tie-breaker.
-    requests = requests
-      .where('created_at', '<=', boundary.created_at)
-      .where((eb) => eb.or([eb('created_at', '<', boundary.created_at), eb('id', '>', boundary.id)]));
-  }
-
-  const rows = await requests
-    .selectAll()
-    .orderBy('created_at', 'desc')
-    .orderBy('id', 'asc')
-    .limit(PAGE_SIZE + 1)
-    .execute();
-  const page = rows.slice(0, PAGE_SIZE);
-  return {
-    outcome: 'page',
-    items: page.map(toWithdrawalRequest),
-    nextCursor: rows.length > PAGE_SIZE ? (page.at(-1)?.id ?? null) : null,
-  };
+/** Reads the requests of the operator's pools a page at a time, newest first. */
+export function loadWithdrawalRequestPage(db: Db, pools: readonly PoolSummary[], query: LiquidityRequestListQuery) {
+  return loadRequestPage(db, 'withdrawal_requests', pools, query, async (requestIds) => {
+    const rows = await db.selectFrom('withdrawal_requests').selectAll().where('id', 'in', requestIds).execute();
+    return rows.map(toWithdrawalRequest);
+  });
 }

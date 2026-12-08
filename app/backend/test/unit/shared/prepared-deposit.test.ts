@@ -1,6 +1,6 @@
 import { POOL_TEMPLATES, type DepositPreparation, type DepositQuote } from '@canton-dex/shared';
 import { ClaimMismatch, computePreparedTransactionHash, getRecordFields } from '@canton-dex/shared/prepared-claim';
-import { verifyPreparedDeposit } from '@canton-dex/shared/prepared-deposit';
+import { verifyPreparedDeposit } from '@canton-dex/shared/prepared-request';
 import { PreparedTransaction, type Exercise } from '@canton-network/core-ledger-proto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
