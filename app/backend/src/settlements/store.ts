@@ -1,5 +1,39 @@
 import { sql } from 'kysely';
-import type { Db } from '../platform/database.js';
+import type { Database, Db, StoredSettlementResult } from '../platform/database.js';
+import type { SettlementAttempt } from './settlement-engine.js';
+
+export async function insertSettlement(
+  db: Db,
+  kind: Database['settlements']['kind'],
+  attempt: SettlementAttempt<unknown>,
+) {
+  await db
+    .insertInto('settlements')
+    .values({
+      kind,
+      pool_id: attempt.poolId,
+      command_id: attempt.commandId,
+      operator_party: attempt.operator,
+      begin_offset: String(attempt.beginOffset),
+    })
+    .execute();
+}
+
+export async function saveSettlementOffset(db: Db, commandId: string, offset: number) {
+  await db
+    .updateTable('settlements')
+    .set({ begin_offset: String(offset) })
+    .where('command_id', '=', commandId)
+    .execute();
+}
+
+export async function saveSettlementResult(db: Db, commandId: string, result: StoredSettlementResult) {
+  await db
+    .updateTable('settlements')
+    .set({ result: JSON.stringify(result) })
+    .where('command_id', '=', commandId)
+    .execute();
+}
 
 /**
  * Each pass takes the same lock for a pool because all request kinds use its ledger state.

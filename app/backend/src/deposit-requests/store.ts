@@ -7,15 +7,11 @@ import {
   type PoolSummary,
 } from '@canton-dex/shared';
 import { sql, type NotNull, type Selectable } from 'kysely';
-import type {
-  Db,
-  DepositRequestsTable,
-  StoredRequestPreparation,
-  StoredSettlementResult,
-} from '../platform/database.js';
+import type { Db, DepositRequestsTable, StoredRequestPreparation } from '../platform/database.js';
 import { loadRequestPage, requestPreparationColumns } from '../liquidity-requests/store.js';
 import { toIsoInstant } from '../platform/helpers.js';
 import type { SettlementAttempt } from '../settlements/settlement-engine.js';
+import { insertSettlement, saveSettlementOffset, saveSettlementResult } from '../settlements/store.js';
 
 const requestColumns = ['id', 'trader_account_id', 'pool_id', 'base_amount', 'quote_amount', 'created_at'] as const;
 const requestStatus = sql<DepositRequest['status']>`case
@@ -81,11 +77,14 @@ export function loadDepositRequestPage(db: Db, pools: readonly PoolSummary[], qu
 }
 
 function selectUnsettledDeposits(db: Db) {
-  return db
-    .selectFrom('deposit_requests as r')
-    .leftJoin('deposit_settlements as s', 's.request_id', 'r.id')
-    .where('r.confirmation', 'is not', null)
-    .where('s.result', 'is', null);
+  return (
+    db
+      .selectFrom('deposit_requests as r')
+      .leftJoin('settlements as s', (join) => join.onRef('s.pool_id', '=', 'r.pool_id').on('s.result', 'is', null))
+      .where('r.confirmation', 'is not', null)
+      // With an open attempt, resume its request. With none, both IDs must be null.
+      .whereRef('r.settlement_id', 'is not distinct from', 's.command_id')
+  );
 }
 
 function listUnsettledPools(db: Db) {
@@ -96,8 +95,6 @@ async function findNextSettlement(db: Db, poolId: string) {
   const row = await selectUnsettledDeposits(db)
     .select(['r.id', 'r.preparation', 'r.confirmation', 's.command_id', 's.operator_party', 's.begin_offset'])
     .where('r.pool_id', '=', poolId)
-    // An existing attempt comes first. PostgreSQL sorts the new requests' NULL command IDs last.
-    .orderBy('s.command_id')
     .orderBy('r.created_at')
     .orderBy('r.id')
     .limit(1)
@@ -114,39 +111,25 @@ async function findNextSettlement(db: Db, poolId: string) {
   };
 }
 
-async function insertSettlement(db: Db, requestId: string, attempt: SettlementAttempt<unknown>) {
-  await db
-    .insertInto('deposit_settlements')
-    .values({
-      request_id: requestId,
-      pool_id: attempt.poolId,
-      command_id: attempt.commandId,
-      operator_party: attempt.operator,
-      begin_offset: String(attempt.beginOffset),
-    })
-    .execute();
-}
-
-async function saveSettlementOffset(db: Db, requestId: string, offset: number) {
-  await db
-    .updateTable('deposit_settlements')
-    .set({ begin_offset: String(offset) })
-    .where('request_id', '=', requestId)
-    .execute();
-}
-
-async function saveSettlementResult(db: Db, requestId: string, result: StoredSettlementResult) {
-  await db
-    .updateTable('deposit_settlements')
-    .set({ result: JSON.stringify(result) })
-    .where('request_id', '=', requestId)
-    .execute();
+async function insertDepositSettlement(db: Db, requestId: string, attempt: SettlementAttempt<unknown>) {
+  await db.transaction().execute(async (trx) => {
+    await insertSettlement(trx, 'deposit', attempt);
+    await trx
+      .updateTable('deposit_requests')
+      .set({ settlement_id: attempt.commandId })
+      .where('id', '=', requestId)
+      .where('pool_id', '=', attempt.poolId)
+      .where('confirmation', 'is not', null)
+      .where('settlement_id', 'is', null)
+      .returning('id')
+      .executeTakeFirstOrThrow();
+  });
 }
 
 export const depositSettlementStore = {
   listUnsettledPools,
   findNextSettlement,
-  insertSettlement,
+  insertSettlement: insertDepositSettlement,
   saveSettlementOffset,
   saveSettlementResult,
 };

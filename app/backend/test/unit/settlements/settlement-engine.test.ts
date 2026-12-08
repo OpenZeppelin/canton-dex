@@ -34,7 +34,7 @@ describe.skipIf(!hasDatabase)('settlement engine', () => {
       operator: 'operator',
       beginOffset: 5,
     });
-    expect(store.saveSettlementResult).toHaveBeenCalledExactlyOnceWith(expect.anything(), row.id, result);
+    expect(store.saveSettlementResult).toHaveBeenCalledExactlyOnceWith(expect.anything(), row.commandId, result);
     expect(onError).not.toHaveBeenCalled();
   });
 });

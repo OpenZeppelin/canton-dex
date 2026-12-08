@@ -96,6 +96,7 @@ export interface DepositRequestsTable {
   quote_amount: string;
   preparation: Json<StoredRequestPreparation<DepositPreparation>>;
   confirmation: NullableJson<StoredRequestConfirmation>;
+  settlement_id: Nullable<string>;
   created_at: Generated<string>;
 }
 
@@ -109,8 +110,8 @@ export interface WithdrawalRequestsTable {
   created_at: Generated<string>;
 }
 
-interface DepositSettlementsTable {
-  request_id: string;
+interface SettlementsTable {
+  kind: 'deposit';
   pool_id: string;
   command_id: string;
   operator_party: string;
@@ -122,7 +123,7 @@ export interface Database {
   accounts: AccountsTable;
   onboardings: OnboardingsTable;
   deposit_requests: DepositRequestsTable;
-  deposit_settlements: DepositSettlementsTable;
+  settlements: SettlementsTable;
   withdrawal_requests: WithdrawalRequestsTable;
 }
 

@@ -38,8 +38,8 @@ interface SettlementStore<Request, Result> {
   listUnsettledPools(db: Db): Promise<{ poolId: string }[]>;
   findNextSettlement(db: Db, poolId: string): Promise<PendingSettlement<Request> | undefined>;
   insertSettlement(db: Db, requestId: string, attempt: SettlementAttempt<Request>): Promise<void>;
-  saveSettlementOffset(db: Db, requestId: string, offset: number): Promise<void>;
-  saveSettlementResult(db: Db, requestId: string, result: Result): Promise<void>;
+  saveSettlementOffset(db: Db, commandId: string, offset: number): Promise<void>;
+  saveSettlementResult(db: Db, commandId: string, result: Result): Promise<void>;
 }
 
 /** Each poll can start work on new pools while earlier submissions are still in flight. */
@@ -63,22 +63,22 @@ export function createSettlementEngine<Request, Result>(
     const history = await ledger.findSettlement(attempt);
     if (history.outcome === 'incomplete') return;
     if (history.outcome === 'found') {
-      await store.saveSettlementResult(connection, row.id, history.result);
+      await store.saveSettlementResult(connection, attempt.commandId, history.result);
       return;
     }
-    if (history.end > attempt.beginOffset) await store.saveSettlementOffset(connection, row.id, history.end);
+    if (history.end > attempt.beginOffset) await store.saveSettlementOffset(connection, attempt.commandId, history.end);
     const checked = { ...attempt, beginOffset: history.end };
     const submission = await ledger.submitSettlement(checked);
     const committed = await ledger.findSettlement(checked);
     if (committed.outcome === 'found') {
-      await store.saveSettlementResult(connection, row.id, committed.result);
+      await store.saveSettlementResult(connection, attempt.commandId, committed.result);
     } else if (
       submission.outcome === 'rejected' &&
       committed.outcome === 'absent' &&
       committed.end >= submission.ledgerOffset
     ) {
       // An earlier submission may have committed before the rejection offset.
-      await store.saveSettlementResult(connection, row.id, submission.result);
+      await store.saveSettlementResult(connection, attempt.commandId, submission.result);
     }
   }
 

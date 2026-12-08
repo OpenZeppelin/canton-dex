@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Profile } from '@canton-dex/shared';
 import { status as grpcStatus } from '@grpc/grpc-js';
 import { sql } from 'kysely';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import { settlementLedger } from '../../../src/deposit-requests/settlement-ledger.js';
 import { createSettlementEngine } from '../../../src/settlements/settlement-engine.js';
 import { depositSettlementStore, saveDepositPreparation } from '../../../src/deposit-requests/store.js';
@@ -29,11 +29,16 @@ describe.skipIf(!hasDatabase)('deposit settlement engine', () => {
     await current.drain();
   }
   const loadAttempt = (id: string) =>
-    app.db.selectFrom('deposit_settlements').selectAll().where('request_id', '=', id).executeTakeFirst();
+    app.db
+      .selectFrom('deposit_requests')
+      .innerJoin('settlements', 'settlements.command_id', 'deposit_requests.settlement_id')
+      .selectAll('settlements')
+      .where('deposit_requests.id', '=', id)
+      .executeTakeFirst();
 
   let traderAccountId: string;
   beforeEach(async ({ task }) => {
-    await sql`TRUNCATE deposit_requests CASCADE`.execute(app.db);
+    await sql`TRUNCATE deposit_requests, settlements CASCADE`.execute(app.db);
     traderAccountId = (await app.request(task.name, 'GET', '/v1/me')).json<Profile>().accountId;
     for (const method of Object.values(ledger)) method.mockReset();
     engine = createEngine();
@@ -68,8 +73,53 @@ describe.skipIf(!hasDatabase)('deposit settlement engine', () => {
   it('ignores pending requests', async () => {
     await saveDepositPreparation(app.db, traderAccountId, createStoredDepositPreparation(randomUUID(), 'pool'));
     await pollSettlements();
-    expect(await app.db.selectFrom('deposit_settlements').select('request_id').execute()).toEqual([]);
+    expect(await app.db.selectFrom('settlements').select('command_id').execute()).toEqual([]);
     expect(ledger.submitSettlement).not.toHaveBeenCalled();
+  });
+
+  it('rolls back an attempt to reassign a settled request', async () => {
+    const id = await seedConfirmedDeposit('pool');
+    await pollSettlements();
+    const attempt = ledger.submitSettlement.mock.lastCall?.[0];
+    assert.isDefined(attempt);
+
+    await expect(
+      depositSettlementStore.insertSettlement(app.db, id, { ...attempt, commandId: randomUUID() }),
+    ).rejects.toThrow();
+
+    expect(await loadAttempt(id)).toMatchObject({ command_id: attempt.commandId, result: settled });
+    expect(await app.db.selectFrom('settlements').select(['command_id', 'kind']).execute()).toEqual([
+      { command_id: attempt.commandId, kind: 'deposit' },
+    ]);
+  });
+
+  it('keeps a confirmed request waiting while its pool has another open settlement', async () => {
+    const id = await seedConfirmedDeposit('pool');
+    const open = {
+      command_id: randomUUID(),
+      kind: 'deposit',
+      pool_id: 'pool',
+      operator_party: 'operator',
+      begin_offset: '100',
+    } as const;
+    await app.db.insertInto('settlements').values(open).execute();
+    await expect(
+      app.db
+        .insertInto('settlements')
+        .values({ ...open, command_id: randomUUID() })
+        .execute(),
+    ).rejects.toMatchObject({ code: '23505' });
+    await pollSettlements();
+    expect(await loadAttempt(id)).toBeUndefined();
+    expect(ledger.submitSettlement).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('requires a linked settlement to exist', async () => {
+    const id = await seedConfirmedDeposit('pool');
+    await expect(
+      app.db.updateTable('deposit_requests').set({ settlement_id: randomUUID() }).where('id', '=', id).execute(),
+    ).rejects.toMatchObject({ code: '23503' });
   });
 
   it.each([

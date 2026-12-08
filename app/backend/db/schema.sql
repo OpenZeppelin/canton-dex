@@ -66,6 +66,18 @@ CREATE UNIQUE INDEX IF NOT EXISTS onboarding_proven_or_signed_party
     ON onboardings ((coalesce(topology->>'partyId', party_challenge->>'partyId')))
     WHERE party_signature IS NOT NULL OR party_status = 'CONFIRMED';
 
+CREATE TABLE IF NOT EXISTS settlements (
+    command_id UUID PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('deposit')),
+    pool_id TEXT NOT NULL,
+    operator_party TEXT NOT NULL,
+    begin_offset BIGINT NOT NULL CHECK (begin_offset >= 0),
+    result JSONB
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS settlements_open_pool
+    ON settlements (pool_id) WHERE result IS NULL;
+
 CREATE TABLE IF NOT EXISTS deposit_requests (
     id UUID PRIMARY KEY,
     trader_account_id UUID NOT NULL REFERENCES accounts(id),
@@ -74,23 +86,12 @@ CREATE TABLE IF NOT EXISTS deposit_requests (
     quote_amount NUMERIC(38,10) NOT NULL CHECK (quote_amount > 0),
     preparation JSONB NOT NULL,
     confirmation JSONB,
+    settlement_id UUID REFERENCES settlements(command_id),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE INDEX IF NOT EXISTS deposit_requests_pool_order
     ON deposit_requests (pool_id, created_at DESC, id ASC);
-
-CREATE TABLE IF NOT EXISTS deposit_settlements (
-    request_id UUID PRIMARY KEY REFERENCES deposit_requests(id),
-    pool_id TEXT NOT NULL,
-    command_id UUID NOT NULL UNIQUE,
-    operator_party TEXT NOT NULL,
-    begin_offset BIGINT NOT NULL CHECK (begin_offset >= 0),
-    result JSONB
-);
-
-CREATE UNIQUE INDEX IF NOT EXISTS deposit_settlements_open_pool
-    ON deposit_settlements (pool_id) WHERE result IS NULL;
 
 -- The statuses are WithdrawalStatus in app/shared/src/api/withdrawals.ts; the tolerance bound is MAX_TOLERANCE_BPS.
 CREATE TABLE IF NOT EXISTS withdrawal_requests (
