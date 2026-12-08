@@ -1,4 +1,4 @@
-import type { DexClient, PoolSummary } from '@canton-dex/client';
+import type { DexClient, PoolReserves, PoolSummary } from '@canton-dex/client';
 import { Button, Card, CardContent, CardHeader } from '@openzeppelin/ui-components';
 import { useEffect, useId, useRef } from 'react';
 import { useAsync } from '../../app/async';
@@ -13,6 +13,7 @@ export function TraderPoolPage({
   client,
   pool,
   spotPrice,
+  reserves,
   canDeposit,
   accessLabel,
   recordWithdrawalRequest,
@@ -21,6 +22,8 @@ export function TraderPoolPage({
   client: DexClient;
   pool: PoolSummary;
   spotPrice: string | null;
+  /** The pool's reserves, or null while they are unavailable: unknown to the pool or not read by the last catalogue read. */
+  reserves: PoolReserves | null;
   canDeposit: boolean;
   accessLabel: string;
   recordWithdrawalRequest: RecordWithdrawalRequest;
@@ -88,6 +91,7 @@ export function TraderPoolPage({
           />
           <WithdrawTicket
             pool={pool}
+            reserves={reserves}
             positionRead={positionRead}
             canWithdraw={canDeposit}
             accessStatusId={accessStatusId}

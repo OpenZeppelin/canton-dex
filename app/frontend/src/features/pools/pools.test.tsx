@@ -276,6 +276,32 @@ it('estimates the payouts and their minimum at the chosen tolerance, then record
   expect(withdraw.getByRole<HTMLInputElement>('textbox', { name: 'Redeem LP tokens' }).value).toBe('');
 });
 
+it('hides the withdrawal estimate after a failed catalogue refresh until a read succeeds', async () => {
+  const client = createClientForTest();
+  const moved = { ...reservedPool.reserves, baseReserve: '52.166667', quoteReserve: '156.5' };
+  client.pools.listPools
+    .mockResolvedValueOnce([reservedPool])
+    .mockRejectedValueOnce(new Error('Catalogue unavailable'))
+    .mockResolvedValue([{ ...reservedPool, reserves: moved }]);
+  renderPools(client);
+  client.positions.listPositions.mockResolvedValue([position]);
+  fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  const withdraw = within(screen.getByRole('form', { name: 'Withdraw' }));
+  await screen.findByText('7.5055534994 LP available');
+  fireEvent.click(withdraw.getByRole('button', { name: 'Max' }));
+  expect(within(withdraw.getByLabelText('Estimate')).getByText('4.333333 dCBTC + 12.999999 cUSDC')).toBeDefined();
+
+  fireEvent(document, new Event('visibilitychange'));
+  await screen.findByText('Catalogue unavailable');
+  expect(withdraw.queryByLabelText('Estimate')).toBeNull();
+  expect(withdraw.queryByText('4.333333 dCBTC + 12.999999 cUSDC')).toBeNull();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  // The retried read moved the reserves, so the estimate is priced again from them.
+  const estimate = within(await withdraw.findByLabelText('Estimate'));
+  expect(estimate.getByText('2.166666 dCBTC + 6.499999 cUSDC')).toBeDefined();
+});
+
 it('does not record a withdrawal from a pool without a grant', async () => {
   const client = createClientForTest();
   client.pools.listPools.mockResolvedValue(pools);

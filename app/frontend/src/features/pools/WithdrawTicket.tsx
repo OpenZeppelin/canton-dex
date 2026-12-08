@@ -1,4 +1,4 @@
-import type { PoolSummary } from '@canton-dex/client';
+import type { PoolReserves, PoolSummary } from '@canton-dex/client';
 import {
   DAML_DECIMAL_PLACES,
   WITHDRAWAL_DEADLINE_MS,
@@ -18,15 +18,20 @@ import type { RecordWithdrawalRequest, WithdrawalRequestConfirmation } from './u
 const DEFAULT_TOLERANCE_BPS = 50;
 const MS_PER_MINUTE = 60_000;
 
-/** The LP amount a trader wants to redeem, what it pays at the current reserves and the least it may pay. */
+/**
+ * The LP amount a trader wants to redeem, what it pays at the current reserves and the least it may pay. Without
+ * current reserves it shows no estimate, so a failed catalogue read cannot leave one priced at old reserves.
+ */
 export function WithdrawTicket({
   pool,
+  reserves,
   positionRead,
   canWithdraw,
   accessStatusId,
   recordWithdrawalRequest,
 }: {
   pool: PoolSummary;
+  reserves: PoolReserves | null;
   positionRead: PositionRead;
   canWithdraw: boolean;
   accessStatusId: string;
@@ -49,7 +54,7 @@ export function WithdrawTicket({
   const limit = lpAvailable === undefined ? '' : ` up to ${lpAvailable} LP`;
   // A request needs a known balance: an amount checked only for its form could exceed it.
   const valid = isWellFormed && lpAvailable !== undefined && !exceedsAvailable;
-  const estimate = valid && pool.reserves ? quoteWithdrawal(pool.reserves, amount, pool) : undefined;
+  const estimate = valid && reserves ? quoteWithdrawal(reserves, amount, pool) : undefined;
   const minimum = estimate && calculateMinimumPayouts(estimate, toleranceBps, pool);
   const canSubmit = canWithdraw && valid && !record.pending;
 

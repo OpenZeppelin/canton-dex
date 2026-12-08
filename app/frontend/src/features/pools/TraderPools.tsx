@@ -33,6 +33,7 @@ export function TraderPools({
           client={client}
           pool={openPool}
           spotPrice={pools.error ? null : openPool.spotPrice}
+          reserves={pools.error ? null : openPool.reserves}
           canDeposit={openPool.hasPoolAccess && !pools.error}
           accessLabel={getPoolAccessLabel(openPool.hasPoolAccess, pools.error)}
           recordWithdrawalRequest={recordWithdrawalRequest}
