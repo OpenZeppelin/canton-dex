@@ -29,12 +29,18 @@ export function createFakeLedger(routes: Routes) {
 }
 
 /** An active contract as the ledger adapter returns it. */
-export const createContract = (templateId: string, contractId: string, value: object): Contract => ({
+export const createContract = (
+  templateId: string,
+  contractId: string,
+  value: object,
+  signatories: readonly string[] = [],
+): Contract => ({
   templateId,
   contractId,
   value: value as Contract['value'],
   createdEventBlob: `${contractId}-blob`,
   createdAt: '2026-01-01T00:00:00Z',
+  signatories,
 });
 
 export const createActAs = (party: string) => ({ kind: { CanActAs: { value: { party } } } });

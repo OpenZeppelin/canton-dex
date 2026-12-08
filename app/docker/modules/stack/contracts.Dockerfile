@@ -46,6 +46,7 @@ ENV PATH="/opt/java/openjdk/bin:${PATH}"
 COPY --from=build /root/.dpm/cache/components/daml-script/*/daml-script-binary_distribute.jar /opt/daml/script-runner.jar
 COPY --from=build /root/.dpm/cache/components/daml-script/*/LICENSE /opt/daml/LICENSE
 COPY --from=build /app/build/dars/*.json build/dars/
+COPY --from=build /app/build/demo-dars/*.json build/demo-dars/
 COPY --from=demo-build /app/demo/.daml/dist demo/.daml/dist
 WORKDIR /app/demo
 CMD ["node", "/app/demo/main.js"]

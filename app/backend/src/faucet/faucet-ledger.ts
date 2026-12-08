@@ -175,7 +175,11 @@ export const faucetLedger = {
     const holdings = await operatorLedger.listContracts(dvv, [templates.holding]);
     return sumHoldings(
       // `TokenHolding` stores the token standard's `HoldingView` as its one field.
-      holdings.map(({ value, createdAt }) => ({ view: value.holding as HoldingRecord['view'], createdAt })),
+      holdings.map(({ value, createdAt, signatories }) => ({
+        view: value.holding as HoldingRecord['view'],
+        createdAt,
+        signatories,
+      })),
       party,
     );
   },

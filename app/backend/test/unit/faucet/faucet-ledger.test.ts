@@ -299,16 +299,25 @@ describe('claiming as the trader', () => {
 });
 
 describe('reading balances', () => {
-  const createHolding = (id: string, amount: string, changes: object = {}) => ({
-    activeContract: { createdEvent: { createdAt: '2026-01-01T00:00:00Z' } },
-    interfaceViewValue: {
+  /** A holding its registry admin and owner signed, as the registry creates them, unless `signatories` says otherwise. */
+  const createHolding = (id: string, amount: string, changes: object = {}, signatories?: string[]) => {
+    const view = {
       account: { owner: TRADER, provider: null, id: '' },
       instrumentId: { admin: DVV, id },
       amount,
       lock: null,
       ...changes,
-    },
-  });
+    };
+    return {
+      activeContract: {
+        createdEvent: {
+          createdAt: '2026-01-01T00:00:00Z',
+          signatories: signatories ?? [view.instrumentId.admin, view.account.owner],
+        },
+      },
+      interfaceViewValue: view,
+    };
+  };
   /** Stubs the Wallet SDK that is created with the trader's token. */
   function mockTraderSdk(holdings: object[]) {
     const list = vi.fn().mockResolvedValue(holdings);
@@ -326,6 +335,8 @@ describe('reading balances', () => {
       createHolding('QUOTE', '3.0000000000', { lock: { holders: [DVV], expiresAt: '2026-01-02T00:00:00Z' } }),
       createHolding('BASE', '5.0000000000', { instrumentId: { admin: 'other::1220', id: 'BASE' } }),
       createHolding('QUOTE', '900.0000000000', { account: { owner: 'someone::1220', provider: null, id: '' } }),
+      // A contract someone other than the registry created: its view names the DVV, its signatures do not.
+      createHolding('BASE', '77.0000000000', {}, [TRADER]),
     ]);
     expect(await faucetLedger.listBalances(trader, TRADER)).toEqual([
       { admin: DVV, instrumentId: 'BASE', available: '1000.5', locked: '119' },
@@ -343,10 +354,15 @@ describe('reading balances', () => {
 
   it('totals a wallet-linked party’s holdings from the registry holdings the DVV signs', async () => {
     const sdk = mockTraderSdk([]);
-    const createRegistryHolding = (id: string, amount: string, changes: object = {}) =>
-      createContract(faucetTemplates.holding.id, `holding-${id}-${amount}`, {
-        holding: createHolding(id, amount, changes).interfaceViewValue,
-      });
+    const createRegistryHolding = (id: string, amount: string, changes: object = {}) => {
+      const { interfaceViewValue, activeContract } = createHolding(id, amount, changes);
+      return createContract(
+        faucetTemplates.holding.id,
+        `holding-${id}-${amount}`,
+        { holding: interfaceViewValue },
+        activeContract.createdEvent.signatories,
+      );
+    };
     const read = mockVenue();
     read.mockResolvedValue([
       createRegistryHolding('BASE', '1000.0000000000'),

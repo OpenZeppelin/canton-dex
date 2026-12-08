@@ -1,0 +1,138 @@
+-- | Gives a demo trader a liquidity position through the real contracts: in each pool where
+-- the trader holds no LP, the registry mints the deposit, the trader requests it under its
+-- access grant and the operator settles it through the venue delegation, as the deposit
+-- flow does. The seeder submits for all three parties.
+--
+-- TEMPORARY(deposit flow): delete once traders can deposit through the DEX. Bob then gets
+-- his position the way every trader does.
+module Liquidity where
+
+import DA.Action ((<=<))
+import DA.List (dedup)
+import DA.Optional (optionalToList)
+import DA.Time (addRelTime, minutes)
+import Daml.Script
+import Lib.Liquidity
+import Lib.Tokens
+import OpenZeppelin.Token.Cip112.V1.Holding (TokenHolding(..))
+import OpenZeppelin.Token.Cip112.V1.Registry (TokenRules, TokenRules_OfferMint(..))
+import Pool
+import Splice.Api.Token.HoldingV2 qualified as H
+import Splice.Api.Token.MetadataV1 (ExtraArgs(..), emptyChoiceContext, emptyMetadata)
+import Splice.Api.Token.TransferInstructionV2 qualified as T
+import Splice.TokenStandard.Utils (basicAccount)
+import VenueDelegation
+
+-- | The venue parties, the trader to fund and the pools to deposit in.
+data LiquidityInput = LiquidityInput with
+    operator : Party
+    dvv : Party
+    trader : Party
+    poolCids : [ContractId Pool]
+  deriving (Eq, Show)
+
+-- | The trader's LP amount in one pool after the script: settled by this run, or held before it.
+data Position = Position with
+    poolCid : ContractId Pool
+    lpAmount : Decimal
+    seeded : Bool
+  deriving (Eq, Show)
+
+-- | The base and the quote amount of each demo deposit.
+depositAmount : Decimal
+depositAmount = 100.0
+
+eExpectedOne : Text -> Text
+eExpectedOne what = "Expected exactly one " <> what
+
+eMintIncomplete : Text
+eMintIncomplete = "The demo mint must settle into one holding"
+
+eDepositNotSettled : Text
+eDepositNotSettled = "The demo deposit was not settled"
+
+emptyArgs : ExtraArgs
+emptyArgs = ExtraArgs with context = emptyChoiceContext; meta = emptyMetadata
+
+-- | A deposit in each pool where the trader holds no LP; the resulting position in every pool.
+provideLiquidity : LiquidityInput -> Script [Position]
+provideLiquidity input = forA input.poolCids (providePoolLiquidity input)
+
+providePoolLiquidity : LiquidityInput -> ContractId Pool -> Script Position
+providePoolLiquidity LiquidityInput{..} poolCid = do
+  pool <- single "pool" . optionalToList =<< queryContractId dvv poolCid
+  held <- lpBalance trader pool
+  if held > 0.0 then pure Position with poolCid; lpAmount = held; seeded = False
+  else do
+    (configCid, config) <- single "pool configuration" =<<
+      queryFilter @PoolConfig dvv (\c -> c.poolCid == poolCid && c.venueOperator == operator)
+    (stateCid, _) <- single "pool state" =<< queryFilter @PoolState dvv (\s -> s.poolCid == poolCid)
+    (accessCid, _) <- single "pool access grant" =<<
+      queryFilter @PoolAccess dvv (\a -> a.poolCid == poolCid && a.trader == trader)
+    (delegationCid, _) <- single "venue delegation" =<<
+      queryFilter @VenueDelegation dvv (\d -> d.venueOperator == operator)
+    disclosures <- requestDisclosures dvv poolCid configCid config
+    now <- getTime
+    let terms = DepositTerms with
+          requestId = "demo-liquidity:" <> pool.lpToken.instrument.id
+          maxBaseAmount = depositAmount; maxQuoteAmount = depositAmount
+          minLpOut = 0.0; minRatio = 0.0000000001; maxRatio = 1000000.0
+          settlementDeadline = addRelTime now (minutes 15)
+    baseHoldingCid <- mint (registryOf config.factories.base) dvv trader pool.baseToken
+    quoteHoldingCid <- mint (registryOf config.factories.quote) dvv trader pool.quoteToken
+    request <- submit (actAs trader <> discloseMany disclosures) $
+      exerciseCmd accessCid PoolAccess_RequestLiquidityDeposit with
+        configCid; terms; baseHoldingCid; quoteHoldingCid
+        baseAllocationArgs = emptyArgs; quoteAllocationArgs = emptyArgs; lpAllocationArgs = emptyArgs
+    let assetArgs = AssetArgs with allocation = emptyArgs; settlement = emptyArgs
+    result <- submit (actAs operator <> readAs dvv) $
+      exerciseCmd delegationCid VenueDelegation_SettleDeposits with
+        poolCid
+        batch = Pool_SettleDeposits with
+          venueOperator = operator; configCid; stateCid; meta = emptyMetadata
+          requests = [LiquidityBatchRequest with
+            accessCid; request
+            tokenArgs = LiquidityTokenArgs with base = assetArgs; quote = assetArgs; lp = assetArgs]
+    case result.outcomes of
+      [Settled _ outcome] -> pure Position with poolCid; lpAmount = outcome.lpAmount; seeded = True
+      _ -> error eDepositNotSettled
+
+-- | The trader's LP holdings of the pool, locked or not: a position pending withdrawal is still one.
+lpBalance : Party -> Pool -> Script Decimal
+lpBalance trader pool = do
+  holdings <- queryFilter @TokenHolding trader $ \h ->
+    h.holding.account == basicAccount trader && h.holding.instrumentId == pool.lpToken.instrument
+  pure (sum [h.holding.amount | (_, h) <- holdings])
+
+-- | The registry behind a token's factories.
+registryOf : TokenFactories -> ContractId TokenRules
+registryOf factories = fromInterfaceContractId factories.allocationFactory
+
+-- | What a deposit request must see: the pool, its configuration and the three registries.
+requestDisclosures : Party -> ContractId Pool -> ContractId PoolConfig -> PoolConfig -> Script [Disclosure]
+requestDisclosures dvv poolCid configCid config = do
+  let factories = config.factories
+  registries <- forA (dedup (map registryOf [factories.base, factories.quote, factories.lp]))
+    (single "token registry" . optionalToList <=< queryDisclosure @TokenRules dvv)
+  pool <- single "pool disclosure" . optionalToList =<< queryDisclosure @Pool dvv poolCid
+  poolConfig <- single "pool configuration disclosure" . optionalToList =<< queryDisclosure @PoolConfig dvv configCid
+  pure (registries <> [pool, poolConfig])
+
+-- | The registry mints the deposit amount of the token to the trader, who accepts it into one holding.
+mint : ContractId TokenRules -> Party -> Party -> PoolToken -> Script (ContractId H.Holding)
+mint rulesCid dvv trader token = do
+  requestedAt <- getTime
+  offerCid <- submit dvv $ exerciseCmd rulesCid TokenRules_OfferMint with
+    receiver = basicAccount trader; instrumentId = token.instrument.id; amount = depositAmount; requestedAt
+    executeBefore = addRelTime requestedAt (minutes 10); reason = "Demo liquidity"
+  accepted <- submit trader $ exerciseCmd offerCid T.TransferInstruction_Accept with
+    actors = [trader]; extraArgs = emptyArgs
+  case accepted.output of
+    T.TransferInstructionResult_Completed [cid] -> pure cid
+    _ -> error eMintIncomplete
+
+-- | The list's one element, or the error naming what was expected.
+single : Text -> [a] -> Script a
+single what items = case items of
+  [item] -> pure item
+  _ -> error (eExpectedOne what)

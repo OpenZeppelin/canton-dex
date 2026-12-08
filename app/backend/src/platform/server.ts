@@ -10,6 +10,7 @@ import { findOrCreateAccount } from '../iam/store.js';
 import type { OnboardingLedger } from '../onboarding/onboarding-ledger.js';
 import type { ExternalParties } from '../onboarding/external-parties.js';
 import { registerOnboardingRoutes } from '../onboarding/route.js';
+import { registerPositionRoutes } from '../positions/route.js';
 import type { PoolQueries } from '../venue/workflow.js';
 import { registerVenueRoutes } from '../venue/route.js';
 import type { Db } from './database.js';
@@ -63,5 +64,6 @@ export async function createApp({
   registerDepositRequestRoutes(app, { db, loadOperatorPools, listTraderPools });
   registerOnboardingRoutes(app, { db, parties, ledger, loadOperatorPools, log: app.log });
   registerFaucetRoutes(app, { db, ledger: faucet });
+  registerPositionRoutes(app, { db, ledger: faucet, listTraderPools });
   return app;
 }

@@ -269,6 +269,8 @@ export interface Contract {
   readonly createdEventBlob: string;
   /** When the contract was created. A lock that expires after a duration counts from this instant. */
   readonly createdAt: string;
+  /** The parties whose signatures the contract carries, as the template declares them. */
+  readonly signatories: readonly string[];
 }
 
 /** A client-credentials token source for one OAuth client. The Wallet SDK caches and refreshes the token. */
@@ -311,6 +313,7 @@ export async function listActiveContracts(
       ...toDisclosedContract(event),
       value: requireObject(event.createArgument),
       createdAt: requireText(event.createdAt),
+      signatories: event.signatories,
     };
   });
 }

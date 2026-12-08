@@ -23,11 +23,11 @@ export function TraderPools({ client }: { client: DexClient }) {
         {loadErrorBanner}
         <TraderPoolPage
           key={openPool.poolId}
+          client={client}
           pool={openPool}
           spotPrice={pools.error ? null : openPool.spotPrice}
           canDeposit={openPool.hasPoolAccess && !pools.error}
           accessLabel={getPoolAccessLabel(openPool.hasPoolAccess, pools.error)}
-          client={client}
           onBack={() => {
             setOpenPoolId(undefined);
           }}

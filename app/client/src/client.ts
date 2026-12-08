@@ -23,6 +23,7 @@ import type {
   PartyKey,
   PartySubmission,
   PoolSummary,
+  Position,
   ProblemCode,
   ProblemDetails,
   Profile,
@@ -235,6 +236,10 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
     pools: {
       /** Returns the venue catalogue for a trader or the delegated pools for an operator. */
       listPools: async (options?: RequestOptions) => send<PoolSummary[]>('/v1/pools', options),
+    },
+    positions: {
+      /** The trader's LP tokens in each pool they hold some of, with the pool share and redemption value. */
+      listPositions: async (options?: RequestOptions) => send<Position[]>('/v1/positions', options),
     },
     depositRequests: {
       quoteDeposit: async (input: DepositQuoteInput, options?: RequestOptions) => {

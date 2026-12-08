@@ -59,3 +59,5 @@ export type { FaucetInstrument, FaucetPreparation, WalletFaucetGrant, FaucetClai
 export type { ProblemCode, ProblemDetails } from './api/problems.js';
 export * from './api/deposit-requests.js';
 export * from './deposit-quote.js';
+export { calculateLiquidityRatio, quoteWithdrawal } from './api/liquidity.js';
+export type { Rounding, PoolReserves, WithdrawalQuote, Position } from './api/liquidity.js';
