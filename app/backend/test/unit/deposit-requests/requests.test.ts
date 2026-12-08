@@ -111,7 +111,7 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
 
   it('pages by exact timestamp and ID through ties and a newer insert', async () => {
     const pool = createReviewablePool(randomUUID());
-    const tiedIds = Array.from({ length: 27 }, () => randomUUID()).sort();
+    const tiedIds = Array.from({ length: 27 }, () => randomUUID()).toSorted();
     const olderId = randomUUID();
     loadOperatorPools.mockResolvedValue({ outcome: 'delegated', pools: [pool] });
     await seedRequests('alice', pool.poolId, tiedIds, '2026-11-01T00:00:00.000002Z');
@@ -141,7 +141,7 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
     const newest = { ...createReviewablePool(randomUUID()), name: 'Coffee/USDC' };
     const target = { ...createReviewablePool(`pool-gold-${randomUUID()}`), name: 'Gold %_/USDC' };
     const hidden = { ...target, poolId: `pool-gold-${randomUUID()}` };
-    const newestIds = Array.from({ length: 26 }, () => randomUUID()).sort();
+    const newestIds = Array.from({ length: 26 }, () => randomUUID()).toSorted();
     const targetId = randomUUID();
     loadOperatorPools.mockResolvedValue({ outcome: 'delegated', pools: [newest, target] });
     const trader = toSubject('deposit-search', label);

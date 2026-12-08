@@ -2,6 +2,7 @@ import {
   isPreparationExpired,
   LIQUIDITY_SETTLEMENT_WINDOW_MS,
   type LiquidityRequestKind,
+  type SettlementId,
   type ProblemCode,
   type LiquidityRequestPage,
   type LiquidityRequestRecord,
@@ -71,15 +72,19 @@ type RequestQuote = { input: object; settlementDeadline: string };
 /** A prepared liquidity request of either kind, as the shared workflow stores and reconciles it. */
 export type PreparedRequest<Q> = LiquidityPreparation<Q, object, object>;
 
-interface StoredRequestRow<P> {
+interface StoredRequestRow<P, K extends LiquidityRequestKind> {
   traderAccountId: string;
-  stored: StoredRequestPreparation<P>;
+  stored: StoredRequestPreparation<P, K>;
   confirmed: boolean;
 }
 
 /** What one kind of liquidity request gives the shared workflow: its quote, preparation, ledger and store. */
-export interface RequestKindServices<Q extends RequestQuote, P extends PreparedRequest<Q>> {
-  kind: LiquidityRequestKind;
+export interface RequestKindServices<
+  Q extends RequestQuote,
+  P extends PreparedRequest<Q>,
+  K extends LiquidityRequestKind = LiquidityRequestKind,
+> {
+  kind: K;
   db: Db;
   requireQuote(
     trader: Caller,
@@ -94,7 +99,7 @@ export interface RequestKindServices<Q extends RequestQuote, P extends PreparedR
     pool: RequestPool,
     requestId: string,
     quote: Q,
-  ): Promise<{ preparation: P; settlementId: string }>;
+  ): Promise<{ preparation: P; settlementId: SettlementId<K> }>;
   loadOffset(): Promise<number>;
   execute(
     trader: Caller,
@@ -102,13 +107,13 @@ export interface RequestKindServices<Q extends RequestQuote, P extends PreparedR
     prepared: string,
     signature: string,
   ): Promise<unknown>;
-  findAllocations(stored: StoredRequestPreparation<P>): Promise<StoredRequestConfirmation | undefined>;
+  findAllocations(stored: StoredRequestPreparation<P, K>): Promise<StoredRequestConfirmation | undefined>;
   hasRecordedAfter(synchronizerId: string, deadline: string): Promise<boolean>;
-  findPreparation(requestId: string): Promise<StoredRequestRow<P> | undefined>;
+  findPreparation(requestId: string): Promise<StoredRequestRow<P, K> | undefined>;
   savePreparation(
     traderAccountId: string,
-    stored: StoredRequestPreparation<P>,
-  ): Promise<StoredRequestRow<P> | undefined>;
+    stored: StoredRequestPreparation<P, K>,
+  ): Promise<StoredRequestRow<P, K> | undefined>;
   saveConfirmation(requestId: string, confirmation: StoredRequestConfirmation): Promise<void>;
 }
 

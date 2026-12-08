@@ -62,7 +62,7 @@ export async function findWithdrawalPreparation(db: Db, requestId: string) {
 export async function saveWithdrawalPreparation(
   db: Db,
   traderAccountId: string,
-  preparation: StoredRequestPreparation<WithdrawalPreparation>,
+  preparation: StoredRequestPreparation<WithdrawalPreparation, 'withdrawal'>,
 ) {
   const { requestId, quote } = preparation.preparation;
   const row = await db

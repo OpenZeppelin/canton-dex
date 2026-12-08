@@ -172,7 +172,7 @@ it('keeps SDK credentials isolated, refreshes expired tokens, and preserves the 
     'provisioner-party',
   ]);
   await Promise.all([client.loadPrimaryParty(), other.loadPrimaryParty()]);
-  expect(tokens.sort()).toEqual(['operator', 'provisioner']);
+  expect(tokens.toSorted()).toEqual(['operator', 'provisioner']);
   now += 61_000;
   await client.loadPrimaryParty();
   expect(tokens).toEqual(['operator', 'provisioner', 'operator']);

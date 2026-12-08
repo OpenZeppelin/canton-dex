@@ -3,12 +3,14 @@ import pg from 'pg';
 import type {
   Decision,
   DepositPreparation,
+  LiquidityRequestKind,
   LedgerStep,
   OnboardingApplication,
   PartyRegistrationBlock,
   PartyStatus,
   PartyTopology,
   Role,
+  SettlementId,
   WithdrawalPreparation,
 } from '@canton-dex/shared';
 
@@ -60,10 +62,10 @@ export interface OnboardingsTable {
 }
 
 /** A prepared liquidity request, the ledger offset to search its exercise from and its settlement ID. */
-export interface StoredRequestPreparation<P> {
+export interface StoredRequestPreparation<P, K extends LiquidityRequestKind = LiquidityRequestKind> {
   preparation: P;
   beginOffset: number;
-  settlementId: string;
+  settlementId: SettlementId<K>;
 }
 
 /** Where Canton recorded the request choice and the three allocations it returned. */
@@ -82,7 +84,7 @@ export interface DepositRequestsTable {
   pool_id: string;
   base_amount: string;
   quote_amount: string;
-  preparation: Json<StoredRequestPreparation<DepositPreparation>>;
+  preparation: Json<StoredRequestPreparation<DepositPreparation, 'deposit'>>;
   confirmation: NullableJson<StoredRequestConfirmation>;
   created_at: Generated<string>;
 }
@@ -94,7 +96,7 @@ export interface WithdrawalRequestsTable {
   lp_amount: string;
   tolerance_bps: number;
   // TEMPORARY(withdrawal ticket signing): null for an unsigned request until the unsigned path is deleted.
-  preparation: NullableJson<StoredRequestPreparation<WithdrawalPreparation>>;
+  preparation: NullableJson<StoredRequestPreparation<WithdrawalPreparation, 'withdrawal'>>;
   confirmation: NullableJson<StoredRequestConfirmation>;
   created_at: Generated<string>;
 }

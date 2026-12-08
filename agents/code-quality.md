@@ -71,9 +71,12 @@ A function name starts with a verb, and the verb says what kind of work the func
 
 - A function that does not change an array argument declares it `readonly T[]`: `findHolding(candidates: readonly HoldingCandidate[], …)`. Keep `T[]` only where the array goes on to a library that asks for a mutable one.
 - Compare amounts with `isSameAmount(left, right)`. Never compare decimal text with `===`: `'1.0'` and `'1'` are the same amount.
+- Copy an array instead of changing it: `toSorted`, `toReversed`, `toSpliced`, `with`. Change an array in place only when the function owns it and means to, such as a queue it drains with `splice(0)`.
+- A string with a fixed format gets a template literal type, and one `to…` function builds it: `SettlementId<'deposit'>` is `` `deposit:${string}` ``, from `toDepositSettlementId`.
 
 ## Control flow
 
+- An error that replaces another passes it on as its cause: `new HttpError(503, message, code, { cause: error })`. The response shows only the message.
 - A function that can end in more than one way returns a union of named outcomes: `'verified' | 'pending' | 'failed'`, or `{ outcome: 'delegated'; pools } | { outcome: 'not-delegated' }` when an outcome carries data. Do not add a marker string to another type, and do not let `null` or `undefined` carry a meaning the name does not state.
 
 ## Constants

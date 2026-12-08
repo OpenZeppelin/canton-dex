@@ -75,7 +75,7 @@ export const externalParties = {
       if (reason === 'already-allocated') return;
       if (reason) {
         const [status, detail, code] = allocationRefusals[reason];
-        throw new HttpError(status, detail, code);
+        throw new HttpError(status, detail, code, { cause: error });
       }
       throwTopologyError(error);
     }

@@ -1,10 +1,11 @@
 import { Type, type Static } from '@sinclair/typebox';
 import { verifyDepositLimits } from '../deposit-quote.js';
 import { MAX_LIQUIDITY_BPS } from './liquidity.js';
-import { DAML_DECIMAL_PLACES, DECIMAL, POSITIVE_DECIMAL, decimalToUnits, isSameAmount } from './amounts.js';
+import { DAML_DECIMAL_PLACES, DECIMAL, POSITIVE_DECIMAL, isSameAmount } from './amounts.js';
 import { createNonBlank, toTimestampMicros } from './helpers.js';
 import {
   findHolding,
+  toSettlementId,
   verifyLiquidityCommand,
   type HoldingCandidate,
   type LiquidityRequestPage,
@@ -12,6 +13,7 @@ import {
   type LiquidityRequestStatus,
   type LiquidityPreparation,
   type PoolInstrument,
+  type SettlementId,
 } from './liquidity-requests.js';
 
 const depositAmount = Type.String({ pattern: POSITIVE_DECIMAL.source });
@@ -87,11 +89,9 @@ export function toDepositTerms(requestId: string, quote: DepositQuote): DepositT
 }
 
 /** Matches the allocation reference produced by `Lib.Liquidity.depositId`. */
-export function toDepositSettlementId(terms: DepositTerms): string {
-  const amounts = [terms.maxBaseAmount, terms.maxQuoteAmount, terms.minLpOut, terms.minRatio, terms.maxRatio];
-  return ['deposit', terms.requestId, ...amounts.map(decimalToUnits), toTimestampMicros(terms.settlementDeadline)].join(
-    ':',
-  );
+export function toDepositSettlementId(terms: DepositTerms): SettlementId<'deposit'> {
+  const { maxBaseAmount, maxQuoteAmount, minLpOut, minRatio, maxRatio } = terms;
+  return toSettlementId('deposit', terms, [maxBaseAmount, maxQuoteAmount, minLpOut, minRatio, maxRatio]);
 }
 
 /** The two holdings the deposit locks, one per pool token. An alias, so it fits the holdings of any request choice. */

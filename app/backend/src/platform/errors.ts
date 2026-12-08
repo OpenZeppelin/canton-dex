@@ -2,14 +2,15 @@ import { STATUS_CODES } from 'node:http';
 import type { ProblemCode } from '@canton-dex/shared';
 import type { FastifyReply } from 'fastify';
 
-/** An API error. The response carries the status, the message as its detail and the code. */
+/** An API error. The response carries the status, the message as its detail and the code, never the cause. */
 export class HttpError extends Error {
   constructor(
     readonly status: number,
     message: string,
     readonly code?: ProblemCode,
+    options?: ErrorOptions,
   ) {
-    super(message);
+    super(message, options);
   }
 }
 

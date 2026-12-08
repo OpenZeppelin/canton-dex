@@ -4,12 +4,14 @@ import { createNonBlank, toTimestampMicros } from './helpers.js';
 import { verifyWithdrawalLimits } from '../withdrawal-quote.js';
 import { MAX_LIQUIDITY_BPS } from './liquidity.js';
 import {
+  toSettlementId,
   verifyLiquidityCommand,
   type LiquidityRequestPage,
   type LiquidityRequestRecord,
   type LiquidityRequestStatus,
   type LiquidityPreparation,
   type PoolInstrument,
+  type SettlementId,
 } from './liquidity-requests.js';
 
 export const REQUEST_LIQUIDITY_WITHDRAWAL_CHOICE = 'PoolAccess_RequestLiquidityWithdrawal';
@@ -84,9 +86,8 @@ export function toWithdrawalTerms(requestId: string, quote: WithdrawalQuote): Wi
 }
 
 /** Matches the allocation reference produced by `Lib.Liquidity.withdrawalId`. */
-export function toWithdrawalSettlementId(terms: WithdrawalTerms): string {
-  const amounts = [terms.lpAmount, terms.minBaseOut, terms.minQuoteOut].map(decimalToUnits);
-  return ['withdrawal', terms.requestId, ...amounts, toTimestampMicros(terms.settlementDeadline)].join(':');
+export function toWithdrawalSettlementId(terms: WithdrawalTerms): SettlementId<'withdrawal'> {
+  return toSettlementId('withdrawal', terms, [terms.lpAmount, terms.minBaseOut, terms.minQuoteOut]);
 }
 
 /** The LP holding the withdrawal locks for burning. An alias, so it fits the holdings of any request choice. */

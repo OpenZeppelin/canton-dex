@@ -40,7 +40,7 @@ export const withdrawalLedger = {
   loadWithdrawalOffset: requestLedger.loadRequestOffset,
   prepareWithdrawal,
   executeWithdrawal: requestLedger.executeRequest,
-  findWithdrawalAllocations: (query: Omit<RequestAllocationQuery, 'choice' | 'parseSettlementId'>) =>
+  findWithdrawalAllocations: (query: Omit<RequestAllocationQuery<'withdrawal'>, 'choice' | 'parseSettlementId'>) =>
     requestLedger.findRequestAllocations({
       ...query,
       choice: REQUEST_LIQUIDITY_WITHDRAWAL_CHOICE,

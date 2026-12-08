@@ -119,7 +119,7 @@ describe.skipIf(!hasDatabase)('withdrawal requests', () => {
     for (const id of ids) await record('withdraw-pager', id, { ...withdrawal, poolId: pool.poolId });
 
     const first = (await list()).json<WithdrawalRequestPage>();
-    expect(first.items.map(({ requestId }) => requestId)).toEqual(ids.slice(1).reverse());
+    expect(first.items.map(({ requestId }) => requestId)).toEqual(ids.slice(1).toReversed());
     expect(first.nextCursor).toBe(ids[1]);
     const second = (await list('operator', { cursor: first.nextCursor ?? '' })).json<WithdrawalRequestPage>();
     expect(second.items.map(({ requestId }) => requestId)).toEqual([ids[0]]);

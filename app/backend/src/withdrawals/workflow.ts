@@ -44,7 +44,7 @@ type WithdrawalSigningServices = { readonly db: Db; readonly ledger: typeof with
 function createWithdrawalServices({
   db,
   ledger,
-}: WithdrawalSigningServices): RequestKindServices<WithdrawalQuote, WithdrawalPreparation> {
+}: WithdrawalSigningServices): RequestKindServices<WithdrawalQuote, WithdrawalPreparation, 'withdrawal'> {
   return {
     kind: 'withdrawal',
     db,

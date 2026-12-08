@@ -53,7 +53,9 @@ export async function ensureWalletUser(
       { accountId: trader.account.id, grpcStatus: getLedgerErrorStatus(error) },
       'Could not provision the wallet user',
     );
-    throw new HttpError(503, 'The venue could not enable your wallet user on Canton. Try again.');
+    throw new HttpError(503, 'The venue could not enable your wallet user on Canton. Try again.', undefined, {
+      cause: error,
+    });
   }
   return { userId: trader.account.subject };
 }
@@ -75,8 +77,8 @@ async function requireReplaceableProof(db: Db, row: store.OnboardingRow) {
   }
 }
 
-const createReplacedChallengeError = () =>
-  new HttpError(409, 'This link request is out of date.', 'PARTY_CHALLENGE_REPLACED');
+const createReplacedChallengeError = (options?: ErrorOptions) =>
+  new HttpError(409, 'This link request is out of date.', 'PARTY_CHALLENGE_REPLACED', options);
 const createExpiredChallengeError = () =>
   new HttpError(409, 'The link request expired. Link the party again.', 'PARTY_CHALLENGE_EXPIRED');
 
@@ -104,7 +106,7 @@ async function admitOrReopenReview(
     return await ledger.admitParty(party, poolIds);
   } catch (error) {
     if (error instanceof HttpError && error.code === 'REVIEW_AUTHORITY_CHANGED') {
-      if (!(await store.reopenUnprovenReview(db, row))) throw createReplacedChallengeError();
+      if (!(await store.reopenUnprovenReview(db, row))) throw createReplacedChallengeError({ cause: error });
     }
     throw error;
   }
@@ -264,7 +266,7 @@ export async function reviewOnboarding(
   const { db } = services;
   const delegatedPools = await requireDelegatedPools(services, caller);
   const operator = caller.account;
-  const approvedPoolIds = [...new Set(decision.approvedPoolIds)].sort();
+  const approvedPoolIds = [...new Set(decision.approvedPoolIds)].toSorted();
   const onboarding = store.selectOnboardingById(db, id);
   const reload = () => onboarding.executeTakeFirstOrThrow(NotFound);
   const row = await reload();
@@ -324,7 +326,7 @@ export async function prepareParty(
   } catch (error) {
     if (error instanceof HttpError) throw error;
     log.warn({ onboardingId: id, grpcStatus: getLedgerErrorStatus(error) }, 'Could not prepare party topology');
-    throw new HttpError(500, REQUEST_FAILED_MESSAGE);
+    throw new HttpError(500, REQUEST_FAILED_MESSAGE, undefined, { cause: error });
   }
   const prepared = await store.savePartyProof(db, row, { path: 'registered', proof: topology });
   if (prepared) return store.toOnboarding(prepared);

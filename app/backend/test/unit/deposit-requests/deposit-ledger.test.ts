@@ -77,7 +77,8 @@ const command = { partyId: 'trader', grantContractId: 'grant', grantTemplateId: 
 const query = {
   beginOffset: 10,
   preparation: { requestId: depositTerms.requestId, command },
-  settlementId: 'deposit:deposit-1:20000000000:60000000000:29850000000:29850000000:30150000000:1796383800000000',
+  settlementId:
+    'deposit:deposit-1:20000000000:60000000000:29850000000:29850000000:30150000000:1796383800000000' as const,
 };
 const result = { ...allocations, trader: command.partyId, terms: depositTerms };
 const withTerms = (changes: Partial<typeof depositTerms>) => ({

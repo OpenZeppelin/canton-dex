@@ -586,7 +586,7 @@ it.each(['endpoint', 'user', 'network', 'command'])(
     emit('txChanged', { commandId: nextCommand.preparationId, status: 'executed' });
     await submitted;
     expect(prepareCount()).toBe(2);
-    expect([...stored.values()].sort()).toEqual(['executed', 'pending']);
+    expect([...stored.values()].toSorted()).toEqual(['executed', 'pending']);
   },
 );
 

@@ -42,7 +42,7 @@ export const depositLedger = {
   loadDepositOffset: requestLedger.loadRequestOffset,
   prepareDeposit,
   executeDeposit: requestLedger.executeRequest,
-  findDepositAllocations: (query: Omit<RequestAllocationQuery, 'choice' | 'parseSettlementId'>) =>
+  findDepositAllocations: (query: Omit<RequestAllocationQuery<'deposit'>, 'choice' | 'parseSettlementId'>) =>
     requestLedger.findRequestAllocations({
       ...query,
       choice: REQUEST_LIQUIDITY_DEPOSIT_CHOICE,
