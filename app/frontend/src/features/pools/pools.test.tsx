@@ -1,17 +1,19 @@
 import type { DexClient } from '@canton-dex/client';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
+import { WalletConnectionProvider } from '../../app/walletConnection';
 import { createClientForTest, createPoolForTest } from '../../test/client';
 import { TraderPools } from './TraderPools';
-import type { RecordDepositRequest } from './useRecordDepositRequest';
 
 const grantedPool = createPoolForTest('btc-pool', 'dCBTC', '100000.1234567891');
 const pools = [grantedPool, { ...createPoolForTest('gold-pool', 'deXAU'), hasPoolAccess: false }];
 
 function renderPools(client: DexClient) {
-  const recordDepositRequest = vi.fn<RecordDepositRequest>();
-  render(<TraderPools client={client} recordDepositRequest={recordDepositRequest} />);
-  return { recordDepositRequest };
+  render(
+    <WalletConnectionProvider identity="trader">
+      <TraderPools client={client} />
+    </WalletConnectionProvider>,
+  );
 }
 
 it('lists every pool with the trader’s access to it and its spot price', async () => {
@@ -29,10 +31,14 @@ it('lists every pool with the trader’s access to it and its spot price', async
 it.each([
   ['a granted pool', 'dCBTC', true],
   ['a pool without a grant', 'deXAU', false],
-])('offers Request deposit only with access and valid amounts for %s', async (_case, baseSymbol, hasAccess) => {
+])('offers Review deposit only with access and a valid quote for %s', async (_case, baseSymbol, hasAccess) => {
   const client = createClientForTest();
   client.pools.listPools.mockResolvedValue(pools);
-  const { recordDepositRequest } = renderPools(client);
+  vi.mocked(client.depositRequests.quoteDeposit, { partial: true }).mockResolvedValue({
+    baseAmount: '0.25',
+    quoteAmount: '100.5',
+  });
+  renderPools(client);
   const name = `${baseSymbol}/cUSDC`;
   fireEvent.click(await screen.findByRole('button', { name: `View pool ${name}` }));
   expect(screen.getByRole('heading', { level: 1, name: 'Set your position', description: name })).toBe(
@@ -41,42 +47,51 @@ it.each([
   const deposit = screen.getByRole('form', { name: 'Amounts' });
   const baseAmount = within(deposit).getByRole<HTMLInputElement>('textbox', { name: `Deposit ${baseSymbol}` });
   const quoteAmount = within(deposit).getByRole<HTMLInputElement>('textbox', { name: 'Deposit cUSDC' });
-  const submit = within(deposit).getByRole<HTMLButtonElement>('button', { name: 'Request deposit' });
+  const submit = within(deposit).getByRole<HTMLButtonElement>('button', { name: 'Review deposit' });
   fireEvent.change(baseAmount, { target: { value: '25e-2' } });
-  fireEvent.change(quoteAmount, { target: { value: '100.5' } });
-  expect(quoteAmount.value).toBe('100.5');
+  expect(quoteAmount.value).toBe('');
   expect(submit.disabled).toBe(true);
   expect(fireEvent.submit(deposit)).toBe(false);
-  expect(recordDepositRequest).not.toHaveBeenCalled();
+  expect(client.depositRequests.prepareDeposit).not.toHaveBeenCalled();
 
   fireEvent.change(baseAmount, { target: { value: '0.25' } });
+  if (hasAccess) await within(deposit).findByDisplayValue('100.5');
+  else expect(client.depositRequests.quoteDeposit).not.toHaveBeenCalled();
   expect(submit.disabled).toBe(!hasAccess);
 });
 
 it('refuses an amount with more decimal places than its token', async () => {
   const client = createClientForTest();
   client.pools.listPools.mockResolvedValue(pools);
+  vi.mocked(client.depositRequests.quoteDeposit, { partial: true }).mockResolvedValue({
+    baseAmount: '0.25',
+    quoteAmount: '100.123456',
+  });
   renderPools(client);
   fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
-  fireEvent.change(screen.getByRole('textbox', { name: 'Deposit dCBTC' }), { target: { value: '0.25' } });
   const quoteAmount = screen.getByRole('textbox', { name: 'Deposit cUSDC' });
-  const submit = screen.getByRole<HTMLButtonElement>('button', { name: 'Request deposit' });
+  const submit = screen.getByRole<HTMLButtonElement>('button', { name: 'Review deposit' });
   fireEvent.change(quoteAmount, { target: { value: '100.1234567' } });
   expect(screen.getByText('Enter a positive amount with at most 6 decimal places.')).toBeDefined();
   expect(submit.disabled).toBe(true);
   fireEvent.change(quoteAmount, { target: { value: '100.123456' } });
+  await screen.findByDisplayValue('0.25');
+  expect(client.depositRequests.quoteDeposit.mock.calls.map(([input]) => input)).toEqual([
+    { poolId: grantedPool.poolId, side: 'quote', amount: '100.123456', slippageBps: 50 },
+  ]);
   expect(submit.disabled).toBe(false);
 });
 
-it('does not record a request submitted for a pool without a grant', async () => {
+it('does not prepare a deposit submitted for a pool without a grant', async () => {
   const client = createClientForTest();
   client.pools.listPools.mockResolvedValue(pools);
-  const { recordDepositRequest } = renderPools(client);
+  renderPools(client);
   fireEvent.click(await screen.findByRole('button', { name: 'View pool deXAU/cUSDC' }));
   fireEvent.change(screen.getByRole('textbox', { name: 'Deposit deXAU' }), { target: { value: '1.5' } });
   fireEvent.change(screen.getByRole('textbox', { name: 'Deposit cUSDC' }), { target: { value: '100.5' } });
   fireEvent.submit(screen.getByRole('form', { name: 'Amounts' }));
-  expect(recordDepositRequest).not.toHaveBeenCalled();
+  expect(client.depositRequests.quoteDeposit).not.toHaveBeenCalled();
+  expect(client.depositRequests.prepareDeposit).not.toHaveBeenCalled();
 });
 
 it('opens the next pool with an empty form after a return to the catalogue', async () => {

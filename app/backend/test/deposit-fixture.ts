@@ -1,0 +1,66 @@
+import { vi } from 'vitest';
+import * as holdings from '../src/canton/holdings.js';
+import * as packages from '../src/venue/packages.js';
+import * as venue from '../src/venue/pools.js';
+import { createContract } from './ledger-fixture.js';
+import { venueTemplates } from './venue-fixture.js';
+
+export const depositPoolId = 'operator-pool';
+export const stateCid = 'state-1';
+export const reserves = { baseReserve: '100', quoteReserve: '300', lpTokenSupply: '150' };
+export const depositTerms = {
+  requestId: 'deposit-1',
+  maxBaseAmount: '2',
+  maxQuoteAmount: '6',
+  minLpOut: '2.985',
+  minRatio: '2.985',
+  maxRatio: '3.015',
+  settlementDeadline: '2026-12-04T11:30:00.000Z',
+};
+export const allocations = { baseAllocation: 'base', quoteAllocation: 'quote', lpAllocation: 'lp' };
+
+export function mockDepositReader() {
+  vi.spyOn(packages, 'loadPackages').mockResolvedValue(venueTemplates);
+  vi.spyOn(venue, 'loadVenueDvv').mockResolvedValue('dvv');
+  vi.spyOn(venue.operatorLedger, 'loadPrimaryParty').mockResolvedValue('operator');
+}
+
+export const createDepositHolding = (
+  contractId: string,
+  id: string,
+  amount: string,
+  owner = 'trader',
+  lock: holdings.HoldingRecord['view']['lock'] = null,
+) => ({
+  contractId,
+  createdAt: '2026-01-01T00:00:00Z',
+  view: {
+    account: { owner, provider: null, id: '' },
+    instrumentId: { admin: 'issuer', id },
+    amount,
+    lock,
+    meta: { values: {} },
+  },
+});
+
+/** The two deposit instruments share a registry, so only one factory needs disclosing. */
+export function mockDepositVenue(trader = 'trader', states = [stateCid]) {
+  mockDepositReader();
+  const listHoldings = vi
+    .spyOn(holdings, 'listHoldingContracts')
+    .mockResolvedValue(['A', 'B'].map((id) => createDepositHolding(id, id, '10', trader)));
+  const payload = { dvv: 'dvv', poolCid: depositPoolId, venueOperator: 'operator' };
+  const factory = { allocationFactory: 'rules' };
+  const token = (id: string) => ({ instrument: { admin: 'issuer', id }, decimals: '6' });
+  const pair = { baseToken: token('A'), quoteToken: token('B') };
+  const factories = { base: factory, quote: factory, lp: factory };
+  vi.spyOn(venue.operatorLedger, 'listContracts').mockResolvedValue([
+    createContract(venueTemplates.pool.id, depositPoolId, { ...payload, ...pair }),
+    createContract(venueTemplates.access.id, 'access', { ...payload, trader }),
+    createContract(venueTemplates.config.id, 'config', { ...payload, factories }),
+    ...states.map((id) => createContract(venueTemplates.state.id, id, { ...payload, ...reserves })),
+  ]);
+  const rules = createContract('registry:Rules:Rules', 'rules', {});
+  const lookup = vi.spyOn(venue.operatorLedger.api, 'post').mockResolvedValue({ created: { createdEvent: rules } });
+  return { listHoldings, lookup };
+}

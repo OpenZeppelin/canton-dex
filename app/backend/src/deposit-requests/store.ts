@@ -8,12 +8,29 @@ import {
   type PoolSummary,
 } from '@canton-dex/shared';
 import { sql, type Selectable } from 'kysely';
-import type { Db, DepositRequestsTable } from '../platform/database.js';
+import type {
+  Db,
+  DepositRequestsTable,
+  StoredDepositConfirmation,
+  StoredDepositPreparation,
+} from '../platform/database.js';
 import { toIsoInstant } from '../platform/helpers.js';
 
 const PAGE_SIZE = 25;
+const requestColumns = ['id', 'trader_account_id', 'pool_id', 'base_amount', 'quote_amount', 'created_at'] as const;
+const requestStatus = sql<DepositRequest['status']>`case
+  when confirmation is not null then 'confirmed'
+  when preparation is not null then 'pending' else 'unsigned'
+end`.as('status');
+const summaryColumns = [...requestColumns, requestStatus] as const;
+const preparationColumns = [
+  'trader_account_id as traderAccountId',
+  'preparation as stored',
+  sql<boolean>`confirmation is not null`.as('confirmed'),
+] as const;
 
-function toDepositRequest(row: Selectable<DepositRequestsTable>): DepositRequest {
+type DepositRow = Pick<Selectable<DepositRequestsTable>, (typeof requestColumns)[number]>;
+function toDepositRequest(row: DepositRow & { status: DepositRequest['status'] }): DepositRequest {
   return {
     requestId: row.id,
     traderAccountId: row.trader_account_id,
@@ -21,12 +38,56 @@ function toDepositRequest(row: Selectable<DepositRequestsTable>): DepositRequest
     baseAmount: unitsToDecimal(decimalToUnits(row.base_amount)),
     quoteAmount: unitsToDecimal(decimalToUnits(row.quote_amount)),
     createdAt: toIsoInstant(row.created_at),
+    status: row.status,
   };
 }
 
 export async function findDepositRequest(db: Db, requestId: string): Promise<DepositRequest | undefined> {
-  const row = await db.selectFrom('deposit_requests').selectAll().where('id', '=', requestId).executeTakeFirst();
+  const row = await db
+    .selectFrom('deposit_requests')
+    .select(summaryColumns)
+    .where('id', '=', requestId)
+    .executeTakeFirst();
   return row && toDepositRequest(row);
+}
+
+export function findDepositPreparation(db: Db, requestId: string) {
+  return db.selectFrom('deposit_requests').select(preparationColumns).where('id', '=', requestId).executeTakeFirst();
+}
+
+export function saveDepositPreparation(db: Db, traderAccountId: string, preparation: StoredDepositPreparation) {
+  const { requestId, quote } = preparation.preparation;
+  return db
+    .insertInto('deposit_requests')
+    .values({
+      id: requestId,
+      trader_account_id: traderAccountId,
+      pool_id: quote.input.poolId,
+      base_amount: quote.baseAmount,
+      quote_amount: quote.quoteAmount,
+      preparation: JSON.stringify(preparation),
+    })
+    .onConflict((conflict) =>
+      conflict
+        .column('id')
+        // Concurrent retries of the same request must receive the first transaction.
+        .doUpdateSet({ preparation: sql`coalesce(deposit_requests.preparation, excluded.preparation)` })
+        .where('deposit_requests.trader_account_id', '=', traderAccountId)
+        .where('deposit_requests.pool_id', '=', quote.input.poolId)
+        .where('deposit_requests.base_amount', '=', quote.baseAmount)
+        .where('deposit_requests.quote_amount', '=', quote.quoteAmount),
+    )
+    .returning(preparationColumns)
+    .executeTakeFirst();
+}
+
+export async function saveDepositConfirmation(db: Db, requestId: string, confirmation: StoredDepositConfirmation) {
+  await db
+    .updateTable('deposit_requests')
+    .set({ confirmation: JSON.stringify(confirmation) })
+    .where('id', '=', requestId)
+    .where('confirmation', 'is', null)
+    .execute();
 }
 
 export async function insertOrFindDepositRequest(
@@ -45,7 +106,7 @@ export async function insertOrFindDepositRequest(
       quote_amount: input.quoteAmount,
     })
     .onConflict((conflict) => conflict.column('id').doNothing())
-    .returningAll()
+    .returning(summaryColumns)
     .executeTakeFirst();
   if (row) return toDepositRequest(row);
   // A concurrent insert can win. Read its row in a new statement after the conflict is resolved.
@@ -93,7 +154,7 @@ export async function loadDepositRequestPage(
   }
 
   const rows = await requests
-    .selectAll()
+    .select(summaryColumns)
     .orderBy('created_at', 'desc')
     .orderBy('id', 'asc')
     .limit(PAGE_SIZE + 1)

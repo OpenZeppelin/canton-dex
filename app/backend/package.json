@@ -19,6 +19,7 @@
     "@canton-network/core-ledger-client-types": "2.4.0",
     "@canton-network/core-ledger-proto": "1.18.0",
     "@canton-network/core-token-standard-service": "2.4.0",
+    "@canton-network/core-token-standard-v2": "1.6.0",
     "@canton-network/core-wallet-auth": "2.4.0",
     "@canton-network/wallet-sdk": "1.7.0",
     "@fastify/rate-limit": "11.3.0",

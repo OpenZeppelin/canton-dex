@@ -1,4 +1,4 @@
-import type { PartyChallenge } from '@canton-dex/shared';
+import { POOL_TEMPLATES, type DepositPreparation, type PartyChallenge } from '@canton-dex/shared';
 import { vi } from 'vitest';
 import { createDexClient, type DexClientConfig } from './client.js';
 import type { Cip103Wallet } from './wallets/cip103-wallet.js';
@@ -64,6 +64,7 @@ export function createFakeSnapWallet<T extends Partial<SnapWallet> = object>(ove
     subscribe: vi.fn<SnapWallet['subscribe']>().mockResolvedValue(() => {}),
     loadPublicKey: vi.fn<SnapWallet['loadPublicKey']>(),
     signClaim: vi.fn<SnapWallet['signClaim']>(),
+    signDeposit: vi.fn<SnapWallet['signDeposit']>(),
     signTopology: vi.fn<SnapWallet['signTopology']>(),
   };
   return Object.assign(wallet, overrides) satisfies SnapWallet;
@@ -79,6 +80,8 @@ export function createFakeCip103Wallet<T extends Partial<Cip103Wallet> = object>
     requiresPrimary: true as boolean,
     connect: vi.fn<Cip103Wallet['connect']>().mockResolvedValue(undefined),
     listAccounts: vi.fn<Cip103Wallet['listAccounts']>().mockResolvedValue([]),
+    loadContract: vi.fn<Cip103Wallet['loadContract']>(),
+    listHoldings: vi.fn<Cip103Wallet['listHoldings']>().mockResolvedValue([]),
     approvePing: vi.fn<Cip103Wallet['approvePing']>().mockResolvedValue(undefined),
     approveTransaction: vi.fn<Cip103Wallet['approveTransaction']>().mockResolvedValue(undefined),
     subscribe: vi.fn<Cip103Wallet['subscribe']>((changed, disconnected) => {
@@ -103,3 +106,42 @@ export function createPing(preparationId: string): PartyChallenge {
     expiresAt: '2026-11-30T20:00:00.000Z',
   };
 }
+
+export const cip103Deposit = {
+  outcome: 'prepared',
+  wallet: 'cip103',
+  requestId: 'request',
+  quote: {
+    input: { poolId: 'pool', side: 'base', amount: '10', slippageBps: 50 },
+    stateCid: 'state',
+    baseAmount: '10',
+    quoteAmount: '15',
+    expectedLpAmount: '10',
+    baseDecimals: 6,
+    quoteDecimals: 6,
+    minLpOut: '9.95',
+    minRatio: '1.4925',
+    maxRatio: '1.5075',
+    settlementDeadline: '2099-01-01T00:00:00.000Z',
+  },
+  command: {
+    partyId: 'trader',
+    synchronizerId: 'sync',
+    grantContractId: 'access',
+    grantTemplateId: 'pkg:' + POOL_TEMPLATES.access,
+    configCid: 'config',
+    disclosedContracts: Object.entries(POOL_TEMPLATES).map(([contractId, template]) => ({
+      contractId,
+      templateId: 'pkg:' + template,
+      createdEventBlob: 'blob',
+    })),
+  },
+  instruments: { base: { admin: 'issuer', id: 'BASE' }, quote: { admin: 'issuer', id: 'QUOTE' } },
+} satisfies DepositPreparation;
+
+export const snapDeposit = {
+  ...cip103Deposit,
+  wallet: 'snap',
+  holdings: { baseHoldingCid: 'base', quoteHoldingCid: 'quote' },
+  snap: { preparedTransaction: 'prepared', hash: 'described', expiresAt: cip103Deposit.quote.settlementDeadline },
+} satisfies DepositPreparation;

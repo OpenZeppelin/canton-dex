@@ -20,6 +20,10 @@
     "./prepared-claim": {
       "types": "./dist/prepared-claim.d.ts",
       "import": "./dist/prepared-claim.js"
+    },
+    "./prepared-deposit": {
+      "types": "./dist/prepared-deposit.d.ts",
+      "import": "./dist/prepared-deposit.js"
     }
   },
   "scripts": {

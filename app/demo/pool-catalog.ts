@@ -1,11 +1,17 @@
 import { requireObject } from '../backend/src/canton/helpers.js';
 import type { Contract } from '../backend/src/canton/ledger.js';
 
+/** Seed reserves that open each pool near its market price: 100,000 per bitcoin and 4,000 per ounce of gold. */
+const demoReserves = [
+  { baseInstrumentId: 'dCBTC', baseAmount: '10', quoteAmount: '1000000' },
+  { baseInstrumentId: 'deXAU', baseAmount: '250', quoteAmount: '1000000' },
+];
+
 export function createDemoPoolSpecs(prefix: string, quoteInstrumentId: string) {
-  return ['dCBTC', 'deXAU'].map((baseInstrumentId) => ({
-    poolId: `${prefix}:${baseInstrumentId}-${quoteInstrumentId}`,
-    baseInstrumentId,
+  return demoReserves.map((reserves) => ({
+    poolId: `${prefix}:${reserves.baseInstrumentId}-${quoteInstrumentId}`,
     quoteInstrumentId,
+    ...reserves,
   }));
 }
 

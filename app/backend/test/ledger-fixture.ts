@@ -16,6 +16,8 @@ export function createFakeLedger(routes: Routes) {
   const transport = { get: createMethod('GET'), post: createMethod('POST'), patch: createMethod('PATCH') };
   const api = {
     ...transport,
+    loadLedgerEnd: async () =>
+      ((await transport.get('/v2/state/ledger-end', { query: {} })) as { offset: number }).offset,
     async listConnectedSynchronizers(query: Parameters<LedgerApi['listConnectedSynchronizers']>[0]) {
       const { connectedSynchronizers = [] } = (await transport.get('/v2/state/connected-synchronizers', { query })) as {
         connectedSynchronizers?: Awaited<ReturnType<LedgerApi['listConnectedSynchronizers']>>;

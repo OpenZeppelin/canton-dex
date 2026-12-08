@@ -1,23 +1,22 @@
-import type { PoolSummary } from '@canton-dex/client';
+import type { DexClient, PoolSummary } from '@canton-dex/client';
 import { Button, Card, CardContent, CardHeader } from '@openzeppelin/ui-components';
 import { useEffect, useId, useRef } from 'react';
 import { DepositTicket } from './DepositTicket';
 import { TokenPair } from './TokenPair';
-import type { RecordDepositRequest } from './useRecordDepositRequest';
 
 export function TraderPoolPage({
   pool,
   spotPrice,
   canDeposit,
   accessLabel,
-  recordDepositRequest,
+  client,
   onBack,
 }: {
   pool: PoolSummary;
   spotPrice: string | null;
   canDeposit: boolean;
   accessLabel: string;
-  recordDepositRequest: RecordDepositRequest;
+  client: DexClient;
   onBack: () => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
@@ -71,7 +70,7 @@ export function TraderPoolPage({
           spotPrice={spotPrice}
           canDeposit={canDeposit}
           accessStatusId={accessStatusId}
-          recordDepositRequest={recordDepositRequest}
+          client={client}
         />
       </div>
     </section>

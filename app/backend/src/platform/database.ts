@@ -2,6 +2,7 @@ import { Kysely, PostgresDialect, type ColumnType, type Generated } from 'kysely
 import pg from 'pg';
 import type {
   Decision,
+  DepositPreparation,
   LedgerStep,
   OnboardingApplication,
   PartyRegistrationBlock,
@@ -57,12 +58,29 @@ export interface OnboardingsTable {
   ledger_steps: NullableJson<LedgerStep[]>;
 }
 
+export interface StoredDepositPreparation {
+  preparation: DepositPreparation;
+  beginOffset: number;
+  settlementId: string;
+}
+
+export interface StoredDepositConfirmation {
+  updateId: string;
+  ledgerOffset: number;
+  nodeId: number;
+  baseAllocation: string;
+  quoteAllocation: string;
+  lpAllocation: string;
+}
+
 export interface DepositRequestsTable {
   id: string;
   trader_account_id: string;
   pool_id: string;
   base_amount: string;
   quote_amount: string;
+  preparation: NullableJson<StoredDepositPreparation>;
+  confirmation: NullableJson<StoredDepositConfirmation>;
   created_at: Generated<string>;
 }
 
