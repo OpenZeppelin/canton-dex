@@ -75,7 +75,7 @@ it.each<[string, (value: typeof preparation) => void, RegExp]>([
   await expect(failure).rejects.not.toBeInstanceOf(ClaimMismatch);
 });
 
-it.each<[string, (deposit: Exercise, spend: Exercise) => void, RegExp]>([
+it.each<[string, (deposit: Exercise, spend: Exercise) => void, RegExp, Record<string, string>?]>([
   [
     'an unreviewed allocation argument',
     (deposit) => {
@@ -92,7 +92,13 @@ it.each<[string, (deposit: Exercise, spend: Exercise) => void, RegExp]>([
     (_deposit, spend) => (spend.contractId = cid('06')),
     /other than its input holdings/,
   ],
-])('rejects a rehashed transaction with %s', async (_label, change, message) => {
+  [
+    'a consumed contract the venue lists beside the holdings',
+    (_deposit, spend) => (spend.contractId = cid('06')),
+    /other than its input holdings/,
+    { configCid: cid('06') },
+  ],
+])('rejects a rehashed transaction with %s', async (_label, change, message, venueHoldings = {}) => {
   const tx = PreparedTransaction.fromBinary(Buffer.from(preparedTransaction, 'base64'));
   const [deposit, spend] =
     tx.transaction?.nodes.flatMap(({ versionedNode }) =>
@@ -105,5 +111,6 @@ it.each<[string, (deposit: Exercise, spend: Exercise) => void, RegExp]>([
   const bytes = Buffer.from(PreparedTransaction.toBinary(tx)).toString('base64');
   const hash = Buffer.from(await computePreparedTransactionHash(bytes)).toString('base64');
   const snap = { ...preparation.snap, hash, preparedTransaction: bytes };
-  await expect(verifyPreparedDeposit({ ...preparation, snap }, quote, trader)).rejects.toThrow(message);
+  const holdings = { ...preparation.holdings, ...venueHoldings };
+  await expect(verifyPreparedDeposit({ ...preparation, holdings, snap }, quote, trader)).rejects.toThrow(message);
 });

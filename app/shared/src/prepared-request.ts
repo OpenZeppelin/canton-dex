@@ -141,7 +141,11 @@ export async function verifyPreparedDeposit(preparation: DepositPreparation, rev
       choice: REQUEST_LIQUIDITY_DEPOSIT_CHOICE,
       poolId: reviewed.input.poolId,
       settlementDeadline: reviewed.settlementDeadline,
-      holdings: preparation.holdings,
+      // Only the deposit's two holding fields: any other key the venue adds must not widen what may be consumed.
+      holdings: {
+        baseHoldingCid: preparation.holdings.baseHoldingCid,
+        quoteHoldingCid: preparation.holdings.quoteHoldingCid,
+      },
     },
     partyId,
   );
