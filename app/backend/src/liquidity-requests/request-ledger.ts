@@ -70,6 +70,7 @@ async function findRequestPool(partyId: string, poolId: string) {
     base,
     quote,
     lp,
+    state: reserves,
     stateCid: reserves.contractId,
     baseDecimals: base.decimals,
     quoteDecimals: quote.decimals,

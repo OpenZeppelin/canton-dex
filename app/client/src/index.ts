@@ -7,3 +7,4 @@ export {
   type RequestOptions,
 } from './client.js';
 export type * from '@canton-dex/shared';
+export { calculateSwapQuote, type SwapDirection } from './swap-quote.js';

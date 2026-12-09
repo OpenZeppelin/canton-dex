@@ -1,0 +1,468 @@
+import {
+  calculateSwapQuote,
+  type DexClient,
+  type PoolSummary,
+  type SwapDirection,
+  type SwapSnapshot,
+} from '@canton-dex/client';
+import {
+  DAML_DECIMAL_PLACES,
+  decimalToUnits,
+  isPositiveDecimal,
+  isQuantized,
+  isSameAmount,
+  unitsToDecimal,
+} from '@canton-dex/shared';
+import { Button, Card, Input, Label, LoadingButton } from '@openzeppelin/ui-components';
+import { useEffect, useId, useRef, useState } from 'react';
+import { ErrorBanner, useAction, useAsync } from '../../app/async';
+import { toError } from '../../app/helpers';
+import { DefinitionList } from './DefinitionList';
+import { formatShortId, formatTolerance, TOLERANCE_PRESETS_BPS } from './helpers';
+
+const DEFAULT_TOLERANCE_BPS = 50;
+const DEFAULT_DEADLINE_MS = 600_000;
+const DEADLINE_SECOND_DECIMALS = 3;
+// Canton timestamps end in year 9999.
+const MAX_LEDGER_TIME_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
+// Browser timers take a signed 32-bit delay in milliseconds.
+const MAX_TIMER_MS = 2 ** 31 - 1;
+const snapshotLoadErrorMessage = 'Could not load the pool state';
+
+type SwapQuoteInput = Parameters<typeof calculateSwapQuote>[0];
+type SwapQuote = ReturnType<typeof calculateSwapQuote>;
+type SwapAmounts = Extract<SwapQuote, { outcome: 'quoted' }>['amounts'];
+
+interface ReportedSnapshot {
+  snapshot: SwapSnapshot;
+  /** The settlement window starts when the browser receives the snapshot. */
+  reportedAt: number;
+  /** Refresh and review responses share one sequence, in arrival order. */
+  read: number;
+}
+
+interface StaleReads {
+  /** Ignore snapshots up to and including this read. */
+  throughRead: number;
+  error?: Error;
+}
+
+interface SwapReview extends ReportedSnapshot {
+  input: SwapQuoteInput;
+  amounts: SwapAmounts;
+  settlementDeadline: number;
+  expired: boolean;
+  notice: string | undefined;
+}
+
+interface DeadlineRange {
+  minMs: number;
+  maxMs: number;
+}
+
+function getSwapTokens(pool: PoolSummary, direction: SwapDirection) {
+  const base = { symbol: pool.baseSymbol, decimals: pool.baseDecimals };
+  const quote = { symbol: pool.quoteSymbol, decimals: pool.quoteDecimals };
+  return direction === 'BaseToQuote' ? { tokenIn: base, tokenOut: quote } : { tokenIn: quote, tokenOut: base };
+}
+
+function getDeadlineRange({ snapshot, reportedAt }: ReportedSnapshot): DeadlineRange | undefined {
+  const maxMs = Math.min(snapshot.maxDeadlineMs, MAX_LEDGER_TIME_MS - reportedAt);
+  return snapshot.minDeadlineMs <= maxMs ? { minMs: snapshot.minDeadlineMs, maxMs } : undefined;
+}
+
+const toSeconds = (ms: number) => unitsToDecimal(BigInt(ms), DEADLINE_SECOND_DECIMALS);
+
+/** The field takes seconds. Deadline checks use whole milliseconds. */
+function parseDeadlineMs(text: string) {
+  if (!isPositiveDecimal(text) || !isQuantized(text, DEADLINE_SECOND_DECIMALS)) return undefined;
+  return decimalToUnits(text) / 10n ** BigInt(DAML_DECIMAL_PLACES - DEADLINE_SECOND_DECIMALS);
+}
+
+function isInDeadlineRange(deadlineMs: bigint | undefined, range: DeadlineRange | undefined) {
+  return (
+    deadlineMs !== undefined &&
+    range !== undefined &&
+    deadlineMs >= BigInt(range.minMs) &&
+    deadlineMs <= BigInt(range.maxMs)
+  );
+}
+
+function getDeadlineHint(range: DeadlineRange | undefined) {
+  return range
+    ? `From ${toSeconds(range.minMs)} to ${toSeconds(range.maxMs)} seconds after the review.`
+    : 'No settlement deadline is available for this swap.';
+}
+
+/** Reserves belong to the pool state. The fee can change while the state ID stays the same. */
+function hasConflictingReserves(earlier: SwapSnapshot, later: SwapSnapshot) {
+  return (
+    later.stateCid === earlier.stateCid &&
+    (!isSameAmount(later.baseReserve, earlier.baseReserve) || !isSameAmount(later.quoteReserve, earlier.quoteReserve))
+  );
+}
+
+function getChangeNotice(estimated: SwapSnapshot, reviewed: SwapSnapshot) {
+  const stateChanged = reviewed.stateCid !== estimated.stateCid;
+  const feeChanged = reviewed.feeBps !== estimated.feeBps;
+  if (stateChanged && feeChanged) return 'The pool state and the fee changed since your estimate.';
+  if (stateChanged) return 'The pool state changed since your estimate.';
+  return feeChanged ? 'The fee changed since your estimate.' : undefined;
+}
+
+function quoteSwap(pool: PoolSummary, snapshot: SwapSnapshot, input: SwapQuoteInput): SwapQuote {
+  if (snapshot.baseDecimals !== pool.baseDecimals || snapshot.quoteDecimals !== pool.quoteDecimals)
+    return { outcome: 'invalid-pool' };
+  return calculateSwapQuote(input, snapshot);
+}
+
+function getSwapQuoteError(outcome: Exclude<SwapQuote['outcome'], 'quoted'>, outputSymbol: string) {
+  if (outcome === 'invalid-pool') return 'Cannot calculate a quote from the pool data the venue supplied.';
+  if (outcome === 'invalid-tolerance') return 'Choose a tolerance from the list.';
+  return `Try a different amount. The payout in ${outputSymbol} rounds to zero or the input is too large.`;
+}
+
+const formatFee = (feeAmount: string, symbol: string, feeBps: number) =>
+  `${feeAmount} ${symbol} (${String(feeBps)} bps)`;
+
+const formatReserve = (reserve: string) => unitsToDecimal(decimalToUnits(reserve));
+
+const formatTime = (time: number) => (
+  <time dateTime={new Date(time).toISOString()}>{new Date(time).toLocaleString()}</time>
+);
+
+/** The browser sends only the pool ID to the venue and uses the response to price the trader's swap locally. */
+export function SwapTicket({
+  client,
+  pool,
+  canSwap,
+  accessStatusId,
+}: {
+  client: DexClient;
+  pool: PoolSummary;
+  canSwap: boolean;
+  accessStatusId: string;
+}) {
+  const headingId = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const amountId = `${headingId}-amount`;
+  const outputId = `${headingId}-output`;
+  const deadlineId = `${headingId}-deadline`;
+  const { poolId } = pool;
+  const [direction, setDirection] = useState<SwapDirection>('BaseToQuote');
+  const [amountIn, setAmountIn] = useState('');
+  const [toleranceBps, setToleranceBps] = useState<number>(DEFAULT_TOLERANCE_BPS);
+  const [deadlineSeconds, setDeadlineSeconds] = useState<string>();
+  const [review, setReview] = useState<SwapReview>();
+  const [reviewRead, setReviewRead] = useState<ReportedSnapshot>();
+  const [stale, setStale] = useState<StaleReads>();
+  const reads = useRef(0);
+  const editRequested = useRef(false);
+
+  const reported = useAsync(
+    async (signal): Promise<ReportedSnapshot> => {
+      const snapshot = await client.swaps.loadSwapSnapshot(poolId, { signal });
+      return { snapshot, reportedAt: Date.now(), read: ++reads.current };
+    },
+    { enabled: canSwap, pollWhile: () => true },
+  );
+  const newest = reviewRead && (!reported.data || reviewRead.read > reported.data.read) ? reviewRead : reported.data;
+  const staleThrough = stale?.throughRead ?? 0;
+  // If access returns, wait for a fresh snapshot before showing an estimate.
+  if (!canSwap && newest && (newest.read > staleThrough || stale?.error))
+    setStale({ throughRead: Math.max(newest.read, staleThrough) });
+  const shown = newest && newest.read > staleThrough ? newest : undefined;
+  const live = canSwap && !reported.error ? shown : undefined;
+  const readError = canSwap ? (reported.error ?? (shown ? undefined : stale?.error)) : undefined;
+  if (review && !live) setReview(undefined);
+
+  const { tokenIn, tokenOut } = getSwapTokens(pool, direction);
+  const amount = amountIn.trim();
+  const isWellFormed = isPositiveDecimal(amount) && isQuantized(amount, tokenIn.decimals);
+  const amountInvalid = amount !== '' && !isWellFormed;
+  const input: SwapQuoteInput = { direction, amountIn: amount, toleranceBps };
+  const estimate = live && isWellFormed ? quoteSwap(pool, live.snapshot, input) : undefined;
+  const range = live ? getDeadlineRange(live) : undefined;
+  const defaultDeadlineMs = range ? Math.min(Math.max(DEFAULT_DEADLINE_MS, range.minMs), range.maxMs) : undefined;
+  const deadlineText = deadlineSeconds ?? toSeconds(defaultDeadlineMs ?? DEFAULT_DEADLINE_MS);
+  const deadlineMs = parseDeadlineMs(deadlineText.trim());
+  const deadlineValid = isInDeadlineRange(deadlineMs, range);
+  const deadlineInvalid = live !== undefined && !deadlineValid;
+  const canReview = canSwap && estimate?.outcome === 'quoted' && deadlineValid;
+  const amountError = amountInvalid
+    ? `Enter a positive amount with at most ${String(tokenIn.decimals)} decimal places.`
+    : estimate?.outcome === 'invalid-amount'
+      ? getSwapQuoteError(estimate.outcome, tokenOut.symbol)
+      : undefined;
+
+  const reviewAction = useAction(
+    async (terms: SwapQuoteInput, termsDeadlineMs: bigint, estimated: ReportedSnapshot) => {
+      let fresh: ReportedSnapshot;
+      try {
+        const snapshot = await client.swaps.loadSwapSnapshot(poolId);
+        fresh = { snapshot, reportedAt: Date.now(), read: ++reads.current };
+      } catch (cause) {
+        // A refresh may have arrived while the review was pending. Discard that snapshot too.
+        setStale({ throughRead: reads.current, error: toError(cause) });
+        return;
+      }
+      if (hasConflictingReserves(estimated.snapshot, fresh.snapshot))
+        throw new Error(
+          'The venue reported different reserves for the same pool state, so the swap cannot be reviewed.',
+        );
+      setReviewRead(fresh);
+      const quote = quoteSwap(pool, fresh.snapshot, terms);
+      if (quote.outcome !== 'quoted')
+        throw new Error(getSwapQuoteError(quote.outcome, getSwapTokens(pool, terms.direction).tokenOut.symbol));
+      const freshRange = getDeadlineRange(fresh);
+      if (!isInDeadlineRange(termsDeadlineMs, freshRange)) throw new Error(getDeadlineHint(freshRange));
+      setReview({
+        ...fresh,
+        input: terms,
+        amounts: quote.amounts,
+        settlementDeadline: fresh.reportedAt + Number(termsDeadlineMs),
+        expired: false,
+        notice: getChangeNotice(estimated.snapshot, fresh.snapshot),
+      });
+    },
+  );
+
+  useEffect(() => {
+    if (!review || review.expired) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const waitForDeadline = () => {
+      const remaining = review.settlementDeadline - Date.now();
+      timer = setTimeout(
+        () => {
+          if (Date.now() < review.settlementDeadline) waitForDeadline();
+          else setReview((current) => (current === review ? { ...review, expired: true } : current));
+        },
+        Math.min(Math.max(remaining, 0), MAX_TIMER_MS),
+      );
+    };
+    waitForDeadline();
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [review]);
+
+  const mode = review ? 'review' : 'edit';
+  const shownMode = useRef(mode);
+  useEffect(() => {
+    if (shownMode.current === mode) return;
+    shownMode.current = mode;
+    // If a refresh closes the review, leave focus on any control the trader is still using.
+    const focusLeft = !document.activeElement || document.activeElement === document.body;
+    if (mode === 'review' || editRequested.current || focusLeft) heading.current?.focus();
+    editRequested.current = false;
+  }, [mode]);
+
+  function getDeadlineStatus() {
+    if (!canSwap) return 'You need pool access to see the deadline range.';
+    return live ? getDeadlineHint(range) : 'The deadline range will appear when the pool data loads.';
+  }
+
+  function editSwap(change: () => void) {
+    change();
+    setReview(undefined);
+    reviewAction.clearError();
+  }
+
+  let title = 'Swap';
+  let panel;
+  if (review) {
+    const { input: reviewed, amounts, snapshot } = review;
+    const tokens = getSwapTokens(pool, reviewed.direction);
+    title = 'Review swap';
+    panel = (
+      <div role="group" aria-labelledby={headingId} className="grid gap-4">
+        {review.notice && <p className="text-sm">{review.notice}</p>}
+        <DefinitionList
+          valueClassName="tabular-nums"
+          rows={[
+            ['You pay', `${reviewed.amountIn} ${tokens.tokenIn.symbol}`],
+            ['You receive about', `${amounts.amountOut} ${tokens.tokenOut.symbol}`],
+            ['At least', `${amounts.minOut} ${tokens.tokenOut.symbol}`],
+            ['Fee', formatFee(amounts.feeAmount, tokens.tokenIn.symbol, snapshot.feeBps)],
+            ['Tolerance', formatTolerance(reviewed.toleranceBps)],
+            ['Settlement deadline', formatTime(review.settlementDeadline)],
+            [
+              'Venue-reported reserves',
+              `${formatReserve(snapshot.baseReserve)} ${pool.baseSymbol} + ${formatReserve(snapshot.quoteReserve)} ${pool.quoteSymbol}`,
+            ],
+            [
+              'Venue-reported state',
+              <code key="state" title={snapshot.stateCid} className="text-xs">
+                {formatShortId(snapshot.stateCid)}
+              </code>,
+            ],
+            ['Received at', formatTime(review.reportedAt)],
+          ]}
+        />
+        {review.expired ? (
+          <p role="alert" className="text-sm text-destructive">
+            The settlement deadline passed. Edit the swap to review new terms.
+          </p>
+        ) : (
+          <p className="pool-caption">Reviewing this swap does not lock funds. Signing is not available yet.</p>
+        )}
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => {
+            editRequested.current = true;
+            editSwap(() => undefined);
+          }}
+        >
+          Edit swap
+        </Button>
+      </div>
+    );
+  } else {
+    const quoted = estimate?.outcome === 'quoted' ? estimate.amounts : undefined;
+    panel = (
+      <form
+        className="grid gap-4"
+        aria-labelledby={headingId}
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (canReview && deadlineMs !== undefined && live) void reviewAction.perform(input, deadlineMs, live);
+        }}
+      >
+        <div className="liquidity-amount-panel">
+          <Label htmlFor={amountId}>You pay {tokenIn.symbol}</Label>
+          <Input
+            id={amountId}
+            value={amountIn}
+            inputMode="decimal"
+            placeholder="0.00"
+            className="liquidity-amount-input"
+            disabled={reviewAction.pending}
+            aria-invalid={amountError !== undefined}
+            aria-describedby={amountError === undefined ? undefined : `${amountId}-error`}
+            onChange={(event) => {
+              editSwap(() => {
+                setAmountIn(event.target.value);
+              });
+            }}
+          />
+          {amountError && (
+            <p className="text-xs text-destructive" id={`${amountId}-error`}>
+              {amountError}
+            </p>
+          )}
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="justify-self-center gap-2"
+          disabled={reviewAction.pending}
+          onClick={() => {
+            editSwap(() => {
+              setDirection(direction === 'BaseToQuote' ? 'QuoteToBase' : 'BaseToQuote');
+            });
+          }}
+        >
+          <span aria-hidden="true">⇅</span> Switch direction
+        </Button>
+        <div className="liquidity-amount-panel">
+          <Label htmlFor={outputId}>You receive {tokenOut.symbol}</Label>
+          <Input
+            id={outputId}
+            value={quoted?.amountOut ?? ''}
+            placeholder="0.00"
+            className="liquidity-amount-input"
+            readOnly
+          />
+          <span className="pool-caption">
+            This amount is an estimate. If the swap settles, you receive at least the minimum shown below.
+          </span>
+        </div>
+        {canSwap && !live && !readError && (
+          <p role="status" className="pool-caption">
+            Loading pool data from the venue…
+          </p>
+        )}
+        {estimate && estimate.outcome !== 'quoted' && estimate.outcome !== 'invalid-amount' && (
+          <p className="text-xs text-destructive">{getSwapQuoteError(estimate.outcome, tokenOut.symbol)}</p>
+        )}
+        <fieldset className="grid gap-2">
+          <legend className="pool-caption">Tolerance</legend>
+          <div className="flex gap-2">
+            {TOLERANCE_PRESETS_BPS.map((preset) => (
+              <Button
+                key={preset}
+                type="button"
+                size="sm"
+                variant={preset === toleranceBps ? 'secondary' : 'ghost'}
+                aria-pressed={preset === toleranceBps}
+                disabled={reviewAction.pending}
+                onClick={() => {
+                  editSwap(() => {
+                    setToleranceBps(preset);
+                  });
+                }}
+              >
+                {formatTolerance(preset)}
+              </Button>
+            ))}
+          </div>
+        </fieldset>
+        <div className="grid gap-2">
+          <Label htmlFor={deadlineId}>Settlement deadline (seconds)</Label>
+          <Input
+            id={deadlineId}
+            value={deadlineText}
+            inputMode="decimal"
+            disabled={reviewAction.pending}
+            aria-invalid={deadlineInvalid}
+            aria-describedby={`${deadlineId}-hint`}
+            onChange={(event) => {
+              editSwap(() => {
+                setDeadlineSeconds(event.target.value);
+              });
+            }}
+          />
+          <p id={`${deadlineId}-hint`} className={deadlineInvalid ? 'text-xs text-destructive' : 'pool-caption'}>
+            {getDeadlineStatus()}
+          </p>
+        </div>
+        {quoted && live && (
+          <>
+            <DefinitionList
+              label="Estimate"
+              valueClassName="tabular-nums"
+              rows={[
+                ['At least', `${quoted.minOut} ${tokenOut.symbol}`],
+                ['Fee', formatFee(quoted.feeAmount, tokenIn.symbol, live.snapshot.feeBps)],
+              ]}
+            />
+            <p className="pool-caption">
+              Your browser calculated this estimate from the venue’s pool data, received at{' '}
+              {formatTime(live.reportedAt)}.
+            </p>
+          </>
+        )}
+        <LoadingButton
+          type="submit"
+          loading={reviewAction.pending}
+          disabled={!canReview}
+          aria-describedby={canSwap ? undefined : accessStatusId}
+        >
+          Review swap
+        </LoadingButton>
+      </form>
+    );
+  }
+  return (
+    <Card className="liquidity-create-ticket">
+      <h2 id={headingId} ref={heading} tabIndex={-1}>
+        {title}
+      </h2>
+      {panel}
+      <ErrorBanner error={readError} title={snapshotLoadErrorMessage} size="compact" onRetry={reported.reload} />
+      <ErrorBanner error={reviewAction.error} title="Could not review the swap" size="compact" />
+    </Card>
+  );
+}

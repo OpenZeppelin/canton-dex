@@ -5,6 +5,7 @@ import { useAsync } from '../../app/async';
 import { DepositTicket } from './DepositTicket';
 import { getPositionRead } from './helpers';
 import { PositionCard } from './PositionCard';
+import { SwapTicket } from './SwapTicket';
 import { TokenPair } from './TokenPair';
 import { WithdrawTicket } from './WithdrawTicket';
 
@@ -76,6 +77,7 @@ export function TraderPoolPage({
           <PositionCard pool={pool} positionRead={positionRead} onRetry={positions.reload} />
         </div>
         <div className="grid gap-6">
+          <SwapTicket client={client} pool={pool} canSwap={canDeposit} accessStatusId={accessStatusId} />
           <DepositTicket
             pool={pool}
             spotPrice={spotPrice}
