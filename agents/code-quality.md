@@ -22,6 +22,9 @@ Use these words for these things in identifiers, comments and docs.
 | spot price | Quote tokens per base token, from the pool's current reserves. | current price |
 | swap snapshot | The pool data a trader uses to price a swap locally. The venue reports the current reserves, disclosed pool state, fee, precision of each token and deadline limits. | |
 | swap quote | The estimated output, minimum output and fee for the trader's chosen input, direction and tolerance. | |
+| swap authorization | The pool access grant, command disclosures, token identifiers and deadline limits needed by the trader's wallet to authorize a swap. | |
+| swap dispatch | The reservation of a request ID for the trader and grant. It lets the venue track a CIP-0103 submission or reuse the same Snap preparation. | |
+| swap request | A trader's signed terms and the two allocations Canton created for them. The input locks the tokens the trader pays. The output authorizes receipt of the other token. | |
 | withdrawal request | A trader's request to redeem LP tokens of a pool. Canton locks the LP tokens for settlement after the trader authorizes the request. | redemption |
 | redemption | What an LP amount redeems to at the current reserves: one payout per pool token, each rounded down to its token's precision. | withdrawal quote, withdrawal request |
 | tolerance | How far below its estimate a payout may settle, in basis points. The trader chooses it. | slippage |

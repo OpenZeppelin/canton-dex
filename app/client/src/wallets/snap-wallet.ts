@@ -4,6 +4,11 @@ import {
   type DepositQuote,
   type FaucetPreparation,
   type PartyTopology,
+  type SnapSwapPreparation,
+  type SnapSwapRecoveryPreparation,
+  type SwapSnapPrepare,
+  type SwapRequest,
+  type SwapRecovery,
   type TokenAmount,
   type WithdrawalPreparation,
   type WithdrawalQuote,
@@ -163,6 +168,20 @@ export interface SnapWallet {
   /** Reports account, network and disconnect events until the returned function is called. */
   subscribe(onChange: () => void): Promise<() => void>;
   loadPublicKey(keyIndex: number): Promise<WalletKey>;
+  signSwap(
+    preparation: SnapSwapPreparation,
+    reviewed: SwapSnapPrepare,
+    partyId: string,
+    keyIndex: number,
+    onBeforeSignature?: () => void,
+  ): Promise<{ signature: string; fingerprint: string }>;
+  signSwapRecovery(
+    preparation: SnapSwapRecoveryPreparation,
+    reviewed: SwapRequest,
+    leg: SwapRecovery['leg'],
+    partyId: string,
+    keyIndex: number,
+  ): Promise<{ signature: string; fingerprint: string }>;
   signDeposit(
     preparation: DepositPreparation,
     reviewed: DepositQuote,
@@ -213,21 +232,19 @@ export function createSnapWallet(page: Window = window, lifetime?: AbortSignal):
     return flask;
   }
 
-  async function invokeSnap(method: string, keyIndex: number, hash?: string, metadata?: Record<string, string>) {
+  async function invokeSnap(method: string, keyIndex: number, params?: object, onBeforeSignature?: () => void) {
     if (!isKeyIndex(keyIndex))
       throw new WalletError('response', `Choose a key index between 0 and ${String(MAX_KEY_INDEX)}.`);
     const flask = await loadProvider();
     lifetime?.throwIfAborted();
+    onBeforeSignature?.();
     return requestRecord(
       flask,
       {
         method: 'wallet_invokeSnap',
         params: {
           snapId: SNAP_ID,
-          request: {
-            method,
-            params: hash === undefined ? { keyIndex } : { keyIndex, hash, ...(metadata ? { metadata } : {}) },
-          },
+          request: { method, params: { keyIndex, ...params } },
         },
       },
       `run ${method}`,
@@ -236,21 +253,23 @@ export function createSnapWallet(page: Window = window, lifetime?: AbortSignal):
 
   async function signVerifiedAmounts(
     keyIndex: number,
-    operation: string,
+    operation: string | ((minimums: string) => string),
     recipient: string,
-    verification: Promise<{ hash: Uint8Array; amounts: TokenAmount[] }>,
-    kind: 'claim' | 'deposit' | 'withdrawal',
+    verification: Promise<{ hash: Uint8Array; amounts: TokenAmount[]; minimums?: TokenAmount[] }>,
+    kind: 'claim' | 'deposit' | 'withdrawal' | 'swap' | 'swap recovery',
+    onBeforeSignature?: () => void,
   ) {
-    const { hash, amounts } = await verification.catch((cause: unknown) => {
+    const { hash, amounts, minimums } = await verification.catch((cause: unknown) => {
       throw new WalletError('response', `The prepared transaction does not match this ${kind}.`, { cause });
     });
     const metadata = {
-      operation,
+      operation: typeof operation === 'function' ? operation(formatAmounts(minimums ?? [])) : operation,
       recipient,
       tokenSymbol: amounts.map(({ instrumentId }) => instrumentId).join(', '),
       amount: formatAmounts(amounts),
     };
-    return parseSnapSignature(await invokeSnap('canton_signHash', keyIndex, '0x' + bytesToHex(hash), metadata));
+    const params = { hash: '0x' + bytesToHex(hash), metadata };
+    return parseSnapSignature(await invokeSnap('canton_signHash', keyIndex, params, onBeforeSignature));
   }
 
   return {
@@ -290,11 +309,25 @@ export function createSnapWallet(page: Window = window, lifetime?: AbortSignal):
       return signVerifiedAmounts(keyIndex, operation, reviewed.input.poolId, verification, 'deposit');
     },
 
+    async signSwap(preparation, reviewed, partyId, keyIndex, onBeforeSignature) {
+      const { verifyPreparedSwap } = await import('@canton-dex/shared/prepared-request');
+      const verification = verifyPreparedSwap(preparation, reviewed, partyId);
+      const operation = (minimums: string) =>
+        `Swap (receive at least ${minimums} by ${reviewed.terms.settlementDeadline})`;
+      return signVerifiedAmounts(keyIndex, operation, reviewed.poolId, verification, 'swap', onBeforeSignature);
+    },
+
+    async signSwapRecovery(preparation, reviewed, leg, partyId, keyIndex) {
+      const { verifyPreparedSwapRecovery } = await import('@canton-dex/shared/prepared-request');
+      const verification = verifyPreparedSwapRecovery(preparation, reviewed, leg, partyId);
+      const operation = leg === 'input' ? 'Withdraw swap input' : 'Release swap receipt permission';
+      return signVerifiedAmounts(keyIndex, operation, partyId, verification, 'swap recovery');
+    },
+
     async signWithdrawal(preparation, reviewed, partyId, keyIndex) {
       const { verifyPreparedWithdrawal } = await import('@canton-dex/shared/prepared-request');
       const verification = verifyPreparedWithdrawal(preparation, reviewed, partyId);
-      const { minimums } = await verification.catch(() => ({ minimums: [] }));
-      const operation = `Liquidity withdrawal (at least ${formatAmounts(minimums)})`;
+      const operation = (minimums: string) => `Liquidity withdrawal (at least ${minimums})`;
       return signVerifiedAmounts(keyIndex, operation, reviewed.input.poolId, verification, 'withdrawal');
     },
 
@@ -317,7 +350,7 @@ export function createSnapWallet(page: Window = window, lifetime?: AbortSignal):
       } catch (cause) {
         throw new WalletError('response', 'The topology does not match this party registration.', { cause });
       }
-      return parseSnapSignature(await invokeSnap('canton_signTopology', keyIndex, `0x${hash}`));
+      return parseSnapSignature(await invokeSnap('canton_signTopology', keyIndex, { hash: `0x${hash}` }));
     },
   };
 }

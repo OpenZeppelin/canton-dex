@@ -11,6 +11,9 @@ import type {
   PartyTopology,
   Role,
   SettlementId,
+  SnapPreparation,
+  SnapSwapPreparation,
+  SwapTerms,
   WithdrawalPreparation,
 } from '@canton-dex/shared';
 
@@ -114,6 +117,25 @@ export interface WithdrawalRequestsTable {
   created_at: Generated<string>;
 }
 
+export interface SwapRequestsTable {
+  input_allocation: string;
+  output_allocation: string;
+  trader_party: string;
+  pool_id: string;
+  grant_id: string;
+  terms: Json<SwapTerms>;
+  swap_id: string;
+  update_id: string;
+  ledger_offset: string;
+  node_id: number;
+  synchronizer_id: string;
+  created_at: string;
+  input_withdrawal_update_id: Nullable<string>;
+  output_withdrawal_update_id: Nullable<string>;
+  input_recovery_preparation: NullableJson<SnapPreparation>;
+  output_recovery_preparation: NullableJson<SnapPreparation>;
+}
+
 interface SettlementsTable {
   kind: 'deposit';
   pool_id: string;
@@ -125,9 +147,19 @@ interface SettlementsTable {
 
 export interface Database {
   accounts: AccountsTable;
+  swap_dispatches: {
+    trader_party: string;
+    grant_cid: string;
+    request_id: string;
+    synchronizer_id: string;
+    settlement_deadline: string;
+    snap_preparation: NullableJson<SnapSwapPreparation>;
+  };
   onboardings: OnboardingsTable;
   deposit_requests: DepositRequestsTable;
   settlements: SettlementsTable;
+  swap_requests: SwapRequestsTable;
+  swap_history_cursors: { dvv: string; ledger_offset: string };
   withdrawal_requests: WithdrawalRequestsTable;
 }
 

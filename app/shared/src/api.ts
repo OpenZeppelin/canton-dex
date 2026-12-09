@@ -12,6 +12,7 @@ export {
   OnboardingPath,
   ApprovedPoolIds,
   ReviewDecision,
+  VENUE_DELEGATION_TEMPLATE,
   getRegistrationPartyHint,
 } from './api/onboarding.js';
 export type { PoolSummary, Decision, Review, LedgerStep, OnboardingStatus, Onboarding } from './api/onboarding.js';

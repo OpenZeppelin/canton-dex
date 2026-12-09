@@ -13,13 +13,12 @@ import {
   type SnapPreparation,
 } from '@canton-dex/shared';
 import { getLedgerErrorStatus, ledgerTimeToleranceMs, signingWindowMs } from '../canton/helpers.js';
-import { verifyWalletSignature } from '../canton/party-topology.js';
 import type { Caller } from '../iam/authentication.js';
-import { throwTopologyError } from '../onboarding/party-topology.js';
+import { verifyPreparationSignature } from '../onboarding/party-topology.js';
 import { getPartyPath, getVerifiedPartyId, selectOwnOnboarding } from '../onboarding/store.js';
 import { requireApproval } from '../onboarding/workflow.js';
 import type { Db, StoredRequestConfirmation, StoredRequestPreparation } from '../platform/database.js';
-import { AccessDenied, HttpError } from '../platform/errors.js';
+import { AccessDenied, createInvalidRequestCursorError, HttpError } from '../platform/errors.js';
 import type { PoolQueries } from '../venue/workflow.js';
 import type { RequestPool, SigningParty } from './request-ledger.js';
 import type { RequestPageResult } from './store.js';
@@ -62,7 +61,7 @@ export async function listOperatorRequests<T extends LiquidityRequestRecord>(
   const result = await loadOperatorPools(operator);
   const pools = result.outcome === 'delegated' ? result.pools : [];
   const page = await loadPage(pools);
-  if (page.outcome === 'invalid-cursor') throw new HttpError(400, 'Invalid request cursor', 'INVALID_REQUEST');
+  if (page.outcome === 'invalid-cursor') throw createInvalidRequestCursorError();
   return { items: page.items, nextCursor: page.nextCursor, pools };
 }
 
@@ -247,11 +246,7 @@ export async function submitRequest<Q extends RequestQuote, P extends PreparedRe
   const { snap, command } = preparation;
   if (party.wallet !== 'snap' || party.partyId !== command.partyId || party.synchronizerId !== command.synchronizerId)
     throw new AccessDenied();
-  try {
-    verifyWalletSignature(party.publicKey, snap.hash, signature);
-  } catch (error) {
-    throwTopologyError(error);
-  }
+  verifyPreparationSignature(party.publicKey, snap.hash, signature);
   const failure = await services
     .execute(trader, party, snap.preparedTransaction, signature)
     .catch(getLedgerErrorStatus);

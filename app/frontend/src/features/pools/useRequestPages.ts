@@ -1,37 +1,40 @@
 import {
   DexClientError,
   type LiquidityRequestListQuery,
-  type LiquidityRequestPage,
-  type LiquidityRequestRecord,
+  type PoolSummary,
   type RequestOptions,
 } from '@canton-dex/client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toError } from '../../app/helpers';
 
-interface RequestPages<T extends LiquidityRequestRecord> {
+/** A page of requests, newest first. An operator's page also lists the delegated pools. */
+interface RequestPage {
+  items: { poolId: string }[];
+  nextCursor: string | null;
+  pools?: PoolSummary[];
+}
+
+interface RequestPages<P extends RequestPage> {
   search: string;
-  results: LiquidityRequestPage<T> | undefined;
+  results: P | undefined;
   pending: boolean;
   failure: { error: Error; retryCursor: string | null } | undefined;
 }
 
-function appendPage<T extends LiquidityRequestRecord>(
-  previous: LiquidityRequestPage<T>,
-  page: LiquidityRequestPage<T>,
-): LiquidityRequestPage<T> {
-  const delegatedPoolIds = new Set(page.pools.map(({ poolId }) => poolId));
-  const retained = previous.items.filter(({ poolId }) => delegatedPoolIds.has(poolId));
+function appendPage<P extends RequestPage>(previous: P, page: P): P {
+  const delegatedPoolIds = page.pools && new Set(page.pools.map(({ poolId }) => poolId));
+  const retained = previous.items.filter(({ poolId }) => !delegatedPoolIds || delegatedPoolIds.has(poolId));
   return { ...page, items: [...retained, ...page.items] };
 }
 
 /**
- * Reads the operator's requests a page at a time, keeping loaded pages across a failed read. Pass a `listPage` that
- * stays the same across renders, such as a method of the client.
+ * Reads requests a page at a time, keeping loaded pages across a failed read. Pass a `listPage` that stays the same
+ * across renders, such as a method of the client.
  */
-export function useRequestPages<T extends LiquidityRequestRecord>(
-  listPage: (query: LiquidityRequestListQuery & RequestOptions) => Promise<LiquidityRequestPage<T>>,
+export function useRequestPages<P extends RequestPage>(
+  listPage: (query: LiquidityRequestListQuery & RequestOptions) => Promise<P>,
 ) {
-  const [pages, setPages] = useState<RequestPages<T>>({
+  const [pages, setPages] = useState<RequestPages<P>>({
     search: '',
     results: undefined,
     pending: true,

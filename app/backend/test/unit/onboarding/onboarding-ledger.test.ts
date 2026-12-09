@@ -73,6 +73,7 @@ function mockLedger({
   const scan = vi.spyOn(history, 'scanHistory').mockResolvedValue({ outcome: 'absent', end });
   for (const entries of histories) {
     scan.mockImplementationOnce((_ledger, _offset, _readers, _templates, match) => {
+      if (typeof match !== 'function') throw new Error('Expected an issuance history search');
       const result = entries.map(match).find((entry) => entry !== undefined);
       return Promise.resolve(result === undefined ? { outcome: 'absent', end } : { outcome: 'found', end, result });
     });

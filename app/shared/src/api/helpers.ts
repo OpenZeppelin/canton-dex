@@ -1,4 +1,5 @@
 import { Type } from '@sinclair/typebox';
+import type { LiquidityRequestTerms, LiquidityWalletCommand } from './liquidity-requests.js';
 
 export const createNonBlank = (maxLength: number) => Type.String({ maxLength, pattern: '\\S' });
 const maxSignatureCharacters = 100;
@@ -8,6 +9,20 @@ export interface DisclosedContract {
   templateId: string;
   contractId: string;
   createdEventBlob: string;
+}
+
+/** The CIP-0112 registry accepts an empty choice context and metadata. */
+export function createEmptyRegistryArgs() {
+  return { context: { values: {} }, meta: { values: {} } };
+}
+
+export function createPoolRequestExercise<Inputs extends object>(
+  { grantTemplateId: templateId, grantContractId: contractId, configCid }: LiquidityWalletCommand,
+  choice: string,
+  terms: LiquidityRequestTerms,
+  inputs: Inputs,
+) {
+  return { ExerciseCommand: { templateId, contractId, choice, choiceArgument: { ...inputs, configCid, terms } } };
 }
 
 /** A ledger timestamp as Unix-epoch microseconds, preserving precision beyond Date.parse. */

@@ -1,4 +1,4 @@
-import type { LiquidityRequestPage, LiquidityRequestRecord, PoolSummary, RequestOptions } from '@canton-dex/client';
+import type { LiquidityRequestRecord, PoolSummary, RequestOptions } from '@canton-dex/client';
 import { LiquidityRequestListQuery } from '@canton-dex/shared';
 import {
   Button,
@@ -13,22 +13,26 @@ import {
 } from '@openzeppelin/ui-components';
 import { useId, useState, type ReactNode } from 'react';
 import { ErrorBanner } from '../../app/async';
-import { formatShortId, truncateMiddle } from './helpers';
+import { formatShortId, truncateMiddle, type RequestIdentity } from './helpers';
 import { useRequestPages } from './useRequestPages';
 
 /**
  * The requests of the operator's delegated pools, newest first, with search and paging. Every table shows the
  * request, its pool and when it was created; `columns` adds the kind's own between the pool and the creation time,
- * and `renderActions` a last column.
+ * and `renderActions` a last column. `getRequestIdentity` gives the row key, reference and trader of a request.
  */
-export function OperatorRequestTable<T extends LiquidityRequestRecord>({
+export function OperatorRequestTable<T extends Pick<LiquidityRequestRecord, 'poolId' | 'createdAt'>>({
   title,
   listPage,
+  getRequestIdentity,
   columns,
   renderActions,
 }: {
   title: string;
-  listPage: (query: LiquidityRequestListQuery & RequestOptions) => Promise<LiquidityRequestPage<T>>;
+  listPage: (
+    query: LiquidityRequestListQuery & RequestOptions,
+  ) => Promise<{ items: T[]; nextCursor: string | null; pools: PoolSummary[] }>;
+  getRequestIdentity: (request: T) => RequestIdentity;
   columns: (findPool: (poolId: string) => PoolSummary | undefined) => DataTableColumn<T>[];
   renderActions?: (request: T, pool: PoolSummary | undefined) => ReactNode;
 }) {
@@ -100,7 +104,7 @@ export function OperatorRequestTable<T extends LiquidityRequestRecord>({
         <DataTable<T>
           aria-labelledby={titleId}
           rows={results.items}
-          getRowKey={(request) => request.requestId}
+          getRowKey={(request) => getRequestIdentity(request).key}
           className="border-0"
           emptyState={
             <p className="text-muted-foreground px-5 py-4 text-xs">
@@ -111,14 +115,17 @@ export function OperatorRequestTable<T extends LiquidityRequestRecord>({
             {
               id: 'request',
               header: 'Request',
-              cell: ({ requestId, traderAccountId }) => (
-                <span className="flex flex-col font-mono text-xs">
-                  <span title={requestId}>{formatShortId(requestId)}</span>
-                  <span className="text-muted-foreground" title={traderAccountId}>
-                    {truncateMiddle(traderAccountId, { headLength: 18, tailLength: 8 })}
+              cell: (request) => {
+                const { reference, trader } = getRequestIdentity(request);
+                return (
+                  <span className="flex flex-col font-mono text-xs">
+                    <span title={reference}>{formatShortId(reference)}</span>
+                    <span className="text-muted-foreground" title={trader}>
+                      {truncateMiddle(trader, { headLength: 18, tailLength: 8 })}
+                    </span>
                   </span>
-                </span>
-              ),
+                );
+              },
             },
             { id: 'pool', header: 'Pool', cell: ({ poolId }) => findPool(poolId)?.name ?? formatShortId(poolId) },
             ...columns(findPool),

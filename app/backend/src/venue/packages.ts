@@ -1,7 +1,7 @@
 import { readdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { POOL_STATE_TEMPLATE, POOL_TEMPLATES } from '@canton-dex/shared';
-import { getPackageById, loadDarManifest } from '../canton/dar.js';
+import { ALLOCATION_INTERFACE_ID, POOL_TEMPLATES, VENUE_DELEGATION_TEMPLATE } from '@canton-dex/shared';
+import { getPackageById, loadDarManifest, requireNamedPackage } from '../canton/dar.js';
 
 import { contractDarPath } from '../platform/config.js';
 import { createCachedLoader, requireObject, requireText } from '../canton/helpers.js';
@@ -9,12 +9,15 @@ import { createCachedLoader, requireObject, requireText } from '../canton/helper
 async function loadPackagesUncached() {
   const manifest = await loadDarManifest(contractDarPath);
   const dex = getPackageById(manifest, manifest.main_package_id);
+  const [name, ...qualifiedName] = ALLOCATION_INTERFACE_ID.slice(1).split(':');
+  const allocation = requireNamedPackage(manifest, requireText(name)).getTemplate(qualifiedName.join(':'));
   return {
+    allocation,
     dexId: dex.id,
-    delegation: dex.getTemplate('VenueDelegation:VenueDelegation'),
+    delegation: dex.getTemplate(VENUE_DELEGATION_TEMPLATE),
     pool: dex.getTemplate(POOL_TEMPLATES.pool),
     config: dex.getTemplate(POOL_TEMPLATES.config),
-    state: dex.getTemplate(POOL_STATE_TEMPLATE),
+    state: dex.getTemplate(POOL_TEMPLATES.state),
     access: dex.getTemplate(POOL_TEMPLATES.access),
   };
 }

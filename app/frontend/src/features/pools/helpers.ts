@@ -1,4 +1,12 @@
-import type { PoolSummary, Position } from '@canton-dex/client';
+import {
+  DexClientError,
+  type LiquidityRequestRecord,
+  type PoolSummary,
+  type Position,
+  type SwapRecovery,
+  type SwapRequest,
+} from '@canton-dex/client';
+import { isKeyIndex } from '@canton-dex/client/wallets';
 import { DAML_DECIMAL_PLACES, decimalToUnits, unitsToDecimal } from '@canton-dex/shared';
 
 export const poolLoadErrorMessage = 'Could not load pools';
@@ -67,3 +75,74 @@ export function truncateMiddle(value: string, { headLength, tailLength }: { head
 
 /** A request or pool ID shortened for a table cell. */
 export const formatShortId = (id: string) => truncateMiddle(id, { headLength: 10, tailLength: 6 });
+
+export type SwapLeg = SwapRecovery['leg'];
+
+/**
+ * The two allocations of a swap request as the ledger evidences them. The input locks the tokens the trader pays and
+ * returns them on withdrawal. The output authorizes receipt of the other token and is released on withdrawal.
+ */
+export function getSwapLegs(
+  { terms, inputAllocation, outputAllocation, inputReturned, outputReleased }: SwapRequest,
+  pool: PoolSummary | undefined,
+) {
+  const base = pool?.baseSymbol ?? 'base';
+  const quote = pool?.quoteSymbol ?? 'quote';
+  const [symbolIn, symbolOut] = terms.direction === 'BaseToQuote' ? [base, quote] : [quote, base];
+  const amountIn = `${terms.amountIn} ${symbolIn}`;
+  return {
+    amountIn,
+    minOut: `${terms.minOut} ${symbolOut}`,
+    legs: [
+      {
+        leg: 'input',
+        name: `Input of ${amountIn}`,
+        allocation: inputAllocation,
+        done: inputReturned,
+        state: inputReturned ? 'Returned' : 'Locked',
+        recover: `Withdraw ${amountIn}`,
+      },
+      {
+        leg: 'output',
+        name: `Receipt of ${symbolOut}`,
+        allocation: outputAllocation,
+        done: outputReleased,
+        state: outputReleased ? 'Released' : 'Open',
+        recover: 'Release receipt permission',
+      },
+    ] satisfies { leg: SwapLeg; name: string; allocation: string; done: boolean; state: string; recover: string }[],
+  };
+}
+
+/**
+ * The venue checks the Snap signature before it sends the transaction to Canton. Any other failure of a signed
+ * submission, a timeout included, can come after Canton got the transaction.
+ */
+export const isRejectedSignature = (cause: unknown) =>
+  cause instanceof DexClientError && cause.hasCode('INVALID_PREPARATION_SIGNATURE');
+
+/** The Snap key index the trader entered, or undefined if it is not a valid index. */
+export const parseSnapKeyIndex = (text: string) => (text !== '' && isKeyIndex(Number(text)) ? Number(text) : undefined);
+
+/** Throws unless the Snap key at `keyIndex` is the key that the trader's party registered. */
+export function verifySnapFingerprint(fingerprint: string, registeredFingerprint: string, keyIndex: number) {
+  if (fingerprint !== registeredFingerprint)
+    throw new Error(`The Snap key at index ${String(keyIndex)} does not match your registered party.`);
+}
+
+/** How an operator table shows one request: its row key, its reference and its trader. */
+export interface RequestIdentity {
+  key: string;
+  reference: string;
+  trader: string;
+}
+
+/** A liquidity request has one row per request ID. Its trader is the account that made it. */
+export const getLiquidityRequestIdentity = ({
+  requestId,
+  traderAccountId,
+}: LiquidityRequestRecord): RequestIdentity => ({
+  key: requestId,
+  reference: requestId,
+  trader: traderAccountId,
+});

@@ -2,6 +2,10 @@ import {
   POOL_TEMPLATES,
   type DepositPreparation,
   type PartyChallenge,
+  type SnapSwapPreparation,
+  type SnapSwapRecoveryPreparation,
+  type SwapRequest,
+  toSwapSettlementId,
   type WithdrawalPreparation,
 } from '@canton-dex/shared';
 import { vi } from 'vitest';
@@ -70,6 +74,8 @@ export function createFakeSnapWallet<T extends Partial<SnapWallet> = object>(ove
     loadPublicKey: vi.fn<SnapWallet['loadPublicKey']>(),
     signClaim: vi.fn<SnapWallet['signClaim']>(),
     signDeposit: vi.fn<SnapWallet['signDeposit']>(),
+    signSwap: vi.fn<SnapWallet['signSwap']>(),
+    signSwapRecovery: vi.fn<SnapWallet['signSwapRecovery']>(),
     signWithdrawal: vi.fn<SnapWallet['signWithdrawal']>(),
     signTopology: vi.fn<SnapWallet['signTopology']>(),
   };
@@ -136,9 +142,9 @@ export const cip103Deposit = {
     grantContractId: 'access',
     grantTemplateId: 'pkg:' + POOL_TEMPLATES.access,
     configCid: 'config',
-    disclosedContracts: Object.entries(POOL_TEMPLATES).map(([contractId, template]) => ({
+    disclosedContracts: (['pool', 'config', 'access'] as const).map((contractId) => ({
       contractId,
-      templateId: 'pkg:' + template,
+      templateId: 'pkg:' + POOL_TEMPLATES[contractId],
       createdEventBlob: 'blob',
     })),
   },
@@ -177,3 +183,50 @@ export const snapWithdrawal = {
   holdings: { lpHoldingCid: 'lp' },
   snap: { preparedTransaction: 'prepared', hash: 'described', expiresAt: cip103Withdrawal.quote.settlementDeadline },
 } satisfies WithdrawalPreparation;
+
+export const snapSwap = {
+  outcome: 'prepared',
+  requestId: 'swap',
+  poolId: 'pool',
+  inputHoldingCid: 'base',
+  command: cip103Deposit.command,
+  snap: snapDeposit.snap,
+  minDeadlineMs: 120000,
+  maxDeadlineMs: 600000,
+  terms: {
+    requestId: 'swap',
+    direction: 'BaseToQuote',
+    amountIn: '10',
+    minOut: '7.5',
+    settlementDeadline: cip103Deposit.quote.settlementDeadline,
+  },
+} satisfies SnapSwapPreparation;
+
+export const reviewedSwap = {
+  poolId: snapSwap.poolId,
+  grantCid: snapSwap.command.grantContractId,
+  terms: snapSwap.terms,
+};
+export const recordedSwap: SwapRequest = {
+  ...reviewedSwap,
+  partyId: snapSwap.command.partyId,
+  inputAllocation: 'input-allocation',
+  outputAllocation: 'output-allocation',
+  inputReturned: false,
+  outputReleased: false,
+  swapId: toSwapSettlementId(snapSwap.terms),
+  createdAt: '2026-01-01T00:00:00Z',
+};
+export const snapRecovery = {
+  inputAllocation: recordedSwap.inputAllocation,
+  leg: 'input',
+  commandId: 'withdraw-swap-hash',
+  snap: snapDeposit.snap,
+  synchronizerId: snapSwap.command.synchronizerId,
+  allocationInterfaceId: 'pkg:Token:Allocation',
+  disclosedContract: {
+    templateId: 'registry:Token:Allocation',
+    contractId: recordedSwap.inputAllocation,
+    createdEventBlob: 'allocation',
+  },
+} satisfies SnapSwapRecoveryPreparation;

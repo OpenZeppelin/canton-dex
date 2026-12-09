@@ -37,7 +37,7 @@ Under `app/backend/src/`, place code by responsibility.
 - `settlements/` processes confirmed requests by pool and checks the ledger before retrying an interrupted submission. Each request records the command ID of its settlement attempt. The `settlements` table stores attempts for all request kinds and allows at most one open attempt per pool.
 - `withdrawals/` owns withdrawal requests: a trader quotes a withdrawal for a pool they can access, then signs it with the Snap wallet or approves it in their CIP-0103 wallet, and Canton locks one LP holding for settlement. The operator lists those of the delegated pools.
 - `positions/` owns a trader's positions: the LP tokens they hold in each pool, with the pool share and what they redeem to at the current reserves.
-- `swaps/` returns a pool snapshot to traders with an active grant for that pool. The TypeScript client prices the swap locally.
+- `swaps/` returns a pool snapshot to traders with an active grant. The client prices the swap locally. At authorization, a CIP-0103 wallet sends the amounts to its participant (the venue's participant in the Gateway demo). With Snap, the DEX receives the amounts to prepare the transaction. After the deadline, the trader can withdraw each allocation even if the grant was revoked.
 - `platform/` owns configuration, the database connection, table types and HTTP error handling. The SQL schema lives in `app/backend/db/schema.sql`.
 
 ### Fastify files

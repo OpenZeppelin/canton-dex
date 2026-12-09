@@ -1,8 +1,4 @@
-/**
- * Checks on a prepared liquidity request. The backend prepares the request choice on the trader's pool access grant
- * and the Snap wallet runs these before it signs, because a signature over an unchecked hash authorizes whatever
- * transaction has that hash.
- */
+/** The Snap wallet checks the prepared transaction against the trader's review before signing its hash. */
 import type { Value } from '@canton-network/core-ledger-proto';
 import { toTimestampMicros } from './api/helpers.js';
 import { DECIMAL, isSameAmount } from './api/amounts.js';
@@ -22,10 +18,19 @@ import {
 } from './api/withdrawals.js';
 import {
   POOL_TEMPLATES,
+  verifyLiquidityCommand,
   type LiquidityRequestKind,
   type LiquidityWalletCommand,
   type SnapPreparation,
 } from './api/liquidity-requests.js';
+import {
+  REQUEST_SWAP_CHOICE,
+  isSwapDeadlineInRange,
+  swapDeadlineMessage,
+  toSwapSettlementId,
+  type SnapSwapPreparation,
+  type SwapSnapPrepare,
+} from './api/swaps.js';
 import type { TokenPrecisions } from './api/liquidity.js';
 import {
   verifyPreparedValue,
@@ -34,22 +39,11 @@ import {
   isOnlyParty,
   verifyPreparedExercise,
 } from './prepared-claim.js';
-
-function isEmptyAllocationArgs(value: Value | undefined): boolean {
-  const fields = getRecordFields(value);
-  return (
-    fields.size === 2 &&
-    ['context', 'meta'].every((field) => {
-      const wrapper = getRecordFields(fields.get(field));
-      const values = wrapper.get('values')?.sum;
-      return wrapper.size === 1 && values?.oneofKind === 'textMap' && values.textMap.entries.length === 0;
-    })
-  );
-}
+import { toQualifiedId, isEmptyAllocationArgs, isPreparedSynchronizer } from './helpers.js';
 
 /** What the trader reviewed of a request, as the prepared transaction must repeat it. */
 interface ReviewedRequest {
-  kind: LiquidityRequestKind;
+  kind: LiquidityRequestKind | 'swap';
   choice: string;
   poolId: string;
   settlementDeadline: string;
@@ -63,7 +57,7 @@ interface ReviewedRequest {
  * holdings, request ID and deadline and empty allocation arguments, consuming only the holdings. Returns the pool's
  * and the terms' fields for the kind's own checks, and the hash to sign.
  */
-async function verifyPreparedLiquidityRequest(
+async function verifyPreparedPoolRequest(
   { requestId, command, snap }: { requestId: string; command: LiquidityWalletCommand; snap: SnapPreparation },
   { kind, choice, poolId, settlementDeadline, holdings }: ReviewedRequest,
   partyId: string,
@@ -77,17 +71,14 @@ async function verifyPreparedLiquidityRequest(
     `The prepared ${kind} has expired or its signing window differs from the venue response`,
   );
   const { templateId } = root;
-  const template = templateId && [templateId.packageId, templateId.moduleName, templateId.entityName].join(':');
-  // Prepared metadata names the physical synchronizer (logical ID followed by protocol version and serial).
-  const synchronizerId = metadata.synchronizerId.replace(/::\d+-\d+$/, '');
   verifyPreparedValue(
     metadata.submitterInfo?.commandId === requestId &&
-      (metadata.synchronizerId === command.synchronizerId || synchronizerId === command.synchronizerId) &&
+      isPreparedSynchronizer(metadata.synchronizerId, command.synchronizerId) &&
       root.choiceId === choice &&
       !root.consuming &&
       !root.interfaceId &&
       root.contractId === command.grantContractId &&
-      template === command.grantTemplateId &&
+      toQualifiedId(templateId) === command.grantTemplateId &&
       isOnlyParty(root.actingParties, partyId),
     `The transaction does not request this ${kind} as the trader`,
   );
@@ -122,7 +113,11 @@ async function verifyPreparedLiquidityRequest(
       getScalar(args.get(field), 'contractId') === contractId,
       `The ${kind} uses another holding or configuration`,
     );
-  for (const field of ['baseAllocationArgs', 'quoteAllocationArgs', 'lpAllocationArgs'])
+  const allocationArgs =
+    kind === 'swap'
+      ? ['inputAllocationArgs', 'outputAllocationArgs']
+      : ['baseAllocationArgs', 'quoteAllocationArgs', 'lpAllocationArgs'];
+  for (const field of allocationArgs)
     verifyPreparedValue(isEmptyAllocationArgs(args.get(field)), `The ${kind} contains unreviewed allocation arguments`);
 
   const terms = getRecordFields(args.get('terms'));
@@ -135,6 +130,8 @@ async function verifyPreparedLiquidityRequest(
     consumedInputs.every(({ contractId }) => Object.values(holdings).includes(contractId)),
     `The ${kind} consumes a contract other than its input holdings`,
   );
+  if (kind === 'swap')
+    verifyPreparedValue(consumedInputs.length === 1, 'The prepared swap must consume its input holding');
   return { pool, terms, hash };
 }
 
@@ -144,14 +141,16 @@ type PoolToken = 'base' | 'quote' | 'lp';
 function requirePoolInstruments<T extends PoolToken>(
   pool: Map<string, Value>,
   tokens: readonly T[],
-  decimals: TokenPrecisions,
+  decimals?: TokenPrecisions,
 ): Record<T, string> {
   const entries = tokens.map((token: PoolToken) => {
     const fields = getRecordFields(pool.get(`${token}Token`));
     const instrumentId = getScalar(getRecordFields(fields.get('instrument')).get('id'), 'text');
     verifyPreparedValue(instrumentId, `The selected pool does not identify its ${token} instrument`);
     verifyPreparedValue(
-      token === 'lp' || getScalar(fields.get('decimals'), 'int64') === String(decimals[`${token}Decimals`]),
+      !decimals ||
+        token === 'lp' ||
+        getScalar(fields.get('decimals'), 'int64') === String(decimals[`${token}Decimals`]),
       'The selected pool uses a token precision other than the review',
     );
     return [token, instrumentId] as const;
@@ -161,7 +160,7 @@ function requirePoolInstruments<T extends PoolToken>(
 
 /** Checks that the prepared terms repeat the reviewed amounts in `fields`. */
 function verifyPreparedAmounts<T extends Record<keyof T, string>>(
-  kind: LiquidityRequestKind,
+  kind: ReviewedRequest['kind'],
   terms: Map<string, Value>,
   expected: T,
   fields: readonly (keyof T & string)[],
@@ -179,7 +178,7 @@ function verifyPreparedAmounts<T extends Record<keyof T, string>>(
 export async function verifyPreparedDeposit(preparation: DepositPreparation, reviewed: DepositQuote, partyId: string) {
   verifyDepositCommand(preparation, reviewed, partyId);
   verifyPreparedValue(preparation.wallet === 'snap', 'The venue did not prepare a deposit for the Snap wallet');
-  const { pool, terms, hash } = await verifyPreparedLiquidityRequest(
+  const { pool, terms, hash } = await verifyPreparedPoolRequest(
     preparation,
     {
       kind: 'deposit',
@@ -221,7 +220,7 @@ export async function verifyPreparedWithdrawal(
 ) {
   verifyWithdrawalCommand(preparation, reviewed, partyId);
   verifyPreparedValue(preparation.wallet === 'snap', 'The venue did not prepare a withdrawal for the Snap wallet');
-  const { pool, terms, hash } = await verifyPreparedLiquidityRequest(
+  const { pool, terms, hash } = await verifyPreparedPoolRequest(
     preparation,
     {
       kind: 'withdrawal',
@@ -245,3 +244,45 @@ export async function verifyPreparedWithdrawal(
     ],
   };
 }
+
+export async function verifyPreparedSwap(preparation: SnapSwapPreparation, reviewed: SwapSnapPrepare, partyId: string) {
+  const { poolId, grantCid, terms: expected } = reviewed;
+  const { requestId, direction, amountIn, minOut, settlementDeadline } = expected;
+  verifyLiquidityCommand(preparation.command, {
+    partyId,
+    poolId,
+    settlementDeadline,
+    isReviewedQuote:
+      preparation.poolId === poolId &&
+      preparation.command.grantContractId === grantCid &&
+      preparation.requestId === requestId &&
+      toSwapSettlementId(preparation.terms) === toSwapSettlementId(expected),
+  });
+  const { pool, terms, hash } = await verifyPreparedPoolRequest(
+    preparation,
+    {
+      kind: 'swap',
+      choice: REQUEST_SWAP_CHOICE,
+      poolId,
+      settlementDeadline,
+      holdings: { inputHoldingCid: preparation.inputHoldingCid },
+    },
+    partyId,
+  );
+  const signedDirection = terms.get('direction')?.sum;
+  verifyPreparedValue(
+    signedDirection?.oneofKind === 'enum' && signedDirection.enum.constructor === direction,
+    'The prepared swap direction differs from the review',
+  );
+  verifyPreparedAmounts('swap', terms, expected, ['amountIn', 'minOut']);
+  verifyPreparedValue(isSwapDeadlineInRange(settlementDeadline, preparation), swapDeadlineMessage);
+  const { base, quote } = requirePoolInstruments(pool, ['base', 'quote']);
+  const [input, output] = direction === 'BaseToQuote' ? ([base, quote] as const) : ([quote, base] as const);
+  return {
+    hash,
+    amounts: [{ instrumentId: input, amount: amountIn }],
+    minimums: [{ instrumentId: output, amount: minOut }],
+  };
+}
+
+export { verifyPreparedSwapRecovery } from './prepared-swap-recovery.js';

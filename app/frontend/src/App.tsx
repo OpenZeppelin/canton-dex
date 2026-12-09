@@ -9,6 +9,8 @@ import type { AuthAdapter, AuthState } from './auth/keycloak';
 import { OperatorOnboarding } from './features/onboarding/OperatorOnboarding';
 import { TraderOnboarding } from './features/onboarding/TraderOnboarding';
 import { OperatorDepositRequests } from './features/pools/OperatorDepositRequests';
+import { OperatorSwapRequests } from './features/pools/OperatorSwapRequests';
+import { SwapActivity } from './features/pools/SwapActivity';
 import { TraderPools } from './features/pools/TraderPools';
 import { OperatorWithdrawalRequests } from './features/pools/OperatorWithdrawalRequests';
 
@@ -121,7 +123,7 @@ function AppContent({ auth, client, state, identity }: AppProps & { state: AuthS
   );
 }
 
-const pages = ['Account', 'Faucet', 'Pools'] as const;
+const pages = ['Account', 'Faucet', 'Pools', 'Swaps'] as const;
 
 function getCurrentPage() {
   return pages.find((name) => '#' + name.toLowerCase() === window.location.hash) ?? 'Account';
@@ -157,6 +159,7 @@ function TraderWorkspace({
         </div>
       )}
       {page === 'Pools' && <TraderPools client={client} />}
+      {page === 'Swaps' && <SwapActivity client={client} />}
     </>
   );
 }
@@ -165,8 +168,8 @@ function OperatorWorkspace({ client }: { client: DexClient }) {
   const [section, setSection] = useState('Onboarding');
   return (
     <>
-      <nav aria-label="Operator" className="flex gap-2">
-        {['Onboarding', 'Deposit requests', 'Withdrawal requests'].map((label) => (
+      <nav aria-label="Operator" className="flex flex-wrap gap-2">
+        {['Onboarding', 'Deposit requests', 'Withdrawal requests', 'Swap requests'].map((label) => (
           <Button
             key={label}
             type="button"
@@ -185,6 +188,7 @@ function OperatorWorkspace({ client }: { client: DexClient }) {
       </div>
       {section === 'Deposit requests' && <OperatorDepositRequests client={client} />}
       {section === 'Withdrawal requests' && <OperatorWithdrawalRequests client={client} />}
+      {section === 'Swap requests' && <OperatorSwapRequests client={client} />}
     </>
   );
 }

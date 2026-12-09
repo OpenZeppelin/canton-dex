@@ -1,6 +1,6 @@
 import type { DexClient } from '@canton-dex/client';
 import { Badge } from '@openzeppelin/ui-components';
-import { formatTolerance } from './helpers';
+import { formatTolerance, getLiquidityRequestIdentity } from './helpers';
 import { OperatorRequestTable } from './OperatorRequestTable';
 
 const withdrawalStatusLabels = { pending: 'Unconfirmed', confirmed: 'LP locked' } as const;
@@ -11,6 +11,7 @@ export function OperatorWithdrawalRequests({ client }: { client: DexClient }) {
     <OperatorRequestTable
       title="Withdrawal requests"
       listPage={client.withdrawalRequests.listWithdrawalRequests}
+      getRequestIdentity={getLiquidityRequestIdentity}
       columns={() => [
         {
           id: 'lp-in',

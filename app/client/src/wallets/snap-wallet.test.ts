@@ -1,8 +1,13 @@
 import { verifyPreparedClaim } from '@canton-dex/shared/prepared-claim';
-import { verifyPreparedDeposit, verifyPreparedWithdrawal } from '@canton-dex/shared/prepared-request';
-import { snapDeposit, snapWithdrawal } from '../test-support.js';
+import {
+  verifyPreparedDeposit,
+  verifyPreparedWithdrawal,
+  verifyPreparedSwap,
+  verifyPreparedSwapRecovery,
+} from '@canton-dex/shared/prepared-request';
+import { snapDeposit, snapWithdrawal, snapSwap, reviewedSwap, recordedSwap, snapRecovery } from '../test-support.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createSnapWallet, SNAP_VERSION_RANGE } from './snap-wallet.js';
+import { createSnapWallet, SNAP_VERSION_RANGE, type SnapWallet } from './snap-wallet.js';
 import { MIN_SNAP_VERSION, SNAP_ID } from './snap-protocol.js';
 import { WalletError } from './wallet-errors.js';
 
@@ -11,6 +16,8 @@ vi.mock('@canton-dex/shared/prepared-claim', () => ({ verifyPreparedClaim: vi.fn
 vi.mock('@canton-dex/shared/prepared-request', () => ({
   verifyPreparedDeposit: vi.fn(),
   verifyPreparedWithdrawal: vi.fn(),
+  verifyPreparedSwap: vi.fn(),
+  verifyPreparedSwapRecovery: vi.fn(),
 }));
 
 const installed = { id: SNAP_ID, version: MIN_SNAP_VERSION, blocked: false, enabled: true };
@@ -630,6 +637,108 @@ it('keeps the Snap closed when withdrawal verification fails', async () => {
   await expect(wallet.signWithdrawal(snapWithdrawal, snapWithdrawal.quote, command.partyId, 0)).rejects.toMatchObject({
     kind: 'response',
     message: 'The prepared transaction does not match this withdrawal.',
+  });
+  expect(provider.request).not.toHaveBeenCalled();
+});
+
+it('signs the verified swap hash and shows the input, minimum payout and deadline', async () => {
+  const { wallet, provider } = await connectWallet();
+  vi.mocked(verifyPreparedSwap).mockResolvedValueOnce({
+    hash: new Uint8Array(32).fill(0x26),
+    amounts: [{ instrumentId: 'BASE', amount: '10' }],
+    minimums: [{ instrumentId: 'QUOTE', amount: '7.5' }],
+  });
+  provider.request.mockResolvedValueOnce({ derSignature: '3006020101020101', fingerprint: signer.fingerprint });
+  await wallet.signSwap(snapSwap, reviewedSwap, command.partyId, 2);
+  expect(verifyPreparedSwap).toHaveBeenCalledExactlyOnceWith(snapSwap, reviewedSwap, command.partyId);
+  expect(provider.request).toHaveBeenCalledExactlyOnceWith({
+    method: 'wallet_invokeSnap',
+    params: {
+      snapId: SNAP_ID,
+      request: {
+        method: 'canton_signHash',
+        params: {
+          keyIndex: 2,
+          hash: '0x' + '26'.repeat(32),
+          metadata: {
+            operation: `Swap (receive at least 7.5 QUOTE by ${reviewedSwap.terms.settlementDeadline})`,
+            recipient: 'pool',
+            tokenSymbol: 'BASE',
+            amount: '10 BASE',
+          },
+        },
+      },
+    },
+  });
+});
+
+it('keeps the Snap closed if the reviewed swap changes during hash verification', async () => {
+  const { wallet, provider } = await connectWallet();
+  const verifying = Promise.withResolvers<Awaited<ReturnType<typeof verifyPreparedSwap>>>();
+  vi.mocked(verifyPreparedSwap).mockReturnValueOnce(verifying.promise);
+  let current = true;
+  const signing = wallet.signSwap(snapSwap, reviewedSwap, command.partyId, 0, () => {
+    if (!current) throw new Error('Review changed');
+  });
+  await vi.waitFor(() => {
+    expect(verifyPreparedSwap).toHaveBeenCalledOnce();
+  });
+  current = false;
+  verifying.resolve({ hash: new Uint8Array(32), amounts: [], minimums: [] });
+  await expect(signing).rejects.toThrow('Review changed');
+  expect(provider.request).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['input', recordedSwap.inputAllocation, 'Withdraw swap input', '10 BASE'],
+  ['output', recordedSwap.outputAllocation, 'Release swap receipt permission', ''],
+] as const)(
+  'asks the Snap to sign the verified %s recovery for its owner',
+  async (leg, contractId, operation, amount) => {
+    const { wallet, provider } = await connectWallet();
+    const recovery = { ...snapRecovery, leg, disclosedContract: { ...snapRecovery.disclosedContract, contractId } };
+    const amounts = leg === 'input' ? [{ instrumentId: 'BASE', amount: '10' }] : [];
+    vi.mocked(verifyPreparedSwapRecovery).mockResolvedValueOnce({ hash: new Uint8Array(32).fill(0x24), amounts });
+    provider.request.mockResolvedValueOnce({ derSignature: '3006020101020101', fingerprint: signer.fingerprint });
+    await wallet.signSwapRecovery(recovery, recordedSwap, leg, command.partyId, 2);
+    expect(verifyPreparedSwapRecovery).toHaveBeenCalledExactlyOnceWith(recovery, recordedSwap, leg, command.partyId);
+    expect(provider.request.mock.calls).toMatchObject([
+      [
+        {
+          method: 'wallet_invokeSnap',
+          params: {
+            request: {
+              method: 'canton_signHash',
+              params: {
+                keyIndex: 2,
+                hash: '0x' + '24'.repeat(32),
+                metadata: {
+                  recipient: command.partyId,
+                  operation,
+                  amount,
+                },
+              },
+            },
+          },
+        },
+      ],
+    ]);
+  },
+);
+
+it.each([
+  ['swap', verifyPreparedSwap, (wallet: SnapWallet) => wallet.signSwap(snapSwap, reviewedSwap, command.partyId, 0)],
+  [
+    'swap recovery',
+    verifyPreparedSwapRecovery,
+    (wallet: SnapWallet) => wallet.signSwapRecovery(snapRecovery, recordedSwap, 'input', command.partyId, 0),
+  ],
+] as const)('does not request a Snap signature when %s verification fails', async (operation, verify, sign) => {
+  const { wallet, provider } = await connectWallet();
+  vi.mocked(verify).mockRejectedValueOnce(new Error('invalid preparation'));
+  await expect(sign(wallet)).rejects.toMatchObject({
+    kind: 'response',
+    message: `The prepared transaction does not match this ${operation}.`,
   });
   expect(provider.request).not.toHaveBeenCalled();
 });
