@@ -4,7 +4,7 @@ import { sql } from 'kysely';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { depositSettlementLedger } from '../../../src/deposits/settlement-ledger.js';
 import { depositSettlementStore, saveDepositPreparation } from '../../../src/deposits/store.js';
-import { saveRequestConfirmation } from '../../../src/liquidity-requests/store.js';
+import { saveRecordedRequest } from '../../../src/liquidity-requests/store.js';
 import { createSettlementEngine } from '../../../src/settlements/settlement-engine.js';
 import { withdrawalSettlementLedger } from '../../../src/withdrawals/settlement-ledger.js';
 import { saveWithdrawalPreparation, withdrawalSettlementStore } from '../../../src/withdrawals/store.js';
@@ -16,7 +16,7 @@ vi.mock(import('../../../src/deposits/settlement-ledger.js'));
 vi.mock(import('../../../src/withdrawals/settlement-ledger.js'));
 
 const settled = { outcome: 'settled', receiptCid: 'receipt', stateCid: 'successor', updateId: 'settlement' } as const;
-const evidence = { ...allocations, ledgerOffset: 60, nodeId: 1, updateId: 'lock' };
+const recorded = { ...allocations, ledgerOffset: 60, nodeId: 1, updateId: 'lock' };
 
 describe.skipIf(!hasDatabase)('settlement of both request kinds', () => {
   const app = useOnboardingApp();
@@ -37,12 +37,12 @@ describe.skipIf(!hasDatabase)('settlement of both request kinds', () => {
     return ledger.submitSettlement.mock.lastCall?.[0].request.preparation.requestId;
   }
 
-  async function seedRequestOfKind(kind: LiquidityRequestKind, confirmed = true) {
+  async function seedRequestOfKind(kind: LiquidityRequestKind, isRecorded = true) {
     const id = randomUUID();
     if (kind === 'deposit')
       await saveDepositPreparation(app.db, traderAccountId, createStoredDepositPreparation(id, 'pool'));
     else await saveWithdrawalPreparation(app.db, traderAccountId, createStoredWithdrawalPreparation(id, 'pool'));
-    if (confirmed) await saveRequestConfirmation(app.db, kind, id, evidence);
+    if (isRecorded) await saveRecordedRequest(app.db, kind, id, recorded);
     return id;
   }
 
@@ -65,7 +65,7 @@ describe.skipIf(!hasDatabase)('settlement of both request kinds', () => {
     }
   });
 
-  it('settles the confirmed withdrawals of a pool one per attempt, oldest first', async () => {
+  it('settles the recorded withdrawals of a pool one per attempt, oldest first', async () => {
     await seedRequestOfKind('withdrawal', false);
     const first = await seedRequestOfKind('withdrawal');
     const second = await seedRequestOfKind('withdrawal');
@@ -105,7 +105,7 @@ describe.skipIf(!hasDatabase)('settlement of both request kinds', () => {
     expect(onError).not.toHaveBeenCalled();
   });
 
-  it('settles the confirmed requests of a pool in arrival order across kinds', async () => {
+  it('settles the recorded requests of a pool in arrival order across kinds', async () => {
     const withdrawal = await seedRequestOfKind('withdrawal');
     const deposit = await seedRequestOfKind('deposit');
 
@@ -115,13 +115,13 @@ describe.skipIf(!hasDatabase)('settlement of both request kinds', () => {
     expect(onError).not.toHaveBeenCalled();
   });
 
-  it('resumes an open attempt after an older request of the other kind is confirmed', async () => {
+  it('resumes an open attempt after an older request of the other kind is recorded', async () => {
     const withdrawal = await seedRequestOfKind('withdrawal', false);
     const deposit = await seedRequestOfKind('deposit');
     ledgers.deposit.findSettlement.mockResolvedValueOnce({ outcome: 'incomplete' });
     expect(await settleNext('deposit')).toBeUndefined();
 
-    await saveRequestConfirmation(app.db, 'withdrawal', withdrawal, evidence);
+    await saveRecordedRequest(app.db, 'withdrawal', withdrawal, recorded);
     expect(await settleNext('withdrawal')).toBeUndefined();
     expect(await settleNext('deposit')).toBe(deposit);
     expect(await settleNext('withdrawal')).toBe(withdrawal);

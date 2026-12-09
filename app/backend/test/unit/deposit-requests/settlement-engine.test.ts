@@ -6,7 +6,7 @@ import { assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import { depositSettlementLedger } from '../../../src/deposits/settlement-ledger.js';
 import { createSettlementEngine } from '../../../src/settlements/settlement-engine.js';
 import { depositSettlementStore, saveDepositPreparation } from '../../../src/deposits/store.js';
-import { saveRequestConfirmation } from '../../../src/liquidity-requests/store.js';
+import { saveRecordedRequest } from '../../../src/liquidity-requests/store.js';
 import type { SettlementResult } from '../../../src/platform/database.js';
 import { allocations, createStoredDepositPreparation } from '../../deposit-fixture.js';
 import { hasDatabase, useOnboardingApp } from '../onboarding/harness.js';
@@ -62,7 +62,7 @@ describe.skipIf(!hasDatabase)('deposit settlement engine', () => {
   async function seedConfirmedDeposit(poolId: string, grantContractId?: string) {
     const id = randomUUID();
     await saveDepositPreparation(app.db, traderAccountId, createStoredDepositPreparation(id, poolId, grantContractId));
-    await saveRequestConfirmation(app.db, 'deposit', id, {
+    await saveRecordedRequest(app.db, 'deposit', id, {
       ...allocations,
       ledgerOffset: 60,
       nodeId: 1,

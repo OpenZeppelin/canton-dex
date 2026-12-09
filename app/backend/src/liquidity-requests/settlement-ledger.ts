@@ -9,7 +9,7 @@ import {
   type Contract,
   type Transaction,
 } from '../canton/ledger.js';
-import type { GrantRejection, SettlementResult, StoredRequestConfirmation } from '../platform/database.js';
+import type { GrantRejection, SettlementResult, RecordedLiquidityRequest } from '../platform/database.js';
 import type { SettlementAttempt, SettlementSubmission } from '../settlements/settlement-engine.js';
 import { loadPackages } from '../venue/packages.js';
 import { listVenueContracts, loadVenueDvv, operatorLedger } from '../venue/pools.js';
@@ -21,11 +21,11 @@ interface SettlementKind<Quote> {
   parseSettlementId: (terms: Record<string, unknown>) => string;
 }
 
-/** A confirmed request as the settlement ledger submits it: its preparation, settlement ID and allocations. */
-export interface ConfirmedRequest<Quote> {
+/** A recorded request as the settlement ledger submits it: its preparation, settlement ID and allocations. */
+export interface SettlementRequest<Quote> {
   preparation: Pick<LiquidityPreparation<Quote, object, object>, 'requestId' | 'command' | 'quote'>;
   settlementId: string;
-  allocations: Pick<StoredRequestConfirmation, 'baseAllocation' | 'quoteAllocation' | 'lpAllocation'>;
+  allocations: Pick<RecordedLiquidityRequest, 'baseAllocation' | 'quoteAllocation' | 'lpAllocation'>;
 }
 
 /** Requires exactly one match for a settlement dependency in the venue's active contracts. */
@@ -67,10 +67,10 @@ async function loadSettlementContracts(operator: string, poolId: string) {
 
 /** Builds the ledger adapter that submits and recognizes settlements for one liquidity choice. */
 export function createSettlementLedger<Quote>({ choice, toTerms, parseSettlementId }: SettlementKind<Quote>) {
-  type Attempt = SettlementAttempt<ConfirmedRequest<Quote>>;
+  type Attempt = SettlementAttempt<SettlementRequest<Quote>>;
 
-  /** Builds a batch entry from the trader's original grant, quoted terms and confirmed allocations. */
-  function toSettlementRequest({ preparation: { command, quote, requestId }, allocations }: ConfirmedRequest<Quote>) {
+  /** Builds a batch entry from the trader's original grant, quoted terms and recorded allocations. */
+  function toSettlementRequest({ preparation: { command, quote, requestId }, allocations }: SettlementRequest<Quote>) {
     const { baseAllocation, quoteAllocation, lpAllocation } = allocations;
     const extraArgs = { context: { values: {} }, meta: { values: {} } };
     const assetArgs = { allocation: extraArgs, settlement: extraArgs };
@@ -166,7 +166,7 @@ export function createSettlementLedger<Quote>({ choice, toTerms, parseSettlement
       request.lpAllocation !== allocations.lpAllocation ||
       parseSettlementId(requireObject(request.terms)) !== settlementId
     )
-      throw new Error('Committed liquidity settlement differs from the confirmed request');
+      throw new Error('Committed liquidity settlement differs from the recorded request');
     const result = requireObject(exercise.exerciseResult);
     const outcomes = requireList(result.outcomes);
     if (outcomes.length !== 1) throw new Error('Expected one settlement outcome per request');

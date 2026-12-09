@@ -11,9 +11,9 @@ import {
   type LiquidityRequestSubmission,
 } from '@canton-dex/shared';
 import type { Caller } from '../iam/authentication.js';
-import { claimRequestsToConfirm, saveRequestConfirmation } from '../liquidity-requests/store.js';
+import { takeUnrecordedRequests, saveRecordedRequest } from '../liquidity-requests/store.js';
 import {
-  confirmLockedRequests,
+  recordLiquidityRequests,
   createPoolCannotQuote,
   listOperatorRequests,
   prepareRequest,
@@ -21,7 +21,7 @@ import {
   reconcileRequest,
   requireSigningParty,
   submitRequest,
-  type RequestKindServices,
+  type RequestKind,
 } from '../liquidity-requests/workflow.js';
 import type { Db } from '../platform/database.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
@@ -30,13 +30,13 @@ import type { depositLedger } from './deposit-ledger.js';
 import { findDepositPreparation, loadDepositRequestPage, saveDepositPreparation } from './store.js';
 
 export type DepositRequestServices = PoolQueries & { readonly db: Db };
-type DepositSigningServices = { readonly db: Db; readonly ledger: typeof depositLedger };
+type DepositLedgerServices = { readonly db: Db; readonly ledger: typeof depositLedger };
 
 /** The deposit kind of the shared liquidity request workflow. */
 function createDepositServices({
   db,
   ledger,
-}: DepositSigningServices): RequestKindServices<DepositQuote, DepositPreparation, 'deposit'> {
+}: DepositLedgerServices): RequestKind<DepositQuote, DepositPreparation, 'deposit'> {
   return {
     kind: 'deposit',
     db,
@@ -59,38 +59,38 @@ function createDepositServices({
       const preparation = { outcome: 'prepared', requestId, quote, ...walletCommand } as const;
       return { preparation, settlementId: toDepositSettlementId(terms) };
     },
-    loadOffset: () => ledger.loadDepositOffset(),
+    loadLedgerEnd: () => ledger.loadLedgerEnd(),
     execute: (...execution) => ledger.executeDeposit(...execution),
     findAllocations: (stored) => ledger.findDepositAllocations(stored),
-    hasRecordedAfter: (...checkpoint) => ledger.hasRecordedAfter(...checkpoint),
+    isRecordTimePast: (...checkpoint) => ledger.isRecordTimePast(...checkpoint),
     findPreparation: (requestId) => findDepositPreparation(db, requestId),
     savePreparation: (traderAccountId, stored) => saveDepositPreparation(db, traderAccountId, stored),
-    saveConfirmation: (requestId, confirmation) => saveRequestConfirmation(db, 'deposit', requestId, confirmation),
-    claimRequestsToConfirm: (...claim) => claimRequestsToConfirm(db, 'deposit', ...claim),
+    saveRecordedRequest: (requestId, recorded) => saveRecordedRequest(db, 'deposit', requestId, recorded),
+    takeUnrecordedRequests: (...claim) => takeUnrecordedRequests(db, 'deposit', ...claim),
   };
 }
 
-export const quoteDeposit = (services: DepositSigningServices, trader: Caller, input: DepositQuoteInput) =>
+export const quoteDeposit = (services: DepositLedgerServices, trader: Caller, input: DepositQuoteInput) =>
   quoteRequest(createDepositServices(services), trader, input);
 
 export const prepareDeposit = (
-  services: DepositSigningServices,
+  services: DepositLedgerServices,
   trader: Caller,
   requestId: string,
   reviewed: DepositQuote,
 ) => prepareRequest(createDepositServices(services), trader, requestId, reviewed);
 
-export const reconcileDeposit = (services: DepositSigningServices, trader: Caller, requestId: string) =>
+export const reconcileDeposit = (services: DepositLedgerServices, trader: Caller, requestId: string) =>
   reconcileRequest(createDepositServices(services), trader, requestId);
 
-/** Confirms the deposits whose allocations Canton holds, even if the trader disconnects first. */
-export const confirmLockedDeposits = (
-  services: DepositSigningServices,
+/** Records the deposit requests whose allocations Canton holds, even if the trader disconnects first. */
+export const recordDepositRequests = (
+  services: DepositLedgerServices,
   onError: (error: unknown, requestId: string) => void,
-) => confirmLockedRequests(createDepositServices(services), onError);
+) => recordLiquidityRequests(createDepositServices(services), onError);
 
 export const submitDeposit = (
-  services: DepositSigningServices,
+  services: DepositLedgerServices,
   trader: Caller,
   requestId: string,
   submission: LiquidityRequestSubmission,

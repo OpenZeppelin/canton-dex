@@ -34,10 +34,10 @@ export function parseWithdrawalSettlementId(terms: Record<string, unknown>) {
   return toWithdrawalSettlementId(terms);
 }
 
-/** Quotes and prepares the trader's withdrawal, and observes confirmed allocations as the venue. */
+/** Quotes and prepares the trader's withdrawal, and finds the allocations of recorded requests as the venue. */
 export const withdrawalLedger = {
   findWithdrawalPool: requestLedger.findRequestPool,
-  loadWithdrawalOffset: requestLedger.loadRequestOffset,
+  loadLedgerEnd: requestLedger.loadLedgerEnd,
   prepareWithdrawal,
   executeWithdrawal: requestLedger.executeRequest,
   findWithdrawalAllocations: (query: Omit<RequestAllocationQuery<'withdrawal'>, 'choice' | 'parseSettlementId'>) =>
@@ -46,5 +46,5 @@ export const withdrawalLedger = {
       choice: REQUEST_LIQUIDITY_WITHDRAWAL_CHOICE,
       parseSettlementId: parseWithdrawalSettlementId,
     }),
-  hasRecordedAfter: requestLedger.hasRecordedAfter,
+  isRecordTimePast: requestLedger.isRecordTimePast,
 };

@@ -16,9 +16,9 @@ Use these words for these things in identifiers, comments and docs.
 | verified party | The account's party once it is registered or linked. | confirmed, bound |
 | liquidity request | A deposit request or a withdrawal request: what the two kinds share, from the quote to the allocations Canton locks. Inside `liquidity-requests/` and the code it shares, a bare "request" means a liquidity request. | |
 | deposit request | A trader's request to add both tokens to a pool. Canton locks the funds for settlement after the trader authorizes the request. | |
-| confirmation | The DEX's record that Canton holds a liquidity request's allocations, found in the ledger history after the trader's call or by the backend's own check. | |
-| settlement | The operator's transaction that consumes a confirmed request's allocations and moves its funds through the pool, or skips the request and leaves them locked. | |
-| settlement attempt | One command ID under which the backend settles one confirmed request, with the ledger offset it checks the history from. A pool has at most one open attempt. | batch |
+| recorded request | A liquidity request whose choice Canton recorded in the ledger history, with the three allocations it returned. The DEX finds it after the trader's call or by its own check. | confirmed request, confirmation |
+| settlement | The operator's transaction that consumes a recorded request's allocations and moves its funds through the pool, or skips the request and leaves them locked. | |
+| settlement attempt | One command ID under which the backend settles one recorded request, with the ledger offset it checks the history from. A pool has at most one open attempt. | batch |
 | spot price | Quote tokens per base token, from the pool's current reserves. | current price |
 | withdrawal request | A trader's request to redeem LP tokens of a pool. Canton locks the LP tokens for settlement after the trader authorizes the request. | redemption |
 | redemption | What an LP amount redeems to at the current reserves: one payout per pool token, each rounded down to its token's precision. | withdrawal quote, withdrawal request |

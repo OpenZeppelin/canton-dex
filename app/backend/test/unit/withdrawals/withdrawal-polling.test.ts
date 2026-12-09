@@ -3,7 +3,7 @@ import { createSettlementEngine } from '../../../src/settlements/settlement-engi
 import { withdrawalSettlementLedger } from '../../../src/withdrawals/settlement-ledger.js';
 import { withdrawalSettlementStore } from '../../../src/withdrawals/store.js';
 import { startWithdrawalPolling } from '../../../src/withdrawals/withdrawal-polling.js';
-import { confirmLockedWithdrawals } from '../../../src/withdrawals/workflow.js';
+import { recordWithdrawalRequests } from '../../../src/withdrawals/workflow.js';
 import { createUnusedDatabase } from '../../database-fixture.js';
 
 vi.mock(import('../../../src/settlements/settlement-engine.js'));
@@ -15,11 +15,11 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-it('settles withdrawals on the settlement database, confirms locked ones and logs failures by kind', async () => {
+it('settles withdrawals on the settlement database, records those Canton recorded and logs failures by kind', async () => {
   const engine = { poll: vi.fn(() => Promise.resolve()), drain: vi.fn(() => Promise.resolve()) };
   vi.mocked(createSettlementEngine).mockReturnValue(engine);
   const error = new Error('Canton unavailable');
-  vi.mocked(confirmLockedWithdrawals).mockRejectedValue(error);
+  vi.mocked(recordWithdrawalRequests).mockRejectedValue(error);
   const [db, settlementDb] = [createUnusedDatabase(), createUnusedDatabase()];
   const log = { error: vi.fn() };
 
@@ -32,12 +32,12 @@ it('settles withdrawals on the settlement database, confirms locked ones and log
     withdrawalSettlementLedger,
     expect.any(Function),
   );
-  expect(confirmLockedWithdrawals).toHaveBeenCalledExactlyOnceWith(
+  expect(recordWithdrawalRequests).toHaveBeenCalledExactlyOnceWith(
     { db, ledger: expect.anything() as object },
     expect.any(Function),
   );
   expect(log.error).toHaveBeenCalledExactlyOnceWith(
     { err: error, kind: 'withdrawal', requestId: undefined },
-    'Liquidity request confirmation failed',
+    'Recording liquidity requests failed',
   );
 });

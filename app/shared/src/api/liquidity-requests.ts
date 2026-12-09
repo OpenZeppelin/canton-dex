@@ -20,14 +20,14 @@ export const LiquidityRequestListQuery = Type.Object(
 export type LiquidityRequestListQuery = Static<typeof LiquidityRequestListQuery>;
 
 /** What the operator sees of every liquidity request: who asked, in which pool and when. */
-export interface LiquidityRequestRecord {
+export interface LiquidityRequestSummary {
   requestId: string;
   traderAccountId: string;
   poolId: string;
   createdAt: string;
 }
 
-export interface LiquidityRequestPage<T extends LiquidityRequestRecord> {
+export interface LiquidityRequestPage<T extends LiquidityRequestSummary> {
   items: T[];
   /** Pass to the next list call with the same search to read older requests. */
   nextCursor: string | null;
