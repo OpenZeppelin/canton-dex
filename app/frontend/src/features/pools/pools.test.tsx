@@ -504,7 +504,7 @@ it('reviews the terms on one fresh venue snapshot and keeps them for an edit', a
   expect(screen.getByText('29.768569 cUSDC')).toBeDefined();
   expect(listSnapshotReads(client)).toEqual([
     ['btc-pool', ['signal']],
-    ['btc-pool', []],
+    ['btc-pool', ['signal']],
   ]);
 });
 
@@ -615,7 +615,7 @@ it('refuses a review when the venue reports other reserves for the same pool sta
   expect(amountIn.value).toBe('10');
   expect(listSnapshotReads(client)).toEqual([
     ['btc-pool', ['signal']],
-    ['btc-pool', []],
+    ['btc-pool', ['signal']],
   ]);
 });
 
@@ -677,9 +677,9 @@ it('hides the estimate when the review read is denied and reviews only after a n
   expect(await screen.findByRole('group', { name: 'Review swap' })).toBeDefined();
   expect(listSnapshotReads(client)).toEqual([
     ['btc-pool', ['signal']],
-    ['btc-pool', []],
     ['btc-pool', ['signal']],
-    ['btc-pool', []],
+    ['btc-pool', ['signal']],
+    ['btc-pool', ['signal']],
   ]);
 });
 
@@ -762,12 +762,118 @@ it('hides the old pool state and review after a lost grant until a new read arri
   expect(form.getByRole<HTMLButtonElement>('button', { name: 'Review swap' }).disabled).toBe(true);
 
   await act(async () => {
-    reread.resolve(createSwapSnapshot('btc-pool', { quoteReserve: '330' }));
+    reread.resolve(createSwapSnapshot('btc-pool', { stateCid: 'state-restored-grant', quoteReserve: '330' }));
     await reread.promise;
   });
   expect(amountOut.value).toBe('29.918159');
   expect(screen.queryByRole('group', { name: 'Review swap' })).toBeNull();
 });
+
+it('ignores a pending refresh after the venue denies the review read', async () => {
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValue(pools);
+  renderPools(client);
+  const swap = within(await openSwap());
+  fireEvent.change(swap.getByRole('textbox', { name: 'You pay dCBTC' }), { target: { value: '10' } });
+  const reviewRead = Promise.withResolvers<SwapSnapshot>();
+  const refresh = Promise.withResolvers<SwapSnapshot>();
+  client.swaps.loadSwapSnapshot.mockReturnValueOnce(reviewRead.promise).mockReturnValueOnce(refresh.promise);
+  fireEvent.click(swap.getByRole('button', { name: 'Review swap' }));
+  fireEvent(document, new Event('visibilitychange'));
+
+  await act(async () => {
+    reviewRead.reject(new DexClientError('http', 'Forbidden', { status: 403 }));
+    await reviewRead.promise.catch(() => undefined);
+  });
+  await act(async () => {
+    refresh.resolve(createSwapSnapshot('btc-pool', { stateCid: 'state-before-denial', quoteReserve: '330' }));
+    await refresh.promise;
+  });
+
+  expect(screen.getByText('Forbidden')).toBeDefined();
+  expect(swap.getByRole<HTMLInputElement>('textbox', { name: 'You receive cUSDC' }).value).toBe('');
+  expect(swap.getByRole<HTMLButtonElement>('button', { name: 'Review swap' }).disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  await swap.findByText('27.062335 cUSDC');
+});
+
+it('discards a review read started before a lost grant when access returns', async () => {
+  const client = createClientForTest();
+  client.pools.listPools
+    .mockResolvedValueOnce([grantedPool])
+    .mockResolvedValueOnce([{ ...grantedPool, hasPoolAccess: false }])
+    .mockResolvedValue([grantedPool]);
+  renderPools(client);
+  const swap = within(await openSwap());
+  fireEvent.change(swap.getByRole('textbox', { name: 'You pay dCBTC' }), { target: { value: '10' } });
+  const reviewRead = Promise.withResolvers<SwapSnapshot>();
+  client.swaps.loadSwapSnapshot.mockReturnValueOnce(reviewRead.promise);
+  fireEvent.click(swap.getByRole('button', { name: 'Review swap' }));
+  fireEvent(document, new Event('visibilitychange'));
+  await screen.findByText('Access required');
+
+  const freshRead = Promise.withResolvers<SwapSnapshot>();
+  client.swaps.loadSwapSnapshot.mockReturnValueOnce(freshRead.promise);
+  fireEvent(document, new Event('visibilitychange'));
+  await screen.findByText('Access approved');
+  await act(async () => {
+    reviewRead.resolve(createSwapSnapshot('btc-pool'));
+    await reviewRead.promise;
+  });
+
+  expect(screen.queryByRole('group', { name: 'Review swap' })).toBeNull();
+  expect(swap.getByRole<HTMLInputElement>('textbox', { name: 'You receive cUSDC' }).value).toBe('');
+  expect(swap.getByRole<HTMLButtonElement>('button', { name: 'Review swap' }).disabled).toBe(true);
+
+  await act(async () => {
+    freshRead.resolve(
+      createSwapSnapshot('btc-pool', { stateCid: 'state-after-restoring-access', quoteReserve: '330' }),
+    );
+    await freshRead.promise;
+  });
+  await swap.findByText('29.768569 cUSDC');
+  expect(screen.queryByRole('group', { name: 'Review swap' })).toBeNull();
+});
+
+it.each([
+  ['the estimate', false, false],
+  ['an open review', true, false],
+  ['the estimate after a different pool state appeared', false, true],
+] as const)(
+  'clears %s when a refresh reports different reserves for a known pool state',
+  async (_label, inReview, stateChanged) => {
+    const client = createClientForTest();
+    client.pools.listPools.mockResolvedValue(pools);
+    renderPools(client);
+    const swap = within(await openSwap());
+    fireEvent.change(swap.getByRole('textbox', { name: 'You pay dCBTC' }), { target: { value: '10' } });
+
+    client.swaps.loadSwapSnapshot.mockResolvedValueOnce(createSwapSnapshot('btc-pool', { feeBps: 50 }));
+    fireEvent(document, new Event('visibilitychange'));
+    await swap.findByText('0.05 dCBTC (50 bps)');
+
+    if (inReview) {
+      client.swaps.loadSwapSnapshot.mockResolvedValueOnce(createSwapSnapshot('btc-pool', { feeBps: 50 }));
+      fireEvent.click(swap.getByRole('button', { name: 'Review swap' }));
+      await screen.findByRole('group', { name: 'Review swap' });
+    }
+    if (stateChanged) {
+      client.swaps.loadSwapSnapshot.mockResolvedValueOnce(
+        createSwapSnapshot('btc-pool', { stateCid: 'state-new', quoteReserve: '330' }),
+      );
+      fireEvent(document, new Event('visibilitychange'));
+      await swap.findByText('29.768569 cUSDC');
+    }
+    client.swaps.loadSwapSnapshot.mockResolvedValueOnce(createSwapSnapshot('btc-pool', { quoteReserve: '330' }));
+    fireEvent(document, new Event('visibilitychange'));
+
+    await screen.findByText(/different reserves for the same pool state/i);
+    expect(screen.queryByRole('group', { name: 'Review swap' })).toBeNull();
+    const form = within(screen.getByRole('form', { name: 'Swap' }));
+    expect(form.getByRole<HTMLInputElement>('textbox', { name: 'You receive cUSDC' }).value).toBe('');
+    expect(form.getByRole<HTMLButtonElement>('button', { name: 'Review swap' }).disabled).toBe(true);
+  },
+);
 
 it('reads no pool state without a grant and starts the next pool with an empty swap', async () => {
   const client = createClientForTest();

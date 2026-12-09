@@ -14,7 +14,7 @@ import {
   unitsToDecimal,
 } from '@canton-dex/shared';
 import { Button, Card, Input, Label, LoadingButton } from '@openzeppelin/ui-components';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
 import { toError } from '../../app/helpers';
 import { DefinitionList } from './DefinitionList';
@@ -37,15 +37,9 @@ interface ReportedSnapshot {
   snapshot: SwapSnapshot;
   /** The settlement window starts when the browser receives the snapshot. */
   reportedAt: number;
-  /** Refresh and review responses share one sequence, in arrival order. */
-  read: number;
 }
 
-interface StaleReads {
-  /** Ignore snapshots up to and including this read. */
-  throughRead: number;
-  error?: Error;
-}
+type PoolReserves = Pick<SwapSnapshot, 'baseReserve' | 'quoteReserve'>;
 
 interface SwapReview extends ReportedSnapshot {
   input: SwapQuoteInput;
@@ -95,10 +89,9 @@ function getDeadlineHint(range: DeadlineRange | undefined) {
 }
 
 /** Reserves belong to the pool state. The fee can change while the state ID stays the same. */
-function hasConflictingReserves(earlier: SwapSnapshot, later: SwapSnapshot) {
+function hasConflictingReserves(earlier: PoolReserves, later: PoolReserves) {
   return (
-    later.stateCid === earlier.stateCid &&
-    (!isSameAmount(later.baseReserve, earlier.baseReserve) || !isSameAmount(later.quoteReserve, earlier.quoteReserve))
+    !isSameAmount(later.baseReserve, earlier.baseReserve) || !isSameAmount(later.quoteReserve, earlier.quoteReserve)
   );
 }
 
@@ -154,27 +147,59 @@ export function SwapTicket({
   const [toleranceBps, setToleranceBps] = useState<number>(DEFAULT_TOLERANCE_BPS);
   const [deadlineSeconds, setDeadlineSeconds] = useState<string>();
   const [review, setReview] = useState<SwapReview>();
-  const [reviewRead, setReviewRead] = useState<ReportedSnapshot>();
-  const [stale, setStale] = useState<StaleReads>();
-  const reads = useRef(0);
+  const [snapshotRead, setSnapshotRead] = useState<{ data?: ReportedSnapshot; error?: Error }>({});
+  const readGeneration = useRef(0);
+  const reviewRequest = useRef<AbortController>(undefined);
+  const reservesByState = useRef(new Map<string, PoolReserves>());
   const editRequested = useRef(false);
 
-  const reported = useAsync(
-    async (signal): Promise<ReportedSnapshot> => {
+  // Fence pending reads as soon as the access change commits.
+  useLayoutEffect(() => {
+    if (!canSwap) {
+      setSnapshotRead({});
+      setReview(undefined);
+    }
+    return () => {
+      readGeneration.current++;
+      reviewRequest.current?.abort();
+    };
+  }, [canSwap]);
+
+  async function loadSnapshot(signal: AbortSignal): Promise<ReportedSnapshot | undefined> {
+    const generation = readGeneration.current;
+    const isObsolete = () => signal.aborted || generation !== readGeneration.current;
+    try {
       const snapshot = await client.swaps.loadSwapSnapshot(poolId, { signal });
-      return { snapshot, reportedAt: Date.now(), read: ++reads.current };
+      if (isObsolete()) return undefined;
+      const { stateCid, baseReserve, quoteReserve } = snapshot;
+      const previous = reservesByState.current.get(stateCid);
+      if (previous && hasConflictingReserves(previous, snapshot))
+        throw new Error(
+          'The venue reported different reserves for the same pool state, so the swap cannot be reviewed.',
+        );
+      if (!previous) reservesByState.current.set(stateCid, { baseReserve, quoteReserve });
+      const data = { snapshot, reportedAt: Date.now() };
+      setSnapshotRead({ data });
+      return data;
+    } catch (cause) {
+      if (isObsolete()) return undefined;
+      readGeneration.current++;
+      reviewRequest.current?.abort();
+      setSnapshotRead({ error: toError(cause) });
+      setReview(undefined);
+      return undefined;
+    }
+  }
+
+  const { reload } = useAsync(
+    async (signal) => {
+      await loadSnapshot(signal);
+      return true;
     },
     { enabled: canSwap, pollWhile: () => true },
   );
-  const newest = reviewRead && (!reported.data || reviewRead.read > reported.data.read) ? reviewRead : reported.data;
-  const staleThrough = stale?.throughRead ?? 0;
-  // If access returns, wait for a fresh snapshot before showing an estimate.
-  if (!canSwap && newest && (newest.read > staleThrough || stale?.error))
-    setStale({ throughRead: Math.max(newest.read, staleThrough) });
-  const shown = newest && newest.read > staleThrough ? newest : undefined;
-  const live = canSwap && !reported.error ? shown : undefined;
-  const readError = canSwap ? (reported.error ?? (shown ? undefined : stale?.error)) : undefined;
-  if (review && !live) setReview(undefined);
+  const live = canSwap ? snapshotRead.data : undefined;
+  const readError = canSwap ? snapshotRead.error : undefined;
 
   const { tokenIn, tokenOut } = getSwapTokens(pool, direction);
   const amount = amountIn.trim();
@@ -197,20 +222,11 @@ export function SwapTicket({
 
   const reviewAction = useAction(
     async (terms: SwapQuoteInput, termsDeadlineMs: bigint, estimated: ReportedSnapshot) => {
-      let fresh: ReportedSnapshot;
-      try {
-        const snapshot = await client.swaps.loadSwapSnapshot(poolId);
-        fresh = { snapshot, reportedAt: Date.now(), read: ++reads.current };
-      } catch (cause) {
-        // A refresh may have arrived while the review was pending. Discard that snapshot too.
-        setStale({ throughRead: reads.current, error: toError(cause) });
-        return;
-      }
-      if (hasConflictingReserves(estimated.snapshot, fresh.snapshot))
-        throw new Error(
-          'The venue reported different reserves for the same pool state, so the swap cannot be reviewed.',
-        );
-      setReviewRead(fresh);
+      const controller = new AbortController();
+      reviewRequest.current = controller;
+      const fresh = await loadSnapshot(controller.signal);
+      reviewRequest.current = undefined;
+      if (!fresh || controller.signal.aborted) return;
       const quote = quoteSwap(pool, fresh.snapshot, terms);
       if (quote.outcome !== 'quoted')
         throw new Error(getSwapQuoteError(quote.outcome, getSwapTokens(pool, terms.direction).tokenOut.symbol));
@@ -461,7 +477,7 @@ export function SwapTicket({
         {title}
       </h2>
       {panel}
-      <ErrorBanner error={readError} title={snapshotLoadErrorMessage} size="compact" onRetry={reported.reload} />
+      <ErrorBanner error={readError} title={snapshotLoadErrorMessage} size="compact" onRetry={reload} />
       <ErrorBanner error={reviewAction.error} title="Could not review the swap" size="compact" />
     </Card>
   );
