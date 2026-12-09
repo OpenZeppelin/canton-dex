@@ -1,7 +1,7 @@
 import { REQUEST_LIQUIDITY_DEPOSIT_CHOICE } from '@canton-dex/shared';
 import { afterEach, assert, expect, it, vi } from 'vitest';
 import { signingWindowMs } from '../../../src/canton/helpers.js';
-import { depositLedger } from '../../../src/deposit-requests/deposit-ledger.js';
+import { depositLedger } from '../../../src/deposits/deposit-ledger.js';
 import type { SigningParty } from '../../../src/liquidity-requests/request-ledger.js';
 import * as ledger from '../../../src/canton/ledger.js';
 import * as venue from '../../../src/venue/pools.js';

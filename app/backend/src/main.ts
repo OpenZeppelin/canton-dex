@@ -1,5 +1,5 @@
 import { createRemoteJWKSet } from 'jose';
-import { startDepositPolling } from './deposit-requests/deposit-polling.js';
+import { startDepositPolling } from './deposits/deposit-polling.js';
 import { faucetLedger } from './faucet/faucet-ledger.js';
 import { externalParties } from './onboarding/external-parties.js';
 import { onboardingLedger } from './onboarding/onboarding-ledger.js';

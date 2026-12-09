@@ -12,7 +12,7 @@ import { status as grpcStatus } from '@grpc/grpc-js';
 import { sql } from 'kysely';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { signingWindowMs } from '../../../src/canton/helpers.js';
-import { depositLedger } from '../../../src/deposit-requests/deposit-ledger.js';
+import { depositLedger } from '../../../src/deposits/deposit-ledger.js';
 import * as fixture from '../../deposit-fixture.js';
 import {
   createGrantFor,
@@ -23,7 +23,7 @@ import {
   useOnboardingApp,
 } from '../onboarding/harness.js';
 
-vi.mock(import('../../../src/deposit-requests/deposit-ledger.js'));
+vi.mock(import('../../../src/deposits/deposit-ledger.js'));
 
 const basePath = '/v1/deposit-requests';
 const bitcoin = createReviewablePool('bitcoin-pool');
