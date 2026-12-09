@@ -29,13 +29,9 @@ function createDepositQuote(poolId: string): DepositQuote {
 export const depositTerms = toDepositTerms('deposit-1', createDepositQuote(depositPoolId));
 export const allocations = { baseAllocation: 'base', quoteAllocation: 'quote', lpAllocation: 'lp' };
 
-export function createStoredDepositPreparation(
-  requestId: string,
-  poolId: string,
-  grantContractId = 'grant',
-): StoredRequestPreparation<DepositPreparation, 'deposit'> {
-  const quote = createDepositQuote(poolId);
-  const command = {
+/** The trader's command on their grant, as every request kind stores it. */
+export function createRequestCommand(grantContractId: string) {
+  return {
     partyId: 'trader',
     grantTemplateId: venueTemplates.access.id,
     grantContractId,
@@ -43,6 +39,14 @@ export function createStoredDepositPreparation(
     disclosedContracts: [],
     synchronizerId: 'sync',
   };
+}
+
+export function createStoredDepositPreparation(
+  requestId: string,
+  poolId: string,
+  grantContractId = 'grant',
+): StoredRequestPreparation<DepositPreparation, 'deposit'> {
+  const quote = createDepositQuote(poolId);
   return {
     beginOffset: 4,
     settlementId: toDepositSettlementId(toDepositTerms(requestId, quote)),
@@ -51,7 +55,7 @@ export function createStoredDepositPreparation(
       wallet: 'cip103',
       requestId,
       quote,
-      command,
+      command: createRequestCommand(grantContractId),
       instruments: { base: { admin: 'issuer', id: 'A' }, quote: { admin: 'issuer', id: 'B' } },
     },
   };

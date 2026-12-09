@@ -29,7 +29,7 @@ async function prepareWithdrawal(trader: Caller, party: SigningParty, pool: Requ
   return { wallet: party.wallet, command, holdings, snap } as const;
 }
 
-function parseWithdrawalSettlementId(terms: Record<string, unknown>) {
+export function parseWithdrawalSettlementId(terms: Record<string, unknown>) {
   if (!Value.Check(WithdrawalTerms, terms)) throw new Error('Invalid withdrawal terms in the ledger history');
   return toWithdrawalSettlementId(terms);
 }

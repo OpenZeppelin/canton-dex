@@ -1,5 +1,6 @@
 import { createRemoteJWKSet } from 'jose';
 import { startDepositPolling } from './deposits/deposit-polling.js';
+import { startWithdrawalPolling } from './withdrawals/withdrawal-polling.js';
 import { faucetLedger } from './faucet/faucet-ledger.js';
 import { externalParties } from './onboarding/external-parties.js';
 import { onboardingLedger } from './onboarding/onboarding-ledger.js';
@@ -27,9 +28,11 @@ const app = await createApp({
 });
 
 const settlementDb = createBackendDatabase();
-const depositPolling = startDepositPolling({ db, settlementDb, log: app.log });
+const requestPolling = [startDepositPolling, startWithdrawalPolling].map((start) =>
+  start({ db, settlementDb, log: app.log }),
+);
 app.addHook('preClose', async () => {
-  await depositPolling.stop();
+  await Promise.all(requestPolling.map((polling) => polling.stop()));
   await settlementDb.destroy();
 });
 

@@ -11,8 +11,9 @@ import {
   type WithdrawalRequestPage,
 } from '@canton-dex/shared';
 import type { Caller } from '../iam/authentication.js';
-import { saveRequestConfirmation } from '../liquidity-requests/store.js';
+import { claimRequestsToConfirm, saveRequestConfirmation } from '../liquidity-requests/store.js';
 import {
+  confirmLockedRequests,
   createPoolCannotQuote,
   listOperatorRequests,
   prepareRequest,
@@ -68,8 +69,8 @@ function createWithdrawalServices({
     hasRecordedAfter: (...checkpoint) => ledger.hasRecordedAfter(...checkpoint),
     findPreparation: (requestId) => findWithdrawalPreparation(db, requestId),
     savePreparation: (traderAccountId, stored) => saveWithdrawalPreparation(db, traderAccountId, stored),
-    saveConfirmation: (requestId, confirmation) =>
-      saveRequestConfirmation(db, 'withdrawal_requests', requestId, confirmation),
+    saveConfirmation: (requestId, confirmation) => saveRequestConfirmation(db, 'withdrawal', requestId, confirmation),
+    claimRequestsToConfirm: (...claim) => claimRequestsToConfirm(db, 'withdrawal', ...claim),
   };
 }
 
@@ -85,6 +86,12 @@ export const prepareWithdrawal = (
 
 export const reconcileWithdrawal = (services: WithdrawalSigningServices, trader: Caller, requestId: string) =>
   reconcileRequest(createWithdrawalServices(services), trader, requestId);
+
+/** Confirms the withdrawals whose LP allocation Canton holds, even if the trader disconnects first. */
+export const confirmLockedWithdrawals = (
+  services: WithdrawalSigningServices,
+  onError: (error: unknown, requestId: string) => void,
+) => confirmLockedRequests(createWithdrawalServices(services), onError);
 
 export const submitWithdrawal = (
   services: WithdrawalSigningServices,

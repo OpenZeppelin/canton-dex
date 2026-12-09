@@ -22,7 +22,7 @@ import type { Db, StoredRequestConfirmation, StoredRequestPreparation } from '..
 import { AccessDenied, HttpError } from '../platform/errors.js';
 import type { PoolQueries } from '../venue/workflow.js';
 import type { RequestPool, SigningParty } from './request-ledger.js';
-import type { RequestPageResult } from './store.js';
+import { markConfirmationExpired, type RequestPageResult } from './store.js';
 
 /** The trader's verified party and how it signs: with the registered Snap key, or through its CIP-0103 wallet. */
 export async function requireSigningParty(db: Db, trader: Caller): Promise<SigningParty> {
@@ -115,6 +115,8 @@ export interface RequestKindServices<
     stored: StoredRequestPreparation<P, K>,
   ): Promise<StoredRequestRow<P, K> | undefined>;
   saveConfirmation(requestId: string, confirmation: StoredRequestConfirmation): Promise<void>;
+  /** Reserves due unconfirmed requests until the next retry. */
+  claimRequestsToConfirm(limit: number, retryDelayMs: number): Promise<StoredRequestPreparation<P, K>[]>;
 }
 
 /** The codes after which a trader must review a new quote of the kind. */
@@ -188,7 +190,7 @@ export async function prepareRequest<Q extends RequestQuote, P extends PreparedR
 }
 
 /** Records allocations found on Canton. Expiry requires a synchronizer checkpoint and a complete history scan. */
-export async function confirmRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
+async function confirmRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
   services: RequestKindServices<Q, P>,
   stored: StoredRequestPreparation<P>,
   confirmed: boolean,
@@ -205,6 +207,30 @@ export async function confirmRequest<Q extends RequestQuote, P extends PreparedR
   if (!allocations) return { outcome: expired ? 'expired' : 'pending', requestId };
   await services.saveConfirmation(requestId, allocations);
   return { outcome: 'confirmed', requestId };
+}
+
+const CONFIRMATION_BATCH_SIZE = 8;
+const CONFIRMATION_RETRY_MS = 5_000;
+
+/**
+ * Confirms the requests whose allocations Canton holds, even if the trader disconnects before the DEX hears from
+ * them, and stops checking those the ledger proves expired.
+ */
+export async function confirmLockedRequests<Q extends RequestQuote, P extends PreparedRequest<Q>>(
+  services: RequestKindServices<Q, P>,
+  onError: (error: unknown, requestId: string) => void,
+) {
+  const pending = await services.claimRequestsToConfirm(CONFIRMATION_BATCH_SIZE, CONFIRMATION_RETRY_MS);
+  await Promise.all(
+    pending.map(async (stored) => {
+      try {
+        const status = await confirmRequest(services, stored, false);
+        if (status.outcome === 'expired') await markConfirmationExpired(services.db, services.kind, status.requestId);
+      } catch (error) {
+        onError(error, stored.preparation.requestId);
+      }
+    }),
+  );
 }
 
 async function requireStoredRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(

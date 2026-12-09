@@ -21,7 +21,8 @@ interface SettlementKind<Quote> {
   parseSettlementId: (terms: Record<string, unknown>) => string;
 }
 
-interface ConfirmedRequest<Quote> {
+/** A confirmed request as the settlement ledger submits it: its preparation, settlement ID and allocations. */
+export interface ConfirmedRequest<Quote> {
   preparation: Pick<LiquidityPreparation<Quote, object, object>, 'requestId' | 'command' | 'quote'>;
   settlementId: string;
   allocations: Pick<StoredRequestConfirmation, 'baseAllocation' | 'quoteAllocation' | 'lpAllocation'>;

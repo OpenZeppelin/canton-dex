@@ -3,7 +3,7 @@ import type { Profile } from '@canton-dex/shared';
 import { status as grpcStatus } from '@grpc/grpc-js';
 import { sql } from 'kysely';
 import { assert, beforeEach, describe, expect, it, vi } from 'vitest';
-import { settlementLedger } from '../../../src/deposits/settlement-ledger.js';
+import { depositSettlementLedger } from '../../../src/deposits/settlement-ledger.js';
 import { createSettlementEngine } from '../../../src/settlements/settlement-engine.js';
 import { depositSettlementStore, saveDepositPreparation } from '../../../src/deposits/store.js';
 import { saveRequestConfirmation } from '../../../src/liquidity-requests/store.js';
@@ -20,7 +20,7 @@ const skipped = { outcome: 'skipped', reason: 'BelowMinLpOut', updateId: 'skip' 
 
 describe.skipIf(!hasDatabase)('deposit settlement engine', () => {
   const app = useOnboardingApp();
-  const ledger = vi.mocked(settlementLedger);
+  const ledger = vi.mocked(depositSettlementLedger);
   const committed = new Map<string, SettlementResult>();
   const onError = vi.fn();
   const createEngine = () => createSettlementEngine(app.db, depositSettlementStore, ledger, onError);
@@ -62,7 +62,7 @@ describe.skipIf(!hasDatabase)('deposit settlement engine', () => {
   async function seedConfirmedDeposit(poolId: string, grantContractId?: string) {
     const id = randomUUID();
     await saveDepositPreparation(app.db, traderAccountId, createStoredDepositPreparation(id, poolId, grantContractId));
-    await saveRequestConfirmation(app.db, 'deposit_requests', id, {
+    await saveRequestConfirmation(app.db, 'deposit', id, {
       ...allocations,
       ledgerOffset: 60,
       nodeId: 1,

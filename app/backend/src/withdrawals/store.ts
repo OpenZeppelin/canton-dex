@@ -9,7 +9,7 @@ import {
 import { sql, type Selectable } from 'kysely';
 import type { Db, StoredRequestPreparation, WithdrawalRequestsTable } from '../platform/database.js';
 import { toIsoInstant } from '../platform/helpers.js';
-import { loadRequestPage, requestPreparationColumns } from '../liquidity-requests/store.js';
+import { createSettlementStore, loadRequestPage, requestPreparationColumns } from '../liquidity-requests/store.js';
 
 const requestColumns = ['id', 'trader_account_id', 'pool_id', 'lp_amount', 'tolerance_bps', 'created_at'] as const;
 const requestStatus = sql<WithdrawalRequest['status']>`case
@@ -68,7 +68,7 @@ export function saveWithdrawalPreparation(
 
 /** Reads the requests of the operator's pools a page at a time, newest first. */
 export function loadWithdrawalRequestPage(db: Db, pools: readonly PoolSummary[], query: LiquidityRequestListQuery) {
-  return loadRequestPage(db, 'withdrawal_requests', pools, query, async (requestIds) => {
+  return loadRequestPage(db, 'withdrawal', pools, query, async (requestIds) => {
     const rows = await db
       .selectFrom('withdrawal_requests')
       .select(summaryColumns)
@@ -77,3 +77,5 @@ export function loadWithdrawalRequestPage(db: Db, pools: readonly PoolSummary[],
     return rows.map(toWithdrawalRequest);
   });
 }
+
+export const withdrawalSettlementStore = createSettlementStore('withdrawal');
