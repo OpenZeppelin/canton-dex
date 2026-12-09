@@ -2,20 +2,20 @@ import {
   DexClientError,
   type LiquidityRequestListQuery,
   type LiquidityRequestPage,
-  type LiquidityRequestRecord,
+  type LiquidityRequestSummary,
   type RequestOptions,
 } from '@canton-dex/client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toError } from '../../app/helpers';
 
-interface RequestPages<T extends LiquidityRequestRecord> {
+interface RequestPages<T extends LiquidityRequestSummary> {
   search: string;
   results: LiquidityRequestPage<T> | undefined;
   pending: boolean;
   failure: { error: Error; retryCursor: string | null } | undefined;
 }
 
-function appendPage<T extends LiquidityRequestRecord>(
+function appendPage<T extends LiquidityRequestSummary>(
   previous: LiquidityRequestPage<T>,
   page: LiquidityRequestPage<T>,
 ): LiquidityRequestPage<T> {
@@ -28,7 +28,7 @@ function appendPage<T extends LiquidityRequestRecord>(
  * Reads the operator's requests a page at a time, keeping loaded pages across a failed read. Pass a `listPage` that
  * stays the same across renders, such as a method of the client.
  */
-export function useRequestPages<T extends LiquidityRequestRecord>(
+export function useRequestPages<T extends LiquidityRequestSummary>(
   listPage: (query: LiquidityRequestListQuery & RequestOptions) => Promise<LiquidityRequestPage<T>>,
 ) {
   const [pages, setPages] = useState<RequestPages<T>>({

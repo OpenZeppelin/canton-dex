@@ -16,7 +16,7 @@ import {
   createLedgerForCaller,
   findActiveContractEvent,
   getChoiceExercises,
-  hasRecordedAfter,
+  isRecordTimePast,
   type Contract,
   type Transaction,
 } from '../canton/ledger.js';
@@ -221,13 +221,13 @@ export const requestLedger = {
   listTraderHoldings,
   prepareSnapRequest,
   findRequestAllocations,
-  loadRequestOffset: () => operatorLedger.loadLedgerEnd(),
+  loadLedgerEnd: () => operatorLedger.loadLedgerEnd(),
   executeRequest: (
     trader: Caller,
     party: Extract<SigningParty, { wallet: 'snap' }>,
     prepared: string,
     signature: string,
   ) => executeSubmission(createLedgerForCaller(ledgerApiUrl, trader.accessToken), party, prepared, signature),
-  hasRecordedAfter: (synchronizerId: string, deadline: string) =>
-    hasRecordedAfter(operatorLedger.api, synchronizerId, deadline),
+  isRecordTimePast: (synchronizerId: string, deadline: string) =>
+    isRecordTimePast(operatorLedger.api, synchronizerId, deadline),
 };

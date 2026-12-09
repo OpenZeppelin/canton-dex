@@ -69,7 +69,7 @@ export interface StoredRequestPreparation<P, K extends LiquidityRequestKind = Li
 }
 
 /** Where Canton recorded the request choice and the three allocations it returned. */
-export interface StoredRequestConfirmation {
+export interface RecordedLiquidityRequest {
   updateId: string;
   ledgerOffset: number;
   nodeId: number;
@@ -90,14 +90,20 @@ export interface GrantRejection {
 
 export type StoredSettlementResult = SettlementResult | GrantRejection;
 
+/** The preparation each request kind stores. */
+export interface StoredRequestPreparations {
+  deposit: StoredRequestPreparation<DepositPreparation, 'deposit'>;
+  withdrawal: StoredRequestPreparation<WithdrawalPreparation, 'withdrawal'>;
+}
+
 export interface DepositRequestsTable {
   id: string;
   trader_account_id: string;
   pool_id: string;
   base_amount: string;
   quote_amount: string;
-  preparation: Json<StoredRequestPreparation<DepositPreparation, 'deposit'>>;
-  confirmation: NullableJson<StoredRequestConfirmation>;
+  preparation: Json<StoredRequestPreparations['deposit']>;
+  confirmation: NullableJson<RecordedLiquidityRequest>;
   confirm_after: Nullable<string>;
   settlement_id: Nullable<string>;
   created_at: Generated<string>;
@@ -109,13 +115,15 @@ export interface WithdrawalRequestsTable {
   pool_id: string;
   lp_amount: string;
   tolerance_bps: number;
-  preparation: Json<StoredRequestPreparation<WithdrawalPreparation, 'withdrawal'>>;
-  confirmation: NullableJson<StoredRequestConfirmation>;
+  preparation: Json<StoredRequestPreparations['withdrawal']>;
+  confirmation: NullableJson<RecordedLiquidityRequest>;
+  confirm_after: Nullable<string>;
+  settlement_id: Nullable<string>;
   created_at: Generated<string>;
 }
 
 interface SettlementsTable {
-  kind: 'deposit';
+  kind: LiquidityRequestKind;
   pool_id: string;
   command_id: string;
   operator_party: string;

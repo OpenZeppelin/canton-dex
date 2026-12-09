@@ -11,9 +11,9 @@ import {
   type LiquidityRequestSubmission,
 } from '@canton-dex/shared';
 import type { Caller } from '../iam/authentication.js';
-import { saveRequestConfirmation } from '../liquidity-requests/store.js';
+import { takeUnrecordedRequests, saveRecordedRequest } from '../liquidity-requests/store.js';
 import {
-  confirmRequest,
+  recordLiquidityRequests,
   createPoolCannotQuote,
   listOperatorRequests,
   prepareRequest,
@@ -21,28 +21,22 @@ import {
   reconcileRequest,
   requireSigningParty,
   submitRequest,
-  type RequestKindServices,
+  type RequestKind,
 } from '../liquidity-requests/workflow.js';
 import type { Db } from '../platform/database.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
 import type { PoolQueries } from '../venue/workflow.js';
 import type { depositLedger } from './deposit-ledger.js';
-import {
-  claimDepositsToConfirm,
-  findDepositPreparation,
-  loadDepositRequestPage,
-  markDepositConfirmationExpired,
-  saveDepositPreparation,
-} from './store.js';
+import { findDepositPreparation, loadDepositRequestPage, saveDepositPreparation } from './store.js';
 
 export type DepositRequestServices = PoolQueries & { readonly db: Db };
-type DepositSigningServices = { readonly db: Db; readonly ledger: typeof depositLedger };
+type DepositLedgerServices = { readonly db: Db; readonly ledger: typeof depositLedger };
 
 /** The deposit kind of the shared liquidity request workflow. */
 function createDepositServices({
   db,
   ledger,
-}: DepositSigningServices): RequestKindServices<DepositQuote, DepositPreparation, 'deposit'> {
+}: DepositLedgerServices): RequestKind<DepositQuote, DepositPreparation, 'deposit'> {
   return {
     kind: 'deposit',
     db,
@@ -65,57 +59,38 @@ function createDepositServices({
       const preparation = { outcome: 'prepared', requestId, quote, ...walletCommand } as const;
       return { preparation, settlementId: toDepositSettlementId(terms) };
     },
-    loadOffset: () => ledger.loadDepositOffset(),
+    loadLedgerEnd: () => ledger.loadLedgerEnd(),
     execute: (...execution) => ledger.executeDeposit(...execution),
     findAllocations: (stored) => ledger.findDepositAllocations(stored),
-    hasRecordedAfter: (...checkpoint) => ledger.hasRecordedAfter(...checkpoint),
+    isRecordTimePast: (...checkpoint) => ledger.isRecordTimePast(...checkpoint),
     findPreparation: (requestId) => findDepositPreparation(db, requestId),
     savePreparation: (traderAccountId, stored) => saveDepositPreparation(db, traderAccountId, stored),
-    saveConfirmation: (requestId, confirmation) =>
-      saveRequestConfirmation(db, 'deposit_requests', requestId, confirmation),
+    saveRecordedRequest: (requestId, recorded) => saveRecordedRequest(db, 'deposit', requestId, recorded),
+    takeUnrecordedRequests: (...claim) => takeUnrecordedRequests(db, 'deposit', ...claim),
   };
 }
 
-export const quoteDeposit = (services: DepositSigningServices, trader: Caller, input: DepositQuoteInput) =>
+export const quoteDeposit = (services: DepositLedgerServices, trader: Caller, input: DepositQuoteInput) =>
   quoteRequest(createDepositServices(services), trader, input);
 
 export const prepareDeposit = (
-  services: DepositSigningServices,
+  services: DepositLedgerServices,
   trader: Caller,
   requestId: string,
   reviewed: DepositQuote,
 ) => prepareRequest(createDepositServices(services), trader, requestId, reviewed);
 
-export const reconcileDeposit = (services: DepositSigningServices, trader: Caller, requestId: string) =>
+export const reconcileDeposit = (services: DepositLedgerServices, trader: Caller, requestId: string) =>
   reconcileRequest(createDepositServices(services), trader, requestId);
 
-const CONFIRMATION_BATCH_SIZE = 8;
-const CONFIRMATION_RETRY_MS = 5_000;
-
-/**
- * Confirms the deposits whose allocations Canton holds, even if the trader disconnects before the DEX hears from
- * them, and stops checking those the ledger proves expired.
- */
-export async function confirmLockedDeposits(
-  services: DepositSigningServices,
+/** Records the deposit requests whose allocations Canton holds, even if the trader disconnects first. */
+export const recordDepositRequests = (
+  services: DepositLedgerServices,
   onError: (error: unknown, requestId: string) => void,
-) {
-  const pending = await claimDepositsToConfirm(services.db, CONFIRMATION_BATCH_SIZE, CONFIRMATION_RETRY_MS);
-  const requests = createDepositServices(services);
-  await Promise.all(
-    pending.map(async (stored) => {
-      try {
-        const status = await confirmRequest(requests, stored, false);
-        if (status.outcome === 'expired') await markDepositConfirmationExpired(services.db, status.requestId);
-      } catch (error) {
-        onError(error, stored.preparation.requestId);
-      }
-    }),
-  );
-}
+) => recordLiquidityRequests(createDepositServices(services), onError);
 
 export const submitDeposit = (
-  services: DepositSigningServices,
+  services: DepositLedgerServices,
   trader: Caller,
   requestId: string,
   submission: LiquidityRequestSubmission,

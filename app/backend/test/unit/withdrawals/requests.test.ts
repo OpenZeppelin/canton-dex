@@ -114,7 +114,7 @@ describe.skipIf(!hasDatabase)('withdrawal requests', () => {
     const poolId = fixture.depositPoolId;
     const input = { poolId, lpAmount: '15', toleranceBps: 50 };
     const pool = { ...fixture.reserves, stateCid: fixture.stateCid, baseDecimals: 6, quoteDecimals: 6 };
-    const evidence = { ...fixture.allocations, updateId: 'update', ledgerOffset: 101, nodeId: 3 };
+    const recorded = { ...fixture.allocations, updateId: 'update', ledgerOffset: 101, nodeId: 3 };
     const hash = randomBytes(32);
     const findPool = vi.mocked(withdrawals.findWithdrawalPool, { partial: true });
     const requestQuote = (subject: string, changes: object = {}) =>
@@ -142,7 +142,7 @@ describe.skipIf(!hasDatabase)('withdrawal requests', () => {
     beforeEach(() => {
       for (const method of Object.values(withdrawals)) method.mockReset();
       findPool.mockResolvedValue(pool);
-      withdrawals.loadWithdrawalOffset.mockResolvedValue(100);
+      withdrawals.loadLedgerEnd.mockResolvedValue(100);
       withdrawals.executeWithdrawal.mockResolvedValue(undefined);
       vi.mocked(withdrawals.prepareWithdrawal, { partial: true, deep: true }).mockImplementation(
         (_, { partyId, synchronizerId, wallet }) => {
@@ -189,7 +189,7 @@ describe.skipIf(!hasDatabase)('withdrawal requests', () => {
       expect((await prepare(quote)).json()).toEqual(saved);
       expect(withdrawals.prepareWithdrawal).toHaveBeenCalledOnce();
 
-      withdrawals.findWithdrawalAllocations.mockResolvedValueOnce(undefined).mockResolvedValue(evidence);
+      withdrawals.findWithdrawalAllocations.mockResolvedValueOnce(undefined).mockResolvedValue(recorded);
       expect((await submit()).json()).toEqual({ outcome: 'confirmed', requestId });
       expect(withdrawals.executeWithdrawal).toHaveBeenCalledOnce();
       const query = { beginOffset: 100, preparation: saved, settlementId: toWithdrawalSettlementId(terms) };

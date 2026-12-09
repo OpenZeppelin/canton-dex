@@ -11,8 +11,9 @@ import {
   type WithdrawalRequestPage,
 } from '@canton-dex/shared';
 import type { Caller } from '../iam/authentication.js';
-import { saveRequestConfirmation } from '../liquidity-requests/store.js';
+import { takeUnrecordedRequests, saveRecordedRequest } from '../liquidity-requests/store.js';
 import {
+  recordLiquidityRequests,
   createPoolCannotQuote,
   listOperatorRequests,
   prepareRequest,
@@ -20,7 +21,7 @@ import {
   reconcileRequest,
   requireSigningParty,
   submitRequest,
-  type RequestKindServices,
+  type RequestKind,
 } from '../liquidity-requests/workflow.js';
 import type { Db } from '../platform/database.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
@@ -29,13 +30,13 @@ import { findWithdrawalPreparation, loadWithdrawalRequestPage, saveWithdrawalPre
 import type { withdrawalLedger } from './withdrawal-ledger.js';
 
 export type WithdrawalRequestServices = PoolQueries & { readonly db: Db };
-type WithdrawalSigningServices = { readonly db: Db; readonly ledger: typeof withdrawalLedger };
+type WithdrawalLedgerServices = { readonly db: Db; readonly ledger: typeof withdrawalLedger };
 
 /** The withdrawal kind of the shared liquidity request workflow. */
 function createWithdrawalServices({
   db,
   ledger,
-}: WithdrawalSigningServices): RequestKindServices<WithdrawalQuote, WithdrawalPreparation, 'withdrawal'> {
+}: WithdrawalLedgerServices): RequestKind<WithdrawalQuote, WithdrawalPreparation, 'withdrawal'> {
   return {
     kind: 'withdrawal',
     db,
@@ -62,32 +63,38 @@ function createWithdrawalServices({
       const preparation = { outcome: 'prepared', requestId, quote, ...walletCommand } as const;
       return { preparation, settlementId: toWithdrawalSettlementId(terms) };
     },
-    loadOffset: () => ledger.loadWithdrawalOffset(),
+    loadLedgerEnd: () => ledger.loadLedgerEnd(),
     execute: (...execution) => ledger.executeWithdrawal(...execution),
     findAllocations: (stored) => ledger.findWithdrawalAllocations(stored),
-    hasRecordedAfter: (...checkpoint) => ledger.hasRecordedAfter(...checkpoint),
+    isRecordTimePast: (...checkpoint) => ledger.isRecordTimePast(...checkpoint),
     findPreparation: (requestId) => findWithdrawalPreparation(db, requestId),
     savePreparation: (traderAccountId, stored) => saveWithdrawalPreparation(db, traderAccountId, stored),
-    saveConfirmation: (requestId, confirmation) =>
-      saveRequestConfirmation(db, 'withdrawal_requests', requestId, confirmation),
+    saveRecordedRequest: (requestId, recorded) => saveRecordedRequest(db, 'withdrawal', requestId, recorded),
+    takeUnrecordedRequests: (...claim) => takeUnrecordedRequests(db, 'withdrawal', ...claim),
   };
 }
 
-export const quoteWithdrawal = (services: WithdrawalSigningServices, trader: Caller, input: WithdrawalQuoteInput) =>
+export const quoteWithdrawal = (services: WithdrawalLedgerServices, trader: Caller, input: WithdrawalQuoteInput) =>
   quoteRequest(createWithdrawalServices(services), trader, input);
 
 export const prepareWithdrawal = (
-  services: WithdrawalSigningServices,
+  services: WithdrawalLedgerServices,
   trader: Caller,
   requestId: string,
   reviewed: WithdrawalQuote,
 ) => prepareRequest(createWithdrawalServices(services), trader, requestId, reviewed);
 
-export const reconcileWithdrawal = (services: WithdrawalSigningServices, trader: Caller, requestId: string) =>
+export const reconcileWithdrawal = (services: WithdrawalLedgerServices, trader: Caller, requestId: string) =>
   reconcileRequest(createWithdrawalServices(services), trader, requestId);
 
+/** Records the withdrawal requests whose LP allocation Canton holds, even if the trader disconnects first. */
+export const recordWithdrawalRequests = (
+  services: WithdrawalLedgerServices,
+  onError: (error: unknown, requestId: string) => void,
+) => recordLiquidityRequests(createWithdrawalServices(services), onError);
+
 export const submitWithdrawal = (
-  services: WithdrawalSigningServices,
+  services: WithdrawalLedgerServices,
   trader: Caller,
   requestId: string,
   submission: LiquidityRequestSubmission,
