@@ -1,6 +1,6 @@
 import {
   DexClientError,
-  type LiquidityRequestRecord,
+  type LiquidityRequestSummary,
   type PoolSummary,
   type Position,
   type SwapRecovery,
@@ -146,7 +146,7 @@ export interface RequestIdentity {
 export const getLiquidityRequestIdentity = ({
   requestId,
   traderAccountId,
-}: LiquidityRequestRecord): RequestIdentity => ({
+}: LiquidityRequestSummary): RequestIdentity => ({
   key: requestId,
   reference: requestId,
   trader: traderAccountId,

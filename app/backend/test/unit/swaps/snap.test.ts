@@ -42,7 +42,7 @@ describe.skipIf(!hasDatabase)('Snap swap requests', () => {
       }),
     );
     const execute = vi.spyOn(requestLedger, 'executeRequest').mockResolvedValue(undefined);
-    const recorded = vi.spyOn(requestLedger, 'hasRecordedAfter').mockResolvedValue(false);
+    const recorded = vi.spyOn(requestLedger, 'isRecordTimePast').mockResolvedValue(false);
     vi.spyOn(discovery, 'reconcileSwapRequests').mockResolvedValue(undefined);
     const requestId = randomUUID();
     const terms: SwapTerms = {

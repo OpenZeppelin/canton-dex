@@ -19,7 +19,7 @@ export type SettlementSubmission<Result> =
   | { outcome: 'submitted' }
   | { outcome: 'rejected'; ledgerOffset: number; result: Result };
 
-interface SettlementLedger<Request, Result> {
+export interface SettlementLedger<Request, Result> {
   loadOperator(): Promise<string>;
   loadLedgerEnd(): Promise<number>;
   findSettlement(attempt: SettlementAttempt<Request>): Promise<HistoryScan<Result>>;
@@ -34,7 +34,7 @@ interface PendingSettlement<Request> {
   beginOffset: number | null;
 }
 
-interface SettlementStore<Request, Result> {
+export interface SettlementStore<Request, Result> {
   listUnsettledPools(db: Db): Promise<{ poolId: string }[]>;
   findNextSettlement(db: Db, poolId: string): Promise<PendingSettlement<Request> | undefined>;
   insertSettlement(db: Db, requestId: string, attempt: SettlementAttempt<Request>): Promise<void>;

@@ -78,7 +78,7 @@ describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
     });
     const key = vi.spyOn(topology, 'loadEffectiveParty').mockResolvedValue(mapping);
     const execute = vi.spyOn(requestLedger, 'executeRequest').mockResolvedValue(undefined);
-    const recorded = vi.spyOn(requestLedger, 'hasRecordedAfter').mockResolvedValue(false);
+    const recorded = vi.spyOn(requestLedger, 'isRecordTimePast').mockResolvedValue(false);
     const prepare = (leg: SwapRecoveryQuery['leg'], as = subject) =>
       app.request(as, 'POST', path + '/prepare', { inputAllocation, leg });
     const submit = (leg: SwapRecoveryQuery['leg'], signature: string, as = subject) =>

@@ -41,7 +41,7 @@ describe.skipIf(!hasDatabase)('swap dispatch', () => {
     expect((await app.request('different-status-owner', 'GET', path)).statusCode).toBe(404);
     expect((await app.request(subject, 'GET', path.replace('old-grant', 'another-grant'))).statusCode).toBe(404);
     expect((await app.request(subject, 'GET', `${path}&settlementDeadline=2000-01-01T00:00:00Z`)).statusCode).toBe(400);
-    const clock = vi.spyOn(requestLedger, 'hasRecordedAfter').mockResolvedValue(false);
+    const clock = vi.spyOn(requestLedger, 'isRecordTimePast').mockResolvedValue(false);
     const scan = vi.spyOn(discovery, 'reconcileSwapRequests').mockResolvedValue(undefined);
     const status = () => app.request(subject, 'GET', path);
     expect((await status()).json()).toEqual({ requestId: intent.requestId, outcome: 'pending' });
@@ -68,7 +68,7 @@ describe.skipIf(!hasDatabase)('swap dispatch', () => {
     };
     await insertSwapDispatch(app.db, intent);
     const path = `/v1/swap-requests/${intent.requestId}/status?grantCid=${intent.grantCid}`;
-    const clock = vi.spyOn(requestLedger, 'hasRecordedAfter').mockResolvedValue(true);
+    const clock = vi.spyOn(requestLedger, 'isRecordTimePast').mockResolvedValue(true);
     const terms = {
       requestId: intent.requestId,
       direction: 'BaseToQuote' as const,

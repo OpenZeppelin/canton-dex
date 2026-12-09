@@ -1,4 +1,4 @@
-import type { LiquidityRequestRecord, PoolSummary, RequestOptions } from '@canton-dex/client';
+import type { LiquidityRequestSummary, PoolSummary, RequestOptions } from '@canton-dex/client';
 import { LiquidityRequestListQuery } from '@canton-dex/shared';
 import {
   Button,
@@ -21,7 +21,7 @@ import { useRequestPages } from './useRequestPages';
  * request, its pool and when it was created; `columns` adds the kind's own between the pool and the creation time,
  * and `renderActions` a last column. `getRequestIdentity` gives the row key, reference and trader of a request.
  */
-export function OperatorRequestTable<T extends Pick<LiquidityRequestRecord, 'poolId' | 'createdAt'>>({
+export function OperatorRequestTable<T extends Pick<LiquidityRequestSummary, 'poolId' | 'createdAt'>>({
   title,
   listPage,
   getRequestIdentity,

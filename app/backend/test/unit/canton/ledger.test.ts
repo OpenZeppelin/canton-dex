@@ -9,7 +9,7 @@ import {
   getChoiceExercises,
   type Transaction,
   createExerciseCommand,
-  hasRecordedAfter,
+  isRecordTimePast,
   isContractAbsentAtOffset,
   Ledger,
 } from '../../../src/canton/ledger.js';
@@ -169,7 +169,7 @@ it.each([
   ['later', [checkpoint('sync', '2026-12-04T11:30:00.000001Z')], true],
 ] as const)('checks a %s synchronizer checkpoint against the signing deadline', async (_label, times, expected) => {
   const { api, transport } = createFakeLedger({ 'GET /v2/state/ledger-end': { synchronizerTimes: times } });
-  await expect(hasRecordedAfter(api, 'sync', deadline)).resolves.toBe(expected);
+  await expect(isRecordTimePast(api, 'sync', deadline)).resolves.toBe(expected);
   expect(transport.get).toHaveBeenCalledWith('/v2/state/ledger-end', { query: { synchronizer_id: ['sync'] } });
 });
 

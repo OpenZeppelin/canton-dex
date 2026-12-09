@@ -68,7 +68,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS onboarding_proven_or_signed_party
 
 CREATE TABLE IF NOT EXISTS settlements (
     command_id UUID PRIMARY KEY,
-    kind TEXT NOT NULL CHECK (kind IN ('deposit')),
+    kind TEXT NOT NULL CHECK (kind IN ('deposit', 'withdrawal')),
     pool_id TEXT NOT NULL,
     operator_party TEXT NOT NULL,
     begin_offset BIGINT NOT NULL CHECK (begin_offset >= 0),
@@ -97,6 +97,9 @@ CREATE INDEX IF NOT EXISTS deposit_requests_pool_order
 CREATE INDEX IF NOT EXISTS deposit_requests_pending_confirmation
     ON deposit_requests (confirm_after, id) WHERE confirmation IS NULL AND confirm_after IS NOT NULL;
 
+CREATE INDEX IF NOT EXISTS deposit_requests_settlement_queue
+    ON deposit_requests (pool_id, created_at, id) WHERE confirmation IS NOT NULL AND settlement_id IS NULL;
+
 -- The tolerance bound is MAX_LIQUIDITY_BPS in app/shared/src/api/liquidity.ts.
 CREATE TABLE IF NOT EXISTS withdrawal_requests (
     id UUID PRIMARY KEY,
@@ -106,11 +109,19 @@ CREATE TABLE IF NOT EXISTS withdrawal_requests (
     tolerance_bps INTEGER NOT NULL CHECK (tolerance_bps BETWEEN 0 AND 5000),
     preparation JSONB NOT NULL,
     confirmation JSONB,
+    confirm_after TIMESTAMPTZ DEFAULT now(),
+    settlement_id UUID REFERENCES settlements(command_id),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE INDEX IF NOT EXISTS withdrawal_requests_pool_order
     ON withdrawal_requests (pool_id, created_at DESC, id ASC);
+
+CREATE INDEX IF NOT EXISTS withdrawal_requests_pending_confirmation
+    ON withdrawal_requests (confirm_after, id) WHERE confirmation IS NULL AND confirm_after IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS withdrawal_requests_settlement_queue
+    ON withdrawal_requests (pool_id, created_at, id) WHERE confirmation IS NOT NULL AND settlement_id IS NULL;
 
 CREATE TABLE IF NOT EXISTS swap_dispatches (
     trader_party TEXT NOT NULL,

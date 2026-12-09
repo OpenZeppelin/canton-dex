@@ -72,7 +72,7 @@ export async function submitSnapSwapRecovery(
   let expired = false;
   let failure: unknown;
   if (isPreparationExpired(snap.expiresAt)) {
-    expired = await requestLedger.hasRecordedAfter(synchronizerId, snap.expiresAt).catch(() => false);
+    expired = await requestLedger.isRecordTimePast(synchronizerId, snap.expiresAt).catch(() => false);
   } else {
     const party = await loadRecoverySigner(partyId, synchronizerId);
     verifyPreparationSignature(party.publicKey, snap.hash, signature);

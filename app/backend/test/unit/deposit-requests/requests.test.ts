@@ -203,7 +203,7 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
     const poolId = fixture.depositPoolId;
     const input = { poolId, side: 'base' as const, amount: '2', slippageBps: 50 };
     const pool = { ...fixture.reserves, stateCid: fixture.stateCid, baseDecimals: 6, quoteDecimals: 6 };
-    const evidence = { ...fixture.allocations, updateId: 'update', ledgerOffset: 101, nodeId: 3 };
+    const recorded = { ...fixture.allocations, updateId: 'update', ledgerOffset: 101, nodeId: 3 };
     const hash = randomBytes(32);
     const findPool = vi.mocked(deposits.findDepositPool, { partial: true });
     const requestQuote = (subject: string, amount = input.amount) =>
@@ -236,7 +236,7 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
     beforeEach(() => {
       for (const method of Object.values(deposits)) method.mockReset();
       findPool.mockResolvedValue(pool);
-      deposits.loadDepositOffset.mockResolvedValue(100);
+      deposits.loadLedgerEnd.mockResolvedValue(100);
       vi.mocked(deposits.prepareDeposit, { partial: true, deep: true }).mockImplementation(
         (_, { partyId, synchronizerId, wallet }) => {
           const command = { partyId, synchronizerId, grantContractId: 'access' };
@@ -300,8 +300,8 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
     it('returns one saved preparation when two tabs prepare different transactions for the same request', async () => {
       const { prepare, quote } = await quoteSignerDeposit('deposit-race');
       const bothReady = Promise.withResolvers<number>();
-      deposits.loadDepositOffset.mockImplementation(() => {
-        if (deposits.loadDepositOffset.mock.calls.length === 2) bothReady.resolve(100);
+      deposits.loadLedgerEnd.mockImplementation(() => {
+        if (deposits.loadLedgerEnd.mock.calls.length === 2) bothReady.resolve(100);
         return bothReady.promise;
       });
       const [first, second] = await Promise.all([prepare(quote), prepare(quote)]);
@@ -329,12 +329,12 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
       expect((await submit()).json()).toEqual({ outcome: 'pending', requestId });
       await app.restart();
       expect((await depositRoutes('deposit-stranger', requestId).status()).statusCode).toBe(404);
-      deposits.findDepositAllocations.mockResolvedValue(evidence);
+      deposits.findDepositAllocations.mockResolvedValue(recorded);
       expect((await status()).json()).toEqual({ outcome: 'confirmed', requestId });
       const query = { beginOffset: 100, preparation: saved, settlementId: toDepositSettlementId(terms) };
       expect(deposits.findDepositAllocations.mock.lastCall?.[0]).toEqual(query);
       const stored = app.db.selectFrom('deposit_requests').select('confirmation').where('id', '=', requestId);
-      await expect(stored.executeTakeFirst()).resolves.toEqual({ confirmation: evidence });
+      await expect(stored.executeTakeFirst()).resolves.toEqual({ confirmation: recorded });
       deposits.findDepositAllocations.mockClear();
       expect((await submit()).json()).toEqual({ outcome: 'confirmed', requestId });
       expect(deposits.findDepositAllocations).not.toHaveBeenCalled();
@@ -372,7 +372,7 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
       const { requestId, prepare, status, submit } = depositRoutes(subject);
       expect((await prepare(quote)).json()).toMatchObject({ wallet: 'cip103', requestId, quote, outcome: 'prepared' });
       expect((await submit('signed')).statusCode).toBe(403);
-      deposits.findDepositAllocations.mockResolvedValue(evidence);
+      deposits.findDepositAllocations.mockResolvedValue(recorded);
       expect((await status()).json()).toEqual({ outcome: 'confirmed', requestId });
       expect((await submit('signed')).statusCode).toBe(403);
       expect(deposits.executeDeposit).not.toHaveBeenCalled();
@@ -383,10 +383,10 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
       assert(saved.wallet === 'snap');
       await app.restart();
       vi.spyOn(Date, 'now').mockReturnValue(Date.parse(saved.snap.expiresAt));
-      deposits.hasRecordedAfter.mockResolvedValue(false);
+      deposits.isRecordTimePast.mockResolvedValue(false);
       expect((await status()).json()).toEqual({ outcome: 'pending', requestId });
       expect((await prepare(quote)).json()).toEqual({ outcome: 'pending', requestId });
-      deposits.hasRecordedAfter.mockResolvedValue(true);
+      deposits.isRecordTimePast.mockResolvedValue(true);
       expect((await status()).json()).toEqual({ outcome: 'expired', requestId });
       expect((await prepare(quote)).json()).toEqual({ outcome: 'expired', requestId });
       expect(deposits.prepareDeposit).toHaveBeenCalledOnce();
@@ -400,23 +400,23 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
       const deadline = Date.parse(quote.settlementDeadline);
       const now = vi.spyOn(Date, 'now').mockReturnValue(deadline);
       expect((await status()).json()).toEqual({ outcome: 'pending', requestId });
-      expect(deposits.hasRecordedAfter).not.toHaveBeenCalled();
+      expect(deposits.isRecordTimePast).not.toHaveBeenCalled();
 
       const recordDeadline = new Date(deadline + 60_000).toISOString();
       now.mockReturnValue(Date.parse(recordDeadline));
-      deposits.hasRecordedAfter.mockResolvedValue(false);
+      deposits.isRecordTimePast.mockResolvedValue(false);
       expect((await status()).json()).toEqual({ outcome: 'pending', requestId });
-      deposits.hasRecordedAfter.mockResolvedValue(true);
+      deposits.isRecordTimePast.mockResolvedValue(true);
       expect((await status()).json()).toEqual({ outcome: 'expired', requestId });
       expect((await prepare(quote)).json()).toEqual({ outcome: 'expired', requestId });
-      expect(deposits.hasRecordedAfter).toHaveBeenCalledWith(prepared.command.synchronizerId, recordDeadline);
+      expect(deposits.isRecordTimePast).toHaveBeenCalledWith(prepared.command.synchronizerId, recordDeadline);
       expect(deposits.prepareDeposit).toHaveBeenCalledOnce();
       now.mockRestore();
     });
 
     it.each([
       ['missing allocation', undefined, 409, { code: 'DEPOSIT_REJECTED' }],
-      ['prior commit', evidence, 200, { outcome: 'confirmed' }],
+      ['prior commit', recorded, 200, { outcome: 'confirmed' }],
     ] as const)('reconciles an explicit participant rejection against a %s', async (label, found, code, body) => {
       const { submit } = await prepareSignerDeposit(toSubject('deposit-rejected', label));
       deposits.findDepositAllocations.mockResolvedValueOnce(undefined).mockResolvedValue(found);

@@ -17,6 +17,8 @@ import type {
   FaucetRequest,
   FaucetSubmission,
   LiquidityRequestListQuery,
+  LiquidityRequestPage,
+  LiquidityRequestSummary,
   LiquidityRequestStatus,
   LiquidityRequestSubmission,
   Onboarding,
@@ -216,7 +218,8 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
     }
     return result;
   }
-  function loadRequestPage<T>(
+  /** Loads one page of the route's requests, newest first. */
+  function loadRequestPage<T extends LiquidityRequestPage<LiquidityRequestSummary> | SwapRequestPage>(
     route: string,
     { cursor, search, ...options }: LiquidityRequestListQuery & RequestOptions,
   ) {

@@ -273,7 +273,7 @@ async function confirmSwapRequest(
     // Scan through the participant checkpoint before declaring the dispatch expired.
     expired =
       isPreparationExpired(deadline) &&
-      (await requestLedger.hasRecordedAfter(dispatch.synchronizer_id, deadline).catch(() => false));
+      (await requestLedger.isRecordTimePast(dispatch.synchronizer_id, deadline).catch(() => false));
   }
   await requireSwapHistory(db);
   const found = await committed.executeTakeFirst();
