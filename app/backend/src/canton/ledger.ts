@@ -195,6 +195,18 @@ export async function isPackageRegistered(api: LedgerApi, packageId: string): Pr
   return packageStatus === 'PACKAGE_STATUS_REGISTERED';
 }
 
+/** Reads the visible creation and archival of a contract, optionally with its disclosure. */
+function loadContractEvents(api: LedgerApi, contractId: string, reader: string, includeCreatedEventBlob = false) {
+  const value = includeCreatedEventBlob ? { includeCreatedEventBlob } : {};
+  const filter = { identifierFilter: { WildcardFilter: { value } } };
+  return api.post('/v2/events/events-by-contract-id', {
+    body: {
+      contractId,
+      eventFormat: { filtersByParty: { [reader]: { cumulative: [filter] } } },
+    },
+  });
+}
+
 /** Looks up a live contract visible to the reader, optionally with its disclosure. */
 export async function findActiveContractEvent(
   api: LedgerApi,
@@ -202,16 +214,16 @@ export async function findActiveContractEvent(
   reader: string,
   includeCreatedEventBlob = false,
 ) {
-  const value = includeCreatedEventBlob ? { includeCreatedEventBlob } : {};
-  const filter = { identifierFilter: { WildcardFilter: { value } } };
-  const { created, archived } = await api.post('/v2/events/events-by-contract-id', {
-    body: {
-      contractId,
-      eventFormat: { filtersByParty: { [reader]: { cumulative: [filter] } } },
-    },
-  });
+  const { created, archived } = await loadContractEvents(api, contractId, reader, includeCreatedEventBlob);
   const event = created?.createdEvent;
   return !archived && event?.contractId === contractId ? event : undefined;
+}
+
+/** Returns the archive offset when the participant supplies a matching archival event visible to the reader. */
+export async function findArchivedContractOffset(api: LedgerApi, contractId: string, reader: string) {
+  const { archived } = await loadContractEvents(api, contractId, reader);
+  const event = archived?.archivedEvent;
+  if (event?.contractId === contractId && Number.isSafeInteger(event.offset) && event.offset > 0) return event.offset;
 }
 
 /** Returns the package ID of an active contract the reader can see. */
@@ -246,6 +258,15 @@ export async function listUserRights(api: LedgerApi, userId: string) {
 export type Command = LedgerCommonSchemas['Command'];
 
 export type Transaction = LedgerCommonSchemas['JsTransaction'];
+
+/** Returns exercises of the named choice on the exact template, in transaction order. */
+export function getChoiceExercises(tx: Transaction, templateId: string, choice: string) {
+  return tx.events.flatMap((event) => {
+    if (!('ExercisedEvent' in event)) return [];
+    const exercise = event.ExercisedEvent;
+    return exercise.templateId === templateId && exercise.choice === choice ? [exercise] : [];
+  });
+}
 
 /** The OAuth client supplies the credentials. The service user ID goes on submitted commands. */
 interface ServiceIdentity {
@@ -318,13 +339,13 @@ export async function listActiveContracts(
   });
 }
 
-/** Reads creation events for a template or interface filter at one ledger end, across all pages. */
-export async function listActiveEvents(
+/** Streams entries at a fixed offset. Throws if a page changes the snapshot or repeats a cursor. */
+async function* listActiveContractEntries(
   api: LedgerApi,
   activeAtOffset: number,
   eventFormat: ReturnType<typeof EventFilterBySetup>,
 ) {
-  const events: LedgerCommonSchemas['CreatedEvent'][] = [];
+  if (!Number.isSafeInteger(activeAtOffset) || activeAtOffset < 0) throw new Error('Invalid active-contract offset');
   let pageToken = '';
   const seen = new Set<string>();
   // UPGRADE(wallet-sdk 1.7): its raw continuation filters on createArgument.owner; its paginated
@@ -339,15 +360,51 @@ export async function listActiveEvents(
       },
     });
     if (page.activeAtOffset !== activeAtOffset) throw new Error('Participant changed the active-contract snapshot');
-    for (const { contractEntry } of page.activeContracts) {
-      if (contractEntry && 'JsActiveContract' in contractEntry)
-        events.push(contractEntry.JsActiveContract.createdEvent);
-    }
     pageToken = page.nextPageToken ?? '';
+    if (typeof pageToken !== 'string') throw new Error('Invalid active-contract cursor');
     if (pageToken && seen.has(pageToken)) throw new Error('Participant repeated the active-contract cursor');
     seen.add(pageToken);
+    if (!Array.isArray(page.activeContracts)) throw new Error('Invalid active-contract page');
+    yield* page.activeContracts;
   } while (pageToken);
+}
+
+/** Reads creation events for a template or interface filter at one ledger end, across all pages. */
+export async function listActiveEvents(
+  api: LedgerApi,
+  activeAtOffset: number,
+  eventFormat: ReturnType<typeof EventFilterBySetup>,
+) {
+  const events: LedgerCommonSchemas['CreatedEvent'][] = [];
+  for await (const { contractEntry } of listActiveContractEntries(api, activeAtOffset, eventFormat)) {
+    if (contractEntry && 'JsActiveContract' in contractEntry) events.push(contractEntry.JsActiveContract.createdEvent);
+  }
   return events;
+}
+
+/**
+ * Checks a stakeholder's snapshot for the contract.
+ * Supply a template query known to cover the contract, or omit it to scan all templates visible to the reader.
+ * Returns true only after checking every page.
+ */
+export async function isContractAbsentAtOffset(
+  api: LedgerApi,
+  reader: string,
+  contractId: string,
+  offset: number,
+  templateQuery?: string,
+): Promise<boolean> {
+  const identifierFilter = templateQuery
+    ? { TemplateFilter: { value: { templateId: templateQuery } } }
+    : { WildcardFilter: { value: {} } };
+  const eventFormat = { filtersByParty: { [reader]: { cumulative: [{ identifierFilter }] } } };
+  for await (const { contractEntry } of listActiveContractEntries(api, offset, eventFormat)) {
+    if (!contractEntry || !('JsActiveContract' in contractEntry)) return false;
+    const event = contractEntry.JsActiveContract.createdEvent;
+    if (!event.templateId || typeof event.templateId !== 'string' || requireText(event.contractId) === contractId)
+      return false;
+  }
+  return true;
 }
 
 /** One service identity's connection to the participant: typed Ledger API calls, the Wallet SDK and snapshot reads. */
