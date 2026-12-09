@@ -182,7 +182,8 @@ export async function prepareRequest<Q extends RequestQuote, P extends PreparedR
   return preparation;
 }
 
-async function confirmRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
+/** Records allocations found on Canton. Expiry requires a synchronizer checkpoint and a complete history scan. */
+export async function confirmRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
   services: RequestKindServices<Q, P>,
   stored: StoredRequestPreparation<P>,
   confirmed: boolean,

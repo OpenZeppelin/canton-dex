@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { PoolSummary, ReviewDecision } from '@canton-dex/client';
+import { decimalToUnits } from '@canton-dex/shared';
 import { TopologyMismatch, verifyPreparedTopology } from '@canton-dex/shared/topology';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -37,17 +38,11 @@ describe('the seeded venue', () => {
     const profile = await operator.client.loadProfile();
     expect(profile.role).toBe('OPERATOR');
     expect(profile.partyId).toMatch(new RegExp(`^${partyPrefix}-operator::1220[0-9a-f]{64}$`));
-    // TEMPORARY(deposit flow): the reserves hold bob's seeded deposit of 100 cUSDC, and the base it pairs with, on top of the seed.
     const demoPools = [
       {
         baseSymbol: 'dCBTC',
         spotPrice: '100000',
-        reserves: {
-          baseReserve: '10.001',
-          quoteReserve: '1000100',
-          lpTokenSupply: '3162.5938879343',
-          lockedSupply: '3162.2776601683',
-        },
+        reserves: { lockedSupply: '3162.2776601683' },
       },
       {
         baseSymbol: 'deXAU',
@@ -60,7 +55,7 @@ describe('the seeded venue', () => {
         },
       },
     ];
-    expect(delegatedPools).toEqual(
+    expect(delegatedPools).toMatchObject(
       demoPools.map(({ baseSymbol, spotPrice, reserves }) => ({
         poolId: expect.any(String) as string,
         name: `${baseSymbol}/cUSDC`,
@@ -75,6 +70,12 @@ describe('the seeded venue', () => {
         reserves,
       })),
     );
+    // The deposit E2E can add liquidity to dCBTC before this file runs.
+    const btcReserves = delegatedPools.find(({ baseSymbol }) => baseSymbol === 'dCBTC')?.reserves;
+    if (!btcReserves) throw new Error('The seeded dCBTC pool has no reserves');
+    expect(decimalToUnits(btcReserves.baseReserve)).toBeGreaterThanOrEqual(decimalToUnits('10.001'));
+    expect(decimalToUnits(btcReserves.quoteReserve)).toBeGreaterThanOrEqual(decimalToUnits('1000100'));
+    expect(decimalToUnits(btcReserves.lpTokenSupply)).toBeGreaterThanOrEqual(decimalToUnits('3162.5938879343'));
     expect(await listPoolsByName(await signIn('bob', 'bob'))).toEqual(delegatedPools);
 
     const trader = await signUpTrader();

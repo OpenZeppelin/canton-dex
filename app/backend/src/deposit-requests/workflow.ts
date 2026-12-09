@@ -13,6 +13,7 @@ import {
 import type { Caller } from '../iam/authentication.js';
 import { saveRequestConfirmation } from '../liquidity-requests/store.js';
 import {
+  confirmRequest,
   createPoolCannotQuote,
   listOperatorRequests,
   prepareRequest,
@@ -26,7 +27,13 @@ import type { Db } from '../platform/database.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
 import type { PoolQueries } from '../venue/workflow.js';
 import type { depositLedger } from './deposit-ledger.js';
-import { findDepositPreparation, loadDepositRequestPage, saveDepositPreparation } from './store.js';
+import {
+  claimDepositsToConfirm,
+  findDepositPreparation,
+  loadDepositRequestPage,
+  markDepositConfirmationExpired,
+  saveDepositPreparation,
+} from './store.js';
 
 export type DepositRequestServices = PoolQueries & { readonly db: Db };
 type DepositSigningServices = { readonly db: Db; readonly ledger: typeof depositLedger };
@@ -81,6 +88,31 @@ export const prepareDeposit = (
 
 export const reconcileDeposit = (services: DepositSigningServices, trader: Caller, requestId: string) =>
   reconcileRequest(createDepositServices(services), trader, requestId);
+
+const CONFIRMATION_BATCH_SIZE = 8;
+const CONFIRMATION_RETRY_MS = 5_000;
+
+/**
+ * Confirms the deposits whose allocations Canton holds, even if the trader disconnects before the DEX hears from
+ * them, and stops checking those the ledger proves expired.
+ */
+export async function confirmLockedDeposits(
+  services: DepositSigningServices,
+  onError: (error: unknown, requestId: string) => void,
+) {
+  const pending = await claimDepositsToConfirm(services.db, CONFIRMATION_BATCH_SIZE, CONFIRMATION_RETRY_MS);
+  const requests = createDepositServices(services);
+  await Promise.all(
+    pending.map(async (stored) => {
+      try {
+        const status = await confirmRequest(requests, stored, false);
+        if (status.outcome === 'expired') await markDepositConfirmationExpired(services.db, status.requestId);
+      } catch (error) {
+        onError(error, stored.preparation.requestId);
+      }
+    }),
+  );
+}
 
 export const submitDeposit = (
   services: DepositSigningServices,
