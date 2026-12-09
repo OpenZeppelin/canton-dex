@@ -12,7 +12,7 @@ import { status as grpcStatus } from '@grpc/grpc-js';
 import { sql } from 'kysely';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { signingWindowMs } from '../../../src/canton/helpers.js';
-import { depositLedger } from '../../../src/deposit-requests/deposit-ledger.js';
+import { depositLedger } from '../../../src/deposits/deposit-ledger.js';
 import * as fixture from '../../deposit-fixture.js';
 import {
   createGrantFor,
@@ -23,7 +23,7 @@ import {
   useOnboardingApp,
 } from '../onboarding/harness.js';
 
-vi.mock(import('../../../src/deposit-requests/deposit-ledger.js'));
+vi.mock(import('../../../src/deposits/deposit-ledger.js'));
 
 const basePath = '/v1/deposit-requests';
 const bitcoin = createReviewablePool('bitcoin-pool');
@@ -111,7 +111,7 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
 
   it('pages by exact timestamp and ID through ties and a newer insert', async () => {
     const pool = createReviewablePool(randomUUID());
-    const tiedIds = Array.from({ length: 27 }, () => randomUUID()).sort();
+    const tiedIds = Array.from({ length: 27 }, () => randomUUID()).toSorted();
     const olderId = randomUUID();
     loadOperatorPools.mockResolvedValue({ outcome: 'delegated', pools: [pool] });
     await seedRequests('alice', pool.poolId, tiedIds, '2026-11-01T00:00:00.000002Z');
@@ -141,7 +141,7 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
     const newest = { ...createReviewablePool(randomUUID()), name: 'Coffee/USDC' };
     const target = { ...createReviewablePool(`pool-gold-${randomUUID()}`), name: 'Gold %_/USDC' };
     const hidden = { ...target, poolId: `pool-gold-${randomUUID()}` };
-    const newestIds = Array.from({ length: 26 }, () => randomUUID()).sort();
+    const newestIds = Array.from({ length: 26 }, () => randomUUID()).toSorted();
     const targetId = randomUUID();
     loadOperatorPools.mockResolvedValue({ outcome: 'delegated', pools: [newest, target] });
     const trader = toSubject('deposit-search', label);

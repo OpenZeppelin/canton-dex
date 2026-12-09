@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { SETTLE_DEPOSITS_CHOICE, settlementLedger } from '../../../src/deposit-requests/settlement-ledger.js';
+import { SETTLE_DEPOSITS_CHOICE, settlementLedger } from '../../../src/deposits/settlement-ledger.js';
 import * as canton from '../../../src/canton/ledger.js';
 import * as venue from '../../../src/venue/pools.js';
 import {

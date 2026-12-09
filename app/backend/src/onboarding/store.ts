@@ -374,7 +374,7 @@ export function createIssuanceClaim(db: Db, id: string, commandId: string, begin
     /** Keeps the command ID for recovery when the ledger outcome is uncertain. */
     markUnresolved: () => thisClaim.set({ issuance_unresolved: true }).execute(),
     /** Records the confirmed grants and clears the unresolved flag. */
-    saveSteps: (steps: LedgerStep[]) =>
+    saveSteps: (steps: readonly LedgerStep[]) =>
       thisClaim.set({ ledger_steps: JSON.stringify(steps), issuance_unresolved: false }).execute(),
   };
 }

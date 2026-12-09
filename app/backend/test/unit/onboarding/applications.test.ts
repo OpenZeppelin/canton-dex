@@ -304,7 +304,7 @@ describe.skipIf(!hasDatabase)('applications', () => {
       expect(ids.indexOf(first.id)).toBeGreaterThanOrEqual(0);
       expect(ids.indexOf(second.id)).toBeGreaterThan(ids.indexOf(first.id));
       expect(listed.map((onboarding) => onboarding.createdAt)).toEqual(
-        listed.map((onboarding) => onboarding.createdAt).sort(),
+        listed.map((onboarding) => onboarding.createdAt).toSorted(),
       );
     });
   });

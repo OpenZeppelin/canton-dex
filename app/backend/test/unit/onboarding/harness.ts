@@ -144,7 +144,7 @@ export function useOnboardingApp() {
   });
 
   afterAll(async () => {
-    for (const close of cleanup.reverse()) await close();
+    for (const close of cleanup.toReversed()) await close();
   });
 
   // Every test starts from the same Canton behaviour: nothing is registered and nothing is issued.

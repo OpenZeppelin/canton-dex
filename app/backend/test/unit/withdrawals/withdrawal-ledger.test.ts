@@ -54,7 +54,7 @@ it('prepares the reviewed Snap exercise with one LP holding of the trader that c
     createLpHolding('small', '1'),
     createLpHolding('foreign', '9', 'another-trader'),
   ]);
-  await expect(prepareWithdrawal(registeredParty)).rejects.toThrow('one available holding of at least 2 LP');
+  await expect(prepareWithdrawal(registeredParty)).rejects.toThrow(`one available holding of at least 2 ${lpId}`);
   expect(transport.post).not.toHaveBeenCalled();
 
   listHoldings.mockResolvedValueOnce([createLpHolding('small', '1'), createLpHolding('lp', '3')]);
@@ -73,7 +73,7 @@ describe('the venue history', () => {
   const query = {
     beginOffset: 10,
     preparation: { requestId: terms.requestId, command },
-    settlementId: 'withdrawal:withdrawal-1:20000000000:19900000000:59700000000:1796383800000000',
+    settlementId: 'withdrawal:withdrawal-1:20000000000:19900000000:59700000000:1796383800000000' as const,
   };
   // Canton renders every Decimal with ten places.
   const ledgerTerms = { ...terms, lpAmount: '2.0000000000', minBaseOut: '1.9900000000', minQuoteOut: '5.9700000000' };

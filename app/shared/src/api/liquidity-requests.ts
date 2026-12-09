@@ -1,6 +1,6 @@
 import { Type, type Static } from '@sinclair/typebox';
 import { decimalToUnits } from './amounts.js';
-import { walletSignature, type DisclosedContract } from './helpers.js';
+import { toTimestampMicros, walletSignature, type DisclosedContract } from './helpers.js';
 import type { PoolSummary } from './onboarding.js';
 import { isPreparationExpired } from './party.js';
 
@@ -52,6 +52,19 @@ export type LiquidityRequestKind = 'deposit' | 'withdrawal';
 export interface LiquidityRequestTerms {
   requestId: string;
   settlementDeadline: string;
+}
+
+/** The allocation reference `Lib.Liquidity` gives a request's legs, which starts with the request kind. */
+export type SettlementId<K extends LiquidityRequestKind = LiquidityRequestKind> = `${K}:${string}`;
+
+/** The settlement ID of the terms: the request ID, each amount in units of 10^-10 and the deadline in microseconds. */
+export function toSettlementId<K extends LiquidityRequestKind>(
+  kind: K,
+  terms: LiquidityRequestTerms,
+  amounts: readonly string[],
+): SettlementId<K> {
+  const deadline = toTimestampMicros(terms.settlementDeadline);
+  return `${kind}:${[terms.requestId, ...amounts.map(decimalToUnits), deadline].join(':')}`;
 }
 
 /** Where a prepared liquidity request stands: locked by Canton, still open, or past the time it could commit. */

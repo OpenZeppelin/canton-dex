@@ -3,13 +3,13 @@ import type { Profile } from '@canton-dex/shared';
 import { sql } from 'kysely';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ledgerTimeToleranceMs } from '../../../src/canton/helpers.js';
-import { depositLedger } from '../../../src/deposit-requests/deposit-ledger.js';
-import { depositSettlementStore, saveDepositPreparation } from '../../../src/deposit-requests/store.js';
-import { confirmLockedDeposits } from '../../../src/deposit-requests/workflow.js';
+import { depositLedger } from '../../../src/deposits/deposit-ledger.js';
+import { depositSettlementStore, saveDepositPreparation } from '../../../src/deposits/store.js';
+import { confirmLockedDeposits } from '../../../src/deposits/workflow.js';
 import { allocations, createStoredDepositPreparation, depositPoolId, depositTerms } from '../../deposit-fixture.js';
 import { hasDatabase, useOnboardingApp } from '../onboarding/harness.js';
 
-vi.mock(import('../../../src/deposit-requests/deposit-ledger.js'));
+vi.mock(import('../../../src/deposits/deposit-ledger.js'));
 
 describe.skipIf(!hasDatabase)('background deposit confirmation', () => {
   const app = useOnboardingApp();

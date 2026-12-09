@@ -41,7 +41,7 @@ export function findWithdrawalPreparation(db: Db, requestId: string) {
 export function saveWithdrawalPreparation(
   db: Db,
   traderAccountId: string,
-  preparation: StoredRequestPreparation<WithdrawalPreparation>,
+  preparation: StoredRequestPreparation<WithdrawalPreparation, 'withdrawal'>,
 ) {
   const { requestId, quote } = preparation.preparation;
   return db

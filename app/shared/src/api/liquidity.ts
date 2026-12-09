@@ -1,4 +1,12 @@
-import { DAML_DECIMAL_PLACES, DECIMAL, decimalToUnits, unitsToDecimal } from './amounts.js';
+import {
+  DAML_DECIMAL_PLACES,
+  DECIMAL,
+  decimalToUnits,
+  isPositiveDecimal,
+  isQuantized,
+  isTokenPrecision,
+  unitsToDecimal,
+} from './amounts.js';
 
 /** The direction a ratio is rounded in at the token's precision, as `Lib.Math.Rounding` names it. */
 export type Rounding = 'down' | 'up';
@@ -16,6 +24,32 @@ export interface PoolReserves {
 export interface Redemption {
   baseAmount: string;
   quoteAmount: string;
+}
+
+/** The decimal places of each pool token, as the pool's token records state them. */
+export interface TokenPrecisions {
+  baseDecimals: number;
+  quoteDecimals: number;
+}
+
+/** What a deposit or withdrawal quote reads of a pool. */
+export type QuotablePool = Pick<PoolReserves, 'baseReserve' | 'quoteReserve' | 'lpTokenSupply'> & TokenPrecisions;
+
+/** Whether the pool has positive reserves and supply, and precisions its tokens can have. */
+export function isQuotablePool(pool: QuotablePool): boolean {
+  return (
+    [pool.baseReserve, pool.quoteReserve, pool.lpTokenSupply].every(isPositiveDecimal) &&
+    [pool.baseDecimals, pool.quoteDecimals].every(isTokenPrecision)
+  );
+}
+
+/** Whether both token amounts are decimal text at their tokens' precision, and the precisions are valid. */
+export function isQuotedAtPrecision(quote: Redemption & TokenPrecisions): boolean {
+  return (
+    [quote.baseDecimals, quote.quoteDecimals].every(isTokenPrecision) &&
+    isQuantized(quote.baseAmount, quote.baseDecimals) &&
+    isQuantized(quote.quoteAmount, quote.quoteDecimals)
+  );
 }
 
 /** A trader's LP tokens of one pool: the amounts held, the share of the pool and what they redeem to today. */
@@ -65,6 +99,14 @@ export function calculateLiquidityRatio(
 /** The basis points in one whole: a tolerance of `BASIS_POINTS` would accept nothing back. */
 export const BASIS_POINTS = 10_000;
 
+/** The highest deposit slippage or withdrawal tolerance a trader may sign: half the estimate. */
+export const MAX_LIQUIDITY_BPS = 5_000;
+
+/** Whether a deposit slippage or withdrawal tolerance is a whole number of basis points up to `MAX_LIQUIDITY_BPS`. */
+export function isLiquidityBps(bps: number): boolean {
+  return Number.isInteger(bps) && bps >= 0 && bps <= MAX_LIQUIDITY_BPS;
+}
+
 /**
  * The least each payout of the quote may settle at: `toleranceBps` below it, rounded up to its token's precision so no
  * payout settles further below the quote than the tolerance.
@@ -72,7 +114,7 @@ export const BASIS_POINTS = 10_000;
 export function calculateMinimumPayouts(
   quote: Redemption,
   toleranceBps: number,
-  { baseDecimals, quoteDecimals }: { baseDecimals: number; quoteDecimals: number },
+  { baseDecimals, quoteDecimals }: TokenPrecisions,
 ): Redemption {
   if (!Number.isInteger(toleranceBps) || toleranceBps < 0 || toleranceBps >= BASIS_POINTS)
     throw new RangeError(`A tolerance is a whole number of basis points below ${String(BASIS_POINTS)}`);
@@ -88,7 +130,7 @@ export function calculateMinimumPayouts(
 export function calculateRedemption(
   reserves: Pick<PoolReserves, 'baseReserve' | 'quoteReserve' | 'lpTokenSupply'>,
   lpAmount: string,
-  { baseDecimals, quoteDecimals }: { baseDecimals: number; quoteDecimals: number },
+  { baseDecimals, quoteDecimals }: TokenPrecisions,
 ): Redemption {
   return {
     baseAmount: calculateLiquidityRatio(baseDecimals, 'down', lpAmount, reserves.baseReserve, reserves.lpTokenSupply),

@@ -42,7 +42,7 @@ type DepositSigningServices = { readonly db: Db; readonly ledger: typeof deposit
 function createDepositServices({
   db,
   ledger,
-}: DepositSigningServices): RequestKindServices<DepositQuote, DepositPreparation> {
+}: DepositSigningServices): RequestKindServices<DepositQuote, DepositPreparation, 'deposit'> {
   return {
     kind: 'deposit',
     db,

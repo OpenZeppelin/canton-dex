@@ -81,7 +81,7 @@ function parseIssuance(
         throw new Error('Unexpected pool access in issuance transaction');
       return { issuer, poolId: requireText(grant.poolCid), contractId };
     });
-  if (!isDeepStrictEqual(grants.map((grant) => grant.poolId).sort(), poolIds.toSorted())) {
+  if (!isDeepStrictEqual(grants.map((grant) => grant.poolId).toSorted(), poolIds.toSorted())) {
     throw new Error('Committed grants differ from the approved pools');
   }
   return { updateId: transaction.updateId, grants };
@@ -133,7 +133,7 @@ async function findIssuance(
       }
       return requireText(exercised.exerciseResult);
     });
-  if (!isDeepStrictEqual(grantedContractIds.sort(), issuance.grants.map((grant) => grant.contractId).sort())) {
+  if (!isDeepStrictEqual(grantedContractIds.toSorted(), issuance.grants.map((grant) => grant.contractId).toSorted())) {
     throw new Error('Grant contracts differ from the delegation exercise results');
   }
   return { end, issuance };

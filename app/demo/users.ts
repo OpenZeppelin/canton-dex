@@ -79,7 +79,7 @@ async function linkDemoParty(
 export async function onboardDemoUser(
   demo: DemoUsers,
   username: string,
-  poolIds: string[],
+  poolIds: readonly string[],
   password = username,
 ): Promise<string> {
   const { db, admin } = demo;

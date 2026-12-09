@@ -6,6 +6,7 @@ import type { Exercise, PreparedTransaction, Value } from '@canton-network/core-
 import { decodePreparedTransaction, hashPreparedTransaction } from '@canton-network/core-tx-visualizer';
 import {
   decimalToUnits,
+  isSameAmount,
   FAUCET_CLAIM_CHOICE,
   FAUCET_GRANT_MODULE,
   FAUCET_GRANT_TEMPLATE,
@@ -163,7 +164,7 @@ export async function verifyPreparedClaim(
       amounts.every(
         ({ instrumentId, amount }, index) =>
           instrumentId === preparation.amounts[index]?.instrumentId &&
-          decimalToUnits(amount) === decimalToUnits(preparation.amounts[index].amount),
+          isSameAmount(amount, preparation.amounts[index].amount),
       ),
     'The grant holds other amounts than the venue described',
   );

@@ -3,15 +3,15 @@ import type { Profile } from '@canton-dex/shared';
 import { status as grpcStatus } from '@grpc/grpc-js';
 import { sql } from 'kysely';
 import { assert, beforeEach, describe, expect, it, vi } from 'vitest';
-import { settlementLedger } from '../../../src/deposit-requests/settlement-ledger.js';
+import { settlementLedger } from '../../../src/deposits/settlement-ledger.js';
 import { createSettlementEngine } from '../../../src/settlements/settlement-engine.js';
-import { depositSettlementStore, saveDepositPreparation } from '../../../src/deposit-requests/store.js';
+import { depositSettlementStore, saveDepositPreparation } from '../../../src/deposits/store.js';
 import { saveRequestConfirmation } from '../../../src/liquidity-requests/store.js';
 import type { SettlementResult } from '../../../src/platform/database.js';
 import { allocations, createStoredDepositPreparation } from '../../deposit-fixture.js';
 import { hasDatabase, useOnboardingApp } from '../onboarding/harness.js';
 
-vi.mock(import('../../../src/deposit-requests/settlement-ledger.js'));
+vi.mock(import('../../../src/deposits/settlement-ledger.js'));
 
 const settled = { outcome: 'settled', receiptCid: 'receipt', stateCid: 'successor', updateId: 'settlement' } as const;
 const archivedGrant = { outcome: 'grant-archived', contractId: 'archived-grant', ledgerOffset: 120 } as const;

@@ -1,9 +1,11 @@
 import { Type, type Static } from '@sinclair/typebox';
-import { MAX_DEPOSIT_SLIPPAGE_BPS, verifyDepositLimits } from '../deposit-quote.js';
-import { DAML_DECIMAL_PLACES, DECIMAL, POSITIVE_DECIMAL, decimalToUnits } from './amounts.js';
+import { verifyDepositLimits } from '../deposit-quote.js';
+import { MAX_LIQUIDITY_BPS } from './liquidity.js';
+import { DAML_DECIMAL_PLACES, DECIMAL, POSITIVE_DECIMAL, isSameAmount } from './amounts.js';
 import { createNonBlank, toTimestampMicros } from './helpers.js';
 import {
   findHolding,
+  toSettlementId,
   verifyLiquidityCommand,
   type HoldingCandidate,
   type LiquidityRequestPage,
@@ -11,6 +13,7 @@ import {
   type LiquidityRequestStatus,
   type LiquidityPreparation,
   type PoolInstrument,
+  type SettlementId,
 } from './liquidity-requests.js';
 
 const depositAmount = Type.String({ pattern: POSITIVE_DECIMAL.source });
@@ -22,7 +25,7 @@ export const DepositQuoteInput = Type.Object(
     poolId: createNonBlank(500),
     side: Type.Union([Type.Literal('base'), Type.Literal('quote')]),
     amount: depositAmount,
-    slippageBps: Type.Integer({ minimum: 0, maximum: MAX_DEPOSIT_SLIPPAGE_BPS }),
+    slippageBps: Type.Integer({ minimum: 0, maximum: MAX_LIQUIDITY_BPS }),
   },
   { additionalProperties: false },
 );
@@ -54,7 +57,7 @@ export function isSameDepositQuoteInput(left: DepositQuoteInput, right: DepositQ
     left.poolId === right.poolId &&
     left.side === right.side &&
     left.slippageBps === right.slippageBps &&
-    decimalToUnits(left.amount) === decimalToUnits(right.amount)
+    isSameAmount(left.amount, right.amount)
   );
 }
 
@@ -66,7 +69,7 @@ export function isSameDepositQuote(left: DepositQuote, right: DepositQuote): boo
     left.baseDecimals === right.baseDecimals &&
     left.quoteDecimals === right.quoteDecimals &&
     toTimestampMicros(left.settlementDeadline) === toTimestampMicros(right.settlementDeadline) &&
-    amounts.every((field) => decimalToUnits(left[field]) === decimalToUnits(right[field]))
+    amounts.every((field) => isSameAmount(left[field], right[field]))
   );
 }
 
@@ -86,11 +89,9 @@ export function toDepositTerms(requestId: string, quote: DepositQuote): DepositT
 }
 
 /** Matches the allocation reference produced by `Lib.Liquidity.depositId`. */
-export function toDepositSettlementId(terms: DepositTerms): string {
-  const amounts = [terms.maxBaseAmount, terms.maxQuoteAmount, terms.minLpOut, terms.minRatio, terms.maxRatio];
-  return ['deposit', terms.requestId, ...amounts.map(decimalToUnits), toTimestampMicros(terms.settlementDeadline)].join(
-    ':',
-  );
+export function toDepositSettlementId(terms: DepositTerms): SettlementId<'deposit'> {
+  const { maxBaseAmount, maxQuoteAmount, minLpOut, minRatio, maxRatio } = terms;
+  return toSettlementId('deposit', terms, [maxBaseAmount, maxQuoteAmount, minLpOut, minRatio, maxRatio]);
 }
 
 /** The two holdings the deposit locks, one per pool token. An alias, so it fits the holdings of any request choice. */

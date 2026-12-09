@@ -16,9 +16,12 @@ import { HttpError } from '../platform/errors.js';
 
 /** Maps invalid keys, invalid signatures and changed topology to onboarding HTTP errors. */
 export function throwTopologyError(error: unknown): never {
-  if (error instanceof InvalidSigningKey) throw new HttpError(400, error.message, 'INVALID_PARTY_KEY');
-  if (error instanceof InvalidWalletSignature) throw new HttpError(400, error.message, 'INVALID_PREPARATION_SIGNATURE');
-  if (error instanceof TopologyMismatch) throw new HttpError(409, error.message, 'PARTY_TOPOLOGY_CHANGED');
+  if (error instanceof InvalidSigningKey)
+    throw new HttpError(400, error.message, 'INVALID_PARTY_KEY', { cause: error });
+  if (error instanceof InvalidWalletSignature)
+    throw new HttpError(400, error.message, 'INVALID_PREPARATION_SIGNATURE', { cause: error });
+  if (error instanceof TopologyMismatch)
+    throw new HttpError(409, error.message, 'PARTY_TOPOLOGY_CHANGED', { cause: error });
   throw error;
 }
 

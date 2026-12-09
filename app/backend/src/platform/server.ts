@@ -1,7 +1,7 @@
 import rateLimit from '@fastify/rate-limit';
 import Fastify, { type FastifyError } from 'fastify';
 import type { JWTVerifyGetKey } from 'jose';
-import { registerDepositRequestRoutes } from '../deposit-requests/route.js';
+import { registerDepositRequestRoutes } from '../deposits/route.js';
 import type { FaucetLedger } from '../faucet/faucet-ledger.js';
 import { registerFaucetRoutes } from '../faucet/route.js';
 import { registerAuthentication } from '../iam/authentication.js';

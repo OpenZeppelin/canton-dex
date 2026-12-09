@@ -1,7 +1,7 @@
 import { REQUEST_LIQUIDITY_DEPOSIT_CHOICE } from '@canton-dex/shared';
 import { afterEach, assert, expect, it, vi } from 'vitest';
 import { signingWindowMs } from '../../../src/canton/helpers.js';
-import { depositLedger } from '../../../src/deposit-requests/deposit-ledger.js';
+import { depositLedger } from '../../../src/deposits/deposit-ledger.js';
 import type { SigningParty } from '../../../src/liquidity-requests/request-ledger.js';
 import * as ledger from '../../../src/canton/ledger.js';
 import * as venue from '../../../src/venue/pools.js';
@@ -77,7 +77,8 @@ const command = { partyId: 'trader', grantContractId: 'grant', grantTemplateId: 
 const query = {
   beginOffset: 10,
   preparation: { requestId: depositTerms.requestId, command },
-  settlementId: 'deposit:deposit-1:20000000000:60000000000:29850000000:29850000000:30150000000:1796383800000000',
+  settlementId:
+    'deposit:deposit-1:20000000000:60000000000:29850000000:29850000000:30150000000:1796383800000000' as const,
 };
 const result = { ...allocations, trader: command.partyId, terms: depositTerms };
 const withTerms = (changes: Partial<typeof depositTerms>) => ({

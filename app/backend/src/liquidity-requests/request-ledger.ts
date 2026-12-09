@@ -5,6 +5,7 @@ import type {
   LiquidityRequestTerms,
   LiquidityWalletCommand,
   PartyTopology,
+  SettlementId,
 } from '@canton-dex/shared';
 import { TokenStandardService } from '@canton-network/core-token-standard-service';
 import { requireObject, requireText, signingWindowMs, toDisclosedContract } from '../canton/helpers.js';
@@ -149,29 +150,29 @@ async function prepareSnapRequest(
 }
 
 /** What identifies one request in the ledger history: its choice on the grant, its terms and where to start. */
-export interface RequestAllocationQuery {
+export interface RequestAllocationQuery<K extends LiquidityRequestKind = LiquidityRequestKind> {
   choice: string;
   beginOffset: number;
   preparation: {
     requestId: string;
     command: Pick<LiquidityWalletCommand, 'grantContractId' | 'grantTemplateId' | 'partyId'>;
   };
-  settlementId: string;
+  settlementId: SettlementId<K>;
   /** The settlement ID of terms read from the ledger. Throws on terms of another shape. */
-  parseSettlementId: (terms: Record<string, unknown>) => string;
+  parseSettlementId: (terms: Record<string, unknown>) => SettlementId<K>;
 }
 
 /**
  * Finds the three allocations the request choice returned. The DVV signs the grant and sees its nonconsuming exercise
  * even when the trader submits on a remote participant.
  */
-async function findRequestAllocations({
+async function findRequestAllocations<K extends LiquidityRequestKind>({
   choice,
   preparation,
   beginOffset,
   settlementId,
   parseSettlementId,
-}: RequestAllocationQuery) {
+}: RequestAllocationQuery<K>) {
   const { partyId, grantContractId, grantTemplateId } = preparation.command;
   const { access } = await loadPackages();
   function matchRequest(tx: Transaction) {

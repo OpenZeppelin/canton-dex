@@ -1,6 +1,6 @@
 import type { DepositPreparation, DepositQuote, DepositQuoteInput, DexClient, PoolSummary } from '@canton-dex/client';
 import { approveCip103Deposit, isKeyIndex, MAX_KEY_INDEX } from '@canton-dex/client/wallets';
-import { isDepositSlippage, isPositiveDecimal, isQuantized, MAX_DEPOSIT_SLIPPAGE_BPS } from '@canton-dex/shared';
+import { isLiquidityBps, isPositiveDecimal, isQuantized, MAX_LIQUIDITY_BPS } from '@canton-dex/shared';
 import {
   Button,
   Card,
@@ -60,7 +60,7 @@ export function DepositTicket({
   const amount = input.amount.trim();
   const validAmount =
     isPositiveDecimal(amount) && isQuantized(amount, input.side === 'base' ? baseDecimals : quoteDecimals);
-  const validSlippage = /^\d+$/.test(slippage) && isDepositSlippage(Number(slippage));
+  const validSlippage = /^\d+$/.test(slippage) && isLiquidityBps(Number(slippage));
   const needsQuote = canDeposit && validAmount && validSlippage && !pendingId && !confirmedId && !reviewing;
   const canSign =
     canDeposit && approval.canSign && (!approval.needsKeyIndex || (keyIndex !== '' && isKeyIndex(Number(keyIndex))));
@@ -272,7 +272,7 @@ export function DepositTicket({
           <p id={`${headingId}-slippage-hint`} className={validSlippage ? 'pool-caption' : 'text-xs text-destructive'}>
             {validSlippage
               ? formatSlippage(Number(slippage))
-              : `Enter a whole number from 0 to ${String(MAX_DEPOSIT_SLIPPAGE_BPS)}.`}
+              : `Enter a whole number from 0 to ${String(MAX_LIQUIDITY_BPS)}.`}
           </p>
         </div>
         <LoadingButton

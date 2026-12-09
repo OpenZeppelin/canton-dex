@@ -1,15 +1,15 @@
 import { DummyDriver, Kysely, PostgresAdapter, PostgresIntrospector, PostgresQueryCompiler } from 'kysely';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { startDepositPolling } from '../../../src/deposit-requests/deposit-polling.js';
-import { settlementLedger } from '../../../src/deposit-requests/settlement-ledger.js';
-import { depositSettlementStore } from '../../../src/deposit-requests/store.js';
-import { confirmLockedDeposits } from '../../../src/deposit-requests/workflow.js';
+import { startDepositPolling } from '../../../src/deposits/deposit-polling.js';
+import { settlementLedger } from '../../../src/deposits/settlement-ledger.js';
+import { depositSettlementStore } from '../../../src/deposits/store.js';
+import { confirmLockedDeposits } from '../../../src/deposits/workflow.js';
 import type { Database } from '../../../src/platform/database.js';
 import { createSettlementEngine } from '../../../src/settlements/settlement-engine.js';
 
-vi.mock(import('../../../src/deposit-requests/deposit-ledger.js'));
-vi.mock(import('../../../src/deposit-requests/settlement-ledger.js'));
-vi.mock(import('../../../src/deposit-requests/workflow.js'));
+vi.mock(import('../../../src/deposits/deposit-ledger.js'));
+vi.mock(import('../../../src/deposits/settlement-ledger.js'));
+vi.mock(import('../../../src/deposits/workflow.js'));
 vi.mock(import('../../../src/settlements/settlement-engine.js'));
 
 /** A database handle that never connects: the passes that would use it are mocked. */

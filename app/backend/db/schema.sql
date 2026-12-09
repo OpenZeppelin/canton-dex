@@ -97,7 +97,7 @@ CREATE INDEX IF NOT EXISTS deposit_requests_pool_order
 CREATE INDEX IF NOT EXISTS deposit_requests_pending_confirmation
     ON deposit_requests (confirm_after, id) WHERE confirmation IS NULL AND confirm_after IS NOT NULL;
 
--- The tolerance bound is MAX_TOLERANCE_BPS in app/shared/src/withdrawal-quote.ts.
+-- The tolerance bound is MAX_LIQUIDITY_BPS in app/shared/src/api/liquidity.ts.
 CREATE TABLE IF NOT EXISTS withdrawal_requests (
     id UUID PRIMARY KEY,
     trader_account_id UUID NOT NULL REFERENCES accounts(id),

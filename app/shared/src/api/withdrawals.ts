@@ -1,14 +1,17 @@
 import { Type, type Static } from '@sinclair/typebox';
-import { DAML_DECIMAL_PLACES, DECIMAL, POSITIVE_DECIMAL, decimalToUnits } from './amounts.js';
+import { DAML_DECIMAL_PLACES, DECIMAL, POSITIVE_DECIMAL, isSameAmount } from './amounts.js';
 import { createNonBlank, toTimestampMicros } from './helpers.js';
-import { MAX_TOLERANCE_BPS, verifyWithdrawalLimits } from '../withdrawal-quote.js';
+import { verifyWithdrawalLimits } from '../withdrawal-quote.js';
+import { MAX_LIQUIDITY_BPS } from './liquidity.js';
 import {
+  toSettlementId,
   verifyLiquidityCommand,
   type LiquidityRequestPage,
   type LiquidityRequestRecord,
   type LiquidityRequestStatus,
   type LiquidityPreparation,
   type PoolInstrument,
+  type SettlementId,
 } from './liquidity-requests.js';
 
 export const REQUEST_LIQUIDITY_WITHDRAWAL_CHOICE = 'PoolAccess_RequestLiquidityWithdrawal';
@@ -21,7 +24,7 @@ export const WithdrawalQuoteInput = Type.Object(
   {
     poolId: createNonBlank(500),
     lpAmount,
-    toleranceBps: Type.Integer({ minimum: 0, maximum: MAX_TOLERANCE_BPS }),
+    toleranceBps: Type.Integer({ minimum: 0, maximum: MAX_LIQUIDITY_BPS }),
   },
   { additionalProperties: false },
 );
@@ -48,7 +51,7 @@ export function isSameWithdrawalQuoteInput(left: WithdrawalQuoteInput, right: Wi
   return (
     left.poolId === right.poolId &&
     left.toleranceBps === right.toleranceBps &&
-    decimalToUnits(left.lpAmount) === decimalToUnits(right.lpAmount)
+    isSameAmount(left.lpAmount, right.lpAmount)
   );
 }
 
@@ -60,7 +63,7 @@ export function isSameWithdrawalQuote(left: WithdrawalQuote, right: WithdrawalQu
     left.baseDecimals === right.baseDecimals &&
     left.quoteDecimals === right.quoteDecimals &&
     toTimestampMicros(left.settlementDeadline) === toTimestampMicros(right.settlementDeadline) &&
-    amounts.every((field) => decimalToUnits(left[field]) === decimalToUnits(right[field]))
+    amounts.every((field) => isSameAmount(left[field], right[field]))
   );
 }
 
@@ -79,9 +82,8 @@ export function toWithdrawalTerms(requestId: string, quote: WithdrawalQuote): Wi
 }
 
 /** Matches the allocation reference produced by `Lib.Liquidity.withdrawalId`. */
-export function toWithdrawalSettlementId(terms: WithdrawalTerms): string {
-  const amounts = [terms.lpAmount, terms.minBaseOut, terms.minQuoteOut].map(decimalToUnits);
-  return ['withdrawal', terms.requestId, ...amounts, toTimestampMicros(terms.settlementDeadline)].join(':');
+export function toWithdrawalSettlementId(terms: WithdrawalTerms): SettlementId<'withdrawal'> {
+  return toSettlementId('withdrawal', terms, [terms.lpAmount, terms.minBaseOut, terms.minQuoteOut]);
 }
 
 /** The LP holding the withdrawal locks for burning. An alias, so it fits the holdings of any request choice. */

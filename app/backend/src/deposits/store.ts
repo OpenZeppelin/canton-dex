@@ -43,7 +43,7 @@ export function findDepositPreparation(db: Db, requestId: string) {
 export function saveDepositPreparation(
   db: Db,
   traderAccountId: string,
-  preparation: StoredRequestPreparation<DepositPreparation>,
+  preparation: StoredRequestPreparation<DepositPreparation, 'deposit'>,
 ) {
   const { requestId, quote } = preparation.preparation;
   return db

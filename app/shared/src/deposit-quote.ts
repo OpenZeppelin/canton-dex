@@ -1,26 +1,16 @@
-import {
-  DAML_DECIMAL_PLACES,
-  decimalToUnits,
-  isPositiveDecimal,
-  isQuantized,
-  isTokenPrecision,
-  unitsToDecimal,
-} from './api/amounts.js';
+import { DAML_DECIMAL_PLACES, decimalToUnits, isPositiveDecimal, isSameAmount, unitsToDecimal } from './api/amounts.js';
 import type { DepositQuote, DepositQuoteInput } from './api/deposit-requests.js';
-import { BASIS_POINTS } from './api/liquidity.js';
+import {
+  BASIS_POINTS,
+  isLiquidityBps,
+  isQuotablePool,
+  isQuotedAtPrecision,
+  type QuotablePool,
+} from './api/liquidity.js';
 
 const DECIMAL_UNIT = decimalToUnits('1');
 const MAX_DECIMAL_UNITS = 10n ** 38n - 1n;
 const BASIS_POINTS_BIGINT = BigInt(BASIS_POINTS);
-export const MAX_DEPOSIT_SLIPPAGE_BPS = 5000;
-
-interface DepositPoolState {
-  baseReserve: string;
-  quoteReserve: string;
-  lpTokenSupply: string;
-  baseDecimals: number;
-  quoteDecimals: number;
-}
 
 type QuotedAmounts = Omit<DepositQuote, 'input' | 'stateCid' | 'settlementDeadline'>;
 type QuoteResult =
@@ -31,10 +21,6 @@ function divideUp(numerator: bigint, denominator: bigint) {
   return (numerator + denominator - 1n) / denominator;
 }
 
-export function isDepositSlippage(slippageBps: number): boolean {
-  return Number.isInteger(slippageBps) && slippageBps >= 0 && slippageBps <= MAX_DEPOSIT_SLIPPAGE_BPS;
-}
-
 const toTokenStep = (places: number) => 10n ** BigInt(DAML_DECIMAL_PLACES - places);
 
 /** Whether a quote preserves the entered budget and the selected slippage, and centres its price band on its budgets. */
@@ -42,11 +28,9 @@ function isWithinDepositLimits(quote: QuotedAmounts & Pick<DepositQuote, 'input'
   const { input, baseAmount, quoteAmount, expectedLpAmount, minLpOut, minRatio, maxRatio } = quote;
   const { baseDecimals, quoteDecimals } = quote;
   if (
-    !isDepositSlippage(input.slippageBps) ||
+    !isLiquidityBps(input.slippageBps) ||
     ![input.amount, baseAmount, quoteAmount, expectedLpAmount, minLpOut, minRatio, maxRatio].every(isPositiveDecimal) ||
-    ![baseDecimals, quoteDecimals].every(isTokenPrecision) ||
-    !isQuantized(baseAmount, baseDecimals) ||
-    !isQuantized(quoteAmount, quoteDecimals)
+    !isQuotedAtPrecision(quote)
   )
     return false;
   const enteredBudget = input.side === 'base' ? baseAmount : quoteAmount;
@@ -61,7 +45,7 @@ function isWithinDepositLimits(quote: QuotedAmounts & Pick<DepositQuote, 'input'
   const [baseSlack, quoteSlack] =
     input.side === 'base' ? [0n, toTokenStep(quoteDecimals)] : [toTokenStep(baseDecimals), 0n];
   return (
-    decimalToUnits(enteredBudget) === decimalToUnits(input.amount) &&
+    isSameAmount(enteredBudget, input.amount) &&
     decimalToUnits(minLpOut) === divideUp(decimalToUnits(expectedLpAmount) * lower, BASIS_POINTS_BIGINT) &&
     min <= max &&
     // Rounding the two endpoints outwards can enlarge the band by less than two grid units.
@@ -77,15 +61,11 @@ export function verifyDepositLimits(quote: QuotedAmounts & Pick<DepositQuote, 'i
 }
 
 /** Quote a funded pool using Lib.Liquidity.depositAmounts: shares round down and token costs round up. */
-export function calculateDepositQuote(input: DepositQuoteInput, state: DepositPoolState): QuoteResult {
-  if (!isDepositSlippage(input.slippageBps)) return { outcome: 'invalid-slippage' };
+export function calculateDepositQuote(input: DepositQuoteInput, state: QuotablePool): QuoteResult {
+  if (!isLiquidityBps(input.slippageBps)) return { outcome: 'invalid-slippage' };
   if (!isPositiveDecimal(input.amount)) return { outcome: 'invalid-amount' };
+  if (!isQuotablePool(state)) return { outcome: 'invalid-pool' };
   const { baseDecimals, quoteDecimals } = state;
-  if (
-    ![state.baseReserve, state.quoteReserve, state.lpTokenSupply].every(isPositiveDecimal) ||
-    ![baseDecimals, quoteDecimals].every(isTokenPrecision)
-  )
-    return { outcome: 'invalid-pool' };
 
   const baseReserve = decimalToUnits(state.baseReserve);
   const quoteReserve = decimalToUnits(state.quoteReserve);

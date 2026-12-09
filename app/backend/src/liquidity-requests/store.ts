@@ -49,7 +49,7 @@ export async function loadRequestPage<T extends LiquidityRequestRecord>(
   table: LiquidityRequestTable,
   pools: readonly PoolSummary[],
   { cursor, search }: LiquidityRequestListQuery,
-  listItems: (requestIds: string[]) => Promise<T[]>,
+  listItems: (requestIds: readonly string[]) => Promise<T[]>,
 ): Promise<RequestPageResult<T>> {
   if (pools.length === 0)
     return cursor ? { outcome: 'invalid-cursor' } : { outcome: 'page', items: [], nextCursor: null };

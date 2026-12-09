@@ -76,7 +76,7 @@ describe.skipIf(!hasDatabase)('operator reviews', () => {
       review('operator', concurrent.id, REJECT),
       review('operator', concurrent.id, APPROVE),
     ]);
-    expect(competing.map((response) => response.statusCode).sort()).toEqual([200, 409]);
+    expect(competing.map((response) => response.statusCode).toSorted()).toEqual([200, 409]);
     await t.restart();
     const resumed = (await request('rejected-trader', 'GET', '/v1/onboardings/mine')).json<Onboarding>();
     expect(resumed.status).toBe('REJECTED');
