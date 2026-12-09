@@ -33,7 +33,7 @@ export function createStoredDepositPreparation(
   requestId: string,
   poolId: string,
   grantContractId = 'grant',
-): StoredRequestPreparation<DepositPreparation> {
+): StoredRequestPreparation<DepositPreparation, 'deposit'> {
   const quote = createDepositQuote(poolId);
   const command = {
     partyId: 'trader',
