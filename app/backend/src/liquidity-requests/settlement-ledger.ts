@@ -20,9 +20,6 @@ import { loadPackages } from '../venue/packages.js';
 import { listVenueContracts, loadVenueDvv, operatorLedger } from '../venue/pools.js';
 import { listLiquidityTokenDisclosures } from './request-ledger.js';
 
-/** The most requests one attempt settles: `maxSettlementBatchSize` in `app/contracts/daml/Pool.daml`. */
-export const MAX_SETTLEMENT_ATTEMPT_SIZE = 20;
-
 interface SettlementKind<Quote> {
   choice: string;
   toTerms: (requestId: string, quote: Quote) => LiquidityRequestTerms;

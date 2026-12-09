@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { toDepositTerms } from '@canton-dex/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SETTLE_DEPOSITS_CHOICE, depositSettlementLedger } from '../../../src/deposits/settlement-ledger.js';
-import { MAX_SETTLEMENT_ATTEMPT_SIZE } from '../../../src/liquidity-requests/settlement-ledger.js';
+import { MAX_SETTLEMENT_ATTEMPT_SIZE } from '../../../src/liquidity-requests/store.js';
 import * as canton from '../../../src/canton/ledger.js';
 import * as venue from '../../../src/venue/pools.js';
 import {

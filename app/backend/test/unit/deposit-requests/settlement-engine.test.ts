@@ -6,8 +6,7 @@ import { assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import { depositSettlementLedger } from '../../../src/deposits/settlement-ledger.js';
 import { createSettlementEngine } from '../../../src/settlements/settlement-engine.js';
 import { depositSettlementStore, saveDepositPreparation } from '../../../src/deposits/store.js';
-import { MAX_SETTLEMENT_ATTEMPT_SIZE } from '../../../src/liquidity-requests/settlement-ledger.js';
-import { saveRecordedRequest } from '../../../src/liquidity-requests/store.js';
+import { MAX_SETTLEMENT_ATTEMPT_SIZE, saveRecordedRequest } from '../../../src/liquidity-requests/store.js';
 import type { ClosedSettlementAttempt } from '../../../src/platform/database.js';
 import { allocations, createStoredDepositPreparation } from '../../deposit-fixture.js';
 import {

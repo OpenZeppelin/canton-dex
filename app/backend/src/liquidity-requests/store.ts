@@ -16,7 +16,7 @@ import type {
 } from '../platform/database.js';
 import type { SettlementAttempt, SettlementStore } from '../settlements/settlement-engine.js';
 import { insertSettlement, saveSettlementOffset, saveSettlementResult } from '../settlements/store.js';
-import { MAX_SETTLEMENT_ATTEMPT_SIZE, type SettlementRequest } from './settlement-ledger.js';
+import type { SettlementRequest } from './settlement-ledger.js';
 
 const PAGE_SIZE = 25;
 
@@ -154,6 +154,12 @@ type SettlementRow<S> = Pick<
   Selectable<Database[LiquidityRequestTable]>,
   'id' | 'pool_id' | 'created_at' | 'confirmation' | 'settlement_id'
 > & { preparation: S };
+
+/**
+ * The most requests one attempt settles: `maxSettlementBatchSize` in `app/contracts/daml/Pool.daml`. It lives here, not
+ * beside the settlement ledger, so that the store loads no ledger module.
+ */
+export const MAX_SETTLEMENT_ATTEMPT_SIZE = 20;
 
 /** A recorded request of the kind as its settlement ledger submits it. */
 type KindSettlementRequest<K extends LiquidityRequestKind> = SettlementRequest<
