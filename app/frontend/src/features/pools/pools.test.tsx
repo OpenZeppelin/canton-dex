@@ -1,10 +1,9 @@
-import type { Position } from '@canton-dex/client';
+import type { Position, WithdrawalQuote, WithdrawalQuoteInput } from '@canton-dex/client';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { WalletConnectionProvider } from '../../app/walletConnection';
 import { createClientForTest, createPoolForTest } from '../../test/client';
 import { TraderPools } from './TraderPools';
-import type { RecordWithdrawalRequest } from './useRecordWithdrawalRequest';
 
 const grantedPool = createPoolForTest('btc-pool', 'dCBTC', '100000.1234567891');
 const pools = [grantedPool, { ...createPoolForTest('gold-pool', 'deXAU'), hasPoolAccess: false }];
@@ -18,14 +17,12 @@ const position: Position = {
 
 /** Renders the catalogue. The trader holds no LP unless a test says otherwise before it opens a pool. */
 function renderPools(client: ReturnType<typeof createClientForTest>) {
-  const recordWithdrawalRequest = vi.fn<RecordWithdrawalRequest>();
   client.positions.listPositions.mockResolvedValue([]);
   render(
     <WalletConnectionProvider identity="trader">
-      <TraderPools client={client} recordWithdrawalRequest={recordWithdrawalRequest} />
+      <TraderPools client={client} />
     </WalletConnectionProvider>,
   );
-  return { recordWithdrawalRequest };
 }
 
 it('lists every pool with the trader’s access to it and its spot price', async () => {
@@ -179,6 +176,9 @@ it('reads the trader’s positions only once a pool is open and shows the one of
   client.pools.listPools.mockResolvedValue(pools);
   renderPools(client);
   client.positions.listPositions.mockResolvedValue([{ ...position, lpLocked: '2.5' }]);
+  client.withdrawalRequests.quoteWithdrawal.mockImplementation((input) =>
+    Promise.resolve(createWithdrawalQuote(input)),
+  );
   await screen.findByRole('group', { name: 'dCBTC/cUSDC' });
   expect(client.positions.listPositions).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'View pool dCBTC/cUSDC' }));
@@ -192,7 +192,9 @@ it('reads the trader’s positions only once a pool is open and shows the one of
   const lpAmount = withdraw.getByRole<HTMLInputElement>('textbox', { name: 'Redeem LP tokens' });
   fireEvent.click(withdraw.getByRole('button', { name: 'Max' }));
   expect(lpAmount.value).toBe('7.5055534994');
-  expect(withdraw.getByRole<HTMLButtonElement>('button', { name: 'Request withdrawal' }).disabled).toBe(false);
+  await vi.waitFor(() => {
+    expect(withdraw.getByRole<HTMLButtonElement>('button', { name: 'Review withdrawal' }).disabled).toBe(false);
+  });
 });
 
 it.each([
@@ -240,94 +242,81 @@ it('reports a failed position read and recovers on retry', async () => {
   expect(card.queryByText('Positions unavailable')).toBeNull();
 });
 
-const reservedPool = {
-  ...grantedPool,
-  baseDecimals: 6,
-  quoteDecimals: 6,
-  reserves: { baseReserve: '104.333334', quoteReserve: '313', lpTokenSupply: '180.7106342562', lockedSupply: '100' },
-};
+/** The venue's quote of 7.5055534994 LP: the payouts, and the minima the tolerance leaves. */
+function createWithdrawalQuote(input: WithdrawalQuoteInput): WithdrawalQuote {
+  const minima = input.toleranceBps === 100 ? ['4.289999', '12.869999'] : ['4.311666', '12.934999'];
+  return {
+    input,
+    stateCid: 'state',
+    baseAmount: '4.333333',
+    quoteAmount: '12.999999',
+    minBaseOut: minima[0] ?? '',
+    minQuoteOut: minima[1] ?? '',
+    baseDecimals: 6,
+    quoteDecimals: 6,
+    settlementDeadline: '2030-12-03T14:00:00Z',
+  };
+}
 
-it('estimates the payouts and their minimum at the chosen tolerance, then records the request', async () => {
-  const client = createClientForTest();
-  client.pools.listPools.mockResolvedValue([reservedPool]);
-  const { recordWithdrawalRequest } = renderPools(client);
+async function openWithdrawal(client: ReturnType<typeof createClientForTest>) {
   client.positions.listPositions.mockResolvedValue([position]);
-  recordWithdrawalRequest.mockResolvedValue({ requestId: 'withdrawal-1', acknowledge: vi.fn() });
   fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
-  const withdraw = within(screen.getByRole('form', { name: 'Withdraw' }));
   await screen.findByText('7.5055534994 LP available');
-  fireEvent.click(withdraw.getByRole('button', { name: 'Max' }));
-  const estimate = within(withdraw.getByLabelText('Estimate'));
+  fireEvent.click(screen.getByRole('button', { name: 'Max' }));
+  return within(screen.getByRole('form', { name: 'Withdraw' }));
+}
+
+it('quotes the payouts and their minimum at the chosen tolerance, then reviews them before signing', async () => {
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValue(pools);
+  renderPools(client);
+  client.withdrawalRequests.quoteWithdrawal.mockImplementation((input) =>
+    Promise.resolve(createWithdrawalQuote(input)),
+  );
+  const withdraw = await openWithdrawal(client);
+  const estimate = within(await withdraw.findByLabelText('Estimate'));
   expect(estimate.getByText('4.333333 dCBTC + 12.999999 cUSDC')).toBeDefined();
   expect(estimate.getByText('4.311666 dCBTC + 12.934999 cUSDC')).toBeDefined();
-  expect(estimate.getByText('10 minutes')).toBeDefined();
 
   fireEvent.click(withdraw.getByRole('button', { name: '1%' }));
   expect(withdraw.getByRole('button', { name: '1%' }).getAttribute('aria-pressed')).toBe('true');
-  expect(estimate.getByText('4.289999 dCBTC + 12.869999 cUSDC')).toBeDefined();
-
-  fireEvent.click(withdraw.getByRole('button', { name: 'Request withdrawal' }));
-  expect(await withdraw.findByText('withdrawal-1')).toBeDefined();
-  expect(recordWithdrawalRequest).toHaveBeenCalledExactlyOnceWith({
+  expect(await screen.findByText('4.289999 dCBTC + 12.869999 cUSDC')).toBeDefined();
+  expect(client.withdrawalRequests.quoteWithdrawal.mock.lastCall?.[0]).toEqual({
     poolId: 'btc-pool',
     lpAmount: '7.5055534994',
     toleranceBps: 100,
   });
-  expect(withdraw.getByRole<HTMLInputElement>('textbox', { name: 'Redeem LP tokens' }).value).toBe('');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Review withdrawal' }));
+  const review = within(await screen.findByRole('form', { name: 'Review withdrawal' }));
+  expect(review.getByText('7.5055534994 LP')).toBeDefined();
+  expect(review.getByText('1%')).toBeDefined();
+  expect(client.withdrawalRequests.prepareWithdrawal).not.toHaveBeenCalled();
 });
 
-it('hides the withdrawal estimate after a failed catalogue refresh until a read succeeds', async () => {
-  const client = createClientForTest();
-  const moved = { ...reservedPool.reserves, baseReserve: '52.166667', quoteReserve: '156.5' };
-  client.pools.listPools
-    .mockResolvedValueOnce([reservedPool])
-    .mockRejectedValueOnce(new Error('Catalogue unavailable'))
-    .mockResolvedValue([{ ...reservedPool, reserves: moved }]);
-  renderPools(client);
-  client.positions.listPositions.mockResolvedValue([position]);
-  fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
-  const withdraw = within(screen.getByRole('form', { name: 'Withdraw' }));
-  await screen.findByText('7.5055534994 LP available');
-  fireEvent.click(withdraw.getByRole('button', { name: 'Max' }));
-  expect(within(withdraw.getByLabelText('Estimate')).getByText('4.333333 dCBTC + 12.999999 cUSDC')).toBeDefined();
-
-  fireEvent(document, new Event('visibilitychange'));
-  await screen.findByText('Catalogue unavailable');
-  expect(withdraw.queryByLabelText('Estimate')).toBeNull();
-  expect(withdraw.queryByText('4.333333 dCBTC + 12.999999 cUSDC')).toBeNull();
-
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-  // The retried read moved the reserves, so the estimate is priced again from them.
-  const estimate = within(await withdraw.findByLabelText('Estimate'));
-  expect(estimate.getByText('2.166666 dCBTC + 6.499999 cUSDC')).toBeDefined();
-});
-
-it('does not record a withdrawal from a pool without a grant', async () => {
+it('does not quote a withdrawal from a pool without a grant', async () => {
   const client = createClientForTest();
   client.pools.listPools.mockResolvedValue(pools);
-  const { recordWithdrawalRequest } = renderPools(client);
+  renderPools(client);
   client.positions.listPositions.mockResolvedValue([{ ...position, poolId: 'gold-pool' }]);
   fireEvent.click(await screen.findByRole('button', { name: 'View pool deXAU/cUSDC' }));
   await screen.findByText('7.5055534994 LP available');
   fireEvent.click(screen.getByRole('button', { name: 'Max' }));
-  const submit = screen.getByRole<HTMLButtonElement>('button', { name: 'Request withdrawal' });
+  const submit = screen.getByRole<HTMLButtonElement>('button', { name: 'Review withdrawal' });
   expect(submit.disabled).toBe(true);
   fireEvent.submit(screen.getByRole('form', { name: 'Withdraw' }));
-  expect(recordWithdrawalRequest).not.toHaveBeenCalled();
+  expect(client.withdrawalRequests.quoteWithdrawal).not.toHaveBeenCalled();
 });
 
-it('keeps the terms and shows the error when recording fails', async () => {
+it('keeps the amount and shows the error when the quote fails', async () => {
   const client = createClientForTest();
-  client.pools.listPools.mockResolvedValue([reservedPool]);
-  const { recordWithdrawalRequest } = renderPools(client);
-  client.positions.listPositions.mockResolvedValue([position]);
-  recordWithdrawalRequest.mockRejectedValue(new Error('Venue unavailable'));
-  fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
-  await screen.findByText('7.5055534994 LP available');
-  fireEvent.click(screen.getByRole('button', { name: 'Max' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Request withdrawal' }));
+  client.pools.listPools.mockResolvedValue(pools);
+  renderPools(client);
+  client.withdrawalRequests.quoteWithdrawal.mockRejectedValue(new Error('Venue unavailable'));
+  await openWithdrawal(client);
   expect(await screen.findByText('Venue unavailable')).toBeDefined();
   expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Redeem LP tokens' }).value).toBe('7.5055534994');
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Review withdrawal' }).disabled).toBe(true);
 });
 
 it('hides the position and the available LP after a failed refresh until a read succeeds', async () => {

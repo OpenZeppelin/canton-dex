@@ -119,25 +119,32 @@ describe('the seeded venue', () => {
 });
 
 describe('withdrawal requests', () => {
-  it('lets bob record one unsigned request for his seeded position and shows it to the operator', async () => {
+  it('quotes and prepares bob’s seeded position for his linked wallet and shows the operator the request', async () => {
     const bob = await signIn('bob', 'bob');
     const [position] = await bob.client.positions.listPositions();
     if (!position) throw new Error('The demo seeded no position for bob');
-    const requestId = randomUUID();
+    const { withdrawalRequests } = bob.client;
     const input = { poolId: position.poolId, lpAmount: position.lpAvailable, toleranceBps: 50 };
-    const record = (terms = input) => bob.client.withdrawalRequests.recordWithdrawalRequest(requestId, terms);
-    await expectProblem(() => operator.client.withdrawalRequests.recordWithdrawalRequest(requestId, input), 403);
-    await expectProblem(() => bob.client.withdrawalRequests.listWithdrawalRequests(), 403);
-    await expectProblem(() => record({ ...input, toleranceBps: 5001 }), 400, 'INVALID_REQUEST');
+    await expectProblem(() => operator.client.withdrawalRequests.quoteWithdrawal(input), 403);
+    await expectProblem(() => withdrawalRequests.listWithdrawalRequests(), 403);
+    await expectProblem(
+      () => withdrawalRequests.quoteWithdrawal({ ...input, toleranceBps: 5001 }),
+      400,
+      'INVALID_REQUEST',
+    );
 
-    const [recorded, retried] = await Promise.all([record(), record()]);
-    expect(recorded).toMatchObject({ ...input, requestId, status: 'UNSIGNED' });
-    expect(retried).toEqual(recorded);
-    await expectProblem(() => record({ ...input, toleranceBps: 100 }), 409);
+    const quote = await withdrawalRequests.quoteWithdrawal(input);
+    const requestId = randomUUID();
+    const [prepared, retried] = await Promise.all([
+      withdrawalRequests.prepareWithdrawal(requestId, quote),
+      withdrawalRequests.prepareWithdrawal(requestId, quote),
+    ]);
+    expect(prepared).toMatchObject({ outcome: 'prepared', wallet: 'cip103', requestId, quote });
+    expect(retried).toEqual(prepared);
     await expect(
       operator.client.withdrawalRequests.listWithdrawalRequests({ search: requestId }),
-    ).resolves.toMatchObject({ items: [recorded], nextCursor: null });
-    // Recording is unsigned: the position is untouched.
+    ).resolves.toMatchObject({ items: [{ ...input, requestId, status: 'pending' }], nextCursor: null });
+    // Only the linked wallet's approval locks the LP: a prepared request leaves the position untouched.
     expect(await bob.client.positions.listPositions()).toContainEqual(position);
   });
 });

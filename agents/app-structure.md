@@ -35,7 +35,7 @@ Under `app/backend/src/`, place code by responsibility.
 - `liquidity-requests/` owns what deposit and withdrawal requests share: the pool snapshot, the trader's command on their grant, the quote, prepare, submit and reconcile workflow, signing and execution, the allocations in the ledger history, the stored preparation and confirmation, and the operator's paged list. A request kind's feature adds its quote, terms, holdings, ledger adapter and store.
 - `deposit-requests/` owns deposit quotes, requests and confirmation that Canton locked both tokens. The operator lists requests for delegated pools.
 - `settlements/` processes confirmed requests by pool and checks the ledger before retrying an interrupted submission. Each request records the command ID of its settlement attempt. The `settlements` table stores attempts for all request kinds and allows at most one open attempt per pool.
-- `withdrawals/` owns withdrawal requests: a trader records one for a pool they can access, and the operator lists those of the delegated pools.
+- `withdrawals/` owns withdrawal requests: a trader quotes a withdrawal for a pool they can access, then signs it with the Snap wallet or approves it in their CIP-0103 wallet, and Canton locks one LP holding for settlement. The operator lists those of the delegated pools.
 - `positions/` owns a trader's positions: the LP tokens they hold in each pool, with the pool share and what they redeem to at the current reserves.
 - `platform/` owns configuration, the database connection, table types and HTTP error handling. The SQL schema lives in `app/backend/db/schema.sql`.
 

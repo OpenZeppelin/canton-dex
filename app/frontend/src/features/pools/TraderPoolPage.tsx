@@ -1,4 +1,4 @@
-import type { DexClient, PoolReserves, PoolSummary } from '@canton-dex/client';
+import type { DexClient, PoolSummary } from '@canton-dex/client';
 import { Button, Card, CardContent, CardHeader } from '@openzeppelin/ui-components';
 import { useEffect, useId, useRef } from 'react';
 import { useAsync } from '../../app/async';
@@ -6,27 +6,21 @@ import { DepositTicket } from './DepositTicket';
 import { getPositionRead } from './helpers';
 import { PositionCard } from './PositionCard';
 import { TokenPair } from './TokenPair';
-import type { RecordWithdrawalRequest } from './useRecordWithdrawalRequest';
 import { WithdrawTicket } from './WithdrawTicket';
 
 export function TraderPoolPage({
   client,
   pool,
   spotPrice,
-  reserves,
   canDeposit,
   accessLabel,
-  recordWithdrawalRequest,
   onBack,
 }: {
   client: DexClient;
   pool: PoolSummary;
   spotPrice: string | null;
-  /** The pool's reserves, or null while they are unavailable: unknown to the pool or not read by the last catalogue read. */
-  reserves: PoolReserves | null;
   canDeposit: boolean;
   accessLabel: string;
-  recordWithdrawalRequest: RecordWithdrawalRequest;
   onBack: () => void;
 }) {
   // The page is mounted only while its pool is open, so a reopened pool reads its position afresh.
@@ -90,12 +84,11 @@ export function TraderPoolPage({
             client={client}
           />
           <WithdrawTicket
+            client={client}
             pool={pool}
-            reserves={reserves}
             positionRead={positionRead}
             canWithdraw={canDeposit}
             accessStatusId={accessStatusId}
-            recordWithdrawalRequest={recordWithdrawalRequest}
           />
         </div>
       </div>

@@ -1,63 +1,79 @@
 import {
   decimalToUnits,
   unitsToDecimal,
-  type PoolSummary,
-  type WithdrawalRequest,
-  type WithdrawalRequestInput,
   type LiquidityRequestListQuery,
+  type PoolSummary,
+  type WithdrawalPreparation,
+  type WithdrawalRequest,
 } from '@canton-dex/shared';
-import type { Selectable } from 'kysely';
-import type { Db, WithdrawalRequestsTable } from '../platform/database.js';
+import { sql, type Selectable } from 'kysely';
+import type { Db, StoredRequestPreparation, WithdrawalRequestsTable } from '../platform/database.js';
 import { toIsoInstant } from '../platform/helpers.js';
-import { loadRequestPage } from '../liquidity-requests/store.js';
+import { loadRequestPage, requestPreparationColumns } from '../liquidity-requests/store.js';
 
-function toWithdrawalRequest(row: Selectable<WithdrawalRequestsTable>): WithdrawalRequest {
+const requestColumns = ['id', 'trader_account_id', 'pool_id', 'lp_amount', 'tolerance_bps', 'created_at'] as const;
+const requestStatus = sql<WithdrawalRequest['status']>`case
+  when confirmation is not null then 'confirmed' else 'pending'
+end`.as('status');
+const summaryColumns = [...requestColumns, requestStatus] as const;
+
+type WithdrawalRow = Pick<Selectable<WithdrawalRequestsTable>, (typeof requestColumns)[number]>;
+function toWithdrawalRequest(row: WithdrawalRow & { status: WithdrawalRequest['status'] }): WithdrawalRequest {
   return {
     requestId: row.id,
     traderAccountId: row.trader_account_id,
     poolId: row.pool_id,
     lpAmount: unitsToDecimal(decimalToUnits(row.lp_amount)),
     toleranceBps: row.tolerance_bps,
-    status: row.status,
     createdAt: toIsoInstant(row.created_at),
+    status: row.status,
   };
 }
 
-export async function findWithdrawalRequest(db: Db, requestId: string): Promise<WithdrawalRequest | undefined> {
-  const row = await db.selectFrom('withdrawal_requests').selectAll().where('id', '=', requestId).executeTakeFirst();
-  return row && toWithdrawalRequest(row);
+export function findWithdrawalPreparation(db: Db, requestId: string) {
+  return db
+    .selectFrom('withdrawal_requests')
+    .select(requestPreparationColumns)
+    .where('id', '=', requestId)
+    .executeTakeFirst();
 }
 
-/** Inserts the request, or returns the one a concurrent insert under the same ID recorded first. */
-export async function insertOrFindWithdrawalRequest(
+export function saveWithdrawalPreparation(
   db: Db,
-  requestId: string,
   traderAccountId: string,
-  input: WithdrawalRequestInput,
-): Promise<WithdrawalRequest> {
-  const row = await db
+  preparation: StoredRequestPreparation<WithdrawalPreparation>,
+) {
+  const { requestId, quote } = preparation.preparation;
+  return db
     .insertInto('withdrawal_requests')
     .values({
       id: requestId,
       trader_account_id: traderAccountId,
-      pool_id: input.poolId,
-      lp_amount: input.lpAmount,
-      tolerance_bps: input.toleranceBps,
+      pool_id: quote.input.poolId,
+      lp_amount: quote.input.lpAmount,
+      tolerance_bps: quote.input.toleranceBps,
+      preparation: JSON.stringify(preparation),
     })
-    .onConflict((conflict) => conflict.column('id').doNothing())
-    .returningAll()
+    .onConflict((conflict) =>
+      conflict
+        .column('id')
+        // Concurrent retries of the same request must receive the first transaction. The update changes nothing,
+        // so the row is returned only to the same trader; the workflow compares its quote with the reviewed one.
+        .doUpdateSet({ preparation: sql`withdrawal_requests.preparation` })
+        .where('withdrawal_requests.trader_account_id', '=', traderAccountId),
+    )
+    .returning(requestPreparationColumns)
     .executeTakeFirst();
-  if (row) return toWithdrawalRequest(row);
-  // A concurrent insert can win. Read its row in a new statement after the conflict is resolved.
-  const recorded = await findWithdrawalRequest(db, requestId);
-  if (!recorded) throw new Error('The withdrawal request disappeared after a concurrent insert');
-  return recorded;
 }
 
 /** Reads the requests of the operator's pools a page at a time, newest first. */
 export function loadWithdrawalRequestPage(db: Db, pools: readonly PoolSummary[], query: LiquidityRequestListQuery) {
   return loadRequestPage(db, 'withdrawal_requests', pools, query, async (requestIds) => {
-    const rows = await db.selectFrom('withdrawal_requests').selectAll().where('id', 'in', requestIds).execute();
+    const rows = await db
+      .selectFrom('withdrawal_requests')
+      .select(summaryColumns)
+      .where('id', 'in', requestIds)
+      .execute();
     return rows.map(toWithdrawalRequest);
   });
 }

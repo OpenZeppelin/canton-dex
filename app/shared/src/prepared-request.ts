@@ -5,7 +5,7 @@
  */
 import type { Value } from '@canton-network/core-ledger-proto';
 import { toTimestampMicros } from './api/helpers.js';
-import { decimalToUnits, isPositiveDecimal } from './api/amounts.js';
+import { DECIMAL, decimalToUnits, isPositiveDecimal } from './api/amounts.js';
 import {
   REQUEST_LIQUIDITY_DEPOSIT_CHOICE,
   toDepositTerms,
@@ -13,6 +13,13 @@ import {
   type DepositPreparation,
   type DepositQuote,
 } from './api/deposit-requests.js';
+import {
+  REQUEST_LIQUIDITY_WITHDRAWAL_CHOICE,
+  toWithdrawalTerms,
+  verifyWithdrawalCommand,
+  type WithdrawalPreparation,
+  type WithdrawalQuote,
+} from './api/withdrawals.js';
 import {
   POOL_TEMPLATES,
   type LiquidityRequestKind,
@@ -26,6 +33,8 @@ import {
   isOnlyParty,
   verifyPreparedExercise,
 } from './prepared-claim.js';
+
+const precisionMismatchMessage = 'The selected pool uses a token precision other than the review';
 
 function isEmptyAllocationArgs(value: Value | undefined): boolean {
   const fields = getRecordFields(value);
@@ -163,9 +172,56 @@ export async function verifyPreparedDeposit(preparation: DepositPreparation, rev
     verifyPreparedValue(instrumentId, 'The selected pool does not identify its deposit instruments');
     verifyPreparedValue(
       getScalar(token.get('decimals'), 'int64') === String(reviewed[`${asset}Decimals`]),
-      'The selected pool uses a token precision other than the review',
+      precisionMismatchMessage,
     );
     return { instrumentId, amount: asset === 'base' ? expected.maxBaseAmount : expected.maxQuoteAmount };
   });
   return { hash, amounts };
+}
+
+/**
+ * Checks the prepared withdrawal against the reviewed quote: the LP amount, both minima and the token precision.
+ * Returns the hash to sign, the LP amount the withdrawal locks for burning and the least of each payout token.
+ */
+export async function verifyPreparedWithdrawal(
+  preparation: WithdrawalPreparation,
+  reviewed: WithdrawalQuote,
+  partyId: string,
+) {
+  verifyWithdrawalCommand(preparation, reviewed, partyId);
+  verifyPreparedValue(preparation.wallet === 'snap', 'The venue did not prepare a withdrawal for the Snap wallet');
+  const { pool, terms, hash } = await verifyPreparedLiquidityRequest(
+    preparation,
+    {
+      kind: 'withdrawal',
+      choice: REQUEST_LIQUIDITY_WITHDRAWAL_CHOICE,
+      poolId: reviewed.input.poolId,
+      settlementDeadline: reviewed.settlementDeadline,
+      // Only the withdrawal's LP holding: any other key the venue adds must not widen what may be consumed.
+      holdings: { lpHoldingCid: preparation.holdings.lpHoldingCid },
+    },
+    partyId,
+  );
+  const expected = toWithdrawalTerms(preparation.requestId, reviewed);
+  for (const field of ['lpAmount', 'minBaseOut', 'minQuoteOut'] as const) {
+    const amount = getScalar(terms.get(field), 'numeric');
+    verifyPreparedValue(
+      amount !== undefined && DECIMAL.test(amount) && decimalToUnits(amount) === decimalToUnits(expected[field]),
+      'The prepared withdrawal limits differ from the review',
+    );
+  }
+  const minimums = (['base', 'quote'] as const).map((asset) => {
+    const token = getRecordFields(pool.get(`${asset}Token`));
+    const instrumentId = getScalar(getRecordFields(token.get('instrument')).get('id'), 'text');
+    verifyPreparedValue(instrumentId, 'The selected pool does not identify its payout instruments');
+    verifyPreparedValue(
+      getScalar(token.get('decimals'), 'int64') === String(reviewed[`${asset}Decimals`]),
+      precisionMismatchMessage,
+    );
+    return { instrumentId, amount: asset === 'base' ? expected.minBaseOut : expected.minQuoteOut };
+  });
+  const lpToken = getRecordFields(pool.get('lpToken'));
+  const instrumentId = getScalar(getRecordFields(lpToken.get('instrument')).get('id'), 'text');
+  verifyPreparedValue(instrumentId, 'The selected pool does not identify its LP instrument');
+  return { hash, amounts: [{ instrumentId, amount: expected.lpAmount }], minimums };
 }

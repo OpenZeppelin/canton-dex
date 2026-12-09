@@ -1,4 +1,9 @@
-import { POOL_TEMPLATES, type DepositPreparation, type PartyChallenge } from '@canton-dex/shared';
+import {
+  POOL_TEMPLATES,
+  type DepositPreparation,
+  type PartyChallenge,
+  type WithdrawalPreparation,
+} from '@canton-dex/shared';
 import { vi } from 'vitest';
 import { createDexClient, type DexClientConfig } from './client.js';
 import type { Cip103Wallet } from './wallets/cip103-wallet.js';
@@ -65,6 +70,7 @@ export function createFakeSnapWallet<T extends Partial<SnapWallet> = object>(ove
     loadPublicKey: vi.fn<SnapWallet['loadPublicKey']>(),
     signClaim: vi.fn<SnapWallet['signClaim']>(),
     signDeposit: vi.fn<SnapWallet['signDeposit']>(),
+    signWithdrawal: vi.fn<SnapWallet['signWithdrawal']>(),
     signTopology: vi.fn<SnapWallet['signTopology']>(),
   };
   return Object.assign(wallet, overrides) satisfies SnapWallet;
@@ -145,3 +151,29 @@ export const snapDeposit = {
   holdings: { baseHoldingCid: 'base', quoteHoldingCid: 'quote' },
   snap: { preparedTransaction: 'prepared', hash: 'described', expiresAt: cip103Deposit.quote.settlementDeadline },
 } satisfies DepositPreparation;
+
+export const cip103Withdrawal = {
+  outcome: 'prepared',
+  wallet: 'cip103',
+  requestId: 'request',
+  quote: {
+    input: { poolId: 'pool', lpAmount: '2', toleranceBps: 50 },
+    stateCid: 'state',
+    baseAmount: '10',
+    quoteAmount: '15',
+    minBaseOut: '9.95',
+    minQuoteOut: '14.925',
+    baseDecimals: 6,
+    quoteDecimals: 6,
+    settlementDeadline: '2099-01-01T00:00:00.000Z',
+  },
+  command: cip103Deposit.command,
+  lpInstrument: { admin: 'dvv', id: 'lp:pool' },
+} satisfies WithdrawalPreparation;
+
+export const snapWithdrawal = {
+  ...cip103Withdrawal,
+  wallet: 'snap',
+  holdings: { lpHoldingCid: 'lp' },
+  snap: { preparedTransaction: 'prepared', hash: 'described', expiresAt: cip103Withdrawal.quote.settlementDeadline },
+} satisfies WithdrawalPreparation;

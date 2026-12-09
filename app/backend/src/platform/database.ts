@@ -9,7 +9,7 @@ import type {
   PartyStatus,
   PartyTopology,
   Role,
-  WithdrawalStatus,
+  WithdrawalPreparation,
 } from '@canton-dex/shared';
 
 type Nullable<T> = ColumnType<T | null, T | null | undefined, T | null>;
@@ -107,7 +107,8 @@ export interface WithdrawalRequestsTable {
   pool_id: string;
   lp_amount: string;
   tolerance_bps: number;
-  status: Generated<WithdrawalStatus>;
+  preparation: Json<StoredRequestPreparation<WithdrawalPreparation>>;
+  confirmation: NullableJson<StoredRequestConfirmation>;
   created_at: Generated<string>;
 }
 

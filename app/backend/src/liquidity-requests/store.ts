@@ -10,7 +10,7 @@ import type { Db, StoredRequestConfirmation } from '../platform/database.js';
 const PAGE_SIZE = 25;
 
 /** The tables of liquidity requests. Both have the columns a page orders and searches by. */
-type LiquidityRequestTable = 'deposit_requests' | 'withdrawal_requests';
+export type LiquidityRequestTable = 'deposit_requests' | 'withdrawal_requests';
 
 /** Whose request a row is, what was prepared for it and whether Canton confirmed it. */
 export const requestPreparationColumns = [
@@ -22,7 +22,7 @@ export const requestPreparationColumns = [
 /** Records where Canton confirmed the request, once. */
 export async function saveRequestConfirmation(
   db: Db,
-  table: 'deposit_requests',
+  table: LiquidityRequestTable,
   requestId: string,
   confirmation: StoredRequestConfirmation,
 ) {

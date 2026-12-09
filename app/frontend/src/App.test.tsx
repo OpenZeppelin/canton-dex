@@ -642,6 +642,82 @@ it('reuses the Snap preparation after a declined signature and requires a new qu
   expect(wallet.signDeposit.mock.calls.map(([preparation]) => preparation.requestId)).toEqual([requestId, requestId]);
 });
 
+function withdrawalSetup(walletKind: 'snap' | 'cip103' = 'snap') {
+  const { client, ...setup } = depositSetup(walletKind);
+  client.positions.listPositions.mockResolvedValue([
+    {
+      poolId: bitcoinPool.poolId,
+      lpAvailable: '3',
+      lpLocked: '0',
+      share: '0.02',
+      redemption: { baseAmount: '0.3', quoteAmount: '120' },
+    },
+  ]);
+  setup.wallet.signWithdrawal.mockResolvedValue({ signature: 'signed', fingerprint: signer.fingerprint });
+  client.withdrawalRequests.quoteWithdrawal.mockImplementation((input) =>
+    Promise.resolve({
+      input,
+      stateCid: 'state',
+      baseAmount: '0.2',
+      quoteAmount: '80',
+      minBaseOut: '0.199',
+      minQuoteOut: '79.6',
+      baseDecimals: 8,
+      quoteDecimals: 6,
+      settlementDeadline: '2030-12-03T14:00:00Z',
+    }),
+  );
+  // The UI forwards the preparation to its wallet adapter, which has its own command tests.
+  vi.mocked(client.withdrawalRequests.prepareWithdrawal, { partial: true }).mockImplementation((requestId, quote) =>
+    Promise.resolve({ outcome: 'prepared', wallet: walletKind, requestId, quote }),
+  );
+  async function reviewWithdrawal() {
+    setup.show();
+    await openBitcoinPool();
+    await screen.findByText('3 LP available');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Redeem LP tokens' }), { target: { value: '2' } });
+    await screen.findByText('0.2 dCBTC + 80 cUSDC');
+    await clickButton('Review withdrawal');
+    await screen.findByRole('heading', { name: 'Review withdrawal' });
+  }
+  return { ...setup, client, reviewWithdrawal };
+}
+
+it('signs the reviewed withdrawal with the Snap wallet and reports the LP locked', async () => {
+  const { client, wallet, partyId, reviewWithdrawal } = withdrawalSetup();
+  client.withdrawalRequests.submitWithdrawal.mockImplementation(createStatusReply('confirmed'));
+  client.withdrawalRequests.reconcileWithdrawal.mockImplementation(createStatusReply('confirmed'));
+  await reviewWithdrawal();
+  expect(screen.getByText('0.199 dCBTC + 79.6 cUSDC')).toBeDefined();
+  await clickButton('Sign withdrawal request');
+  await screen.findByText('Withdrawal request submitted. LP tokens are locked for settlement.');
+  const [requestId, quote] = client.withdrawalRequests.prepareWithdrawal.mock.calls[0] ?? [];
+  expect(quote?.input).toEqual({ poolId: bitcoinPool.poolId, lpAmount: '2', toleranceBps: 50 });
+  expect(wallet.signWithdrawal.mock.lastCall?.slice(1)).toEqual([quote, partyId, 0]);
+  expect(client.withdrawalRequests.submitWithdrawal).toHaveBeenCalledExactlyOnceWith(requestId, {
+    signature: 'signed',
+  });
+  expect(wallet.signDeposit).not.toHaveBeenCalled();
+});
+
+it('asks the linked CIP-0103 wallet to submit before confirming the withdrawal with the backend', async () => {
+  const { client, connection, partyId, reviewWithdrawal } = withdrawalSetup('cip103');
+  const cip103Wallet = createCip103WalletForTest({ reserve: vi.fn(), release: vi.fn() });
+  const approve = vi
+    .spyOn(await import('@canton-dex/client/wallets'), 'approveCip103Withdrawal')
+    .mockResolvedValue(undefined);
+  connection.setSnapshot({ snapSession: null, cip103Wallet });
+  client.withdrawalRequests.reconcileWithdrawal.mockImplementation(createStatusReply('confirmed'));
+  await reviewWithdrawal();
+  await clickButton('Sign withdrawal request');
+  await screen.findByText('Withdrawal request submitted. LP tokens are locked for settlement.');
+  const requestId = client.withdrawalRequests.prepareWithdrawal.mock.calls[0]?.[0];
+  expect(approve).toHaveBeenCalledOnce();
+  expect(approve.mock.lastCall?.[3]).toBe(partyId);
+  expect(client.withdrawalRequests.reconcileWithdrawal).toHaveBeenCalledExactlyOnceWith(requestId);
+  expect(client.withdrawalRequests.submitWithdrawal).not.toHaveBeenCalled();
+});
+
 it('removes the previous account screen immediately when the login subject changes', async () => {
   const { client, show, emit } = setup(createSignedInState('subject-a'));
   let resolveNext!: (profile: Profile) => void;
