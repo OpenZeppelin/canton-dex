@@ -151,26 +151,22 @@ it.each([
 
 function mockGrantSnapshot({
   lookupError = createCantonError({ code: 'CONTRACT_EVENTS_NOT_FOUND' }),
-  sync = 'sync',
   offset = 14,
   absent = true,
 } = {}) {
   const submit = mockSettlementVenue(undefined, lookupError);
   submit.mockRejectedValue(new Error('Submit failed'));
-  const synchronizer = vi.spyOn(venue, 'loadVenueSynchronizer').mockResolvedValue(sync);
   vi.spyOn(operatorLedger, 'loadLedgerEnd').mockResolvedValue(offset);
-  const snapshot = vi.spyOn(canton, 'isContractAbsentAtOffset').mockResolvedValue(absent);
-  return { synchronizer, snapshot };
+  return vi.spyOn(canton, 'isContractAbsentAtOffset').mockResolvedValue(absent);
 }
 
 it('reports the original grant inactive at the offset of its absence', async () => {
-  const { synchronizer, snapshot } = mockGrantSnapshot();
+  const snapshot = mockGrantSnapshot();
   await expect(settlementLedger.submitSettlement(attempt)).resolves.toEqual({
     outcome: 'rejected',
     ledgerOffset: 14,
     result: { outcome: 'grant-inactive', contractId: item.accessCid, ledgerOffset: 14 },
   });
-  expect(synchronizer).toHaveBeenCalledExactlyOnceWith('dvv');
   expect(snapshot).toHaveBeenCalledExactlyOnceWith(
     operatorLedger.api,
     'dvv',
@@ -181,7 +177,7 @@ it('reports the original grant inactive at the offset of its absence', async () 
 });
 
 it('checks all visible templates when the recorded grant belongs to an older package', async () => {
-  const { snapshot } = mockGrantSnapshot({ absent: false });
+  const snapshot = mockGrantSnapshot({ absent: false });
   const command = { ...preparation.command, grantTemplateId: 'different:Pool:PoolAccess' };
   const request = { ...attempt.request, preparation: { ...preparation, command } };
   await expect(settlementLedger.submitSettlement({ ...attempt, request })).rejects.toThrow('Submit failed');
@@ -190,17 +186,16 @@ it('checks all visible templates when the recorded grant belongs to an older pac
 
 it.each([
   ['a 404 without the Canton error code', { lookupError: createCantonError({ status: 404 }) }, 0],
-  ['a different synchronizer', { sync: 'other' }, 0],
   ['a snapshot behind the attempt', { offset: attempt.beginOffset - 1 }, 0],
   ['the original grant still active', { absent: false }, 1],
 ] as const)('keeps the attempt open after %s', async (_label, options, reads) => {
-  const { snapshot } = mockGrantSnapshot(options);
+  const snapshot = mockGrantSnapshot(options);
   await expect(settlementLedger.submitSettlement(attempt)).rejects.toThrow();
   expect(snapshot.mock.calls).toHaveLength(reads);
 });
 
 it('keeps the attempt open when the snapshot cannot be read', async () => {
-  const { snapshot } = mockGrantSnapshot();
+  const snapshot = mockGrantSnapshot();
   snapshot.mockRejectedValue(createCantonError({ code: 'PERMISSION_DENIED' }));
   await expect(settlementLedger.submitSettlement(attempt)).rejects.toThrow();
   expect(snapshot).toHaveBeenCalledOnce();

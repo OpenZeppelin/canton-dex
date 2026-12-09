@@ -88,9 +88,7 @@ const oldTemplateId = 'old-package:VenueDelegation:VenueDelegation';
 
 it.each([
   ['active', { JsActiveContract: { createdEvent: targetEvent } }, false],
-  ['being assigned', { JsIncompleteAssigned: { assignedEvent: { createdEvent: targetEvent } } }, false],
-  ['being unassigned', { JsIncompleteUnassigned: { createdEvent: targetEvent, unassignedEvent: targetEvent } }, false],
-  ['absent', { JsIncompleteUnassigned: { createdEvent: otherEvent, unassignedEvent: otherEvent } }, true],
+  ['absent', { JsActiveContract: { createdEvent: otherEvent } }, true],
   ['unidentifiable', { JsEmpty: {} }, false],
   ['missing its template ID', { JsActiveContract: { createdEvent: { contractId: 'other' } } }, false],
   [
@@ -108,7 +106,7 @@ it.each([
   await expect(isContractAbsentAtOffset(api, 'reader', 'target', 12, delegation.query)).resolves.toBe(expected);
   const identifierFilter = { TemplateFilter: { value: { templateId: delegation.query } } };
   const eventFormat = { filtersByParty: { reader: { cumulative: [{ identifierFilter }] } } };
-  const body = { eventFormat, activeAtOffset: 12, includeIncompleteReassignments: true };
+  const body = { eventFormat, activeAtOffset: 12 };
   expect(transport.post.mock.calls).toMatchObject([
     ['/v2/state/active-contracts-page', { body }],
     ['/v2/state/active-contracts-page', { body: { ...body, pageToken: 'next' } }],

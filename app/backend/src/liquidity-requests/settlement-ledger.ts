@@ -12,7 +12,7 @@ import {
 import type { GrantRejection, SettlementResult, StoredRequestConfirmation } from '../platform/database.js';
 import type { SettlementAttempt, SettlementSubmission } from '../settlements/settlement-engine.js';
 import { loadPackages } from '../venue/packages.js';
-import { listVenueContracts, loadVenueDvv, loadVenueSynchronizer, operatorLedger } from '../venue/pools.js';
+import { listVenueContracts, loadVenueDvv, operatorLedger } from '../venue/pools.js';
 import { listLiquidityTokenDisclosures } from './request-ledger.js';
 
 interface SettlementKind<Quote> {
@@ -91,14 +91,13 @@ export function createSettlementLedger<Quote>({ choice, toTerms, parseSettlement
    * proving its absence. The engine must check settlement history through that offset before recording a rejection.
    */
   async function findGrantRejection(dvv: string, attempt: Attempt): Promise<GrantRejection | undefined> {
-    const { grantContractId: contractId, grantTemplateId, synchronizerId } = attempt.request.preparation.command;
+    const { grantContractId: contractId, grantTemplateId } = attempt.request.preparation.command;
     try {
       const ledgerOffset = await findArchivedContractOffset(operatorLedger.api, contractId, dvv);
       if (ledgerOffset !== undefined) return { outcome: 'grant-archived', contractId, ledgerOffset };
     } catch (error) {
       if (parseCantonError(error).code !== 'CONTRACT_EVENTS_NOT_FOUND') throw error;
-      // A pruned grant can only be ruled out from its stakeholder's view on the original synchronizer.
-      if ((await loadVenueSynchronizer(dvv)) !== synchronizerId) return undefined;
+      // A pruned grant can only be ruled out from its stakeholder's snapshot.
       const { access } = await loadPackages();
       const templateQuery = access.id === grantTemplateId ? access.query : undefined;
       const ledgerOffset = await operatorLedger.loadLedgerEnd();

@@ -344,7 +344,6 @@ async function* listActiveContractEntries(
   api: LedgerApi,
   activeAtOffset: number,
   eventFormat: ReturnType<typeof EventFilterBySetup>,
-  includeIncompleteReassignments = false,
 ) {
   if (!Number.isSafeInteger(activeAtOffset) || activeAtOffset < 0) throw new Error('Invalid active-contract offset');
   let pageToken = '';
@@ -356,7 +355,6 @@ async function* listActiveContractEntries(
       body: {
         activeAtOffset,
         eventFormat,
-        ...(includeIncompleteReassignments && { includeIncompleteReassignments }),
         ...(pageToken ? { pageToken } : {}),
         maxPageSize: ACTIVE_CONTRACTS_PAGE_SIZE,
       },
@@ -385,7 +383,7 @@ export async function listActiveEvents(
 }
 
 /**
- * Checks a stakeholder's snapshot for the contract, including incomplete reassignments.
+ * Checks a stakeholder's snapshot for the contract.
  * Supply a template query known to cover the contract, or omit it to scan all templates visible to the reader.
  * Returns true only after checking every page.
  */
@@ -400,17 +398,9 @@ export async function isContractAbsentAtOffset(
     ? { TemplateFilter: { value: { templateId: templateQuery } } }
     : { WildcardFilter: { value: {} } };
   const eventFormat = { filtersByParty: { [reader]: { cumulative: [{ identifierFilter }] } } };
-  for await (const { contractEntry } of listActiveContractEntries(api, offset, eventFormat, true)) {
-    if (!contractEntry || Object.keys(contractEntry).length !== 1) return false;
-    let event: LedgerCommonSchemas['CreatedEvent'];
-    if ('JsActiveContract' in contractEntry) event = contractEntry.JsActiveContract.createdEvent;
-    else if ('JsIncompleteAssigned' in contractEntry)
-      event = contractEntry.JsIncompleteAssigned.assignedEvent.createdEvent;
-    else if ('JsIncompleteUnassigned' in contractEntry) {
-      const { createdEvent, unassignedEvent } = contractEntry.JsIncompleteUnassigned;
-      if (unassignedEvent.contractId !== createdEvent.contractId) return false;
-      event = createdEvent;
-    } else return false;
+  for await (const { contractEntry } of listActiveContractEntries(api, offset, eventFormat)) {
+    if (!contractEntry || !('JsActiveContract' in contractEntry)) return false;
+    const event = contractEntry.JsActiveContract.createdEvent;
     if (!event.templateId || typeof event.templateId !== 'string' || requireText(event.contractId) === contractId)
       return false;
   }
