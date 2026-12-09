@@ -2,20 +2,20 @@ import type {
   LiquidityRequestKind,
   LiquidityRequestListQuery,
   LiquidityRequestPage,
-  LiquidityRequestRecord,
+  LiquidityRequestSummary,
   PoolSummary,
 } from '@canton-dex/shared';
 import { sql, type NotNull, type Selectable } from 'kysely';
 import type {
   Database,
   Db,
-  StoredRequestConfirmation,
+  RecordedLiquidityRequest,
   StoredRequestPreparations,
   StoredSettlementResult,
 } from '../platform/database.js';
 import type { SettlementAttempt, SettlementStore } from '../settlements/settlement-engine.js';
 import { insertSettlement, saveSettlementOffset, saveSettlementResult } from '../settlements/store.js';
-import type { ConfirmedRequest } from './settlement-ledger.js';
+import type { SettlementRequest } from './settlement-ledger.js';
 
 const PAGE_SIZE = 25;
 
@@ -24,30 +24,30 @@ const requestTables = { deposit: 'deposit_requests', withdrawal: 'withdrawal_req
 
 type LiquidityRequestTable = (typeof requestTables)[LiquidityRequestKind];
 
-/** Whose request a row is, what was prepared for it and whether Canton confirmed it. */
+/** Whose request a row is, what was prepared for it and whether Canton recorded it. */
 export const requestPreparationColumns = [
   'trader_account_id as traderAccountId',
   'preparation as stored',
-  sql<boolean>`confirmation is not null`.as('confirmed'),
+  sql<boolean>`confirmation is not null`.as('recorded'),
 ] as const;
 
-/** Records where Canton confirmed the request, once. */
-export async function saveRequestConfirmation(
+/** Saves where Canton recorded the request, once. */
+export async function saveRecordedRequest(
   db: Db,
   kind: LiquidityRequestKind,
   requestId: string,
-  confirmation: StoredRequestConfirmation,
+  recorded: RecordedLiquidityRequest,
 ) {
   await db
     .updateTable(requestTables[kind])
-    .set({ confirmation: JSON.stringify(confirmation) })
+    .set({ confirmation: JSON.stringify(recorded) })
     .where('id', '=', requestId)
     .where('confirmation', 'is', null)
     .execute();
 }
 
 /** One page of requests, or `invalid-cursor` when the cursor names no request the search and pools show. */
-export type RequestPageResult<T extends LiquidityRequestRecord> =
+export type RequestPageResult<T extends LiquidityRequestSummary> =
   | ({ outcome: 'page' } & Pick<LiquidityRequestPage<T>, 'items' | 'nextCursor'>)
   | { outcome: 'invalid-cursor' };
 
@@ -56,7 +56,7 @@ export type RequestPageResult<T extends LiquidityRequestRecord> =
  * columns come from `listItems`, called with the IDs of the page, so each feature reads only what it shows. The two
  * reads share no snapshot; a request is never deleted, so every ID of the page still has its row.
  */
-export async function loadRequestPage<T extends LiquidityRequestRecord>(
+export async function loadRequestPage<T extends LiquidityRequestSummary>(
   db: Db,
   kind: LiquidityRequestKind,
   pools: readonly PoolSummary[],
@@ -106,8 +106,11 @@ export async function loadRequestPage<T extends LiquidityRequestRecord>(
   };
 }
 
-/** Reserves due unconfirmed requests until the next retry, so ledger reads can run outside the database lock. */
-export async function claimRequestsToConfirm<K extends LiquidityRequestKind>(
+/**
+ * Takes the unrecorded requests whose check is due and postpones their next check by `retryDelayMs`, so ledger reads
+ * can run outside the database lock.
+ */
+export async function takeUnrecordedRequests<K extends LiquidityRequestKind>(
   db: Db,
   kind: K,
   limit: number,
@@ -135,8 +138,8 @@ export async function claimRequestsToConfirm<K extends LiquidityRequestKind>(
   return rows.map(({ preparation }) => preparation);
 }
 
-/** Stops polling an unconfirmed request after the ledger proves it expired. */
-export async function markConfirmationExpired(db: Db, kind: LiquidityRequestKind, requestId: string) {
+/** Stops checking an unrecorded request after the ledger proves it expired. */
+export async function markRequestExpired(db: Db, kind: LiquidityRequestKind, requestId: string) {
   await db
     .updateTable(requestTables[kind])
     .set({ confirm_after: null })
@@ -152,12 +155,12 @@ type SettlementRow<S> = Pick<
 > & { preparation: S };
 
 /**
- * The confirmed requests of one kind that the settlement engine takes, per pool in arrival order across kinds. An open
+ * The recorded requests of one kind that the settlement engine takes, per pool in arrival order across kinds. An open
  * attempt of either kind holds back every other request of its pool until its result is saved.
  */
 export function createSettlementStore<K extends LiquidityRequestKind>(
   kind: K,
-): SettlementStore<ConfirmedRequest<StoredRequestPreparations[K]['preparation']['quote']>, StoredSettlementResult> {
+): SettlementStore<SettlementRequest<StoredRequestPreparations[K]['preparation']['quote']>, StoredSettlementResult> {
   const table: LiquidityRequestTable = requestTables[kind];
   const requests = sql<SettlementRow<StoredRequestPreparations[K]>>`${sql.table(table)}`.as('r');
   const otherTables = Object.values(requestTables).filter((other) => other !== table);
@@ -170,7 +173,7 @@ export function createSettlementStore<K extends LiquidityRequestKind>(
         .where('r.confirmation', 'is not', null)
         // With an open attempt, resume its request. With none, both IDs must be null.
         .whereRef('r.settlement_id', 'is not distinct from', 's.command_id')
-        // Without one, an older confirmed request of another kind settles first.
+        // Without one, an older recorded request of another kind settles first.
         .where((eb) =>
           eb.or([
             eb('s.command_id', 'is not', null),

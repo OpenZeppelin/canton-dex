@@ -5,18 +5,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ledgerTimeToleranceMs } from '../../../src/canton/helpers.js';
 import { depositLedger } from '../../../src/deposits/deposit-ledger.js';
 import { depositSettlementStore, saveDepositPreparation } from '../../../src/deposits/store.js';
-import { confirmLockedDeposits } from '../../../src/deposits/workflow.js';
+import { recordDepositRequests } from '../../../src/deposits/workflow.js';
 import { allocations, createStoredDepositPreparation, depositPoolId, depositTerms } from '../../deposit-fixture.js';
 import { hasDatabase, useOnboardingApp } from '../onboarding/harness.js';
 
 vi.mock(import('../../../src/deposits/deposit-ledger.js'));
 
-describe.skipIf(!hasDatabase)('background deposit confirmation', () => {
+describe.skipIf(!hasDatabase)('background deposit recording', () => {
   const app = useOnboardingApp();
   const ledger = vi.mocked(depositLedger);
-  const evidence = { ...allocations, ledgerOffset: 60, nodeId: 1, updateId: 'locked' };
+  const recorded = { ...allocations, ledgerOffset: 60, nodeId: 1, updateId: 'locked' };
   const onError = vi.fn();
-  const confirm = () => confirmLockedDeposits({ db: app.db, ledger }, onError);
+  const record = () => recordDepositRequests({ db: app.db, ledger }, onError);
   let accountId: string;
 
   async function prepareLinkedDeposit() {
@@ -42,7 +42,7 @@ describe.skipIf(!hasDatabase)('background deposit confirmation', () => {
     await app.db.deleteFrom('deposit_requests').execute();
     accountId = (await app.request(task.name, 'GET', '/v1/me')).json<Profile>().accountId;
     ledger.findDepositAllocations.mockReset();
-    ledger.hasRecordedAfter.mockReset();
+    ledger.isRecordTimePast.mockReset();
     onError.mockClear();
     vi.spyOn(Date, 'now').mockReturnValue(Date.parse(depositTerms.settlementDeadline) + ledgerTimeToleranceMs);
   });
@@ -52,41 +52,41 @@ describe.skipIf(!hasDatabase)('background deposit confirmation', () => {
     const committed = await prepareLinkedDeposit();
     const unreadableId = unreadable.preparation.requestId;
     const error = new Error('Incomplete ledger history');
-    ledger.hasRecordedAfter.mockResolvedValue(true);
+    ledger.isRecordTimePast.mockResolvedValue(true);
     ledger.findDepositAllocations.mockImplementation(({ preparation }) =>
-      preparation.requestId === unreadableId ? Promise.reject(error) : Promise.resolve(evidence),
+      preparation.requestId === unreadableId ? Promise.reject(error) : Promise.resolve(recorded),
     );
 
-    await Promise.all([confirm(), confirm()]);
+    await Promise.all([record(), record()]);
 
     expect(onError).toHaveBeenCalledOnce();
     expect(ledger.findDepositAllocations).toHaveBeenCalledTimes(2);
     expect(ledger.findDepositAllocations).toHaveBeenCalledWith(committed);
     expect(await depositSettlementStore.findNextSettlement(app.db, depositPoolId)).toMatchObject({
       id: committed.preparation.requestId,
-      request: { allocations: evidence },
+      request: { allocations: recorded },
     });
     const pending = await loadRequest(unreadableId);
     expect(pending.confirmation).toBeNull();
     expect(pending.confirm_after).not.toBeNull();
 
     await makeDue(unreadableId);
-    ledger.findDepositAllocations.mockResolvedValueOnce(evidence);
-    await confirm();
-    expect((await loadRequest(unreadableId)).confirmation).toEqual(evidence);
+    ledger.findDepositAllocations.mockResolvedValueOnce(recorded);
+    await record();
+    expect((await loadRequest(unreadableId)).confirmation).toEqual(recorded);
   });
 
   it('retires an unsigned deposit only after a synchronizer checkpoint and a scan without allocations', async () => {
     const { preparation } = await prepareLinkedDeposit();
-    ledger.hasRecordedAfter.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    ledger.isRecordTimePast.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     ledger.findDepositAllocations.mockResolvedValue(undefined);
 
-    await confirm();
+    await record();
     expect((await loadRequest(preparation.requestId)).confirm_after).not.toBeNull();
     await makeDue(preparation.requestId);
-    await confirm();
+    await record();
     expect(await loadRequest(preparation.requestId)).toEqual({ confirmation: null, confirm_after: null });
-    await confirm();
+    await record();
     expect(ledger.findDepositAllocations).toHaveBeenCalledTimes(2);
     expect(onError).not.toHaveBeenCalled();
   });

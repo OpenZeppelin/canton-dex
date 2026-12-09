@@ -4,17 +4,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ledgerTimeToleranceMs } from '../../../src/canton/helpers.js';
 import { saveWithdrawalPreparation, withdrawalSettlementStore } from '../../../src/withdrawals/store.js';
 import { withdrawalLedger } from '../../../src/withdrawals/withdrawal-ledger.js';
-import { confirmLockedWithdrawals } from '../../../src/withdrawals/workflow.js';
+import { recordWithdrawalRequests } from '../../../src/withdrawals/workflow.js';
 import { allocations, depositPoolId } from '../../deposit-fixture.js';
 import { createStoredWithdrawalPreparation } from '../../withdrawal-fixture.js';
 import { hasDatabase, useOnboardingApp } from '../onboarding/harness.js';
 
 vi.mock(import('../../../src/withdrawals/withdrawal-ledger.js'));
 
-describe.skipIf(!hasDatabase)('background withdrawal confirmation', () => {
+describe.skipIf(!hasDatabase)('background withdrawal recording', () => {
   const app = useOnboardingApp();
   const ledger = vi.mocked(withdrawalLedger);
-  const evidence = { ...allocations, ledgerOffset: 60, nodeId: 1, updateId: 'locked' };
+  const recorded = { ...allocations, ledgerOffset: 60, nodeId: 1, updateId: 'locked' };
   const onError = vi.fn();
   let accountId: string;
 
@@ -35,16 +35,16 @@ describe.skipIf(!hasDatabase)('background withdrawal confirmation', () => {
   it('queues a linked wallet’s committed withdrawal without a client callback and retires an unsigned one', async () => {
     const committed = await prepareLinkedWithdrawal();
     const unsigned = await prepareLinkedWithdrawal();
-    ledger.hasRecordedAfter.mockResolvedValue(true);
+    ledger.isRecordTimePast.mockResolvedValue(true);
     ledger.findWithdrawalAllocations.mockImplementation(({ preparation }) =>
-      Promise.resolve(preparation.requestId === committed ? evidence : undefined),
+      Promise.resolve(preparation.requestId === committed ? recorded : undefined),
     );
 
-    await confirmLockedWithdrawals({ db: app.db, ledger }, onError);
+    await recordWithdrawalRequests({ db: app.db, ledger }, onError);
 
     expect(await withdrawalSettlementStore.findNextSettlement(app.db, depositPoolId)).toMatchObject({
       id: committed,
-      request: { allocations: evidence },
+      request: { allocations: recorded },
       commandId: null,
     });
     const retired = await app.db

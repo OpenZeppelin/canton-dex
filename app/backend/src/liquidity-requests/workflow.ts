@@ -5,7 +5,7 @@ import {
   type SettlementId,
   type ProblemCode,
   type LiquidityRequestPage,
-  type LiquidityRequestRecord,
+  type LiquidityRequestSummary,
   type LiquidityRequestStatus,
   type LiquidityRequestSubmission,
   type LiquidityPreparation,
@@ -18,11 +18,11 @@ import type { Caller } from '../iam/authentication.js';
 import { throwTopologyError } from '../onboarding/party-topology.js';
 import { getPartyPath, getVerifiedPartyId, selectOwnOnboarding } from '../onboarding/store.js';
 import { requireApproval } from '../onboarding/workflow.js';
-import type { Db, StoredRequestConfirmation, StoredRequestPreparation } from '../platform/database.js';
+import type { Db, RecordedLiquidityRequest, StoredRequestPreparation } from '../platform/database.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
 import type { PoolQueries } from '../venue/workflow.js';
 import type { RequestPool, SigningParty } from './request-ledger.js';
-import { markConfirmationExpired, type RequestPageResult } from './store.js';
+import { markRequestExpired, type RequestPageResult } from './store.js';
 
 /** The trader's verified party and how it signs: with the registered Snap key, or through its CIP-0103 wallet. */
 export async function requireSigningParty(db: Db, trader: Caller): Promise<SigningParty> {
@@ -54,7 +54,7 @@ export function getSubmissionDeadline(
 }
 
 /** One page of requests in the operator's delegated pools, newest first, with those pools. */
-export async function listOperatorRequests<T extends LiquidityRequestRecord>(
+export async function listOperatorRequests<T extends LiquidityRequestSummary>(
   { loadOperatorPools }: Pick<PoolQueries, 'loadOperatorPools'>,
   operator: Caller,
   loadPage: (pools: readonly PoolSummary[]) => Promise<RequestPageResult<T>>,
@@ -75,11 +75,11 @@ export type PreparedRequest<Q> = LiquidityPreparation<Q, object, object>;
 interface StoredRequestRow<P, K extends LiquidityRequestKind> {
   traderAccountId: string;
   stored: StoredRequestPreparation<P, K>;
-  confirmed: boolean;
+  recorded: boolean;
 }
 
 /** What one kind of liquidity request gives the shared workflow: its quote, preparation, ledger and store. */
-export interface RequestKindServices<
+export interface RequestKind<
   Q extends RequestQuote,
   P extends PreparedRequest<Q>,
   K extends LiquidityRequestKind = LiquidityRequestKind,
@@ -100,23 +100,23 @@ export interface RequestKindServices<
     requestId: string,
     quote: Q,
   ): Promise<{ preparation: P; settlementId: SettlementId<K> }>;
-  loadOffset(): Promise<number>;
+  loadLedgerEnd(): Promise<number>;
   execute(
     trader: Caller,
     party: Extract<SigningParty, { wallet: 'snap' }>,
     prepared: string,
     signature: string,
   ): Promise<unknown>;
-  findAllocations(stored: StoredRequestPreparation<P, K>): Promise<StoredRequestConfirmation | undefined>;
-  hasRecordedAfter(synchronizerId: string, deadline: string): Promise<boolean>;
+  findAllocations(stored: StoredRequestPreparation<P, K>): Promise<RecordedLiquidityRequest | undefined>;
+  isRecordTimePast(synchronizerId: string, deadline: string): Promise<boolean>;
   findPreparation(requestId: string): Promise<StoredRequestRow<P, K> | undefined>;
   savePreparation(
     traderAccountId: string,
     stored: StoredRequestPreparation<P, K>,
   ): Promise<StoredRequestRow<P, K> | undefined>;
-  saveConfirmation(requestId: string, confirmation: StoredRequestConfirmation): Promise<void>;
-  /** Reserves due unconfirmed requests until the next retry. */
-  claimRequestsToConfirm(limit: number, retryDelayMs: number): Promise<StoredRequestPreparation<P, K>[]>;
+  saveRecordedRequest(requestId: string, recorded: RecordedLiquidityRequest): Promise<void>;
+  /** Takes the unrecorded requests whose check is due and postpones their next check. */
+  takeUnrecordedRequests(limit: number, retryDelayMs: number): Promise<StoredRequestPreparation<P, K>[]>;
 }
 
 /** The codes after which a trader must review a new quote of the kind. */
@@ -139,7 +139,7 @@ export const createPoolCannotQuote = (kind: LiquidityRequestKind) =>
 
 /** Quotes a new request of the kind, settleable for the settlement window from now. */
 export async function quoteRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
-  services: RequestKindServices<Q, P>,
+  services: RequestKind<Q, P>,
   trader: Caller,
   input: Q['input'],
 ): Promise<Q> {
@@ -149,11 +149,11 @@ export async function quoteRequest<Q extends RequestQuote, P extends PreparedReq
 
 /**
  * Prepares the reviewed quote for the trader's wallet once per request ID: the first preparation is stored and every
- * retry gets it back, or the request's status once Canton has confirmed it or it can no longer commit. A quote the pool
+ * retry gets it back, or the request's status once Canton has recorded it or it can no longer commit. A quote the pool
  * no longer gives, or a deadline too near for signing, asks for a new quote.
  */
 export async function prepareRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
-  services: RequestKindServices<Q, P>,
+  services: RequestKind<Q, P>,
   trader: Caller,
   requestId: string,
   reviewed: Q,
@@ -171,14 +171,14 @@ export async function prepareRequest<Q extends RequestQuote, P extends PreparedR
     if (remainingMs < signingWindowMs || remainingMs > LIQUIDITY_SETTLEMENT_WINDOW_MS) throw createQuoteChanged(kind);
     const { party, pool, quote } = await services.requireQuote(trader, input, settlementDeadline);
     if (!services.isSameQuote(quote, reviewed)) throw createQuoteChanged(kind);
-    const beginOffset = await services.loadOffset();
+    const beginOffset = await services.loadLedgerEnd();
     const { preparation, settlementId } = await services.prepare(trader, party, pool, requestId, quote);
     saved = await services.savePreparation(traderAccountId, { preparation, beginOffset, settlementId });
   }
   if (!saved || !services.isSameQuote(saved.stored.preparation.quote, reviewed)) throw createRequestConflict(kind);
   const { preparation } = saved.stored;
-  if (existing || saved.confirmed) {
-    const status = await confirmRequest(services, saved.stored, saved.confirmed);
+  if (existing || saved.recorded) {
+    const status = await recordLiquidityRequest(services, saved.stored, saved.recorded);
     if (
       status.outcome !== 'pending' ||
       (preparation.wallet === 'snap' && isPreparationExpired(preparation.snap.expiresAt))
@@ -190,42 +190,42 @@ export async function prepareRequest<Q extends RequestQuote, P extends PreparedR
 }
 
 /** Records allocations found on Canton. Expiry requires a synchronizer checkpoint and a complete history scan. */
-async function confirmRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
-  services: RequestKindServices<Q, P>,
+async function recordLiquidityRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
+  services: RequestKind<Q, P>,
   stored: StoredRequestPreparation<P>,
-  confirmed: boolean,
+  recorded: boolean,
 ): Promise<LiquidityRequestStatus> {
   const { preparation } = stored;
   const { requestId, command } = preparation;
-  if (confirmed) return { outcome: 'confirmed', requestId };
+  if (recorded) return { outcome: 'confirmed', requestId };
   const submissionDeadline = getSubmissionDeadline(preparation);
   // Read the participant's checkpoint before scanning through that point for the final time.
   const expired =
     isPreparationExpired(submissionDeadline) &&
-    (await services.hasRecordedAfter(command.synchronizerId, submissionDeadline));
+    (await services.isRecordTimePast(command.synchronizerId, submissionDeadline));
   const allocations = await services.findAllocations(stored);
   if (!allocations) return { outcome: expired ? 'expired' : 'pending', requestId };
-  await services.saveConfirmation(requestId, allocations);
+  await services.saveRecordedRequest(requestId, allocations);
   return { outcome: 'confirmed', requestId };
 }
 
-const CONFIRMATION_BATCH_SIZE = 8;
-const CONFIRMATION_RETRY_MS = 5_000;
+const RECORD_CHECK_LIMIT = 8;
+const RECORD_CHECK_RETRY_MS = 5_000;
 
 /**
- * Confirms the requests whose allocations Canton holds, even if the trader disconnects before the DEX hears from
+ * Records the requests whose allocations Canton holds, even if the trader disconnects before the DEX hears from
  * them, and stops checking those the ledger proves expired.
  */
-export async function confirmLockedRequests<Q extends RequestQuote, P extends PreparedRequest<Q>>(
-  services: RequestKindServices<Q, P>,
+export async function recordLiquidityRequests<Q extends RequestQuote, P extends PreparedRequest<Q>>(
+  services: RequestKind<Q, P>,
   onError: (error: unknown, requestId: string) => void,
 ) {
-  const pending = await services.claimRequestsToConfirm(CONFIRMATION_BATCH_SIZE, CONFIRMATION_RETRY_MS);
+  const pending = await services.takeUnrecordedRequests(RECORD_CHECK_LIMIT, RECORD_CHECK_RETRY_MS);
   await Promise.all(
     pending.map(async (stored) => {
       try {
-        const status = await confirmRequest(services, stored, false);
-        if (status.outcome === 'expired') await markConfirmationExpired(services.db, services.kind, status.requestId);
+        const status = await recordLiquidityRequest(services, stored, false);
+        if (status.outcome === 'expired') await markRequestExpired(services.db, services.kind, status.requestId);
       } catch (error) {
         onError(error, stored.preparation.requestId);
       }
@@ -234,7 +234,7 @@ export async function confirmLockedRequests<Q extends RequestQuote, P extends Pr
 }
 
 async function requireStoredRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
-  services: RequestKindServices<Q, P>,
+  services: RequestKind<Q, P>,
   trader: Caller,
   requestId: string,
 ) {
@@ -246,12 +246,12 @@ async function requireStoredRequest<Q extends RequestQuote, P extends PreparedRe
 
 /** The request's status: confirmed once Canton recorded its allocations, expired once it can no longer commit. */
 export async function reconcileRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
-  services: RequestKindServices<Q, P>,
+  services: RequestKind<Q, P>,
   trader: Caller,
   requestId: string,
 ): Promise<LiquidityRequestStatus> {
-  const { stored, confirmed } = await requireStoredRequest(services, trader, requestId);
-  return confirmRequest(services, stored, confirmed);
+  const { stored, recorded } = await requireStoredRequest(services, trader, requestId);
+  return recordLiquidityRequest(services, stored, recorded);
 }
 
 /**
@@ -259,15 +259,15 @@ export async function reconcileRequest<Q extends RequestQuote, P extends Prepare
  * rejection of a request that is still pending asks for a new quote.
  */
 export async function submitRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
-  services: RequestKindServices<Q, P>,
+  services: RequestKind<Q, P>,
   trader: Caller,
   requestId: string,
   { signature }: LiquidityRequestSubmission,
 ): Promise<LiquidityRequestStatus> {
-  const { stored, confirmed } = await requireStoredRequest(services, trader, requestId);
+  const { stored, recorded } = await requireStoredRequest(services, trader, requestId);
   const { preparation } = stored;
   if (preparation.wallet !== 'snap') throw new AccessDenied();
-  const prior = await confirmRequest(services, stored, confirmed);
+  const prior = await recordLiquidityRequest(services, stored, recorded);
   if (prior.outcome !== 'pending' || isPreparationExpired(preparation.snap.expiresAt)) return prior;
   const party = await requireSigningParty(services.db, trader);
   const { snap, command } = preparation;
@@ -281,7 +281,7 @@ export async function submitRequest<Q extends RequestQuote, P extends PreparedRe
   const failure = await services
     .execute(trader, party, snap.preparedTransaction, signature)
     .catch(getLedgerErrorStatus);
-  const status = await confirmRequest(services, stored, false);
+  const status = await recordLiquidityRequest(services, stored, false);
   // A retried command can fail even when its first submission committed.
   if (status.outcome === 'pending' && failure === 'INVALID_ARGUMENT')
     throw new HttpError(

@@ -2,13 +2,13 @@ import { startRequestPolling, type RequestPollingServices } from '../liquidity-r
 import { depositLedger } from './deposit-ledger.js';
 import { depositSettlementLedger } from './settlement-ledger.js';
 import { depositSettlementStore } from './store.js';
-import { confirmLockedDeposits } from './workflow.js';
+import { recordDepositRequests } from './workflow.js';
 
-/** Confirms locked deposits and settles confirmed ones until stopped. */
+/** Records the deposit requests Canton recorded and settles them until stopped. */
 export const startDepositPolling = (services: RequestPollingServices) =>
   startRequestPolling(services, {
     kind: 'deposit',
     store: depositSettlementStore,
     ledger: depositSettlementLedger,
-    confirmLocked: (db, onError) => confirmLockedDeposits({ db, ledger: depositLedger }, onError),
+    recordRequests: (db, onError) => recordDepositRequests({ db, ledger: depositLedger }, onError),
   });

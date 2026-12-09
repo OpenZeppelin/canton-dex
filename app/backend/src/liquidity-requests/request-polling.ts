@@ -16,36 +16,36 @@ export interface RequestPollingServices {
   readonly log: Pick<FastifyBaseLogger, 'error'>;
 }
 
-/** What one request kind polls: its settlement queue and ledger, and the confirmation of its locked requests. */
+/** What one request kind polls: its settlement queue and ledger, and how it records the requests Canton recorded. */
 export interface PolledRequestKind<Request, Result> {
   kind: LiquidityRequestKind;
   store: SettlementStore<Request, Result>;
   ledger: SettlementLedger<Request, Result>;
-  confirmLocked: (db: Db, onError: (error: unknown, requestId: string) => void) => Promise<void>;
+  recordRequests: (db: Db, onError: (error: unknown, requestId: string) => void) => Promise<void>;
 }
 
 /**
- * Confirms locked requests of the kind and settles confirmed ones every second. Each pass runs independently, so a
+ * Records the requests of the kind that Canton recorded and settles them every second. Each pass runs independently, so a
  * slow ledger read cannot delay the other. `stop` waits for both before it returns.
  */
 export function startRequestPolling<Request, Result>(
   { db, settlementDb, log }: RequestPollingServices,
-  { kind, store, ledger, confirmLocked }: PolledRequestKind<Request, Result>,
+  { kind, store, ledger, recordRequests }: PolledRequestKind<Request, Result>,
 ) {
   const engine = createSettlementEngine(settlementDb, store, ledger, (err) => {
     log.error({ err, kind }, 'Liquidity request settlement failed');
   });
-  function onConfirmationError(err: unknown, requestId?: string) {
-    log.error({ err, kind, requestId }, 'Liquidity request confirmation failed');
+  function onRecordError(err: unknown, requestId?: string) {
+    log.error({ err, kind, requestId }, 'Recording liquidity requests failed');
   }
-  let confirmation: Promise<void> | undefined;
+  let recording: Promise<void> | undefined;
 
   function pollRequests() {
     void engine.poll();
-    confirmation ??= confirmLocked(db, onConfirmationError)
-      .catch(onConfirmationError)
+    recording ??= recordRequests(db, onRecordError)
+      .catch(onRecordError)
       .finally(() => {
-        confirmation = undefined;
+        recording = undefined;
       });
   }
 
@@ -54,7 +54,7 @@ export function startRequestPolling<Request, Result>(
   return {
     async stop() {
       clearInterval(timer);
-      await Promise.all([confirmation, engine.drain()]);
+      await Promise.all([recording, engine.drain()]);
     },
   };
 }

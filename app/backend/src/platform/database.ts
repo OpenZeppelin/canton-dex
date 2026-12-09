@@ -69,7 +69,7 @@ export interface StoredRequestPreparation<P, K extends LiquidityRequestKind = Li
 }
 
 /** Where Canton recorded the request choice and the three allocations it returned. */
-export interface StoredRequestConfirmation {
+export interface RecordedLiquidityRequest {
   updateId: string;
   ledgerOffset: number;
   nodeId: number;
@@ -103,7 +103,7 @@ export interface DepositRequestsTable {
   base_amount: string;
   quote_amount: string;
   preparation: Json<StoredRequestPreparations['deposit']>;
-  confirmation: NullableJson<StoredRequestConfirmation>;
+  confirmation: NullableJson<RecordedLiquidityRequest>;
   confirm_after: Nullable<string>;
   settlement_id: Nullable<string>;
   created_at: Generated<string>;
@@ -116,7 +116,7 @@ export interface WithdrawalRequestsTable {
   lp_amount: string;
   tolerance_bps: number;
   preparation: Json<StoredRequestPreparations['withdrawal']>;
-  confirmation: NullableJson<StoredRequestConfirmation>;
+  confirmation: NullableJson<RecordedLiquidityRequest>;
   confirm_after: Nullable<string>;
   settlement_id: Nullable<string>;
   created_at: Generated<string>;

@@ -36,10 +36,10 @@ export function parseDepositSettlementId(terms: Record<string, unknown>) {
   return toDepositSettlementId(terms);
 }
 
-/** Quotes and prepares the trader's deposit, and observes confirmed allocations as the venue. */
+/** Quotes and prepares the trader's deposit, and finds the allocations of recorded requests as the venue. */
 export const depositLedger = {
   findDepositPool: requestLedger.findRequestPool,
-  loadDepositOffset: requestLedger.loadRequestOffset,
+  loadLedgerEnd: requestLedger.loadLedgerEnd,
   prepareDeposit,
   executeDeposit: requestLedger.executeRequest,
   findDepositAllocations: (query: Omit<RequestAllocationQuery<'deposit'>, 'choice' | 'parseSettlementId'>) =>
@@ -48,5 +48,5 @@ export const depositLedger = {
       choice: REQUEST_LIQUIDITY_DEPOSIT_CHOICE,
       parseSettlementId: parseDepositSettlementId,
     }),
-  hasRecordedAfter: requestLedger.hasRecordedAfter,
+  isRecordTimePast: requestLedger.isRecordTimePast,
 };

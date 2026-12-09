@@ -123,7 +123,7 @@ function createLedgerApi(
 export type LedgerApi = ReturnType<typeof createLedgerApi>;
 
 /** True only when the synchronizer's recorded time proves that the signing deadline has passed. */
-export async function hasRecordedAfter(api: LedgerApi, synchronizerId: string, deadline: string): Promise<boolean> {
+export async function isRecordTimePast(api: LedgerApi, synchronizerId: string, deadline: string): Promise<boolean> {
   // UPGRADE(wallet-sdk 1.7): ledgerEnd() drops per-synchronizer record times.
   const { synchronizerTimes = [] } = await api.get('/v2/state/ledger-end', {
     query: { synchronizer_id: [synchronizerId] },
