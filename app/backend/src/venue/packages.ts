@@ -1,6 +1,11 @@
 import { readdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { ALLOCATION_INTERFACE_ID, POOL_TEMPLATES, VENUE_DELEGATION_TEMPLATE } from '@canton-dex/shared';
+import {
+  ALLOCATION_INTERFACE_ID,
+  POOL_STATE_TEMPLATE,
+  POOL_TEMPLATES,
+  VENUE_DELEGATION_TEMPLATE,
+} from '@canton-dex/shared';
 import { getPackageById, loadDarManifest, requireNamedPackage } from '../canton/dar.js';
 
 import { contractDarPath } from '../platform/config.js';
@@ -17,7 +22,7 @@ async function loadPackagesUncached() {
     delegation: dex.getTemplate(VENUE_DELEGATION_TEMPLATE),
     pool: dex.getTemplate(POOL_TEMPLATES.pool),
     config: dex.getTemplate(POOL_TEMPLATES.config),
-    state: dex.getTemplate(POOL_TEMPLATES.state),
+    state: dex.getTemplate(POOL_STATE_TEMPLATE),
     access: dex.getTemplate(POOL_TEMPLATES.access),
   };
 }

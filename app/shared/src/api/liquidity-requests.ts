@@ -48,12 +48,7 @@ export type LiquidityRequestSubmission = Static<typeof LiquidityRequestSubmissio
 /** How long a liquidity request stays settleable after the venue quotes it. The trader signs within this window. */
 export const LIQUIDITY_SETTLEMENT_WINDOW_MS = 10 * 60_000;
 
-export const POOL_TEMPLATES = {
-  pool: 'Pool:Pool',
-  config: 'Pool:PoolConfig',
-  access: 'Pool:PoolAccess',
-  state: 'Pool:PoolState',
-} as const;
+export const POOL_TEMPLATES = { pool: 'Pool:Pool', config: 'Pool:PoolConfig', access: 'Pool:PoolAccess' } as const;
 export const HOLDING_INTERFACE_ID = '#splice-api-token-holding-v2:Splice.Api.Token.HoldingV2:Holding';
 
 /** The kinds of liquidity request. */
@@ -145,6 +140,10 @@ export function findHolding(
   )?.contractId;
 }
 
+/**
+ * The request choice on the grant, with the reviewed terms, the configuration and the selected holdings. The
+ * OpenZeppelin CIP-0112 registry needs no choice context, so every allocation gets empty arguments.
+ */
 export function createLiquidityExercise(
   command: LiquidityWalletCommand,
   choice: string,

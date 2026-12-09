@@ -212,10 +212,8 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
     request?: Parameters<typeof send>[2],
   ): Promise<T> {
     const result = await send<T>(`${route}/${encodePathSegment(requestId)}${action}`, options, request);
-    if (result.requestId !== requestId) {
-      const kind = route === swapRoute ? 'swap' : 'liquidity';
-      throw new DexClientError('response', `The venue returned another ${kind} request.`);
-    }
+    if (result.requestId !== requestId)
+      throw new DexClientError('response', 'The venue returned another liquidity request.');
     return result;
   }
   /** Loads one page of the route's requests, newest first. */
@@ -231,6 +229,8 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
   const depositRoute = '/v1/deposit-requests';
   const swapRoute = '/v1/swap-requests';
   const swapRecoveryRoute = `${swapRoute}/recovery`;
+  const sendSwapRequest = <T>(id: string, action: string, ...rest: [RequestOptions?, Parameters<typeof send>[2]?]) =>
+    verifySwapResponse(send<T>(`${swapRoute}/${encodePathSegment(id)}${action}`, ...rest), { requestId: id });
   const withdrawalRoute = '/v1/withdrawal-requests';
   const formatOnboardingPath = (id: string) => `/v1/onboardings/${encodePathSegment(id)}`;
   return {
@@ -292,7 +292,7 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
     },
     swaps: {
       prepareSnapSwap: (requestId: string, input: SwapSnapPrepare, options?: RequestOptions) =>
-        sendLiquidityRequest<SnapSwapPreparation | LiquidityRequestStatus>(swapRoute, requestId, '/prepare', options, {
+        sendSwapRequest<SnapSwapPreparation | LiquidityRequestStatus>(requestId, '/prepare', options, {
           method: 'PUT',
           body: input,
         }),
@@ -303,9 +303,7 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
         options?: RequestOptions,
       ) => {
         const query = queryString({ grantCid } satisfies SwapStatusQuery);
-        return sendLiquidityRequest<LiquidityRequestStatus>(swapRoute, requestId, `/submit?${query}`, options, {
-          body: submission,
-        });
+        return sendSwapRequest<LiquidityRequestStatus>(requestId, `/submit?${query}`, options, { body: submission });
       },
       prepareSnapSwapRecovery: (inputAllocation: string, leg: SwapRecoveryQuery['leg'], options?: RequestOptions) => {
         const body = { inputAllocation, leg };
@@ -337,7 +335,7 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
         { poolId, grantCid, settlementDeadline }: SwapDispatch,
         options?: RequestOptions,
       ) =>
-        sendLiquidityRequest<{ requestId: string }>(swapRoute, requestId, '/dispatch', options, {
+        sendSwapRequest<{ requestId: string }>(requestId, '/dispatch', options, {
           method: 'PUT',
           body: { poolId, grantCid, settlementDeadline },
         }),
@@ -345,7 +343,7 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
         loadRequestPage<SwapRequestPage>(`${swapRoute}/mine`, query),
       reconcileSwapRequest: (requestId: string, grantCid: string, options?: RequestOptions) => {
         const query = queryString({ grantCid } satisfies SwapStatusQuery);
-        return sendLiquidityRequest<LiquidityRequestStatus>(swapRoute, requestId, `/status?${query}`, options);
+        return sendSwapRequest<LiquidityRequestStatus>(requestId, `/status?${query}`, options);
       },
       listSwapRequests: (query: SwapListQuery & RequestOptions = {}) =>
         loadRequestPage<OperatorSwapRequestPage>(swapRoute, query),

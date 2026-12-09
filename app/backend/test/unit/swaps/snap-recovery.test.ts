@@ -1,20 +1,15 @@
-import { randomBytes, randomUUID } from 'node:crypto';
 import {
   ALLOCATION_WITHDRAW_CHOICE,
   toSwapRecoveryCommandId,
   type SnapSwapRecoveryPreparation,
   type SwapRecoveryQuery,
-  type SwapTerms,
 } from '@canton-dex/shared';
 import { CryptoKeyFormat, SigningKeyUsage, v30_topology } from '@canton-network/core-ledger-proto';
 import { describe, expect, it, vi } from 'vitest';
-import * as interactive from '../../../src/canton/interactive-submission.js';
 import { requestLedger } from '../../../src/liquidity-requests/request-ledger.js';
 import * as topology from '../../../src/onboarding/party-topology.js';
-import * as discovery from '../../../src/swaps/discovery.js';
 import { mockDepositVenue } from '../../deposit-fixture.js';
-import { createFakeLedger } from '../../ledger-fixture.js';
-import { createSwapRequestRow } from '../../swap-fixture.js';
+import { createSwapRequestRow, createSwapTerms, mockContractLookup, mockSnapLedger } from '../../swap-fixture.js';
 import { hasDatabase, toSubject, useOnboardingApp } from '../onboarding/harness.js';
 
 describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
@@ -23,14 +18,7 @@ describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
   async function setupSnapRecovery(subject: string) {
     const signer = await app.registerSigner(subject);
     await app.db.deleteFrom('onboardings').where('id', '=', signer.id).execute();
-    const terms: SwapTerms = {
-      requestId: randomUUID(),
-      direction: 'BaseToQuote',
-      amountIn: '1',
-      minOut: '2',
-      settlementDeadline: '2020-01-01T00:00:00Z',
-    };
-    const row = createSwapRequestRow(terms, signer.partyId, subject);
+    const row = createSwapRequestRow(createSwapTerms(), signer.partyId, subject);
     const { input_allocation: inputAllocation, output_allocation: outputAllocation } = row;
     await app.db
       .insertInto('swap_requests')
@@ -41,27 +29,8 @@ describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
         synchronizer_id: 'original-sync',
       })
       .execute();
-    vi.spyOn(discovery, 'reconcileSwapRequests').mockResolvedValue(undefined);
-    const { lookup } = mockDepositVenue('no-active-grant');
-    lookup.mockImplementation(
-      createFakeLedger({
-        'POST /v2/events/events-by-contract-id': ({ body }: { body: { contractId: string } }) => ({
-          created: {
-            createdEvent: {
-              contractId: body.contractId,
-              templateId: 'registry:Allocation:Allocation',
-              createdEventBlob: body.contractId + '-blob',
-            },
-          },
-        }),
-      }).api.post,
-    );
-    const prepareLedger = vi.spyOn(interactive, 'prepareSubmission').mockImplementation(() =>
-      Promise.resolve({
-        preparedTransaction: randomUUID(),
-        hash: randomBytes(32).toString('base64'),
-      }),
-    );
+    mockContractLookup(mockDepositVenue('no-active-grant').lookup, 'registry:Allocation:Allocation');
+    const ledger = mockSnapLedger();
     const grant = vi.spyOn(requestLedger, 'findRequestPool');
     const mapping = v30_topology.PartyToParticipant.create({
       party: signer.partyId,
@@ -77,13 +46,11 @@ describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
       },
     });
     const key = vi.spyOn(topology, 'loadEffectiveParty').mockResolvedValue(mapping);
-    const execute = vi.spyOn(requestLedger, 'executeRequest').mockResolvedValue(undefined);
-    const recorded = vi.spyOn(requestLedger, 'isRecordTimePast').mockResolvedValue(false);
     const prepare = (leg: SwapRecoveryQuery['leg'], as = subject) =>
       app.request(as, 'POST', path + '/prepare', { inputAllocation, leg });
     const submit = (leg: SwapRecoveryQuery['leg'], signature: string, as = subject) =>
       app.request(as, 'POST', path + '/submit?inputAllocation=' + inputAllocation + '&leg=' + leg, { signature });
-    return { signer, inputAllocation, outputAllocation, prepareLedger, grant, key, execute, recorded, prepare, submit };
+    return { signer, inputAllocation, outputAllocation, grant, key, prepare, submit, ...ledger };
   }
 
   it.each(['input', 'output'] as const)(
@@ -105,7 +72,7 @@ describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
         commandId: await toSwapRecoveryCommandId(cid),
         disclosedContract: { contractId: cid },
       });
-      expect(t.prepareLedger).toHaveBeenCalledWith(
+      expect(t.prepareSnap).toHaveBeenCalledWith(
         expect.anything(),
         { partyId: t.signer.partyId, synchronizerId: 'original-sync' },
         [

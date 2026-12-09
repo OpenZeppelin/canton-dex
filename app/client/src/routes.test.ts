@@ -195,112 +195,64 @@ describe('swap requests', () => {
     ]);
   });
 
-  it('reads the ledger status of the intent on its original grant', async () => {
-    const status = { requestId, outcome: 'pending' };
-    const { client, calls } = createClientWith(status);
-    await expect(client.swaps.reconcileSwapRequest(requestId, id)).resolves.toEqual(status);
-    expect(calls).toMatchObject([
-      { method: 'GET', url: `https://venue.example.com/v1/swap-requests/${requestId}/status?grantCid=${encodedId}` },
-    ]);
-  });
-  it('loads recovery for an opaque allocation CID through the query', async () => {
-    const inputAllocation = id.repeat(20);
-    const { client, calls } = createClientWith({ inputAllocation, leg: 'input' });
-    await client.swaps.loadSwapRecovery(inputAllocation, 'input');
-    expect(calls).toMatchObject([
-      {
-        url: `https://venue.example.com/v1/swap-requests/recovery?inputAllocation=${encodeURIComponent(inputAllocation)}&leg=input`,
-        method: 'GET',
-      },
-    ]);
-  });
+  const dispatch = { poolId: 'pool', grantCid: 'grant', settlementDeadline: '2099-01-01T00:00:00Z' };
+  const reviewed = { ...dispatch, amountIn: '10', minOut: '15', direction: 'BaseToQuote' };
+  const allocation = id.repeat(20);
+  const signed = { signature: 'signed' };
+  const page = { items: [], nextCursor: null };
+  const search = { cursor: id, search: 'BASE' };
+  type SwapCall = (client: DexClient) => Promise<unknown>;
 
-  it('reserves the reviewed intent without sending its trade terms', async () => {
-    const { client, calls } = createClientWith({ requestId });
-    const input = {
-      poolId: 'pool',
-      grantCid: 'grant',
-      settlementDeadline: '2099-01-01T00:00:00Z',
-      amountIn: '10',
-      minOut: '15',
-      direction: 'BaseToQuote',
-    };
-    await expect(client.swaps.claimSwapDispatch(requestId, input)).resolves.toEqual({ requestId });
-    expect(calls).toMatchObject([
-      {
-        url: `https://venue.example.com/v1/swap-requests/${requestId}/dispatch`,
-        method: 'PUT',
-        body: JSON.stringify({
-          poolId: input.poolId,
-          grantCid: input.grantCid,
-          settlementDeadline: input.settlementDeadline,
-        }),
-      },
-    ]);
-  });
-
-  it.each([
-    ['authorization', (client: DexClient) => client.swaps.loadSwapAuthorization(id), { poolId: 'other' }],
+  it.each<[string, SwapCall, object, string, string, object?]>([
     [
-      'Snap preparation',
-      (client: DexClient) => client.swaps.prepareSnapSwap(id, reviewedSwap),
-      { ...snapSwap, requestId: 'other' },
+      'the status of the intent on its original grant',
+      (c) => c.swaps.reconcileSwapRequest(requestId, id),
+      { requestId, outcome: 'pending' },
+      'GET',
+      `/${requestId}/status?grantCid=${encodedId}`,
     ],
     [
-      'Snap submission',
-      (client: DexClient) => client.swaps.submitSnapSwap(id, reviewedSwap.grantCid, { signature: 'signed' }),
-      { requestId: 'other', outcome: 'confirmed' },
+      'recovery for an opaque allocation CID',
+      (c) => c.swaps.loadSwapRecovery(allocation, 'input'),
+      { inputAllocation: allocation, leg: 'input' },
+      'GET',
+      `/recovery?inputAllocation=${encodeURIComponent(allocation)}&leg=input`,
     ],
+    [
+      'the dispatch without its trade terms',
+      (c) => c.swaps.claimSwapDispatch(requestId, reviewed),
+      { requestId },
+      'PUT',
+      `/${requestId}/dispatch`,
+      dispatch,
+    ],
+    ['own activity', (c) => c.swaps.listOwnSwapRequests(search), page, 'GET', `/mine?cursor=${encodedId}&search=BASE`],
+    ['operator activity', (c) => c.swaps.listSwapRequests(search), page, 'GET', `?cursor=${encodedId}&search=BASE`],
+  ])('requests %s', async (_, call, response, method, path, body) => {
+    const { client, calls } = createClientWith(response);
+    await expect(call(client)).resolves.toEqual(response);
+    const url = `https://venue.example.com/v1/swap-requests${path}`;
+    expect(calls).toMatchObject([{ method, url, ...(body && { body: JSON.stringify(body) }) }]);
+  });
+
+  const other = { requestId: 'other', outcome: 'confirmed' };
+  it.each<[string, SwapCall, object]>([
+    ['authorization', (c) => c.swaps.loadSwapAuthorization(id), { poolId: 'other' }],
+    ['Snap preparation', (c) => c.swaps.prepareSnapSwap(id, reviewedSwap), { ...snapSwap, requestId: 'other' }],
+    ['Snap submission', (c) => c.swaps.submitSnapSwap(id, reviewedSwap.grantCid, signed), other],
     [
       'Snap recovery preparation',
-      (client: DexClient) => client.swaps.prepareSnapSwapRecovery(id, 'input'),
+      (c) => c.swaps.prepareSnapSwapRecovery(id, 'input'),
       { ...snapRecovery, inputAllocation: id, leg: 'output' },
     ],
-    [
-      'Snap recovery submission',
-      (client: DexClient) => client.swaps.submitSnapSwapRecovery(snapRecovery, { signature: 'signed' }),
-      { requestId: 'other', outcome: 'confirmed' },
-    ],
-    [
-      'status',
-      (client: DexClient) => client.swaps.reconcileSwapRequest(id, 'grant'),
-      { requestId: 'other', outcome: 'expired' },
-    ],
-    [
-      'dispatch',
-      (client: DexClient) =>
-        client.swaps.claimSwapDispatch(id, {
-          poolId: 'pool',
-          grantCid: 'grant',
-          settlementDeadline: '2099-01-01T00:00:00Z',
-        }),
-      { requestId: 'other' },
-    ],
-    [
-      'recovery',
-      (client: DexClient) => client.swaps.loadSwapRecovery(id, 'input'),
-      { inputAllocation: 'other', leg: 'input' },
-    ],
-    [
-      'recovery leg',
-      (client: DexClient) => client.swaps.loadSwapRecovery(id, 'input'),
-      { inputAllocation: id, leg: 'output' },
-    ],
-  ] as const)('rejects a different ID in the %s response', async (_, call, response) => {
+    ['Snap recovery submission', (c) => c.swaps.submitSnapSwapRecovery(snapRecovery, signed), other],
+    ['status', (c) => c.swaps.reconcileSwapRequest(id, 'grant'), { requestId: 'other', outcome: 'expired' }],
+    ['dispatch', (c) => c.swaps.claimSwapDispatch(id, dispatch), { requestId: 'other' }],
+    ['recovery', (c) => c.swaps.loadSwapRecovery(id, 'input'), { inputAllocation: 'other', leg: 'input' }],
+    ['recovery leg', (c) => c.swaps.loadSwapRecovery(id, 'input'), { inputAllocation: id, leg: 'output' }],
+  ])('rejects a different ID in the %s response', async (_, call, response) => {
     const { client } = createClientWith(response);
     await expect(call(client)).rejects.toMatchObject({ kind: 'response' });
-  });
-
-  it.each([
-    ['mine', (client: DexClient) => client.swaps.listOwnSwapRequests({ cursor: id, search: 'BASE' }), '/mine'],
-    ['operator', (client: DexClient) => client.swaps.listSwapRequests({ cursor: id, search: 'BASE' }), ''],
-  ] as const)('paginates the %s activity by allocation ID', async (_, call, path) => {
-    const page = { items: [], nextCursor: null };
-    const { client, calls } = createClientWith(page);
-    await expect(call(client)).resolves.toEqual(page);
-    expect(calls).toMatchObject([
-      { method: 'GET', url: `https://venue.example.com/v1/swap-requests${path}?cursor=${encodedId}&search=BASE` },
-    ]);
   });
 });
 

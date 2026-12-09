@@ -51,7 +51,6 @@ import type { PoolQueries } from '../venue/workflow.js';
 import { reconcileSwapRequests } from './discovery.js';
 import {
   findOwnSwapLeg,
-  type RecoveryPreparationField,
   insertSwapDispatch,
   loadSwapRequestPage,
   selectSwapConfirmation,
@@ -97,6 +96,7 @@ async function requireSwapPool(db: Db, trader: Caller, poolId: string) {
   return { party, pool };
 }
 
+/** Checks the trader's grant and reads the reserves from the same ledger snapshot. Swap terms stay on the client. */
 export async function loadSwapSnapshot(db: Db, trader: Caller, poolId: string): Promise<SwapSnapshot> {
   const { pool } = await requireSwapPool(db, trader, poolId);
   const { bounds } = await loadSwapFactories(pool, false);
@@ -296,15 +296,10 @@ export async function listSwapRequests(
   return { ...(await loadSwapRequestPage(services.db, { pools }, query)), pools };
 }
 
-export async function requireOwnSwapLeg(
-  db: Db,
-  trader: Caller,
-  query: SwapRecoveryQuery,
-  preparation?: RecoveryPreparationField,
-) {
+export async function requireOwnSwapLeg(db: Db, trader: Caller, query: SwapRecoveryQuery) {
   const partyId = await requireOwnerParty(db, trader);
   await requireSwapHistory(db);
-  const row = await findOwnSwapLeg(db, partyId, query, preparation);
+  const row = await findOwnSwapLeg(db, partyId, query);
   if (!row) throw new NotFound();
   return row;
 }

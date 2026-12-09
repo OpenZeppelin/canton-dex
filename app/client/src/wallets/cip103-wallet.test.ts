@@ -6,6 +6,8 @@ import {
   toDepositTerms,
   toWithdrawalTerms,
   ALLOCATION_INTERFACE_ID,
+  createSwapExercise,
+  createSwapRecoveryExercise,
   toSwapSettlementId,
   type SwapRequest,
   type SwapTerms,
@@ -15,6 +17,7 @@ import {
   cip103Deposit,
   cip103Withdrawal,
   createFakeCip103Wallet,
+  recordedSwap,
   snapDeposit,
   snapWithdrawal,
 } from '../test-support.js';
@@ -57,7 +60,6 @@ const authorization = {
   minDeadlineMs: 120_000,
   maxDeadlineMs: 600_000,
 };
-const emptyArgs = { context: { values: {} }, meta: { values: {} } };
 
 function reviewSwap(direction: SwapTerms['direction'] = 'BaseToQuote') {
   return {
@@ -199,22 +201,7 @@ it.each([
       actAs: [partyId],
       synchronizerId: command.synchronizerId,
       disclosedContracts: command.disclosedContracts,
-      commands: [
-        {
-          ExerciseCommand: {
-            templateId,
-            contractId,
-            choice: 'PoolAccess_RequestSwap',
-            choiceArgument: {
-              configCid: command.configCid,
-              terms,
-              inputHoldingCid,
-              inputAllocationArgs: emptyArgs,
-              outputAllocationArgs: emptyArgs,
-            },
-          },
-        },
-      ],
+      commands: [createSwapExercise(command, terms, inputHoldingCid)],
     });
   },
 );
@@ -282,16 +269,11 @@ it('forwards a swap rejection reported after the approval RPC returns', async ()
 
 const expiredTerms = { ...reviewSwap(), settlementDeadline: '2025-01-01T00:00:00Z' };
 const swap: SwapRequest = {
-  poolId: authorization.poolId,
-  partyId,
+  ...recordedSwap,
   swapId: toSwapSettlementId(expiredTerms),
   terms: expiredTerms,
-  inputReturned: false,
-  outputReleased: false,
   inputAllocation: 'input',
   outputAllocation: 'output',
-  grantCid: contractId,
-  createdAt: '2024-12-31T23:58:00Z',
 };
 const allocationInterfaceId = ALLOCATION_INTERFACE_ID.replace('#splice-api-token-allocation-v2', 'deployed');
 function recoveryFor(leg: 'input' | 'output') {
@@ -335,24 +317,10 @@ it.each([
     const recovery = recoveryFor(leg);
     await approveCip103SwapRecovery(wallet, recovery, { ...swap, ...status }, leg, partyId);
     expect(ledgerApi.mock.calls).toMatchObject([[{ body: { contractId: leg } }]]);
+    const commands = [createSwapRecoveryExercise(allocationInterfaceId, leg, partyId)];
+    const { disclosedContract } = recovery;
     expect(wallet.approveTransaction.mock.calls).toMatchObject([
-      [
-        {
-          actAs: [partyId],
-          synchronizerId: 'sync',
-          disclosedContracts: [recovery.disclosedContract],
-          commands: [
-            {
-              ExerciseCommand: {
-                contractId: leg,
-                templateId: allocationInterfaceId,
-                choice: 'Allocation_Withdraw',
-                choiceArgument: { actors: [partyId], extraArgs: emptyArgs },
-              },
-            },
-          ],
-        },
-      ],
+      [{ actAs: [partyId], synchronizerId: 'sync', disclosedContracts: [disclosedContract], commands }],
     ]);
   },
 );

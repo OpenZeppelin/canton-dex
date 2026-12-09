@@ -651,24 +651,12 @@ it('signs the verified swap hash and shows the input, minimum payout and deadlin
   provider.request.mockResolvedValueOnce({ derSignature: '3006020101020101', fingerprint: signer.fingerprint });
   await wallet.signSwap(snapSwap, reviewedSwap, command.partyId, 2);
   expect(verifyPreparedSwap).toHaveBeenCalledExactlyOnceWith(snapSwap, reviewedSwap, command.partyId);
+  const operation = `Swap (receive at least 7.5 QUOTE by ${reviewedSwap.terms.settlementDeadline})`;
+  const metadata = { operation, recipient: 'pool', tokenSymbol: 'BASE', amount: '10 BASE' };
+  const request = { method: 'canton_signHash', params: { keyIndex: 2, hash: '0x' + '26'.repeat(32), metadata } };
   expect(provider.request).toHaveBeenCalledExactlyOnceWith({
     method: 'wallet_invokeSnap',
-    params: {
-      snapId: SNAP_ID,
-      request: {
-        method: 'canton_signHash',
-        params: {
-          keyIndex: 2,
-          hash: '0x' + '26'.repeat(32),
-          metadata: {
-            operation: `Swap (receive at least 7.5 QUOTE by ${reviewedSwap.terms.settlementDeadline})`,
-            recipient: 'pool',
-            tokenSymbol: 'BASE',
-            amount: '10 BASE',
-          },
-        },
-      },
-    },
+    params: { snapId: SNAP_ID, request },
   });
 });
 
@@ -702,27 +690,9 @@ it.each([
     provider.request.mockResolvedValueOnce({ derSignature: '3006020101020101', fingerprint: signer.fingerprint });
     await wallet.signSwapRecovery(recovery, recordedSwap, leg, command.partyId, 2);
     expect(verifyPreparedSwapRecovery).toHaveBeenCalledExactlyOnceWith(recovery, recordedSwap, leg, command.partyId);
-    expect(provider.request.mock.calls).toMatchObject([
-      [
-        {
-          method: 'wallet_invokeSnap',
-          params: {
-            request: {
-              method: 'canton_signHash',
-              params: {
-                keyIndex: 2,
-                hash: '0x' + '24'.repeat(32),
-                metadata: {
-                  recipient: command.partyId,
-                  operation,
-                  amount,
-                },
-              },
-            },
-          },
-        },
-      ],
-    ]);
+    const metadata = { recipient: command.partyId, operation, amount };
+    const request = { method: 'canton_signHash', params: { keyIndex: 2, hash: '0x' + '24'.repeat(32), metadata } };
+    expect(provider.request.mock.calls).toMatchObject([[{ method: 'wallet_invokeSnap', params: { request } }]]);
   },
 );
 

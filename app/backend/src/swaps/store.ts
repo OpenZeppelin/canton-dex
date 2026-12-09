@@ -95,15 +95,7 @@ export function saveSwapHistoryPage(
   });
 }
 
-export type RecoveryPreparationField = 'transaction' | 'hash';
-
-export function findOwnSwapLeg(
-  db: Db,
-  partyId: string,
-  { inputAllocation, leg }: SwapRecoveryQuery,
-  preparation?: RecoveryPreparationField,
-) {
-  const snap = `${leg}_recovery_preparation` as const;
+export function findOwnSwapLeg(db: Db, partyId: string, { inputAllocation, leg }: SwapRecoveryQuery) {
   return db
     .selectFrom('swap_requests')
     .select([
@@ -111,10 +103,9 @@ export function findOwnSwapLeg(
       'synchronizer_id as synchronizerId',
       `${leg}_allocation as cid`,
       `${leg}_withdrawal_update_id as withdrawalUpdateId`,
+      `${leg}_recovery_preparation as snap`,
       sql<string>`terms->>'settlementDeadline'`.as('settlementDeadline'),
     ])
-    .$if(preparation === 'transaction', (query) => query.select(`${snap} as snap`))
-    .$if(preparation === 'hash', (query) => query.select(sql<string | null>`${sql.ref(snap)}->>'hash'`.as('hash')))
     .where('trader_party', '=', partyId)
     .where('input_allocation', '=', inputAllocation)
     .executeTakeFirst();

@@ -23,8 +23,9 @@ export function registerSwapRoutes(
     '/v1/swaps/snapshot',
     { config: { access: 'TRADER' }, schema: { querystring: SwapSnapshotQuery } },
     async (request, reply) => {
+      const { loadSwapSnapshot } = await import('./workflow.js');
       reply.header('Cache-Control', 'no-store');
-      return (await loadSwaps()).loadSwapSnapshot(db, requireCaller(request), request.query.poolId);
+      return loadSwapSnapshot(db, requireCaller(request), request.query.poolId);
     },
   );
   app.get<{ Querystring: SwapSnapshotQuery }>(

@@ -1,24 +1,14 @@
-import {
-  ALLOCATION_WITHDRAW_CHOICE,
-  REQUEST_SWAP_CHOICE,
-  toSwapSettlementId,
-  type SwapTerms,
-} from '@canton-dex/shared';
+import { ALLOCATION_WITHDRAW_CHOICE, REQUEST_SWAP_CHOICE, toSwapSettlementId } from '@canton-dex/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { reconcileSwapRequests, startSwapDiscovery } from '../../../src/swaps/discovery.js';
 import { loadSwapRequestPage, selectCommittedSwap } from '../../../src/swaps/store.js';
 import { operatorLedger } from '../../../src/venue/pools.js';
 import { mockDepositReader } from '../../deposit-fixture.js';
+import { createSwapTerms } from '../../swap-fixture.js';
 import { venueTemplates } from '../../venue-fixture.js';
 import { hasDatabase, useOnboardingApp } from '../onboarding/harness.js';
 
-const terms: SwapTerms = {
-  requestId: 'same-intent',
-  direction: 'BaseToQuote',
-  amountIn: '1',
-  minOut: '2',
-  settlementDeadline: '2026-12-09T15:00:00.000123Z',
-};
+const terms = createSwapTerms({ requestId: 'same-intent', settlementDeadline: '2026-12-09T15:00:00.000123Z' });
 const allocation = venueTemplates.allocation.id;
 const settlement = { id: toSwapSettlementId(terms), cid: 'pool', executors: ['dvv'], meta: { values: {} } };
 
@@ -105,30 +95,17 @@ describe.skipIf(!hasDatabase)('swap ledger discovery', () => {
   it('recovers every pair bearing the same intent, including after restart and external withdrawal', async () => {
     const post = mockPage(0, 10, [transaction(3, [...swapEvents(0, 'first'), ...swapEvents(9, 'second')])]);
     await Promise.all([reconcileSwapRequests(app.db), reconcileSwapRequests(app.db)]);
-    expect(post.mock.calls[0]?.[1]).toMatchObject({
-      body: {
-        updateFormat: {
-          includeTransactions: {
-            eventFormat: {
-              filtersByParty: {
-                dvv: {
-                  cumulative: [
-                    { identifierFilter: { TemplateFilter: { value: { templateId: venueTemplates.access.query } } } },
-                    {
-                      identifierFilter: {
-                        InterfaceFilter: {
-                          value: { interfaceId: venueTemplates.allocation.query, includeInterfaceView: true },
-                        },
-                      },
-                    },
-                  ],
-                },
-              },
-            },
+    expect(post.mock.calls[0]?.[1]).toHaveProperty(
+      'body.updateFormat.includeTransactions.eventFormat.filtersByParty.dvv.cumulative',
+      [
+        { identifierFilter: { TemplateFilter: { value: { templateId: venueTemplates.access.query } } } },
+        {
+          identifierFilter: {
+            InterfaceFilter: { value: { interfaceId: venueTemplates.allocation.query, includeInterfaceView: true } },
           },
         },
-      },
-    });
+      ],
+    );
     await app.restart();
     mockPage(10, 25, [
       transaction(17, [withdrawal('first-output'), withdrawal('second-input', { actingParties: ['elsewhere'] })]),

@@ -1,12 +1,11 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import type { SnapSwapPreparation, SwapTerms } from '@canton-dex/shared';
+import type { SnapSwapPreparation } from '@canton-dex/shared';
 import { status as grpcStatus } from '@grpc/grpc-js';
 import { describe, expect, it, vi } from 'vitest';
-import * as interactive from '../../../src/canton/interactive-submission.js';
 import { requestLedger } from '../../../src/liquidity-requests/request-ledger.js';
 import * as discovery from '../../../src/swaps/discovery.js';
 import { depositPoolId, mockDepositVenue } from '../../deposit-fixture.js';
-import { createSwapRequestRow } from '../../swap-fixture.js';
+import { createSwapRequestRow, createSwapTerms, mockContractLookup, mockSnapLedger } from '../../swap-fixture.js';
 import { hasDatabase, useOnboardingApp } from '../onboarding/harness.js';
 
 const grantCid = 'access';
@@ -23,36 +22,11 @@ describe.skipIf(!hasDatabase)('Snap swap requests', () => {
       quote: { allocationFactory: 'rules' },
       lp: { allocationFactory: 'unavailable-lp' },
     };
-    lookup.mockResolvedValue({
-      created: {
-        createdEvent: {
-          contractId: 'rules',
-          templateId: 'registry:Rules:Rules',
-          createdEventBlob: 'rules-blob',
-          createArgument: { config: { maxTTL: { microseconds: '600000000' } } },
-        },
-      },
-    });
+    mockContractLookup(lookup, 'registry:Rules:Rules');
     const holdings = vi.spyOn(requestLedger, 'listTraderHoldings');
     const hash = randomBytes(32);
-    const prepareSnap = vi.spyOn(interactive, 'prepareSubmission').mockImplementation(() =>
-      Promise.resolve({
-        preparedTransaction: randomUUID(),
-        hash: hash.toString('base64'),
-      }),
-    );
-    const execute = vi.spyOn(requestLedger, 'executeRequest').mockResolvedValue(undefined);
-    const recorded = vi.spyOn(requestLedger, 'isRecordTimePast').mockResolvedValue(false);
-    vi.spyOn(discovery, 'reconcileSwapRequests').mockResolvedValue(undefined);
-    const requestId = randomUUID();
-    const terms: SwapTerms = {
-      requestId,
-      direction: 'BaseToQuote',
-      amountIn: '2',
-      minOut: '1',
-      settlementDeadline: new Date(Date.now() + 300000).toISOString(),
-    };
-    const path = `/v1/swap-requests/${requestId}`;
+    const terms = createSwapTerms({ settlementDeadline: new Date(Date.now() + 300000).toISOString() });
+    const path = `/v1/swap-requests/${terms.requestId}`;
     const prepare = (reviewed = terms, as = subject) =>
       app.request(as, 'PUT', path + '/prepare', { poolId, grantCid, terms: reviewed });
     const submit = (signature = signer.signHash(hash), as = subject) =>
@@ -60,7 +34,7 @@ describe.skipIf(!hasDatabase)('Snap swap requests', () => {
     const status = () => app.request(subject, 'GET', path + '/status?grantCid=' + grantCid);
     const recordPair = (signed = terms) =>
       app.db.insertInto('swap_requests').values(createSwapRequestRow(signed, signer.partyId)).execute();
-    return { signer, hash, terms, prepare, submit, status, recordPair, holdings, prepareSnap, execute, recorded };
+    return { signer, hash, terms, prepare, submit, status, recordPair, holdings, ...mockSnapLedger(() => hash) };
   }
 
   it.each([

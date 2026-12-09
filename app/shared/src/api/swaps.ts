@@ -11,7 +11,6 @@ import { BASIS_POINTS } from './liquidity.js';
 import {
   LiquidityRequestListQuery,
   LiquidityRequestPath,
-  POOL_TEMPLATES,
   type LiquidityWalletCommand,
   type PoolInstrument,
   type SnapPreparation,
@@ -19,6 +18,7 @@ import {
 import type { PoolSummary } from './onboarding.js';
 import { getPreparationTimeRemaining } from './party.js';
 
+export const POOL_STATE_TEMPLATE = 'Pool:PoolState';
 export const REQUEST_SWAP_CHOICE = 'PoolAccess_RequestSwap';
 export const ALLOCATION_SENDER_SIDE = 'SenderSide';
 export const ALLOCATION_WITHDRAW_CHOICE = 'Allocation_Withdraw';
@@ -42,7 +42,7 @@ export const SwapSnapshot = Type.Object(
     stateCid: contractId,
     disclosedState: Type.Object({
       contractId,
-      templateId: Type.String({ pattern: `^[^:]+:${POOL_TEMPLATES.state}$` }),
+      templateId: Type.String({ pattern: `^[^:]+:${POOL_STATE_TEMPLATE}$` }),
       createdEventBlob: Type.String({ minLength: 1 }),
     }),
     baseReserve: reserve,
@@ -67,21 +67,10 @@ export const SwapTerms = Type.Object({
 export type SwapTerms = Static<typeof SwapTerms>;
 
 /** Both allocations carry this settlement ID, computed by Lib.Swap.swapId from the signed terms. */
-export function toSwapSettlementId({
-  requestId,
-  direction,
-  amountIn,
-  minOut,
-  settlementDeadline,
-}: SwapTerms): `swap:${string}` {
-  const parts = [
-    requestId,
-    direction,
-    decimalToUnits(amountIn),
-    decimalToUnits(minOut),
-    toTimestampMicros(settlementDeadline),
-  ];
-  return `swap:${parts.join(':')}`;
+export function toSwapSettlementId(terms: SwapTerms): `swap:${string}` {
+  const amounts = [terms.amountIn, terms.minOut].map(decimalToUnits);
+  const deadline = toTimestampMicros(terms.settlementDeadline);
+  return `swap:${[terms.requestId, terms.direction, ...amounts, deadline].join(':')}`;
 }
 
 export interface SwapAuthorization extends Pick<SwapSnapshot, 'poolId' | 'minDeadlineMs' | 'maxDeadlineMs'> {

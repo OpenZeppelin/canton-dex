@@ -25,7 +25,7 @@ export async function prepareSnapSwapRecovery(
   trader: Caller,
   query: SwapRecoveryQuery,
 ): Promise<SnapSwapRecoveryPreparation> {
-  const leg = await requireOwnSwapLeg(db, trader, query, 'transaction');
+  const leg = await requireOwnSwapLeg(db, trader, query);
   const recovery = await loadRecoveryAllocation(leg, query);
   const { cid, snap, partyId, synchronizerId } = leg;
   const commandId = await toSwapRecoveryCommandId(cid);
@@ -60,12 +60,7 @@ export async function submitSnapSwapRecovery(
   query: SwapRecoveryQuery,
   { signature }: LiquidityRequestSubmission,
 ): Promise<LiquidityRequestStatus> {
-  const { cid, withdrawalUpdateId, snap, partyId, synchronizerId } = await requireOwnSwapLeg(
-    db,
-    trader,
-    query,
-    'transaction',
-  );
+  const { cid, withdrawalUpdateId, snap, partyId, synchronizerId } = await requireOwnSwapLeg(db, trader, query);
   const requestId = await toSwapRecoveryCommandId(cid);
   if (withdrawalUpdateId) return { requestId, outcome: 'confirmed' };
   if (!snap) throw new NotFound();
@@ -80,9 +75,9 @@ export async function submitSnapSwapRecovery(
       .executeRequest(trader, party, snap.preparedTransaction, signature)
       .catch((cause: unknown) => cause);
   }
-  const latest = await requireOwnSwapLeg(db, trader, query, expired ? 'hash' : undefined);
+  const latest = await requireOwnSwapLeg(db, trader, query);
   if (latest.withdrawalUpdateId) return { requestId, outcome: 'confirmed' };
   if (getLedgerErrorStatus(failure) === 'INVALID_ARGUMENT')
     throw new HttpError(409, 'Canton rejected this withdrawal. Refresh swap activity.', undefined, { cause: failure });
-  return { requestId, outcome: expired && latest.hash === snap.hash ? 'expired' : 'pending' };
+  return { requestId, outcome: expired && latest.snap?.hash === snap.hash ? 'expired' : 'pending' };
 }

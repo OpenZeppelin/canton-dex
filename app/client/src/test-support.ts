@@ -142,9 +142,9 @@ export const cip103Deposit = {
     grantContractId: 'access',
     grantTemplateId: 'pkg:' + POOL_TEMPLATES.access,
     configCid: 'config',
-    disclosedContracts: (['pool', 'config', 'access'] as const).map((contractId) => ({
+    disclosedContracts: Object.entries(POOL_TEMPLATES).map(([contractId, template]) => ({
       contractId,
-      templateId: 'pkg:' + POOL_TEMPLATES[contractId],
+      templateId: 'pkg:' + template,
       createdEventBlob: 'blob',
     })),
   },

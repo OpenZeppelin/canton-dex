@@ -1,23 +1,16 @@
-import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { ledgerTimeToleranceMs } from '../../../src/canton/helpers.js';
 import { requestLedger } from '../../../src/liquidity-requests/request-ledger.js';
 import * as discovery from '../../../src/swaps/discovery.js';
 import { insertSwapDispatch } from '../../../src/swaps/store.js';
-import { createSwapRequestRow } from '../../swap-fixture.js';
+import { createSwapIntent, createSwapRequestRow, createSwapTerms } from '../../swap-fixture.js';
 import { hasDatabase, useOnboardingApp } from '../onboarding/harness.js';
 
 describe.skipIf(!hasDatabase)('swap dispatch', () => {
   const app = useOnboardingApp();
 
   it('lets only one browser dispatch an intent, including after a restart', async () => {
-    const intent = {
-      partyId: 'trader',
-      grantCid: 'grant',
-      requestId: randomUUID(),
-      settlementDeadline: '2020-01-01T00:00:00Z',
-      synchronizerId: 'sync',
-    };
+    const intent = createSwapIntent('trader');
     const claims = await Promise.all([insertSwapDispatch(app.db, intent), insertSwapDispatch(app.db, intent)]);
     expect(claims.toSorted()).toEqual([false, true]);
     await app.restart();
@@ -29,17 +22,14 @@ describe.skipIf(!hasDatabase)('swap dispatch', () => {
     const subject = 'swap-status-owner';
     const { partyId } = await app.registerSigner(subject);
     await app.registerSigner('different-status-owner');
-    const intent = {
-      partyId,
-      grantCid: 'old-grant',
-      requestId: randomUUID(),
+    const intent = createSwapIntent(partyId, {
       synchronizerId: 'original-sync',
       settlementDeadline: '2020-01-01T00:00:00.123456Z',
-    };
+    });
     expect(await insertSwapDispatch(app.db, intent)).toBe(true);
     const path = `/v1/swap-requests/${intent.requestId}/status?grantCid=${intent.grantCid}`;
     expect((await app.request('different-status-owner', 'GET', path)).statusCode).toBe(404);
-    expect((await app.request(subject, 'GET', path.replace('old-grant', 'another-grant'))).statusCode).toBe(404);
+    expect((await app.request(subject, 'GET', path.replace(intent.grantCid, 'another-grant'))).statusCode).toBe(404);
     expect((await app.request(subject, 'GET', `${path}&settlementDeadline=2000-01-01T00:00:00Z`)).statusCode).toBe(400);
     const clock = vi.spyOn(requestLedger, 'isRecordTimePast').mockResolvedValue(false);
     const scan = vi.spyOn(discovery, 'reconcileSwapRequests').mockResolvedValue(undefined);
@@ -59,23 +49,11 @@ describe.skipIf(!hasDatabase)('swap dispatch', () => {
   it('confirms a late pair discovered after observing the cutoff and preserves that result without a grant', async () => {
     const subject = 'swap-late-status';
     const { partyId } = await app.registerSigner(subject);
-    const intent = {
-      partyId,
-      grantCid: 'revoked-grant',
-      requestId: randomUUID(),
-      synchronizerId: 'sync',
-      settlementDeadline: '2020-01-01T00:00:00Z',
-    };
+    const intent = createSwapIntent(partyId);
     await insertSwapDispatch(app.db, intent);
     const path = `/v1/swap-requests/${intent.requestId}/status?grantCid=${intent.grantCid}`;
     const clock = vi.spyOn(requestLedger, 'isRecordTimePast').mockResolvedValue(true);
-    const terms = {
-      requestId: intent.requestId,
-      direction: 'BaseToQuote' as const,
-      amountIn: '1',
-      minOut: '2',
-      settlementDeadline: intent.settlementDeadline,
-    };
+    const terms = createSwapTerms({ requestId: intent.requestId });
     const scan = vi.spyOn(discovery, 'reconcileSwapRequests').mockImplementationOnce(async () => {
       expect(clock).toHaveBeenCalledOnce();
       await app.db

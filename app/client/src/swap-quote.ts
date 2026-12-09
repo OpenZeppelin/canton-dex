@@ -8,10 +8,9 @@ import {
   isQuotedAtPrecision,
   unitsToDecimal,
   type SwapSnapshot,
-  type SwapTerms,
 } from '@canton-dex/shared';
 
-export type SwapDirection = SwapTerms['direction'];
+export type SwapDirection = 'BaseToQuote' | 'QuoteToBase';
 type SwapQuotePool = Pick<SwapSnapshot, 'baseReserve' | 'quoteReserve' | 'baseDecimals' | 'quoteDecimals' | 'feeBps'>;
 
 /** Matches Lib.Math.calculateSwapOutput for an exact input. The minimum payout rounds up after applying tolerance. */
