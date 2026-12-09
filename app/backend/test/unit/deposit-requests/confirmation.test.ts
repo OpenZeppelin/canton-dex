@@ -63,8 +63,7 @@ describe.skipIf(!hasDatabase)('background deposit recording', () => {
     expect(ledger.findDepositAllocations).toHaveBeenCalledTimes(2);
     expect(ledger.findDepositAllocations).toHaveBeenCalledWith(committed);
     expect(await depositSettlementStore.findNextSettlement(app.db, depositPoolId)).toMatchObject({
-      id: committed.preparation.requestId,
-      request: { allocations: recorded },
+      requests: [{ preparation: { requestId: committed.preparation.requestId }, allocations: recorded }],
     });
     const pending = await loadRequest(unreadableId);
     expect(pending.confirmation).toBeNull();

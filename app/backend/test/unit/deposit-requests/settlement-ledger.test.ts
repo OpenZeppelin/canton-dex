@@ -1,5 +1,8 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { readFile } from 'node:fs/promises';
+import { toDepositTerms } from '@canton-dex/shared';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SETTLE_DEPOSITS_CHOICE, depositSettlementLedger } from '../../../src/deposits/settlement-ledger.js';
+import { MAX_SETTLEMENT_ATTEMPT_SIZE } from '../../../src/liquidity-requests/settlement-ledger.js';
 import * as canton from '../../../src/canton/ledger.js';
 import * as venue from '../../../src/venue/pools.js';
 import {
@@ -15,13 +18,15 @@ import { createCantonError, createContract, createFakeLedger } from '../../ledge
 import { venueTemplates } from '../../venue-fixture.js';
 
 const { operatorLedger } = venue;
-const { preparation, settlementId } = createStoredDepositPreparation(depositTerms.requestId, depositPoolId);
+const { requestId } = depositTerms;
+const { preparation, settlementId } = createStoredDepositPreparation(requestId, depositPoolId);
+const settlementRequest = { preparation, settlementId, allocations };
 const attempt: Parameters<typeof depositSettlementLedger.submitSettlement>[0] = {
   poolId: depositPoolId,
   commandId: 'settle-deposit',
   beginOffset: 10,
   operator: 'operator',
-  request: { preparation, settlementId, allocations },
+  requests: [settlementRequest],
 };
 
 const request = { trader: 'trader', terms: depositTerms, ...allocations };
@@ -91,14 +96,14 @@ function mockSettlementHistory(exerciseResult: object, argument = choiceArgument
 }
 
 it.each([
-  ['settled', settled, { outcome: 'settled', receiptCid: 'receipt', stateCid: 'successor' }],
-  ['skipped', skipped, { outcome: 'skipped', reason: 'BelowMinLpOut' }],
-])('reads a %s deposit outcome from an exercise without created events', async (_label, result, expected) => {
+  ['settled', settled, 'successor', { outcome: 'settled', receiptCid: 'receipt' }],
+  ['skipped', skipped, batch.stateCid, { outcome: 'skipped', reason: 'BelowMinLpOut' }],
+])('reads a %s deposit outcome from an exercise without created events', async (_label, result, stateCid, expected) => {
   const post = mockSettlementHistory(result);
   await expect(depositSettlementLedger.findSettlement(attempt)).resolves.toEqual({
     outcome: 'found',
     end: 13,
-    result: { updateId: 'settlement', ...expected },
+    result: { outcome: 'committed', updateId: 'settlement', stateCid, requestResults: { [requestId]: expected } },
   });
   const cumulative = [
     { identifierFilter: { TemplateFilter: { value: { templateId: venueTemplates.delegation.query } } } },
@@ -119,6 +124,88 @@ it.each([
   await expect(depositSettlementLedger.findSettlement(attempt)).rejects.toThrow();
 });
 
+it('caps an attempt at the pool contract’s maxSettlementBatchSize', async () => {
+  const pool = await readFile(new URL('../../../../contracts/daml/Pool.daml', import.meta.url), 'utf8');
+  expect(pool).toContain(`maxSettlementBatchSize = ${String(MAX_SETTLEMENT_ATTEMPT_SIZE)}\n`);
+});
+
+describe('an attempt of two deposits', () => {
+  const second = createStoredDepositPreparation('deposit-2', depositPoolId);
+  const secondAllocations = { baseAllocation: 'base-2', quoteAllocation: 'quote-2', lpAllocation: 'lp-2' };
+  const secondTerms = toDepositTerms('deposit-2', second.preparation.quote);
+  const secondItem = { ...item, request: { ...request, terms: secondTerms, ...secondAllocations } };
+  const requests = [settlementRequest, { ...second, allocations: secondAllocations }];
+  const pair = { ...attempt, requests };
+  const mixed = { stateCid: 'successor', outcomes: [...skipped.outcomes, ...settled.outcomes] };
+  const toChoiceArgument = (items: readonly (typeof item)[]) => ({
+    ...choiceArgument,
+    batch: { ...batch, requests: [...items] },
+  });
+
+  it('submits both deposits in arrival order in one exercise', async () => {
+    const submit = mockSettlementVenue();
+    await expect(depositSettlementLedger.submitSettlement(pair)).resolves.toEqual({ outcome: 'submitted' });
+    const exercised = submit.mock.calls[0]?.[2][0];
+    expect(exercised).toMatchObject({ ExerciseCommand: { choiceArgument: toChoiceArgument([item, secondItem]) } });
+  });
+
+  it('reads the outcome of each deposit by its request ID', async () => {
+    mockSettlementHistory(mixed, toChoiceArgument([item, secondItem]));
+    await expect(depositSettlementLedger.findSettlement(pair)).resolves.toMatchObject({
+      outcome: 'found',
+      result: {
+        outcome: 'committed',
+        stateCid: 'successor',
+        requestResults: {
+          [requestId]: { outcome: 'skipped', reason: 'BelowMinLpOut' },
+          'deposit-2': { outcome: 'settled', receiptCid: 'receipt' },
+        },
+      },
+    });
+  });
+
+  it.each([
+    ['its deposits in another order', toChoiceArgument([secondItem, item]), mixed],
+    ['one deposit missing', toChoiceArgument([item]), skipped],
+    [
+      'a pool state kept although a deposit settled',
+      toChoiceArgument([item, secondItem]),
+      { ...mixed, stateCid: batch.stateCid },
+    ],
+    [
+      'a pool state replaced although every deposit was skipped',
+      toChoiceArgument([item, secondItem]),
+      { stateCid: 'successor', outcomes: [...skipped.outcomes, ...skipped.outcomes] },
+    ],
+  ])('refuses a committed command with %s', async (_label, argument, result) => {
+    mockSettlementHistory(result, argument);
+    await expect(depositSettlementLedger.findSettlement(pair)).rejects.toThrow();
+  });
+
+  it('rejects only the deposit whose grant ended and leaves the other one out', async () => {
+    const contractId = 'ended-grant';
+    const ended = {
+      ...second,
+      preparation: { ...second.preparation, command: { ...preparation.command, grantContractId: contractId } },
+    };
+    const submit = mockSettlementVenue({ contractId, offset: 14 });
+    submit.mockRejectedValue(new Error('Lost response'));
+    const result = await depositSettlementLedger.submitSettlement({
+      ...attempt,
+      requests: [settlementRequest, { ...ended, allocations: secondAllocations }],
+    });
+    expect(result).toEqual({
+      outcome: 'rejected',
+      ledgerOffset: 14,
+      result: {
+        outcome: 'rejected',
+        ledgerOffset: 14,
+        requestResults: { 'deposit-2': { outcome: 'grant-archived', contractId, ledgerOffset: 14 } },
+      },
+    });
+  });
+});
+
 it.each([
   ['no requests', { ...choiceArgument, batch: { ...batch, requests: [] } }, settled],
   ['two requests', { ...choiceArgument, batch: { ...batch, requests: [item, item] } }, settled],
@@ -135,7 +222,11 @@ it('reports the original grant archive and its ledger offset after a lost respon
   await expect(depositSettlementLedger.submitSettlement(attempt)).resolves.toEqual({
     outcome: 'rejected',
     ledgerOffset: 14,
-    result: { outcome: 'grant-archived', contractId, ledgerOffset: 14 },
+    result: {
+      outcome: 'rejected',
+      ledgerOffset: 14,
+      requestResults: { [requestId]: { outcome: 'grant-archived', contractId, ledgerOffset: 14 } },
+    },
   });
 });
 
@@ -165,7 +256,11 @@ it('reports the original grant inactive at the offset of its absence', async () 
   await expect(depositSettlementLedger.submitSettlement(attempt)).resolves.toEqual({
     outcome: 'rejected',
     ledgerOffset: 14,
-    result: { outcome: 'grant-inactive', contractId: item.accessCid, ledgerOffset: 14 },
+    result: {
+      outcome: 'rejected',
+      ledgerOffset: 14,
+      requestResults: { [requestId]: { outcome: 'grant-inactive', contractId: item.accessCid, ledgerOffset: 14 } },
+    },
   });
   expect(snapshot).toHaveBeenCalledExactlyOnceWith(
     operatorLedger.api,
@@ -179,8 +274,8 @@ it('reports the original grant inactive at the offset of its absence', async () 
 it('checks all visible templates when the recorded grant belongs to an older package', async () => {
   const snapshot = mockGrantSnapshot({ absent: false });
   const command = { ...preparation.command, grantTemplateId: 'different:Pool:PoolAccess' };
-  const request = { ...attempt.request, preparation: { ...preparation, command } };
-  await expect(depositSettlementLedger.submitSettlement({ ...attempt, request })).rejects.toThrow('Submit failed');
+  const requests = [{ ...settlementRequest, preparation: { ...preparation, command } }];
+  await expect(depositSettlementLedger.submitSettlement({ ...attempt, requests })).rejects.toThrow('Submit failed');
   expect(snapshot).toHaveBeenCalledExactlyOnceWith(operatorLedger.api, 'dvv', item.accessCid, 14, undefined);
 });
 
