@@ -1,3 +1,5 @@
+import { toDepositSettlementId, toDepositTerms, type DepositPreparation, type DepositQuote } from '@canton-dex/shared';
+import type { StoredRequestPreparation } from '../src/platform/database.js';
 import { vi } from 'vitest';
 import * as holdings from '../src/canton/holdings.js';
 import * as packages from '../src/venue/packages.js';
@@ -8,16 +10,52 @@ import { venueTemplates } from './venue-fixture.js';
 export const depositPoolId = 'operator-pool';
 export const stateCid = 'state-1';
 export const reserves = { baseReserve: '100', quoteReserve: '300', lpTokenSupply: '150' };
-export const depositTerms = {
-  requestId: 'deposit-1',
-  maxBaseAmount: '2',
-  maxQuoteAmount: '6',
-  minLpOut: '2.985',
-  minRatio: '2.985',
-  maxRatio: '3.015',
-  settlementDeadline: '2026-12-04T11:30:00.000Z',
-};
+function createDepositQuote(poolId: string): DepositQuote {
+  const baseAmount = '2';
+  return {
+    input: { poolId, side: 'base', amount: baseAmount, slippageBps: 50 },
+    stateCid: 'quoted-state',
+    baseAmount,
+    quoteAmount: '6',
+    expectedLpAmount: '3',
+    baseDecimals: 6,
+    quoteDecimals: 6,
+    minLpOut: '2.985',
+    minRatio: '2.985',
+    maxRatio: '3.015',
+    settlementDeadline: '2026-12-04T11:30:00.000Z',
+  };
+}
+export const depositTerms = toDepositTerms('deposit-1', createDepositQuote(depositPoolId));
 export const allocations = { baseAllocation: 'base', quoteAllocation: 'quote', lpAllocation: 'lp' };
+
+export function createStoredDepositPreparation(
+  requestId: string,
+  poolId: string,
+  grantContractId = 'grant',
+): StoredRequestPreparation<DepositPreparation> {
+  const quote = createDepositQuote(poolId);
+  const command = {
+    partyId: 'trader',
+    grantTemplateId: venueTemplates.access.id,
+    grantContractId,
+    configCid: 'quoted-config',
+    disclosedContracts: [],
+    synchronizerId: 'sync',
+  };
+  return {
+    beginOffset: 4,
+    settlementId: toDepositSettlementId(toDepositTerms(requestId, quote)),
+    preparation: {
+      outcome: 'prepared',
+      wallet: 'cip103',
+      requestId,
+      quote,
+      command,
+      instruments: { base: { admin: 'issuer', id: 'A' }, quote: { admin: 'issuer', id: 'B' } },
+    },
+  };
+}
 
 export function mockDepositReader() {
   vi.spyOn(packages, 'loadPackages').mockResolvedValue(venueTemplates);
@@ -49,8 +87,9 @@ export function mockDepositVenue(trader = 'trader', states = [stateCid]) {
   const listHoldings = vi
     .spyOn(holdings, 'listHoldingContracts')
     .mockResolvedValue(['A', 'B'].map((id) => createDepositHolding(id, id, '10', trader)));
-  const payload = { dvv: 'dvv', poolCid: depositPoolId, venueOperator: 'operator' };
-  const factory = { allocationFactory: 'rules' };
+  const parties = { dvv: 'dvv', venueOperator: 'operator' };
+  const payload = { ...parties, poolCid: depositPoolId };
+  const factory = { allocationFactory: 'rules', settlementFactory: 'settlement-rules' };
   const token = (id: string) => ({ instrument: { admin: 'issuer', id }, decimals: '6' });
   const pair = {
     baseToken: token('A'),
@@ -59,10 +98,18 @@ export function mockDepositVenue(trader = 'trader', states = [stateCid]) {
   };
   const factories = { base: factory, quote: factory, lp: factory };
   vi.spyOn(venue.operatorLedger, 'listContracts').mockResolvedValue([
-    createContract(venueTemplates.pool.id, depositPoolId, { ...payload, ...pair }),
+    createContract(venueTemplates.delegation.id, 'delegation', parties),
+    createContract(venueTemplates.pool.id, depositPoolId, { ...parties, ...pair }),
     createContract(venueTemplates.access.id, 'access', { ...payload, trader }),
     createContract(venueTemplates.config.id, 'config', { ...payload, factories }),
-    ...states.map((id) => createContract(venueTemplates.state.id, id, { ...payload, ...reserves })),
+    ...states.map((id) =>
+      createContract(venueTemplates.state.id, id, {
+        ...payload,
+        ...reserves,
+        baseHoldingCid: 'reserve-base',
+        quoteHoldingCid: 'reserve-quote',
+      }),
+    ),
   ]);
   const rules = createContract('registry:Rules:Rules', 'rules', {});
   const lookup = vi.spyOn(venue.operatorLedger.api, 'post').mockResolvedValue({ created: { createdEvent: rules } });

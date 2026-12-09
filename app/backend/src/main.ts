@@ -1,4 +1,5 @@
 import { createRemoteJWKSet } from 'jose';
+import { startDepositPolling } from './deposit-requests/deposit-polling.js';
 import { faucetLedger } from './faucet/faucet-ledger.js';
 import { externalParties } from './onboarding/external-parties.js';
 import { onboardingLedger } from './onboarding/onboarding-ledger.js';
@@ -7,9 +8,13 @@ import { backendHost, databaseConfig, keycloakIssuer, keycloakJwksUrl, requirePo
 import { createDatabase } from './platform/database.js';
 import { createApp } from './platform/server.js';
 
-const db = createDatabase(databaseConfig, (error) => {
-  console.error('Database connection failed', error);
-});
+function createBackendDatabase() {
+  return createDatabase(databaseConfig, (error) => {
+    console.error('Database connection failed', error);
+  });
+}
+
+const db = createBackendDatabase();
 const app = await createApp({
   db,
   parties: externalParties,
@@ -19,6 +24,13 @@ const app = await createApp({
   listTraderPools: (trader) => listTraderPools(db, trader),
   issuer: keycloakIssuer,
   jwks: createRemoteJWKSet(keycloakJwksUrl),
+});
+
+const settlementDb = createBackendDatabase();
+const depositPolling = startDepositPolling({ db, settlementDb, log: app.log });
+app.addHook('preClose', async () => {
+  await depositPolling.stop();
+  await settlementDb.destroy();
 });
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {

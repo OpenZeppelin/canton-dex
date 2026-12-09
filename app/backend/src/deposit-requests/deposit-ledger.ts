@@ -31,7 +31,7 @@ async function prepareDeposit(trader: Caller, party: SigningParty, pool: Request
   return { wallet: party.wallet, command, holdings: selection.holdings, snap } as const;
 }
 
-function parseDepositSettlementId(terms: Record<string, unknown>) {
+export function parseDepositSettlementId(terms: Record<string, unknown>) {
   if (!Value.Check(DepositTerms, terms)) throw new Error('Invalid deposit terms in the ledger history');
   return toDepositSettlementId(terms);
 }

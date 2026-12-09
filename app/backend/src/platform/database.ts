@@ -78,6 +78,18 @@ export interface StoredRequestConfirmation {
   lpAllocation: string;
 }
 
+export type SettlementResult =
+  | { outcome: 'settled'; updateId: string; receiptCid: string; stateCid: string }
+  | { outcome: 'skipped'; updateId: string; reason: string };
+
+export interface GrantRejection {
+  outcome: 'grant-archived' | 'grant-inactive';
+  contractId: string;
+  ledgerOffset: number;
+}
+
+export type StoredSettlementResult = SettlementResult | GrantRejection;
+
 export interface DepositRequestsTable {
   id: string;
   trader_account_id: string;
@@ -86,6 +98,8 @@ export interface DepositRequestsTable {
   quote_amount: string;
   preparation: Json<StoredRequestPreparation<DepositPreparation, 'deposit'>>;
   confirmation: NullableJson<StoredRequestConfirmation>;
+  confirm_after: Nullable<string>;
+  settlement_id: Nullable<string>;
   created_at: Generated<string>;
 }
 
@@ -100,10 +114,20 @@ export interface WithdrawalRequestsTable {
   created_at: Generated<string>;
 }
 
+interface SettlementsTable {
+  kind: 'deposit';
+  pool_id: string;
+  command_id: string;
+  operator_party: string;
+  begin_offset: string;
+  result: NullableJson<StoredSettlementResult>;
+}
+
 export interface Database {
   accounts: AccountsTable;
   onboardings: OnboardingsTable;
   deposit_requests: DepositRequestsTable;
+  settlements: SettlementsTable;
   withdrawal_requests: WithdrawalRequestsTable;
 }
 
