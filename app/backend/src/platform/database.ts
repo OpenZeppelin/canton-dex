@@ -90,13 +90,19 @@ export interface GrantRejection {
 
 export type StoredSettlementResult = SettlementResult | GrantRejection;
 
+/** The preparation each request kind stores. */
+export interface StoredRequestPreparations {
+  deposit: StoredRequestPreparation<DepositPreparation, 'deposit'>;
+  withdrawal: StoredRequestPreparation<WithdrawalPreparation, 'withdrawal'>;
+}
+
 export interface DepositRequestsTable {
   id: string;
   trader_account_id: string;
   pool_id: string;
   base_amount: string;
   quote_amount: string;
-  preparation: Json<StoredRequestPreparation<DepositPreparation, 'deposit'>>;
+  preparation: Json<StoredRequestPreparations['deposit']>;
   confirmation: NullableJson<StoredRequestConfirmation>;
   confirm_after: Nullable<string>;
   settlement_id: Nullable<string>;
@@ -109,13 +115,15 @@ export interface WithdrawalRequestsTable {
   pool_id: string;
   lp_amount: string;
   tolerance_bps: number;
-  preparation: Json<StoredRequestPreparation<WithdrawalPreparation, 'withdrawal'>>;
+  preparation: Json<StoredRequestPreparations['withdrawal']>;
   confirmation: NullableJson<StoredRequestConfirmation>;
+  confirm_after: Nullable<string>;
+  settlement_id: Nullable<string>;
   created_at: Generated<string>;
 }
 
 interface SettlementsTable {
-  kind: 'deposit';
+  kind: LiquidityRequestKind;
   pool_id: string;
   command_id: string;
   operator_party: string;

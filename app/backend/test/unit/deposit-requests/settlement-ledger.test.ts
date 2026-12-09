@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { SETTLE_DEPOSITS_CHOICE, settlementLedger } from '../../../src/deposits/settlement-ledger.js';
+import { SETTLE_DEPOSITS_CHOICE, depositSettlementLedger } from '../../../src/deposits/settlement-ledger.js';
 import * as canton from '../../../src/canton/ledger.js';
 import * as venue from '../../../src/venue/pools.js';
 import {
@@ -16,7 +16,7 @@ import { venueTemplates } from '../../venue-fixture.js';
 
 const { operatorLedger } = venue;
 const { preparation, settlementId } = createStoredDepositPreparation(depositTerms.requestId, depositPoolId);
-const attempt: Parameters<typeof settlementLedger.submitSettlement>[0] = {
+const attempt: Parameters<typeof depositSettlementLedger.submitSettlement>[0] = {
   poolId: depositPoolId,
   commandId: 'settle-deposit',
   beginOffset: 10,
@@ -60,7 +60,7 @@ function mockSettlementVenue(archivedEvent?: { contractId: string; offset: numbe
 
 it('submits the signed request under the active delegation with both reserve holdings and registry disclosures', async () => {
   const submit = mockSettlementVenue();
-  await expect(settlementLedger.submitSettlement(attempt)).resolves.toEqual({ outcome: 'submitted' });
+  await expect(depositSettlementLedger.submitSettlement(attempt)).resolves.toEqual({ outcome: 'submitted' });
   expect(submit).toHaveBeenCalledExactlyOnceWith(['operator'], ['dvv'], [{ ExerciseCommand: exercise }], {
     commandId: attempt.commandId,
     deduplicationOffset: attempt.beginOffset,
@@ -95,7 +95,7 @@ it.each([
   ['skipped', skipped, { outcome: 'skipped', reason: 'BelowMinLpOut' }],
 ])('reads a %s deposit outcome from an exercise without created events', async (_label, result, expected) => {
   const post = mockSettlementHistory(result);
-  await expect(settlementLedger.findSettlement(attempt)).resolves.toEqual({
+  await expect(depositSettlementLedger.findSettlement(attempt)).resolves.toEqual({
     outcome: 'found',
     end: 13,
     result: { updateId: 'settlement', ...expected },
@@ -116,7 +116,7 @@ it.each([
   ['allocation', { ...request, lpAllocation: 'other' }],
 ])('refuses a command with a different %s even when its command ID matches', async (_label, changed) => {
   mockSettlementHistory(settled, { ...choiceArgument, batch: { ...batch, requests: [{ ...item, request: changed }] } });
-  await expect(settlementLedger.findSettlement(attempt)).rejects.toThrow();
+  await expect(depositSettlementLedger.findSettlement(attempt)).rejects.toThrow();
 });
 
 it.each([
@@ -125,14 +125,14 @@ it.each([
   ['two outcomes', choiceArgument, { ...settled, outcomes: [...settled.outcomes, ...skipped.outcomes] }],
 ])('rejects a settlement history entry with %s', async (_label, argument, result) => {
   mockSettlementHistory(result, argument);
-  await expect(settlementLedger.findSettlement(attempt)).rejects.toThrow();
+  await expect(depositSettlementLedger.findSettlement(attempt)).rejects.toThrow();
 });
 
 it('reports the original grant archive and its ledger offset after a lost response', async () => {
   const contractId = item.accessCid;
   const submit = mockSettlementVenue({ contractId, offset: 14 });
   submit.mockRejectedValue(new Error('Lost response'));
-  await expect(settlementLedger.submitSettlement(attempt)).resolves.toEqual({
+  await expect(depositSettlementLedger.submitSettlement(attempt)).resolves.toEqual({
     outcome: 'rejected',
     ledgerOffset: 14,
     result: { outcome: 'grant-archived', contractId, ledgerOffset: 14 },
@@ -146,7 +146,7 @@ it.each([
   const submit = mockSettlementVenue(archivedEvent);
   const rejection = new Error('Submit failed');
   submit.mockRejectedValue(rejection);
-  await expect(settlementLedger.submitSettlement(attempt)).rejects.toBe(rejection);
+  await expect(depositSettlementLedger.submitSettlement(attempt)).rejects.toBe(rejection);
 });
 
 function mockGrantSnapshot({
@@ -162,7 +162,7 @@ function mockGrantSnapshot({
 
 it('reports the original grant inactive at the offset of its absence', async () => {
   const snapshot = mockGrantSnapshot();
-  await expect(settlementLedger.submitSettlement(attempt)).resolves.toEqual({
+  await expect(depositSettlementLedger.submitSettlement(attempt)).resolves.toEqual({
     outcome: 'rejected',
     ledgerOffset: 14,
     result: { outcome: 'grant-inactive', contractId: item.accessCid, ledgerOffset: 14 },
@@ -180,7 +180,7 @@ it('checks all visible templates when the recorded grant belongs to an older pac
   const snapshot = mockGrantSnapshot({ absent: false });
   const command = { ...preparation.command, grantTemplateId: 'different:Pool:PoolAccess' };
   const request = { ...attempt.request, preparation: { ...preparation, command } };
-  await expect(settlementLedger.submitSettlement({ ...attempt, request })).rejects.toThrow('Submit failed');
+  await expect(depositSettlementLedger.submitSettlement({ ...attempt, request })).rejects.toThrow('Submit failed');
   expect(snapshot).toHaveBeenCalledExactlyOnceWith(operatorLedger.api, 'dvv', item.accessCid, 14, undefined);
 });
 
@@ -190,13 +190,13 @@ it.each([
   ['the original grant still active', { absent: false }, 1],
 ] as const)('keeps the attempt open after %s', async (_label, options, reads) => {
   const snapshot = mockGrantSnapshot(options);
-  await expect(settlementLedger.submitSettlement(attempt)).rejects.toThrow();
+  await expect(depositSettlementLedger.submitSettlement(attempt)).rejects.toThrow();
   expect(snapshot.mock.calls).toHaveLength(reads);
 });
 
 it('keeps the attempt open when the snapshot cannot be read', async () => {
   const snapshot = mockGrantSnapshot();
   snapshot.mockRejectedValue(createCantonError({ code: 'PERMISSION_DENIED' }));
-  await expect(settlementLedger.submitSettlement(attempt)).rejects.toThrow();
+  await expect(depositSettlementLedger.submitSettlement(attempt)).rejects.toThrow();
   expect(snapshot).toHaveBeenCalledOnce();
 });
