@@ -11,7 +11,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, expect, it, vi } from 'vitest';
 import { WalletConnectionProvider } from '../../app/walletConnection';
 import { createClientForTest, createPoolForTest } from '../../test/client';
-import { clickButton, createOnboardingIn, signer } from '../../test/onboarding';
+import { clickButton, createOnboardingIn, selectTab, signer } from '../../test/onboarding';
 import {
   createSnapSwapPreparationForTest,
   createSwapAuthorizationForTest,
@@ -78,6 +78,35 @@ it('lists every pool with the trader’s access to it and its spot price', async
   expect(goldCard.getByText('Spot price unavailable')).toBeDefined();
 });
 
+it('shows the swap, deposit and withdrawal tickets as tabs of one card that opens on Swap', async () => {
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValue(pools);
+  renderPools(client);
+  fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  const tabs = within(screen.getByRole('tablist', { name: 'Pool operations' }));
+  expect(tabs.getAllByRole('tab').map((tab) => [tab.textContent, tab.getAttribute('aria-selected')])).toEqual([
+    ['Swap', 'true'],
+    ['Deposit', 'false'],
+    ['Withdraw', 'false'],
+  ]);
+  expect(screen.getAllByRole('tabpanel')).toEqual([screen.getByRole('tabpanel', { name: 'Swap' })]);
+  expect(within(screen.getByRole('tabpanel', { name: 'Swap' })).getByRole('form', { name: 'Swap' })).toBeDefined();
+  expect(screen.queryByRole('form', { name: 'Amounts' })).toBeNull();
+
+  const swapTab = tabs.getByRole('tab', { name: 'Swap' });
+  swapTab.focus();
+  fireEvent.keyDown(swapTab, { key: 'ArrowRight' });
+  const depositTab = tabs.getByRole('tab', { name: 'Deposit' });
+  await waitFor(() => {
+    expect(depositTab).toBe(document.activeElement);
+  });
+  const depositPanel = screen.getByRole('tabpanel', { name: 'Deposit' });
+  expect(depositTab.getAttribute('aria-selected')).toBe('true');
+  expect(depositTab.getAttribute('aria-controls')).toBe(depositPanel.id);
+  expect(within(depositPanel).getByRole('form', { name: 'Amounts' })).toBeDefined();
+  expect(screen.queryByRole('form', { name: 'Swap' })).toBeNull();
+});
+
 it.each([
   ['a granted pool', 'dCBTC', true],
   ['a pool without a grant', 'deXAU', false],
@@ -94,6 +123,7 @@ it.each([
   expect(screen.getByRole('heading', { level: 1, name: 'Set your position', description: name })).toBe(
     document.activeElement,
   );
+  await selectTab('Deposit');
   const deposit = screen.getByRole('form', { name: 'Amounts' });
   const baseAmount = within(deposit).getByRole<HTMLInputElement>('textbox', { name: `Deposit ${baseSymbol}` });
   const quoteAmount = within(deposit).getByRole<HTMLInputElement>('textbox', { name: 'Deposit cUSDC' });
@@ -119,6 +149,7 @@ it('refuses an amount with more decimal places than its token', async () => {
   });
   renderPools(client);
   fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  await selectTab('Deposit');
   const quoteAmount = screen.getByRole('textbox', { name: 'Deposit cUSDC' });
   const submit = screen.getByRole<HTMLButtonElement>('button', { name: 'Review deposit' });
   fireEvent.change(quoteAmount, { target: { value: '100.1234567' } });
@@ -137,6 +168,7 @@ it('does not prepare a deposit submitted for a pool without a grant', async () =
   client.pools.listPools.mockResolvedValue(pools);
   renderPools(client);
   fireEvent.click(await screen.findByRole('button', { name: 'View pool deXAU/cUSDC' }));
+  await selectTab('Deposit');
   fireEvent.change(screen.getByRole('textbox', { name: 'Deposit deXAU' }), { target: { value: '1.5' } });
   fireEvent.change(screen.getByRole('textbox', { name: 'Deposit cUSDC' }), { target: { value: '100.5' } });
   fireEvent.submit(screen.getByRole('form', { name: 'Amounts' }));
@@ -149,9 +181,11 @@ it('opens the next pool with an empty form after a return to the catalogue', asy
   client.pools.listPools.mockResolvedValue(pools);
   renderPools(client);
   fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  await selectTab('Deposit');
   fireEvent.change(screen.getByRole('textbox', { name: 'Deposit cUSDC' }), { target: { value: '100.5' } });
   fireEvent.click(screen.getByRole('button', { name: 'Change pool' }));
   fireEvent.click(screen.getByRole('button', { name: 'View pool deXAU/cUSDC' }));
+  await selectTab('Deposit');
   expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Deposit cUSDC' }).value).toBe('');
 });
 
@@ -182,6 +216,7 @@ it('reports a failed refresh on the open pool and replaces stale access on retry
     .mockResolvedValue([{ ...grantedPool, spotPrice: '200000.25', hasPoolAccess: false }]);
   renderPools(client);
   fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  await selectTab('Deposit');
   const baseAmount = screen.getByRole<HTMLInputElement>('textbox', { name: 'Deposit dCBTC' });
   fireEvent.change(baseAmount, { target: { value: '1.25' } });
   expect(screen.getByText('Access approved')).toBeDefined();
@@ -229,6 +264,7 @@ it('reads the trader’s positions only once a pool is open and shows the one of
   expect(card.getByText('4.333333 dCBTC + 12.999999 cUSDC')).toBeDefined();
   expect(client.positions.listPositions).toHaveBeenCalledOnce();
 
+  await selectTab('Withdraw');
   const withdraw = within(screen.getByRole('form', { name: 'Withdraw' }));
   const lpAmount = withdraw.getByRole<HTMLInputElement>('textbox', { name: 'Redeem LP tokens' });
   fireEvent.click(withdraw.getByRole('button', { name: 'Max' }));
@@ -249,6 +285,7 @@ it.each([
   client.positions.listPositions.mockResolvedValue([position]);
   fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
   await screen.findByText('7.5055534994 LP available');
+  await selectTab('Withdraw');
   const lpAmount = screen.getByRole<HTMLInputElement>('textbox', { name: 'Redeem LP tokens' });
   fireEvent.change(lpAmount, { target: { value: amount } });
   expect(lpAmount.getAttribute('aria-invalid')).toBe('true');
@@ -264,6 +301,7 @@ it('shows an empty position without LP in the open pool and keeps Max disabled',
   fireEvent.click(await screen.findByRole('button', { name: 'View pool deXAU/cUSDC' }));
   expect(await screen.findByText('No LP tokens in this pool.')).toBeDefined();
   expect(screen.getByText('0 LP available')).toBeDefined();
+  await selectTab('Withdraw');
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Max' }).disabled).toBe(true);
 });
 
@@ -303,6 +341,7 @@ async function openWithdrawal(client: ReturnType<typeof createClientForTest>) {
   client.positions.listPositions.mockResolvedValue([position]);
   fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
   await screen.findByText('7.5055534994 LP available');
+  await selectTab('Withdraw');
   fireEvent.click(screen.getByRole('button', { name: 'Max' }));
   return within(screen.getByRole('form', { name: 'Withdraw' }));
 }
@@ -342,6 +381,7 @@ it('does not quote a withdrawal from a pool without a grant', async () => {
   client.positions.listPositions.mockResolvedValue([{ ...position, poolId: 'gold-pool' }]);
   fireEvent.click(await screen.findByRole('button', { name: 'View pool deXAU/cUSDC' }));
   await screen.findByText('7.5055534994 LP available');
+  await selectTab('Withdraw');
   fireEvent.click(screen.getByRole('button', { name: 'Max' }));
   const submit = screen.getByRole<HTMLButtonElement>('button', { name: 'Review withdrawal' });
   expect(submit.disabled).toBe(true);
@@ -371,6 +411,7 @@ it('hides the position and the available LP after a failed refresh until a read 
   fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
   const card = within(await screen.findByRole('group', { name: 'Your position' }));
   await card.findByText('7.5055534994');
+  await selectTab('Withdraw');
   const lpAmount = screen.getByRole<HTMLInputElement>('textbox', { name: 'Redeem LP tokens' });
   fireEvent.change(lpAmount, { target: { value: '8' } });
   expect(lpAmount.getAttribute('aria-invalid')).toBe('true');
@@ -397,8 +438,10 @@ it('shows no earlier position while a reopened pool reads it again', async () =>
   client.positions.listPositions.mockResolvedValueOnce([position]).mockReturnValueOnce(reread.promise);
   fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
   await screen.findByText('7.5055534994 LP available');
+  await selectTab('Withdraw');
   fireEvent.click(screen.getByRole('button', { name: 'Change pool' }));
   fireEvent.click(screen.getByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  await selectTab('Withdraw');
 
   const card = within(screen.getByRole('group', { name: 'Your position' }));
   expect(card.getByText('Loading your position…')).toBeDefined();
@@ -740,6 +783,7 @@ it('keeps the focus in another ticket when a failed refresh discards the review'
   fireEvent.change(swap.getByRole('textbox', { name: 'You pay dCBTC' }), { target: { value: '10' } });
   fireEvent.click(swap.getByRole('button', { name: 'Review swap' }));
   await screen.findByRole('group', { name: 'Review swap' });
+  await selectTab('Deposit');
   const depositAmount = screen.getByRole('textbox', { name: 'Deposit cUSDC' });
   depositAmount.focus();
 
@@ -1033,7 +1077,7 @@ it('authorizes the reviewed terms under a new request ID and sends the venue no 
   ]);
   expect(client.swaps.reconcileSwapRequest.mock.calls).toEqual([[requestId, 'grant']]);
   expect(cip103Wallet.release).toHaveBeenCalledAfter(approve);
-  expect(screen.getByRole('link', { name: 'View swap activity' }).getAttribute('href')).toBe('#swaps');
+  expect(screen.getByRole('link', { name: 'View swap activity' }).getAttribute('href')).toBe('#account-activity');
   expect(sessionStorage.length).toBe(0);
 });
 
@@ -1124,6 +1168,38 @@ it.each([
   },
 );
 
+it('finishes a swap authorization in its hidden tab after a keyboard change of tab, with one prompt', async () => {
+  const { client, approve, review } = await reviewAuthorizableSwap();
+  const dispatch = Promise.withResolvers<undefined>();
+  client.swaps.claimSwapDispatch.mockImplementationOnce(async (requestId) => {
+    await dispatch.promise;
+    return { requestId };
+  });
+  approve.mockImplementation(claimThenApprove());
+  client.swaps.reconcileSwapRequest.mockImplementation(reportSwapStatus('confirmed'));
+  fireEvent.click(review.getByRole('button', { name: 'Authorize swap' }));
+  await waitFor(() => {
+    expect(client.swaps.claimSwapDispatch).toHaveBeenCalledOnce();
+  });
+  const swapTab = screen.getByRole('tab', { name: 'Swap' });
+  swapTab.focus();
+  fireEvent.keyDown(swapTab, { key: 'ArrowRight' });
+  const depositTab = screen.getByRole('tab', { name: 'Deposit' });
+  await waitFor(() => {
+    expect(depositTab).toBe(document.activeElement);
+  });
+
+  await act(async () => {
+    dispatch.resolve(undefined);
+    await dispatch.promise;
+  });
+  await screen.findByText('Canton recorded your swap. View swap activity for the current status of both allocations.');
+  expect(document.activeElement).toBe(depositTab);
+  expect(approve).toHaveBeenCalledOnce();
+  await selectTab('Swap');
+  expect(screen.getByRole('heading', { name: 'Swap request' })).toBeDefined();
+});
+
 it('sends the trader to swap activity when the venue refuses a repeated dispatch', async () => {
   const message = 'This review was already used to request wallet approval. Check your wallet and swap activity.';
   const { client, approve, review } = await reviewAuthorizableSwap();
@@ -1133,7 +1209,7 @@ it('sends the trader to swap activity when the venue refuses a repeated dispatch
 
   await screen.findByText(message);
   expect(review.getByRole<HTMLButtonElement>('button', { name: 'Authorize swap' }).disabled).toBe(true);
-  expect(review.getByRole('link', { name: 'View swap activity' }).getAttribute('href')).toBe('#swaps');
+  expect(review.getByRole('link', { name: 'View swap activity' }).getAttribute('href')).toBe('#account-activity');
   expect(sessionStorage.length).toBe(0);
   fireEvent.click(review.getByRole('button', { name: 'Edit swap' }));
   expect(screen.getByRole('heading', { name: 'Swap' })).toBe(document.activeElement);

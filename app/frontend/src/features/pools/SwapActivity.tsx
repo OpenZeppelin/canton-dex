@@ -7,6 +7,7 @@ import { ErrorBanner, useAction, useAsync } from '../../app/async';
 import { useWalletConnection } from '../../app/walletConnection';
 import { DefinitionList } from './DefinitionList';
 import {
+  focusShownElement,
   formatShortId,
   getSwapLegs,
   isRejectedSignature,
@@ -102,7 +103,7 @@ function SwapActivityItem({
   function markSubmitted(leg: SwapLeg, submission: Submission) {
     setSubmitted((current) => ({ ...current, [leg]: submission }));
     setChecking(true);
-    heading.current?.focus();
+    focusShownElement(heading.current);
   }
 
   // The venue lists only the swaps of the account's verified party. The recovery endpoints use the owner of the listed
@@ -147,9 +148,9 @@ function SwapActivityItem({
   return (
     <Card role="group" aria-labelledby={headingId} className="grid min-w-0 gap-4 rounded-3xl p-5">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h2 id={headingId} ref={heading} tabIndex={-1} className="text-base font-semibold">
+        <h3 id={headingId} ref={heading} tabIndex={-1} className="text-base font-semibold">
           {amountIn} for at least {minOut}
-        </h2>
+        </h3>
         <span className="pool-caption">
           {pool?.name ?? formatShortId(swap.poolId)} · Created{' '}
           <time dateTime={swap.createdAt}>{new Date(swap.createdAt).toLocaleString()}</time>
@@ -221,7 +222,6 @@ function SwapActivityItem({
  * pool access or the onboarding approval ends.
  */
 export function SwapActivity({ client }: { client: DexClient }) {
-  const heading = useRef<HTMLHeadingElement>(null);
   const searchId = useId();
   const [searchInput, setSearchInput] = useState('');
   const [keyIndexText, setKeyIndexText] = useState('0');
@@ -230,21 +230,12 @@ export function SwapActivity({ client }: { client: DexClient }) {
   const pools = useAsync((signal) => client.pools.listPools({ signal }));
   const poolsById = new Map(pools.data?.map((pool) => [pool.poolId, pool]));
 
-  useEffect(() => {
-    heading.current?.focus();
-  }, []);
-
   return (
-    <section className="flex flex-col gap-6">
-      <div className="grid gap-2">
-        <h1 ref={heading} tabIndex={-1}>
-          Swap activity
-        </h1>
-        <p className="text-muted-foreground text-sm">
-          Each swap locks the tokens you pay and authorizes receipt of the other token. After the settlement deadline,
-          you can withdraw each allocation that is still open, also without pool access.
-        </p>
-      </div>
+    <div className="flex flex-col gap-6">
+      <p className="text-muted-foreground text-sm">
+        Each swap locks the tokens you pay and authorizes receipt of the other token. After the settlement deadline, you
+        can withdraw each allocation that is still open, also without pool access.
+      </p>
       {snapSession && (
         <div className="max-w-xs">
           <SnapKeyIndexField value={keyIndexText} disabled={false} onChange={setKeyIndexText} />
@@ -324,6 +315,6 @@ export function SwapActivity({ client }: { client: DexClient }) {
           Load more
         </Button>
       )}
-    </section>
+    </div>
   );
 }

@@ -93,7 +93,6 @@ function listShownSwaps() {
 
 it('lists each swap pair by its input allocation with the ledger evidence of each allocation', async () => {
   const { client } = renderActivity([lockedSwap, inputReturnedSwap, receiptReleasedSwap, recoveredSwap, repeatedSwap]);
-  expect(screen.getByRole('heading', { level: 1, name: 'Swap activity' })).toBe(document.activeElement);
   await screen.findByText('5 swaps loaded');
   await screen.findAllByText(/^dCBTC\/cUSDC · Created/);
 

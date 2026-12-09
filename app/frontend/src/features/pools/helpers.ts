@@ -130,6 +130,11 @@ export function verifySnapFingerprint(fingerprint: string, registeredFingerprint
     throw new Error(`The Snap key at index ${String(keyIndex)} does not match your registered party.`);
 }
 
+/** Moves focus to the element unless a hidden panel holds it, such as an operation tab that the trader left. */
+export function focusShownElement(element: HTMLElement | null) {
+  if (element && !element.closest('[hidden]')) element.focus();
+}
+
 /** How an operator table shows one request: its row key, its reference and its trader. */
 export interface RequestIdentity {
   key: string;

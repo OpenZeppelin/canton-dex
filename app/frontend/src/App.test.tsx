@@ -11,12 +11,13 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { AuthAdapter, AuthState } from './auth/keycloak';
 import { createPoolForTest } from './test/client';
-import { clickButton, clientForTest, createOnboardingIn, createParty, signer } from './test/onboarding';
+import { clickButton, clientForTest, createOnboardingIn, createParty, selectTab, signer } from './test/onboarding';
 import { createSwapRecoveryForTest, createSwapRequestForTest } from './test/swaps';
 import {
   createCip103WalletForTest,
   createPartySetupWizardForTest,
   createSnapWalletForTest,
+  createUserRejection,
   createWalletConnectionForTest,
 } from './test/wallets';
 
@@ -150,6 +151,7 @@ function depositSetup(walletKind: 'snap' | 'cip103' = 'snap') {
 }
 
 async function reviewBitcoinAmounts() {
+  await selectTab('Deposit');
   fireEvent.change(screen.getByRole('textbox', { name: 'Deposit dCBTC' }), { target: { value: '0.25' } });
   await screen.findByDisplayValue('100.5');
   await clickButton('Review deposit');
@@ -568,6 +570,7 @@ it('uses a new request ID when another trader submits the same deposit after a l
     emit(createSignedInState('trader-subject'));
   });
   await openBitcoinPool();
+  await selectTab('Deposit');
   await clickButton('Check status');
   await screen.findByText('Deposit request submitted. Funds are locked for settlement.');
   expect(reconcile.mock.calls).toEqual([[first?.[0]], [first?.[0]]]);
@@ -617,6 +620,7 @@ it('checks the original deposit after the trader navigates away during submissio
   await resolveInAct(pending, undefined);
 
   await openBitcoinPool();
+  await selectTab('Deposit');
   await clickButton('Check status');
   await screen.findByText('Deposit request submitted. Funds are locked for settlement.');
   expect(client.depositRequests.reconcileDeposit).toHaveBeenCalledExactlyOnceWith(submit.mock.calls[0]?.[0]);
@@ -676,6 +680,7 @@ function withdrawalSetup(walletKind: 'snap' | 'cip103' = 'snap') {
   async function reviewWithdrawal() {
     setup.show();
     await openBitcoinPool();
+    await selectTab('Withdraw');
     await screen.findByText('3 LP available');
     fireEvent.change(screen.getByRole('textbox', { name: 'Redeem LP tokens' }), { target: { value: '2' } });
     await screen.findByText('0.2 dCBTC + 80 cUSDC');
@@ -718,6 +723,125 @@ it('asks the linked CIP-0103 wallet to submit before confirming the withdrawal w
   expect(approve.mock.lastCall?.[3]).toBe(partyId);
   expect(client.withdrawalRequests.reconcileWithdrawal).toHaveBeenCalledExactlyOnceWith(requestId);
   expect(client.withdrawalRequests.submitWithdrawal).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['deposit', 'Deposit', 'Deposits', 'Deposit request'],
+  ['withdrawal', 'Withdraw', 'Withdrawals', 'Withdrawal request'],
+] as const)(
+  'finishes a Snap %s in its hidden tab and lists it only in the Account activity of its account',
+  async (kind, tab, activityTab, label) => {
+    const { client, wallet, emit, reviewDeposit, reviewWithdrawal } = withdrawalSetup();
+    const { depositRequests: deposits, withdrawalRequests: withdrawals } = client;
+    deposits.submitDeposit.mockImplementation(createStatusReply('confirmed'));
+    deposits.reconcileDeposit.mockImplementation(createStatusReply('confirmed'));
+    withdrawals.submitWithdrawal.mockImplementation(createStatusReply('confirmed'));
+    withdrawals.reconcileWithdrawal.mockImplementation(createStatusReply('confirmed'));
+    const signature = Promise.withResolvers<{ signature: string; fingerprint: string }>();
+    const sign = kind === 'deposit' ? wallet.signDeposit : wallet.signWithdrawal;
+    sign.mockReturnValueOnce(signature.promise);
+    const submit = kind === 'deposit' ? deposits.submitDeposit : withdrawals.submitWithdrawal;
+    await (kind === 'deposit' ? reviewDeposit() : reviewWithdrawal());
+    await clickButton(`Sign ${kind} request`);
+    await waitFor(() => {
+      expect(sign).toHaveBeenCalledOnce();
+    });
+    const operationTab = screen.getByRole('tab', { name: tab });
+    operationTab.focus();
+    fireEvent.keyDown(operationTab, { key: 'Home' });
+    const swapTab = screen.getByRole('tab', { name: 'Swap' });
+    await waitFor(() => {
+      expect(swapTab).toBe(document.activeElement);
+    });
+
+    await resolveInAct(signature, { signature: 'signed', fingerprint: signer.fingerprint });
+    await screen.findByText(/^\w+ request submitted\./);
+    expect(document.activeElement).toBe(swapTab);
+    expect(sign).toHaveBeenCalledOnce();
+    expect(submit).toHaveBeenCalledOnce();
+    const requestId = submit.mock.calls[0]?.[0] ?? '';
+
+    fireEvent.click(screen.getByRole('link', { name: 'Account' }));
+    await selectTab(activityTab);
+    const row = within(await screen.findByRole('group', { name: `${label} ${requestId}` }));
+    expect(await row.findByText('Allocations recorded')).toBeDefined();
+    expect(deposits.listDepositRequests).not.toHaveBeenCalled();
+    expect(withdrawals.listWithdrawalRequests).not.toHaveBeenCalled();
+
+    client.loadProfile.mockResolvedValue({ ...trader, accountId: 'account-b', displayName: 'Trader B' });
+    act(() => {
+      emit(createSignedInState('subject-b'));
+    });
+    await screen.findByText('Trader B');
+    await selectTab(activityTab);
+    expect(await screen.findByText(`No ${activityTab.toLowerCase()} recorded in this browser.`)).toBeDefined();
+
+    client.loadProfile.mockResolvedValue(trader);
+    act(() => {
+      emit(createSignedInState('trader-subject'));
+    });
+    await screen.findByText(trader.displayName);
+    await selectTab(activityTab);
+    expect(await screen.findByRole('group', { name: `${label} ${requestId}` })).toBeDefined();
+  },
+);
+
+it.each([
+  ['refuses it', createUserRejection(), false],
+  ['loses its answer', new Error('Wallet Gateway unavailable'), true],
+])(
+  'shows the open Account activity whether a deposit counts as sent when the wallet %s after the trader left Pools',
+  async (_case, answer, mayHaveReachedCanton) => {
+    const { client, reviewDeposit, connection } = depositSetup('cip103');
+    const cip103Wallet = createCip103WalletForTest({ reserve: vi.fn(), release: vi.fn() });
+    connection.setSnapshot({ snapSession: null, cip103Wallet });
+    const approval = Promise.withResolvers<undefined>();
+    vi.spyOn(await import('@canton-dex/client/wallets'), 'approveCip103Deposit').mockImplementation(
+      async (_wallet, _preparation, _quote, _partyId, onBeforeApproval) => {
+        onBeforeApproval();
+        await approval.promise;
+      },
+    );
+    client.depositRequests.reconcileDeposit.mockImplementation(createStatusReply('pending'));
+    await reviewDeposit();
+    await clickButton('Sign deposit request');
+    await screen.findByRole('button', { name: 'Check status' });
+    const requestId = client.depositRequests.prepareDeposit.mock.calls[0]?.[0] ?? '';
+
+    fireEvent.click(screen.getByRole('link', { name: 'Account' }));
+    await selectTab('Deposits');
+    const row = await screen.findByRole('group', { name: `Deposit request ${requestId}` });
+    expect(await within(row).findByText('Waiting for Canton to record the allocations')).toBeDefined();
+    await act(async () => {
+      approval.reject(answer);
+      await approval.promise.catch(() => undefined);
+    });
+    await waitFor(() => {
+      expect(cip103Wallet.release).toHaveBeenCalledOnce();
+    });
+    expect(screen.queryAllByRole('group', { name: `Deposit request ${requestId}` })).toHaveLength(
+      mayHaveReachedCanton ? 1 : 0,
+    );
+
+    await openBitcoinPool();
+    await selectTab('Deposit');
+    const poolAction = mayHaveReachedCanton ? 'Check status' : 'Review deposit';
+    expect(await screen.findByRole('button', { name: poolAction })).toBeDefined();
+  },
+);
+
+it('submits a deposit that this browser cannot record for the Account activity', async () => {
+  const { client, reviewDeposit } = depositSetup();
+  client.depositRequests.submitDeposit.mockImplementation(createStatusReply('confirmed'));
+  const saveToSession = sessionStorage.setItem.bind(sessionStorage);
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+    if (this === localStorage) throw new DOMException('The storage quota is full.', 'QuotaExceededError');
+    saveToSession(key, value);
+  });
+  await reviewDeposit();
+  await clickButton('Sign deposit request');
+  await screen.findByText('Deposit request submitted. Funds are locked for settlement.');
+  expect(client.depositRequests.submitDeposit).toHaveBeenCalledOnce();
 });
 
 it('removes the previous account screen immediately when the login subject changes', async () => {
@@ -940,7 +1064,7 @@ it.each(['Faucet', 'Account', 'Pools'])(
   },
 );
 
-it('opens swap activity from the trader navigation and withdraws without approval or pool access', async () => {
+it('opens the Account activity from a link, on reload and on back, and withdraws a swap without access', async () => {
   vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-12-09T12:00:00.000Z') });
   const { client, show } = traderSetup();
   const party = createParty('CONFIRMED');
@@ -964,19 +1088,41 @@ it('opens swap activity from the trader navigation and withdraws without approva
   const cip103Wallet = createCip103WalletForTest();
   connection.setSnapshot({ cip103Wallet });
   vi.mocked(createWalletConnection).mockReturnValue(connection);
-  show();
+  const { unmount } = show();
+  const navigation = within(await screen.findByRole('navigation', { name: 'Trader navigation' }));
+  expect(navigation.getAllByRole('link').map(({ textContent }) => textContent)).toEqual(['Account', 'Faucet', 'Pools']);
+  const activity = await screen.findByRole('heading', { level: 2, name: 'Activity' });
+  expect(activity).not.toBe(document.activeElement);
 
-  const link = await screen.findByRole('link', { name: 'Swaps' });
-  expect(link.getAttribute('href')).toBe('#swaps');
-  fireEvent.click(link);
-  expect(await screen.findByRole('heading', { level: 1, name: 'Swap activity' })).toBe(document.activeElement);
-  expect(link.getAttribute('aria-current')).toBe('page');
+  act(() => {
+    window.location.hash = '#account-activity';
+  });
+  await waitFor(() => {
+    expect(activity).toBe(document.activeElement);
+  });
+  expect(navigation.getByRole('link', { name: 'Account' }).getAttribute('aria-current')).toBe('page');
   await clickButton('Withdraw 10 dCBTC');
   await screen.findByText('Returned');
   expect(recover.mock.calls).toEqual([
     [cip103Wallet, createSwapRecoveryForTest(swap, 'input'), swap, 'input', party.partyId],
   ]);
   expect(client.swaps.loadSwapAuthorization).not.toHaveBeenCalled();
+
+  fireEvent.click(navigation.getByRole('link', { name: 'Pools' }));
+  await screen.findByRole('heading', { level: 1, name: 'Pools' });
+  act(() => {
+    window.history.back();
+  });
+  await waitFor(() => {
+    expect(screen.getByRole('heading', { level: 2, name: 'Activity' })).toBe(document.activeElement);
+  });
+
+  unmount();
+  show();
+  await waitFor(() => {
+    expect(screen.getByRole('heading', { level: 2, name: 'Activity' })).toBe(document.activeElement);
+  });
+  expect(window.location.hash).toBe('#account-activity');
 });
 
 it('shows the swap requests of the delegated pools in the operator workspace', async () => {

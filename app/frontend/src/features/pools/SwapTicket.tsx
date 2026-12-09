@@ -13,12 +13,12 @@ import {
   isSameAmount,
   unitsToDecimal,
 } from '@canton-dex/shared';
-import { Button, Card, Input, Label, LoadingButton } from '@openzeppelin/ui-components';
+import { Button, Input, Label, LoadingButton } from '@openzeppelin/ui-components';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
-import { toError } from '../../app/helpers';
+import { accountActivityHash, toError } from '../../app/helpers';
 import { DefinitionList } from './DefinitionList';
-import { formatShortId, formatTolerance, parseSnapKeyIndex, TOLERANCE_PRESETS_BPS } from './helpers';
+import { focusShownElement, formatShortId, formatTolerance, parseSnapKeyIndex, TOLERANCE_PRESETS_BPS } from './helpers';
 import { useSwapAuthorization } from './useSwapAuthorization';
 import { SnapKeyIndexField } from './SnapKeyIndexField';
 import { useTimeReached } from './useTimeReached';
@@ -126,7 +126,7 @@ const formatTime = (time: number) => (
 
 const activityLink = (
   <Button asChild variant="link" className="justify-self-start px-0">
-    <a href="#swaps">View swap activity</a>
+    <a href={accountActivityHash}>View swap activity</a>
   </Button>
 );
 
@@ -268,7 +268,7 @@ export function SwapTicket({
     shownMode.current = mode;
     // If a refresh closes the review, leave focus on any control the trader is still using.
     const focusLeft = !document.activeElement || document.activeElement === document.body;
-    if (mode !== 'edit' || editRequested.current || focusLeft) heading.current?.focus();
+    if (mode !== 'edit' || editRequested.current || focusLeft) focusShownElement(heading.current);
     editRequested.current = false;
   }, [mode]);
 
@@ -565,7 +565,7 @@ export function SwapTicket({
     );
   }
   return (
-    <Card className="liquidity-create-ticket">
+    <>
       <h2 id={headingId} ref={heading} tabIndex={-1}>
         {title}
       </h2>
@@ -573,6 +573,6 @@ export function SwapTicket({
       <ErrorBanner error={readError} title={snapshotLoadErrorMessage} size="compact" onRetry={reload} />
       <ErrorBanner error={reviewAction.error} title="Could not review the swap" size="compact" />
       <ErrorBanner error={authorization.error} title="Swap request failed" size="compact" />
-    </Card>
+    </>
   );
 }
