@@ -68,16 +68,16 @@ export function saveDepositPreparation(
     .executeTakeFirst();
 }
 
-/** Reserves due preparations until the next retry, so ledger reads can run outside the database lock. */
-export async function claimPendingDepositPreparations(db: Db, limit: number, retryDelayMs: number) {
+/** Reserves due unconfirmed deposits until the next retry, so ledger reads can run outside the database lock. */
+export async function claimDepositsToConfirm(db: Db, limit: number, retryDelayMs: number) {
   const rows = await db
     .with('due', (db) =>
       db
         .selectFrom('deposit_requests')
         .select('id')
         .where('confirmation', 'is', null)
-        .where('reconcile_after', '<=', sql<string>`now()`)
-        .orderBy('reconcile_after')
+        .where('confirm_after', '<=', sql<string>`now()`)
+        .orderBy('confirm_after')
         .orderBy('id')
         .limit(limit)
         .forUpdate()
@@ -86,17 +86,17 @@ export async function claimPendingDepositPreparations(db: Db, limit: number, ret
     .updateTable('deposit_requests')
     .from('due')
     .whereRef('deposit_requests.id', '=', 'due.id')
-    .set({ reconcile_after: sql<string>`now() + ${retryDelayMs} * interval '1 millisecond'` })
+    .set({ confirm_after: sql<string>`now() + ${retryDelayMs} * interval '1 millisecond'` })
     .returning('preparation')
     .execute();
   return rows.map(({ preparation }) => preparation);
 }
 
 /** Stops polling an unconfirmed preparation after the ledger proves it expired. */
-export async function markDepositReconciliationExpired(db: Db, requestId: string) {
+export async function markDepositConfirmationExpired(db: Db, requestId: string) {
   await db
     .updateTable('deposit_requests')
-    .set({ reconcile_after: null })
+    .set({ confirm_after: null })
     .where('id', '=', requestId)
     .where('confirmation', 'is', null)
     .execute();

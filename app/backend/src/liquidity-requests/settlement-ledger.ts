@@ -91,7 +91,7 @@ export function createSettlementLedger<Quote>({ choice, toTerms, parseSettlement
    * proving its absence. The engine must check settlement history through that offset before recording a rejection.
    */
   async function findGrantRejection(dvv: string, attempt: Attempt): Promise<GrantRejection | undefined> {
-    const { grantContractId: contractId, grantTemplateId, synchronizerId } = attempt.requests[0].preparation.command;
+    const { grantContractId: contractId, grantTemplateId, synchronizerId } = attempt.request.preparation.command;
     try {
       const ledgerOffset = await findArchivedContractOffset(operatorLedger.api, contractId, dvv);
       if (ledgerOffset !== undefined) return { outcome: 'grant-archived', contractId, ledgerOffset };
@@ -112,7 +112,7 @@ export function createSettlementLedger<Quote>({ choice, toTerms, parseSettlement
 
   /** Submits with the attempt's command ID. A failed submit can return rejection evidence for the engine to verify. */
   async function submitSettlement(attempt: Attempt): Promise<SettlementSubmission<GrantRejection>> {
-    const { operator, poolId, requests, commandId, beginOffset } = attempt;
+    const { operator, poolId, request, commandId, beginOffset } = attempt;
     const { dvv, delegation, delegationCid, configCid, stateCid, disclosedContracts } = await loadSettlementContracts(
       operator,
       poolId,
@@ -123,7 +123,7 @@ export function createSettlementLedger<Quote>({ choice, toTerms, parseSettlement
         venueOperator: operator,
         configCid,
         stateCid,
-        requests: requests.map(toSettlementRequest),
+        requests: [toSettlementRequest(request)],
         meta: { values: {} },
       },
     });
@@ -151,10 +151,10 @@ export function createSettlementLedger<Quote>({ choice, toTerms, parseSettlement
     const args = requireObject(exercise.choiceArgument);
     const batch = requireObject(args.batch);
     const requests = requireList(batch.requests);
-    if (requests.length !== attempt.requests.length) throw new Error('Expected one request in the settlement batch');
+    if (requests.length !== 1) throw new Error('Expected one request in the settlement batch');
     const item = requireObject(requests[0]);
     const request = requireObject(item.request);
-    const { preparation, allocations, settlementId } = attempt.requests[0];
+    const { preparation, allocations, settlementId } = attempt.request;
     const { command } = preparation;
     if (
       args.poolCid !== attempt.poolId ||
@@ -169,7 +169,7 @@ export function createSettlementLedger<Quote>({ choice, toTerms, parseSettlement
       throw new Error('Committed liquidity settlement differs from the confirmed request');
     const result = requireObject(exercise.exerciseResult);
     const outcomes = requireList(result.outcomes);
-    if (outcomes.length !== requests.length) throw new Error('Expected one settlement outcome per request');
+    if (outcomes.length !== 1) throw new Error('Expected one settlement outcome per request');
     const { tag, value } = requireObject(outcomes[0]);
     const outcome = requireObject(value);
     const previousStateCid = requireText(batch.stateCid);

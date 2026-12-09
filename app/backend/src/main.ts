@@ -1,9 +1,5 @@
 import { createRemoteJWKSet } from 'jose';
-import { depositLedger } from './deposit-requests/deposit-ledger.js';
-import { settlementLedger } from './deposit-requests/settlement-ledger.js';
-import { depositSettlementStore } from './deposit-requests/store.js';
-import { reconcilePendingDeposits } from './deposit-requests/workflow.js';
-import { createSettlementEngine } from './settlements/settlement-engine.js';
+import { startDepositPolling } from './deposit-requests/deposit-polling.js';
 import { faucetLedger } from './faucet/faucet-ledger.js';
 import { externalParties } from './onboarding/external-parties.js';
 import { onboardingLedger } from './onboarding/onboarding-ledger.js';
@@ -30,32 +26,10 @@ const app = await createApp({
   jwks: createRemoteJWKSet(keycloakJwksUrl),
 });
 
-// Settlement holds a connection per active pool while Canton processes its command.
 const settlementDb = createBackendDatabase();
-const settlementEngine = createSettlementEngine(settlementDb, depositSettlementStore, settlementLedger, (err) => {
-  app.log.error({ err }, 'Deposit settlement failed');
-});
-const settlementPollIntervalMs = 1_000;
-function reportReconciliationError(err: unknown, requestId?: string) {
-  app.log.error({ err, requestId }, 'Deposit reconciliation failed');
-}
-let reconciliation: Promise<void> | undefined;
-
-/** Polls for wallet approvals and settlements independently so a slow ledger read cannot delay the other pass. */
-function pollDeposits() {
-  void settlementEngine.poll();
-  reconciliation ??= reconcilePendingDeposits({ db, ledger: depositLedger }, reportReconciliationError)
-    .catch(reportReconciliationError)
-    .finally(() => {
-      reconciliation = undefined;
-    });
-}
-
-const settlementTimer = setInterval(pollDeposits, settlementPollIntervalMs);
-pollDeposits();
+const depositPolling = startDepositPolling({ db, settlementDb, log: app.log });
 app.addHook('preClose', async () => {
-  clearInterval(settlementTimer);
-  await Promise.all([reconciliation, settlementEngine.drain()]);
+  await depositPolling.stop();
   await settlementDb.destroy();
 });
 

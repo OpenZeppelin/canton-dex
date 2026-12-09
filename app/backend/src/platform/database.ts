@@ -96,7 +96,7 @@ export interface DepositRequestsTable {
   quote_amount: string;
   preparation: Json<StoredRequestPreparation<DepositPreparation>>;
   confirmation: NullableJson<StoredRequestConfirmation>;
-  reconcile_after: Nullable<string>;
+  confirm_after: Nullable<string>;
   settlement_id: Nullable<string>;
   created_at: Generated<string>;
 }

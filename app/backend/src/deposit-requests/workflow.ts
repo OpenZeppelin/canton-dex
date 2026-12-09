@@ -28,10 +28,10 @@ import { AccessDenied, HttpError } from '../platform/errors.js';
 import type { PoolQueries } from '../venue/workflow.js';
 import type { depositLedger } from './deposit-ledger.js';
 import {
-  claimPendingDepositPreparations,
+  claimDepositsToConfirm,
   findDepositPreparation,
   loadDepositRequestPage,
-  markDepositReconciliationExpired,
+  markDepositConfirmationExpired,
   saveDepositPreparation,
 } from './store.js';
 
@@ -89,25 +89,24 @@ export const prepareDeposit = (
 export const reconcileDeposit = (services: DepositSigningServices, trader: Caller, requestId: string) =>
   reconcileRequest(createDepositServices(services), trader, requestId);
 
-const RECONCILIATION_BATCH_SIZE = 8;
-const RECONCILIATION_RETRY_MS = 5_000;
+const CONFIRMATION_BATCH_SIZE = 8;
+const CONFIRMATION_RETRY_MS = 5_000;
 
-/** Recovers deposits committed by the wallet even if the trader disconnects before confirming with the DEX. */
-export async function reconcilePendingDeposits(
+/**
+ * Confirms the deposits whose allocations Canton holds, even if the trader disconnects before the DEX hears from
+ * them, and stops checking those the ledger proves expired.
+ */
+export async function confirmLockedDeposits(
   services: DepositSigningServices,
   onError: (error: unknown, requestId: string) => void,
 ) {
-  const pending = await claimPendingDepositPreparations(
-    services.db,
-    RECONCILIATION_BATCH_SIZE,
-    RECONCILIATION_RETRY_MS,
-  );
+  const pending = await claimDepositsToConfirm(services.db, CONFIRMATION_BATCH_SIZE, CONFIRMATION_RETRY_MS);
   const requests = createDepositServices(services);
   await Promise.all(
     pending.map(async (stored) => {
       try {
         const status = await confirmRequest(requests, stored, false);
-        if (status.outcome === 'expired') await markDepositReconciliationExpired(services.db, status.requestId);
+        if (status.outcome === 'expired') await markDepositConfirmationExpired(services.db, status.requestId);
       } catch (error) {
         onError(error, stored.preparation.requestId);
       }

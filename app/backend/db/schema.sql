@@ -86,7 +86,7 @@ CREATE TABLE IF NOT EXISTS deposit_requests (
     quote_amount NUMERIC(38,10) NOT NULL CHECK (quote_amount > 0),
     preparation JSONB NOT NULL,
     confirmation JSONB,
-    reconcile_after TIMESTAMPTZ DEFAULT now(),
+    confirm_after TIMESTAMPTZ DEFAULT now(),
     settlement_id UUID REFERENCES settlements(command_id),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -94,8 +94,8 @@ CREATE TABLE IF NOT EXISTS deposit_requests (
 CREATE INDEX IF NOT EXISTS deposit_requests_pool_order
     ON deposit_requests (pool_id, created_at DESC, id ASC);
 
-CREATE INDEX IF NOT EXISTS deposit_requests_pending_reconciliation
-    ON deposit_requests (reconcile_after, id) WHERE confirmation IS NULL AND reconcile_after IS NOT NULL;
+CREATE INDEX IF NOT EXISTS deposit_requests_pending_confirmation
+    ON deposit_requests (confirm_after, id) WHERE confirmation IS NULL AND confirm_after IS NOT NULL;
 
 -- The statuses are WithdrawalStatus in app/shared/src/api/withdrawals.ts; the tolerance bound is MAX_TOLERANCE_BPS.
 CREATE TABLE IF NOT EXISTS withdrawal_requests (

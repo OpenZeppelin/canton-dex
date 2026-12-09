@@ -21,7 +21,7 @@ const attempt: Parameters<typeof settlementLedger.submitSettlement>[0] = {
   commandId: 'settle-deposit',
   beginOffset: 10,
   operator: 'operator',
-  requests: [{ preparation, settlementId, allocations }],
+  request: { preparation, settlementId, allocations },
 };
 
 const request = { trader: 'trader', terms: depositTerms, ...allocations };
@@ -183,8 +183,8 @@ it('reports the original grant inactive at the offset of its absence', async () 
 it('checks all visible templates when the recorded grant belongs to an older package', async () => {
   const { snapshot } = mockGrantSnapshot({ absent: false });
   const command = { ...preparation.command, grantTemplateId: 'different:Pool:PoolAccess' };
-  const request = { ...attempt.requests[0], preparation: { ...preparation, command } };
-  await expect(settlementLedger.submitSettlement({ ...attempt, requests: [request] })).rejects.toThrow('Submit failed');
+  const request = { ...attempt.request, preparation: { ...preparation, command } };
+  await expect(settlementLedger.submitSettlement({ ...attempt, request })).rejects.toThrow('Submit failed');
   expect(snapshot).toHaveBeenCalledExactlyOnceWith(operatorLedger.api, 'dvv', item.accessCid, 14, undefined);
 });
 

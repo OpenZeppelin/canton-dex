@@ -5,7 +5,7 @@ import { runWithSettlementPoolLock } from './store.js';
 
 export interface SettlementAttempt<Request> {
   poolId: string;
-  requests: readonly [Request];
+  request: Request;
   operator: string;
   commandId: string;
   beginOffset: number;
@@ -49,12 +49,12 @@ export function createSettlementEngine<Request, Result>(
   ledger: SettlementLedger<Request, Result>,
   onError: (error: unknown) => void,
 ) {
-  async function settleNextBatch(connection: Db, poolId: string) {
+  async function settleNextRequest(connection: Db, poolId: string) {
     const row = await store.findNextSettlement(connection, poolId);
     if (!row) return;
     const attempt: SettlementAttempt<Request> = {
       poolId,
-      requests: [row.request],
+      request: row.request,
       commandId: row.commandId ?? randomUUID(),
       operator: row.operator ?? (await ledger.loadOperator()),
       beginOffset: row.beginOffset ?? (await ledger.loadLedgerEnd()),
@@ -88,7 +88,7 @@ export function createSettlementEngine<Request, Result>(
   async function scheduleSettlements() {
     for (const { poolId } of await store.listUnsettledPools(db)) {
       if (activePools.has(poolId)) continue;
-      const work = runWithSettlementPoolLock(db, poolId, (connection) => settleNextBatch(connection, poolId))
+      const work = runWithSettlementPoolLock(db, poolId, (connection) => settleNextRequest(connection, poolId))
         .catch(onError)
         .finally(() => activePools.delete(poolId));
       activePools.set(poolId, work);

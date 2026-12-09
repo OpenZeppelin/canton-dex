@@ -242,11 +242,11 @@ describe.skipIf(!hasDatabase)('deposit settlement engine', () => {
     expect((await loadAttempt(first))?.result).toEqual(skipped);
     await pollSettlements();
     expect((await loadAttempt(next))?.result).toEqual(settled);
-    expect(
-      ledger.submitSettlement.mock.calls.map(([{ requests }]) =>
-        requests.map(({ preparation }) => preparation.requestId),
-      ),
-    ).toEqual([[first], [other], [next]]);
+    expect(ledger.submitSettlement.mock.calls.map(([{ request }]) => request.preparation.requestId)).toEqual([
+      first,
+      other,
+      next,
+    ]);
     expect(onError).not.toHaveBeenCalled();
   });
 });

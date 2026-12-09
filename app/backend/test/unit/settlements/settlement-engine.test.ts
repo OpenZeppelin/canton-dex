@@ -28,7 +28,7 @@ describe.skipIf(!hasDatabase)('settlement engine', () => {
     await engine.drain();
 
     expect(ledger.submitSettlement).toHaveBeenCalledExactlyOnceWith({
-      requests: [request],
+      request,
       poolId: 'pool',
       commandId: 'command',
       operator: 'operator',
