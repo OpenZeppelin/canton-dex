@@ -181,11 +181,16 @@ it('shows the settlement of each swap and offers withdrawal only of the open all
     lockedSwap,
     createSwapRequestForTest('input-B', { settlement: { outcome: 'settling' } }),
     createSwapRequestForTest('input-C', { settlement: { outcome: 'deferred', reason: 'BelowMinOut' } }),
+    createSwapRequestForTest('input-H', {
+      settlement: { outcome: 'deferred', reason: 'BelowMinOut' },
+      outputReleased: true,
+    }),
     createSwapRequestForTest('input-D', {
       settlement: { outcome: 'skipped', reason: 'allocation-inactive' },
       inputReturned: true,
     }),
     createSwapRequestForTest('input-E', { settlement: { outcome: 'returning' } }),
+    createSwapRequestForTest('input-I', { settlement: { outcome: 'returning' }, inputReturned: true }),
     createSwapRequestForTest('input-F', { settlement: { outcome: 'returned' } }),
     createSwapRequestForTest('input-G', { settlement: settled }),
   ]);
@@ -208,12 +213,14 @@ it('shows the settlement of each swap and offers withdrawal only of the open all
     ['Queued', withdraw, release],
     ['Settlement in progress', withdraw, release],
     ['Deferred', 'BelowMinOut', withdraw, release],
-    ['Not settled', 'allocation-inactive', release],
+    ['Withdrawn', withdraw],
+    ['Withdrawn', release],
     ['Return in progress', withdraw, release],
+    ['Return in progress', release],
     ['Funds returned'],
     ['Settled', '27.198326 cUSDC', 'receipt-S'],
   ]);
-  expect(screen.getAllByRole('heading', { name: '10 dCBTC for at least 20 cUSDC' })).toHaveLength(7);
+  expect(screen.getAllByRole('heading', { name: '10 dCBTC for at least 20 cUSDC' })).toHaveLength(9);
 });
 
 it.each([

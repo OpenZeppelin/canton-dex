@@ -137,7 +137,8 @@ export function getSwapLegs(
 
 /**
  * Where a swap request is in settlement. A request without a settlement waits in the queue of its pool, unless a
- * withdrawal of one of its allocations removed it from the queue.
+ * withdrawal of one of its allocations removed it from the queue. A withdrawal also replaces a deferred or skipped
+ * result, because the venue cannot settle the request after it.
  */
 export type SwapSettlementState = SwapSettlement['outcome'] | 'queued' | 'withdrawn';
 
@@ -154,11 +155,14 @@ const swapSettlementLabels: Record<SwapSettlementState, string> = {
 
 /** The settlement state of a swap request, its label and the reason that the venue gave when it did not settle. */
 export function getSwapSettlement({ settlement, inputReturned, outputReleased }: SwapRequest) {
-  const state: SwapSettlementState = settlement?.outcome ?? (inputReturned || outputReleased ? 'withdrawn' : 'queued');
+  const withdrawn = inputReturned || outputReleased;
+  const unsettled = settlement?.outcome === 'deferred' || settlement?.outcome === 'skipped';
+  const state: SwapSettlementState =
+    withdrawn && (!settlement || unsettled) ? 'withdrawn' : (settlement?.outcome ?? 'queued');
   return {
     state,
     label: swapSettlementLabels[state],
-    reason: settlement?.outcome === 'deferred' || settlement?.outcome === 'skipped' ? settlement.reason : undefined,
+    reason: unsettled && !withdrawn ? settlement.reason : undefined,
   };
 }
 
