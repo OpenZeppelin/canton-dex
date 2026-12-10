@@ -105,14 +105,10 @@ export function signInAsOperator(): Promise<Session> {
 }
 
 export async function signInAsOperatorService(): Promise<Pick<Session, 'accessToken'>> {
-  const response = await fetch(`${realmUrl}/protocol/openid-connect/token`, {
-    method: 'POST',
-    body: new URLSearchParams({
-      grant_type: 'client_credentials',
-      client_id: requireSetting('DEX_OPERATOR_CLIENT_ID'),
-      client_secret: requireSetting('DEX_OPERATOR_CLIENT_SECRET'),
-    }),
-  });
+  const body = new URLSearchParams({ grant_type: 'client_credentials' });
+  body.set('client_id', requireSetting('DEX_OPERATOR_CLIENT_ID'));
+  body.set('client_secret', requireSetting('DEX_OPERATOR_CLIENT_SECRET'));
+  const response = await fetch(`${realmUrl}/protocol/openid-connect/token`, { method: 'POST', body });
   if (!response.ok) throw new Error(`Keycloak refused the operator service (HTTP ${String(response.status)})`);
   const { access_token: accessToken } = (await response.json()) as { access_token: string };
   return { accessToken };

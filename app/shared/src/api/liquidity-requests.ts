@@ -1,12 +1,6 @@
 import { Type, type Static } from '@sinclair/typebox';
 import { decimalToUnits } from './amounts.js';
-import {
-  createEmptyRegistryArgs,
-  createPoolRequestExercise,
-  toTimestampMicros,
-  walletSignature,
-  type DisclosedContract,
-} from './helpers.js';
+import { toTimestampMicros, walletSignature, type DisclosedContract } from './helpers.js';
 import type { PoolSummary } from './onboarding.js';
 import { isPreparationExpired } from './party.js';
 
@@ -73,10 +67,10 @@ export function toSettlementId<K extends LiquidityRequestKind>(
   return `${kind}:${[terms.requestId, ...amounts.map(decimalToUnits), deadline].join(':')}`;
 }
 
-/** Where a request stands: recorded by Canton, still open, or past the time it could commit. */
+/** Where a prepared liquidity request stands: locked by Canton, still open, or past the time it could commit. */
 export const LiquidityRequestStatus = Type.Object({
-  requestId: Type.String(),
   outcome: Type.Union([Type.Literal('confirmed'), Type.Literal('pending'), Type.Literal('expired')]),
+  requestId: Type.String(),
 });
 export type LiquidityRequestStatus = Static<typeof LiquidityRequestStatus>;
 
@@ -95,14 +89,12 @@ export interface LiquidityWalletCommand {
   disclosedContracts: DisclosedContract[];
 }
 
-/** The transaction the venue prepared for an external party to sign before `expiresAt`. */
-export interface PreparedSubmission {
+/** The transaction the venue prepared for the Snap wallet, signable until `expiresAt`. */
+export interface SnapPreparation {
   preparedTransaction: string;
   hash: string;
   expiresAt: string;
 }
-
-export type SnapPreparation = PreparedSubmission;
 
 /**
  * A prepared liquidity request: the command for a CIP-0103 wallet, which selects its own holdings from `Cip103`'s
@@ -153,13 +145,17 @@ export function createLiquidityExercise(
   terms: LiquidityRequestTerms,
   holdings: Record<`${string}HoldingCid`, string>,
 ) {
-  const emptyArgs = createEmptyRegistryArgs();
-  return createPoolRequestExercise(command, choice, terms, {
+  const { grantTemplateId: templateId, grantContractId: contractId, configCid } = command;
+  const emptyArgs = { context: { values: {} }, meta: { values: {} } };
+  const choiceArgument = {
     ...holdings,
+    configCid,
+    terms,
     baseAllocationArgs: emptyArgs,
     quoteAllocationArgs: emptyArgs,
     lpAllocationArgs: emptyArgs,
-  });
+  };
+  return { ExerciseCommand: { templateId, contractId, choice, choiceArgument } };
 }
 
 export type LiquidityExercise = ReturnType<typeof createLiquidityExercise>;

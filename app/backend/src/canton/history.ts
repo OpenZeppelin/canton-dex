@@ -12,12 +12,14 @@ export type HistoryScan<T> =
 const INCOMPLETE = { outcome: 'incomplete' } as const;
 const HISTORY_PAGE_SIZE = 100;
 
-type HistoryPages = {
+/** Saves each complete, ordered page of the range, with the interfaces' views, instead of searching it. */
+export interface HistoryPages {
   interfaces: readonly string[];
   endOffset?: number;
+  /** Records that the range up to `end` was pruned. Without it, a pruned range is incomplete. */
   savePrunedPrefix?: (end: number) => Promise<void>;
   savePage: (begin: number, end: number, transactions: readonly Transaction[]) => Promise<void>;
-};
+}
 
 export async function loadPrunedOffset(ledger: Ledger): Promise<number> {
   const { participantPrunedUpToInclusive = 0 } = await ledger.api.get('/v2/state/latest-pruned-offsets');
@@ -25,42 +27,20 @@ export async function loadPrunedOffset(ledger: Ledger): Promise<number> {
 }
 
 /** Searches the bounded update range. A match can survive pruning, but missing history cannot establish absence. */
-export function scanHistory<T>(
+export async function scanHistory<T>(
   ledger: Ledger,
   beginOffset: number,
   loadReaders: () => ReadableParties | Promise<ReadableParties>,
   templates: readonly string[],
   match: (transaction: Transaction) => T | undefined,
+  pages?: HistoryPages,
 ): Promise<HistoryScan<T>> {
-  return readHistory(ledger, beginOffset, loadReaders, templates, match);
-}
-
-/** Saves each complete, ordered page in the bounded update range. */
-export function scanHistoryPages(
-  ledger: Ledger,
-  beginOffset: number,
-  loadReaders: () => ReadableParties | Promise<ReadableParties>,
-  templates: readonly string[],
-  pages: HistoryPages,
-): Promise<HistoryScan<never>> {
-  return readHistory<never>(ledger, beginOffset, loadReaders, templates, pages);
-}
-
-async function readHistory<T>(
-  ledger: Ledger,
-  beginOffset: number,
-  loadReaders: () => ReadableParties | Promise<ReadableParties>,
-  templates: readonly string[],
-  visit: ((transaction: Transaction) => T | undefined) | HistoryPages,
-): Promise<HistoryScan<T>> {
-  const pages = typeof visit === 'function' ? undefined : visit;
   const end = pages?.endOffset ?? (await ledger.loadLedgerEnd());
   if (!Number.isSafeInteger(beginOffset) || beginOffset < 0 || beginOffset > end) return INCOMPLETE;
   if (beginOffset === end) return { outcome: 'absent', end };
   const readers = await loadReaders();
   const prunedOffset = await loadPrunedOffset(ledger);
-  if (!Number.isSafeInteger(prunedOffset) || prunedOffset < 0) return INCOMPLETE;
-  if (prunedOffset > end) return INCOMPLETE;
+  if (!Number.isSafeInteger(prunedOffset) || prunedOffset < 0 || prunedOffset > end) return INCOMPLETE;
   if (pages && prunedOffset > beginOffset) {
     if (!pages.savePrunedPrefix) return INCOMPLETE;
     await pages.savePrunedPrefix(prunedOffset);
@@ -113,15 +93,12 @@ async function readHistory<T>(
       if (!Number.isSafeInteger(transaction.offset) || transaction.offset <= cursor || transaction.offset > pageEnd) {
         return INCOMPLETE;
       }
-      if (typeof visit === 'function') {
-        if (result === undefined) result = visit(transaction);
-      } else {
-        if (transaction.offset <= (transactions.at(-1)?.offset ?? cursor)) return INCOMPLETE;
-        transactions.push(transaction);
-      }
+      if (pages && transaction.offset <= (transactions.at(-1)?.offset ?? cursor)) return INCOMPLETE;
+      transactions.push(transaction);
+      if (result === undefined) result = match(transaction);
     }
     if (result !== undefined) return { outcome: 'found', end, result };
-    if (pages) await pages.savePage(cursor, pageEnd, transactions);
+    await pages?.savePage(cursor, pageEnd, transactions);
     cursor = pageEnd;
   }
   // Pruning may have removed a matching transaction from the requested range.

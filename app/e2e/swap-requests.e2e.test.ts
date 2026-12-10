@@ -2,12 +2,8 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { setTimeout as wait } from 'node:timers/promises';
-import {
-  approveCip103Swap,
-  approveCip103SwapRecovery,
-  createCip103Wallet,
-  type Cip103Wallet,
-} from '@canton-dex/client/wallets';
+import { approveCip103Swap, approveCip103SwapRecovery, createCip103Wallet } from '@canton-dex/client/wallets';
+import type { Cip103Wallet } from '@canton-dex/client/wallets';
 import {
   createSwapExercise,
   createSwapRecoveryExercise,
@@ -16,10 +12,8 @@ import {
   isSameAmount,
   toSwapSettlementId,
   VENUE_DELEGATION_TEMPLATE,
-  type Balance,
-  type LiquidityWalletCommand,
-  type SwapTerms,
 } from '@canton-dex/shared';
+import type { Balance, LiquidityWalletCommand, SwapTerms } from '@canton-dex/shared';
 import { bytesToBase64 } from '@canton-dex/shared/bytes';
 import { verifyPreparedSwap, verifyPreparedSwapRecovery } from '@canton-dex/shared/prepared-request';
 import type { LedgerApiParams, PrepareExecuteParams } from '@canton-network/core-wallet-dapp-rpc-client';
@@ -30,73 +24,53 @@ import {
   expectProblem,
   listActiveContracts,
   loadSeededVenue,
+  realm,
   registerParty,
   requestLedger,
-  realm,
-  signInAsOperatorService,
   type Session,
+  signInAsOperatorService,
 } from './stack.js';
 
 const REVOKE_POOL_ACCESS_CHOICE = 'VenueDelegation_RevokePoolAccess';
+const discoveryTimeoutMs = 25_000;
+const recoveryTestTimeoutMs = 240_000;
+const signingMarginMs = 12_000;
+const deadlineMarginMs = 1_000;
 
-async function allocateCip103Party(trader: Session, partyHint: string) {
+type Transaction = Parameters<Cip103Wallet['approveTransaction']>[0];
+type Disclosure = Required<Pick<Transaction, 'synchronizerId' | 'disclosedContracts'>>;
+type Commands = Transaction['commands'];
+type WalletCall =
+  | { method: 'listAccounts' }
+  | { method: 'ledgerApi'; params: LedgerApiParams }
+  | { method: 'prepareExecute'; params: PrepareExecuteParams };
+
+/** Creates the trader's own party and a simulated extension that uses the trader's participant for every call. */
+async function connectCip103Wallet(trader: Session, partyIdHint: string) {
   const { userId } = await trader.client.onboarding.ensureWalletUser();
-  const { partyDetails } = await requestLedger<{ partyDetails: { party: string } }>(trader, '/v2/parties', {
-    partyIdHint: partyHint,
-    identityProviderId: realm,
-    userId,
-  });
-  return partyDetails.party;
-}
-
-/** The simulated extension uses the trader's participant for every read and submission. */
-async function createTestCip103Wallet(trader: Session, partyId: string) {
-  const events = new EventEmitter();
-  const provider = {
-    on: events.on.bind(events),
-    removeListener: events.removeListener.bind(events),
-    async request(
-      call:
-        | { method: 'ledgerApi'; params: LedgerApiParams }
-        | { method: 'prepareExecute'; params: PrepareExecuteParams }
-        | { method: 'listAccounts' },
-    ) {
-      switch (call.method) {
-        case 'listAccounts':
-          return [{ partyId, status: 'allocated', primary: true }];
-        case 'ledgerApi':
-          return requestLedger(trader, call.params.resource, call.params.body);
-        case 'prepareExecute':
-          await requestLedger(trader, '/v2/commands/submit-and-wait', call.params);
-          return null;
-      }
+  const body = { partyIdHint, identityProviderId: realm, userId };
+  const { partyDetails } = await requestLedger<{ partyDetails: { party: string } }>(trader, '/v2/parties', body);
+  const partyId = partyDetails.party;
+  const provider = Object.assign(new EventEmitter(), {
+    async request(call: WalletCall) {
+      if (call.method === 'listAccounts') return [{ partyId, status: 'allocated', primary: true }];
+      if (call.method === 'ledgerApi') return requestLedger(trader, call.params.resource, call.params.body);
+      await requestLedger(trader, '/v2/commands/submit-and-wait', call.params);
+      return null;
     },
-  };
-  return createCip103Wallet(
-    { kind: 'extension', id: 'e2e', target: provider },
-    undefined,
-    new AbortController().signal,
-  );
+  });
+  const extension = { kind: 'extension', id: 'e2e', target: provider } as const;
+  return { partyId, wallet: await createCip103Wallet(extension, undefined, new AbortController().signal) };
 }
 
 function createExercise(templateId: string, contractId: string, choice: string, choiceArgument: object) {
   return { ExerciseCommand: { templateId, contractId, choice, choiceArgument } };
 }
 
-async function fundCip103Wallet(trader: Session, wallet: Cip103Wallet, baseSymbol: string, quoteSymbol: string) {
-  const grant = await trader.client.faucet.prepareWalletGrant({
-    amounts: [
-      { instrumentId: baseSymbol, amount: '1' },
-      { instrumentId: quoteSymbol, amount: '100' },
-    ],
-  });
-  await wallet.approveTransaction({
-    commandId: randomUUID(),
-    actAs: [grant.partyId],
-    synchronizerId: grant.synchronizerId,
-    disclosedContracts: [grant.registry],
-    commands: [createExercise(grant.grantTemplateId, grant.grantContractId, FAUCET_CLAIM_CHOICE, {})],
-  });
+/** Terms that a wallet signs outside the DEX review: 10 quote tokens for any base amount. */
+function quoteToBase(requestId: string, minDeadlineMs: number): SwapTerms {
+  const settlementDeadline = new Date(Date.now() + minDeadlineMs + signingMarginMs).toISOString();
+  return { requestId, direction: 'QuoteToBase', amountIn: '10', minOut: '0.00001', settlementDeadline };
 }
 
 async function revokePoolAccess(operator: Session, dvv: string, command: LiquidityWalletCommand) {
@@ -110,116 +84,73 @@ async function revokePoolAccess(operator: Session, dvv: string, command: Liquidi
       event.createArgument.dvv === dvv,
   );
   if (!delegation) throw new Error('No active venue delegation');
-  await requestLedger(venue, '/v2/commands/submit-and-wait', {
-    commandId: randomUUID(),
-    actAs: [operatorPartyId],
-    readAs: [dvv],
-    commands: [
-      createExercise(delegation.templateId, delegation.contractId, REVOKE_POOL_ACCESS_CHOICE, {
-        configCid: command.configCid,
-        accessCid: command.grantContractId,
-      }),
-    ],
-  });
+  const access = { configCid: command.configCid, accessCid: command.grantContractId };
+  const commands = [createExercise(delegation.templateId, delegation.contractId, REVOKE_POOL_ACCESS_CHOICE, access)];
+  const body = { commandId: randomUUID(), actAs: [operatorPartyId], readAs: [dvv], commands };
+  await requestLedger(venue, '/v2/commands/submit-and-wait', body);
 }
 
-function hasRestoredBalance(balances: readonly Balance[], instrumentId: string, amount: string) {
-  return balances.some(
-    (balance) =>
-      balance.instrumentId === instrumentId &&
-      isSameAmount(balance.available, amount) &&
-      isSameAmount(balance.locked, '0'),
+const restored = (symbol: string, amount: string) => (balances: readonly Balance[]) =>
+  balances.some(
+    (row) => row.instrumentId === symbol && isSameAmount(row.available, amount) && isSameAmount(row.locked, '0'),
   );
-}
 
-const discoveryTimeoutMs = 25_000;
-const recoveryTestTimeoutMs = 240_000;
-const signingMarginMs = 12_000;
-const deadlineMarginMs = 1_000;
-
-function waitForSettlementDeadline(settlementDeadline: string) {
-  return wait(Math.max(0, Date.parse(settlementDeadline) - Date.now() + deadlineMarginMs));
-}
+const waitForDeadline = ({ settlementDeadline }: SwapTerms) =>
+  wait(Math.max(0, Date.parse(settlementDeadline) - Date.now() + deadlineMarginMs));
 
 it.concurrent(
   'discovers both swap allocations after disconnect and returns each leg after access is revoked',
   async ({ expect, onTestFinished }) => {
+    const poll = <T>(read: () => Promise<T>) => expect.poll(read, { timeout: discoveryTimeoutMs });
     const { operator, pool } = await loadSeededVenue();
-    const { trader, id, partyHint } = await approveTrader(operator, pool.poolId);
-    const partyId = await allocateCip103Party(trader, partyHint);
-    const wallet = await createTestCip103Wallet(trader, partyId);
+    const { poolId } = pool;
+    const { trader, id, partyHint } = await approveTrader(operator, poolId);
+    const { partyId, wallet } = await connectCip103Wallet(trader, partyHint);
     onTestFinished(() => {
       wallet.dispose();
     });
     const challenge = await trader.client.onboarding.challengeParty(id, { partyId });
     await wallet.approvePing(challenge);
     await trader.client.onboarding.confirmPartyChallenge(id, { preparationId: challenge.preparationId });
-    await fundCip103Wallet(trader, wallet, pool.baseSymbol, pool.quoteSymbol);
-    const otherSession = await trader.signInAgain();
-    const swaps = trader.client.swaps;
-    const authorization = await swaps.loadSwapAuthorization(pool.poolId);
+    const submit = ({ synchronizerId, disclosedContracts }: Disclosure, commands: Commands, actAs = [partyId]) =>
+      wallet.approveTransaction({ commandId: randomUUID(), actAs, synchronizerId, disclosedContracts, commands });
+    const funded = { [pool.baseSymbol]: '1', [pool.quoteSymbol]: '100' };
+    const amounts = Object.entries(funded).map(([instrumentId, amount]) => ({ instrumentId, amount }));
+    const grant = await trader.client.faucet.prepareWalletGrant({ amounts });
+    const claim = [createExercise(grant.grantTemplateId, grant.grantContractId, FAUCET_CLAIM_CHOICE, {})];
+    await submit({ ...grant, disclosedContracts: [grant.registry] }, claim, [grant.partyId]);
+    const otherSwaps = (await trader.signInAgain()).client.swaps;
+    const { swaps } = trader.client;
+    const authorization = await swaps.loadSwapAuthorization(poolId);
     const { command } = authorization;
+    const grantCid = command.grantContractId;
     const requestId = randomUUID();
-    const settlementDeadline = new Date(Date.now() + authorization.minDeadlineMs + signingMarginMs).toISOString();
-    const reviewed = {
-      poolId: pool.poolId,
-      requestId,
-      direction: 'BaseToQuote',
-      amountIn: '0.25',
-      minOut: '1',
-      settlementDeadline,
-    } as const;
+    const terms = quoteToBase(requestId, authorization.minDeadlineMs);
+    const reviewed = { ...terms, poolId, direction: 'BaseToQuote', amountIn: '0.25', minOut: '1' } as const;
+    const approve = (target: Cip103Wallet, claimDispatch: typeof swaps.claimSwapDispatch) =>
+      approveCip103Swap(target, authorization, reviewed, partyId, claimDispatch);
     const disconnected = {
       ...wallet,
-      async approveTransaction(transaction: Parameters<Cip103Wallet['approveTransaction']>[0]) {
+      async approveTransaction(transaction: Transaction) {
         // A second session asks to sign while the first wallet still has the prompt open.
-        await expectProblem(
-          () =>
-            approveCip103Swap(wallet, authorization, reviewed, partyId, otherSession.client.swaps.claimSwapDispatch),
-          409,
-        );
-        expect(await otherSession.client.swaps.reconcileSwapRequest(requestId, command.grantContractId)).toEqual({
-          requestId,
-          outcome: 'pending',
-        });
+        await expectProblem(() => approve(wallet, otherSwaps.claimSwapDispatch), 409);
+        expect(await otherSwaps.reconcileSwapRequest(requestId, grantCid)).toEqual({ requestId, outcome: 'pending' });
         await wallet.approveTransaction(transaction);
         throw new Error('Disconnected after Canton committed the swap');
       },
     };
-    await expect(
-      approveCip103Swap(disconnected, authorization, reviewed, partyId, swaps.claimSwapDispatch),
-    ).rejects.toThrow('Disconnected after Canton committed');
+    await expect(approve(disconnected, swaps.claimSwapDispatch)).rejects.toThrow('Disconnected after Canton committed');
     // The wallet submits directly to Canton with the same request ID and different terms.
-    const terms: SwapTerms = {
-      requestId,
-      direction: 'QuoteToBase',
-      amountIn: '10',
-      minOut: '0.00001',
-      settlementDeadline,
-    };
-    const inputHoldingCid = findHolding(
-      await wallet.listHoldings(partyId),
-      partyId,
-      authorization.instruments.quote,
-      terms.amountIn,
-    );
+    const holdings = await wallet.listHoldings(partyId);
+    const inputHoldingCid = findHolding(holdings, partyId, authorization.instruments.quote, terms.amountIn);
     if (!inputHoldingCid) throw new Error('The funded wallet has no covering quote holding');
-    await wallet.approveTransaction({
-      commandId: randomUUID(),
-      actAs: [partyId],
-      synchronizerId: command.synchronizerId,
-      disclosedContracts: command.disclosedContracts,
-      commands: [createSwapExercise(command, terms, inputHoldingCid)],
-    });
+    await submit(command, [createSwapExercise(command, terms, inputHoldingCid)]);
     const listTraderSwaps = async () => (await swaps.listOwnSwapRequests({ search: requestId })).items;
-    await expect
-      .poll(async () => (await operator.client.swaps.listSwapRequests({ search: requestId })).items, {
-        timeout: discoveryTimeoutMs,
-      })
-      .toMatchObject([
-        { swapId: toSwapSettlementId(terms), partyId },
-        { swapId: toSwapSettlementId(reviewed), partyId },
-      ]);
+    const listOperatorSwaps = async () => (await operator.client.swaps.listSwapRequests({ search: requestId })).items;
+    await poll(listOperatorSwaps).toMatchObject([
+      { swapId: toSwapSettlementId(terms), partyId },
+      { swapId: toSwapSettlementId(reviewed), partyId },
+    ]);
     const items = await listTraderSwaps();
     expect(new Set(items.flatMap((row) => [row.inputAllocation, row.outputAllocation])).size).toBe(4);
     const [external, managed] = items;
@@ -227,40 +158,29 @@ it.concurrent(
     await expectProblem(() => swaps.loadSwapRecovery(managed.inputAllocation, 'input'), 409);
 
     await revokePoolAccess(operator, pool.lpAdmin, command);
-    await expectProblem(() => swaps.loadSwapAuthorization(pool.poolId), 403);
-    expect(await swaps.reconcileSwapRequest(requestId, command.grantContractId)).toEqual({
-      requestId,
-      outcome: 'confirmed',
-    });
-    await waitForSettlementDeadline(settlementDeadline);
+    await expectProblem(() => swaps.loadSwapAuthorization(poolId), 403);
+    expect(await swaps.reconcileSwapRequest(requestId, grantCid)).toEqual({ requestId, outcome: 'confirmed' });
+    await waitForDeadline(terms);
     const recovery = await swaps.loadSwapRecovery(managed.inputAllocation, 'input');
     // The wallet withdraws the input directly at the registry, outside the DEX activity screen.
-    await wallet.approveTransaction({
-      commandId: randomUUID(),
-      actAs: [partyId],
-      synchronizerId: recovery.synchronizerId,
-      disclosedContracts: [recovery.disclosedContract],
-      commands: [createSwapRecoveryExercise(recovery.allocationInterfaceId, managed.inputAllocation, partyId)],
-    });
-    await expect.poll(listTraderSwaps, { timeout: discoveryTimeoutMs }).toMatchObject([
+    const withdrawal = createSwapRecoveryExercise(recovery.allocationInterfaceId, managed.inputAllocation, partyId);
+    await submit({ ...recovery, disclosedContracts: [recovery.disclosedContract] }, [withdrawal]);
+    await poll(listTraderSwaps).toMatchObject([
       { inputAllocation: external.inputAllocation, inputReturned: false, outputReleased: false },
       { inputAllocation: managed.inputAllocation, inputReturned: true, outputReleased: false },
     ]);
-    const withdrawCip103Allocation = async (request: typeof managed, leg: 'input' | 'output') => {
+    const withdraw = async (request: typeof managed, leg: 'input' | 'output') => {
       const recovery = await swaps.loadSwapRecovery(request.inputAllocation, leg);
       await approveCip103SwapRecovery(wallet, recovery, request, leg, partyId);
     };
-    await withdrawCip103Allocation(managed, 'output');
-    await withdrawCip103Allocation(external, 'input');
-    await withdrawCip103Allocation(external, 'output');
-    await expect
-      .poll(listTraderSwaps, { timeout: discoveryTimeoutMs })
-      .toMatchObject(
-        items.map(({ inputAllocation }) => ({ inputAllocation, inputReturned: true, outputReleased: true })),
-      );
+    await withdraw(managed, 'output');
+    await withdraw(external, 'input');
+    await withdraw(external, 'output');
+    await poll(listTraderSwaps).toMatchObject(
+      items.map(({ inputAllocation }) => ({ inputAllocation, inputReturned: true, outputReleased: true })),
+    );
     const balances = await trader.client.faucet.listBalances();
-    expect(balances).toSatisfy((actual: readonly Balance[]) => hasRestoredBalance(actual, pool.baseSymbol, '1'));
-    expect(balances).toSatisfy((actual: readonly Balance[]) => hasRestoredBalance(actual, pool.quoteSymbol, '100'));
+    for (const [symbol, amount] of Object.entries(funded)) expect(balances).toSatisfy(restored(symbol, amount));
   },
   recoveryTestTimeoutMs,
 );
@@ -268,6 +188,7 @@ it.concurrent(
 it.concurrent(
   'locks one pair per signed Snap request and recovers both legs after its grant is revoked',
   async ({ expect }) => {
+    const poll = <T>(read: () => Promise<T>) => expect.poll(read, { timeout: discoveryTimeoutMs });
     const { operator, pool } = await loadSeededVenue();
     const { trader, id } = await approveTrader(operator, pool.poolId);
     const { faucet, swaps } = trader.client;
@@ -279,13 +200,7 @@ it.concurrent(
 
     const authorization = await swaps.loadSwapAuthorization(pool.poolId);
     const requestId = randomUUID();
-    const terms: SwapTerms = {
-      requestId,
-      direction: 'QuoteToBase',
-      amountIn: '10',
-      minOut: '0.00001',
-      settlementDeadline: new Date(Date.now() + authorization.minDeadlineMs + signingMarginMs).toISOString(),
-    };
+    const terms = quoteToBase(requestId, authorization.minDeadlineMs);
     const grantCid = authorization.command.grantContractId;
     const reviewed = { poolId: pool.poolId, grantCid, terms };
     const prepared = await swaps.prepareSnapSwap(requestId, reviewed);
@@ -295,9 +210,7 @@ it.concurrent(
     const signature = wallet.sign(bytesToBase64(hash));
     const submitSignedSwap = () => swaps.submitSnapSwap(requestId, grantCid, { signature });
     await Promise.all([submitSignedSwap(), submitSignedSwap()]);
-    await expect
-      .poll(() => swaps.reconcileSwapRequest(requestId, grantCid), { timeout: discoveryTimeoutMs })
-      .toEqual({ requestId, outcome: 'confirmed' });
+    await poll(() => swaps.reconcileSwapRequest(requestId, grantCid)).toEqual({ requestId, outcome: 'confirmed' });
     const requests = await listTraderSwaps();
     expect(requests).toMatchObject([
       { swapId: toSwapSettlementId(terms), partyId, inputReturned: false, outputReleased: false },
@@ -306,19 +219,14 @@ it.concurrent(
     if (!request) throw new Error('The venue did not discover the signed swap');
     expect(request.inputAllocation).not.toBe(request.outputAllocation);
     await revokePoolAccess(operator, pool.lpAdmin, authorization.command);
-    await waitForSettlementDeadline(terms.settlementDeadline);
+    await waitForDeadline(terms);
     for (const leg of ['input', 'output'] as const) {
       const recovery = await swaps.prepareSwapRecovery(request.inputAllocation, leg);
       const { hash } = await verifyPreparedSwapRecovery(recovery, request, leg, partyId);
-      await swaps.submitSwapRecovery(recovery, {
-        signature: wallet.sign(bytesToBase64(hash)),
-      });
-      await expect
-        .poll(listTraderSwaps, { timeout: discoveryTimeoutMs })
-        .toMatchObject([{ inputReturned: true, outputReleased: leg === 'output' }]);
+      await swaps.submitSwapRecovery(recovery, { signature: wallet.sign(bytesToBase64(hash)) });
+      await poll(listTraderSwaps).toMatchObject([{ inputReturned: true, outputReleased: leg === 'output' }]);
     }
-    const balances = await faucet.listBalances();
-    expect(balances).toSatisfy((actual: readonly Balance[]) => hasRestoredBalance(actual, pool.quoteSymbol, '100'));
+    expect(await faucet.listBalances()).toSatisfy(restored(pool.quoteSymbol, '100'));
   },
   recoveryTestTimeoutMs,
 );

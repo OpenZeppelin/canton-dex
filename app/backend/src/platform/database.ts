@@ -11,7 +11,7 @@ import type {
   PartyTopology,
   Role,
   SettlementId,
-  PreparedSubmission,
+  SnapPreparation,
   SnapSwapPreparation,
   SwapTerms,
   WithdrawalPreparation,
@@ -144,7 +144,7 @@ export interface WithdrawalRequestsTable {
   created_at: Generated<string>;
 }
 
-export type StoredSwapRecoveryPreparation = PreparedSubmission & { beginOffset?: number };
+export type StoredSwapRecoveryPreparation = SnapPreparation & { beginOffset?: number };
 
 export interface SwapRequestsTable {
   input_allocation: string;

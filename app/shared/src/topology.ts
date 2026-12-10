@@ -36,17 +36,15 @@ export function formatExternalPartyId(partyHint: string, fingerprint: string): s
   return `${partyHint}::${fingerprint}`;
 }
 
-/** The only protocol signing key, when its signature suffices for the party. */
-export function getSingleProtocolSigningKey(mapping: PartyMapping) {
-  const signing = mapping.partySigningKeys;
+/** The party's only protocol signing key, when that key alone signs for it. */
+export function getSingleProtocolSigningKey({ partySigningKeys: signing }: PartyMapping) {
   const key = signing?.keys[0];
-  if (
-    signing?.threshold === 1 &&
+  return signing?.threshold === 1 &&
     signing.keys.length === 1 &&
     key?.format === CryptoKeyFormat.DER_X509_SUBJECT_PUBLIC_KEY_INFO &&
     key.usage.includes(SigningKeyUsage.PROTOCOL)
-  )
-    return key.publicKey;
+    ? key.publicKey
+    : undefined;
 }
 
 /** Whether the mapping gives the party exactly one host, with confirmation rights, and exactly this protocol signing key. */
@@ -59,7 +57,7 @@ export function isRegistrationOf(mapping: PartyMapping, party: RegisteredParty):
     mapping.participants.length === 1 &&
     host?.participantUid === party.participantId &&
     host.permission === v30.Enums_ParticipantPermission.CONFIRMATION &&
-    !!key &&
+    key !== undefined &&
     bytesToBase64(key) === bytesToBase64(base64ToBytes(party.publicKey))
   );
 }

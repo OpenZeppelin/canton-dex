@@ -2,24 +2,12 @@ import { ALLOCATION_WITHDRAW_CHOICE, REQUEST_SWAP_CHOICE, SwapTerms, toSwapSettl
 import { AllocationV2 } from '@canton-network/core-token-standard-v2';
 import { Value } from '@sinclair/typebox/value';
 import { parseDecimal, requireObject, requireText } from '../canton/helpers.js';
-import { loadPrunedOffset, scanHistoryPages } from '../canton/history.js';
+import { loadPrunedOffset, scanHistory, type HistoryPages } from '../canton/history.js';
 import { getChoiceExercises, type Transaction } from '../canton/ledger.js';
 import type { Db } from '../platform/database.js';
 import { loadPackages } from '../venue/packages.js';
 import { loadVenueDvv, operatorLedger } from '../venue/pools.js';
-import {
-  clearUnresolvedSwap,
-  deferUnresolvedSwapOffset,
-  insertSwapRequest,
-  listUnresolvedSwapOffsets,
-  loadSwapHistoryCursor,
-  markSwapAllocationWithdrawn,
-  saveSwapHistoryGap,
-  saveSwapHistoryPage,
-  saveUnresolvedSwap,
-  suspendPrunedSwapRetries,
-  withSwapHistoryCursorLock,
-} from './store.js';
+import * as store from './store.js';
 import { loadSwapAllocationInterface } from './swap-ledger.js';
 
 type SwapExercise = ReturnType<typeof getChoiceExercises>[number];
@@ -36,31 +24,34 @@ function requireAllocationSettlement(tx: Transaction, allocation: string, interf
   throw new Error('The swap transaction has no settlement view for its allocation');
 }
 
+/** The venue's pair of a swap exercise, or undefined for another venue's. Throws when the evidence is incomplete. */
 function readSwapPair(tx: Transaction, exercise: SwapExercise, dvv: string, interfaceId: string) {
   const result = requireObject(exercise.exerciseResult);
-  const party = requireText(result.trader);
+  const partyId = requireText(result.trader);
   const { terms } = result;
-  if (exercise.actingParties.length !== 1 || exercise.actingParties[0] !== party || !Value.Check(SwapTerms, terms))
+  if (exercise.actingParties.length !== 1 || exercise.actingParties[0] !== partyId || !Value.Check(SwapTerms, terms))
     throw new Error('The swap exercise has invalid terms or a different trader');
-  const input = requireText(result.inputAllocation);
-  const output = requireText(result.outputAllocation);
-  const settlement = requireAllocationSettlement(tx, input, interfaceId);
-  if (settlement.executors.length !== 1 || settlement.executors[0] !== dvv) return undefined;
-  const receipt = requireAllocationSettlement(tx, output, interfaceId);
+  const [inputAllocation, outputAllocation] = [
+    requireText(result.inputAllocation),
+    requireText(result.outputAllocation),
+  ];
+  const settlement = requireAllocationSettlement(tx, inputAllocation, interfaceId);
+  const isVenue = (executors: readonly string[]) => executors.length === 1 && executors[0] === dvv;
+  if (!isVenue(settlement.executors)) return undefined;
+  const receipt = requireAllocationSettlement(tx, outputAllocation, interfaceId);
   if (
-    output === input ||
+    outputAllocation === inputAllocation ||
     !settlement.cid ||
     receipt.cid !== settlement.cid ||
     receipt.id !== settlement.id ||
-    receipt.executors.length !== 1 ||
-    receipt.executors[0] !== dvv ||
+    !isVenue(receipt.executors) ||
     settlement.id !== toSwapSettlementId(terms)
   )
     throw new Error('The two swap allocations do not match the signed settlement');
   return {
-    inputAllocation: input,
-    outputAllocation: output,
-    partyId: party,
+    inputAllocation,
+    outputAllocation,
+    partyId,
     poolId: settlement.cid,
     grantCid: exercise.contractId,
     terms: { ...terms, amountIn: parseDecimal(terms.amountIn), minOut: parseDecimal(terms.minOut) },
@@ -73,23 +64,20 @@ function readSwapPair(tx: Transaction, exercise: SwapExercise, dvv: string, inte
   };
 }
 
-function readField(payload: unknown, field: string): unknown {
-  return typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>)[field] : undefined;
-}
-
-function getUnresolvedEvidence(exercise: SwapExercise) {
-  const requestId = readField(readField(exercise.exerciseResult, 'terms'), 'requestId');
-  const inputAllocation = readField(exercise.exerciseResult, 'inputAllocation');
-  const outputAllocation = readField(exercise.exerciseResult, 'outputAllocation');
-  // If a key is absent, it cannot rule out a concurrent dispatch.
-  const [partyId, otherActor] = exercise.actingParties;
-  return {
-    ...(partyId && !otherActor ? { partyId } : {}),
-    grantCid: exercise.contractId,
-    ...(typeof requestId === 'string' && requestId ? { requestId } : {}),
-    ...(typeof inputAllocation === 'string' && inputAllocation ? { inputAllocation } : {}),
-    ...(typeof outputAllocation === 'string' && outputAllocation ? { outputAllocation } : {}),
+/** The keys an undecodable exercise still shows. If a key is absent, it cannot rule out a concurrent dispatch. */
+function getUnresolvedEvidence({ exerciseResult, actingParties, contractId }: SwapExercise) {
+  const read = (value: unknown, field: string): unknown =>
+    typeof value === 'object' && value !== null ? (value as Record<string, unknown>)[field] : undefined;
+  const fields = {
+    requestId: read(read(exerciseResult, 'terms'), 'requestId'),
+    inputAllocation: read(exerciseResult, 'inputAllocation'),
+    outputAllocation: read(exerciseResult, 'outputAllocation'),
   };
+  const known = Object.entries(fields).filter(
+    (entry): entry is [string, string] => typeof entry[1] === 'string' && !!entry[1],
+  );
+  const [partyId, otherActor] = actingParties;
+  return { ...(partyId && !otherActor ? { partyId } : {}), grantCid: contractId, ...Object.fromEntries(known) };
 }
 
 async function saveSwapTransaction(db: Db, tx: Transaction, dvv: string, grantTemplate: string, interfaceId: string) {
@@ -98,50 +86,52 @@ async function saveSwapTransaction(db: Db, tx: Transaction, dvv: string, grantTe
     try {
       swap = readSwapPair(tx, exercise, dvv, interfaceId);
     } catch {
-      await saveUnresolvedSwap(db, {
-        dvv,
-        offset: tx.offset,
-        nodeId: exercise.nodeId,
-        ...getUnresolvedEvidence(exercise),
-      });
+      const evidence = getUnresolvedEvidence(exercise);
+      await store.saveUnresolvedSwap(db, { dvv, offset: tx.offset, nodeId: exercise.nodeId, ...evidence });
       continue;
     }
-    if (swap) await insertSwapRequest(db, swap);
-    await clearUnresolvedSwap(db, dvv, tx.offset, exercise.nodeId);
+    if (swap) await store.insertSwapRequest(db, swap);
+    await store.clearUnresolvedSwap(db, dvv, tx.offset, exercise.nodeId);
   }
-
   for (const event of tx.events) {
     if (!('ExercisedEvent' in event)) continue;
-    const ex = event.ExercisedEvent;
-    if (ex.choice !== ALLOCATION_WITHDRAW_CHOICE || ex.interfaceId !== interfaceId || ex.actingParties.length !== 1)
-      continue;
-    const result = AllocationV2.AllocationResult.decoder.run(ex.exerciseResult);
-    if (!result.ok || result.result.output.tag !== 'AllocationResult_Withdrawn') continue;
-    const [partyId] = ex.actingParties;
-    if (partyId) await markSwapAllocationWithdrawn(db, partyId, ex.contractId, tx.updateId);
+    const { choice, interfaceId: exercised, actingParties, exerciseResult, contractId } = event.ExercisedEvent;
+    const [partyId, ...others] = actingParties;
+    if (choice !== ALLOCATION_WITHDRAW_CHOICE || exercised !== interfaceId || !partyId || others.length) continue;
+    const result = AllocationV2.AllocationResult.decoder.run(exerciseResult);
+    if (result.ok && result.result.output.tag === 'AllocationResult_Withdrawn')
+      await store.markSwapAllocationWithdrawn(db, partyId, contractId, tx.updateId);
   }
 }
 
-async function loadSwapHistory(db: Db) {
-  const [dvv, { access }, allocation] = await Promise.all([
-    operatorLedger.loadPrimaryParty().then(loadVenueDvv),
-    loadPackages(),
-    loadSwapAllocationInterface(),
-  ]);
-  if (!dvv) throw new Error('The venue cannot read swap history');
-  const { offset } = await loadSwapHistoryCursor(db, dvv);
-  const readers = () => ({ scope: 'parties' as const, parties: [dvv] });
-  const saveTransactions = async (trx: Db, transactions: readonly Transaction[]) => {
+/** Scans the venue's swap history from `beginOffset`, saving each page's pairs and withdrawals with `savePage`. */
+async function scanSwapHistory(
+  dvv: string,
+  beginOffset: number,
+  pages: (save: (trx: Db, transactions: readonly Transaction[]) => Promise<void>) => Omit<HistoryPages, 'interfaces'>,
+) {
+  const [{ access }, allocation] = await Promise.all([loadPackages(), loadSwapAllocationInterface()]);
+  const save = async (trx: Db, transactions: readonly Transaction[]) => {
     for (const tx of transactions) await saveSwapTransaction(trx, tx, dvv, access.id, allocation.id);
   };
-  const history = await scanHistoryPages(operatorLedger, offset, readers, [access.query], {
+  const readers = () => ({ scope: 'parties' as const, parties: [dvv] });
+  return scanHistory(operatorLedger, beginOffset, readers, [access.query], () => undefined, {
     interfaces: [allocation.query],
-    savePrunedPrefix: (end) => saveSwapHistoryGap(db, dvv, end),
-    savePage: (begin, end, transactions) =>
-      saveSwapHistoryPage(db, dvv, begin, end, (trx) => saveTransactions(trx, transactions)),
+    ...pages(save),
   });
+}
+
+async function loadSwapHistory(db: Db) {
+  const dvv = await operatorLedger.loadPrimaryParty().then(loadVenueDvv);
+  if (!dvv) throw new Error('The venue cannot read swap history');
+  const { offset } = await store.loadSwapHistoryCursor(db, dvv);
+  const history = await scanSwapHistory(dvv, offset, (save) => ({
+    savePrunedPrefix: (end) => store.saveSwapHistoryGap(db, dvv, end),
+    savePage: (begin, end, transactions) =>
+      store.saveSwapHistoryPage(db, dvv, begin, end, (trx) => save(trx, transactions)),
+  }));
   if (history.outcome === 'incomplete') throw new Error('Swap history is incomplete');
-  const cursor = await loadSwapHistoryCursor(db, dvv);
+  const cursor = await store.loadSwapHistoryCursor(db, dvv);
   return { dvv, endOffset: Math.max(history.end, cursor.offset), prunedThrough: cursor.prunedThrough };
 }
 
@@ -158,32 +148,28 @@ export async function reconcileSwapRequests(db: Db, fresh = false): Promise<Swap
   return scan;
 }
 
+/** Reads each due unresolved offset again. Pruned offsets stop retrying but keep their evidence. */
 export async function retryUnresolvedSwaps(
   db: Db,
   { dvv, prunedThrough }: SwapHistory,
   onError: (error: unknown) => void,
 ) {
-  let offsets = await listUnresolvedSwapOffsets(db, dvv, prunedThrough);
+  let offsets = await store.listUnresolvedSwapOffsets(db, dvv, prunedThrough);
   if (offsets[0] === undefined) return;
   const prunedOffset = await loadPrunedOffset(operatorLedger);
   if (!Number.isSafeInteger(prunedOffset) || prunedOffset < 0) throw new Error('Invalid participant pruning offset');
   if (offsets[0] <= prunedOffset) {
-    await suspendPrunedSwapRetries(db, dvv, prunedOffset);
-    offsets = await listUnresolvedSwapOffsets(db, dvv, prunedOffset);
+    await store.suspendPrunedSwapRetries(db, dvv, prunedOffset);
+    offsets = await store.listUnresolvedSwapOffsets(db, dvv, prunedOffset);
   }
-  if (offsets.length === 0) return;
-  const [{ access }, allocation] = await Promise.all([loadPackages(), loadSwapAllocationInterface()]);
   for (const offset of offsets) {
     try {
-      await deferUnresolvedSwapOffset(db, dvv, offset);
-      await scanHistoryPages(operatorLedger, offset - 1, () => ({ scope: 'parties', parties: [dvv] }), [access.query], {
-        interfaces: [allocation.query],
+      await store.deferUnresolvedSwapOffset(db, dvv, offset);
+      await scanSwapHistory(dvv, offset - 1, (save) => ({
         endOffset: offset,
         savePage: (_begin, _end, transactions) =>
-          withSwapHistoryCursorLock(db, dvv, async (trx) => {
-            for (const tx of transactions) await saveSwapTransaction(trx, tx, dvv, access.id, allocation.id);
-          }),
-      });
+          store.withSwapHistoryCursorLock(db, dvv, (trx) => save(trx, transactions)),
+      }));
     } catch (cause) {
       onError(new Error(`Could not retry unresolved swap at offset ${String(offset)}`, { cause }));
     }
@@ -193,22 +179,22 @@ export async function retryUnresolvedSwaps(
 const POLL_INTERVAL_MS = 1_000;
 const RETRY_INTERVAL_MS = 30_000;
 
+/** Polls the swap history every second, or every 30 seconds after a failure, until the returned stop resolves. */
 export function startSwapDiscovery(db: Db, onError: (error: unknown) => void) {
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
   async function poll() {
-    let delay = POLL_INTERVAL_MS;
+    let delayMs = POLL_INTERVAL_MS;
     try {
       await retryUnresolvedSwaps(db, await reconcileSwapRequests(db), onError);
     } catch (error) {
       onError(error);
-      delay = RETRY_INTERVAL_MS;
+      delayMs = RETRY_INTERVAL_MS;
     }
-    if (!stopped) {
+    if (!stopped)
       timer = setTimeout(() => {
         active = poll();
-      }, delay);
-    }
+      }, delayMs);
   }
   let active = poll();
   return async () => {

@@ -1,22 +1,11 @@
-import {
-  ALLOCATION_WITHDRAW_CHOICE,
-  toSwapRecoveryCommandId,
-  type SwapRecoveryPreparation,
-  type SwapRecoveryQuery,
-} from '@canton-dex/shared';
-import { CryptoKeyFormat, SigningKeyUsage, v30_topology } from '@canton-network/core-ledger-proto';
+import { ALLOCATION_WITHDRAW_CHOICE, toSwapRecoveryCommandId, type SwapRecoveryPreparation } from '@canton-dex/shared';
+import { CryptoKeyFormat, SigningKeyUsage, v30_topology as v30 } from '@canton-network/core-ledger-proto';
 import { describe, expect, it, vi } from 'vitest';
 import { requestLedger } from '../../../src/liquidity-requests/request-ledger.js';
 import * as topology from '../../../src/onboarding/party-topology.js';
 import * as discovery from '../../../src/swaps/discovery.js';
 import { mockDepositVenue } from '../../deposit-fixture.js';
-import {
-  createSwapRequestRow,
-  createSwapTerms,
-  mockContractLookup,
-  mockSnapLedger,
-  swapHistoryForTest,
-} from '../../swap-fixture.js';
+import * as fixture from '../../swap-fixture.js';
 import { hasDatabase, toSubject, useOnboardingApp } from '../onboarding/harness.js';
 
 describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
@@ -25,46 +14,28 @@ describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
   async function setupSnapRecovery(subject: string) {
     const signer = await app.registerSigner(subject);
     await app.db.deleteFrom('onboardings').where('id', '=', signer.id).execute();
-    const row = createSwapRequestRow(createSwapTerms(), signer.partyId, subject);
+    const revoked = { grant_id: 'revoked', created_at: '2019-12-31T23:00:00Z', synchronizer_id: 'original-sync' };
+    const row = { ...fixture.createSwapRequestRow(fixture.createSwapTerms(), signer.partyId, subject), ...revoked };
     const { input_allocation: inputAllocation, output_allocation: outputAllocation } = row;
-    await app.db
-      .insertInto('swap_requests')
-      .values({
-        ...row,
-        grant_id: 'revoked',
-        created_at: '2019-12-31T23:00:00Z',
-        synchronizer_id: 'original-sync',
-      })
-      .execute();
+    await app.db.insertInto('swap_requests').values(row).execute();
     const { lookup } = mockDepositVenue('no-active-grant');
-    mockContractLookup(lookup, 'registry:Allocation:Allocation');
-    const ledger = mockSnapLedger();
-    const grant = vi.spyOn(requestLedger, 'findRequestPool');
-    const mapping = v30_topology.PartyToParticipant.create({
-      party: signer.partyId,
-      partySigningKeys: {
-        threshold: 1,
-        keys: [
-          {
-            format: CryptoKeyFormat.DER_X509_SUBJECT_PUBLIC_KEY_INFO,
-            publicKey: Buffer.from(signer.publicKey, 'base64'),
-            usage: [SigningKeyUsage.PROTOCOL],
-          },
-        ],
-      },
-    });
+    fixture.mockContractLookup(lookup, 'registry:Allocation:Allocation');
+    const format = CryptoKeyFormat.DER_X509_SUBJECT_PUBLIC_KEY_INFO;
+    const keys = [{ format, publicKey: Buffer.from(signer.publicKey, 'base64'), usage: [SigningKeyUsage.PROTOCOL] }];
+    const mapping = v30.PartyToParticipant.create({ party: signer.partyId, partySigningKeys: { threshold: 1, keys } });
     const key = vi.spyOn(topology, 'loadEffectiveParty').mockResolvedValue(mapping);
-    const prepare = (leg: SwapRecoveryQuery['leg'], as = subject) =>
+    const prepare = (leg: SwapRecoveryPreparation['leg'], as = subject) =>
       app.request(as, 'POST', path + '/prepare', { inputAllocation, leg });
-    const submit = (leg: SwapRecoveryQuery['leg'], signature: string, as = subject) =>
+    const submit = (leg: SwapRecoveryPreparation['leg'], signature: string, as = subject) =>
       app.request(as, 'POST', path + '/submit?inputAllocation=' + inputAllocation + '&leg=' + leg, { signature });
-    return { signer, inputAllocation, outputAllocation, grant, key, lookup, prepare, submit, ...ledger };
+    return { signer, inputAllocation, outputAllocation, key, lookup, prepare, submit, ...fixture.mockSnapLedger() };
   }
 
   it.each(['input', 'output'] as const)(
     'prepares the %s leg for its owner despite revoked access and unavailable swap history',
     async (leg) => {
       const t = await setupSnapRecovery(toSubject('snap-owner', leg));
+      const grant = vi.spyOn(requestLedger, 'findRequestPool');
       const stranger = toSubject('snap-other-owner', leg);
       await app.registerSigner(stranger);
       expect((await t.prepare(leg, stranger)).statusCode).toBe(404);
@@ -83,27 +54,17 @@ describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
         commandId: await toSwapRecoveryCommandId(cid),
         disclosedContract: { contractId: cid },
       });
+      const argument = { actors: [t.signer.partyId], extraArgs: { context: { values: {} }, meta: { values: {} } } };
+      const command = { templateId: result.allocationInterfaceId, contractId: cid, choice: ALLOCATION_WITHDRAW_CHOICE };
       expect(t.prepareSnap).toHaveBeenCalledWith(
         expect.anything(),
         { partyId: t.signer.partyId, synchronizerId: 'original-sync' },
-        [
-          {
-            ExerciseCommand: {
-              templateId: result.allocationInterfaceId,
-              contractId: cid,
-              choice: ALLOCATION_WITHDRAW_CHOICE,
-              choiceArgument: {
-                actors: [t.signer.partyId],
-                extraArgs: { context: { values: {} }, meta: { values: {} } },
-              },
-            },
-          },
-        ],
+        [{ ExerciseCommand: { ...command, choiceArgument: argument } }],
         [result.disclosedContract],
         expect.any(String),
         result.commandId,
       );
-      expect(t.grant).not.toHaveBeenCalled();
+      expect(grant).not.toHaveBeenCalled();
     },
   );
 
@@ -116,8 +77,7 @@ describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
     expect((await t.submit('input', signature, 'snap-wrong-key')).statusCode).toBe(404);
     expect((await t.submit('output', signature)).statusCode).toBe(404);
     const invalid = await t.submit('input', other.signHash(hash));
-    expect(invalid.statusCode).toBe(400);
-    expect(invalid.json()).toMatchObject({ code: 'INVALID_PREPARATION_SIGNATURE' });
+    expect([invalid.statusCode, invalid.json()]).toMatchObject([400, { code: 'INVALID_PREPARATION_SIGNATURE' }]);
     expect(t.key).toHaveBeenCalledWith(t.signer.partyId, 'original-sync');
     expect(t.execute).not.toHaveBeenCalled();
     t.key.mockResolvedValueOnce(undefined);
@@ -127,21 +87,14 @@ describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
     t.execute.mockRejectedValueOnce(new Error('Timed out'));
     expect((await t.submit('input', signature)).json()).toEqual({ outcome: 'pending', requestId: commandId });
     t.execute.mockImplementationOnce(async () => {
-      await app.db
-        .updateTable('swap_requests')
-        .set({ input_withdrawal_update_id: 'withdraw-update' })
-        .where('input_allocation', '=', t.inputAllocation)
-        .execute();
+      const update = { input_withdrawal_update_id: 'withdraw-update' };
+      await app.db.updateTable('swap_requests').set(update).where('input_allocation', '=', t.inputAllocation).execute();
       throw new Error('Response lost after commit');
     });
     expect((await t.submit('input', signature)).json()).toEqual({ outcome: 'confirmed', requestId: commandId });
     expect((await t.submit('input', signature)).json()).toEqual({ outcome: 'confirmed', requestId: commandId });
-    const execution = [
-      expect.anything(),
-      { partyId: t.signer.partyId, publicKey: t.signer.publicKey },
-      snap.preparedTransaction,
-      signature,
-    ];
+    const owner = { partyId: t.signer.partyId, publicKey: t.signer.publicKey };
+    const execution = [expect.anything(), owner, snap.preparedTransaction, signature];
     expect(t.execute.mock.calls).toEqual([execution, execution]);
     expect((await t.prepare('input')).statusCode).toBe(409);
     expect((await t.prepare('output')).statusCode).toBe(200);
@@ -151,21 +104,16 @@ describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
     const t = await setupSnapRecovery('snap-expiry');
     const original = (await t.prepare('output')).json<SwapRecoveryPreparation>();
     const expiresAt = new Date(Date.now() - 60000).toISOString();
-    await app.db
-      .updateTable('swap_requests')
-      .set({
-        output_recovery_preparation: JSON.stringify({ ...original.snap, expiresAt, beginOffset: 10 }),
-      })
-      .where('input_allocation', '=', t.inputAllocation)
-      .execute();
+    const update = { output_recovery_preparation: JSON.stringify({ ...original.snap, expiresAt, beginOffset: 10 }) };
+    await app.db.updateTable('swap_requests').set(update).where('input_allocation', '=', t.inputAllocation).execute();
     const signature = t.signer.signHash(Buffer.from(original.snap.hash, 'base64'));
     expect((await t.submit('output', signature)).json()).toEqual({ requestId: original.commandId, outcome: 'pending' });
     t.recorded.mockResolvedValue(true);
     const history = vi.spyOn(discovery, 'reconcileSwapRequests').mockRejectedValue(new Error('History unavailable'));
     expect((await t.submit('output', signature)).json()).toEqual({ requestId: original.commandId, outcome: 'pending' });
-    history.mockResolvedValue({ ...swapHistoryForTest, endOffset: 30, prunedThrough: 11 });
+    history.mockResolvedValue({ ...fixture.swapHistoryForTest, endOffset: 30, prunedThrough: 11 });
     expect((await t.submit('output', signature)).json()).toEqual({ requestId: original.commandId, outcome: 'pending' });
-    history.mockResolvedValue({ ...swapHistoryForTest, endOffset: 30, prunedThrough: 10 });
+    history.mockResolvedValue({ ...fixture.swapHistoryForTest, endOffset: 30, prunedThrough: 10 });
     t.lookup.mockResolvedValueOnce({});
     expect((await t.submit('output', signature)).json()).toEqual({ requestId: original.commandId, outcome: 'pending' });
     expect((await t.submit('output', signature)).json()).toEqual({ requestId: original.commandId, outcome: 'expired' });

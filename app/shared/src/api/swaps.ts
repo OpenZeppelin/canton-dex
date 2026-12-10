@@ -2,22 +2,9 @@ import { Type, type Static } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 import { bytesToHex } from '../bytes.js';
 import { DECIMAL, decimalToUnits, positiveAmount, tokenPrecision } from './amounts.js';
-import {
-  contractIdText,
-  createEmptyRegistryArgs,
-  createPoolRequestExercise,
-  toTimestampMicros,
-  type DisclosedContract,
-} from './helpers.js';
+import { contractIdText, toTimestampMicros, type DisclosedContract } from './helpers.js';
 import { BASIS_POINTS } from './liquidity.js';
-import {
-  LiquidityRequestListQuery,
-  LiquidityRequestPath,
-  type LiquidityWalletCommand,
-  type PoolInstrument,
-  type PreparedSubmission,
-  type SnapPreparation,
-} from './liquidity-requests.js';
+import * as requests from './liquidity-requests.js';
 import type { PoolSummary } from './onboarding.js';
 import { getPreparationTimeRemaining } from './party.js';
 
@@ -91,38 +78,33 @@ export type SwapTerms = Static<typeof SwapTerms>;
 /** Both allocations carry this settlement ID, computed by Lib.Swap.swapId from the signed terms. */
 export function toSwapSettlementId(terms: SwapTerms): `swap:${string}` {
   const amounts = [terms.amountIn, terms.minOut].map(decimalToUnits);
-  const deadline = toTimestampMicros(terms.settlementDeadline);
-  return `swap:${[terms.requestId, terms.direction, ...amounts, deadline].join(':')}`;
+  return `swap:${[terms.requestId, terms.direction, ...amounts, toTimestampMicros(terms.settlementDeadline)].join(':')}`;
 }
 
-export interface SwapAuthorization extends Pick<SwapSnapshot, 'poolId' | 'minDeadlineMs' | 'maxDeadlineMs'> {
+type DeadlineRange = Pick<SwapSnapshot, 'minDeadlineMs' | 'maxDeadlineMs'>;
+
+export interface SwapAuthorization extends DeadlineRange {
+  poolId: string;
   wallet: 'snap' | 'cip103';
-  command: LiquidityWalletCommand;
-  instruments: { base: PoolInstrument; quote: PoolInstrument };
+  command: requests.LiquidityWalletCommand;
+  instruments: { base: requests.PoolInstrument; quote: requests.PoolInstrument };
 }
 
-export function getSwapInputInstrument(
+export const getSwapInputInstrument = (
   instruments: SwapAuthorization['instruments'],
   direction: SwapTerms['direction'],
-) {
-  return direction === 'BaseToQuote' ? instruments.base : instruments.quote;
-}
+) => (direction === 'BaseToQuote' ? instruments.base : instruments.quote);
 
 export const swapDeadlineMessage = 'The settlement deadline is outside the signing window. Review the swap again.';
 
 export function isSwapDeadlineInRange(
-  settlementDeadline: string,
-  { minDeadlineMs, maxDeadlineMs }: Pick<SwapAuthorization, 'minDeadlineMs' | 'maxDeadlineMs'>,
+  deadline: string,
+  { minDeadlineMs, maxDeadlineMs }: DeadlineRange,
   nowMs = Date.now(),
-): boolean {
-  const remaining = getPreparationTimeRemaining(settlementDeadline, nowMs);
-  return (
-    Number.isSafeInteger(minDeadlineMs) &&
-    Number.isSafeInteger(maxDeadlineMs) &&
-    minDeadlineMs > 0 &&
-    minDeadlineMs <= remaining &&
-    remaining <= maxDeadlineMs
-  );
+) {
+  const remaining = getPreparationTimeRemaining(deadline, nowMs);
+  const integers = Number.isSafeInteger(minDeadlineMs) && Number.isSafeInteger(maxDeadlineMs);
+  return integers && minDeadlineMs > 0 && minDeadlineMs <= remaining && remaining <= maxDeadlineMs;
 }
 
 export const SwapDispatch = Type.Object(
@@ -138,7 +120,7 @@ export const SwapSnapPrepare = Type.Object(
     terms: Type.Object(
       {
         ...SwapTerms.properties,
-        requestId: LiquidityRequestPath.properties.requestId,
+        requestId: requests.LiquidityRequestPath.properties.requestId,
         settlementDeadline: SwapDispatch.properties.settlementDeadline,
       },
       { additionalProperties: false },
@@ -148,22 +130,25 @@ export const SwapSnapPrepare = Type.Object(
 );
 export type SwapSnapPrepare = Static<typeof SwapSnapPrepare>;
 
-export interface SnapSwapPreparation
-  extends Pick<SwapAuthorization, 'poolId' | 'command' | 'minDeadlineMs' | 'maxDeadlineMs'> {
+export interface SnapSwapPreparation extends Omit<SwapAuthorization, 'wallet' | 'instruments'> {
   outcome: 'prepared';
   requestId: string;
   terms: SwapTerms;
   inputHoldingCid: string;
-  snap: SnapPreparation;
+  snap: requests.SnapPreparation;
 }
 
-export function createSwapExercise(command: LiquidityWalletCommand, terms: SwapTerms, inputHoldingCid: string) {
-  const args = createEmptyRegistryArgs();
-  return createPoolRequestExercise(command, REQUEST_SWAP_CHOICE, terms, {
-    inputHoldingCid,
-    inputAllocationArgs: args,
-    outputAllocationArgs: args,
-  });
+const createRegistryArgs = () => ({ context: { values: {} }, meta: { values: {} } });
+
+export function createSwapExercise(
+  command: requests.LiquidityWalletCommand,
+  terms: SwapTerms,
+  inputHoldingCid: string,
+) {
+  const { grantTemplateId: templateId, grantContractId: contractId, configCid } = command;
+  const args = createRegistryArgs();
+  const choiceArgument = { inputHoldingCid, configCid, terms, inputAllocationArgs: args, outputAllocationArgs: args };
+  return { ExerciseCommand: { templateId, contractId, choice: REQUEST_SWAP_CHOICE, choiceArgument } };
 }
 
 export const SwapStatusQuery = Type.Pick(SwapDispatch, ['grantCid'], { additionalProperties: false });
@@ -183,24 +168,14 @@ export interface SwapRequest {
 }
 
 export const SwapListQuery = Type.Object(
-  { ...LiquidityRequestListQuery.properties, cursor: Type.Optional(contractIdText) },
+  { ...requests.LiquidityRequestListQuery.properties, cursor: Type.Optional(contractIdText) },
   { additionalProperties: false },
 );
 export type SwapListQuery = Static<typeof SwapListQuery>;
 
-export interface SwapRequestPage {
-  items: SwapRequest[];
-  nextCursor: string | null;
-}
-
-export interface OwnSwapRequestPage extends SwapRequestPage {
-  reportedAtMs: number;
-  requiresParty?: true;
-}
-
-export interface OperatorSwapRequestPage extends SwapRequestPage {
-  pools: PoolSummary[];
-}
+export type SwapRequestPage = { items: SwapRequest[]; nextCursor: string | null };
+export type OwnSwapRequestPage = SwapRequestPage & { reportedAtMs: number; requiresParty?: true };
+export type OperatorSwapRequestPage = SwapRequestPage & { pools: PoolSummary[] };
 
 export const SwapRecoveryQuery = Type.Object(
   { inputAllocation: contractIdText, leg: Type.Union([Type.Literal('input'), Type.Literal('output')]) },
@@ -223,10 +198,11 @@ export interface SwapRecovery extends SwapRecoveryQuery {
 }
 
 export interface SwapRecoveryPreparation extends SwapRecovery {
-  commandId: Awaited<ReturnType<typeof toSwapRecoveryCommandId>>;
-  snap: PreparedSubmission;
+  commandId: `withdraw-swap-${string}`;
+  snap: requests.SnapPreparation;
 }
 
+/** Checks the venue's recovery against the listed swap and returns the allocation to withdraw. */
 export function verifySwapRecovery(
   recovery: SwapRecovery,
   reviewed: SwapRequest,
@@ -260,12 +236,13 @@ export async function toSwapRecoveryCommandId(contractId: string): Promise<`with
 }
 
 export function createSwapRecoveryExercise(allocationInterfaceId: string, contractId: string, partyId: string) {
+  const choiceArgument = { actors: [partyId], extraArgs: createRegistryArgs() };
   return {
     ExerciseCommand: {
       templateId: allocationInterfaceId,
       contractId,
       choice: ALLOCATION_WITHDRAW_CHOICE,
-      choiceArgument: { actors: [partyId], extraArgs: createEmptyRegistryArgs() },
+      choiceArgument,
     },
   };
 }

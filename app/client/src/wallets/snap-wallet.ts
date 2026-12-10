@@ -6,9 +6,8 @@ import {
   type PartyTopology,
   type SnapSwapPreparation,
   type SwapRecoveryPreparation,
-  type SwapSnapPrepare,
   type SwapRequest,
-  type SwapRecovery,
+  type SwapSnapPrepare,
   type TokenAmount,
   type WithdrawalPreparation,
   type WithdrawalQuote,
@@ -179,7 +178,7 @@ export interface SnapWallet {
   signSwapRecovery(
     preparation: SwapRecoveryPreparation,
     reviewed: SwapRequest,
-    leg: SwapRecovery['leg'],
+    leg: SwapRecoveryPreparation['leg'],
     partyId: string,
     keyIndex: number,
   ): Promise<{ signature: string; fingerprint: string }>;
@@ -233,18 +232,11 @@ export function createSnapWallet(page: Window = window, lifetime?: AbortSignal):
     return flask;
   }
 
-  async function invokeSnap(
-    method: string,
-    keyIndex: number,
-    hash?: string,
-    metadata?: Record<string, string>,
-    onBeforeSignature?: () => void,
-  ) {
+  async function invokeSnap(method: string, keyIndex: number, hash?: string, metadata?: Record<string, string>) {
     if (!isKeyIndex(keyIndex))
       throw new WalletError('response', `Choose a key index between 0 and ${String(MAX_KEY_INDEX)}.`);
     const flask = await loadProvider();
     lifetime?.throwIfAborted();
-    onBeforeSignature?.();
     return requestRecord(
       flask,
       {
@@ -278,8 +270,8 @@ export function createSnapWallet(page: Window = window, lifetime?: AbortSignal):
       tokenSymbol: amounts.map(({ instrumentId }) => instrumentId).join(', '),
       amount: formatAmounts(amounts),
     };
-    const signed = await invokeSnap('canton_signHash', keyIndex, '0x' + bytesToHex(hash), metadata, onBeforeSignature);
-    return parseSnapSignature(signed);
+    onBeforeSignature?.();
+    return parseSnapSignature(await invokeSnap('canton_signHash', keyIndex, '0x' + bytesToHex(hash), metadata));
   }
 
   return {
