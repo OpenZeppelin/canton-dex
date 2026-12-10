@@ -5,13 +5,13 @@ import { hasDatabase, useOnboardingApp } from '../onboarding/harness.js';
 describe.skipIf(!hasDatabase)('settlement engine', () => {
   const app = useOnboardingApp();
 
-  it('passes the stored request to the ledger and persists its rejection result', async () => {
-    const request = { reference: 'contract' };
+  it('passes the stored requests to the ledger and persists the attempt’s rejection result', async () => {
+    const requests = [{ reference: 'first' }, { reference: 'second' }];
     const result = { reason: 'expired' };
-    const row = { id: 'one', request, commandId: 'command', operator: 'operator', beginOffset: 5 };
+    const pending = { requests, commandId: 'command', operator: 'operator', beginOffset: 5 };
     const store = {
       listUnsettledPools: () => Promise.resolve([{ poolId: 'pool' }]),
-      findNextSettlement: () => Promise.resolve(row),
+      findNextSettlement: () => Promise.resolve(pending),
       insertSettlement: () => Promise.resolve(),
       saveSettlementOffset: () => Promise.resolve(),
       saveSettlementResult: vi.fn(() => Promise.resolve()),
@@ -27,14 +27,9 @@ describe.skipIf(!hasDatabase)('settlement engine', () => {
     await engine.poll();
     await engine.drain();
 
-    expect(ledger.submitSettlement).toHaveBeenCalledExactlyOnceWith({
-      request,
-      poolId: 'pool',
-      commandId: 'command',
-      operator: 'operator',
-      beginOffset: 5,
-    });
-    expect(store.saveSettlementResult).toHaveBeenCalledExactlyOnceWith(expect.anything(), row.commandId, result);
+    const attempt = { requests, poolId: 'pool', commandId: 'command', operator: 'operator', beginOffset: 5 };
+    expect(ledger.submitSettlement).toHaveBeenCalledExactlyOnceWith(attempt);
+    expect(store.saveSettlementResult).toHaveBeenCalledExactlyOnceWith(expect.anything(), attempt, result);
     expect(onError).not.toHaveBeenCalled();
   });
 });

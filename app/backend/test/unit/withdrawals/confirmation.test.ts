@@ -43,8 +43,7 @@ describe.skipIf(!hasDatabase)('background withdrawal recording', () => {
     await recordWithdrawalRequests({ db: app.db, ledger }, onError);
 
     expect(await withdrawalSettlementStore.findNextSettlement(app.db, depositPoolId)).toMatchObject({
-      id: committed,
-      request: { allocations: recorded },
+      requests: [{ preparation: { requestId: committed }, allocations: recorded }],
       commandId: null,
     });
     const retired = await app.db

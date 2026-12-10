@@ -9,13 +9,18 @@ import { createSettlementEngine } from '../../../src/settlements/settlement-engi
 import { withdrawalSettlementLedger } from '../../../src/withdrawals/settlement-ledger.js';
 import { saveWithdrawalPreparation, withdrawalSettlementStore } from '../../../src/withdrawals/store.js';
 import { allocations, createStoredDepositPreparation } from '../../deposit-fixture.js';
+import {
+  committedAttempt,
+  createCommittedSettlement,
+  getRequestIds,
+  settledRequest,
+} from '../../settlement-fixture.js';
 import { createStoredWithdrawalPreparation } from '../../withdrawal-fixture.js';
 import { hasDatabase, useOnboardingApp } from '../onboarding/harness.js';
 
 vi.mock(import('../../../src/deposits/settlement-ledger.js'));
 vi.mock(import('../../../src/withdrawals/settlement-ledger.js'));
 
-const settled = { outcome: 'settled', receiptCid: 'receipt', stateCid: 'successor', updateId: 'settlement' } as const;
 const recorded = { ...allocations, ledgerOffset: 60, nodeId: 1, updateId: 'lock' };
 
 describe.skipIf(!hasDatabase)('settlement of both request kinds', () => {
@@ -24,7 +29,7 @@ describe.skipIf(!hasDatabase)('settlement of both request kinds', () => {
   const onError = vi.fn();
   let traderAccountId: string;
 
-  /** Polls the kind's engine once and returns the request it submitted, if any. */
+  /** Polls the kind's engine once and returns the IDs of the requests it submitted, if any. */
   async function settleNext(kind: LiquidityRequestKind) {
     const ledger = ledgers[kind];
     ledger.submitSettlement.mockClear();
@@ -34,7 +39,8 @@ describe.skipIf(!hasDatabase)('settlement of both request kinds', () => {
         : createSettlementEngine(app.db, withdrawalSettlementStore, ledgers.withdrawal, onError);
     await engine.poll();
     await engine.drain();
-    return ledger.submitSettlement.mock.lastCall?.[0].request.preparation.requestId;
+    const attempt = ledger.submitSettlement.mock.lastCall?.[0];
+    return attempt && getRequestIds(attempt);
   }
 
   async function seedRequestOfKind(kind: LiquidityRequestKind, isRecorded = true) {
@@ -58,28 +64,28 @@ describe.skipIf(!hasDatabase)('settlement of both request kinds', () => {
       ledger.findSettlement.mockImplementation(({ beginOffset }) =>
         Promise.resolve({ outcome: 'absent', end: beginOffset }),
       );
-      ledger.submitSettlement.mockImplementation(({ beginOffset }) => {
-        ledger.findSettlement.mockResolvedValueOnce({ outcome: 'found', end: beginOffset + 1, result: settled });
+      ledger.submitSettlement.mockImplementation((attempt) => {
+        const result = createCommittedSettlement(attempt);
+        ledger.findSettlement.mockResolvedValueOnce({ outcome: 'found', end: attempt.beginOffset + 1, result });
         return Promise.resolve({ outcome: 'submitted' });
       });
     }
   });
 
-  it('settles the recorded withdrawals of a pool one per attempt, oldest first', async () => {
+  it('settles the recorded withdrawals of a pool in one attempt, oldest first', async () => {
     await seedRequestOfKind('withdrawal', false);
     const first = await seedRequestOfKind('withdrawal');
     const second = await seedRequestOfKind('withdrawal');
 
-    expect([await settleNext('withdrawal'), await settleNext('withdrawal'), await settleNext('withdrawal')]).toEqual([
-      first,
-      second,
-      undefined,
-    ]);
+    expect([await settleNext('withdrawal'), await settleNext('withdrawal')]).toEqual([[first, second], undefined]);
     const attempts = await app.db.selectFrom('settlements').select(['kind', 'result']).execute();
-    expect(attempts).toEqual([
-      { kind: 'withdrawal', result: settled },
-      { kind: 'withdrawal', result: settled },
-    ]);
+    expect(attempts).toEqual([{ kind: 'withdrawal', result: committedAttempt }]);
+    const results = await app.db
+      .selectFrom('withdrawal_requests')
+      .select('settlement_result')
+      .where('id', 'in', [first, second])
+      .execute();
+    expect(results).toEqual([{ settlement_result: settledRequest }, { settlement_result: settledRequest }]);
     expect(onError).not.toHaveBeenCalled();
   });
 
@@ -98,20 +104,46 @@ describe.skipIf(!hasDatabase)('settlement of both request kinds', () => {
     expect(await settleNext(kind)).toBeUndefined();
     await app.db
       .updateTable('settlements')
-      .set({ result: JSON.stringify(settled) })
+      .set({ result: JSON.stringify(committedAttempt) })
       .where('command_id', '=', commandId)
       .execute();
-    expect(await settleNext(kind)).toBe(id);
+    expect(await settleNext(kind)).toEqual([id]);
     expect(onError).not.toHaveBeenCalled();
   });
 
-  it('settles the recorded requests of a pool in arrival order across kinds', async () => {
+  it('ends an attempt before an older request of the other kind, in arrival order across kinds', async () => {
+    const first = await seedRequestOfKind('deposit');
     const withdrawal = await seedRequestOfKind('withdrawal');
-    const deposit = await seedRequestOfKind('deposit');
+    const last = await seedRequestOfKind('deposit');
 
+    expect(await settleNext('withdrawal')).toBeUndefined();
+    expect(await settleNext('deposit')).toEqual([first]);
     expect(await settleNext('deposit')).toBeUndefined();
-    expect(await settleNext('withdrawal')).toBe(withdrawal);
-    expect(await settleNext('deposit')).toBe(deposit);
+    expect(await settleNext('withdrawal')).toEqual([withdrawal]);
+    expect(await settleNext('deposit')).toEqual([last]);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('keeps arrival order across kinds for the requests a rejected attempt returns to the queue', async () => {
+    const first = await seedRequestOfKind('deposit');
+    const rejected = await seedRequestOfKind('deposit');
+    const withdrawal = await seedRequestOfKind('withdrawal');
+    const last = await seedRequestOfKind('deposit');
+    const grant = { outcome: 'grant-archived', contractId: 'grant', ledgerOffset: 100 } as const;
+    const rejection = { outcome: 'rejected', ledgerOffset: 100 } as const;
+    const result = { ...rejection, requestResults: { [rejected]: grant } };
+    ledgers.deposit.submitSettlement.mockResolvedValueOnce({ ...rejection, result });
+
+    expect(await settleNext('deposit')).toEqual([first, rejected]);
+    expect([await settleNext('withdrawal'), await settleNext('deposit')]).toEqual([undefined, [first]]);
+    expect([await settleNext('deposit'), await settleNext('withdrawal')]).toEqual([undefined, [withdrawal]]);
+    expect(await settleNext('deposit')).toEqual([last]);
+    const saved = await app.db
+      .selectFrom('deposit_requests')
+      .select('settlement_result')
+      .where('id', '=', rejected)
+      .executeTakeFirst();
+    expect(saved).toEqual({ settlement_result: grant });
     expect(onError).not.toHaveBeenCalled();
   });
 
@@ -123,8 +155,8 @@ describe.skipIf(!hasDatabase)('settlement of both request kinds', () => {
 
     await saveRecordedRequest(app.db, 'withdrawal', withdrawal, recorded);
     expect(await settleNext('withdrawal')).toBeUndefined();
-    expect(await settleNext('deposit')).toBe(deposit);
-    expect(await settleNext('withdrawal')).toBe(withdrawal);
+    expect(await settleNext('deposit')).toEqual([deposit]);
+    expect(await settleNext('withdrawal')).toEqual([withdrawal]);
     expect(onError).not.toHaveBeenCalled();
   });
 });

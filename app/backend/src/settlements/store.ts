@@ -1,5 +1,5 @@
 import { sql } from 'kysely';
-import type { Database, Db, StoredSettlementResult } from '../platform/database.js';
+import type { Database, Db, SettlementAttemptResult } from '../platform/database.js';
 import type { SettlementAttempt } from './settlement-engine.js';
 
 export async function insertSettlement(
@@ -27,7 +27,7 @@ export async function saveSettlementOffset(db: Db, commandId: string, offset: nu
     .execute();
 }
 
-export async function saveSettlementResult(db: Db, commandId: string, result: StoredSettlementResult) {
+export async function saveSettlementResult(db: Db, commandId: string, result: SettlementAttemptResult) {
   await db
     .updateTable('settlements')
     .set({ result: JSON.stringify(result) })
