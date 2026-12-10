@@ -199,7 +199,7 @@ export interface SwapRecovery extends SwapRecoveryQuery {
 
 export interface SwapRecoveryPreparation extends SwapRecovery {
   commandId: `withdraw-swap-${string}`;
-  snap: requests.SnapPreparation;
+  snap: requests.PreparedSubmission;
 }
 
 /** Checks the venue's recovery against the listed swap and returns the allocation to withdraw. */

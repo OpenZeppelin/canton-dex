@@ -232,11 +232,18 @@ export function createSnapWallet(page: Window = window, lifetime?: AbortSignal):
     return flask;
   }
 
-  async function invokeSnap(method: string, keyIndex: number, hash?: string, metadata?: Record<string, string>) {
+  async function invokeSnap(
+    method: string,
+    keyIndex: number,
+    hash?: string,
+    metadata?: Record<string, string>,
+    onBeforeInvoke?: () => void,
+  ) {
     if (!isKeyIndex(keyIndex))
       throw new WalletError('response', `Choose a key index between 0 and ${String(MAX_KEY_INDEX)}.`);
     const flask = await loadProvider();
     lifetime?.throwIfAborted();
+    onBeforeInvoke?.();
     return requestRecord(
       flask,
       {
@@ -270,8 +277,9 @@ export function createSnapWallet(page: Window = window, lifetime?: AbortSignal):
       tokenSymbol: amounts.map(({ instrumentId }) => instrumentId).join(', '),
       amount: formatAmounts(amounts),
     };
-    onBeforeSignature?.();
-    return parseSnapSignature(await invokeSnap('canton_signHash', keyIndex, '0x' + bytesToHex(hash), metadata));
+    return parseSnapSignature(
+      await invokeSnap('canton_signHash', keyIndex, '0x' + bytesToHex(hash), metadata, onBeforeSignature),
+    );
   }
 
   return {

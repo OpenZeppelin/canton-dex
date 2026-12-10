@@ -662,6 +662,28 @@ it('signs the verified swap hash and shows the input, minimum payout and deadlin
   });
 });
 
+it('rechecks the reviewed swap after discovering the Snap provider', async () => {
+  const { provider } = createFlask();
+  let current = true;
+  window.addEventListener(
+    'eip6963:requestProvider',
+    () => {
+      queueMicrotask(() => {
+        current = false;
+      });
+    },
+    { once: true },
+  );
+  vi.mocked(verifyPreparedSwap).mockResolvedValueOnce({ hash: new Uint8Array(32), amounts: [], minimums: [] });
+  const wallet = createSnapWallet();
+  await expect(
+    wallet.signSwap(snapSwap, reviewedSwap, command.partyId, 0, () => {
+      if (!current) throw new Error('Review changed');
+    }),
+  ).rejects.toThrow('Review changed');
+  expect(provider.request).not.toHaveBeenCalled();
+});
+
 it('keeps the Snap closed if the reviewed swap changes during hash verification', async () => {
   const { wallet, provider } = await connectWallet();
   const verifying = Promise.withResolvers<Awaited<ReturnType<typeof verifyPreparedSwap>>>();

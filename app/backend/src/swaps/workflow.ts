@@ -21,7 +21,7 @@ import type { Caller } from '../iam/authentication.js';
 import { loadAccountParty } from '../iam/store.js';
 import { requestLedger, type RequestPool, type SigningParty } from '../liquidity-requests/request-ledger.js';
 import { requireSigningParty } from '../liquidity-requests/workflow.js';
-import { verifyTopologySignature } from '../onboarding/party-topology.js';
+import { verifySwapSignature } from './verify-swap-signature.js';
 import type { Db } from '../platform/database.js';
 import { AccessDenied, HttpError, NotFound } from '../platform/errors.js';
 import type { PoolQueries } from '../venue/workflow.js';
@@ -197,7 +197,7 @@ export async function submitSnapSwap(
   )
     throw new AccessDenied();
   const { snap } = preparation;
-  verifyTopologySignature({ publicKey: party.publicKey, multiHash: snap.hash }, signature);
+  verifySwapSignature(party.publicKey, snap.hash, signature);
   if (isPreparationExpired(snap.expiresAt)) return confirmSubmission();
   const failure = await requestLedger
     .executeRequest(trader, party, snap.preparedTransaction, signature)

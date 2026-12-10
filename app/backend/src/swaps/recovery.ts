@@ -20,7 +20,8 @@ import { executeSubmission, prepareSubmission } from '../canton/interactive-subm
 import { createLedgerForCaller, findActiveContractEvent } from '../canton/ledger.js';
 import type { Caller } from '../iam/authentication.js';
 import { requestLedger } from '../liquidity-requests/request-ledger.js';
-import { loadEffectiveParty, verifyTopologySignature } from '../onboarding/party-topology.js';
+import { loadEffectiveParty } from '../onboarding/party-topology.js';
+import { verifySwapSignature } from './verify-swap-signature.js';
 import { ledgerApiUrl } from '../platform/config.js';
 import type { Db, StoredSwapRecoveryPreparation } from '../platform/database.js';
 import { HttpError, NotFound } from '../platform/errors.js';
@@ -153,7 +154,7 @@ export async function submitSwapRecovery(
     expired = await requestLedger.isRecordTimePast(synchronizerId, preparation.expiresAt).catch(() => false);
   } else {
     const party = await loadRecoverySigner(partyId, synchronizerId);
-    verifyTopologySignature({ publicKey: party.publicKey, multiHash: preparation.hash }, signature);
+    verifySwapSignature(party.publicKey, preparation.hash, signature);
     const api = createLedgerForCaller(ledgerApiUrl, trader.accessToken);
     failure = await executeSubmission(api, party, preparation.preparedTransaction, signature).catch(
       (cause: unknown) => cause,

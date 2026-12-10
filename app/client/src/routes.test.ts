@@ -190,11 +190,23 @@ describe('swap requests', () => {
   const other = status('confirmed', 'other');
   type SwapCall = (client: DexClient) => Promise<unknown>;
 
+  it('prepares and submits recovery for the same opaque allocation', async () => {
+    const { client, calls } = createClientAnswering(({ url }) =>
+      createJsonResponse(200, url.endsWith('/prepare') ? legPrep : recovered),
+    );
+    const preparation = await client.swaps.prepareSwapRecovery(allocation, 'input');
+    expect(preparation).toEqual(legPrep);
+    await expect(client.swaps.submitSwapRecovery(preparation, signed)).resolves.toEqual(recovered);
+    const route = 'https://venue.example.com/v1/swap-requests/recovery';
+    expect(calls).toMatchObject([
+      { method: 'POST', url: `${route}/prepare`, body: JSON.stringify(leg) },
+      { method: 'POST', url: `${route}/submit?${legQuery}input`, body: JSON.stringify(signed) },
+    ]);
+  });
+
   it.each<[string, SwapCall, object, object?]>([
     ['PUT /swap/prepare', (c) => c.swaps.prepareSnapSwap('swap', reviewedSwap), snapSwap, reviewedSwap],
     [`POST /${requestId}/submit?${grant}`, (c) => c.swaps.submitSnapSwap(requestId, id, signed), confirmed, signed],
-    ['POST /recovery/prepare', (c) => c.swaps.prepareSwapRecovery(allocation, 'input'), { ...leg, reportedAtMs }, leg],
-    [`POST /recovery/submit?${legQuery}input`, (c) => c.swaps.submitSwapRecovery(legPrep, signed), recovered, signed],
     [`GET /${requestId}/status?${grant}`, (c) => c.swaps.reconcileSwapRequest(requestId, id), status('pending')],
     [`GET /recovery?${legQuery}input`, (c) => c.swaps.loadSwapRecovery(allocation, 'input'), { ...leg, reportedAtMs }],
     [`GET /recovery/status?${legQuery}output`, (c) => c.swaps.loadSwapRecoveryStatus(allocation, 'output'), legStatus],
