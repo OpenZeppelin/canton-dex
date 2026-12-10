@@ -14,6 +14,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { signingWindowMs } from '../../../src/canton/helpers.js';
 import { depositLedger } from '../../../src/deposits/deposit-ledger.js';
 import * as fixture from '../../deposit-fixture.js';
+import { queued } from '../../settlement-fixture.js';
 import {
   createGrantFor,
   createReviewablePool,
@@ -95,6 +96,7 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
           ...deposit,
           createdAt: '2026-11-01T00:00:00.500Z',
           status: 'confirmed',
+          result: queued,
         },
       ],
       nextCursor: null,
@@ -330,13 +332,13 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
       await app.restart();
       expect((await depositRoutes('deposit-stranger', requestId).status()).statusCode).toBe(404);
       deposits.findDepositAllocations.mockResolvedValue(recorded);
-      expect((await status()).json()).toEqual({ outcome: 'confirmed', requestId });
+      expect((await status()).json()).toEqual({ outcome: 'confirmed', requestId, result: queued });
       const query = { beginOffset: 100, preparation: saved, settlementId: toDepositSettlementId(terms) };
       expect(deposits.findDepositAllocations.mock.lastCall?.[0]).toEqual(query);
       const stored = app.db.selectFrom('deposit_requests').select('confirmation').where('id', '=', requestId);
       await expect(stored.executeTakeFirst()).resolves.toEqual({ confirmation: recorded });
       deposits.findDepositAllocations.mockClear();
-      expect((await submit()).json()).toEqual({ outcome: 'confirmed', requestId });
+      expect((await submit()).json()).toEqual({ outcome: 'confirmed', requestId, result: queued });
       expect(deposits.findDepositAllocations).not.toHaveBeenCalled();
       expect(deposits.executeDeposit).toHaveBeenCalledOnce();
     });
@@ -373,7 +375,7 @@ describe.skipIf(!hasDatabase)('deposit requests', () => {
       expect((await prepare(quote)).json()).toMatchObject({ wallet: 'cip103', requestId, quote, outcome: 'prepared' });
       expect((await submit('signed')).statusCode).toBe(403);
       deposits.findDepositAllocations.mockResolvedValue(recorded);
-      expect((await status()).json()).toEqual({ outcome: 'confirmed', requestId });
+      expect((await status()).json()).toEqual({ outcome: 'confirmed', requestId, result: queued });
       expect((await submit('signed')).statusCode).toBe(403);
       expect(deposits.executeDeposit).not.toHaveBeenCalled();
     });

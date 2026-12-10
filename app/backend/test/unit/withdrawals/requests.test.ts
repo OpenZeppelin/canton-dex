@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { signingWindowMs } from '../../../src/canton/helpers.js';
 import { withdrawalLedger } from '../../../src/withdrawals/withdrawal-ledger.js';
 import * as fixture from '../../deposit-fixture.js';
+import { queued } from '../../settlement-fixture.js';
 import {
   createReviewablePool,
   hasDatabase,
@@ -73,6 +74,7 @@ describe.skipIf(!hasDatabase)('withdrawal requests', () => {
           ...withdrawal,
           createdAt: '2026-11-01T00:00:00.500Z',
           status: 'confirmed',
+          result: queued,
         },
       ],
       nextCursor: null,
@@ -190,14 +192,14 @@ describe.skipIf(!hasDatabase)('withdrawal requests', () => {
       expect(withdrawals.prepareWithdrawal).toHaveBeenCalledOnce();
 
       withdrawals.findWithdrawalAllocations.mockResolvedValueOnce(undefined).mockResolvedValue(recorded);
-      expect((await submit()).json()).toEqual({ outcome: 'confirmed', requestId });
+      expect((await submit()).json()).toEqual({ outcome: 'confirmed', requestId, result: queued });
       expect(withdrawals.executeWithdrawal).toHaveBeenCalledOnce();
       const query = { beginOffset: 100, preparation: saved, settlementId: toWithdrawalSettlementId(terms) };
       expect(withdrawals.findWithdrawalAllocations.mock.lastCall?.[0]).toEqual(query);
-      expect((await status()).json()).toEqual({ outcome: 'confirmed', requestId });
+      expect((await status()).json()).toEqual({ outcome: 'confirmed', requestId, result: queued });
       loadOperatorPools.mockResolvedValue({ outcome: 'delegated', pools: [createReviewablePool(poolId)] });
       expect((await list()).json<WithdrawalRequestPage>().items).toMatchObject([
-        { requestId, lpAmount: '15', toleranceBps: 50, status: 'confirmed' },
+        { requestId, lpAmount: '15', toleranceBps: 50, status: 'confirmed', result: queued },
       ]);
     });
 

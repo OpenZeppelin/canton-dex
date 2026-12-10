@@ -1,6 +1,7 @@
 import {
   isPreparationExpired,
   LIQUIDITY_SETTLEMENT_WINDOW_MS,
+  type CancelReason,
   type LiquidityRequestKind,
   type SettlementId,
   type ProblemCode,
@@ -18,21 +19,18 @@ import type { Caller } from '../iam/authentication.js';
 import { throwTopologyError } from '../onboarding/party-topology.js';
 import { getPartyPath, getVerifiedPartyId, selectOwnOnboarding } from '../onboarding/store.js';
 import { requireApproval } from '../onboarding/workflow.js';
-import type {
-  Db,
-  RecordedLiquidityRequest,
-  StoredRequestPreparation,
-  UnsettledRequestResult,
-} from '../platform/database.js';
+import type { Db, RecordedLiquidityRequest, StoredRequestPreparation } from '../platform/database.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
 import type { PoolQueries } from '../venue/workflow.js';
 import type { RequestPool, SigningParty } from './request-ledger.js';
-import type { CancelReason } from './settlement-ledger.js';
 import {
+  isFundReturnGivenUp,
+  loadRequestResult,
   markRequestExpired,
   saveFundReturnFailure,
   saveFundsReturned,
   takeUnreturnedRequests,
+  toCancelReason,
   type KindSettlementRequest,
   type RequestPageResult,
 } from './store.js';
@@ -202,7 +200,10 @@ export async function prepareRequest<Q extends RequestQuote, P extends PreparedR
   return preparation;
 }
 
-/** Records allocations found on Canton. Expiry requires a synchronizer checkpoint and a complete history scan. */
+/**
+ * Records allocations found on Canton and reports the result of a recorded request. Expiry requires a synchronizer
+ * checkpoint and a complete history scan.
+ */
 async function recordLiquidityRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
   services: RequestKind<Q, P>,
   stored: StoredRequestPreparation<P>,
@@ -210,16 +211,17 @@ async function recordLiquidityRequest<Q extends RequestQuote, P extends Prepared
 ): Promise<LiquidityRequestStatus> {
   const { preparation } = stored;
   const { requestId, command } = preparation;
-  if (recorded) return { outcome: 'confirmed', requestId };
-  const submissionDeadline = getSubmissionDeadline(preparation);
-  // Read the participant's checkpoint before scanning through that point for the final time.
-  const expired =
-    isPreparationExpired(submissionDeadline) &&
-    (await services.isRecordTimePast(command.synchronizerId, submissionDeadline));
-  const allocations = await services.findAllocations(stored);
-  if (!allocations) return { outcome: expired ? 'expired' : 'pending', requestId };
-  await services.saveRecordedRequest(requestId, allocations);
-  return { outcome: 'confirmed', requestId };
+  if (!recorded) {
+    const submissionDeadline = getSubmissionDeadline(preparation);
+    // Read the participant's checkpoint before scanning through that point for the final time.
+    const expired =
+      isPreparationExpired(submissionDeadline) &&
+      (await services.isRecordTimePast(command.synchronizerId, submissionDeadline));
+    const allocations = await services.findAllocations(stored);
+    if (!allocations) return { outcome: expired ? 'expired' : 'pending', requestId };
+    await services.saveRecordedRequest(requestId, allocations);
+  }
+  return { outcome: 'confirmed', requestId, result: await loadRequestResult(services.db, services.kind, requestId) };
 }
 
 const RECORD_CHECK_LIMIT = 8;
@@ -257,7 +259,10 @@ async function requireStoredRequest<Q extends RequestQuote, P extends PreparedRe
   return row;
 }
 
-/** The request's status: confirmed once Canton recorded its allocations, expired once it can no longer commit. */
+/**
+ * The request's status: confirmed with its result once Canton recorded its allocations, expired once it can no longer
+ * commit.
+ */
 export async function reconcileRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
   services: RequestKind<Q, P>,
   trader: Caller,
@@ -305,25 +310,10 @@ export async function submitRequest<Q extends RequestQuote, P extends PreparedRe
   return status;
 }
 
-/** The pool's skip reasons that return funds under another reason than `Limit`, a signed limit the state missed. */
-const skipCancelReasons: Partial<Record<string, CancelReason>> = {
-  Expired: 'Deadline',
-  AccessMismatch: 'Access',
-  TermsInvalid: 'Terms',
-  AllocationMismatch: 'Terms',
-  TraderNotDistinct: 'Terms',
-};
-
-function toCancelReason(result: UnsettledRequestResult): CancelReason {
-  if (result.outcome === 'skipped') return skipCancelReasons[result.reason] ?? 'Limit';
-  return result.outcome === 'allocation-archived' ? 'Terms' : 'Access';
-}
-
 const FUND_RETURN_PASS_SIZE = 8;
 /** Longer than the ledger reads and the command of one fund return, each bounded by the HTTP deadline. */
 const FUND_RETURN_LEASE_MS = 300_000;
 const FUND_RETURN_RETRY_MS = 30_000;
-const FUND_RETURN_MAX_FAILURES = 5;
 
 /**
  * Returns the locked funds of the requests of the kind that closed without settling, a few per pass. A failed return
@@ -346,7 +336,7 @@ export async function returnUnsettledRequestFunds<K extends LiquidityRequestKind
         await ledger.returnRequestFunds(poolId, request, toCancelReason(result));
         await saveFundsReturned(db, kind, requestId);
       } catch (error) {
-        const givenUp = failures + 1 >= FUND_RETURN_MAX_FAILURES;
+        const givenUp = isFundReturnGivenUp(failures + 1);
         onError(givenUp ? new Error('Gave up returning the funds', { cause: error }) : error, requestId);
         await saveFundReturnFailure(db, kind, requestId, givenUp ? undefined : FUND_RETURN_RETRY_MS * 2 ** failures);
       }

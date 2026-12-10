@@ -1,7 +1,10 @@
 import type {
+  CancelReason,
   LiquidityRequestKind,
   LiquidityRequestListQuery,
   LiquidityRequestPage,
+  LiquidityRequestResult,
+  LiquidityRequestState,
   LiquidityRequestSummary,
   PoolSummary,
 } from '@canton-dex/shared';
@@ -26,12 +29,79 @@ const requestTables = { deposit: 'deposit_requests', withdrawal: 'withdrawal_req
 
 type LiquidityRequestTable = (typeof requestTables)[LiquidityRequestKind];
 
+const recordedColumn = sql<boolean>`confirmation is not null`.as('recorded');
+
 /** Whose request a row is, what was prepared for it and whether Canton recorded it. */
 export const requestPreparationColumns = [
   'trader_account_id as traderAccountId',
   'preparation as stored',
-  sql<boolean>`confirmation is not null`.as('recorded'),
+  recordedColumn,
 ] as const;
+
+/** Whether Canton recorded the request, its stored result and where the return of its funds stands. */
+export const requestStateColumns = [
+  recordedColumn,
+  'settlement_result as settlementResult',
+  sql<boolean>`return_funds_after is not null`.as('returningFunds'),
+  'fund_return_failures as fundReturnFailures',
+] as const;
+
+export interface RequestStateRow {
+  recorded: boolean;
+  settlementResult: RequestSettlementResult | null;
+  returningFunds: boolean;
+  fundReturnFailures: number;
+}
+
+/** The failed fund returns after which the backend gives up and the trader withdraws the funds past the deadline. */
+export const FUND_RETURN_MAX_FAILURES = 5;
+
+export const isFundReturnGivenUp = (failures: number) => failures >= FUND_RETURN_MAX_FAILURES;
+
+/** The pool's skip reasons that return funds under another reason than `Limit`, a signed limit the state missed. */
+const skipCancelReasons: Partial<Record<string, CancelReason>> = {
+  Expired: 'Deadline',
+  AccessMismatch: 'Access',
+  TermsInvalid: 'Terms',
+  AllocationMismatch: 'Terms',
+  TraderNotDistinct: 'Terms',
+};
+
+export function toCancelReason(result: UnsettledRequestResult): CancelReason {
+  if (result.outcome === 'skipped') return skipCancelReasons[result.reason] ?? 'Limit';
+  return result.outcome === 'allocation-archived' ? 'Terms' : 'Access';
+}
+
+function toRequestResult({
+  settlementResult,
+  returningFunds,
+  fundReturnFailures,
+}: RequestStateRow): LiquidityRequestResult {
+  if (!settlementResult) return { outcome: 'queued' };
+  if (settlementResult.outcome === 'settled') {
+    const { baseAmount, quoteAmount, lpAmount, settledAt } = settlementResult;
+    return { outcome: 'settled', baseAmount, quoteAmount, lpAmount, settledAt };
+  }
+  let funds: Extract<LiquidityRequestResult, { outcome: 'not-settled' }>['funds'] = 'returned';
+  if (returningFunds) funds = 'returning';
+  else if (isFundReturnGivenUp(fundReturnFailures)) funds = 'locked';
+  const cause = settlementResult.outcome === 'skipped' ? settlementResult.reason : settlementResult.outcome;
+  return { outcome: 'not-settled', reason: toCancelReason(settlementResult), cause, funds };
+}
+
+export function toRequestState(row: RequestStateRow): LiquidityRequestState {
+  return row.recorded ? { status: 'confirmed', result: toRequestResult(row) } : { status: 'pending' };
+}
+
+/** The result of a recorded request. */
+export async function loadRequestResult(db: Db, kind: LiquidityRequestKind, requestId: string) {
+  const row = await db
+    .selectFrom(requestTables[kind])
+    .select(requestStateColumns)
+    .where('id', '=', requestId)
+    .executeTakeFirstOrThrow();
+  return toRequestResult(row);
+}
 
 /** Saves where Canton recorded the request, once. */
 export async function saveRecordedRequest(

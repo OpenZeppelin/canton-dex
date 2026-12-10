@@ -4,6 +4,7 @@ import type {
   Decision,
   DepositPreparation,
   LiquidityRequestKind,
+  LiquidityRequestResult,
   LedgerStep,
   OnboardingApplication,
   PartyRegistrationBlock,
@@ -78,8 +79,10 @@ export interface RecordedLiquidityRequest {
   lpAllocation: string;
 }
 
-/** How the pool settled one request of an attempt: its receipt, or why it skipped the request. */
-export type PoolRequestResult = { outcome: 'settled'; receiptCid: string } | { outcome: 'skipped'; reason: string };
+/** How the pool settled one request of an attempt: its receipt and what it moved, or why it skipped the request. */
+export type PoolRequestResult =
+  | (Extract<LiquidityRequestResult, { outcome: 'settled' }> & { receiptCid: string })
+  | { outcome: 'skipped'; reason: string };
 
 /**
  * Ledger evidence that a request's grant ended or, while its deadline was far enough away that the pool had to read it,

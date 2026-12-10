@@ -49,7 +49,7 @@ const quoteWithdrawal = ({ client }: FundedTrader, lpAmount: string) =>
 async function deposit(trader: FundedTrader, quote: DepositQuote) {
   const requestId = randomUUID();
   const { signature } = await signDeposit(trader, requestId, quote);
-  await expect(trader.client.depositRequests.submitDeposit(requestId, { signature })).resolves.toEqual({
+  await expect(trader.client.depositRequests.submitDeposit(requestId, { signature })).resolves.toMatchObject({
     outcome: 'confirmed',
     requestId,
   });
@@ -78,18 +78,28 @@ function expectMintedLp(lp: bigint, { minLpOut, expectedLpAmount }: DepositQuote
 }
 
 describe('liquidity requests', () => {
-  it('settles the deposits of two traders recorded together', async () => {
+  it('settles the deposits of two traders recorded together and reports what each minted', async () => {
     const [first, second] = await Promise.all([registerTrader(), registerTrader()]);
     const [firstQuote, secondQuote] = await Promise.all([quoteDeposit(first, '0.01'), quoteDeposit(second, '0.02')]);
 
     const requestIds = await Promise.all([deposit(first, firstQuote), deposit(second, secondQuote)]);
-    expectMintedLp(await loadSettledLp(first), firstQuote);
-    expectMintedLp(await loadSettledLp(second), secondQuote);
-    await expect(
-      Promise.all(
-        requestIds.map(async (search) => (await operator.client.depositRequests.listDepositRequests({ search })).items),
-      ),
-    ).resolves.toMatchObject(requestIds.map((requestId) => [{ requestId, status: 'confirmed' }]));
+    const [firstLp, secondLp] = [await loadSettledLp(first), await loadSettledLp(second)];
+    expectMintedLp(firstLp, firstQuote);
+    expectMintedLp(secondLp, secondQuote);
+    const results = [firstLp, secondLp].map((lp) => ({ outcome: 'settled', lpAmount: unitsToDecimal(lp) }));
+    await expect
+      .poll(
+        () =>
+          Promise.all(
+            requestIds.map(
+              async (search) => (await operator.client.depositRequests.listDepositRequests({ search })).items,
+            ),
+          ),
+        { timeout: settlementTimeoutMs },
+      )
+      .toMatchObject(
+        requestIds.map((requestId, index) => [{ requestId, status: 'confirmed', result: results[index] }]),
+      );
     const positions = await first.client.positions.listPositions();
     expect(positions).toContainEqual(expect.objectContaining({ poolId: pool.poolId }));
   });
@@ -153,7 +163,7 @@ describe('liquidity requests', () => {
     ]);
     const { depositRequests } = trader.client;
 
-    await expect(depositRequests.submitDeposit(firstId, { signature: firstSignature })).resolves.toEqual({
+    await expect(depositRequests.submitDeposit(firstId, { signature: firstSignature })).resolves.toMatchObject({
       outcome: 'confirmed',
       requestId: firstId,
     });

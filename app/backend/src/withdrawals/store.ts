@@ -9,16 +9,20 @@ import {
 import { sql, type Selectable } from 'kysely';
 import type { Db, StoredRequestPreparation, WithdrawalRequestsTable } from '../platform/database.js';
 import { toIsoInstant } from '../platform/helpers.js';
-import { createSettlementStore, loadRequestPage, requestPreparationColumns } from '../liquidity-requests/store.js';
+import {
+  createSettlementStore,
+  loadRequestPage,
+  requestPreparationColumns,
+  requestStateColumns,
+  toRequestState,
+  type RequestStateRow,
+} from '../liquidity-requests/store.js';
 
 const requestColumns = ['id', 'trader_account_id', 'pool_id', 'lp_amount', 'tolerance_bps', 'created_at'] as const;
-const requestStatus = sql<WithdrawalRequest['status']>`case
-  when confirmation is not null then 'confirmed' else 'pending'
-end`.as('status');
-const summaryColumns = [...requestColumns, requestStatus] as const;
+const summaryColumns = [...requestColumns, ...requestStateColumns] as const;
 
 type WithdrawalRow = Pick<Selectable<WithdrawalRequestsTable>, (typeof requestColumns)[number]>;
-function toWithdrawalRequest(row: WithdrawalRow & { status: WithdrawalRequest['status'] }): WithdrawalRequest {
+function toWithdrawalRequest(row: WithdrawalRow & RequestStateRow): WithdrawalRequest {
   return {
     requestId: row.id,
     traderAccountId: row.trader_account_id,
@@ -26,7 +30,7 @@ function toWithdrawalRequest(row: WithdrawalRow & { status: WithdrawalRequest['s
     lpAmount: unitsToDecimal(decimalToUnits(row.lp_amount)),
     toleranceBps: row.tolerance_bps,
     createdAt: toIsoInstant(row.created_at),
-    status: row.status,
+    ...toRequestState(row),
   };
 }
 

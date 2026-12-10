@@ -8,7 +8,7 @@ import {
   verifyLiquidityCommand,
   type LiquidityRequestPage,
   type LiquidityRequestSummary,
-  type LiquidityRequestStatus,
+  type LiquidityRequestState,
   type LiquidityPreparation,
   type PoolInstrument,
   type SettlementId,
@@ -108,11 +108,9 @@ export function verifyWithdrawalCommand(
   });
 }
 
-/** A withdrawal request as the operator lists it: the LP amount, the tolerance and where it stands. */
-export interface WithdrawalRequest
-  extends LiquidityRequestSummary,
-    Pick<WithdrawalQuoteInput, 'lpAmount' | 'toleranceBps'> {
-  status: Exclude<LiquidityRequestStatus['outcome'], 'expired'>;
-}
+/** A withdrawal request as the operator lists it: the LP amount, the tolerance, where it stands and the result. */
+export type WithdrawalRequest = LiquidityRequestSummary &
+  Pick<WithdrawalQuoteInput, 'lpAmount' | 'toleranceBps'> &
+  LiquidityRequestState;
 
 export type WithdrawalRequestPage = LiquidityRequestPage<WithdrawalRequest>;
