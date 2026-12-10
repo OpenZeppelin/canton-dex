@@ -18,11 +18,24 @@ import type { Caller } from '../iam/authentication.js';
 import { throwTopologyError } from '../onboarding/party-topology.js';
 import { getPartyPath, getVerifiedPartyId, selectOwnOnboarding } from '../onboarding/store.js';
 import { requireApproval } from '../onboarding/workflow.js';
-import type { Db, RecordedLiquidityRequest, StoredRequestPreparation } from '../platform/database.js';
+import type {
+  Db,
+  RecordedLiquidityRequest,
+  StoredRequestPreparation,
+  UnsettledRequestResult,
+} from '../platform/database.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
 import type { PoolQueries } from '../venue/workflow.js';
 import type { RequestPool, SigningParty } from './request-ledger.js';
-import { markRequestExpired, type RequestPageResult } from './store.js';
+import type { CancelReason } from './settlement-ledger.js';
+import {
+  markRequestExpired,
+  saveFundReturnFailure,
+  saveFundsReturned,
+  takeUnreturnedRequests,
+  type KindSettlementRequest,
+  type RequestPageResult,
+} from './store.js';
 
 /** The trader's verified party and how it signs: with the registered Snap key, or through its CIP-0103 wallet. */
 export async function requireSigningParty(db: Db, trader: Caller): Promise<SigningParty> {
@@ -290,4 +303,53 @@ export async function submitRequest<Q extends RequestQuote, P extends PreparedRe
       REQUEST_PROBLEM_CODES[services.kind].rejected,
     );
   return status;
+}
+
+/** The pool's skip reasons that return funds under another reason than `Limit`, a signed limit the state missed. */
+const skipCancelReasons: Partial<Record<string, CancelReason>> = {
+  Expired: 'Deadline',
+  AccessMismatch: 'Access',
+  TermsInvalid: 'Terms',
+  AllocationMismatch: 'Terms',
+  TraderNotDistinct: 'Terms',
+};
+
+function toCancelReason(result: UnsettledRequestResult): CancelReason {
+  if (result.outcome === 'skipped') return skipCancelReasons[result.reason] ?? 'Limit';
+  return result.outcome === 'allocation-archived' ? 'Terms' : 'Access';
+}
+
+const FUND_RETURN_PASS_SIZE = 8;
+/** Longer than the ledger reads and the command of one fund return, each bounded by the HTTP deadline. */
+const FUND_RETURN_LEASE_MS = 300_000;
+const FUND_RETURN_RETRY_MS = 30_000;
+const FUND_RETURN_MAX_FAILURES = 5;
+
+/**
+ * Returns the locked funds of the requests of the kind that closed without settling, a few per pass. A failed return
+ * waits twice as long as the one before it, behind the requests that came due meanwhile, and is given up after
+ * `FUND_RETURN_MAX_FAILURES` failures: the trader withdraws those funds once the deadline passes.
+ */
+export async function returnUnsettledRequestFunds<K extends LiquidityRequestKind>(
+  db: Db,
+  kind: K,
+  ledger: {
+    returnRequestFunds: (poolId: string, request: KindSettlementRequest<K>, reason: CancelReason) => Promise<void>;
+  },
+  onError: (error: unknown, requestId: string) => void,
+) {
+  const requests = await takeUnreturnedRequests(db, kind, FUND_RETURN_PASS_SIZE, FUND_RETURN_LEASE_MS);
+  await Promise.all(
+    requests.map(async ({ poolId, result, request, failures }) => {
+      const { requestId } = request.preparation;
+      try {
+        await ledger.returnRequestFunds(poolId, request, toCancelReason(result));
+        await saveFundsReturned(db, kind, requestId);
+      } catch (error) {
+        const givenUp = failures + 1 >= FUND_RETURN_MAX_FAILURES;
+        onError(givenUp ? new Error('Gave up returning the funds', { cause: error }) : error, requestId);
+        await saveFundReturnFailure(db, kind, requestId, givenUp ? undefined : FUND_RETURN_RETRY_MS * 2 ** failures);
+      }
+    }),
+  );
 }

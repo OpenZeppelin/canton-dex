@@ -6,16 +6,15 @@ import {
   PREPARED_TRANSACTION_HASHING_SCHEME,
   REQUEST_LIQUIDITY_DEPOSIT_CHOICE,
   unitsToDecimal,
-  type DepositQuote,
 } from '@canton-dex/shared';
-import { verifyPreparedDeposit } from '@canton-dex/shared/prepared-request';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   backendUrl,
   expectProblem,
   loadSeededVenue,
-  registerVerifiedTrader,
+  registerFundedTrader,
   requestLedger,
+  signDeposit,
   type Session,
 } from './stack.js';
 
@@ -36,29 +35,18 @@ describe('deposit requests', () => {
   });
 
   it('recovers a lost deposit response and settles a wallet-submitted deposit without client reconciliation', async () => {
-    const { trader, wallet, partyId } = await registerVerifiedTrader(operator, pool.poolId);
-    const { faucet, depositRequests } = trader.client;
-
     const { poolId, baseSymbol, quoteSymbol, lpSymbol } = pool;
-    const amounts = [
+    const trader = await registerFundedTrader(operator, poolId, [
       { instrumentId: baseSymbol, amount: '0.1' },
       { instrumentId: quoteSymbol, amount: '20000' },
-    ];
-    const funding = await faucet.prepareClaim({ amounts });
-    await faucet.submitClaim({ grantId: funding.grantId, signature: wallet.sign(funding.hash) });
-
-    const signDeposit = async (requestId: string, quote: DepositQuote) => {
-      const prepared = await depositRequests.prepareDeposit(requestId, quote);
-      if (prepared.outcome !== 'prepared' || prepared.wallet !== 'snap')
-        throw new Error('The venue returned no Snap preparation');
-      const { hash } = await verifyPreparedDeposit(prepared, quote, partyId);
-      return { prepared, signature: wallet.sign(Buffer.from(hash).toString('base64')) };
-    };
+    ]);
+    const { faucet, depositRequests } = trader.client;
+    const { wallet, partyId } = trader;
     const requestId = randomUUID();
     const quote = await depositRequests.quoteDeposit({ poolId, amount: '0.01', side: 'base', slippageBps: 50 });
     // The demo pool opens at 100,000 quote tokens per base token.
     expect(quote).toMatchObject({ baseAmount: '0.01', quoteAmount: '1000', baseDecimals: 6, quoteDecimals: 6 });
-    const { prepared, signature } = await signDeposit(requestId, quote);
+    const { prepared, signature } = await signDeposit(trader, requestId, quote);
     expect(prepared.command.partyId).toBe(partyId);
     expect(await depositRequests.prepareDeposit(requestId, quote)).toEqual(prepared);
 
@@ -96,7 +84,7 @@ describe('deposit requests', () => {
     const nextRequestId = randomUUID();
     const nextQuote = await depositRequests.quoteDeposit({ ...quote.input, amount: '0.005' });
     expect(nextQuote.stateCid).not.toBe(quote.stateCid);
-    const next = await signDeposit(nextRequestId, nextQuote);
+    const next = await signDeposit(trader, nextRequestId, nextQuote);
     // The wallet commits directly on Canton, then disconnects before asking the DEX to reconcile.
     await requestLedger(trader, '/v2/interactive-submission/executeAndWait', {
       preparedTransaction: next.prepared.snap.preparedTransaction,

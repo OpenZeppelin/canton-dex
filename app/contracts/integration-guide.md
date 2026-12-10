@@ -86,8 +86,8 @@ Update the pair when the registry replaces the factory.
 
 | `SkipReason` | Cause | Backend action |
 |---|---|---|
-| `BelowMinOut`, `BelowMinLpOut`, `RatioOutOfBand`, `BelowMinPayout`, `OutputOffCurve`, `OutputNotPositive` | a signed limit or the curve bound on the current state | return to the head of the queue; cancel as `limit` after the retry cap |
-| `ExceedsSupply` | a withdrawal above the circulating supply | requeue; a later state may carry enough supply; the retry cap applies |
+| `BelowMinOut`, `BelowMinLpOut`, `RatioOutOfBand`, `BelowMinPayout`, `OutputOffCurve`, `OutputNotPositive` | a signed limit or the curve bound on the current state | cancel a deposit or withdrawal as `limit`; requeue a swap, and cancel it as `limit` after the retry cap |
+| `ExceedsSupply` | a withdrawal above the circulating supply | cancel as `limit` |
 | `Expired` | deadline reached | cancel as `deadline` |
 | `AccessMismatch` | the grant names another trader, pool or DVV | cancel as `access` |
 | `TermsInvalid`, `AllocationMismatch` | malformed terms, or an allocation that does not match them | cancel as `terms` |

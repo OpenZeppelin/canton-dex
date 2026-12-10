@@ -12,6 +12,8 @@ import {
   type Onboarding,
   type OnboardingDocument,
 } from '@canton-dex/client';
+import type { DepositQuote } from '@canton-dex/shared';
+import { verifyPreparedDeposit } from '@canton-dex/shared/prepared-request';
 import {
   computeSigningKeyFingerprint,
   verifyPreparedTopology,
@@ -222,6 +224,29 @@ export async function registerVerifiedTrader(operator: Session, poolId: string) 
   const { verifiedPartyId: partyId } = await registerParty(trader, id, wallet);
   if (!partyId) throw new Error('The registration verified no party');
   return { trader, wallet, partyId };
+}
+
+/** A verified trader whose party the faucet funded with the amounts. */
+export async function registerFundedTrader(
+  operator: Session,
+  poolId: string,
+  amounts: { instrumentId: string; amount: string }[],
+) {
+  const { trader, wallet, partyId } = await registerVerifiedTrader(operator, poolId);
+  const funding = await trader.client.faucet.prepareClaim({ amounts });
+  await trader.client.faucet.submitClaim({ grantId: funding.grantId, signature: wallet.sign(funding.hash) });
+  return { ...trader, wallet, partyId };
+}
+
+export type FundedTrader = Awaited<ReturnType<typeof registerFundedTrader>>;
+
+/** Prepares the deposit and signs the hash the trader verified, as the web app does with the Snap. */
+export async function signDeposit(trader: FundedTrader, requestId: string, quote: DepositQuote) {
+  const prepared = await trader.client.depositRequests.prepareDeposit(requestId, quote);
+  if (prepared.outcome !== 'prepared' || prepared.wallet !== 'snap')
+    throw new Error('The venue returned no Snap preparation');
+  const { hash } = await verifyPreparedDeposit(prepared, quote, trader.partyId);
+  return { prepared, signature: trader.wallet.sign(Buffer.from(hash).toString('base64')) };
 }
 
 /** Expects the call to fail with this HTTP status and, when given, this problem code. Returns the problem detail. */
