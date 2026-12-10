@@ -1,16 +1,14 @@
+import { decimalToUnits, isPositiveDecimal, isQuantized, unitsToDecimal } from './api/amounts.js';
 import {
   BASIS_POINTS,
   calculateLiquidityRatio,
   calculateMinimumPayout,
-  decimalToUnits,
   isLiquidityBps,
-  isPositiveDecimal,
-  isQuantized,
   isQuotedAtPrecision,
-  unitsToDecimal,
-  type SwapSnapshot,
-} from '@canton-dex/shared';
+} from './api/liquidity.js';
+import type { SwapSnapshot } from './api/swaps.js';
 
+/** Which pool token the trader pays, as `Lib.Swap.SwapDirection` names it. */
 export type SwapDirection = 'BaseToQuote' | 'QuoteToBase';
 type SwapQuotePool = Pick<SwapSnapshot, 'baseReserve' | 'quoteReserve' | 'baseDecimals' | 'quoteDecimals' | 'feeBps'>;
 

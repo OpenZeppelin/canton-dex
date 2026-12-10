@@ -1,12 +1,6 @@
+import type { DexClient, PoolReserves, PoolSummary, SwapDirection, SwapSnapshot } from '@canton-dex/client';
 import {
   calculateSwapQuote,
-  type DexClient,
-  type PoolReserves,
-  type PoolSummary,
-  type SwapDirection,
-  type SwapSnapshot,
-} from '@canton-dex/client';
-import {
   DAML_DECIMAL_PLACES,
   decimalToUnits,
   isPositiveDecimal,
@@ -44,8 +38,11 @@ type SwapAmounts = Extract<SwapQuote, { outcome: 'quoted' }>['amounts'];
 
 interface ReportedSnapshot {
   snapshot: SwapSnapshot;
-  /** The settlement window starts when the browser receives the snapshot. */
-  reportedAt: number;
+  /**
+   * The venue's clock minus the browser's when the snapshot arrived. The settlement deadline follows the venue's clock,
+   * so a browser clock that runs fast or slow neither shortens nor lengthens it.
+   */
+  clockOffsetMs: number;
 }
 
 type SnapshotRead = { outcome: 'loaded'; data: ReportedSnapshot } | { outcome: 'obsolete' | 'failed' };
@@ -53,9 +50,10 @@ type SnapshotRead = { outcome: 'loaded'; data: ReportedSnapshot } | { outcome: '
 interface SwapReview extends ReportedSnapshot {
   input: SwapQuoteInput;
   amounts: SwapAmounts;
-  /** Epoch milliseconds. */
+  /** Epoch milliseconds on the venue's clock. */
   settlementDeadlineMs: number;
-  expired: boolean;
+  /** A changed review keeps its terms on screen, but a refresh showed another pool state or fee. */
+  status: 'current' | 'expired' | 'changed';
   notice: string | undefined;
 }
 
@@ -70,8 +68,8 @@ function getSwapTokens(pool: PoolSummary, direction: SwapDirection) {
   return direction === 'BaseToQuote' ? { tokenIn: base, tokenOut: quote } : { tokenIn: quote, tokenOut: base };
 }
 
-function findDeadlineRange({ snapshot, reportedAt }: ReportedSnapshot): DeadlineRange | undefined {
-  const maxMs = Math.min(snapshot.maxDeadlineMs, MAX_LEDGER_TIME_MS - reportedAt);
+function findDeadlineRange({ snapshot }: ReportedSnapshot): DeadlineRange | undefined {
+  const maxMs = Math.min(snapshot.maxDeadlineMs, MAX_LEDGER_TIME_MS - snapshot.reportedAtMs);
   return snapshot.minDeadlineMs <= maxMs ? { minMs: snapshot.minDeadlineMs, maxMs } : undefined;
 }
 
@@ -107,6 +105,7 @@ function hasConflictingReserves(earlier: SwapReserves, later: SwapReserves) {
   );
 }
 
+/** Says what changed the price since the earlier snapshot, or undefined when neither the state nor the fee did. */
 function getChangeNotice(estimated: SwapSnapshot, reviewed: SwapSnapshot) {
   const stateChanged = reviewed.stateCid !== estimated.stateCid;
   const feeChanged = reviewed.feeBps !== estimated.feeBps;
@@ -119,6 +118,12 @@ function quoteSwap(pool: PoolSummary, snapshot: SwapSnapshot, input: SwapQuoteIn
   if (snapshot.baseDecimals !== pool.baseDecimals || snapshot.quoteDecimals !== pool.quoteDecimals)
     return { outcome: 'invalid-pool' };
   return calculateSwapQuote(input, snapshot);
+}
+
+function getReviewAlert(status: Exclude<SwapReview['status'], 'current'>) {
+  return status === 'expired'
+    ? 'The settlement deadline passed. Edit the swap to review new terms.'
+    : 'The pool state or the fee changed after your review. Edit the swap to review new terms.';
 }
 
 function getSwapQuoteError(outcome: Exclude<SwapQuote['outcome'], 'quoted'>, outputSymbol: string) {
@@ -161,6 +166,7 @@ export function SwapTicket({
     if (!canSwap) {
       setSnapshotRead({});
       setReview(undefined);
+      reviewAction.clearError();
     }
     return () => {
       readGeneration.current++;
@@ -178,8 +184,15 @@ export function SwapTicket({
       const previous = reservesByState.current.get(stateCid);
       if (previous && hasConflictingReserves(previous, snapshot)) throw new Error(swapReservesConflictMessage);
       if (!previous) reservesByState.current.set(stateCid, { baseReserve, quoteReserve });
-      const data = { snapshot, reportedAt: Date.now() };
+      const data = { snapshot, clockOffsetMs: snapshot.reportedAtMs - Date.now() };
       setSnapshotRead({ data });
+      // A refresh that prices the swap differently leaves the open review's terms on screen but stops them counting.
+      setReview((current) =>
+        current?.status === 'current' && getChangeNotice(current.snapshot, snapshot) !== undefined
+          ? { ...current, status: 'changed' }
+          : current,
+      );
+      reviewAction.clearError();
       return { outcome: 'loaded', data };
     } catch (cause) {
       if (isObsolete()) return { outcome: 'obsolete' };
@@ -237,22 +250,23 @@ export function SwapTicket({
         ...fresh,
         input: terms,
         amounts: quote.amounts,
-        settlementDeadlineMs: fresh.reportedAt + Number(termsDeadlineMs),
-        expired: false,
+        settlementDeadlineMs: fresh.snapshot.reportedAtMs + Number(termsDeadlineMs),
+        status: 'current',
         notice: getChangeNotice(estimated.snapshot, fresh.snapshot),
       });
     },
   );
 
   useEffect(() => {
-    if (!review || review.expired) return;
+    if (review?.status !== 'current') return;
     let timer: ReturnType<typeof setTimeout>;
+    const getVenueTimeMs = () => Date.now() + review.clockOffsetMs;
     const waitForDeadline = () => {
-      const remainingMs = review.settlementDeadlineMs - Date.now();
+      const remainingMs = review.settlementDeadlineMs - getVenueTimeMs();
       timer = setTimeout(
         () => {
-          if (Date.now() < review.settlementDeadlineMs) waitForDeadline();
-          else setReview((current) => (current === review ? { ...review, expired: true } : current));
+          if (getVenueTimeMs() < review.settlementDeadlineMs) waitForDeadline();
+          else setReview((current) => (current === review ? { ...review, status: 'expired' } : current));
         },
         Math.min(Math.max(remainingMs, 0), MAX_TIMER_MS),
       );
@@ -313,12 +327,12 @@ export function SwapTicket({
                 {formatShortId(snapshot.stateCid)}
               </code>,
             ],
-            ['Received at', <LocalTime key="received" time={review.reportedAt} />],
+            ['Reported at', <LocalTime key="reported" time={snapshot.reportedAtMs} />],
           ]}
         />
-        {review.expired ? (
+        {review.status !== 'current' ? (
           <p role="alert" className="text-sm text-destructive">
-            The settlement deadline passed. Edit the swap to review new terms.
+            {getReviewAlert(review.status)}
           </p>
         ) : (
           // TEMPORARY(swap signing): say what signing locks once traders can sign the reviewed swap.
@@ -444,8 +458,8 @@ export function SwapTicket({
               ]}
             />
             <p className="pool-caption">
-              Your browser calculated this estimate from the venue’s pool data, received at{' '}
-              <LocalTime time={live.reportedAt} />.
+              Your browser calculated this estimate from the venue’s pool data, reported at{' '}
+              <LocalTime time={live.snapshot.reportedAtMs} />.
             </p>
           </>
         )}

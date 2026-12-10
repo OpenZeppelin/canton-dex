@@ -32,5 +32,6 @@ export async function loadSwapSnapshot(
     feeBps: Number(requireText(pool.config.value.feeBps)),
     minDeadlineMs,
     maxDeadlineMs,
+    reportedAtMs: Date.now(),
   };
 }

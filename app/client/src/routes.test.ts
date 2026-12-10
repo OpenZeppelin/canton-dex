@@ -124,6 +124,7 @@ describe('swap snapshots', () => {
     feeBps: 30,
     minDeadlineMs: 120_000,
     maxDeadlineMs: 3_600_000,
+    reportedAtMs: Date.UTC(2026, 11, 9, 10),
   };
 
   it('requests only the selected pool and returns the venue-reported state', async () => {
@@ -148,6 +149,7 @@ describe('swap snapshots', () => {
     ['template', { disclosedState: { ...disclosedState, templateId: 'pkg:Pool:PoolConfig' } }],
     ['blob', { disclosedState: { ...disclosedState, createdEventBlob: '' } }],
     ['deadline range', { maxDeadlineMs: 119_999 }],
+    ['venue time', { reportedAtMs: -1 }],
   ])('rejects a mismatched or missing %s', async (_, change) => {
     const { client } = createClientWith({ ...snapshot, ...change });
     await expect(client.swaps.loadSwapSnapshot(id)).rejects.toMatchObject({ kind: 'response' });

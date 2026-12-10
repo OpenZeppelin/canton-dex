@@ -76,6 +76,7 @@ describe.skipIf(!hasDatabase)('the trader’s swap snapshot', () => {
         registry(body.contractId === 'rules' ? baseTtlMs : quoteTtlMs, body.contractId),
     });
     lookup.mockImplementation(api.post);
+    const requestedAtMs = Date.now();
     const first = await request(subject, 'GET', path);
     expect(first.statusCode).toBe(200);
     expect(first.headers['cache-control']).toBe('no-store');
@@ -94,7 +95,10 @@ describe.skipIf(!hasDatabase)('the trader’s swap snapshot', () => {
       feeBps: 30,
       minDeadlineMs: signingWindowMs + ledgerTimeToleranceMs,
       maxDeadlineMs: baseTtlMs - ledgerTimeToleranceMs,
+      reportedAtMs: expect.any(Number) as number,
     });
+    expect(first.json<SwapSnapshot>().reportedAtMs).toBeGreaterThanOrEqual(requestedAtMs);
+    expect(first.json<SwapSnapshot>().reportedAtMs).toBeLessThanOrEqual(Date.now());
     expect(lookup).toHaveBeenCalledOnce();
     config.value.feeBps = '50.0';
     config.value.factories = { base: { allocationFactory: 'rules' }, quote: { allocationFactory: 'other' } };

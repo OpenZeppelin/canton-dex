@@ -1,7 +1,7 @@
 import {
   isSameDepositQuoteInput,
   isSameWithdrawalQuoteInput,
-  SwapSnapshot,
+  isSwapSnapshotFor,
   verifyDepositLimits,
   verifyWithdrawalLimits,
 } from '@canton-dex/shared';
@@ -42,7 +42,6 @@ import type {
   WithdrawalQuoteInput,
   WithdrawalRequestPage,
 } from '@canton-dex/shared';
-import { Value } from '@sinclair/typebox/value';
 
 export interface RequestOptions {
   /** Passed to fetch. An already aborted signal prevents dispatch. */
@@ -272,12 +271,7 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
       loadSwapSnapshot: async (poolId: string, options?: RequestOptions) => {
         const query = new URLSearchParams({ poolId } satisfies SwapSnapshotQuery);
         const snapshot = await send<unknown>(`/v1/swaps/snapshot?${query.toString()}`, options);
-        if (
-          !Value.Check(SwapSnapshot, snapshot) ||
-          snapshot.poolId !== poolId ||
-          snapshot.disclosedState.contractId !== snapshot.stateCid ||
-          snapshot.minDeadlineMs > snapshot.maxDeadlineMs
-        )
+        if (!isSwapSnapshotFor(poolId, snapshot))
           throw new DexClientError('response', 'The venue returned a mismatched swap snapshot.');
         return snapshot;
       },
