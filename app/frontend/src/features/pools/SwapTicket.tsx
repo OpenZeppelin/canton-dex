@@ -1,6 +1,7 @@
 import type { DexClient, PoolReserves, PoolSummary, SwapDirection, SwapSnapshot } from '@canton-dex/client';
 import {
   calculateSwapQuote,
+  createVenueClock,
   DAML_DECIMAL_PLACES,
   decimalToUnits,
   isPositiveDecimal,
@@ -31,6 +32,7 @@ import { useSwapAuthorization } from './useSwapAuthorization';
 import { useTimeReached } from './useTimeReached';
 
 const DEFAULT_DEADLINE_MS = 600_000;
+const MIN_REVIEW_MARGIN_MS = 10_000;
 const DEADLINE_SECOND_DECIMALS = 3;
 // Canton timestamps end in year 9999.
 const MAX_LEDGER_TIME_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
@@ -41,11 +43,7 @@ type SwapAmounts = Extract<SwapQuote, { outcome: 'quoted' }>['amounts'];
 
 interface ReportedSnapshot {
   snapshot: SwapSnapshot;
-  /**
-   * The venue's clock minus the browser's when the snapshot arrived. The settlement deadline follows the venue's clock,
-   * so a browser clock that runs fast or slow neither shortens nor lengthens it.
-   */
-  clockOffsetMs: number;
+  getVenueTimeMs: () => number;
 }
 
 type SnapshotRead = { outcome: 'loaded'; data: ReportedSnapshot } | { outcome: 'obsolete' | 'failed' };
@@ -55,6 +53,7 @@ interface SwapReview extends ReportedSnapshot {
   amounts: SwapAmounts;
   /** Epoch milliseconds on the venue's clock. */
   settlementDeadlineMs: number;
+  authorizeByMs: number;
   /** A changed review keeps its terms on screen, but a refresh showed another pool state or fee. */
   status: 'current' | 'changed';
   notice: string | undefined;
@@ -73,7 +72,9 @@ function getSwapTokens(pool: PoolSummary, direction: SwapDirection) {
 
 function findDeadlineRange({ snapshot }: ReportedSnapshot): DeadlineRange | undefined {
   const maxMs = Math.min(snapshot.maxDeadlineMs, MAX_LEDGER_TIME_MS - snapshot.reportedAtMs);
-  return snapshot.minDeadlineMs <= maxMs ? { minMs: snapshot.minDeadlineMs, maxMs } : undefined;
+  // The venue needs its full signing window when it receives the request, after the trader reviews it.
+  const minMs = snapshot.minDeadlineMs + MIN_REVIEW_MARGIN_MS;
+  return minMs <= maxMs ? { minMs, maxMs } : undefined;
 }
 
 const toSeconds = (ms: number) => unitsToDecimal(BigInt(ms), DEADLINE_SECOND_DECIMALS);
@@ -123,9 +124,9 @@ function quoteSwap(pool: PoolSummary, snapshot: SwapSnapshot, input: SwapQuoteIn
   return calculateSwapQuote(input, snapshot);
 }
 
-function getReviewAlert(status: 'expired' | 'changed') {
-  return status === 'expired'
-    ? 'The settlement deadline passed. Edit the swap to review new terms.'
+function getReviewAlert(status: 'signing-closed' | 'changed') {
+  return status === 'signing-closed'
+    ? 'The signing window closed. Edit the swap to review new terms.'
     : 'The pool state or the fee changed after your review. Edit the swap to review new terms.';
 }
 
@@ -205,13 +206,13 @@ export function SwapTicket({
       const previous = reservesByState.current.get(stateCid);
       if (previous && hasConflictingReserves(previous, snapshot)) throw new Error(swapReservesConflictMessage);
       if (!previous) reservesByState.current.set(stateCid, { baseReserve, quoteReserve });
-      const data = { snapshot, clockOffsetMs: snapshot.reportedAtMs - Date.now() };
+      const data = { snapshot, getVenueTimeMs: createVenueClock(snapshot.reportedAtMs) };
       setSnapshotRead({ data });
       // A refresh that prices the swap differently leaves the open review's terms on screen but stops them counting.
       const current = reviewRef.current;
       if (
         current?.status === 'current' &&
-        Date.now() + current.clockOffsetMs < current.settlementDeadlineMs &&
+        current.getVenueTimeMs() < current.settlementDeadlineMs &&
         getChangeNotice(current.snapshot, snapshot) !== undefined
       )
         showReview({ ...current, status: 'changed' });
@@ -269,19 +270,22 @@ export function SwapTicket({
         throw new Error(getSwapQuoteError(quote.outcome, getSwapTokens(pool, terms.direction).tokenOut.symbol));
       const freshRange = findDeadlineRange(fresh);
       if (!isInDeadlineRange(termsDeadlineMs, freshRange)) throw new Error(getDeadlineHint(freshRange));
+      const settlementDeadlineMs = fresh.snapshot.reportedAtMs + Number(termsDeadlineMs);
       showReview({
         ...fresh,
         input: terms,
         amounts: quote.amounts,
-        settlementDeadlineMs: fresh.snapshot.reportedAtMs + Number(termsDeadlineMs),
+        settlementDeadlineMs,
+        authorizeByMs: settlementDeadlineMs - fresh.snapshot.minDeadlineMs,
         status: 'current',
         notice: getChangeNotice(estimated.snapshot, fresh.snapshot),
       });
     },
   );
 
-  const expired = useTimeReached(
-    review?.status === 'current' ? review.settlementDeadlineMs - review.clockOffsetMs : undefined,
+  const signingClosed = useTimeReached(
+    review?.status === 'current' ? review.authorizeByMs : undefined,
+    review?.getVenueTimeMs,
   );
 
   const mode = request ? 'request' : review ? 'review' : 'edit';
@@ -351,9 +355,8 @@ export function SwapTicket({
         </div>
       );
   } else if (review) {
-    const { input: reviewed, amounts, snapshot, settlementDeadlineMs } = review;
-    const status = expired ? 'expired' : review.status;
-    const getVenueTimeMs = () => Date.now() + review.clockOffsetMs;
+    const { input: reviewed, amounts, snapshot, settlementDeadlineMs, authorizeByMs, getVenueTimeMs } = review;
+    const status = signingClosed ? 'signing-closed' : review.status;
     const tokens = getSwapTokens(pool, reviewed.direction);
     title = 'Review swap';
     panel = (
@@ -367,7 +370,8 @@ export function SwapTicket({
             ['At least', `${amounts.minOut} ${tokens.tokenOut.symbol}`],
             ['Fee', formatFee(amounts.feeAmount, tokens.tokenIn.symbol, snapshot.feeBps)],
             ['Tolerance', formatTolerance(reviewed.toleranceBps)],
-            ['Settlement deadline', <LocalTime key="deadline" time={review.settlementDeadlineMs} />],
+            ['Authorize by', <LocalTime key="authorize-by" time={authorizeByMs} />],
+            ['Settlement deadline', <LocalTime key="deadline" time={settlementDeadlineMs} />],
             [
               'Venue-reported reserves',
               `${formatReserve(snapshot.baseReserve)} ${pool.baseSymbol} + ${formatReserve(snapshot.quoteReserve)} ${pool.quoteSymbol}`,
@@ -425,6 +429,7 @@ export function SwapTicket({
             (authorization.wallet === 'snap' && keyIndex === undefined)
           }
           onClick={() => {
+            if (getVenueTimeMs() >= authorizeByMs) return;
             void authorization.authorize(
               {
                 direction: reviewed.direction,

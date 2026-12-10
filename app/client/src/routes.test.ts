@@ -56,6 +56,16 @@ const depositRoutes: [string, (client: DexClient, id: string) => Promise<unknown
   ['reconcileDeposit', (client, id) => client.depositRequests.reconcileDeposit(id)],
 ];
 
+it('looks up a page of faucet receipts with one request', async () => {
+  const grantIds = ['claimed', 'pending'];
+  const receipts = [{ grantId: 'claimed', amounts: [{ instrumentId: 'BASE', amount: '10' }] }];
+  const { client, calls } = createClientWith(receipts);
+  await expect(client.faucet.listClaims(grantIds)).resolves.toEqual(receipts);
+  expect(calls).toMatchObject([
+    { method: 'POST', url: 'https://venue.example.com/v1/faucet/claims/status', body: JSON.stringify({ grantIds }) },
+  ]);
+});
+
 it('returns every reported pool and its access status from the authenticated catalogue', async () => {
   const pools: PoolSummary[] = [
     {
@@ -216,9 +226,16 @@ describe('swap requests', () => {
     [
       'recovery for an opaque allocation CID',
       (c) => c.swaps.loadSwapRecovery(allocation, 'input'),
-      { inputAllocation: allocation, leg: 'input' },
+      { inputAllocation: allocation, leg: 'input', reportedAtMs: snapRecovery.reportedAtMs },
       'GET',
       `/recovery?inputAllocation=${encodeURIComponent(allocation)}&leg=input`,
+    ],
+    [
+      'recovery status for an opaque allocation CID and leg',
+      (c) => c.swaps.loadSwapRecoveryStatus(allocation, 'output'),
+      { inputAllocation: allocation, leg: 'output', allocationCid: 'output', outcome: 'confirmed' },
+      'GET',
+      `/recovery/status?inputAllocation=${encodeURIComponent(allocation)}&leg=output`,
     ],
     [
       'the dispatch without its trade terms',
@@ -228,7 +245,13 @@ describe('swap requests', () => {
       `/${requestId}/dispatch`,
       dispatch,
     ],
-    ['own activity', (c) => c.swaps.listOwnSwapRequests(search), page, 'GET', `/mine?cursor=${encodedId}&search=BASE`],
+    [
+      'own activity',
+      (c) => c.swaps.listOwnSwapRequests(search),
+      { ...page, reportedAtMs: snapRecovery.reportedAtMs },
+      'GET',
+      `/mine?cursor=${encodedId}&search=BASE`,
+    ],
     ['operator activity', (c) => c.swaps.listSwapRequests(search), page, 'GET', `?cursor=${encodedId}&search=BASE`],
   ])('requests %s', async (_, call, response, method, path, body) => {
     const { client, calls } = createClientWith(response);
@@ -252,9 +275,30 @@ describe('swap requests', () => {
     ['dispatch', (c) => c.swaps.claimSwapDispatch(id, dispatch), { requestId: 'other' }],
     ['recovery', (c) => c.swaps.loadSwapRecovery(id, 'input'), { inputAllocation: 'other', leg: 'input' }],
     ['recovery leg', (c) => c.swaps.loadSwapRecovery(id, 'input'), { inputAllocation: id, leg: 'output' }],
+    ['recovery clock', (c) => c.swaps.loadSwapRecovery(id, 'input'), { inputAllocation: id, leg: 'input' }],
+    [
+      'recovery status leg',
+      (c) => c.swaps.loadSwapRecoveryStatus(id, 'input'),
+      { inputAllocation: id, leg: 'output', allocationCid: 'output', outcome: 'confirmed' },
+    ],
   ])('rejects a different ID in the %s response', async (_, call, response) => {
     const { client } = createClientWith(response);
     await expect(call(client)).rejects.toMatchObject({ kind: 'response' });
+  });
+
+  describe.each([
+    ['missing', {}],
+    ['unknown', { outcome: 'submitted' }],
+  ])('with a %s outcome', (_, status) => {
+    it.each<[string, SwapCall, string]>([
+      ['Snap preparation', (c) => c.swaps.prepareSnapSwap(snapSwap.requestId, reviewedSwap), snapSwap.requestId],
+      ['Snap submission', (c) => c.swaps.submitSnapSwap(requestId, 'grant', signed), requestId],
+      ['Snap recovery submission', (c) => c.swaps.submitSwapRecovery(snapRecovery, signed), snapRecovery.commandId],
+      ['reconciliation', (c) => c.swaps.reconcileSwapRequest(requestId, 'grant'), requestId],
+    ])('rejects the %s response even when its ID matches', async (_, call, expectedId) => {
+      const { client } = createClientWith({ ...status, requestId: expectedId });
+      await expect(call(client)).rejects.toMatchObject({ kind: 'response' });
+    });
   });
 });
 

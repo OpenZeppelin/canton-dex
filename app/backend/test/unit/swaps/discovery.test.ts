@@ -1,7 +1,9 @@
 import { ALLOCATION_WITHDRAW_CHOICE, REQUEST_SWAP_CHOICE, toSwapSettlementId } from '@canton-dex/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { reconcileSwapRequests, startSwapDiscovery } from '../../../src/swaps/discovery.js';
+import { reconcileSwapRequests, retryUnresolvedSwaps, startSwapDiscovery } from '../../../src/swaps/discovery.js';
+import * as store from '../../../src/swaps/store.js';
 import { loadSwapRequestPage, selectCommittedSwap } from '../../../src/swaps/store.js';
+import * as swapLedgerModule from '../../../src/swaps/swap-ledger.js';
 import { operatorLedger } from '../../../src/venue/pools.js';
 import { mockDepositReader } from '../../deposit-fixture.js';
 import { createSwapTerms } from '../../swap-fixture.js';
@@ -87,9 +89,12 @@ function mockPage(begin: number, end: number, events: object[]) {
 describe.skipIf(!hasDatabase)('swap ledger discovery', () => {
   const app = useOnboardingApp();
   beforeEach(async () => {
+    await app.db.deleteFrom('swap_unindexed_withdrawals').execute();
+    await app.db.deleteFrom('swap_unresolved_exercises').execute();
     await app.db.deleteFrom('swap_history_cursors').execute();
     await app.db.deleteFrom('swap_requests').execute();
     mockDepositReader();
+    vi.spyOn(swapLedgerModule, 'loadSwapAllocationInterface').mockResolvedValue(venueTemplates.allocation);
   });
 
   it('recovers every pair bearing the same intent, including after restart and external withdrawal', async () => {
@@ -161,23 +166,27 @@ describe.skipIf(!hasDatabase)('swap ledger discovery', () => {
     expect(await selectCommittedSwap(app.db, { ...intent, partyId: 'another' }).execute()).toEqual([]);
   });
 
-  it('commits the rest of its page when a concurrent reader has already saved a shorter prefix', async () => {
+  it('shares the current scan and samples a newer horizon when the caller checked record time', async () => {
     const first = transaction(3, swapEvents(0, 'first'));
     const second = transaction(9, swapEvents(0, 'second'));
     const post = mockPage(0, 8, [first]);
-    vi.spyOn(operatorLedger, 'loadLedgerEnd').mockResolvedValueOnce(10).mockResolvedValueOnce(8);
-    const longPageStarted = Promise.withResolvers<undefined>();
-    const prefixSaved = Promise.withResolvers<undefined>();
+    const end = vi.spyOn(operatorLedger, 'loadLedgerEnd').mockResolvedValueOnce(8).mockResolvedValueOnce(10);
+    const firstReadStarted = Promise.withResolvers<undefined>();
+    const releaseFirst = Promise.withResolvers<undefined>();
     post.mockImplementationOnce(async () => {
-      longPageStarted.resolve(undefined);
-      await prefixSaved.promise;
-      return { lowestPageOffsetExclusive: 0, highestPageOffsetInclusive: 10, updates: [first, second] };
+      firstReadStarted.resolve(undefined);
+      await releaseFirst.promise;
+      return { lowestPageOffsetExclusive: 0, highestPageOffsetInclusive: 8, updates: [first] };
     });
-    const longer = reconcileSwapRequests(app.db);
-    await longPageStarted.promise;
-    await reconcileSwapRequests(app.db);
-    prefixSaved.resolve(undefined);
-    await longer;
+    post.mockResolvedValueOnce({ lowestPageOffsetExclusive: 8, highestPageOffsetInclusive: 10, updates: [second] });
+    const firstScan = reconcileSwapRequests(app.db);
+    await firstReadStarted.promise;
+    const joined = reconcileSwapRequests(app.db);
+    const later = reconcileSwapRequests(app.db, true);
+    expect(end).toHaveBeenCalledOnce();
+    releaseFirst.resolve(undefined);
+    expect((await Promise.all([firstScan, joined, later])).map(({ endOffset }) => endOffset)).toEqual([8, 8, 10]);
+    expect(end).toHaveBeenCalledTimes(2);
     expect(await app.db.selectFrom('swap_history_cursors').select('ledger_offset').execute()).toEqual([
       { ledger_offset: '10' },
     ]);
@@ -186,18 +195,56 @@ describe.skipIf(!hasDatabase)('swap ledger discovery', () => {
     ).toEqual([{ input_allocation: 'first-input' }, { input_allocation: 'second-input' }]);
   });
 
-  it('leaves the whole page eligible for retry if a later pair has incomplete ledger evidence', async () => {
+  it('indexes the rest of the page and later retries the pair with incomplete evidence', async () => {
     const malformed = swapEvents(0, 'incomplete').slice(0, 2);
     const first = transaction(3, swapEvents(0, 'good'));
-    mockPage(0, 10, [first, transaction(5, malformed)]);
-    await expect(reconcileSwapRequests(app.db)).rejects.toThrow('no settlement view');
-    expect(await app.db.selectFrom('swap_history_cursors').selectAll().execute()).toEqual([]);
-    expect(await app.db.selectFrom('swap_requests').selectAll().execute()).toEqual([]);
-    mockPage(0, 10, [first, transaction(5, swapEvents(0, 'incomplete'))]);
-    await reconcileSwapRequests(app.db);
+    const later = transaction(9, swapEvents(0, 'later'));
+    mockPage(0, 10, [first, transaction(5, malformed), transaction(8, [withdrawal('incomplete-input')]), later]);
+    const history = await reconcileSwapRequests(app.db);
     expect(
       await app.db.selectFrom('swap_requests').select('input_allocation').orderBy('ledger_offset').execute(),
-    ).toEqual([{ input_allocation: 'good-input' }, { input_allocation: 'incomplete-input' }]);
+    ).toEqual([{ input_allocation: 'good-input' }, { input_allocation: 'later-input' }]);
+    expect(await app.db.selectFrom('swap_unresolved_exercises').select('ledger_offset').execute()).toEqual([
+      { ledger_offset: '5' },
+    ]);
+    await app.db.updateTable('swap_unresolved_exercises').set({ retry_at: '2020-01-01T00:00:00Z' }).execute();
+    mockPage(4, 5, [transaction(5, swapEvents(0, 'incomplete'))]);
+    await retryUnresolvedSwaps(app.db, history, vi.fn());
+    expect(await app.db.selectFrom('swap_unresolved_exercises').selectAll().execute()).toEqual([]);
+    expect(
+      await app.db
+        .selectFrom('swap_requests')
+        .select('input_withdrawal_update_id')
+        .where('input_allocation', '=', 'incomplete-input')
+        .executeTakeFirst(),
+    ).toEqual({ input_withdrawal_update_id: 'update-8' });
+    expect(await app.db.selectFrom('swap_history_cursors').select('ledger_offset').execute()).toEqual([
+      { ledger_offset: '10' },
+    ]);
+  });
+
+  it('retries later updates when an earlier update is pruned and another retry fails', async () => {
+    const incomplete = (offset: number, name: string) => transaction(offset, swapEvents(0, name).slice(0, 2));
+    mockPage(0, 10, [incomplete(3, 'pruned'), incomplete(5, 'unavailable'), incomplete(9, 'repaired')]);
+    const history = await reconcileSwapRequests(app.db);
+    await app.db.updateTable('swap_unresolved_exercises').set({ retry_at: '2020-01-01T00:00:00Z' }).execute();
+
+    const read = mockPage(8, 9, [transaction(9, swapEvents(0, 'repaired'))]);
+    read.mockClear();
+    read.mockRejectedValueOnce(new Error('Read unavailable'));
+    vi.spyOn(operatorLedger.api, 'get').mockResolvedValue({ participantPrunedUpToInclusive: 3 });
+    const onError = vi.fn();
+
+    await retryUnresolvedSwaps(app.db, history, onError);
+
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: expect.stringContaining('5') }));
+    expect(await app.db.selectFrom('swap_requests').select('input_allocation').execute()).toEqual([
+      { input_allocation: 'repaired-input' },
+    ]);
+    expect(
+      await app.db.selectFrom('swap_unresolved_exercises').select('ledger_offset').orderBy('ledger_offset').execute(),
+    ).toEqual([{ ledger_offset: '3' }, { ledger_offset: '5' }]);
   });
 
   it('does not checkpoint transactions returned out of order', async () => {
@@ -207,15 +254,19 @@ describe.skipIf(!hasDatabase)('swap ledger discovery', () => {
     expect(await app.db.selectFrom('swap_requests').selectAll().execute()).toEqual([]);
   });
 
-  it('refuses to advance past a pruned gap', async () => {
-    mockPage(4, 10, []);
+  it('records the uncovered prefix and indexes available swaps after pruning', async () => {
+    mockPage(4, 10, [transaction(9, swapEvents(0, 'available'))]);
     vi.spyOn(operatorLedger.api, 'get').mockResolvedValue({ participantPrunedUpToInclusive: 4 });
-    await expect(reconcileSwapRequests(app.db)).rejects.toThrow('pruned');
-    expect(await app.db.selectFrom('swap_history_cursors').selectAll().execute()).toEqual([]);
+    await expect(reconcileSwapRequests(app.db)).resolves.toEqual({ dvv: 'dvv', endOffset: 10, prunedThrough: 4 });
+    expect(await app.db.selectFrom('swap_history_cursors').selectAll().execute()).toEqual([
+      { dvv: 'dvv', ledger_offset: '10', pruned_through: '4' },
+    ]);
   });
 
   it('waits after a failed poll and returns to one-second polling after recovery', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.spyOn(store, 'loadSwapHistoryCursor').mockResolvedValue({ offset: 0, prunedThrough: 0 });
+    vi.spyOn(store, 'listUnresolvedSwapOffsets').mockResolvedValue([]);
     const error = new Error('Missing read rights');
     const readParty = vi.spyOn(operatorLedger, 'loadPrimaryParty').mockRejectedValueOnce(error);
     const ledgerRead = Promise.withResolvers<undefined>();

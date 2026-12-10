@@ -1,16 +1,30 @@
 import type { DisclosedContract, LiquidityWalletCommand, PartyTopology, SwapTerms } from '@canton-dex/shared';
+import { ALLOCATION_INTERFACE_ID } from '@canton-dex/shared';
 import { Type } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
-import { isContractEventsNotFound, signingWindowMs, toDisclosedContract } from '../canton/helpers.js';
+import { loadDarManifest, requireNamedPackage } from '../canton/dar.js';
+import {
+  createCachedLoader,
+  isContractEventsNotFound,
+  requireText,
+  signingWindowMs,
+  toDisclosedContract,
+} from '../canton/helpers.js';
 import { executeSubmission, prepareSubmission } from '../canton/interactive-submission.js';
 import { createLedgerForCaller, findActiveContractEvent, type Command } from '../canton/ledger.js';
 import type { Caller } from '../iam/authentication.js';
 import { getFactoryCids, requestLedger, type RequestPool } from '../liquidity-requests/request-ledger.js';
-import { ledgerApiUrl } from '../platform/config.js';
+import { contractDarPath, ledgerApiUrl } from '../platform/config.js';
 import { HttpError } from '../platform/errors.js';
 import { operatorLedger } from '../venue/pools.js';
 
 export const maximumTtlMissingMessage = 'The allocation factory has no usable maximum TTL';
+
+export const loadSwapAllocationInterface = createCachedLoader(async () => {
+  const manifest = await loadDarManifest(contractDarPath);
+  const [name, ...qualifiedName] = ALLOCATION_INTERFACE_ID.slice(1).split(':');
+  return requireNamedPackage(manifest, requireText(name)).getTemplate(qualifiedName.join(':'));
+});
 
 const registryRules = Type.Object({
   config: Type.Object({ maxTTL: Type.Object({ microseconds: Type.String({ pattern: '^[1-9][0-9]{0,18}$' }) }) }),

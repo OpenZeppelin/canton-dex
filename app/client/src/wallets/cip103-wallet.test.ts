@@ -292,6 +292,7 @@ function recoveryFor(leg: 'input' | 'output') {
   return {
     inputAllocation: swap.inputAllocation,
     leg,
+    reportedAtMs: Date.parse('2025-01-01T00:01:00Z'),
     allocationInterfaceId,
     synchronizerId: 'sync',
     disclosedContract: { templateId: 'pkg:Token:Allocation', contractId: leg, createdEventBlob: 'blob' },
@@ -332,10 +333,21 @@ it.each([
     const commands = [createSwapRecoveryExercise(allocationInterfaceId, leg, partyId)];
     const { disclosedContract } = recovery;
     expect(wallet.approveTransaction.mock.calls).toMatchObject([
-      [{ actAs: [partyId], synchronizerId: 'sync', disclosedContracts: [disclosedContract], commands }],
+      [{ actAs: [partyId], synchronizerId: 'sync', disclosedContracts: [disclosedContract], commands }, undefined],
     ]);
   },
 );
+
+it('uses the venue clock and forwards a late recovery rejection', async () => {
+  using clock = vi.spyOn(Date, 'now');
+  clock.mockReturnValue(Date.parse('2024-12-31T23:59:00Z'));
+  const { wallet } = connectCip103Wallet([account], allocationEvent('input', [{ side: 'SenderSide' }]));
+  const onLateFailure = vi.fn();
+  await approveCip103SwapRecovery(wallet, recoveryFor('input'), swap, 'input', partyId, onLateFailure);
+  const reason = new Error('User rejected the withdrawal');
+  wallet.approveTransaction.mock.calls[0]?.[1]?.(reason);
+  expect(onLateFailure).toHaveBeenCalledExactlyOnceWith(reason);
+});
 
 it.each(['Response lost', 'User rejected the withdrawal'])(
   'reuses the recovery command ID after %s',

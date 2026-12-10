@@ -31,6 +31,14 @@ export const ALLOCATION_INTERFACE_ID = '#splice-api-token-allocation-v2:Splice.A
 const durationMs = Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER });
 const epochMs = Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
 
+export const isVenueTime = (value: unknown): value is number => Value.Check(epochMs, value);
+
+/** Advances a venue time sample with the local monotonic clock. */
+export function createVenueClock(reportedAtMs: number): () => number {
+  const sampledAt = performance.now();
+  return () => reportedAtMs + Math.floor(performance.now() - sampledAt);
+}
+
 export const SwapSnapshotQuery = Type.Object({ poolId: contractIdText }, { additionalProperties: false });
 export type SwapSnapshotQuery = Static<typeof SwapSnapshotQuery>;
 
@@ -184,6 +192,12 @@ export interface SwapRequestPage {
   items: SwapRequest[];
   nextCursor: string | null;
 }
+
+export interface OwnSwapRequestPage extends SwapRequestPage {
+  reportedAtMs: number;
+  requiresParty?: true;
+}
+
 export interface OperatorSwapRequestPage extends SwapRequestPage {
   pools: PoolSummary[];
 }
@@ -194,7 +208,15 @@ export const SwapRecoveryQuery = Type.Object(
 );
 export type SwapRecoveryQuery = Static<typeof SwapRecoveryQuery>;
 
+export const SwapRecoveryStatus = Type.Object({
+  ...SwapRecoveryQuery.properties,
+  allocationCid: contractIdText,
+  outcome: Type.Union([Type.Literal('pending'), Type.Literal('confirmed')]),
+});
+export type SwapRecoveryStatus = Static<typeof SwapRecoveryStatus>;
+
 export interface SwapRecovery extends SwapRecoveryQuery {
+  reportedAtMs: number;
   allocationInterfaceId: string;
   synchronizerId: string;
   disclosedContract: DisclosedContract;
@@ -210,6 +232,7 @@ export function verifySwapRecovery(
   reviewed: SwapRequest,
   leg: SwapRecovery['leg'],
   partyId: string,
+  venueTimeMs = recovery.reportedAtMs,
 ): string {
   const input = leg === 'input';
   const contractId = input ? reviewed.inputAllocation : reviewed.outputAllocation;
@@ -222,7 +245,8 @@ export function verifySwapRecovery(
     recovery.disclosedContract.contractId !== contractId ||
     !recovery.disclosedContract.createdEventBlob ||
     !recovery.synchronizerId ||
-    !(Date.parse(reviewed.terms.settlementDeadline) < Date.now()) ||
+    !isVenueTime(venueTimeMs) ||
+    !(Date.parse(reviewed.terms.settlementDeadline) < venueTimeMs) ||
     (input ? reviewed.inputReturned : reviewed.outputReleased)
   )
     throw new Error('Refresh swap activity to check which allocations can be withdrawn.');

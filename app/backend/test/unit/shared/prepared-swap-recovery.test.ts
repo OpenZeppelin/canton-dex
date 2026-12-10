@@ -159,6 +159,7 @@ async function createPreparedSwapRecovery(
   return {
     leg,
     inputAllocation: reviewed.inputAllocation,
+    reportedAtMs: Date.parse(expiresAt) - 1_000,
     commandId,
     synchronizerId: 'sync',
     allocationInterfaceId: `${allocationInterface.packageId}:${allocationInterface.moduleName}:${allocationInterface.entityName}`,
@@ -176,7 +177,7 @@ async function createPreparedSwapRecovery(
 }
 
 beforeEach(() => {
-  vi.spyOn(Date, 'now').mockReturnValue(Date.parse(expiresAt) - 1);
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse(expiresAt) + 60_000);
 });
 afterEach(() => vi.restoreAllMocks());
 

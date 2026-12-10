@@ -19,6 +19,7 @@ export function registerSwapRoutes(
 ): void {
   const { db } = services;
   const loadSwaps = () => import('./workflow.js');
+  const loadRecovery = () => import('./recovery.js');
   app.get<{ Querystring: SwapSnapshotQuery }>(
     '/v1/swaps/snapshot',
     { config: { access: 'TRADER' }, schema: { querystring: SwapSnapshotQuery } },
@@ -79,7 +80,10 @@ export function registerSwapRoutes(
   app.get<{ Querystring: SwapListQuery }>(
     '/v1/swap-requests/mine',
     { config: { access: 'authenticated' }, schema: { querystring: SwapListQuery } },
-    async (request) => (await loadSwaps()).listOwnSwapRequests(db, requireCaller(request), request.query),
+    async (request, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      return (await loadSwaps()).listOwnSwapRequests(db, requireCaller(request), request.query);
+    },
   );
   app.get<{ Querystring: SwapListQuery }>(
     '/v1/swap-requests',
@@ -91,14 +95,22 @@ export function registerSwapRoutes(
     { config: { access: 'authenticated' }, schema: { querystring: SwapRecoveryQuery } },
     async (request, reply) => {
       reply.header('Cache-Control', 'no-store');
-      return (await loadSwaps()).loadSwapRecovery(db, requireCaller(request), request.query);
+      return (await loadRecovery()).loadSwapRecovery(db, requireCaller(request), request.query);
+    },
+  );
+  app.get<{ Querystring: SwapRecoveryQuery }>(
+    '/v1/swap-requests/recovery/status',
+    { config: { access: 'authenticated' }, schema: { querystring: SwapRecoveryQuery } },
+    async (request, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      return (await loadRecovery()).loadSwapRecoveryStatus(db, requireCaller(request), request.query);
     },
   );
   app.post<{ Body: SwapRecoveryQuery }>(
     '/v1/swap-requests/recovery/prepare',
     { config: { access: 'authenticated' }, schema: { body: SwapRecoveryQuery } },
     async (request) => {
-      const { prepareSwapRecovery } = await import('./recovery.js');
+      const { prepareSwapRecovery } = await loadRecovery();
       return prepareSwapRecovery(db, requireCaller(request), request.body);
     },
   );
@@ -109,7 +121,7 @@ export function registerSwapRoutes(
       schema: { querystring: SwapRecoveryQuery, body: LiquidityRequestSubmission },
     },
     async (request) => {
-      const { submitSwapRecovery } = await import('./recovery.js');
+      const { submitSwapRecovery } = await loadRecovery();
       return submitSwapRecovery(db, requireCaller(request), request.query, request.body);
     },
   );

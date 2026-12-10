@@ -1,9 +1,15 @@
 import type { SnapWallet } from '@canton-dex/client/wallets';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
+import { listActivityIds } from '../../app/activityReferences';
 import { NavbarWallet, WalletConnectionProvider } from '../../app/walletConnection';
 import { clickButton, clientForTest, createOnboardingIn, signer } from '../../test/onboarding';
-import { createSnapWalletForTest, createCip103WalletForTest, createWalletConnectionForTest } from '../../test/wallets';
+import {
+  createSnapWalletForTest,
+  createCip103WalletForTest,
+  createUserRejection,
+  createWalletConnectionForTest,
+} from '../../test/wallets';
 import { Faucet } from './Faucet';
 
 it('recovers the signed claim from its receipt when the submission response is lost', async () => {
@@ -53,7 +59,7 @@ it('recovers the signed claim from its receipt when the submission response is l
   expect(loadClaim).toHaveBeenCalledExactlyOnceWith('grant');
 });
 
-it('checks the ledger receipt after wallet approval without submitting the grant twice', async () => {
+it.each(['recorded', 'rejected'] as const)('resolves a wallet claim %s after the approval returns', async (outcome) => {
   const client = clientForTest();
   const partyId = 'trader::funded';
   const account = { ...createOnboardingIn('COMPLETED'), party: null, verifiedPartyId: partyId };
@@ -93,22 +99,32 @@ it('checks the ledger receipt after wallet approval without submitting the grant
   await clickButton('Prepare claim');
   await clickButton('Approve in wallet');
   await screen.findByText(/Canton has not recorded the claim/);
-  expect(approveTransaction).toHaveBeenCalledExactlyOnceWith({
-    commandId: 'id',
-    actAs: [partyId],
-    synchronizerId: 'sync',
-    disclosedContracts: [registry],
-    commands: [
-      {
-        ExerciseCommand: {
-          templateId: 'test-grant',
-          contractId: 'grant',
-          choice: 'TestTokenGrant_Claim',
-          choiceArgument: {},
+  expect(approveTransaction).toHaveBeenCalledExactlyOnceWith(
+    {
+      commandId: 'id',
+      actAs: [partyId],
+      synchronizerId: 'sync',
+      disclosedContracts: [registry],
+      commands: [
+        {
+          ExerciseCommand: {
+            templateId: 'test-grant',
+            contractId: 'grant',
+            choice: 'TestTokenGrant_Claim',
+            choiceArgument: {},
+          },
         },
-      },
-    ],
-  });
+      ],
+    },
+    expect.any(Function),
+  );
+  expect(listActivityIds('trader', 'claim')).toEqual(['id']);
+  if (outcome === 'rejected') {
+    act(() => approveTransaction.mock.calls[0]?.[1]?.(createUserRejection()));
+    expect(listActivityIds('trader', 'claim')).toEqual([]);
+    expect((await screen.findByRole<HTMLButtonElement>('button', { name: 'Approve in wallet' })).disabled).toBe(false);
+    return;
+  }
   await clickButton('Check claim receipt');
   await screen.findByText(/Claim confirmed.*10 BASE/);
   expect(loadClaim).toHaveBeenCalledTimes(2);

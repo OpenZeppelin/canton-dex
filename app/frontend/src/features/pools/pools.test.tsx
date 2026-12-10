@@ -570,7 +570,7 @@ it('reviews the terms on one fresh venue snapshot and keeps them for an edit', a
   ]);
 });
 
-it('accepts any deadline in a venue range without a whole minute and shows when it passes on the venue’s clock', async () => {
+it('leaves time to review a fractional deadline and closes signing on the venue’s clock', async () => {
   const client = createClientForTest();
   client.pools.listPools.mockResolvedValue(pools);
   renderPools(client);
@@ -581,35 +581,47 @@ it('accepts any deadline in a venue range without a whole minute and shows when 
   const deadline = swap.getByRole<HTMLInputElement>('textbox', { name: 'Settlement deadline (seconds)' });
   const submit = swap.getByRole<HTMLButtonElement>('button', { name: 'Review swap' });
   expect(deadline.value).toBe('89.25');
-  expect(swap.getByText('From 61.5 to 89.25 seconds after the review.')).toBeDefined();
+  expect(swap.getByText('From 71.5 to 89.25 seconds after the review.')).toBeDefined();
   fireEvent.change(swap.getByRole('textbox', { name: 'You pay dCBTC' }), { target: { value: '10' } });
-  const outsideRange = ['61.4', '89.251', '61.5001', '1e2', ''];
+  const outsideRange = ['61.5', '71.499', '89.251', '71.5001', '1e2', ''];
   const outsideRangeStates = outsideRange.map((value) => {
     fireEvent.change(deadline, { target: { value } });
     return { invalid: deadline.getAttribute('aria-invalid'), disabled: submit.disabled };
   });
   expect(outsideRangeStates).toEqual(outsideRange.map(() => ({ invalid: 'true', disabled: true })));
-  fireEvent.change(deadline, { target: { value: '61.5' } });
+  fireEvent.change(deadline, { target: { value: '71.5' } });
   expect(deadline.getAttribute('aria-invalid')).toBe('false');
 
   // The browser's clock runs five minutes ahead of the venue's.
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: reviewTime + 300_000 });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'], now: reviewTime + 300_000 });
   fireEvent.click(submit);
   await act(() => vi.advanceTimersByTimeAsync(0));
   const review = within(screen.getByRole('group', { name: 'Review swap' }));
-  expect(review.getByText(new Date(reviewTime + 61_500).toLocaleString()).getAttribute('dateTime')).toBe(
-    '2026-12-09T10:01:01.500Z',
+  expect(review.getByText(new Date(reviewTime + 71_500).toLocaleString()).getAttribute('dateTime')).toBe(
+    '2026-12-09T10:01:11.500Z',
   );
+  vi.setSystemTime(reviewTime + 900_000);
   act(() => {
-    vi.advanceTimersByTime(61_499);
+    vi.advanceTimersByTime(9_999);
   });
   expect(review.queryByRole('alert')).toBeNull();
   act(() => {
     vi.advanceTimersByTime(1);
   });
-  expect(review.getByRole('alert').textContent).toBe(
-    'The settlement deadline passed. Edit the swap to review new terms.',
+  expect(review.getByRole('alert').textContent).toBe('The signing window closed. Edit the swap to review new terms.');
+});
+
+it('makes a swap unavailable when the venue leaves too little time to review it', async () => {
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValue(pools);
+  renderPools(client);
+  client.swaps.loadSwapSnapshot.mockResolvedValue(
+    createSwapSnapshot('btc-pool', { minDeadlineMs: 120_000, maxDeadlineMs: 129_999 }),
   );
+  fireEvent.click(await screen.findByRole('button', { name: 'View pool dCBTC/cUSDC' }));
+  await screen.findByText('No settlement deadline is available for this swap.');
+  fireEvent.change(screen.getByRole('textbox', { name: 'You pay dCBTC' }), { target: { value: '10' } });
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Review swap' }).disabled).toBe(true);
 });
 
 it('caps an extraordinarily high deadline limit at the latest Canton ledger timestamp', async () => {
@@ -621,7 +633,7 @@ it('caps an extraordinarily high deadline limit at the latest Canton ledger time
     createSwapSnapshot('btc-pool', { maxDeadlineMs: Number.MAX_SAFE_INTEGER }),
   );
   const swap = within(await openSwap());
-  expect(swap.getByText('From 120 to 251605490399.999 seconds after the review.')).toBeDefined();
+  expect(swap.getByText('From 130 to 251605490399.999 seconds after the review.')).toBeDefined();
   const deadline = swap.getByRole<HTMLInputElement>('textbox', { name: 'Settlement deadline (seconds)' });
   fireEvent.change(swap.getByRole('textbox', { name: 'You pay dCBTC' }), { target: { value: '10' } });
   const pastLedgerTime = ['9007199254740.991', '251605490400'];
@@ -1039,7 +1051,7 @@ async function openAuthorizableSwap({
   registered?: SwapAuthorization['wallet'];
   clockSkewMs?: number;
 } = {}) {
-  vi.useFakeTimers({ toFake: ['Date'], now: reviewTime + clockSkewMs });
+  vi.useFakeTimers({ toFake: ['Date', 'performance'], now: reviewTime + clockSkewMs });
   const client = createClientForTest();
   client.pools.listPools.mockResolvedValue(pools);
   const cip103Wallet = createCip103WalletForTest({ reserve: vi.fn(), release: vi.fn() });
@@ -1218,7 +1230,13 @@ it.each([
   'after %s, keeps the swap pending only while the wallet may have submitted it',
   async (_case, timing, failure, mayHaveSubmitted) => {
     const { client, approve, review } = await reviewAuthorizableSwap();
+    const check = Promise.withResolvers<undefined>();
     let reportLateFailure: ((reason: Error) => void) | undefined;
+    if (timing === 'late')
+      client.swaps.reconcileSwapRequest.mockImplementationOnce(async (requestId) => {
+        await check.promise;
+        return { requestId, outcome: 'pending' };
+      });
     approve.mockImplementation(
       claimThenApprove((onLateFailure) => {
         reportLateFailure = onLateFailure;
@@ -1230,8 +1248,10 @@ it.each([
       await waitFor(() => {
         expect(client.swaps.reconcileSwapRequest).toHaveBeenCalledOnce();
       });
-      act(() => {
+      await act(async () => {
         reportLateFailure?.(failure);
+        check.resolve(undefined);
+        await check.promise;
       });
     }
 
@@ -1341,27 +1361,29 @@ it.each([
   },
 );
 
-it('does not authorize a review once its settlement deadline passes, and gives a new review its own deadline', async () => {
+it('stops offering authorization once the signing window closes and gives a new review its own deadline', async () => {
   const { swap } = await openAuthorizableSwap();
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: reviewTime });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'], now: reviewTime });
   fireEvent.click(swap.getByRole('button', { name: 'Review swap' }));
   await act(() => vi.advanceTimersByTimeAsync(0));
   const review = within(screen.getByRole('group', { name: 'Review swap' }));
   const authorize = review.getByRole<HTMLButtonElement>('button', { name: 'Authorize swap' });
   expect(authorize.disabled).toBe(false);
   act(() => {
-    vi.advanceTimersByTime(600_000);
+    vi.advanceTimersByTime(479_999);
   });
-  expect(review.getByRole('alert').textContent).toBe(
-    'The settlement deadline passed. Edit the swap to review new terms.',
-  );
+  expect(authorize.disabled).toBe(false);
+  act(() => {
+    vi.advanceTimersByTime(1);
+  });
+  expect(review.getByRole('alert').textContent).toBe('The signing window closed. Edit the swap to review new terms.');
   expect(authorize.disabled).toBe(true);
 
   fireEvent.click(review.getByRole('button', { name: 'Edit swap' }));
   fireEvent.click(screen.getByRole('button', { name: 'Review swap' }));
   await act(() => vi.advanceTimersByTimeAsync(0));
   const next = within(screen.getByRole('group', { name: 'Review swap' }));
-  expect(next.getByText(new Date(reviewTime + 1_200_000).toLocaleString())).toBeDefined();
+  expect(next.getByText(new Date(reviewTime + 1_080_000).toLocaleString())).toBeDefined();
   expect(next.queryByRole('alert')).toBeNull();
   expect(next.getByRole<HTMLButtonElement>('button', { name: 'Authorize swap' }).disabled).toBe(false);
 });
@@ -1490,6 +1512,7 @@ it('lets the trader authorize the same review again once a holding covers the am
 
 it.each([
   ['a lost answer', new DexClientError('network', 'The venue is unreachable.')],
+  ['an invalid response', new DexClientError('response', 'The venue returned an invalid swap status.')],
   ['a request timeout', new DexClientError('http', 'Request Timeout', { status: 408 })],
   [
     'a refusal that can follow the ledger submission',
@@ -1565,7 +1588,7 @@ it.each([
     act(() => {
       connection.setSnapshot({ snapSession: { wallet: createSnapWalletForTest(), isCurrent: () => true } });
     });
-  else vi.setSystemTime(Date.parse(reviewedDeadline));
+  else vi.advanceTimersByTime(Date.parse(reviewedDeadline) - reviewTime);
   await act(async () => {
     wait.resolve(undefined);
     await wait.promise;

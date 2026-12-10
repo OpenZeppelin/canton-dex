@@ -11,6 +11,7 @@ import {
   linkTrader,
   mockContractLookup,
   mockSnapLedger,
+  swapHistoryForTest,
 } from '../../swap-fixture.js';
 import { hasDatabase, useOnboardingApp } from '../onboarding/harness.js';
 
@@ -135,6 +136,7 @@ describe.skipIf(!hasDatabase)('Snap swap requests', () => {
 
       vi.mocked(discovery.reconcileSwapRequests).mockImplementationOnce(async () => {
         await recordPair({ ...terms, amountIn: '2.0000000000' });
+        return swapHistoryForTest;
       });
       const exact = { requestId: terms.requestId, outcome: 'confirmed' };
       expect((await prepare()).json()).toEqual(exact);

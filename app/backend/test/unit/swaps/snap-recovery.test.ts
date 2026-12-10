@@ -10,7 +10,13 @@ import { requestLedger } from '../../../src/liquidity-requests/request-ledger.js
 import * as topology from '../../../src/onboarding/party-topology.js';
 import * as discovery from '../../../src/swaps/discovery.js';
 import { mockDepositVenue } from '../../deposit-fixture.js';
-import { createSwapRequestRow, createSwapTerms, mockContractLookup, mockSnapLedger } from '../../swap-fixture.js';
+import {
+  createSwapRequestRow,
+  createSwapTerms,
+  mockContractLookup,
+  mockSnapLedger,
+  swapHistoryForTest,
+} from '../../swap-fixture.js';
 import { hasDatabase, toSubject, useOnboardingApp } from '../onboarding/harness.js';
 
 describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
@@ -30,7 +36,8 @@ describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
         synchronizer_id: 'original-sync',
       })
       .execute();
-    mockContractLookup(mockDepositVenue('no-active-grant').lookup, 'registry:Allocation:Allocation');
+    const { lookup } = mockDepositVenue('no-active-grant');
+    mockContractLookup(lookup, 'registry:Allocation:Allocation');
     const ledger = mockSnapLedger();
     const grant = vi.spyOn(requestLedger, 'findRequestPool');
     const mapping = v30_topology.PartyToParticipant.create({
@@ -51,7 +58,7 @@ describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
       app.request(as, 'POST', path + '/prepare', { inputAllocation, leg });
     const submit = (leg: SwapRecoveryQuery['leg'], signature: string, as = subject) =>
       app.request(as, 'POST', path + '/submit?inputAllocation=' + inputAllocation + '&leg=' + leg, { signature });
-    return { signer, inputAllocation, outputAllocation, grant, key, prepare, submit, ...ledger };
+    return { signer, inputAllocation, outputAllocation, grant, key, lookup, prepare, submit, ...ledger };
   }
 
   it.each(['input', 'output'] as const)(
@@ -65,7 +72,9 @@ describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
       const pair = await Promise.all([t.prepare(leg), t.prepare(leg)]);
       expect(pair.map((response) => response.statusCode)).toEqual([200, 200]);
       const result = pair[0].json<SwapRecoveryPreparation>();
-      expect(pair[1].json()).toEqual(result);
+      const competing = pair[1].json<SwapRecoveryPreparation>();
+      expect(Number.isSafeInteger(result.reportedAtMs) && Number.isSafeInteger(competing.reportedAtMs)).toBe(true);
+      expect(competing).toEqual({ ...result, reportedAtMs: competing.reportedAtMs });
       const cid = leg === 'input' ? t.inputAllocation : t.outputAllocation;
       expect(result).toMatchObject({
         inputAllocation: t.inputAllocation,
@@ -145,7 +154,7 @@ describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
     await app.db
       .updateTable('swap_requests')
       .set({
-        output_recovery_preparation: JSON.stringify({ ...original.snap, expiresAt }),
+        output_recovery_preparation: JSON.stringify({ ...original.snap, expiresAt, beginOffset: 10 }),
       })
       .where('input_allocation', '=', t.inputAllocation)
       .execute();
@@ -154,8 +163,13 @@ describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
     t.recorded.mockResolvedValue(true);
     const history = vi.spyOn(discovery, 'reconcileSwapRequests').mockRejectedValue(new Error('History unavailable'));
     expect((await t.submit('output', signature)).json()).toEqual({ requestId: original.commandId, outcome: 'pending' });
-    history.mockResolvedValue(undefined);
+    history.mockResolvedValue({ ...swapHistoryForTest, endOffset: 30, prunedThrough: 11 });
+    expect((await t.submit('output', signature)).json()).toEqual({ requestId: original.commandId, outcome: 'pending' });
+    history.mockResolvedValue({ ...swapHistoryForTest, endOffset: 30, prunedThrough: 10 });
+    t.lookup.mockResolvedValueOnce({});
+    expect((await t.submit('output', signature)).json()).toEqual({ requestId: original.commandId, outcome: 'pending' });
     expect((await t.submit('output', signature)).json()).toEqual({ requestId: original.commandId, outcome: 'expired' });
+    expect(history).toHaveBeenCalledWith(app.db, true);
     expect(t.recorded).toHaveBeenCalledWith('original-sync', expiresAt);
     expect(t.execute).not.toHaveBeenCalled();
     t.recorded.mockImplementationOnce(async () => {

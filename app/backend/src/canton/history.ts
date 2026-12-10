@@ -14,8 +14,15 @@ const HISTORY_PAGE_SIZE = 100;
 
 type HistoryPages = {
   interfaces: readonly string[];
+  endOffset?: number;
+  savePrunedPrefix?: (end: number) => Promise<void>;
   savePage: (begin: number, end: number, transactions: readonly Transaction[]) => Promise<void>;
 };
+
+export async function loadPrunedOffset(ledger: Ledger): Promise<number> {
+  const { participantPrunedUpToInclusive = 0 } = await ledger.api.get('/v2/state/latest-pruned-offsets');
+  return participantPrunedUpToInclusive;
+}
 
 /** Searches the bounded update range. A match can survive pruning, but missing history cannot establish absence. */
 export function scanHistory<T>(
@@ -46,14 +53,18 @@ async function readHistory<T>(
   templates: readonly string[],
   visit: ((transaction: Transaction) => T | undefined) | HistoryPages,
 ): Promise<HistoryScan<T>> {
-  const end = await ledger.loadLedgerEnd();
+  const pages = typeof visit === 'function' ? undefined : visit;
+  const end = pages?.endOffset ?? (await ledger.loadLedgerEnd());
   if (!Number.isSafeInteger(beginOffset) || beginOffset < 0 || beginOffset > end) return INCOMPLETE;
   if (beginOffset === end) return { outcome: 'absent', end };
   const readers = await loadReaders();
-  const { participantPrunedUpToInclusive: prunedOffset = 0 } = await ledger.api.get('/v2/state/latest-pruned-offsets');
+  const prunedOffset = await loadPrunedOffset(ledger);
   if (!Number.isSafeInteger(prunedOffset) || prunedOffset < 0) return INCOMPLETE;
-  const pages = typeof visit === 'function' ? undefined : visit;
-  if (pages && prunedOffset > beginOffset) return INCOMPLETE;
+  if (prunedOffset > end) return INCOMPLETE;
+  if (pages && prunedOffset > beginOffset) {
+    if (!pages.savePrunedPrefix) return INCOMPLETE;
+    await pages.savePrunedPrefix(prunedOffset);
+  }
   const cumulative = [
     ...templates.map((templateId) => ({ identifierFilter: { TemplateFilter: { value: { templateId } } } })),
     ...(pages?.interfaces ?? []).map((interfaceId) => ({
@@ -114,6 +125,6 @@ async function readHistory<T>(
     cursor = pageEnd;
   }
   // Pruning may have removed a matching transaction from the requested range.
-  if (prunedOffset > beginOffset) return INCOMPLETE;
+  if (!pages && prunedOffset > beginOffset) return INCOMPLETE;
   return { outcome: 'absent', end };
 }

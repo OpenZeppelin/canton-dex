@@ -1,5 +1,5 @@
 import type { DexClient } from '@canton-dex/client';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { expect, it, vi } from 'vitest';
 import { saveActivityReference } from '../../app/activityReferences';
@@ -35,7 +35,7 @@ it('adds a faucet claim to the open activity list when the trader sends it, with
     expiresAt: new Date(Date.now() + 45_000).toISOString(),
   });
   client.faucet.submitClaim.mockResolvedValue({ grantId: 'grant-1', amounts });
-  client.faucet.loadClaim.mockResolvedValue({ grantId: 'grant-1', amounts });
+  client.faucet.listClaims.mockResolvedValue([{ grantId: 'grant-1', amounts }]);
   const wallet = createSnapWalletForTest();
   wallet.signClaim.mockResolvedValue({ signature: 'signed', fingerprint: signer.fingerprint });
   const connection = createWalletConnectionForTest('trader');
@@ -50,7 +50,7 @@ it('adds a faucet claim to the open activity list when the trader sends it, with
   expect(await row.findByText('Claimed 10 BASE')).toBeDefined();
 });
 
-it('checks one page of recorded claims at a time and keeps the other rows when one check fails', async () => {
+it('reads one page of claim receipts per request and retries a failed page', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   for (let index = 0; index <= 10; index++) {
     vi.setSystemTime(index * 1000);
@@ -58,29 +58,29 @@ it('checks one page of recorded claims at a time and keeps the other rows when o
   }
   vi.useRealTimers();
   const client = clientForTest();
-  client.faucet.loadClaim.mockImplementation((grantId) => {
-    if (grantId === 'grant-10') return Promise.reject(new Error('Your venue access was revoked.'));
-    return Promise.resolve(grantId === 'grant-9' ? null : { grantId, amounts });
-  });
+  client.faucet.listClaims
+    .mockRejectedValueOnce(new Error('The venue did not respond.'))
+    .mockImplementation((ids) =>
+      Promise.resolve(ids.filter((id) => id !== 'grant-9').map((grantId) => ({ grantId, amounts }))),
+    );
   renderActivity(client);
   await selectTab('Faucet claims');
 
-  const failed = within(await screen.findByRole('group', { name: 'Faucet claim grant-10' }));
-  expect(await failed.findByText('Your venue access was revoked.')).toBeDefined();
+  await screen.findByText('The venue did not respond.');
+  expect(client.faucet.listClaims).toHaveBeenCalledOnce();
+  expect(client.faucet.listClaims.mock.calls[0]?.[0]).toEqual(
+    Array.from({ length: 10 }, (_, index) => `grant-${String(10 - index)}`),
+  );
+  await clickButton('Try again');
   const unrecorded = within(screen.getByRole('group', { name: 'Faucet claim grant-9' }));
   expect(await unrecorded.findByText('Canton has not recorded this claim')).toBeDefined();
   expect(unrecorded.getByRole('button', { name: 'Check again' })).toBeDefined();
   const claimed = within(screen.getByRole('group', { name: 'Faucet claim grant-1' }));
   expect(await claimed.findByText('Claimed 10 BASE')).toBeDefined();
   expect(screen.queryByRole('group', { name: 'Faucet claim grant-0' })).toBeNull();
-  expect(client.faucet.loadClaim).toHaveBeenCalledTimes(10);
-
-  client.faucet.loadClaim.mockResolvedValueOnce({ grantId: 'grant-10', amounts });
-  fireEvent.click(failed.getByRole('button', { name: 'Try again' }));
-  expect(await failed.findByText('Claimed 10 BASE')).toBeDefined();
-  await clickButton('Load more');
+  await clickButton('Older');
   await screen.findByRole('group', { name: 'Faucet claim grant-0' });
-  await waitFor(() => {
-    expect(client.faucet.loadClaim).toHaveBeenCalledTimes(12);
-  });
+  expect(client.faucet.listClaims).toHaveBeenCalledTimes(3);
+  expect(client.faucet.listClaims.mock.lastCall?.[0]).toEqual(['grant-0']);
+  expect(screen.queryByRole('group', { name: 'Faucet claim grant-1' })).toBeNull();
 });

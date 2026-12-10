@@ -1,7 +1,11 @@
 import {
+  FaucetClaim,
   isSameDepositQuoteInput,
   isSameWithdrawalQuoteInput,
   isSwapSnapshotFor,
+  isVenueTime,
+  SwapRecoveryStatus,
+  LiquidityRequestStatus,
   verifyDepositLimits,
   verifyWithdrawalLimits,
 } from '@canton-dex/shared';
@@ -11,7 +15,6 @@ import type {
   DepositQuote,
   DepositQuoteInput,
   DepositRequestPage,
-  FaucetClaim,
   FaucetInstrument,
   FaucetPreparation,
   FaucetRequest,
@@ -19,10 +22,10 @@ import type {
   LiquidityRequestListQuery,
   LiquidityRequestPage,
   LiquidityRequestSummary,
-  LiquidityRequestStatus,
   LiquidityRequestSubmission,
   Onboarding,
   OnboardingApplication,
+  OwnSwapRequestPage,
   PartyChallenge,
   PartyChallengeRequest,
   PartyConfirmation,
@@ -202,6 +205,18 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
       throw new DexClientError('response', 'The venue returned another swap response.');
     return result;
   }
+  async function verifyVenueTime<T extends { reportedAtMs: number }>(pending: Promise<T>): Promise<T> {
+    const result = await pending;
+    if (!isVenueTime(result.reportedAtMs)) throw new DexClientError('response', 'The venue did not report its clock.');
+    return result;
+  }
+
+  async function verifySwapStatus(pending: Promise<unknown>, requestId: string): Promise<LiquidityRequestStatus> {
+    const result = await pending;
+    if (!Value.Check(LiquidityRequestStatus, result) || result.requestId !== requestId)
+      throw new DexClientError('response', 'The venue returned an invalid swap status.');
+    return result;
+  }
   const queryString = (query: Record<string, string>) => new URLSearchParams(query).toString();
   /** Sends to one liquidity request of the route and checks that the venue answered for that request. */
   async function sendLiquidityRequest<T extends { requestId: string }>(
@@ -230,7 +245,7 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
   const swapRoute = '/v1/swap-requests';
   const swapRecoveryRoute = `${swapRoute}/recovery`;
   const sendSwapRequest = <T>(id: string, action: string, ...rest: [RequestOptions?, Parameters<typeof send>[2]?]) =>
-    verifySwapResponse(send<T>(`${swapRoute}/${encodePathSegment(id)}${action}`, ...rest), { requestId: id });
+    send<T>(`${swapRoute}/${encodePathSegment(id)}${action}`, ...rest);
   const withdrawalRoute = '/v1/withdrawal-requests';
   const formatOnboardingPath = (id: string) => `/v1/onboardings/${encodePathSegment(id)}`;
   return {
@@ -253,6 +268,13 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
       /** The ledger receipt of a claimed grant, or null while Canton has recorded none. */
       loadClaim: (grantId: string, options?: RequestOptions) =>
         send<FaucetClaim | null>('/v1/faucet/claims/' + encodePathSegment(grantId), options, { nullable: true }),
+      /** Loads the trader's recorded receipts for a page of grant IDs. */
+      listClaims: async (grantIds: readonly string[], options?: RequestOptions) => {
+        const claims = await send<unknown>('/v1/faucet/claims/status', options, { body: { grantIds } });
+        if (!Value.Check(Type.Array(FaucetClaim), claims) || claims.some(({ grantId }) => !grantIds.includes(grantId)))
+          throw new DexClientError('response', 'The venue returned an invalid claim receipt.');
+        return claims;
+      },
     },
     onboarding: {
       /** The trader's own onboarding, or null before they have applied. */
@@ -291,11 +313,16 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
       listPositions: async (options?: RequestOptions) => send<Position[]>('/v1/positions', options),
     },
     swaps: {
-      prepareSnapSwap: (requestId: string, input: SwapSnapPrepare, options?: RequestOptions) =>
-        sendSwapRequest<SnapSwapPreparation | LiquidityRequestStatus>(requestId, '/prepare', options, {
+      prepareSnapSwap: async (requestId: string, input: SwapSnapPrepare, options?: RequestOptions) => {
+        const pending = sendSwapRequest<SnapSwapPreparation | LiquidityRequestStatus>(requestId, '/prepare', options, {
           method: 'PUT',
           body: input,
-        }),
+        });
+        const result = await pending;
+        return result.outcome === 'prepared'
+          ? verifySwapResponse(pending, { requestId })
+          : verifySwapStatus(pending, requestId);
+      },
       submitSnapSwap: (
         requestId: string,
         grantCid: string,
@@ -303,13 +330,15 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
         options?: RequestOptions,
       ) => {
         const query = queryString({ grantCid } satisfies SwapStatusQuery);
-        return sendSwapRequest<LiquidityRequestStatus>(requestId, `/submit?${query}`, options, { body: submission });
+        return verifySwapStatus(
+          sendSwapRequest(requestId, `/submit?${query}`, options, { body: submission }),
+          requestId,
+        );
       },
       prepareSwapRecovery: (inputAllocation: string, leg: SwapRecoveryQuery['leg'], options?: RequestOptions) => {
         const body = { inputAllocation, leg };
-        return verifySwapResponse(
-          send<SwapRecoveryPreparation>(`${swapRecoveryRoute}/prepare`, options, { body }),
-          body,
+        return verifyVenueTime(
+          verifySwapResponse(send<SwapRecoveryPreparation>(`${swapRecoveryRoute}/prepare`, options, { body }), body),
         );
       },
       submitSwapRecovery: (
@@ -321,7 +350,7 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
         const status = send<LiquidityRequestStatus>(`${swapRecoveryRoute}/submit?${query}`, options, {
           body: submission,
         });
-        return verifySwapResponse(status, { requestId: commandId });
+        return verifySwapStatus(status, commandId);
       },
       loadSwapAuthorization: (poolId: string, options?: RequestOptions) => {
         const query = { poolId } satisfies SwapSnapshotQuery;
@@ -335,21 +364,41 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
         { poolId, grantCid, settlementDeadline }: SwapDispatch,
         options?: RequestOptions,
       ) =>
-        sendSwapRequest<{ requestId: string }>(requestId, '/dispatch', options, {
-          method: 'PUT',
-          body: { poolId, grantCid, settlementDeadline },
-        }),
+        verifySwapResponse(
+          sendSwapRequest<{ requestId: string }>(requestId, '/dispatch', options, {
+            method: 'PUT',
+            body: { poolId, grantCid, settlementDeadline },
+          }),
+          { requestId },
+        ),
       listOwnSwapRequests: (query: SwapListQuery & RequestOptions = {}) =>
-        loadRequestPage<SwapRequestPage>(`${swapRoute}/mine`, query),
+        verifyVenueTime(loadRequestPage<OwnSwapRequestPage>(`${swapRoute}/mine`, query)),
       reconcileSwapRequest: (requestId: string, grantCid: string, options?: RequestOptions) => {
         const query = queryString({ grantCid } satisfies SwapStatusQuery);
-        return sendSwapRequest<LiquidityRequestStatus>(requestId, `/status?${query}`, options);
+        return verifySwapStatus(sendSwapRequest(requestId, `/status?${query}`, options), requestId);
       },
       listSwapRequests: (query: SwapListQuery & RequestOptions = {}) =>
         loadRequestPage<OperatorSwapRequestPage>(swapRoute, query),
       loadSwapRecovery: (inputAllocation: string, leg: SwapRecoveryQuery['leg'], options?: RequestOptions) => {
         const query = { inputAllocation, leg };
-        return verifySwapResponse(send<SwapRecovery>(`${swapRecoveryRoute}?${queryString(query)}`, options), query);
+        return verifyVenueTime(
+          verifySwapResponse(send<SwapRecovery>(`${swapRecoveryRoute}?${queryString(query)}`, options), query),
+        );
+      },
+      loadSwapRecoveryStatus: async (
+        inputAllocation: string,
+        leg: SwapRecoveryQuery['leg'],
+        options?: RequestOptions,
+      ) => {
+        const query = { inputAllocation, leg };
+        const status = await send<unknown>(`${swapRecoveryRoute}/status?${queryString(query)}`, options);
+        if (
+          !Value.Check(SwapRecoveryStatus, status) ||
+          status.inputAllocation !== inputAllocation ||
+          status.leg !== leg
+        )
+          throw new DexClientError('response', 'The venue returned a mismatched withdrawal status.');
+        return status;
       },
       /** Sends only the pool ID to the venue. The client prices the swap from the returned swap snapshot. */
       loadSwapSnapshot: async (poolId: string, options?: RequestOptions) => {

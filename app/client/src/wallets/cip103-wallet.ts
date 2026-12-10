@@ -318,6 +318,7 @@ export async function approveCip103SwapRecovery(
   reviewed: SwapRequest,
   leg: SwapRecovery['leg'],
   partyId: string,
+  onLateFailure?: (reason: Error) => void,
 ) {
   const { disclosedContract, synchronizerId, allocationInterfaceId } = recovery;
   const contractId = verifySwapRecovery(recovery, reviewed, leg, partyId);
@@ -341,13 +342,14 @@ export async function approveCip103SwapRecovery(
   });
   if (!Value.Check(activeAllocation, event))
     throw new Error('Your participant could not verify the swap allocation to withdraw.');
-  await wallet.approveTransaction({
+  const transaction = {
     commandId: await toSwapRecoveryCommandId(contractId),
     actAs: [partyId],
     synchronizerId,
     disclosedContracts: [disclosedContract],
     commands: [createSwapRecoveryExercise(allocationInterfaceId, contractId, partyId)],
-  });
+  };
+  await wallet.approveTransaction(transaction, onLateFailure);
 }
 
 export function isWalletConnected(connection: unknown): connection is { isConnected: true; isNetworkConnected: true } {

@@ -8,15 +8,15 @@ const MAX_TIMER_MS = 2 ** 31 - 1;
  * earlier time. A timer renders the caller again when the time comes, also without other updates. A time later than
  * the longest browser timer takes more than one timer.
  */
-export function useTimeReached(timeMs: number | undefined) {
-  const reached = timeMs !== undefined && Date.now() >= timeMs;
+export function useTimeReached(timeMs: number | undefined, getTimeMs = Date.now) {
+  const reached = timeMs !== undefined && getTimeMs() >= timeMs;
   const [checks, checkAgain] = useReducer((count: number) => count + 1, 0);
   useEffect(() => {
     if (timeMs === undefined || reached) return;
-    const timer = setTimeout(checkAgain, Math.min(timeMs - Date.now(), MAX_TIMER_MS));
+    const timer = setTimeout(checkAgain, Math.min(timeMs - getTimeMs(), MAX_TIMER_MS));
     return () => {
       clearTimeout(timer);
     };
-  }, [timeMs, reached, checks]);
+  }, [timeMs, reached, checks, getTimeMs]);
   return reached;
 }

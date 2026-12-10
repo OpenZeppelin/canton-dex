@@ -1,6 +1,5 @@
 import type {
   PoolSummary,
-  PreparedSubmission,
   SwapRecoveryQuery,
   SnapSwapPreparation,
   SwapListQuery,
@@ -10,11 +9,13 @@ import type {
 } from '@canton-dex/shared';
 import { toSwapSettlementId } from '@canton-dex/shared';
 import { sql, type InferResult } from 'kysely';
-import type { Db } from '../platform/database.js';
+import type { Db, StoredSwapRecoveryPreparation } from '../platform/database.js';
 import { HttpError } from '../platform/errors.js';
 import { toIsoInstant } from '../platform/helpers.js';
 
 const PAGE_SIZE = 25;
+const UNRESOLVED_RETRY_INTERVAL_MS = 30_000;
+const UNRESOLVED_RETRY_BATCH_SIZE = 8;
 
 /** PostgreSQL's bytea escape format keeps Daml Text, including NUL, in text and JSONB columns. */
 function encodeSwapIdentifier(id: string): string {
@@ -34,8 +35,15 @@ type CommittedSwapRequest = Omit<SwapRequest, 'inputReturned' | 'outputReleased'
 
 export function insertSwapRequest(db: Db, swap: CommittedSwapRequest) {
   return db
+    .with('withdrawals', (qb) =>
+      qb
+        .deleteFrom('swap_unindexed_withdrawals')
+        .where('trader_party', '=', swap.partyId)
+        .where('allocation_id', 'in', [swap.inputAllocation, swap.outputAllocation])
+        .returning(['allocation_id', 'update_id']),
+    )
     .insertInto('swap_requests')
-    .values({
+    .values((eb) => ({
       input_allocation: swap.inputAllocation,
       output_allocation: swap.outputAllocation,
       trader_party: swap.partyId,
@@ -48,29 +56,194 @@ export function insertSwapRequest(db: Db, swap: CommittedSwapRequest) {
       node_id: swap.nodeId,
       synchronizer_id: swap.synchronizerId,
       created_at: swap.createdAt,
-    })
-    .onConflict((c) => c.columns(['update_id', 'node_id']).doNothing())
+      input_withdrawal_update_id: eb
+        .selectFrom('withdrawals')
+        .select('update_id')
+        .where('allocation_id', '=', swap.inputAllocation),
+      output_withdrawal_update_id: eb
+        .selectFrom('withdrawals')
+        .select('update_id')
+        .where('allocation_id', '=', swap.outputAllocation),
+    }))
+    .onConflict((c) =>
+      c.columns(['update_id', 'node_id']).doUpdateSet((eb) => ({
+        input_withdrawal_update_id: eb.fn.coalesce(
+          'swap_requests.input_withdrawal_update_id',
+          'excluded.input_withdrawal_update_id',
+        ),
+        output_withdrawal_update_id: eb.fn.coalesce(
+          'swap_requests.output_withdrawal_update_id',
+          'excluded.output_withdrawal_update_id',
+        ),
+      })),
+    )
     .execute();
 }
 
 export async function markSwapAllocationWithdrawn(db: Db, partyId: string, allocationCid: string, updateId: string) {
+  let matched = false;
   for (const leg of ['input', 'output'] as const) {
-    await db
+    const result = await db
       .updateTable('swap_requests')
       .set({ [`${leg}_withdrawal_update_id`]: updateId })
       .where(`${leg}_allocation`, '=', allocationCid)
       .where('trader_party', '=', partyId)
-      .execute();
+      .executeTakeFirst();
+    if (result.numUpdatedRows > 0n) matched = true;
   }
+  if (matched) return;
+
+  // A withdrawal may be indexed before its swap exercise can be decoded.
+  const unresolved = db
+    .selectFrom('swap_unresolved_exercises')
+    .select('node_id')
+    .where((eb) => eb.or([eb('trader_party', '=', partyId), eb('trader_party', 'is', null)]))
+    .where((eb) =>
+      eb.or([
+        eb('input_allocation', '=', allocationCid),
+        eb('input_allocation', 'is', null),
+        eb('output_allocation', '=', allocationCid),
+        eb('output_allocation', 'is', null),
+      ]),
+    );
+  await sql`
+    INSERT INTO swap_unindexed_withdrawals (trader_party, allocation_id, update_id)
+    SELECT ${partyId}, ${allocationCid}, ${updateId} WHERE EXISTS (${unresolved})
+    ON CONFLICT DO NOTHING
+  `.execute(db);
 }
 
-export async function loadSwapHistoryOffset(db: Db, dvv: string) {
+export async function loadSwapHistoryCursor(db: Db, dvv: string) {
   const cursor = await db
     .selectFrom('swap_history_cursors')
-    .select('ledger_offset')
+    .select(['ledger_offset', 'pruned_through'])
     .where('dvv', '=', dvv)
     .executeTakeFirst();
-  return Number(cursor?.ledger_offset ?? 0);
+  return { offset: Number(cursor?.ledger_offset ?? 0), prunedThrough: Number(cursor?.pruned_through ?? 0) };
+}
+
+export async function saveSwapHistoryGap(db: Db, dvv: string, offset: number): Promise<void> {
+  const gap = String(offset);
+  await db
+    .insertInto('swap_history_cursors')
+    .values({ dvv, ledger_offset: gap, pruned_through: gap })
+    .onConflict((c) =>
+      c
+        .column('dvv')
+        .doUpdateSet({ ledger_offset: gap, pruned_through: gap })
+        .where('swap_history_cursors.ledger_offset', '<', gap),
+    )
+    .execute();
+}
+
+type UnresolvedSwap = {
+  dvv: string;
+  offset: number;
+  nodeId: number;
+  partyId?: string | undefined;
+  grantCid?: string | undefined;
+  requestId?: string | undefined;
+  inputAllocation?: string | undefined;
+  outputAllocation?: string | undefined;
+};
+
+const unresolvedRetryAt = sql<string>`clock_timestamp() + ${UNRESOLVED_RETRY_INTERVAL_MS} * interval '1 millisecond'`;
+
+export function saveUnresolvedSwap(db: Db, swap: UnresolvedSwap) {
+  return db
+    .insertInto('swap_unresolved_exercises')
+    .values({
+      dvv: swap.dvv,
+      ledger_offset: String(swap.offset),
+      node_id: swap.nodeId,
+      trader_party: swap.partyId,
+      grant_id: swap.grantCid,
+      request_id: swap.requestId && encodeSwapIdentifier(swap.requestId.toLowerCase()),
+      input_allocation: swap.inputAllocation,
+      output_allocation: swap.outputAllocation,
+      retry_at: unresolvedRetryAt,
+    })
+    .onConflict((c) => c.columns(['dvv', 'ledger_offset', 'node_id']).doUpdateSet({ retry_at: unresolvedRetryAt }))
+    .execute();
+}
+
+export function clearUnresolvedSwap(db: Db, dvv: string, offset: number, nodeId: number) {
+  return db
+    .deleteFrom('swap_unresolved_exercises')
+    .where('dvv', '=', dvv)
+    .where('ledger_offset', '=', String(offset))
+    .where('node_id', '=', nodeId)
+    .execute();
+}
+
+export async function listUnresolvedSwapOffsets(db: Db, dvv: string, prunedThrough: number) {
+  const rows = await db
+    .selectFrom('swap_unresolved_exercises')
+    .select('ledger_offset')
+    .distinct()
+    .where('dvv', '=', dvv)
+    .where('ledger_offset', '>', String(prunedThrough))
+    .where('retry_at', '<=', sql<string>`clock_timestamp()`)
+    .orderBy('ledger_offset')
+    .limit(UNRESOLVED_RETRY_BATCH_SIZE)
+    .execute();
+  return rows.map(({ ledger_offset }) => Number(ledger_offset));
+}
+
+export function deferUnresolvedSwapOffset(db: Db, dvv: string, offset: number) {
+  return db
+    .updateTable('swap_unresolved_exercises')
+    .set('retry_at', unresolvedRetryAt)
+    .where('dvv', '=', dvv)
+    .where('ledger_offset', '=', String(offset))
+    .execute();
+}
+
+/** Pruned evidence can still make an attempt uncertain, even though it cannot be read again. */
+export function suspendPrunedSwapRetries(db: Db, dvv: string, prunedOffset: number) {
+  return db
+    .updateTable('swap_unresolved_exercises')
+    .set('retry_at', sql<string>`'infinity'::timestamptz`)
+    .where('dvv', '=', dvv)
+    .where('ledger_offset', '<=', String(prunedOffset))
+    .execute();
+}
+
+function selectUnresolvedSwap(db: Db, intent: SwapIntentKey, exact: boolean) {
+  const pending = db.selectFrom('swap_unresolved_exercises').select('node_id');
+  const { partyId, grantCid, requestId } = intent;
+  if (exact)
+    return pending
+      .where('trader_party', '=', partyId)
+      .where('grant_id', '=', grantCid)
+      .where('request_id', '=', requestId.toLowerCase());
+  return pending
+    .where((eb) => eb.or([eb('trader_party', '=', partyId), eb('trader_party', 'is', null)]))
+    .where((eb) => eb.or([eb('grant_id', '=', grantCid), eb('grant_id', 'is', null)]))
+    .where((eb) => eb.or([eb('request_id', '=', requestId.toLowerCase()), eb('request_id', 'is', null)]));
+}
+
+export async function hasUnresolvedSwapAfter(
+  db: Db,
+  dvv: string,
+  intent: SwapIntentKey,
+  beginOffset: number,
+  exact = false,
+) {
+  return Boolean(
+    await selectUnresolvedSwap(db, intent, exact)
+      .where('dvv', '=', dvv)
+      .where('ledger_offset', '>', String(beginOffset))
+      .limit(1)
+      .executeTakeFirst(),
+  );
+}
+
+export function withSwapHistoryCursorLock<T>(db: Db, dvv: string, run: (trx: Db) => Promise<T>) {
+  return db.transaction().execute(async (trx) => {
+    await trx.selectFrom('swap_history_cursors').select('dvv').where('dvv', '=', dvv).forUpdate().executeTakeFirst();
+    return run(trx);
+  });
 }
 
 export function saveSwapHistoryPage(
@@ -117,7 +290,7 @@ export function saveRecoveryPreparation(
   db: Db,
   partyId: string,
   query: SwapRecoveryQuery,
-  preparation: PreparedSubmission,
+  preparation: StoredSwapRecoveryPreparation,
 ) {
   const column = `${query.leg}_recovery_preparation` as const;
   const prior = sql.ref(column);
@@ -130,7 +303,7 @@ export function saveRecoveryPreparation(
       [column]: sql`case when (${prior}->>'expiresAt')::timestamptz > clock_timestamp()
       then ${prior} else ${JSON.stringify(preparation)}::jsonb end`,
     })
-    .returning(sql<PreparedSubmission>`${prior}`.as('preparation'))
+    .returning(sql<StoredSwapRecoveryPreparation>`${prior}`.as('preparation'))
     .executeTakeFirst();
 }
 
@@ -216,6 +389,7 @@ export function selectSwapDispatch(db: Db, { partyId, grantCid, requestId }: Swa
     .selectFrom('swap_dispatches')
     .select([
       'synchronizer_id',
+      'begin_offset',
       sql<string | null>`snap_preparation->'snap'->>'expiresAt'`.as('snap_expires_at'),
       sql<SwapTerms | null>`snap_preparation->'terms'`.as('snap_terms'),
       sql<string>`ceil(extract(epoch from settlement_deadline) * 1000)`.as('settlement_deadline_ms'),
@@ -230,14 +404,15 @@ export type SwapDispatchRow = InferResult<ReturnType<typeof selectSwapDispatch>>
 /** An external wallet may have committed the intent without claiming it here. */
 export async function insertSwapDispatch(
   db: Db,
-  intent: SwapIntentKey & { settlementDeadline: string; synchronizerId: string },
+  intent: SwapIntentKey & { settlementDeadline: string; synchronizerId: string; beginOffset?: number },
   snap?: SnapSwapPreparation,
 ) {
-  const { partyId, grantCid, requestId, settlementDeadline, synchronizerId } = intent;
+  const { partyId, grantCid, requestId, settlementDeadline, synchronizerId, beginOffset = 0 } = intent;
+  const unresolved = selectUnresolvedSwap(db, intent, true);
   const result = await sql`
-    INSERT INTO swap_dispatches (trader_party, grant_cid, request_id, synchronizer_id, settlement_deadline, snap_preparation)
-    SELECT ${partyId}, ${grantCid}, ${requestId}::uuid, ${synchronizerId}, ${settlementDeadline}::timestamptz, ${snap ? JSON.stringify(snap) : null}::jsonb
-    WHERE NOT EXISTS (${selectCommittedSwap(db, intent)})
+    INSERT INTO swap_dispatches (trader_party, grant_cid, request_id, synchronizer_id, begin_offset, settlement_deadline, snap_preparation)
+    SELECT ${partyId}, ${grantCid}, ${requestId}::uuid, ${synchronizerId}, ${beginOffset}, ${settlementDeadline}::timestamptz, ${snap ? JSON.stringify(snap) : null}::jsonb
+    WHERE NOT EXISTS (${selectCommittedSwap(db, intent)}) AND NOT EXISTS (${unresolved})
     ON CONFLICT DO NOTHING
   `.execute(db);
   return result.numAffectedRows === 1n;

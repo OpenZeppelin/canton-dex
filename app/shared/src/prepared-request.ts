@@ -32,6 +32,7 @@ import {
   ALLOCATION_SENDER_SIDE,
   ALLOCATION_WITHDRAW_CHOICE,
   REQUEST_SWAP_CHOICE,
+  createVenueClock,
   isSwapDeadlineInRange,
   swapDeadlineMessage,
   toSwapRecoveryCommandId,
@@ -334,12 +335,13 @@ export async function verifyPreparedSwapRecovery(
   leg: SwapRecovery['leg'],
   partyId: string,
 ): Promise<{ hash: Uint8Array<ArrayBuffer>; amounts: TokenAmount[] }> {
-  const contractId = verifySwapRecovery(preparation, reviewed, leg, partyId);
+  const getVenueTimeMs = createVenueClock(preparation.reportedAtMs);
+  const contractId = verifySwapRecovery(preparation, reviewed, leg, partyId, getVenueTimeMs());
   const { snap, commandId, synchronizerId, allocationInterfaceId, disclosedContract } = preparation;
   const { root, metadata, inputs, consumedInputs, hash } = await verifyPreparedExercise(snap, partyId, 'swap recovery');
   const expires = toTimestampMicros(snap.expiresAt);
   verifyPreparedValue(
-    metadata.maxRecordTime === expires && expires > BigInt(Date.now()) * 1000n,
+    metadata.maxRecordTime === expires && expires > BigInt(getVenueTimeMs()) * 1000n,
     'The swap recovery signing window has expired or differs from the venue response',
   );
   const args = getRecordFields(root.chosenValue);

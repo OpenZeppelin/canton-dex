@@ -11,12 +11,11 @@ import {
 } from '@canton-dex/shared';
 import type {
   OperatorSwapRequestPage,
+  OwnSwapRequestPage,
   SnapSwapPreparation,
   SwapAuthorization,
   SwapDispatch,
   SwapListQuery,
-  SwapRecovery,
-  SwapRecoveryQuery,
   SwapSnapshot,
   SwapSnapPrepare,
   SwapTerms,
@@ -24,24 +23,20 @@ import type {
 import {
   getLedgerErrorStatus,
   ledgerTimeToleranceMs,
-  isContractEventsNotFound,
   requireText,
   signingWindowMs,
   toDisclosedContract,
 } from '../canton/helpers.js';
-import { findActiveContractEvent } from '../canton/ledger.js';
 import type { Caller } from '../iam/authentication.js';
 import { loadAccountParty } from '../iam/store.js';
 import { requestLedger, type RequestPool, type SigningParty } from '../liquidity-requests/request-ledger.js';
 import { requireSigningParty } from '../liquidity-requests/workflow.js';
 import type { Db } from '../platform/database.js';
 import { AccessDenied, HttpError, NotFound } from '../platform/errors.js';
-import { loadPackages } from '../venue/packages.js';
-import { loadVenueDvv, operatorLedger } from '../venue/pools.js';
 import type { PoolQueries } from '../venue/workflow.js';
 import { reconcileSwapRequests } from './discovery.js';
 import {
-  findOwnSwapLeg,
+  hasUnresolvedSwapAfter,
   insertSwapDispatch,
   loadSwapRequestPage,
   selectSwapConfirmation,
@@ -59,13 +54,6 @@ import {
 import { verifySwapSignature } from './verify-swap-signature.js';
 
 export type SwapServices = { readonly db: Db; readonly ledger: typeof swapLedger };
-
-async function findRegistryContract(dvv: string, id: string, includeBlob: boolean) {
-  return findActiveContractEvent(operatorLedger.api, id, dvv, includeBlob).catch((error: unknown) => {
-    if (!isContractEventsNotFound(error)) throw error;
-    return undefined;
-  });
-}
 
 function getSwapDeadlineBounds(ttlsMs: readonly number[]) {
   const minDeadlineMs = signingWindowMs + ledgerTimeToleranceMs;
@@ -139,8 +127,8 @@ function verifySwapGrant(pool: RequestPool, grantCid: string) {
   if (pool.grant.contractId !== grantCid) throw new HttpError(409, 'Pool access changed. Review the swap again.');
 }
 
-async function requireSwapHistory(db: Db) {
-  await reconcileSwapRequests(db).catch((cause: unknown) => {
+async function requireSwapHistory(db: Db, fresh = false) {
+  return reconcileSwapRequests(db, fresh).catch((cause: unknown) => {
     throw new HttpError(503, 'The venue cannot verify the swap history', undefined, { cause });
   });
 }
@@ -150,10 +138,17 @@ export async function claimSwapDispatch(db: Db, trader: Caller, requestId: strin
   const { party, pool } = await requireSwapPool(db, trader, poolId);
   if (party.wallet !== 'cip103') throw new HttpError(409, 'Prepare this swap with the Snap wallet.');
   verifySwapGrant(pool, grantCid);
-  const [ttlsMs] = await Promise.all([swapLedger.listMaximumTtlsMs(pool), requireSwapHistory(db)]);
+  const [ttlsMs, history] = await Promise.all([swapLedger.listMaximumTtlsMs(pool), requireSwapHistory(db, true)]);
   requireSwapDeadline(settlementDeadline, getSwapDeadlineBounds(ttlsMs));
   const { partyId, synchronizerId } = party;
-  const claimed = await insertSwapDispatch(db, { partyId, synchronizerId, requestId, grantCid, settlementDeadline });
+  const claimed = await insertSwapDispatch(db, {
+    partyId,
+    synchronizerId,
+    requestId,
+    grantCid,
+    settlementDeadline,
+    beginOffset: history.endOffset,
+  });
   if (!claimed)
     throw new HttpError(409, 'This swap may already have been submitted. Check your wallet and swap activity.');
   return { requestId };
@@ -181,13 +176,19 @@ export async function prepareSnapSwap(
     const preparation = row?.snap_preparation;
     if (row && (preparation?.poolId !== poolId || toSwapSettlementId(preparation.terms) !== toSwapSettlementId(terms)))
       throw createSwapIdConflict();
-    const status = await confirmSwapRequest(db, intent, row, terms);
-    if (status.outcome !== 'pending') return status;
-    if (preparation) {
+    if (row && preparation) {
+      const status = await confirmSwapRequest(db, intent, row, terms);
+      if (status.outcome !== 'pending') return status;
       if (isPreparationExpired(preparation.snap.expiresAt)) return status;
       requireSwapDeadline(settlementDeadline, preparation);
       return preparation;
     }
+    const confirmation = selectSwapConfirmation(db, intent, terms);
+    if ((await confirmation.executeTakeFirst())?.matches) return { requestId, outcome: 'confirmed' };
+    const history = await requireSwapHistory(db, true);
+    const committed = await confirmation.executeTakeFirst();
+    if (committed?.matches) return { requestId, outcome: 'confirmed' };
+    if (committed) throw createSwapIdConflict();
     const signing = await loadSwapSigningInputs(party, pool);
     requireSwapDeadline(settlementDeadline, signing);
     const candidates = await requestLedger.listTraderHoldings(trader, partyId);
@@ -201,7 +202,10 @@ export async function prepareSnapSwap(
     if (isPreparationExpired(snap.expiresAt))
       throw new HttpError(409, 'The swap preparation expired. Review the swap again.');
     const prepared: SnapSwapPreparation = { outcome: 'prepared', ...signing, requestId, terms, inputHoldingCid, snap };
-    if (await insertSwapDispatch(db, intent, prepared)) return prepared;
+    if (await insertSwapDispatch(db, { ...intent, beginOffset: history.endOffset }, prepared)) return prepared;
+    if (await selectSwapDispatch(db, intent).executeTakeFirst()) continue;
+    if ((await confirmation.executeTakeFirst())?.matches) return { requestId, outcome: 'confirmed' };
+    throw createSwapIdConflict();
   }
 }
 
@@ -240,7 +244,7 @@ export async function submitSnapSwap(
   return result;
 }
 
-async function requireOwnerParty(db: Db, trader: Caller) {
+export async function requireOwnerParty(db: Db, trader: Caller) {
   const partyId = await loadAccountParty(db, trader.account.id);
   if (!partyId) throw new HttpError(409, 'Verify your party to see your swaps', 'PARTY_REQUIRED');
   return partyId;
@@ -276,15 +280,24 @@ async function confirmSwapRequest(
       isPreparationExpired(deadline) &&
       (await requestLedger.isRecordTimePast(dispatch.synchronizer_id, deadline).catch(() => false));
   }
-  await requireSwapHistory(db);
+  const history = await requireSwapHistory(db, expired);
+  const beginOffset = Number(dispatch?.begin_offset);
+  const covered =
+    expired &&
+    beginOffset >= history.prunedThrough &&
+    !(await hasUnresolvedSwapAfter(db, history.dvv, intent, beginOffset));
+  // Read after the unresolved check so a pair repaired atomically cannot disappear between these reads.
   const found = await committed.executeTakeFirst();
   if (found?.matches) return { requestId, outcome: 'confirmed' };
   if (found && signingTerms) throw createSwapIdConflict();
-  return { requestId, outcome: expired ? 'expired' : 'pending' };
+  return { requestId, outcome: covered ? 'expired' : 'pending' };
 }
 
-export async function listOwnSwapRequests(db: Db, trader: Caller, query: SwapListQuery) {
-  return loadSwapRequestPage(db, { partyId: await requireOwnerParty(db, trader) }, query);
+export async function listOwnSwapRequests(db: Db, trader: Caller, query: SwapListQuery): Promise<OwnSwapRequestPage> {
+  const partyId = await loadAccountParty(db, trader.account.id);
+  if (!partyId) return { items: [], nextCursor: null, reportedAtMs: Date.now(), requiresParty: true };
+  const page = await loadSwapRequestPage(db, { partyId }, query);
+  return { ...page, reportedAtMs: Date.now() };
 }
 
 export async function listSwapRequests(
@@ -295,42 +308,4 @@ export async function listSwapRequests(
   const result = await services.loadOperatorPools(operator);
   const pools = result.outcome === 'delegated' ? result.pools : [];
   return { ...(await loadSwapRequestPage(services.db, { pools }, query)), pools };
-}
-
-export async function requireOwnSwapLeg(db: Db, trader: Caller, query: SwapRecoveryQuery) {
-  const partyId = await requireOwnerParty(db, trader);
-  const historyFailure = await reconcileSwapRequests(db).catch((cause: unknown) => ({ cause }));
-  const row = await findOwnSwapLeg(db, partyId, query);
-  if (row) return { ...row, historyComplete: !historyFailure };
-  if (historyFailure)
-    throw new HttpError(503, 'Swap history unavailable. Cannot verify this allocation.', undefined, historyFailure);
-  throw new HttpError(404, 'Swap allocation not found for this account');
-}
-
-export async function loadSwapRecovery(db: Db, trader: Caller, query: SwapRecoveryQuery): Promise<SwapRecovery> {
-  return loadRecoveryAllocation(await requireOwnSwapLeg(db, trader, query), query);
-}
-
-export const createAllocationWithdrawnError = () => new HttpError(409, 'This allocation has already been withdrawn');
-
-export async function loadRecoveryAllocation(
-  row: Awaited<ReturnType<typeof requireOwnSwapLeg>>,
-  query: SwapRecoveryQuery,
-): Promise<SwapRecovery> {
-  if (Date.parse(row.settlementDeadline) >= Date.now())
-    throw new HttpError(409, 'You can withdraw this allocation after the settlement deadline');
-  if (row.withdrawalUpdateId) throw createAllocationWithdrawnError();
-  const [dvv, { allocation }] = await Promise.all([
-    operatorLedger.loadPrimaryParty().then(loadVenueDvv),
-    loadPackages(),
-  ]);
-  if (!dvv) throw new HttpError(503, 'The venue cannot read the allocation');
-  const event = await findRegistryContract(dvv, row.cid, true);
-  if (!event?.createdEventBlob) throw new HttpError(409, 'The allocation changed. Refresh swap activity.');
-  return {
-    ...query,
-    synchronizerId: row.synchronizerId,
-    allocationInterfaceId: allocation.id,
-    disclosedContract: toDisclosedContract(event),
-  };
 }

@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { type SwapAuthorization, type SwapRecovery, type SwapRequestPage } from '@canton-dex/shared';
+import {
+  type OwnSwapRequestPage,
+  type SwapAuthorization,
+  type SwapRecovery,
+  type SwapRequestPage,
+} from '@canton-dex/shared';
 import { describe, expect, it, vi } from 'vitest';
 import * as discovery from '../../../src/swaps/discovery.js';
 import { insertSwapDispatch } from '../../../src/swaps/store.js';
@@ -11,6 +16,7 @@ import {
   createSwapTerms,
   linkTrader,
   mockContractLookup,
+  swapHistoryForTest,
 } from '../../swap-fixture.js';
 import { hasDatabase, toSubject, useOnboardingApp } from '../onboarding/harness.js';
 
@@ -67,7 +73,7 @@ describe.skipIf(!hasDatabase)('swap authorization and recovery', () => {
         grantCid,
         settlementDeadline: new Date(Date.now() + remainingMs).toISOString(),
       });
-    const history = vi.spyOn(discovery, 'reconcileSwapRequests').mockResolvedValue(undefined);
+    const history = vi.spyOn(discovery, 'reconcileSwapRequests').mockResolvedValue(swapHistoryForTest);
     history.mockRejectedValueOnce(new Error('Ledger unavailable'));
     expect((await claim('access', 300000)).statusCode).toBe(503);
     expect((await claim('access', 1)).statusCode).toBe(409);
@@ -167,8 +173,9 @@ describe.skipIf(!hasDatabase)('swap authorization and recovery', () => {
     const ids = (page: SwapRequestPage) => page.items.map((item) => item.inputAllocation);
     expect((await app.requestAnonymously('GET', '/v1/swap-requests/mine')).statusCode).toBe(401);
     expect((await app.request(subject, 'GET', '/v1/swap-requests')).statusCode).toBe(403);
-    const own = (await app.request(subject, 'GET', '/v1/swap-requests/mine')).json<SwapRequestPage>();
+    const own = (await app.request(subject, 'GET', '/v1/swap-requests/mine')).json<OwnSwapRequestPage>();
     expect(ids(own)).toEqual([recoveredInput, 'first-input']);
+    expect(Number.isSafeInteger(own.reportedAtMs)).toBe(true);
     expect(own.items[0]).toMatchObject({ inputReturned: true, outputReleased: false, terms });
     const byTrader = '?search=' + encodeURIComponent(partyId);
     expect(
@@ -181,7 +188,7 @@ describe.skipIf(!hasDatabase)('swap authorization and recovery', () => {
       ids((await app.request('operator', 'GET', '/v1/swap-requests?search=BASE')).json<SwapRequestPage>()),
     ).toEqual([recoveredInput, 'first-input']);
     expect((await app.request(subject, 'GET', '/v1/swap-requests/mine?cursor=other-input')).statusCode).toBe(400);
-    const history = vi.spyOn(discovery, 'reconcileSwapRequests').mockResolvedValue(undefined);
+    const history = vi.spyOn(discovery, 'reconcileSwapRequests').mockResolvedValue(swapHistoryForTest);
     const { lookup } = mockDepositVenue('no-active-grant');
     mockContractLookup(lookup, 'registry:Allocation:Allocation');
     const query = `/v1/swap-requests/recovery?inputAllocation=${recoveredInput}`;
@@ -190,13 +197,30 @@ describe.skipIf(!hasDatabase)('swap authorization and recovery', () => {
     expect((await app.request('swap-other-owner', 'GET', path)).statusCode).toBe(404);
     expect((await app.request('operator', 'GET', path)).statusCode).toBe(404);
     history.mockRejectedValue(new Error('History unavailable'));
+    const statusPath = `/v1/swap-requests/recovery/status?inputAllocation=${recoveredInput}&leg=`;
+    history.mockClear();
+    expect((await app.request(subject, 'GET', statusPath + 'input')).json()).toEqual({
+      inputAllocation: recoveredInput,
+      leg: 'input',
+      allocationCid: recoveredInput,
+      outcome: 'confirmed',
+    });
+    expect(history).not.toHaveBeenCalled();
+    expect((await app.request(subject, 'GET', statusPath + 'output')).json()).toEqual({
+      inputAllocation: recoveredInput,
+      leg: 'output',
+      allocationCid: 'second-output',
+      outcome: 'pending',
+    });
     const unavailable = await app.request('swap-other-owner', 'GET', path);
     expect(unavailable.statusCode).toBe(503);
     expect(unavailable.json()).toMatchObject({ detail: 'Swap history unavailable. Cannot verify this allocation.' });
     const recovery = (await app.request(subject, 'GET', path)).json<SwapRecovery>();
+    expect(Number.isSafeInteger(recovery.reportedAtMs)).toBe(true);
     expect(recovery).toEqual({
       inputAllocation: recoveredInput,
       leg: 'output',
+      reportedAtMs: recovery.reportedAtMs,
       synchronizerId: 'sync',
       allocationInterfaceId: venueTemplates.allocation.id,
       disclosedContract: {

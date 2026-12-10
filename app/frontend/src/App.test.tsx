@@ -12,7 +12,7 @@ import { App } from './App';
 import type { AuthAdapter, AuthState } from './auth/keycloak';
 import { createPoolForTest } from './test/client';
 import { clickButton, clientForTest, createOnboardingIn, createParty, selectTab, signer } from './test/onboarding';
-import { createSwapRecoveryForTest, createSwapRequestForTest } from './test/swaps';
+import { createSwapRecoveryForTest, createSwapRecoveryStatusForTest, createSwapRequestForTest } from './test/swaps';
 import {
   createCip103WalletForTest,
   createPartySetupWizardForTest,
@@ -1076,11 +1076,12 @@ it('opens the Account activity from a link, on reload and on back, and withdraws
   });
   client.pools.listPools.mockResolvedValue([{ ...bitcoinPool, hasPoolAccess: false }]);
   client.swaps.listOwnSwapRequests
-    .mockResolvedValueOnce({ items: [swap], nextCursor: null })
-    .mockResolvedValue({ items: [{ ...swap, inputReturned: true }], nextCursor: null });
+    .mockResolvedValueOnce({ items: [swap], nextCursor: null, reportedAtMs: Date.now() })
+    .mockResolvedValue({ items: [{ ...swap, inputReturned: true }], nextCursor: null, reportedAtMs: Date.now() });
   client.swaps.loadSwapRecovery.mockImplementation((_inputAllocation, leg) =>
     Promise.resolve(createSwapRecoveryForTest(swap, leg)),
   );
+  client.swaps.loadSwapRecoveryStatus.mockResolvedValue(createSwapRecoveryStatusForTest(swap, 'input'));
   const recover = vi
     .spyOn(await import('@canton-dex/client/wallets'), 'approveCip103SwapRecovery')
     .mockResolvedValue(undefined);
@@ -1104,7 +1105,7 @@ it('opens the Account activity from a link, on reload and on back, and withdraws
   await clickButton('Withdraw 10 dCBTC');
   await screen.findByText('Returned');
   expect(recover.mock.calls).toEqual([
-    [cip103Wallet, createSwapRecoveryForTest(swap, 'input'), swap, 'input', party.partyId],
+    [cip103Wallet, createSwapRecoveryForTest(swap, 'input'), swap, 'input', party.partyId, expect.any(Function)],
   ]);
   expect(client.swaps.loadSwapAuthorization).not.toHaveBeenCalled();
 

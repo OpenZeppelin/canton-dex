@@ -73,11 +73,12 @@ export function toSettlementId<K extends LiquidityRequestKind>(
   return `${kind}:${[terms.requestId, ...amounts.map(decimalToUnits), deadline].join(':')}`;
 }
 
-/** Where a prepared liquidity request stands: locked by Canton, still open, or past the time it could commit. */
-export interface LiquidityRequestStatus {
-  outcome: 'confirmed' | 'pending' | 'expired';
-  requestId: string;
-}
+/** Where a request stands: recorded by Canton, still open, or past the time it could commit. */
+export const LiquidityRequestStatus = Type.Object({
+  requestId: Type.String(),
+  outcome: Type.Union([Type.Literal('confirmed'), Type.Literal('pending'), Type.Literal('expired')]),
+});
+export type LiquidityRequestStatus = Static<typeof LiquidityRequestStatus>;
 
 export interface PoolInstrument {
   admin: string;

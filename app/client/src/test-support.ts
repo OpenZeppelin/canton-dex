@@ -220,6 +220,7 @@ export const recordedSwap: SwapRequest = {
 export const snapRecovery = {
   inputAllocation: recordedSwap.inputAllocation,
   leg: 'input',
+  reportedAtMs: Date.parse('2026-01-01T00:00:00Z'),
   commandId: 'withdraw-swap-hash',
   snap: snapDeposit.snap,
   synchronizerId: snapSwap.command.synchronizerId,

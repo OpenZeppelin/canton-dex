@@ -155,6 +155,7 @@ it.concurrent(
     await wallet.approvePing(challenge);
     await trader.client.onboarding.confirmPartyChallenge(id, { preparationId: challenge.preparationId });
     await fundCip103Wallet(trader, wallet, pool.baseSymbol, pool.quoteSymbol);
+    const otherSession = await trader.signInAgain();
     const swaps = trader.client.swaps;
     const authorization = await swaps.loadSwapAuthorization(pool.poolId);
     const { command } = authorization;
@@ -168,7 +169,6 @@ it.concurrent(
       minOut: '1',
       settlementDeadline,
     } as const;
-    const otherSession = await trader.signInAgain();
     const disconnected = {
       ...wallet,
       async approveTransaction(transaction: Parameters<Cip103Wallet['approveTransaction']>[0]) {

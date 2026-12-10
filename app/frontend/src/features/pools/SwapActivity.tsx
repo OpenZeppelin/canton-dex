@@ -1,8 +1,8 @@
 import type { DexClient, PoolSummary, SwapRequest } from '@canton-dex/client';
-import { approveCip103SwapRecovery } from '@canton-dex/client/wallets';
-import { SwapListQuery } from '@canton-dex/shared';
+import { approveCip103SwapRecovery, isUserRejection } from '@canton-dex/client/wallets';
+import { createVenueClock, SwapListQuery } from '@canton-dex/shared';
 import { Badge, Button, Card, Input, Label, LoadingButton } from '@openzeppelin/ui-components';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
 import { useWalletConnection } from '../../app/walletConnection';
 import { DefinitionList } from './DefinitionList';
@@ -21,34 +21,88 @@ import { useTimeReached } from './useTimeReached';
 import './pools.css';
 
 const RECOVERY_CHECK_INTERVAL_MS = 2_000;
-const MAX_RECOVERY_CHECKS = 15;
+const RECOVERY_CHECK_TIMEOUT_MS = 30_000;
+const PARTY_CHECK_INTERVAL_MS = 5_000;
 
 /**
- * Where the withdrawal of a leg went: the CIP-0103 wallet submitted it, the venue received the Snap signature, or the
- * answer never came back.
+ * The CIP-0103 wallet received the request, the venue received the Snap signature, or the answer never came back.
  */
 type Submission = 'wallet' | 'venue' | 'unknown';
 
 const submissionNotes: Record<Submission, string> = {
-  wallet: 'Your wallet submitted the withdrawal.',
+  wallet: 'Your wallet was asked to withdraw the allocation.',
   venue: 'The venue received your signed withdrawal.',
   unknown: 'Your signed withdrawal may have reached Canton.',
 };
+
+type WithdrawalProgress = { attempt: symbol } & (
+  | { outcome: 'signing' | 'confirmed' | 'unconfirmed'; error?: never }
+  | { outcome: 'pending'; source: Submission; error?: Error }
+  | { outcome: 'rejected'; error: Error }
+);
+type Withdrawals = Partial<Record<SwapLeg, WithdrawalProgress>>;
+
+function useWithdrawalEvidence(
+  client: DexClient,
+  inputAllocation: string,
+  leg: SwapLeg,
+  expectedCid: string,
+  withdrawal: WithdrawalProgress | undefined,
+  setWithdrawals: Dispatch<SetStateAction<Withdrawals>>,
+) {
+  useEffect(() => {
+    if (withdrawal?.outcome !== 'pending') return;
+    const { attempt } = withdrawal;
+    const controller = new AbortController();
+    let nextCheck: ReturnType<typeof setTimeout>;
+    const timeout = setTimeout(() => {
+      finish('unconfirmed');
+    }, RECOVERY_CHECK_TIMEOUT_MS);
+
+    function finish(outcome: 'confirmed' | 'unconfirmed') {
+      if (controller.signal.aborted) return;
+      controller.abort();
+      setWithdrawals((current) =>
+        current[leg] === withdrawal ? { ...current, [leg]: { attempt, outcome } } : current,
+      );
+    }
+
+    async function checkWithdrawal() {
+      const status = await client.swaps
+        .loadSwapRecoveryStatus(inputAllocation, leg, { signal: controller.signal })
+        .catch(() => undefined);
+      if (controller.signal.aborted) return;
+      if (
+        status?.outcome === 'confirmed' &&
+        status.inputAllocation === inputAllocation &&
+        status.leg === leg &&
+        status.allocationCid === expectedCid
+      )
+        finish('confirmed');
+      else nextCheck = setTimeout(() => void checkWithdrawal(), RECOVERY_CHECK_INTERVAL_MS);
+    }
+
+    void checkWithdrawal();
+    return () => {
+      controller.abort();
+      clearTimeout(timeout);
+      clearTimeout(nextCheck);
+    };
+  }, [client, inputAllocation, leg, expectedCid, withdrawal, setWithdrawals]);
+}
 
 /** One swap request with the ledger evidence of each allocation, and its withdrawal after the deadline. */
 function SwapActivityItem({
   client,
   swap,
   pool,
-  search,
-  cursor,
+  getVenueTimeMs,
   keyIndex,
 }: {
   client: DexClient;
   swap: SwapRequest;
   pool: PoolSummary | undefined;
-  search: string;
-  cursor: string | undefined;
+  getVenueTimeMs: () => number;
   /** The Snap key index, or undefined while the trader's entry is not a valid index. */
   keyIndex: number | undefined;
 }) {
@@ -56,55 +110,35 @@ function SwapActivityItem({
   const heading = useRef<HTMLHeadingElement>(null);
   const { connection, snapSession, cip103Wallet } = useWalletConnection();
   // The allocations open strictly after the deadline.
-  const deadlinePassed = useTimeReached(Date.parse(swap.terms.settlementDeadline) + 1);
-  const [submitted, setSubmitted] = useState<Partial<Record<SwapLeg, Submission>>>({});
-  const [checking, setChecking] = useState(false);
-  const [observed, setObserved] = useState<SwapRequest>();
+  const deadlinePassed = useTimeReached(Date.parse(swap.terms.settlementDeadline) + 1, getVenueTimeMs);
+  const [withdrawals, setWithdrawals] = useState<Withdrawals>({});
   const [recovering, setRecovering] = useState<SwapLeg>();
   const { amountIn, minOut, legs } = getSwapLegs(
     {
       ...swap,
-      inputReturned: swap.inputReturned || observed?.inputReturned === true,
-      outputReleased: swap.outputReleased || observed?.outputReleased === true,
+      inputReturned: swap.inputReturned || withdrawals.input?.outcome === 'confirmed',
+      outputReleased: swap.outputReleased || withdrawals.output?.outcome === 'confirmed',
     },
     pool,
   );
   const hasOpenLeg = legs.some(({ done }) => !done);
-  const awaitingEvidence = legs.some(({ leg, done }) => !done && submitted[leg]);
   const canRecover = Boolean(cip103Wallet || (snapSession && keyIndex !== undefined));
-  const inputAllocation = swap.inputAllocation;
-
-  useEffect(() => {
-    if (!checking || !awaitingEvidence) return;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    let checks = 0;
-    async function checkWithdrawal() {
-      const page = await client.swaps
-        .listOwnSwapRequests({
-          ...(cursor && { cursor }),
-          ...(search && { search }),
-          signal: controller.signal,
-        })
-        .catch(() => undefined);
-      if (controller.signal.aborted) return;
-      const row = page?.items.find((item) => item.inputAllocation === inputAllocation);
-      if (row) setObserved(row);
-      if (++checks < MAX_RECOVERY_CHECKS) timer = setTimeout(() => void checkWithdrawal(), RECOVERY_CHECK_INTERVAL_MS);
-      else setChecking(false);
-    }
-    void checkWithdrawal();
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [awaitingEvidence, checking, client, cursor, inputAllocation, search, submitted]);
-
-  function markSubmitted(leg: SwapLeg, submission: Submission) {
-    setSubmitted((current) => ({ ...current, [leg]: submission }));
-    setChecking(true);
-    focusShownElement(heading.current);
-  }
+  useWithdrawalEvidence(
+    client,
+    swap.inputAllocation,
+    'input',
+    swap.inputAllocation,
+    swap.inputReturned ? undefined : withdrawals.input,
+    setWithdrawals,
+  );
+  useWithdrawalEvidence(
+    client,
+    swap.inputAllocation,
+    'output',
+    swap.outputAllocation,
+    swap.outputReleased ? undefined : withdrawals.output,
+    setWithdrawals,
+  );
 
   // The venue lists only the swaps of the account's verified party. The recovery endpoints use the owner of the listed
   // swap, so the recovery needs no pool grant or onboarding.
@@ -112,12 +146,31 @@ function SwapActivityItem({
     const session = snapSession;
     const wallet = cip103Wallet;
     if (!session && !wallet) return;
+    const attempt = Symbol();
+    function updateWithdrawal(progress: WithdrawalProgress) {
+      setWithdrawals((current) => {
+        const previous = current[leg];
+        if (
+          previous?.attempt !== attempt ||
+          previous.outcome === 'confirmed' ||
+          previous.outcome === 'rejected' ||
+          (progress.outcome === 'pending' && progress.source === 'wallet' && previous.outcome !== 'signing')
+        )
+          return current;
+        return { ...current, [leg]: progress };
+      });
+    }
+    function markPending(source: Submission, error?: Error) {
+      updateWithdrawal({ attempt, outcome: 'pending', source, ...(error && { error }) });
+      focusShownElement(heading.current);
+    }
     const verifyCurrentWallet = () => {
       const current = connection.getSnapshot();
       if (current.snapSession !== session || current.cip103Wallet !== wallet)
         throw new Error('The wallet connection changed. Try the withdrawal again.');
     };
     setRecovering(leg);
+    setWithdrawals((current) => ({ ...current, [leg]: { attempt, outcome: 'signing' } }));
     if (session) {
       if (keyIndex === undefined) return;
       const preparation = await client.swaps.prepareSwapRecovery(swap.inputAllocation, leg);
@@ -125,12 +178,15 @@ function SwapActivityItem({
       const { signature } = await session.wallet.signSwapRecovery(preparation, swap, leg, swap.partyId, keyIndex);
       verifyCurrentWallet();
       const result = await client.swaps.submitSwapRecovery(preparation, { signature }).catch((cause: unknown) => {
-        if (!isRejectedSignature(cause)) markSubmitted(leg, 'unknown');
+        if (!isRejectedSignature(cause)) markPending('unknown');
         throw cause;
       });
       if (result.outcome === 'expired')
         throw new Error('The withdrawal expired before Canton recorded it. Withdraw the allocation again.');
-      markSubmitted(leg, 'venue');
+      if (result.outcome === 'confirmed') {
+        updateWithdrawal({ attempt, outcome: 'confirmed' });
+        focusShownElement(heading.current);
+      } else markPending('venue');
       return;
     }
     if (!wallet) return;
@@ -138,11 +194,14 @@ function SwapActivityItem({
     try {
       const allocation = await client.swaps.loadSwapRecovery(swap.inputAllocation, leg);
       verifyCurrentWallet();
-      await approveCip103SwapRecovery(wallet, allocation, swap, leg, swap.partyId);
+      await approveCip103SwapRecovery(wallet, allocation, swap, leg, swap.partyId, (error) => {
+        if (isUserRejection(error)) updateWithdrawal({ attempt, outcome: 'rejected', error });
+        else markPending('unknown', error);
+      });
     } finally {
       wallet.release?.();
     }
-    markSubmitted(leg, 'wallet');
+    markPending('wallet');
   });
 
   return (
@@ -173,38 +232,47 @@ function SwapActivityItem({
         ]}
       />
       <ul aria-label="Allocations" className="grid gap-3">
-        {legs.map(({ leg, name, allocation, done, state, recover }) => (
-          <li key={leg} className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
-            <span className="grid gap-1 text-sm">
-              {name}
-              <code title={allocation} className="text-muted-foreground text-xs">
-                {formatShortId(allocation)}
-              </code>
-            </span>
-            <span className="flex flex-wrap items-center gap-3">
-              <Badge tone={done ? 'success' : 'neutral'} label={state} />
-              {!done && deadlinePassed && (
-                <LoadingButton
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  loading={recovery.pending && recovering === leg}
-                  disabled={!canRecover || recovery.pending || (checking && submitted[leg] !== undefined)}
-                  onClick={() => void recovery.perform(leg)}
-                >
-                  {recover}
-                </LoadingButton>
+        {legs.map(({ leg, name, allocation, done, state, recover }) => {
+          const withdrawal = withdrawals[leg];
+          return (
+            <li key={leg} className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
+              <span className="grid gap-1 text-sm">
+                {name}
+                <code title={allocation} className="text-muted-foreground text-xs">
+                  {formatShortId(allocation)}
+                </code>
+              </span>
+              <span className="flex flex-wrap items-center gap-3">
+                <Badge tone={done ? 'success' : 'neutral'} label={state} />
+                {!done && deadlinePassed && (
+                  <LoadingButton
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    loading={recovery.pending && recovering === leg}
+                    disabled={!canRecover || recovery.pending || withdrawal?.outcome === 'pending'}
+                    onClick={() => void recovery.perform(leg)}
+                  >
+                    {recover}
+                  </LoadingButton>
+                )}
+              </span>
+              {!done && withdrawal?.outcome === 'pending' && (
+                <p className="pool-caption basis-full">
+                  {submissionNotes[withdrawal.source]} This list shows the change when Canton records it.
+                </p>
               )}
-            </span>
-            {!done && submitted[leg] && (
-              <p className="pool-caption basis-full">
-                {checking
-                  ? `${submissionNotes[submitted[leg]]} This list shows the change when Canton records it.`
-                  : 'Canton has not confirmed this withdrawal. Refresh swap activity or request the withdrawal again.'}
-              </p>
-            )}
-          </li>
-        ))}
+              {!done && withdrawal?.outcome === 'unconfirmed' && (
+                <p className="pool-caption basis-full">
+                  Canton has not confirmed this withdrawal. Refresh swap activity or request the withdrawal again.
+                </p>
+              )}
+              {!done && (
+                <ErrorBanner error={withdrawal?.error} title="Could not withdraw the allocation" size="compact" />
+              )}
+            </li>
+          );
+        })}
       </ul>
       {hasOpenLeg && !deadlinePassed && (
         <p className="pool-caption">You can withdraw the open allocations after the settlement deadline.</p>
@@ -229,6 +297,21 @@ export function SwapActivity({ client }: { client: DexClient }) {
   const { results, search, pending, failure, loadPage } = useRequestPages(client.swaps.listOwnSwapRequests);
   const pools = useAsync((signal) => client.pools.listPools({ signal }));
   const poolsById = new Map(pools.data?.map((pool) => [pool.poolId, pool]));
+  const reportedAtMs = results?.reportedAtMs;
+  const getVenueTimeMs = useMemo(
+    () => (reportedAtMs === undefined ? Date.now : createVenueClock(reportedAtMs)),
+    [reportedAtMs],
+  );
+  const requiresParty = results?.requiresParty;
+  useEffect(() => {
+    if (!requiresParty) return;
+    const timer = setInterval(() => void loadPage(search), PARTY_CHECK_INTERVAL_MS);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [requiresParty, loadPage, search]);
+
+  if (requiresParty && !failure) return <p role="status">Verify your party to see your swaps.</p>;
 
   return (
     <div className="flex flex-col gap-6">
@@ -290,14 +373,13 @@ export function SwapActivity({ client }: { client: DexClient }) {
       {results?.items.length === 0 && <p>{search ? 'No matching swaps.' : 'No swaps yet.'}</p>}
       {results && results.items.length > 0 && (
         <ul aria-label="Swaps" className="grid gap-4">
-          {results.items.map((swap, index) => (
+          {results.items.map((swap) => (
             <li key={swap.inputAllocation}>
               <SwapActivityItem
                 client={client}
                 swap={swap}
                 pool={poolsById.get(swap.poolId)}
-                search={search}
-                cursor={results.items[index - 1]?.inputAllocation}
+                getVenueTimeMs={getVenueTimeMs}
                 keyIndex={parseSnapKeyIndex(keyIndexText)}
               />
             </li>

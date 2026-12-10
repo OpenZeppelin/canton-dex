@@ -96,7 +96,12 @@ export function useSwapAuthorization(client: DexClient, poolId: string) {
   }
 
   async function checkIntent(intent: SwapIntent) {
-    applyStatus(intent, await client.swaps.reconcileSwapRequest(intent.requestId, intent.grantCid));
+    const { requestId, grantCid } = intent;
+    const result = await client.swaps.reconcileSwapRequest(requestId, grantCid).catch((cause: unknown) => {
+      if (isIntentSaved(requestId)) throw cause;
+    });
+    if (!isIntentSaved(requestId)) discardIntent(requestId);
+    else if (result) applyStatus(intent, result);
   }
 
   const pendingIntent = status?.outcome === 'pending' ? status.intent : undefined;
@@ -119,6 +124,7 @@ export function useSwapAuthorization(client: DexClient, poolId: string) {
     const requestId = crypto.randomUUID();
     // The wallet can report a failure after the approval returned. Only a rejection proves that nothing was submitted.
     const onLateFailure = (reason: Error) => {
+      if (!isIntentSaved(requestId)) return;
       if (isUserRejection(reason)) discardIntent(requestId);
       if (mounted.current) setLateFailure(reason);
     };

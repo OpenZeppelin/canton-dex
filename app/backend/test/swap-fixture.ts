@@ -6,9 +6,13 @@ import type { LedgerApi } from '../src/canton/ledger.js';
 import { requestLedger } from '../src/liquidity-requests/request-ledger.js';
 import * as discovery from '../src/swaps/discovery.js';
 import type { insertSwapDispatch } from '../src/swaps/store.js';
+import * as swapLedger from '../src/swaps/swap-ledger.js';
 import { depositPoolId } from './deposit-fixture.js';
 import { createFakeLedger } from './ledger-fixture.js';
 import { APPROVE, createDelegated, type useOnboardingApp } from './unit/onboarding/harness.js';
+
+export const swapHistoryForTest = { dvv: 'dvv', endOffset: 0, prunedThrough: 0 };
+import { venueTemplates } from './venue-fixture.js';
 
 /** An approved trader whose CIP-0103 party the DEX linked through a Ping. */
 export async function linkTrader(app: ReturnType<typeof useOnboardingApp>, trader: string, poolId: string) {
@@ -70,6 +74,7 @@ export function createSwapRequestRow(terms: SwapTerms, partyId: string, updateId
 
 /** Makes the venue find each contract it looks up, as an active `templateId` contract with a ten-minute registry limit. */
 export function mockContractLookup(lookup: MockInstance<LedgerApi['post']>, templateId: string) {
+  vi.spyOn(swapLedger, 'loadSwapAllocationInterface').mockResolvedValue(venueTemplates.allocation);
   const { api } = createFakeLedger({
     'POST /v2/events/events-by-contract-id': ({ body }: { body: { contractId: string } }) => ({
       created: {
@@ -87,7 +92,7 @@ export function mockContractLookup(lookup: MockInstance<LedgerApi['post']>, temp
 
 /** Replaces the Snap ledger calls. Each preparation is a new transaction with the hash that `createHash` returns. */
 export function mockSnapLedger(createHash = () => randomBytes(32)) {
-  vi.spyOn(discovery, 'reconcileSwapRequests').mockResolvedValue(undefined);
+  vi.spyOn(discovery, 'reconcileSwapRequests').mockResolvedValue(swapHistoryForTest);
   return {
     prepareSnap: vi
       .spyOn(interactive, 'prepareSubmission')
