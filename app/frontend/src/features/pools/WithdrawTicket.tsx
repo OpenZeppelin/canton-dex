@@ -6,10 +6,11 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { ErrorBanner } from '../../app/async';
 import { toError } from '../../app/helpers';
 import { DefinitionList } from './DefinitionList';
-import { formatTolerance, TOLERANCE_PRESETS_BPS, type PositionRead } from './helpers';
+import { DEFAULT_TOLERANCE_BPS, formatTolerance, type PositionRead } from './helpers';
+import { LocalTime } from './LocalTime';
+import { TolerancePicker } from './TolerancePicker';
 import { useLiquidityRequest, type LiquidityRequestFlow } from './useLiquidityRequest';
 
-const DEFAULT_TOLERANCE_BPS = 50;
 const quoteDelayMs = 300;
 
 function createWithdrawalFlow({
@@ -159,12 +160,7 @@ export function WithdrawTicket({
             ['Redeem', `${quote.input.lpAmount} LP`],
             ...payouts,
             ['Tolerance', formatTolerance(quote.input.toleranceBps)],
-            [
-              'Settlement deadline',
-              <time key="deadline" dateTime={quote.settlementDeadline}>
-                {new Date(quote.settlementDeadline).toLocaleString()}
-              </time>,
-            ],
+            ['Settlement deadline', <LocalTime key="deadline" time={quote.settlementDeadline} />],
           ]}
         />
         {approval.needsKeyIndex && (
@@ -252,28 +248,15 @@ export function WithdrawTicket({
             </p>
           )}
         </div>
-        <fieldset className="grid gap-2">
-          <legend className="pool-caption">Tolerance</legend>
-          <div className="flex gap-2">
-            {TOLERANCE_PRESETS_BPS.map((preset) => (
-              <Button
-                key={preset}
-                type="button"
-                size="sm"
-                variant={preset === toleranceBps ? 'secondary' : 'ghost'}
-                aria-pressed={preset === toleranceBps}
-                disabled={approval.pending}
-                onClick={() => {
-                  editTerms(() => {
-                    setToleranceBps(preset);
-                  });
-                }}
-              >
-                {formatTolerance(preset)}
-              </Button>
-            ))}
-          </div>
-        </fieldset>
+        <TolerancePicker
+          toleranceBps={toleranceBps}
+          disabled={approval.pending}
+          onChange={(preset) => {
+            editTerms(() => {
+              setToleranceBps(preset);
+            });
+          }}
+        />
         {needsQuote && payouts && <DefinitionList label="Estimate" valueClassName="tabular-nums" rows={payouts} />}
         <LoadingButton
           type="submit"

@@ -6,6 +6,10 @@ export const DAML_DECIMAL_PLACES = 10;
 const DECIMAL_DIGITS = String.raw`(?:0|[1-9]\d{0,27})(?:\.\d{1,${DAML_DECIMAL_PLACES}})?`;
 export const DECIMAL = new RegExp(`^${DECIMAL_DIGITS}$`);
 export const POSITIVE_DECIMAL = new RegExp(String.raw`^(?!0(?:\.0+)?$)${DECIMAL_DIGITS}$`);
+/** A positive token amount in a schema. */
+export const positiveAmount = Type.String({ pattern: POSITIVE_DECIMAL.source });
+/** A token's decimal places in a schema, at most those of a Daml `Decimal`. */
+export const tokenPrecision = Type.Integer({ minimum: 0, maximum: DAML_DECIMAL_PLACES });
 
 export function isPositiveDecimal(amount: string): boolean {
   return POSITIVE_DECIMAL.test(amount);

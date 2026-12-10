@@ -45,6 +45,7 @@ export function createClientForTest() {
     },
     pools: { listPools: vi.fn<DexClient['pools']['listPools']>().mockRejectedValue(unexpected) },
     positions: { listPositions: vi.fn<DexClient['positions']['listPositions']>().mockRejectedValue(unexpected) },
+    swaps: { loadSwapSnapshot: vi.fn<DexClient['swaps']['loadSwapSnapshot']>().mockRejectedValue(unexpected) },
     depositRequests: {
       quoteDeposit: vi.fn<DexClient['depositRequests']['quoteDeposit']>().mockRejectedValue(unexpected),
       prepareDeposit: vi.fn<DexClient['depositRequests']['prepareDeposit']>().mockRejectedValue(unexpected),

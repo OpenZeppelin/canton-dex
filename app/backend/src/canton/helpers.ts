@@ -75,6 +75,11 @@ export function parseCantonError(error: unknown): { code?: unknown; cause?: unkn
   return typeof error === 'object' && error !== null ? error : {};
 }
 
+/** Whether the participant has no events for the contract: the reader never saw it, or it was pruned. */
+export function isContractEventsNotFound(error: unknown): boolean {
+  return parseCantonError(error).code === 'CONTRACT_EVENTS_NOT_FOUND';
+}
+
 /** Only canonical gRPC status values are safe to copy from the participant error into logs. */
 export function getLedgerErrorStatus(error: unknown): string {
   const { grpcCodeValue, code } = parseCantonError(error);

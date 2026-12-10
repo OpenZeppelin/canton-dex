@@ -1,6 +1,6 @@
 import { ClaimMismatch, verifyPreparedClaim } from '@canton-dex/shared/prepared-claim';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { approveTrader, createWallet, registerParty, signInAsOperator, type Session } from './stack.js';
+import { registerVerifiedTrader, signInAsOperator, type Session } from './stack.js';
 
 let operator: Session;
 let poolId: string;
@@ -14,10 +14,7 @@ beforeAll(async () => {
 
 describe('the test-token faucet', () => {
   it('prepares a claim the wallet can verify, mints it for the signed hash and reports the balance', async () => {
-    const { trader, id } = await approveTrader(operator, poolId);
-    const wallet = await createWallet('ED25519');
-    const { verifiedPartyId: partyId } = await registerParty(trader, id, wallet);
-    if (!partyId) throw new Error('The registration confirmed no party');
+    const { trader, wallet, partyId } = await registerVerifiedTrader(operator, poolId);
     const [instrument] = await trader.client.faucet.listInstruments();
     if (!instrument) throw new Error('The demo bootstrap seeded no faucet');
     const amounts = [{ instrumentId: instrument.instrumentId, amount: instrument.defaultAmount }];
