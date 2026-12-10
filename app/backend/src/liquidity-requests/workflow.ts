@@ -35,7 +35,7 @@ export async function requireSigningParty(db: Db, trader: Caller): Promise<Signi
     if (path === 'linked' && row.party_challenge)
       return { wallet: 'cip103', partyId, synchronizerId: row.party_challenge.synchronizerId };
   }
-  throw new HttpError(409, 'Verify your party before you sign a liquidity request', 'PARTY_REQUIRED');
+  throw new HttpError(409, 'Verify your party before you trade in a pool', 'PARTY_REQUIRED');
 }
 
 /**

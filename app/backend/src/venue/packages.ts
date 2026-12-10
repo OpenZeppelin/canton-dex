@@ -1,6 +1,6 @@
 import { readdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { POOL_TEMPLATES } from '@canton-dex/shared';
+import { POOL_STATE_TEMPLATE, POOL_TEMPLATES } from '@canton-dex/shared';
 import { getPackageById, loadDarManifest } from '../canton/dar.js';
 
 import { contractDarPath } from '../platform/config.js';
@@ -14,7 +14,7 @@ async function loadPackagesUncached() {
     delegation: dex.getTemplate('VenueDelegation:VenueDelegation'),
     pool: dex.getTemplate(POOL_TEMPLATES.pool),
     config: dex.getTemplate(POOL_TEMPLATES.config),
-    state: dex.getTemplate('Pool:PoolState'),
+    state: dex.getTemplate(POOL_STATE_TEMPLATE),
     access: dex.getTemplate(POOL_TEMPLATES.access),
   };
 }

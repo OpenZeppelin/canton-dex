@@ -63,4 +63,6 @@ export * from './api/deposit-requests.js';
 export * from './deposit-quote.js';
 export * from './api/liquidity.js';
 export * from './api/withdrawals.js';
+export * from './api/swaps.js';
 export * from './withdrawal-quote.js';
+export * from './swap-quote.js';

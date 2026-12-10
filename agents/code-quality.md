@@ -21,6 +21,13 @@ Use these words for these things in identifiers, comments and docs.
 | settlement attempt | One command ID under which the backend settles up to 20 recorded requests of one kind and one pool in arrival order, stopping before an older request of the other kind, with the ledger offset it checks the history from. A pool has at most one open attempt. It closes committed, when its command commits, or rejected, when a request's grant ended or one of its allocations was archived while its deadline was far enough away that the pool had to read it; a rejected attempt returns its other requests to the queue. | batch |
 | request result | What a closed attempt records for one of its requests: settled with its receipt, skipped with the pool's reason, or the rejection that aborted the attempt. | |
 | spot price | Quote tokens per base token, from the pool's current reserves. | current price |
+| pool state | The pool's current `PoolState` contract: its reserves, LP supply and reserve holdings. Every settlement replaces it. | |
+| swap snapshot | The pool data a trader uses to price a swap locally. The venue reports the current reserves, disclosed pool state, fee, precision of each token, deadline range and its own clock, which the settlement deadline follows. Screens call it pool data. | pool snapshot |
+| swap direction | Which pool token the trader pays: `BaseToQuote` or `QuoteToBase`. | |
+| swap quote | The estimated output, minimum output and fee for the trader's chosen input, direction and tolerance. | |
+| swap review | The swap quote the trader checks before signing, priced again on a fresh swap snapshot with the settlement deadline fixed. | |
+| maximum TTL | The longest time from the ledger's current time to a settlement deadline that a token's allocation factory accepts (`maxTTL`). | |
+| deadline range | The shortest and longest settlement deadline a trader may choose, measured from the swap snapshot: the signing window plus the ledger time tolerance, up to the shorter maximum TTL of the two tokens less that tolerance. | deadline limits |
 | withdrawal request | A trader's request to redeem LP tokens of a pool. Canton locks the LP tokens for settlement after the trader authorizes the request. | redemption |
 | redemption | What an LP amount redeems to at the current reserves: one payout per pool token, each rounded down to its token's precision. | withdrawal quote, withdrawal request |
 | tolerance | How far below its estimate a payout may settle, in basis points. The trader chooses it. | slippage |
