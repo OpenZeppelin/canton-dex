@@ -13,6 +13,7 @@ import {
   LiquidityRequestPath,
   type LiquidityWalletCommand,
   type PoolInstrument,
+  type PreparedSubmission,
   type SnapPreparation,
 } from './liquidity-requests.js';
 import type { PoolSummary } from './onboarding.js';
@@ -185,9 +186,9 @@ export interface SwapRecovery extends SwapRecoveryQuery {
   disclosedContract: DisclosedContract;
 }
 
-export interface SnapSwapRecoveryPreparation extends SwapRecovery {
+export interface SwapRecoveryPreparation extends SwapRecovery {
   commandId: Awaited<ReturnType<typeof toSwapRecoveryCommandId>>;
-  snap: SnapPreparation;
+  snap: PreparedSubmission;
 }
 
 export function verifySwapRecovery(

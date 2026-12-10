@@ -1,7 +1,7 @@
 import {
   ALLOCATION_WITHDRAW_CHOICE,
   toSwapRecoveryCommandId,
-  type SnapSwapRecoveryPreparation,
+  type SwapRecoveryPreparation,
   type SwapRecoveryQuery,
 } from '@canton-dex/shared';
 import { CryptoKeyFormat, SigningKeyUsage, v30_topology } from '@canton-network/core-ledger-proto';
@@ -62,7 +62,7 @@ describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
       expect((await t.prepare(leg, stranger)).statusCode).toBe(404);
       const pair = await Promise.all([t.prepare(leg), t.prepare(leg)]);
       expect(pair.map((response) => response.statusCode)).toEqual([200, 200]);
-      const result = pair[0].json<SnapSwapRecoveryPreparation>();
+      const result = pair[0].json<SwapRecoveryPreparation>();
       expect(pair[1].json()).toEqual(result);
       const cid = leg === 'input' ? t.inputAllocation : t.outputAllocation;
       expect(result).toMatchObject({
@@ -99,7 +99,7 @@ describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
   it('verifies the owner and the saved leg hash before execution and confirms a lost reply from ledger evidence', async () => {
     const t = await setupSnapRecovery('snap-returned');
     const other = await app.registerSigner('snap-wrong-key');
-    const { snap, commandId } = (await t.prepare('input')).json<SnapSwapRecoveryPreparation>();
+    const { snap, commandId } = (await t.prepare('input')).json<SwapRecoveryPreparation>();
     const hash = Buffer.from(snap.hash, 'base64');
     const signature = t.signer.signHash(hash);
     expect((await t.submit('input', signature, 'snap-wrong-key')).statusCode).toBe(404);
@@ -126,11 +126,7 @@ describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
     expect((await t.submit('input', signature)).json()).toEqual({ outcome: 'confirmed', requestId: commandId });
     const execution = [
       expect.anything(),
-      expect.objectContaining({
-        partyId: t.signer.partyId,
-        publicKey: t.signer.publicKey,
-        synchronizerId: 'original-sync',
-      }),
+      { partyId: t.signer.partyId, publicKey: t.signer.publicKey },
       snap.preparedTransaction,
       signature,
     ];
@@ -141,7 +137,7 @@ describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
 
   it('keeps an unobserved timeout pending until the original synchronizer passes the record time', async () => {
     const t = await setupSnapRecovery('snap-expiry');
-    const original = (await t.prepare('output')).json<SnapSwapRecoveryPreparation>();
+    const original = (await t.prepare('output')).json<SwapRecoveryPreparation>();
     const expiresAt = new Date(Date.now() - 60000).toISOString();
     await app.db
       .updateTable('swap_requests')
@@ -161,7 +157,7 @@ describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
       return true;
     });
     expect((await t.submit('output', signature)).json()).toEqual({ requestId: original.commandId, outcome: 'pending' });
-    const next = (await t.prepare('output')).json<SnapSwapRecoveryPreparation>();
+    const next = (await t.prepare('output')).json<SwapRecoveryPreparation>();
     expect(next.commandId).toBe(original.commandId);
     expect(next.snap.hash).not.toBe(original.snap.hash);
     expect((await t.submit('output', signature)).statusCode).toBe(400);

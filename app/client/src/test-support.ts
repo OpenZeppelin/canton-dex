@@ -3,7 +3,7 @@ import {
   type DepositPreparation,
   type PartyChallenge,
   type SnapSwapPreparation,
-  type SnapSwapRecoveryPreparation,
+  type SwapRecoveryPreparation,
   type SwapRequest,
   toSwapSettlementId,
   type WithdrawalPreparation,
@@ -229,4 +229,4 @@ export const snapRecovery = {
     contractId: recordedSwap.inputAllocation,
     createdEventBlob: 'allocation',
   },
-} satisfies SnapSwapRecoveryPreparation;
+} satisfies SwapRecoveryPreparation;

@@ -6,7 +6,7 @@ import { createClientForTest, createPoolForTest } from '../../test/client';
 import { WalletError } from '@canton-dex/client/wallets';
 import { clickButton, signer } from '../../test/onboarding';
 import {
-  createSnapSwapRecoveryPreparationForTest,
+  createSwapRecoveryPreparationForTest,
   createSwapRecoveryForTest,
   createSwapRequestForTest,
   swapTerms,
@@ -454,11 +454,11 @@ const unknownNote =
 async function renderSnapActivity(swap: SwapRequest) {
   const rendered = renderActivity([swap], { wallet: 'snap' });
   const { client, snapWallet } = rendered;
-  client.swaps.prepareSnapSwapRecovery.mockImplementation((_inputAllocation, leg) =>
-    createSnapSwapRecoveryPreparationForTest(swap, leg),
+  client.swaps.prepareSwapRecovery.mockImplementation((_inputAllocation, leg) =>
+    createSwapRecoveryPreparationForTest(swap, leg),
   );
   snapWallet.signSwapRecovery.mockResolvedValue({ signature: 'signature', fingerprint: signer.fingerprint });
-  client.swaps.submitSnapSwapRecovery.mockImplementation(({ commandId }) =>
+  client.swaps.submitSwapRecovery.mockImplementation(({ commandId }) =>
     Promise.resolve({ requestId: commandId, outcome: 'pending' }),
   );
   await screen.findByText('1 swap loaded');
@@ -491,10 +491,10 @@ it('withdraws one allocation with the chosen Snap key as the party of the listed
       ],
     },
   ]);
-  const preparation = await createSnapSwapRecoveryPreparationForTest(lockedSwap, 'input');
-  expect(client.swaps.prepareSnapSwapRecovery.mock.calls).toEqual([[lockedSwap.inputAllocation, 'input']]);
+  const preparation = await createSwapRecoveryPreparationForTest(lockedSwap, 'input');
+  expect(client.swaps.prepareSwapRecovery.mock.calls).toEqual([[lockedSwap.inputAllocation, 'input']]);
   expect(snapWallet.signSwapRecovery.mock.calls).toEqual([[preparation, lockedSwap, 'input', 'Alice', 2]]);
-  expect(client.swaps.submitSnapSwapRecovery.mock.calls).toEqual([[preparation, { signature: 'signature' }]]);
+  expect(client.swaps.submitSwapRecovery.mock.calls).toEqual([[preparation, { signature: 'signature' }]]);
   expect(client.onboarding.loadOwnOnboarding).not.toHaveBeenCalled();
   expect(client.swaps.loadSwapRecovery).not.toHaveBeenCalled();
 });
@@ -507,9 +507,9 @@ it.each([
   const { client, snapWallet } = await renderSnapActivity(lockedSwap);
   if (step === 'sign') snapWallet.signSwapRecovery.mockRejectedValueOnce(new WalletError('rejected', message));
   if (step === 'prepare')
-    client.swaps.prepareSnapSwapRecovery.mockRejectedValueOnce(new DexClientError('http', message, { status: 409 }));
+    client.swaps.prepareSwapRecovery.mockRejectedValueOnce(new DexClientError('http', message, { status: 409 }));
   if (step === 'submit')
-    client.swaps.submitSnapSwapRecovery.mockRejectedValueOnce(
+    client.swaps.submitSwapRecovery.mockRejectedValueOnce(
       new DexClientError('http', message, { status: 400, problem: { code: 'INVALID_PREPARATION_SIGNATURE' } }),
     );
   await clickButton('Withdraw 10 dCBTC');
@@ -519,7 +519,7 @@ it.each([
   expect(client.swaps.listOwnSwapRequests).toHaveBeenCalledOnce();
   await clickButton('Withdraw 10 dCBTC');
   await screen.findByText(venueNote);
-  expect(client.swaps.prepareSnapSwapRecovery).toHaveBeenCalledTimes(2);
+  expect(client.swaps.prepareSwapRecovery).toHaveBeenCalledTimes(2);
 });
 
 it.each([
@@ -527,7 +527,7 @@ it.each([
   ['a request timeout', new DexClientError('http', 'Request Timeout', { status: 408 })],
 ])('checks the activity and asks for no new signature after %s to a sent withdrawal', async (_case, failure) => {
   const { client, snapWallet, refreshed } = await renderSnapActivity(lockedSwap);
-  client.swaps.submitSnapSwapRecovery.mockRejectedValueOnce(failure);
+  client.swaps.submitSwapRecovery.mockRejectedValueOnce(failure);
   const withdraw = screen.getByRole<HTMLButtonElement>('button', { name: 'Withdraw 10 dCBTC' });
   fireEvent.click(withdraw);
 
@@ -540,6 +540,6 @@ it.each([
   });
   expect(screen.getByText('Returned')).toBeDefined();
   expect(snapWallet.signSwapRecovery).toHaveBeenCalledOnce();
-  expect(client.swaps.submitSnapSwapRecovery).toHaveBeenCalledOnce();
+  expect(client.swaps.submitSwapRecovery).toHaveBeenCalledOnce();
   expect(client.swaps.listOwnSwapRequests).toHaveBeenCalledTimes(2);
 });

@@ -308,9 +308,9 @@ it.concurrent(
     await revokePoolAccess(operator, pool.lpAdmin, authorization.command);
     await waitForSettlementDeadline(terms.settlementDeadline);
     for (const leg of ['input', 'output'] as const) {
-      const recovery = await swaps.prepareSnapSwapRecovery(request.inputAllocation, leg);
+      const recovery = await swaps.prepareSwapRecovery(request.inputAllocation, leg);
       const { hash } = await verifyPreparedSwapRecovery(recovery, request, leg, partyId);
-      await swaps.submitSnapSwapRecovery(recovery, {
+      await swaps.submitSwapRecovery(recovery, {
         signature: wallet.sign(bytesToBase64(hash)),
       });
       await expect

@@ -36,7 +36,7 @@ import type {
   ReviewDecision,
   SwapAuthorization,
   SnapSwapPreparation,
-  SnapSwapRecoveryPreparation,
+  SwapRecoveryPreparation,
   SwapSnapPrepare,
   SwapDispatch,
   SwapListQuery,
@@ -305,15 +305,15 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
         const query = queryString({ grantCid } satisfies SwapStatusQuery);
         return sendSwapRequest<LiquidityRequestStatus>(requestId, `/submit?${query}`, options, { body: submission });
       },
-      prepareSnapSwapRecovery: (inputAllocation: string, leg: SwapRecoveryQuery['leg'], options?: RequestOptions) => {
+      prepareSwapRecovery: (inputAllocation: string, leg: SwapRecoveryQuery['leg'], options?: RequestOptions) => {
         const body = { inputAllocation, leg };
         return verifySwapResponse(
-          send<SnapSwapRecoveryPreparation>(`${swapRecoveryRoute}/prepare`, options, { body }),
+          send<SwapRecoveryPreparation>(`${swapRecoveryRoute}/prepare`, options, { body }),
           body,
         );
       },
-      submitSnapSwapRecovery: (
-        { inputAllocation, leg, commandId }: SnapSwapRecoveryPreparation,
+      submitSwapRecovery: (
+        { inputAllocation, leg, commandId }: SwapRecoveryPreparation,
         submission: LiquidityRequestSubmission,
         options?: RequestOptions,
       ) => {

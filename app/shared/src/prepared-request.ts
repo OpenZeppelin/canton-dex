@@ -38,7 +38,7 @@ import {
   toSwapSettlementId,
   verifySwapRecovery,
   type SnapSwapPreparation,
-  type SnapSwapRecoveryPreparation,
+  type SwapRecoveryPreparation,
   type SwapRecovery,
   type SwapRequest,
   type SwapSnapPrepare,
@@ -318,7 +318,7 @@ export async function verifyPreparedSwap(preparation: SnapSwapPreparation, revie
 }
 
 export async function verifyPreparedSwapRecovery(
-  preparation: SnapSwapRecoveryPreparation,
+  preparation: SwapRecoveryPreparation,
   reviewed: SwapRequest,
   leg: SwapRecovery['leg'],
   partyId: string,

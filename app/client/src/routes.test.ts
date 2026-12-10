@@ -183,8 +183,8 @@ describe('swap requests', () => {
     const { client, calls } = createClientAnswering(({ url }) =>
       createJsonResponse(200, url.endsWith('/prepare') ? snapRecovery : confirmed),
     );
-    const prep = await client.swaps.prepareSnapSwapRecovery(snapRecovery.inputAllocation, 'input');
-    expect(await client.swaps.submitSnapSwapRecovery(prep, { signature: 'signature' })).toEqual(confirmed);
+    const prep = await client.swaps.prepareSwapRecovery(snapRecovery.inputAllocation, 'input');
+    expect(await client.swaps.submitSwapRecovery(prep, { signature: 'signature' })).toEqual(confirmed);
     expect(calls).toMatchObject([
       { method: 'POST', body: JSON.stringify({ inputAllocation: snapRecovery.inputAllocation, leg: 'input' }) },
       {
@@ -242,10 +242,10 @@ describe('swap requests', () => {
     ['Snap submission', (c) => c.swaps.submitSnapSwap(id, reviewedSwap.grantCid, signed), other],
     [
       'Snap recovery preparation',
-      (c) => c.swaps.prepareSnapSwapRecovery(id, 'input'),
+      (c) => c.swaps.prepareSwapRecovery(id, 'input'),
       { ...snapRecovery, inputAllocation: id, leg: 'output' },
     ],
-    ['Snap recovery submission', (c) => c.swaps.submitSnapSwapRecovery(snapRecovery, signed), other],
+    ['Snap recovery submission', (c) => c.swaps.submitSwapRecovery(snapRecovery, signed), other],
     ['status', (c) => c.swaps.reconcileSwapRequest(id, 'grant'), { requestId: 'other', outcome: 'expired' }],
     ['dispatch', (c) => c.swaps.claimSwapDispatch(id, dispatch), { requestId: 'other' }],
     ['recovery', (c) => c.swaps.loadSwapRecovery(id, 'input'), { inputAllocation: 'other', leg: 'input' }],

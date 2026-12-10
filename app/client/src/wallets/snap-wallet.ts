@@ -5,7 +5,7 @@ import {
   type FaucetPreparation,
   type PartyTopology,
   type SnapSwapPreparation,
-  type SnapSwapRecoveryPreparation,
+  type SwapRecoveryPreparation,
   type SwapSnapPrepare,
   type SwapRequest,
   type SwapRecovery,
@@ -176,7 +176,7 @@ export interface SnapWallet {
     onBeforeSignature?: () => void,
   ): Promise<{ signature: string; fingerprint: string }>;
   signSwapRecovery(
-    preparation: SnapSwapRecoveryPreparation,
+    preparation: SwapRecoveryPreparation,
     reviewed: SwapRequest,
     leg: SwapRecovery['leg'],
     partyId: string,

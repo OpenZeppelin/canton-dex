@@ -1,6 +1,6 @@
 import type {
   PoolSummary,
-  SnapPreparation,
+  PreparedSubmission,
   SwapRecoveryQuery,
   SnapSwapPreparation,
   SwapListQuery,
@@ -103,7 +103,7 @@ export function findOwnSwapLeg(db: Db, partyId: string, { inputAllocation, leg }
       'synchronizer_id as synchronizerId',
       `${leg}_allocation as cid`,
       `${leg}_withdrawal_update_id as withdrawalUpdateId`,
-      `${leg}_recovery_preparation as snap`,
+      `${leg}_recovery_preparation as preparation`,
       sql<string>`terms->>'settlementDeadline'`.as('settlementDeadline'),
     ])
     .where('trader_party', '=', partyId)
@@ -112,7 +112,12 @@ export function findOwnSwapLeg(db: Db, partyId: string, { inputAllocation, leg }
 }
 
 /** Concurrent prepares for a leg receive the same signable hash until its record time expires. */
-export function saveRecoveryPreparation(db: Db, partyId: string, query: SwapRecoveryQuery, snap: SnapPreparation) {
+export function saveRecoveryPreparation(
+  db: Db,
+  partyId: string,
+  query: SwapRecoveryQuery,
+  preparation: PreparedSubmission,
+) {
   const column = `${query.leg}_recovery_preparation` as const;
   const prior = sql.ref(column);
   return db
@@ -122,9 +127,9 @@ export function saveRecoveryPreparation(db: Db, partyId: string, query: SwapReco
     .where(`${query.leg}_withdrawal_update_id`, 'is', null)
     .set({
       [column]: sql`case when (${prior}->>'expiresAt')::timestamptz > clock_timestamp()
-      then ${prior} else ${JSON.stringify(snap)}::jsonb end`,
+      then ${prior} else ${JSON.stringify(preparation)}::jsonb end`,
     })
-    .returning(sql<SnapPreparation>`${prior}`.as('snap'))
+    .returning(sql<PreparedSubmission>`${prior}`.as('preparation'))
     .executeTakeFirst();
 }
 

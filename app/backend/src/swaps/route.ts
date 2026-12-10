@@ -98,8 +98,8 @@ export function registerSwapRoutes(
     '/v1/swap-requests/recovery/prepare',
     { config: { access: 'authenticated' }, schema: { body: SwapRecoveryQuery } },
     async (request) => {
-      const { prepareSnapSwapRecovery } = await import('./snap-recovery.js');
-      return prepareSnapSwapRecovery(db, requireCaller(request), request.body);
+      const { prepareSwapRecovery } = await import('./recovery.js');
+      return prepareSwapRecovery(db, requireCaller(request), request.body);
     },
   );
   app.post<{ Querystring: SwapRecoveryQuery; Body: LiquidityRequestSubmission }>(
@@ -109,8 +109,8 @@ export function registerSwapRoutes(
       schema: { querystring: SwapRecoveryQuery, body: LiquidityRequestSubmission },
     },
     async (request) => {
-      const { submitSnapSwapRecovery } = await import('./snap-recovery.js');
-      return submitSnapSwapRecovery(db, requireCaller(request), request.query, request.body);
+      const { submitSwapRecovery } = await import('./recovery.js');
+      return submitSwapRecovery(db, requireCaller(request), request.query, request.body);
     },
   );
 }

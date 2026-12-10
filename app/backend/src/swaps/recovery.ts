@@ -4,7 +4,7 @@ import {
   toSwapRecoveryCommandId,
   type LiquidityRequestStatus,
   type LiquidityRequestSubmission,
-  type SnapSwapRecoveryPreparation,
+  type SwapRecoveryPreparation,
   type SwapRecoveryQuery,
 } from '@canton-dex/shared';
 import { getSingleProtocolSigningKey } from '@canton-dex/shared/topology';
@@ -20,16 +20,16 @@ import { HttpError, NotFound } from '../platform/errors.js';
 import { saveRecoveryPreparation } from './store.js';
 import { createAllocationWithdrawnError, loadRecoveryAllocation, requireOwnSwapLeg } from './workflow.js';
 
-export async function prepareSnapSwapRecovery(
+export async function prepareSwapRecovery(
   db: Db,
   trader: Caller,
   query: SwapRecoveryQuery,
-): Promise<SnapSwapRecoveryPreparation> {
+): Promise<SwapRecoveryPreparation> {
   const leg = await requireOwnSwapLeg(db, trader, query);
   const recovery = await loadRecoveryAllocation(leg, query);
-  const { cid, snap, partyId, synchronizerId } = leg;
+  const { cid, preparation, partyId, synchronizerId } = leg;
   const commandId = await toSwapRecoveryCommandId(cid);
-  if (snap && !isPreparationExpired(snap.expiresAt)) return { ...recovery, commandId, snap };
+  if (preparation && !isPreparationExpired(preparation.expiresAt)) return { ...recovery, commandId, snap: preparation };
   const expiresAt = new Date(Date.now() + signingWindowMs).toISOString();
   const prepared = await prepareSubmission(
     createLedgerForCaller(ledgerApiUrl, trader.accessToken),
@@ -41,7 +41,7 @@ export async function prepareSnapSwapRecovery(
   );
   const saved = await saveRecoveryPreparation(db, partyId, query, { ...prepared, expiresAt });
   if (!saved) throw createAllocationWithdrawnError();
-  return { ...recovery, commandId, snap: saved.snap };
+  return { ...recovery, commandId, snap: saved.preparation };
 }
 
 /** A verified party keeps its exit after pool access or onboarding approval is revoked. */
@@ -51,33 +51,33 @@ async function loadRecoverySigner(partyId: string, synchronizerId: string) {
   });
   const key = mapping && getSingleProtocolSigningKey(mapping);
   if (!key) throw new HttpError(409, 'The allocation owner has no single active protocol signing key');
-  return { wallet: 'snap' as const, partyId, synchronizerId, publicKey: Buffer.from(key).toString('base64') };
+  return { partyId, publicKey: Buffer.from(key).toString('base64') };
 }
 
-export async function submitSnapSwapRecovery(
+export async function submitSwapRecovery(
   db: Db,
   trader: Caller,
   query: SwapRecoveryQuery,
   { signature }: LiquidityRequestSubmission,
 ): Promise<LiquidityRequestStatus> {
-  const { cid, withdrawalUpdateId, snap, partyId, synchronizerId } = await requireOwnSwapLeg(db, trader, query);
+  const { cid, withdrawalUpdateId, preparation, partyId, synchronizerId } = await requireOwnSwapLeg(db, trader, query);
   const requestId = await toSwapRecoveryCommandId(cid);
   if (withdrawalUpdateId) return { requestId, outcome: 'confirmed' };
-  if (!snap) throw new NotFound();
+  if (!preparation) throw new NotFound();
   let expired = false;
   let failure: unknown;
-  if (isPreparationExpired(snap.expiresAt)) {
-    expired = await requestLedger.isRecordTimePast(synchronizerId, snap.expiresAt).catch(() => false);
+  if (isPreparationExpired(preparation.expiresAt)) {
+    expired = await requestLedger.isRecordTimePast(synchronizerId, preparation.expiresAt).catch(() => false);
   } else {
     const party = await loadRecoverySigner(partyId, synchronizerId);
-    verifyPreparationSignature(party.publicKey, snap.hash, signature);
+    verifyPreparationSignature(party.publicKey, preparation.hash, signature);
     failure = await requestLedger
-      .executeRequest(trader, party, snap.preparedTransaction, signature)
+      .executeRequest(trader, party, preparation.preparedTransaction, signature)
       .catch((cause: unknown) => cause);
   }
   const latest = await requireOwnSwapLeg(db, trader, query);
   if (latest.withdrawalUpdateId) return { requestId, outcome: 'confirmed' };
   if (getLedgerErrorStatus(failure) === 'INVALID_ARGUMENT')
     throw new HttpError(409, 'Canton rejected this withdrawal. Refresh swap activity.', undefined, { cause: failure });
-  return { requestId, outcome: expired && latest.snap?.hash === snap.hash ? 'expired' : 'pending' };
+  return { requestId, outcome: expired && latest.preparation?.hash === preparation.hash ? 'expired' : 'pending' };
 }

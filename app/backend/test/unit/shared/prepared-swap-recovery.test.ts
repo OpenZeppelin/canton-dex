@@ -2,7 +2,7 @@ import {
   ALLOCATION_WITHDRAW_CHOICE,
   toSwapRecoveryCommandId,
   toSwapSettlementId,
-  type SnapSwapRecoveryPreparation,
+  type SwapRecoveryPreparation,
   type SwapRecovery,
   type SwapRequest,
 } from '@canton-dex/shared';
@@ -71,7 +71,7 @@ async function createPreparedSwapRecovery(
     side: string;
     committed: boolean;
   }> = {},
-): Promise<SnapSwapRecoveryPreparation> {
+): Promise<SwapRecoveryPreparation> {
   const input = leg === 'input';
   const allocationCid = input ? reviewed.inputAllocation : reviewed.outputAllocation;
   const commandId = await toSwapRecoveryCommandId(allocationCid);

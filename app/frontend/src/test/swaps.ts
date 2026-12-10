@@ -1,7 +1,7 @@
 import type {
   LiquidityRequestStatus,
   SnapSwapPreparation,
-  SnapSwapRecoveryPreparation,
+  SwapRecoveryPreparation,
   SwapAuthorization,
   SwapRecovery,
   SwapRequest,
@@ -96,10 +96,10 @@ export function createSnapSwapPreparationForTest(
 }
 
 /** The venue's preparation of one allocation withdrawal for a Snap to sign. */
-export async function createSnapSwapRecoveryPreparationForTest(
+export async function createSwapRecoveryPreparationForTest(
   request: SwapRequest,
   leg: SwapRecovery['leg'],
-): Promise<SnapSwapRecoveryPreparation> {
+): Promise<SwapRecoveryPreparation> {
   const recovery = createSwapRecoveryForTest(request, leg);
   return {
     ...recovery,

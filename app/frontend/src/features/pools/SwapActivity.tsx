@@ -120,11 +120,11 @@ function SwapActivityItem({
     setRecovering(leg);
     if (session) {
       if (keyIndex === undefined) return;
-      const preparation = await client.swaps.prepareSnapSwapRecovery(swap.inputAllocation, leg);
+      const preparation = await client.swaps.prepareSwapRecovery(swap.inputAllocation, leg);
       verifyCurrentWallet();
       const { signature } = await session.wallet.signSwapRecovery(preparation, swap, leg, swap.partyId, keyIndex);
       verifyCurrentWallet();
-      const result = await client.swaps.submitSnapSwapRecovery(preparation, { signature }).catch((cause: unknown) => {
+      const result = await client.swaps.submitSwapRecovery(preparation, { signature }).catch((cause: unknown) => {
         if (!isRejectedSignature(cause)) markSubmitted(leg, 'unknown');
         throw cause;
       });

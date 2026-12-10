@@ -229,7 +229,7 @@ export const requestLedger = {
   loadLedgerEnd: () => operatorLedger.loadLedgerEnd(),
   executeRequest: (
     trader: Caller,
-    party: Extract<SigningParty, { wallet: 'snap' }>,
+    party: Pick<PartyTopology, 'partyId' | 'publicKey'>,
     prepared: string,
     signature: string,
   ) => executeSubmission(createLedgerForCaller(ledgerApiUrl, trader.accessToken), party, prepared, signature),

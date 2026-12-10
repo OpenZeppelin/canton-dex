@@ -11,7 +11,7 @@ import type {
   PartyTopology,
   Role,
   SettlementId,
-  SnapPreparation,
+  PreparedSubmission,
   SnapSwapPreparation,
   SwapTerms,
   WithdrawalPreparation,
@@ -140,8 +140,8 @@ export interface SwapRequestsTable {
   created_at: string;
   input_withdrawal_update_id: Nullable<string>;
   output_withdrawal_update_id: Nullable<string>;
-  input_recovery_preparation: NullableJson<SnapPreparation>;
-  output_recovery_preparation: NullableJson<SnapPreparation>;
+  input_recovery_preparation: NullableJson<PreparedSubmission>;
+  output_recovery_preparation: NullableJson<PreparedSubmission>;
 }
 
 interface SettlementsTable {
