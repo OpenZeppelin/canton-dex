@@ -3,6 +3,9 @@ import { Type } from '@sinclair/typebox';
 export const createNonBlank = (maxLength: number) => Type.String({ maxLength, pattern: '\\S' });
 const maxSignatureCharacters = 100;
 export const walletSignature = createNonBlank(maxSignatureCharacters);
+const maxContractIdCharacters = 500;
+/** A contract ID, such as a pool ID, in a schema. */
+export const contractIdText = createNonBlank(maxContractIdCharacters);
 
 export interface DisclosedContract {
   templateId: string;

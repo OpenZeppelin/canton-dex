@@ -1,6 +1,6 @@
 import { Type, type Static } from '@sinclair/typebox';
-import { DAML_DECIMAL_PLACES, DECIMAL, POSITIVE_DECIMAL, isSameAmount } from './amounts.js';
-import { createNonBlank, toTimestampMicros } from './helpers.js';
+import { DECIMAL, isSameAmount, positiveAmount, tokenPrecision } from './amounts.js';
+import { contractIdText, toTimestampMicros } from './helpers.js';
 import { verifyWithdrawalLimits } from '../withdrawal-quote.js';
 import { MAX_LIQUIDITY_BPS } from './liquidity.js';
 import {
@@ -16,14 +16,12 @@ import {
 
 export const REQUEST_LIQUIDITY_WITHDRAWAL_CHOICE = 'PoolAccess_RequestLiquidityWithdrawal';
 
-const lpAmount = Type.String({ pattern: POSITIVE_DECIMAL.source });
 const payout = Type.String({ pattern: DECIMAL.source });
-const tokenPrecision = Type.Integer({ minimum: 0, maximum: DAML_DECIMAL_PLACES });
 
 export const WithdrawalQuoteInput = Type.Object(
   {
-    poolId: createNonBlank(500),
-    lpAmount,
+    poolId: contractIdText,
+    lpAmount: positiveAmount,
     toleranceBps: Type.Integer({ minimum: 0, maximum: MAX_LIQUIDITY_BPS }),
   },
   { additionalProperties: false },
@@ -34,7 +32,7 @@ export type WithdrawalQuoteInput = Static<typeof WithdrawalQuoteInput>;
 export const WithdrawalQuote = Type.Object(
   {
     input: WithdrawalQuoteInput,
-    stateCid: createNonBlank(500),
+    stateCid: contractIdText,
     baseAmount: payout,
     quoteAmount: payout,
     minBaseOut: payout,
@@ -69,7 +67,7 @@ export function isSameWithdrawalQuote(left: WithdrawalQuote, right: WithdrawalQu
 
 export const WithdrawalTerms = Type.Object({
   requestId: Type.String(),
-  lpAmount,
+  lpAmount: positiveAmount,
   minBaseOut: payout,
   minQuoteOut: payout,
   settlementDeadline: Type.String(),

@@ -4,8 +4,13 @@ import { DAML_DECIMAL_PLACES, decimalToUnits, unitsToDecimal } from '@canton-dex
 export const poolLoadErrorMessage = 'Could not load pools';
 export const poolsLoadingMessage = 'Loading pools…';
 export const positionLoadErrorMessage = 'Could not load your position';
+export const swapSnapshotLoadErrorMessage = 'Could not load the pool data';
+export const swapReservesConflictMessage =
+  'The venue reported different reserves for the same pool state, so the swap cannot be reviewed.';
 /** The tolerances a trader picks from, in basis points. */
 export const TOLERANCE_PRESETS_BPS = [10, 50, 100] as const;
+/** The tolerance a ticket starts with, in basis points. */
+export const DEFAULT_TOLERANCE_BPS = 50;
 
 export function getPoolAccessLabel(hasPoolAccess: boolean, catalogueError?: Error) {
   if (catalogueError) return 'Access unavailable';
@@ -57,6 +62,13 @@ const PERCENT_DECIMALS_IN_BASIS_POINTS = 2;
 export function formatTolerance(toleranceBps: number) {
   return `${unitsToDecimal(BigInt(toleranceBps), PERCENT_DECIMALS_IN_BASIS_POINTS)}%`;
 }
+
+/** A swap fee as its amount and its rate, such as `0.03 dCBTC (30 bps)`. */
+export const formatFee = (feeAmount: string, symbol: string, feeBps: number) =>
+  `${feeAmount} ${symbol} (${String(feeBps)} bps)`;
+
+/** A reserve without trailing zeros, such as `100` for `100.0000000000`. */
+export const formatReserve = (reserve: string) => unitsToDecimal(decimalToUnits(reserve));
 
 /** Shortens long text to its first and last characters around an ellipsis. */
 export function truncateMiddle(value: string, { headLength, tailLength }: { headLength: number; tailLength: number }) {

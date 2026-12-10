@@ -217,16 +217,22 @@ export async function registerParty(trader: Session, id: string, wallet: Wallet)
   });
 }
 
-/** A trader approved for the pool, whose wallet-registered party the faucet funded with the amounts. */
+/** Approves a trader for this pool and registers their party with a new Ed25519 software wallet. */
+export async function registerVerifiedTrader(operator: Session, poolId: string) {
+  const { trader, id } = await approveTrader(operator, poolId);
+  const wallet = await createWallet('ED25519');
+  const { verifiedPartyId: partyId } = await registerParty(trader, id, wallet);
+  if (!partyId) throw new Error('The registration verified no party');
+  return { trader, wallet, partyId };
+}
+
+/** A verified trader whose party the faucet funded with the amounts. */
 export async function registerFundedTrader(
   operator: Session,
   poolId: string,
   amounts: { instrumentId: string; amount: string }[],
 ) {
-  const { trader, id } = await approveTrader(operator, poolId);
-  const wallet = await createWallet('ED25519');
-  const { verifiedPartyId: partyId } = await registerParty(trader, id, wallet);
-  if (!partyId) throw new Error('The registration confirmed no party');
+  const { trader, wallet, partyId } = await registerVerifiedTrader(operator, poolId);
   const funding = await trader.client.faucet.prepareClaim({ amounts });
   await trader.client.faucet.submitClaim({ grantId: funding.grantId, signature: wallet.sign(funding.hash) });
   return { ...trader, wallet, partyId };

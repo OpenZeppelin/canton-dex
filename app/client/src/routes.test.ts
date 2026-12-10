@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { DepositRequest, Onboarding, PoolSummary, Position, ReviewDecision } from '@canton-dex/shared';
+import type {
+  DepositRequest,
+  Onboarding,
+  PoolSummary,
+  Position,
+  ReviewDecision,
+  SwapSnapshot,
+} from '@canton-dex/shared';
 import type { DexClient } from './client.js';
 import {
   cip103Deposit,
@@ -102,6 +109,51 @@ it('lists the trader’s positions with their share and redemption value', async
   expect(calls).toMatchObject([
     { method: 'GET', url: 'https://venue.example.com/v1/positions', headers: { authorization: 'Bearer token' } },
   ]);
+});
+
+describe('swap snapshots', () => {
+  const disclosedState = { contractId: 'state', templateId: 'pkg:Pool:PoolState', createdEventBlob: 'YmxvYg==' };
+  const snapshot: SwapSnapshot = {
+    poolId: id,
+    stateCid: disclosedState.contractId,
+    disclosedState,
+    baseReserve: '100',
+    quoteReserve: '300',
+    baseDecimals: 6,
+    quoteDecimals: 6,
+    feeBps: 30,
+    minDeadlineMs: 120_000,
+    maxDeadlineMs: 3_600_000,
+    reportedAtMs: Date.UTC(2026, 11, 9, 10),
+  };
+
+  it('requests only the selected pool and returns the venue-reported state', async () => {
+    const { client, calls } = createClientWith(snapshot);
+    const { signal } = new AbortController();
+    await expect(client.swaps.loadSwapSnapshot(id, { signal })).resolves.toEqual(snapshot);
+    expect(calls).toMatchObject([
+      {
+        method: 'GET',
+        url: `https://venue.example.com/v1/swaps/snapshot?poolId=${encodedId}`,
+        body: undefined,
+        headers: { authorization: 'Bearer token' },
+        signal,
+      },
+    ]);
+  });
+
+  it.each([
+    ['pool', { poolId: 'other' }],
+    ['state', { stateCid: 'other' }],
+    ['disclosure', { disclosedState: null }],
+    ['template', { disclosedState: { ...disclosedState, templateId: 'pkg:Pool:PoolConfig' } }],
+    ['blob', { disclosedState: { ...disclosedState, createdEventBlob: '' } }],
+    ['deadline range', { maxDeadlineMs: 119_999 }],
+    ['venue time', { reportedAtMs: -1 }],
+  ])('rejects a mismatched or missing %s', async (_, change) => {
+    const { client } = createClientWith({ ...snapshot, ...change });
+    await expect(client.swaps.loadSwapSnapshot(id)).rejects.toMatchObject({ kind: 'response' });
+  });
 });
 
 describe('withdrawal requests', () => {

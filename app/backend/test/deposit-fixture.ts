@@ -101,11 +101,12 @@ export function mockDepositVenue(trader = 'trader', states = [stateCid]) {
     lpToken: { instrument: { admin: 'dvv', id: `lp:${depositPoolId}` }, decimals: '10' },
   };
   const factories = { base: factory, quote: factory, lp: factory };
+  const config = createContract(venueTemplates.config.id, 'config', { ...payload, factories, feeBps: '30.0' });
   vi.spyOn(venue.operatorLedger, 'listContracts').mockResolvedValue([
     createContract(venueTemplates.delegation.id, 'delegation', parties),
     createContract(venueTemplates.pool.id, depositPoolId, { ...parties, ...pair }),
     createContract(venueTemplates.access.id, 'access', { ...payload, trader }),
-    createContract(venueTemplates.config.id, 'config', { ...payload, factories }),
+    config,
     ...states.map((id) =>
       createContract(venueTemplates.state.id, id, {
         ...payload,
@@ -117,5 +118,5 @@ export function mockDepositVenue(trader = 'trader', states = [stateCid]) {
   ]);
   const rules = createContract('registry:Rules:Rules', 'rules', {});
   const lookup = vi.spyOn(venue.operatorLedger.api, 'post').mockResolvedValue({ created: { createdEvent: rules } });
-  return { listHoldings, lookup };
+  return { listHoldings, lookup, config };
 }
