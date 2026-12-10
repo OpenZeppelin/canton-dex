@@ -3,6 +3,7 @@ import { toDepositTerms } from '@canton-dex/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SETTLE_DEPOSITS_CHOICE, depositSettlementLedger } from '../../../src/deposits/settlement-ledger.js';
 import { MAX_SETTLEMENT_ATTEMPT_SIZE } from '../../../src/liquidity-requests/store.js';
+import { ledgerTimeToleranceMs } from '../../../src/canton/helpers.js';
 import * as canton from '../../../src/canton/ledger.js';
 import * as venue from '../../../src/venue/pools.js';
 import {
@@ -230,14 +231,62 @@ it('reports the original grant archive and its ledger offset after a lost respon
   });
 });
 
-it.each([
-  ['no visible archive', undefined],
-  ['an archived allocation', { contractId: allocations.lpAllocation, offset: 14 }],
-])('preserves the submit error when it finds %s', async (_label, archivedEvent) => {
-  const submit = mockSettlementVenue(archivedEvent);
+it('preserves the submit error when it finds no visible archive', async () => {
+  const submit = mockSettlementVenue();
   const rejection = new Error('Submit failed');
   submit.mockRejectedValue(rejection);
   await expect(depositSettlementLedger.submitSettlement(attempt)).rejects.toBe(rejection);
+});
+
+describe('an archived allocation', () => {
+  const contractId = allocations.lpAllocation;
+  const rejection = new Error('Submit failed');
+  const margin = canton.HTTP_DEADLINE_MS + ledgerTimeToleranceMs;
+  const rejected = (requestResults: object) => ({
+    outcome: 'rejected',
+    ledgerOffset: 14,
+    result: { outcome: 'rejected', ledgerOffset: 14, requestResults },
+  });
+  afterEach(() => vi.useRealTimers());
+
+  function submitBeforeDeadline(ms: number, requests = attempt.requests) {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse(depositTerms.settlementDeadline) - ms });
+    return depositSettlementLedger.submitSettlement({ ...attempt, requests });
+  }
+
+  it('rejects its deposit while every submission had to read the allocation', async () => {
+    mockSettlementVenue({ contractId, offset: 14 }).mockRejectedValue(rejection);
+    await expect(submitBeforeDeadline(margin + 1)).resolves.toEqual(
+      rejected({ [requestId]: { outcome: 'allocation-archived', contractId, ledgerOffset: 14 } }),
+    );
+  });
+
+  it('preserves the submit error once a submission may skip the deposit as expired', async () => {
+    mockSettlementVenue({ contractId, offset: 14 }).mockRejectedValue(rejection);
+    await expect(submitBeforeDeadline(margin)).rejects.toBe(rejection);
+  });
+
+  it('rejects only the deposit whose allocation was archived and leaves the other one out', async () => {
+    const second = createStoredDepositPreparation('deposit-2', depositPoolId);
+    const archived = 'lp-2';
+    const secondAllocations = { baseAllocation: 'base-2', quoteAllocation: 'quote-2', lpAllocation: archived };
+    mockSettlementVenue({ contractId: archived, offset: 14 }).mockRejectedValue(rejection);
+    const requests = [settlementRequest, { ...second, allocations: secondAllocations }];
+    await expect(submitBeforeDeadline(margin + 1, requests)).resolves.toEqual(
+      rejected({ 'deposit-2': { outcome: 'allocation-archived', contractId: archived, ledgerOffset: 14 } }),
+    );
+  });
+
+  it('takes an allocation it cannot look up as no evidence', async () => {
+    mockSettlementVenue().mockRejectedValue(rejection);
+    vi.spyOn(canton, 'findArchivedContractOffset').mockImplementation((_api, id) => {
+      if (id === allocations.baseAllocation) return Promise.reject(new Error('Lookup failed'));
+      return Promise.resolve(id === contractId ? 14 : undefined);
+    });
+    await expect(submitBeforeDeadline(margin + 1)).resolves.toEqual(
+      rejected({ [requestId]: { outcome: 'allocation-archived', contractId, ledgerOffset: 14 } }),
+    );
+  });
 });
 
 function mockGrantSnapshot({

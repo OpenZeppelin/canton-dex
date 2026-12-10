@@ -1,7 +1,15 @@
 import type { LiquidityPreparation, LiquidityRequestTerms } from '@canton-dex/shared';
-import { parseCantonError, requireList, requireObject, requireText, toDisclosedContract } from '../canton/helpers.js';
+import {
+  ledgerTimeToleranceMs,
+  parseCantonError,
+  requireList,
+  requireObject,
+  requireText,
+  toDisclosedContract,
+} from '../canton/helpers.js';
 import { scanHistory } from '../canton/history.js';
 import {
+  HTTP_DEADLINE_MS,
   createExerciseCommand,
   findArchivedContractOffset,
   getChoiceExercises,
@@ -10,10 +18,10 @@ import {
   type Transaction,
 } from '../canton/ledger.js';
 import type {
-  GrantRejection,
+  ClosedSettlementAttempt,
   PoolRequestResult,
   RecordedLiquidityRequest,
-  ClosedSettlementAttempt,
+  RequestRejection,
 } from '../platform/database.js';
 import type { SettlementAttempt, SettlementSubmission } from '../settlements/settlement-engine.js';
 import { loadPackages } from '../venue/packages.js';
@@ -80,7 +88,11 @@ async function loadSettlementContracts(operator: string, poolId: string) {
 }
 
 /** Builds the ledger adapter that submits and recognizes settlements for one liquidity choice. */
-export function createSettlementLedger<Quote>({ choice, toTerms, parseSettlementId }: SettlementKind<Quote>) {
+export function createSettlementLedger<Quote extends { settlementDeadline: string }>({
+  choice,
+  toTerms,
+  parseSettlementId,
+}: SettlementKind<Quote>) {
   type Attempt = SettlementAttempt<SettlementRequest<Quote>>;
 
   /** Builds a batch entry from the trader's original grant, quoted terms and recorded allocations. */
@@ -109,7 +121,7 @@ export function createSettlementLedger<Quote>({ choice, toTerms, parseSettlement
     dvv: string,
     { grantContractId: contractId, grantTemplateId }: SettlementRequest<Quote>['preparation']['command'],
     beginOffset: number,
-  ): Promise<GrantRejection | undefined> {
+  ): Promise<RequestRejection | undefined> {
     try {
       const ledgerOffset = await findArchivedContractOffset(operatorLedger.api, contractId, dvv);
       if (ledgerOffset !== undefined) return { outcome: 'grant-archived', contractId, ledgerOffset };
@@ -128,8 +140,26 @@ export function createSettlementLedger<Quote>({ choice, toTerms, parseSettlement
   }
 
   /**
-   * Submits with the attempt's command ID. A failed submit returns the grant rejections of its requests, if any, for the
-   * engine to verify; the attempt's other requests go back to the queue.
+   * Returns the archive of one of the request's allocations while every submission of the attempt had to read it: the
+   * pool skips an expired request without reading its allocations, so the check leaves room for a submission the
+   * participant received before it times out and interpreted up to the ledger time tolerance later. A failed lookup is
+   * no evidence.
+   */
+  async function findAllocationRejection(
+    dvv: string,
+    { preparation: { quote }, allocations }: SettlementRequest<Quote>,
+  ): Promise<RequestRejection | undefined> {
+    if (Date.now() + HTTP_DEADLINE_MS + ledgerTimeToleranceMs >= Date.parse(quote.settlementDeadline)) return;
+    const { baseAllocation, quoteAllocation, lpAllocation } = allocations;
+    for (const contractId of [baseAllocation, quoteAllocation, lpAllocation]) {
+      const ledgerOffset = await findArchivedContractOffset(operatorLedger.api, contractId, dvv).catch(() => undefined);
+      if (ledgerOffset !== undefined) return { outcome: 'allocation-archived', contractId, ledgerOffset };
+    }
+  }
+
+  /**
+   * Submits with the attempt's command ID. A failed submit returns the rejections of its requests, an ended grant or an
+   * archived allocation, if any, for the engine to verify; the attempt's other requests go back to the queue.
    */
   async function submitSettlement(attempt: Attempt): Promise<SettlementSubmission<ClosedSettlementAttempt>> {
     const { operator, poolId, requests, commandId, beginOffset } = attempt;
@@ -158,17 +188,20 @@ export function createSettlementLedger<Quote>({ choice, toTerms, parseSettlement
     } catch (error) {
       // Even a skipped request fetches its original grant, so one ended grant aborts the whole attempt.
       const grants = new Map(requests.map(({ preparation: { command } }) => [command.grantContractId, command]));
-      const rejections = new Map(
+      const grantRejections = new Map(
         await Promise.all(
           [...grants].map(async ([id, command]) => [id, await findGrantRejection(dvv, command, beginOffset)] as const),
         ),
       );
-      const requestResults = Object.fromEntries(
-        requests.flatMap(({ preparation: { requestId, command } }) => {
-          const rejection = rejections.get(command.grantContractId);
+      const rejections = await Promise.all(
+        requests.map(async (request) => {
+          const { requestId, command } = request.preparation;
+          const rejection =
+            grantRejections.get(command.grantContractId) ?? (await findAllocationRejection(dvv, request));
           return rejection ? [[requestId, rejection] as const] : [];
         }),
       );
+      const requestResults = Object.fromEntries(rejections.flat());
       const offsets = Object.values(requestResults).map(({ ledgerOffset }) => ledgerOffset);
       if (offsets.length === 0) throw error;
       const ledgerOffset = Math.max(...offsets);

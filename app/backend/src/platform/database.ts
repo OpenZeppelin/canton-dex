@@ -81,15 +81,18 @@ export interface RecordedLiquidityRequest {
 /** How the pool settled one request of an attempt: its receipt, or why it skipped the request. */
 export type PoolRequestResult = { outcome: 'settled'; receiptCid: string } | { outcome: 'skipped'; reason: string };
 
-/** Ledger evidence that a request's grant ended, which aborts any attempt that includes the request. */
-export interface GrantRejection {
-  outcome: 'grant-archived' | 'grant-inactive';
+/**
+ * Ledger evidence that a request's grant ended or, while its deadline was far enough away that the pool had to read it,
+ * one of its allocations was archived. Either aborts any attempt that includes the request.
+ */
+export interface RequestRejection {
+  outcome: 'grant-archived' | 'grant-inactive' | 'allocation-archived';
   contractId: string;
   ledgerOffset: number;
 }
 
 /** The stored result of one request's settlement. */
-export type RequestSettlementResult = PoolRequestResult | GrantRejection;
+export type RequestSettlementResult = PoolRequestResult | RequestRejection;
 
 /** How an attempt ended: its command committed, or ledger evidence rules out a commit through `ledgerOffset`. */
 export type SettlementAttemptResult =
@@ -98,11 +101,11 @@ export type SettlementAttemptResult =
 
 /**
  * An attempt's result with the result of its requests by request ID. A committed attempt has one for every request.
- * A rejected attempt has one for each request whose grant ended; the others go back to the queue.
+ * A rejected attempt has one for each request it rejected; the others go back to the queue.
  */
 export type ClosedSettlementAttempt =
   | (Extract<SettlementAttemptResult, { outcome: 'committed' }> & { requestResults: Record<string, PoolRequestResult> })
-  | (Extract<SettlementAttemptResult, { outcome: 'rejected' }> & { requestResults: Record<string, GrantRejection> });
+  | (Extract<SettlementAttemptResult, { outcome: 'rejected' }> & { requestResults: Record<string, RequestRejection> });
 
 /** The preparation each request kind stores. */
 export interface StoredRequestPreparations {
