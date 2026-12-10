@@ -6,6 +6,7 @@ import { depositSettlementLedger } from '../../../src/deposits/settlement-ledger
 import { depositSettlementStore, saveDepositPreparation } from '../../../src/deposits/store.js';
 import { saveRecordedRequest } from '../../../src/liquidity-requests/store.js';
 import { createSettlementEngine } from '../../../src/settlements/settlement-engine.js';
+import { hasSettlementTurn } from '../../../src/settlements/store.js';
 import { withdrawalSettlementLedger } from '../../../src/withdrawals/settlement-ledger.js';
 import { saveWithdrawalPreparation, withdrawalSettlementStore } from '../../../src/withdrawals/store.js';
 import { allocations, createStoredDepositPreparation } from '../../deposit-fixture.js';
@@ -145,6 +146,28 @@ describe.skipIf(!hasDatabase)('settlement of both request kinds', () => {
       .executeTakeFirst();
     expect(saved).toEqual({ settlement_result: grant });
     expect(onError).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['deposit', 'swap'],
+    ['swap', 'withdrawal'],
+  ] as const)('gives %s and %s separate turns while both queues can settle', async (last, other) => {
+    await app.db
+      .insertInto('settlements')
+      .values({
+        kind: last,
+        pool_id: 'pool',
+        command_id: randomUUID(),
+        operator_party: 'operator',
+        begin_offset: '100',
+        result: JSON.stringify(committedAttempt),
+        swap_input_allocation: last === 'swap' ? 'swap-input' : null,
+      })
+      .execute();
+    const ready = () => Promise.resolve(true);
+    expect(await hasSettlementTurn(app.db, 'pool', last, ready)).toBe(false);
+    expect(await hasSettlementTurn(app.db, 'pool', other, ready)).toBe(true);
+    expect(await hasSettlementTurn(app.db, 'pool', last, () => Promise.resolve(false))).toBe(true);
   });
 
   it('resumes an open attempt after an older request of the other kind is recorded', async () => {

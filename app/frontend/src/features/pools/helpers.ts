@@ -5,6 +5,7 @@ import {
   type Position,
   type SwapRecovery,
   type SwapRequest,
+  type SwapSettlement,
 } from '@canton-dex/client';
 import { isKeyIndex } from '@canton-dex/client/wallets';
 import { DAML_DECIMAL_PLACES, decimalToUnits, unitsToDecimal } from '@canton-dex/shared';
@@ -92,37 +93,72 @@ export type SwapLeg = SwapRecovery['leg'];
 
 /**
  * The two allocations of a swap request as the ledger evidences them. The input locks the tokens the trader pays and
- * returns them on withdrawal. The output authorizes receipt of the other token and is released on withdrawal.
+ * returns them on withdrawal. The output authorizes receipt of the other token and is released on withdrawal. A
+ * settlement consumes both allocations, and a return by the venue withdraws both. `payout` is the amount that Canton
+ * recorded for the settlement, in the output token, and is undefined until the swap settles.
  */
 export function getSwapLegs(
-  { terms, inputAllocation, outputAllocation, inputReturned, outputReleased }: SwapRequest,
+  { terms, inputAllocation, outputAllocation, inputReturned, outputReleased, settlement }: SwapRequest,
   pool: PoolSummary | undefined,
 ) {
   const base = pool?.baseSymbol ?? 'base';
   const quote = pool?.quoteSymbol ?? 'quote';
   const [symbolIn, symbolOut] = terms.direction === 'BaseToQuote' ? [base, quote] : [quote, base];
   const amountIn = `${terms.amountIn} ${symbolIn}`;
+  const settled = settlement?.outcome === 'settled';
+  const inputDone = settlement?.outcome === 'returned' || inputReturned;
+  const outputDone = settlement?.outcome === 'returned' || outputReleased;
   return {
     amountIn,
     minOut: `${terms.minOut} ${symbolOut}`,
+    payout: settled
+      ? { amountOut: `${settlement.amountOut} ${symbolOut}`, receiptCid: settlement.receiptCid }
+      : undefined,
     legs: [
       {
         leg: 'input',
         name: `Input of ${amountIn}`,
         allocation: inputAllocation,
-        done: inputReturned,
-        state: inputReturned ? 'Returned' : 'Locked',
+        done: settled || inputDone,
+        state: settled ? 'Paid' : inputDone ? 'Returned' : 'Locked',
         recover: `Withdraw ${amountIn}`,
       },
       {
         leg: 'output',
         name: `Receipt of ${symbolOut}`,
         allocation: outputAllocation,
-        done: outputReleased,
-        state: outputReleased ? 'Released' : 'Open',
+        done: settled || outputDone,
+        state: settled ? 'Received' : outputDone ? 'Released' : 'Open',
         recover: 'Release receipt permission',
       },
     ] satisfies { leg: SwapLeg; name: string; allocation: string; done: boolean; state: string; recover: string }[],
+  };
+}
+
+/**
+ * Where a swap request is in settlement. A request without a settlement waits in the queue of its pool, unless a
+ * withdrawal of one of its allocations removed it from the queue.
+ */
+export type SwapSettlementState = SwapSettlement['outcome'] | 'queued' | 'withdrawn';
+
+const swapSettlementLabels: Record<SwapSettlementState, string> = {
+  queued: 'Queued',
+  settling: 'Settlement in progress',
+  deferred: 'Deferred',
+  skipped: 'Not settled',
+  returning: 'Return in progress',
+  returned: 'Funds returned',
+  settled: 'Settled',
+  withdrawn: 'Withdrawn',
+};
+
+/** The settlement state of a swap request, its label and the reason that the venue gave when it did not settle. */
+export function getSwapSettlement({ settlement, inputReturned, outputReleased }: SwapRequest) {
+  const state: SwapSettlementState = settlement?.outcome ?? (inputReturned || outputReleased ? 'withdrawn' : 'queued');
+  return {
+    state,
+    label: swapSettlementLabels[state],
+    reason: settlement?.outcome === 'deferred' || settlement?.outcome === 'skipped' ? settlement.reason : undefined,
   };
 }
 

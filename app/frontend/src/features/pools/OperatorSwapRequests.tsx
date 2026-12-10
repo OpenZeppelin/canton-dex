@@ -1,6 +1,6 @@
 import type { DexClient } from '@canton-dex/client';
 import { Badge } from '@openzeppelin/ui-components';
-import { getSwapLegs } from './helpers';
+import { formatShortId, getSwapLegs, getSwapSettlement } from './helpers';
 import { OperatorRequestTable } from './OperatorRequestTable';
 
 /** The swap requests of the operator's delegated pools, newest first, with search and paging. */
@@ -46,6 +46,29 @@ export function OperatorSwapRequests({ client }: { client: DexClient }) {
               ))}
             </span>
           ),
+        },
+        {
+          id: 'settlement',
+          header: 'Settlement',
+          cellClassName: 'text-xs',
+          cell: (swap) => {
+            const { label, reason } = getSwapSettlement(swap);
+            const { payout } = getSwapLegs(swap, findPool(swap.poolId));
+            return (
+              <span className="flex flex-col gap-0.5">
+                <span>{label}</span>
+                {payout && (
+                  <>
+                    <span className="tabular-nums whitespace-nowrap">Paid {payout.amountOut}</span>
+                    <code title={payout.receiptCid} className="text-muted-foreground">
+                      {formatShortId(payout.receiptCid)}
+                    </code>
+                  </>
+                )}
+                {reason && <code className="text-muted-foreground">{reason}</code>}
+              </span>
+            );
+          },
         },
       ]}
     />

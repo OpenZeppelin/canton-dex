@@ -1,5 +1,5 @@
-import { createDexClient } from '@canton-dex/client';
-import { BASIS_POINTS, calculateSwapQuote, decimalToUnits, isSameAmount, type SwapDirection } from '@canton-dex/shared';
+import { calculateSwapQuote, createDexClient, type SwapDirection } from '@canton-dex/client';
+import { BASIS_POINTS, decimalToUnits, isSameAmount } from '@canton-dex/shared';
 import { expect, it, vi } from 'vitest';
 import { backendUrl, expectProblem, listActiveContracts, loadSeededVenue, registerVerifiedTrader } from './stack.js';
 

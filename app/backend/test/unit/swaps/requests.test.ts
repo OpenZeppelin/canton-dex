@@ -11,7 +11,7 @@ import {
   mockSwapVenue,
   swapHistoryForTest,
 } from '../../swap-fixture.js';
-import { hasDatabase, toSubject, useOnboardingApp } from '../onboarding/harness.js';
+import { createDelegated, hasDatabase, toSubject, useOnboardingApp } from '../onboarding/harness.js';
 
 const requestId = randomUUID();
 const authorization = `/v1/swaps/authorization?poolId=${poolId}`;
@@ -79,6 +79,67 @@ describe.skipIf(!hasDatabase)('swap authorization and activity', () => {
     expect(first.nextCursor).toBe('page-input-1');
     const second = (await mine('?cursor=page-input-1')).json<SwapRequestPage>();
     expect(second).toMatchObject({ items: [{ inputAllocation: 'page-input-0' }], nextCursor: null });
+  });
+
+  it('lists the recorded payout and marks both cancelled allocations released', async () => {
+    const trader = 'swap-settlement-projection';
+    const { partyId } = await app.registerSigner(trader);
+    const poolId = 'swap-settlement-pool';
+    const terms = createSwapTerms({ requestId: trader });
+    const record = (updateId: string) => ({ ...createSwapRequestRow(terms, partyId, updateId), pool_id: poolId });
+    const settled = record('paid-swap');
+    const returned = record('returned-swap');
+    const waiting = record('waiting-swap');
+    const fillId = randomUUID();
+    const cancelId = randomUUID();
+    const payout = { outcome: 'settled', amountOut: '4.37', receiptCid: 'receipt', stateCid: 'next', updateId: 'fill' };
+    const attempt = { kind: 'swap' as const, pool_id: poolId, operator_party: 'operator', begin_offset: '1' };
+    await app.db
+      .insertInto('settlements')
+      .values([
+        {
+          ...attempt,
+          command_id: fillId,
+          swap_input_allocation: settled.input_allocation,
+          result: JSON.stringify(payout),
+        },
+        {
+          ...attempt,
+          command_id: cancelId,
+          swap_input_allocation: returned.input_allocation,
+          result: JSON.stringify({ outcome: 'returned', updateId: 'cancel' }),
+        },
+      ])
+      .execute();
+    await app.db
+      .insertInto('swap_requests')
+      .values([
+        { ...settled, ledger_offset: '3', settlement_id: fillId },
+        { ...returned, ledger_offset: '2', settlement_id: cancelId, cancel_reason: 'Deadline' },
+        waiting,
+      ])
+      .execute();
+
+    const path = '/v1/swap-requests';
+    app.loadOperatorPools.mockResolvedValueOnce(createDelegated([poolId]));
+    const [own, operator] = await Promise.all([
+      app.request(trader, 'GET', path + '/mine'),
+      app.request('operator', 'GET', path),
+    ]);
+    expect([own.statusCode, operator.statusCode]).toEqual([200, 200]);
+    const items = own.json<SwapRequestPage>().items;
+    expect(operator.json<SwapRequestPage>().items).toEqual(items);
+    expect(items).toMatchObject([
+      { inputAllocation: settled.input_allocation, settlement: payout, inputReturned: false, outputReleased: false },
+      {
+        inputAllocation: returned.input_allocation,
+        settlement: { outcome: 'returned' },
+        inputReturned: true,
+        outputReleased: true,
+      },
+      { inputAllocation: waiting.input_allocation, inputReturned: false, outputReleased: false },
+    ]);
+    expect(items[2]).not.toHaveProperty('settlement');
   });
 
   it('returns both committed pairs with a repeated client ID and discloses only the remaining leg after losing access', async () => {

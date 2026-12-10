@@ -225,6 +225,20 @@ it('reuses the withdrawal command after losing a reply', async () => {
 
 it.each([
   ['an already returned input', { inputReturned: true }, activeInput],
+  [
+    'a settled swap',
+    {
+      settlement: {
+        outcome: 'settled' as const,
+        amountOut: '1',
+        receiptCid: 'receipt',
+        stateCid: 'state',
+        updateId: 'update',
+      },
+    },
+    activeInput,
+  ],
+  ['a returned swap', { settlement: { outcome: 'returned' as const } }, activeInput],
   ['a different CID', { inputAllocation: 'other' }, activeInput],
   ['the receipt presented as input', {}, allocationEvent('input', [])],
 ])('does not approve swap recovery for %s', async (_, change, response) => {
