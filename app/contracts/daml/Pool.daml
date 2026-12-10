@@ -715,8 +715,8 @@ moveReserves batch state context item (baseFlow, baseAmount) (quoteFlow, quoteAm
   pure (baseHoldingCid, quoteHoldingCid)
 
 -- | Settle one deposit: take the proportional amounts, mint the shares and grow the reserves.
--- Reasons that can never settle (terms, deadline, allocations) are checked before the amount
--- checks against the current state, so the reason names the cause that outlasts the state.
+-- Non-transient reasons (terms, deadline, allocations) are checked before the transient
+-- amount checks, so the backend cancels what can never settle and requeues the rest.
 settleDepositRequest : Settler DepositTerms DepositOutcome
 settleDepositRequest batch state item = do
   let tokens = batch.tokens

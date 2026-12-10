@@ -123,9 +123,9 @@ cancelReasonCode reason = case reason of
   Retired -> "retired"
   Rejected -> "rejected"
 
--- | Why a request is left out of a batch. The first line names a signed limit or supply bound
--- the current state misses, the second a request that can never settle. The backend cancels
--- a skipped deposit or withdrawal at once, as `Limit` for the first line.
+-- | Why a request is left out of a batch. The backend requeues the transient reasons (the
+-- first line) and cancels the rest; `ExceedsSupply` is transient only in that a later state
+-- may carry enough circulating supply.
 data SkipReason
   = BelowMinOut | BelowMinLpOut | RatioOutOfBand | BelowMinPayout | OutputOffCurve | OutputNotPositive | ExceedsSupply
   | Expired | AccessMismatch | TermsInvalid | AllocationMismatch | TraderNotDistinct

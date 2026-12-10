@@ -21,7 +21,7 @@
 *Notes*:
 
 - Every deposit meets a funded pool: the seed settled at acceptance is the locked supply, so there is no first deposit and no initial-ratio clamp. Shares are `min(base / baseReserve, quote / quoteReserve) · lpTokenSupply` rounded down; the amounts charged for them round up to each token's precision.
-- Each queued request names the trader's `PoolAccess`; a grant that does not match skips the request and an archived grant fails the batch. A deposit below `minLpOut` or outside the signed ratio band is skipped (`BelowMinLpOut`, `RatioOutOfBand`), as are altered terms, an expired deadline or a mismatched allocation; every skip is final and the backend returns the deposit's funds through `VenueDelegation_CancelRequest`.
+- Each queued request names the trader's `PoolAccess`; a grant that does not match skips the request and an archived grant fails the batch. A deposit below `minLpOut` or outside the signed ratio band is skipped (`BelowMinLpOut`, `RatioOutOfBand`) and requeued by the backend; altered terms, an expired deadline or a mismatched allocation skip it for good and the backend returns its funds through `VenueDelegation_CancelRequest`.
 - Expired allocations are recovered directly through CIP-0112 `Allocation_Withdraw`, without a grant.
 
 Tests: `test_liquidity_lifecycle_mints_refunds_burns`, `test_rounding_favours_pool`, `test_deposit_batch_skips_below_min_lp`, `test_ratio_bounds_enforced_at_settlement`, `test_deposit_terms_rejected_at_request`.
