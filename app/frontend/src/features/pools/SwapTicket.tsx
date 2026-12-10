@@ -1,6 +1,7 @@
 import {
   calculateSwapQuote,
   type DexClient,
+  type PoolReserves,
   type PoolSummary,
   type SwapDirection,
   type SwapSnapshot,
@@ -18,16 +19,24 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ErrorBanner, useAction, useAsync } from '../../app/async';
 import { toError } from '../../app/helpers';
 import { DefinitionList } from './DefinitionList';
-import { formatShortId, formatTolerance, TOLERANCE_PRESETS_BPS } from './helpers';
+import {
+  DEFAULT_TOLERANCE_BPS,
+  formatFee,
+  formatReserve,
+  formatShortId,
+  formatTolerance,
+  swapReservesConflictMessage,
+  swapSnapshotLoadErrorMessage,
+} from './helpers';
+import { LocalTime } from './LocalTime';
+import { TolerancePicker } from './TolerancePicker';
 
-const DEFAULT_TOLERANCE_BPS = 50;
 const DEFAULT_DEADLINE_MS = 600_000;
 const DEADLINE_SECOND_DECIMALS = 3;
 // Canton timestamps end in year 9999.
 const MAX_LEDGER_TIME_MS = Date.UTC(9999, 11, 31, 23, 59, 59, 999);
 // Browser timers take a signed 32-bit delay in milliseconds.
 const MAX_TIMER_MS = 2 ** 31 - 1;
-const snapshotLoadErrorMessage = 'Could not load the pool state';
 
 type SwapQuoteInput = Parameters<typeof calculateSwapQuote>[0];
 type SwapQuote = ReturnType<typeof calculateSwapQuote>;
@@ -39,12 +48,13 @@ interface ReportedSnapshot {
   reportedAt: number;
 }
 
-type PoolReserves = Pick<SwapSnapshot, 'baseReserve' | 'quoteReserve'>;
+type SnapshotRead = { outcome: 'loaded'; data: ReportedSnapshot } | { outcome: 'obsolete' | 'failed' };
 
 interface SwapReview extends ReportedSnapshot {
   input: SwapQuoteInput;
   amounts: SwapAmounts;
-  settlementDeadline: number;
+  /** Epoch milliseconds. */
+  settlementDeadlineMs: number;
   expired: boolean;
   notice: string | undefined;
 }
@@ -60,7 +70,7 @@ function getSwapTokens(pool: PoolSummary, direction: SwapDirection) {
   return direction === 'BaseToQuote' ? { tokenIn: base, tokenOut: quote } : { tokenIn: quote, tokenOut: base };
 }
 
-function getDeadlineRange({ snapshot, reportedAt }: ReportedSnapshot): DeadlineRange | undefined {
+function findDeadlineRange({ snapshot, reportedAt }: ReportedSnapshot): DeadlineRange | undefined {
   const maxMs = Math.min(snapshot.maxDeadlineMs, MAX_LEDGER_TIME_MS - reportedAt);
   return snapshot.minDeadlineMs <= maxMs ? { minMs: snapshot.minDeadlineMs, maxMs } : undefined;
 }
@@ -89,7 +99,9 @@ function getDeadlineHint(range: DeadlineRange | undefined) {
 }
 
 /** Reserves belong to the pool state. The fee can change while the state ID stays the same. */
-function hasConflictingReserves(earlier: PoolReserves, later: PoolReserves) {
+type SwapReserves = Pick<PoolReserves, 'baseReserve' | 'quoteReserve'>;
+
+function hasConflictingReserves(earlier: SwapReserves, later: SwapReserves) {
   return (
     !isSameAmount(later.baseReserve, earlier.baseReserve) || !isSameAmount(later.quoteReserve, earlier.quoteReserve)
   );
@@ -114,15 +126,6 @@ function getSwapQuoteError(outcome: Exclude<SwapQuote['outcome'], 'quoted'>, out
   if (outcome === 'invalid-tolerance') return 'Choose a tolerance from the list.';
   return `Try a different amount. The payout in ${outputSymbol} rounds to zero or the input is too large.`;
 }
-
-const formatFee = (feeAmount: string, symbol: string, feeBps: number) =>
-  `${feeAmount} ${symbol} (${String(feeBps)} bps)`;
-
-const formatReserve = (reserve: string) => unitsToDecimal(decimalToUnits(reserve));
-
-const formatTime = (time: number) => (
-  <time dateTime={new Date(time).toISOString()}>{new Date(time).toLocaleString()}</time>
-);
 
 /** The browser sends only the pool ID to the venue and uses the response to price the trader's swap locally. */
 export function SwapTicket({
@@ -150,7 +153,7 @@ export function SwapTicket({
   const [snapshotRead, setSnapshotRead] = useState<{ data?: ReportedSnapshot; error?: Error }>({});
   const readGeneration = useRef(0);
   const reviewRequest = useRef<AbortController>(undefined);
-  const reservesByState = useRef(new Map<string, PoolReserves>());
+  const reservesByState = useRef(new Map<string, SwapReserves>());
   const editRequested = useRef(false);
 
   // Fence pending reads as soon as the access change commits.
@@ -165,29 +168,26 @@ export function SwapTicket({
     };
   }, [canSwap]);
 
-  async function loadSnapshot(signal: AbortSignal): Promise<ReportedSnapshot | undefined> {
+  async function loadSnapshot(signal: AbortSignal): Promise<SnapshotRead> {
     const generation = readGeneration.current;
     const isObsolete = () => signal.aborted || generation !== readGeneration.current;
     try {
       const snapshot = await client.swaps.loadSwapSnapshot(poolId, { signal });
-      if (isObsolete()) return undefined;
+      if (isObsolete()) return { outcome: 'obsolete' };
       const { stateCid, baseReserve, quoteReserve } = snapshot;
       const previous = reservesByState.current.get(stateCid);
-      if (previous && hasConflictingReserves(previous, snapshot))
-        throw new Error(
-          'The venue reported different reserves for the same pool state, so the swap cannot be reviewed.',
-        );
+      if (previous && hasConflictingReserves(previous, snapshot)) throw new Error(swapReservesConflictMessage);
       if (!previous) reservesByState.current.set(stateCid, { baseReserve, quoteReserve });
       const data = { snapshot, reportedAt: Date.now() };
       setSnapshotRead({ data });
-      return data;
+      return { outcome: 'loaded', data };
     } catch (cause) {
-      if (isObsolete()) return undefined;
+      if (isObsolete()) return { outcome: 'obsolete' };
       readGeneration.current++;
       reviewRequest.current?.abort();
       setSnapshotRead({ error: toError(cause) });
       setReview(undefined);
-      return undefined;
+      return { outcome: 'failed' };
     }
   }
 
@@ -207,7 +207,7 @@ export function SwapTicket({
   const amountInvalid = amount !== '' && !isWellFormed;
   const input: SwapQuoteInput = { direction, amountIn: amount, toleranceBps };
   const estimate = live && isWellFormed ? quoteSwap(pool, live.snapshot, input) : undefined;
-  const range = live ? getDeadlineRange(live) : undefined;
+  const range = live ? findDeadlineRange(live) : undefined;
   const defaultDeadlineMs = range ? Math.min(Math.max(DEFAULT_DEADLINE_MS, range.minMs), range.maxMs) : undefined;
   const deadlineText = deadlineSeconds ?? toSeconds(defaultDeadlineMs ?? DEFAULT_DEADLINE_MS);
   const deadlineMs = parseDeadlineMs(deadlineText.trim());
@@ -224,19 +224,20 @@ export function SwapTicket({
     async (terms: SwapQuoteInput, termsDeadlineMs: bigint, estimated: ReportedSnapshot) => {
       const controller = new AbortController();
       reviewRequest.current = controller;
-      const fresh = await loadSnapshot(controller.signal);
+      const read = await loadSnapshot(controller.signal);
       reviewRequest.current = undefined;
-      if (!fresh || controller.signal.aborted) return;
+      if (read.outcome !== 'loaded' || controller.signal.aborted) return;
+      const fresh = read.data;
       const quote = quoteSwap(pool, fresh.snapshot, terms);
       if (quote.outcome !== 'quoted')
         throw new Error(getSwapQuoteError(quote.outcome, getSwapTokens(pool, terms.direction).tokenOut.symbol));
-      const freshRange = getDeadlineRange(fresh);
+      const freshRange = findDeadlineRange(fresh);
       if (!isInDeadlineRange(termsDeadlineMs, freshRange)) throw new Error(getDeadlineHint(freshRange));
       setReview({
         ...fresh,
         input: terms,
         amounts: quote.amounts,
-        settlementDeadline: fresh.reportedAt + Number(termsDeadlineMs),
+        settlementDeadlineMs: fresh.reportedAt + Number(termsDeadlineMs),
         expired: false,
         notice: getChangeNotice(estimated.snapshot, fresh.snapshot),
       });
@@ -247,13 +248,13 @@ export function SwapTicket({
     if (!review || review.expired) return;
     let timer: ReturnType<typeof setTimeout>;
     const waitForDeadline = () => {
-      const remaining = review.settlementDeadline - Date.now();
+      const remainingMs = review.settlementDeadlineMs - Date.now();
       timer = setTimeout(
         () => {
-          if (Date.now() < review.settlementDeadline) waitForDeadline();
+          if (Date.now() < review.settlementDeadlineMs) waitForDeadline();
           else setReview((current) => (current === review ? { ...review, expired: true } : current));
         },
-        Math.min(Math.max(remaining, 0), MAX_TIMER_MS),
+        Math.min(Math.max(remainingMs, 0), MAX_TIMER_MS),
       );
     };
     waitForDeadline();
@@ -301,7 +302,7 @@ export function SwapTicket({
             ['At least', `${amounts.minOut} ${tokens.tokenOut.symbol}`],
             ['Fee', formatFee(amounts.feeAmount, tokens.tokenIn.symbol, snapshot.feeBps)],
             ['Tolerance', formatTolerance(reviewed.toleranceBps)],
-            ['Settlement deadline', formatTime(review.settlementDeadline)],
+            ['Settlement deadline', <LocalTime key="deadline" time={review.settlementDeadlineMs} />],
             [
               'Venue-reported reserves',
               `${formatReserve(snapshot.baseReserve)} ${pool.baseSymbol} + ${formatReserve(snapshot.quoteReserve)} ${pool.quoteSymbol}`,
@@ -312,7 +313,7 @@ export function SwapTicket({
                 {formatShortId(snapshot.stateCid)}
               </code>,
             ],
-            ['Received at', formatTime(review.reportedAt)],
+            ['Received at', <LocalTime key="received" time={review.reportedAt} />],
           ]}
         />
         {review.expired ? (
@@ -320,6 +321,7 @@ export function SwapTicket({
             The settlement deadline passed. Edit the swap to review new terms.
           </p>
         ) : (
+          // TEMPORARY(swap signing): say what signing locks once traders can sign the reviewed swap.
           <p className="pool-caption">Reviewing this swap does not lock funds. Signing is not available yet.</p>
         )}
         <Button
@@ -403,28 +405,15 @@ export function SwapTicket({
         {estimate && estimate.outcome !== 'quoted' && estimate.outcome !== 'invalid-amount' && (
           <p className="text-xs text-destructive">{getSwapQuoteError(estimate.outcome, tokenOut.symbol)}</p>
         )}
-        <fieldset className="grid gap-2">
-          <legend className="pool-caption">Tolerance</legend>
-          <div className="flex gap-2">
-            {TOLERANCE_PRESETS_BPS.map((preset) => (
-              <Button
-                key={preset}
-                type="button"
-                size="sm"
-                variant={preset === toleranceBps ? 'secondary' : 'ghost'}
-                aria-pressed={preset === toleranceBps}
-                disabled={reviewAction.pending}
-                onClick={() => {
-                  editSwap(() => {
-                    setToleranceBps(preset);
-                  });
-                }}
-              >
-                {formatTolerance(preset)}
-              </Button>
-            ))}
-          </div>
-        </fieldset>
+        <TolerancePicker
+          toleranceBps={toleranceBps}
+          disabled={reviewAction.pending}
+          onChange={(preset) => {
+            editSwap(() => {
+              setToleranceBps(preset);
+            });
+          }}
+        />
         <div className="grid gap-2">
           <Label htmlFor={deadlineId}>Settlement deadline (seconds)</Label>
           <Input
@@ -456,7 +445,7 @@ export function SwapTicket({
             />
             <p className="pool-caption">
               Your browser calculated this estimate from the venue’s pool data, received at{' '}
-              {formatTime(live.reportedAt)}.
+              <LocalTime time={live.reportedAt} />.
             </p>
           </>
         )}
@@ -477,7 +466,7 @@ export function SwapTicket({
         {title}
       </h2>
       {panel}
-      <ErrorBanner error={readError} title={snapshotLoadErrorMessage} size="compact" onRetry={reload} />
+      <ErrorBanner error={readError} title={swapSnapshotLoadErrorMessage} size="compact" onRetry={reload} />
       <ErrorBanner error={reviewAction.error} title="Could not review the swap" size="compact" />
     </Card>
   );

@@ -9,6 +9,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, expect, it, vi } from 'vitest';
 import { WalletConnectionProvider } from '../../app/walletConnection';
 import { createClientForTest, createPoolForTest } from '../../test/client';
+import { swapReservesConflictMessage, swapSnapshotLoadErrorMessage } from './helpers';
 import { TraderPools } from './TraderPools';
 
 const grantedPool = createPoolForTest('btc-pool', 'dCBTC', '100000.1234567891');
@@ -479,7 +480,7 @@ it('reviews the terms on one fresh venue snapshot and keeps them for an edit', a
 
   expect(await screen.findByRole('heading', { name: 'Review swap' })).toBe(document.activeElement);
   const review = within(screen.getByRole('group', { name: 'Review swap' }));
-  for (const text of [
+  const reviewedTexts = [
     '10 dCBTC',
     '29.918159 cUSDC',
     '29.768569 cUSDC',
@@ -488,8 +489,8 @@ it('reviews the terms on one fresh venue snapshot and keeps them for an edit', a
     '100 dCBTC + 330 cUSDC',
     'The pool state changed since your estimate.',
     'Reviewing this swap does not lock funds. Signing is not available yet.',
-  ])
-    expect(review.getByText(text)).toBeDefined();
+  ];
+  expect(reviewedTexts.filter((text) => !review.queryByText(text))).toEqual([]);
   expect(review.getByText('state-revi…456789').getAttribute('title')).toBe('state-reviewed-0123456789');
   const settlementDeadline = new Date(reviewTime + 150_250);
   expect(review.getByText(settlementDeadline.toLocaleString()).getAttribute('dateTime')).toBe(
@@ -521,11 +522,12 @@ it('accepts any deadline in a venue range without a whole minute and shows when 
   expect(deadline.value).toBe('89.25');
   expect(swap.getByText('From 61.5 to 89.25 seconds after the review.')).toBeDefined();
   fireEvent.change(swap.getByRole('textbox', { name: 'You pay dCBTC' }), { target: { value: '10' } });
-  for (const value of ['61.4', '89.251', '61.5001', '1e2', '']) {
+  const outsideRange = ['61.4', '89.251', '61.5001', '1e2', ''];
+  const outsideRangeStates = outsideRange.map((value) => {
     fireEvent.change(deadline, { target: { value } });
-    expect(deadline.getAttribute('aria-invalid')).toBe('true');
-    expect(submit.disabled).toBe(true);
-  }
+    return { invalid: deadline.getAttribute('aria-invalid'), disabled: submit.disabled };
+  });
+  expect(outsideRangeStates).toEqual(outsideRange.map(() => ({ invalid: 'true', disabled: true })));
   fireEvent.change(deadline, { target: { value: '61.5' } });
   expect(deadline.getAttribute('aria-invalid')).toBe('false');
 
@@ -560,10 +562,12 @@ it('caps an extraordinarily high deadline limit at the latest Canton ledger time
   expect(swap.getByText('From 120 to 251605490399.999 seconds after the review.')).toBeDefined();
   const deadline = swap.getByRole<HTMLInputElement>('textbox', { name: 'Settlement deadline (seconds)' });
   fireEvent.change(swap.getByRole('textbox', { name: 'You pay dCBTC' }), { target: { value: '10' } });
-  for (const value of ['9007199254740.991', '251605490400']) {
+  const pastLedgerTime = ['9007199254740.991', '251605490400'];
+  const pastLedgerTimeStates = pastLedgerTime.map((value) => {
     fireEvent.change(deadline, { target: { value } });
-    expect(deadline.getAttribute('aria-invalid')).toBe('true');
-  }
+    return deadline.getAttribute('aria-invalid');
+  });
+  expect(pastLedgerTimeStates).toEqual(['true', 'true']);
   fireEvent.change(deadline, { target: { value: '251605490399.999' } });
   fireEvent.click(swap.getByRole('button', { name: 'Review swap' }));
 
@@ -606,11 +610,7 @@ it('refuses a review when the venue reports other reserves for the same pool sta
   fireEvent.change(amountIn, { target: { value: '10' } });
   fireEvent.click(swap.getByRole('button', { name: 'Review swap' }));
 
-  expect(
-    await screen.findByText(
-      'The venue reported different reserves for the same pool state, so the swap cannot be reviewed.',
-    ),
-  ).toBeDefined();
+  expect(await screen.findByText(swapReservesConflictMessage)).toBeDefined();
   expect(screen.queryByRole('group', { name: 'Review swap' })).toBeNull();
   expect(amountIn.value).toBe('10');
   expect(listSnapshotReads(client)).toEqual([
@@ -659,7 +659,7 @@ it('hides the estimate when the review read is denied and reviews only after a n
   );
   fireEvent.click(submit);
   await screen.findByText('The venue denied the refreshed swap snapshot.');
-  expect(screen.getByText('Could not load the pool state')).toBeDefined();
+  expect(screen.getByText(swapSnapshotLoadErrorMessage)).toBeDefined();
   expect(screen.queryByText('Could not review the swap')).toBeNull();
   expect(screen.queryByRole('group', { name: 'Review swap' })).toBeNull();
   expect(amountOut.value).toBe('');
@@ -867,7 +867,7 @@ it.each([
     client.swaps.loadSwapSnapshot.mockResolvedValueOnce(createSwapSnapshot('btc-pool', { quoteReserve: '330' }));
     fireEvent(document, new Event('visibilitychange'));
 
-    await screen.findByText(/different reserves for the same pool state/i);
+    await screen.findByText(swapReservesConflictMessage);
     expect(screen.queryByRole('group', { name: 'Review swap' })).toBeNull();
     const form = within(screen.getByRole('form', { name: 'Swap' }));
     expect(form.getByRole<HTMLInputElement>('textbox', { name: 'You receive cUSDC' }).value).toBe('');

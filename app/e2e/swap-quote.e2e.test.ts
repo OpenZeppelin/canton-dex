@@ -1,15 +1,7 @@
 import { calculateSwapQuote, createDexClient, type SwapDirection } from '@canton-dex/client';
 import { BASIS_POINTS, decimalToUnits, isSameAmount } from '@canton-dex/shared';
 import { expect, it, vi } from 'vitest';
-import {
-  approveTrader,
-  backendUrl,
-  createWallet,
-  expectProblem,
-  listActiveContracts,
-  loadSeededVenue,
-  registerParty,
-} from './stack.js';
+import { backendUrl, expectProblem, listActiveContracts, loadSeededVenue, registerVerifiedTrader } from './stack.js';
 
 it('reviews both swap directions locally with only a grant to the selected pool', async () => {
   const {
@@ -17,12 +9,10 @@ it('reviews both swap directions locally with only a grant to the selected pool'
     delegatedPools: [pool, otherPool],
   } = await loadSeededVenue();
   if (!pool?.reserves || !otherPool) throw new Error('The venue did not seed both pools');
-  const { trader, id } = await approveTrader(operator, pool.poolId);
-  const { verifiedPartyId } = await registerParty(trader, id, await createWallet('ED25519'));
-  if (!verifiedPartyId) throw new Error('The registration confirmed no party');
+  const { trader, partyId } = await registerVerifiedTrader(operator, pool.poolId);
 
   await expectProblem(() => trader.client.swaps.loadSwapSnapshot(otherPool.poolId), 403);
-  const before = await listActiveContracts(trader, verifiedPartyId);
+  const before = await listActiveContracts(trader, partyId);
   const fetchImpl = vi.fn(fetch);
   const { swaps } = createDexClient({ baseUrl: backendUrl, loadAccessToken: () => trader.accessToken, fetchImpl });
   const snapshot = await swaps.loadSwapSnapshot(pool.poolId);
@@ -53,6 +43,8 @@ it('reviews both swap directions locally with only a grant to the selected pool'
     `${backendUrl}/v1/swaps/snapshot?${new URLSearchParams({ poolId: pool.poolId }).toString()}`,
     expect.objectContaining({ method: 'GET', body: null }),
   );
-  const after = await listActiveContracts(trader, verifiedPartyId);
-  expect(after.map(({ contractId }) => contractId).sort()).toEqual(before.map(({ contractId }) => contractId).sort());
+  const after = await listActiveContracts(trader, partyId);
+  expect(after.map(({ contractId }) => contractId).toSorted()).toEqual(
+    before.map(({ contractId }) => contractId).toSorted(),
+  );
 });

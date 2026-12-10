@@ -1,16 +1,13 @@
 import { Type, type Static } from '@sinclair/typebox';
-import { DAML_DECIMAL_PLACES, POSITIVE_DECIMAL } from './amounts.js';
-import { createNonBlank } from './helpers.js';
+import { positiveAmount, tokenPrecision } from './amounts.js';
+import { contractIdText } from './helpers.js';
 import { BASIS_POINTS } from './liquidity.js';
 
 export const POOL_STATE_TEMPLATE = 'Pool:PoolState';
 
-const contractId = createNonBlank(500);
-const reserve = Type.String({ pattern: POSITIVE_DECIMAL.source });
-const precision = Type.Integer({ minimum: 0, maximum: DAML_DECIMAL_PLACES });
 const durationMs = Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER });
 
-export const SwapSnapshotQuery = Type.Object({ poolId: contractId }, { additionalProperties: false });
+export const SwapSnapshotQuery = Type.Object({ poolId: contractIdText }, { additionalProperties: false });
 export type SwapSnapshotQuery = Static<typeof SwapSnapshotQuery>;
 
 /**
@@ -19,17 +16,17 @@ export type SwapSnapshotQuery = Static<typeof SwapSnapshotQuery>;
  */
 export const SwapSnapshot = Type.Object(
   {
-    poolId: contractId,
-    stateCid: contractId,
+    poolId: contractIdText,
+    stateCid: contractIdText,
     disclosedState: Type.Object({
-      contractId,
+      contractId: contractIdText,
       templateId: Type.String({ pattern: `^[^:]+:${POOL_STATE_TEMPLATE}$` }),
       createdEventBlob: Type.String({ minLength: 1 }),
     }),
-    baseReserve: reserve,
-    quoteReserve: reserve,
-    baseDecimals: precision,
-    quoteDecimals: precision,
+    baseReserve: positiveAmount,
+    quoteReserve: positiveAmount,
+    baseDecimals: tokenPrecision,
+    quoteDecimals: tokenPrecision,
     feeBps: Type.Integer({ minimum: 0, exclusiveMaximum: BASIS_POINTS }),
     minDeadlineMs: durationMs,
     maxDeadlineMs: durationMs,

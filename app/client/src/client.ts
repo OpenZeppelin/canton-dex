@@ -268,7 +268,7 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
       listPositions: async (options?: RequestOptions) => send<Position[]>('/v1/positions', options),
     },
     swaps: {
-      /** Sends only the pool ID to the venue. The client uses the returned pool state to price the swap. */
+      /** Sends only the pool ID to the venue. The client prices the swap from the returned swap snapshot. */
       loadSwapSnapshot: async (poolId: string, options?: RequestOptions) => {
         const query = new URLSearchParams({ poolId } satisfies SwapSnapshotQuery);
         const snapshot = await send<unknown>(`/v1/swaps/snapshot?${query.toString()}`, options);

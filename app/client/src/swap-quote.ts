@@ -1,6 +1,7 @@
 import {
   BASIS_POINTS,
   calculateLiquidityRatio,
+  calculateMinimumPayout,
   decimalToUnits,
   isLiquidityBps,
   isPositiveDecimal,
@@ -39,8 +40,13 @@ export function calculateSwapQuote(
   const reserve = decimalToUnits(reserveIn);
   // Settlement adds the full input, including its fee, to the reserve.
   if (!isPositiveDecimal(unitsToDecimal(reserve + gross))) return { outcome: 'invalid-amount' };
-  const whole = String(BASIS_POINTS);
-  const netIn = calculateLiquidityRatio(inputDecimals, 'down', amountIn, String(BASIS_POINTS - feeBps), whole);
+  const netIn = calculateLiquidityRatio(
+    inputDecimals,
+    'down',
+    amountIn,
+    String(BASIS_POINTS - feeBps),
+    String(BASIS_POINTS),
+  );
   const net = decimalToUnits(netIn);
   const amountOut = calculateLiquidityRatio(outputDecimals, 'down', netIn, reserveOut, unitsToDecimal(reserve + net));
   if (!isPositiveDecimal(amountOut)) return { outcome: 'invalid-amount' };
@@ -48,7 +54,7 @@ export function calculateSwapQuote(
     outcome: 'quoted',
     amounts: {
       amountOut,
-      minOut: calculateLiquidityRatio(outputDecimals, 'up', amountOut, String(BASIS_POINTS - toleranceBps), whole),
+      minOut: calculateMinimumPayout(amountOut, toleranceBps, outputDecimals),
       feeAmount: unitsToDecimal(gross - net),
     },
   };

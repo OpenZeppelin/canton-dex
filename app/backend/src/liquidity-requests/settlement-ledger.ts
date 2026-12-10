@@ -1,5 +1,11 @@
 import type { LiquidityPreparation, LiquidityRequestTerms } from '@canton-dex/shared';
-import { parseCantonError, requireList, requireObject, requireText, toDisclosedContract } from '../canton/helpers.js';
+import {
+  isContractEventsNotFound,
+  requireList,
+  requireObject,
+  requireText,
+  toDisclosedContract,
+} from '../canton/helpers.js';
 import { scanHistory } from '../canton/history.js';
 import {
   createExerciseCommand,
@@ -97,7 +103,7 @@ export function createSettlementLedger<Quote>({ choice, toTerms, parseSettlement
       const ledgerOffset = await findArchivedContractOffset(operatorLedger.api, contractId, dvv);
       if (ledgerOffset !== undefined) return { outcome: 'grant-archived', contractId, ledgerOffset };
     } catch (error) {
-      if (parseCantonError(error).code !== 'CONTRACT_EVENTS_NOT_FOUND') throw error;
+      if (!isContractEventsNotFound(error)) throw error;
       // A pruned grant can only be ruled out from its stakeholder's snapshot.
       const { access } = await loadPackages();
       const templateQuery = access.id === grantTemplateId ? access.query : undefined;
