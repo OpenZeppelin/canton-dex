@@ -1,4 +1,5 @@
 import {
+  calculateDepositAmounts,
   calculateLiquidityRatio,
   calculateMinimumPayouts,
   calculateRedemption,
@@ -94,6 +95,18 @@ describe('redemption', () => {
     ],
   ])('quotes %s as the pool pays it', (_case, reserves, lpAmount, tokens, expected) => {
     expect(calculateRedemption(reserves, lpAmount, tokens)).toEqual(expected);
+  });
+});
+
+describe('deposit amounts', () => {
+  it('charges the shares the smaller budget affords, rounded up, as the pool settles the odd deposit', () => {
+    const reserves = { baseReserve: '100', quoteReserve: '300', lpTokenSupply: '173.2050807568' };
+    const budgets = { maxBaseAmount: '7', maxQuoteAmount: '13' };
+    expect(calculateDepositAmounts(reserves, budgets, { baseDecimals: 6, quoteDecimals: 6 })).toEqual({
+      baseAmount: '4.333334',
+      quoteAmount: '13',
+      lpAmount: '7.5055534994',
+    });
   });
 });
 

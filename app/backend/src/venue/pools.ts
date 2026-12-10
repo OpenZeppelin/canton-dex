@@ -4,6 +4,7 @@ import {
   unitsToDecimal,
   type PoolReserves,
   type PoolSummary,
+  type TokenPrecisions,
 } from '@canton-dex/shared';
 import type { Caller } from '../iam/authentication.js';
 import { loadAccountParty } from '../iam/store.js';
@@ -54,8 +55,7 @@ function calculateSpotPrice(state: Contract | undefined): string | null {
 }
 
 /** The reserves and supplies as the ledger writes them, without trailing zeros. */
-function toPoolReserves(pool: Record<string, unknown>, state: Contract | undefined): PoolReserves | null {
-  if (!state) return null;
+function parsePoolReserves(pool: Record<string, unknown>, state: Contract): PoolReserves {
   const parseAmount = (value: unknown) => unitsToDecimal(decimalToUnits(requireText(value)));
   return {
     baseReserve: parseAmount(state.value.baseReserve),
@@ -71,6 +71,18 @@ function parseTokenDecimals(token: unknown): number {
   if (!Number.isInteger(decimals) || decimals < 0 || decimals > DAML_DECIMAL_PLACES)
     throw new Error(`Expected a token precision of at most ${String(DAML_DECIMAL_PLACES)} in the contract payload`);
   return decimals;
+}
+
+/** A pool's reserves, LP supplies and token precisions: what its settlement reads and changes. */
+export type PoolLiquidity = PoolReserves & TokenPrecisions;
+
+/** The pool's liquidity at its current state. */
+export function parsePoolLiquidity(pool: Record<string, unknown>, state: Contract): PoolLiquidity {
+  return {
+    ...parsePoolReserves(pool, state),
+    baseDecimals: parseTokenDecimals(pool.baseToken),
+    quoteDecimals: parseTokenDecimals(pool.quoteToken),
+  };
 }
 
 function toPoolSummary(
@@ -95,7 +107,7 @@ function toPoolSummary(
     spotPrice: calculateSpotPrice(state),
     lpSymbol: requireText(lpInstrument.id),
     lpAdmin: requireText(lpInstrument.admin),
-    reserves: toPoolReserves(pool, state),
+    reserves: state ? parsePoolReserves(pool, state) : null,
   };
 }
 

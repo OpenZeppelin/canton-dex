@@ -25,19 +25,29 @@ import type {
   RecordedLiquidityRequest,
   RequestRejection,
 } from '../platform/database.js';
+import { dryRunRequests, type DryRunOutcome } from '../settlements/dry-run.js';
 import type { SettlementAttempt, SettlementSubmission } from '../settlements/settlement-engine.js';
 import { loadPackages } from '../venue/packages.js';
-import { listVenueContracts, loadVenueDvv, operatorLedger } from '../venue/pools.js';
+import {
+  listVenueContracts,
+  loadVenueDvv,
+  operatorLedger,
+  parsePoolLiquidity,
+  type PoolLiquidity,
+} from '../venue/pools.js';
+import { getRequestDeadline } from './helpers.js';
 import { listLiquidityTokenDisclosures } from './request-ledger.js';
 
 export const CANCEL_REQUEST_CHOICE = 'VenueDelegation_CancelRequest';
 
 const emptyExtraArgs = { context: { values: {} }, meta: { values: {} } };
 
-interface SettlementKind<Quote> {
+interface SettlementKind<Quote, Terms extends LiquidityRequestTerms> {
   choice: string;
-  toTerms: (requestId: string, quote: Quote) => LiquidityRequestTerms;
+  toTerms: (requestId: string, quote: Quote) => Terms;
   parseSettlementId: (terms: Record<string, unknown>) => string;
+  /** The pool's checks of the kind that depend on the pool state, and the state it leaves, run off-ledger. */
+  dryRunRequest: (pool: PoolLiquidity, terms: Terms) => DryRunOutcome<PoolLiquidity>;
 }
 
 /** A recorded request as the settlement ledger submits it: its preparation, settlement ID and allocations. */
@@ -73,20 +83,30 @@ function requireSingleContract([contract, duplicate]: Contract[]) {
   return contract;
 }
 
-/** Loads the operator's current delegation, pool state and disclosures needed to settle against those reserves. */
-async function loadSettlementContracts(operator: string, poolId: string) {
+/** Loads the operator's current delegation and the pool with its current configuration and state. */
+async function loadSettlementPool(operator: string, poolId: string) {
   const [dvv, templates] = await Promise.all([loadVenueDvv(operator), loadPackages()]);
   if (!dvv) throw new Error('The settlement operator lacks venue rights');
   const { delegation, pool, config, state } = templates;
   const contracts = await listVenueContracts(dvv, [delegation, pool, config, state]);
   const delegated = contracts.filter(({ value }) => value.venueOperator === operator);
   const current = delegated.filter(({ value }) => value.poolCid === poolId);
-  const delegationContract = requireSingleContract(delegated.filter(({ templateId }) => templateId === delegation.id));
-  const poolContract = requireSingleContract(
-    contracts.filter((c) => c.templateId === pool.id && c.contractId === poolId),
+  return {
+    dvv,
+    delegation,
+    delegationContract: requireSingleContract(delegated.filter(({ templateId }) => templateId === delegation.id)),
+    poolContract: requireSingleContract(contracts.filter((c) => c.templateId === pool.id && c.contractId === poolId)),
+    configuration: requireSingleContract(current.filter(({ templateId }) => templateId === config.id)),
+    reserves: requireSingleContract(current.filter(({ templateId }) => templateId === state.id)),
+  };
+}
+
+/** Loads the operator's current delegation, pool state and disclosures needed to settle against those reserves. */
+async function loadSettlementContracts(operator: string, poolId: string) {
+  const { dvv, delegation, delegationContract, poolContract, configuration, reserves } = await loadSettlementPool(
+    operator,
+    poolId,
   );
-  const configuration = requireSingleContract(current.filter(({ templateId }) => templateId === config.id));
-  const reserves = requireSingleContract(current.filter(({ templateId }) => templateId === state.id));
   const disclosures = await listLiquidityTokenDisclosures(
     dvv,
     configuration,
@@ -105,12 +125,22 @@ async function loadSettlementContracts(operator: string, poolId: string) {
 }
 
 /** Builds the ledger adapter that submits and recognizes settlements for one liquidity choice. */
-export function createSettlementLedger<Quote extends { settlementDeadline: string }>({
-  choice,
-  toTerms,
-  parseSettlementId,
-}: SettlementKind<Quote>) {
+export function createSettlementLedger<
+  Quote extends { settlementDeadline: string },
+  Terms extends LiquidityRequestTerms,
+>({ choice, toTerms, parseSettlementId, dryRunRequest }: SettlementKind<Quote, Terms>) {
   type Attempt = SettlementAttempt<SettlementRequest<Quote>>;
+
+  /** Dry-runs the attempt's requests at the pool's current state from their signed terms, as the pool settles them. */
+  async function dryRunSettlement({ operator, poolId, requests }: Attempt) {
+    const { poolContract, reserves } = await loadSettlementPool(operator, poolId);
+    return dryRunRequests(
+      parsePoolLiquidity(poolContract.value, reserves),
+      requests,
+      getRequestDeadline,
+      (state, { preparation }) => dryRunRequest(state, toTerms(preparation.requestId, preparation.quote)),
+    );
+  }
 
   /** Builds a batch entry from the trader's original grant, quoted terms and recorded allocations. */
   function toSettlementRequest({ preparation: { command, quote, requestId }, allocations }: SettlementRequest<Quote>) {
@@ -319,6 +349,7 @@ export function createSettlementLedger<Quote extends { settlementDeadline: strin
   return {
     loadOperator: () => operatorLedger.loadPrimaryParty(),
     loadLedgerEnd: () => operatorLedger.loadLedgerEnd(),
+    dryRunSettlement,
     findSettlement,
     submitSettlement,
     returnRequestFunds,

@@ -41,6 +41,7 @@ export {
   DAML_DECIMAL_PLACES,
   decimalToUnits,
   unitsToDecimal,
+  isAtLeastMinimum,
   isPositiveDecimal,
   isQuantized,
   isSameAmount,

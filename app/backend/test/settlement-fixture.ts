@@ -1,5 +1,21 @@
 import type { ClosedSettlementAttempt, PoolRequestResult } from '../src/platform/database.js';
 
+/** A settlement deadline an hour away, far enough for the settlement dry run to defer a request. */
+export const createLaterDeadline = () => new Date(Date.now() + 3_600_000).toISOString();
+
+/** A settlement deadline that has just passed. */
+export const createPastDeadline = () => new Date(Date.now() - 1).toISOString();
+
+/** A request, stored or as the settlement ledger takes it, with its quote changed and, if given, its request ID. */
+export function toRequestWithQuote<S extends { preparation: { requestId: string; quote: object } }>(
+  request: S,
+  quote: Partial<S['preparation']['quote']>,
+  requestId = request.preparation.requestId,
+): S {
+  const { preparation } = request;
+  return { ...request, preparation: { ...preparation, requestId, quote: { ...preparation.quote, ...quote } } };
+}
+
 /** The result of a recorded request whose settlement attempt has not closed. */
 export const queued = { outcome: 'queued' } as const;
 export const committedAttempt = { outcome: 'committed', updateId: 'settlement', stateCid: 'successor' } as const;
