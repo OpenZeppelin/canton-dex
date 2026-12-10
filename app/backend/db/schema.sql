@@ -80,6 +80,9 @@ CREATE TABLE IF NOT EXISTS settlements (
 CREATE UNIQUE INDEX IF NOT EXISTS settlements_open_pool
     ON settlements (pool_id) WHERE result IS NULL;
 
+CREATE INDEX IF NOT EXISTS settlements_pool_latest
+    ON settlements (pool_id, created_at DESC, command_id DESC);
+
 CREATE TABLE IF NOT EXISTS deposit_requests (
     id UUID PRIMARY KEY,
     trader_account_id UUID NOT NULL REFERENCES accounts(id),
