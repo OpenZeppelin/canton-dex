@@ -1,7 +1,9 @@
 import { Type, type Static } from '@sinclair/typebox';
+import { Value } from '@sinclair/typebox/value';
 import { bytesToHex } from '../bytes.js';
-import { DAML_DECIMAL_PLACES, DECIMAL, POSITIVE_DECIMAL, decimalToUnits } from './amounts.js';
+import { DECIMAL, decimalToUnits, positiveAmount, tokenPrecision } from './amounts.js';
 import {
+  contractIdText,
   createEmptyRegistryArgs,
   createPoolRequestExercise,
   toTimestampMicros,
@@ -25,43 +27,53 @@ export const ALLOCATION_SENDER_SIDE = 'SenderSide';
 export const ALLOCATION_WITHDRAW_CHOICE = 'Allocation_Withdraw';
 export const ALLOCATION_INTERFACE_ID = '#splice-api-token-allocation-v2:Splice.Api.Token.AllocationV2:Allocation';
 
-const contractId = Type.String({ maxLength: 500, pattern: String.raw`^(?=\s*\S)[^\u0000]+$` });
-const reserve = Type.String({ pattern: POSITIVE_DECIMAL.source });
-const precision = Type.Integer({ minimum: 0, maximum: DAML_DECIMAL_PLACES });
 const durationMs = Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER });
+const epochMs = Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
 
-export const SwapSnapshotQuery = Type.Object({ poolId: contractId }, { additionalProperties: false });
+export const SwapSnapshotQuery = Type.Object({ poolId: contractIdText }, { additionalProperties: false });
 export type SwapSnapshotQuery = Static<typeof SwapSnapshotQuery>;
 
 /**
- * The venue returns this pool data to traders with an active grant.
- * At review, the client measures both deadline limits from the time it receives the snapshot.
+ * The venue returns this pool data to traders with an active grant. `reportedAtMs` is the venue's clock when it read the
+ * pool, in epoch milliseconds: the client measures the deadline range from it, so a wrong browser clock cannot move the
+ * settlement deadline.
  */
 export const SwapSnapshot = Type.Object(
   {
-    poolId: contractId,
-    stateCid: contractId,
+    poolId: contractIdText,
+    stateCid: contractIdText,
     disclosedState: Type.Object({
-      contractId,
+      contractId: contractIdText,
       templateId: Type.String({ pattern: `^[^:]+:${POOL_STATE_TEMPLATE}$` }),
       createdEventBlob: Type.String({ minLength: 1 }),
     }),
-    baseReserve: reserve,
-    quoteReserve: reserve,
-    baseDecimals: precision,
-    quoteDecimals: precision,
+    baseReserve: positiveAmount,
+    quoteReserve: positiveAmount,
+    baseDecimals: tokenPrecision,
+    quoteDecimals: tokenPrecision,
     feeBps: Type.Integer({ minimum: 0, exclusiveMaximum: BASIS_POINTS }),
     minDeadlineMs: durationMs,
     maxDeadlineMs: durationMs,
+    reportedAtMs: epochMs,
   },
   { additionalProperties: false },
 );
 export type SwapSnapshot = Static<typeof SwapSnapshot>;
 
+/** Whether the venue's response is a swap snapshot of this pool whose disclosure and deadline range are consistent. */
+export function isSwapSnapshotFor(poolId: string, value: unknown): value is SwapSnapshot {
+  return (
+    Value.Check(SwapSnapshot, value) &&
+    value.poolId === poolId &&
+    value.disclosedState.contractId === value.stateCid &&
+    value.minDeadlineMs <= value.maxDeadlineMs
+  );
+}
+
 export const SwapTerms = Type.Object({
   requestId: Type.String({ minLength: 1 }),
   direction: Type.Union([Type.Literal('BaseToQuote'), Type.Literal('QuoteToBase')]),
-  amountIn: reserve,
+  amountIn: positiveAmount,
   minOut: Type.String({ pattern: DECIMAL.source }),
   settlementDeadline: Type.String(),
 });
@@ -92,8 +104,9 @@ export const swapDeadlineMessage = 'The settlement deadline is outside the signi
 export function isSwapDeadlineInRange(
   settlementDeadline: string,
   { minDeadlineMs, maxDeadlineMs }: Pick<SwapAuthorization, 'minDeadlineMs' | 'maxDeadlineMs'>,
+  nowMs = Date.now(),
 ): boolean {
-  const remaining = getPreparationTimeRemaining(settlementDeadline, Date.now());
+  const remaining = getPreparationTimeRemaining(settlementDeadline, nowMs);
   return (
     Number.isSafeInteger(minDeadlineMs) &&
     Number.isSafeInteger(maxDeadlineMs) &&
@@ -104,15 +117,15 @@ export function isSwapDeadlineInRange(
 }
 
 export const SwapDispatch = Type.Object(
-  { poolId: contractId, grantCid: contractId, settlementDeadline: Type.String({ format: 'date-time' }) },
+  { poolId: contractIdText, grantCid: contractIdText, settlementDeadline: Type.String({ format: 'date-time' }) },
   { additionalProperties: false },
 );
 export type SwapDispatch = Static<typeof SwapDispatch>;
 
 export const SwapSnapPrepare = Type.Object(
   {
-    poolId: contractId,
-    grantCid: contractId,
+    poolId: contractIdText,
+    grantCid: contractIdText,
     terms: Type.Object(
       {
         ...SwapTerms.properties,
@@ -161,7 +174,7 @@ export interface SwapRequest {
 }
 
 export const SwapListQuery = Type.Object(
-  { ...LiquidityRequestListQuery.properties, cursor: Type.Optional(contractId) },
+  { ...LiquidityRequestListQuery.properties, cursor: Type.Optional(contractIdText) },
   { additionalProperties: false },
 );
 export type SwapListQuery = Static<typeof SwapListQuery>;
@@ -175,7 +188,7 @@ export interface OperatorSwapRequestPage extends SwapRequestPage {
 }
 
 export const SwapRecoveryQuery = Type.Object(
-  { inputAllocation: contractId, leg: Type.Union([Type.Literal('input'), Type.Literal('output')]) },
+  { inputAllocation: contractIdText, leg: Type.Union([Type.Literal('input'), Type.Literal('output')]) },
   { additionalProperties: false },
 );
 export type SwapRecoveryQuery = Static<typeof SwapRecoveryQuery>;

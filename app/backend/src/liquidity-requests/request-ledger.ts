@@ -83,18 +83,27 @@ async function findRequestPool(partyId: string, poolId: string) {
 
 export type RequestPool = NonNullable<Awaited<ReturnType<typeof findRequestPool>>>;
 
+type FactoryKind = 'allocationFactory' | 'settlementFactory';
+
+/** The configuration's factory contract IDs for these pool tokens and kinds, in token order. */
+export function getFactoryCids(
+  config: Contract,
+  tokens: readonly ('base' | 'quote' | 'lp')[],
+  factoryKinds: readonly FactoryKind[],
+) {
+  const factories = requireObject(config.value.factories);
+  return tokens.flatMap((token) => factoryKinds.map((kind) => requireText(requireObject(factories[token])[kind])));
+}
+
 /** Discloses the configured token factories and any reserve holdings the command spends, once per contract. */
 export async function listLiquidityTokenDisclosures(
   dvv: string,
   config: Contract,
-  factoryKinds: readonly ('allocationFactory' | 'settlementFactory')[],
+  factoryKinds: readonly FactoryKind[],
   undisclosedMessage: string,
   holdingCids: readonly string[] = [],
 ) {
-  const factories = requireObject(config.value.factories);
-  const factoryCids = [factories.base, factories.quote, factories.lp].flatMap((leg) =>
-    factoryKinds.map((kind) => requireText(requireObject(leg)[kind])),
-  );
+  const factoryCids = getFactoryCids(config, ['base', 'quote', 'lp'], factoryKinds);
   return Promise.all(
     [...new Set([...factoryCids, ...holdingCids])].map(async (id) => {
       const event = await findActiveContractEvent(operatorLedger.api, id, dvv, true);

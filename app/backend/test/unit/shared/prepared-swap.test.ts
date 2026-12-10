@@ -69,6 +69,13 @@ it.each([
   expect(result.minimums).toEqual([{ instrumentId: output, amount: '1.99' }]);
 });
 
+it('verifies a prepared swap on the venue clock when the browser clock is ahead', async () => {
+  const nowMs = Date.now();
+  vi.mocked(Date.now).mockReturnValue(Date.parse(reviewed.terms.settlementDeadline) + 1);
+  const result = await verifyPreparedSwap(preparation, reviewed, traderPartyId, () => nowMs);
+  expect(Buffer.from(result.hash).toString('base64')).toBe(preparation.snap.hash);
+});
+
 it.each<[string, (root: Exercise, spend: Exercise) => void, RegExp]>([
   [
     'opposite direction',

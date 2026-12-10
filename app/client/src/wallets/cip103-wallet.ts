@@ -272,19 +272,25 @@ export async function approveCip103Swap(
   claimDispatch: DexClient['swaps']['claimSwapDispatch'],
   onBeforeApproval?: () => void,
   onLateFailure?: (reason: Error) => void,
+  getVenueTimeMs = Date.now,
 ) {
   const { poolId, requestId, direction, amountIn, minOut, settlementDeadline } = reviewed;
   const terms = { requestId, direction, amountIn, minOut, settlementDeadline };
   const { command, instruments } = authorization;
-  verifyLiquidityCommand(command, {
-    isReviewedQuote:
-      authorization.wallet === 'cip103' && authorization.poolId === poolId && Value.Check(SwapTerms, terms),
-    partyId,
-    poolId,
-    settlementDeadline,
-  });
+  verifyLiquidityCommand(
+    command,
+    {
+      isReviewedQuote:
+        authorization.wallet === 'cip103' && authorization.poolId === poolId && Value.Check(SwapTerms, terms),
+      partyId,
+      poolId,
+      settlementDeadline,
+    },
+    getVenueTimeMs(),
+  );
   const verifyDeadline = () => {
-    if (!isSwapDeadlineInRange(settlementDeadline, authorization)) throw new Error(swapDeadlineMessage);
+    if (!isSwapDeadlineInRange(settlementDeadline, authorization, getVenueTimeMs()))
+      throw new Error(swapDeadlineMessage);
   };
   await approveCip103Request(
     wallet,

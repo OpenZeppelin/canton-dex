@@ -1,8 +1,8 @@
 import { Type, type Static } from '@sinclair/typebox';
 import { verifyDepositLimits } from '../deposit-quote.js';
 import { MAX_LIQUIDITY_BPS } from './liquidity.js';
-import { DAML_DECIMAL_PLACES, DECIMAL, POSITIVE_DECIMAL, isSameAmount } from './amounts.js';
-import { createNonBlank, toTimestampMicros } from './helpers.js';
+import { DECIMAL, isSameAmount, positiveAmount, tokenPrecision } from './amounts.js';
+import { contractIdText, toTimestampMicros } from './helpers.js';
 import {
   findHolding,
   toSettlementId,
@@ -16,15 +16,13 @@ import {
   type SettlementId,
 } from './liquidity-requests.js';
 
-const depositAmount = Type.String({ pattern: POSITIVE_DECIMAL.source });
-
 export const REQUEST_LIQUIDITY_DEPOSIT_CHOICE = 'PoolAccess_RequestLiquidityDeposit';
 
 export const DepositQuoteInput = Type.Object(
   {
-    poolId: createNonBlank(500),
+    poolId: contractIdText,
     side: Type.Union([Type.Literal('base'), Type.Literal('quote')]),
-    amount: depositAmount,
+    amount: positiveAmount,
     slippageBps: Type.Integer({ minimum: 0, maximum: MAX_LIQUIDITY_BPS }),
   },
   { additionalProperties: false },
@@ -33,18 +31,18 @@ export type DepositQuoteInput = Static<typeof DepositQuoteInput>;
 
 const depositLimits = {
   minLpOut: Type.String({ pattern: DECIMAL.source }),
-  minRatio: depositAmount,
-  maxRatio: depositAmount,
+  minRatio: positiveAmount,
+  maxRatio: positiveAmount,
 };
 export const DepositQuote = Type.Object(
   {
     input: DepositQuoteInput,
-    stateCid: createNonBlank(500),
-    baseAmount: depositAmount,
-    quoteAmount: depositAmount,
-    expectedLpAmount: depositAmount,
-    baseDecimals: Type.Integer({ minimum: 0, maximum: DAML_DECIMAL_PLACES }),
-    quoteDecimals: Type.Integer({ minimum: 0, maximum: DAML_DECIMAL_PLACES }),
+    stateCid: contractIdText,
+    baseAmount: positiveAmount,
+    quoteAmount: positiveAmount,
+    expectedLpAmount: positiveAmount,
+    baseDecimals: tokenPrecision,
+    quoteDecimals: tokenPrecision,
     ...depositLimits,
     settlementDeadline: Type.String({ format: 'date-time' }),
   },
@@ -75,8 +73,8 @@ export function isSameDepositQuote(left: DepositQuote, right: DepositQuote): boo
 
 export const DepositTerms = Type.Object({
   requestId: Type.String(),
-  maxBaseAmount: depositAmount,
-  maxQuoteAmount: depositAmount,
+  maxBaseAmount: positiveAmount,
+  maxQuoteAmount: positiveAmount,
   ...depositLimits,
   settlementDeadline: Type.String(),
 });

@@ -1,7 +1,7 @@
 import {
   isSameDepositQuoteInput,
   isSameWithdrawalQuoteInput,
-  SwapSnapshot,
+  isSwapSnapshotFor,
   verifyDepositLimits,
   verifyWithdrawalLimits,
 } from '@canton-dex/shared';
@@ -351,16 +351,11 @@ export function createDexClient({ baseUrl, loadAccessToken, fetchImpl = globalTh
         const query = { inputAllocation, leg };
         return verifySwapResponse(send<SwapRecovery>(`${swapRecoveryRoute}?${queryString(query)}`, options), query);
       },
-      /** Sends only the pool ID to the venue. The client uses the returned pool state to price the swap. */
+      /** Sends only the pool ID to the venue. The client prices the swap from the returned swap snapshot. */
       loadSwapSnapshot: async (poolId: string, options?: RequestOptions) => {
         const query = new URLSearchParams({ poolId } satisfies SwapSnapshotQuery);
         const snapshot = await send<unknown>(`/v1/swaps/snapshot?${query.toString()}`, options);
-        if (
-          !Value.Check(SwapSnapshot, snapshot) ||
-          snapshot.poolId !== poolId ||
-          snapshot.disclosedState.contractId !== snapshot.stateCid ||
-          snapshot.minDeadlineMs > snapshot.maxDeadlineMs
-        )
+        if (!isSwapSnapshotFor(poolId, snapshot))
           throw new DexClientError('response', 'The venue returned a mismatched swap snapshot.');
         return snapshot;
       },

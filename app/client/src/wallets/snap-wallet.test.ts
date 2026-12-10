@@ -649,8 +649,9 @@ it('signs the verified swap hash and shows the input, minimum payout and deadlin
     minimums: [{ instrumentId: 'QUOTE', amount: '7.5' }],
   });
   provider.request.mockResolvedValueOnce({ derSignature: '3006020101020101', fingerprint: signer.fingerprint });
-  await wallet.signSwap(snapSwap, reviewedSwap, command.partyId, 2);
-  expect(verifyPreparedSwap).toHaveBeenCalledExactlyOnceWith(snapSwap, reviewedSwap, command.partyId);
+  const getVenueTimeMs = () => Date.parse(snapSwap.snap.expiresAt) - 1;
+  await wallet.signSwap(snapSwap, reviewedSwap, command.partyId, 2, undefined, getVenueTimeMs);
+  expect(verifyPreparedSwap).toHaveBeenCalledExactlyOnceWith(snapSwap, reviewedSwap, command.partyId, getVenueTimeMs);
   const operation = `Swap (receive at least 7.5 QUOTE by ${reviewedSwap.terms.settlementDeadline})`;
   const metadata = { operation, recipient: 'pool', tokenSymbol: 'BASE', amount: '10 BASE' };
   const request = { method: 'canton_signHash', params: { keyIndex: 2, hash: '0x' + '26'.repeat(32), metadata } };

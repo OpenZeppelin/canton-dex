@@ -26,6 +26,7 @@ import {
   createUserRejection,
   createWalletConnectionForTest,
 } from '../../test/wallets';
+import { swapReservesConflictMessage, swapSnapshotLoadErrorMessage } from './helpers';
 import { TraderPools } from './TraderPools';
 
 const grantedPool = createPoolForTest('btc-pool', 'dCBTC', '100000.1234567891');
@@ -51,6 +52,7 @@ function createSwapSnapshot(poolId: string, changes: Partial<SwapSnapshot> = {})
     feeBps: 30,
     minDeadlineMs: 120_000,
     maxDeadlineMs: 86_400_000,
+    reportedAtMs: Date.now(),
     ...changes,
   };
 }
@@ -484,7 +486,7 @@ it('estimates a swap in both directions in the browser and sends the venue only 
   expect(swap.getByText('27.062335 cUSDC')).toBeDefined();
   expect(swap.getByText('0.03 dCBTC (30 bps)')).toBeDefined();
   expect(
-    swap.getByText(/^Your browser calculated this estimate from the venue’s pool data, received at/),
+    swap.getByText(/^Your browser calculated this estimate from the venue’s pool data, reported at/),
   ).toBeDefined();
 
   fireEvent.click(swap.getByRole('button', { name: '1%' }));
@@ -568,12 +570,12 @@ it('reviews the terms on one fresh venue snapshot and keeps them for an edit', a
   ]);
 });
 
-it('accepts any deadline in a venue range without a whole minute and shows when it passes', async () => {
+it('accepts any deadline in a venue range without a whole minute and shows when it passes on the venue’s clock', async () => {
   const client = createClientForTest();
   client.pools.listPools.mockResolvedValue(pools);
   renderPools(client);
   client.swaps.loadSwapSnapshot.mockResolvedValue(
-    createSwapSnapshot('btc-pool', { minDeadlineMs: 61_500, maxDeadlineMs: 89_250 }),
+    createSwapSnapshot('btc-pool', { minDeadlineMs: 61_500, maxDeadlineMs: 89_250, reportedAtMs: reviewTime }),
   );
   const swap = within(await openSwap());
   const deadline = swap.getByRole<HTMLInputElement>('textbox', { name: 'Settlement deadline (seconds)' });
@@ -581,15 +583,17 @@ it('accepts any deadline in a venue range without a whole minute and shows when 
   expect(deadline.value).toBe('89.25');
   expect(swap.getByText('From 61.5 to 89.25 seconds after the review.')).toBeDefined();
   fireEvent.change(swap.getByRole('textbox', { name: 'You pay dCBTC' }), { target: { value: '10' } });
-  for (const value of ['61.4', '89.251', '61.5001', '1e2', '']) {
+  const outsideRange = ['61.4', '89.251', '61.5001', '1e2', ''];
+  const outsideRangeStates = outsideRange.map((value) => {
     fireEvent.change(deadline, { target: { value } });
-    expect(deadline.getAttribute('aria-invalid')).toBe('true');
-    expect(submit.disabled).toBe(true);
-  }
+    return { invalid: deadline.getAttribute('aria-invalid'), disabled: submit.disabled };
+  });
+  expect(outsideRangeStates).toEqual(outsideRange.map(() => ({ invalid: 'true', disabled: true })));
   fireEvent.change(deadline, { target: { value: '61.5' } });
   expect(deadline.getAttribute('aria-invalid')).toBe('false');
 
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: reviewTime });
+  // The browser's clock runs five minutes ahead of the venue's.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: reviewTime + 300_000 });
   fireEvent.click(submit);
   await act(() => vi.advanceTimersByTimeAsync(0));
   const review = within(screen.getByRole('group', { name: 'Review swap' }));
@@ -620,10 +624,12 @@ it('caps an extraordinarily high deadline limit at the latest Canton ledger time
   expect(swap.getByText('From 120 to 251605490399.999 seconds after the review.')).toBeDefined();
   const deadline = swap.getByRole<HTMLInputElement>('textbox', { name: 'Settlement deadline (seconds)' });
   fireEvent.change(swap.getByRole('textbox', { name: 'You pay dCBTC' }), { target: { value: '10' } });
-  for (const value of ['9007199254740.991', '251605490400']) {
+  const pastLedgerTime = ['9007199254740.991', '251605490400'];
+  const pastLedgerTimeStates = pastLedgerTime.map((value) => {
     fireEvent.change(deadline, { target: { value } });
-    expect(deadline.getAttribute('aria-invalid')).toBe('true');
-  }
+    return deadline.getAttribute('aria-invalid');
+  });
+  expect(pastLedgerTimeStates).toEqual(['true', 'true']);
   fireEvent.change(deadline, { target: { value: '251605490399.999' } });
   fireEvent.click(swap.getByRole('button', { name: 'Review swap' }));
 
@@ -632,6 +638,73 @@ it('caps an extraordinarily high deadline limit at the latest Canton ledger time
   expect(review.getByText(settlementDeadline.toLocaleString()).getAttribute('dateTime')).toBe(
     '9999-12-31T23:59:59.999Z',
   );
+});
+
+it('marks an open review changed when a refresh reports another pool state, not when it reports the same one', async () => {
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValue(pools);
+  renderPools(client);
+  const swap = within(await openSwap());
+  fireEvent.change(swap.getByRole('textbox', { name: 'You pay dCBTC' }), { target: { value: '10' } });
+  fireEvent.click(swap.getByRole('button', { name: 'Review swap' }));
+  const review = within(await screen.findByRole('group', { name: 'Review swap' }));
+
+  fireEvent(document, new Event('visibilitychange'));
+  await waitFor(() => {
+    expect(client.swaps.loadSwapSnapshot).toHaveBeenCalledTimes(3);
+  });
+  expect(review.queryByRole('alert')).toBeNull();
+
+  client.swaps.loadSwapSnapshot.mockResolvedValueOnce(
+    createSwapSnapshot('btc-pool', { stateCid: 'state-after-review', quoteReserve: '330' }),
+  );
+  fireEvent(document, new Event('visibilitychange'));
+  expect((await review.findByRole('alert')).textContent).toBe(
+    'The pool state or the fee changed after your review. Edit the swap to review new terms.',
+  );
+  expect(review.getByText('27.198326 cUSDC')).toBeDefined();
+  expect(review.getByRole<HTMLButtonElement>('button', { name: 'Authorize swap' }).disabled).toBe(true);
+
+  fireEvent.click(review.getByRole('button', { name: 'Edit swap' }));
+  expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'You receive cUSDC' }).value).toBe('29.918159');
+});
+
+it('clears a failed review’s error once a later read succeeds', async () => {
+  const client = createClientForTest();
+  client.pools.listPools.mockResolvedValue(pools);
+  renderPools(client);
+  const swap = within(await openSwap());
+  fireEvent.change(swap.getByRole('textbox', { name: 'You pay dCBTC' }), { target: { value: '10' } });
+  fireEvent.change(swap.getByRole('textbox', { name: 'Settlement deadline (seconds)' }), { target: { value: '300' } });
+  client.swaps.loadSwapSnapshot.mockResolvedValueOnce(createSwapSnapshot('btc-pool', { maxDeadlineMs: 200_000 }));
+  fireEvent.click(swap.getByRole('button', { name: 'Review swap' }));
+  expect(await screen.findByText('Could not review the swap')).toBeDefined();
+
+  fireEvent(document, new Event('visibilitychange'));
+  await waitFor(() => {
+    expect(screen.queryByText('Could not review the swap')).toBeNull();
+  });
+  expect(swap.getByRole<HTMLInputElement>('textbox', { name: 'You pay dCBTC' }).value).toBe('10');
+});
+
+it('clears a failed review’s error when the trader loses the grant', async () => {
+  const client = createClientForTest();
+  client.pools.listPools
+    .mockResolvedValueOnce([grantedPool])
+    .mockResolvedValue([{ ...grantedPool, hasPoolAccess: false }]);
+  renderPools(client);
+  const swap = within(await openSwap());
+  fireEvent.change(swap.getByRole('textbox', { name: 'You pay dCBTC' }), { target: { value: '10' } });
+  fireEvent.change(swap.getByRole('textbox', { name: 'Settlement deadline (seconds)' }), { target: { value: '300' } });
+  client.swaps.loadSwapSnapshot
+    .mockResolvedValueOnce(createSwapSnapshot('btc-pool', { maxDeadlineMs: 200_000 }))
+    .mockReturnValueOnce(new Promise(() => undefined));
+  fireEvent.click(swap.getByRole('button', { name: 'Review swap' }));
+  expect(await screen.findByText('Could not review the swap')).toBeDefined();
+
+  fireEvent(document, new Event('visibilitychange'));
+  await screen.findByText('Access required');
+  expect(screen.queryByText('Could not review the swap')).toBeNull();
 });
 
 it('reviews a new fee and reserves in another notation for the same pool state', async () => {
@@ -666,11 +739,7 @@ it('refuses a review when the venue reports other reserves for the same pool sta
   fireEvent.change(amountIn, { target: { value: '10' } });
   fireEvent.click(swap.getByRole('button', { name: 'Review swap' }));
 
-  expect(
-    await screen.findByText(
-      'The venue reported different reserves for the same pool state, so the swap cannot be reviewed.',
-    ),
-  ).toBeDefined();
+  expect(await screen.findByText(swapReservesConflictMessage)).toBeDefined();
   expect(screen.queryByRole('group', { name: 'Review swap' })).toBeNull();
   expect(amountIn.value).toBe('10');
   expect(listSnapshotReads(client)).toEqual([
@@ -719,7 +788,7 @@ it('hides the estimate when the review read is denied and reviews only after a n
   );
   fireEvent.click(submit);
   await screen.findByText('The venue denied the refreshed swap snapshot.');
-  expect(screen.getByText('Could not load the pool state')).toBeDefined();
+  expect(screen.getByText(swapSnapshotLoadErrorMessage)).toBeDefined();
   expect(screen.queryByText('Could not review the swap')).toBeNull();
   expect(screen.queryByRole('group', { name: 'Review swap' })).toBeNull();
   expect(amountOut.value).toBe('');
@@ -928,7 +997,7 @@ it.each([
     client.swaps.loadSwapSnapshot.mockResolvedValueOnce(createSwapSnapshot('btc-pool', { quoteReserve: '330' }));
     fireEvent(document, new Event('visibilitychange'));
 
-    await screen.findByText(/different reserves for the same pool state/i);
+    await screen.findByText(swapReservesConflictMessage);
     expect(screen.queryByRole('group', { name: 'Review swap' })).toBeNull();
     const form = within(screen.getByRole('form', { name: 'Swap' }));
     expect(form.getByRole<HTMLInputElement>('textbox', { name: 'You receive cUSDC' }).value).toBe('');
@@ -958,17 +1027,19 @@ const reviewedDeadline = '2026-12-09T10:10:00.000Z';
 
 /**
  * Opens the bitcoin pool for a verified party that signs with the `registered` wallet. `wallet` sets the connected
- * wallets, by default a CIP-0103 wallet. Enters 10 dCBTC. The clock stands at `reviewTime`, so the default review ends
- * at `reviewedDeadline`. The venue prepares a Snap swap for the reviewed terms and reports it pending after submission.
+ * wallets, by default a CIP-0103 wallet. Enters 10 dCBTC. The venue clock stands at `reviewTime`, so the default review
+ * ends at `reviewedDeadline`. The venue prepares a Snap swap and reports it pending after submission.
  */
 async function openAuthorizableSwap({
   wallet,
   registered = 'cip103',
+  clockSkewMs = 0,
 }: {
   wallet?: Parameters<ReturnType<typeof createWalletConnectionForTest>['setSnapshot']>[0] | undefined;
   registered?: SwapAuthorization['wallet'];
+  clockSkewMs?: number;
 } = {}) {
-  vi.useFakeTimers({ toFake: ['Date'], now: reviewTime });
+  vi.useFakeTimers({ toFake: ['Date'], now: reviewTime + clockSkewMs });
   const client = createClientForTest();
   client.pools.listPools.mockResolvedValue(pools);
   const cip103Wallet = createCip103WalletForTest({ reserve: vi.fn(), release: vi.fn() });
@@ -976,7 +1047,9 @@ async function openAuthorizableSwap({
   connection.setSnapshot(wallet ?? { cip103Wallet });
   vi.mocked(createWalletConnection).mockReturnValue(connection);
   renderPools(client);
-  client.swaps.loadSwapSnapshot.mockImplementation((poolId) => Promise.resolve(createSwapSnapshot(poolId)));
+  client.swaps.loadSwapSnapshot.mockImplementation((poolId) =>
+    Promise.resolve(createSwapSnapshot(poolId, { reportedAtMs: Date.now() - clockSkewMs })),
+  );
   client.onboarding.loadOwnOnboarding.mockResolvedValue(swapOnboarding);
   client.swaps.loadSwapAuthorization.mockImplementation((poolId) =>
     Promise.resolve(createSwapAuthorizationForTest(poolId, swapPartyId, registered)),
@@ -1040,8 +1113,8 @@ it.each([
   },
 );
 
-it('authorizes the reviewed terms under a new request ID and sends the venue no amounts', async () => {
-  const { client, approve, cip103Wallet, review } = await reviewAuthorizableSwap();
+it('authorizes at the venue deadline even when the browser clock is ahead and sends the venue no amounts', async () => {
+  const { client, approve, cip103Wallet, review } = await reviewAuthorizableSwap({ clockSkewMs: 3_600_000 });
   approve.mockImplementation(claimThenApprove());
   client.swaps.reconcileSwapRequest.mockImplementation(reportSwapStatus('confirmed'));
   expect(review.getByText(new Date(reviewedDeadline).toLocaleString()).getAttribute('dateTime')).toBe(reviewedDeadline);
@@ -1071,6 +1144,7 @@ it('authorizes the reviewed terms under a new request ID and sends the venue no 
       swapPartyId,
     ],
   ]);
+  expect(approve.mock.calls.map((call) => call[7]?.())).toEqual([reviewTime]);
   expect(client.swaps.loadSwapAuthorization.mock.calls).toEqual([['btc-pool']]);
   expect(client.swaps.claimSwapDispatch.mock.calls).toEqual([
     [requestId, { poolId: 'btc-pool', grantCid: 'grant', settlementDeadline: reviewedDeadline }],
@@ -1082,11 +1156,13 @@ it('authorizes the reviewed terms under a new request ID and sends the venue no 
 });
 
 it.each([
-  ['different reserves for the same pool state', {}, false],
-  ['a new pool state', { stateCid: 'state-new' }, true],
+  ['different reserves for the same pool state', { quoteReserve: '330' }, 'discarded'],
+  ['a new pool state', { stateCid: 'state-new', quoteReserve: '330' }, 'changed'],
+  ['a different fee', { feeBps: 50 }, 'changed'],
+  ['the same pool state and fee', {}, 'current'],
 ] as const)(
-  'opens the wallet after a refresh during the claim reports %s only while the review stays',
-  async (_case, change, reviewStays) => {
+  'checks whether the review is still current before opening the wallet after the venue reports %s',
+  async (_case, change, outcome) => {
     const { client, approve, cip103Wallet, review } = await reviewAuthorizableSwap();
     const claim = Promise.withResolvers<{ requestId: string }>();
     client.swaps.claimSwapDispatch.mockReturnValue(claim.promise);
@@ -1104,7 +1180,7 @@ it.each([
       expect(client.swaps.loadSwapSnapshot).toHaveBeenCalledTimes(3);
     });
     await act(async () => {
-      refresh.resolve(createSwapSnapshot('btc-pool', { quoteReserve: '330', ...change }));
+      refresh.resolve(createSwapSnapshot('btc-pool', change));
       await refresh.promise;
     });
     await act(async () => {
@@ -1112,16 +1188,23 @@ it.each([
       await claim.promise;
     });
 
+    const approvalAllowed = outcome === 'current';
     await screen.findByText(
-      reviewStays
+      approvalAllowed
         ? 'Waiting for Canton to record your swap.'
         : 'The review of this swap is no longer valid. Review the swap again.',
     );
     expect({
       approvals: approveInWallet.mock.calls.length,
       pending: sessionStorage.length,
-      reviewShown: screen.queryByText(/different reserves for the same pool state/i) === null,
-    }).toEqual({ approvals: Number(reviewStays), pending: Number(reviewStays), reviewShown: reviewStays });
+      changedReviewShown: screen.queryByText(/The pool state or the fee changed after your review/) !== null,
+      reservesConflictShown: screen.queryByText(swapReservesConflictMessage) !== null,
+    }).toEqual({
+      approvals: Number(approvalAllowed),
+      pending: Number(approvalAllowed),
+      changedReviewShown: outcome === 'changed',
+      reservesConflictShown: outcome === 'discarded',
+    });
     expect(cip103Wallet.release).toHaveBeenCalledOnce();
   },
 );
@@ -1286,12 +1369,13 @@ it('does not authorize a review once its settlement deadline passes, and gives a
 const confirmedSwapText = 'Canton recorded your swap. View swap activity for the current status of both allocations.';
 
 /** Reviews 10 dCBTC for a party that signs with a Snap. The Snap signs with the registered key of the party. */
-async function reviewSnapSwap() {
+async function reviewSnapSwap(clockSkewMs = 0) {
   const snapWallet = createSnapWalletForTest();
   snapWallet.signSwap.mockResolvedValue({ signature: 'signature', fingerprint: signer.fingerprint });
   const reviewed = await reviewAuthorizableSwap({
     registered: 'snap',
     wallet: { snapSession: { wallet: snapWallet, isCurrent: () => true } },
+    clockSkewMs,
   });
   return { ...reviewed, snapWallet };
 }
@@ -1299,8 +1383,8 @@ async function reviewSnapSwap() {
 const listPreparedRequestIds = (client: ReturnType<typeof createClientForTest>) =>
   client.swaps.prepareSnapSwap.mock.calls.map(([requestId]) => requestId);
 
-it('signs the reviewed swap with the chosen Snap key and sends the terms only when the trader authorizes', async () => {
-  const { client, approve, snapWallet, review } = await reviewSnapSwap();
+it('signs the venue deadline with the chosen Snap key and sends the terms only when the trader authorizes', async () => {
+  const { client, approve, snapWallet, review } = await reviewSnapSwap(3_600_000);
   const markedAtSubmit: (string | null)[] = [];
   client.swaps.submitSnapSwap.mockImplementation((requestId) => {
     markedAtSubmit.push(sessionStorage.getItem(pendingSwapKey('btc-pool')));
@@ -1329,6 +1413,7 @@ it('signs the reviewed swap with the chosen Snap key and sends the terms only wh
   expect(snapWallet.signSwap.mock.calls.map((call) => call.slice(0, 4))).toEqual([
     [createSnapSwapPreparationForTest(authorization, terms), input, swapPartyId, 3],
   ]);
+  expect(snapWallet.signSwap.mock.calls.map((call) => call[5]?.())).toEqual([reviewTime]);
   expect(client.swaps.submitSnapSwap.mock.calls).toEqual([[requestId, 'grant', { signature: 'signature' }]]);
   expect(markedAtSubmit).toEqual([JSON.stringify({ requestId, grantCid: 'grant' })]);
   expect(sessionStorage.length).toBe(0);

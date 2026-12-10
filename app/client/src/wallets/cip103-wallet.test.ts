@@ -250,6 +250,18 @@ it('requires a fresh review when the deadline becomes too close during dispatch 
   expect(wallet.approveTransaction).not.toHaveBeenCalled();
 });
 
+it('approves a swap on the venue clock when the browser clock is ahead', async () => {
+  const { wallet } = connectCip103Wallet();
+  const nowMs = Date.now();
+  const reviewed = reviewSwap();
+  using clock = vi.spyOn(Date, 'now');
+  clock.mockReturnValue(Date.parse(reviewed.settlementDeadline) + 1);
+  const claim = vi.fn().mockResolvedValue({ requestId });
+  await approveCip103Swap(wallet, authorization, reviewed, partyId, claim, undefined, undefined, () => nowMs);
+  expect(claim).toHaveBeenCalledOnce();
+  expect(wallet.approveTransaction).toHaveBeenCalledOnce();
+});
+
 it('forwards a swap rejection reported after the approval RPC returns', async () => {
   const { wallet } = connectCip103Wallet();
   const lateFailure = vi.fn();

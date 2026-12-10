@@ -174,6 +174,7 @@ export interface SnapWallet {
     partyId: string,
     keyIndex: number,
     onBeforeSignature?: () => void,
+    getVenueTimeMs?: () => number,
   ): Promise<{ signature: string; fingerprint: string }>;
   signSwapRecovery(
     preparation: SwapRecoveryPreparation,
@@ -318,9 +319,9 @@ export function createSnapWallet(page: Window = window, lifetime?: AbortSignal):
       return signVerifiedAmounts(keyIndex, operation, reviewed.input.poolId, verification, 'deposit');
     },
 
-    async signSwap(preparation, reviewed, partyId, keyIndex, onBeforeSignature) {
+    async signSwap(preparation, reviewed, partyId, keyIndex, onBeforeSignature, getVenueTimeMs) {
       const { verifyPreparedSwap } = await import('@canton-dex/shared/prepared-request');
-      const verification = verifyPreparedSwap(preparation, reviewed, partyId);
+      const verification = verifyPreparedSwap(preparation, reviewed, partyId, getVenueTimeMs);
       const { minimums } = await verification.catch(() => ({ minimums: [] }));
       const operation = `Swap (receive at least ${formatAmounts(minimums)} by ${reviewed.terms.settlementDeadline})`;
       return signVerifiedAmounts(keyIndex, operation, reviewed.poolId, verification, 'swap', onBeforeSignature);

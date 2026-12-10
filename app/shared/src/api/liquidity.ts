@@ -99,30 +99,36 @@ export function calculateLiquidityRatio(
 /** The basis points in one whole: a tolerance of `BASIS_POINTS` would accept nothing back. */
 export const BASIS_POINTS = 10_000;
 
-/** The highest deposit slippage or withdrawal tolerance a trader may sign: half the estimate. */
+/** The highest deposit slippage, or withdrawal or swap tolerance, a trader may sign: half the estimate. */
 export const MAX_LIQUIDITY_BPS = 5_000;
 
-/** Whether a deposit slippage or withdrawal tolerance is a whole number of basis points up to `MAX_LIQUIDITY_BPS`. */
+/**
+ * Whether a deposit slippage, or a withdrawal or swap tolerance, is a whole number of basis points up to
+ * `MAX_LIQUIDITY_BPS`.
+ */
 export function isLiquidityBps(bps: number): boolean {
   return Number.isInteger(bps) && bps >= 0 && bps <= MAX_LIQUIDITY_BPS;
 }
 
 /**
- * The least each payout of the quote may settle at: `toleranceBps` below it, rounded up to its token's precision so no
- * payout settles further below the quote than the tolerance.
+ * The least a payout may settle at: `toleranceBps` below its estimate, rounded up to its token's precision so the
+ * payout settles no further below the estimate than the tolerance.
  */
+export function calculateMinimumPayout(amount: string, toleranceBps: number, decimals: number): string {
+  if (!Number.isInteger(toleranceBps) || toleranceBps < 0 || toleranceBps >= BASIS_POINTS)
+    throw new RangeError(`A tolerance is a whole number of basis points below ${String(BASIS_POINTS)}`);
+  return calculateLiquidityRatio(decimals, 'up', amount, String(BASIS_POINTS - toleranceBps), String(BASIS_POINTS));
+}
+
+/** The least each payout of the quote may settle at, as `calculateMinimumPayout` gives it. */
 export function calculateMinimumPayouts(
   quote: Redemption,
   toleranceBps: number,
   { baseDecimals, quoteDecimals }: TokenPrecisions,
 ): Redemption {
-  if (!Number.isInteger(toleranceBps) || toleranceBps < 0 || toleranceBps >= BASIS_POINTS)
-    throw new RangeError(`A tolerance is a whole number of basis points below ${String(BASIS_POINTS)}`);
-  const kept = String(BASIS_POINTS - toleranceBps);
-  const whole = String(BASIS_POINTS);
   return {
-    baseAmount: calculateLiquidityRatio(baseDecimals, 'up', quote.baseAmount, kept, whole),
-    quoteAmount: calculateLiquidityRatio(quoteDecimals, 'up', quote.quoteAmount, kept, whole),
+    baseAmount: calculateMinimumPayout(quote.baseAmount, toleranceBps, baseDecimals),
+    quoteAmount: calculateMinimumPayout(quote.quoteAmount, toleranceBps, quoteDecimals),
   };
 }
 

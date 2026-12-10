@@ -1,4 +1,4 @@
-import { calculateSwapQuote } from './swap-quote.js';
+import { calculateSwapQuote } from '@canton-dex/shared';
 import { expect, it } from 'vitest';
 
 const input = { direction: 'BaseToQuote', amountIn: '10', toleranceBps: 50 } as const;

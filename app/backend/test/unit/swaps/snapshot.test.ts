@@ -1,6 +1,7 @@
 import type { SwapSnapshot } from '@canton-dex/shared';
 import { describe, expect, it } from 'vitest';
 import { ledgerTimeToleranceMs, signingWindowMs } from '../../../src/canton/helpers.js';
+import { maximumTtlMissingMessage } from '../../../src/swaps/swap-ledger.js';
 import { depositPoolId, mockDepositVenue, stateCid } from '../../deposit-fixture.js';
 import { createCantonError, createFakeLedger } from '../../ledger-fixture.js';
 import { venueTemplates } from '../../venue-fixture.js';
@@ -11,17 +12,26 @@ const path = `/v1/swaps/snapshot?poolId=${depositPoolId}`;
 describe.skipIf(!hasDatabase)('the trader’s swap snapshot', () => {
   const { request, registerSigner, requestAnonymously } = useOnboardingApp();
 
-  it('requires a signed-in trader and a current pool grant before reading either registry', async () => {
-    await registerSigner('swap-other-trader');
+  it.each([
+    ['an anonymous caller', 401, () => requestAnonymously('GET', path)],
+    ['the operator', 403, () => request('operator', 'GET', path)],
+    [
+      'a trader without a grant to the pool',
+      403,
+      async () => {
+        await registerSigner('swap-other-trader');
+        return request('swap-other-trader', 'GET', path);
+      },
+    ],
+  ] as const)('answers %s with %i before reading either registry', async (_label, status, send) => {
     const { lookup } = mockDepositVenue('another-party');
-    expect((await requestAnonymously('GET', path)).statusCode).toBe(401);
-    expect((await request('operator', 'GET', path)).statusCode).toBe(403);
-    expect((await request('swap-other-trader', 'GET', path)).statusCode).toBe(403);
+    expect((await send()).statusCode).toBe(status);
     expect(lookup).not.toHaveBeenCalled();
   });
 
   it.each(['amount=10', 'toleranceBps=50'])('rejects a snapshot request containing %s', async (parameter) => {
-    expect((await request('swap-params', 'GET', `${path}&${parameter}`)).statusCode).toBe(400);
+    const subject = toSubject('swap-params', parameter);
+    expect((await request(subject, 'GET', `${path}&${parameter}`)).statusCode).toBe(400);
   });
 
   it.each([
@@ -37,7 +47,7 @@ describe.skipIf(!hasDatabase)('the trader’s swap snapshot', () => {
     else lookup.mockRejectedValue(createCantonError({ code: 'CONTRACT_EVENTS_NOT_FOUND' }));
     const result = await request(subject, 'GET', path);
     expect(result.statusCode).toBe(409);
-    expect(result.json()).toMatchObject({ detail: 'The allocation factory has no usable maximum TTL' });
+    expect(result.json()).toMatchObject({ detail: maximumTtlMissingMessage });
   });
 
   it('propagates a registry transport failure', async () => {
@@ -66,6 +76,7 @@ describe.skipIf(!hasDatabase)('the trader’s swap snapshot', () => {
         registry(body.contractId === 'rules' ? baseTtlMs : quoteTtlMs, body.contractId),
     });
     lookup.mockImplementation(api.post);
+    const requestedAtMs = Date.now();
     const first = await request(subject, 'GET', path);
     expect(first.statusCode).toBe(200);
     expect(first.headers['cache-control']).toBe('no-store');
@@ -84,7 +95,10 @@ describe.skipIf(!hasDatabase)('the trader’s swap snapshot', () => {
       feeBps: 30,
       minDeadlineMs: signingWindowMs + ledgerTimeToleranceMs,
       maxDeadlineMs: baseTtlMs - ledgerTimeToleranceMs,
+      reportedAtMs: expect.any(Number) as number,
     });
+    expect(first.json<SwapSnapshot>().reportedAtMs).toBeGreaterThanOrEqual(requestedAtMs);
+    expect(first.json<SwapSnapshot>().reportedAtMs).toBeLessThanOrEqual(Date.now());
     expect(lookup).toHaveBeenCalledOnce();
     config.value.feeBps = '50.0';
     config.value.factories = { base: { allocationFactory: 'rules' }, quote: { allocationFactory: 'other' } };

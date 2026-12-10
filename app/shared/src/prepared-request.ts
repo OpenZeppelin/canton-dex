@@ -93,12 +93,13 @@ async function verifyPreparedPoolRequest(
   { requestId, command, snap }: { requestId: string; command: LiquidityWalletCommand; snap: SnapPreparation },
   { kind, choice, poolId, settlementDeadline, holdings }: ReviewedRequest,
   partyId: string,
+  getTimeMs = Date.now,
 ) {
   const { root, metadata, inputs, consumedInputs, hash } = await verifyPreparedExercise(snap, partyId, kind);
   const expires = toTimestampMicros(snap.expiresAt);
   verifyPreparedValue(
     metadata.maxRecordTime === expires &&
-      expires > BigInt(Date.now()) * 1000n &&
+      expires > BigInt(getTimeMs()) * 1000n &&
       expires <= toTimestampMicros(settlementDeadline),
     `The prepared ${kind} has expired or its signing window differs from the venue response`,
   );
@@ -277,19 +278,28 @@ export async function verifyPreparedWithdrawal(
   };
 }
 
-export async function verifyPreparedSwap(preparation: SnapSwapPreparation, reviewed: SwapSnapPrepare, partyId: string) {
+export async function verifyPreparedSwap(
+  preparation: SnapSwapPreparation,
+  reviewed: SwapSnapPrepare,
+  partyId: string,
+  getVenueTimeMs = Date.now,
+) {
   const { poolId, grantCid, terms: expected } = reviewed;
   const { requestId, direction, amountIn, minOut, settlementDeadline } = expected;
-  verifyLiquidityCommand(preparation.command, {
-    partyId,
-    poolId,
-    settlementDeadline,
-    isReviewedQuote:
-      preparation.poolId === poolId &&
-      preparation.command.grantContractId === grantCid &&
-      preparation.requestId === requestId &&
-      toSwapSettlementId(preparation.terms) === toSwapSettlementId(expected),
-  });
+  verifyLiquidityCommand(
+    preparation.command,
+    {
+      partyId,
+      poolId,
+      settlementDeadline,
+      isReviewedQuote:
+        preparation.poolId === poolId &&
+        preparation.command.grantContractId === grantCid &&
+        preparation.requestId === requestId &&
+        toSwapSettlementId(preparation.terms) === toSwapSettlementId(expected),
+    },
+    getVenueTimeMs(),
+  );
   const { pool, terms, hash } = await verifyPreparedPoolRequest(
     preparation,
     {
@@ -300,6 +310,7 @@ export async function verifyPreparedSwap(preparation: SnapSwapPreparation, revie
       holdings: { inputHoldingCid: preparation.inputHoldingCid },
     },
     partyId,
+    getVenueTimeMs,
   );
   const signedDirection = terms.get('direction')?.sum;
   verifyPreparedValue(
@@ -307,7 +318,7 @@ export async function verifyPreparedSwap(preparation: SnapSwapPreparation, revie
     'The prepared swap direction differs from the review',
   );
   verifyPreparedAmounts('swap', terms, expected, ['amountIn', 'minOut']);
-  verifyPreparedValue(isSwapDeadlineInRange(settlementDeadline, preparation), swapDeadlineMessage);
+  verifyPreparedValue(isSwapDeadlineInRange(settlementDeadline, preparation, getVenueTimeMs()), swapDeadlineMessage);
   const { base, quote } = requirePoolInstruments(pool, ['base', 'quote']);
   const [input, output] = direction === 'BaseToQuote' ? ([base, quote] as const) : ([quote, base] as const);
   return {

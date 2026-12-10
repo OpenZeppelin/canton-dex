@@ -1,15 +1,14 @@
+import { decimalToUnits, isPositiveDecimal, isQuantized, unitsToDecimal } from './api/amounts.js';
 import {
   BASIS_POINTS,
   calculateLiquidityRatio,
-  decimalToUnits,
+  calculateMinimumPayout,
   isLiquidityBps,
-  isPositiveDecimal,
-  isQuantized,
   isQuotedAtPrecision,
-  unitsToDecimal,
-  type SwapSnapshot,
-} from '@canton-dex/shared';
+} from './api/liquidity.js';
+import type { SwapSnapshot } from './api/swaps.js';
 
+/** Which pool token the trader pays, as `Lib.Swap.SwapDirection` names it. */
 export type SwapDirection = 'BaseToQuote' | 'QuoteToBase';
 type SwapQuotePool = Pick<SwapSnapshot, 'baseReserve' | 'quoteReserve' | 'baseDecimals' | 'quoteDecimals' | 'feeBps'>;
 
@@ -39,8 +38,13 @@ export function calculateSwapQuote(
   const reserve = decimalToUnits(reserveIn);
   // Settlement adds the full input, including its fee, to the reserve.
   if (!isPositiveDecimal(unitsToDecimal(reserve + gross))) return { outcome: 'invalid-amount' };
-  const whole = String(BASIS_POINTS);
-  const netIn = calculateLiquidityRatio(inputDecimals, 'down', amountIn, String(BASIS_POINTS - feeBps), whole);
+  const netIn = calculateLiquidityRatio(
+    inputDecimals,
+    'down',
+    amountIn,
+    String(BASIS_POINTS - feeBps),
+    String(BASIS_POINTS),
+  );
   const net = decimalToUnits(netIn);
   const amountOut = calculateLiquidityRatio(outputDecimals, 'down', netIn, reserveOut, unitsToDecimal(reserve + net));
   if (!isPositiveDecimal(amountOut)) return { outcome: 'invalid-amount' };
@@ -48,7 +52,7 @@ export function calculateSwapQuote(
     outcome: 'quoted',
     amounts: {
       amountOut,
-      minOut: calculateLiquidityRatio(outputDecimals, 'up', amountOut, String(BASIS_POINTS - toleranceBps), whole),
+      minOut: calculateMinimumPayout(amountOut, toleranceBps, outputDecimals),
       feeAmount: unitsToDecimal(gross - net),
     },
   };

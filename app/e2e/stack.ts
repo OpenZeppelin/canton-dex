@@ -230,6 +230,15 @@ export async function registerParty(trader: Session, id: string, wallet: Wallet)
   });
 }
 
+/** Approves a trader for this pool and registers their party with a new Ed25519 software wallet. */
+export async function registerVerifiedTrader(operator: Session, poolId: string) {
+  const { trader, id } = await approveTrader(operator, poolId);
+  const wallet = await createWallet('ED25519');
+  const { verifiedPartyId: partyId } = await registerParty(trader, id, wallet);
+  if (!partyId) throw new Error('The registration verified no party');
+  return { trader, wallet, partyId };
+}
+
 /** Expects the call to fail with this HTTP status and, when given, this problem code. Returns the problem detail. */
 export async function expectProblem(call: () => Promise<unknown>, status: number, code?: string): Promise<string> {
   const failure = await call().then(

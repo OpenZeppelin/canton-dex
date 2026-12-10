@@ -15,6 +15,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { ErrorBanner } from '../../app/async';
 import { toError } from '../../app/helpers';
 import { focusShownElement } from './helpers';
+import { LocalTime } from './LocalTime';
 import { useLiquidityRequest, type LiquidityRequestFlow } from './useLiquidityRequest';
 
 const defaultSlippageBps = '50';
@@ -167,7 +168,7 @@ export function DepositTicket({
           <dd>{`${quote.minRatio}–${quote.maxRatio} ${quoteSymbol} per ${baseSymbol}`}</dd>
           <dt>Settlement deadline</dt>
           <dd>
-            <time dateTime={quote.settlementDeadline}>{new Date(quote.settlementDeadline).toLocaleString()}</time>
+            <LocalTime time={quote.settlementDeadline} />
           </dd>
         </dl>
         {approval.needsKeyIndex && (

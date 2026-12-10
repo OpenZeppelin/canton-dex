@@ -11,12 +11,10 @@ import {
 import { verifyPreparedDeposit } from '@canton-dex/shared/prepared-request';
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
-  approveTrader,
   backendUrl,
-  createWallet,
   expectProblem,
   loadSeededVenue,
-  registerParty,
+  registerVerifiedTrader,
   requestLedger,
   type Session,
 } from './stack.js';
@@ -38,11 +36,8 @@ describe('deposit requests', () => {
   });
 
   it('recovers a lost deposit response and settles a wallet-submitted deposit without client reconciliation', async () => {
-    const { trader, id } = await approveTrader(operator, pool.poolId);
+    const { trader, wallet, partyId } = await registerVerifiedTrader(operator, pool.poolId);
     const { faucet, depositRequests } = trader.client;
-    const wallet = await createWallet('ED25519');
-    const { verifiedPartyId: partyId } = await registerParty(trader, id, wallet);
-    if (!partyId) throw new Error('The registration confirmed no party');
 
     const { poolId, baseSymbol, quoteSymbol, lpSymbol } = pool;
     const amounts = [

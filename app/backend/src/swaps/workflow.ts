@@ -21,13 +21,10 @@ import type {
   SwapSnapPrepare,
   SwapTerms,
 } from '@canton-dex/shared';
-import { Type } from '@sinclair/typebox';
-import { Value } from '@sinclair/typebox/value';
 import {
   getLedgerErrorStatus,
   ledgerTimeToleranceMs,
-  parseCantonError,
-  requireObject,
+  isContractEventsNotFound,
   requireText,
   signingWindowMs,
   toDisclosedContract,
@@ -58,48 +55,44 @@ import {
   type SwapDispatchRow,
   type SwapIntentKey,
 } from './store.js';
+import { listSwapFactories, swapLedger } from './swap-ledger.js';
 
-const registryRules = Type.Object({
-  config: Type.Object({ maxTTL: Type.Object({ microseconds: Type.String({ pattern: '^[1-9][0-9]{0,18}$' }) }) }),
-});
+export type SwapServices = { readonly db: Db; readonly ledger: typeof swapLedger };
 
 async function findRegistryContract(dvv: string, id: string, includeBlob: boolean) {
   return findActiveContractEvent(operatorLedger.api, id, dvv, includeBlob).catch((error: unknown) => {
-    if (parseCantonError(error).code !== 'CONTRACT_EVENTS_NOT_FOUND') throw error;
+    if (!isContractEventsNotFound(error)) throw error;
     return undefined;
   });
 }
 
-async function loadSwapFactories(pool: RequestPool, includeBlob: boolean) {
-  const factories = requireObject(pool.config.value.factories);
-  const cids = [factories.base, factories.quote].map((leg) => requireText(requireObject(leg).allocationFactory));
-  const entries = await Promise.all(
-    [...new Set(cids)].map(async (id) => {
-      const event = await findRegistryContract(pool.dvv, id, includeBlob);
-      const rules = event?.createArgument;
-      const ttlMs = Value.Check(registryRules, rules) ? Number(BigInt(rules.config.maxTTL.microseconds) / 1000n) : NaN;
-      if (!event || !Number.isSafeInteger(ttlMs))
-        throw new HttpError(409, 'The allocation factory has no usable maximum TTL');
-      return { event, ttlMs };
-    }),
-  );
+function getSwapDeadlineBounds(ttlsMs: readonly number[]) {
   const minDeadlineMs = signingWindowMs + ledgerTimeToleranceMs;
-  const maxDeadlineMs = Math.min(...entries.map(({ ttlMs }) => ttlMs)) - ledgerTimeToleranceMs;
+  const maxDeadlineMs = Math.min(...ttlsMs) - ledgerTimeToleranceMs;
   if (maxDeadlineMs < minDeadlineMs) throw new HttpError(409, 'The allocation factories leave no time to settle');
-  return { bounds: { minDeadlineMs, maxDeadlineMs }, events: entries.map(({ event }) => event) };
+  return { minDeadlineMs, maxDeadlineMs };
 }
 
-async function requireSwapPool(db: Db, trader: Caller, poolId: string) {
+async function requireSwapPool(
+  db: Db,
+  trader: Caller,
+  poolId: string,
+  findRequestPool = requestLedger.findRequestPool,
+) {
   const party = await requireSigningParty(db, trader);
-  const pool = await requestLedger.findRequestPool(party.partyId, poolId);
+  const pool = await findRequestPool(party.partyId, poolId);
   if (!pool) throw new AccessDenied();
   return { party, pool };
 }
 
 /** Checks the trader's grant and reads the reserves from the same ledger snapshot. Swap terms stay on the client. */
-export async function loadSwapSnapshot(db: Db, trader: Caller, poolId: string): Promise<SwapSnapshot> {
-  const { pool } = await requireSwapPool(db, trader, poolId);
-  const { bounds } = await loadSwapFactories(pool, false);
+export async function loadSwapSnapshot(
+  { db, ledger }: SwapServices,
+  trader: Caller,
+  poolId: string,
+): Promise<SwapSnapshot> {
+  const { pool } = await requireSwapPool(db, trader, poolId, ledger.findRequestPool);
+  const bounds = getSwapDeadlineBounds(await ledger.listMaximumTtlsMs(pool));
   return {
     poolId,
     stateCid: pool.stateCid,
@@ -110,6 +103,7 @@ export async function loadSwapSnapshot(db: Db, trader: Caller, poolId: string): 
     quoteDecimals: pool.quoteDecimals,
     feeBps: Number(requireText(pool.config.value.feeBps)),
     ...bounds,
+    reportedAtMs: Date.now(),
   };
 }
 
@@ -126,8 +120,13 @@ export async function loadSwapAuthorization(db: Db, trader: Caller, poolId: stri
 }
 
 async function loadSwapSigningInputs(party: SigningParty, pool: RequestPool) {
-  const { bounds, events } = await loadSwapFactories(pool, true);
-  const command = await requestLedger.loadRequestCommand(party, pool, events.map(toDisclosedContract));
+  const factories = await listSwapFactories(pool, true);
+  const bounds = getSwapDeadlineBounds(factories.map(({ ttlMs }) => ttlMs));
+  const command = await requestLedger.loadRequestCommand(
+    party,
+    pool,
+    factories.map(({ event }) => toDisclosedContract(event)),
+  );
   return { poolId: pool.pool.contractId, command, ...bounds };
 }
 
@@ -150,8 +149,8 @@ export async function claimSwapDispatch(db: Db, trader: Caller, requestId: strin
   const { party, pool } = await requireSwapPool(db, trader, poolId);
   if (party.wallet !== 'cip103') throw new HttpError(409, 'Prepare this swap with the Snap wallet.');
   verifySwapGrant(pool, grantCid);
-  const [{ bounds }] = await Promise.all([loadSwapFactories(pool, false), requireSwapHistory(db)]);
-  requireSwapDeadline(settlementDeadline, bounds);
+  const [ttlsMs] = await Promise.all([swapLedger.listMaximumTtlsMs(pool), requireSwapHistory(db)]);
+  requireSwapDeadline(settlementDeadline, getSwapDeadlineBounds(ttlsMs));
   const { partyId, synchronizerId } = party;
   const claimed = await insertSwapDispatch(db, { partyId, synchronizerId, requestId, grantCid, settlementDeadline });
   if (!claimed)

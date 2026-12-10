@@ -25,13 +25,11 @@ interface SwapIntent {
  */
 type SwapIntentStatus = { outcome: LiquidityRequestStatus['outcome']; intent: SwapIntent } | { outcome: 'refused' };
 
-/**
- * One authorization of a review. `isReviewCurrent` is false once the trader no longer sees that review. A Snap signs
- * with its key at `keyIndex`.
- */
+/** One authorization of a review, with its clock and the Snap key to use for signing. */
 interface SwapAttempt {
   reviewed: ReviewedSwap;
   isReviewCurrent: () => boolean;
+  getVenueTimeMs: () => number;
   keyIndex: number;
 }
 
@@ -108,7 +106,7 @@ export function useSwapAuthorization(client: DexClient, poolId: string) {
     const session = snapSession;
     const wallet = cip103Wallet;
     if (!attempt || (!session && !wallet) || status) return;
-    const { reviewed, isReviewCurrent, keyIndex } = attempt;
+    const { reviewed, isReviewCurrent, getVenueTimeMs, keyIndex } = attempt;
 
     function verifyAttempt() {
       const current = connection.getSnapshot();
@@ -157,6 +155,7 @@ export function useSwapAuthorization(client: DexClient, poolId: string) {
           partyId,
           keyIndex,
           verifyAttempt,
+          getVenueTimeMs,
         );
         verifySnapFingerprint(fingerprint, party.publicKeyFingerprint, keyIndex);
         markPending();
@@ -185,6 +184,7 @@ export function useSwapAuthorization(client: DexClient, poolId: string) {
         claimDispatch,
         markPending,
         onLateFailure,
+        getVenueTimeMs,
       );
       if (mounted.current) await checkIntent(intent);
     } catch (cause) {
@@ -202,8 +202,8 @@ export function useSwapAuthorization(client: DexClient, poolId: string) {
     /** The connected wallet. The venue tells at authorization whether it is the one of the trader's party. */
     wallet: snapSession ? 'snap' : cip103Wallet ? 'cip103' : undefined,
     canAuthorize: Boolean(snapSession || cip103Wallet) && !status,
-    authorize: (reviewed: ReviewedSwap, isReviewCurrent: () => boolean, keyIndex = 0) =>
-      action.perform({ reviewed, isReviewCurrent, keyIndex }),
+    authorize: (reviewed: ReviewedSwap, isReviewCurrent: () => boolean, keyIndex = 0, getVenueTimeMs: () => number) =>
+      action.perform({ reviewed, isReviewCurrent, keyIndex, getVenueTimeMs }),
     checkStatus: () => action.perform(),
     /** Closes a finished or refused attempt. */
     reset() {
