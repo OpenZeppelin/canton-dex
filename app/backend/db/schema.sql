@@ -91,6 +91,9 @@ CREATE TABLE IF NOT EXISTS deposit_requests (
     settlement_result JSONB CHECK (settlement_result IS NULL OR settlement_id IS NOT NULL),
     return_funds_after TIMESTAMPTZ CHECK (return_funds_after IS NULL OR settlement_result IS NOT NULL),
     fund_return_failures SMALLINT NOT NULL DEFAULT 0 CHECK (fund_return_failures >= 0),
+    deferred_until TIMESTAMPTZ,
+    deferral_reason TEXT CHECK ((deferral_reason IS NULL) = (deferred_until IS NULL)),
+    settlement_deferrals SMALLINT NOT NULL DEFAULT 0 CHECK (settlement_deferrals >= 0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -120,6 +123,9 @@ CREATE TABLE IF NOT EXISTS withdrawal_requests (
     settlement_result JSONB CHECK (settlement_result IS NULL OR settlement_id IS NOT NULL),
     return_funds_after TIMESTAMPTZ CHECK (return_funds_after IS NULL OR settlement_result IS NOT NULL),
     fund_return_failures SMALLINT NOT NULL DEFAULT 0 CHECK (fund_return_failures >= 0),
+    deferred_until TIMESTAMPTZ,
+    deferral_reason TEXT CHECK ((deferral_reason IS NULL) = (deferred_until IS NULL)),
+    settlement_deferrals SMALLINT NOT NULL DEFAULT 0 CHECK (settlement_deferrals >= 0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 

@@ -119,7 +119,14 @@ export interface StoredRequestPreparations {
   withdrawal: StoredRequestPreparation<WithdrawalPreparation, 'withdrawal'>;
 }
 
-export interface DepositRequestsTable {
+/** The columns with which the settlement dry run defers a request of any kind. */
+export interface DeferralColumns {
+  deferred_until: Nullable<string>;
+  deferral_reason: Nullable<string>;
+  settlement_deferrals: Generated<number>;
+}
+
+export interface DepositRequestsTable extends DeferralColumns {
   id: string;
   trader_account_id: string;
   pool_id: string;
@@ -135,7 +142,7 @@ export interface DepositRequestsTable {
   created_at: Generated<string>;
 }
 
-export interface WithdrawalRequestsTable {
+export interface WithdrawalRequestsTable extends DeferralColumns {
   id: string;
   trader_account_id: string;
   pool_id: string;

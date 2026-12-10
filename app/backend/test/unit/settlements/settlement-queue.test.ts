@@ -1,19 +1,22 @@
 import { randomUUID } from 'node:crypto';
-import type { LiquidityRequestKind, Profile } from '@canton-dex/shared';
+import { MAX_SETTLEMENT_DEFERRALS, type LiquidityRequestKind, type Profile } from '@canton-dex/shared';
 import { sql } from 'kysely';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { depositSettlementLedger } from '../../../src/deposits/settlement-ledger.js';
 import { depositSettlementStore, saveDepositPreparation } from '../../../src/deposits/store.js';
-import { saveRecordedRequest } from '../../../src/liquidity-requests/store.js';
+import { requestTables, saveRecordedRequest } from '../../../src/liquidity-requests/store.js';
 import { createSettlementEngine } from '../../../src/settlements/settlement-engine.js';
+import { DEFERRAL_SECONDS } from '../../../src/settlements/store.js';
 import { withdrawalSettlementLedger } from '../../../src/withdrawals/settlement-ledger.js';
 import { saveWithdrawalPreparation, withdrawalSettlementStore } from '../../../src/withdrawals/store.js';
 import { allocations, createStoredDepositPreparation } from '../../deposit-fixture.js';
 import {
   committedAttempt,
   createCommittedSettlement,
+  createLaterDeadline,
   getRequestIds,
   settledRequest,
+  toRequestWithQuote,
 } from '../../settlement-fixture.js';
 import { createStoredWithdrawalPreparation } from '../../withdrawal-fixture.js';
 import { hasDatabase, useOnboardingApp } from '../onboarding/harness.js';
@@ -43,22 +46,66 @@ describe.skipIf(!hasDatabase)('settlement of both request kinds', () => {
     return attempt && getRequestIds(attempt);
   }
 
-  async function seedRequestOfKind(kind: LiquidityRequestKind, isRecorded = true) {
+  async function seedRequestOfKind(
+    kind: LiquidityRequestKind,
+    isRecorded = true,
+    settlementDeadline = createLaterDeadline(),
+  ) {
     const id = randomUUID();
     if (kind === 'deposit')
-      await saveDepositPreparation(app.db, traderAccountId, createStoredDepositPreparation(id, 'pool'));
-    else await saveWithdrawalPreparation(app.db, traderAccountId, createStoredWithdrawalPreparation(id, 'pool'));
+      await saveDepositPreparation(
+        app.db,
+        traderAccountId,
+        toRequestWithQuote(createStoredDepositPreparation(id, 'pool'), { settlementDeadline }),
+      );
+    else
+      await saveWithdrawalPreparation(
+        app.db,
+        traderAccountId,
+        toRequestWithQuote(createStoredWithdrawalPreparation(id, 'pool'), { settlementDeadline }),
+      );
     if (isRecorded) await saveRecordedRequest(app.db, kind, id, recorded);
     return id;
   }
+
+  /** Makes the dry run of the kind expect the pool to skip each request whose ID is given. */
+  function skipInDryRun(kind: LiquidityRequestKind, ...requestIds: string[]) {
+    const skip = <R extends { preparation: { requestId: string } }>({ requests }: { requests: readonly R[] }) =>
+      Promise.resolve(
+        requests
+          .filter(({ preparation }) => requestIds.includes(preparation.requestId))
+          .map((request) => ({ request, reason: 'BelowMinPayout' as const })),
+      );
+    if (kind === 'deposit') ledgers.deposit.dryRunSettlement.mockImplementation(skip);
+    else ledgers.withdrawal.dryRunSettlement.mockImplementation(skip);
+  }
+
+  const loadDeferral = (kind: LiquidityRequestKind, id: string) =>
+    app.db
+      .selectFrom(requestTables[kind])
+      .select([
+        'deferral_reason',
+        'settlement_deferrals',
+        sql<number>`round(extract(epoch from deferred_until - now()))::int`.as('delay'),
+      ])
+      .where('id', '=', id)
+      .executeTakeFirstOrThrow();
+
+  const markRetryDue = (kind: LiquidityRequestKind, id: string) =>
+    app.db
+      .updateTable(requestTables[kind])
+      .set({ deferred_until: sql<string>`now()` })
+      .where('id', '=', id)
+      .execute();
 
   beforeEach(async ({ task }) => {
     await sql`TRUNCATE withdrawal_requests, deposit_requests, settlements CASCADE`.execute(app.db);
     traderAccountId = (await app.request(task.name, 'GET', '/v1/me')).json<Profile>().accountId;
     onError.mockClear();
     for (const ledger of Object.values(ledgers)) {
-      for (const method of [ledger.loadOperator, ledger.loadLedgerEnd, ledger.findSettlement, ledger.submitSettlement])
-        method.mockReset();
+      const methods = [ledger.loadOperator, ledger.loadLedgerEnd, ledger.findSettlement, ledger.submitSettlement];
+      for (const method of [...methods, ledger.dryRunSettlement]) method.mockReset();
+      ledger.dryRunSettlement.mockResolvedValue([]);
       ledger.loadOperator.mockResolvedValue('operator');
       ledger.loadLedgerEnd.mockResolvedValue(100);
       ledger.findSettlement.mockImplementation(({ beginOffset }) =>
@@ -158,5 +205,55 @@ describe.skipIf(!hasDatabase)('settlement of both request kinds', () => {
     expect(await settleNext('deposit')).toEqual([deposit]);
     expect(await settleNext('withdrawal')).toEqual([withdrawal]);
     expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('defers the requests the dry run expects the pool to skip, settles the others and retries them when due', async () => {
+    const settled = await seedRequestOfKind('withdrawal');
+    const deferred = await seedRequestOfKind('withdrawal');
+    skipInDryRun('withdrawal', deferred);
+
+    expect(await settleNext('withdrawal')).toEqual([settled]);
+    expect(await loadDeferral('withdrawal', deferred)).toEqual({
+      deferral_reason: 'BelowMinPayout',
+      settlement_deferrals: 1,
+      delay: DEFERRAL_SECONDS,
+    });
+    expect(await settleNext('withdrawal')).toBeUndefined();
+    skipInDryRun('withdrawal');
+    await markRetryDue('withdrawal', deferred);
+    expect(await settleNext('withdrawal')).toEqual([deferred]);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('opens no attempt when the dry run defers every request, and lets the other kind settle first', async () => {
+    const deposit = await seedRequestOfKind('deposit');
+    const withdrawal = await seedRequestOfKind('withdrawal');
+    skipInDryRun('deposit', deposit);
+
+    expect(await settleNext('deposit')).toBeUndefined();
+    expect(await settleNext('withdrawal')).toEqual([withdrawal]);
+    const attempts = await app.db.selectFrom('settlements').select('kind').execute();
+    expect(attempts).toEqual([{ kind: 'withdrawal' }]);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [`deferred ${String(MAX_SETTLEMENT_DEFERRALS)} times`, 3_600_000, MAX_SETTLEMENT_DEFERRALS],
+    ['whose retry would leave less than a deferral period before its deadline', 1_500 * DEFERRAL_SECONDS, 0],
+  ])('hands the pool a request %s, which settles or skips it', async (_label, deadlineInMs, deferrals) => {
+    const id = await seedRequestOfKind('deposit', true, new Date(Date.now() + deadlineInMs).toISOString());
+    await app.db
+      .updateTable('deposit_requests')
+      .set({ settlement_deferrals: deferrals })
+      .where('id', '=', id)
+      .execute();
+    skipInDryRun('deposit', id);
+
+    expect(await settleNext('deposit')).toEqual([id]);
+    expect(await loadDeferral('deposit', id)).toEqual({
+      deferral_reason: null,
+      settlement_deferrals: deferrals,
+      delay: null,
+    });
   });
 });

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { HistoryScan } from '../canton/history.js';
 import type { Db } from '../platform/database.js';
+import type { DryRunSkip } from './dry-run.js';
 import { runWithSettlementPoolLock } from './store.js';
 
 /** One command ID under which the operator settles up to a ledger-capped number of requests of one pool. */
@@ -24,6 +25,8 @@ export type SettlementSubmission<Result> =
 export interface SettlementLedger<Request, Result> {
   loadOperator(): Promise<string>;
   loadLedgerEnd(): Promise<number>;
+  /** Dry-runs the attempt's requests off-ledger at the pool's current state and returns those the pool would skip. */
+  dryRunSettlement(attempt: SettlementAttempt<Request>): Promise<DryRunSkip<Request>[]>;
   findSettlement(attempt: SettlementAttempt<Request>): Promise<HistoryScan<Result>>;
   submitSettlement(attempt: SettlementAttempt<Request>): Promise<SettlementSubmission<Result>>;
 }
@@ -41,6 +44,11 @@ export interface SettlementStore<Request, Result> {
   insertSettlement(db: Db, attempt: SettlementAttempt<Request>): Promise<void>;
   saveSettlementOffset(db: Db, commandId: string, offset: number): Promise<void>;
   saveSettlementResult(db: Db, attempt: SettlementAttempt<Request>, result: Result): Promise<void>;
+  /**
+   * Defers the skipped requests that may still settle later and returns those it deferred, as the objects it was given.
+   * The others go to the pool.
+   */
+  deferRequests(db: Db, skipped: readonly DryRunSkip<Request>[]): Promise<Request[]>;
 }
 
 /** Each poll can start work on new pools while earlier submissions are still in flight. */
@@ -60,7 +68,13 @@ export function createSettlementEngine<Request, Result>(
       operator: pending.operator ?? (await ledger.loadOperator()),
       beginOffset: pending.beginOffset ?? (await ledger.loadLedgerEnd()),
     };
-    if (pending.commandId === null) await store.insertSettlement(connection, attempt);
+    if (pending.commandId === null) {
+      // Only a new attempt leaves out the requests the dry run defers: an open one may already be on ledger.
+      const deferred = await store.deferRequests(connection, await ledger.dryRunSettlement(attempt));
+      attempt.requests = attempt.requests.filter((request) => !deferred.includes(request));
+      if (attempt.requests.length === 0) return;
+      await store.insertSettlement(connection, attempt);
+    }
     const history = await ledger.findSettlement(attempt);
     if (history.outcome === 'incomplete') return;
     if (history.outcome === 'found') {

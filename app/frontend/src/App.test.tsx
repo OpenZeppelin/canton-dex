@@ -117,6 +117,12 @@ const settledResult = {
 } as const;
 
 const queuedDepositMessage = 'Deposit request submitted. Your funds are locked until the pool settles it.';
+const deferredResult = {
+  outcome: 'deferred',
+  cause: 'BelowMinLpOut',
+  deferrals: 1,
+  retryAt: '2026-12-10T12:00:10Z',
+} as const;
 
 function createStatusReply(outcome: LiquidityRequestStatus['outcome'], result: LiquidityRequestResult = settledResult) {
   return (requestId: string): Promise<LiquidityRequestStatus> =>
@@ -203,6 +209,13 @@ it.each([
     'Queued',
     /waits for its settlement attempt/,
     { status: 'confirmed', result: { outcome: 'queued' } },
+  ],
+  [
+    'a deferred',
+    'Lock confirmed',
+    'Deferred (BelowMinLpOut), 1 of 3',
+    /^The pool cannot settle it within the signed limits at its current state yet\. The DEX tries again on /,
+    { status: 'confirmed', result: deferredResult },
   ],
   [
     'a settled',
@@ -704,6 +717,26 @@ it('follows a deposit the pool did not settle through a failed check until its f
     await act(() => vi.advanceTimersByTimeAsync(5 * RESULT_POLL_MS));
     expect(reconcile).toHaveBeenCalledTimes(3);
     expect(client.positions.listPositions).toHaveBeenCalledTimes(positionReads + 1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('follows a deposit the dry run deferred until the pool settles it', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const { client, reviewDeposit } = depositSetup();
+    client.depositRequests.submitDeposit.mockImplementation(createStatusReply('confirmed', deferredResult));
+    const reconcile = client.depositRequests.reconcileDeposit.mockImplementation(createStatusReply('confirmed'));
+    await reviewDeposit();
+    await clickButton('Sign deposit request');
+    await screen.findByText(
+      /^Deposit request deferred\. The pool cannot settle it within the signed limits at its current state yet\. The DEX tries again on .+\. Your funds stay locked meanwhile\.$/,
+    );
+
+    await act(() => vi.advanceTimersByTimeAsync(RESULT_POLL_MS));
+    await screen.findByText('Deposit settled.');
+    expect(reconcile).toHaveBeenCalledOnce();
   } finally {
     vi.useRealTimers();
   }

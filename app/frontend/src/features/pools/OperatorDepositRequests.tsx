@@ -9,7 +9,13 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@openzeppelin/ui-components';
-import { cancelReasonMessages, formatRequestResult, formatShortId, formatTokenAmounts } from './helpers';
+import {
+  cancelReasonMessages,
+  formatDeferredRequestMessage,
+  formatRequestResult,
+  formatShortId,
+  formatTokenAmounts,
+} from './helpers';
 import { OperatorRequestTable } from './OperatorRequestTable';
 
 function DepositRequestBadge({ request }: { request: DepositRequest }) {
@@ -22,6 +28,7 @@ function formatRequestResultNote(request: DepositRequest, pool: PoolSummary | un
   if (request.status === 'pending') return 'Settlement starts only after Canton confirms the lock.';
   const { result } = request;
   if (result.outcome === 'queued') return 'The deposit waits for its settlement attempt.';
+  if (result.outcome === 'deferred') return formatDeferredRequestMessage(result.retryAt);
   if (result.outcome === 'not-settled') return cancelReasonMessages[result.reason];
   const settledAt = new Date(result.settledAt).toLocaleString();
   return `Deposited ${formatTokenAmounts(result, pool)} for ${result.lpAmount} LP on ${settledAt}.`;

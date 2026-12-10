@@ -1,6 +1,6 @@
 import type { LiquidityRequestKind, LiquidityRequestResult, PoolSummary } from '@canton-dex/client';
 import { DefinitionList } from './DefinitionList';
-import { cancelReasonMessages, formatTokenAmounts } from './helpers';
+import { cancelReasonMessages, formatDeferredRequestMessage, formatTokenAmounts } from './helpers';
 import { LocalTime } from './LocalTime';
 
 const requestLabels = {
@@ -9,8 +9,8 @@ const requestLabels = {
 } as const;
 
 /**
- * What became of the trader's recorded request: locked until it settles, settled with what it moved, or not settled
- * with the reason and where the locked tokens stand.
+ * What became of the trader's recorded request: locked until it settles, deferred until its next try, settled with what
+ * it moved, or not settled with the reason and where the locked tokens stand.
  */
 export function RequestResult({
   kind,
@@ -26,6 +26,12 @@ export function RequestResult({
     return (
       <p>
         {request} submitted. Your {assets} are locked until the pool settles it.
+      </p>
+    );
+  if (result.outcome === 'deferred')
+    return (
+      <p>
+        {request} deferred. {formatDeferredRequestMessage(result.retryAt)} Your {assets} stay locked meanwhile.
       </p>
     );
   if (result.outcome === 'not-settled') {
