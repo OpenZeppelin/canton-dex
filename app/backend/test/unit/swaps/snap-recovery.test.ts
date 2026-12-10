@@ -8,6 +8,7 @@ import { CryptoKeyFormat, SigningKeyUsage, v30_topology } from '@canton-network/
 import { describe, expect, it, vi } from 'vitest';
 import { requestLedger } from '../../../src/liquidity-requests/request-ledger.js';
 import * as topology from '../../../src/onboarding/party-topology.js';
+import * as discovery from '../../../src/swaps/discovery.js';
 import { mockDepositVenue } from '../../deposit-fixture.js';
 import { createSwapRequestRow, createSwapTerms, mockContractLookup, mockSnapLedger } from '../../swap-fixture.js';
 import { hasDatabase, toSubject, useOnboardingApp } from '../onboarding/harness.js';
@@ -54,12 +55,13 @@ describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
   }
 
   it.each(['input', 'output'] as const)(
-    'prepares the %s leg for its original owner after losing access',
+    'prepares the %s leg for its owner despite revoked access and unavailable swap history',
     async (leg) => {
       const t = await setupSnapRecovery(toSubject('snap-owner', leg));
       const stranger = toSubject('snap-other-owner', leg);
       await app.registerSigner(stranger);
       expect((await t.prepare(leg, stranger)).statusCode).toBe(404);
+      vi.spyOn(discovery, 'reconcileSwapRequests').mockRejectedValue(new Error('History unavailable'));
       const pair = await Promise.all([t.prepare(leg), t.prepare(leg)]);
       expect(pair.map((response) => response.statusCode)).toEqual([200, 200]);
       const result = pair[0].json<SwapRecoveryPreparation>();
@@ -112,6 +114,7 @@ describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
     t.key.mockResolvedValueOnce(undefined);
     expect((await t.submit('input', signature)).statusCode).toBe(409);
     expect(t.execute).not.toHaveBeenCalled();
+    vi.spyOn(discovery, 'reconcileSwapRequests').mockRejectedValue(new Error('History unavailable'));
     t.execute.mockRejectedValueOnce(new Error('Timed out'));
     expect((await t.submit('input', signature)).json()).toEqual({ outcome: 'pending', requestId: commandId });
     t.execute.mockImplementationOnce(async () => {
@@ -149,6 +152,9 @@ describe.skipIf(!hasDatabase)('Snap swap recovery', () => {
     const signature = t.signer.signHash(Buffer.from(original.snap.hash, 'base64'));
     expect((await t.submit('output', signature)).json()).toEqual({ requestId: original.commandId, outcome: 'pending' });
     t.recorded.mockResolvedValue(true);
+    const history = vi.spyOn(discovery, 'reconcileSwapRequests').mockRejectedValue(new Error('History unavailable'));
+    expect((await t.submit('output', signature)).json()).toEqual({ requestId: original.commandId, outcome: 'pending' });
+    history.mockResolvedValue(undefined);
     expect((await t.submit('output', signature)).json()).toEqual({ requestId: original.commandId, outcome: 'expired' });
     expect(t.recorded).toHaveBeenCalledWith('original-sync', expiresAt);
     expect(t.execute).not.toHaveBeenCalled();

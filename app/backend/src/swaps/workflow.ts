@@ -298,10 +298,12 @@ export async function listSwapRequests(
 
 export async function requireOwnSwapLeg(db: Db, trader: Caller, query: SwapRecoveryQuery) {
   const partyId = await requireOwnerParty(db, trader);
-  await requireSwapHistory(db);
+  const historyFailure = await reconcileSwapRequests(db).catch((cause: unknown) => ({ cause }));
   const row = await findOwnSwapLeg(db, partyId, query);
-  if (!row) throw new NotFound();
-  return row;
+  if (row) return { ...row, historyComplete: !historyFailure };
+  if (historyFailure)
+    throw new HttpError(503, 'Swap history unavailable. Cannot verify this allocation.', undefined, historyFailure);
+  throw new HttpError(404, 'Swap allocation not found for this account');
 }
 
 export async function loadSwapRecovery(db: Db, trader: Caller, query: SwapRecoveryQuery): Promise<SwapRecovery> {

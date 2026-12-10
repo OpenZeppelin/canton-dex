@@ -79,5 +79,6 @@ export async function submitSwapRecovery(
   if (latest.withdrawalUpdateId) return { requestId, outcome: 'confirmed' };
   if (getLedgerErrorStatus(failure) === 'INVALID_ARGUMENT')
     throw new HttpError(409, 'Canton rejected this withdrawal. Refresh swap activity.', undefined, { cause: failure });
-  return { requestId, outcome: expired && latest.preparation?.hash === preparation.hash ? 'expired' : 'pending' };
+  const expiryConfirmed = expired && latest.historyComplete && latest.preparation?.hash === preparation.hash;
+  return { requestId, outcome: expiryConfirmed ? 'expired' : 'pending' };
 }

@@ -175,7 +175,7 @@ describe.skipIf(!hasDatabase)('swap authorization and recovery', () => {
       ids((await app.request('operator', 'GET', '/v1/swap-requests?search=BASE')).json<SwapRequestPage>()),
     ).toEqual([recoveredInput, 'first-input']);
     expect((await app.request(subject, 'GET', '/v1/swap-requests/mine?cursor=other-input')).statusCode).toBe(400);
-    vi.spyOn(discovery, 'reconcileSwapRequests').mockResolvedValue(undefined);
+    const history = vi.spyOn(discovery, 'reconcileSwapRequests').mockResolvedValue(undefined);
     const { lookup } = mockDepositVenue('no-active-grant');
     mockContractLookup(lookup, 'registry:Allocation:Allocation');
     const query = `/v1/swap-requests/recovery?inputAllocation=${recoveredInput}`;
@@ -183,6 +183,10 @@ describe.skipIf(!hasDatabase)('swap authorization and recovery', () => {
     const path = `${query}&leg=output`;
     expect((await app.request('swap-other-owner', 'GET', path)).statusCode).toBe(404);
     expect((await app.request('operator', 'GET', path)).statusCode).toBe(404);
+    history.mockRejectedValue(new Error('History unavailable'));
+    const unavailable = await app.request('swap-other-owner', 'GET', path);
+    expect(unavailable.statusCode).toBe(503);
+    expect(unavailable.json()).toMatchObject({ detail: 'Swap history unavailable. Cannot verify this allocation.' });
     const recovery = (await app.request(subject, 'GET', path)).json<SwapRecovery>();
     expect(recovery).toEqual({
       inputAllocation: recoveredInput,
