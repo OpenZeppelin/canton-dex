@@ -145,6 +145,20 @@ describe.skipIf(!hasDatabase)('swap settlement queue', () => {
     );
   });
 
+  it('settles the next eligible swap and retries the deferred head first when the pool changes', async () => {
+    const head = await recordSwap(1);
+    const next = await recordSwap(1, 1);
+    await recordSwap(2);
+    await checkpoint(2);
+
+    expect((await poll(deferred('state')))?.requests[0]?.inputAllocation).toBe(head);
+    loadState.mockResolvedValue({ stateCid: 'state', configCid: 'config' });
+    expect((await poll(settled))?.requests[0]?.inputAllocation).toBe(next);
+
+    loadState.mockResolvedValue({ stateCid: settled.stateCid, configCid: 'config' });
+    expect((await poll(settled))?.requests[0]?.inputAllocation).toBe(head);
+  });
+
   it('cancels a later expired swap while the queue head stays deferred', async () => {
     const head = await recordSwap(1);
     await checkpoint(1);

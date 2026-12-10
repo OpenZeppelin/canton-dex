@@ -54,6 +54,7 @@ function selectSwapSettlement(db: Db, poolId: string) {
         'r.swap_id as swapId',
         'r.cancel_reason as cancelReason',
         'r.ledger_offset as ledgerOffset',
+        'r.node_id as nodeId',
         sql<boolean>`(r.terms->>'settlementDeadline')::timestamptz <= ${deadlineThreshold}::timestamptz`.as(
           'deadlineReached',
         ),
@@ -106,19 +107,31 @@ async function chooseSwapSettlement(
 }
 
 async function findNextSettlement(db: Db, poolId: string) {
-  const row = await selectSwapSettlement(db, poolId).executeTakeFirst();
+  const queue = selectSwapSettlement(db, poolId);
+  let row = await queue.executeTakeFirst();
   if (!row) return;
-  const { commandId, beginOffset, partyId, grantCid, inputAllocation, outputAllocation, swapId, terms } = row;
   const operator = row.operator ?? (await swapSettlementLedger.loadOperator());
   let { cancelReason } = row;
-  if (commandId === null) {
+  if (row.commandId === null) {
     const dvv = await loadVenueDvv(operator);
-    if (!dvv || (await loadSwapHistoryCursor(db, dvv)).offset < Number(row.ledgerOffset)) return;
-    const decision = await chooseSwapSettlement(db, row, operator, dvv);
-    // Discovery can advance past an undecoded exercise. Its pool may be unknown until it is retried.
-    if (decision === 'defer' || (decision === 'settle' && row.hasEarlierUnresolved)) return;
-    cancelReason = decision === 'settle' ? null : decision;
+    if (!dvv) return;
+    const { offset } = await loadSwapHistoryCursor(db, dvv);
+    for (;;) {
+      if (Number(row.ledgerOffset) > offset) return;
+      const decision = await chooseSwapSettlement(db, row, operator, dvv);
+      // Discovery can advance past an undecoded exercise. Its pool may be unknown until it is retried.
+      if (row.hasEarlierUnresolved && (decision === 'settle' || decision === 'defer')) return;
+      if (decision !== 'defer') {
+        cancelReason = decision === 'settle' ? null : decision;
+        break;
+      }
+      row = await queue
+        .where(sql<boolean>`(r.ledger_offset, r.node_id) > (${row.ledgerOffset}, ${row.nodeId})`)
+        .executeTakeFirst();
+      if (!row) return;
+    }
   }
+  const { commandId, beginOffset, partyId, grantCid, inputAllocation, outputAllocation, swapId, terms } = row;
   return {
     commandId,
     operator,
