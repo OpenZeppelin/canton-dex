@@ -16,7 +16,7 @@ const attempt: Parameters<typeof withdrawalSettlementLedger.submitSettlement>[0]
   commandId: 'settle-withdrawal',
   beginOffset: 10,
   operator: 'operator',
-  request: { preparation, settlementId, allocations },
+  requests: [{ preparation, settlementId, allocations }],
 };
 
 const terms = toWithdrawalTerms(requestId, createWithdrawalQuote(depositPoolId));
@@ -76,7 +76,12 @@ it('reads a settled withdrawal from the delegated exercise', async () => {
   await expect(withdrawalSettlementLedger.findSettlement(attempt)).resolves.toEqual({
     outcome: 'found',
     end: 13,
-    result: { outcome: 'settled', updateId: 'settlement', receiptCid: 'receipt', stateCid: 'successor' },
+    result: {
+      outcome: 'committed',
+      updateId: 'settlement',
+      stateCid: 'successor',
+      requestResults: { [requestId]: { outcome: 'settled', receiptCid: 'receipt' } },
+    },
   });
 });
 

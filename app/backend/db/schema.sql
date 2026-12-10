@@ -88,6 +88,7 @@ CREATE TABLE IF NOT EXISTS deposit_requests (
     confirmation JSONB,
     confirm_after TIMESTAMPTZ DEFAULT now(),
     settlement_id UUID REFERENCES settlements(command_id),
+    settlement_result JSONB CHECK (settlement_result IS NULL OR settlement_id IS NOT NULL),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -111,6 +112,7 @@ CREATE TABLE IF NOT EXISTS withdrawal_requests (
     confirmation JSONB,
     confirm_after TIMESTAMPTZ DEFAULT now(),
     settlement_id UUID REFERENCES settlements(command_id),
+    settlement_result JSONB CHECK (settlement_result IS NULL OR settlement_id IS NOT NULL),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 

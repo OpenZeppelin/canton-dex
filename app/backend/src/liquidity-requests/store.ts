@@ -10,8 +10,9 @@ import type {
   Database,
   Db,
   RecordedLiquidityRequest,
+  RequestSettlementResult,
+  ClosedSettlementAttempt,
   StoredRequestPreparations,
-  StoredSettlementResult,
 } from '../platform/database.js';
 import type { SettlementAttempt, SettlementStore } from '../settlements/settlement-engine.js';
 import { insertSettlement, saveSettlementOffset, saveSettlementResult } from '../settlements/store.js';
@@ -155,12 +156,25 @@ type SettlementRow<S> = Pick<
 > & { preparation: S };
 
 /**
- * The recorded requests of one kind that the settlement engine takes, per pool in arrival order across kinds. An open
- * attempt of either kind holds back every other request of its pool until its result is saved.
+ * The most requests one attempt settles: `maxSettlementBatchSize` in `app/contracts/daml/Pool.daml`. It lives here, not
+ * beside the settlement ledger, so that the store loads no ledger module.
+ */
+export const MAX_SETTLEMENT_ATTEMPT_SIZE = 20;
+
+/** A recorded request of the kind as its settlement ledger submits it. */
+type KindSettlementRequest<K extends LiquidityRequestKind> = SettlementRequest<
+  StoredRequestPreparations[K]['preparation']['quote']
+>;
+
+/**
+ * The recorded requests of one kind that the settlement engine takes, per pool in arrival order across kinds and at
+ * most `MAX_SETTLEMENT_ATTEMPT_SIZE` per attempt. An open attempt of either kind holds back every other request of its
+ * pool until its result is saved.
  */
 export function createSettlementStore<K extends LiquidityRequestKind>(
   kind: K,
-): SettlementStore<SettlementRequest<StoredRequestPreparations[K]['preparation']['quote']>, StoredSettlementResult> {
+): SettlementStore<KindSettlementRequest<K>, ClosedSettlementAttempt> {
+  type Attempt = SettlementAttempt<KindSettlementRequest<K>>;
   const table: LiquidityRequestTable = requestTables[kind];
   const requests = sql<SettlementRow<StoredRequestPreparations[K]>>`${sql.table(table)}`.as('r');
   const otherTables = Object.values(requestTables).filter((other) => other !== table);
@@ -197,38 +211,74 @@ export function createSettlementStore<K extends LiquidityRequestKind>(
     );
   }
 
+  /** The open attempt of the pool with its requests, or the next requests of the queue without one. */
   async function findNextSettlement(db: Db, poolId: string) {
-    const row = await selectUnsettledRequests(db)
-      .select(['r.id', 'r.preparation', 'r.confirmation', 's.command_id', 's.operator_party', 's.begin_offset'])
+    const rows = await selectUnsettledRequests(db)
+      .select(['r.preparation', 'r.confirmation', 's.command_id', 's.operator_party', 's.begin_offset'])
       .where('r.pool_id', '=', poolId)
       .orderBy('r.created_at')
       .orderBy('r.id')
-      .limit(1)
+      .limit(MAX_SETTLEMENT_ATTEMPT_SIZE)
       .$narrowType<{ confirmation: NotNull }>()
-      .executeTakeFirst();
-    if (!row) return undefined;
-    const { preparation, settlementId } = row.preparation;
+      .execute();
+    const [first] = rows;
+    if (!first) return undefined;
     return {
-      id: row.id,
-      request: { preparation, settlementId, allocations: row.confirmation },
-      commandId: row.command_id,
-      operator: row.operator_party,
-      beginOffset: row.begin_offset === null ? null : Number(row.begin_offset),
+      requests: rows.map(({ preparation: { preparation, settlementId }, confirmation }) => ({
+        preparation,
+        settlementId,
+        allocations: confirmation,
+      })),
+      commandId: first.command_id,
+      operator: first.operator_party,
+      beginOffset: first.begin_offset === null ? null : Number(first.begin_offset),
     };
   }
 
-  async function insertRequestSettlement(db: Db, requestId: string, attempt: SettlementAttempt<unknown>) {
+  /** Opens the attempt and links its requests, or neither when another attempt took one of them. */
+  async function insertRequestSettlement(db: Db, attempt: Attempt) {
+    const requestIds = attempt.requests.map(({ preparation }) => preparation.requestId);
     await db.transaction().execute(async (trx) => {
       await insertSettlement(trx, kind, attempt);
-      await trx
+      const linked = await trx
         .updateTable(table)
         .set({ settlement_id: attempt.commandId })
-        .where('id', '=', requestId)
+        .where('id', 'in', requestIds)
         .where('pool_id', '=', attempt.poolId)
         .where('confirmation', 'is not', null)
         .where('settlement_id', 'is', null)
         .returning('id')
-        .executeTakeFirstOrThrow();
+        .execute();
+      if (linked.length !== requestIds.length) throw new Error('A request of the attempt is already settling');
+    });
+  }
+
+  /**
+   * Closes the attempt and saves each request's result. A rejected attempt returns the requests without one to the
+   * queue; a committed attempt has a result for every request.
+   */
+  async function saveRequestSettlementResult(
+    db: Db,
+    attempt: Attempt,
+    { requestResults, ...result }: ClosedSettlementAttempt,
+  ) {
+    await db.transaction().execute(async (trx) => {
+      await saveSettlementResult(trx, attempt.commandId, result);
+      for (const { preparation } of attempt.requests) {
+        const requestResult: RequestSettlementResult | undefined = requestResults[preparation.requestId];
+        if (!requestResult && result.outcome === 'committed')
+          throw new Error('The committed settlement has no result for one of its requests');
+        await trx
+          .updateTable(table)
+          .set(
+            requestResult
+              ? { settlement_result: JSON.stringify(requestResult) }
+              : { settlement_id: null, settlement_result: null },
+          )
+          .where('id', '=', preparation.requestId)
+          .where('settlement_id', '=', attempt.commandId)
+          .execute();
+      }
     });
   }
 
@@ -237,6 +287,6 @@ export function createSettlementStore<K extends LiquidityRequestKind>(
     findNextSettlement,
     insertSettlement: insertRequestSettlement,
     saveSettlementOffset,
-    saveSettlementResult,
+    saveSettlementResult: saveRequestSettlementResult,
   };
 }

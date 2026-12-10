@@ -15,7 +15,8 @@ import { DecoratorHandler, getGlobalDispatcher, setGlobalDispatcher, type Dispat
 import type { JsonObject } from './helpers.js';
 import { parseCantonError, parseEpochNanos, requireObject, requireText, toDisclosedContract } from './helpers.js';
 
-const HTTP_DEADLINE_MS = 60_000;
+/** How long the backend waits for a Ledger API response before it aborts the request. */
+export const HTTP_DEADLINE_MS = 60_000;
 const ACTIVE_CONTRACTS_PAGE_SIZE = 1_000;
 
 // The SDK uses Node fetch without a signal option. Abort at the HTTP transport

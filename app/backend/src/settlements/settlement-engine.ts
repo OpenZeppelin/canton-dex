@@ -3,9 +3,11 @@ import type { HistoryScan } from '../canton/history.js';
 import type { Db } from '../platform/database.js';
 import { runWithSettlementPoolLock } from './store.js';
 
+/** One command ID under which the operator settles up to a ledger-capped number of requests of one pool. */
 export interface SettlementAttempt<Request> {
   poolId: string;
-  request: Request;
+  /** In arrival order, the order the ledger settles them in. */
+  requests: readonly Request[];
   operator: string;
   commandId: string;
   beginOffset: number;
@@ -27,8 +29,7 @@ export interface SettlementLedger<Request, Result> {
 }
 
 interface PendingSettlement<Request> {
-  id: string;
-  request: Request;
+  requests: readonly Request[];
   commandId: string | null;
   operator: string | null;
   beginOffset: number | null;
@@ -37,9 +38,9 @@ interface PendingSettlement<Request> {
 export interface SettlementStore<Request, Result> {
   listUnsettledPools(db: Db): Promise<{ poolId: string }[]>;
   findNextSettlement(db: Db, poolId: string): Promise<PendingSettlement<Request> | undefined>;
-  insertSettlement(db: Db, requestId: string, attempt: SettlementAttempt<Request>): Promise<void>;
+  insertSettlement(db: Db, attempt: SettlementAttempt<Request>): Promise<void>;
   saveSettlementOffset(db: Db, commandId: string, offset: number): Promise<void>;
-  saveSettlementResult(db: Db, commandId: string, result: Result): Promise<void>;
+  saveSettlementResult(db: Db, attempt: SettlementAttempt<Request>, result: Result): Promise<void>;
 }
 
 /** Each poll can start work on new pools while earlier submissions are still in flight. */
@@ -49,21 +50,21 @@ export function createSettlementEngine<Request, Result>(
   ledger: SettlementLedger<Request, Result>,
   onError: (error: unknown) => void,
 ) {
-  async function settleNextRequest(connection: Db, poolId: string) {
-    const row = await store.findNextSettlement(connection, poolId);
-    if (!row) return;
+  async function settleNextRequests(connection: Db, poolId: string) {
+    const pending = await store.findNextSettlement(connection, poolId);
+    if (!pending) return;
     const attempt: SettlementAttempt<Request> = {
       poolId,
-      request: row.request,
-      commandId: row.commandId ?? randomUUID(),
-      operator: row.operator ?? (await ledger.loadOperator()),
-      beginOffset: row.beginOffset ?? (await ledger.loadLedgerEnd()),
+      requests: pending.requests,
+      commandId: pending.commandId ?? randomUUID(),
+      operator: pending.operator ?? (await ledger.loadOperator()),
+      beginOffset: pending.beginOffset ?? (await ledger.loadLedgerEnd()),
     };
-    if (row.commandId === null) await store.insertSettlement(connection, row.id, attempt);
+    if (pending.commandId === null) await store.insertSettlement(connection, attempt);
     const history = await ledger.findSettlement(attempt);
     if (history.outcome === 'incomplete') return;
     if (history.outcome === 'found') {
-      await store.saveSettlementResult(connection, attempt.commandId, history.result);
+      await store.saveSettlementResult(connection, attempt, history.result);
       return;
     }
     if (history.end > attempt.beginOffset) await store.saveSettlementOffset(connection, attempt.commandId, history.end);
@@ -71,14 +72,14 @@ export function createSettlementEngine<Request, Result>(
     const submission = await ledger.submitSettlement(checked);
     const committed = await ledger.findSettlement(checked);
     if (committed.outcome === 'found') {
-      await store.saveSettlementResult(connection, attempt.commandId, committed.result);
+      await store.saveSettlementResult(connection, attempt, committed.result);
     } else if (
       submission.outcome === 'rejected' &&
       committed.outcome === 'absent' &&
       committed.end >= submission.ledgerOffset
     ) {
       // An earlier submission may have committed before the rejection offset.
-      await store.saveSettlementResult(connection, attempt.commandId, submission.result);
+      await store.saveSettlementResult(connection, attempt, submission.result);
     }
   }
 
@@ -88,7 +89,7 @@ export function createSettlementEngine<Request, Result>(
   async function scheduleSettlements() {
     for (const { poolId } of await store.listUnsettledPools(db)) {
       if (activePools.has(poolId)) continue;
-      const work = runWithSettlementPoolLock(db, poolId, (connection) => settleNextRequest(connection, poolId))
+      const work = runWithSettlementPoolLock(db, poolId, (connection) => settleNextRequests(connection, poolId))
         .catch(onError)
         .finally(() => activePools.delete(poolId));
       activePools.set(poolId, work);

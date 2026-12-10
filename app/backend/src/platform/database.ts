@@ -78,17 +78,34 @@ export interface RecordedLiquidityRequest {
   lpAllocation: string;
 }
 
-export type SettlementResult =
-  | { outcome: 'settled'; updateId: string; receiptCid: string; stateCid: string }
-  | { outcome: 'skipped'; updateId: string; reason: string };
+/** How the pool settled one request of an attempt: its receipt, or why it skipped the request. */
+export type PoolRequestResult = { outcome: 'settled'; receiptCid: string } | { outcome: 'skipped'; reason: string };
 
-export interface GrantRejection {
-  outcome: 'grant-archived' | 'grant-inactive';
+/**
+ * Ledger evidence that a request's grant ended or, while its deadline was far enough away that the pool had to read it,
+ * one of its allocations was archived. Either aborts any attempt that includes the request.
+ */
+export interface RequestRejection {
+  outcome: 'grant-archived' | 'grant-inactive' | 'allocation-archived';
   contractId: string;
   ledgerOffset: number;
 }
 
-export type StoredSettlementResult = SettlementResult | GrantRejection;
+/** The stored result of one request's settlement. */
+export type RequestSettlementResult = PoolRequestResult | RequestRejection;
+
+/** How an attempt ended: its command committed, or ledger evidence rules out a commit through `ledgerOffset`. */
+export type SettlementAttemptResult =
+  | { outcome: 'committed'; updateId: string; stateCid: string }
+  | { outcome: 'rejected'; ledgerOffset: number };
+
+/**
+ * An attempt's result with the result of its requests by request ID. A committed attempt has one for every request.
+ * A rejected attempt has one for each request it rejected; the others go back to the queue.
+ */
+export type ClosedSettlementAttempt =
+  | (Extract<SettlementAttemptResult, { outcome: 'committed' }> & { requestResults: Record<string, PoolRequestResult> })
+  | (Extract<SettlementAttemptResult, { outcome: 'rejected' }> & { requestResults: Record<string, RequestRejection> });
 
 /** The preparation each request kind stores. */
 export interface StoredRequestPreparations {
@@ -106,6 +123,7 @@ export interface DepositRequestsTable {
   confirmation: NullableJson<RecordedLiquidityRequest>;
   confirm_after: Nullable<string>;
   settlement_id: Nullable<string>;
+  settlement_result: NullableJson<RequestSettlementResult>;
   created_at: Generated<string>;
 }
 
@@ -119,6 +137,7 @@ export interface WithdrawalRequestsTable {
   confirmation: NullableJson<RecordedLiquidityRequest>;
   confirm_after: Nullable<string>;
   settlement_id: Nullable<string>;
+  settlement_result: NullableJson<RequestSettlementResult>;
   created_at: Generated<string>;
 }
 
@@ -128,7 +147,7 @@ interface SettlementsTable {
   command_id: string;
   operator_party: string;
   begin_offset: string;
-  result: NullableJson<StoredSettlementResult>;
+  result: NullableJson<SettlementAttemptResult>;
 }
 
 export interface Database {
