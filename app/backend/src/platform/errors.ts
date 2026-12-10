@@ -17,8 +17,6 @@ export class HttpError extends Error {
 export const FORBIDDEN_MESSAGE = 'This account cannot perform that operation';
 export const REQUEST_FAILED_MESSAGE = 'The request could not be completed';
 
-export const createInvalidRequestCursorError = () => new HttpError(400, 'Invalid request cursor', 'INVALID_REQUEST');
-
 /** A missing resource, or one that belongs to another account. */
 export class NotFound extends HttpError {
   constructor() {

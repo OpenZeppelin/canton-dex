@@ -1,6 +1,6 @@
 import type {
-  DisclosedContract,
   HoldingCandidate,
+  LiquidityExercise,
   LiquidityRequestKind,
   LiquidityRequestTerms,
   LiquidityWalletCommand,
@@ -17,7 +17,6 @@ import {
   findActiveContractEvent,
   getChoiceExercises,
   isRecordTimePast,
-  type Command,
   type Contract,
   type Transaction,
 } from '../canton/ledger.js';
@@ -28,7 +27,7 @@ import { loadPackages } from '../venue/packages.js';
 import { listVenueContracts, loadVenueDvv, operatorLedger } from '../venue/pools.js';
 
 /** The trader holds no single available holding that covers the amount of the request kind. */
-export const createHoldingMissing = (kind: LiquidityRequestKind | 'swap', amount: string, instrumentId: string) =>
+export const createHoldingMissing = (kind: LiquidityRequestKind, amount: string, instrumentId: string) =>
   new HttpError(409, `This ${kind} needs one available holding of at least ${amount} ${instrumentId}`);
 
 /** The trader's verified party, with the key that signs for a Snap wallet. */
@@ -114,12 +113,8 @@ export async function listLiquidityTokenDisclosures(
 }
 
 /** The trader's command on their grant, with the pool, configuration, grant and allocation factories disclosed. */
-async function loadRequestCommand(
-  party: SigningParty,
-  pool: RequestPool,
-  factories?: readonly DisclosedContract[],
-): Promise<LiquidityWalletCommand> {
-  factories ??= await listLiquidityTokenDisclosures(
+async function loadRequestCommand(party: SigningParty, pool: RequestPool): Promise<LiquidityWalletCommand> {
+  const factories = await listLiquidityTokenDisclosures(
     pool.dvv,
     pool.config,
     ['allocationFactory'],
@@ -155,7 +150,7 @@ async function prepareSnapRequest(
   trader: Caller,
   party: Extract<SigningParty, { wallet: 'snap' }>,
   command: LiquidityWalletCommand,
-  exercise: Command,
+  exercise: LiquidityExercise,
   { requestId, settlementDeadline }: LiquidityRequestTerms,
 ) {
   const api = createLedgerForCaller(ledgerApiUrl, trader.accessToken);
@@ -238,7 +233,7 @@ export const requestLedger = {
   loadLedgerEnd: () => operatorLedger.loadLedgerEnd(),
   executeRequest: (
     trader: Caller,
-    party: Pick<PartyTopology, 'partyId' | 'publicKey'>,
+    party: Extract<SigningParty, { wallet: 'snap' }>,
     prepared: string,
     signature: string,
   ) => executeSubmission(createLedgerForCaller(ledgerApiUrl, trader.accessToken), party, prepared, signature),

@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { toSwapSettlementId, type SwapTerms } from '@canton-dex/shared';
-import { vi, type MockInstance } from 'vitest';
+import { toSwapSettlementId, type PartyChallenge, type SwapTerms } from '@canton-dex/shared';
+import { expect, vi, type MockInstance } from 'vitest';
 import * as interactive from '../src/canton/interactive-submission.js';
 import type { LedgerApi } from '../src/canton/ledger.js';
 import { requestLedger } from '../src/liquidity-requests/request-ledger.js';
@@ -8,6 +8,27 @@ import * as discovery from '../src/swaps/discovery.js';
 import type { insertSwapDispatch } from '../src/swaps/store.js';
 import { depositPoolId } from './deposit-fixture.js';
 import { createFakeLedger } from './ledger-fixture.js';
+import { APPROVE, createDelegated, type useOnboardingApp } from './unit/onboarding/harness.js';
+
+/** An approved trader whose CIP-0103 party the DEX linked through a Ping. */
+export async function linkTrader(app: ReturnType<typeof useOnboardingApp>, trader: string, poolId: string) {
+  const { id } = await app.apply(trader);
+  app.loadOperatorPools.mockResolvedValueOnce(createDelegated([poolId]));
+  expect((await app.review('operator', id, { ...APPROVE, approvedPoolIds: [poolId] })).statusCode).toBe(200);
+  const partyId = trader + '::participant-namespace';
+  app.ledger.loadPingContext.mockResolvedValue({ operator: 'operator', beginOffset: 100 });
+  app.ledger.hasPing.mockResolvedValue(true);
+  app.ledger.issue.mockResolvedValue({
+    updateId: 'grant-update',
+    grants: [{ poolId, contractId: 'access', issuer: 'dvv' }],
+  });
+  const route = `/v1/onboardings/${id}/party`;
+  const { preparationId } = (
+    await app.request(trader, 'POST', route + '/challenge', { partyId })
+  ).json<PartyChallenge>();
+  expect((await app.request(trader, 'POST', route + '/confirm', { preparationId })).statusCode).toBe(200);
+  return partyId;
+}
 
 /** Reviewed terms whose settlement deadline passed in 2020. */
 export const createSwapTerms = (changes: Partial<SwapTerms> = {}): SwapTerms => ({
@@ -73,7 +94,7 @@ export function mockSnapLedger(createHash = () => randomBytes(32)) {
       .mockImplementation(() =>
         Promise.resolve({ preparedTransaction: randomUUID(), hash: createHash().toString('base64') }),
       ),
-    execute: vi.spyOn(requestLedger, 'executeRequest').mockResolvedValue(undefined),
+    execute: vi.spyOn(interactive, 'executeSubmission').mockResolvedValue(undefined),
     recorded: vi.spyOn(requestLedger, 'isRecordTimePast').mockResolvedValue(false),
   };
 }

@@ -1,6 +1,6 @@
 import { generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import type { Onboarding, PartyChallenge, PoolSummary } from '@canton-dex/shared';
+import type { Onboarding, PoolSummary } from '@canton-dex/shared';
 import type { FastifyInstance } from 'fastify';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { sql } from 'kysely';
@@ -231,24 +231,6 @@ export function useOnboardingApp() {
     };
   }
 
-  /** An approved trader whose CIP-0103 party the DEX linked through a Ping. */
-  async function linkTrader(trader: string, poolId: string) {
-    const { id } = await apply(trader);
-    loadOperatorPools.mockResolvedValueOnce(createDelegated([poolId]));
-    expect((await review('operator', id, { ...APPROVE, approvedPoolIds: [poolId] })).statusCode).toBe(200);
-    const partyId = trader + '::participant-namespace';
-    ledger.loadPingContext.mockResolvedValue({ operator: 'operator', beginOffset: 100 });
-    ledger.hasPing.mockResolvedValue(true);
-    ledger.issue.mockResolvedValue({
-      updateId: 'grant-update',
-      grants: [{ poolId, contractId: 'access', issuer: 'dvv' }],
-    });
-    const route = `/v1/onboardings/${id}/party`;
-    const { preparationId } = (await request(trader, 'POST', route + '/challenge', { partyId })).json<PartyChallenge>();
-    expect((await request(trader, 'POST', route + '/confirm', { preparationId })).statusCode).toBe(200);
-    return partyId;
-  }
-
   /** An approved trader whose party Canton has registered and granted pool access. */
   async function registerSigner(trader: string) {
     const signer = await approveSigner(trader);
@@ -275,7 +257,6 @@ export function useOnboardingApp() {
     apply,
     approveSigner,
     registerSigner,
-    linkTrader,
     /** Requests without a bearer token, or with a raw Authorization header. */
     requestAnonymously: (method: 'GET' | 'POST' | 'PUT', url: string, authorization?: string) =>
       app.inject({ method, url, ...(authorization ? { headers: { authorization } } : {}) }),

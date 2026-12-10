@@ -5,7 +5,13 @@ import * as discovery from '../../../src/swaps/discovery.js';
 import { insertSwapDispatch } from '../../../src/swaps/store.js';
 import { depositPoolId, mockDepositVenue } from '../../deposit-fixture.js';
 import { venueTemplates } from '../../venue-fixture.js';
-import { createSwapIntent, createSwapRequestRow, createSwapTerms, mockContractLookup } from '../../swap-fixture.js';
+import {
+  createSwapIntent,
+  createSwapRequestRow,
+  createSwapTerms,
+  linkTrader,
+  mockContractLookup,
+} from '../../swap-fixture.js';
 import { hasDatabase, toSubject, useOnboardingApp } from '../onboarding/harness.js';
 
 const authorization = `/v1/swaps/authorization?poolId=${depositPoolId}`;
@@ -35,7 +41,7 @@ describe.skipIf(!hasDatabase)('swap authorization and recovery', () => {
 
   it('discloses only the two token registries to a CIP-0103 wallet and checks the signing window before claiming', async () => {
     const subject = 'swap-authorize';
-    const partyId = await app.linkTrader(subject, depositPoolId);
+    const partyId = await linkTrader(app, subject, depositPoolId);
     const { config, lookup } = mockDepositVenue(partyId);
     config.value.factories = {
       base: { allocationFactory: 'a' },

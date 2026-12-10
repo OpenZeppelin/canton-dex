@@ -17,14 +17,7 @@ import type { SettlementAttempt, SettlementStore } from '../settlements/settleme
 import { insertSettlement, saveSettlementOffset, saveSettlementResult } from '../settlements/store.js';
 import type { SettlementRequest } from './settlement-ledger.js';
 
-export const PAGE_SIZE = 25;
-
-export function getRequestSearchMatches(term: string, pools: readonly PoolSummary[], columns: readonly string[]) {
-  const matches = columns.map((column) => sql<boolean>`strpos(lower(${sql.ref(column)}::text), ${term}) > 0`);
-  const poolIds = pools.filter(({ name }) => name.toLowerCase().includes(term)).map(({ poolId }) => poolId);
-  if (poolIds.length) matches.push(sql<boolean>`${sql.ref('pool_id')} in (${sql.join(poolIds)})`);
-  return matches;
-}
+const PAGE_SIZE = 25;
 
 /** The table of each request kind. Both have the columns a page orders and searches by, and those of settlement. */
 const requestTables = { deposit: 'deposit_requests', withdrawal: 'withdrawal_requests' } as const;
@@ -79,10 +72,15 @@ export async function loadRequestPage<T extends LiquidityRequestSummary>(
   );
 
   const term = search?.trim().toLowerCase();
-  if (term)
-    requests = requests.where((eb) =>
-      eb.or(getRequestSearchMatches(term, pools, ['id', 'trader_account_id', 'pool_id'])),
-    );
+  if (term) {
+    const matchingPoolIds = pools.filter(({ name }) => name.toLowerCase().includes(term)).map(({ poolId }) => poolId);
+    requests = requests.where((eb) => {
+      const matches = (['id', 'trader_account_id', 'pool_id'] as const).map(
+        (column) => sql<boolean>`strpos(lower(${eb.ref(column)}::text), ${term}) > 0`,
+      );
+      return eb.or(matchingPoolIds.length ? [...matches, eb('pool_id', 'in', matchingPoolIds)] : matches);
+    });
+  }
 
   if (cursor) {
     const boundary = await requests.select(['id', 'created_at']).where('id', '=', cursor).executeTakeFirst();

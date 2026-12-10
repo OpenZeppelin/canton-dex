@@ -5,7 +5,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { requestLedger } from '../../../src/liquidity-requests/request-ledger.js';
 import * as discovery from '../../../src/swaps/discovery.js';
 import { depositPoolId, mockDepositVenue } from '../../deposit-fixture.js';
-import { createSwapRequestRow, createSwapTerms, mockContractLookup, mockSnapLedger } from '../../swap-fixture.js';
+import {
+  createSwapRequestRow,
+  createSwapTerms,
+  linkTrader,
+  mockContractLookup,
+  mockSnapLedger,
+} from '../../swap-fixture.js';
 import { hasDatabase, useOnboardingApp } from '../onboarding/harness.js';
 
 const grantCid = 'access';
@@ -167,7 +173,7 @@ describe.skipIf(!hasDatabase)('Snap swap requests', () => {
   it('refuses a CIP-0103 owner on the Snap preparation route', async () => {
     const { prepare, terms, prepareSnap } = await setupSnapSwap('swap-snap-setup');
     const subject = 'swap-linked-remote';
-    const partyId = await app.linkTrader(subject, poolId);
+    const partyId = await linkTrader(app, subject, poolId);
     mockDepositVenue(partyId);
     const response = await prepare(terms, subject);
     expect(response.statusCode).toBe(403);
@@ -197,9 +203,13 @@ describe.skipIf(!hasDatabase)('Snap swap requests', () => {
     expect(second.json()).toEqual(pending);
     expect(prepareSnap).toHaveBeenCalledOnce();
     expect(prepareSnap.mock.calls[0]?.[5]).toBe(terms.requestId);
-    expect(execute.mock.calls.map(([, , transaction, signed]) => [transaction, signed])).toEqual(
-      Array(3).fill([saved.snap.preparedTransaction, signature]),
-    );
+    const execution = [
+      expect.anything(),
+      expect.objectContaining({ partyId: signer.partyId, publicKey: signer.publicKey }),
+      saved.snap.preparedTransaction,
+      signature,
+    ];
+    expect(execute.mock.calls).toEqual([execution, execution, execution]);
 
     await recordPair();
     const confirmed = { requestId: terms.requestId, outcome: 'confirmed' };

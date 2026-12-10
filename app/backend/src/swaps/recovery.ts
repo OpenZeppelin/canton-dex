@@ -13,11 +13,13 @@ import { prepareSubmission } from '../canton/interactive-submission.js';
 import { createLedgerForCaller } from '../canton/ledger.js';
 import type { Caller } from '../iam/authentication.js';
 import { requestLedger } from '../liquidity-requests/request-ledger.js';
-import { loadEffectiveParty, verifyPreparationSignature } from '../onboarding/party-topology.js';
+import { loadEffectiveParty } from '../onboarding/party-topology.js';
 import { ledgerApiUrl } from '../platform/config.js';
 import type { Db } from '../platform/database.js';
 import { HttpError, NotFound } from '../platform/errors.js';
 import { saveRecoveryPreparation } from './store.js';
+import { executeSwapSubmission } from './swap-ledger.js';
+import { verifySwapSignature } from './verify-swap-signature.js';
 import { createAllocationWithdrawnError, loadRecoveryAllocation, requireOwnSwapLeg } from './workflow.js';
 
 export async function prepareSwapRecovery(
@@ -70,10 +72,10 @@ export async function submitSwapRecovery(
     expired = await requestLedger.isRecordTimePast(synchronizerId, preparation.expiresAt).catch(() => false);
   } else {
     const party = await loadRecoverySigner(partyId, synchronizerId);
-    verifyPreparationSignature(party.publicKey, preparation.hash, signature);
-    failure = await requestLedger
-      .executeRequest(trader, party, preparation.preparedTransaction, signature)
-      .catch((cause: unknown) => cause);
+    verifySwapSignature(party.publicKey, preparation.hash, signature);
+    failure = await executeSwapSubmission(trader, party, preparation.preparedTransaction, signature).catch(
+      (cause: unknown) => cause,
+    );
   }
   const latest = await requireOwnSwapLeg(db, trader, query);
   if (latest.withdrawalUpdateId) return { requestId, outcome: 'confirmed' };

@@ -32,14 +32,8 @@ import {
 import { findActiveContractEvent } from '../canton/ledger.js';
 import type { Caller } from '../iam/authentication.js';
 import { loadAccountParty } from '../iam/store.js';
-import {
-  createHoldingMissing,
-  requestLedger,
-  type RequestPool,
-  type SigningParty,
-} from '../liquidity-requests/request-ledger.js';
+import { requestLedger, type RequestPool, type SigningParty } from '../liquidity-requests/request-ledger.js';
 import { requireSigningParty } from '../liquidity-requests/workflow.js';
-import { verifyPreparationSignature } from '../onboarding/party-topology.js';
 import type { Db } from '../platform/database.js';
 import { AccessDenied, HttpError, NotFound } from '../platform/errors.js';
 import { loadPackages } from '../venue/packages.js';
@@ -55,7 +49,14 @@ import {
   type SwapDispatchRow,
   type SwapIntentKey,
 } from './store.js';
-import { listSwapFactories, swapLedger } from './swap-ledger.js';
+import {
+  createSwapCommand,
+  executeSwapSubmission,
+  listSwapFactories,
+  prepareSwapSubmission,
+  swapLedger,
+} from './swap-ledger.js';
+import { verifySwapSignature } from './verify-swap-signature.js';
 
 export type SwapServices = { readonly db: Db; readonly ledger: typeof swapLedger };
 
@@ -122,7 +123,7 @@ export async function loadSwapAuthorization(db: Db, trader: Caller, poolId: stri
 async function loadSwapSigningInputs(party: SigningParty, pool: RequestPool) {
   const factories = await listSwapFactories(pool, true);
   const bounds = getSwapDeadlineBounds(factories.map(({ ttlMs }) => ttlMs));
-  const command = await requestLedger.loadRequestCommand(
+  const command = createSwapCommand(
     party,
     pool,
     factories.map(({ event }) => toDisclosedContract(event)),
@@ -192,9 +193,10 @@ export async function prepareSnapSwap(
     const candidates = await requestLedger.listTraderHoldings(trader, partyId);
     const instrument = getSwapInputInstrument(pool, terms.direction);
     const inputHoldingCid = findHolding(candidates, partyId, instrument, terms.amountIn);
-    if (!inputHoldingCid) throw createHoldingMissing('swap', terms.amountIn, instrument.id);
+    if (!inputHoldingCid)
+      throw new HttpError(409, `This swap needs one available holding of at least ${terms.amountIn} ${instrument.id}`);
     const exercise = createSwapExercise(signing.command, terms, inputHoldingCid);
-    const snap = await requestLedger.prepareSnapRequest(trader, party, signing.command, exercise, terms);
+    const snap = await prepareSwapSubmission(trader, party, signing.command, exercise, terms);
     requireSwapDeadline(settlementDeadline, signing);
     if (isPreparationExpired(snap.expiresAt))
       throw new HttpError(409, 'The swap preparation expired. Review the swap again.');
@@ -227,11 +229,11 @@ export async function submitSnapSwap(
   )
     throw new AccessDenied();
   const { snap } = preparation;
-  verifyPreparationSignature(party.publicKey, snap.hash, signature);
+  verifySwapSignature(party.publicKey, snap.hash, signature);
   if (isPreparationExpired(snap.expiresAt)) return confirmSubmission();
-  const failure = await requestLedger
-    .executeRequest(trader, party, snap.preparedTransaction, signature)
-    .catch((cause: unknown) => cause);
+  const failure = await executeSwapSubmission(trader, party, snap.preparedTransaction, signature).catch(
+    (cause: unknown) => cause,
+  );
   const result = await confirmSubmission();
   if (result.outcome === 'pending' && getLedgerErrorStatus(failure) === 'INVALID_ARGUMENT')
     throw new HttpError(409, 'Canton rejected the signed swap. Review a new quote.', undefined, { cause: failure });

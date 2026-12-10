@@ -2,7 +2,7 @@ import { ALLOCATION_WITHDRAW_CHOICE, REQUEST_SWAP_CHOICE, SwapTerms, toSwapSettl
 import { AllocationV2 } from '@canton-network/core-token-standard-v2';
 import { Value } from '@sinclair/typebox/value';
 import { parseDecimal, requireObject, requireText } from '../canton/helpers.js';
-import { scanHistory } from '../canton/history.js';
+import { scanHistoryPages } from '../canton/history.js';
 import { getChoiceExercises, type Transaction } from '../canton/ledger.js';
 import type { Db } from '../platform/database.js';
 import { loadPackages } from '../venue/packages.js';
@@ -79,7 +79,7 @@ export async function reconcileSwapRequests(db: Db): Promise<void> {
   if (!dvv) throw new Error('The venue cannot read swap history');
   const offset = await loadSwapHistoryOffset(db, dvv);
   const readers = () => ({ scope: 'parties' as const, parties: [dvv] });
-  const history = await scanHistory(operatorLedger, offset, readers, [access.query], {
+  const history = await scanHistoryPages(operatorLedger, offset, readers, [access.query], {
     interfaces: [allocation.query],
     savePage: (begin, end, transactions) =>
       saveSwapHistoryPage(db, dvv, begin, end, async (trx) => {

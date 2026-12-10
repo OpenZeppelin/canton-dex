@@ -22,6 +22,7 @@ import type { PoolSummary } from './onboarding.js';
 import { getPreparationTimeRemaining } from './party.js';
 
 export const POOL_STATE_TEMPLATE = 'Pool:PoolState';
+export const VENUE_DELEGATION_TEMPLATE = 'VenueDelegation:VenueDelegation';
 export const REQUEST_SWAP_CHOICE = 'PoolAccess_RequestSwap';
 export const ALLOCATION_SENDER_SIDE = 'SenderSide';
 export const ALLOCATION_WITHDRAW_CHOICE = 'Allocation_Withdraw';

@@ -10,10 +10,11 @@ import type {
 } from '@canton-dex/shared';
 import { toSwapSettlementId } from '@canton-dex/shared';
 import { sql, type InferResult } from 'kysely';
-import { PAGE_SIZE, getRequestSearchMatches } from '../liquidity-requests/store.js';
 import type { Db } from '../platform/database.js';
-import { createInvalidRequestCursorError } from '../platform/errors.js';
+import { HttpError } from '../platform/errors.js';
 import { toIsoInstant } from '../platform/helpers.js';
+
+const PAGE_SIZE = 25;
 
 /** PostgreSQL's bytea escape format keeps Daml Text, including NUL, in text and JSONB columns. */
 function encodeSwapIdentifier(id: string): string {
@@ -146,19 +147,23 @@ export async function loadSwapRequestPage(
   let requests = db.selectFrom('swap_requests').where(visibility);
   const term = search?.trim();
   if (term) {
-    const columns = 'partyId' in scope ? ['pool_id'] : ['pool_id', 'trader_party'];
-    const matches = getRequestSearchMatches(term.toLowerCase(), pools, columns);
-    matches.push(
-      sql<boolean>`position(convert_to(lower(${term}::text), 'UTF8') in decode(lower(swap_id), 'escape')) > 0`,
-    );
-    requests = requests.where((eb) => eb.or(matches));
+    const lowerTerm = term.toLowerCase();
+    const poolIds = pools.filter(({ name }) => name.toLowerCase().includes(lowerTerm)).map(({ poolId }) => poolId);
+    requests = requests.where((eb) => {
+      const matches = [
+        sql<boolean>`strpos(lower(pool_id), ${lowerTerm}) > 0`,
+        sql<boolean>`position(convert_to(lower(${term}::text), 'UTF8') in decode(lower(swap_id), 'escape')) > 0`,
+      ];
+      if ('pools' in scope) matches.push(sql<boolean>`strpos(lower(trader_party), ${lowerTerm}) > 0`);
+      return eb.or(poolIds.length ? [...matches, eb('pool_id', 'in', poolIds)] : matches);
+    });
   }
   if (cursor) {
     const boundary = await requests
       .select(['ledger_offset', 'node_id'])
       .where('input_allocation', '=', cursor)
       .executeTakeFirst();
-    if (!boundary) throw createInvalidRequestCursorError();
+    if (!boundary) throw new HttpError(400, 'Invalid request cursor', 'INVALID_REQUEST');
     requests = requests.where(
       sql<boolean>`(ledger_offset, node_id) < (${boundary.ledger_offset}, ${boundary.node_id})`,
     );

@@ -12,18 +12,39 @@ export type HistoryScan<T> =
 const INCOMPLETE = { outcome: 'incomplete' } as const;
 const HISTORY_PAGE_SIZE = 100;
 
-/** Finds one matching transaction or saves every complete, ordered page in the bounded range. */
-export async function scanHistory<T>(
+type HistoryPages = {
+  interfaces: readonly string[];
+  savePage: (begin: number, end: number, transactions: readonly Transaction[]) => Promise<void>;
+};
+
+/** Searches the bounded update range. A match can survive pruning, but missing history cannot establish absence. */
+export function scanHistory<T>(
   ledger: Ledger,
   beginOffset: number,
   loadReaders: () => ReadableParties | Promise<ReadableParties>,
   templates: readonly string[],
-  visit:
-    | ((transaction: Transaction) => T | undefined)
-    | {
-        interfaces: readonly string[];
-        savePage: (begin: number, end: number, transactions: readonly Transaction[]) => Promise<void>;
-      },
+  match: (transaction: Transaction) => T | undefined,
+): Promise<HistoryScan<T>> {
+  return readHistory(ledger, beginOffset, loadReaders, templates, match);
+}
+
+/** Saves each complete, ordered page in the bounded update range. */
+export function scanHistoryPages(
+  ledger: Ledger,
+  beginOffset: number,
+  loadReaders: () => ReadableParties | Promise<ReadableParties>,
+  templates: readonly string[],
+  pages: HistoryPages,
+): Promise<HistoryScan<never>> {
+  return readHistory<never>(ledger, beginOffset, loadReaders, templates, pages);
+}
+
+async function readHistory<T>(
+  ledger: Ledger,
+  beginOffset: number,
+  loadReaders: () => ReadableParties | Promise<ReadableParties>,
+  templates: readonly string[],
+  visit: ((transaction: Transaction) => T | undefined) | HistoryPages,
 ): Promise<HistoryScan<T>> {
   const end = await ledger.loadLedgerEnd();
   if (!Number.isSafeInteger(beginOffset) || beginOffset < 0 || beginOffset > end) return INCOMPLETE;

@@ -3,8 +3,6 @@ import { createNonBlank } from './helpers.js';
 import type { PoolReserves } from './liquidity.js';
 import { PartyHint, type PartyChallenge, type PartyPreparation } from './party.js';
 
-export const VENUE_DELEGATION_TEMPLATE = 'VenueDelegation:VenueDelegation';
-
 export interface PoolSummary {
   poolId: string;
   name: string;
