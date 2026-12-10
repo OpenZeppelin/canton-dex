@@ -233,12 +233,13 @@ describe.skipIf(!hasDatabase)('swap ledger discovery', () => {
     read.mockClear();
     read.mockRejectedValueOnce(new Error('Read unavailable'));
     vi.spyOn(operatorLedger.api, 'get').mockResolvedValue({ participantPrunedUpToInclusive: 3 });
-    const onError = vi.fn();
+    const onError = vi.fn<(error: unknown) => void>();
 
     await retryUnresolvedSwaps(app.db, history, onError);
 
     expect(read).toHaveBeenCalledTimes(2);
-    expect(onError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: expect.stringContaining('5') }));
+    expect(onError).toHaveBeenCalledOnce();
+    expect(onError.mock.calls[0]?.[0]).toMatchObject({ message: 'Could not retry unresolved swap at offset 5' });
     expect(await app.db.selectFrom('swap_requests').select('input_allocation').execute()).toEqual([
       { input_allocation: 'repaired-input' },
     ]);

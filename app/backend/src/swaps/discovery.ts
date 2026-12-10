@@ -185,7 +185,7 @@ export async function retryUnresolvedSwaps(
           }),
       });
     } catch (cause) {
-      onError(new Error(`Could not retry unresolved swap at offset ${offset}`, { cause }));
+      onError(new Error(`Could not retry unresolved swap at offset ${String(offset)}`, { cause }));
     }
   }
 }
