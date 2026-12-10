@@ -128,6 +128,7 @@ export interface DepositRequestsTable {
   settlement_id: Nullable<string>;
   settlement_result: NullableJson<RequestSettlementResult>;
   return_funds_after: Nullable<string>;
+  fund_return_failures: Generated<number>;
   created_at: Generated<string>;
 }
 
@@ -143,6 +144,7 @@ export interface WithdrawalRequestsTable {
   settlement_id: Nullable<string>;
   settlement_result: NullableJson<RequestSettlementResult>;
   return_funds_after: Nullable<string>;
+  fund_return_failures: Generated<number>;
   created_at: Generated<string>;
 }
 

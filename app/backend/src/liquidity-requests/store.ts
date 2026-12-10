@@ -300,17 +300,19 @@ export interface UnreturnedRequest<K extends LiquidityRequestKind> {
   poolId: string;
   result: UnsettledRequestResult;
   request: KindSettlementRequest<K>;
+  /** How many returns of the request failed before this one. */
+  failures: number;
 }
 
 /**
- * Takes the requests of the kind whose funds are due to return and postpones their next try by `retryDelayMs`, so a
- * cancel that keeps failing cannot hold back the others and ledger commands run outside the database lock.
+ * Takes the requests of the kind whose funds are due to return and holds them for `leaseMs`, so ledger commands run
+ * outside the database lock and no other pass takes a request while its return runs.
  */
 export async function takeUnreturnedRequests<K extends LiquidityRequestKind>(
   db: Db,
   kind: K,
   limit: number,
-  retryDelayMs: number,
+  leaseMs: number,
 ): Promise<UnreturnedRequest<K>[]> {
   const table: LiquidityRequestTable = requestTables[kind];
   const rows = await db
@@ -326,24 +328,44 @@ export async function takeUnreturnedRequests<K extends LiquidityRequestKind>(
         .skipLocked(),
     )
     .updateTable(table)
-    .set({ return_funds_after: sql<string>`now() + ${retryDelayMs} * interval '1 millisecond'` })
+    .set({ return_funds_after: sql<string>`now() + ${leaseMs} * interval '1 millisecond'` })
     .where('id', 'in', (eb) => eb.selectFrom('due').select('due.id'))
     .returning([
       'pool_id as poolId',
+      'fund_return_failures as failures',
       sql<StoredRequestPreparations[K]>`preparation`.as('stored'),
       'confirmation',
       sql<UnsettledRequestResult>`settlement_result`.as('result'),
     ])
     .$narrowType<{ confirmation: NotNull }>()
     .execute();
-  return rows.map(({ poolId, stored: { preparation, settlementId }, confirmation, result }) => ({
+  return rows.map(({ poolId, stored: { preparation, settlementId }, confirmation, result, failures }) => ({
     poolId,
     result,
     request: { preparation, settlementId, allocations: confirmation },
+    failures,
   }));
 }
 
 /** Stops returning the request's funds once none is locked. */
 export async function saveFundsReturned(db: Db, kind: LiquidityRequestKind, requestId: string) {
   await db.updateTable(requestTables[kind]).set({ return_funds_after: null }).where('id', '=', requestId).execute();
+}
+
+/** Counts a failed return of the request's funds and retries it after `retryDelayMs`, or gives it up without one. */
+export async function saveFundReturnFailure(
+  db: Db,
+  kind: LiquidityRequestKind,
+  requestId: string,
+  retryDelayMs: number | undefined,
+) {
+  await db
+    .updateTable(requestTables[kind])
+    .set((eb) => ({
+      fund_return_failures: eb('fund_return_failures', '+', 1),
+      return_funds_after:
+        retryDelayMs === undefined ? null : sql<string>`now() + ${retryDelayMs} * interval '1 millisecond'`,
+    }))
+    .where('id', '=', requestId)
+    .execute();
 }

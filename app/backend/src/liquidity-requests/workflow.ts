@@ -30,6 +30,7 @@ import type { RequestPool, SigningParty } from './request-ledger.js';
 import type { CancelReason } from './settlement-ledger.js';
 import {
   markRequestExpired,
+  saveFundReturnFailure,
   saveFundsReturned,
   takeUnreturnedRequests,
   type KindSettlementRequest,
@@ -319,9 +320,16 @@ function toCancelReason(result: UnsettledRequestResult): CancelReason {
 }
 
 const FUND_RETURN_PASS_SIZE = 8;
+/** Longer than the ledger reads and the command of one fund return, each bounded by the HTTP deadline. */
+const FUND_RETURN_LEASE_MS = 300_000;
 const FUND_RETURN_RETRY_MS = 30_000;
+const FUND_RETURN_MAX_FAILURES = 5;
 
-/** Returns the locked funds of the requests of the kind that closed without settling, a few per pass. */
+/**
+ * Returns the locked funds of the requests of the kind that closed without settling, a few per pass. A failed return
+ * waits twice as long as the one before it, behind the requests that came due meanwhile, and is given up after
+ * `FUND_RETURN_MAX_FAILURES` failures: the trader withdraws those funds once the deadline passes.
+ */
 export async function returnUnsettledRequestFunds<K extends LiquidityRequestKind>(
   db: Db,
   kind: K,
@@ -330,15 +338,17 @@ export async function returnUnsettledRequestFunds<K extends LiquidityRequestKind
   },
   onError: (error: unknown, requestId: string) => void,
 ) {
-  const requests = await takeUnreturnedRequests(db, kind, FUND_RETURN_PASS_SIZE, FUND_RETURN_RETRY_MS);
+  const requests = await takeUnreturnedRequests(db, kind, FUND_RETURN_PASS_SIZE, FUND_RETURN_LEASE_MS);
   await Promise.all(
-    requests.map(async ({ poolId, result, request }) => {
+    requests.map(async ({ poolId, result, request, failures }) => {
       const { requestId } = request.preparation;
       try {
         await ledger.returnRequestFunds(poolId, request, toCancelReason(result));
         await saveFundsReturned(db, kind, requestId);
       } catch (error) {
-        onError(error, requestId);
+        const givenUp = failures + 1 >= FUND_RETURN_MAX_FAILURES;
+        onError(givenUp ? new Error('Gave up returning the funds', { cause: error }) : error, requestId);
+        await saveFundReturnFailure(db, kind, requestId, givenUp ? undefined : FUND_RETURN_RETRY_MS * 2 ** failures);
       }
     }),
   );

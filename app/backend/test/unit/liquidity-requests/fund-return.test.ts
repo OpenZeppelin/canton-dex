@@ -72,6 +72,21 @@ describe.skipIf(!hasDatabase)('returning request funds', () => {
       .orderBy('created_at')
       .execute();
 
+  /** The seconds until each due request's next return, rounded. */
+  const listRetryDelays = () =>
+    app.db
+      .selectFrom('deposit_requests')
+      .select(['id', sql<number>`round(extract(epoch from return_funds_after - now()))::int`.as('delay')])
+      .where('return_funds_after', 'is not', null)
+      .execute();
+
+  const makeDue = (id: string) =>
+    app.db
+      .updateTable('deposit_requests')
+      .set({ return_funds_after: sql<string>`now()` })
+      .where('id', '=', id)
+      .execute();
+
   const returnFunds = (kind: LiquidityRequestKind) => returnUnsettledRequestFunds(app.db, kind, ledger, onError);
 
   it.each([
@@ -135,7 +150,7 @@ describe.skipIf(!hasDatabase)('returning request funds', () => {
     expect(await listDue('deposit')).toEqual([{ id: rejected }]);
   });
 
-  it('reports a failed return and retries it after a delay without holding back the others', async () => {
+  it('reports a failed return and retries it after a delay that doubles, without holding back the others', async () => {
     const failing = await seedCommittedRequest('deposit', { outcome: 'skipped', reason: 'Expired' });
     await seedCommittedRequest('deposit', { outcome: 'skipped', reason: 'Expired' });
     const error = new Error('Canton unavailable');
@@ -143,16 +158,42 @@ describe.skipIf(!hasDatabase)('returning request funds', () => {
 
     await returnFunds('deposit');
     expect(onError).toHaveBeenCalledExactlyOnceWith(error, failing);
-    expect(await listDue('deposit')).toEqual([{ id: failing }]);
+    expect(await listRetryDelays()).toEqual([{ id: failing, delay: 30 }]);
 
     await returnFunds('deposit');
     expect(ledger.returnRequestFunds).toHaveBeenCalledTimes(2);
-    await app.db
-      .updateTable('deposit_requests')
-      .set({ return_funds_after: sql<string>`now()` })
-      .where('id', '=', failing)
-      .execute();
+    ledger.returnRequestFunds.mockRejectedValueOnce(error);
+    await makeDue(failing);
     await returnFunds('deposit');
-    expect([ledger.returnRequestFunds.mock.calls.length, await listDue('deposit')]).toEqual([3, []]);
+    expect(await listRetryDelays()).toEqual([{ id: failing, delay: 60 }]);
+    await makeDue(failing);
+    await returnFunds('deposit');
+    expect([ledger.returnRequestFunds.mock.calls.length, await listDue('deposit')]).toEqual([4, []]);
+  });
+
+  it('holds a request while its return runs', async () => {
+    const id = await seedCommittedRequest('deposit', { outcome: 'skipped', reason: 'Expired' });
+    let held: unknown;
+    ledger.returnRequestFunds.mockImplementationOnce(async () => {
+      held = await listRetryDelays();
+    });
+    await returnFunds('deposit');
+    expect(held).toEqual([{ id, delay: 300 }]);
+  });
+
+  it('gives up a return after five failures and reports it', async () => {
+    const id = await seedCommittedRequest('deposit', { outcome: 'skipped', reason: 'Expired' });
+    const error = new Error('Canton unavailable');
+    ledger.returnRequestFunds.mockRejectedValue(error);
+
+    for (let failures = 0; failures < 5; failures++) {
+      await makeDue(id);
+      await returnFunds('deposit');
+    }
+    await returnFunds('deposit');
+
+    expect(ledger.returnRequestFunds).toHaveBeenCalledTimes(5);
+    expect(onError).toHaveBeenLastCalledWith(new Error('Gave up returning the funds', { cause: error }), id);
+    expect(await listDue('deposit')).toEqual([]);
   });
 });
