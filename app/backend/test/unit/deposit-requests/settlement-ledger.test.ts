@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { toDepositTerms } from '@canton-dex/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SETTLE_DEPOSITS_CHOICE, depositSettlementLedger } from '../../../src/deposits/settlement-ledger.js';
+import { CANCEL_REQUEST_CHOICE } from '../../../src/liquidity-requests/settlement-ledger.js';
 import { MAX_SETTLEMENT_ATTEMPT_SIZE } from '../../../src/liquidity-requests/store.js';
 import { ledgerTimeToleranceMs } from '../../../src/canton/helpers.js';
 import * as canton from '../../../src/canton/ledger.js';
@@ -50,12 +51,13 @@ const exercise = {
 };
 afterEach(() => vi.restoreAllMocks());
 
-function mockSettlementVenue(archivedEvent?: { contractId: string; offset: number }, grantLookupError?: Error) {
+function mockSettlementVenue(archivedEvents: { contractId: string; offset: number }[] = [], grantLookupError?: Error) {
   const { lookup } = mockDepositVenue();
   const { api } = createFakeLedger({
     'POST /v2/events/events-by-contract-id': ({ body }: { body: { contractId: string } }) => {
       if (grantLookupError && body.contractId === item.accessCid) throw grantLookupError;
-      return archivedEvent?.contractId === body.contractId
+      const archivedEvent = archivedEvents.find(({ contractId }) => contractId === body.contractId);
+      return archivedEvent
         ? { archived: { archivedEvent } }
         : { created: { createdEvent: createContract('registry:Token:Token', body.contractId, {}) } };
     },
@@ -189,7 +191,7 @@ describe('an attempt of two deposits', () => {
       ...second,
       preparation: { ...second.preparation, command: { ...preparation.command, grantContractId: contractId } },
     };
-    const submit = mockSettlementVenue({ contractId, offset: 14 });
+    const submit = mockSettlementVenue([{ contractId, offset: 14 }]);
     submit.mockRejectedValue(new Error('Lost response'));
     const result = await depositSettlementLedger.submitSettlement({
       ...attempt,
@@ -218,7 +220,7 @@ it.each([
 
 it('reports the original grant archive and its ledger offset after a lost response', async () => {
   const contractId = item.accessCid;
-  const submit = mockSettlementVenue({ contractId, offset: 14 });
+  const submit = mockSettlementVenue([{ contractId, offset: 14 }]);
   submit.mockRejectedValue(new Error('Lost response'));
   await expect(depositSettlementLedger.submitSettlement(attempt)).resolves.toEqual({
     outcome: 'rejected',
@@ -255,14 +257,14 @@ describe('an archived allocation', () => {
   }
 
   it('rejects its deposit while every submission had to read the allocation', async () => {
-    mockSettlementVenue({ contractId, offset: 14 }).mockRejectedValue(rejection);
+    mockSettlementVenue([{ contractId, offset: 14 }]).mockRejectedValue(rejection);
     await expect(submitBeforeDeadline(margin + 1)).resolves.toEqual(
       rejected({ [requestId]: { outcome: 'allocation-archived', contractId, ledgerOffset: 14 } }),
     );
   });
 
   it('preserves the submit error once a submission may skip the deposit as expired', async () => {
-    mockSettlementVenue({ contractId, offset: 14 }).mockRejectedValue(rejection);
+    mockSettlementVenue([{ contractId, offset: 14 }]).mockRejectedValue(rejection);
     await expect(submitBeforeDeadline(margin)).rejects.toBe(rejection);
   });
 
@@ -270,7 +272,7 @@ describe('an archived allocation', () => {
     const second = createStoredDepositPreparation('deposit-2', depositPoolId);
     const archived = 'lp-2';
     const secondAllocations = { baseAllocation: 'base-2', quoteAllocation: 'quote-2', lpAllocation: archived };
-    mockSettlementVenue({ contractId: archived, offset: 14 }).mockRejectedValue(rejection);
+    mockSettlementVenue([{ contractId: archived, offset: 14 }]).mockRejectedValue(rejection);
     const requests = [settlementRequest, { ...second, allocations: secondAllocations }];
     await expect(submitBeforeDeadline(margin + 1, requests)).resolves.toEqual(
       rejected({ 'deposit-2': { outcome: 'allocation-archived', contractId: archived, ledgerOffset: 14 } }),
@@ -294,7 +296,7 @@ function mockGrantSnapshot({
   offset = 14,
   absent = true,
 } = {}) {
-  const submit = mockSettlementVenue(undefined, lookupError);
+  const submit = mockSettlementVenue([], lookupError);
   submit.mockRejectedValue(new Error('Submit failed'));
   vi.spyOn(operatorLedger, 'loadLedgerEnd').mockResolvedValue(offset);
   return vi.spyOn(canton, 'isContractAbsentAtOffset').mockResolvedValue(absent);
@@ -343,4 +345,43 @@ it('keeps the attempt open when the snapshot cannot be read', async () => {
   snapshot.mockRejectedValue(createCantonError({ code: 'PERMISSION_DENIED' }));
   await expect(depositSettlementLedger.submitSettlement(attempt)).rejects.toThrow();
   expect(snapshot).toHaveBeenCalledOnce();
+});
+
+describe('returning request funds', () => {
+  const { baseAllocation, quoteAllocation, lpAllocation } = allocations;
+
+  it('cancels the allocations that are still active with the reason', async () => {
+    const submit = mockSettlementVenue([{ contractId: baseAllocation, offset: 14 }]);
+    await depositSettlementLedger.returnRequestFunds(depositPoolId, settlementRequest, 'Limit');
+    const cancel = {
+      venueOperator: 'operator',
+      settlementId,
+      allocationCids: [quoteAllocation, lpAllocation],
+      reason: 'Limit',
+      cancelArgs: { context: { values: {} }, meta: { values: {} } },
+    };
+    expect(submit).toHaveBeenCalledExactlyOnceWith(
+      ['operator'],
+      ['dvv'],
+      [
+        {
+          ExerciseCommand: {
+            templateId: venueTemplates.delegation.id,
+            contractId: 'delegation',
+            choice: CANCEL_REQUEST_CHOICE,
+            choiceArgument: { poolCid: depositPoolId, cancel },
+          },
+        },
+      ],
+      { disclosedContracts: expect.any(Array) as object },
+    );
+  });
+
+  it('submits nothing once no allocation is active', async () => {
+    const submit = mockSettlementVenue(
+      [baseAllocation, quoteAllocation, lpAllocation].map((contractId) => ({ contractId, offset: 14 })),
+    );
+    await depositSettlementLedger.returnRequestFunds(depositPoolId, settlementRequest, 'Deadline');
+    expect(submit).not.toHaveBeenCalled();
+  });
 });

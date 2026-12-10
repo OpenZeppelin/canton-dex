@@ -7,12 +7,13 @@ import type {
 } from '@canton-dex/shared';
 import { sql, type NotNull, type Selectable } from 'kysely';
 import type {
+  ClosedSettlementAttempt,
   Database,
   Db,
   RecordedLiquidityRequest,
   RequestSettlementResult,
-  ClosedSettlementAttempt,
   StoredRequestPreparations,
+  UnsettledRequestResult,
 } from '../platform/database.js';
 import type { SettlementAttempt, SettlementStore } from '../settlements/settlement-engine.js';
 import { insertSettlement, saveSettlementOffset, saveSettlementResult } from '../settlements/store.js';
@@ -162,7 +163,7 @@ type SettlementRow<S> = Pick<
 export const MAX_SETTLEMENT_ATTEMPT_SIZE = 20;
 
 /** A recorded request of the kind as its settlement ledger submits it. */
-type KindSettlementRequest<K extends LiquidityRequestKind> = SettlementRequest<
+export type KindSettlementRequest<K extends LiquidityRequestKind> = SettlementRequest<
   StoredRequestPreparations[K]['preparation']['quote']
 >;
 
@@ -254,8 +255,8 @@ export function createSettlementStore<K extends LiquidityRequestKind>(
   }
 
   /**
-   * Closes the attempt and saves each request's result. A rejected attempt returns the requests without one to the
-   * queue; a committed attempt has a result for every request.
+   * Closes the attempt and saves each request's result, with the funds of each one that did not settle due to return. A
+   * rejected attempt returns the requests without a result to the queue; a committed attempt has one for every request.
    */
   async function saveRequestSettlementResult(
     db: Db,
@@ -272,7 +273,10 @@ export function createSettlementStore<K extends LiquidityRequestKind>(
           .updateTable(table)
           .set(
             requestResult
-              ? { settlement_result: JSON.stringify(requestResult) }
+              ? {
+                  settlement_result: JSON.stringify(requestResult),
+                  return_funds_after: requestResult.outcome === 'settled' ? null : sql<string>`now()`,
+                }
               : { settlement_id: null, settlement_result: null },
           )
           .where('id', '=', preparation.requestId)
@@ -289,4 +293,57 @@ export function createSettlementStore<K extends LiquidityRequestKind>(
     saveSettlementOffset,
     saveSettlementResult: saveRequestSettlementResult,
   };
+}
+
+/** A request that closed without settling and may still lock the trader's funds. */
+export interface UnreturnedRequest<K extends LiquidityRequestKind> {
+  poolId: string;
+  result: UnsettledRequestResult;
+  request: KindSettlementRequest<K>;
+}
+
+/**
+ * Takes the requests of the kind whose funds are due to return and postpones their next try by `retryDelayMs`, so a
+ * cancel that keeps failing cannot hold back the others and ledger commands run outside the database lock.
+ */
+export async function takeUnreturnedRequests<K extends LiquidityRequestKind>(
+  db: Db,
+  kind: K,
+  limit: number,
+  retryDelayMs: number,
+): Promise<UnreturnedRequest<K>[]> {
+  const table: LiquidityRequestTable = requestTables[kind];
+  const rows = await db
+    .with('due', (db) =>
+      db
+        .selectFrom(table)
+        .select('id')
+        .where('return_funds_after', '<=', sql<string>`now()`)
+        .orderBy('return_funds_after')
+        .orderBy('id')
+        .limit(limit)
+        .forUpdate()
+        .skipLocked(),
+    )
+    .updateTable(table)
+    .set({ return_funds_after: sql<string>`now() + ${retryDelayMs} * interval '1 millisecond'` })
+    .where('id', 'in', (eb) => eb.selectFrom('due').select('due.id'))
+    .returning([
+      'pool_id as poolId',
+      sql<StoredRequestPreparations[K]>`preparation`.as('stored'),
+      'confirmation',
+      sql<UnsettledRequestResult>`settlement_result`.as('result'),
+    ])
+    .$narrowType<{ confirmation: NotNull }>()
+    .execute();
+  return rows.map(({ poolId, stored: { preparation, settlementId }, confirmation, result }) => ({
+    poolId,
+    result,
+    request: { preparation, settlementId, allocations: confirmation },
+  }));
+}
+
+/** Stops returning the request's funds once none is locked. */
+export async function saveFundsReturned(db: Db, kind: LiquidityRequestKind, requestId: string) {
+  await db.updateTable(requestTables[kind]).set({ return_funds_after: null }).where('id', '=', requestId).execute();
 }

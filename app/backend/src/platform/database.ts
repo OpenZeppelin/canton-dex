@@ -94,6 +94,9 @@ export interface RequestRejection {
 /** The stored result of one request's settlement. */
 export type RequestSettlementResult = PoolRequestResult | RequestRejection;
 
+/** The result of a request that closed without settling, whose locked funds the backend returns. */
+export type UnsettledRequestResult = Exclude<RequestSettlementResult, { outcome: 'settled' }>;
+
 /** How an attempt ended: its command committed, or ledger evidence rules out a commit through `ledgerOffset`. */
 export type SettlementAttemptResult =
   | { outcome: 'committed'; updateId: string; stateCid: string }
@@ -124,6 +127,7 @@ export interface DepositRequestsTable {
   confirm_after: Nullable<string>;
   settlement_id: Nullable<string>;
   settlement_result: NullableJson<RequestSettlementResult>;
+  return_funds_after: Nullable<string>;
   created_at: Generated<string>;
 }
 
@@ -138,6 +142,7 @@ export interface WithdrawalRequestsTable {
   confirm_after: Nullable<string>;
   settlement_id: Nullable<string>;
   settlement_result: NullableJson<RequestSettlementResult>;
+  return_funds_after: Nullable<string>;
   created_at: Generated<string>;
 }
 

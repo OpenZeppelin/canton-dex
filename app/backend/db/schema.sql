@@ -89,6 +89,7 @@ CREATE TABLE IF NOT EXISTS deposit_requests (
     confirm_after TIMESTAMPTZ DEFAULT now(),
     settlement_id UUID REFERENCES settlements(command_id),
     settlement_result JSONB CHECK (settlement_result IS NULL OR settlement_id IS NOT NULL),
+    return_funds_after TIMESTAMPTZ CHECK (return_funds_after IS NULL OR settlement_result IS NOT NULL),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -100,6 +101,9 @@ CREATE INDEX IF NOT EXISTS deposit_requests_pending_confirmation
 
 CREATE INDEX IF NOT EXISTS deposit_requests_settlement_queue
     ON deposit_requests (pool_id, created_at, id) WHERE confirmation IS NOT NULL AND settlement_id IS NULL;
+
+CREATE INDEX IF NOT EXISTS deposit_requests_fund_return
+    ON deposit_requests (return_funds_after, id) WHERE return_funds_after IS NOT NULL;
 
 -- The tolerance bound is MAX_LIQUIDITY_BPS in app/shared/src/api/liquidity.ts.
 CREATE TABLE IF NOT EXISTS withdrawal_requests (
@@ -113,6 +117,7 @@ CREATE TABLE IF NOT EXISTS withdrawal_requests (
     confirm_after TIMESTAMPTZ DEFAULT now(),
     settlement_id UUID REFERENCES settlements(command_id),
     settlement_result JSONB CHECK (settlement_result IS NULL OR settlement_id IS NOT NULL),
+    return_funds_after TIMESTAMPTZ CHECK (return_funds_after IS NULL OR settlement_result IS NOT NULL),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -124,3 +129,6 @@ CREATE INDEX IF NOT EXISTS withdrawal_requests_pending_confirmation
 
 CREATE INDEX IF NOT EXISTS withdrawal_requests_settlement_queue
     ON withdrawal_requests (pool_id, created_at, id) WHERE confirmation IS NOT NULL AND settlement_id IS NULL;
+
+CREATE INDEX IF NOT EXISTS withdrawal_requests_fund_return
+    ON withdrawal_requests (return_funds_after, id) WHERE return_funds_after IS NOT NULL;
