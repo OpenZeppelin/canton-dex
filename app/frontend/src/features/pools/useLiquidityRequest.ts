@@ -200,13 +200,13 @@ export function useLiquidityRequest<Q, P extends PreparedRequest>(
   return {
     ...action,
     followError,
+    following: Boolean(followedId),
     pendingId,
     recorded,
     requiresQuote,
     canSign: Boolean(!requiresQuote && (snapSession || cip103Wallet)),
     needsKeyIndex: Boolean(snapSession),
     reset() {
-      if (recorded) clearPendingRequest(recorded.requestId);
       attemptId.current = undefined;
       setStatus(undefined);
       action.clearError();

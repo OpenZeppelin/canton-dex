@@ -135,16 +135,18 @@ export function WithdrawTicket({
           <summary className="cursor-pointer">Request reference</summary>
           <code className="break-all text-xs">{recorded.requestId}</code>
         </details>
-        <Button
-          variant="outline"
-          onClick={() => {
-            editTerms(() => {
-              setLpAmount('');
-            });
-          }}
-        >
-          New withdrawal
-        </Button>
+        {!approval.following && (
+          <Button
+            variant="outline"
+            onClick={() => {
+              editTerms(() => {
+                setLpAmount('');
+              });
+            }}
+          >
+            New withdrawal
+          </Button>
+        )}
       </div>
     );
   } else if (reviewing && quote && payouts) {
