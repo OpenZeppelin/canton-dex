@@ -11,6 +11,7 @@ import { scanHistory } from '../canton/history.js';
 import {
   HTTP_DEADLINE_MS,
   createExerciseCommand,
+  findActiveContractEvent,
   findArchivedContractOffset,
   getChoiceExercises,
   isContractAbsentAtOffset,
@@ -27,6 +28,13 @@ import type { SettlementAttempt, SettlementSubmission } from '../settlements/set
 import { loadPackages } from '../venue/packages.js';
 import { listVenueContracts, loadVenueDvv, operatorLedger } from '../venue/pools.js';
 import { listLiquidityTokenDisclosures } from './request-ledger.js';
+
+/** The documented reasons, as `CancelReason` in `app/contracts/daml/Lib/Tokens.daml`, the backend returns funds for. */
+export type CancelReason = 'Access' | 'Deadline' | 'Limit' | 'Terms';
+
+export const CANCEL_REQUEST_CHOICE = 'VenueDelegation_CancelRequest';
+
+const emptyExtraArgs = { context: { values: {} }, meta: { values: {} } };
 
 interface SettlementKind<Quote> {
   choice: string;
@@ -98,8 +106,7 @@ export function createSettlementLedger<Quote extends { settlementDeadline: strin
   /** Builds a batch entry from the trader's original grant, quoted terms and recorded allocations. */
   function toSettlementRequest({ preparation: { command, quote, requestId }, allocations }: SettlementRequest<Quote>) {
     const { baseAllocation, quoteAllocation, lpAllocation } = allocations;
-    const extraArgs = { context: { values: {} }, meta: { values: {} } };
-    const assetArgs = { allocation: extraArgs, settlement: extraArgs };
+    const assetArgs = { allocation: emptyExtraArgs, settlement: emptyExtraArgs };
     return {
       accessCid: command.grantContractId,
       request: {
@@ -266,10 +273,41 @@ export function createSettlementLedger<Quote extends { settlementDeadline: strin
     );
   }
 
+  /**
+   * Cancels the request's allocations that are still active with the reason, which returns the trader's funds. Does
+   * nothing when none is active, after an earlier cancel or the trader's own withdrawal past the deadline.
+   */
+  async function returnRequestFunds(
+    poolId: string,
+    { settlementId, allocations }: SettlementRequest<Quote>,
+    reason: CancelReason,
+  ) {
+    const operator = await operatorLedger.loadPrimaryParty();
+    const { dvv, delegation, delegationCid, disclosedContracts } = await loadSettlementContracts(operator, poolId);
+    const { baseAllocation, quoteAllocation, lpAllocation } = allocations;
+    const allocationCids = [baseAllocation, quoteAllocation, lpAllocation];
+    const active = await Promise.all(allocationCids.map((id) => findActiveContractEvent(operatorLedger.api, id, dvv)));
+    const remaining = allocationCids.filter((_, index) => active[index]);
+    if (remaining.length === 0) return;
+    const cancel = {
+      venueOperator: operator,
+      settlementId,
+      allocationCids: remaining,
+      reason,
+      cancelArgs: emptyExtraArgs,
+    };
+    const exercise = createExerciseCommand(delegation, delegationCid, CANCEL_REQUEST_CHOICE, {
+      poolCid: poolId,
+      cancel,
+    });
+    await operatorLedger.submit([operator], [dvv], [exercise], { disclosedContracts });
+  }
+
   return {
     loadOperator: () => operatorLedger.loadPrimaryParty(),
     loadLedgerEnd: () => operatorLedger.loadLedgerEnd(),
     findSettlement,
     submitSettlement,
+    returnRequestFunds,
   };
 }

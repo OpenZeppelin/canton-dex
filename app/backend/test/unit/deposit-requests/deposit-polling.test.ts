@@ -3,18 +3,21 @@ import { startDepositPolling } from '../../../src/deposits/deposit-polling.js';
 import { depositSettlementLedger } from '../../../src/deposits/settlement-ledger.js';
 import { depositSettlementStore } from '../../../src/deposits/store.js';
 import { recordDepositRequests } from '../../../src/deposits/workflow.js';
+import { returnUnsettledRequestFunds } from '../../../src/liquidity-requests/workflow.js';
 import { createSettlementEngine } from '../../../src/settlements/settlement-engine.js';
 import { createUnusedDatabase } from '../../database-fixture.js';
 
 vi.mock(import('../../../src/deposits/deposit-ledger.js'));
 vi.mock(import('../../../src/deposits/settlement-ledger.js'));
 vi.mock(import('../../../src/deposits/workflow.js'));
+vi.mock(import('../../../src/liquidity-requests/workflow.js'));
 vi.mock(import('../../../src/settlements/settlement-engine.js'));
 
 const db = createUnusedDatabase();
 const settlementDb = createUnusedDatabase();
 const engine = { poll: vi.fn<() => Promise<void>>(), drain: vi.fn<() => Promise<void>>() };
 const record = vi.mocked(recordDepositRequests);
+const returnFunds = vi.mocked(returnUnsettledRequestFunds);
 const log = { error: vi.fn() };
 const start = () => startDepositPolling({ db, settlementDb, log });
 
@@ -24,6 +27,7 @@ beforeEach(() => {
   engine.poll.mockResolvedValue(undefined);
   engine.drain.mockResolvedValue(undefined);
   record.mockResolvedValue(undefined);
+  returnFunds.mockResolvedValue(undefined);
 });
 
 afterEach(() => {
@@ -31,7 +35,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-it('settles on the settlement database and runs both passes at start and every second until stopped', async () => {
+it('settles on the settlement database and runs every pass at start and every second until stopped', async () => {
   const polling = start();
   expect(createSettlementEngine).toHaveBeenCalledExactlyOnceWith(
     settlementDb,
@@ -40,12 +44,14 @@ it('settles on the settlement database and runs both passes at start and every s
     expect.any(Function),
   );
   expect(record).toHaveBeenCalledExactlyOnceWith({ db, ledger: expect.anything() as object }, expect.any(Function));
+  expect(returnFunds).toHaveBeenCalledExactlyOnceWith(db, 'deposit', depositSettlementLedger, expect.any(Function));
   await vi.advanceTimersByTimeAsync(1_000);
-  expect([engine.poll.mock.calls.length, record.mock.calls.length]).toEqual([2, 2]);
+  const countPasses = () => [engine.poll, record, returnFunds].map(({ mock }) => mock.calls.length);
+  expect(countPasses()).toEqual([2, 2, 2]);
 
   await polling.stop();
   await vi.advanceTimersByTimeAsync(5_000);
-  expect([engine.poll.mock.calls.length, record.mock.calls.length]).toEqual([2, 2]);
+  expect(countPasses()).toEqual([2, 2, 2]);
   expect(engine.drain).toHaveBeenCalledOnce();
 });
 
@@ -77,6 +83,19 @@ it('logs a failed recording pass and starts the next one', async () => {
     'Recording liquidity requests failed',
   );
   expect(record).toHaveBeenCalledTimes(2);
+  await polling.stop();
+});
+
+it('logs a failed fund return pass and starts the next one', async () => {
+  const error = new Error('Database unavailable');
+  returnFunds.mockRejectedValueOnce(error);
+  const polling = start();
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(log.error).toHaveBeenCalledExactlyOnceWith(
+    { err: error, kind: 'deposit', requestId: undefined },
+    'Returning liquidity request funds failed',
+  );
+  expect(returnFunds).toHaveBeenCalledTimes(2);
   await polling.stop();
 });
 
