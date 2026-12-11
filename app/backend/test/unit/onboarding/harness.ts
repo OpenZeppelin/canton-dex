@@ -33,6 +33,7 @@ export function createReviewablePool(poolId: string): PoolSummary {
     lpSymbol: `lp:${poolId}`,
     lpAdmin: 'dvv',
     reserves: null,
+    paused: false,
   };
 }
 

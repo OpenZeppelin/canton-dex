@@ -14,7 +14,7 @@ export {
   ReviewDecision,
   getRegistrationPartyHint,
 } from './api/onboarding.js';
-export type { PoolSummary, Decision, Review, LedgerStep, OnboardingStatus, Onboarding } from './api/onboarding.js';
+export type { Decision, Review, LedgerStep, OnboardingStatus, Onboarding } from './api/onboarding.js';
 export {
   PartyHint,
   PartyKey,

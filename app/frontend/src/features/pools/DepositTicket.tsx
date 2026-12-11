@@ -40,14 +40,14 @@ export function DepositTicket({
   pool,
   spotPrice,
   canDeposit,
-  accessStatusId,
+  statusId,
   onFinished,
 }: {
   client: DexClient;
   pool: PoolSummary;
   spotPrice: string | null;
   canDeposit: boolean;
-  accessStatusId: string;
+  statusId: string;
   onFinished: () => void;
 }) {
   const headingId = useId();
@@ -286,7 +286,7 @@ export function DepositTicket({
           type="submit"
           loading={needsQuote && !quote && !quoteError}
           disabled={!needsQuote || !quote}
-          aria-describedby={canDeposit ? undefined : accessStatusId}
+          aria-describedby={canDeposit ? undefined : statusId}
         >
           Review deposit
         </LoadingButton>

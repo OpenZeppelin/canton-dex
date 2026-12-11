@@ -11,15 +11,17 @@ import {
   type DexClient,
   type Onboarding,
   type OnboardingDocument,
+  type PoolSummary,
 } from '@canton-dex/client';
-import type { DepositQuote } from '@canton-dex/shared';
-import { verifyPreparedDeposit } from '@canton-dex/shared/prepared-request';
+import { decimalToUnits, type DepositQuote, type WithdrawalQuote } from '@canton-dex/shared';
+import { verifyPreparedDeposit, verifyPreparedWithdrawal } from '@canton-dex/shared/prepared-request';
 import {
   computeSigningKeyFingerprint,
   verifyPreparedTopology,
   type SigningAlgorithm,
 } from '@canton-dex/shared/topology';
 import { expect } from 'vitest';
+import { createDemoPoolSpecs, toLpSymbol } from '../demo/pool-catalog.js';
 
 const env = Object.assign(
   {},
@@ -105,14 +107,22 @@ export function signInAsOperator(): Promise<Session> {
   );
 }
 
-export const listPoolsByName = async ({ client }: Session) =>
-  (await client.pools.listPools()).toSorted((left, right) => left.name.localeCompare(right.name));
+/** The demo pools' LP instruments, which leave out a pool that a stopped scenario left behind. */
+const demoLpSymbols = new Set<string>(createDemoPoolSpecs(partyPrefix).map(({ poolId }) => toLpSymbol(poolId)));
+
+/** The demo pools the session lists, by name. */
+export const listDemoPools = async ({ client }: Session) =>
+  (await client.pools.listPools())
+    .filter(({ lpSymbol }) => demoLpSymbols.has(lpSymbol))
+    .toSorted((left, right) => left.name.localeCompare(right.name));
+
+export const unseededVenueMessage = 'The operator has no delegated pool: the demo bootstrap did not seed the venue';
 
 export async function loadSeededVenue() {
   const operator = await signInAsOperator();
-  const delegatedPools = await listPoolsByName(operator);
+  const delegatedPools = await listDemoPools(operator);
   const [pool] = delegatedPools;
-  if (!pool) throw new Error('The operator has no delegated pool: the demo bootstrap did not seed the venue');
+  if (!pool) throw new Error(unseededVenueMessage);
   return { operator, delegatedPools, pool };
 }
 
@@ -240,14 +250,60 @@ export async function registerFundedTrader(
 
 export type FundedTrader = Awaited<ReturnType<typeof registerFundedTrader>>;
 
+/** How long a recorded request takes at most to settle. */
+export const settlementTimeoutMs = 30_000;
+
+const noSnapPreparationMessage = 'The venue returned no Snap preparation';
+
 /** Prepares the deposit and signs the hash the trader verified, as the web app does with the Snap. */
 export async function signDeposit(trader: FundedTrader, requestId: string, quote: DepositQuote) {
   const prepared = await trader.client.depositRequests.prepareDeposit(requestId, quote);
-  if (prepared.outcome !== 'prepared' || prepared.wallet !== 'snap')
-    throw new Error('The venue returned no Snap preparation');
+  if (prepared.outcome !== 'prepared' || prepared.wallet !== 'snap') throw new Error(noSnapPreparationMessage);
   const { hash } = await verifyPreparedDeposit(prepared, quote, trader.partyId);
   return { prepared, signature: trader.wallet.sign(Buffer.from(hash).toString('base64')) };
 }
+
+/** The tolerance a scenario quotes a liquidity request with, in basis points. */
+const defaultToleranceBps = 50;
+
+export const quoteDeposit = (
+  { client }: Session,
+  { poolId }: PoolSummary,
+  amount: string,
+  toleranceBps = defaultToleranceBps,
+) => client.depositRequests.quoteDeposit({ poolId, amount, side: 'base', slippageBps: toleranceBps });
+
+export const quoteWithdrawal = ({ client }: Session, { poolId }: PoolSummary, lpAmount: string) =>
+  client.withdrawalRequests.quoteWithdrawal({ poolId, lpAmount, toleranceBps: defaultToleranceBps });
+
+/** Signs and submits the deposit, which Canton records, and returns its request ID. */
+export async function submitSignedDeposit(trader: FundedTrader, quote: DepositQuote) {
+  const requestId = randomUUID();
+  const { signature } = await signDeposit(trader, requestId, quote);
+  await expect(trader.client.depositRequests.submitDeposit(requestId, { signature })).resolves.toMatchObject({
+    outcome: 'confirmed',
+    requestId,
+  });
+  return requestId;
+}
+
+/** Prepares, verifies, signs and submits the withdrawal, which Canton records, and returns its request ID. */
+export async function submitSignedWithdrawal(trader: FundedTrader, quote: WithdrawalQuote) {
+  const requestId = randomUUID();
+  const prepared = await trader.client.withdrawalRequests.prepareWithdrawal(requestId, quote);
+  if (prepared.outcome !== 'prepared' || prepared.wallet !== 'snap') throw new Error(noSnapPreparationMessage);
+  const { hash } = await verifyPreparedWithdrawal(prepared, quote, trader.partyId);
+  const signature = trader.wallet.sign(Buffer.from(hash).toString('base64'));
+  await expect(trader.client.withdrawalRequests.submitWithdrawal(requestId, { signature })).resolves.toMatchObject({
+    outcome: 'confirmed',
+    requestId,
+  });
+  return requestId;
+}
+
+/** The session's balances that a request still locks. */
+export const listLockedBalances = async ({ client }: Session) =>
+  (await client.faucet.listBalances()).filter(({ locked }) => decimalToUnits(locked) > 0n);
 
 /** Expects the call to fail with this HTTP status and, when given, this problem code. Returns the problem detail. */
 export async function expectProblem(call: () => Promise<unknown>, status: number, code?: string): Promise<string> {

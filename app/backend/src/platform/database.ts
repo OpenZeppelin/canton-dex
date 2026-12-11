@@ -167,12 +167,17 @@ interface SettlementsTable {
   result: NullableJson<SettlementAttemptResult>;
 }
 
+interface PausedPoolsTable {
+  pool_id: string;
+}
+
 export interface Database {
   accounts: AccountsTable;
   onboardings: OnboardingsTable;
   deposit_requests: DepositRequestsTable;
   settlements: SettlementsTable;
   withdrawal_requests: WithdrawalRequestsTable;
+  paused_pools: PausedPoolsTable;
 }
 
 export type Db = Kysely<Database>;

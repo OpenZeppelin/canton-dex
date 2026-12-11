@@ -10,7 +10,7 @@ import {
   createWallet,
   expectProblem,
   listActiveContracts,
-  listPoolsByName,
+  listDemoPools,
   loadSeededVenue,
   requestLedger,
   partyPrefix,
@@ -76,7 +76,7 @@ describe('the seeded venue', () => {
     expect(decimalToUnits(btcReserves.baseReserve)).toBeGreaterThanOrEqual(decimalToUnits('10.001'));
     expect(decimalToUnits(btcReserves.quoteReserve)).toBeGreaterThanOrEqual(decimalToUnits('1000100'));
     expect(decimalToUnits(btcReserves.lpTokenSupply)).toBeGreaterThanOrEqual(decimalToUnits('3162.5938879343'));
-    expect(await listPoolsByName(await signIn('bob', 'bob'))).toEqual(delegatedPools);
+    expect(await listDemoPools(await signIn('bob', 'bob'))).toEqual(delegatedPools);
 
     const trader = await signUpTrader();
     expect(await trader.client.loadProfile()).toMatchObject({
@@ -84,7 +84,7 @@ describe('the seeded venue', () => {
       partyId: null,
       displayName: 'End To End',
     });
-    expect(await listPoolsByName(trader)).toEqual(delegatedPools.map((pool) => ({ ...pool, hasPoolAccess: false })));
+    expect(await listDemoPools(trader)).toEqual(delegatedPools.map((pool) => ({ ...pool, hasPoolAccess: false })));
     expect(await trader.client.onboarding.loadOwnOnboarding()).toBeNull();
   });
 
@@ -253,7 +253,7 @@ describe('party registration on Canton', () => {
         },
       ]);
       expect((await trader.client.loadProfile()).partyId).toBe(partyId);
-      expect(await listPoolsByName(trader)).toEqual(
+      expect(await listDemoPools(trader)).toEqual(
         delegatedPools.map((entry) => ({ ...entry, hasPoolAccess: entry.poolId === pool.poolId })),
       );
 

@@ -14,11 +14,10 @@ import {
   loadSeededVenue,
   registerFundedTrader,
   requestLedger,
+  settlementTimeoutMs,
   signDeposit,
   type Session,
 } from './stack.js';
-
-const settlementTimeoutMs = 30_000;
 
 let operator: Session;
 let pool: PoolSummary;

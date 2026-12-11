@@ -7,14 +7,21 @@ export const positionLoadErrorMessage = 'Could not load your position';
 export const swapSnapshotLoadErrorMessage = 'Could not load the pool data';
 export const swapReservesConflictMessage =
   'The venue reported different reserves for the same pool state, so the swap cannot be reviewed.';
+export const poolPausedLabel = 'Paused by the operator: new requests open once it resumes';
+export const operatorPoolPausedLabel = 'Paused: requests queue, nothing settles';
+export const poolRunningLabel = 'Running';
+export const deadlineRangeUnavailableMessage = 'The deadline range appears once you can swap in this pool.';
+export const poolPausedMessage = 'The operator paused this pool, so it settles nothing until the pool resumes.';
 /** The tolerances a trader picks from, in basis points. */
 export const TOLERANCE_PRESETS_BPS = [10, 50, 100] as const;
 /** The tolerance a ticket starts with, in basis points. */
 export const DEFAULT_TOLERANCE_BPS = 50;
 
-export function getPoolAccessLabel(hasPoolAccess: boolean, catalogueError?: Error) {
+/** The trader's status line for the pool: their access, then the operator's pause. */
+export function getPoolStatusLabel({ hasPoolAccess, paused }: PoolSummary, catalogueError?: Error) {
   if (catalogueError) return 'Access unavailable';
-  return hasPoolAccess ? 'Access approved' : 'Access required';
+  if (!hasPoolAccess) return 'Access required';
+  return paused ? poolPausedLabel : 'Access approved';
 }
 
 export function formatPoolSpotPrice({ spotPrice, quoteSymbol, baseSymbol }: PoolSummary, catalogueError?: Error) {

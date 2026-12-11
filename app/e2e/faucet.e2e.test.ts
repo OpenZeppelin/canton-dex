@@ -1,15 +1,15 @@
 import { ClaimMismatch, verifyPreparedClaim } from '@canton-dex/shared/prepared-claim';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { registerVerifiedTrader, signInAsOperator, type Session } from './stack.js';
+import { loadSeededVenue, registerVerifiedTrader, type Session } from './stack.js';
 
 let operator: Session;
 let poolId: string;
 
 beforeAll(async () => {
-  operator = await signInAsOperator();
-  const [pool] = await operator.client.pools.listPools();
-  if (!pool) throw new Error('The operator has no delegated pool: the demo bootstrap did not seed the venue');
-  poolId = pool.poolId;
+  ({
+    operator,
+    pool: { poolId },
+  } = await loadSeededVenue());
 });
 
 describe('the test-token faucet', () => {
