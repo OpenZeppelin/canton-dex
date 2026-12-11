@@ -25,7 +25,7 @@ import type {
   RecordedLiquidityRequest,
   RequestRejection,
 } from '../platform/database.js';
-import { dryRunRequests, type DryRunOutcome } from '../settlements/dry-run.js';
+import { createSettlementDryRun, type DryRunOutcome } from '../settlements/dry-run.js';
 import type { SettlementAttempt, SettlementSubmission } from '../settlements/settlement-engine.js';
 import { loadPackages } from '../venue/packages.js';
 import {
@@ -131,12 +131,11 @@ export function createSettlementLedger<
 >({ choice, toTerms, parseSettlementId, dryRunRequest }: SettlementKind<Quote, Terms>) {
   type Attempt = SettlementAttempt<SettlementRequest<Quote>>;
 
-  /** Dry-runs the attempt's requests at the pool's current state from their signed terms, as the pool settles them. */
-  async function dryRunSettlement({ operator, poolId, requests }: Attempt) {
+  /** Dry-runs requests from the pool's current state and their signed terms, as the pool settles them. */
+  async function loadSettlementDryRun({ operator, poolId }: Attempt) {
     const { poolContract, reserves } = await loadSettlementPool(operator, poolId);
-    return dryRunRequests(
+    return createSettlementDryRun<PoolLiquidity, SettlementRequest<Quote>>(
       parsePoolLiquidity(poolContract.value, reserves),
-      requests,
       getRequestDeadline,
       (state, { preparation }) => dryRunRequest(state, toTerms(preparation.requestId, preparation.quote)),
     );
@@ -349,7 +348,7 @@ export function createSettlementLedger<
   return {
     loadOperator: () => operatorLedger.loadPrimaryParty(),
     loadLedgerEnd: () => operatorLedger.loadLedgerEnd(),
-    dryRunSettlement,
+    loadSettlementDryRun,
     findSettlement,
     submitSettlement,
     returnRequestFunds,

@@ -4,7 +4,11 @@ import { sql } from 'kysely';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { depositSettlementLedger } from '../../../src/deposits/settlement-ledger.js';
 import { depositSettlementStore, saveDepositPreparation } from '../../../src/deposits/store.js';
-import { requestTables, saveRecordedRequest } from '../../../src/liquidity-requests/store.js';
+import {
+  MAX_SETTLEMENT_ATTEMPT_SIZE,
+  requestTables,
+  saveRecordedRequest,
+} from '../../../src/liquidity-requests/store.js';
 import { createSettlementEngine } from '../../../src/settlements/settlement-engine.js';
 import { DEFERRAL_SECONDS } from '../../../src/settlements/store.js';
 import { withdrawalSettlementLedger } from '../../../src/withdrawals/settlement-ledger.js';
@@ -68,16 +72,21 @@ describe.skipIf(!hasDatabase)('settlement of both request kinds', () => {
     return id;
   }
 
-  /** Makes the dry run of the kind expect the pool to skip each request whose ID is given. */
+  /**
+   * Makes the dry run of the kind expect the pool to skip each request whose ID is given. Returns the IDs of the requests
+   * each call dry-runs.
+   */
   function skipInDryRun(kind: LiquidityRequestKind, ...requestIds: string[]) {
-    const skip = <R extends { preparation: { requestId: string } }>({ requests }: { requests: readonly R[] }) =>
-      Promise.resolve(
-        requests
-          .filter(({ preparation }) => requestIds.includes(preparation.requestId))
-          .map((request) => ({ request, reason: 'BelowMinPayout' as const })),
-      );
-    if (kind === 'deposit') ledgers.deposit.dryRunSettlement.mockImplementation(skip);
-    else ledgers.withdrawal.dryRunSettlement.mockImplementation(skip);
+    const dryRuns: string[][] = [];
+    const skip = <R extends { preparation: { requestId: string } }>(requests: readonly R[]) => {
+      dryRuns.push(requests.map(({ preparation }) => preparation.requestId));
+      return requests
+        .filter(({ preparation }) => requestIds.includes(preparation.requestId))
+        .map((request) => ({ request, reason: 'BelowMinPayout' as const }));
+    };
+    if (kind === 'deposit') ledgers.deposit.loadSettlementDryRun.mockResolvedValue(skip);
+    else ledgers.withdrawal.loadSettlementDryRun.mockResolvedValue(skip);
+    return dryRuns;
   }
 
   const loadDeferral = (kind: LiquidityRequestKind, id: string) =>
@@ -104,8 +113,8 @@ describe.skipIf(!hasDatabase)('settlement of both request kinds', () => {
     onError.mockClear();
     for (const ledger of Object.values(ledgers)) {
       const methods = [ledger.loadOperator, ledger.loadLedgerEnd, ledger.findSettlement, ledger.submitSettlement];
-      for (const method of [...methods, ledger.dryRunSettlement]) method.mockReset();
-      ledger.dryRunSettlement.mockResolvedValue([]);
+      for (const method of [...methods, ledger.loadSettlementDryRun]) method.mockReset();
+      ledger.loadSettlementDryRun.mockResolvedValue(() => []);
       ledger.loadOperator.mockResolvedValue('operator');
       ledger.loadLedgerEnd.mockResolvedValue(100);
       ledger.findSettlement.mockImplementation(({ beginOffset }) =>
@@ -222,6 +231,17 @@ describe.skipIf(!hasDatabase)('settlement of both request kinds', () => {
     skipInDryRun('withdrawal');
     await markRetryDue('withdrawal', deferred);
     expect(await settleNext('withdrawal')).toEqual([deferred]);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('fills the place of a deferred request from the queue and dry-runs only the new one', async () => {
+    const ids = [];
+    for (let index = 0; index <= MAX_SETTLEMENT_ATTEMPT_SIZE; index++) ids.push(await seedRequestOfKind('deposit'));
+    const dryRuns = skipInDryRun('deposit', ...ids.slice(0, 1));
+
+    expect(await settleNext('deposit')).toEqual(ids.slice(1));
+    expect(ledgers.deposit.loadSettlementDryRun).toHaveBeenCalledOnce();
+    expect(dryRuns).toEqual([ids.slice(0, MAX_SETTLEMENT_ATTEMPT_SIZE), ids.slice(MAX_SETTLEMENT_ATTEMPT_SIZE)]);
     expect(onError).not.toHaveBeenCalled();
   });
 

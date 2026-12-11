@@ -309,13 +309,15 @@ export function createSettlementStore<K extends LiquidityRequestKind>(
   }
 
   /** The open attempt of the pool with its requests, or the next requests of the queue without one. */
-  async function findNextSettlement(db: Db, poolId: string) {
+  async function findNextSettlement(db: Db, poolId: string, selected: readonly KindSettlementRequest<K>[] = []) {
+    const selectedIds = selected.map(({ preparation }) => preparation.requestId);
     const rows = await selectUnsettledRequests(db)
       .select(['r.preparation', 'r.confirmation', 's.command_id', 's.operator_party', 's.begin_offset'])
       .where('r.pool_id', '=', poolId)
+      .$if(selectedIds.length > 0, (query) => query.where('r.id', 'not in', selectedIds))
       .orderBy('r.created_at')
       .orderBy('r.id')
-      .limit(MAX_SETTLEMENT_ATTEMPT_SIZE)
+      .limit(MAX_SETTLEMENT_ATTEMPT_SIZE - selected.length)
       .$narrowType<{ confirmation: NotNull }>()
       .execute();
     const [first] = rows;
