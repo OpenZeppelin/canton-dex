@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { setTimeout } from 'node:timers/promises';
 import { MAX_SETTLEMENT_DEFERRALS, type LiquidityRequestKind, type Profile } from '@canton-dex/shared';
 import { sql } from 'kysely';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,7 +10,7 @@ import {
   saveRecordedRequest,
 } from '../../../src/liquidity-requests/store.js';
 import { createSettlementEngine } from '../../../src/settlements/settlement-engine.js';
-import { DEFERRAL_SECONDS, runWithSettlementPoolLock, waitForSettlementPass } from '../../../src/settlements/store.js';
+import { DEFERRAL_SECONDS } from '../../../src/settlements/store.js';
 import { savePoolPause } from '../../../src/venue/store.js';
 import { withdrawalSettlementLedger } from '../../../src/withdrawals/settlement-ledger.js';
 import { saveWithdrawalPreparation, withdrawalSettlementStore } from '../../../src/withdrawals/store.js';
@@ -31,8 +30,6 @@ vi.mock(import('../../../src/deposits/settlement-ledger.js'));
 vi.mock(import('../../../src/withdrawals/settlement-ledger.js'));
 
 const recorded = { ...allocations, ledgerOffset: 60, nodeId: 1, updateId: 'lock' };
-/** Long enough for a pause that does not wait to answer first. */
-const passHoldsLockMs = 100;
 
 describe.skipIf(!hasDatabase)('settlement of both request kinds', () => {
   const app = useOnboardingApp();
@@ -185,24 +182,6 @@ describe.skipIf(!hasDatabase)('settlement of both request kinds', () => {
     expect(await settleNext('withdrawal')).toEqual([opened]);
     expect(await settleNext('withdrawal')).toEqual([queued]);
     expect(onError).not.toHaveBeenCalled();
-  });
-
-  it('lets a pause wait for the settlement pass of the pool that runs', async () => {
-    const started = Promise.withResolvers<undefined>();
-    const finished = Promise.withResolvers<undefined>();
-    const pass = runWithSettlementPoolLock(app.db, 'pool', async () => {
-      started.resolve(undefined);
-      await finished.promise;
-    });
-    await started.promise;
-    const events: string[] = [];
-    const waiting = waitForSettlementPass(app.db, 'pool').then((outcome) => events.push(`pause answered: ${outcome}`));
-
-    await setTimeout(passHoldsLockMs);
-    events.push('pass finished');
-    finished.resolve(undefined);
-    await Promise.all([pass, waiting]);
-    expect(events).toEqual(['pass finished', 'pause answered: finished']);
   });
 
   it('ends an attempt before an older request of the other kind, in arrival order across kinds', async () => {

@@ -1,6 +1,5 @@
 import { MAX_SETTLEMENT_DEFERRALS } from '@canton-dex/shared';
 import { sql } from 'kysely';
-import pg from 'pg';
 import type { Database, DeferralColumns, Db, SettlementAttemptResult } from '../platform/database.js';
 import type { DryRunSkip } from './dry-run.js';
 import type { SettlementAttempt } from './settlement-engine.js';
@@ -81,16 +80,13 @@ export async function saveSettlementResult(db: Db, commandId: string, result: Se
     .execute();
 }
 
-const toSettlementPoolLockKey = (poolId: string) =>
-  sql`hashtextextended(current_schema() || '.' || ${poolId}::text, 0)`;
-
 /**
  * Each pass takes the same lock for a pool because all request kinds use its ledger state.
  * The session lock lets each checkpoint commit before the next ledger call.
  */
 export function runWithSettlementPoolLock(db: Db, poolId: string, settle: (connection: Db) => Promise<void>) {
   return db.connection().execute(async (connection) => {
-    const key = toSettlementPoolLockKey(poolId);
+    const key = sql`hashtextextended(current_schema() || '.' || ${poolId}::text, 0)`;
     const { rows } = await sql<{ acquired: boolean }>`select pg_try_advisory_lock(${key}) as acquired`.execute(
       connection,
     );
@@ -101,21 +97,4 @@ export function runWithSettlementPoolLock(db: Db, poolId: string, settle: (conne
       await sql`select pg_advisory_unlock(${key})`.execute(connection);
     }
   });
-}
-
-/** A pass may wait on one ledger call, so a pause waits this long for it. */
-const SETTLEMENT_PASS_WAIT_SECONDS = 90;
-
-/** Waits until no settlement pass of the pool runs, or until the wait ends while one still runs. */
-export async function waitForSettlementPass(db: Db, poolId: string): Promise<'finished' | 'still-running'> {
-  try {
-    await db.transaction().execute(async (trx) => {
-      await sql`select set_config('lock_timeout', ${`${String(SETTLEMENT_PASS_WAIT_SECONDS)}s`}, true)`.execute(trx);
-      await sql`select pg_advisory_xact_lock(${toSettlementPoolLockKey(poolId)})`.execute(trx);
-    });
-    return 'finished';
-  } catch (error) {
-    if (error instanceof pg.DatabaseError && error.code === '55P03') return 'still-running';
-    throw error;
-  }
 }

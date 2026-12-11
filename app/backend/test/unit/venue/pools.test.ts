@@ -5,7 +5,6 @@ import type { Caller } from '../../../src/iam/authentication.js';
 import * as accounts from '../../../src/iam/store.js';
 import * as packageManifest from '../../../src/venue/packages.js';
 import { AccessDenied } from '../../../src/platform/errors.js';
-import * as settlementStore from '../../../src/settlements/store.js';
 import * as catalogue from '../../../src/venue/pools.js';
 import { registerVenueRoutes } from '../../../src/venue/route.js';
 import * as venueStore from '../../../src/venue/store.js';
@@ -120,53 +119,36 @@ describe('pool catalogue route', () => {
 });
 
 describe('pool pause routes', () => {
-  /** Saves pauses as given, finds no settlement pass running unless told so, and keeps the bitcoin pool paused. */
-  function mockPauses(pass: 'finished' | 'still-running' = 'finished') {
-    vi.spyOn(venueStore, 'loadPausedPoolIds').mockResolvedValue(new Set([bitcoinPool.poolId]));
-    return {
-      savePoolPause: vi.spyOn(venueStore, 'savePoolPause').mockImplementation((_db, pause) => Promise.resolve(pause)),
-      waitForSettlementPass: vi.spyOn(settlementStore, 'waitForSettlementPass').mockResolvedValue(pass),
-    };
-  }
+  const mockSavePoolPause = () =>
+    vi.spyOn(venueStore, 'savePoolPause').mockImplementation((_db, pause) => Promise.resolve(pause));
 
   const postPoolAction = (app: FastifyInstance, action: string, poolId: string) =>
     app.inject({ method: 'POST', url: `/v1/admin/pools/${action}`, body: { poolId } });
 
   it.each([
-    ['pauses a delegated pool once no settlement pass of it runs', 'pause', bitcoinPool, true],
+    ['pauses a delegated pool', 'pause', bitcoinPool, true],
     ['resumes a pool, even one outside the delegation', 'resume', goldPool, false],
   ] as const)('%s', async (_label, action, { poolId }, paused) => {
-    const { savePoolPause, waitForSettlementPass } = mockPauses();
+    const savePoolPause = mockSavePoolPause();
     const { app, services } = await createVenueApp(operator);
     try {
       expect((await postPoolAction(app, action, poolId)).json()).toEqual({ poolId, paused });
       expect(savePoolPause).toHaveBeenCalledExactlyOnceWith(services.db, { poolId, paused });
-      expect(waitForSettlementPass.mock.calls).toEqual(paused ? [[services.db, poolId]] : []);
     } finally {
       await app.close();
     }
   });
 
   it.each([
-    ['404 to a pause of a pool outside the operator delegation', 'pause', goldPool, 404, 'finished', []],
-    [
-      '503 to a pause while a settlement pass of the pool still runs',
-      'pause',
-      bitcoinPool,
-      503,
-      'still-running',
-      [true],
-    ],
-    ['403 to a resume by an account that is not the venue operator', 'resume', bitcoinPool, 403, 'finished', []],
-  ] as const)('answers %s', async (_label, action, { poolId }, status, pass, savedPauses) => {
-    const { savePoolPause } = mockPauses(pass);
+    ['404 to a pause of a pool outside the operator delegation', 'pause', goldPool, 404],
+    ['403 to a resume by an account that is not the venue operator', 'resume', bitcoinPool, 403],
+  ] as const)('answers %s and changes no pause', async (_label, action, { poolId }, status) => {
+    const savePoolPause = mockSavePoolPause();
     const { app, services } = await createVenueApp(operator);
     if (status === 403) services.loadOperatorPools.mockRejectedValue(new AccessDenied());
     try {
       expect((await postPoolAction(app, action, poolId)).statusCode).toBe(status);
-      expect(savePoolPause.mock.calls.map(([, pause]) => pause)).toEqual(
-        savedPauses.map((paused) => ({ poolId, paused })),
-      );
+      expect(savePoolPause).not.toHaveBeenCalled();
     } finally {
       await app.close();
     }

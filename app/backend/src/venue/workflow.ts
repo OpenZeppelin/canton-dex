@@ -1,10 +1,8 @@
-import type { PoolPause } from '@canton-dex/shared';
 import type { Caller } from '../iam/authentication.js';
 import type { Db } from '../platform/database.js';
-import { HttpError, NotFound } from '../platform/errors.js';
-import { waitForSettlementPass } from '../settlements/store.js';
+import { NotFound } from '../platform/errors.js';
 import type { OperatorPools, TraderPools } from './pools.js';
-import { loadPausedPoolIds, savePoolPause } from './store.js';
+import { savePoolPause } from './store.js';
 
 export interface PoolQueries {
   loadOperatorPools: OperatorPools;
@@ -20,17 +18,11 @@ export async function listPools({ loadOperatorPools, listTraderPools }: PoolQuer
   return result.outcome === 'delegated' ? result.pools : [];
 }
 
-/**
- * Pauses a pool of the operator's delegation once no settlement pass of the pool runs, and returns its pause, which
- * another operator may have lifted meanwhile.
- */
+/** Pauses a pool of the operator's delegation. A settlement pass that already runs finishes. */
 export async function pausePool({ db, loadOperatorPools }: VenueServices, operator: Caller, poolId: string) {
   const result = await loadOperatorPools(operator);
   if (result.outcome !== 'delegated' || !result.pools.some((pool) => pool.poolId === poolId)) throw new NotFound();
-  await savePoolPause(db, { poolId, paused: true });
-  if ((await waitForSettlementPass(db, poolId)) === 'still-running')
-    throw new HttpError(503, 'A settlement pass of the paused pool still runs. Pause the pool again to wait for it.');
-  return { poolId, paused: (await loadPausedPoolIds(db)).has(poolId) } satisfies PoolPause;
+  return savePoolPause(db, { poolId, paused: true });
 }
 
 /** Resumes a pool, also one that left the operator's delegation since its pause. */
