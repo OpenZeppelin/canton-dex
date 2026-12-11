@@ -3,6 +3,7 @@ import { depositSettlementLedger } from '../deposits/settlement-ledger.js';
 import { depositSettlementStore } from '../deposits/store.js';
 import { recordDepositRequests } from '../deposits/workflow.js';
 import { startRequestPolling, type RequestPollingServices } from '../liquidity-requests/request-polling.js';
+import { returnUnsettledRequestFunds } from '../liquidity-requests/workflow.js';
 import type { Db, SettlementKind } from '../platform/database.js';
 import { swapSettlementLedger } from '../swaps/settlement-ledger.js';
 import { swapSettlementStore } from '../swaps/settlement-store.js';
@@ -58,12 +59,14 @@ export function startSettlementPolling(services: RequestPollingServices) {
     store: withSettlementTurn(depositSettlementStore, 'deposit', hasSwapReady),
     ledger: depositSettlementLedger,
     recordRequests: (db, onError) => recordDepositRequests({ db, ledger: depositLedger }, onError),
+    returnFunds: (db, onError) => returnUnsettledRequestFunds(db, 'deposit', depositSettlementLedger, onError),
   });
   const withdrawals = startRequestPolling(services, {
     kind: 'withdrawal',
     store: withSettlementTurn(withdrawalSettlementStore, 'withdrawal', hasSwapReady),
     ledger: withdrawalSettlementLedger,
     recordRequests: (db, onError) => recordWithdrawalRequests({ db, ledger: withdrawalLedger }, onError),
+    returnFunds: (db, onError) => returnUnsettledRequestFunds(db, 'withdrawal', withdrawalSettlementLedger, onError),
   });
   const swaps = createSettlementEngine(
     settlementDb,
