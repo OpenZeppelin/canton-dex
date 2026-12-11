@@ -287,13 +287,17 @@ export async function submitSignedDeposit(trader: FundedTrader, quote: DepositQu
   return requestId;
 }
 
-/** Prepares, verifies, signs and submits the withdrawal, which Canton records, and returns its request ID. */
-export async function submitSignedWithdrawal(trader: FundedTrader, quote: WithdrawalQuote) {
-  const requestId = randomUUID();
+export async function signWithdrawal(trader: FundedTrader, requestId: string, quote: WithdrawalQuote) {
   const prepared = await trader.client.withdrawalRequests.prepareWithdrawal(requestId, quote);
   if (prepared.outcome !== 'prepared' || prepared.wallet !== 'snap') throw new Error(noSnapPreparationMessage);
   const { hash } = await verifyPreparedWithdrawal(prepared, quote, trader.partyId);
-  const signature = trader.wallet.sign(Buffer.from(hash).toString('base64'));
+  return { prepared, signature: trader.wallet.sign(Buffer.from(hash).toString('base64')) };
+}
+
+/** Signs and submits the withdrawal, which Canton records, and returns its request ID. */
+export async function submitSignedWithdrawal(trader: FundedTrader, quote: WithdrawalQuote) {
+  const requestId = randomUUID();
+  const { signature } = await signWithdrawal(trader, requestId, quote);
   await expect(trader.client.withdrawalRequests.submitWithdrawal(requestId, { signature })).resolves.toMatchObject({
     outcome: 'confirmed',
     requestId,

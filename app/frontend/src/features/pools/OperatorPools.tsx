@@ -10,9 +10,12 @@ import {
 } from './helpers';
 import './pools.css';
 
-/** The operator's delegated pools, each with its pause: the backend records a paused pool's requests but settles none. */
+/**
+ * The operator's delegated pools, each with its pause: the backend records a paused pool's requests but settles none.
+ * After a failed read the pause is unknown, so the card shows no status and offers no action until a read succeeds.
+ */
 export function OperatorPools({ client }: { client: DexClient }) {
-  const pools = useAsync((signal) => client.pools.listPools({ signal }));
+  const pools = useAsync((signal) => client.pools.listPools({ signal }), { pollWhile: () => true });
   const changePause = useAction(async ({ poolId, paused }: PoolSummary) => {
     try {
       await (paused ? client.admin.resumePool(poolId) : client.admin.pausePool(poolId));
@@ -36,15 +39,15 @@ export function OperatorPools({ client }: { client: DexClient }) {
             return (
               <Card role="group" aria-label={pool.name} className="pool-catalogue-card" key={pool.poolId}>
                 <h2>{pool.name}</h2>
-                <p className="break-words text-sm text-muted-foreground">{formatPoolSpotPrice(pool)}</p>
+                <p className="break-words text-sm text-muted-foreground">{formatPoolSpotPrice(pool, pools.error)}</p>
                 <p className="text-sm text-muted-foreground">
-                  {pool.paused ? operatorPoolPausedLabel : poolRunningLabel}
+                  {pools.error ? 'Status unavailable' : pool.paused ? operatorPoolPausedLabel : poolRunningLabel}
                 </p>
                 <div className="pool-card-actions">
                   <Button
                     type="button"
                     variant="outline"
-                    disabled={changePause.pending}
+                    disabled={changePause.pending || pools.error !== undefined}
                     onClick={() => void changePause.perform(pool)}
                     aria-label={`${action} pool ${pool.name}`}
                   >

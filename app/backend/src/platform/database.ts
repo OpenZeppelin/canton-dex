@@ -1,4 +1,5 @@
-import { Kysely, PostgresDialect, type ColumnType, type Generated } from 'kysely';
+import { readFile } from 'node:fs/promises';
+import { Kysely, PostgresDialect, sql, type ColumnType, type Generated } from 'kysely';
 import pg from 'pg';
 import type {
   Decision,
@@ -201,4 +202,12 @@ export function createDatabase(config: pg.PoolConfig, onError: (error: Error) =>
   });
   pool.on('error', onError);
   return new Kysely<Database>({ dialect: new PostgresDialect({ pool }) });
+}
+
+/**
+ * Runs `schema.sql`. Its statements skip what already exists, so a database that an older backend created gains the
+ * tables, columns and indexes it lacks.
+ */
+export async function ensureSchema(db: Kysely<Database>): Promise<void> {
+  await sql.raw(await readFile(new URL('../../db/schema.sql', import.meta.url), 'utf8')).execute(db);
 }
