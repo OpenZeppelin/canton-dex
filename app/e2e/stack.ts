@@ -298,30 +298,50 @@ export const quoteDeposit = (
 export const quoteWithdrawal = ({ client }: Session, { poolId }: PoolSummary, lpAmount: string) =>
   client.withdrawalRequests.quoteWithdrawal({ poolId, lpAmount, toleranceBps: defaultToleranceBps });
 
-/** Signs and submits the deposit, which Canton records, and returns the request. */
-export async function submitSignedDeposit(trader: FundedTrader, quote: DepositQuote): Promise<SubmittedRequest> {
-  const requestId = randomUUID();
-  const { signature } = await signDeposit(trader, requestId, quote);
-  await expect(trader.client.depositRequests.submitDeposit(requestId, { signature })).resolves.toMatchObject({
-    outcome: 'confirmed',
-    requestId,
-  });
-  return { trader, kind: 'deposit', requestId };
-}
-
-/** Prepares, verifies, signs and submits the withdrawal, which Canton records, and returns the request. */
-export async function submitSignedWithdrawal(trader: FundedTrader, quote: WithdrawalQuote): Promise<SubmittedRequest> {
-  const requestId = randomUUID();
+/** Prepares the withdrawal and signs the hash the trader verified, as the web app does with the Snap. */
+export async function signWithdrawal(trader: FundedTrader, requestId: string, quote: WithdrawalQuote) {
   const prepared = await trader.client.withdrawalRequests.prepareWithdrawal(requestId, quote);
   if (prepared.outcome !== 'prepared' || prepared.wallet !== 'snap') throw new Error(noSnapPreparationMessage);
   const { hash } = await verifyPreparedWithdrawal(prepared, quote, trader.partyId);
-  const signature = trader.wallet.sign(Buffer.from(hash).toString('base64'));
-  await expect(trader.client.withdrawalRequests.submitWithdrawal(requestId, { signature })).resolves.toMatchObject({
-    outcome: 'confirmed',
-    requestId,
-  });
-  return { trader, kind: 'withdrawal', requestId };
+  return { prepared, signature: trader.wallet.sign(Buffer.from(hash).toString('base64')) };
 }
+
+/**
+ * Signs the deposit and returns its submission, which hands it to Canton and returns the request Canton recorded. A
+ * paused pool prepares no new request, so a scenario signs before the pause and submits after it.
+ */
+export async function signDepositSubmission(trader: FundedTrader, quote: DepositQuote) {
+  const requestId = randomUUID();
+  const { signature } = await signDeposit(trader, requestId, quote);
+  return async (): Promise<SubmittedRequest> => {
+    await expect(trader.client.depositRequests.submitDeposit(requestId, { signature })).resolves.toMatchObject({
+      outcome: 'confirmed',
+      requestId,
+    });
+    return { trader, kind: 'deposit', requestId };
+  };
+}
+
+/** Signs the withdrawal and returns its submission, as `signDepositSubmission` does for a deposit. */
+export async function signWithdrawalSubmission(trader: FundedTrader, quote: WithdrawalQuote) {
+  const requestId = randomUUID();
+  const { signature } = await signWithdrawal(trader, requestId, quote);
+  return async (): Promise<SubmittedRequest> => {
+    await expect(trader.client.withdrawalRequests.submitWithdrawal(requestId, { signature })).resolves.toMatchObject({
+      outcome: 'confirmed',
+      requestId,
+    });
+    return { trader, kind: 'withdrawal', requestId };
+  };
+}
+
+/** Signs and submits the deposit, which Canton records, and returns the request. */
+export const submitSignedDeposit = async (trader: FundedTrader, quote: DepositQuote) =>
+  (await signDepositSubmission(trader, quote))();
+
+/** Signs and submits the withdrawal, which Canton records, and returns the request. */
+export const submitSignedWithdrawal = async (trader: FundedTrader, quote: WithdrawalQuote) =>
+  (await signWithdrawalSubmission(trader, quote))();
 
 /** The session's balances that a request still locks. */
 export const listLockedBalances = async ({ client }: Session) =>

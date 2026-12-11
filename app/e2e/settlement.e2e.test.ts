@@ -1,8 +1,8 @@
 /**
  * Settlement, and the operator's pause that holds it: the backend settles the requests Canton recorded, in arrival
  * order, and closes those the pool skips or a rejected attempt names, returning their funds. A scenario pauses its pool,
- * so the requests wait while it arranges what the pool meets, then resumes it. Every scenario seeds a pool of its own,
- * so they run concurrently.
+ * so the requests wait while it arranges what the pool meets, then resumes it. A paused pool prepares no new request, so
+ * the traders sign before the pause and submit after it. Every scenario seeds a pool of its own, so they run concurrently.
  */
 import { randomUUID } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
@@ -26,8 +26,9 @@ import {
   registerSnapPoolTrader,
   requireRequestAllocation,
   settlementTimeoutMs,
+  signDepositSubmission,
+  signWithdrawalSubmission,
   submitSignedDeposit,
-  submitSignedWithdrawal,
   toUnits,
   waitForFundsReturned,
   waitForResult,
@@ -79,13 +80,15 @@ describe.concurrent('Run settlements', () => {
         registerSnapPoolTrader(operator, pool),
         registerSnapPoolTrader(operator, pool),
       ]);
-      await operator.client.admin.pausePool(pool.poolId);
       const [firstQuote, secondQuote] = [
         await quoteDeposit(first, pool, '0.01'),
         await quoteDeposit(second, pool, '0.02'),
       ];
-      const firstRequest = await submitSignedDeposit(first, firstQuote);
-      const secondRequest = await submitSignedDeposit(second, secondQuote);
+      const submitFirst = await signDepositSubmission(first, firstQuote);
+      const submitSecond = await signDepositSubmission(second, secondQuote);
+      await operator.client.admin.pausePool(pool.poolId);
+      const firstRequest = await submitFirst();
+      const secondRequest = await submitSecond();
       await expectQueued([firstRequest, secondRequest]);
 
       await operator.client.admin.resumePool(pool.poolId);
@@ -116,18 +119,21 @@ describe.concurrent('Run settlements', () => {
         registerSnapPoolTrader(operator, pool),
       ]);
       const lp = await depositWithSnapForLp(lpHolder, pool);
+      const firstQuote = await quoteDeposit(first, pool, '0.01');
+      const lpAmount = unitsToDecimal(lp / 2n);
+      const submitFirst = await signDepositSubmission(first, firstQuote);
+      const submitWithdrawal = await signWithdrawalSubmission(
+        lpHolder,
+        await quoteWithdrawal(lpHolder, pool, lpAmount),
+      );
+      const submitLast = await signDepositSubmission(last, await quoteDeposit(last, pool, '0.01'));
       const paused = { poolId: pool.poolId, paused: true };
       await expect(operator.client.admin.pausePool(pool.poolId)).resolves.toEqual(paused);
       await expect(operator.client.admin.pausePool(pool.poolId)).resolves.toEqual(paused);
       await expectProblem(() => operator.client.admin.pausePool(randomUUID()), 404);
-      const firstQuote = await quoteDeposit(first, pool, '0.01');
-      const lpAmount = unitsToDecimal(lp / 2n);
-      const firstDeposit = await submitSignedDeposit(first, firstQuote);
-      const requests = [
-        firstDeposit,
-        await submitSignedWithdrawal(lpHolder, await quoteWithdrawal(lpHolder, pool, lpAmount)),
-        await submitSignedDeposit(last, await quoteDeposit(last, pool, '0.01')),
-      ];
+      await expectProblem(() => quoteDeposit(first, pool, '0.01'), 409);
+      const firstDeposit = await submitFirst();
+      const requests = [firstDeposit, await submitWithdrawal(), await submitLast()];
 
       await expectQueued(requests);
       expect(await first.client.pools.listPools()).toContainEqual(expect.objectContaining(paused));
@@ -162,17 +168,19 @@ describe.concurrent('Run settlements', () => {
         registerSnapPoolTrader(operator, pool),
       ]);
       const lp = await depositWithSnapForLp(lpHolder, pool);
-      await operator.client.admin.pausePool(pool.poolId);
       // Each payout rounds down on its own token's grid, so the withdrawal moves the pool's price a little.
-      const withdrawal = await submitSignedWithdrawal(
+      const submitWithdrawal = await signWithdrawalSubmission(
         lpHolder,
         await quoteWithdrawal(lpHolder, pool, unitsToDecimal(lp / 3n)),
       );
       // With zero tolerance, the deposit accepts only the price both requests were quoted at.
-      const exactDeposit = await submitSignedDeposit(
+      const submitDeposit = await signDepositSubmission(
         trader,
         await quoteDeposit(trader, pool, '0.01', zeroToleranceBps),
       );
+      await operator.client.admin.pausePool(pool.poolId);
+      const withdrawal = await submitWithdrawal();
+      const exactDeposit = await submitDeposit();
 
       await operator.client.admin.resumePool(pool.poolId);
 
@@ -191,9 +199,10 @@ describe.concurrent('Run settlements', () => {
     async (context) => {
       const { operator, pool } = await seedTestPool(context);
       const trader = await registerSnapPoolTrader(operator, pool);
-      await operator.client.admin.pausePool(pool.poolId);
       const quote = withShortDeadline(await quoteDeposit(trader, pool, '0.01'));
-      const request = await submitSignedDeposit(trader, quote);
+      const submit = await signDepositSubmission(trader, quote);
+      await operator.client.admin.pausePool(pool.poolId);
+      const request = await submit();
       const allocation = await requireRequestAllocation(request, pool.baseSymbol);
       const withdrawAllocation = () =>
         executeCommandsWithSnapKey(trader, [
@@ -226,9 +235,10 @@ describe.concurrent('Run settlements', () => {
       const { operator, pool } = await seedTestPool(context);
       const trader = await registerSnapPoolTrader(operator, pool);
       const lp = await depositWithSnapForLp(trader, pool);
-      await operator.client.admin.pausePool(pool.poolId);
       const quote = withShortDeadline(await quoteWithdrawal(trader, pool, unitsToDecimal(lp / 2n)));
-      const request = await submitSignedWithdrawal(trader, quote);
+      const submit = await signWithdrawalSubmission(trader, quote);
+      await operator.client.admin.pausePool(pool.poolId);
+      const request = await submit();
 
       // Ledger time passes the deadline a moment after the clock does, so the pool resumes a poll window later.
       await setTimeout(Date.parse(quote.settlementDeadline) - Date.now() + pausedPollWindowMs);
@@ -249,9 +259,11 @@ describe.concurrent('Run settlements', () => {
         registerSnapPoolTrader(operator, pool),
         registerSnapPoolTrader(operator, pool),
       ]);
+      const submitCancelled = await signDepositSubmission(cancelled, await quoteDeposit(cancelled, pool, '0.01'));
+      const submitKept = await signDepositSubmission(kept, await quoteDeposit(kept, pool, '0.01'));
       await operator.client.admin.pausePool(pool.poolId);
-      const cancelledRequest = await submitSignedDeposit(cancelled, await quoteDeposit(cancelled, pool, '0.01'));
-      const keptRequest = await submitSignedDeposit(kept, await quoteDeposit(kept, pool, '0.01'));
+      const cancelledRequest = await submitCancelled();
+      const keptRequest = await submitKept();
       const allocation = await requireRequestAllocation(cancelledRequest, pool.baseSymbol);
 
       await cancelAllocationAsVenue(allocation.contractId);

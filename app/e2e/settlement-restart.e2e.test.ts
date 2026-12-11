@@ -9,7 +9,7 @@ import {
   loadRequestStatus,
   quoteDeposit,
   registerSnapPoolTrader,
-  submitSignedDeposit,
+  signDepositSubmission,
   waitForResult,
   waitUntil,
 } from './stack.js';
@@ -44,8 +44,9 @@ it(
   async (context) => {
     const { operator, pool } = await seedTestPool(context);
     const trader = await registerSnapPoolTrader(operator, pool);
+    const submit = await signDepositSubmission(trader, await quoteDeposit(trader, pool, '0.01'));
     await operator.client.admin.pausePool(pool.poolId);
-    const request = await submitSignedDeposit(trader, await quoteDeposit(trader, pool, '0.01'));
+    const request = await submit();
 
     await restartBackend();
 

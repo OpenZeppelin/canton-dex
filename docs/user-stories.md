@@ -309,7 +309,7 @@ Example:
 
   - **Frontend:** Offers Pause/Resume a pool. Traders cannot send new requests to a paused pool.
   - **Client:** Changes the pause through the admin API.
-  - **Backend:** Keeps recording the requests that reach the ledger, but settles none of them and starts no fund return until the pool resumes. Pause lives only in the backend.
+  - **Backend:** Refuses new quotes and first preparations. Keeps recording the requests that reach the ledger, but settles none of them and starts no fund return until the pool resumes. Pause lives only in the backend.
   - **DAML:** - (no on-ledger pause flag)
 
 ### Authority Management

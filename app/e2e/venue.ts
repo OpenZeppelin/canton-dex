@@ -18,8 +18,6 @@ import { ADD_POOL_CHOICE, BOOTSTRAP_TICKET_TEMPLATE } from '../demo/script-runne
 import { expectPoolHoldsItsState } from './invariants.js';
 import { partyPrefix, signInAsOperator, unseededVenueMessage, waitUntil } from './stack.js';
 
-const poolIdSuffixLength = 8;
-
 /** The seed opens the pool at the demo bitcoin pool's price, in the tokens the faucet hands out. */
 const testPoolSeed = {
   baseInstrumentId: 'dCBTC',
@@ -84,7 +82,8 @@ export async function seedTestPool({ onTestFinished }: TestContext) {
   );
   if (!factory) throw new Error('The venue has no pool factory');
   const registry = requireText(requireObject(requireObject(delegated.factories).base).allocationFactory);
-  const poolId = `${partyPrefix}:e2e-${randomUUID().slice(0, poolIdSuffixLength)}`;
+  // `AddPool` checks no other pool's ID, so a whole UUID keeps a pool that an interrupted run left from sharing it.
+  const poolId = `${partyPrefix}:e2e-${randomUUID()}`;
   await submitAsVenue(
     [operatorParty, dvv],
     [
