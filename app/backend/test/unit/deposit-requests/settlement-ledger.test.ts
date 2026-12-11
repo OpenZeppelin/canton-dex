@@ -432,7 +432,7 @@ describe('settlement dry run of deposits', () => {
       toRequestWithQuote(settlementRequest, { settlementDeadline }, 'settled'),
       toRequestWithQuote(settlementRequest, { settlementDeadline, minLpOut: '3.0000000001' }, 'skipped'),
     ];
-    await expect(depositSettlementLedger.dryRunSettlement({ ...attempt, requests })).resolves.toEqual([
+    expect((await depositSettlementLedger.loadSettlementDryRun(attempt))(requests)).toEqual([
       { request: requests[1], reason: 'BelowMinLpOut' },
     ]);
   });

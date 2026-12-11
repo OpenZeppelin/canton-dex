@@ -2,7 +2,7 @@ import { toWithdrawalTerms } from '@canton-dex/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type * as canton from '../../../src/canton/ledger.js';
 import * as venue from '../../../src/venue/pools.js';
-import { dryRunRequests } from '../../../src/settlements/dry-run.js';
+import { createSettlementDryRun } from '../../../src/settlements/dry-run.js';
 import {
   SETTLE_WITHDRAWALS_CHOICE,
   dryRunWithdrawal,
@@ -136,9 +136,8 @@ describe('settlement dry run of withdrawals', () => {
       { ...live, lpAmount: '100' },
       { ...live, lpAmount: '50' },
     ];
-    expect(dryRunRequests(settlementPool, [earlier, later], (t) => t.settlementDeadline, dryRunWithdrawal)).toEqual([
-      { request: later, reason: 'ExceedsSupply' },
-    ]);
+    const dryRun = createSettlementDryRun(settlementPool, (t: typeof live) => t.settlementDeadline, dryRunWithdrawal);
+    expect(dryRun([earlier, later])).toEqual([{ request: later, reason: 'ExceedsSupply' }]);
   });
 
   it('reads the current pool state, skips expired withdrawals and returns those the pool would skip', async () => {
@@ -153,7 +152,7 @@ describe('settlement dry run of withdrawals', () => {
       toRequestWithQuote(request, { ...live, ...lpAmount('50') }, 'next'),
       toRequestWithQuote(request, { ...live, minBaseOut: '2.5' }, 'below-minimum'),
     ];
-    await expect(withdrawalSettlementLedger.dryRunSettlement({ ...attempt, requests })).resolves.toEqual([
+    expect((await withdrawalSettlementLedger.loadSettlementDryRun(attempt))(requests)).toEqual([
       { request: requests[0], reason: 'Expired' },
       { request: requests[2], reason: 'BelowMinPayout' },
     ]);
