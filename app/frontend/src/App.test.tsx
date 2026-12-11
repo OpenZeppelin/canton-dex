@@ -770,17 +770,24 @@ it('resumes following a queued deposit when the trader returns to the pool', asy
   }
 });
 
-it('stops following a queued deposit the trader dismisses for a new one', async () => {
-  const { client, reviewDeposit } = depositSetup();
-  client.depositRequests.submitDeposit.mockImplementation(createStatusReply('confirmed', { outcome: 'queued' }));
-  await reviewDeposit();
-  await clickButton('Sign deposit request');
-  await screen.findByText(queuedDepositMessage);
-  await clickButton('New deposit');
+it('offers a new deposit only once the recorded one is final', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const { client, reviewDeposit } = depositSetup();
+    client.depositRequests.submitDeposit.mockImplementation(createStatusReply('confirmed', { outcome: 'queued' }));
+    client.depositRequests.reconcileDeposit.mockImplementation(createStatusReply('confirmed'));
+    await reviewDeposit();
+    await clickButton('Sign deposit request');
+    await screen.findByText(queuedDepositMessage);
+    expect(screen.queryByRole('button', { name: 'New deposit' })).toBeNull();
 
-  await leaveAndReopenBitcoinPool();
-  await screen.findByRole('heading', { name: 'Amounts' });
-  expect(client.depositRequests.reconcileDeposit).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(RESULT_POLL_MS));
+    await screen.findByText('Deposit settled.');
+    await clickButton('New deposit');
+    await screen.findByRole('heading', { name: 'Amounts' });
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('reuses the Snap preparation after a declined signature and requires a new quote when it expires', async () => {

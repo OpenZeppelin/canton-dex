@@ -136,14 +136,16 @@ export function DepositTicket({
           <summary className="cursor-pointer">Request reference</summary>
           <code className="break-all text-xs">{recorded.requestId}</code>
         </details>
-        <Button
-          variant="outline"
-          onClick={() => {
-            editAmount('baseAmount', '');
-          }}
-        >
-          New deposit
-        </Button>
+        {!approval.following && (
+          <Button
+            variant="outline"
+            onClick={() => {
+              editAmount('baseAmount', '');
+            }}
+          >
+            New deposit
+          </Button>
+        )}
       </div>
     );
   } else if (reviewing && quote) {
