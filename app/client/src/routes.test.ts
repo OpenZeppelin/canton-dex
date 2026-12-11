@@ -67,6 +67,7 @@ it('returns every reported pool and its access status from the authenticated cat
       lpSymbol: 'lp:bitcoin-pool',
       lpAdmin: 'dvv',
       reserves: { baseReserve: '1000', quoteReserve: '1125', lpTokenSupply: '1060.6601717798', lockedSupply: '1000' },
+      paused: false,
     },
     {
       poolId: 'gold-pool',
@@ -80,6 +81,7 @@ it('returns every reported pool and its access status from the authenticated cat
       lpSymbol: 'lp:gold-pool',
       lpAdmin: 'dvv',
       reserves: null,
+      paused: true,
     },
   ];
   const { client, calls } = createClientWith(pools);
@@ -340,6 +342,7 @@ describe('onboarding routes', () => {
         lpSymbol: 'lp:pool-usdc-eurc',
         lpAdmin: 'dvv',
         reserves: { baseReserve: '1000', quoteReserve: '1000', lpTokenSupply: '1000', lockedSupply: '1000' },
+        paused: false,
       },
     ];
     const reviewed: Onboarding = {
@@ -365,6 +368,17 @@ describe('onboarding routes', () => {
       ['GET', 'https://venue.example.com/v1/pools', undefined],
       ['GET', 'https://venue.example.com/v1/admin/onboardings', undefined],
       ['POST', `https://venue.example.com/v1/admin/onboardings/${encodedId}/review`, JSON.stringify(review)],
+    ]);
+  });
+
+  it.each([
+    ['pauses', 'pausePool', 'pause', true],
+    ['resumes', 'resumePool', 'resume', false],
+  ] as const)('%s a pool through its admin route', async (_label, change, action, paused) => {
+    const { client, calls } = createClientWith({ poolId: 'pool-1', paused });
+    await expect(client.admin[change]('pool-1')).resolves.toEqual({ poolId: 'pool-1', paused });
+    expect(calls.map(({ method, url, body }) => [method, url, body])).toEqual([
+      ['POST', `https://venue.example.com/v1/admin/pools/${action}`, JSON.stringify({ poolId: 'pool-1' })],
     ]);
   });
 

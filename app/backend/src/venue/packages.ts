@@ -12,6 +12,7 @@ async function loadPackagesUncached() {
   return {
     dexId: dex.id,
     delegation: dex.getTemplate('VenueDelegation:VenueDelegation'),
+    factory: dex.getTemplate('PoolFactory:PoolFactory'),
     pool: dex.getTemplate(POOL_TEMPLATES.pool),
     config: dex.getTemplate(POOL_TEMPLATES.config),
     state: dex.getTemplate(POOL_STATE_TEMPLATE),
@@ -19,7 +20,7 @@ async function loadPackagesUncached() {
   };
 }
 
-/** The main DEX package ID and the templates used to look up pools and issue pool access. */
+/** The main DEX package ID and the templates used to seed and look up pools and issue pool access. */
 export type Packages = Awaited<ReturnType<typeof loadPackagesUncached>>;
 
 /** Returns the cached DEX templates. If the manifest lookup fails, the next call tries again. */

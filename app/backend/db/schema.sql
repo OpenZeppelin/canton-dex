@@ -140,3 +140,8 @@ CREATE INDEX IF NOT EXISTS withdrawal_requests_settlement_queue
 
 CREATE INDEX IF NOT EXISTS withdrawal_requests_fund_return
     ON withdrawal_requests (return_funds_after, id) WHERE return_funds_after IS NOT NULL;
+
+-- A pool the operator paused: the backend records its requests but neither settles them nor returns their funds.
+CREATE TABLE IF NOT EXISTS paused_pools (
+    pool_id TEXT PRIMARY KEY
+);

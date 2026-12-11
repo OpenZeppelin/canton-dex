@@ -1,27 +1,21 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { sql } from 'kysely';
-import { Ledger } from '../backend/src/canton/ledger.js';
+import type { Ledger } from '../backend/src/canton/ledger.js';
 import { loadPackages } from '../backend/src/venue/packages.js';
 import { listVenueContracts, operatorLedger } from '../backend/src/venue/pools.js';
-import { databaseConfig, ledgerApiUrl, requireEnv } from '../backend/src/platform/config.js';
+import { databaseConfig, requireEnv } from '../backend/src/platform/config.js';
 import { createDatabase, type Db } from '../backend/src/platform/database.js';
-import { appProviderDiscoveryUrl, connectSeeder, provisionIdentities } from './identities.js';
+import { connectSeeder, createAdministratorLedger, provisionIdentities } from './identities.js';
 import { provideLiquidity } from './liquidity.js';
-import { createDemoPoolSpecs, getSeededPoolCatalog } from './pool-catalog.js';
-import { demoArchive, runScript } from './script-runner.js';
+import { createDemoPoolSpecs, demoQuoteInstrumentId, getSeededPoolCatalog } from './pool-catalog.js';
+import { BOOTSTRAP_TICKET_TEMPLATE, demoArchive, runScript } from './script-runner.js';
 import { onboardDemoUser } from './users.js';
 
 const prefix = requireEnv('PARTY_HINT');
-const demoQuoteInstrumentId = 'cUSDC';
-const demoPools = createDemoPoolSpecs(prefix, demoQuoteInstrumentId);
+const demoPools = createDemoPoolSpecs(prefix);
 const seedJournalKey = `${prefix}:liquidity-pools:${demoQuoteInstrumentId}`;
-const administrator = new Ledger(ledgerApiUrl, {
-  configUrl: appProviderDiscoveryUrl,
-  clientId: requireEnv('AUTH_APP_PROVIDER_VALIDATOR_CLIENT_ID'),
-  clientSecret: requireEnv('AUTH_APP_PROVIDER_VALIDATOR_CLIENT_SECRET'),
-  userId: requireEnv('AUTH_APP_PROVIDER_VALIDATOR_USER_ID'),
-});
+const administrator = createAdministratorLedger(requireEnv);
 
 /** Runs the demo Daml script and returns the operator and DVV party IDs. */
 function venueParties() {
@@ -31,8 +25,7 @@ function venueParties() {
 /** Funds both pools together. Retries use the command ID and ledger offset recorded in Postgres. */
 async function fundVenue(db: Db, seeder: Ledger, operator: string, dvv: string) {
   const dex = await loadPackages();
-  const factory = { id: `${dex.dexId}:PoolFactory:PoolFactory`, query: '#canton-dex-ri:PoolFactory:PoolFactory' };
-  const listSeedContracts = () => listVenueContracts(dvv, [dex.pool, dex.delegation, factory]);
+  const listSeedContracts = () => listVenueContracts(dvv, [dex.pool, dex.delegation, dex.factory]);
 
   const actors = [dvv, operator];
   const offset = await operatorLedger.loadLedgerEnd();
@@ -97,7 +90,7 @@ async function fundVenue(db: Db, seeder: Ledger, operator: string, dvv: string) 
         [
           {
             CreateAndExerciseCommand: {
-              templateId: `${packageId}:Bootstrap:BootstrapTicket`,
+              templateId: `${packageId}:${BOOTSTRAP_TICKET_TEMPLATE}`,
               createArguments: { dvv, operator },
               choice: 'Initialize',
               choiceArgument: { pools: demoPools },

@@ -1,11 +1,14 @@
-import Fastify from 'fastify';
+import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as canton from '../../../src/canton/ledger.js';
 import type { Caller } from '../../../src/iam/authentication.js';
 import * as accounts from '../../../src/iam/store.js';
 import * as packageManifest from '../../../src/venue/packages.js';
+import { AccessDenied } from '../../../src/platform/errors.js';
+import * as settlementStore from '../../../src/settlements/store.js';
 import * as catalogue from '../../../src/venue/pools.js';
 import { registerVenueRoutes } from '../../../src/venue/route.js';
+import * as venueStore from '../../../src/venue/store.js';
 import { createUnusedDatabase } from '../../database-fixture.js';
 import { createActAs, createContract, createReadAs } from '../../ledger-fixture.js';
 import { venueTemplates } from '../../venue-fixture.js';
@@ -41,6 +44,7 @@ const bitcoinPool = {
     lpTokenSupply: '300.5',
     lockedSupply: '100',
   },
+  paused: false,
 };
 const goldPool = {
   poolId: 'gold-pool',
@@ -54,6 +58,7 @@ const goldPool = {
   lpSymbol: 'lp:gold-pool',
   lpAdmin: 'dvv',
   reserves: { baseReserve: '3', quoteReserve: '2', lpTokenSupply: '2.4494897427', lockedSupply: '2.4494897427' },
+  paused: true,
 };
 
 const bitcoinState = createContract(venueTemplates.state.id, 'bitcoin-state', {
@@ -73,31 +78,96 @@ const goldState = createContract(venueTemplates.state.id, 'gold-state', {
 
 afterEach(() => vi.restoreAllMocks());
 
+/** Pauses the gold pool. */
+const mockPausedPools = () => vi.spyOn(venueStore, 'loadPausedPoolIds').mockResolvedValue(new Set([goldPool.poolId]));
+
+/** Serves the venue routes to the caller. The operator's delegation covers the bitcoin pool only. */
+async function createVenueApp(caller: Caller) {
+  const app = Fastify();
+  const services = {
+    db: createUnusedDatabase(),
+    loadOperatorPools: vi
+      .fn<catalogue.OperatorPools>()
+      .mockResolvedValue({ outcome: 'delegated', pools: [bitcoinPool] }),
+    listTraderPools: vi.fn<catalogue.TraderPools>().mockResolvedValue([bitcoinPool, goldPool]),
+  };
+  app.decorateRequest('caller', null);
+  app.addHook('onRequest', (request, _reply, done) => {
+    request.caller = caller;
+    done();
+  });
+  registerVenueRoutes(app, services);
+  await app.ready();
+  return { app, services };
+}
+
 describe('pool catalogue route', () => {
   it.each([
     ['trader', trader, 'listTraderPools', 'loadOperatorPools', [bitcoinPool, goldPool]],
     ['operator', operator, 'loadOperatorPools', 'listTraderPools', [bitcoinPool]],
   ] as const)('uses the authorised catalogue for the %s', async (_label, caller, selected, other, expected) => {
-    const app = Fastify();
-    const queries = {
-      loadOperatorPools: vi
-        .fn<catalogue.OperatorPools>()
-        .mockResolvedValue({ outcome: 'delegated', pools: [bitcoinPool] }),
-      listTraderPools: vi.fn<catalogue.TraderPools>().mockResolvedValue([bitcoinPool, goldPool]),
-    };
-    app.decorateRequest('caller', null);
-    app.addHook('onRequest', (request, _reply, done) => {
-      request.caller = caller;
-      done();
-    });
-    registerVenueRoutes(app, queries);
-
+    const { app, services } = await createVenueApp(caller);
     try {
       const response = await app.inject('/v1/pools');
       expect(response.statusCode).toBe(200);
       expect(response.json()).toEqual(expected);
-      expect(queries[selected]).toHaveBeenCalledExactlyOnceWith(caller);
-      expect(queries[other]).not.toHaveBeenCalled();
+      expect(services[selected]).toHaveBeenCalledExactlyOnceWith(caller);
+      expect(services[other]).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+describe('pool pause routes', () => {
+  /** Saves pauses as given, finds no settlement pass running unless told so, and keeps the bitcoin pool paused. */
+  function mockPauses(pass: 'finished' | 'still-running' = 'finished') {
+    vi.spyOn(venueStore, 'loadPausedPoolIds').mockResolvedValue(new Set([bitcoinPool.poolId]));
+    vi.spyOn(catalogue, 'requireVenueOperator').mockResolvedValue('operator');
+    return {
+      savePoolPause: vi.spyOn(venueStore, 'savePoolPause').mockImplementation((_db, pause) => Promise.resolve(pause)),
+      waitForSettlementPass: vi.spyOn(settlementStore, 'waitForSettlementPass').mockResolvedValue(pass),
+    };
+  }
+
+  const postPoolAction = (app: FastifyInstance, action: string, poolId: string) =>
+    app.inject({ method: 'POST', url: `/v1/admin/pools/${action}`, body: { poolId } });
+
+  it.each([
+    ['pauses a delegated pool once no settlement pass of it runs', 'pause', bitcoinPool, true],
+    ['resumes a pool, even one outside the delegation', 'resume', goldPool, false],
+  ] as const)('%s', async (_label, action, { poolId }, paused) => {
+    const { savePoolPause, waitForSettlementPass } = mockPauses();
+    const { app, services } = await createVenueApp(operator);
+    try {
+      expect((await postPoolAction(app, action, poolId)).json()).toEqual({ poolId, paused });
+      expect(savePoolPause).toHaveBeenCalledExactlyOnceWith(services.db, { poolId, paused });
+      expect(waitForSettlementPass.mock.calls).toEqual(paused ? [[services.db, poolId]] : []);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it.each([
+    ['404 to a pause of a pool outside the operator delegation', 'pause', goldPool, 404, 'finished', []],
+    [
+      '503 to a pause while a settlement pass of the pool still runs',
+      'pause',
+      bitcoinPool,
+      503,
+      'still-running',
+      [true],
+    ],
+    ['403 to a resume by an account that is not the venue operator', 'resume', bitcoinPool, 403, 'finished', []],
+  ] as const)('answers %s', async (_label, action, { poolId }, status, pass, savedPauses) => {
+    const { savePoolPause } = mockPauses(pass);
+    vi.mocked(catalogue.requireVenueOperator).mockRejectedValue(new AccessDenied());
+    const { app } = await createVenueApp(operator);
+    try {
+      expect((await postPoolAction(app, action, poolId)).statusCode).toBe(status);
+      expect(savePoolPause.mock.calls.map(([, pause]) => pause)).toEqual(
+        savedPauses.map((paused) => ({ poolId, paused })),
+      );
     } finally {
       await app.close();
     }
@@ -108,6 +178,7 @@ describe('operator pools', () => {
   /** Fakes the venue's contracts as the DVV shows them while the operator's delegation is in `state`. */
   function mockDelegation(state: 'active' | 'active without pools' | 'revoked' | 'handed over') {
     vi.spyOn(accounts, 'loadAccountParty').mockResolvedValue('operator');
+    mockPausedPools();
     const ledger = catalogue.operatorLedger;
     const rights = vi
       .spyOn(canton, 'listServiceUserRights')
@@ -218,6 +289,7 @@ describe('trader pools', () => {
 
   function mockTraderCatalogue(traderParty: string | null) {
     const loadAccountParty = vi.spyOn(accounts, 'loadAccountParty').mockResolvedValue(traderParty);
+    mockPausedPools();
     const rights = vi
       .spyOn(canton, 'listServiceUserRights')
       .mockResolvedValue([createActAs('operator'), createReadAs('operator'), createReadAs('dvv')]);

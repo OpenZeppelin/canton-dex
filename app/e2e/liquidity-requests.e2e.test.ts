@@ -1,11 +1,9 @@
 /**
  * Liquidity requests that go wrong before Canton records them, and requests that settle together.
  *
- * A request fails at settlement only through a skip, an ended grant or an archived allocation, and the backend then
- * returns its funds. None of these can be driven from here: the backend settles a request within a second of
- * recording it, so nothing can change on ledger in between, and deposits and withdrawals keep the pool's price, so
- * their signed limits always hold. Expired at settlement needs the same pause. The unit tests of the settlement engine,
- * the settlement ledger and the fund return cover these cases.
+ * A request fails at settlement through a skip, an ended grant or an archived allocation, and the backend then returns
+ * its funds. `pool-pause.e2e.test.ts` drives a skip and its fund return on a paused pool of its own. The unit tests of the
+ * settlement engine, the settlement ledger and the fund return cover the other cases.
  *
  * Every deposit here is a base amount at the demo pool's exact price, which keeps the price the deposit and onboarding
  * scenarios read. A settled withdrawal rounds its payouts down and moves that price, so none settles here.
@@ -16,14 +14,18 @@ import { decimalToUnits, unitsToDecimal, type DepositQuote } from '@canton-dex/s
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
   expectProblem,
+  listLockedBalances,
   loadSeededVenue,
+  quoteDeposit,
+  quoteWithdrawal,
   registerFundedTrader,
+  settlementTimeoutMs,
   signDeposit,
+  submitSignedDeposit,
   type FundedTrader,
   type Session,
 } from './stack.js';
 
-const settlementTimeoutMs = 30_000;
 /** The Snap signing window plus the time the participant takes to report a record time past it. */
 const expiryTimeoutMs = 100_000;
 
@@ -39,22 +41,6 @@ const registerTrader = () =>
     { instrumentId: pool.baseSymbol, amount: '0.1' },
     { instrumentId: pool.quoteSymbol, amount: '20000' },
   ]);
-
-const quoteDeposit = ({ client }: FundedTrader, amount: string) =>
-  client.depositRequests.quoteDeposit({ poolId: pool.poolId, amount, side: 'base', slippageBps: 50 });
-
-const quoteWithdrawal = ({ client }: FundedTrader, lpAmount: string) =>
-  client.withdrawalRequests.quoteWithdrawal({ poolId: pool.poolId, lpAmount, toleranceBps: 50 });
-
-async function deposit(trader: FundedTrader, quote: DepositQuote) {
-  const requestId = randomUUID();
-  const { signature } = await signDeposit(trader, requestId, quote);
-  await expect(trader.client.depositRequests.submitDeposit(requestId, { signature })).resolves.toMatchObject({
-    outcome: 'confirmed',
-    requestId,
-  });
-  return requestId;
-}
 
 /** The trader's LP balance once nothing of theirs is locked, that is once every request they submitted settled. */
 async function loadSettledLp({ client }: FundedTrader) {
@@ -80,9 +66,15 @@ function expectMintedLp(lp: bigint, { minLpOut, expectedLpAmount }: DepositQuote
 describe('liquidity requests', () => {
   it('settles the deposits of two traders recorded together and reports what each minted', async () => {
     const [first, second] = await Promise.all([registerTrader(), registerTrader()]);
-    const [firstQuote, secondQuote] = await Promise.all([quoteDeposit(first, '0.01'), quoteDeposit(second, '0.02')]);
+    const [firstQuote, secondQuote] = await Promise.all([
+      quoteDeposit(first, pool, '0.01'),
+      quoteDeposit(second, pool, '0.02'),
+    ]);
 
-    const requestIds = await Promise.all([deposit(first, firstQuote), deposit(second, secondQuote)]);
+    const requestIds = await Promise.all([
+      submitSignedDeposit(first, firstQuote),
+      submitSignedDeposit(second, secondQuote),
+    ]);
     const [firstLp, secondLp] = [await loadSettledLp(first), await loadSettledLp(second)];
     expectMintedLp(firstLp, firstQuote);
     expectMintedLp(secondLp, secondQuote);
@@ -106,15 +98,15 @@ describe('liquidity requests', () => {
 
   it('asks for a new quote once a settled request changed the pool or the quote was altered', async () => {
     const trader = await registerTrader();
-    const firstQuote = await quoteDeposit(trader, '0.01');
-    await deposit(trader, firstQuote);
+    const firstQuote = await quoteDeposit(trader, pool, '0.01');
+    await submitSignedDeposit(trader, firstQuote);
     const firstLp = await loadSettledLp(trader);
     expect(firstLp).toBe(decimalToUnits(firstQuote.expectedLpAmount));
 
-    const staleDeposit = await quoteDeposit(trader, '0.005');
-    const staleWithdrawal = await quoteWithdrawal(trader, unitsToDecimal(firstLp / 2n));
-    const nextQuote = await quoteDeposit(trader, '0.005');
-    await deposit(trader, nextQuote);
+    const staleDeposit = await quoteDeposit(trader, pool, '0.005');
+    const staleWithdrawal = await quoteWithdrawal(trader, pool, unitsToDecimal(firstLp / 2n));
+    const nextQuote = await quoteDeposit(trader, pool, '0.005');
+    await submitSignedDeposit(trader, nextQuote);
     expect(await loadSettledLp(trader)).toBe(firstLp + decimalToUnits(nextQuote.expectedLpAmount));
 
     const { depositRequests, withdrawalRequests } = trader.client;
@@ -124,7 +116,7 @@ describe('liquidity requests', () => {
       409,
       'WITHDRAWAL_QUOTE_CHANGED',
     );
-    const fresh = await quoteDeposit(trader, '0.005');
+    const fresh = await quoteDeposit(trader, pool, '0.005');
     await expectProblem(
       () => depositRequests.prepareDeposit(randomUUID(), { ...fresh, minLpOut: '0.0000000001' }),
       409,
@@ -135,7 +127,7 @@ describe('liquidity requests', () => {
   it('expires a deposit the trader never signs and keeps its funds free', async () => {
     const trader = await registerTrader();
     const requestId = randomUUID();
-    const quote = await quoteDeposit(trader, '0.01');
+    const quote = await quoteDeposit(trader, pool, '0.01');
     const prepared = await trader.client.depositRequests.prepareDeposit(requestId, quote);
     expect(prepared).toMatchObject({ outcome: 'prepared', requestId });
 
@@ -149,13 +141,15 @@ describe('liquidity requests', () => {
       outcome: 'expired',
       requestId,
     });
-    const balances = await trader.client.faucet.listBalances();
-    expect(balances.filter(({ locked }) => decimalToUnits(locked) > 0n)).toEqual([]);
+    expect(await listLockedBalances(trader)).toEqual([]);
   });
 
   it('records only the first of two deposits signed over the same holdings and expires the other', async () => {
     const trader = await registerTrader();
-    const [firstQuote, secondQuote] = await Promise.all([quoteDeposit(trader, '0.01'), quoteDeposit(trader, '0.01')]);
+    const [firstQuote, secondQuote] = await Promise.all([
+      quoteDeposit(trader, pool, '0.01'),
+      quoteDeposit(trader, pool, '0.01'),
+    ]);
     const [firstId, secondId] = [randomUUID(), randomUUID()];
     const [{ signature: firstSignature }, { signature: secondSignature }] = await Promise.all([
       signDeposit(trader, firstId, firstQuote),

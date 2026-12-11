@@ -13,22 +13,22 @@ export function TraderPoolPage({
   client,
   pool,
   spotPrice,
-  canDeposit,
-  accessLabel,
+  canRequest,
+  statusLabel,
   onBack,
 }: {
   client: DexClient;
   pool: PoolSummary;
   spotPrice: string | null;
-  canDeposit: boolean;
-  accessLabel: string;
+  canRequest: boolean;
+  statusLabel: string;
   onBack: () => void;
 }) {
   // The page is mounted only while its pool is open, so a reopened pool reads its position afresh.
   const positions = useAsync((signal) => client.positions.listPositions({ signal }), { pollWhile: () => true });
   const positionRead = getPositionRead(positions, pool.poolId);
   const heading = useRef<HTMLHeadingElement>(null);
-  const accessStatusId = useId();
+  const statusId = useId();
   const poolNameId = useId();
 
   useEffect(() => {
@@ -56,8 +56,8 @@ export function TraderPoolPage({
                   <h3 id={poolNameId} className="wrap-anywhere text-[1.1rem]">
                     {pool.name}
                   </h3>
-                  <span id={accessStatusId} className="pool-caption">
-                    {accessLabel}
+                  <span id={statusId} className="pool-caption">
+                    {statusLabel}
                   </span>
                 </div>
               </div>
@@ -77,12 +77,12 @@ export function TraderPoolPage({
           <PositionCard pool={pool} positionRead={positionRead} onRetry={positions.reload} />
         </div>
         <div className="grid gap-6">
-          <SwapTicket client={client} pool={pool} canSwap={canDeposit} accessStatusId={accessStatusId} />
+          <SwapTicket client={client} pool={pool} canSwap={canRequest} statusId={statusId} />
           <DepositTicket
             pool={pool}
             spotPrice={spotPrice}
-            canDeposit={canDeposit}
-            accessStatusId={accessStatusId}
+            canDeposit={canRequest}
+            statusId={statusId}
             client={client}
             onFinished={positions.reload}
           />
@@ -90,8 +90,8 @@ export function TraderPoolPage({
             client={client}
             pool={pool}
             positionRead={positionRead}
-            canWithdraw={canDeposit}
-            accessStatusId={accessStatusId}
+            canWithdraw={canRequest}
+            statusId={statusId}
             onFinished={positions.reload}
           />
         </div>

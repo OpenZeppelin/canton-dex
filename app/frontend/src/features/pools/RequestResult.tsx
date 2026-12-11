@@ -1,6 +1,6 @@
 import type { LiquidityRequestKind, LiquidityRequestResult, PoolSummary } from '@canton-dex/client';
 import { DefinitionList } from './DefinitionList';
-import { cancelReasonMessages, formatDeferredRequestMessage, formatTokenAmounts } from './helpers';
+import { cancelReasonMessages, formatDeferredRequestMessage, formatTokenAmounts, poolPausedMessage } from './helpers';
 import { LocalTime } from './LocalTime';
 
 const requestLabels = {
@@ -9,8 +9,8 @@ const requestLabels = {
 } as const;
 
 /**
- * What became of the trader's recorded request: locked until it settles, deferred until its next try, settled with what
- * it moved, or not settled with the reason and where the locked tokens stand.
+ * What became of the trader's recorded request: locked until it settles, deferred until its next try, held while the
+ * operator paused the pool, settled with what it moved, or not settled with the reason and where the locked tokens stand.
  */
 export function RequestResult({
   kind,
@@ -22,6 +22,12 @@ export function RequestResult({
   pool: PoolSummary;
 }) {
   const { request, assets, settled } = requestLabels[kind];
+  if (pool.paused && (result.outcome === 'queued' || result.outcome === 'deferred'))
+    return (
+      <p>
+        {request} submitted. {poolPausedMessage} Your {assets} stay locked meanwhile.
+      </p>
+    );
   if (result.outcome === 'queued')
     return (
       <p>
@@ -36,7 +42,7 @@ export function RequestResult({
     );
   if (result.outcome === 'not-settled') {
     const funds = {
-      returning: `Returning your ${assets}…`,
+      returning: pool.paused ? `${poolPausedMessage} Your ${assets} return once it does.` : `Returning your ${assets}…`,
       returned: `Your ${assets} are back in your wallet.`,
       locked: `Your ${assets} stay locked until the settlement deadline. Then you can withdraw them from your wallet.`,
     };

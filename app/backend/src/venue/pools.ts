@@ -13,6 +13,7 @@ import type { Db } from '../platform/database.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
 import { Ledger, listServiceUserRights, type Contract, type Template } from '../canton/ledger.js';
 import { loadPackages } from './packages.js';
+import { loadPausedPoolIds } from './store.js';
 import { requireObject, requireText } from '../canton/helpers.js';
 
 /** The participant connection shared by operations that use the venue operator's service credentials. */
@@ -90,6 +91,7 @@ function toPoolSummary(
   pool: Record<string, unknown>,
   hasPoolAccess: boolean,
   states: readonly Contract[] | undefined,
+  pausedPoolIds: ReadonlySet<string>,
 ): PoolSummary {
   const parseInstrument = (token: unknown) => requireObject(requireObject(token).instrument);
   const baseSymbol = requireText(parseInstrument(pool.baseToken).id);
@@ -108,6 +110,7 @@ function toPoolSummary(
     lpSymbol: requireText(lpInstrument.id),
     lpAdmin: requireText(lpInstrument.admin),
     reserves: state ? parsePoolReserves(pool, state) : null,
+    paused: pausedPoolIds.has(poolId),
   };
 }
 
@@ -190,14 +193,23 @@ export type OperatorPoolsResult = { outcome: 'delegated'; pools: PoolSummary[] }
 
 export type OperatorPools = (operator: Caller) => Promise<OperatorPoolsResult>;
 
-/** Loads the pools the operator can review, if the venue has delegated to the service's operator party. */
-export async function loadOperatorPools(db: Db, caller: Caller): Promise<OperatorPoolsResult> {
+/** Returns the venue operator's party, or throws `AccessDenied` for another account. */
+export async function requireVenueOperator(db: Db, caller: Caller) {
   const party = await loadAccountParty(db, caller.account.id);
   if (party === null || party !== (await operatorLedger.loadPrimaryParty())) throw new AccessDenied();
-  const catalogue = await loadVenueCatalogue(party, { includePoolState: true });
+  return party;
+}
+
+/** Loads the pools the operator can review, if the venue has delegated to the service's operator party. */
+export async function loadOperatorPools(db: Db, caller: Caller): Promise<OperatorPoolsResult> {
+  const party = await requireVenueOperator(db, caller);
+  const [catalogue, pausedPoolIds] = await Promise.all([
+    loadVenueCatalogue(party, { includePoolState: true }),
+    loadPausedPoolIds(db),
+  ]);
   if (!catalogue) return { outcome: 'not-delegated' };
   const pools = catalogue.delegated.map(({ poolId, pool }) =>
-    toPoolSummary(poolId, pool, true, catalogue.states?.get(poolId)),
+    toPoolSummary(poolId, pool, true, catalogue.states?.get(poolId), pausedPoolIds),
   );
   return { outcome: 'delegated', pools };
 }
@@ -206,10 +218,11 @@ export type TraderPools = (trader: Caller) => Promise<PoolSummary[]>;
 
 /** Reads the venue's pools and the trader's current grants from one DVV snapshot. */
 export async function listTraderPools(db: Db, caller: Caller): Promise<PoolSummary[]> {
-  const [traderParty, dvv, templates] = await Promise.all([
+  const [traderParty, dvv, templates, pausedPoolIds] = await Promise.all([
     loadAccountParty(db, caller.account.id),
     operatorLedger.loadPrimaryParty().then(loadVenueDvv),
     loadPackages(),
+    loadPausedPoolIds(db),
   ]);
   if (dvv === null) throw new HttpError(503, 'The venue service cannot act as its operator');
 
@@ -225,6 +238,6 @@ export async function listTraderPools(db: Db, caller: Caller): Promise<PoolSumma
   return contracts
     .filter(({ templateId }) => templateId === templates.pool.id)
     .map(({ contractId, value }) =>
-      toPoolSummary(contractId, value, grantedPoolIds.has(contractId), states.get(contractId)),
+      toPoolSummary(contractId, value, grantedPoolIds.has(contractId), states.get(contractId), pausedPoolIds),
     );
 }
