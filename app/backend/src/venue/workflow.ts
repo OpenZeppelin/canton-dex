@@ -3,7 +3,7 @@ import type { Caller } from '../iam/authentication.js';
 import type { Db } from '../platform/database.js';
 import { HttpError, NotFound } from '../platform/errors.js';
 import { waitForSettlementPass } from '../settlements/store.js';
-import { requireVenueOperator, type OperatorPools, type TraderPools } from './pools.js';
+import type { OperatorPools, TraderPools } from './pools.js';
 import { loadPausedPoolIds, savePoolPause } from './store.js';
 
 export interface PoolQueries {
@@ -34,7 +34,8 @@ export async function pausePool({ db, loadOperatorPools }: VenueServices, operat
 }
 
 /** Resumes a pool, also one that left the operator's delegation since its pause. */
-export async function resumePool({ db }: VenueServices, operator: Caller, poolId: string) {
-  await requireVenueOperator(db, operator);
+export async function resumePool({ db, loadOperatorPools }: VenueServices, operator: Caller, poolId: string) {
+  // Throws `AccessDenied` for an account that is not the venue operator, whatever the delegation covers.
+  await loadOperatorPools(operator);
   return savePoolPause(db, { poolId, paused: false });
 }

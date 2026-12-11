@@ -123,7 +123,6 @@ describe('pool pause routes', () => {
   /** Saves pauses as given, finds no settlement pass running unless told so, and keeps the bitcoin pool paused. */
   function mockPauses(pass: 'finished' | 'still-running' = 'finished') {
     vi.spyOn(venueStore, 'loadPausedPoolIds').mockResolvedValue(new Set([bitcoinPool.poolId]));
-    vi.spyOn(catalogue, 'requireVenueOperator').mockResolvedValue('operator');
     return {
       savePoolPause: vi.spyOn(venueStore, 'savePoolPause').mockImplementation((_db, pause) => Promise.resolve(pause)),
       waitForSettlementPass: vi.spyOn(settlementStore, 'waitForSettlementPass').mockResolvedValue(pass),
@@ -161,8 +160,8 @@ describe('pool pause routes', () => {
     ['403 to a resume by an account that is not the venue operator', 'resume', bitcoinPool, 403, 'finished', []],
   ] as const)('answers %s', async (_label, action, { poolId }, status, pass, savedPauses) => {
     const { savePoolPause } = mockPauses(pass);
-    vi.mocked(catalogue.requireVenueOperator).mockRejectedValue(new AccessDenied());
-    const { app } = await createVenueApp(operator);
+    const { app, services } = await createVenueApp(operator);
+    if (status === 403) services.loadOperatorPools.mockRejectedValue(new AccessDenied());
     try {
       expect((await postPoolAction(app, action, poolId)).statusCode).toBe(status);
       expect(savePoolPause.mock.calls.map(([, pause]) => pause)).toEqual(
