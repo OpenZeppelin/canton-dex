@@ -21,6 +21,7 @@ import { getPartyPath, getVerifiedPartyId, selectOwnOnboarding } from '../onboar
 import { requireApproval } from '../onboarding/workflow.js';
 import type { Db, RecordedLiquidityRequest, StoredRequestPreparation } from '../platform/database.js';
 import { AccessDenied, HttpError } from '../platform/errors.js';
+import { loadPausedPoolIds } from '../venue/store.js';
 import type { PoolQueries } from '../venue/workflow.js';
 import type { RequestPool, SigningParty } from './request-ledger.js';
 import {
@@ -78,7 +79,7 @@ export async function listOperatorRequests<T extends LiquidityRequestSummary>(
 }
 
 /** What every kind's quote carries: the trader's input and the deadline the terms sign. */
-type RequestQuote = { input: object; settlementDeadline: string };
+type RequestQuote = { input: { poolId: string }; settlementDeadline: string };
 
 /** A prepared liquidity request of either kind, as the shared workflow stores and reconciles it. */
 export type PreparedRequest<Q> = LiquidityPreparation<Q, object, object>;
@@ -148,12 +149,22 @@ const createQuoteChanged = (kind: LiquidityRequestKind) =>
 export const createPoolCannotQuote = (kind: LiquidityRequestKind) =>
   new HttpError(409, `The pool cannot quote a ${kind} with its current reserves or token precision`);
 
+/**
+ * A paused pool gives no quote and no first preparation. A request prepared before the pause still reaches the ledger,
+ * as a CIP-0103 wallet submits it without the backend, and waits there until the pool resumes.
+ */
+async function requireRunningPool(db: Db, kind: LiquidityRequestKind, poolId: string): Promise<void> {
+  if ((await loadPausedPoolIds(db)).has(poolId))
+    throw new HttpError(409, `The operator paused this pool: new ${kind} requests open once it resumes`);
+}
+
 /** Quotes a new request of the kind, settleable for the settlement window from now. */
 export async function quoteRequest<Q extends RequestQuote, P extends PreparedRequest<Q>>(
   services: RequestKind<Q, P>,
   trader: Caller,
   input: Q['input'],
 ): Promise<Q> {
+  await requireRunningPool(services.db, services.kind, input.poolId);
   const deadline = new Date(Date.now() + LIQUIDITY_SETTLEMENT_WINDOW_MS).toISOString();
   return (await services.requireQuote(trader, input, deadline)).quote;
 }
@@ -180,6 +191,7 @@ export async function prepareRequest<Q extends RequestQuote, P extends PreparedR
   if (!existing) {
     const remainingMs = deadline - Date.now();
     if (remainingMs < signingWindowMs || remainingMs > LIQUIDITY_SETTLEMENT_WINDOW_MS) throw createQuoteChanged(kind);
+    await requireRunningPool(services.db, kind, input.poolId);
     const { party, pool, quote } = await services.requireQuote(trader, input, settlementDeadline);
     if (!services.isSameQuote(quote, reviewed)) throw createQuoteChanged(kind);
     const beginOffset = await services.loadLedgerEnd();

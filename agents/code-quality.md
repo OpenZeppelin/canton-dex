@@ -24,7 +24,7 @@ Use these words for these things in identifiers, comments and docs.
 | request result | What a closed attempt records for one of its requests: settled with its receipt, skipped with the pool's reason, or the rejection that aborted the attempt. | |
 | fund return | Cancelling, with the documented reason its result maps to, the allocations still active of a request whose result is not settled, so the trader gets the tokens back before the deadline. | refund |
 | settlement pass | One run of the settlement engine for one pool under the pool's lock: it opens or resumes a settlement attempt and submits it. | |
-| paused pool | A pool the operator paused. The backend records its requests but opens no settlement attempt and starts no fund return for them until the operator resumes it, and the web app takes no new requests for it. Any other pool runs. | frozen, suspended |
+| paused pool | A pool the operator paused. The backend records its requests but opens no settlement attempt and starts no fund return for them until the operator resumes it, and gives no quote or first preparation for a new request. Any other pool runs. | frozen, suspended |
 | pool liquidity | What a settlement reads and changes of a pool: the reserves and LP supply of its pool state, its locked supply and the precision of each token. | |
 | spot price | Quote tokens per base token, from the pool's current reserves. | current price |
 | pool state | The pool's current `PoolState` contract: its reserves, LP supply and reserve holdings. Every settlement replaces it. | |

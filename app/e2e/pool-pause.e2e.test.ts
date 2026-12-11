@@ -1,4 +1,8 @@
-/** The operator pauses a pool, so the requests Canton records wait while the scenario arranges what the pool meets. */
+/**
+ * The operator pauses a pool, so the requests Canton records wait while the scenario arranges what the pool meets. A
+ * paused pool gives no quote or preparation, so the traders sign their requests first and submit them once it is paused.
+ */
+import { randomUUID } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import type { LiquidityRequestKind, LiquidityRequestResult, PoolSummary } from '@canton-dex/client';
 import { decimalToUnits, MAX_SETTLEMENT_DEFERRALS, unitsToDecimal } from '@canton-dex/shared';
@@ -6,14 +10,16 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DEFERRAL_SECONDS } from '../backend/src/settlements/store.js';
 import { seedTestPool } from './pools.js';
 import {
+  expectProblem,
   listLockedBalances,
   quoteDeposit,
   quoteWithdrawal,
   registerFundedTrader,
   settlementTimeoutMs,
+  signDeposit,
   signInAsOperator,
+  signWithdrawal,
   submitSignedDeposit,
-  submitSignedWithdrawal,
   type FundedTrader,
   type Session,
 } from './stack.js';
@@ -61,14 +67,33 @@ interface SubmittedRequest {
   requestId: string;
 }
 
-async function deposit(trader: FundedTrader, amount: string, toleranceBps?: number): Promise<SubmittedRequest> {
-  const requestId = await submitSignedDeposit(trader, await quoteDeposit(trader, pool, amount, toleranceBps));
+async function deposit(trader: FundedTrader, amount: string): Promise<SubmittedRequest> {
+  const requestId = await submitSignedDeposit(trader, await quoteDeposit(trader, pool, amount));
   return { trader, kind: 'deposit', requestId };
 }
 
-async function withdraw(trader: FundedTrader, lpAmount: string): Promise<SubmittedRequest> {
-  const requestId = await submitSignedWithdrawal(trader, await quoteWithdrawal(trader, pool, lpAmount));
-  return { trader, kind: 'withdrawal', requestId };
+/** A request the trader signed. `submit` hands it to Canton, which records it also in a paused pool. */
+interface SignedRequest extends SubmittedRequest {
+  submit: () => Promise<unknown>;
+}
+
+async function signDepositRequest(trader: FundedTrader, amount: string, toleranceBps?: number): Promise<SignedRequest> {
+  const requestId = randomUUID();
+  const { signature } = await signDeposit(trader, requestId, await quoteDeposit(trader, pool, amount, toleranceBps));
+  const submit = () => trader.client.depositRequests.submitDeposit(requestId, { signature });
+  return { trader, kind: 'deposit', requestId, submit };
+}
+
+async function signWithdrawalRequest(trader: FundedTrader, lpAmount: string): Promise<SignedRequest> {
+  const requestId = randomUUID();
+  const { signature } = await signWithdrawal(trader, requestId, await quoteWithdrawal(trader, pool, lpAmount));
+  const submit = () => trader.client.withdrawalRequests.submitWithdrawal(requestId, { signature });
+  return { trader, kind: 'withdrawal', requestId, submit };
+}
+
+/** Submits the requests one after another, so Canton records them in this order. */
+async function submitInOrder(requests: readonly SignedRequest[]) {
+  for (const request of requests) await request.submit();
 }
 
 /** The request as its trader reads it. */
@@ -108,14 +133,16 @@ describe('a paused pool', () => {
       const { poolId } = pool;
       const [provider, first, last] = await Promise.all([registerTrader(), registerTrader(), registerTrader()]);
       const lp = await depositForLp(provider);
+      const requests = [
+        await signDepositRequest(first, '0.01'),
+        await signWithdrawalRequest(provider, unitsToDecimal(lp / 2n)),
+        await signDepositRequest(last, '0.01'),
+      ];
 
       await expect(operator.client.admin.pausePool(poolId)).resolves.toEqual({ poolId, paused: true });
       expect(await first.client.pools.listPools()).toContainEqual(expect.objectContaining({ poolId, paused: true }));
-      const requests = [
-        await deposit(first, '0.01'),
-        await withdraw(provider, unitsToDecimal(lp / 2n)),
-        await deposit(last, '0.01'),
-      ];
+      await expectProblem(() => quoteDeposit(first, pool, '0.01'), 409);
+      await submitInOrder(requests);
       await setTimeout(pausedPollWindowMs);
       expect(await Promise.all(requests.map(reconcile))).toMatchObject(
         requests.map(() => ({ outcome: 'confirmed', result: { outcome: 'queued' } })),
@@ -136,12 +163,13 @@ describe('a paused pool', () => {
       const { poolId } = pool;
       const [provider, trader] = await Promise.all([registerTrader(), registerTrader()]);
       const lp = await depositForLp(provider);
+      // Each payout rounds down on its own token's grid, so the withdrawal moves the pool's price a little.
+      const withdrawal = await signWithdrawalRequest(provider, unitsToDecimal(lp / 3n));
+      // With zero tolerance, the deposit accepts only the price both requests were quoted at.
+      const exactDeposit = await signDepositRequest(trader, '0.01', zeroToleranceBps);
 
       await operator.client.admin.pausePool(poolId);
-      // Each payout rounds down on its own token's grid, so the withdrawal moves the pool's price a little.
-      const withdrawal = await withdraw(provider, unitsToDecimal(lp / 3n));
-      // With zero tolerance, the deposit accepts only the price both requests were quoted at.
-      const exactDeposit = await deposit(trader, '0.01', zeroToleranceBps);
+      await submitInOrder([withdrawal, exactDeposit]);
       await operator.client.admin.resumePool(poolId);
 
       await loadSettledAt(withdrawal);

@@ -296,6 +296,24 @@ it('lets the operator pause a running pool and resume it', async () => {
   expect(client.admin.resumePool).toHaveBeenCalledExactlyOnceWith(poolId);
 });
 
+it('shows no pause and offers no action while the operator’s pool list fails to reload', async () => {
+  const { client, show } = operatorSetup();
+  const { name } = bitcoinPool;
+  client.pools.listPools.mockResolvedValue([bitcoinPool]);
+  client.admin.pausePool.mockImplementation(() => {
+    client.pools.listPools.mockRejectedValue(new Error('Venue unavailable'));
+    return Promise.resolve({ poolId: bitcoinPool.poolId, paused: true });
+  });
+  show();
+  await clickButton('Pools');
+  const card = within(await screen.findByRole('group', { name }));
+
+  fireEvent.click(card.getByRole('button', { name: `Pause pool ${name}` }));
+  await card.findByText('Status unavailable');
+  expect(card.getByText('Spot price unavailable')).toBeDefined();
+  expect(card.getByRole<HTMLButtonElement>('button', { name: `Pause pool ${name}` }).disabled).toBe(true);
+});
+
 it('abbreviates IDs in the operator list and shows them in full in the details', async () => {
   const { client, show } = operatorSetup();
   const requestId = 'eab1c76f-4d2a-4b8e-9c3f-0a1b2c4be535';
