@@ -1,6 +1,15 @@
 import type { DexClient, PoolSummary } from '@canton-dex/client';
-import { Button, Card, CardContent, CardHeader } from '@openzeppelin/ui-components';
-import { useEffect, useId, useRef } from 'react';
+import {
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from '@openzeppelin/ui-components';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useAsync } from '../../app/async';
 import { DepositTicket } from './DepositTicket';
 import { getPositionRead } from './helpers';
@@ -8,6 +17,8 @@ import { PositionCard } from './PositionCard';
 import { SwapTicket } from './SwapTicket';
 import { TokenPair } from './TokenPair';
 import { WithdrawTicket } from './WithdrawTicket';
+
+const operations = ['Swap', 'Deposit', 'Withdraw'] as const;
 
 export function TraderPoolPage({
   client,
@@ -30,10 +41,33 @@ export function TraderPoolPage({
   const heading = useRef<HTMLHeadingElement>(null);
   const accessStatusId = useId();
   const poolNameId = useId();
+  const [operation, setOperation] = useState<string>('Swap');
 
   useEffect(() => {
     heading.current?.focus();
   }, []);
+
+  const panels = {
+    Swap: <SwapTicket client={client} pool={pool} canSwap={canDeposit} accessStatusId={accessStatusId} />,
+    Deposit: (
+      <DepositTicket
+        pool={pool}
+        spotPrice={spotPrice}
+        canDeposit={canDeposit}
+        accessStatusId={accessStatusId}
+        client={client}
+      />
+    ),
+    Withdraw: (
+      <WithdrawTicket
+        client={client}
+        pool={pool}
+        positionRead={positionRead}
+        canWithdraw={canDeposit}
+        accessStatusId={accessStatusId}
+      />
+    ),
+  };
 
   return (
     <section className="flex flex-col gap-6">
@@ -76,23 +110,29 @@ export function TraderPoolPage({
           </Card>
           <PositionCard pool={pool} positionRead={positionRead} onRetry={positions.reload} />
         </div>
-        <div className="grid gap-6">
-          <SwapTicket client={client} pool={pool} canSwap={canDeposit} accessStatusId={accessStatusId} />
-          <DepositTicket
-            pool={pool}
-            spotPrice={spotPrice}
-            canDeposit={canDeposit}
-            accessStatusId={accessStatusId}
-            client={client}
-          />
-          <WithdrawTicket
-            client={client}
-            pool={pool}
-            positionRead={positionRead}
-            canWithdraw={canDeposit}
-            accessStatusId={accessStatusId}
-          />
-        </div>
+        <Card className="liquidity-create-ticket">
+          <Tabs value={operation} onValueChange={setOperation} className="gap-[18px]">
+            <TabsList aria-label="Pool operations">
+              {operations.map((name) => (
+                <TabsTrigger key={name} value={name}>
+                  {name}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+            {operations.map((name) => (
+              // Every panel stays mounted, so a hidden panel keeps its review, signature and pending request.
+              <TabsContent
+                key={name}
+                value={name}
+                forceMount
+                hidden={operation !== name}
+                className="liquidity-operation"
+              >
+                {panels[name]}
+              </TabsContent>
+            ))}
+          </Tabs>
+        </Card>
       </div>
     </section>
   );

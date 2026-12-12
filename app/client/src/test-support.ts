@@ -74,6 +74,8 @@ export function createFakeSnapWallet<T extends Partial<SnapWallet> = object>(ove
     loadPublicKey: vi.fn<SnapWallet['loadPublicKey']>(),
     signClaim: vi.fn<SnapWallet['signClaim']>(),
     signDeposit: vi.fn<SnapWallet['signDeposit']>(),
+    signSwap: vi.fn<SnapWallet['signSwap']>(),
+    signSwapRecovery: vi.fn<SnapWallet['signSwapRecovery']>(),
     signWithdrawal: vi.fn<SnapWallet['signWithdrawal']>(),
     signTopology: vi.fn<SnapWallet['signTopology']>(),
   };

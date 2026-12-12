@@ -8,8 +8,10 @@ import {
 } from '@canton-dex/client';
 import { isUserRejection, WalletError, type Cip103Wallet, type SnapWallet } from '@canton-dex/client/wallets';
 import { useEffect, useRef, useState } from 'react';
+import { clearActivityReference, saveActivityReference } from '../../app/activityReferences';
 import { useAction } from '../../app/async';
 import { useWalletConnection } from '../../app/walletConnection';
+import { verifySnapFingerprint } from './helpers';
 
 type PreparedRequest = { outcome: 'prepared'; requestId: string; wallet: 'snap' | 'cip103' };
 
@@ -40,7 +42,8 @@ export interface LiquidityRequestFlow<Q, P extends PreparedRequest> {
 /**
  * Prepares, signs and confirms one liquidity request of the pool at a time. The request is marked pending in session
  * storage before a wallet may submit it, so a reload or a later visit to the pool reconciles it instead of signing
- * another.
+ * another. Its ID also stays in this browser's record for the Account activity, unless a refusal proves that it did not
+ * reach Canton.
  */
 export function useLiquidityRequest<Q, P extends PreparedRequest>(
   client: DexClient,
@@ -70,6 +73,7 @@ export function useLiquidityRequest<Q, P extends PreparedRequest>(
 
   function saveRequestStatus(next: LiquidityRequestStatus) {
     if (!mounted.current) return next.outcome;
+    if (next.outcome !== 'expired') saveActivityReference(identity, { kind, id: next.requestId });
     if (next.outcome === 'pending') sessionStorage.setItem(pendingKey, next.requestId);
     else clearPendingRequest(next.requestId);
     setStatus(next);
@@ -115,25 +119,25 @@ export function useLiquidityRequest<Q, P extends PreparedRequest>(
           partyId,
           keyIndex,
         );
-        if (fingerprint !== party.publicKeyFingerprint)
-          throw new Error(`The Snap key at index ${String(keyIndex)} does not match your registered party.`);
+        verifySnapFingerprint(fingerprint, party.publicKeyFingerprint, keyIndex);
         markPending();
         return saveRequestStatus(await flow.submit(requestId, { signature }));
       }
       if (!cip103Wallet) throw new Error('Connect the CIP-0103 wallet for your verified party.');
       await flow.approveCip103(cip103Wallet, preparation, quote, partyId, markPending);
     } catch (cause) {
+      const requote = cause instanceof DexClientError && cause.hasCode(...flow.requoteCodes);
+      const marked = sessionStorage.getItem(pendingKey) === requestId;
+      // A definite refusal proves that the request did not reach Canton, also after the trader left the pool.
+      if (requote || (marked && cip103Wallet && isUserRejection(cause))) {
+        clearPendingRequest(requestId);
+        clearActivityReference(identity, { kind, id: requestId });
+        if (mounted.current) setStatus(requote ? { outcome: 'requote' } : undefined);
+        throw cause;
+      }
       if (!mounted.current) throw cause;
       if (snapSession && cause instanceof WalletError && cause.kind === 'rejected') attemptId.current = requestId;
-      if (cause instanceof DexClientError && cause.hasCode(...flow.requoteCodes)) {
-        clearPendingRequest(requestId);
-        setStatus({ outcome: 'requote' });
-      } else if (sessionStorage.getItem(pendingKey) === requestId) {
-        if (cip103Wallet && isUserRejection(cause)) {
-          sessionStorage.removeItem(pendingKey);
-          setStatus(undefined);
-        } else if ((await reconcileRequest(requestId)) === 'confirmed') return;
-      }
+      if (marked && (await reconcileRequest(requestId)) === 'confirmed') return;
       throw cause;
     } finally {
       cip103Wallet?.release?.();

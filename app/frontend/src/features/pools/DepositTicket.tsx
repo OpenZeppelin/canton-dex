@@ -3,7 +3,6 @@ import { approveCip103Deposit, isKeyIndex, MAX_KEY_INDEX } from '@canton-dex/cli
 import { isLiquidityBps, isPositiveDecimal, isQuantized, MAX_LIQUIDITY_BPS } from '@canton-dex/shared';
 import {
   Button,
-  Card,
   Input,
   Label,
   LoadingButton,
@@ -15,6 +14,7 @@ import {
 import { useEffect, useId, useRef, useState } from 'react';
 import { ErrorBanner } from '../../app/async';
 import { toError } from '../../app/helpers';
+import { focusShownElement } from './helpers';
 import { LocalTime } from './LocalTime';
 import { useLiquidityRequest, type LiquidityRequestFlow } from './useLiquidityRequest';
 
@@ -87,7 +87,7 @@ export function DepositTicket({
   }, [client, poolId, input, amount, slippage, needsQuote]);
 
   useEffect(() => {
-    if (reviewing || pendingId || confirmedId) heading.current?.focus();
+    if (reviewing || pendingId || confirmedId) focusShownElement(heading.current);
   }, [reviewing, pendingId, confirmedId]);
 
   function onEditAmounts() {
@@ -288,12 +288,12 @@ export function DepositTicket({
     );
   }
   return (
-    <Card className="liquidity-create-ticket">
+    <>
       <h2 id={headingId} ref={heading} tabIndex={-1}>
         {title}
       </h2>
       {panel}
       <ErrorBanner error={quoteError ?? approval.error} title="Deposit request failed" size="compact" />
-    </Card>
+    </>
   );
 }

@@ -1,6 +1,6 @@
 import { Type, type Static } from '@sinclair/typebox';
 import { TokenAmount, decimalToUnits, isPositiveDecimal, isQuantized } from './amounts.js';
-import { walletSignature, type DisclosedContract } from './helpers.js';
+import { createNonBlank, walletSignature, type DisclosedContract } from './helpers.js';
 
 /** An instrument the test faucet hands out, with the amount a claim suggests and the most one claim may carry. */
 export interface FaucetInstrument {
@@ -67,7 +67,15 @@ export const FaucetSubmission = Type.Object(
 export type FaucetSubmission = Static<typeof FaucetSubmission>;
 
 /** A completed claim, as its on-ledger receipt records it. */
-export type FaucetClaim = Pick<FaucetPreparation, 'grantId' | 'amounts'>;
+const grantId = createNonBlank(100);
+export const FaucetClaim = Type.Object({ grantId, amounts: Type.Array(TokenAmount) });
+export type FaucetClaim = Static<typeof FaucetClaim>;
+
+export const FaucetClaimLookup = Type.Object(
+  { grantIds: Type.Array(grantId, { minItems: 1, maxItems: 20 }) },
+  { additionalProperties: false },
+);
+export type FaucetClaimLookup = Static<typeof FaucetClaimLookup>;
 
 /** What a party holds of one instrument. Locked holdings are committed to a pending settlement. */
 export interface Balance {

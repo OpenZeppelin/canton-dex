@@ -55,8 +55,10 @@ export {
   FAUCET_GRANT_TEMPLATE,
   FAUCET_CLAIM_CHOICE,
   FaucetSubmission,
+  FaucetClaim,
+  FaucetClaimLookup,
 } from './api/faucet.js';
-export type { FaucetInstrument, FaucetPreparation, WalletFaucetGrant, FaucetClaim, Balance } from './api/faucet.js';
+export type { FaucetInstrument, FaucetPreparation, WalletFaucetGrant, Balance } from './api/faucet.js';
 export type { ProblemCode, ProblemDetails } from './api/problems.js';
 export * from './api/liquidity-requests.js';
 export * from './api/deposit-requests.js';

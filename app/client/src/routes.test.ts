@@ -14,6 +14,7 @@ import {
   createClientAnswering,
   createClientWith,
   createJsonResponse,
+  snapRecovery,
 } from './test-support.js';
 
 const onboarding: Onboarding = {
@@ -52,6 +53,16 @@ const depositRoutes: [string, (client: DexClient, id: string) => Promise<unknown
   ['submitDeposit', (client, id) => client.depositRequests.submitDeposit(id, { signature: 'signed' })],
   ['reconcileDeposit', (client, id) => client.depositRequests.reconcileDeposit(id)],
 ];
+
+it('looks up a page of faucet receipts with one request', async () => {
+  const grantIds = ['claimed', 'pending'];
+  const receipts = [{ grantId: 'claimed', amounts: [{ instrumentId: 'BASE', amount: '10' }] }];
+  const { client, calls } = createClientWith(receipts);
+  await expect(client.faucet.listClaims(grantIds)).resolves.toEqual(receipts);
+  expect(calls).toMatchObject([
+    { method: 'POST', url: 'https://venue.example.com/v1/faucet/claims/status', body: JSON.stringify({ grantIds }) },
+  ]);
+});
 
 it('returns every reported pool and its access status from the authenticated catalogue', async () => {
   const pools: PoolSummary[] = [
@@ -154,6 +165,47 @@ describe('swap snapshots', () => {
     const { client } = createClientWith({ ...snapshot, ...change });
     await expect(client.swaps.loadSwapSnapshot(id)).rejects.toMatchObject({ kind: 'response' });
   });
+});
+
+it('sends only the grant, pool and deadline when reserving a swap', async () => {
+  const { client, calls } = createClientWith({ requestId });
+  const dispatch = { poolId: 'pool', grantCid: id, settlementDeadline: quote.settlementDeadline };
+  const review = { ...dispatch, amountIn: '2', minOut: '1' };
+  await client.swaps.claimSwapDispatch(requestId, review);
+  const url = `https://venue.example.com/v1/swap-requests/${requestId}/dispatch`;
+  expect(calls).toMatchObject([{ url, method: 'PUT', body: JSON.stringify(dispatch) }]);
+});
+
+it.each<[string, (swaps: DexClient['swaps']) => Promise<unknown>, object]>([
+  ['another pool', (s) => s.loadSwapAuthorization(id), { poolId: 'other' }],
+  [
+    'another command',
+    (s) => s.submitSwapRecovery(snapRecovery, { signature: 'signed' }),
+    { requestId, outcome: 'confirmed' },
+  ],
+  ['an unknown status', (s) => s.reconcileSwapRequest(id, 'grant'), { requestId: id, outcome: 'submitted' }],
+  ['another leg', (s) => s.loadSwapRecovery(id, 'input'), { inputAllocation: id, leg: 'output', reportedAtMs: 1 }],
+  ['no venue clock', (s) => s.listOwnSwapRequests(), { items: [], nextCursor: null }],
+])('rejects a swap response with %s', async (_, call, response) => {
+  await expect(call(createClientWith(response).client.swaps)).rejects.toMatchObject({ kind: 'response' });
+});
+
+it('addresses recovery by allocation and leg, and checks the receipt against its command ID', async () => {
+  const prepared = { ...snapRecovery, inputAllocation: id };
+  const receipt = { requestId: prepared.commandId, outcome: 'confirmed' };
+  const { client, calls } = createClientAnswering(({ url }) =>
+    createJsonResponse(200, url.endsWith('/prepare') ? prepared : receipt),
+  );
+  const recovery = await client.swaps.prepareSwapRecovery(id, 'input');
+  await expect(client.swaps.submitSwapRecovery(recovery, { signature: 'signed' })).resolves.toEqual(receipt);
+  expect(calls[1]?.url).toContain(`/recovery/submit?inputAllocation=${encodedId}&leg=input`);
+});
+
+it('encodes an opaque recovery ID and correlates the receipt to its leg', async () => {
+  const status = { inputAllocation: id, leg: 'output', allocationCid: 'output', outcome: 'confirmed' };
+  const { client, calls } = createClientWith(status);
+  await expect(client.swaps.loadSwapRecoveryStatus(id, 'output')).resolves.toEqual(status);
+  expect(calls[0]?.url).toContain(`/recovery/status?inputAllocation=${encodedId}&leg=output`);
 });
 
 describe('withdrawal requests', () => {

@@ -9,7 +9,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@openzeppelin/ui-components';
-import { formatShortId } from './helpers';
+import { formatShortId, getLiquidityRequestIdentity } from './helpers';
 import { OperatorRequestTable } from './OperatorRequestTable';
 
 function formatRequestedAmounts({ baseAmount, quoteAmount }: DepositRequest, pool: PoolSummary | undefined) {
@@ -79,6 +79,7 @@ export function OperatorDepositRequests({ client }: { client: DexClient }) {
     <OperatorRequestTable
       title="Deposit requests"
       listPage={client.depositRequests.listDepositRequests}
+      getRequestIdentity={getLiquidityRequestIdentity}
       columns={(findPool) => [
         { id: 'status', header: 'Request status', cell: (request) => <DepositRequestBadge request={request} /> },
         {
