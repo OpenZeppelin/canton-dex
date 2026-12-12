@@ -68,10 +68,11 @@ export function toSettlementId<K extends LiquidityRequestKind>(
 }
 
 /** Where a prepared liquidity request stands: locked by Canton, still open, or past the time it could commit. */
-export interface LiquidityRequestStatus {
-  outcome: 'confirmed' | 'pending' | 'expired';
-  requestId: string;
-}
+export const LiquidityRequestStatus = Type.Object({
+  outcome: Type.Union([Type.Literal('confirmed'), Type.Literal('pending'), Type.Literal('expired')]),
+  requestId: Type.String(),
+});
+export type LiquidityRequestStatus = Static<typeof LiquidityRequestStatus>;
 
 export interface PoolInstrument {
   admin: string;
@@ -88,12 +89,14 @@ export interface LiquidityWalletCommand {
   disclosedContracts: DisclosedContract[];
 }
 
-/** The transaction the venue prepared for the Snap wallet, signable until `expiresAt`. */
-export interface SnapPreparation {
+/** The transaction the venue prepared for an external party to sign before `expiresAt`. */
+export interface PreparedSubmission {
   preparedTransaction: string;
   hash: string;
   expiresAt: string;
 }
+
+export type SnapPreparation = PreparedSubmission;
 
 /**
  * A prepared liquidity request: the command for a CIP-0103 wallet, which selects its own holdings from `Cip103`'s
@@ -171,8 +174,9 @@ export function verifyLiquidityCommand(
     poolId,
     settlementDeadline,
   }: { isReviewedQuote: boolean; partyId: string; poolId: string; settlementDeadline: string },
+  nowMs = Date.now(),
 ): void {
-  if (!isReviewedQuote || command.partyId !== partyId || isPreparationExpired(settlementDeadline))
+  if (!isReviewedQuote || command.partyId !== partyId || isPreparationExpired(settlementDeadline, nowMs))
     throw new Error('The prepared request does not match the reviewed quote or has expired.');
   const [packageId = ''] = command.grantTemplateId.split(':');
   if (!packageId || command.grantTemplateId !== `${packageId}:${POOL_TEMPLATES.access}` || !command.synchronizerId)

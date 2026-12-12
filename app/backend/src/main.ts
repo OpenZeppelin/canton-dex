@@ -8,6 +8,7 @@ import { loadOperatorPools, listTraderPools } from './venue/pools.js';
 import { backendHost, databaseConfig, keycloakIssuer, keycloakJwksUrl, requirePort } from './platform/config.js';
 import { createDatabase } from './platform/database.js';
 import { createApp } from './platform/server.js';
+import { startSwapDiscovery } from './swaps/discovery.js';
 
 function createBackendDatabase() {
   return createDatabase(databaseConfig, (error) => {
@@ -31,8 +32,11 @@ const settlementDb = createBackendDatabase();
 const requestPolling = [startDepositPolling, startWithdrawalPolling].map((start) =>
   start({ db, settlementDb, log: app.log }),
 );
+const stopSwapDiscovery = startSwapDiscovery(db, (err) => {
+  app.log.error({ err }, 'Swap reconciliation failed');
+});
 app.addHook('preClose', async () => {
-  await Promise.all(requestPolling.map((polling) => polling.stop()));
+  await Promise.all([...requestPolling.map((polling) => polling.stop()), stopSwapDiscovery()]);
   await settlementDb.destroy();
 });
 

@@ -7,11 +7,26 @@ import type {
   Wallet,
 } from '@canton-network/core-wallet-dapp-rpc-client';
 import {
+  ALLOCATION_INTERFACE_ID,
+  ALLOCATION_SENDER_SIDE,
   createLiquidityExercise,
+  createSwapExercise,
+  createSwapRecoveryExercise,
+  getSwapInputInstrument,
+  isSwapDeadlineInRange,
   REQUEST_LIQUIDITY_DEPOSIT_CHOICE,
   REQUEST_LIQUIDITY_WITHDRAWAL_CHOICE,
   findHolding,
+  type SwapAuthorization,
+  type SwapDispatch,
+  swapDeadlineMessage,
+  type SwapRecovery,
+  type SwapRequest,
+  SwapTerms,
+  toSwapRecoveryCommandId,
   toWithdrawalTerms,
+  verifyLiquidityCommand,
+  verifySwapRecovery,
   verifyWithdrawalCommand,
   type WithdrawalPreparation,
   type WithdrawalQuote,
@@ -27,6 +42,8 @@ import {
   type DepositQuote,
   type PartyChallenge,
 } from '@canton-dex/shared';
+import { Type } from '@sinclair/typebox';
+import { Value } from '@sinclair/typebox/value';
 import { isRecord } from './helpers.js';
 
 export type WalletReply<T> = Pick<PromiseWithResolvers<T>, 'resolve' | 'reject'>;
@@ -49,7 +66,7 @@ export interface Cip103Wallet {
   connect(creation?: { userId: string; openForm: boolean }): Promise<void>;
   listAccounts(): Promise<readonly PartyAccount[]>;
   /** Reads an active contract on the wallet's participant with the linked party's authority. */
-  loadContract(partyId: string, contractId: string): Promise<unknown>;
+  loadContract(partyId: string, contractId: string, interfaceId?: string): Promise<unknown>;
   /** Lists the linked party's active token standard holdings on the wallet's participant. */
   listHoldings(partyId: string): Promise<HoldingCandidate[]>;
   /** Requests wallet approval. The venue confirms the Ping in Canton. */
@@ -83,8 +100,9 @@ export function createLedgerReader(
     filtersByParty: { [partyId]: { cumulative: [{ identifierFilter }] } },
   });
   return {
-    async loadContract(partyId, contractId) {
-      const eventFormat = filterFor(partyId, { WildcardFilter: { value: {} } });
+    async loadContract(partyId, contractId, interfaceId) {
+      const views = { InterfaceFilter: { value: { interfaceId, includeInterfaceView: true } } };
+      const eventFormat = filterFor(partyId, interfaceId ? views : { WildcardFilter: { value: {} } });
       const result = await request({
         requestMethod: 'post',
         resource: '/v2/events/events-by-contract-id',
@@ -146,6 +164,12 @@ function toHoldingCandidate(entry: unknown): HoldingCandidate[] {
 const createHoldingMissingError = (amount: string, instrumentId: string) =>
   new Error(`Your wallet needs one unlocked holding of at least ${amount} ${instrumentId}.`);
 
+async function requireWalletParty(wallet: Cip103Wallet, partyId: string) {
+  const accounts = await wallet.listAccounts();
+  if (!accounts.some((a) => a.partyId === partyId && !a.disabled && (!wallet.requiresPrimary || a.primary)))
+    throw new Error('Select the linked party in your wallet before approving this request.');
+}
+
 /**
  * Reads the linked party's grant and holdings from its own participant, then asks the wallet to approve the request
  * choice that `createExercise` builds from the holdings. `createExercise` throws when no holding fits, before the
@@ -159,12 +183,11 @@ async function approveCip103Request(
     partyId,
     poolId,
   }: { requestId: string; command: LiquidityWalletCommand; partyId: string; poolId: string },
-  createExercise: (holdings: readonly HoldingCandidate[]) => LiquidityExercise,
-  onBeforeApproval: () => void,
+  createExercise: (holdings: readonly HoldingCandidate[]) => LiquidityExercise | ReturnType<typeof createSwapExercise>,
+  onBeforeApproval: () => void | Promise<void>,
+  onLateFailure?: (reason: Error) => void,
 ) {
-  const accounts = await wallet.listAccounts();
-  if (!accounts.some((a) => a.partyId === partyId && !a.disabled && (!wallet.requiresPrimary || a.primary)))
-    throw new Error('Select the linked party in your wallet before approving this request.');
+  await requireWalletParty(wallet, partyId);
   const grant = await wallet.loadContract(partyId, command.grantContractId);
   if (
     !isRecord(grant) ||
@@ -176,14 +199,16 @@ async function approveCip103Request(
   )
     throw new Error('Your participant could not verify the pool access for this request.');
   const exercise = createExercise(await wallet.listHoldings(partyId));
-  onBeforeApproval();
-  await wallet.approveTransaction({
+  await onBeforeApproval();
+  const transaction = {
     commandId: requestId,
     actAs: [partyId],
     synchronizerId: command.synchronizerId,
     disclosedContracts: command.disclosedContracts,
     commands: [exercise],
-  });
+  };
+  if (onLateFailure) await wallet.approveTransaction(transaction, onLateFailure);
+  else await wallet.approveTransaction(transaction);
 }
 
 /** Approves the reviewed deposit with one unlocked holding of each pool token that the wallet selects. */
@@ -232,6 +257,76 @@ export async function approveCip103Withdrawal(
     },
     onBeforeApproval,
   );
+}
+
+/** The dispatch claim omits amounts. The wallet sends them to its participant. */
+export async function approveCip103Swap(
+  wallet: Cip103Wallet,
+  authorization: SwapAuthorization,
+  reviewed: SwapTerms & { poolId: string },
+  partyId: string,
+  claimDispatch: (id: string, dispatch: SwapDispatch) => Promise<{ requestId: string }>,
+  onBeforeApproval?: () => void,
+  onLateFailure?: (reason: Error) => void,
+  getVenueTimeMs = Date.now,
+) {
+  const { poolId, requestId, direction, amountIn, minOut, settlementDeadline } = reviewed;
+  const terms = { requestId, direction, amountIn, minOut, settlementDeadline };
+  const { command, instruments, wallet: kind } = authorization;
+  const isReviewedQuote = kind === 'cip103' && authorization.poolId === poolId && Value.Check(SwapTerms, terms);
+  verifyLiquidityCommand(command, { isReviewedQuote, partyId, poolId, settlementDeadline }, getVenueTimeMs());
+  const verifyDeadline = () => {
+    if (!isSwapDeadlineInRange(settlementDeadline, authorization, getVenueTimeMs()))
+      throw new Error(swapDeadlineMessage);
+  };
+  await approveCip103Request(
+    wallet,
+    { requestId, command, partyId, poolId },
+    (holdings) => {
+      const instrument = getSwapInputInstrument(instruments, direction);
+      const inputHoldingCid = findHolding(holdings, partyId, instrument, amountIn);
+      if (!inputHoldingCid) throw createHoldingMissingError(amountIn, instrument.id);
+      return createSwapExercise(command, terms, inputHoldingCid);
+    },
+    async () => {
+      verifyDeadline();
+      await claimDispatch(requestId, { poolId, grantCid: command.grantContractId, settlementDeadline });
+      verifyDeadline();
+      onBeforeApproval?.();
+    },
+    onLateFailure,
+  );
+}
+
+/** The owner can withdraw either outstanding allocation after expiry, including after losing pool access. */
+export async function approveCip103SwapRecovery(
+  wallet: Cip103Wallet,
+  recovery: SwapRecovery,
+  reviewed: SwapRequest,
+  leg: SwapRecovery['leg'],
+  partyId: string,
+  onLateFailure?: (reason: Error) => void,
+) {
+  const { disclosedContract, synchronizerId, allocationInterfaceId } = recovery;
+  const contractId = verifySwapRecovery(recovery, reviewed, leg, partyId);
+  await requireWalletParty(wallet, partyId);
+  const transferLegSides = leg === 'input' ? [{ side: ALLOCATION_SENDER_SIDE }] : [];
+  const view = {
+    settlement: { id: reviewed.swapId, cid: reviewed.poolId },
+    allocation: { authorizer: { owner: partyId }, transferLegSides },
+  };
+  const activeAllocation = Type.Object({
+    contractId: Type.Literal(contractId),
+    templateId: Type.Literal(disclosedContract.templateId),
+    interfaceViews: Type.Array(Type.Unknown(), {
+      contains: Type.Const({ interfaceId: allocationInterfaceId, viewStatus: { code: 0 }, viewValue: view }),
+    }),
+  });
+  if (!Value.Check(activeAllocation, await wallet.loadContract(partyId, contractId, ALLOCATION_INTERFACE_ID)))
+    throw new Error('Your participant could not verify the swap allocation to withdraw.');
+  const transaction = { commandId: await toSwapRecoveryCommandId(contractId), actAs: [partyId], synchronizerId };
+  const commands = [createSwapRecoveryExercise(allocationInterfaceId, contractId, partyId)];
+  await wallet.approveTransaction({ ...transaction, disclosedContracts: [disclosedContract], commands }, onLateFailure);
 }
 
 export function isWalletConnected(connection: unknown): connection is { isConnected: true; isNetworkConnected: true } {

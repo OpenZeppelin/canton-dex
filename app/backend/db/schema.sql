@@ -134,3 +134,63 @@ CREATE INDEX IF NOT EXISTS withdrawal_requests_settlement_queue
 
 CREATE INDEX IF NOT EXISTS withdrawal_requests_fund_return
     ON withdrawal_requests (return_funds_after, id) WHERE return_funds_after IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS swap_dispatches (
+    trader_party TEXT NOT NULL,
+    grant_cid TEXT NOT NULL,
+    request_id UUID NOT NULL,
+    synchronizer_id TEXT NOT NULL,
+    begin_offset BIGINT NOT NULL DEFAULT 0 CHECK (begin_offset >= 0),
+    settlement_deadline TIMESTAMPTZ NOT NULL,
+    snap_preparation JSONB,
+    PRIMARY KEY (trader_party, grant_cid, request_id)
+);
+
+CREATE TABLE IF NOT EXISTS swap_requests (
+    input_allocation TEXT PRIMARY KEY,
+    output_allocation TEXT UNIQUE NOT NULL CHECK (output_allocation <> input_allocation),
+    trader_party TEXT NOT NULL,
+    pool_id TEXT NOT NULL,
+    grant_id TEXT NOT NULL,
+    terms JSONB NOT NULL,
+    swap_id TEXT NOT NULL,
+    update_id TEXT NOT NULL,
+    ledger_offset BIGINT NOT NULL CHECK (ledger_offset > 0),
+    node_id INTEGER NOT NULL CHECK (node_id >= 0),
+    synchronizer_id TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL,
+    input_withdrawal_update_id TEXT,
+    output_withdrawal_update_id TEXT,
+    input_recovery_preparation JSONB,
+    output_recovery_preparation JSONB,
+    UNIQUE (update_id, node_id)
+);
+
+CREATE INDEX IF NOT EXISTS swap_requests_trader_order ON swap_requests (trader_party, ledger_offset DESC, node_id);
+CREATE INDEX IF NOT EXISTS swap_requests_pool_order ON swap_requests (pool_id, ledger_offset DESC, node_id);
+
+CREATE TABLE IF NOT EXISTS swap_history_cursors (
+    dvv TEXT PRIMARY KEY,
+    ledger_offset BIGINT NOT NULL CHECK (ledger_offset >= 0),
+    pruned_through BIGINT NOT NULL DEFAULT 0 CHECK (pruned_through BETWEEN 0 AND ledger_offset)
+);
+
+CREATE TABLE IF NOT EXISTS swap_unresolved_exercises (
+    dvv TEXT NOT NULL,
+    ledger_offset BIGINT NOT NULL CHECK (ledger_offset > 0),
+    node_id INTEGER NOT NULL CHECK (node_id >= 0),
+    trader_party TEXT,
+    grant_id TEXT,
+    request_id TEXT,
+    input_allocation TEXT,
+    output_allocation TEXT,
+    retry_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (dvv, ledger_offset, node_id)
+);
+
+CREATE TABLE IF NOT EXISTS swap_unindexed_withdrawals (
+    trader_party TEXT NOT NULL,
+    allocation_id TEXT NOT NULL,
+    update_id TEXT NOT NULL,
+    PRIMARY KEY (trader_party, allocation_id)
+);

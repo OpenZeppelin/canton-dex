@@ -11,3 +11,4 @@ export { isUserRejection, WalletError, type WalletErrorKind } from './wallet-err
 export { createPartySetupWizard } from './party-setup-wizard.js';
 export { pickCip103Wallet, createCip103Wallet } from './cip103-picker.js';
 export { approveCip103Deposit, approveCip103Withdrawal, type Cip103Wallet } from './cip103-wallet.js';
+export { approveCip103Swap, approveCip103SwapRecovery } from './cip103-wallet.js';

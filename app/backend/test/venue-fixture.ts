@@ -1,5 +1,9 @@
 /** The venue's templates as the package manifest returns them. */
 export const venueTemplates = {
+  allocation: {
+    id: 'allocation-pkg:Splice.Api.Token.AllocationV2:Allocation',
+    query: '#splice-api-token-allocation-v2:Splice.Api.Token.AllocationV2:Allocation',
+  },
   dexId: 'dex',
   delegation: { id: 'dex:VenueDelegation:VenueDelegation', query: '#dex:VenueDelegation:VenueDelegation' },
   pool: { id: 'dex:Pool:Pool', query: '#dex:Pool:Pool' },
